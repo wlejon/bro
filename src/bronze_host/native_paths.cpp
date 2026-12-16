@@ -15,7 +15,12 @@ namespace {
 std::string appDirGet() {
     auto* eng = bro::bronze_host::hostEngine();
     if (eng && !eng->appDir().empty()) {
-        return std::filesystem::path(eng->appDir()).make_preferred().string();
+        // Spelled as on disk, as the /app mount resolves (config_loader's
+        // populateAssetMounts): "d:/x" given on the command line reads D:\x.
+        std::error_code ec;
+        std::filesystem::path p = std::filesystem::weakly_canonical(std::filesystem::path(eng->appDir()), ec);
+        if (ec || p.empty()) p = std::filesystem::path(eng->appDir());
+        return p.make_preferred().string();
     }
     return {};
 }

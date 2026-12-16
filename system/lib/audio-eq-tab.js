@@ -177,11 +177,10 @@
                                 if (!v || v === curveName) return;
                                 var from = prefixOf(curveName), to = prefixOf(v);
                                 UI.flush();
-                                var keep = bro.settings.getUser(to);
-                                ['on', 'preamp', 'bands'].forEach(function(k) { bro.settings.set(to + '.' + k, bro.settings.get(from + '.' + k)); });
+                                var keep = UI.keep(to);
+                                ['on', 'preamp', 'bands'].forEach(function(k) { UI.write(to + '.' + k, bro.settings.get(from + '.' + k)); });
                                 UI.toast(labelOf(curveName) + ' copied to ' + labelOf(v) + '.', 'Undo', function() {
-                                    bro.settings.reset(to);
-                                    for (var k in keep) bro.settings.set(k, keep[k]);
+                                    UI.restore(to, keep);
                                     UI.refreshAll();
                                 });
                                 UI.refreshAll();
@@ -228,7 +227,7 @@
             try {
                 var curve = out.parseCorrection(ta.value || '');
                 var first = (ta.value.split('\n')[0] || '').replace(/^#\s*/, '').trim();
-                var keep = bro.settings.getUser('audio.correction');
+                var keep = UI.keep('audio.correction');
                 UI.set('audio.correction.bands', curve.bands, true);
                 UI.set('audio.correction.preamp', curve.preamp, true);
                 UI.set('audio.correction.name', /^(preamp|filter)/i.test(first) ? 'Custom' : first.slice(0, 40), true);
@@ -237,8 +236,7 @@
                 ta.value = '';
                 UI.refreshAll();
                 UI.toast('Loaded ' + curve.bands.length + ' filters.', 'Undo', function() {
-                    bro.settings.reset('audio.correction');
-                    for (var k in keep) bro.settings.set(k, keep[k]);
+                    UI.restore('audio.correction', keep);
                     UI.refreshAll();
                 });
             } catch (e) {

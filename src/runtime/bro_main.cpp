@@ -386,6 +386,8 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
     // user data dir); an app with an id of its own keeps them in its config
     // directory, below.
     config.settingsPath = bro::util::defaultSettingsPath();
+    // The user's all-apps profile: the same file, under an app's own.
+    config.sharedSettingsPath = config.settingsPath;
 
     // Resolve launch target → projectRoot + appDir. The target may be an app
     // directory, a project directory, a bro.json of either kind, or an

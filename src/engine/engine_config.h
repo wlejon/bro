@@ -53,6 +53,9 @@ struct EngineConfig {
     std::string appDir;
     std::string title;   // window title override (empty = use <title> from HTML)
     std::string settingsPath; // path to .bro_settings.json (empty = auto-detect)
+    // The user's all-apps profile under settingsPath, for an app with a file
+    // of its own (empty, or the same file: no profile layer).
+    std::string sharedSettingsPath;
     std::string projectRoot;
     std::string libDirName    = "lib";
     std::string systemDirName = "system";

@@ -132,6 +132,13 @@ textarea {
 .pill.tag.on { background: #213a5c; border-color: #3d8bfd; color: #cfe2ff; }
 .pill.tag.mute.on { background: #4a2328; border-color: #d65a64; color: #ffc4c8; }
 .pill.tag.solo.on { background: #4a4020; border-color: #d6b24a; color: #ffeab0; }
+/* A key this app sets of its own, over every app's; click to hand it back. */
+.scope-chip {
+    display: inline-block; margin-left: 8px; padding: 0 7px; line-height: 16px; border-radius: 8px; font-size: 11px;
+    border: 1px solid #6a5a2c; color: #e8cf8a; background: #2c2716; cursor: pointer; vertical-align: middle;
+}
+.scope-chip::after { content: " \00d7"; color: #b8a26a; }
+.scope-chip:hover { border-color: #d6b24a; color: #ffeab0; }
 
 /* Meters. */
 .meter { display: inline-block; position: relative; height: 6px; background: #121417; border-radius: 3px; vertical-align: middle; overflow: hidden; }

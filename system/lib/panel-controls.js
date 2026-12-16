@@ -13,8 +13,36 @@
     function flush() {
         timer = 0;
         var keys = Object.keys(pending);
-        for (var i = 0; i < keys.length; i++) bro.settings.set(keys[i], pending[keys[i]]);
+        // ('auto': this app's own where it already sets the key, else the
+        // scope the Preferences header shows.)
+        for (var i = 0; i < keys.length; i++) bro.settings.set(keys[i], pending[keys[i]], { scope: 'auto' });
         pending = {};
+        chips.forEach(function(f) { f(); });
+    }
+    var chips = [];
+
+    // The row's mark that this app sets a key of its own, over every app's:
+    // a chip "This app ×" whose × hands the key back to the all-apps value.
+    function markApp(host, key) {
+        if (!host || !key || !bro.settings.perApp) return;
+        if (!host._scopeKeys) {
+            host._scopeKeys = [];
+            var chip = el('span', 'scope-chip', host, 'This app');
+            chip.title = 'Set for this app alone; click to use what every app has';
+            chip.style.setProperty('display', 'none');
+            chip.addEventListener('click', function() {
+                UI.flush();
+                host._scopeKeys.forEach(function(k) { bro.settings.reset(k, { scope: 'app' }); });
+                UI.refreshAll();
+            });
+            var showChip = function() {
+                var own = host._scopeKeys.some(function(k) { return bro.settings.scopeOf(k) === 'app'; });
+                chip.style.setProperty('display', own ? 'inline-block' : 'none');
+            };
+            chips.push(showChip);
+            UI.onRefresh(showChip);
+        }
+        if (host._scopeKeys.indexOf(key) < 0) host._scopeKeys.push(key);
     }
 
     function el(tag, cls, parent, text) {
@@ -40,6 +68,24 @@
             if (!timer) timer = setTimeout(flush, THROTTLE_MS);
         },
         flush: function() { if (timer) clearTimeout(timer); flush(); },
+        // Where the panels' changes go: 'all' (every app) or 'app' (this one
+        // over them), as the Preferences header shows.
+        scope: function() { return bro.settings.perApp ? __bro.settingsUI.getScope() : 'all'; },
+        // A write in that scope, at once, for a control without UI.set.
+        write: function(key, value) { bro.settings.set(key, value, { scope: 'auto' }); chips.forEach(function(f) { f(); }); },
+        // A reset of a prefix in that scope (with All apps, this app's too).
+        reset: function(prefix) { bro.settings.reset(prefix, { scope: UI.scope() === 'app' ? 'app' : 'both' }); },
+        // What the user set under a prefix in both layers, for an undo:
+        // restore(prefix, keep(prefix)) puts it back as it was.
+        keep: function(prefix) {
+            return { app: bro.settings.getUser(prefix, { scope: 'app' }), all: bro.settings.getUser(prefix, { scope: 'all' }) };
+        },
+        restore: function(prefix, snap) {
+            bro.settings.reset(prefix, { scope: 'both' });
+            for (var a in snap.all) bro.settings.set(a, snap.all[a], { scope: 'all' });
+            for (var k in snap.app) bro.settings.set(k, snap.app[k], { scope: 'app' });
+            chips.forEach(function(f) { f(); });
+        },
 
         // A JSON-valued key (bands, hearing arrays) as a value.
         getJson: function(key, fallback) {
@@ -87,6 +133,7 @@
                 setValue: function(v) { input.value = String(toUi(v)); val.textContent = fmt(v); }
             };
             if (opts.key) UI.onRefresh(function() { ctl.setValue(Number(UI.get(opts.key))); });
+            markApp(row, opts.key);
             return ctl;
         },
 
@@ -106,6 +153,7 @@
                 if (opts.onChange) opts.onChange(get());
             });
             UI.onRefresh(show);
+            if (!opts.get) markApp(parent, opts.key);
             return { el: box, refresh: show };
         },
 
@@ -144,6 +192,7 @@
                 pills.push(p);
             });
             UI.onRefresh(show);
+            if (!opts.get) markApp(parent, opts.key);
             return { el: s, refresh: show };
         },
 
@@ -157,6 +206,7 @@
             s.addEventListener('change', function() { set(s.value); if (opts.onChange) opts.onChange(s.value); });
             var ctl = { el: s, refresh: function() { s.value = String(get()); } };
             UI.onRefresh(ctl.refresh);
+            if (!opts.get) markApp(parent, opts.key);
             return ctl;
         },
 
@@ -259,23 +309,21 @@
         resetButton: function(parent, bar, opts) {
             var b = UI.button(parent, opts.label, ask, 'ghost');
             var asking = null;
+            // (With the header at All apps a reset forgets this app's values
+            // and every app's; at This app only this app's. Both layers are
+            // kept for the undo.)
+            function resetScope() { return UI.scope() === 'app' ? 'app' : 'both'; }
             function snapshot() {
                 if (opts.snapshot) return opts.snapshot();
-                var snap = {};
-                opts.prefixes().forEach(function(p) {
-                    var u = bro.settings.getUser(p);
-                    for (var k in u) snap[k] = u[k];
-                });
-                return snap;
+                return opts.prefixes().map(function(p) { return [p, UI.keep(p)]; });
             }
             function doReset() {
                 if (opts.doReset) opts.doReset();
-                else opts.prefixes().forEach(function(p) { bro.settings.reset(p); });
+                else opts.prefixes().forEach(function(p) { bro.settings.reset(p, { scope: resetScope() }); });
             }
             function restore(snap) {
                 if (opts.restore) { opts.restore(snap); return; }
-                doReset();
-                for (var k in snap) bro.settings.set(k, snap[k]);
+                snap.forEach(function(s) { UI.restore(s[0], s[1]); });
             }
             function close() {
                 if (asking) asking.remove();

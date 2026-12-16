@@ -191,9 +191,9 @@
         useBtn = UI.button(br, 'Use it', function() {
             if (!suggestion) return;
             endTest();
-            bro.settings.set('graphics.colorVision.mode', suggestion.mode);
-            bro.settings.set('graphics.colorVision.filter', 'correct');
-            bro.settings.set('graphics.colorVision.strength', suggestion.strength);
+            UI.write('graphics.colorVision.mode', suggestion.mode);
+            UI.write('graphics.colorVision.filter', 'correct');
+            UI.write('graphics.colorVision.strength', suggestion.strength);
             UI.refreshAll();
         }, 'primary');
         useBtn.id = 'cv-use';

@@ -69,6 +69,11 @@ std::string& headlessSettingsPath() {
     static std::string path;
     return path;
 }
+// And its all-apps profile: a run is an app with a file of its own.
+std::string& headlessSharedSettingsPath() {
+    static std::string path;
+    return path;
+}
 
 } // namespace
 
@@ -276,6 +281,10 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
             const std::u8string u = p.u8string();
             config.settingsPath.assign(u.begin(), u.end());
             headlessSettingsPath() = config.settingsPath;
+            const std::u8string su =
+                (tmp / ("bro_headless_shared_settings_" + std::to_string(stamp) + ".json")).u8string();
+            config.sharedSettingsPath.assign(su.begin(), su.end());
+            headlessSharedSettingsPath() = config.sharedSettingsPath;
         }
 
 #ifdef _WIN32
@@ -473,10 +482,10 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
 
     // _exit skips every destructor: the single-instance socket goes by hand.
     releaseSingleInstance();
-    if (!headlessSettingsPath().empty()) {
-        const std::string& s = headlessSettingsPath();
+    for (const std::string* s : {&headlessSettingsPath(), &headlessSharedSettingsPath()}) {
+        if (s->empty()) continue;
         std::error_code ec;
-        std::filesystem::remove(std::filesystem::path(std::u8string(s.begin(), s.end())), ec);
+        std::filesystem::remove(std::filesystem::path(std::u8string(s->begin(), s->end())), ec);
     }
     if (hooks.beforeExit) hooks.beforeExit();
     _exit(exitCode);

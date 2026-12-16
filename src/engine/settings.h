@@ -71,14 +71,37 @@ struct SettingsData {
     std::map<std::string, std::string> custom;
 };
 
+/// Which of the user's layers a write or reset goes to. `App`: this app's own
+/// file. `All`: the profile every app shares. `Auto`: this app's when it
+/// already sets the key, else the Preferences panel's scope (panelScope).
+/// `Both`, for resets: either. Without a file of its own (an app with no
+/// id) the app's layer is the shared one, and every scope reaches it.
+enum class SettingsScope { App, All, Auto, Both };
+
 // ---------------------------------------------------------------------------
-// Settings manager — three-layer priority system
-//   engine defaults < app overrides (bro.json) < user overrides (persisted)
+// Settings manager — layered priority system
+//   engine defaults < app overrides (bro.json) < the user's all-apps profile
+//   (shared, persisted) < the user's own for this app (persisted)
 // ---------------------------------------------------------------------------
 
 class Settings {
 public:
-    explicit Settings(const std::string& persistPath);
+    /// `persistPath`: this app's file. `sharedPath`: the all-apps profile,
+    /// empty (or the same file) when the app has no file of its own.
+    explicit Settings(const std::string& persistPath, const std::string& sharedPath = {});
+
+    /// The app has a layer of its own over the shared profile.
+    bool perApp() const { return perApp_; }
+    /// Where a key's value comes from: "app" (this app's own), "all" (the
+    /// shared profile), or "default" (bro.json or the engine).
+    std::string scopeOf(const std::string& key) const;
+    /// A key the shared profile can hold: the engine's own keys, but the
+    /// window's size and fullscreen, the action bindings and an app's own
+    /// keys, which are this app's whatever the scope.
+    bool shareable(const std::string& key) const;
+    /// The Preferences panel's scope for its writes (App or All).
+    void setPanelScope(SettingsScope scope) { panelScope_ = scope == SettingsScope::App ? scope : SettingsScope::All; }
+    SettingsScope panelScope() const { return panelScope_; }
 
     /// Apply app-level overrides from bro.json config. Called once at init.
     void applyAppOverrides(const GraphicsConfig& gfx, const InputConfig& inp);
@@ -92,10 +115,10 @@ public:
     const AppearanceSettings& appearance() const { return resolved_.appearance; }
 
     // --- User overrides (persisted) ---
-    void setUser(const std::string& key, const std::string& value);
-    void setUser(const std::string& key, double value);
-    void setUser(const std::string& key, bool value);
-    void setUser(const std::string& key, int value);
+    void setUser(const std::string& key, const std::string& value, SettingsScope scope = SettingsScope::App);
+    void setUser(const std::string& key, double value, SettingsScope scope = SettingsScope::App);
+    void setUser(const std::string& key, bool value, SettingsScope scope = SettingsScope::App);
+    void setUser(const std::string& key, int value, SettingsScope scope = SettingsScope::App);
 
     // --- App defaults (non-persisted) ---
     void setDefault(const std::string& key, const std::string& value);
@@ -110,12 +133,16 @@ public:
     /// Get a setting value as string (for JS API).
     std::string getString(const std::string& key) const;
     /// The values the user has set themselves under `prefix` ("audio", or one
-    /// key), as text: what a reset of that prefix forgets, to put back.
-    std::vector<std::pair<std::string, std::string>> userValues(const std::string& prefix) const;
+    /// key) in one layer (App or All), as text: what a reset of that prefix
+    /// forgets, to put back.
+    std::vector<std::pair<std::string, std::string>> userValues(const std::string& prefix,
+                                                                SettingsScope scope = SettingsScope::App) const;
 
     // --- Reset ---
-    void resetCategory(const std::string& category);
-    void resetAll();
+    /// Forget the user's values under a category or key in the layers
+    /// `scope` names (Auto is App).
+    void resetCategory(const std::string& category, SettingsScope scope = SettingsScope::App);
+    void resetAll(SettingsScope scope = SettingsScope::App);
 
     // --- Action bindings ---
     void defineEngineAction(const std::string& action, const std::vector<std::string>& defaultKeys);
@@ -162,16 +189,27 @@ private:
     // Apply a key=value into a SettingsData + mark presence
     void applyToLayer(SettingsData& data, std::set<std::string>& presence,
                       const std::string& key, const std::string& value);
+    // The layer a write goes to is the shared one.
+    bool writesShared(const std::string& key, SettingsScope scope) const;
+    // Forget a category or key from one layer; the keys forgotten.
+    std::vector<std::string> resetLayer(SettingsData& data, std::set<std::string>& presence,
+                                        const std::string& category);
+    void saveShared();
 
-    // Three layers
+    // The layers, lowest first (defaults_ under them all, resolved_ the sum).
     SettingsData defaults_;
     SettingsData appOverrides_;
+    SettingsData sharedOverrides_;
     SettingsData userOverrides_;
     SettingsData resolved_;
 
     // Track which fields have been explicitly set
     std::set<std::string> appPresence_;
+    std::set<std::string> sharedPresence_;
     std::set<std::string> userPresence_;
+    // Shared keys this app forgot since load: a save takes them out of the
+    // file, which another app may have written meanwhile.
+    std::set<std::string> sharedForgotten_;
 
     // Action binding reverse lookup: web key -> action name
     std::unordered_map<std::string, std::string> keyToAction_;
@@ -193,6 +231,9 @@ private:
     std::set<std::string> appDeclaredActions_;
 
     std::string persistPath_;
+    std::string sharedPath_;
+    bool perApp_ = false;
+    SettingsScope panelScope_ = SettingsScope::All;
     ChangeCallback changeCallback_;
 };
 

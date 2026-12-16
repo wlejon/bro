@@ -204,7 +204,7 @@
     function applyResult() {
         if (!testUi.loss) return;
         UI.flush();
-        var keep = bro.settings.getUser('audio.hearing');
+        var keep = UI.keep('audio.hearing');
         UI.set('audio.hearing.left', testUi.loss.left, true);
         UI.set('audio.hearing.right', testUi.loss.right, true);
         UI.set('audio.hearing.strength', 0.5, true);
@@ -213,8 +213,7 @@
         showTestUi('idle');
         UI.refreshAll();
         UI.toast('Compensation set from the test.', 'Undo', function() {
-            bro.settings.reset('audio.hearing');
-            for (var k in keep) bro.settings.set(k, keep[k]);
+            UI.restore('audio.hearing', keep);
             UI.refreshAll();
         });
     }

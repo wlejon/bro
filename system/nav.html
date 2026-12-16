@@ -30,6 +30,15 @@
     color: #f1f3f5;
 }
 
+/* Where changes go: every app, or this one over them. */
+#scope {
+    position: absolute;
+    top: 12px;
+    left: 240px;
+    display: none;
+}
+#scope .scope-label { color: #8a9199; font-size: 12px; margin-right: 8px; }
+
 #hint {
     position: absolute;
     top: 0;
@@ -83,6 +92,7 @@
 <div id="card">
     <div id="header">
         <span id="title">Preferences</span>
+        <span id="scope"><span class="scope-label">Changes apply to</span><span class="seg" id="scope-seg"><span class="pill" data-scope="all" id="scope-all">All apps</span><span class="pill" data-scope="app" id="scope-app">This app</span></span></span>
         <span id="hint">Ctrl+, or Esc to close</span>
         <span id="close">×</span>
     </div>
@@ -127,6 +137,28 @@
     }
 
     closeBtn.addEventListener('click', function() { __bro.settingsUI.toggle(); });
+
+    // The scope of the panels' changes (bro.settings.set's 'auto'): every
+    // app, or this one over them. Only an app with settings of its own.
+    var scopeBox = document.getElementById('scope');
+    var scopePills = [document.getElementById('scope-all'), document.getElementById('scope-app')];
+    function showScope() {
+        var s = __bro.settingsUI.getScope();
+        scopePills.forEach(function(p) { p.className = 'pill' + (p.getAttribute('data-scope') === s ? ' on' : ''); });
+    }
+    if (bro.settings.perApp) {
+        scopeBox.style.setProperty('display', 'block');
+        var name = __bro.settingsUI.appName();
+        if (name) {
+            scopePills[1].textContent = 'Only ' + name;
+            scopePills[1].title = 'Changes apply in ' + name + ' alone, over what every app has';
+        }
+        scopePills[0].title = 'Changes apply in every app that does not set its own';
+        scopePills.forEach(function(p) {
+            p.addEventListener('click', function() { __bro.settingsUI.setScope(p.getAttribute('data-scope')); showScope(); });
+        });
+        showScope();
+    }
 
 
     // Panels may not all be loaded yet: the engine fires __onPanelsReady

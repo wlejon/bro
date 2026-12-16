@@ -2,6 +2,14 @@
 
 Persistent, layered settings system for graphics, audio, input, and appearance configuration. The engine provides sensible defaults; apps can override them; users can override those. User settings persist across sessions.
 
+The user has two layers. A **profile every app shares** ("all apps"), and, for an app with an id, **that app's own** over it. Lowest first:
+
+engine defaults < the app's (`bro.json`, `setDefault`) < the user's for all apps < the user's for this app
+
+An app with no id has no layer of its own: its user layer is the shared profile.
+
+Some keys are each app's own whatever the scope. These are the window's size and fullscreen (`graphics.width`, `.height`, `.fullscreen`), the action bindings, and an app's own keys (any key the engine doesn't define, such as `game.difficulty`).
+
 ## JS API: `bro.settings`
 
 ### Reading settings
@@ -13,7 +21,9 @@ Persistent, layered settings system for graphics, audio, input, and appearance c
 | `bro.settings.getAll(category)` | Get all settings in a category (`"graphics"`, `"audio"`, `"input"`, or `"appearance"`) |
 | `bro.settings.getDefaults()` | `{graphics: {...}}`: the graphics settings without the user's overrides (the engine and `bro.json` layers) |
 | `bro.settings.getDefaults("graphics")` | The same, for graphics alone (other categories give `{}`) |
-| `bro.settings.getUser(prefix)` | `{key: value}` of what the user set themselves under `prefix` (a category, a part of one such as `"audio.eq"`, or one key; all when omitted): what a reset of it would forget, so a panel can put it back |
+| `bro.settings.getUser(prefix, {scope})` | `{key: value}` of what the user set themselves under `prefix` (a category, a part of one such as `"audio.eq"`, or one key; all when omitted) in one layer: `scope` `"app"` (the default, this app's own) or `"all"` (the shared profile). What a reset of it would forget, so a panel can put it back |
+| `bro.settings.scopeOf(key)` | Where the value comes from: `"app"` (this app's own), `"all"` (the shared profile) or `"default"` (`bro.json` or the engine) |
+| `bro.settings.perApp` | `true` when this app has a layer of its own over the profile (an app with an id, and every `bro-headless` run) |
 
 ```js
 bro.settings.get("graphics.vsync")         // true
@@ -29,7 +39,7 @@ let all = bro.settings.getAll("audio");
 
 | Function | Description |
 |----------|-------------|
-| `bro.settings.set(key, value)` | Set a user override (persisted, takes effect immediately) |
+| `bro.settings.set(key, value, {scope})` | Set a user override (persisted, takes effect immediately). `scope`: `"app"` (the default: this app's own layer), `"all"` (the profile every app shares), or `"auto"` (this app's own where it already sets the key, else the scope the Preferences header shows; what the panels write). Another scope is a `TypeError`; a key that is each app's own goes to this app's layer whatever the scope |
 | `bro.settings.setDefault(key, value)` | Set an app-level default (not persisted, overridden by user settings) |
 
 ```js
@@ -47,8 +57,8 @@ bro.settings.setDefault("graphics.height", 720);
 
 | Function | Description |
 |----------|-------------|
-| `bro.settings.reset(prefix)` | Clear the user's overrides under `prefix`, reverting to app/engine defaults: a category, a part of one (`"audio.eq"`), or one key (`"audio.eq.on"`) |
-| `bro.settings.reset()` | Clear all user overrides |
+| `bro.settings.reset(prefix, {scope})` | Clear the user's overrides under `prefix`: a category, a part of one (`"audio.eq"`), or one key (`"audio.eq.on"`). `scope`: `"app"` (the default: this app's own, so the profile's value shows again), `"all"` (the profile's), or `"both"` (back to the app and engine defaults) |
+| `bro.settings.reset()` | Clear all user overrides (in the same scopes: `reset(undefined, {scope: "both"})`) |
 
 ```js
 bro.settings.reset("audio");    // audio reverts to defaults
@@ -58,6 +68,12 @@ bro.settings.reset();           // everything reverts to defaults
 const saved = bro.settings.getUser("audio.eq");
 bro.settings.reset("audio.eq");
 for (const [k, v] of Object.entries(saved)) bro.settings.set(k, v);
+
+// The profile beneath this app's own.
+bro.settings.set("graphics.colorVision.mode", "deutan", { scope: "all" });  // every app
+bro.settings.set("graphics.picture.contrast", 1.2);                          // this app alone
+bro.settings.scopeOf("graphics.picture.contrast");                           // "app"
+bro.settings.reset("graphics.picture.contrast");                             // every app's value again
 ```
 
 ### Observing changes
@@ -395,13 +411,14 @@ event fired since it crossed the press threshold.
 
 ## Priority system
 
-Settings are resolved with three layers (later wins):
+Settings are resolved with four layers (later wins):
 
 1. **Engine defaults**: hardcoded values (see tables above)
 2. **App overrides**: set via `bro.json` or `bro.settings.setDefault()` at runtime
-3. **User overrides**: set via `bro.settings.set()`, persisted (see Persistence)
+3. **The user's for all apps**: `bro.settings.set(k, v, {scope: "all"})` and the panels at All apps, persisted in the shared profile
+4. **The user's for this app**: `bro.settings.set()`, persisted in the app's own file (an app with no id has no such layer)
 
-When a user override exists, it takes priority. When it doesn't, the app override is used. When neither exists, the engine default is used. `bro.settings.reset()` clears user overrides, reverting to app/engine defaults.
+The highest layer that sets a key wins. `bro.settings.reset()` clears this app's own layer; `{scope: "all"}` the profile's, `{scope: "both"}` both.
 
 ## Runtime behavior
 
@@ -424,11 +441,13 @@ Settings changed via `bro.settings.set()` take effect immediately:
 
 ## Persistence
 
-Where user settings are stored depends on the app:
+The shared profile is the engine-global `.bro_settings.json` next to the executable (inside a macOS app bundle, in the user data directory instead).
 
-- An app whose `bro.json` gives it an id keeps its own file, `bro_settings.json` in its config directory (`bro.app.configDir`, [app-api.js](app-api.js)).
-- Any other app shares the engine-global `.bro_settings.json` next to the executable (inside a macOS app bundle, in the user data directory instead).
-- A `bro-headless` run keeps its own file in the temp directory, deleted when it exits, so tests never change what the user set, nor what another run sees.
+- An app whose `bro.json` gives it an id keeps its own layer in its own file, `bro_settings.json` in its config directory (`bro.app.configDir`, [app-api.js](app-api.js)), over that profile.
+- Any other app's user layer is the profile itself.
+- A `bro-headless` run keeps both layers in two files of its own in the temp directory, deleted when it exits, so tests never change what the user set, nor what another run sees.
+
+A write to the profile from an app with a file of its own reads the file first. Values another app has written since are kept, except for the keys this app set or reset. A running app sees another app's change to the profile the next time it starts.
 
 The file uses a flat key-value JSON format:
 
@@ -461,7 +480,9 @@ Its scripts are `system/lib/video-panel.js` (the shell and Display), `video-qual
 - **Hearing**: per-ear compensation drawn as an audiogram, with strength and how much less loud moments get. A hearing test plays pulsed tones per ear and frequency, rising until you hear them. Each threshold is read against ISO 226's threshold of hearing, and the result is how far each one sits from the best. Balance and mono.
 - **Output**: how the limiter catches peaks and what it is doing, output gain, levels and loudness, the output's delay, and what this app allows.
 
-A footer holds Bypass for comparing and the resets, which ask first and can be undone. A part the app has turned off shows as off in this app. Its scripts are `system/lib/audio-panel.js` (the shell and Volume), `audio-eq-tab.js`, `audio-dynamics.js`, `audio-hearing.js` and `audio-output-tab.js`, drawing with `audio-eq.js` and `audio-plots.js` on `panel-controls.js`. Apps extend the dialog by dropping HTML files into `<app-dir>/system/settings/`. The engine scans that directory at startup and the nav auto-populates tabs from whatever it finds, no registration step.
+A footer holds Bypass for comparing and the resets, which ask first and can be undone. A part the app has turned off shows as off in this app.
+
+In an app with a layer of its own, the header's **Changes apply to** switch picks where the panels' changes go: **All apps** (the default) or **Only <app>**. A control whose key this app sets of its own shows a **This app ×** chip; clicking it hands the key back to the all-apps value. Its changes keep going to this app while it sets the key, whatever the switch says. With All apps, a reset forgets the value for this app and for all apps; with Only <app>, only this app's. Its scripts are `system/lib/audio-panel.js` (the shell and Volume), `audio-eq-tab.js`, `audio-dynamics.js`, `audio-hearing.js` and `audio-output-tab.js`, drawing with `audio-eq.js` and `audio-plots.js` on `panel-controls.js`. Apps extend the dialog by dropping HTML files into `<app-dir>/system/settings/`. The engine scans that directory at startup and the nav auto-populates tabs from whatever it finds, no registration step.
 
 See [system-panels.md](system-panels.md) for the full system-panel authoring surface (the `__bro` bridge, panel lifecycle hooks, `<script src>` support). The rest of this section covers just the settings-specific piece: getting a new tab's content region positioned correctly.
 

@@ -101,12 +101,21 @@ static void saveJson(const std::string& path,
     }
 }
 
+// The keys that are each app's own whatever the scope: its window's size and
+// fullscreen, and its action bindings.
+static bool appOnlyKey(const std::string& key) {
+    return key == "graphics.width" || key == "graphics.height" || key == "graphics.fullscreen" ||
+           key.rfind("input.bindings.", 0) == 0;
+}
+
 // ---------------------------------------------------------------------------
 // Construction / loading
 // ---------------------------------------------------------------------------
 
-Settings::Settings(const std::string& persistPath)
+Settings::Settings(const std::string& persistPath, const std::string& sharedPath)
     : persistPath_(persistPath)
+    , sharedPath_(sharedPath)
+    , perApp_(!sharedPath.empty() && sharedPath != persistPath)
 {
     // defaults_ already initialized by struct member initializers
     load();
@@ -145,6 +154,13 @@ void Settings::applyAppOverrides(const GraphicsConfig& gfx, const InputConfig& i
 // ---------------------------------------------------------------------------
 
 void Settings::load() {
+    if (perApp_) {
+        // (An app with no file of its own keeps everything in the profile:
+        // its window and bindings stay out of this app, and its own keys
+        // apply only where the engine defines them, resolveCustom.)
+        for (auto& [key, value] : loadJson(sharedPath_))
+            if (!appOnlyKey(key)) applyToLayer(sharedOverrides_, sharedPresence_, key, value);
+    }
     if (persistPath_.empty()) return;
 
     auto data = loadJson(persistPath_);
@@ -153,36 +169,82 @@ void Settings::load() {
     }
 }
 
+namespace {
+
+std::string bindingText(const ActionBinding& binding) {
+    std::string v;
+    for (size_t i = 0; i < binding.keys.size(); i++) {
+        if (i > 0) v += ",";
+        v += binding.keys[i];
+    }
+    return v;
+}
+
+} // namespace
+
 void Settings::save() {
     if (persistPath_.empty()) return;
 
     std::map<std::string, std::string> data;
     for (auto& key : userPresence_) {
-        data[key] = getString(key);
+        data[key] = valueString(userOverrides_, key);
     }
 
     // Also save action bindings
-    for (auto& binding : userOverrides_.input.actionBindings) {
-        std::string k = "input.bindings." + binding.action;
-        std::string v;
-        for (size_t i = 0; i < binding.keys.size(); i++) {
-            if (i > 0) v += ",";
-            v += binding.keys[i];
-        }
-        data[k] = v;
-    }
+    for (auto& binding : userOverrides_.input.actionBindings)
+        data["input.bindings." + binding.action] = bindingText(binding);
 
     saveJson(persistPath_, data);
+}
+
+void Settings::saveShared() {
+    if (!perApp_) return;
+    // Another app may have written the profile since this one loaded it:
+    // its values stay, but for the keys this app set or forgot.
+    std::map<std::string, std::string> data = loadJson(sharedPath_);
+    for (const auto& key : sharedForgotten_) data.erase(key);
+    for (const auto& key : sharedPresence_) data[key] = valueString(sharedOverrides_, key);
+    saveJson(sharedPath_, data);
+}
+
+bool Settings::shareable(const std::string& key) const {
+    if (appOnlyKey(key)) return false;
+    static const char* kTyped[] = {"graphics.vsync", "graphics.resizable", "graphics.maxFps", "audio.masterVolume",
+                                   "audio.muted", "audio.outputLatencyOffsetMs", "input.scrollSpeed",
+                                   "input.doubleClickThresholdMs", "input.doubleClickDistancePx",
+                                   "appearance.colorScheme"};
+    for (const char* k : kTyped)
+        if (key == k) return true;
+    return defaults_.custom.count(key) != 0;
+}
+
+bool Settings::writesShared(const std::string& key, SettingsScope scope) const {
+    if (!perApp_ || !shareable(key)) return false;
+    if (scope == SettingsScope::Auto) return !userPresence_.count(key) && panelScope_ == SettingsScope::All;
+    return scope == SettingsScope::All;
+}
+
+std::string Settings::scopeOf(const std::string& key) const {
+    if (userPresence_.count(key)) return perApp_ ? "app" : "all";
+    if (sharedPresence_.count(key)) return "all";
+    return "default";
 }
 
 // ---------------------------------------------------------------------------
 // Set user overrides
 // ---------------------------------------------------------------------------
 
-void Settings::setUser(const std::string& key, const std::string& value) {
-    applyToLayer(userOverrides_, userPresence_, key, value);
-    resolve();
-    save();
+void Settings::setUser(const std::string& key, const std::string& value, SettingsScope scope) {
+    if (writesShared(key, scope)) {
+        applyToLayer(sharedOverrides_, sharedPresence_, key, value);
+        sharedForgotten_.erase(key);
+        resolve();
+        saveShared();
+    } else {
+        applyToLayer(userOverrides_, userPresence_, key, value);
+        resolve();
+        save();
+    }
 
     // Extract category from dotted key
     auto dot = key.find('.');
@@ -192,18 +254,18 @@ void Settings::setUser(const std::string& key, const std::string& value) {
     if (changeCallback_) changeCallback_(category, field);
 }
 
-void Settings::setUser(const std::string& key, double value) {
+void Settings::setUser(const std::string& key, double value, SettingsScope scope) {
     char buf[64];
     snprintf(buf, sizeof(buf), "%g", value);
-    setUser(key, std::string(buf));
+    setUser(key, std::string(buf), scope);
 }
 
-void Settings::setUser(const std::string& key, bool value) {
-    setUser(key, std::string(value ? "true" : "false"));
+void Settings::setUser(const std::string& key, bool value, SettingsScope scope) {
+    setUser(key, std::string(value ? "true" : "false"), scope);
 }
 
-void Settings::setUser(const std::string& key, int value) {
-    setUser(key, std::to_string(value));
+void Settings::setUser(const std::string& key, int value, SettingsScope scope) {
+    setUser(key, std::to_string(value), scope);
 }
 
 // ---------------------------------------------------------------------------
@@ -242,13 +304,17 @@ std::string Settings::getString(const std::string& key) const {
     return valueString(resolved_, key);
 }
 
-std::vector<std::pair<std::string, std::string>> Settings::userValues(const std::string& prefix) const {
+std::vector<std::pair<std::string, std::string>> Settings::userValues(const std::string& prefix,
+                                                                      SettingsScope scope) const {
+    const bool shared = perApp_ && scope == SettingsScope::All;
+    const auto& presence = shared ? sharedPresence_ : userPresence_;
+    const auto& data = shared ? sharedOverrides_ : userOverrides_;
     std::vector<std::pair<std::string, std::string>> out;
-    for (const auto& key : userPresence_) {
+    for (const auto& key : presence) {
         const bool under = key == prefix || prefix.empty() ||
                            (key.size() > prefix.size() && key.compare(0, prefix.size(), prefix) == 0 &&
                             key[prefix.size()] == '.');
-        if (under) out.emplace_back(key, valueString(userOverrides_, key));
+        if (under) out.emplace_back(key, valueString(data, key));
     }
     return out;
 }
@@ -302,41 +368,61 @@ std::string Settings::valueString(const SettingsData& d, const std::string& key)
 // Reset
 // ---------------------------------------------------------------------------
 
-void Settings::resetCategory(const std::string& category) {
+std::vector<std::string> Settings::resetLayer(SettingsData& data, std::set<std::string>& presence,
+                                              const std::string& category) {
     std::string prefix = category + ".";
     std::vector<std::string> toRemove;
     // Every key under the category, or the one key it names ("audio.eq.on").
-    for (auto& key : userPresence_) {
+    for (auto& key : presence) {
         if (key == category || key.substr(0, prefix.size()) == prefix) {
             toRemove.push_back(key);
         }
     }
     for (auto& key : toRemove) {
-        userPresence_.erase(key);
+        presence.erase(key);
     }
 
-    if (category == "graphics") userOverrides_.graphics = GraphicsSettings{};
-    else if (category == "audio") userOverrides_.audio = AudioSettings{};
-    else if (category == "appearance") userOverrides_.appearance = AppearanceSettings{};
+    if (category == "graphics") data.graphics = GraphicsSettings{};
+    else if (category == "audio") data.audio = AudioSettings{};
+    else if (category == "appearance") data.appearance = AppearanceSettings{};
     else if (category == "input") {
         // Preserve action bindings when resetting input settings
-        auto bindings = std::move(userOverrides_.input.actionBindings);
-        userOverrides_.input = InputSettings{};
-        userOverrides_.input.actionBindings = std::move(bindings);
+        auto bindings = std::move(data.input.actionBindings);
+        data.input = InputSettings{};
+        data.input.actionBindings = std::move(bindings);
     }
-    for (auto& key : toRemove) userOverrides_.custom.erase(key);
+    for (auto& key : toRemove) data.custom.erase(key);
+    return toRemove;
+}
 
+void Settings::resetCategory(const std::string& category, SettingsScope scope) {
+    const bool app = !perApp_ || scope != SettingsScope::All;
+    const bool shared = perApp_ && (scope == SettingsScope::All || scope == SettingsScope::Both);
+    if (app) resetLayer(userOverrides_, userPresence_, category);
+    if (shared)
+        for (auto& key : resetLayer(sharedOverrides_, sharedPresence_, category)) sharedForgotten_.insert(key);
     resolve();
-    save();
+    if (app) save();
+    if (shared) saveShared();
 
     if (changeCallback_) changeCallback_(category, "*");
 }
 
-void Settings::resetAll() {
-    userPresence_.clear();
-    userOverrides_ = SettingsData{};
+void Settings::resetAll(SettingsScope scope) {
+    const bool app = !perApp_ || scope != SettingsScope::All;
+    const bool shared = perApp_ && (scope == SettingsScope::All || scope == SettingsScope::Both);
+    if (app) {
+        userPresence_.clear();
+        userOverrides_ = SettingsData{};
+        save();
+    }
+    if (shared) {
+        sharedForgotten_.insert(sharedPresence_.begin(), sharedPresence_.end());
+        sharedPresence_.clear();
+        sharedOverrides_ = SettingsData{};
+        saveShared();
+    }
     resolve();
-    save();
 
     if (changeCallback_) changeCallback_("*", "*");
 }
@@ -459,68 +545,78 @@ void Settings::resolve() {
     rebuildKeyToAction();
 }
 
+namespace {
+
+struct LayerView {
+    const SettingsData& data;
+    const std::set<std::string>& presence;
+};
+
+} // namespace
+
+// (Each resolve below walks the layers over the defaults, lowest first:
+// bro.json's, the shared profile, this app's own.)
+
 void Settings::resolveCustom() {
     auto& r = resolved_.custom;
     r = defaults_.custom;
     for (const auto& [k, v] : appOverrides_.custom) r[k] = v;
+    // (The profile's keys only where the engine defines them: an app with no
+    // file of its own keeps its own keys there too.)
+    for (const auto& [k, v] : sharedOverrides_.custom)
+        if (defaults_.custom.count(k)) r[k] = v;
     for (const auto& [k, v] : userOverrides_.custom) r[k] = v;
 }
 
 void Settings::resolveAppearance() {
     auto& r = resolved_.appearance;
     r = defaults_.appearance;
-
-    if (appPresence_.count("appearance.colorScheme"))
-        r.colorScheme = appOverrides_.appearance.colorScheme;
-    if (userPresence_.count("appearance.colorScheme"))
-        r.colorScheme = userOverrides_.appearance.colorScheme;
+    const LayerView layers[] = {{appOverrides_, appPresence_}, {sharedOverrides_, sharedPresence_},
+                                {userOverrides_, userPresence_}};
+    for (const auto& l : layers)
+        if (l.presence.count("appearance.colorScheme")) r.colorScheme = l.data.appearance.colorScheme;
 }
 
 void Settings::resolveGraphics() {
     auto& r = resolved_.graphics;
     r = defaults_.graphics; // start from defaults
-
-    if (appPresence_.count("graphics.width")) r.width = appOverrides_.graphics.width;
-    if (appPresence_.count("graphics.height")) r.height = appOverrides_.graphics.height;
-    if (appPresence_.count("graphics.fullscreen")) r.fullscreen = appOverrides_.graphics.fullscreen;
-    if (appPresence_.count("graphics.vsync")) r.vsync = appOverrides_.graphics.vsync;
-    if (appPresence_.count("graphics.resizable")) r.resizable = appOverrides_.graphics.resizable;
-    if (appPresence_.count("graphics.maxFps")) r.maxFps = appOverrides_.graphics.maxFps;
-
-    if (userPresence_.count("graphics.width")) r.width = userOverrides_.graphics.width;
-    if (userPresence_.count("graphics.height")) r.height = userOverrides_.graphics.height;
-    if (userPresence_.count("graphics.fullscreen")) r.fullscreen = userOverrides_.graphics.fullscreen;
-    if (userPresence_.count("graphics.vsync")) r.vsync = userOverrides_.graphics.vsync;
-    if (userPresence_.count("graphics.resizable")) r.resizable = userOverrides_.graphics.resizable;
-    if (userPresence_.count("graphics.maxFps")) r.maxFps = userOverrides_.graphics.maxFps;
+    const LayerView layers[] = {{appOverrides_, appPresence_}, {sharedOverrides_, sharedPresence_},
+                                {userOverrides_, userPresence_}};
+    for (const auto& l : layers) {
+        const auto& g = l.data.graphics;
+        if (l.presence.count("graphics.width")) r.width = g.width;
+        if (l.presence.count("graphics.height")) r.height = g.height;
+        if (l.presence.count("graphics.fullscreen")) r.fullscreen = g.fullscreen;
+        if (l.presence.count("graphics.vsync")) r.vsync = g.vsync;
+        if (l.presence.count("graphics.resizable")) r.resizable = g.resizable;
+        if (l.presence.count("graphics.maxFps")) r.maxFps = g.maxFps;
+    }
 }
 
 void Settings::resolveAudio() {
     auto& r = resolved_.audio;
     r = defaults_.audio;
-
-    if (appPresence_.count("audio.masterVolume")) r.masterVolume = appOverrides_.audio.masterVolume;
-    if (appPresence_.count("audio.muted")) r.muted = appOverrides_.audio.muted;
-    if (appPresence_.count("audio.outputLatencyOffsetMs"))
-        r.outputLatencyOffsetMs = appOverrides_.audio.outputLatencyOffsetMs;
-
-    if (userPresence_.count("audio.masterVolume")) r.masterVolume = userOverrides_.audio.masterVolume;
-    if (userPresence_.count("audio.muted")) r.muted = userOverrides_.audio.muted;
-    if (userPresence_.count("audio.outputLatencyOffsetMs"))
-        r.outputLatencyOffsetMs = userOverrides_.audio.outputLatencyOffsetMs;
+    const LayerView layers[] = {{appOverrides_, appPresence_}, {sharedOverrides_, sharedPresence_},
+                                {userOverrides_, userPresence_}};
+    for (const auto& l : layers) {
+        const auto& a = l.data.audio;
+        if (l.presence.count("audio.masterVolume")) r.masterVolume = a.masterVolume;
+        if (l.presence.count("audio.muted")) r.muted = a.muted;
+        if (l.presence.count("audio.outputLatencyOffsetMs")) r.outputLatencyOffsetMs = a.outputLatencyOffsetMs;
+    }
 }
 
 void Settings::resolveInput() {
     auto& r = resolved_.input;
     r = defaults_.input;
-
-    if (appPresence_.count("input.scrollSpeed")) r.scrollSpeed = appOverrides_.input.scrollSpeed;
-    if (appPresence_.count("input.doubleClickThresholdMs")) r.doubleClickThresholdMs = appOverrides_.input.doubleClickThresholdMs;
-    if (appPresence_.count("input.doubleClickDistancePx")) r.doubleClickDistancePx = appOverrides_.input.doubleClickDistancePx;
-
-    if (userPresence_.count("input.scrollSpeed")) r.scrollSpeed = userOverrides_.input.scrollSpeed;
-    if (userPresence_.count("input.doubleClickThresholdMs")) r.doubleClickThresholdMs = userOverrides_.input.doubleClickThresholdMs;
-    if (userPresence_.count("input.doubleClickDistancePx")) r.doubleClickDistancePx = userOverrides_.input.doubleClickDistancePx;
+    const LayerView layers[] = {{appOverrides_, appPresence_}, {sharedOverrides_, sharedPresence_},
+                                {userOverrides_, userPresence_}};
+    for (const auto& l : layers) {
+        const auto& in = l.data.input;
+        if (l.presence.count("input.scrollSpeed")) r.scrollSpeed = in.scrollSpeed;
+        if (l.presence.count("input.doubleClickThresholdMs")) r.doubleClickThresholdMs = in.doubleClickThresholdMs;
+        if (l.presence.count("input.doubleClickDistancePx")) r.doubleClickDistancePx = in.doubleClickDistancePx;
+    }
 
     // Merge action bindings: engine defaults < app overrides < user overrides
     r.actionBindings = defaults_.input.actionBindings;

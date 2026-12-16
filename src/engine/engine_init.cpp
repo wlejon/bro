@@ -241,7 +241,7 @@ void Engine::construct(const EngineConfig& config) {
     populateAssetMounts(config, assetMounts_, trustedMountRoots);
 
     // === Settings system ===
-    settings_ = std::make_unique<Settings>(config.settingsPath);
+    settings_ = std::make_unique<Settings>(config.settingsPath, config.sharedSettingsPath);
     settings_->defineEngineAction("system_toggle_perf", {"F8"});
     settings_->defineEngineAction("system_toggle_settings", {});
     // F5 belongs to the edit loop: an app that is not watched for source

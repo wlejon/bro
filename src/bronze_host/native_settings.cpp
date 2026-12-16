@@ -219,7 +219,24 @@ void useGamepadsFor(const std::vector<std::string>& keys) {
     }
 }
 
-void writeSetting(bool isDefault, ev::Value keyV, ev::Value valV) {
+// { scope: 'app' | 'all' | 'auto' | 'both' } (settings.h SettingsScope);
+// anything else is a TypeError.
+engine::SettingsScope scopeFrom(ev::Value opts, engine::SettingsScope fallback, bool resets) {
+    if (!ev::isObject(opts)) return fallback;
+    const ev::Value v = ev::getProperty(opts, "scope");
+    if (ev::isUndefined(v)) return fallback;
+    const std::string s = ev::toUtf8(v);
+    if (s == "app") return engine::SettingsScope::App;
+    if (s == "all") return engine::SettingsScope::All;
+    if (s == "auto" && !resets) return engine::SettingsScope::Auto;
+    if (s == "both" && resets) return engine::SettingsScope::Both;
+    ev::throwTypeError(resets ? "bro.settings: a reset's scope is 'app', 'all' or 'both'"
+                              : "bro.settings: a write's scope is 'app', 'all' or 'auto'");
+    return fallback;
+}
+
+void writeSetting(bool isDefault, ev::Value keyV, ev::Value valV,
+                  engine::SettingsScope scope = engine::SettingsScope::App) {
     ev::Persistent kp(keyV);
     ev::Persistent vp(valV);
     const std::string key = ev::toUtf8(kp.get());
@@ -231,24 +248,24 @@ void writeSetting(bool isDefault, ev::Value keyV, ev::Value valV) {
         if (!s) return;
         const bool b = ev::toBool(vp.get());
         if (isDefault) s->setDefault(key, b);
-        else s->setUser(key, b);
+        else s->setUser(key, b, scope);
     } else if (ev::isNumber(vp.get())) {
         if (!s) return;
         const double d = ev::toDouble(vp.get());
         if (isDefault) s->setDefault(key, d);
-        else s->setUser(key, d);
+        else s->setUser(key, d, scope);
     } else if (ev::isString(vp.get())) {
         const std::string str = ev::toUtf8(vp.get());
         requireSettingAccess(key, str);
         if (!s) return;
         if (isDefault) s->setDefault(key, str);
-        else s->setUser(key, str);
+        else s->setUser(key, str, scope);
     } else {
         const std::string json = stringifyJs(vp.get());
         requireSettingAccess(key, json);
         if (!s) return;
         if (isDefault) s->setDefault(key, json);
-        else s->setUser(key, json);
+        else s->setUser(key, json, scope);
     }
 }
 
@@ -292,14 +309,18 @@ ev::Value settingsGetDefaultsFn(ev::Value /*self*/, std::span<const ev::Value> a
     return ev::createObject();
 }
 
-// getUser(prefix?): {key: value} of what the user set themselves under the
-// prefix (a category, a part of one, or one key), typed as get() types them.
+// getUser(prefix?, {scope}): {key: value} of what the user set themselves
+// under the prefix (a category, a part of one, or one key) in this app's own
+// layer ('app', the default) or the all-apps profile ('all'), typed as get()
+// types them.
 ev::Value settingsGetUserFn(ev::Value /*self*/, std::span<const ev::Value> args) {
     auto* s = store();
     ev::ObjectBuilder o;
     if (!s) return o.build();
     const std::string prefix = (!args.empty() && !ev::isUndefined(args[0])) ? ev::toUtf8(args[0]) : std::string();
-    for (const auto& [key, value] : s->userValues(prefix)) {
+    const auto scope = scopeFrom(args.size() > 1 ? args[1] : ev::undefined(), engine::SettingsScope::App, true);
+    if (scope == engine::SettingsScope::Both) ev::throwTypeError("bro.settings.getUser: scope is 'app' or 'all'");
+    for (const auto& [key, value] : s->userValues(prefix, scope)) {
         ev::Persistent tv(typedFromString(value));
         o.set(key, tv.get());
     }
@@ -307,11 +328,21 @@ ev::Value settingsGetUserFn(ev::Value /*self*/, std::span<const ev::Value> args)
 }
 
 ev::Value settingsSetFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    const auto scope = scopeFrom(args.size() > 2 ? args[2] : ev::undefined(), engine::SettingsScope::App, false);
     writeSetting(false,
                  args.empty() ? ev::undefined() : args[0],
-                 args.size() > 1 ? args[1] : ev::undefined());
+                 args.size() > 1 ? args[1] : ev::undefined(), scope);
     return ev::undefined();
 }
+
+// scopeOf(key): where its value comes from, 'app', 'all' or 'default'.
+ev::Value settingsScopeOfFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    auto* s = store();
+    const std::string key = ev::toUtf8(args.empty() ? ev::undefined() : args[0]);
+    return ev::fromUtf8(s ? s->scopeOf(key) : std::string("default"));
+}
+
+bool settingsPerApp() { auto* s = store(); return s && s->perApp(); }
 
 ev::Value settingsSetDefaultFn(ev::Value /*self*/, std::span<const ev::Value> args) {
     writeSetting(true,
@@ -324,8 +355,9 @@ ev::Value settingsResetFn(ev::Value /*self*/, std::span<const ev::Value> args) {
     auto* s = store();
     if (!s) return ev::undefined();
     const std::string cat = (!args.empty() && !ev::isUndefined(args[0])) ? ev::toUtf8(args[0]) : std::string();
-    if (!cat.empty()) s->resetCategory(cat);
-    else s->resetAll();
+    const auto scope = scopeFrom(args.size() > 1 ? args[1] : ev::undefined(), engine::SettingsScope::App, true);
+    if (!cat.empty()) s->resetCategory(cat, scope);
+    else s->resetAll(scope);
     return ev::undefined();
 }
 
@@ -453,6 +485,8 @@ void installSettingsApi(ev::Value broRoot) {
         .rawFn("set", 2, &settingsSetFn)
         .rawFn("setDefault", 2, &settingsSetDefaultFn)
         .rawFn("reset", 1, &settingsResetFn)
+        .rawFn("scopeOf", 1, &settingsScopeOfFn)
+        .prop<&settingsPerApp>("perApp")
         .rawFn("defineAction", 3, &settingsDefineActionFn)
         .rawFn("rebindAction", 2, &settingsRebindActionFn)
         .rawFn("resetAction", 1, &settingsResetActionFn)

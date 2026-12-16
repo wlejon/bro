@@ -11,6 +11,7 @@
 #include "embed/embed_object_builder.h"
 #include "engine/engine.h"
 #include "engine/inspector.h"
+#include "engine/settings.h"
 #include "engine/splash_status.h"
 #include "render/vulkan_presenter.h"
 #include "scene/scene_renderer.h"
@@ -169,6 +170,26 @@ ev::Value settingsGetSettingsPanels() {
     return arr.build();
 }
 
+// The Preferences panel's scope for its writes ('all' or 'app', settings.h
+// panelScope): what bro.settings.set(k, v, {scope: 'auto'}) follows.
+std::string settingsGetScope() {
+    auto* eng = hostEngine();
+    auto* s = eng ? eng->settings() : nullptr;
+    return s && s->panelScope() == engine::SettingsScope::App ? "app" : "all";
+}
+ev::Value settingsSetScopeFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    auto* eng = hostEngine();
+    if (auto* s = eng ? eng->settings() : nullptr)
+        s->setPanelScope(ev::toUtf8(args.empty() ? ev::undefined() : args[0]) == "app" ? engine::SettingsScope::App
+                                                                                      : engine::SettingsScope::All);
+    return ev::undefined();
+}
+// The running app's name, for "This app" in the panels.
+std::string settingsAppName() {
+    auto* eng = hostEngine();
+    return eng ? eng->appTitle() : std::string();
+}
+
 std::string activePanel() {
     auto* eng = hostEngine();
     return eng ? eng->systemPanels().activePanel() : std::string();
@@ -302,6 +323,9 @@ void installDunderBroApi(ev::Value dunderRoot) {
             .fn<&settingsGetAllPanels>("getAllPanels")
             .fn<&settingsGetSettingsPanels>("getSettingsPanels")
             .fn<&activePanel>("getActivePanel")
+            .fn<&settingsGetScope>("getScope")
+            .rawFn("setScope", 1, &settingsSetScopeFn)
+            .fn<&settingsAppName>("appName")
             .fn<&settingsToggle>("toggle")
             .fn<&settingsIsVisible>("isVisible")
             .fn<&settingsGetViewport>("getViewport");

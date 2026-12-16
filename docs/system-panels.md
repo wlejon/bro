@@ -164,6 +164,8 @@ The preferences-modal chrome, distinct from `bro.settings.*` (the settings *valu
 | `__bro.settingsUI.show(name)` | Switch the active settings tab |
 | `__bro.settingsUI.getAllPanels()` | Every panel with a tab label, any group: `[{name, tabLabel}]` |
 | `__bro.settingsUI.getActivePanel()` | The currently active panel name |
+| `__bro.settingsUI.getScope()` / `setScope(s)` | Where the panels' changes go, `"all"` (every app) or `"app"` (this one over them): what `bro.settings.set(k, v, {scope: "auto"})` follows ([settings.md](settings.md)). The Preferences header's switch |
+| `__bro.settingsUI.appName()` | The running app's title, for the panels' "this app" |
 | `__bro.settingsUI.toggle()` | Open/close the preferences modal |
 | `__bro.settingsUI.isVisible()` | Whether the modal is open |
 | `__bro.settingsUI.getSettingsPanels()` | Panels in the `"settings"` group only: `[{name, label}]`; what `nav.html` builds tabs from |
