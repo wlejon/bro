@@ -23,7 +23,7 @@ Both scans match panels by relative path (`menu.html`, `settings/graphics.html`,
 |---|---|---|---|
 | Menu bar | `system/menu.html` | `MenuBar::visible` | `bro.menu.show()` (app-facing, opt-in; hidden by default) |
 | Perf HUD | `system/perf.html` | overlay toggle | `system_toggle_perf` action (default `F8`): frame/phase timings plus a "Secondary windows" section (one row per live `bro.window.open` window, hidden when there are none) |
-| Preferences modal | `system/nav.html` + `system/settings/{graphics,audio,input}.html` | `SystemPanels::settingsVisible()` | `system_toggle_settings` action, or the `__system.preferences` menu item |
+| Preferences modal | `system/nav.html` + `system/settings/{graphics,audio,input}.html` | `SystemPanels::settingsVisible()` | Ctrl+, (Cmd+, on macOS), the `system_toggle_settings` action, or the `__system.preferences` menu item |
 | Splash screen | `system/splash.html` | `Engine::splash().splashVisible()` | shown automatically at startup if `splash().splashEnabled()`; dismisses itself (see "Background work" below) |
 | Work status | `system/status.html` | `Engine::splash().statusVisible()` | shown by the engine after the splash while the scene's pipelines build; fades out when they are done |
 | DOM inspector | `system/inspector.html` | `Engine::inspector().visible()` | the `__system.inspector` menu item |

@@ -118,8 +118,26 @@ void Engine::handleProgrammaticFocus(dom::Document* doc, dom::Element* oldEl,
     }
 }
 
+// Ctrl+, (Cmd+, on macOS), the platforms' Preferences shortcut: the way into
+// the settings in every app, menu bar or none. A chord, so no game's own keys
+// lose to it (system_toggle_settings is an app's to bind besides).
+static bool isPreferencesChord(int keycode, int mod) {
+#if defined(__APPLE__)
+    const int want = platform::kmod::Gui;
+#else
+    const int want = platform::kmod::Ctrl;
+#endif
+    const int others = (platform::kmod::Ctrl | platform::kmod::Gui | platform::kmod::Alt | platform::kmod::Shift) & ~want;
+    return keycode == platform::kc::Comma && (mod & want) && !(mod & others);
+}
+
 bool Engine::handleGlobalHotkey(int keycode, int mod, bool repeat) {
     if (repeat || !settings_) return false;
+    if (isPreferencesChord(keycode, mod)) {
+        systemPanels_->toggleSettings();
+        uiDirty_ = true;
+        return true;
+    }
     const std::string webKey = sdlKeycodeToWebKey(keycode, mod);
     const std::string action = settings_->getActionForKey(webKey);
     if (action == "system_toggle_perf") {
@@ -208,7 +226,7 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
     if (systemPanels_->settingsVisible()) {
         bool prevented = systemHandleKeyDown(keycode, scancode, mod, repeat);
         if (!prevented && !repeat) {
-            if (keycode == platform::kc::Escape) {
+            if (keycode == platform::kc::Escape || isPreferencesChord(keycode, mod)) {
                 systemPanels_->toggleSettings();
                 uiDirty_ = true;
             } else if (settings_) {

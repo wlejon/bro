@@ -19,7 +19,11 @@ function clickOn(selector) {
 }
 
 bro.settings.reset('audio');
-__bro.settingsUI.toggle();
+// Ctrl+, opens the settings in any app, menu bar or not (Cmd+, on macOS).
+const PREF_MOD = process.platform === 'darwin' ? 0x0400 /* LGUI */ : 0x0040 /* LCTRL */;
+keyDown(',', 0, PREF_MOD);
+keyUp(',', 0, PREF_MOD);
+assert(waitUntil(() => __bro.settingsUI.isVisible()), 'Ctrl+, opens the settings');
 __bro.settingsUI.show(PANEL);
 function has(selector) {
     try { inspectOverlay(PANEL, selector); return true; } catch (e) { return false; }
@@ -63,5 +67,7 @@ bro.audio.output.allow(true);
 clickOn('#footer .abtn:nth-of-type(2)');
 assert(waitUntil(() => (bro.settings.get('audio.eq.bands') || []).length === 0), 'Reset all clears the band');
 
-__bro.settingsUI.toggle();
+keyDown(',', 0, PREF_MOD);
+keyUp(',', 0, PREF_MOD);
+assert(waitUntil(() => !__bro.settingsUI.isVisible()), 'and closes them');
 bro.settings.reset('audio');

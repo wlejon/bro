@@ -277,6 +277,11 @@ void Engine::resetMenuBarDefaults() {
     edit.id = "edit"; edit.label = "Edit";
     MenuBar::Item prefs;
     prefs.id = "__system.preferences"; prefs.label = "Preferences...";
+#if defined(__APPLE__)
+    prefs.accel = "Cmd+,";   // input_keyboard.cpp isPreferencesChord
+#else
+    prefs.accel = "Ctrl+,";
+#endif
     edit.children.push_back(std::move(prefs));
 
     MenuBar::Item view;

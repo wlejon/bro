@@ -381,7 +381,7 @@ It is written automatically on every `bro.settings.set()` or `bro.settings.rebin
 
 ## Preferences modal
 
-The engine ships a standard Preferences dialog reachable via **Edit → Preferences** or however the app rebinds `system_toggle_settings`. It's a modal: backdrop click or **ESC** dismisses it.
+The engine ships a standard Preferences dialog reachable in every app, menu bar or not, with **Ctrl+,** (**Cmd+,** on macOS), and also via **Edit → Preferences** or any key an app binds to `system_toggle_settings` (unbound by default). It's a modal: backdrop click or **ESC** dismisses it.
 
 Default panels are `Graphics`, `Audio`, and `Input`, covering the keys in the tables above. The Audio panel has six tabs over the [audio output](#audio-output) keys: **Volume** (master and group volumes with live meters), **Equalizer** (the tone curve and each group's on a graph over the output's spectrum: drag a node for frequency and gain, wheel for Q or slope, double-click to add a band, with presets), **Headphones** (paste an AutoEq / Equalizer APO correction, crossfeed, width, swap), **Dynamics** (night mode and leveller with what they are doing), **Hearing** (per-ear compensation, mono, balance) and **Output** (limiter mode, output gain, levels, the output's delay and what this app allows). A footer holds Bypass for comparing and the resets. A part the app has turned off shows as off in this app. Its scripts are `system/lib/audio-controls.js`, `audio-eq.js` and `audio-panel.js`. Apps extend the dialog by dropping HTML files into `<app-dir>/system/settings/`. The engine scans that directory at startup and the nav auto-populates tabs from whatever it finds, no registration step.
 
