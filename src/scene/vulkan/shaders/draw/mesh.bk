@@ -84,6 +84,11 @@ pub struct BonePalette {
 
 pub struct Vertex {
     pos: vec3<f32>,
+    // Where the vertex is on its mesh as made (model space, before its skin
+    // and the wind move it): a vertex hook paints by it (a beast's markings,
+    // passed on in v0..v5), the same however it is posed. In a fragment hook,
+    // its world position.
+    rest: vec3<f32>,
     normal: vec3<f32>,
     uv: vec2<f32>,
     color: vec4<f32>,
@@ -249,10 +254,11 @@ pub fn inst_rot(r0: vec4<f32>, r1: vec4<f32>, r2: vec4<f32>) -> mat3f {
 }
 
 pub fn make_vertex_in(model: mat4f, wind_mask: f32, pos: vec3<f32>, normal: vec3<f32>,
-                      uv: vec2<f32>, color: vec4<f32>, tangent: vec4<f32>) -> Vertex {
+                      uv: vec2<f32>, color: vec4<f32>, tangent: vec4<f32>, rest: vec3<f32>) -> Vertex {
     let wp = scene::mul4(model, vec4<f32>(pos, 1.0)).xyz;
     return Vertex {
         pos: pos,
+        rest: rest,
         normal: normal,
         uv: uv,
         color: color,
@@ -366,8 +372,8 @@ pub fn instance_moved(push: Push, inst: Instance, pos: vec3<f32>) -> vec3<f32> {
 
 // An instanced vertex hook's input.
 pub fn make_instance_vertex_in(model: mat4f, wind_mask: f32, pos: vec3<f32>, normal: vec3<f32>,
-                               uv: vec2<f32>, color: vec4<f32>, tangent: vec4<f32>, inst: Instance) -> Vertex {
-    var v = make_vertex_in(model, wind_mask, pos, normal, uv, color, tangent);
+                               uv: vec2<f32>, color: vec4<f32>, tangent: vec4<f32>, inst: Instance, rest: vec3<f32>) -> Vertex {
+    var v = make_vertex_in(model, wind_mask, pos, normal, uv, color, tangent, rest);
     v.vertex_index = inst.vertex;
     v.instance_index = inst.id;
     v.instance_color = inst.color;
@@ -383,6 +389,7 @@ pub fn make_frag_vertex(push: Push, world_pos: vec3<f32>, normal: vec3<f32>, uv:
     let fc = frag_coord();
     return Vertex {
         pos: world_pos,
+        rest: world_pos,
         normal: normal,
         uv: uv,
         color: color,

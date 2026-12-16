@@ -514,7 +514,7 @@ fn hook_instance_moved(push: mesh::Push, v_in: mesh::Vertex, v: mesh::Vertex, in
     let inv_m3 = scene::inv3(m3);
     let wp0 = scene::mul4(push.model, vec4<f32>(in_pos, 1.0)).xyz;
     let pos0 = in_pos + scene::mul3(inv_m3, scene::wind_delta(wp0, in_color.x * push.extra.z));
-    let v_in = mesh::make_vertex_in(push.model, push.extra.z, pos0, in_normal, in_uv, in_color, in_tangent);
+    let v_in = mesh::make_vertex_in(push.model, push.extra.z, pos0, in_normal, in_uv, in_color, in_tangent, in_pos);
     let v = hook::vertex(v_in);
     let world_pos = scene::mul4(push.model, vec4<f32>(v.pos, 1.0));
     let n = normalize(scene::mul3(scene::transpose3(inv_m3), v.normal));
@@ -537,7 +537,7 @@ fn hook_instance_moved(push: mesh::Push, v_in: mesh::Vertex, v: mesh::Vertex, in
     let inv_m3 = scene::inv3(m3);
     let wp0 = scene::mul4(push.model, vec4<f32>(in_pos, 1.0)).xyz;
     let pos = in_pos + scene::mul3(inv_m3, scene::wind_delta(wp0, in_color.x * push.extra.z));
-    let v = mesh::make_vertex_in(push.model, push.extra.z, pos, in_normal, in_uv, in_color, in_tangent);
+    let v = mesh::make_vertex_in(push.model, push.extra.z, pos, in_normal, in_uv, in_color, in_tangent, in_pos);
     let world_pos = scene::mul4(push.model, vec4<f32>(pos, 1.0));
     let n = normalize(scene::mul3(scene::transpose3(inv_m3), in_normal));
     let t = normalize(scene::mul3(m3, in_tangent.xyz));
@@ -555,7 +555,7 @@ fn hook_instance_moved(push: mesh::Push, v_in: mesh::Vertex, v: mesh::Vertex, in
     push: mesh::Push
 ) {
     let inst = mesh::instance_here();
-    let v_in = mesh::make_instance_vertex_in(push.model, push.extra.z, in_pos, in_normal, in_uv, in_color, in_tangent, inst);
+    let v_in = mesh::make_instance_vertex_in(push.model, push.extra.z, in_pos, in_normal, in_uv, in_color, in_tangent, inst, in_pos);
     let v = hook::vertex(v_in);
     let world_pos = scene::mul4(push.model, vec4<f32>(scene::mul3(inst.rot, v.pos) + inst.at, 1.0));
     let m3 = scene::mul_mat3(scene::mat3_from4(push.model), inst.rot);
@@ -575,7 +575,7 @@ fn hook_instance_moved(push: mesh::Push, v_in: mesh::Vertex, v: mesh::Vertex, in
     push: mesh::Push
 ) {
     let inst = mesh::instance_here();
-    let v = mesh::make_instance_vertex_in(push.model, push.extra.z, in_pos, in_normal, in_uv, in_color, in_tangent, inst);
+    let v = mesh::make_instance_vertex_in(push.model, push.extra.z, in_pos, in_normal, in_uv, in_color, in_tangent, inst, in_pos);
     let world_pos = scene::mul4(push.model, vec4<f32>(scene::mul3(inst.rot, in_pos) + inst.at, 1.0));
     let m3 = scene::mul_mat3(scene::mat3_from4(push.model), inst.rot);
     let n = normalize(scene::mul3(scene::transpose3(scene::inv3(m3)), in_normal));
@@ -603,7 +603,7 @@ fn hook_instance_moved(push: mesh::Push, v_in: mesh::Vertex, v: mesh::Vertex, in
     let n_skin = scene::mul3(skin_n, in_normal);
     let wp0 = scene::mul4(push.model, vec4<f32>(p_skin, 1.0)).xyz;
     let pos0 = p_skin + scene::mul3(inv_m3, scene::wind_delta(wp0, in_color.x * push.extra.z));
-    let v_in = mesh::make_vertex_in(push.model, push.extra.z, pos0, n_skin, in_uv, in_color, in_tangent);
+    let v_in = mesh::make_vertex_in(push.model, push.extra.z, pos0, n_skin, in_uv, in_color, in_tangent, in_pos);
     let v = hook::vertex(v_in);
     let world_pos = scene::mul4(push.model, vec4<f32>(v.pos, 1.0));
     let n = normalize(scene::mul3(scene::transpose3(inv_m3), v.normal));
@@ -634,7 +634,7 @@ fn hook_instance_moved(push: mesh::Push, v_in: mesh::Vertex, v: mesh::Vertex, in
     let n_skin = scene::mul3(skin_n, in_normal);
     let wp0 = scene::mul4(push.model, vec4<f32>(p_skin, 1.0)).xyz;
     let pos = p_skin + scene::mul3(inv_m3, scene::wind_delta(wp0, in_color.x * push.extra.z));
-    let v = mesh::make_vertex_in(push.model, push.extra.z, pos, n_skin, in_uv, in_color, in_tangent);
+    let v = mesh::make_vertex_in(push.model, push.extra.z, pos, n_skin, in_uv, in_color, in_tangent, in_pos);
     let world_pos = scene::mul4(push.model, vec4<f32>(pos, 1.0));
     let n = normalize(scene::mul3(scene::transpose3(inv_m3), n_skin));
     let t = normalize(scene::mul3(m3, scene::mul3(skin_n, in_tangent.xyz)));

@@ -837,7 +837,11 @@ class SceneNode {
    * the instance, so a hook may key on it - `fragment` sees it too; (1,1,1,1)
    * on a plain mesh) after skinning and wind (for an InstancedMesh, in
    * mesh-local space before the per-instance transform) so lighting, fog and
-   * shadows follow the displacement; the shadow pass runs `vertex` too. `fragment` is
+   * shadows follow the displacement; the shadow pass runs `vertex` too.
+   * `v.rest` is where the vertex is on its mesh as made, before its skin and
+   * the wind move it: passed on in `v.v0`..`v.v5`, a fragment hook paints by it
+   * finer than the mesh's vertices (a beast's eye ring, a blaze, socks), the
+   * same however it is posed (in `fragment`, `v.rest` is its world position). `fragment` is
    * given `v.color` and `v.uv` as `vertex` left them (a mesh with no colours
    * starts white); whether the colour tints the node is still its own
    * `vertexColors`. A hook
