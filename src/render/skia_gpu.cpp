@@ -182,15 +182,24 @@ SkiaImage::~SkiaImage() {
     }
 }
 
+SkiaGpu::Lock SkiaGpu::lockLive(SkiaGpuLifetime& lifetime, std::unique_lock<std::recursive_mutex>& held) {
+    for (;;) {
+        held = std::unique_lock<std::recursive_mutex>(lifetime.mutex);
+        SkiaGpu* gpu = lifetime.gpu;
+        if (!gpu) return Lock();
+        if (gpu->mutex_.try_lock()) return Lock(*gpu, std::adopt_lock);
+        held.unlock();
+        std::this_thread::yield();
+    }
+}
+
 void SkiaGpu::releaseUploadImage(const std::shared_ptr<SkiaGpuLifetime>& lifetime, sk_sp<SkImage>& image) {
     if (!image) return;
     if (lifetime) {
-        std::lock_guard<std::recursive_mutex> lk(lifetime->mutex);
-        if (lifetime->gpu) {
-            SkiaGpu::Lock lock(*lifetime->gpu);
-            image.reset();
-            return;
-        }
+        std::unique_lock<std::recursive_mutex> held;
+        SkiaGpu::Lock lock = lockLive(*lifetime, held);
+        image.reset();
+        return;
     }
     image.reset();
 }
@@ -198,11 +207,9 @@ void SkiaGpu::releaseUploadImage(const std::shared_ptr<SkiaGpuLifetime>& lifetim
 void LayerSurface::reset() {
     if (image && surface && image->lifetime_) {
         // A GPU surface's last unref reaches the Skia context.
-        std::lock_guard<std::recursive_mutex> lk(image->lifetime_->mutex);
-        if (image->lifetime_->gpu) {
-            SkiaGpu::Lock lock(*image->lifetime_->gpu);
-            surface.reset();
-        }
+        std::unique_lock<std::recursive_mutex> held;
+        SkiaGpu::Lock lock = SkiaGpu::lockLive(*image->lifetime_, held);
+        surface.reset();
     }
     surface.reset();
     image.reset();
@@ -210,6 +217,10 @@ void LayerSurface::reset() {
 
 SkiaGpu::Lock::Lock(SkiaGpu& gpu) : gpu_(&gpu) {
     gpu.mutex_.lock();
+    if (gpu.depth_++ == 0) gpu.owner_.store(std::this_thread::get_id(), std::memory_order_relaxed);
+}
+
+SkiaGpu::Lock::Lock(SkiaGpu& gpu, std::adopt_lock_t) : gpu_(&gpu) {
     if (gpu.depth_++ == 0) gpu.owner_.store(std::this_thread::get_id(), std::memory_order_relaxed);
 }
 

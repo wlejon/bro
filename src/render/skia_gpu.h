@@ -79,9 +79,18 @@ public:
         Lock& operator=(const Lock&) = delete;
 
     private:
+        friend class SkiaGpu;
+        Lock(SkiaGpu& gpu, std::adopt_lock_t);
         SkiaGpu* gpu_ = nullptr;
     };
     [[nodiscard]] Lock lock() { return Lock(*this); }
+    /// The lock of the context `lifetime` names, with `held` holding the
+    /// lifetime's mutex (which keeps the context alive) for as long as the
+    /// lock is kept; an empty lock when the context is gone. Never waits for
+    /// the context's lock with the lifetime's mutex held: a thread that holds
+    /// the context's lock and then drops a surface takes the lifetime's mutex
+    /// next, and the two would wait on each other.
+    [[nodiscard]] static Lock lockLive(SkiaGpuLifetime& lifetime, std::unique_lock<std::recursive_mutex>& held);
     /// Whether the calling thread holds the lock (for assertions).
     bool heldByThisThread() const { return owner_.load(std::memory_order_relaxed) == std::this_thread::get_id(); }
 
