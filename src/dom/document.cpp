@@ -286,12 +286,28 @@ void Document::setMediaColorScheme(const std::string& scheme) {
     rebuildCascadeForMediaChange();
 }
 
-void Document::setMediaReducedMotion(bool reduce) {
-    if (hasMediaContext_ && mediaContext_.reducedMotion == reduce) return;
+void Document::setViewerPrefs(const ViewerPrefs& p) {
+    auto& m = mediaContext_;
+    const bool mediaChanged = !hasMediaContext_ || m.reducedMotion != p.reducedMotion || m.contrast != p.contrast ||
+                              m.forcedColors != p.forcedColors || m.reducedTransparency != p.reducedTransparency;
+    const bool styleChanged = cascade_.userStyle() != p.userStyle;
+    if (!mediaChanged && !styleChanged) return;
     hasMediaContext_ = true;
-    mediaContext_.reducedMotion = reduce;
-    ++mediaGeneration_;
-    rebuildCascadeForMediaChange();
+    m.reducedMotion = p.reducedMotion;
+    m.contrast = p.contrast;
+    m.forcedColors = p.forcedColors;
+    m.reducedTransparency = p.reducedTransparency;
+    cascade_.setUserStyle(p.userStyle);
+    if (mediaChanged) {
+        ++mediaGeneration_;
+        rebuildCascadeForMediaChange();
+    }
+    // Every element's style changes with the user style: re-resolve them all,
+    // as after a new sheet.
+    if (styleChanged) {
+        mediaRebuilt_ = true;
+        markDirty();
+    }
 }
 
 void Document::setMediaResolution(float dppx) {

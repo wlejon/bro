@@ -195,7 +195,7 @@ void Iframes::create(dom::Element* el, const std::string& srcAttr) {
 
     SubDocRef ref = dp->subDoc();
     Engine& engine = engine_;
-    buildSubDocDocument(ref, source, engine.effectiveColorScheme(), engine.reducedMotion(), engine.displayScale(),
+    buildSubDocDocument(ref, source, engine.effectiveColorScheme(), engine.viewerPrefs(), engine.displayScale(),
                         [&engine] { return engine.clock().now(); });
     if (std::string url = engine.appUrlForPath(source.resolvedSrc); !url.empty())
         ref.document->setUrl(url + source.urlSuffix);

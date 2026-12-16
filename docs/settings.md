@@ -277,6 +277,26 @@ bro.settings.setDefault("appearance.colorScheme", "dark");
 bro.settings.set("appearance.colorScheme", "light");
 ```
 
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `appearance.contrast` | text | `"no-preference"` | `more` or `less`: what `@media (prefers-contrast)` answers |
+| `appearance.reduceTransparency` | bool | false | `@media (prefers-reduced-transparency: reduce)` matches |
+| `appearance.forcedColors` | text | `"off"` | Forced colours: a palette replaces every page's (text, painted backgrounds, borders, links, buttons; shadows and gradients go). `dark` (white on black, yellow links), `light` (black on white), `deep` (white on dark grey, cyan links), `warm` (dark grey on cream), or `custom`. `@media (forced-colors: active)` matches, and `(prefers-contrast)` answers `more` for dark and light, `custom` for the others, unless `appearance.contrast` says otherwise. An element with `forced-color-adjust: none` keeps its own colours; pictures, canvases, video and 3D are untouched |
+| `appearance.forcedColors.background`, `.text`, `.link`, `.button`, `.buttonText`, `.highlight` | text | the dark palette | The `custom` palette, as `#rrggbb` |
+
+### Text and reading (`text.*`)
+
+Every page's text as the viewer reads best (`engine/viewer_style.h`, applied by htmlayout's user style to every computed style, in the app's document, its iframes, other windows and the system panels alike). The page does nothing; `getComputedStyle` and layout show the change.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `text.scale` | float | 1 | Absolute font sizes times this (0.5 - 3). Scaled once where set; `em` and `%` sizes compute against the scaled parent; boxes keep their own sizes |
+| `text.minSize` | number | 0 | No text smaller than this many px (0 = no minimum) |
+| `text.font` | text | `""` | A font family put ahead of every page's own (monospace text keeps its own); a font that isn't installed falls through to the page's |
+| `text.lineHeight` | float | 0 | Line height at least this times the text (0 = the page's) |
+| `text.letterSpacing`, `text.wordSpacing` | float | 0 | At least this, in em |
+| `text.paragraphSpacing` | float | 0 | A `<p>`'s bottom margin at least this, in em. WCAG 2.2's text spacing is 1.5, 0.12, 0.16 and 2 |
+
 ### Models (`models.*`)
 
 | Key | Type | Default | Description |
@@ -492,7 +512,7 @@ It is written automatically on every `bro.settings.set()` or `bro.settings.rebin
 
 The engine ships a standard Preferences dialog reachable in every app, menu bar or not, with **Ctrl+,** (**Cmd+,** on macOS; the page's keydown sees the chord first, and an app that cancels it keeps it for its own settings), and also via **Edit → Preferences** or any key an app binds to `system_toggle_settings` (unbound by default). It's a modal: backdrop click or **ESC** dismisses it.
 
-Default panels are `Video`, `Audio`, and `Input`, covering the keys in the tables above. The Video panel has five tabs over the graphics and [video output](#video-output) keys:
+Default panels are `Video`, `Audio`, `Input`, and `Reading`, covering the keys in the tables above. The Video panel has five tabs over the graphics and [video output](#video-output) keys:
 - **Display**: window size (a preset or exact width and height), windowed or fullscreen, resizable, vsync, a frame cap (presets or an exact rate), the background rate, and what the display and GPU offer.
 - **Quality**: a preset (App, Low, Medium, High, Ultra; changing a choice shows Custom), antialiasing, upscaling and sharpening, render resolution, shadows, ambient occlusion, reflections, bounce light, ray tracing, bloom, dither, and the frame budget.
 - **Picture**: a calibration pattern for brightness and contrast, the picture sliders and invert, and colour vision. A colour test shows pairs of shades along each confusion line, with the filters set aside while it runs. The pairs you can't tell apart suggest a correction.
@@ -515,7 +535,13 @@ The Input panel has four tabs over the input and [input assistance](#input-assis
 - **Gamepad**: deadzone, response curve, inverted sticks, swapped sticks, which button confirms, the face-button labels, vibration strength, and each connected pad's sticks as the app reads them.
 - **Controls**: the app's actions with their keys (click a key to rebind it, right-click to remove it, + to add one), each with **Press to toggle**.
 
-Its scripts are `system/lib/input-panel.js` (Keyboard, Mouse, Gamepad) and `input-controls.js`. The Video and Input panels' tab shell is `system/lib/panel-tabs.js`.
+Its scripts are `system/lib/input-panel.js` (Keyboard, Mouse, Gamepad) and `input-controls.js`.
+
+The Reading panel has two tabs over the [text](#text-and-reading-text) and appearance keys:
+- **Text**: size, the smallest text, a font (a list or any installed font), spacing with one button for comfortable spacing, and a sample page.
+- **Colours**: contrast, less transparency, forced colours chosen from swatches of each palette, your own palette's colours, and the sample.
+
+Its script is `system/lib/reading-panel.js`. The Video, Input and Reading panels' tab shell is `system/lib/panel-tabs.js`.
 
 In an app with a layer of its own, the header's **Changes apply to** switch picks where the panels' changes go: **All apps** (the default) or **Only <app>**. A control whose key this app sets of its own shows a **This app ×** chip; clicking it hands the key back to the all-apps value. Its changes keep going to this app while it sets the key, whatever the switch says. With All apps, a reset forgets the value for this app and for all apps; with Only <app>, only this app's. Its scripts are `system/lib/audio-panel.js` (the shell and Volume), `audio-eq-tab.js`, `audio-dynamics.js`, `audio-hearing.js` and `audio-output-tab.js`, drawing with `audio-eq.js` and `audio-plots.js` on `panel-controls.js`. Apps extend the dialog by dropping HTML files into `<app-dir>/system/settings/`. The engine scans that directory at startup and the nav auto-populates tabs from whatever it finds, no registration step.
 

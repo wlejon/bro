@@ -29,6 +29,19 @@ namespace bro::dom {
 class Range;
 class Selection;
 
+// What the viewer asks of every page (Document::setViewerPrefs).
+struct ViewerPrefs {
+    bool reducedMotion = false;
+    std::string contrast = "no-preference";   // more, less, custom
+    bool forcedColors = false;
+    bool reducedTransparency = false;
+    htmlayout::css::UserStyle userStyle;
+    bool operator==(const ViewerPrefs& o) const {
+        return reducedMotion == o.reducedMotion && contrast == o.contrast && forcedColors == o.forcedColors &&
+               reducedTransparency == o.reducedTransparency && userStyle == o.userStyle;
+    }
+};
+
 class Document : public DocumentObservers {
 public:
     Document();
@@ -641,10 +654,12 @@ public:
     // retained sheet and marks the document dirty for restyle.
     void setMediaColorScheme(const std::string& scheme);
 
-    // Whether the viewer asks for less motion, for @media
-    // (prefers-reduced-motion) (graphics.comfort.reduceMotion). Same contract
-    // as setMediaColorScheme.
-    void setMediaReducedMotion(bool reduce);
+    // What the viewer asks of every page (engine/viewer_style.h): the media
+    // features (prefers-reduced-motion, prefers-contrast, forced-colors,
+    // prefers-reduced-transparency) and the adjustments over every computed
+    // style (text size and spacing, a font, forced colours). A change
+    // restyles the whole document.
+    void setViewerPrefs(const ViewerPrefs& prefs);
 
     // Device pixel ratio (dppx) for @media (resolution) and the -webkit-
     // device-pixel-ratio features. Same contract as setMediaViewport.

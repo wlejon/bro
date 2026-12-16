@@ -507,7 +507,7 @@ void WindowHosts::applyChildManifestDefaults(WindowHost& h, const std::string& a
 void WindowHosts::createDoc(WindowHost& h, SubDocSource& source) {
     Engine& engine = engine_;
     SubDocRef ref = h.subDoc();
-    buildSubDocDocument(ref, source, engine.effectiveColorScheme(), engine.reducedMotion(),
+    buildSubDocDocument(ref, source, engine.effectiveColorScheme(), engine.viewerPrefs(),
                         static_cast<float>(h.displayScale), [&engine] { return engine.clock().now(); });
 
     runSubDocScripts(ref, source, &engine, /*isChild=*/true);

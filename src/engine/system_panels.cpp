@@ -262,7 +262,7 @@ void SystemPanels::load(SystemDocument& liveDoc) {
     liveDoc.animations->attach(liveDoc.document.get(), [&engine] { return engine.clock().now(); });
     liveDoc.document->setMediaViewport(vpW, vpH);
     liveDoc.document->setMediaColorScheme(engine.effectiveColorScheme());
-    liveDoc.document->setMediaReducedMotion(engine.reducedMotion());
+    liveDoc.document->setViewerPrefs(engine.viewerPrefs(true));
     liveDoc.document->setMediaResolution(engine.displayScale());
     liveDoc.document->parse(html, authorStyles, kDefaultStyles);
 

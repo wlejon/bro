@@ -187,4 +187,15 @@ textarea {
 .tab:hover { color: #e4e7eb; }
 .tab.on { color: #ffffff; border-bottom-color: #3d8bfd; }
 
+/* Forced colours (Reading > Colours): every background is the canvas and
+   every border the text colour, so state shows by border. */
+@media (forced-colors: active) {
+    .switch { border: 1px solid; }
+    .switch .knob { top: 1px; left: 1px; width: 0; height: 0; border: 6px solid; }
+    .switchbox.on .switch .knob { left: 15px; }
+    .seg .pill.on { border: 1px solid; padding: 1px 9px; }
+    .tab { border-bottom-style: none; padding-bottom: 9px; }
+    .tab.on { border-bottom-style: solid; padding-bottom: 7px; }
+}
+
 canvas { display: block; border-radius: 6px; }

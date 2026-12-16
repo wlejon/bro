@@ -3,6 +3,7 @@
 #include "engine/app_runtime.h"
 #include "engine/audio_output.h"
 #include "engine/video_output.h"
+#include "engine/viewer_style.h"
 #include "engine/audio_timeline.h"
 #include "engine/audio_emitter_manager.h"
 #include "engine/control.h"
@@ -263,6 +264,7 @@ void Engine::construct(const EngineConfig& config) {
     audioOutputPolicy_ = config.manifest.audioOutput;
     defineVideoOutputDefaults(*settings_);
     videoOutputPolicy_ = config.manifest.videoOutput;
+    defineViewerStyleDefaults(*settings_);
     initInputAssist();
 
     // === What the app may do (app_permissions.h) ===
@@ -631,6 +633,9 @@ void Engine::construct(const EngineConfig& config) {
         if (category == "appearance" || category == "*") {
             applyColorScheme();
         }
+        // ("text.scale" and the like, appearance.contrast and forced colours.)
+        if (category == "*" || category.rfind("text", 0) == 0 || category.rfind("appearance", 0) == 0)
+            applyViewerPrefs();
         // Last, so an observer reads the engine's post-change state.
         if (settingsObserver_) settingsObserver_(category, key);
     });
@@ -747,7 +752,7 @@ void Engine::initAppRealm() {
     document_->setMediaViewport(static_cast<float>(contentWidth()),
                                 static_cast<float>(contentHeight()));
     document_->setMediaColorScheme(effectiveColorScheme());
-    document_->setMediaReducedMotion(reducedMotion());
+    document_->setViewerPrefs(viewerPrefs());
     document_->setMediaResolution(deviceScale_.ratio);
     // A linked sheet's relative url()s name files beside the sheet: the
     // cascade rewrites them to the resolved path as it adds the sheet.

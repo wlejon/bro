@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dom/css_transitions.h"
+#include "dom/document.h"
 #include "dom/web_animations.h"
 #include "engine/app_loader.h"
 #include "engine/app_permissions.h"
@@ -123,6 +124,11 @@ public:
     /// The viewer asks for less motion (graphics.comfort.reduceMotion, as the
     /// app's policy lets it apply): @media (prefers-reduced-motion: reduce).
     bool reducedMotion() const;
+    // What the viewer asks of every page (viewer_style.h): media features and
+    // the adjustments to every computed style. `overlay`: for a document drawn
+    // over another (the system panels), whose clear root stays clear.
+    dom::ViewerPrefs viewerPrefs(bool overlay = false) const;
+    void applyViewerPrefs();
     void applyColorScheme();
     void deliverMediaQueryChangesAllRealms();
 

@@ -13,6 +13,7 @@
 #include "engine/title_tooltip.h"  // and titleTooltip_
 #include "engine/frame_presenter.h"
 #include "engine/video_output.h"
+#include "engine/viewer_style.h"
 #include "engine/window_host.h"
 #include "engine/layout_pipeline.h"
 #include "engine/scene_audio_sync.h"
@@ -383,23 +384,38 @@ void Engine::applyVideoSettings() {
             if (host && host->presenter) host->presenter->setPicture(picture);
     scene::setQualityOverride(buildQualityOverride(*settings_, videoOutputPolicy_));
     unfocusedFps_ = backgroundFps(*settings_);
-    // @media (prefers-reduced-motion) in every document.
-    const bool calm = reducedMotion();
-    if (document_) document_->setMediaReducedMotion(calm);
-    if (iframes_)
-        for (auto& doc : iframes_->docs())
-            if (doc && doc->document) doc->document->setMediaReducedMotion(calm);
-    if (systemPanels_)
-        for (auto& doc : systemPanels_->docs())
-            if (doc.document) doc.document->setMediaReducedMotion(calm);
-    if (windowHosts_)
-        for (auto& host : windowHosts_->all())
-            if (host && host->document) host->document->setMediaReducedMotion(calm);
-    uiDirty_ = true;
+    // Reduced motion is part of what every document is told.
+    applyViewerPrefs();
 }
 
 bool Engine::reducedMotion() const {
     return settings_ && bro::engine::reducedMotion(*settings_, videoOutputPolicy_);
+}
+
+dom::ViewerPrefs Engine::viewerPrefs(bool overlay) const {
+    if (!settings_) return {};
+    dom::ViewerPrefs p = readViewerPrefs(*settings_, reducedMotion());
+    p.userStyle.canvasRoot = !overlay;
+    return p;
+}
+
+// What the viewer asks of every page (viewer_style.h), to every document:
+// the app's, its iframes', the system panels' and other windows'.
+void Engine::applyViewerPrefs() {
+    const dom::ViewerPrefs prefs = viewerPrefs();
+    if (document_) document_->setViewerPrefs(prefs);
+    if (iframes_)
+        for (auto& doc : iframes_->docs())
+            if (doc && doc->document) doc->document->setViewerPrefs(prefs);
+    if (systemPanels_) {
+        const dom::ViewerPrefs over = viewerPrefs(true);
+        for (auto& doc : systemPanels_->docs())
+            if (doc.document) doc.document->setViewerPrefs(over);
+    }
+    if (windowHosts_)
+        for (auto& host : windowHosts_->all())
+            if (host && host->document) host->document->setViewerPrefs(prefs);
+    uiDirty_ = true;
 }
 
 void Engine::allowVideoOutput(const VideoOutputPolicy& policy) {

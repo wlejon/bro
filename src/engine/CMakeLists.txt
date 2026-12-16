@@ -68,6 +68,7 @@ add_library(bro_engine STATIC
     action_input.cpp
     input_assist.cpp
     input_assist_engine.cpp
+    viewer_style.cpp
     touch_input.cpp
     gamepad.cpp
     headless_api.cpp
