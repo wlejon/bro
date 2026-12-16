@@ -117,11 +117,11 @@ void SystemPanels::loadDir(const std::string& systemDir) {
 
     scanDir(systemDir, "");
 
-    // Default: prefer "settings/graphics" as initial active, else first found
+    // Default: prefer "settings/video" as initial active, else first found
     for (auto& d : docs_) {
         if (!d.group.empty()) {
             d.active = false;
-            if (activePanel_.empty() || d.name == "settings/graphics") {
+            if (activePanel_.empty() || d.name == "settings/video") {
                 if (!activePanel_.empty()) {
                     for (auto& q : docs_) {
                         if (q.name == activePanel_) q.active = false;
@@ -262,6 +262,7 @@ void SystemPanels::load(SystemDocument& liveDoc) {
     liveDoc.animations->attach(liveDoc.document.get(), [&engine] { return engine.clock().now(); });
     liveDoc.document->setMediaViewport(vpW, vpH);
     liveDoc.document->setMediaColorScheme(engine.effectiveColorScheme());
+    liveDoc.document->setMediaReducedMotion(engine.reducedMotion());
     liveDoc.document->setMediaResolution(engine.displayScale());
     liveDoc.document->parse(html, authorStyles, kDefaultStyles);
 

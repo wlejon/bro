@@ -72,6 +72,7 @@ void installCameraApi(Value broRoot);
 void installBroadcastApi(Value broRoot);
 void installDunderBroApi(Value dunderRoot);
 void installSettingsApi(Value broRoot);
+void installVideoOutputApi(Value broRoot);   // bro.video.output (native_video_output.cpp)
 void installWindowApi(Value broRoot);
 void installNetApi(Value broRoot);
 void installDynamicsApi(Value broRoot);

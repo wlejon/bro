@@ -154,6 +154,7 @@ set(BRO_BRONZE_HOST_SOURCES
     native_window.cpp
     native_window_desktop.cpp
     native_settings.cpp
+    native_video_output.cpp
     native_dunder_bro.cpp
     native_profiler.cpp
     native_server.cpp
@@ -233,6 +234,8 @@ set(BRO_BRONZE_HOST_SOURCES
     native_scene_gizmo.cpp
     native_scene_sdf.cpp
     native_scene_node_anim.cpp
+    native_creature.cpp
+    native_creature_def.cpp
     host_kernel_gpu.cpp
     host_building.cpp
     host_kernel_es_loader.cpp

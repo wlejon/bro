@@ -119,6 +119,9 @@ public:
     render::SkiaGpu* skiaGpu() const { return skiaGpu_.get(); }
     render::VulkanPresenter* vulkanPresenter() const { return vulkanPresenter_.get(); }
     std::string effectiveColorScheme() const;
+    /// The viewer asks for less motion (graphics.comfort.reduceMotion, as the
+    /// app's policy lets it apply): @media (prefers-reduced-motion: reduce).
+    bool reducedMotion() const;
     void applyColorScheme();
     void deliverMediaQueryChangesAllRealms();
 
@@ -441,6 +444,12 @@ public:
     /// Hear one sound group alone (broaudio::SoundGroup's index), or all
     /// again (-1). The Audio panel's solo: it is never saved.
     void soloAudioGroup(int group);
+    /// The video settings (engine/video_output.h: the picture, colour
+    /// vision, the scenes' quality and comfort, the background frame rate)
+    /// onto the presenters and scenes, as far as the app's policy lets them.
+    void applyVideoSettings();
+    const VideoOutputPolicy& videoOutputPolicy() const { return videoOutputPolicy_; }
+    void allowVideoOutput(const VideoOutputPolicy& policy);
     int soloedAudioGroup() const { return audioSoloGroup_; }
     AudioTimeline& audioTimeline();
     const AudioTimeline* existingAudioTimeline() const { return audioTimeline_.get(); }

@@ -87,13 +87,21 @@ void VulkanPresenter::destroyBlendResources() {
 VkPipeline VulkanPresenter::blendPipeline(VkFormat targetFormat) {
     auto it = blendPipelines_.find(targetFormat);
     if (it != blendPipelines_.end()) return it->second;
+    VkPipeline pipeline = createPresentPipeline(targetFormat, "present_overlay_frag", blendPipelineLayout_, true);
+    if (pipeline != VK_NULL_HANDLE) blendPipelines_[targetFormat] = pipeline;
+    return pipeline;
+}
 
+// A full-screen-triangle pipeline of present.bk's onto `targetFormat`: the
+// fragment stage `frag`, premultiplied blending or none.
+VkPipeline VulkanPresenter::createPresentPipeline(VkFormat targetFormat, const char* frag, VkPipelineLayout layout,
+                                                  bool blended) {
     VkDevice device = context_.device();
     VkShaderModule modules[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
     // shaders/present.bk, compiled by brokernel.
     std::string err;
     const KernelShader shaders[2] = {renderKernelShader(RenderKernelSource::Present, "present_quad_vert", &err),
-                                     renderKernelShader(RenderKernelSource::Present, "present_overlay_frag", &err)};
+                                     renderKernelShader(RenderKernelSource::Present, frag, &err)};
     if (!shaders[0] || !shaders[1]) {
         LOG_ERROR("VulkanPresenter: present.bk does not compile: %s", err.c_str());
         return VK_NULL_HANDLE;
@@ -139,7 +147,7 @@ VkPipeline VulkanPresenter::blendPipeline(VkFormat targetFormat) {
     VkPipelineColorBlendAttachmentState blend{};
     blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
                            VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-    blend.blendEnable = VK_TRUE;
+    blend.blendEnable = blended ? VK_TRUE : VK_FALSE;
     blend.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;  // premultiplied
     blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
     blend.colorBlendOp = VK_BLEND_OP_ADD;
@@ -174,17 +182,16 @@ VkPipeline VulkanPresenter::blendPipeline(VkFormat targetFormat) {
     info.pMultisampleState = &multisample;
     info.pColorBlendState = &colorBlend;
     info.pDynamicState = &dynamic;
-    info.layout = blendPipelineLayout_;
+    info.layout = layout;
 
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkResult res = vkCreateGraphicsPipelines(device, context_.pipelineCache(), 1, &info, nullptr, &pipeline);
     vkDestroyShaderModule(device, modules[0], nullptr);
     vkDestroyShaderModule(device, modules[1], nullptr);
     if (res != VK_SUCCESS) {
-        LOG_ERROR("VulkanPresenter: Failed to create blend pipeline (%d)", res);
+        LOG_ERROR("VulkanPresenter: Failed to create the %s pipeline (%d)", frag, res);
         return VK_NULL_HANDLE;
     }
-    blendPipelines_[targetFormat] = pipeline;
     return pipeline;
 }
 

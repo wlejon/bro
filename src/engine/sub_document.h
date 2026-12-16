@@ -49,9 +49,9 @@ SubDocSource loadSubDocSource(const std::string& basePath, const std::string& sr
 
 /// Parse the loaded HTML into a fresh Document whose media context is the
 /// sub-doc's own box, its transitions and animations on `clock` (the engine's
-/// scaled clock).
-void buildSubDocDocument(SubDocRef d, const SubDocSource& src,
-                         const std::string& colorScheme, float resolution, std::function<double()> clock);
+/// scaled clock), and the viewer's colour scheme and motion preference.
+void buildSubDocDocument(SubDocRef d, const SubDocSource& src, const std::string& colorScheme, bool reducedMotion,
+                         float resolution, std::function<double()> clock);
 
 /// Execute scripts for a sub-document.
 void runSubDocScripts(SubDocRef d, const SubDocSource& src, Engine* engine, bool isChild);

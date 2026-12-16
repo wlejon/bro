@@ -235,8 +235,23 @@ void SceneGraph::rebaseOrigins() const {
     }
 }
 
+// A perspective camera's vertical field of view as the viewer has it
+// (quality_override.h's fovScale scales the view's half-width, not the angle).
+float SceneGraph::viewFov(float appFov) {
+    const float s = qualityOverride().fovScale;
+    if (s == 1.0f || !(s > 0.0f)) return appFov;
+    return std::min(3.0f, 2.0f * std::atan(std::tan(0.5f * appFov) * s));
+}
+
 void SceneGraph::applyActiveCamera() {
-    if (!activeCameraId_) return;
+    if (!activeCameraId_) {
+        // (The imperative view, when the viewer's field of view changed.)
+        if (cameraIsPerspective_ && viewFov(cameraBaseFovY_) != cameraFovY_) {
+            cameraFovY_ = viewFov(cameraBaseFovY_);
+            projectionMatrix_ = makePerspective(cameraFovY_, cameraAspect_, cameraNearZ_, cameraFarZ_);
+        }
+        return;
+    }
     rebaseOrigins();
     SceneNode* n = findById(activeCameraId_);
     if (!n || n->type() != SceneNode::Type::Camera) {
@@ -265,8 +280,9 @@ void SceneGraph::applyActiveCamera() {
     cameraFarZ_ = cam->farZ();
     cameraAspect_ = aspect;
     if (cam->perspective()) {
-        cameraFovY_ = cam->fovY();
-        projectionMatrix_ = makePerspective(cam->fovY(), aspect, cam->nearZ(), cam->farZ());
+        cameraBaseFovY_ = cam->fovY();
+        cameraFovY_ = viewFov(cam->fovY());
+        projectionMatrix_ = makePerspective(cameraFovY_, aspect, cam->nearZ(), cam->farZ());
         cameraIsPerspective_ = true;
     } else {
         const float halfH = 0.5f * cam->orthoHeight();
@@ -506,17 +522,17 @@ SceneNode* SceneGraph::findByName(const std::string& name) const {
 void SceneGraph::setCamera(float fovY, float aspect, float nearZ, float farZ,
                            const Vec3& eye, const Vec3& target, const Vec3& up) {
     activeCameraId_ = 0;  // imperative view wins (last camera call wins)
-    projectionMatrix_ = makePerspective(fovY, aspect, nearZ, farZ);
+    projectionMatrix_ = makePerspective(viewFov(fovY), aspect, nearZ, farZ);
     viewMatrix_ = bromath::mlookAt(eye, target, up);
     cameraEye_ = eye;
-    cameraNearZ_ = nearZ; cameraFarZ_ = farZ; cameraFovY_ = fovY; cameraAspect_ = aspect;
+    cameraNearZ_ = nearZ; cameraFarZ_ = farZ; cameraFovY_ = viewFov(fovY); cameraBaseFovY_ = fovY; cameraAspect_ = aspect;
     cameraIsPerspective_ = true;
 }
 
 void SceneGraph::setCameraQuat(float fovY, float aspect, float nearZ, float farZ,
                                const Vec3& eye, const Quat& orientation) {
     activeCameraId_ = 0;  // imperative view wins (last camera call wins)
-    projectionMatrix_ = makePerspective(fovY, aspect, nearZ, farZ);
+    projectionMatrix_ = makePerspective(viewFov(fovY), aspect, nearZ, farZ);
     // View matrix = inverse camera transform. For unit quaternion, inverse = conjugate.
     Quat inv = bromath::qconjugate(orientation);
     viewMatrix_ = bromath::mfromQuat(inv);
@@ -526,7 +542,7 @@ void SceneGraph::setCameraQuat(float fovY, float aspect, float nearZ, float farZ
     viewMatrix_.at(1, 3) = negEye.y;
     viewMatrix_.at(2, 3) = negEye.z;
     cameraEye_ = eye;
-    cameraNearZ_ = nearZ; cameraFarZ_ = farZ; cameraFovY_ = fovY; cameraAspect_ = aspect;
+    cameraNearZ_ = nearZ; cameraFarZ_ = farZ; cameraFovY_ = viewFov(fovY); cameraBaseFovY_ = fovY; cameraAspect_ = aspect;
     cameraIsPerspective_ = true;
 }
 

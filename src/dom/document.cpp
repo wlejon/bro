@@ -286,6 +286,14 @@ void Document::setMediaColorScheme(const std::string& scheme) {
     rebuildCascadeForMediaChange();
 }
 
+void Document::setMediaReducedMotion(bool reduce) {
+    if (hasMediaContext_ && mediaContext_.reducedMotion == reduce) return;
+    hasMediaContext_ = true;
+    mediaContext_.reducedMotion = reduce;
+    ++mediaGeneration_;
+    rebuildCascadeForMediaChange();
+}
+
 void Document::setMediaResolution(float dppx) {
     if (hasMediaContext_ && mediaContext_.resolution == dppx) return;
     hasMediaContext_ = true;

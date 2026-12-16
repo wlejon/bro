@@ -538,6 +538,7 @@ private:
     bool packsRestricted_ = false;
     AudioOutputPolicy audioOutputPolicy_;
     int audioSoloGroup_ = -1;
+    VideoOutputPolicy videoOutputPolicy_;
     std::vector<std::pair<uint64_t, PendingWorkSource>> pendingWorkSources_;
     uint64_t nextPendingWorkSource_ = 1;
     std::vector<std::function<void(double)>> frameCallbacks_;
@@ -753,7 +754,7 @@ private:
 
     double uiFrameIntervalMs_ = 8.0, lastUIRenderMs_ = 0.0, frameCapIntervalMs_ = 0.0;
     bool windowFocused_ = true, pageVisible_ = true;
-    static constexpr double kUnfocusedFps = 30.0;
+    double unfocusedFps_ = 30.0;   // graphics.backgroundFps (0: not held back)
     static constexpr double kGCIntervalMs = 1000.0;
     // Windowed: since when the newest layer set has been drawn at another
     // viewport than the window's (0: it is not), so the frame is held back.

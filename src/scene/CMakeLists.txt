@@ -94,6 +94,7 @@ add_library(bro_scene STATIC
     scene_graph.cpp
     scene_graph_html.cpp
     scene_renderer.cpp
+    quality_override.cpp
     scene_renderer_shadow.cpp
     scene_gpu_mesh_readback.cpp
     kernel_source_scan.cpp
@@ -101,6 +102,12 @@ add_library(bro_scene STATIC
     animation_player.cpp
     animation_player_state_machine.cpp
     animation_player_root_motion.cpp
+    creature/creature_rig.cpp
+    creature/creature_gait.cpp
+    creature/creature_legs.cpp
+    creature/creature_layers.cpp
+    creature/creature_ground.cpp
+    creature/flesh.cpp
     tween.cpp
     clip_player.cpp
     sdf_gpu_tracer.cpp

@@ -2,6 +2,7 @@
 #include "engine/config_loader.h"
 #include "engine/app_runtime.h"
 #include "engine/audio_output.h"
+#include "engine/video_output.h"
 #include "engine/audio_timeline.h"
 #include "engine/audio_emitter_manager.h"
 #include "engine/control.h"
@@ -251,6 +252,8 @@ void Engine::construct(const EngineConfig& config) {
     settings_->applyAppOverrides(config.graphics, config.input);
     defineAudioOutputDefaults(*settings_);
     audioOutputPolicy_ = config.manifest.audioOutput;
+    defineVideoOutputDefaults(*settings_);
+    videoOutputPolicy_ = config.manifest.videoOutput;
 
     // === What the app may do (app_permissions.h) ===
     // Before any realm exists: every check from the first script on reads it.
@@ -604,6 +607,8 @@ void Engine::construct(const EngineConfig& config) {
             if (key == "maxFps" || key == "*")
                 frameCapIntervalMs_ = g.maxFps > 0.0 ? 1000.0 / g.maxFps : 0.0;
         }
+        // ("graphics.picture" and the like: a reset of part of the category.)
+        if (category == "*" || category.rfind("graphics", 0) == 0) applyVideoSettings();
         // ("audio.eq" and the like: a reset of part of the category.)
         if (category == "*" || category.rfind("audio", 0) == 0) applyAudioSettings();
         if (category == "input" || category == "*") {
@@ -618,6 +623,9 @@ void Engine::construct(const EngineConfig& config) {
         // Last, so an observer reads the engine's post-change state.
         if (settingsObserver_) settingsObserver_(category, key);
     });
+
+    // (The viewer's video settings as saved, from the first frame.)
+    applyVideoSettings();
 
     resetMenuBarDefaults();
 
@@ -728,6 +736,7 @@ void Engine::initAppRealm() {
     document_->setMediaViewport(static_cast<float>(contentWidth()),
                                 static_cast<float>(contentHeight()));
     document_->setMediaColorScheme(effectiveColorScheme());
+    document_->setMediaReducedMotion(reducedMotion());
     document_->setMediaResolution(deviceScale_.ratio);
     // A linked sheet's relative url()s name files beside the sheet: the
     // cascade rewrites them to the resolved path as it adds the sheet.

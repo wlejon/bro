@@ -8,6 +8,7 @@
 // config_loader.cpp's; this is everything else.
 
 #include "engine/audio_output_policy.h"
+#include "engine/video_output_policy.h"
 
 #include <string>
 #include <vector>
@@ -62,6 +63,9 @@ struct AppDescriptor {
     /// What of the listener's audio output the app lets apply (`audioOutput`:
     /// false, "exact", "none" or {"dynamics": false}; audio_output_policy.h).
     AudioOutputPolicy audioOutput;
+    /// What of the viewer's video settings the app lets apply (`videoOutput`:
+    /// false, "exact", "none" or {"quality": false}; video_output_policy.h).
+    VideoOutputPolicy videoOutput;
     /// More virtual path prefixes (`mounts`: {"tats": "../../../tats"}): each
     /// name mounted at `/<name>` over its directory, relative to the app's
     /// own (or absolute), like `/lib`. Name -> path as declared.

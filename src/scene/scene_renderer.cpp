@@ -59,12 +59,12 @@ SceneRenderer::SceneRenderer(SceneGraph& graph) : graph_(graph) {
 SceneRenderer::~SceneRenderer() = default;
 
 int SceneRenderer::targetWidth() const {
-    const int w = static_cast<int>(graph_.canvasWidth() * renderScale_ * deviceScale_ + 0.5f);
+    const int w = static_cast<int>(graph_.canvasWidth() * renderScale() * deviceScale_ + 0.5f);
     return w < 1 ? 1 : w;
 }
 
 int SceneRenderer::targetHeight() const {
-    const int h = static_cast<int>(graph_.canvasHeight() * renderScale_ * deviceScale_ + 0.5f);
+    const int h = static_cast<int>(graph_.canvasHeight() * renderScale() * deviceScale_ + 0.5f);
     return h < 1 ? 1 : h;
 }
 
@@ -880,7 +880,7 @@ bool SceneRenderer::hasGpuRayWorld() const {
 }
 
 int SceneRenderer::msaaSamplesInUse() const {
-    return vkBridge_ ? vkBridge_->msaaSamplesFor(msaaSamples_) : 1;
+    return vkBridge_ ? vkBridge_->msaaSamplesFor(msaaSamples()) : 1;
 }
 
 bool SceneRenderer::exportGBufferToBuffers(const GBufferExportOutputs& outs, int& outW, int& outH, std::string* err) {

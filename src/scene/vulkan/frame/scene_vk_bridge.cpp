@@ -242,7 +242,7 @@ bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullSta
     gpu_.sunCover = sunCoverBuffer(renderer);
     frame.lighting = sceneLighting(renderer, gpu_, frame.view);
     writeCameraSet(frame);
-    frame.rtActive = rt_.available() && renderer.debugView() == 0;
+    frame.rtActive = rt_.available() && qualityOverride().rayTracing && renderer.debugView() == 0;
     frame.ssao = renderer.ssaoEnabled();
     frame.ssr = !frame.rtActive && renderer.ssrEnabled() && renderer.ssrIntensity() > 0.0f && renderer.debugView() == 0;
     frame.dof = renderer.depthOfFieldEnabled() && renderer.debugView() == 0;

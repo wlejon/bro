@@ -68,6 +68,29 @@ struct PresentImage {
     explicit operator bool() const { return image != VK_NULL_HANDLE && width > 0 && height > 0; }
 };
 
+/// The viewer's adjustments to the finished frame (engine/video_output.cpp
+/// builds them from the graphics.picture.* settings), applied as it is put
+/// on screen (shaders/present.bk's present_picture_frag), in this order: a
+/// sharpening of the frame's own pixels; `color`, a matrix on linear light
+/// (white balance, saturation, a colour-vision filter); then on the
+/// display's signal the gamma, the contrast about mid grey, the brightness
+/// added, and an inversion.
+struct PictureAdjust {
+    float color[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};  // rows
+    float brightness = 0.0f;   // added to the signal (-0.5 - 0.5)
+    float contrast = 1.0f;     // about mid grey
+    float gamma = 1.0f;        // the signal raised to 1/gamma (above 1 lifts the shadows)
+    float sharpen = 0.0f;      // 0 - 1
+    bool invert = false;
+
+    bool active() const {
+        static constexpr float kIdentity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        for (int i = 0; i < 9; ++i)
+            if (color[i] != kIdentity[i]) return true;
+        return brightness != 0.0f || contrast != 1.0f || gamma != 1.0f || sharpen > 0.0f || invert;
+    }
+};
+
 /// One frame for VulkanPresenter::present, bottom to top: CPU pixels below
 /// (the UI under the first GPU image, or the whole frame), then each GPU
 /// image with the CPU layer above it. CPU layers sit 1:1 at the target's
@@ -169,6 +192,11 @@ public:
     /// carried back to sRGB as it is drawn.
     void setHdr(bool on) { hdr_ = on; }
     bool hdr() const { return hdr_; }
+
+    /// The viewer's picture over every frame from here (the whole window:
+    /// the page, the scenes, the panels); a neutral one costs nothing.
+    void setPicture(const PictureAdjust& p) { picture_ = p; }
+    const PictureAdjust& picture() const { return picture_; }
     /// Give a held readback back unread.
     void dropHeldReadback(uint64_t id);
     /// The last read-back present's queue ticket (0: none). It grows with
@@ -269,6 +297,14 @@ private:
     bool initBlendResources();
     void destroyBlendResources();
     VkPipeline blendPipeline(VkFormat targetFormat);
+    VkPipeline createPresentPipeline(VkFormat targetFormat, const char* frag, VkPipelineLayout layout, bool blended);
+
+    // vulkan_presenter_picture.cpp: recordFrame, through the picture pass
+    // when there is one (the frame drawn into pictureSrc_, then that drawn
+    // onto the target adjusted).
+    bool recordPresented(VkCommandBuffer cmd, const PresentFrame& frame, const Target& target,
+                         VkPipelineStageFlags acquireStages, VkImageLayout& targetLayout);
+    void destroyPictureResources();
     using TextureRing = std::vector<Image>[VulkanFrames::kFramesInFlight];
     Image* slotTexture(TextureRing& ring, size_t index, uint32_t width, uint32_t height, VkFormat format);
     bool uploadLayerTexture(VkCommandBuffer cmd, const PresentPixels& layer, size_t index, const Target& target,
@@ -340,6 +376,12 @@ private:
     VkDescriptorSetLayout blendSetLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout blendPipelineLayout_ = VK_NULL_HANDLE;
     std::map<VkFormat, VkPipeline> blendPipelines_;
+
+    // The picture pass (setPicture).
+    PictureAdjust picture_;
+    Image pictureSrc_;
+    VkPipelineLayout picturePipelineLayout_ = VK_NULL_HANDLE;
+    std::map<VkFormat, VkPipeline> picturePipelines_;
 
 #ifdef __linux__
     std::unique_ptr<VulkanDmabufImporter> dmabufImporter_;

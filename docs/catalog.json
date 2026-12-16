@@ -635,6 +635,10 @@
         {
           "file": "tensor-tape-api.js",
           "desc": "bro.tensor.createTape & Zero-Copy Shared Tensor/Engine Buffers"
+        },
+        {
+          "file": "video-output-api.js",
+          "desc": "it: which parts of the viewer's settings apply here, and what the device"
         }
       ]
     }

@@ -191,14 +191,15 @@ SubDocSource loadSubDocSource(const std::string& basePath, const std::string& sr
     return out;
 }
 
-void buildSubDocDocument(SubDocRef d, const SubDocSource& src,
-                         const std::string& colorScheme, float resolution, std::function<double()> clock) {
+void buildSubDocDocument(SubDocRef d, const SubDocSource& src, const std::string& colorScheme, bool reducedMotion,
+                         float resolution, std::function<double()> clock) {
     d.document = std::make_unique<dom::Document>();
     // Its transitions and animations, on the engine's clock.
     d.animations.attach(d.document.get(), std::move(clock));
     d.document->setBasePath(src.manifest.basePath);
     d.document->setImportMap(src.manifest.importMap);
     d.document->setMediaColorScheme(colorScheme);
+    d.document->setMediaReducedMotion(reducedMotion);
     d.document->setMediaResolution(resolution);
     d.document->setMediaViewport(static_cast<float>(d.boxW), static_cast<float>(d.boxH));
     d.document->parse(src.html, src.authorStyles, kDefaultStyles);

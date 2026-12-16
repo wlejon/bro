@@ -136,6 +136,7 @@ bool VulkanPresenter::isHeadless() const {
 void VulkanPresenter::cleanup() {
     if (context_.device() == VK_NULL_HANDLE) return;
     context_.queue().waitIdle();
+    destroyPictureResources();
     destroyBlendResources();
     destroyVideoPipelines();
     destroyImageNow(offscreen_);
@@ -500,7 +501,7 @@ bool VulkanPresenter::presentToSwapchain(const PresentFrame& frame) {
         return false;
     }
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
-    const bool recorded = recordFrame(cmd, frame, target, kAcquireStages, layout);
+    const bool recorded = recordPresented(cmd, frame, target, kAcquireStages, layout);
     const uint32_t prevRbW = readbackW_, prevRbH = readbackH_;
     const bool prevRbBgra = readbackBgra_;
     const bool capture = recorded && capturePresents_ && swapchain_->readable() && recordReadback(cmd, target, layout);
@@ -567,7 +568,7 @@ bool VulkanPresenter::presentOffscreen(const PresentFrame& frame) {
     // (FRAGMENT).
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     const bool video = std::exchange(videoNext_, false) && !videoFailed_ && w % (hdr_ ? 2 : 4) == 0 && h % 2 == 0;
-    bool recorded = recordFrame(cmd, frame, target,
+    bool recorded = recordPresented(cmd, frame, target,
                                 VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
                                     VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                                 layout);

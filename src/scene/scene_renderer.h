@@ -9,6 +9,7 @@
 #include "render/layer_image.h"
 #include "scene/custom_shader.h"
 #include "scene/exposure.h"
+#include "scene/quality_override.h"
 #include "scene/gbuffer_export_types.h"
 #include "scene/world/atmosphere.h"
 #include "scene/nodes/light_node.h"
@@ -324,7 +325,9 @@ public:
         tiltSaturation_  = saturation;
         tiltContrast_    = contrast;
     }
-    bool tiltShiftEnabled() const { return tiltEnabled_; }
+    // (Each read through the viewer's choices, quality_override.h: what the
+    // app set stays, and comes back when a choice is handed back to it.)
+    bool tiltShiftEnabled() const { return tiltEnabled_ && qualityOverride().lensEffects != 0; }
     float tiltShiftFocusCenter() const { return tiltFocusCenter_; }
     float tiltShiftFocusWidth() const { return tiltFocusWidth_; }
     float tiltShiftFeather() const { return tiltFeather_; }
@@ -338,9 +341,9 @@ public:
         bloomIntensity_ = intensity;
         bloomStrength_  = strength;
     }
-    bool bloomEnabled() const { return bloomEnabled_; }
+    bool bloomEnabled() const { return bloomEnabled_ && qualityOverride().bloom > 0.0f; }
     float bloomThreshold() const { return bloomThreshold_; }
-    float bloomIntensity() const { return bloomIntensity_; }
+    float bloomIntensity() const { return bloomIntensity_ * qualityOverride().bloom; }
     float bloomStrength() const { return bloomStrength_; }
 
     /// Screen-space ambient occlusion. Computed at half-res from the
@@ -371,9 +374,12 @@ public:
     /// 3 rows of R^T (world -> bounce-frame orthonormal rotation).
     void resolveBounceFrame(const std::array<double, 3>& sceneOrigin,
                             double outAnchor[3], float outRT[3][3]) const;
-    float bounceIntensity() const { return bounceIntensity_; }
+    float bounceIntensity() const {
+        const int b = qualityOverride().bounce;
+        return b < 0 ? bounceIntensity_ : b == 0 ? 0.0f : (bounceIntensity_ > 0.0f ? bounceIntensity_ : 1.0f);
+    }
     float bounceVoxel() const { return bounceVoxel_; }
-    bool ssaoEnabled() const { return ssaoEnabled_; }
+    bool ssaoEnabled() const { return QualityOverride::pick(qualityOverride().ssao, ssaoEnabled_ ? 1 : 0) == 1; }
     float ssaoRadius() const { return ssaoRadius_; }
     float ssaoIntensity() const { return ssaoIntensity_; }
     float ssaoBias() const { return ssaoBias_; }
@@ -397,7 +403,7 @@ public:
         ssrEdgeFade_    = edgeFade < 0.0f
                             ? 0.0f : (edgeFade > 0.5f ? 0.5f : edgeFade);
     }
-    bool ssrEnabled() const { return ssrEnabled_; }
+    bool ssrEnabled() const { return QualityOverride::pick(qualityOverride().reflections, ssrEnabled_ ? 1 : 0) == 1; }
     float ssrMaxDistance() const { return ssrMaxDistance_; }
     int ssrSteps() const { return ssrSteps_; }
     float ssrThickness() const { return ssrThickness_; }
@@ -416,7 +422,7 @@ public:
         dofFocusRange_    = focusRange > 0.0f ? focusRange : 5.0f;
         dofMaxBlur_       = maxBlur > 0.0f ? maxBlur : 4.0f;
     }
-    bool depthOfFieldEnabled() const { return dofEnabled_; }
+    bool depthOfFieldEnabled() const { return dofEnabled_ && qualityOverride().lensEffects != 0; }
     float depthOfFieldFocusDistance() const { return dofFocusDistance_; }
     float depthOfFieldFocusRange() const { return dofFocusRange_; }
     float depthOfFieldMaxBlur() const { return dofMaxBlur_; }
@@ -444,14 +450,17 @@ public:
     /// edges in HDR, FXAA additionally smooths shader/specular/post-pass
     /// aliasing on the LDR result; both can be enabled together.
     void setFXAA(bool enabled) { fxaaEnabled_ = enabled; }
-    bool fxaaEnabled() const { return fxaaEnabled_; }
+    bool fxaaEnabled() const {
+        const int aa = qualityOverride().antialiasing;
+        return aa == QualityOverride::AaApp ? fxaaEnabled_ : aa == QualityOverride::AaFxaa;
+    }
 
     /// Dither the tonemapped image as it is written at 8 bits a channel (on
     /// by default): a triangular noise of one level, fixed per pixel, so a
     /// slow gradient (a sky, haze) does not band into plateaus. Off gives
     /// the exact quantised values, for tests that read single pixels.
     void setDither(bool enabled) { ditherEnabled_ = enabled; }
-    bool ditherEnabled() const { return ditherEnabled_; }
+    bool ditherEnabled() const { return QualityOverride::pick(qualityOverride().dither, ditherEnabled_ ? 1 : 0) == 1; }
 
     /// Tonemap for an HDR display instead (set by the engine: Engine::
     /// setHdrOutput): the output is BT.2100 PQ in RGBA16F, SDR white at 203
@@ -467,7 +476,10 @@ public:
     /// frame leaves under it on world tiles, and only its floor when the
     /// frame runs over it.
     void setFrameTargetMs(float ms) { frameTargetMs_ = ms > 0.0f ? ms : 2.78f; }
-    float frameTargetMs() const { return frameTargetMs_; }
+    float frameTargetMs() const {
+        const float v = qualityOverride().frameBudgetMs;
+        return v > 0.0f ? v : frameTargetMs_;
+    }
 
     void setWind(float dirX, float dirY, float dirZ,
                  float strength, float frequency) {
@@ -513,8 +525,14 @@ public:
         shadowPCFTaps_ = (pcfTaps >= 5) ? 5 : (pcfTaps >= 3) ? 3 : 1;
         contactShadowPixels_ = contactPixels > 0.0f ? contactPixels : 0.0f;
     }
-    int shadowPCFTaps() const { return shadowPCFTaps_; }
-    float contactShadowPixels() const { return contactShadowPixels_; }
+    int shadowPCFTaps() const {
+        const int t = qualityOverride().shadowTaps;
+        return t > 0 ? t : shadowPCFTaps_;
+    }
+    float contactShadowPixels() const {
+        const float c = qualityOverride().contactShadows;
+        return c >= 0.0f ? c : contactShadowPixels_;
+    }
 
     void setShowLightIcons(bool on) { showLightIcons_ = on; }
     bool showLightIcons() const { return showLightIcons_; }
@@ -531,7 +549,7 @@ public:
     void setRenderScale(float s) {
         renderScale_ = s < 0.25f ? 0.25f : (s > 2.0f ? 2.0f : s);
     }
-    float renderScale() const { return renderScale_; }
+    float renderScale() const { return std::clamp(renderScale_ * qualityOverride().resolution, 0.25f, 2.0f); }
     /// Device px per CSS px of the display (the engine's render scale, 2 on
     /// Retina); multiplies renderScale in the render-target size.
     void setDeviceScale(float s) { deviceScale_ = s > 0.0f ? s : 1.0f; }
@@ -546,7 +564,15 @@ public:
     /// the device supports for the HDR formats when the targets are
     /// allocated (the stored value is the request, not the clamp).
     void setMSAA(int samples) { msaaSamples_ = samples < 2 ? 0 : samples; }
-    int msaaSamples() const { return msaaSamples_; }
+    int msaaSamples() const {
+        switch (qualityOverride().antialiasing) {
+        case QualityOverride::AaApp: return msaaSamples_;
+        case QualityOverride::AaMsaa2: return 2;
+        case QualityOverride::AaMsaa4: return 4;
+        case QualityOverride::AaMsaa8: return 8;
+        default: return 0;
+        }
+    }
 
     /// Temporal antialiasing (vulkan/post/pass_temporal.h): the scene is
     /// drawn at `scale` (0.5..1) of the target's size a side, through a
@@ -558,9 +584,20 @@ public:
         temporalScale_ = scale < 0.5f ? 0.5f : scale > 1.0f ? 1.0f : scale;
         temporalSharpness_ = sharpness < 0.0f ? 0.0f : sharpness > 1.0f ? 1.0f : sharpness;
     }
-    bool temporalAA() const { return temporalAA_; }
-    float temporalScale() const { return temporalAA_ ? temporalScale_ : 1.0f; }
-    float temporalSharpness() const { return temporalAA_ ? temporalSharpness_ : 0.0f; }
+    bool temporalAA() const {
+        const int aa = qualityOverride().antialiasing;
+        return aa == QualityOverride::AaApp ? temporalAA_ : aa == QualityOverride::AaTemporal;
+    }
+    float temporalScale() const {
+        if (!temporalAA()) return 1.0f;
+        const float s = qualityOverride().temporalScale;
+        return s > 0.0f ? std::clamp(s, 0.5f, 1.0f) : (temporalAA_ ? temporalScale_ : 1.0f);
+    }
+    float temporalSharpness() const {
+        if (!temporalAA()) return 0.0f;
+        const float s = qualityOverride().sharpness;
+        return s >= 0.0f ? std::min(s, 1.0f) : (temporalAA_ ? temporalSharpness_ : 0.3f);
+    }
 
     /// Culling counters from the most recent render3D().
     const CullStats& cullStats() const { return cullStats_; }

@@ -188,6 +188,11 @@ bool parseAppManifest(const std::string& path, AppDescriptor& out, std::string* 
         if (!parseAudioOutputPolicy(*ao, out.audioOutput, why))
             LOG_WARN("%s: %s; every part applies", path.c_str(), why.c_str());
     }
+    if (const JsonValue* vo = root.find("videoOutput")) {
+        std::string why;
+        if (!parseVideoOutputPolicy(*vo, out.videoOutput, why))
+            LOG_WARN("%s: %s; every part applies", path.c_str(), why.c_str());
+    }
 
     if (const JsonValue* mt = root.find("mounts")) {
         if (!mt->isObject()) f.warn("mounts", "an object of {name: directory}");

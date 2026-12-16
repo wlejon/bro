@@ -66,6 +66,7 @@ add_library(bro_render STATIC
     vulkan_swapchain.cpp
     vulkan_presenter.cpp
     vulkan_presenter_blend.cpp
+    vulkan_presenter_picture.cpp
     vulkan_util.cpp
     frame_damage.cpp
     pci_link.cpp

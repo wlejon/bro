@@ -518,7 +518,7 @@ bool parseSplatCamera(Value camVal, int width, int height, std::array<float, 24>
         view = g->viewMatrix();
         if (g->cameraIsPerspective()) {
             proj = flipToVulkanClip(
-                scene::makePerspective(g->cameraFovY(), aspect, g->cameraNearZ(), g->cameraFarZ()));
+                scene::makePerspective(g->viewFovY(), aspect, g->cameraNearZ(), g->cameraFarZ()));
         } else {
             proj = flipToVulkanClip(g->projectionMatrix());
         }

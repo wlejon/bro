@@ -88,7 +88,7 @@ void installBroRoots(engine::Engine& engine) {
                                      "rave", "music", "motion", "mic", "sense", "gesture", "wake", "kws", "listen",
                                      "triposplat", "diffusion", "vision", "diar", "stt", "tts",
                                      "flora", "tensor", "ai", "search", "profiler", "models", "dynamics",
-                                     "wl", "remote", "cas", "camera", "broadcast"}));
+                                     "wl", "remote", "cas", "camera", "broadcast", "video"}));
     ev::Persistent dunderRoot(
         makeRoot({"splash", "viewport", "perf", "bronze", "menu", "settingsUI", "inspector"}));
     ev::Persistent* bro = &broRoot;
@@ -198,6 +198,7 @@ void installBroRoots(engine::Engine& engine) {
     installSettingsObserver(engine);
     installWindowApi(bro->get());
     installSettingsApi(bro->get());
+    installVideoOutputApi(bro->get());
     installDunderBroApi(dunder->get());
     installDynamicsApi(bro->get());
     registerProfilerMainThread();

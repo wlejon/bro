@@ -112,11 +112,11 @@ elements('.card')
 
 ### `inspectOverlay(panelName, selector [, verbose])`
 
-Same output as `inspect()`, but resolves the selector inside a **system panel's** document instead of the app's, the perf HUD, menu bar, preferences modal, splash and inspector each have their own `Document` (see [system-panels.md](system-panels.md)). Panel names are the relative paths the panel scan found, without the extension: `"perf"`, `"menu"`, `"nav"`, `"splash"`, `"inspector"`, `"settings/graphics"`.
+Same output as `inspect()`, but resolves the selector inside a **system panel's** document instead of the app's, the perf HUD, menu bar, preferences modal, splash and inspector each have their own `Document` (see [system-panels.md](system-panels.md)). Panel names are the relative paths the panel scan found, without the extension: `"perf"`, `"menu"`, `"nav"`, `"splash"`, `"inspector"`, `"settings/video"`.
 
 ```js
 inspectOverlay('perf', '#fps')
-inspectOverlay('settings/graphics', '.row', true)
+inspectOverlay('settings/video', '.row', true)
 ```
 
 Throws `TypeError` if no element in that panel matches the selector.
@@ -134,7 +134,7 @@ inspectOverlayTree('nav', 'body', 4)
 Returns an array of the loaded panel names, the values `inspectOverlay` and `inspectOverlayTree` accept.
 
 ```js
-overlayPanels()   // ['menu', 'perf', 'nav', 'settings/graphics', ...]
+overlayPanels()   // ['menu', 'perf', 'nav', 'settings/video', ...]
 ```
 
 ## Usage Patterns

@@ -168,7 +168,7 @@
 
         // A titled block. opts: title, hint, key (its on/off, in the head),
         // toggle (a toggle's opts instead of key), part (the policy part that
-        // turns it off in this app).
+        // turns it off in this app) and offNote (what that note says).
         group: function(parent, opts) {
             var g = el('div', 'group', parent);
             var head = el('div', 'group-head', g);
@@ -182,7 +182,8 @@
             }
             var note = null;
             if (opts.part) {
-                note = el('div', 'note warn', g, 'Off in this app: it keeps its own sound here. Your setting returns in other apps.');
+                note = el('div', 'note warn', g, opts.offNote ||
+                          'Off in this app: it keeps its own sound here. Your setting returns in other apps.');
                 note.style.setProperty('display', 'none');
                 note.setAttribute('data-part', opts.part);
             }

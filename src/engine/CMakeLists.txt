@@ -18,6 +18,7 @@ add_library(bro_engine STATIC
     view_document.cpp
     engine.cpp
     audio_output.cpp
+    video_output.cpp
     audio_timeline.cpp
     audio_materials.cpp
     audio_material_stop.cpp

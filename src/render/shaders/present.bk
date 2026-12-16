@@ -5,6 +5,8 @@
 //                          places it
 //  - present_overlay_frag: the layer's image sampled at that UV, carried from
 //                          the layer's transfer to the target's
+//  - present_picture_frag: the composited frame drawn onto the target with
+//                          the viewer's picture (vulkan_presenter_picture.cpp)
 //
 // Transfers: an SDR layer (the UI, canvases, WebGL, a scene's SDR output) is
 // sRGB with BT.709 primaries; an HDR one (a scene's HDR output, the HDR
@@ -22,6 +24,15 @@ struct PresentPush {
     // a destination past the device's viewport limit (a 23000 px wide canvas
     // box) is invalid.
     uv_rect: vec4<f32>,
+}
+
+// present_picture_frag's (vulkan_presenter_picture.cpp, PictureAdjust).
+struct PicturePush {
+    row0: vec4<f32>,   // the linear-light matrix's rows (w unused)
+    row1: vec4<f32>,
+    row2: vec4<f32>,
+    tone: vec4<f32>,   // brightness, contrast, 1/gamma, sharpen
+    texel: vec4<f32>,  // 1/width, 1/height, PQ target (0/1), invert (0/1)
 }
 
 @binding(0, 0) var overlay: sampler2d<vec4<f32>>;
@@ -95,6 +106,40 @@ fn bt2020_to_bt709(c: vec3<f32>) -> vec3<f32> {
         // Above SDR white is clipped: an SDR target shows HDR's SDR range.
         let lin = clamp(bt2020_to_bt709(pq_decode(c) / kSdrWhiteNits), vec3<f32>(0.0), vec3<f32>(1.0));
         out = linear_to_srgb(lin);
+    }
+    set_frag_output(0, vec4<f32>(out * s.w, s.w));
+}
+
+// The finished frame (the target's own transfer) with the viewer's picture:
+// sharpened against its four neighbours, its linear light through the
+// matrix, then the signal's gamma, contrast about mid grey, brightness and
+// inversion. On a PQ target the same, on light relative to SDR white.
+@fragment fn present_picture_frag(@location(0) uv: vec2<f32>, u: PicturePush) {
+    let s = overlay.sample(uv);
+    let a = max(s.w, 1e-4);
+    var e: vec3<f32> = s.xyz / a;
+    if (u.tone.w > 0.0) {
+        let dx = vec2<f32>(u.texel.x, 0.0);
+        let dy = vec2<f32>(0.0, u.texel.y);
+        let n = (overlay.sample(uv + dx).xyz + overlay.sample(uv - dx).xyz +
+                 overlay.sample(uv + dy).xyz + overlay.sample(uv - dy).xyz) * 0.25 / a;
+        e = max(e + 1.5 * u.tone.w * (e - n), vec3<f32>(0.0));
+    }
+    let pq = u.texel.z > 0.5;
+    var lin: vec3<f32> = srgb_to_linear(clamp(e, vec3<f32>(0.0), vec3<f32>(1.0)));
+    if (pq) {
+        lin = bt2020_to_bt709(pq_decode(e) / kSdrWhiteNits);
+    }
+    lin = max(vec3<f32>(dot(u.row0.xyz, lin), dot(u.row1.xyz, lin), dot(u.row2.xyz, lin)), vec3<f32>(0.0));
+    var v: vec3<f32> = linear_to_srgb(lin);
+    v = pow(max(v, vec3<f32>(0.0)), vec3<f32>(u.tone.z));
+    v = (v - vec3<f32>(0.5)) * u.tone.y + vec3<f32>(0.5) + vec3<f32>(u.tone.x);
+    if (u.texel.w > 0.5) {
+        v = vec3<f32>(1.0) - clamp(v, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    var out: vec3<f32> = clamp(v, vec3<f32>(0.0), vec3<f32>(1.0));
+    if (pq) {
+        out = pq_encode(bt709_to_bt2020(srgb_to_linear(max(v, vec3<f32>(0.0)))) * kSdrWhiteNits);
     }
     set_frag_output(0, vec4<f32>(out * s.w, s.w));
 }

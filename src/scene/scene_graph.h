@@ -348,7 +348,10 @@ public:
     bool cameraIsPerspective() const { return cameraIsPerspective_; }
     float cameraNearZ() const { return cameraNearZ_; }
     float cameraFarZ() const { return cameraFarZ_; }
-    float cameraFovY() const { return cameraFovY_; }
+    /// The vertical field of view as the app set it; viewFovY() as drawn
+    /// (through the viewer's field of view, quality_override.h).
+    float cameraFovY() const { return cameraBaseFovY_; }
+    float viewFovY() const { return cameraFovY_; }
 
     /// Unproject canvas-local pixel coordinates to a world-space ray.
     /// `localX` / `localY` are in pixels relative to the canvas (top-left
@@ -744,8 +747,10 @@ private:
     // the view-frustum corners). Set by every setCamera*() entry point.
     float cameraNearZ_ = 0.1f;
     float cameraFarZ_  = 100.0f;
-    float cameraFovY_  = 1.0f;
+    float cameraFovY_  = 1.0f;       // as drawn: the app's, through the viewer's field of view
+    float cameraBaseFovY_ = 1.0f;    // as the app set it
     float cameraAspect_ = 1.0f;
+    static float viewFov(float appFov);
     bool  cameraIsPerspective_ = true;
     // Orthographic half-extents, kept for the same reason as the intrinsics
     // above: so a projection built through the imperative setCameraOrtho path

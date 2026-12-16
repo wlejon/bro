@@ -268,7 +268,7 @@ The `bro.settings` API is available in headless mode for reading and writing per
 | `inspectTree(selector [, depth])` | Return a tree view of element layout (sizes + positions). Default depth 3. Traverses shadow DOM. |
 | `computedStyle(selector [, property])` | Return a specific computed style value (string), or all styles as a JS object. |
 | `elements(selector)` | Return a summary of all matching elements with sizes and positions. |
-| `inspectOverlay(panel, selector [, verbose])` | Same output as `inspect()`, but resolves `selector` inside a **system panel's** document (`"perf"`, `"menu"`, `"nav"`, `"settings/graphics"`, ...) instead of the app's. Throws if nothing matches. |
+| `inspectOverlay(panel, selector [, verbose])` | Same output as `inspect()`, but resolves `selector` inside a **system panel's** document (`"perf"`, `"menu"`, `"nav"`, `"settings/video"`, ...) instead of the app's. Throws if nothing matches. |
 | `inspectOverlayTree(panel, selector [, depth])` | Same output as `inspectTree()`, rooted at a system panel's element. Default depth 3. |
 | `overlayPanels()` | Array of the loaded system panels' names: the values `inspectOverlay`/`inspectOverlayTree` accept. |
 

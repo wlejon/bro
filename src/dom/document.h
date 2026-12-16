@@ -641,6 +641,11 @@ public:
     // retained sheet and marks the document dirty for restyle.
     void setMediaColorScheme(const std::string& scheme);
 
+    // Whether the viewer asks for less motion, for @media
+    // (prefers-reduced-motion) (graphics.comfort.reduceMotion). Same contract
+    // as setMediaColorScheme.
+    void setMediaReducedMotion(bool reduce);
+
     // Device pixel ratio (dppx) for @media (resolution) and the -webkit-
     // device-pixel-ratio features. Same contract as setMediaViewport.
     void setMediaResolution(float dppx);

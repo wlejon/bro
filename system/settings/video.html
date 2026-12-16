@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Video</title>
+<link rel="stylesheet" href="../lib/panel.css">
+<style>
+.page { display: none; overflow-y: auto; padding-right: 8px; }
+.page.on { display: block; }
+.readout { color: #e4e7eb; }
+.bigtone { font-size: 22px; font-weight: 600; color: #f1f3f5; }
+input[type=text] {
+    background: #23272c;
+    color: #e4e7eb;
+    border: 1px solid #363b42;
+    border-radius: 6px;
+    padding: 3px 6px;
+    font-family: system-ui, sans-serif;
+    font-size: 13px;
+    vertical-align: middle;
+}
+</style>
+</head>
+<body>
+<div id="panel">
+    <div id="tabs" class="tabs"></div>
+    <div id="pages"></div>
+    <div id="footer"></div>
+</div>
+
+<script src="../lib/panel-runtime.js"></script>
+<script src="../lib/panel-controls.js"></script>
+<script src="../lib/video-panel.js"></script>
+<script src="../lib/video-quality.js"></script>
+<script src="../lib/video-picture.js"></script>
+<script src="../lib/video-comfort.js"></script>
+<script src="../lib/video-perf.js"></script>
+<script>VideoPanel.start();</script>
+</body>
+</html>

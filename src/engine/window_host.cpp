@@ -284,6 +284,8 @@ void WindowHosts::createPresenter(WindowHost& h) {
         return;
     }
     presenter->setCapturePresents(Engine::capturePresentsRequested());
+    // (The viewer's picture, as the main window has it: Engine::applyVideoSettings.)
+    if (engine_.vulkanPresenter()) presenter->setPicture(engine_.vulkanPresenter()->picture());
     h.swapchain = std::move(swapchain);
     h.presenter = std::move(presenter);
 }
@@ -505,7 +507,7 @@ void WindowHosts::applyChildManifestDefaults(WindowHost& h, const std::string& a
 void WindowHosts::createDoc(WindowHost& h, SubDocSource& source) {
     Engine& engine = engine_;
     SubDocRef ref = h.subDoc();
-    buildSubDocDocument(ref, source, engine.effectiveColorScheme(),
+    buildSubDocDocument(ref, source, engine.effectiveColorScheme(), engine.reducedMotion(),
                         static_cast<float>(h.displayScale), [&engine] { return engine.clock().now(); });
 
     runSubDocScripts(ref, source, &engine, /*isChild=*/true);

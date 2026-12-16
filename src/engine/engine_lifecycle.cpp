@@ -12,6 +12,8 @@
 #include "engine/overlay.h"  // and overlayMgr_
 #include "engine/title_tooltip.h"  // and titleTooltip_
 #include "engine/frame_presenter.h"
+#include "engine/video_output.h"
+#include "engine/window_host.h"
 #include "engine/layout_pipeline.h"
 #include "engine/scene_audio_sync.h"
 #include "engine/terminal_layers.h"
@@ -370,6 +372,39 @@ void Engine::applyColorScheme() {
     for (auto& host : windowHosts_->all()) {
         if (host && host->document) host->document->setMediaColorScheme(scheme);
     }
+}
+
+void Engine::applyVideoSettings() {
+    if (!settings_) return;
+    const render::PictureAdjust picture = buildPicture(*settings_, videoOutputPolicy_);
+    if (vulkanPresenter_) vulkanPresenter_->setPicture(picture);
+    if (windowHosts_)
+        for (auto& host : windowHosts_->all())
+            if (host && host->presenter) host->presenter->setPicture(picture);
+    scene::setQualityOverride(buildQualityOverride(*settings_, videoOutputPolicy_));
+    unfocusedFps_ = backgroundFps(*settings_);
+    // @media (prefers-reduced-motion) in every document.
+    const bool calm = reducedMotion();
+    if (document_) document_->setMediaReducedMotion(calm);
+    if (iframes_)
+        for (auto& doc : iframes_->docs())
+            if (doc && doc->document) doc->document->setMediaReducedMotion(calm);
+    if (systemPanels_)
+        for (auto& doc : systemPanels_->docs())
+            if (doc.document) doc.document->setMediaReducedMotion(calm);
+    if (windowHosts_)
+        for (auto& host : windowHosts_->all())
+            if (host && host->document) host->document->setMediaReducedMotion(calm);
+    uiDirty_ = true;
+}
+
+bool Engine::reducedMotion() const {
+    return settings_ && bro::engine::reducedMotion(*settings_, videoOutputPolicy_);
+}
+
+void Engine::allowVideoOutput(const VideoOutputPolicy& policy) {
+    videoOutputPolicy_ = policy;
+    applyVideoSettings();
 }
 
 void Engine::deliverMediaQueryChangesAllRealms() {

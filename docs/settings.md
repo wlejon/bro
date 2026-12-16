@@ -95,7 +95,55 @@ let modes = bro.settings.getDisplayModes();
 | `graphics.fullscreen` | bool | false | Fullscreen mode |
 | `graphics.vsync` | bool | true | Vertical sync (FIFO_RELAXED where the surface has it, else FIFO; off is MAILBOX or IMMEDIATE) |
 | `graphics.resizable` | bool | true | Whether the window can be resized |
-| `graphics.maxFps` | number | 0 | Present-rate cap independent of vsync (0 = uncapped). Also settable via the `maxFps` manifest key. The window is always clamped to 30 fps while it lacks input focus, regardless of this value. |
+| `graphics.maxFps` | number | 0 | Present-rate cap independent of vsync (0 = uncapped). Also settable via the `maxFps` manifest key |
+| `graphics.backgroundFps` | number | 30 | The rate a window without input focus is held to (0 = the same as focused) |
+
+#### Video output
+
+The viewer's shaping of everything an app shows, over every app
+(`src/engine/video_output.cpp` holds the keys and their defaults). Four
+**parts**:
+
+- **picture**: a pass in the presenter, as the frame goes to the screen. It changes every pixel: page, canvas, WebGL and 3D. A neutral picture skips the pass entirely and costs nothing.
+- **colorVision**: correction or simulation for a colour-vision weakness, a matrix in the same pass.
+- **quality**: overrides for the 3D renderer's choices. `"app"` leaves the app's own `bro.scene` setting.
+- **comfort**: field of view, lens effects, and less motion.
+
+An app turns parts off with `bro.json`'s `videoOutput` (below) or
+`bro.video.output.allow` ([video-output-api.js](video-output-api.js)).
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `graphics.picture.bypass` | bool | false | Sets the picture aside (colour vision stays), to compare |
+| `graphics.picture.brightness` | float | 0 | Added to the signal (-0.5 - 0.5) |
+| `graphics.picture.contrast` | float | 1 | About mid grey (0.25 - 3) |
+| `graphics.picture.gamma` | float | 1 | 0.4 - 2.5; above 1 lifts the mid-tones |
+| `graphics.picture.saturation` | float | 1 | 0 (grey) - 3 |
+| `graphics.picture.temperature` | float | 0 | -1 (cool) - +1 (warm); the white balance keeps luminance |
+| `graphics.picture.tint` | float | 0 | -1 (green) - +1 (magenta) |
+| `graphics.picture.sharpen` | float | 0 | Edge sharpening (0 - 1) |
+| `graphics.picture.invert` | bool | false | Inverts colours |
+| `graphics.colorVision.mode` | text | `"none"` | `none`, `protan` (red-weak), `deutan` (green-weak), `tritan` (blue-weak) or `mono` (greyscale) |
+| `graphics.colorVision.filter` | text | `"correct"` | `correct` moves the differences that cone misses into ones it sees. `simulate` shows the window as that eye sees it (Machado 2009), for checking an app |
+| `graphics.colorVision.strength` | float | 1 | 0 - 1 |
+| `graphics.quality.antialiasing` | text | `"app"` | `app`, `off`, `fxaa`, `taa` (temporal), `msaa2`, `msaa4` or `msaa8` |
+| `graphics.quality.upscale` | float | 0 | With temporal AA, the fraction of the size drawn before it fills in the rest (0.5 - 1; 0 = the app's) |
+| `graphics.quality.sharpness` | float | -1 | Temporal AA's sharpening (0 - 1; -1 = the app's) |
+| `graphics.quality.resolution` | float | 1 | Render resolution as a multiple of the window (0.25 - 2) |
+| `graphics.quality.shadows` | text | `"app"` | `low` (1 tap, no contact shadows), `medium` (3), `high` (5), `ultra` (5 and contact shadows) |
+| `graphics.quality.ambientOcclusion`, `.reflections`, `.bounce`, `.dither` | text | `"app"` | `app`, `off` or `on` each (SSAO, screen-space reflections, bounce light, dither) |
+| `graphics.quality.rayTracing` | bool | true | Ray tracing where the GPU has it |
+| `graphics.quality.bloom` | float | 1 | Scales the app's bloom (0 - 3; 0 turns it off) |
+| `graphics.quality.frameBudget` | number | 0 | The ms a frame aims for, which sets how much world streaming a frame does (0 = the app's) |
+| `graphics.comfort.fov` | float | 1 | Widens or narrows every perspective camera's field of view (0.5 - 2, on the tangent). `scene.camera`'s fov reads back the app's value |
+| `graphics.comfort.lensEffects` | bool | true | Depth of field and tilt-shift |
+| `graphics.comfort.reduceMotion` | bool | false | Lens effects off, and `@media (prefers-reduced-motion: reduce)` matches in every document |
+
+```js
+bro.settings.set("graphics.colorVision.mode", "deutan");
+bro.settings.set("graphics.quality.antialiasing", "taa");
+bro.settings.set("graphics.quality.upscale", 0.75);
+```
 
 ### Audio (`audio.*`)
 
@@ -366,6 +414,8 @@ Settings changed via `bro.settings.set()` take effect immediately:
 | `graphics.width/height` | Resizes window (windowed mode only) |
 | `graphics.resizable` | Toggles window resizability |
 | `graphics.maxFps` | Changes the present-rate cap |
+| `graphics.backgroundFps` | Changes the unfocused rate |
+| Video output keys | Apply on the next frame |
 | `audio.masterVolume` | Adjusts master gain |
 | `audio.muted` | Mutes/unmutes audio |
 | Audio output keys | Reshape the output on the next frame, gliding rather than clicking |
@@ -396,7 +446,14 @@ It is written automatically on every `bro.settings.set()` or `bro.settings.rebin
 
 The engine ships a standard Preferences dialog reachable in every app, menu bar or not, with **Ctrl+,** (**Cmd+,** on macOS), and also via **Edit → Preferences** or any key an app binds to `system_toggle_settings` (unbound by default). It's a modal: backdrop click or **ESC** dismisses it.
 
-Default panels are `Graphics`, `Audio`, and `Input`, covering the keys in the tables above. The Audio panel has six tabs over the [audio output](#audio-output) keys:
+Default panels are `Video`, `Audio`, and `Input`, covering the keys in the tables above. The Video panel has five tabs over the graphics and [video output](#video-output) keys:
+- **Display**: window size (a preset or exact width and height), windowed or fullscreen, resizable, vsync, a frame cap (presets or an exact rate), the background rate, and what the display and GPU offer.
+- **Quality**: a preset (App, Low, Medium, High, Ultra; changing a choice shows Custom), antialiasing, upscaling and sharpening, render resolution, shadows, ambient occlusion, reflections, bounce light, ray tracing, bloom, dither, and the frame budget.
+- **Picture**: a calibration pattern for brightness and contrast, the picture sliders and invert, and colour vision. A colour test shows pairs of shades along each confusion line, with the filters set aside while it runs. The pairs you can't tell apart suggest a correction.
+- **Comfort**: field of view, lens effects, reduce motion.
+- **Performance**: the frame rate and its history, where a frame's time goes (script, layout, raster, GPU, draw), the perf overlay, and what this app allows.
+
+Its scripts are `system/lib/video-panel.js` (the shell and Display), `video-quality.js`, `video-picture.js`, `video-comfort.js` and `video-perf.js`. The Audio panel has six tabs over the [audio output](#audio-output) keys:
 - **Volume**: master and group volumes with live meters, mute, and solo (one group alone while the panel is open, never saved).
 - **Equalizer**: the tone curve and each group's on a graph over the output's spectrum. Drag a node for frequency and gain, use the wheel for Q or slope, and double-click to add a band. It has presets and copying a curve to another, each undoable.
 - **Headphones**: paste an AutoEq / Equalizer APO correction; crossfeed, width and swap.
@@ -500,6 +557,22 @@ off in this app. The parts are `groups` (group volumes, mutes and equalizers),
 
 An app can change its policy at run time with `bro.audio.output.allow(...)`
 ([audio-output-api.js](audio-output-api.js)).
+
+`videoOutput` does the same for the viewer's [video output](#video-output). Its
+parts are `picture`, `colorVision`, `quality` and `comfort`.
+
+| Value | Parts that apply |
+|-------|------------------|
+| `true` (the default) | All |
+| `false` or `"exact"` | `colorVision` and `comfort` only: the app's own picture and rendering choices exactly, for an app whose look depends on its exact colours |
+| `"none"` | None |
+| `{"quality": false, ...}` | All but those set false |
+
+```json
+{ "videoOutput": { "quality": false } }
+```
+
+At run time: `bro.video.output.allow(...)` ([video-output-api.js](video-output-api.js)).
 
 Additionally, `bro.json` carries **startup-only window-management keys**. These
 configure the window at creation and are *not* settings (no user-override layer,
