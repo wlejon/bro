@@ -76,7 +76,13 @@ bool parseConfig(const std::string& path, EngineConfig& config,
     std::string systemName = getString("system");
     if (!systemName.empty()) config.systemDirName = systemName;
 
-    const bool isProject = !defaultApp.empty() || !libName.empty() || !systemName.empty();
+    // An app pointing upward at a shared lib/system (e.g. "lib": "../../lib")
+    // is a child app inside a project, not a project root itself — only treat
+    // local lib/system or default_app as a project-root manifest.
+    auto isLocalDirRef = [](const std::string& s) {
+        return !s.empty() && s.find("..") == std::string::npos && !std::filesystem::path(s).is_absolute();
+    };
+    const bool isProject = !defaultApp.empty() || isLocalDirRef(libName) || isLocalDirRef(systemName);
     if (outIsProjectManifest) *outIsProjectManifest = isProject;
 
     // An app manifest's identity and desktop keys (engine/app_manifest.h).
