@@ -80,10 +80,33 @@ bool onMainThread() { return !g_mainThreadSet || std::this_thread::get_id() == g
 // stack and off the realm stack.
 std::vector<ev::Realm*> s_entered;
 
-// firstInRealm's record: per realm, the keys asked so far.
-thread_local std::unordered_map<const ev::Realm*, std::unordered_set<const void*>> t_realmKeys;
+// firstInRealm's record: per realm, the keys asked so far. Reached through a
+// plain pointer, null once its owner has gone: bronze destroys a thread's
+// realms from its own thread-exit destructor, which may run after this
+// library's thread-locals are destroyed, and a trivially destructible
+// thread_local is still readable then where the map itself is not.
+using RealmKeys = std::unordered_map<const ev::Realm*, std::unordered_set<const void*>>;
+thread_local RealmKeys* t_realmKeys = nullptr;
+struct RealmKeysOwner {
+    RealmKeys* keys = nullptr;
+    ~RealmKeysOwner() {
+        t_realmKeys = nullptr;
+        delete keys;
+    }
+};
+thread_local RealmKeysOwner t_realmKeysOwner;
 
-void forgetRealmKeys(ev::Realm* realm) { t_realmKeys.erase(realm); }
+RealmKeys& realmKeys() {
+    if (!t_realmKeys) {
+        t_realmKeysOwner.keys = new RealmKeys();
+        t_realmKeys = t_realmKeysOwner.keys;
+    }
+    return *t_realmKeys;
+}
+
+void forgetRealmKeys(ev::Realm* realm) {
+    if (t_realmKeys) t_realmKeys->erase(realm);
+}
 
 std::vector<PerCompartment*>& perCompartmentSlots();  // below
 
@@ -645,7 +668,7 @@ void installJobCompartmentHooks() {
 }
 
 bool firstInRealm(const void* key) {
-    return t_realmKeys[ev::currentRealm()].insert(key).second;
+    return realmKeys()[ev::currentRealm()].insert(key).second;
 }
 
 std::string compartmentLogPrefix() {
