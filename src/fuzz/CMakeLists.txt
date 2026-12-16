@@ -52,3 +52,11 @@ target_link_libraries(bro_fuzz_brolink_wire PRIVATE
     bropty
 )
 target_include_directories(bro_fuzz_brolink_wire PRIVATE ${bro_SOURCE_DIR}/src)
+
+add_executable(bro_fuzz_webgl_tile fuzz_webgl_tile.cpp)
+target_link_libraries(bro_fuzz_webgl_tile PRIVATE
+    bro_webgl
+    bro_tile
+    bro_util
+)
+target_include_directories(bro_fuzz_webgl_tile PRIVATE ${bro_SOURCE_DIR}/src)

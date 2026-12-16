@@ -119,7 +119,7 @@ inline int runStandalone(const char* name, int argc, char** argv,
         if (arg.rfind("--iterations=", 0) == 0) {
             iterations = static_cast<size_t>(std::strtoull(arg.c_str() + 13, nullptr, 10));
         } else if (arg.rfind("--seed=", 0) == 0) {
-            seed = std::strtoull(arg.c_str() + 7, nullptr, 10);
+            seed = std::strtoull(arg.c_str() + 7, nullptr, 0);
         } else if (std::filesystem::is_regular_file(arg)) {
             std::ifstream in(arg, std::ios::binary);
             std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
