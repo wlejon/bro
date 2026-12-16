@@ -667,6 +667,8 @@ void installJobCompartmentHooks() {
     ev::setJobContextHooks(&captureJobContext, &enterJobContext, &leaveJobContext);
 }
 
+bool onPageRealmThread() { return onMainThread(); }
+
 bool firstInRealm(const void* key) {
     return realmKeys()[ev::currentRealm()].insert(key).second;
 }

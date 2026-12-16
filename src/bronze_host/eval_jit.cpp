@@ -190,6 +190,7 @@ bool pageModulesSettled() {
 }
 
 void dropRealmPendingModules(bronze::embed::Realm* realm) {
+    if (!onPageRealmThread()) return;  // the page's modules only
     std::erase_if(s_pagePendingModules, [realm](const PendingModule& m) { return m.realm == realm; });
 }
 

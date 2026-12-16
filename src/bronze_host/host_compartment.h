@@ -279,6 +279,13 @@ private:
 /// on it.
 bool firstInRealm(const void* key);
 
+/// The calling thread is the one the page's realms live on (or none is set
+/// yet). A realm-destroy hook over the page's own state returns early
+/// elsewhere: bronze runs the hooks on the thread of the realm going, which
+/// is a Worker's as it ends, or any thread that ran script as it exits, and
+/// that state is the page thread's alone, unlocked.
+bool onPageRealmThread();
+
 /// The current compartment's name for a log line ("" for the app).
 std::string compartmentLogPrefix();
 

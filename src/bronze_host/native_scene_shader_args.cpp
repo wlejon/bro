@@ -3,6 +3,7 @@
 // own while the page runs, its callback called from a frame once all are in
 // (js/scene.js then sets the module, which takes them built).
 #include "bronze_host/native_scene_internal.h"
+#include "bronze_host/host_compartment.h"
 #include "bronze_host/host_runtime.h"
 #include "engine/engine.h"
 #include "util/page_pump.h"
@@ -146,6 +147,7 @@ void settlePendingShaders(bool waitAll) {
 }
 
 void dropRealm(ev::Realm* realm) {
+    if (!onPageRealmThread()) return;  // pending shaders are the page's realms'
     deadShaderRealms().insert(realm);
     auto& pending = pendingShaders();
     std::erase_if(pending, [realm](const std::shared_ptr<PendingShader>& p) { return p->realm == realm; });

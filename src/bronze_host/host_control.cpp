@@ -648,6 +648,7 @@ void installInboxNamespace(engine::Engine& engine) {
     if (!realmHookInstalled) {
         realmHookInstalled = true;
         ev::addRealmDestroyHook([](ev::Realm* r) {
+            if (!onPageRealmThread()) return;  // the inbox and its callbacks are the page's
             if (g_eval.ownerRealm == r) clearEvalState("realm destroyed");
             if (g_inboxOwnerRealm == r) clearInboxState();
             for (auto it = g_clientCb.begin(); it != g_clientCb.end();) {

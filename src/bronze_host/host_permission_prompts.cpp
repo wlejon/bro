@@ -10,6 +10,7 @@
 #include "bronze_host/host_permission_prompts.h"
 
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_compartment.h"
 #include "engine/app_manifest.h"
 #include "engine/capabilities.h"
 #include "platform/permission_prompts.h"
@@ -41,6 +42,7 @@ PromptState& state() {
 // The listeners' realm is about to go (a reload): stop serving and release
 // its roots while the realm is still alive.
 void forgetRealm(ev::Realm* r) {
+    if (!onPageRealmThread()) return;  // the prompt server is the page's
     PromptState& s = state();
     if (!r || s.realm != r) return;
     s.server.stop();

@@ -9,6 +9,7 @@
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_class.h"
+#include "bronze_host/host_compartment.h"
 #include "bronze_host/host_runtime.h"
 
 #include "engine/app_permissions.h"
@@ -367,6 +368,7 @@ void installCtlNamespace(engine::Engine& engine) {
     if (!realmHook) {
         realmHook = true;
         ev::addRealmDestroyHook([](ev::Realm* r) {
+            if (!onPageRealmThread()) return;  // bro.ctl and its callbacks are the page's
             if (g_ctlOwnerRealm == r) clearCtlState();
             for (auto it = g_ctlCb.begin(); it != g_ctlCb.end();) {
                 if (it->second.realm == r) {
