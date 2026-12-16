@@ -430,6 +430,25 @@ std::string kernelSourceForCompute(std::string_view source) {
             // closing parenthesis to find.
             out += "0.0 * (";
             i = open + 1;
+        } else if (open < n && source[open] == '(' && word == "sample" && i > 0 && source[i - 1] == '.') {
+            // `t.sample(a)` -> `t.sample_lod(a, 0.0)`: the texture at its
+            // finest, its arguments rewritten too.
+            int depth = 1;
+            size_t close = open + 1;
+            while (close < n && depth > 0) {
+                if (source[close] == '(') ++depth;
+                if (source[close] == ')') --depth;
+                if (depth > 0) ++close;
+            }
+            if (close >= n) {
+                out.append(word);
+                i = j;
+                continue;
+            }
+            out += "sample_lod(";
+            out += kernelSourceForCompute(source.substr(open + 1, close - open - 1));
+            out += ", 0.0)";
+            i = close + 1;
         } else if (call && (word == "front_facing" || word == "frag_coord") && after(open + 1) < n &&
                    source[after(open + 1)] == ')') {
             out += word == "front_facing" ? "true" : "vec4<f32>(0.0, 0.0, 0.5, 1.0)";

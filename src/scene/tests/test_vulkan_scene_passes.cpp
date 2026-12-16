@@ -167,6 +167,8 @@ int main() {
                 assert(baked.bakesFragmentColor);
                 assert(scene::kernelSourceForCompute("let a = dpdx(p).x; // dpdx(q)\nlet b = my_dpdx(p);") ==
                        "let a = 0.0 * (p).x; // dpdx(q)\nlet b = my_dpdx(p);");
+                assert(scene::kernelSourceForCompute("let c = t.sample(s, f(dpdx(u), 2.0)).x;") ==
+                       "let c = t.sample_lod(s, f(0.0 * (u), 2.0), 0.0).x;");
             }
 
             KernelMeshHook bad;
