@@ -803,9 +803,17 @@ fn rt_bake_hook_main(push: mesh::Push) {
 }
 )";
         brokernel::Compiler compiler;
-        registerCommonModules(compiler, in.modules);
+        // (A fragment run in a compute pass: the hook's and its modules'
+        // derivatives and the like stood in for.)
+        KernelHookModules modules = in.modules;
+        std::string hook = rewriteDiscard ? rewriteDiscardForCompute(expanded->hook) : expanded->hook;
+        if (evalFrag) {
+            for (auto& [mn, ms] : modules) ms = kernelSourceForCompute(ms);
+            hook = kernelSourceForCompute(hook);
+        }
+        registerCommonModules(compiler, modules);
         registerMeshHookModules(compiler);
-        compiler.register_module("hook", rewriteDiscard ? rewriteDiscardForCompute(expanded->hook) : expanded->hook);
+        compiler.register_module("hook", hook);
 
         brokernel::CompileOptions copts;
         copts.entry_name = "rt_bake_hook_main";
@@ -840,6 +848,10 @@ fn rt_bake_hook_main(push: mesh::Push) {
             result.usesVoxelCarve = hasDiscard && usesVoxelCarve;
             ok = true;
         } else if (expanded->hasVertex) {
+            // (Rays then see the mesh's vertex colour as its colour, which a
+            // hook's vertices often hold codes in: say why.)
+            LOG_WARN("rt hook bake: '%s' fragment not baked, rays see its vertex colour: %s", file.c_str(),
+                     fragErr.c_str());
             ok = buildStage(false, result.stage, err);
             result.bakesFragmentColor = false;
             result.usesVoxelCarve = hasDiscard && usesVoxelCarve;

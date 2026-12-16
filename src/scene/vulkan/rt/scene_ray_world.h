@@ -159,6 +159,7 @@ private:
         uint32_t triOffset = 0;
         uint32_t triCount = 0;
         uint64_t lastUsedFrame = 0;
+        uint64_t bakedFrame = 0;   // a hook's: the frame it was last baked
         uint64_t bakedChangeGen = 0;
         uint64_t bakedEditGen = 0;
         bool bakedFragColor = false;
@@ -280,6 +281,11 @@ private:
     bool bakeSkinFailed_ = false;
     bool emitInstFailed_ = false;
     bool hookLayoutFailed_ = false;
+    // Colour-only hook bakes are paid for from a credit of this many vertices
+    // a frame (updateCustomHookBlas); the frame it was last given in.
+    static constexpr int64_t kRebakeVertsPerFrame = 65536;
+    uint64_t rebakeFrame_ = ~0ull;
+    int64_t rebakeCredit_ = 0;
     bool queryPipeFailed_ = false;
     bool tensorQueryPipeFailed_ = false;
     uint64_t frameSerial_ = 0;

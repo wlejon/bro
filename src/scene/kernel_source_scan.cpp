@@ -3,6 +3,7 @@
 
 #include "scene/kernel_source_scan.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <mutex>
 #include <unordered_map>
@@ -384,6 +385,61 @@ KernelVertexScan scanKernelVertex(const std::string& source) {
     if (seen.size() >= 512) seen.clear();      // edits under hot reload are new sources
     seen.emplace(source, scan);
     return scan;
+}
+
+std::string kernelSourceForCompute(std::string_view source) {
+    std::string out;
+    out.reserve(source.size() + 64);
+    size_t i = 0;
+    const size_t n = source.size();
+    // The next non-space after `j`.
+    auto after = [&](size_t j) {
+        while (j < n && (source[j] == ' ' || source[j] == '\t' || source[j] == '\r' || source[j] == '\n')) ++j;
+        return j;
+    };
+    while (i < n) {
+        const char c = source[i];
+        if (c == '/' && i + 1 < n && (source[i + 1] == '/' || source[i + 1] == '*')) {
+            const size_t end = source[i + 1] == '/' ? source.find('\n', i) : source.find("*/", i + 2);
+            const size_t stop = end == std::string_view::npos ? n : (source[i + 1] == '/' ? end : end + 2);
+            out.append(source, i, stop - i);
+            i = stop;
+            continue;
+        }
+        if (c == '"') {
+            size_t j = i + 1;
+            while (j < n && source[j] != '"' && source[j] != '\n') j += source[j] == '\\' ? 2 : 1;
+            j = std::min(n, j + 1);
+            out.append(source, i, j - i);
+            i = j;
+            continue;
+        }
+        if (!identStart(c) || (i > 0 && identChar(source[i - 1]))) {
+            out.push_back(c);
+            ++i;
+            continue;
+        }
+        size_t j = i;
+        while (j < n && identChar(source[j])) ++j;
+        const std::string_view word = source.substr(i, j - i);
+        const bool member = i > 0 && (source[i - 1] == '.' || source[i - 1] == ':');
+        const size_t open = after(j);
+        const bool call = !member && open < n && source[open] == '(';
+        if (call && (word == "dpdx" || word == "dpdy" || word == "fwidth")) {
+            // `dpdx(e)` -> `0.0 * (e)`: of the argument's type, and no
+            // closing parenthesis to find.
+            out += "0.0 * (";
+            i = open + 1;
+        } else if (call && (word == "front_facing" || word == "frag_coord") && after(open + 1) < n &&
+                   source[after(open + 1)] == ')') {
+            out += word == "front_facing" ? "true" : "vec4<f32>(0.0, 0.0, 0.5, 1.0)";
+            i = after(open + 1) + 1;
+        } else {
+            out.append(word);
+            i = j;
+        }
+    }
+    return out;
 }
 
 }  // namespace bro::scene

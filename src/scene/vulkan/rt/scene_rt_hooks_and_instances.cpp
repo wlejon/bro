@@ -247,7 +247,11 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
     outFlags = {};
     if (!draw.custom || !draw.customSet || !ensureHookBakeLayout(frame.gpu)) return nullptr;
     if (!draw.vertices || !draw.indices || draw.vertexCount == 0 || draw.indexCount < 3) return nullptr;
-    if (draw.vertexCount > 131072u) return nullptr;
+    // (No cap a game's gathered meshes meet: one left unbaked is traced with
+    // its raw vertex colour as its base colour, and a hook's vertex colour is
+    // often codes, not a colour: a room's brass came back magenta in its
+    // reflections.)
+    if (draw.vertexCount > (1u << 22)) return nullptr;
 
     SceneGpu& gpu = frame.gpu;
     const CustomShaderState& cs = *draw.custom;
@@ -292,7 +296,20 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
     const bool stillReuse = !geomChanged && node.hookStill() && !cs.mentions("camera") &&
                             !cs.mentions("world_pos") && entry.bakedChangeGen == node.contentGeneration() &&
                             entry.bakedEditGen == node.editGeneration();
-    if (stillReuse) {
+    // A hook that leaves its vertices where they are, baked again only for
+    // its colour, shares a budget of vertices a frame with the others: a
+    // room's gathered meshes, hundreds of thousands of vertices, take turns,
+    // their rays seeing a colour a few frames old (never more than 16), not
+    // all of them baked every frame.
+    if (rebakeFrame_ != frameIndex) {
+        rebakeFrame_ = frameIndex;
+        rebakeCredit_ = std::min<int64_t>(rebakeCredit_ + kRebakeVertsPerFrame, 4 * kRebakeVertsPerFrame);
+    }
+    const bool colourOnly = !geomChanged && !cs.hasVertexPos;
+    const bool waits = colourOnly && !stillReuse && rebakeCredit_ < static_cast<int64_t>(draw.vertexCount) &&
+                       frameIndex - entry.bakedFrame < 16u;
+    if (colourOnly && !stillReuse && !waits) rebakeCredit_ -= draw.vertexCount;
+    if (stillReuse || waits) {
         entry.lastUsedFrame = frameIndex;
         outFlags.bakedFragColor = entry.bakedFragColor;
         outFlags.hookCutout = entry.bakedHookCutout;
@@ -419,6 +436,7 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
     barrierAsScratch(cmd);
 
     entry.lastUsedFrame = frameIndex;
+    entry.bakedFrame = frameIndex;
     entry.bakedChangeGen = node.contentGeneration();
     entry.bakedEditGen = node.editGeneration();
     entry.bakedFragColor = hp.bakesFragmentColor;

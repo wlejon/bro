@@ -148,6 +148,27 @@ int main() {
                 assert(!scene::kernelFnReadsField(src, "missing", "height"));
             }
 
+            // A fragment that reads derivatives, in itself or in a module it
+            // imports, is baked for rays with its colour (the derivatives zero),
+            // not left to its vertex colour.
+            {
+                const std::string grain =
+                    "module grain;\n"
+                    "pub fn fine(p: vec3<f32>) -> f32 { return max(length(dpdx(p)), length(dpdy (p))); }\n";
+                const std::string hook =
+                    "module hook; import mesh; import grain;\n"
+                    "pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {\n"
+                    "  var t = s; let w = fwidth(v.uv.x) + grain::fine(v.world_pos);\n"
+                    "  t.base_color = vec3<f32>(0.8, 0.6, 0.3) * (front_facing() ? 1.0 : 0.5) / (1.0 + w);\n"
+                    "  return t; }\n";
+                KernelRtBakeHook baked;
+                std::string bakeErr;
+                assert(compileKernelRtBakeHook(hook, "grain_test.bk", {{"grain", grain}}, {}, baked, bakeErr));
+                assert(baked.bakesFragmentColor);
+                assert(scene::kernelSourceForCompute("let a = dpdx(p).x; // dpdx(q)\nlet b = my_dpdx(p);") ==
+                       "let a = 0.0 * (p).x; // dpdx(q)\nlet b = my_dpdx(p);");
+            }
+
             KernelMeshHook bad;
             std::string badErr;
             assert(!compileKernelMeshHook(scene::SceneRenderer::CustomShaderTarget::Static,

@@ -45,4 +45,11 @@ KernelVertexScan scanKernelVertex(const std::string& source);
 /// receiver. False when `source` defines no `fn <fn>`.
 bool kernelFnReadsField(std::string_view source, std::string_view fn, std::string_view field);
 
+/// `source` with what only a fragment stage has stood in for, so a compute
+/// pass can run its functions (a fragment hook baked for rays): a derivative
+/// (`dpdx`, `dpdy`, `fwidth`) is zero, as at a point a pixel no wider (its
+/// noise at its finest, no bump from it); `front_facing()` is true;
+/// `frag_coord()` the origin. Comments and strings as they are.
+std::string kernelSourceForCompute(std::string_view source);
+
 }  // namespace bro::scene
