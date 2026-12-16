@@ -12,6 +12,7 @@
 #include "canvas/canvas_scene.h"
 #include "render/vulkan_compute.h"
 #include "render/vulkan_context.h"
+#include "render/vulkan_presenter.h"
 #include "scene/scene_renderer.h"
 #include "dom/element.h"
 #include "dom/element_geometry.h"
@@ -921,6 +922,17 @@ void installHeadlessFrame(engine::Engine& engine) {
                 if (!ev::isUndefined(w)) wait = ev::toBool(w);
             }
             return ev::fromDouble(engine.gpuFrameMs(wait));
+        });
+    setPerfFn("presentMs", 0,
+        [&engine](Value, std::span<const Value>) -> Value {
+            // The newest finished present's GPU ms: { total, picture }, -1
+            // each before one has finished (render/vulkan_presenter_timing.cpp).
+            render::VulkanPresenter* p = engine.vulkanPresenter();
+            const auto t = p ? p->presentTiming() : render::VulkanPresenter::PresentTiming{};
+            ObjectBuilder o;
+            o.set("total", t.totalMs);
+            o.set("picture", t.pictureMs);
+            return o.get();
         });
     setPerfFn("gpuPasses", 0,
         [&engine](Value, std::span<const Value>) -> Value {

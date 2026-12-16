@@ -197,6 +197,14 @@ public:
     /// the page, the scenes, the panels); a neutral one costs nothing.
     void setPicture(const PictureAdjust& p) { picture_ = p; }
     const PictureAdjust& picture() const { return picture_; }
+
+    /// The GPU time of the newest finished present: `totalMs` putting the
+    /// frame's layers on the target, through the picture pass when there is
+    /// one, and `pictureMs` that pass's own part (0 with a neutral picture).
+    /// -1 each until a present has finished, or where the GPU has no
+    /// timestamps. Never waits.
+    struct PresentTiming { double totalMs = -1.0, pictureMs = -1.0; };
+    PresentTiming presentTiming();
     /// Give a held readback back unread.
     void dropHeldReadback(uint64_t id);
     /// The last read-back present's queue ticket (0: none). It grows with
@@ -304,6 +312,8 @@ private:
     // onto the target adjusted).
     bool recordPresented(VkCommandBuffer cmd, const PresentFrame& frame, const Target& target,
                          VkPipelineStageFlags acquireStages, VkImageLayout& targetLayout);
+    bool recordPictured(VkCommandBuffer cmd, const PresentFrame& frame, const Target& target,
+                        VkPipelineStageFlags acquireStages, VkImageLayout& targetLayout, bool timed);
     void destroyPictureResources();
     using TextureRing = std::vector<Image>[VulkanFrames::kFramesInFlight];
     Image* slotTexture(TextureRing& ring, size_t index, uint32_t width, uint32_t height, VkFormat format);
@@ -382,6 +392,22 @@ private:
     Image pictureSrc_;
     VkPipelineLayout picturePipelineLayout_ = VK_NULL_HANDLE;
     std::map<VkFormat, VkPipeline> picturePipelines_;
+
+    // vulkan_presenter_timing.cpp: a ring of timestamp triples (start, the
+    // layers on, end) around each recordPresented.
+    static constexpr uint32_t kTimingSlots = 8;
+    bool beginTiming(VkCommandBuffer cmd);
+    void markTiming(VkCommandBuffer cmd, uint32_t stamp);
+    void collectTiming();
+    void destroyTiming();
+    VkQueryPool timingPool_ = VK_NULL_HANDLE;
+    double timestampNs_ = 0.0;            // 0 unknown, -1 none
+    uint64_t timestampMask_ = 0;
+    uint64_t timingFrame_ = 0;            // presents timed so far
+    uint64_t timingWritten_[kTimingSlots] = {};   // the present (1-based) a slot holds, 0 none
+    uint32_t timingSlot_ = 0;             // the slot of the present being recorded
+    uint64_t timingNewest_ = 0;
+    PresentTiming timing_;
 
 #ifdef __linux__
     std::unique_ptr<VulkanDmabufImporter> dmabufImporter_;

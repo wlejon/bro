@@ -137,6 +137,7 @@ void VulkanPresenter::cleanup() {
     if (context_.device() == VK_NULL_HANDLE) return;
     context_.queue().waitIdle();
     destroyPictureResources();
+    destroyTiming();
     destroyBlendResources();
     destroyVideoPipelines();
     destroyImageNow(offscreen_);

@@ -74,4 +74,18 @@ p = px();
 assert(near(p, 200, 100, 50, 0), 'reset is exact again: ' + fmt(p));
 const info = bro.video.output.info();
 assert(typeof info.rayTracing === 'boolean' && typeof info.hdr === 'boolean', 'info: ' + JSON.stringify(info));
+
+// The presenter's GPU time: a present costs something, the picture pass
+// nothing while neutral and something while on.
+if (info.gpu) {
+    px();
+    let t = perf.presentMs();
+    assert(t.total > 0 && t.picture >= 0 && t.picture < 0.005, 'a neutral present, no picture pass: ' + JSON.stringify(t));
+    bro.settings.set('graphics.picture.contrast', 1.3);
+    px(); px();
+    t = perf.presentMs();
+    assert(t.picture > 0 && t.total >= t.picture, 'the picture pass timed: ' + JSON.stringify(t));
+    assert(__bro.perf.present > 0, 'and in __bro.perf: ' + __bro.perf.present);
+    bro.settings.reset('graphics');
+}
 console.log('PASS video picture');

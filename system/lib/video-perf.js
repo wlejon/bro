@@ -7,7 +7,10 @@
 
     var tab = VP.addTab('performance', 'Performance', { what: 'performance view' });
     var fpsText, msText, plot, bars = {}, partTags = {}, history = [];
-    var PHASES = [['js', 'Script'], ['layout', 'Layout'], ['raster', 'Raster'], ['gpu', 'GPU'], ['draw', 'Draw']];
+    // (present: the frame's layers onto the window on the GPU; picture: the
+    // picture pass's part of it, 0 with a neutral picture.)
+    var PHASES = [['js', 'Script'], ['layout', 'Layout'], ['raster', 'Raster'], ['gpu', 'GPU'], ['draw', 'Draw'],
+                  ['present', 'Present'], ['picture', 'Picture pass']];
     var SECONDS = 10, PER_SECOND = 10;
 
     (function() {

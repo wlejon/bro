@@ -12,8 +12,10 @@
 #include "engine/engine.h"
 #include "engine/inspector.h"
 #include "engine/splash_status.h"
+#include "render/vulkan_presenter.h"
 #include "scene/scene_renderer.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -49,6 +51,14 @@ double perfLayout() { auto* eng = hostEngine(); return eng ? eng->perfLayoutMs()
 double perfRaster() { auto* eng = hostEngine(); return eng ? eng->perfRasterMs() : 0.0; }
 double perfGpu() { auto* eng = hostEngine(); return eng ? eng->perfGpuMs() : 0.0; }
 double perfDraw() { auto* eng = hostEngine(); return eng ? eng->perfDrawMs() : 0.0; }
+// The presenter's GPU ms (the layers onto the window, the picture pass's part).
+render::VulkanPresenter::PresentTiming presentTiming() {
+    auto* eng = hostEngine();
+    auto* p = eng ? eng->vulkanPresenter() : nullptr;
+    return p ? p->presentTiming() : render::VulkanPresenter::PresentTiming{};
+}
+double perfPresent() { return std::max(0.0, presentTiming().totalMs); }
+double perfPicture() { return std::max(0.0, presentTiming().pictureMs); }
 
 ev::Value perfWindowsGet() {
     ev::ArrayBuilder arr;
@@ -263,6 +273,8 @@ void installDunderBroApi(ev::Value dunderRoot) {
             .prop<&perfRaster>("raster")
             .prop<&perfGpu>("gpu")
             .prop<&perfDraw>("draw")
+            .prop<&perfPresent>("present")
+            .prop<&perfPicture>("picture")
             .prop<&perfWindowsGet>("windows")
             .prop<&perfSceneGet>("scene");
     }

@@ -32,8 +32,22 @@ void VulkanPresenter::destroyPictureResources() {
 
 bool VulkanPresenter::recordPresented(VkCommandBuffer cmd, const PresentFrame& frame, const Target& target,
                                       VkPipelineStageFlags acquireStages, VkImageLayout& targetLayout) {
-    if (!picture_.active()) return recordFrame(cmd, frame, target, acquireStages, targetLayout);
+    const bool timed = beginTiming(cmd);
+    const bool ok = picture_.active() ? recordPictured(cmd, frame, target, acquireStages, targetLayout, timed)
+                                      : recordFrame(cmd, frame, target, acquireStages, targetLayout);
+    if (timed && !picture_.active()) markTiming(cmd, 1);
+    if (timed && ok) markTiming(cmd, 2);
+    return ok;
+}
 
+bool VulkanPresenter::recordPictured(VkCommandBuffer cmd, const PresentFrame& frame, const Target& target,
+                                     VkPipelineStageFlags acquireStages, VkImageLayout& targetLayout, bool timed) {
+    // Straight onto the target, as with a neutral picture.
+    auto straight = [&] {
+        const bool ok = recordFrame(cmd, frame, target, acquireStages, targetLayout);
+        if (timed) markTiming(cmd, 1);
+        return ok;
+    };
     VkDevice device = context_.device();
     if (picturePipelineLayout_ == VK_NULL_HANDLE) {
         const VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PicturePush)};
@@ -45,7 +59,7 @@ bool VulkanPresenter::recordPresented(VkCommandBuffer cmd, const PresentFrame& f
         info.pPushConstantRanges = &push;
         if (vkCreatePipelineLayout(device, &info, nullptr, &picturePipelineLayout_) != VK_SUCCESS) {
             picturePipelineLayout_ = VK_NULL_HANDLE;
-            return recordFrame(cmd, frame, target, acquireStages, targetLayout);
+            return straight();
         }
     }
     VkPipeline pipeline = VK_NULL_HANDLE;
@@ -58,7 +72,7 @@ bool VulkanPresenter::recordPresented(VkCommandBuffer cmd, const PresentFrame& f
     constexpr VkImageUsageFlags kUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                                          VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     if (pipeline == VK_NULL_HANDLE || !ensureImage(pictureSrc_, target.width, target.height, target.format, kUsage))
-        return recordFrame(cmd, frame, target, acquireStages, targetLayout);
+        return straight();
 
     // The frame as it would be on the target. (The last picture pass read
     // this image: its reads come before these writes.)
@@ -67,6 +81,7 @@ bool VulkanPresenter::recordPresented(VkCommandBuffer cmd, const PresentFrame& f
     if (!recordFrame(cmd, frame, src, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                      srcLayout))
         return false;
+    if (timed) markTiming(cmd, 1);
 
     ImageBarrier toRead;
     toRead.image = src.image;
