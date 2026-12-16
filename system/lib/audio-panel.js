@@ -74,7 +74,7 @@
         // Called with the meters on every tick while the panel shows.
         onMeters: function(fn) { meterFns.push(fn); },
         // The width a page's contents have.
-        width: function() { return PanelLayout.content().width - 48 - 10; },
+        width: function() { return PanelLayout.content().inner - 10; },
 
         start: function() {
             footerBar();

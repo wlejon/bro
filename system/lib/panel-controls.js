@@ -243,6 +243,7 @@
             var panel = document.getElementById('panel');
             if (UI._toast) UI._toast.remove();
             var t = el('div', 'toast', panel);
+            if (window.PanelLayout) t.style.setProperty('right', PanelLayout.content().pad + 'px');
             el('span', null, t, text);
             UI.spacer(t, 10);
             if (actionLabel) UI.button(t, actionLabel, function() { t.remove(); UI._toast = null; action(); }, 'small primary');

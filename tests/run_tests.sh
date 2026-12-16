@@ -54,13 +54,8 @@
 # saturate RAM. Control with BRO_TEST_JOBS (default: 1). Pass BRO_TEST_PARALLEL=1
 # or BRO_TEST_JOBS=auto (min(#groups, nproc/4)) to opt in to parallel group execution.
 #
-# The groups audio/gamepad/settings/style are chained into ONE serial unit:
-# settings, gamepad, and style tests persist user overrides to the shared
-# .bro_settings.json next to the binary, and the engine applies persisted
-# audio.muted/masterVolume at startup — an audio test launched inside the
-# settings test's brief muted window could measure silence. Chaining the
-# writers (and the audio readers) removes both writer-writer torn saves and
-# that reader race.
+# Each headless run keeps its settings in a temp file of its own, so groups
+# that set or reset settings run in parallel like any other.
 #
 # Output is aggregated per group and printed in the same stable sorted order
 # as the serial run (groups flush incrementally as they finish, in order).
@@ -762,26 +757,14 @@ else
     cleanup() { rm -rf "$TMPDIR_TESTS" ${VK_LAYER_DIR:+"$VK_LAYER_DIR"}; }
     trap cleanup EXIT
 
-    # Groups that share mutable cross-process state (.bro_settings.json next
-    # to the binary) run chained in one serial unit. Each still gets its own
-    # log so output order stays canonical.
-    CONFLICT_GROUPS=" audio gamepad settings style "
-
-    # Build units: the conflict chain (if any of its groups are present, in
-    # canonical order) plus one unit per remaining group.
-    UNITS=()          # unit spec = space-separated group names
-    CHAIN=""
-    for G in "${GROUPS_ORDERED[@]}"; do
-        if [[ "$CONFLICT_GROUPS" == *" $G "* ]]; then
-            CHAIN+="${CHAIN:+ }$G"
-        fi
-    done
-    [[ -n "$CHAIN" ]] && UNITS+=("$CHAIN")
+    # One unit per group (a unit spec is space-separated group names). Each
+    # headless run keeps settings of its own, so no groups need chaining.
+    UNITS=()
     # The windowed self-tests run in real time, and a frame late under the
     # other jobs' load fails them: they run alone, once the rest is done.
     ALONE_GROUPS=" windowed "
     for G in "${GROUPS_ORDERED[@]}"; do
-        if [[ "$CONFLICT_GROUPS" != *" $G "* && "$ALONE_GROUPS" != *" $G "* ]]; then
+        if [[ "$ALONE_GROUPS" != *" $G "* ]]; then
             UNITS+=("$G")
         fi
     done

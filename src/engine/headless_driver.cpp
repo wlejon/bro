@@ -64,6 +64,12 @@ static std::string absolutize(const std::string& path) {
     return path;
 }
 
+// This run's own settings file (deleted at exit).
+std::string& headlessSettingsPath() {
+    static std::string path;
+    return path;
+}
+
 } // namespace
 
 namespace bro::engine {
@@ -259,7 +265,18 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
     try {
         bro::engine::EngineConfig config;
         std::string settingsDir = bro::util::executableDir();
-        config.settingsPath = bro::util::defaultSettingsPath();
+        // A run keeps settings of its own, deleted at exit: a test that sets
+        // or resets them never touches what the user set for windowed bro
+        // (which keeps them beside the same executable), nor another run's.
+        {
+            std::error_code ec;
+            const auto tmp = std::filesystem::temp_directory_path(ec);
+            const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+            const auto p = tmp / ("bro_headless_settings_" + std::to_string(stamp) + ".json");
+            const std::u8string u = p.u8string();
+            config.settingsPath.assign(u.begin(), u.end());
+            headlessSettingsPath() = config.settingsPath;
+        }
 
 #ifdef _WIN32
         _putenv_s("BRO_EXE_DIR", settingsDir.c_str());
@@ -456,6 +473,11 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
 
     // _exit skips every destructor: the single-instance socket goes by hand.
     releaseSingleInstance();
+    if (!headlessSettingsPath().empty()) {
+        const std::string& s = headlessSettingsPath();
+        std::error_code ec;
+        std::filesystem::remove(std::filesystem::path(std::u8string(s.begin(), s.end())), ec);
+    }
     if (hooks.beforeExit) hooks.beforeExit();
     _exit(exitCode);
 }

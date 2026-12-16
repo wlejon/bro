@@ -29,7 +29,7 @@
             var st = el('span', 'stat', sr, s[1]);
             stats[s[0]] = el('b', null, st, '–');
         });
-        AP.onMeters(function(m) { history.push(m); });
+        AP.onMeters(function(m) { history.push(m, AP.current() === dyn); });
 
         var ng = AP.group(dyn.page, { title: 'Night mode', part: 'dynamics', key: 'audio.night.on', switchLabel: 'On',
                                       hint: 'Brings loud moments down and quiet ones up, judged against the mix\'s own level: for late nights, thin walls and noisy rooms.' });

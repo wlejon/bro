@@ -3,23 +3,12 @@
 <head>
 <link rel="stylesheet" href="lib/panel.css">
 <style>
-/* Full-viewport dim. Click dismisses the modal. Size set by JS because
-   htmlayout's absolute-position height:100% doesn't always resolve here. */
-#backdrop {
-    position: absolute;
-    top: 0;
-    left: 0;
-    background: rgba(0, 0, 0, 0.55);
-}
-
-/* The card, positioned and sized by PanelLayout (panels fit into the
-   content region right of the sidebar and below the header). */
+/* The Preferences surface, the whole window below the menu bar, positioned
+   by PanelLayout (panels fit into the content region right of the sidebar
+   and below the header). */
 #card {
     position: absolute;
     background: #181a1d;
-    border: 1px solid #2c3035;
-    border-radius: 10px;
-    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
 }
 
 #header {
@@ -70,11 +59,10 @@
     top: 52px;
     left: 0;
     bottom: 0;
-    width: 200px;
+    width: 220px;
     box-sizing: border-box;
     background: #15171a;
     border-right: 1px solid #2a2e33;
-    border-bottom-left-radius: 10px;
     padding: 10px 0;
 }
 
@@ -92,7 +80,6 @@
 </style>
 </head>
 <body>
-<div id="backdrop"></div>
 <div id="card">
     <div id="header">
         <span id="title">Preferences</span>
@@ -108,7 +95,6 @@
     var card = document.getElementById('card');
     var sidebar = document.getElementById('sidebar');
     var closeBtn = document.getElementById('close');
-    var backdrop = document.getElementById('backdrop');
     if (globalThis.process && process.platform === 'darwin')
         document.getElementById('hint').textContent = 'Cmd+, or Esc to close';
 
@@ -142,8 +128,6 @@
 
     closeBtn.addEventListener('click', function() { __bro.settingsUI.toggle(); });
 
-    // Click on backdrop (but not the card) dismisses the modal.
-    backdrop.addEventListener('click', function() { __bro.settingsUI.toggle(); });
 
     // Panels may not all be loaded yet: the engine fires __onPanelsReady
     // after every system panel is registered. Build tabs there too.
@@ -151,7 +135,7 @@
     window.__onPanelsReady = buildTabs;
 
     PanelLayout.onResize(function() {
-        PanelLayout.positionCard(card, backdrop);
+        PanelLayout.positionCard(card);
         refreshActive();
     });
     // A panel shown another way (a script, a key) lights its item too.

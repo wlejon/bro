@@ -187,6 +187,10 @@ void runHostSubDocScripts(engine::Engine& engine, dom::Document* subDoc,
 /// Notify document that all system panels are ready.
 void triggerPanelsReady(dom::Document* doc);
 
+/// Call a system panel's `window.<hook>()` (__onResize, __onMenuChanged,
+/// __onInspectorChanged), if it has one.
+void triggerPanelHook(dom::Document* doc, const char* hook);
+
 /// Notify splash document to begin dismiss animation.
 void triggerSplashDismiss(dom::Document* doc);
 

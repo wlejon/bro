@@ -1,34 +1,28 @@
 // Shared layout helper for system settings panels (system/nav.html and
-// system/settings/*.html). The preferences modal is a card centered in the
-// viewport, sized from it (larger windows get a larger card, within limits),
-// split into a sidebar (owned by nav.html) and a content region (owned by
-// each settings/*.html panel). Every panel needs the same card geometry to
-// line up with the shell, so it lives here once.
+// system/settings/*.html). The Preferences fill the window below the menu
+// bar: a sidebar (owned by nav.html) and a header across the top, and a
+// content region (owned by each settings/*.html panel) whose column is at
+// most MAX_INNER wide, centred, so a wide window does not stretch controls.
+// Every panel needs the same geometry to line up with the shell, so it lives
+// here once.
 (function() {
-    var SIDEBAR_W = 200, HEADER_H = 52;
-    var MIN_W = 760, MAX_W = 1120, MIN_H = 540, MAX_H = 780, MARGIN = 24;
-
-    function cardSize(vp) {
-        var w = Math.min(MAX_W, Math.max(MIN_W, Math.round(vp.width * 0.72)));
-        var h = Math.min(MAX_H, Math.max(MIN_H, Math.round(vp.height * 0.82)));
-        return { width: Math.max(320, Math.min(w, vp.width - MARGIN)),
-                 height: Math.max(240, Math.min(h, vp.height - MARGIN)) };
-    }
+    var SIDEBAR_W = 220, HEADER_H = 52, MAX_INNER = 1180, MIN_PAD = 28;
 
     function cardRect(vp) {
-        var s = cardSize(vp);
-        return {
-            left: Math.max(0, Math.floor((vp.width - s.width) / 2)),
-            top: Math.max(0, Math.floor((vp.height - s.height) / 2)),
-            width: s.width, height: s.height
-        };
+        var top = Math.max(0, vp.contentTop || 0);
+        return { left: 0, top: top, width: vp.width, height: Math.max(100, vp.height - top) };
     }
 
+    // The content region, and the column inside it: `pad` each side,
+    // `inner` wide.
     function contentRect(vp) {
         var c = cardRect(vp);
+        var width = Math.max(200, c.width - SIDEBAR_W);
+        var inner = Math.min(MAX_INNER, width - 2 * MIN_PAD);
         return {
             left: c.left + SIDEBAR_W, top: c.top + HEADER_H,
-            width: c.width - SIDEBAR_W, height: c.height - HEADER_H
+            width: width, height: c.height - HEADER_H,
+            inner: inner, pad: Math.floor((width - inner) / 2)
         };
     }
 
@@ -44,14 +38,13 @@
     window.PanelLayout = {
         SIDEBAR_W: SIDEBAR_W, HEADER_H: HEADER_H,
 
-        // Raw geometry, for callers composing their own layout.
         cardRect: cardRect,
         contentRect: contentRect,
-        // The content region now: {left, top, width, height}.
+        // The content region now: {left, top, width, height, inner, pad}.
         content: function() { return contentRect(viewport()); },
 
-        // nav.html: position the modal card, and size the full-viewport
-        // backdrop if one is passed.
+        // nav.html: the whole Preferences surface (and the backdrop, if one
+        // is passed).
         positionCard: function(cardEl, backdropEl) {
             var vp = viewport();
             if (backdropEl) {
@@ -61,14 +54,21 @@
             applyRect(cardEl, cardRect(vp));
         },
 
-        // settings/*.html: position the panel's content region (inside the
-        // card, to the right of the sidebar and below the header).
+        // settings/*.html: the panel's content region, its column centred
+        // (the padding, and a #footer inside, follow it).
         positionContent: function(panelEl) {
-            applyRect(panelEl, contentRect(viewport()));
+            var c = contentRect(viewport());
+            applyRect(panelEl, c);
+            panelEl.style.setProperty('padding-left', c.pad + 'px');
+            panelEl.style.setProperty('padding-right', c.pad + 'px');
+            var footer = panelEl.querySelector('#footer');
+            if (footer) {
+                footer.style.setProperty('left', c.pad + 'px');
+                footer.style.setProperty('right', c.pad + 'px');
+            }
         },
 
-        // Call fn() immediately, then wire it as the engine's per-panel
-        // resize hook.
+        // Call fn() immediately, then on every resize of the window.
         onResize: function(fn) {
             fn();
             window.__onResize = fn;

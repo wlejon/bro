@@ -56,7 +56,8 @@
         this.h = this.canvas.height;
         this.draw();
     };
-    HistoryPlot.prototype.push = function(m) {
+    // Take a tick's meters; draws only when `draw` (its tab is showing).
+    HistoryPlot.prototype.push = function(m, draw) {
         var v = {
             'in': m.active ? m.loudnessIn : -120, out: m.active ? m.loudness : -120,
             night: m.nightMode ? m.nightMode.gain : 0, lev: m.leveller || 0, lim: m.limiter || 0
@@ -66,7 +67,7 @@
             a.push(v[k]);
             if (a.length > this.n) a.shift();
         }
-        this.draw();
+        if (draw) this.draw();
     };
     HistoryPlot.prototype.draw = function() {
         var g = this.g, w = this.w, h = this.h;

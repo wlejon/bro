@@ -378,6 +378,7 @@ Where user settings are stored depends on the app:
 
 - An app whose `bro.json` gives it an id keeps its own file, `bro_settings.json` in its config directory (`bro.app.configDir`, [app-api.js](app-api.js)).
 - Any other app shares the engine-global `.bro_settings.json` next to the executable (inside a macOS app bundle, in the user data directory instead).
+- A `bro-headless` run keeps its own file in the temp directory, deleted when it exits, so tests never change what the user set, nor what another run sees.
 
 The file uses a flat key-value JSON format:
 

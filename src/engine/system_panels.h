@@ -60,8 +60,12 @@ public:
     void stageCanvases();
     // Restyle and lay out the shown panels that changed.
     void layout(layout::SkiaTextMetrics& metrics);
-    // The viewport changed: every built panel follows it.
+    // The viewport changed: every built panel follows it, and hears
+    // __onResize.
     void resize(int w, int h);
+    // Call `window.<hook>()` in each built panel whose name or group is
+    // `who` (every built panel for an empty `who`).
+    void notify(const std::string& who, const char* hook);
 
     // The panels need drawing again.
     bool dirty() const { return dirty_; }

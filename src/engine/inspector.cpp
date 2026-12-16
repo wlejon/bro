@@ -73,7 +73,7 @@ void Inspector::toggle() {
     }
     // Lay the app document out into its new content area.
     engine_.handleResize(engine_.viewportWidth(), engine_.viewportHeight());
-    engine_.systemPanels().markDirty();
+    engine_.systemPanels().notify("inspector", "__onInspectorChanged");
 }
 
 void Inspector::setDock(InspectorDock dock) {

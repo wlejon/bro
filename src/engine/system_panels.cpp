@@ -463,6 +463,16 @@ void SystemPanels::resize(int w, int h) {
                                         *engine_.textMetrics());
         }
     }
+    notify("", "__onResize");
+}
+
+void SystemPanels::notify(const std::string& who, const char* hook) {
+    for (auto& doc : docs_) {
+        if (!doc.document) continue;
+        if (!who.empty() && doc.name != who && doc.group != who) continue;
+        bronze_host::triggerPanelHook(doc.document.get(), hook);
+    }
+    dirty_ = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -492,6 +502,7 @@ void Engine::onMenuChanged() {
     // contentTop(). Re-run the resize path so innerHeight, layout, scroll
     // clamp, and the resize event all update in lockstep.
     handleResize(viewportWidth_, viewportHeight_);
+    systemPanels_->notify("menu", "__onMenuChanged");
     menuBar_.dirty = false;
 }
 

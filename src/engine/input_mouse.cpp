@@ -158,7 +158,7 @@ void Engine::handleMouseDown(float x, float y, int button) {
         dom::Element* hit = inspector_->pickerHover() ? inspector_->pickerHover() : hitTest(docX, docY);
         if (hit) inspector_->pick(hit);
         inspector_->setPickerMode(false);
-        systemPanels_->markDirty();
+        systemPanels_->notify("inspector", "__onInspectorChanged");
         pressedButtons_ |= domButtonMask(button);
         return;
     }

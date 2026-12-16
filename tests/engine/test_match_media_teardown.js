@@ -4,11 +4,8 @@
 // top-level location.reload() with live listener-bearing MediaQueryLists.
 // The listening lists are strong-pinned by the engine so change delivery
 // works after the app drops its references; every teardown path must release
-// those pins (no crash under teardown).
-//
-// Deliberately does NOT touch bro.settings: engine-group tests run in
-// parallel with the chained settings/style groups that own the persisted
-// .bro_settings.json. Media changes here come from resize() only.
+// those pins (no crash under teardown). Media changes here come from
+// resize() only.
 
 const CHILD = 'mql_child';
 const W = window.innerWidth;

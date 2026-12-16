@@ -12,13 +12,13 @@ html, body {
 }
 
 /* A settings panel's content region, positioned by PanelLayout to the right
-   of the nav's sidebar; its bottom-right corner is the card's. */
+   of the nav's sidebar; PanelLayout sets its side padding to centre the
+   column. */
 #panel {
     position: absolute;
     background: #181a1d;
     box-sizing: border-box;
     padding: 14px 24px 0 24px;
-    border-bottom-right-radius: 10px;
     accent-color: #3d8bfd;
 }
 

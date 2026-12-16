@@ -224,6 +224,8 @@ void callRealmHook(dom::Document* doc, const char* hook) {
 
 void triggerPanelsReady(dom::Document* doc) { callRealmHook(doc, "__onPanelsReady"); }
 
+void triggerPanelHook(dom::Document* doc, const char* hook) { callRealmHook(doc, hook); }
+
 void triggerSplashDismiss(dom::Document* doc) { callRealmHook(doc, "__onDismiss"); }
 
 } // namespace bro::bronze_host

@@ -219,6 +219,7 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
 
     if (inspector_->pickerMode() && keycode == platform::kc::Escape && !repeat) {
         inspector_->setPickerMode(false);
+        systemPanels_->notify("inspector", "__onInspectorChanged");
         uiDirty_ = true;
         return;
     }
