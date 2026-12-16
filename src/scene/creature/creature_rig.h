@@ -54,6 +54,10 @@ public:
         float fold = 0.0f;
         float grounded = 1.0f, groundedTo = 1.0f;   // 1: set on the ground; 0: posed
         float raise = 0.0f;   // m the app holds it up by
+        float stretch = 0.0f; // m past its leg's reach, as last solved
+        bool forced = false;  // stepping out of its gait's turn (it was stretched too far)
+        bool hold = false;    // set down out of turn: stays till its gait has it down
+        float swingT = 0.0f, swingDur = 0.0f;
     };
 
     /// False (with *err) when the definition does not hold together.
@@ -90,7 +94,7 @@ public:
     float y() const { return high_; }
     float yaw() const { return yaw_; }
     float speed() const { return speed_; }
-    float pitch() const { return pitch_; }
+    float pitch() const { return pitch_ + lean_; }
     float cycle() const { return round_; }
     /// Which gait it is in: 0 the first, 1 the second, 0.5 halfway between.
     float gaitLevel() const { return static_cast<float>(gaitLo_) + gaitK_ * static_cast<float>(gaitHi_ - gaitLo_); }
@@ -117,6 +121,7 @@ private:
     void fitBody(float dt);
     void stepFeet(float dt);
     Vec3 under(int leg, float ahead, float turnAhead) const;
+    Vec3 footing(int leg, Vec3 to) const;
     float groundAt(float x, float z) const;
 
     // creature_layers.cpp
@@ -140,6 +145,10 @@ private:
     // Where it is and how it goes.
     float x_ = 0, z_ = 0, high_ = 0, yaw_ = 0, speed_ = 0;
     float pitch_ = 0, groundRoll_ = 0, bob_ = 0;
+    float lean_ = 0;  // more pitch, toward the end whose standing feet were past reach
+    float planeH_ = 0, planeF_ = 0, planeL_ = 0;  // the ground's plane under it: height, rise forward and to its left
+    std::vector<float> footDrop_;                 // per leg, m below that plane a foot may be set down
+    float standH_ = 0;                            // m its legs stand, hip over foot, on the mean
     float reachShort_ = 0, dipped_ = 0;   // how far its standing feet were past reach; how far it is let down
     bool wasStill_ = true;
     Drive lastDrive_ = Drive::Walk;
@@ -157,6 +166,7 @@ private:
 
     // Per bone, every step.
     std::vector<Vec3> localRot_, localOff_, localScale_;
+    std::vector<float> gazeTurn_;   // each bone's share of the gaze's yaw, about the body's up
     std::vector<Quat> turn_;      // world turn
     std::vector<Vec3> at_;        // world place
     std::vector<Vec3> scale_;     // accumulated scale

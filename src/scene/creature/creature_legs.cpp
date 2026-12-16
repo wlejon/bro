@@ -57,6 +57,7 @@ void CreatureRig::solveLeg(int leg) {
     float d0 = std::max(1e-5f, bromath::vlen(v));
     const Vec3 dir = v / d0;
     const float over = d0 - (l1 + l2 - 1e-3f);
+    f.stretch = over - L.slide;  // (less than 0: slack)
     if (over > 0.0f) {
         // Past its reach: the body is let down for it next step, and its root slides toward it now.
         if (!f.lifted) reachShort_ = std::max(reachShort_, over * f.grounded);
@@ -84,7 +85,7 @@ void CreatureRig::solveLeg(int leg) {
     ik[1] = qmul(bromath::qfromTo(bromath::qrotate(body, rest[2] - rest[1]), T2 - knee), body);
     if (n == 4) ik[2] = qmul(bromath::qfromTo(bromath::qrotate(body, rest[3] - rest[2]), T - T2), body);
     // The foot: level with the ground more than with the body, and folding as it lifts.
-    ik[n - 1] = qmul(about(left, -(pitch_ + tilt) * L.footLevel + f.fold * L.footFold), body);
+    ik[n - 1] = qmul(about(left, -(pitch_ + lean_ + tilt) * L.footLevel + f.fold * L.footFold), body);
 
     const float g = f.grounded;
     for (size_t k = 0; k < n; ++k) {

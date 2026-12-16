@@ -51,6 +51,13 @@
  * @property {number} [fold=0] - how far the cannon folds as the foot lifts (radians at the top of a swing; + swings the hoof back).
  * @property {number} [footFold=0.9] - how far the foot follows its fold.
  * @property {number} [footLevel=0.9] - how much of the body's pitch the foot undoes (1: level with the world).
+ * @property {number} [slide=0] - m the leg's root slides toward a foot past its reach (a shoulder blade's travel).
+ *
+ * A standing foot still past reach after its slide lets the body down (see
+ * `dip`) and, walking, pitches it toward that end until the foot reaches (a fore
+ * hoof stepped down a ledge brings the shoulders down after it); one stretched
+ * farther steps at once, out of its gait's turn, while enough others stand (a
+ * biped never lifts both), and waits down till its gait has it down again.
  */
 
 /**
@@ -98,6 +105,7 @@
  * @typedef {Object} CreatureLook
  * @property {Array<string|number>} bones - neck to head.
  * @property {Array<number>} [share] - per bone, its share of the gaze's yaw and pitch (even, by default).
+ *   The yaw turns each bone about the body's up, however the neck is bent; the pitch nods it about its own left.
  * @property {number} [maxYaw=1.4]
  * @property {number} [maxPitch=0.8]
  * @property {number} [ease=3] - 1/s the gaze follows lookYaw / lookPitch.
@@ -141,10 +149,12 @@
  * @property {number} [yaw=0] - radians, its way from +Z toward +X.
  * @property {'scene'|'manual'} [step='scene'] - the scene's tick steps it, or the app's `step(dt)`.
  * @property {number} [accel=3.5] - m/s^2 its speed changes by.
- * @property {number} [pitchFollow=0.9] - how much of the ground's slope it leans with, fore and aft.
+ * @property {number} [pitchFollow=0.9] - how much of the ground's slope it leans with, fore and aft
+ *   (the ground as a plane through the ground under its feet's rest points and under its standing feet).
  * @property {number} [rollFollow=0.4] - and side to side.
  * @property {number} [bodyEase=7] - 1/s its height and lean follow the ground.
  * @property {number} [sink=0.012] - m it stands into the ground.
+ * @property {number} [dip=0.05] - m at most its body is let down for standing feet past reach.
  * @property {number} [farDistance=90] - m from the camera past which, standing still, it is posed every `farEvery` steps.
  * @property {number} [farEvery=4]
  */

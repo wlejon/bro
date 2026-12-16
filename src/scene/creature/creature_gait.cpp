@@ -23,14 +23,30 @@ Vec3 CreatureRig::under(int leg, float ahead, float turnAhead) const {
     return {x, groundAt(x, z), z};
 }
 
+Vec3 CreatureRig::footing(int leg, Vec3 to) const {
+    // Not where the ground falls away below the body's plane farther than the
+    // leg can reach down: back toward under the body till it does not.
+    const Vec3 base = under(leg, 0.0f, 0.0f);
+    const float s = std::sin(yaw_), c = std::cos(yaw_);
+    for (int k = 0; k <= 4; ++k) {
+        const float t = 1.0f - 0.25f * static_cast<float>(k);
+        Vec3 p = bromath::vlerp(base, to, t);
+        p.y = groundAt(p.x, p.z);
+        const float dx = p.x - x_, dz = p.z - z_;
+        const float plane = planeH_ + planeF_ * (dx * s + dz * c) + planeL_ * (dx * c - dz * s);
+        if (plane - p.y <= footDrop_[leg]) return p;
+    }
+    return base;
+}
+
 void CreatureRig::move(float dt) {
     if (lastDrive_ == Drive::Free) {
         // Come down: each foot where it lands, under it.
         for (size_t l = 0; l < feet_.size(); ++l) {
             Foot& f = feet_[l];
             f.at = f.from = under(static_cast<int>(l), 0.0f, 0.0f);
-            f.lifted = false;
-            f.lift = 0.0f;
+            f.lifted = f.forced = f.hold = false;
+            f.lift = f.stretch = 0.0f;
             footfalls_.push_back({static_cast<int>(l), 1, f.at, speed_});
         }
         lastDrive_ = Drive::Walk;
@@ -72,8 +88,10 @@ void CreatureRig::stepFeet(float dt) {
         astray = std::max(astray, std::hypot(u.x - feet_[l].at.x, u.z - feet_[l].at.z));
         anyLifted = anyLifted || feet_[l].lifted;
     }
-    const float rate = speed_ > 0.08f ? std::max(0.5f, speed_ / len)
-                     : (astray > 0.08f * a.stride[0] || anyLifted) ? 0.6f : 0.0f;
+    float rate = speed_ > 0.08f ? std::max(0.5f, speed_ / len)
+               : (astray > 0.08f * a.stride[0] || anyLifted) ? 0.6f : 0.0f;
+    // A standing foot past reach (left behind as it slowed, or turned from): step sooner.
+    if (reachShort_ > 0.01f) rate = std::max(rate, 1.6f);
     const float duty = mix(a.duty, b.duty, K);
     const std::vector<float>& phases = K > 0.5f ? b.phases : a.phases;
     if (rate > 0.0f && wasStill_ && !anyLifted) {
@@ -91,47 +109,83 @@ void CreatureRig::stepFeet(float dt) {
     wasStill_ = rate == 0.0f;
     round_ = std::fmod(round_ + rate * dt, 1.0f);
     const float lift = mix(a.lift, b.lift, K), foldBy = mix(a.fold, b.fold, K);
+    auto swing = [&](Foot& f, int l, float t, float togo) {
+        const float ahead = togo + 0.5f * duty / std::max(rate, 0.5f);
+        const Vec3 to = footing(l, under(l, speed_ * ahead, turn * ahead));
+        f.at = bromath::vlerp(f.from, to, smooth(0.05f, 0.95f, t));
+        f.lift = std::sin(kPi * t) * lift;
+        f.fold = std::sin(kPi * std::min(1.0f, t * 1.25f)) * foldBy;
+    };
+    auto land = [&](Foot& f, int l) {
+        f.lifted = false;
+        f.at.y = groundAt(f.at.x, f.at.z);
+        f.lift = 0.0f;
+        footfalls_.push_back({l, 1, f.at, speed_});
+    };
     for (size_t l = 0; l < feet_.size(); ++l) {
         Foot& f = feet_[l];
+        const int li = static_cast<int>(l);
         const float u = std::fmod(round_ + phases[l], 1.0f);
+        // Stretched past reach (left behind as it slowed or turned): it steps now, out of turn.
+        // (Only while as many stand as its legs need: a biped never lifts both.)
+        int up = 0;
+        for (const Foot& o : feet_) up += o.lifted ? 1 : 0;
+        if (!f.lifted && !f.forced && !f.hold && f.stretch > 0.03f && f.grounded > 0.5f && 2 * (up + 1) <= static_cast<int>(feet_.size()) && (feet_.size() > 2 || up == 0)) {
+            f.forced = true;
+            f.lifted = true;
+            f.from = f.at;
+            f.swingT = 0.0f;
+            f.swingDur = std::clamp((1.0f - duty) / std::max(rate, 0.8f), 0.15f, 0.45f);
+            footfalls_.push_back({li, 0, f.at, speed_});
+        }
+        if (f.forced) {
+            f.swingT += dt / f.swingDur;
+            const float t = std::min(1.0f, f.swingT);
+            swing(f, li, t, (1.0f - t) * f.swingDur);
+            if (t >= 1.0f) { land(f, li); f.forced = false; f.hold = true; }
+            continue;
+        }
+        if (f.hold) {
+            // Down out of turn: it waits for its gait to have it down too.
+            if (u < duty || rate == 0.0f) f.hold = false;
+            else { f.fold *= std::max(0.0f, 1.0f - 14.0f * dt); continue; }
+        }
         if (u < duty || rate == 0.0f) {
-            if (f.lifted) {
-                f.lifted = false;
-                f.at.y = groundAt(f.at.x, f.at.z);
-                footfalls_.push_back({static_cast<int>(l), 1, f.at, speed_});
-            }
-            f.lift = 0.0f;
+            if (f.lifted) land(f, li);
             f.fold *= std::max(0.0f, 1.0f - 14.0f * dt);
             continue;
         }
-        const float t = (u - duty) / (1.0f - duty), togo = (1.0f - t) * (1.0f - duty) / rate;
+        const float t = (u - duty) / (1.0f - duty);
         if (!f.lifted) {
             f.lifted = true;
             f.from = f.at;
-            footfalls_.push_back({static_cast<int>(l), 0, f.at, speed_});
+            footfalls_.push_back({li, 0, f.at, speed_});
         }
-        const float ahead = togo + 0.5f * duty / rate;
-        const Vec3 to = under(static_cast<int>(l), speed_ * ahead, turn * ahead);
-        const float s = smooth(0.05f, 0.95f, t);
-        f.at = bromath::vlerp(f.from, to, s);
-        f.lift = std::sin(kPi * t) * lift;
-        f.fold = std::sin(kPi * std::min(1.0f, t * 1.25f)) * foldBy;
+        swing(f, li, t, (1.0f - t) * (1.0f - duty) / rate);
     }
     bob_ = mix(a.bob, b.bob, K) * std::min(1.0f, speed_) * std::cos(4.0f * kPi * round_);
 }
 
 void CreatureRig::fitBody(float dt) {
-    // The ground under where its feet stand at rest, as a plane: its height,
-    // and how it rises forward and to its left.
+    // The ground under where its feet stand at rest, and where its standing
+    // feet are (one set down a drop pulls that end down after it), as a plane:
+    // its height, and how it rises forward and to its left.
     float h = groundAt(x_, z_), slopeF = 0.0f, slopeL = 0.0f;
     if (!def_.legs.empty()) {
         const float s = std::sin(yaw_), c = std::cos(yaw_), lam = 0.02f;
         double S[3][3] = {{0}}, r[3] = {0};
-        for (const LegDef& leg : def_.legs) {
-            const Vec3 p = def_.bones[leg.bones.back()].rest;
-            const float x = x_ + p.x * c + p.z * s, z = z_ - p.x * s + p.z * c, y = groundAt(x, z);
-            const double v[3] = {1.0, p.z, p.x};
-            for (int i = 0; i < 3; ++i) { r[i] += v[i] * y; for (int j = 0; j < 3; ++j) S[i][j] += v[i] * v[j]; }
+        auto add = [&](float fore, float left, float y, float w) {
+            const double v[3] = {1.0, fore, left};
+            for (int i = 0; i < 3; ++i) { r[i] += w * v[i] * y; for (int j = 0; j < 3; ++j) S[i][j] += w * v[i] * v[j]; }
+        };
+        for (size_t l = 0; l < def_.legs.size(); ++l) {
+            const Vec3 p = def_.bones[def_.legs[l].bones.back()].rest;
+            add(p.z, p.x, groundAt(x_ + p.x * c + p.z * s, z_ - p.x * s + p.z * c), 1.0f);
+            const Foot& f = feet_[l];
+            if (lastDrive_ == Drive::Walk && !f.lifted && f.grounded > 0.5f) {
+                const float dx = f.at.x - x_, dz = f.at.z - z_;
+                add(dx * s + dz * c, dx * c - dz * s, f.at.y, 1.0f);
+            }
         }
         S[1][1] += lam; S[2][2] += lam;
         auto det3 = [](double m[3][3]) {
@@ -147,13 +201,38 @@ void CreatureRig::fitBody(float dt) {
                 sol[col] = det3(M) / D;
             }
             h = static_cast<float>(sol[0]); slopeF = static_cast<float>(sol[1]); slopeL = static_cast<float>(sol[2]);
+            planeH_ = h; planeF_ = slopeF; planeL_ = slopeL;
         }
     }
     const float pitchTo = -std::atan(slopeF) * def_.pitchFollow, rollTo = std::atan(slopeL) * def_.rollFollow;
     const float e = dt > 0.0f ? std::min(1.0f, def_.bodyEase * dt) : 1.0f;
     pitch_ += (pitchTo - pitch_) * e;
     groundRoll_ += (rollTo - groundRoll_) * e;
-    high_ += (h - def_.sink - high_) * e;
+    // (Pitched, its upright legs must reach 1 / cos of their standing height down: it crouches by the difference.)
+    const float crouch = standH_ * (1.0f / std::cos(std::min(1.2f, std::fabs(pitch_ + lean_))) - 1.0f);
+    high_ += (h - def_.sink - crouch - high_) * e;
+    // Pitched toward the end whose standing feet were past reach (a fore hoof
+    // stepped down a ledge brings the shoulders down after it), and back
+    // level as both ends have slack.
+    float needF = -1.0f, needH = -1.0f, zF = 0.0f, zH = 0.0f;
+    int nF = 0, nH = 0;
+    for (size_t l = 0; l < def_.legs.size(); ++l) {
+        const float rz = def_.bones[def_.legs[l].bones.back()].rest.z;
+        (rz > 0.0f ? zF : zH) += rz;
+        ++(rz > 0.0f ? nF : nH);
+        const Foot& f = feet_[l];
+        if (f.lifted || f.grounded < 0.5f || lastDrive_ != Drive::Walk) continue;
+        float& need = rz > 0.0f ? needF : needH;
+        need = std::max(need, f.stretch);
+    }
+    if (nF > 0 && nH > 0) {
+        const float span = std::max(0.1f, zF / nF - zH / nH), eF = std::max(0.0f, needF), eH = std::max(0.0f, needH);
+        // (Feeling for its footing is for walking: at a run its ends take turns to stand.)
+        const float feel = smooth(2.0f, 1.0f, speed_);
+        if (feel > 0.0f && (eF > 0.0f || eH > 0.0f)) lean_ += feel * std::clamp((eF - eH) / span, -0.06f, 0.06f) * (dt > 0.0f ? std::min(1.0f, 30.0f * dt) : 1.0f);
+        else if (feel <= 0.0f || (needF < -0.03f && needH < -0.03f)) lean_ -= lean_ * std::min(1.0f, 1.5f * dt);
+        lean_ = std::clamp(lean_, -0.6f, 0.6f);
+    }
     // Let down as far as its standing feet were past reach, and up again as they are not.
     const float dipTo = reachShort_ > 0.0f ? std::min(def_.dip, dipped_ + reachShort_) : std::max(0.0f, dipped_ - 0.01f);
     dipped_ += (dipTo - dipped_) * (dt > 0.0f ? std::min(1.0f, 10.0f * dt) : 1.0f);

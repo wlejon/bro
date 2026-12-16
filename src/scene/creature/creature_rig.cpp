@@ -44,6 +44,7 @@ bool CreatureRig::validate(const CreatureDef& d, int boneCount, std::string* err
 CreatureRig::CreatureRig(SkinnedMeshNode& node, CreatureDef def) : node_(node), def_(std::move(def)) {
     const size_t n = def_.bones.size();
     localRot_.assign(n, {0, 0, 0});
+    gazeTurn_.assign(n, 0.0f);
     localOff_.assign(n, {0, 0, 0});
     localScale_.assign(n, {1, 1, 1});
     turn_.assign(n, bromath::qidentity());
@@ -51,6 +52,15 @@ CreatureRig::CreatureRig(SkinnedMeshNode& node, CreatureDef def) : node_(node), 
     scale_.assign(n, {1, 1, 1});
     inLeg_.assign(n, 0);
     for (const auto& l : def_.legs) for (int b : l.bones) inLeg_[b] = 1;
+    // How far below the ground's plane each foot can go: most of what its leg
+    // has past its standing length, its root's slide and the body's dip.
+    for (const auto& l : def_.legs) {
+        float len = 0.0f;
+        for (size_t k = 1; k < l.bones.size(); ++k) len += bromath::vlen(def_.bones[l.bones[k]].rest - def_.bones[l.bones[k - 1]].rest);
+        const float stand = def_.bones[l.bones.front()].rest.y - def_.bones[l.bones.back()].rest.y;
+        footDrop_.push_back(0.7f * std::max(0.0f, len - stand) + l.slide + def_.dip);
+        standH_ += stand / static_cast<float>(def_.legs.size());
+    }
     springOf_.assign(n, -1);
     for (size_t s = 0; s < def_.springs.size(); ++s) springOf_[def_.springs[s].bone] = static_cast<int>(s);
     springs_.resize(def_.springs.size());
@@ -74,10 +84,10 @@ void CreatureRig::place(float x, float z, float yaw) {
         Foot& f = feet_[l];
         f.at = under(static_cast<int>(l), 0.0f, 0.0f);
         f.from = f.at;
-        f.lifted = false;
-        f.lift = f.fold = 0.0f;
+        f.lifted = f.forced = f.hold = false;
+        f.lift = f.fold = f.stretch = 0.0f;
     }
-    pitch_ = groundRoll_ = 0.0f;
+    pitch_ = groundRoll_ = lean_ = 0.0f;
     fitBody(0.0f);
     for (auto& s : springs_) s.live = false;
     posed_ = false;
@@ -129,7 +139,7 @@ void CreatureRig::setFootRaise(int leg, float m) {
 }
 
 Quat CreatureRig::bodyTurn() const {
-    return qmul(about(kUp, yaw_), qmul(about(kLeft, pitch_ + tilt), about(kFore, groundRoll_ + roll)));
+    return qmul(about(kUp, yaw_), qmul(about(kLeft, pitch_ + lean_ + tilt), about(kFore, groundRoll_ + roll)));
 }
 
 void CreatureRig::step(float dt, const Vec3* eye) {
@@ -186,6 +196,7 @@ void CreatureRig::forward(bool legsPinned, float dt) {
             turn_[i] = qmul(turn_[p], local);
             at_[i] = at_[p] + bromath::qrotate(turn_[p], off);
         }
+        if (gazeTurn_[i] != 0.0f) turn_[i] = qmul(about(bromath::qrotate(body, kUp), gazeTurn_[i]), turn_[i]);
         scale_[i] = localScale_[i];
         if (legsPinned && springOf_[i] >= 0) applySprings(static_cast<int>(i), dt);
     }
