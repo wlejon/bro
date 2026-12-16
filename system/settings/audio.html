@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html>
 <head>
+<title>Audio</title>
 <style>
 html, body {
     margin: 0;
@@ -9,214 +10,165 @@ html, body {
     font-family: Consolas, monospace;
     font-size: 12px;
     color: #e0e0e0;
+    color-scheme: dark;
 }
 
+/* The card content region; positioned by JS to match the nav modal. */
 #panel {
     position: absolute;
     background: #1a1a1a;
-    padding: 24px 28px;
+    padding: 12px 20px 0 20px;
     box-sizing: border-box;
+    accent-color: #40a0f0;
 }
 
-h1 {
-    margin: 0 0 20px 0;
-    font-size: 16px;
+#tabs {
+    height: 26px;
+    border-bottom: 1px solid #2a2a2a;
+    margin-bottom: 10px;
+    white-space: nowrap;
+}
+.atab {
+    display: inline-block;
+    padding: 4px 9px 6px 9px;
+    color: #8a8f96;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+}
+.atab:hover { color: #d0d4d8; }
+.atab.on { color: #e8eef4; border-bottom-color: #40a0f0; }
+.atab.off { color: #5a5f66; }
+
+.page { display: none; }
+.page.on { display: block; }
+
+h2 {
+    margin: 16px 0 6px 0;
+    font-size: 11px;
     font-weight: bold;
-    color: #e0e0e0;
+    color: #7f8a96;
+    text-transform: uppercase;
+    letter-spacing: 1px;
 }
+.page > .section:first-child > h2 { margin-top: 0; }
+.hint { color: #6a7078; font-size: 11px; margin: -2px 0 6px 0; }
 
-.slider-row {
-    margin-bottom: 14px;
-    height: 20px;
-}
+.arow { height: 24px; line-height: 24px; white-space: nowrap; }
+.alabel { display: inline-block; width: 96px; color: #999; vertical-align: middle; }
+.arange { width: 200px; height: 18px; vertical-align: middle; }
+.avalue { display: inline-block; width: 70px; text-align: right; color: #ccc; vertical-align: middle; margin-right: 8px; }
 
-.label {
+.achip {
     display: inline-block;
-    width: 90px;
-    color: #999;
-    vertical-align: middle;
-    line-height: 20px;
-}
-
-.slider-track {
-    display: inline-block;
-    width: 240px;
-    height: 10px;
-    background: #111111;
-    border: 1px solid #2a2a2a;
-    vertical-align: middle;
+    padding: 2px 8px;
+    border: 1px solid #3a3a3a;
+    background: #202224;
+    color: #8a8f96;
     cursor: pointer;
-}
-
-.slider-fill {
-    display: inline-block;
-    height: 10px;
-    background: #40a0f0;
-    min-width: 0;
-}
-
-.slider-value {
-    display: inline-block;
-    width: 50px;
-    text-align: right;
-    color: #ccc;
-    margin-left: 10px;
     vertical-align: middle;
-    line-height: 20px;
-}
-
-.row {
-    margin-bottom: 14px;
-    height: 24px;
-}
-
-.checkbox {
-    display: inline-block;
-    width: 16px;
-    height: 16px;
-    border: 1px solid #444;
-    background: #111111;
-    text-align: center;
     line-height: 16px;
-    font-size: 12px;
-    cursor: pointer;
-    vertical-align: middle;
+    margin-right: 4px;
 }
+.achip:hover { border-color: #555; color: #c8ccd0; }
+.achip.on { background: #1e3a5a; border-color: #40a0f0; color: #a8d4ff; }
+.achip.small { padding: 0 5px; font-size: 11px; }
+.achip.mute.on { background: #4a2020; border-color: #e06060; color: #ffb0b0; }
 
-.checkbox.checked {
-    background: #1e3a5a;
-    border-color: #40a0f0;
-    color: #40a0f0;
-}
-
-.footer {
-    position: absolute;
-    left: 28px;
-    right: 28px;
-    bottom: 20px;
-    border-top: 1px solid #2a2a2a;
-    padding-top: 14px;
-}
-
-.btn {
+.abtn {
     display: inline-block;
-    padding: 6px 14px;
+    padding: 3px 10px;
     background: #222222;
     border: 1px solid #3a3a3a;
     color: #ccc;
     cursor: pointer;
+    vertical-align: middle;
+    line-height: 16px;
+    margin-right: 4px;
+}
+.abtn:hover { background: #2a2a2a; border-color: #555; }
+.abtn.danger:hover { border-color: #e06060; color: #ffb0b0; }
+
+.aselect {
+    background: #111111;
+    color: #e0e0e0;
+    border: 1px solid #333;
+    padding: 2px 4px;
     font-family: Consolas, monospace;
     font-size: 12px;
+    vertical-align: middle;
+    margin-right: 6px;
 }
 
-.btn:hover {
-    background: #2a2a2a;
-    border-color: #555;
+.ameter {
+    display: inline-block;
+    position: relative;
+    height: 6px;
+    background: #111315;
+    border: 1px solid #262a2e;
+    vertical-align: middle;
 }
+.ameter .afill { position: absolute; left: 0; top: 0; height: 6px; background: #3f9a5c; }
+.ameter .afill.hot { background: #e0a040; }
+.ameter .ahold { position: absolute; top: 0; width: 2px; height: 6px; background: #c8d0d8; }
+.ameter.gr .afill { background: #d08040; }
+/* Two meters stacked, left over right, in one row. */
+.stereo { display: inline-block; width: 82px; vertical-align: middle; line-height: 7px; }
+.stereo .ameter { height: 4px; }
+.stereo .ameter .afill, .stereo .ameter .ahold { height: 4px; }
+
+.apolicy {
+    display: none;
+    margin: 2px 0 6px 0;
+    padding: 4px 8px;
+    background: #2a2416;
+    border: 1px solid #5a4a20;
+    color: #e0c070;
+    font-size: 11px;
+}
+.blocked .apolicy { display: block; }
+.blocked .body { opacity: 0.45; }
+
+.readout { color: #ccc; }
+.dim { color: #6a7078; }
+
+textarea {
+    width: 496px;
+    height: 70px;
+    background: #111111;
+    color: #d0d4d8;
+    border: 1px solid #333;
+    font-family: Consolas, monospace;
+    font-size: 11px;
+    padding: 4px;
+    box-sizing: border-box;
+    resize: none;
+}
+
+canvas { display: block; }
+
+#footer {
+    position: absolute;
+    left: 20px;
+    right: 20px;
+    bottom: 0;
+    height: 38px;
+    line-height: 38px;
+    border-top: 1px solid #2a2a2a;
+    white-space: nowrap;
+}
+#latency { float: right; color: #7f8a96; }
 </style>
 </head>
 <body>
 <div id="panel">
-    <h1>Audio</h1>
-
-    <div class="slider-row">
-        <span class="label">Master</span>
-        <span class="slider-track" id="master-track"><span class="slider-fill" id="master-fill"></span></span>
-        <span class="slider-value" id="master-val">100%</span>
-    </div>
-
-    <div class="slider-row">
-        <span class="label">Music</span>
-        <span class="slider-track" id="music-track"><span class="slider-fill" id="music-fill"></span></span>
-        <span class="slider-value" id="music-val">100%</span>
-    </div>
-
-    <div class="slider-row">
-        <span class="label">Effects</span>
-        <span class="slider-track" id="sfx-track"><span class="slider-fill" id="sfx-fill"></span></span>
-        <span class="slider-value" id="sfx-val">100%</span>
-    </div>
-
-    <div class="row" id="mute-row">
-        <span class="label">Mute</span>
-        <span class="checkbox" id="mute-cb"></span>
-    </div>
-
-    <div class="footer">
-        <span class="btn" id="reset-btn">Reset to Defaults</span>
-    </div>
+    <div id="tabs"></div>
+    <div id="pages"></div>
+    <div id="footer"></div>
 </div>
 
 <script src="../lib/panel-runtime.js"></script>
-<script>
-(function() {
-    var panel = document.getElementById('panel');
-    PanelLayout.onResize(function() {
-        PanelLayout.positionContent(panel);
-    });
-
-    var sliders = [
-        { key: 'audio.masterVolume', track: 'master-track', fill: 'master-fill', val: 'master-val' },
-        { key: 'audio.music.volume', track: 'music-track', fill: 'music-fill', val: 'music-val' },
-        { key: 'audio.effects.volume', track: 'sfx-track', fill: 'sfx-fill', val: 'sfx-val' }
-    ];
-
-    var muteCb = document.getElementById('mute-cb');
-    var muteRow = document.getElementById('mute-row');
-    var resetBtn = document.getElementById('reset-btn');
-
-    for (var i = 0; i < sliders.length; i++) {
-        sliders[i].trackEl = document.getElementById(sliders[i].track);
-        sliders[i].fillEl = document.getElementById(sliders[i].fill);
-        sliders[i].valEl = document.getElementById(sliders[i].val);
-    }
-
-    function load() {
-        var all = bro.settings.getAll();
-        var vals = [all.audio.masterVolume, all.audio['music.volume'], all.audio['effects.volume']];
-        for (var i = 0; i < sliders.length; i++) {
-            var pct = Math.round(vals[i] * 100);
-            sliders[i].fillEl.style.setProperty('width', pct + '%');
-            sliders[i].valEl.textContent = pct + '%';
-        }
-
-        if (all.audio.muted) {
-            muteCb.textContent = 'x';
-            muteCb.className = 'checkbox checked';
-        } else {
-            muteCb.textContent = '';
-            muteCb.className = 'checkbox';
-        }
-    }
-
-    function handleSliderClick(slider, x) {
-        var rect = slider.trackEl.getBoundingClientRect();
-        var pct = (x - rect.left) / rect.width;
-        pct = Math.max(0, Math.min(1, pct));
-        bro.settings.set(slider.key, pct);
-        load();
-    }
-
-    for (var i = 0; i < sliders.length; i++) {
-        (function(s) {
-            s.trackEl.addEventListener('click', function(e) {
-                handleSliderClick(s, e.clientX);
-            });
-        })(sliders[i]);
-    }
-
-    muteRow.addEventListener('click', function() {
-        bro.settings.set('audio.muted', !bro.settings.get('audio.muted'));
-        load();
-    });
-
-    resetBtn.addEventListener('click', function() {
-        bro.settings.reset('audio');
-        load();
-    });
-
-    load();
-})();
-</script>
+<script src="../lib/audio-controls.js"></script>
+<script src="../lib/audio-eq.js"></script>
+<script src="../lib/audio-panel.js"></script>
 </body>
 </html>

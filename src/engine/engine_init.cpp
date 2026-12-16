@@ -604,7 +604,8 @@ void Engine::construct(const EngineConfig& config) {
             if (key == "maxFps" || key == "*")
                 frameCapIntervalMs_ = g.maxFps > 0.0 ? 1000.0 / g.maxFps : 0.0;
         }
-        if (category == "audio" || category == "*") applyAudioSettings();
+        // ("audio.eq" and the like: a reset of part of the category.)
+        if (category == "*" || category.rfind("audio", 0) == 0) applyAudioSettings();
         if (category == "input" || category == "*") {
             auto& inpSettings = settings_->input();
             inputConfig_.scrollSpeed = inpSettings.scrollSpeed;
