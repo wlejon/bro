@@ -275,9 +275,20 @@ void populateAssetMounts(const EngineConfig& config, util::AssetMounts& mounts,
         const std::string leaf = p.filename().string();
         return !leaf.empty() && leaf[0] != '.';
     };
+    // The project the app lies in, above it (an app's own bro.json naming a
+    // `lib` makes it a project of its own): its lib is the app's to name,
+    // `"lib": "../../lib"` from a workshop's demo. Not a home or root folder.
+    const fs::path enclosingCanon = [&]() -> fs::path {
+        if (config.appDir.empty()) return {};
+        const std::string root = findAncestorProjectRoot(config.appDir);
+        if (root.empty()) return {};
+        const fs::path c = canonDir(fs::path(root));
+        if (c.empty() || c == c.root_path() || (!homeCanon.empty() && c == homeCanon)) return {};
+        return c;
+    }();
     auto isTrustedMount = [&](const fs::path& p) -> bool {
         return withinDir(p, appCanon) || (!projectCanon.empty() && withinDir(p, projectCanon)) ||
-               isSafeSiblingOfApp(p);
+               (!enclosingCanon.empty() && withinDir(p, enclosingCanon)) || isSafeSiblingOfApp(p);
     };
 
     auto tryMount = [&](const std::string& prefix, const std::string& dirName) {
