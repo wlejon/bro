@@ -254,6 +254,8 @@ private:
     void paintContent(dom::Element* elem, const htmlayout::css::ComputedStyle& style,
                       const htmlayout::layout::LayoutBox& box, bool visible, float childOffsetX,
                       float childOffsetY);
+    void paintReplacedContent(dom::Element* elem, const htmlayout::css::ComputedStyle& style,
+                              const htmlayout::layout::LayoutBox& box, float offsetX, float offsetY);
 
     // Scroll layers. paintScrollLayer: if `elem` (whose box and clip the
     // caller has drawn and pushed, its content box at (x, y)) is a scroller

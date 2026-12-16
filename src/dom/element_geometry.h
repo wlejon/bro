@@ -1,9 +1,18 @@
 #pragma once
 #include "css/transform.h"
+#include "css/cascade.h"
+#include <string>
 
 namespace bro::dom { class Element; }
 
 namespace bro::dom {
+
+/// True when any of CSS `transform`, `translate`, `rotate`, or `scale` is set.
+bool hasAnyTransform(const htmlayout::css::ComputedStyle& style);
+
+/// Composes CSS Transforms Level 2 individual properties (`translate`, `rotate`,
+/// `scale`) with `transform` into a single CSS transform list string.
+std::string combinedTransformString(const htmlayout::css::ComputedStyle& style);
 
 /// A single absolute (document/screen-space) point.
 struct AbsolutePoint {
