@@ -120,8 +120,10 @@ void Engine::handleProgrammaticFocus(dom::Document* doc, dom::Element* oldEl,
 
 // Ctrl+, (Cmd+, on macOS), the platforms' Preferences shortcut: the way into
 // the settings in every app, menu bar or none. A chord, so no game's own keys
-// lose to it (system_toggle_settings is an app's to bind besides).
-static bool isPreferencesChord(int keycode, int mod) {
+// lose to it (system_toggle_settings is an app's to bind besides). The page's
+// keydown sees it first: an app with its own settings on the chord (helm's
+// music, radio) cancels it and keeps it.
+bool Engine::isPreferencesChord(int keycode, int mod) {
 #if defined(__APPLE__)
     const int want = platform::kmod::Gui;
 #else
@@ -133,11 +135,6 @@ static bool isPreferencesChord(int keycode, int mod) {
 
 bool Engine::handleGlobalHotkey(int keycode, int mod, bool repeat) {
     if (repeat || !settings_) return false;
-    if (isPreferencesChord(keycode, mod)) {
-        systemPanels_->toggleSettings();
-        uiDirty_ = true;
-        return true;
-    }
     const std::string webKey = sdlKeycodeToWebKey(keycode, mod);
     const std::string action = settings_->getActionForKey(webKey);
     if (action == "system_toggle_perf") {
@@ -248,6 +245,18 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
     if (handleGlobalHotkey(keycode, mod, repeat)) return;
 
     if (!document_) return;
+
+    if (isPreferencesChord(keycode, mod)) {
+        auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
+        dom::Element* target = document_->activeElement();
+        if (!target) target = document_->body();
+        if (target) dispatchEvent(target, evt);
+        if (!evt.defaultPrevented() && !repeat && settings_) {
+            systemPanels_->toggleSettings();
+            uiDirty_ = true;
+        }
+        return;
+    }
 
     {
         const bool caretOrCommandKey =

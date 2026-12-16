@@ -580,6 +580,9 @@ private:
                                 const std::vector<std::string>* paths, const std::string* text);
     void windowHostRepaint(WindowHost& h);
     bool handleGlobalHotkey(int keycode, int mod, bool repeat);
+    // Ctrl+, (Cmd+, on macOS): the Preferences, unless the page's keydown
+    // takes the chord (input_keyboard.cpp).
+    static bool isPreferencesChord(int keycode, int mod);
 
     bool pendingAppReload_ = false;
     bool driverScriptRunning_ = false;   // setDriverScriptRunning

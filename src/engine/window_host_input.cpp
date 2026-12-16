@@ -481,6 +481,19 @@ void Engine::hostKeyDown(uint64_t hostId, int keycode, int scancode, int mod,
         return;
     }
 
+    // The Preferences chord, unless this window's page takes it (input_keyboard.cpp).
+    if (isPreferencesChord(keycode, mod)) {
+        auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
+        dom::Element* target = h.document->activeElement();
+        if (!target) target = h.document->body();
+        if (target) windowHostDispatch(h, target, evt);
+        if (!evt.defaultPrevented() && !repeat && settings_) {
+            systemPanels_->toggleSettings();
+            uiDirty_ = true;
+        }
+        return;
+    }
+
     // Escape with a top layer: a close request to its topmost entry.
     if (keycode == kc::Escape &&!h.document->topLayer().empty()) {
         auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
