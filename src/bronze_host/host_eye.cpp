@@ -532,6 +532,7 @@ Value makeBroEyeValue(bool hasEngine) {
         eyeObj.def("diagnose", 2, eye_detail::jsEyeDiagnose);
         eyeObj.def("conformance", 2, eye_detail::jsEyeConformance);
         eyeObj.def("world", 2, eye_detail::jsEyeWorld);
+        eyeObj.def("gait", 2, eye_detail::jsEyeGait);
     }
     return eyeObj.get();
 }

@@ -272,6 +272,7 @@ declare namespace bro {
     diagnose: any;
     fit: any;
     form: any;
+    gait: any;
     lookdev: any;
     marks: any;
     measure: any;

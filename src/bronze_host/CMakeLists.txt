@@ -179,6 +179,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_eye_diagnose.cpp
     host_eye_marks.cpp
     host_eye_world.cpp
+    host_eye_gait.cpp
     host_verify.cpp
     host_verify_audit.cpp
     host_verify_audio_audit.cpp

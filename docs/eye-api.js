@@ -435,3 +435,45 @@ bro.eye.conformance = function(scene, opts) {};
  * @returns {{ok: boolean, score: number, errorCount: number, warningCount: number, width: number, height: number, radiometry: Object, reflections: Object, temporal: Object, audiovisual: Object, issues: Object[]}}
  */
 bro.eye.world = function(scene, opts) {};
+
+/**
+ * @typedef {Object} EyeGaitLeg
+ * @property {number} leg
+ * @property {number} stances - stances begun and ended while watched
+ * @property {number} slipMax - m, the most its foot slid over one stance
+ * @property {number} slipMean - m, the mean over its stances
+ * @property {number} sinkMax - m, the deepest its sole went into the ground
+ * @property {number} floatMax - m, the farthest its sole stood off the ground while it stood
+ * @property {number} scuffMin - m, the lowest its sole went while it swung (below 0: through the ground)
+ * @property {number} stretchedFrac - the share of steps it stood stretched past its reach
+ */
+
+/**
+ * @typedef {Object} EyeGaitIssue
+ * @property {'slip'|'sink'|'float'|'scuff'|'stretch'|'pop'} kind - the worst of each kind, per leg or bone
+ * @property {number} [leg]
+ * @property {string} [bone] - for a pop
+ * @property {number} step - the step it was worst at
+ * @property {number} value - m
+ * @property {number[]} at - where (world)
+ */
+
+/**
+ * How well a creature's rig keeps its feet, over `steps` steps of `dt` s: each step `step(k, dt)`
+ * moves it on (set its going, turn, poses; step it if it steps manually), or with no `step` the
+ * rig steps itself. It judges the pose as made, not as meant: each leg's foot bone (its sole its
+ * rest height below it) against the creature's Ground. A standing foot that slides more than
+ * `slipTol` over a stance (default 0.01 m), a sole that sinks past `sinkTol` (0.01) or, standing,
+ * stands off the ground past `floatTol` (0.015), a swinging one that scuffs through it mid-swing,
+ * a leg left standing stretched past its reach (reported, not a fault), and every bone that leaves
+ * the path its last two steps set by more than `popTol` (0.006 m) and turns straight back (jitter),
+ * or by three times it (a jump). `ok` is no fault but stretch.
+ * @param {Creature} creature
+ * @param {{steps?: number, dt?: number, step?: (k: number, dt: number) => void, slipTol?: number, sinkTol?: number, floatTol?: number, popTol?: number}} [opts]
+ * @returns {{ok: boolean, steps: number, legs: EyeGaitLeg[], popCount: number, worstPop: number, worstBone: string|null, issues: EyeGaitIssue[]}}
+ *
+ * @example
+ *   const r = bro.eye.gait(deer, { steps: 600, step: (k, dt) => { deer.going = k < 300 ? 1.2 : 4; deer.step(dt); } });
+ *   assert(r.ok, JSON.stringify(r.issues));
+ */
+bro.eye.gait = function(creature, opts) {};

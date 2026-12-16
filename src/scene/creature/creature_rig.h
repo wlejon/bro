@@ -58,6 +58,9 @@ public:
         bool forced = false;  // stepping out of its gait's turn (it was stretched too far)
         bool hold = false;    // set down out of turn: stays till its gait has it down
         float swingT = 0.0f, swingDur = 0.0f;
+        float swingS = 0.0f;  // how much of its way it has come in its swing, 0..1 (only ever on)
+        float swingV = 0.0f;  // and how fast it is coming on, per second
+        Vec3 to{0, 0, 0};     // where it will be set down, eased after where its gait would have it
     };
 
     /// False (with *err) when the definition does not hold together.
@@ -67,6 +70,8 @@ public:
 
     const CreatureDef& def() const { return def_; }
     void setGround(GroundRef g) { ground_ = std::move(g); }
+    /// What it walks on (null: y = 0).
+    const GroundRef& ground() const { return ground_; }
 
     // --- What it is told ---
     float going = 0.0f;   // m/s it should go at

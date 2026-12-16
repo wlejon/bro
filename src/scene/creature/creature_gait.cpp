@@ -109,13 +109,38 @@ void CreatureRig::stepFeet(float dt) {
     wasStill_ = rate == 0.0f;
     round_ = std::fmod(round_ + rate * dt, 1.0f);
     const float lift = mix(a.lift, b.lift, K), foldBy = mix(a.fold, b.fold, K);
-    auto swing = [&](Foot& f, int l, float t, float togo) {
+    // A swing `t` of the way through (of `dur` s): the foot comes on toward
+    // where it will be set down by what its swing has come on since the last
+    // step, never back, and no faster, nor sooner up to speed, than a swing
+    // of its pace comes, so a gait that changes its phases (or a start) under
+    // it does not throw it.
+    auto swing = [&](Foot& f, int l, float t, float togo, float dur) {
         const float ahead = togo + 0.5f * duty / std::max(rate, 0.5f);
-        const Vec3 to = footing(l, under(l, speed_ * ahead, turn * ahead));
-        f.at = bromath::vlerp(f.from, to, smooth(0.05f, 0.95f, t));
-        f.lift = std::sin(kPi * t) * lift;
-        f.fold = std::sin(kPi * std::min(1.0f, t * 1.25f)) * foldBy;
+        const Vec3 aim = footing(l, under(l, speed_ * ahead, turn * ahead));
+        if (f.swingS <= 0.0f && f.swingV <= 0.0f) f.to = aim;
+        f.to = f.to + (aim - f.to) * std::min(1.0f, 10.0f * dt);
+        const Vec3 to = f.to;
+        const float d = std::max(dur, 0.05f);
+        const float v = std::clamp((smooth(0.05f, 0.95f, t) - f.swingS) / dt, 0.0f, std::min(1.8f / d, f.swingV + 8.0f / (d * d) * dt));
+        f.swingV = v;
+        float s = std::min(1.0f, f.swingS + v * dt);
+        float share = f.swingS < 0.9999f ? std::min(1.0f, (s - f.swingS) / (1.0f - f.swingS)) : 1.0f;
+        // (Where it is going may move under it late in its swing: it goes no
+        // faster than its swing's own peak pace, and is not done till there.)
+        const Vec3 move = (to - f.at) * share;
+        const float most = 2.0f * std::max(bromath::vlen(to - f.from), 0.05f) / d * dt, far = bromath::vlen(move);
+        if (far > most) {
+            share *= most / far;
+            s = f.swingS + (1.0f - f.swingS) * share;
+        }
+        f.at = f.at + (to - f.at) * share;
+        // (Never through a rise in the ground between where it lifted and where it is set down.)
+        f.at.y = std::max(f.at.y, groundAt(f.at.x, f.at.z));
+        f.swingS = std::min(s, far > most ? 0.998f : 1.0f);
+        f.lift = std::sin(kPi * f.swingS) * lift;
+        f.fold = std::sin(kPi * std::min(1.0f, f.swingS * 1.25f)) * foldBy;
     };
+    const float swingDur = (1.0f - duty) / std::max(rate, 1e-3f);
     auto land = [&](Foot& f, int l) {
         f.lifted = false;
         f.at.y = groundAt(f.at.x, f.at.z);
@@ -127,22 +152,28 @@ void CreatureRig::stepFeet(float dt) {
         const int li = static_cast<int>(l);
         const float u = std::fmod(round_ + phases[l], 1.0f);
         // Stretched past reach (left behind as it slowed or turned): it steps now, out of turn.
-        // (Only while as many stand as its legs need: a biped never lifts both.)
+        // (Only while as many stand as its legs need: a biped never lifts both;
+        // one stretched far, as it bolts, goes while any other stands.)
         int up = 0;
         for (const Foot& o : feet_) up += o.lifted ? 1 : 0;
-        if (!f.lifted && !f.forced && !f.hold && f.stretch > 0.03f && f.grounded > 0.5f && 2 * (up + 1) <= static_cast<int>(feet_.size()) && (feet_.size() > 2 || up == 0)) {
+        const int legsN = static_cast<int>(feet_.size());
+        const bool far = f.stretch > 0.06f;
+        const bool room = (2 * (up + 1) <= legsN && (legsN > 2 || up == 0)) || (far && up + 1 < legsN);
+        if (!f.lifted && !f.forced && (!f.hold || far) && f.stretch > 0.03f && f.grounded > 0.5f && room) {
             f.forced = true;
+            f.hold = false;
             f.lifted = true;
             f.from = f.at;
             f.swingT = 0.0f;
+            f.swingS = f.swingV = 0.0f;
             f.swingDur = std::clamp((1.0f - duty) / std::max(rate, 0.8f), 0.15f, 0.45f);
             footfalls_.push_back({li, 0, f.at, speed_});
         }
         if (f.forced) {
             f.swingT += dt / f.swingDur;
             const float t = std::min(1.0f, f.swingT);
-            swing(f, li, t, (1.0f - t) * f.swingDur);
-            if (t >= 1.0f) { land(f, li); f.forced = false; f.hold = true; }
+            swing(f, li, t, (1.0f - t) * f.swingDur, f.swingDur);
+            if (t >= 1.0f && f.swingS >= 0.999f) { land(f, li); f.forced = false; f.hold = true; }
             continue;
         }
         if (f.hold) {
@@ -151,6 +182,8 @@ void CreatureRig::stepFeet(float dt) {
             else { f.fold *= std::max(0.0f, 1.0f - 14.0f * dt); continue; }
         }
         if (u < duty || rate == 0.0f) {
+            // (A swing its gait has cut short ends before the foot is set down.)
+            if (f.lifted && f.swingS < 0.999f) { swing(f, li, 1.0f, 0.0f, rate > 0.0f ? swingDur : 0.2f); continue; }
             if (f.lifted) land(f, li);
             f.fold *= std::max(0.0f, 1.0f - 14.0f * dt);
             continue;
@@ -159,9 +192,10 @@ void CreatureRig::stepFeet(float dt) {
         if (!f.lifted) {
             f.lifted = true;
             f.from = f.at;
+            f.swingS = f.swingV = 0.0f;
             footfalls_.push_back({li, 0, f.at, speed_});
         }
-        swing(f, li, t, (1.0f - t) * (1.0f - duty) / rate);
+        swing(f, li, t, (1.0f - t) * swingDur, swingDur);
     }
     bob_ = mix(a.bob, b.bob, K) * std::min(1.0f, speed_) * std::cos(4.0f * kPi * round_);
 }

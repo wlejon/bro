@@ -57,7 +57,16 @@
  * `dip`) and, walking, pitches it toward that end until the foot reaches (a fore
  * hoof stepped down a ledge brings the shoulders down after it); one stretched
  * farther steps at once, out of its gait's turn, while enough others stand (a
- * biped never lifts both), and waits down till its gait has it down again.
+ * biped never lifts both; one stretched far, as it bolts, while any other
+ * stands), and waits down till its gait has it down again. The last 3% of a
+ * leg's reach comes softly, the foot a few millimetres short of a straight leg
+ * rather than the knee snapping straight.
+ *
+ * A swing goes as its gait's phase has it, but never back, never faster nor
+ * sooner up to speed than a swing of its pace, and never through the ground:
+ * a gait that changes under it (from one to the next, or setting off) does not
+ * throw the foot, and a swing its gait cuts short ends before the foot is set
+ * down. `bro.eye.gait` judges how well the feet keep.
  */
 
 /**

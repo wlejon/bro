@@ -133,6 +133,21 @@ if (!scene) {
     assert(c.gait > 0.95, `trot: in its second gait (${c.gait.toFixed(2)})`);
     assert(c.poseWeight('trotting') > 0.95, `trot: the pose that follows the trot is taken (${c.poseWeight('trotting').toFixed(2)})`);
 
+    // ── bro.eye.gait: walking, then trotting and turning on the slope, its
+    // feet keep where they are set, on the ground, and nothing jitters ──
+    const gait = bro.eye.gait(c, { steps: 480, dt, step: (k, h) => { c.going = k < 240 ? 1 : 3; c.turn = k < 360 ? 0 : 0.5; c.step(h); } });
+    const legStr = gait.legs.map((l) => `${l.leg}: ${l.stances} slip ${l.slipMax.toFixed(4)} sink ${l.sinkMax.toFixed(3)} float ${l.floatMax.toFixed(3)}`).join('; ');
+    assert(gait.legs.length === 4 && gait.legs.every((l) => l.stances >= 3), `gait: every leg steps (${legStr})`);
+    assert(gait.ok, `gait: its feet keep (${legStr}; ${JSON.stringify(gait.issues)})`);
+    // (And it sees a foot that does not: one held up off the ground as it stands.)
+    c.going = 0; c.turn = 0;
+    for (let s = 0; s < 60; s++) c.step(dt);
+    const lifted = bro.eye.gait(c, { steps: 30, dt, step: (k, h) => { c.footRaise(0, 0.05); c.step(h); } });
+    c.footRaise(0, 0);
+    assert(lifted.legs[0].floatMax === 0 && lifted.ok, `gait: a foot the app holds up is not counted as standing (${lifted.legs[0].floatMax})`);
+    const jumpy = bro.eye.gait(c, { steps: 30, dt, step: (k, h) => { c.shift(k === 15 ? 0.3 : 0, 0); c.step(h); } });
+    assert(!jumpy.ok && jumpy.popCount > 0, `gait: a jump is seen (${jumpy.popCount} pops, worst ${jumpy.worstBone})`);
+
     // ── turn: it goes round ──────────────────────────────────────────────
     c.going = 1; c.turn = 0.8;
     const yaw0 = c.yaw;

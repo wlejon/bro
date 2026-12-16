@@ -66,7 +66,12 @@ void CreatureRig::solveLeg(int leg) {
         at_[B[0]] = hip;
         d0 -= slide;
     }
-    const float d = std::clamp(d0, std::fabs(l1 - l2) + 1e-3f, l1 + l2 - 1e-3f);
+    // (The last of its reach comes softly: near straight, the knee's place
+    // swings far for a little more reach, so the reach eases toward full
+    // and the ankle falls a few millimetres short rather than the knee snap.)
+    const float full = l1 + l2 - 1e-3f, soft = 0.03f * (l1 + l2), from = full - soft;
+    const float reach = d0 > from ? from + soft * (1.0f - std::exp(-(d0 - from) / soft)) : d0;
+    const float d = std::clamp(reach, std::fabs(l1 - l2) + 1e-3f, full);
     if (d0 != d) {
         // Out of reach (or folded past itself): the ankle comes as near as it can.
         const Vec3 shift = dir * (d0 - d);
