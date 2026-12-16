@@ -30,8 +30,14 @@ if (!supported) {
            `as a JS function of hot_module.js: ${JSON.stringify(hot)}`);
 
     // The script's own top level: by the script's file, whatever it imports.
-    const entry = p.functions.filter((f) => /^__bronze_dyn_entry_\d+/.test(f.name));
+    // On a cold JIT/OSR run the entry carries its synthesized MIR name
+    // (__bronze_dyn_entry_N); on a warm AOT code-cache hit its descriptor has
+    // an empty name and is reported as <anonymous>.
+    const entry = p.functions.filter((f) =>
+        f.tier !== 'native' && (/^__bronze_dyn_entry_\d+/.test(f.name) || f.name === '<anonymous>'));
     assert(entry.length > 0, `the script's top level is in the profile; top: ${top()}`);
+    assert(entry.some((f) => f.total > p.samples / 2),
+           `the script's top level owns the loop's total samples; top: ${top()}`);
     assert(entry.every((f) => /test_profiler_modules\.js$/.test(f.file || '')),
            `the top level is named after the script: ${JSON.stringify(entry.map((f) => [f.name, f.file, f.line]))}`);
     console.log(p.report.split('\n').slice(0, 8).join('\n'));
