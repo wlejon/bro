@@ -133,6 +133,7 @@ if [[ -n "${BRO_HEADLESS:-}" ]]; then
     fi
     # Absolute, so it survives the check scripts that cd before running it.
     BRO="$(cd "$(dirname "$BRO")" && pwd)/$(basename "$BRO")"
+    export BRO_HEADLESS="$BRO"
 else
     CANDIDATES=(
         "$PROJECT_DIR/build/Debug/bro-headless.exe"
