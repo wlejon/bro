@@ -132,8 +132,17 @@ public:
     }
 
     // Push a span of trivially-copyable values. Returns (offset, count).
+    // Aligns the arena offset to alignof(T) so spanAt<T> never binds a
+    // misaligned reference when strings or smaller records precede it.
     template <typename T>
     std::pair<uint32_t, uint32_t> pushSpan(std::span<const T> items) {
+        if (items.empty()) return {0, 0};
+        constexpr size_t align = alignof(T);
+        static_assert(align <= alignof(std::max_align_t), "CommandBuffer arena alignment exceeded");
+        if constexpr (align > 1) {
+            const size_t rem = arena_.size() % align;
+            if (rem != 0) arena_.resize(arena_.size() + (align - rem), std::byte{0});
+        }
         const uint32_t offset = pushBytes(items.data(), items.size_bytes());
         return {offset, static_cast<uint32_t>(items.size())};
     }
@@ -189,6 +198,7 @@ public:
 
     template <typename T>
     std::span<const T> spanAt(uint32_t offset, uint32_t count) const {
+        if (count == 0) return {};
         return {reinterpret_cast<const T*>(arena_.data() + offset), count};
     }
 

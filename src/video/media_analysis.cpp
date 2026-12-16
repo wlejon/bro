@@ -24,9 +24,9 @@ namespace {
 // Open through the registry, highest priority first, and hand back the
 // backend that claimed the file along with its source.
 struct Opened {
-    const MediaBackend* backend = nullptr;
+    MediaBackend backend;
     std::unique_ptr<MediaSource> source;
-    explicit operator bool() const { return backend && source; }
+    explicit operator bool() const { return source != nullptr; }
 };
 
 Opened openAny(const std::string& path, TrackKind want) {
@@ -36,7 +36,7 @@ Opened openAny(const std::string& path, TrackKind want) {
         if (!source) continue;
         for (const auto& t : source->tracks()) {
             if (t.kind != want) continue;
-            return Opened{&backend, std::move(source)};
+            return Opened{backend, std::move(source)};
         }
         // Opened, but nothing of the kind we need — a backend further down
         // the list will not do better with the same container.
@@ -171,8 +171,8 @@ bool analyzeAudioPeaks(const std::string& path, int buckets, AudioPeaks& out,
     const TrackInfo* track = firstTrack(*opened.source, TrackKind::Audio);
     if (!track) return false;
 
-    auto dec = opened.backend->makeAudioDecoder
-                   ? opened.backend->makeAudioDecoder(*track)
+    auto dec = opened.backend.makeAudioDecoder
+                   ? opened.backend.makeAudioDecoder(*track)
                    : nullptr;
     if (!dec) return false;
 
@@ -298,8 +298,8 @@ bool grabThumbnails(const std::string& path, int count, int height,
     const TrackInfo* track = firstTrack(*opened.source, TrackKind::Video);
     if (!track || !track->width || !track->height) return false;
 
-    auto dec = opened.backend->makeVideoDecoder
-                   ? opened.backend->makeVideoDecoder(*track)
+    auto dec = opened.backend.makeVideoDecoder
+                   ? opened.backend.makeVideoDecoder(*track)
                    : nullptr;
     if (!dec) return false;
 
