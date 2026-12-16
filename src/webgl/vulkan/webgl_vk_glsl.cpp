@@ -557,6 +557,7 @@ LinkResult link(const std::string& vertexSource, const std::string& fragmentSour
         result.log += "ERROR: could not place the vertex attributes\n";
         return result;
     }
+    spirv::sanitizeFragmentInputs(result.vertSpirv, result.fragSpirv);
     spirv::stripRelaxedPrecision(result.vertSpirv);
     spirv::stripRelaxedPrecision(result.fragSpirv);
     spirv::zeroInitializeVariables(result.vertSpirv);
