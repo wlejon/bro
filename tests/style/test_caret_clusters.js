@@ -13,7 +13,10 @@
 // differ toward the shaped truth.
 
 const ARIAL   = { family: 'Arial', size: 16 };
-const CALIBRI = { family: 'Calibri', size: 40 };
+// Calibri on Windows/macOS; DejaVu Sans / Noto Sans on Linux where Calibri is
+// absent and the Chromium-compatible default fallback (Liberation Serif) has no
+// 'fi' GSUB ligature.
+const CALIBRI = { family: 'Calibri, DejaVu Sans, Noto Sans', size: 40 };
 
 function shape(text, opts) {
   const r = bro.text.shape(text, opts);

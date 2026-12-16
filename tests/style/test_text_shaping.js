@@ -7,7 +7,10 @@
 // Offsets here are UTF-8 BYTES — the render layer's own domain. That is
 // deliberate; see text_bindings.h.
 
-const CALIBRI = { family: 'Calibri', size: 40 };
+// Calibri on Windows/macOS; DejaVu Sans / Noto Sans on Linux where Calibri is
+// absent and the Chromium-compatible default fallback (Liberation Serif) has no
+// 'fi' GSUB ligature.
+const CALIBRI = { family: 'Calibri, DejaVu Sans, Noto Sans', size: 40 };
 const ARIAL   = { family: 'Arial', size: 40 };
 
 function shape(text, opts) {
