@@ -2,6 +2,7 @@
 
 #include "bronze_host/native_scene_internal.h"
 #include "bronze_host/host_kernel_gpu.h"
+#include "bronze_host/native_creature.h"
 #include "bronze_host/host_rooted.h"
 #include "bronze_host/host_shared_tensor.h"
 #include "bronze_host/host_tensor_gpu_bridge.h"
@@ -873,11 +874,14 @@ Value createGaussianSplat(Value self, std::span<const Value> args) {
 
 }  // namespace
 
+Value createSkinnedMeshValue(Value self, std::span<const Value> args) { return createSkinnedMesh(self, args); }
+
 void installSceneFactoryMethods(ev::ClassBinding<HostSceneGraphCell>& sg) {
     sg.rawMethod("createGeometry", 1, createGeometry)
       .rawMethod("createMesh", 1, createMesh)
       .rawMethod("createVolume", 1, createVolume)
       .rawMethod("createSkinnedMesh", 1, createSkinnedMesh)
+      .rawMethod("createCreature", 1, createCreatureValue)
       .rawMethod("createInstancedMesh", 1, createInstancedMesh)
       .rawMethod("createShape", 1, createShape)
       .rawMethod("createSprite", 1, createSprite)

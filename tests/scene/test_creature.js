@@ -1,0 +1,188 @@
+// bro.creature: a four-legged creature walked by the engine's rig over a
+// sloping Ground. Its body comes from bro.creature.flesh; it goes at the speed
+// it is told, every foot that stands stays where it was set, each hoof is set
+// on the ground, the knees bend the way they bend at rest, poses turn the
+// bones they name, and a definition that does not hold together is refused.
+// Exercises src/scene/creature/ and src/bronze_host/native_creature*.cpp.
+
+const canvas = document.createElement('canvas');
+canvas.setAttribute('width', '64');
+canvas.setAttribute('height', '64');
+document.body.appendChild(canvas);
+flush();
+
+const scene = canvas.getContext('scene');
+if (!scene) {
+    missingGpuContext('scene');
+} else {
+    // A deer's frame, simplified: spine, neck, head, tail; four legs of three segments and a hoof.
+    const bones = [
+        ['pelvis', [0, 0.95, -0.45], -1], ['chest', [0, 0.95, 0.3], 0], ['neck', [0, 1.05, 0.45], 1],
+        ['head', [0, 1.45, 0.7], 2], ['tail', [0, 1.0, -0.7], 0],
+    ];
+    const FORE = [[0.1, 0.9, 0.34], [0.11, 0.66, 0.26], [0.1, 0.38, 0.31], [0.1, 0.1, 0.3]];
+    const HIND = [[0.1, 0.93, -0.55], [0.12, 0.69, -0.42], [0.1, 0.46, -0.7], [0.1, 0.1, -0.65]];
+    const legs = [];
+    for (const [line, side, fore] of [[HIND, 1, false], [FORE, 1, true], [HIND, -1, false], [FORE, -1, true]]) {
+        const first = bones.length;
+        line.forEach(([x, y, z], k) => bones.push([`leg${legs.length}.${k}`, [x * side, y, z], k ? first + k - 1 : (fore ? 1 : 0)]));
+        legs.push({ bones: [0, 1, 2, 3].map((k) => first + k), lean: fore ? 1 : 0.8, fold: fore ? 1 : -0.35, slide: fore ? 0.08 : 0.05, fore });
+    }
+    const parts = [];
+    for (let i = 1; i < bones.length; i++) {
+        const p = bones[i][2];
+        if (p >= 0) parts.push({ a: bones[p][1], b: bones[i][1], ra: 0.05, rb: 0.04, bone: i });
+    }
+    parts.push({ a: bones[0][1], b: bones[1][1], ra: 0.2, rb: 0.2, flat: 0.75, bone: 0 });
+
+    // ── flesh ────────────────────────────────────────────────────────────
+    const body = bro.creature.flesh(parts, { cell: 0.02, melt: 0.015, share: 0.03 });
+    const nv = body.positions.length / 3;
+    assert(nv > 500, `flesh: a surface (${nv} vertices)`);
+    assert(body.normals.length === 3 * nv && body.weights.length === 4 * nv && body.bones.length === 4 * nv, 'flesh: a normal and four weights a vertex');
+    assert(body.indices.length > 0 && body.indices.length % 3 === 0, 'flesh: triangles');
+    let worstSum = 0;
+    for (let v = 0; v < nv; v++) worstSum = Math.max(worstSum, Math.abs(body.weights[4 * v] + body.weights[4 * v + 1] + body.weights[4 * v + 2] + body.weights[4 * v + 3] - 1));
+    assert(worstSum < 1e-4, `flesh: each vertex's weights sum to 1 (off by ${worstSum})`);
+    let threw = false;
+    try { bro.creature.flesh(parts, { cell: 0.0005 }); } catch (e) { threw = e instanceof RangeError; }
+    assert(threw, 'flesh: a grid too fine for the parts is refused');
+
+    const inverse = new Float32Array(16 * bones.length);
+    bones.forEach(([, at], i) => { for (const d of [0, 5, 10, 15]) inverse[16 * i + d] = 1; for (const j of [0, 1, 2]) inverse[16 * i + 12 + j] = -at[j]; });
+    const mesh = new Mesh({ positions: body.positions, normals: body.normals, indices: body.indices });
+    const skin = new SkinData({ boneWeights: body.weights, boneIndices: body.bones, inverseBindMatrices: inverse, boneCount: bones.length });
+
+    // ── ground: a slope rising toward +Z and to the left ─────────────────
+    const landAt = (x, z) => 0.12 * z + 0.05 * x + 0.03 * Math.sin(x * 1.3) * Math.cos(z * 0.9);
+    const ground = new bro.creature.Ground();
+    const n = 161, cell = 0.25, x0 = -20, z0 = -10, h = new Float32Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) h[j * n + i] = landAt(x0 + i * cell, z0 + j * cell);
+    ground.set('slope', x0, z0, cell, n, n, h);
+    assert(ground.patches === 1, 'ground: one grid');
+    assert(Math.abs(ground.heightAt(1.3, 2.1) - landAt(1.3, 2.1)) < 0.01, 'ground: reads the land back');
+
+    const def = {
+        name: 'beast', mesh, skin, bones, legs, ground, at: [0, 0], yaw: 0, step: 'manual',
+        gaits: [
+            { name: 'walk', speed: 0, duty: 0.66, phases: [0, 0.25, 0.5, 0.75], lift: 0.07, fold: 0.75, stride: [0.9, 0.15] },
+            { name: 'trot', from: 1.6, speed: 2.4, duty: 0.45, phases: [0, 0.5, 0.5, 0], lift: 0.16, fold: 1.25, stride: [1.2, 0.32] },
+        ],
+        poses: [
+            { name: 'down', ease: 0, bones: [{ bone: 'neck', rot: [0.9, 0, 0] }, { bone: 'head', rot: [0.4, 0, 0] }] },
+            { name: 'trotting', follow: { gait: 'trot' }, ease: 0, bones: [{ bone: 'head', rot: [-0.2, 0, 0] }] },
+        ],
+        look: { bones: ['neck', 'head'], share: [0.5, 0.5] },
+        springs: [{ bone: 'tail', tip: [0, 0.8, -0.75] }],
+        twitches: [{ bone: 'tail', amp: [0, 0.5, 0] }],
+    };
+    const c = scene.createCreature(def);
+    assert(c instanceof bro.creature.Creature, 'createCreature gives a Creature');
+    assert(c.node && c.node.boneCount === bones.length, 'it has a skinned node with its bones');
+
+    const at = (m) => [m[12], m[13], m[14]];
+    const footBone = (l) => legs[l].bones[3];
+    // Standing: each hoof's bone on the ground at its rest height.
+    for (let l = 0; l < 4; l++) {
+        const p = at(c.boneWorld(footBone(l)));
+        assert(Math.abs(p[1] - (landAt(p[0], p[2]) + 0.1)) < 0.03, `standing: hoof ${l} at ${p[1].toFixed(3)} over ground ${landAt(p[0], p[2]).toFixed(3)}`);
+    }
+
+    // ── walk: it goes as told, and a standing foot stays put ─────────────
+    const dt = 1 / 60;
+    c.going = 1.0;
+    let slip = 0, lifts = 0, downs = 0, worstHoof = 0;
+    let was = c.feet.map((f) => ({ at: [...f.at], lifted: f.lifted }));
+    for (let s = 0; s < 240; s++) {
+        c.step(dt);
+        const now = c.feet;
+        for (let l = 0; l < 4; l++) {
+            if (!was[l].lifted && !now[l].lifted) slip = Math.max(slip, Math.hypot(now[l].at[0] - was[l].at[0], now[l].at[2] - was[l].at[2]));
+            if (!now[l].lifted) {
+                const p = at(c.boneWorld(footBone(l)));
+                const off = Math.abs(p[1] - (landAt(p[0], p[2]) + 0.1));
+                worstHoof = Math.max(worstHoof, off);
+            }
+        }
+        for (const f of c.footfalls()) { if (f.kind === 'lift') lifts++; else downs++; }
+        was = now.map((f) => ({ at: [...f.at], lifted: f.lifted }));
+    }
+    assert(Math.abs(c.speed - 1) < 0.01, `walk: comes to its speed (${c.speed})`);
+    assert(c.z > 3 && Math.abs(c.x) < 0.01, `walk: goes its way, +Z (${c.x.toFixed(2)}, ${c.z.toFixed(2)})`);
+    assert(slip < 1e-4, `walk: a standing foot stays where it was set (slipped ${slip})`);
+    assert(lifts >= 8 && Math.abs(lifts - downs) <= 4, `walk: it steps (${lifts} lifts, ${downs} set down)`);
+    assert(worstHoof < 0.03, `walk: a standing hoof is on the ground (off by ${worstHoof.toFixed(3)} m)`);
+    assert(c.pitch < -0.05, `walk: up the slope it leans back (pitch ${c.pitch.toFixed(3)})`);
+    assert(Math.abs(c.y - landAt(c.x, c.z)) < 0.1, `walk: it stands on the land (${c.y.toFixed(3)} at ${landAt(c.x, c.z).toFixed(3)})`);
+
+    // Knees: a fore one bends back, a hind one on (the ways they bend at rest).
+    const knee = (l) => {
+        const [hip, kn, hock] = legs[l].bones.slice(0, 3).map((b) => at(c.boneWorld(b)));
+        const way = [Math.sin(c.yaw), 0, Math.cos(c.yaw)], t = 0.5;
+        const mid = [hip[0] + (hock[0] - hip[0]) * t, hip[1] + (hock[1] - hip[1]) * t, hip[2] + (hock[2] - hip[2]) * t];
+        return (kn[0] - mid[0]) * way[0] + (kn[2] - mid[2]) * way[2];
+    };
+    for (let l = 0; l < 4; l++) {
+        const k = knee(l);
+        assert(legs[l].fore ? k < 0 : k > 0, `knee ${l} (${legs[l].fore ? 'fore' : 'hind'}) bends ${legs[l].fore ? 'back' : 'on'}: ${k.toFixed(3)}`);
+    }
+
+    // ── trot, and the pose that follows it ───────────────────────────────
+    c.going = 3;
+    for (let s = 0; s < 180; s++) c.step(dt);
+    assert(c.gait > 0.95, `trot: in its second gait (${c.gait.toFixed(2)})`);
+    assert(c.poseWeight('trotting') > 0.95, `trot: the pose that follows the trot is taken (${c.poseWeight('trotting').toFixed(2)})`);
+
+    // ── turn: it goes round ──────────────────────────────────────────────
+    c.going = 1; c.turn = 0.8;
+    const yaw0 = c.yaw;
+    for (let s = 0; s < 60; s++) c.step(dt);
+    assert(Math.abs(c.yaw - yaw0 - 0.8) < 0.02, `turn: turns at its rate (${(c.yaw - yaw0).toFixed(3)})`);
+
+    // ── pose and look ────────────────────────────────────────────────────
+    c.going = 0; c.turn = 0;
+    for (let s = 0; s < 120; s++) c.step(dt);
+    const headUp = at(c.boneWorld('head'));
+    c.pose('down', 1);
+    c.step(dt);
+    const headDown = at(c.boneWorld('head'));
+    assert(headDown[1] < headUp[1] - 0.2, `pose: the head goes down (${headUp[1].toFixed(2)} to ${headDown[1].toFixed(2)})`);
+    c.pose('down', 0);
+    c.lookYaw = 1;
+    for (let s = 0; s < 180; s++) c.step(dt);
+    // (Its head's forward axis, against its own way.)
+    const hm = c.boneWorld('head'), facing = Math.atan2(hm[8], hm[10]) - c.yaw;
+    assert(Math.abs(facing - 1) < 0.1, `look: its head turns to its left by its gaze (${facing.toFixed(2)} rad)`);
+    threw = false;
+    try { c.pose('nothing', 1); } catch (e) { threw = e instanceof RangeError; }
+    assert(threw, 'pose: one it has not is refused');
+
+    // ── place, free drive, and down again ────────────────────────────────
+    c.place(5, 5, 1.0);
+    assert(Math.abs(c.x - 5) < 1e-5 && Math.abs(c.yaw - 1) < 1e-5 && c.speed === 0, 'place: stands it there');
+    c.footfalls();
+    c.setFree(5, 3, 5, 1.0);
+    c.step(dt);
+    assert(c.drive === 'free' && Math.abs(c.y - 3) < 1e-5, 'free: it is where it is put');
+    c.drive = 'walk';
+    c.step(dt);
+    const landed = c.footfalls().filter((f) => f.kind === 'down').length;
+    assert(landed === 4, `down again: every foot is set down (${landed})`);
+
+    // ── the scene's tick steps one that is not manual ────────────────────
+    const auto = scene.createCreature({ ...def, name: 'auto', step: 'scene', at: [-5, 0] });
+    auto.going = 1;
+    advanceTime(1000);
+    assert(auto.z > 0.3, `scene step: the tick walks it (${auto.z.toFixed(2)})`);
+
+    // ── refusals ─────────────────────────────────────────────────────────
+    const refuse = (patch, what) => {
+        let msg = '';
+        try { scene.createCreature({ ...def, ...patch }); } catch (e) { msg = e instanceof TypeError ? e.message : ''; }
+        assert(msg.length > 0, `refused: ${what} (${msg})`);
+    };
+    refuse({ legs: [{ bones: ['leg0.0', 'leg1.1', 'leg0.2', 'leg0.3'] }, ...legs.slice(1)] }, 'a leg whose bones do not hang one from the next');
+    refuse({ gaits: [{ name: 'walk', duty: 0.6, phases: [0, 0.5] }] }, 'a gait without a phase for every leg');
+    refuse({ poses: [{ name: 'p', bones: [{ bone: 'wing', rot: [1, 0, 0] }] }] }, 'a pose naming a bone it has not');
+    refuse({ bones: [...bones, ['extra', [0, 0, 0], -1]] }, 'more bones than the skin has');
+}

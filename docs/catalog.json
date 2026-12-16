@@ -259,6 +259,10 @@
           "desc": "Keyframe clips, blend spaces, state machine, root motion"
         },
         {
+          "file": "creature-api.js",
+          "desc": "bro.creature: procedural creatures (gait, planted feet, leg IK, poses, springs), Ground, flesh"
+        },
+        {
           "file": "terrain-api.js",
           "desc": "Chunked height-field terrain: noise, streaming, edits, raycast"
         },

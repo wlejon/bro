@@ -101,6 +101,7 @@ const API_GROUPS = [
     ['mesh-plants-api.js', 'bro.mesh procedural: sweeps, leaf cards, branch trees, LSystem'],
     ['rigging-api.js', 'bro.rigging: skins, skeletons, poses, clips, IK, autoRig'],
     ['animation-api.js', 'Keyframe clips, blend spaces, state machine, root motion'],
+    ['creature-api.js', 'bro.creature: procedural creatures (gait, planted feet, leg IK, poses, springs), Ground, flesh'],
     ['terrain-api.js', 'Chunked height-field terrain: noise, streaming, edits, raycast'],
     ['tile-api.js', 'scene.createTileWorld: square + hex tile grids'],
     ['flora-api.js', 'bro.flora: ecosystem sim, plants, foliage, blooms'],

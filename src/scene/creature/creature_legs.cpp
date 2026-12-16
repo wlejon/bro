@@ -1,0 +1,100 @@
+// creature_legs.cpp — each leg bent to reach its foot. A two-segment leg is
+// solved outright; a three-segment (hoofed) one first leans its cannon with
+// the leg and folds it as the foot is lifted, then solves the two above. The
+// knee bends the way it bends at rest: the pole is where the rest knee lies
+// off the line from hip to ankle, carried by the body.
+
+#include "scene/creature/creature_math.h"
+#include "scene/creature/creature_rig.h"
+
+#include <cmath>
+
+namespace bro::scene::creature {
+
+namespace {
+
+Vec3 restPole(Vec3 r0, Vec3 r1, Vec3 r2) {
+    const Vec3 line = r2 - r0;
+    const float l2 = bromath::vlen2(line);
+    Vec3 pole = r1 - r0;
+    if (l2 > 1e-12f) pole = pole - line * (bromath::vdot(pole, line) / l2);
+    return bromath::vlen2(pole) > 1e-10f ? bromath::vnorm(pole) : kFore;
+}
+
+// Signed angle from a to b about axis (both taken in the plane square to it).
+float angleAbout(Vec3 a, Vec3 b, Vec3 axis) {
+    a = a - axis * bromath::vdot(a, axis);
+    b = b - axis * bromath::vdot(b, axis);
+    return std::atan2(bromath::vdot(bromath::vcross(a, b), axis), bromath::vdot(a, b));
+}
+
+}  // namespace
+
+void CreatureRig::solveLeg(int leg) {
+    const LegDef& L = def_.legs[leg];
+    const auto& B = L.bones;
+    const size_t n = B.size();
+    Foot& f = feet_[leg];
+    if (f.grounded <= 0.001f) return;   // the poses have it
+
+    const Quat body = bodyTurn();
+    const Vec3 left = bromath::qrotate(body, kLeft);
+    Vec3 rest[4];
+    for (size_t k = 0; k < n; ++k) rest[k] = def_.bones[B[k]].rest;
+    Vec3 hip = at_[B[0]];
+    Vec3 T{f.at.x, f.at.y + rest[n - 1].y + f.lift + f.raise, f.at.z};
+    if (drive == Drive::Free) T.y = high_ + rest[n - 1].y + f.raise;
+
+    Vec3 T2 = T;
+    if (n == 4) {
+        const Vec3 cannon = rest[3] - rest[2];
+        const float lean = angleAbout(bromath::qrotate(body, rest[3] - rest[0]), T - hip, left);
+        const Vec3 dir = bromath::qrotate(about(left, lean * L.lean + f.fold * L.fold), bromath::qrotate(body, cannon));
+        T2 = T - dir;
+    }
+    const float l1 = bromath::vlen(rest[1] - rest[0]), l2 = bromath::vlen(rest[2] - rest[1]);
+    Vec3 v = T2 - hip;
+    float d0 = std::max(1e-5f, bromath::vlen(v));
+    const Vec3 dir = v / d0;
+    const float over = d0 - (l1 + l2 - 1e-3f);
+    if (over > 0.0f) {
+        // Past its reach: the body is let down for it next step, and its root slides toward it now.
+        if (!f.lifted) reachShort_ = std::max(reachShort_, over * f.grounded);
+        const float slide = std::min(L.slide, over);
+        hip = hip + dir * slide;
+        at_[B[0]] = hip;
+        d0 -= slide;
+    }
+    const float d = std::clamp(d0, std::fabs(l1 - l2) + 1e-3f, l1 + l2 - 1e-3f);
+    if (d0 != d) {
+        // Out of reach (or folded past itself): the ankle comes as near as it can.
+        const Vec3 shift = dir * (d0 - d);
+        T2 = T2 - shift;
+        T = T - shift;
+    }
+    const Vec3 pole = bromath::qrotate(body, restPole(rest[0], rest[1], rest[2]));
+    Vec3 bend = pole - dir * bromath::vdot(pole, dir);
+    bend = bromath::vlen2(bend) > 1e-10f ? bromath::vnorm(bend) : bromath::vperpendicular(dir);
+    const float a = (l1 * l1 - l2 * l2 + d * d) / (2.0f * d);
+    const float h = std::sqrt(std::max(0.0f, l1 * l1 - a * a));
+    const Vec3 knee = hip + dir * a + bend * h;
+
+    Quat ik[4];
+    ik[0] = qmul(bromath::qfromTo(bromath::qrotate(body, rest[1] - rest[0]), knee - hip), body);
+    ik[1] = qmul(bromath::qfromTo(bromath::qrotate(body, rest[2] - rest[1]), T2 - knee), body);
+    if (n == 4) ik[2] = qmul(bromath::qfromTo(bromath::qrotate(body, rest[3] - rest[2]), T - T2), body);
+    // The foot: level with the ground more than with the body, and folding as it lifts.
+    ik[n - 1] = qmul(about(left, -(pitch_ + tilt) * L.footLevel + f.fold * L.footFold), body);
+
+    const float g = f.grounded;
+    for (size_t k = 0; k < n; ++k) {
+        const int b = B[k];
+        turn_[b] = g >= 0.999f ? ik[k] : bromath::qslerp(turn_[b], ik[k], g);
+        if (k > 0) {
+            const int p = B[k - 1];
+            at_[b] = at_[p] + bromath::qrotate(turn_[p], mulEach(scale_[p], rest[k] - rest[k - 1]));
+        }
+    }
+}
+
+} // namespace bro::scene::creature

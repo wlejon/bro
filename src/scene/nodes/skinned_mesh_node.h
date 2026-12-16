@@ -9,6 +9,7 @@
 namespace bro::scene {
 
 class AnimationPlayer;
+namespace creature { class CreatureRig; }
 
 /// GPU-skinned mesh node. Extends MeshNode with per-vertex joint/weight
 /// attribute streams (from bromesh::SkinData) and a bone matrix palette that
@@ -100,8 +101,20 @@ public:
     AnimationPlayer& ensurePlayer();
     AnimationPlayer* player() const { return player_.get(); }
 
-    /// Ticks the animation player (SceneGraph::tickAnimations — windowed
-    /// frame loop and headless virtual time).
+    // --- Creature rig ---
+
+    /// The procedural rig that poses this node (creature/creature_rig.h), or
+    /// null. While one is set it stages the palette each step; the animation
+    /// player is not ticked.
+    void setCreature(std::unique_ptr<creature::CreatureRig> rig);
+    creature::CreatureRig* creature() const { return creature_.get(); }
+    /// Whether the scene's tick steps the rig (else the app steps it).
+    void setCreatureAutoStep(bool on) { creatureAuto_ = on; }
+    bool creatureAutoStep() const { return creatureAuto_; }
+
+    /// Ticks the creature rig (when it steps with the scene) or the animation
+    /// player (SceneGraph::tickAnimations — windowed frame loop and headless
+    /// virtual time).
     void onTick(float dtSec) override;
 
 private:
@@ -116,6 +129,8 @@ private:
     std::vector<float> palette_;
 
     std::unique_ptr<AnimationPlayer> player_;
+    std::unique_ptr<creature::CreatureRig> creature_;
+    bool creatureAuto_ = true;
 };
 
 } // namespace bro::scene

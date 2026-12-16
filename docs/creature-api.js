@@ -1,0 +1,383 @@
+// ── bro.creature ─────────────────────────────────────────────────────────────
+//
+// Procedural creatures. `scene.createCreature` makes a skinned mesh posed every
+// step by an engine rig: it moves the creature over the ground at the speed
+// and turn it is told, sets each foot down where its gait steps and keeps it
+// there till it lifts, bends each leg to reach its foot (the knee bending the
+// way it bends at rest), leans the body with the land, shares the gaze along
+// the neck, blends the poses it is told to take (some swinging at their own
+// rate: a wing's beat, a breath), and lets the bones that should swing after
+// the body (a tail, ears) lag and settle. The app decides what the creature
+// does; it never computes a bone.
+//
+// Conventions
+//   Model space: +Z the creature's way, +Y up, +X its left, its feet on y = 0.
+//   A bone rests at `at` and turns about there; its angles are radians about
+//   x (a nod: + brings +Y toward +Z, the head down), y (a turn to its left)
+//   and z (a roll), carried down the hierarchy.
+//   The node stands at (x, y, z) and is never rotated: the rig turns the bones.
+//
+// A typical flow:
+//   const ground = new bro.creature.Ground();
+//   ground.set('meadow', x0, z0, 0.25, cols, rows, heights);
+//   const body = bro.creature.flesh(parts, { cell: 0.0125 });       // a skinned body
+//   const deer = scene.createCreature({ mesh, skin, bones, legs, gaits, poses, look, ground, at: [x, z] });
+//
+//   // per frame, from the app's behaviour
+//   deer.going = 0.9; deer.turn = 0.3; deer.pose('graze', 1);
+//   deer.lookYaw = 0.4;
+//   // (the scene's tick moves and poses it; or step: 'manual' and deer.step(dt))
+
+// ── Dictionaries ─────────────────────────────────────────────────────────────
+
+/**
+ * One bone: where it rests and what it hangs from. Also accepted as the array
+ * `[name, at, parent]`. Bones must come parent before child.
+ * @typedef {Object} CreatureBone
+ * @property {string} name
+ * @property {Array<number>} at - [x, y, z] where it rests (m).
+ * @property {string|number} [parent] - a bone's name or index; none (or -1) at a root.
+ */
+
+/**
+ * A leg: its bones from where it hangs to its foot, each hanging from the one
+ * before. Three bones give two segments (hip, knee, foot); four give three
+ * (a hoofed leg's upper, lower and cannon, then its hoof). The last bone is
+ * the foot: its rest point is set on the ground at its rest height wherever
+ * the leg steps. The first hangs from the body (`pelvis`, `chest`, ...).
+ * @typedef {Object} CreatureLeg
+ * @property {Array<string|number>} bones
+ * @property {number} [lean=0] - three segments: how far the cannon leans with the leg.
+ * @property {number} [fold=0] - how far the cannon folds as the foot lifts (radians at the top of a swing; + swings the hoof back).
+ * @property {number} [footFold=0.9] - how far the foot follows its fold.
+ * @property {number} [footLevel=0.9] - how much of the body's pitch the foot undoes (1: level with the world).
+ */
+
+/**
+ * A way of going, full at `speed` and blending in from `from` (m/s). Gaits go
+ * from the slowest to the fastest; the first is the slowest walk.
+ * @typedef {Object} CreatureGait
+ * @property {string} [name]
+ * @property {number} [speed=0]
+ * @property {number} [from=speed]
+ * @property {number} [duty=0.6] - the share of a cycle each foot is down (0..1).
+ * @property {Array<number>} phases - per leg, where in the cycle (0..1) it lifts.
+ * @property {number} [lift=0.08] - m the foot rises at the top of its swing.
+ * @property {number} [fold=1] - scales each leg's fold.
+ * @property {number} [bob=0] - m the body rises and falls, twice a cycle.
+ * @property {Array<number>} [stride=[0.8, 0.2]] - a stride's length: a + b * speed (m).
+ */
+
+/**
+ * One bone's share of a pose.
+ * @typedef {Object} CreaturePoseBone
+ * @property {string|number} bone
+ * @property {Array<number>} [rot] - [x, y, z] radians it is turned by.
+ * @property {Array<number>} [swing] - [x, y, z] radians it swings by at the pose's rate.
+ * @property {Array<number>} [phase] - [x, y, z] radians each axis's swing is ahead by.
+ * @property {Array<number>} [offset] - [x, y, z] m it is moved by, in its parent's frame.
+ * @property {number|Array<number>} [scale] - how it is sized (1 as it is); blended by the pose's weight.
+ */
+
+/**
+ * A pose: what each of some bones does, taken in by its weight. Weights add:
+ * two poses at 0.5 each are half of each, on top of one another.
+ * @typedef {Object} CreaturePose
+ * @property {string} name
+ * @property {Array<CreaturePoseBone>} bones
+ * @property {number} [rate=0] - Hz its swings go at (`poseRate` changes it); with `clock: 'cycle'`, swings a gait cycle.
+ * @property {number} [ease=3] - 1/s its weight comes to what it is set to (0: at once).
+ * @property {number} [weight=0] - its weight to begin with.
+ * @property {{gait?: string, speed?: number}} [follow] - its weight follows how much the
+ *   named gait is in use, or the speed (speed / `speed`, to 1), and `pose()` does not set it:
+ *   a trot's carriage of the head, the nod of walking.
+ * @property {'time'|'cycle'} [clock='time'] - its swings keep time, or keep step with the gait.
+ */
+
+/**
+ * @typedef {Object} CreatureLook
+ * @property {Array<string|number>} bones - neck to head.
+ * @property {Array<number>} [share] - per bone, its share of the gaze's yaw and pitch (even, by default).
+ * @property {number} [maxYaw=1.4]
+ * @property {number} [maxPitch=0.8]
+ * @property {number} [ease=3] - 1/s the gaze follows lookYaw / lookPitch.
+ */
+
+/**
+ * A bone that swings after the body: its tip lags where the bone would put it.
+ * @typedef {Object} CreatureSpring
+ * @property {string|number} bone
+ * @property {Array<number>} [tip] - [x, y, z] the rest point it swings by (default its first child's rest point).
+ * @property {number} [stiffness=120] - 1/s^2 it is pulled back by.
+ * @property {number} [damping=9] - 1/s.
+ * @property {number} [gravity=0] - m/s^2 it hangs by.
+ */
+
+/**
+ * A bone that twitches of itself now and then (an ear's flick, a tail's).
+ * @typedef {Object} CreatureTwitch
+ * @property {string|number} bone
+ * @property {Array<number>} amp - [x, y, z] radians at the height of a twitch.
+ * @property {number} [rate=1]
+ * @property {number} [seed=0] - sets this one apart from another's.
+ */
+
+/**
+ * `scene.createCreature` options: a skinned mesh's (as `createSkinnedMesh`
+ * takes them: `mesh`, `skin`, `name`, `castsShadow`, material keys) and its rig.
+ * @typedef {Object} CreatureOptions
+ * @property {Mesh|Object} mesh
+ * @property {SkinData} skin - its bone indices are `bones` order.
+ * @property {Array<CreatureBone|Array>} bones
+ * @property {string|number} [root=0]
+ * @property {Array<CreatureLeg>} [legs]
+ * @property {Array<CreatureGait>} [gaits] - required with legs; each has a phase per leg.
+ * @property {Array<CreaturePose>} [poses]
+ * @property {CreatureLook} [look]
+ * @property {Array<CreatureSpring>} [springs]
+ * @property {Array<CreatureTwitch>} [twitches]
+ * @property {Ground} [ground] - what it walks on (else y = 0).
+ * @property {Array<number>} [at] - [x, z] to stand it at.
+ * @property {number} [yaw=0] - radians, its way from +Z toward +X.
+ * @property {'scene'|'manual'} [step='scene'] - the scene's tick steps it, or the app's `step(dt)`.
+ * @property {number} [accel=3.5] - m/s^2 its speed changes by.
+ * @property {number} [pitchFollow=0.9] - how much of the ground's slope it leans with, fore and aft.
+ * @property {number} [rollFollow=0.4] - and side to side.
+ * @property {number} [bodyEase=7] - 1/s its height and lean follow the ground.
+ * @property {number} [sink=0.012] - m it stands into the ground.
+ * @property {number} [farDistance=90] - m from the camera past which, standing still, it is posed every `farEvery` steps.
+ * @property {number} [farEvery=4]
+ */
+
+/**
+ * @typedef {Object} CreatureFoot
+ * @property {Array<number>} at - [x, y, z] where it stands (on the ground), or is in its swing.
+ * @property {boolean} lifted
+ * @property {number} lift - m over the ground in its swing.
+ * @property {number} grounded - 1 set on the ground, 0 taken by the poses.
+ */
+
+/**
+ * @typedef {Object} CreatureFootfall
+ * @property {number} leg
+ * @property {'lift'|'down'} kind
+ * @property {Array<number>} at - [x, y, z]
+ * @property {number} speed - the creature's speed then (m/s).
+ */
+
+/**
+ * `bro.creature.flesh` parts: a cone with round ends from `a` to `b`.
+ * @typedef {Object} FleshPart
+ * @property {Array<number>} a
+ * @property {Array<number>} b
+ * @property {number} ra - radius at a (m).
+ * @property {number} rb - radius at b.
+ * @property {number} [flat=1] - how wide it is for its height (1 round).
+ * @property {number} bone - the bone that carries it.
+ */
+
+/**
+ * @typedef {Object} FleshBody
+ * @property {Float32Array} positions
+ * @property {Float32Array} normals
+ * @property {Uint32Array} indices
+ * @property {Float32Array} weights - 4 per vertex.
+ * @property {Uint32Array} bones - 4 per vertex.
+ */
+
+// ── Creature ─────────────────────────────────────────────────────────────────
+
+/**
+ * What `scene.createCreature` returns: the handle that drives the rig.
+ */
+class Creature {
+
+  /** @readonly @type {SceneNode} the skinned mesh it poses. */
+  node;
+
+  /** @readonly @type {number} */
+  x;
+  /** @readonly @type {number} the height it stands at. */
+  y;
+  /** @readonly @type {number} */
+  z;
+  /** @readonly @type {number} radians, its way from +Z toward +X. */
+  yaw;
+  /** @readonly @type {number} m/s, as it is going (it comes to `going` at `accel`). */
+  speed;
+  /** @readonly @type {number} radians it leans fore and aft with the ground (+: nose down). */
+  pitch;
+  /** @readonly @type {number} 0..1 through its gait's cycle. */
+  cycle;
+  /** @readonly @type {number} which gait it is in: 0 the first, 1 the second, 1.5 halfway from the second to the third. */
+  gait;
+
+  /** @type {number} m/s it should go at. */
+  going;
+  /** @type {number} rad/s it turns at (+: to its left). */
+  turn;
+  /** @type {number} radians to its left it looks (clamped to the look's maxYaw). */
+  lookYaw;
+  /** @type {number} radians up it looks. */
+  lookPitch;
+  /** @type {number} radians it pitches by on top of the ground's lean (+: nose down). */
+  tilt;
+  /** @type {number} radians it rolls by (+: its left side up). */
+  roll;
+  /** @type {number} m it stands over where its feet would put it. */
+  height;
+  /**
+   * @type {'walk'|'free'} 'walk' moves it over the ground by `going` and
+   * `turn`; 'free' leaves where it is to `setFree` (a flight, a leap): its feet
+   * hang under it, and as it comes back to 'walk' they are set down there.
+   */
+  drive;
+
+  /** @readonly @type {Array<CreatureFoot>} */
+  feet;
+
+  /**
+   * Go on dt seconds and pose it. Only for `step: 'manual'`; otherwise the
+   * scene's tick does this. Far from the camera and standing still it is posed
+   * every `farEvery` steps.
+   * @param {number} dt
+   * @returns {Creature}
+   */
+  step(dt) {}
+
+  /**
+   * Stand it at (x, z) facing yaw, at once, its feet under it and still.
+   * @param {number} x @param {number} z @param {number} [yaw]
+   * @returns {Creature}
+   */
+  place(x, z, yaw) {}
+
+  /**
+   * Move it by (dx, dz) at once, its feet staying where they stand (it goes
+   * by a trunk, never through it).
+   * @param {number} dx @param {number} dz
+   * @returns {Creature}
+   */
+  shift(dx, dz) {}
+
+  /**
+   * Put it at (x, y, z) facing yaw and drive it freely (`drive = 'free'`).
+   * @param {number} x @param {number} y @param {number} z @param {number} [yaw]
+   * @returns {Creature}
+   */
+  setFree(x, y, z, yaw) {}
+
+  /**
+   * Take a pose by `weight`, eased there at its `ease` (or this one, 1/s).
+   * Throws a RangeError for a pose it has not.
+   * @param {string} name @param {number} [weight=1] @param {number} [ease]
+   * @returns {Creature}
+   *
+   * @example
+   *   deer.pose('graze', 1);   // its head down in the grass
+   *   deer.pose('graze', 0);   // and up again, at the pose's own ease
+   */
+  pose(name, weight, ease) {}
+
+  /** Set a pose's swing rate (Hz). @param {string} name @param {number} hz @returns {Creature} */
+  poseRate(name, hz) {}
+
+  /** @param {string} name @returns {number} its weight as it is now */
+  poseWeight(name) {}
+
+  /**
+   * How far a leg (or every leg) is set on the ground (1) rather than taken by
+   * the poses (0), eased over a quarter second unless `now`.
+   * @param {number} weight @param {number} [leg] - every leg when omitted.
+   * @param {boolean} [now=false]
+   * @returns {Creature}
+   *
+   * @example
+   *   heron.grounded(0, 1);   // it draws one foot up as it sleeps (a pose bends it)
+   */
+  grounded(weight, leg, now) {}
+
+  /** Hold a foot this far (m) over where it would stand. @param {number} leg @param {number} m @returns {Creature} */
+  footRaise(leg, m) {}
+
+  /**
+   * The feet lifted and set down since the last call: for hoof sounds, a
+   * splash where a foot leaves the water.
+   * @returns {Array<CreatureFootfall>}
+   */
+  footfalls() {}
+
+  /**
+   * A bone's world matrix (column-major, scaled) as last posed, or null.
+   * @param {string|number} bone
+   * @returns {Float32Array|null}
+   */
+  boneWorld(bone) {}
+
+  /** Walk on this ground (null: y = 0). @param {Ground|null} ground @returns {Creature} */
+  setGround(ground) {}
+}
+
+// ── Ground ───────────────────────────────────────────────────────────────────
+
+/**
+ * Where the ground is, for what walks on it: height grids laid by name where
+ * the app's creatures go. A query takes the most recently laid grid that holds
+ * the point, read bilinearly; past every grid, the nearest grid's edge.
+ * Many creatures may share one.
+ */
+class Ground {
+
+  constructor() {}
+
+  /** @readonly @type {number} how many grids it has */
+  patches;
+
+  /**
+   * Lay (or replace) the grid named `key`: `cols` x `rows` heights (row by
+   * row along x) from (x0, z0), `cell` m apart.
+   * @param {string} key @param {number} x0 @param {number} z0 @param {number} cell
+   * @param {number} cols @param {number} rows @param {Float32Array|Array<number>} heights
+   * @returns {Ground}
+   *
+   * @example
+   *   const n = 129, cell = 0.5, h = new Float32Array(n * n);
+   *   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) h[j * n + i] = landAt(x0 + i * cell, z0 + j * cell);
+   *   ground.set('herd', x0, z0, cell, n, n, h);
+   */
+  set(key, x0, z0, cell, cols, rows, heights) {}
+
+  /** @param {string} key @returns {boolean} whether there was one */
+  remove(key) {}
+
+  /** @returns {Ground} */
+  clear() {}
+
+  /** @param {number} x @param {number} z @returns {number|null} null with no grid at all */
+  heightAt(x, z) {}
+}
+
+// ── Namespaces ───────────────────────────────────────────────────────────────
+
+/**
+ * A body from tapered parts run together where they meet, surfaced as one
+ * mesh and skinned (four bones a vertex) to the parts' bones nearest each
+ * vertex. `cell` is the surface's grain, `melt` how softly parts run together
+ * and `share` how far from a bone's own flesh it still has a hold (m). Throws a
+ * RangeError when the grid would be too fine for the parts' extent.
+ *
+ * @param {Array<FleshPart>} parts
+ * @param {{cell?: number, melt?: number, share?: number}} [opts] - defaults 0.0125, 0.011, 0.026.
+ * @returns {FleshBody}
+ */
+bro.creature.flesh = function(parts, opts) {};
+
+/**
+ * Make a creature: a skinned mesh in the scene, and the rig that poses it.
+ * Throws a TypeError naming what does not hold together (a leg whose bones do
+ * not hang one from the next, a gait without a phase for every leg, ...).
+ *
+ * @param {CreatureOptions} opts
+ * @returns {Creature}
+ */
+SceneGraph.prototype.createCreature = function(opts) {};

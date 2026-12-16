@@ -1,0 +1,171 @@
+#pragma once
+
+// CreatureRig: a living pose for a SkinnedMeshNode, made afresh every step
+// from what the creature is (CreatureDef) and what it is told to do. Whoever
+// drives it sets how fast it should go and turn, where it looks, which poses
+// it takes; the rig moves it over the ground, sets each foot down where it
+// steps and keeps it there till it lifts again, bends each leg to reach its
+// foot, leans the body with the land, shares the gaze along the neck, and
+// lets the tail and ears swing after it. Then it stages the node's palette.
+//
+// Model space is the node's: the node stands at (x, height, z) and the rig
+// turns the bones by its yaw, pitch and roll, so the node itself is never
+// rotated. Each bone's skinning matrix is [D | P - D b], D its world turn
+// (scaled), P where it is, b where it rests.
+//
+// Steps: creature_rig.cpp (setup, the step, FK, the palette),
+// creature_gait.cpp (going, the feet), creature_legs.cpp (leg IK),
+// creature_layers.cpp (poses, look, springs, twitches).
+
+#include "scene/creature/creature_def.h"
+#include "scene/creature/creature_ground.h"
+
+#include <bromath/quat.h>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace bro::scene {
+class SkinnedMeshNode;
+}
+
+namespace bro::scene::creature {
+
+using bromath::Quat;
+
+class CreatureRig {
+public:
+    enum class Drive { Walk, Free };
+
+    /// What became of a foot: lifted (0) or set down (1), at where.
+    struct Footfall {
+        int leg = 0;
+        int kind = 0;
+        Vec3 at{0, 0, 0};
+        float speed = 0.0f;   // the body's speed then
+    };
+
+    struct Foot {
+        Vec3 at{0, 0, 0};     // where it stands (on the ground), or is in its swing
+        Vec3 from{0, 0, 0};   // where its swing began
+        bool lifted = false;
+        float lift = 0.0f;    // m over the ground, in its swing
+        float fold = 0.0f;
+        float grounded = 1.0f, groundedTo = 1.0f;   // 1: set on the ground; 0: posed
+        float raise = 0.0f;   // m the app holds it up by
+    };
+
+    /// False (with *err) when the definition does not hold together.
+    static bool validate(const CreatureDef& def, int boneCount, std::string* err);
+
+    CreatureRig(SkinnedMeshNode& node, CreatureDef def);
+
+    const CreatureDef& def() const { return def_; }
+    void setGround(GroundRef g) { ground_ = std::move(g); }
+
+    // --- What it is told ---
+    float going = 0.0f;   // m/s it should go at
+    float turn = 0.0f;    // rad/s it turns at
+    float lookYaw = 0.0f, lookPitch = 0.0f;   // radians, its left and up
+    float tilt = 0.0f, roll = 0.0f;           // radians on top of the ground's lean
+    float height = 0.0f;                       // m on top of where it stands
+    Drive drive = Drive::Walk;
+
+    /// Stand it at (x, z) facing yaw, at once: its feet under it, still.
+    void place(float x, float z, float yaw);
+    /// Free drive: where it is (its feet's height is its own business).
+    void setFree(Vec3 at, float yaw);
+
+    bool setPose(const std::string& name, float weight, float ease = -1.0f);
+    bool setPoseRate(const std::string& name, float hz);
+    float poseWeight(const std::string& name) const;
+    /// Every leg (leg < 0) or one: 1 set on the ground, 0 taken by the poses.
+    void setGrounded(int leg, float w, bool now = false);
+    void setFootRaise(int leg, float m);
+
+    // --- What it does ---
+    float x() const { return x_; }
+    float z() const { return z_; }
+    float y() const { return high_; }
+    float yaw() const { return yaw_; }
+    float speed() const { return speed_; }
+    float pitch() const { return pitch_; }
+    float cycle() const { return round_; }
+    /// Which gait it is in: 0 the first, 1 the second, 0.5 halfway between.
+    float gaitLevel() const { return static_cast<float>(gaitLo_) + gaitK_ * static_cast<float>(gaitHi_ - gaitLo_); }
+    /// How much gait `g` is in use, 0..1.
+    float gaitShare(int g) const {
+        if (gaitLo_ == gaitHi_) return g == gaitLo_ ? 1.0f : 0.0f;
+        return g == gaitLo_ ? 1.0f - gaitK_ : g == gaitHi_ ? gaitK_ : 0.0f;
+    }
+    /// Move it by (dx, dz) at once, its feet staying where they stand.
+    void shift(float dx, float dz) { x_ += dx; z_ += dz; }
+    const std::vector<Foot>& feet() const { return feet_; }
+    std::vector<Footfall> takeFootfalls() { std::vector<Footfall> out; out.swap(footfalls_); return out; }
+    /// World matrix (column-major, scaled) of a bone as last posed.
+    bool boneWorld(int bone, float out[16]) const;
+    const std::vector<float>& palette() const { return palette_; }
+
+    /// Go on dt s and pose it. `eye` (world) lets a far, still one be posed
+    /// less often; pass null to pose every step.
+    void step(float dt, const Vec3* eye = nullptr);
+
+private:
+    // creature_gait.cpp
+    void move(float dt);
+    void fitBody(float dt);
+    void stepFeet(float dt);
+    Vec3 under(int leg, float ahead, float turnAhead) const;
+    float groundAt(float x, float z) const;
+
+    // creature_layers.cpp
+    void easeLayers(float dt);
+    void layerLocals();
+    void applySprings(int bone, float dt);
+    float twitchAt(const TwitchDef& t) const;
+
+    // creature_legs.cpp
+    void solveLeg(int leg);
+
+    // creature_rig.cpp
+    void forward(bool legsPinned, float dt);
+    void composePalette();
+    Quat bodyTurn() const;
+
+    SkinnedMeshNode& node_;
+    CreatureDef def_;
+    GroundRef ground_;
+
+    // Where it is and how it goes.
+    float x_ = 0, z_ = 0, high_ = 0, yaw_ = 0, speed_ = 0;
+    float pitch_ = 0, groundRoll_ = 0, bob_ = 0;
+    float reachShort_ = 0, dipped_ = 0;   // how far its standing feet were past reach; how far it is let down
+    bool wasStill_ = true;
+    Drive lastDrive_ = Drive::Walk;
+    float round_ = 0, gaitK_ = 0, t_ = 0;
+    int gaitLo_ = 0, gaitHi_ = 0;
+    std::vector<Foot> feet_;
+    std::vector<Footfall> footfalls_;
+
+    // Layers.
+    std::vector<float> poseW_, poseTo_, poseEase_, poseClock_, poseRate_;
+    float gazeYaw_ = 0, gazePitch_ = 0;
+    struct Spring { Vec3 p{0, 0, 0}, v{0, 0, 0}; bool live = false; };
+    std::vector<Spring> springs_;
+    std::vector<int> springOf_;   // per bone: index into def_.springs, or -1
+
+    // Per bone, every step.
+    std::vector<Vec3> localRot_, localOff_, localScale_;
+    std::vector<Quat> turn_;      // world turn
+    std::vector<Vec3> at_;        // world place
+    std::vector<Vec3> scale_;     // accumulated scale
+    std::vector<uint8_t> inLeg_;
+    std::vector<float> palette_;
+    std::vector<float> worldMats_;
+    Vec3 nodeAt_{0, 0, 0};
+    int farSkip_ = 0;
+    bool posed_ = false;
+};
+
+} // namespace bro::scene::creature

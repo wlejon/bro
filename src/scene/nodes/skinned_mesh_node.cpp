@@ -1,5 +1,6 @@
 #include "scene/nodes/skinned_mesh_node.h"
 #include "scene/animation_player.h"
+#include "scene/creature/creature_rig.h"
 #include "util/log.h"
 
 #include <cstring>
@@ -15,7 +16,15 @@ AnimationPlayer& SkinnedMeshNode::ensurePlayer() {
     return *player_;
 }
 
+void SkinnedMeshNode::setCreature(std::unique_ptr<creature::CreatureRig> rig) {
+    creature_ = std::move(rig);
+}
+
 void SkinnedMeshNode::onTick(float dtSec) {
+    if (creature_) {
+        if (creatureAuto_) creature_->step(dtSec);
+        return;
+    }
     if (player_) player_->tick(dtSec);
 }
 

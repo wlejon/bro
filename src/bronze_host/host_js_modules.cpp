@@ -29,6 +29,7 @@
 #include "bronze_host/host_global_kinds.h"
 #include "bronze_host/host_natives.h"
 #include "bronze_host/host_permissions.h"
+#include "bronze_host/native_creature.h"
 #include "bronze_host/native_scene_internal.h"
 #include "bronze_host/webgl_internal.h"
 #include "embed/embed.h"
@@ -606,11 +607,13 @@ void installDeferredModules() {
             installTileWorldModule();
             installAnimationModule();
             installSceneModule();
+            ev::Persistent broRoot(ev::globalValue("bro").value);
+            installCreatureApi(broRoot.get());
         });
         for (const char* name : {"Terrain", "TileWorld", "Tween", "AnimationPlayer", "SceneNode", "SceneGraph"}) {
             deferGlobal(g, name);
         }
-        for (const char* ns : {"scene", "terrain", "tile_world", "animation"}) {
+        for (const char* ns : {"scene", "terrain", "tile_world", "animation", "creature"}) {
             deferMember(g, bro.get(), ns);
         }
     }
