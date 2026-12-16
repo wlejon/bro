@@ -24,6 +24,7 @@ namespace bro::layout { class DrawTraversal; class SkiaTextMetrics; }
 namespace bro::engine {
 
 class Engine;
+enum class OverlayContext;
 class LayoutPipeline;
 struct LayoutPassSnapshot;
 class AudioInference;

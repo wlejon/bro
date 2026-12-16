@@ -522,8 +522,8 @@
             var prefixes = current.resetPrefix ? current.resetPrefix() : current.resets;
             (prefixes || []).forEach(function(p) { bro.settings.reset(p); });
             UI.refreshAll();
-        });
-        UI.button(footer, 'Reset all', function() { bro.settings.reset('audio'); UI.refreshAll(); });
+        }).id = 'reset-tab';
+        UI.button(footer, 'Reset all', function() { bro.settings.reset('audio'); UI.refreshAll(); }).id = 'reset-all';
         var lat = el('span', null, footer);
         lat.id = 'latency';
         var lastLat = '';

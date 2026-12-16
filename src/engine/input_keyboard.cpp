@@ -212,8 +212,8 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
     if (remoteKey(scancode, mod, true, repeat)) return;
 
     syncDatalist();  // a field's suggestions go with its focus
-    if (overlayMgr_->handleKeyDown(keycode, mod)) {
-        uiDirty_ = true;
+    if (const OverlayContext oc = overlayContextNow(); overlayMgr_->handleKeyDown(keycode, mod)) {
+        markOverlayLayerDirty(oc);
         return;
     }
 

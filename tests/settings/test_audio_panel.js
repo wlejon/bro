@@ -63,8 +63,17 @@ clickOn('.atab:nth-child(2)');
 assert(waitUntil(() => has('.page.on .section.blocked')), 'eq off in this app shows');
 bro.audio.output.allow(true);
 
+// Output: the limiter mode's dropdown opens over the panel and picks.
+clickOn('.atab:nth-child(6)');
+const [sx, sy] = centre('.page.on select');
+click(sx, sy);
+sleep(80);
+click(sx, sy + 46);   // the second option, under the select
+assert(waitUntil(() => bro.settings.get('audio.limiter.mode') === 'lookahead'),
+       'the dropdown picks lookahead: ' + bro.settings.get('audio.limiter.mode'));
+
 // Reset all.
-clickOn('#footer .abtn:nth-of-type(2)');
+clickOn('#reset-all');
 assert(waitUntil(() => (bro.settings.get('audio.eq.bands') || []).length === 0), 'Reset all clears the band');
 
 keyDown(',', 0, PREF_MOD);

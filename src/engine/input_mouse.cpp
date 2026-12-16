@@ -41,6 +41,20 @@ double Engine::clickClockMs() const {
     return windowedPipeline() ? util::currentTimeMs() : clock_.virtualNow();
 }
 
+OverlayContext Engine::overlayContextNow() const {
+    const Overlay* active = overlayMgr_->active();
+    return active ? active->context() : OverlayContext::App;
+}
+
+void Engine::markOverlayLayerDirty(OverlayContext ctx) {
+    if (ctx == OverlayContext::System) {
+        systemPanels_->markDirty();
+        uiDirty_ = true;
+    } else {
+        markAppBaseDirty();
+    }
+}
+
 float Engine::overlayMouseY(float y) const {
     const Overlay* active = overlayMgr_->active();
     if (active && active->context() == OverlayContext::App) {
@@ -129,9 +143,9 @@ void Engine::handleMouseDown(float x, float y, int button) {
     button = sdlToDomButton(button);
 
     syncDatalist();  // a field's suggestions go with its focus
-    if (overlayMgr_->handleMouseDown(x, overlayMouseY(y), button)) {
+    if (const OverlayContext oc = overlayContextNow(); overlayMgr_->handleMouseDown(x, overlayMouseY(y), button)) {
         pressedButtons_ |= domButtonMask(button);
-        markAppBaseDirty();
+        markOverlayLayerDirty(oc);
         return;
     }
 
@@ -390,8 +404,8 @@ void Engine::handleMouseUp(float x, float y, int button) {
     pressedButtons_ &= ~domButtonMask(button);
     gameInput_->dispatchMouseButtonAction(button, false);
 
-    if (overlayMgr_->handleMouseUp(x, overlayMouseY(y), button)) {
-        markAppBaseDirty();
+    if (const OverlayContext oc = overlayContextNow(); overlayMgr_->handleMouseUp(x, overlayMouseY(y), button)) {
+        markOverlayLayerDirty(oc);
         return;
     }
 

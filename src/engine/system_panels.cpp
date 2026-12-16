@@ -627,18 +627,4 @@ void Engine::drawSystemPanelDoc(render::Renderer* renderer,
     traversal.setLayerBreakCallback(nullptr);
 }
 
-void Engine::drawSystemPanels(render::Renderer* renderer,
-                              layout::DrawTraversal& traversal) {
-    systemPanels_->clearDirty();
-    if (!renderer || !systemPanels_->anyVisible()) return;
-
-    for (auto& doc : systemPanels_->docs()) {
-        if (!systemPanels_->visible(doc) || !doc.document) continue;
-        drawSystemPanelDoc(renderer, traversal, doc,
-                           viewportWidth_, viewportHeight_);
-    }
-
-    overlayMgr_->drawIfContext(OverlayContext::System, renderer);
-}
-
 } // namespace bro::engine

@@ -12,6 +12,7 @@
 #include "engine/color_picker_overlay.h"
 #include "engine/dropdown_overlay.h"
 #include "engine/overlay.h"
+#include "layout/draw_traversal.h"
 #include "layout/el_select.h"
 #include "layout/el_input.h"
 #include "layout/el_textarea.h"
@@ -455,6 +456,29 @@ void focusNewControl(
                 std::move(family), fontSize,
                 std::move(onSelect));
             dd->setShownScale(shownScale);
+            {
+                // The list in the select's own colors: a dark-styled select
+                // opens a dark list.
+                DropdownOverlay::Palette pal;
+                auto& style = target->computedStyle();
+                auto colorOf = [&](const char* prop, bromath::Color& out) {
+                    auto it = style.find(prop);
+                    bromath::Color c;
+                    if (it == style.end() || it->second.empty() || it->second == "auto" ||
+                        !layout::DrawTraversal::tryParseColor(it->second, c) || c.a <= 0.0f) return false;
+                    out = c;
+                    return true;
+                };
+                colorOf("background-color", pal.background);
+                colorOf("color", pal.text);
+                colorOf("border-top-color", pal.border);
+                colorOf("accent-color", pal.highlight);
+                // Text on the highlight: white unless the highlight is light.
+                const auto& h = pal.highlight;
+                const float lum = 0.2126f * h.r + 0.7152f * h.g + 0.0722f * h.b;
+                pal.highlightText = lum > 0.5f ? bromath::Color{0, 0, 0, 1} : bromath::Color{1, 1, 1, 1};
+                dd->setPalette(pal);
+            }
             ctx.overlays->open(std::move(dd), ctx.overlayContext, ctx.renderer);
         }
         safeStopTextInput(ctx.window);

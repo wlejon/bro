@@ -256,9 +256,7 @@
 
     void loadCustomFonts();
     bool loadFontFace(const htmlayout::css::FontFaceRule& ff, const std::string& path);
-    // The system panels drawn (system_panels.cpp).
-    void drawSystemPanels(render::Renderer* renderer,
-                          layout::DrawTraversal& traversal);
+    // A system panel drawn (system_panels.cpp); recordSystemPanelLayers draws them all.
     void drawSystemPanelDoc(render::Renderer* renderer,
                             layout::DrawTraversal& traversal,
                             SystemDocument& doc,
@@ -422,6 +420,11 @@ private:
     bool baseValid_ = false;
     bool appBaseDirty_ = false;
     void markAppBaseDirty() { appBaseDirty_ = true; uiDirty_ = true; ++frameStats_.baseInvalidations; }
+    /// The layer an overlay draws into (the app's, or the system panels' for a
+    /// panel's dropdown) re-records: after its input, with the context it had
+    /// before (a close leaves no overlay to ask).
+    OverlayContext overlayContextNow() const;
+    void markOverlayLayerDirty(OverlayContext ctx);
     float baseScrollY_ = 0.0f;
     int baseInsetTop_ = -1, baseInsetRight_ = -1, baseInsetBottom_ = -1;
 

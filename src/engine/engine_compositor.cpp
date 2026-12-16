@@ -515,6 +515,8 @@ void Engine::recordSystemPanelLayers(render::CommandBuffer& outBuffer,
 
         drawSystemPanelDoc(recordingRenderer_.get(), *drawTraversal_, sdoc, vpW, vpH);
     }
+    // A panel's open dropdown, over the panels (on the last panel's surface).
+    overlayMgr_->drawIfContext(OverlayContext::System, recordingRenderer_.get());
 
     recordingRenderer_->setBuffer(nullptr);
     systemPanels_->clearDirty();

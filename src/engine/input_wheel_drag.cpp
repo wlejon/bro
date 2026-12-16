@@ -81,8 +81,8 @@ void Engine::handleWheel(float x, float y, float dx, float dy) {
     // Over a <remoteview> the wheel scrolls its screen, not the page.
     if (remoteWheel(x, y, dx, dy)) return;
 
-    if (overlayMgr_->handleWheel(x, overlayMouseY(y), dx, dy)) {
-        uiDirty_ = true;
+    if (const OverlayContext oc = overlayContextNow(); overlayMgr_->handleWheel(x, overlayMouseY(y), dx, dy)) {
+        markOverlayLayerDirty(oc);
         return;
     }
 

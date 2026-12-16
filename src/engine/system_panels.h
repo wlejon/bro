@@ -14,7 +14,7 @@ class Engine;
 /// The system panels (system/*.html: the perf HUD, settings, menu bar,
 /// inspector, splash, status): found at startup, each built the first time it
 /// is shown, which of them is shown, and their documents' styles, layout and
-/// animations. Engine draws them (drawSystemPanels) and routes their input
+/// animations. Engine draws them (recordSystemPanelLayers) and routes their input
 /// (system_panels_input.cpp).
 class SystemPanels {
 public:

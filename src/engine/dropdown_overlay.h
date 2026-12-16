@@ -31,6 +31,16 @@ public:
     /// the list's paddings grow by it, as its font (given already scaled) does.
     void setShownScale(float s) { scale_ = s; }
 
+    /// The list's colors, from its select's computed style (light by default).
+    struct Palette {
+        bromath::Color background{1.0f, 1.0f, 1.0f, 1.0f};
+        bromath::Color border{0.18f, 0.18f, 0.18f, 1.0f};
+        bromath::Color text{0.0f, 0.0f, 0.0f, 1.0f};
+        bromath::Color highlight{0.0f, 0.19f, 0.68f, 1.0f};
+        bromath::Color highlightText{1.0f, 1.0f, 1.0f, 1.0f};
+    };
+    void setPalette(const Palette& p) { palette_ = p; }
+
     void getBounds(float& x, float& y, float& w, float& h) const override;
     void draw(render::Renderer* r) override;
     bool onMouseDown(float x, float y, int button) override;
@@ -48,6 +58,7 @@ private:
     std::string fontFamily_;
     float fontSize_;
     float scale_ = 1.0f;
+    Palette palette_;
     SelectCallback onSelect_;
 
     bool metricsResolved_ = false;

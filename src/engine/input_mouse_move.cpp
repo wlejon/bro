@@ -226,8 +226,8 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
     float docX = x, docY = y - static_cast<float>(contentTop()) + scrollY_;
 
     bool overlayActive = overlayMgr_->hasActive();
-    if (overlayActive && overlayMgr_->handleMouseMove(x, overlayMouseY(y))) {
-        markAppBaseDirty();
+    if (const OverlayContext oc = overlayContextNow(); overlayActive && overlayMgr_->handleMouseMove(x, overlayMouseY(y))) {
+        markOverlayLayerDirty(oc);
     }
     // A passive overlay (datalist suggestions) holds the pointer only over
     // itself; elsewhere the page keeps its hover.
