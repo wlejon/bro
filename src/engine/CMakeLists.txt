@@ -10,6 +10,7 @@ add_library(bro_engine STATIC
     control_record.cpp
     control_record_audio.cpp
     control_view.cpp
+    control_view_actions.cpp
     control_inbox.cpp
     agent_inbox.cpp
     agent_view.cpp

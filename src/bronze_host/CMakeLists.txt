@@ -66,6 +66,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_node.cpp
     host_node_registry.cpp
     host_node_sweep.cpp
+    host_node_sweep_groups.cpp
     host_shadow_dom.cpp
     host_range.cpp
     host_selection.cpp
@@ -79,6 +80,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_element_attrs_ns.cpp
     host_font_face_set.cpp
     host_dom_events.cpp
+    host_dom_events_object.cpp
     host_dom_events_types.cpp
     host_error_events.cpp
     host_rejection_events.cpp

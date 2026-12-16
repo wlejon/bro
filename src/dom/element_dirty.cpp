@@ -1,0 +1,214 @@
+#include "dom/element.h"
+#include "dom/document.h"
+#include "dom/element_scroll.h"
+#include "dom/shadow_root.h"
+
+#include <atomic>
+#include <string>
+#include <string_view>
+
+namespace bro::dom {
+
+void Element::setScrollToBottom(bool v) {
+    scrollToBottom_ = v;
+    if (document_) {
+        if (v) document_->addScrollToBottomElement(this);
+        else   document_->removeScrollToBottomElement(this);
+    }
+}
+
+namespace {
+std::atomic<uint64_t> g_paintEpoch{1};
+}
+
+uint64_t Element::paintEpoch() { return g_paintEpoch.load(std::memory_order_relaxed); }
+uint64_t Element::advancePaintEpoch() { return g_paintEpoch.fetch_add(1, std::memory_order_relaxed) + 1; }
+
+void Element::notePaintChanged() { stampPaint(this); }
+
+void Element::stampPaint(Node* from) {
+    const uint64_t epoch = paintEpoch();
+    for (Node* p = from; p; ) {
+        if (p->nodeType() == NodeType::Element) {
+            auto* e = static_cast<Element*>(p);
+            if (e->paintStamp_.load(std::memory_order_relaxed) == epoch) return;
+            e->paintStamp_.store(epoch, std::memory_order_relaxed);
+            p = p->parentNode();
+        } else if (p->nodeType() == NodeType::DocumentFragment) {
+            auto* sr = dynamic_cast<ShadowRoot*>(p);
+            p = sr ? static_cast<Node*>(sr->host()) : nullptr;
+        } else {
+            p = p->parentNode();
+        }
+    }
+}
+
+void Element::noteScrollContainerStyle() {
+    if (!document_) return;
+    const auto& s = computedStyle_;
+    // Cheap first: no overflow declared at all is the common case.
+    if (s.find("overflow-x") == s.end() && s.find("overflow-y") == s.end() && s.find("overflow") == s.end()) {
+        document_->noteScrollContainer(this, false);
+        return;
+    }
+    auto scrolls = [](const std::string& ov) { return ov == "auto" || ov == "scroll"; };
+    document_->noteScrollContainer(this, scrolls(usedOverflow(s, false)) || scrolls(usedOverflow(s, true)));
+}
+
+// A scroll moves what the scroller paints and nothing it paints changes: it
+// stamps the scroller's ancestors, whose spans hold its content where the
+// scroll had it, and not the scroller, so its content's spans and its scroll
+// layer's recording stand (its own span keys its scroll: SpanKey::scrollY).
+// A scroll the document's absorber takes (a scroll layer's picture moved by
+// the compositor) stamps nothing.
+void Element::setScrollTopValue(float v) {
+    if (v != scrollTop_) {
+        scrollAbsorbed_ = document_ && document_->absorbScroll(this, scrollLeft_, v);
+        if (!scrollAbsorbed_) stampPaint(parentNode());
+        if (document_) document_->noteScrolled();
+    }
+    scrollTop_ = v;
+    if (document_) document_->noteScrollOffset(this, scrollTop_ != 0.0f || scrollLeft_ != 0.0f);
+}
+
+void Element::setScrollLeftValue(float v) {
+    if (v != scrollLeft_) {
+        scrollAbsorbed_ = document_ && document_->absorbScroll(this, v, scrollTop_);
+        if (!scrollAbsorbed_) stampPaint(parentNode());
+        if (document_) document_->noteScrolled();
+    }
+    scrollLeft_ = v;
+    if (document_) document_->noteScrollOffset(this, scrollTop_ != 0.0f || scrollLeft_ != 0.0f);
+}
+
+void Element::notePathDirty(bool style, bool layout) {
+    notePaintChanged();
+    if (layout && document_) document_->promoteLayoutDirty();
+    for (Node* p = parent_; p; ) {
+        if (p->nodeType() == NodeType::Element) {
+            auto* e = static_cast<Element*>(p);
+            if (style) e->styleDescDirty_ = true;
+            if (layout) e->layoutDescDirty_ = true;
+            p = p->parentNode();
+        } else if (p->nodeType() == NodeType::DocumentFragment) {
+            // A shadow root: the walk reaches its children from the host.
+            auto* sr = dynamic_cast<ShadowRoot*>(p);
+            p = sr ? static_cast<Node*>(sr->host()) : nullptr;
+        } else {
+            p = p->parentNode();
+        }
+    }
+}
+
+void Element::markDirty() {
+    dirty_ = true;
+    layoutDirty_ = true;
+    selectorDirty_ = true;
+    notePathDirty(true, true);
+    if (document_) {
+        // Attributed: the document knows *which* element changed, so the layout
+        // pass can recompute this element's chain and reuse the rest of the
+        // tree. Document::markDirty() — the same call without an element — has
+        // to relayout everything instead.
+        document_->markElementDirty();
+    }
+}
+
+void Element::markPaintDirty() {
+    // Element still re-resolves (dirty_), but the document is only paint-dirtied
+    // so the layout pass can skip the full layoutTree() pass unless the
+    // re-resolve turns up an actual geometry change (promoteLayoutDirty).
+    dirty_ = true;
+    selectorDirty_ = true;   // class / id — descendant rules may re-match
+    notePathDirty(true, false);
+    if (document_) {
+        document_->markPaintDirty();
+    }
+}
+
+void Element::markLaterSiblingsDirty() {
+    Node* p = parentNode();
+    if (!p) return;
+    bool after = false;
+    for (Node* s : p->childNodes()) {
+        if (s == this) { after = true; continue; }
+        if (after && s->nodeType() == NodeType::Element) static_cast<Element*>(s)->markPaintDirty();
+    }
+}
+
+void Element::markHoverScopeDirty() {
+    // Not dirty_ itself: the pointer entering a descendant does not change this
+    // element's own :hover (it was hovered before and after). It only opens the
+    // subtree to the scoped hover re-match — see takeHoverScopeDirty.
+    hoverScopeDirty_ = true;
+    notePathDirty(true, false);
+    if (document_) {
+        document_->markPaintDirty();
+    }
+}
+
+void Element::markStyleDirty() {
+    // selectorDirty_ stays put: no descendant's rule set can change because of
+    // this, and only the inherited values this element hands down can reach
+    // them. What the element itself matches can.
+    selfMatchDirty_ = true;
+    markInlineStyleDirty();
+}
+
+void Element::markInlineStyleDirty() {
+    // Inline style is not a selector input at all: neither the subtree's
+    // matches nor this element's move.
+    dirty_ = true;
+    notePathDirty(true, false);
+    if (document_) {
+        document_->markPaintDirty();
+    }
+}
+
+// Layout does not descend into every element. A <select>/<textarea>/<iframe>
+// owns its children (the control reads them straight from the DOM), and an <svg>
+// subtree is painted straight from the DOM by layout/svg_paint — none of them
+// have layout nodes, so a structural mark left on one would never be consumed
+// and the change would silently never reach the screen. The element layout
+// stops at does have a node, and re-laying it out is what re-measures the
+// control, so redirect there.
+static bool layoutOwnsChildren(const Element* e) {
+    std::string_view tag = e->tagName();
+    return tag != "SELECT" && tag != "TEXTAREA" && tag != "SVG" && !Element::isFrameHostTag(tag);
+}
+
+void Element::markStructureDirty() {
+    // A :has() on this element or above (or beside) it can read its children.
+    if (document_) document_->invalidateHasAround(this, /*includeSelf=*/true);
+    Element* target = this;
+    // A <slot> is replaced by the nodes assigned to it, so it has no layout node
+    // of its own. Its parent's children are what get rebuilt.
+    if (tagName() == "SLOT") {
+        if (Element* p = parentElement()) target = p;
+        else if (ShadowRoot* sr = containingShadowRoot()) target = sr->host();
+    }
+    if (!target) {
+        // Nowhere to pin it — fall back to rebuilding the whole tree, which is
+        // slow but always right.
+        if (document_) document_->markStructureDirty();
+        return;
+    }
+    for (Element* p = target->parentElement(); p; p = p->parentElement())
+        if (!layoutOwnsChildren(p)) target = p;
+
+    target->dirty_ = true;
+    target->structureDirty_ = true;
+    // The child list is a selector input: inserting an <li> changes which
+    // sibling matches :last-child, and :nth-child renumbers from the insertion
+    // point on. So the children re-match (childListDirty_), and the restyle
+    // walk carries it further down only where a child's move or new place can
+    // reach (Document::resolveStylesRecursive). A list whose change was pinned
+    // on an ancestor that owns layout (an <svg>'s, a <select>'s) re-matches
+    // that ancestor's whole subtree, as a class change does.
+    if (target == this) target->childListDirty_ = true;
+    else target->selectorDirty_ = true;
+    target->notePathDirty(true, true);
+    if (document_) document_->markElementStructureDirty();
+}
+
+}  // namespace bro::dom

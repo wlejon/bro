@@ -13,6 +13,7 @@ add_library(bro_webgl STATIC
     webgl2_context.cpp
     vulkan/webgl_vk_canvas.cpp
     vulkan/webgl_vk_glsl.cpp
+    vulkan/webgl_vk_glsl_reflect.cpp
     vulkan/webgl_vk_spirv.cpp
     vulkan/webgl_vk_pipeline.cpp
     vulkan/webgl_vk_context.cpp

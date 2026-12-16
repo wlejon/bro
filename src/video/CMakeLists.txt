@@ -11,9 +11,11 @@ add_library(bro_video STATIC
     yuv_to_rgb.cpp
     rgba_to_yuv.cpp
     webm_encoder.cpp
+    webm_encoder_codec.cpp
     av1_obu.cpp
     gif_encoder.cpp
     video_pipeline.cpp
+    video_pipeline_sync.cpp
     media_analysis.cpp
 )
 target_include_directories(bro_video PUBLIC ${bro_SOURCE_DIR}/src)
