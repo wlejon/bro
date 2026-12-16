@@ -34,7 +34,6 @@ const char* resolveGenericFamily(const std::string& name) {
 #else
     if (name == "sans-serif")  return "Liberation Sans";
     if (name == "serif")       return "Liberation Serif";
-    if (name == "monospace")   return "Liberation Mono";
     if (name == "cursive")     return "DejaVu Sans";
     if (name == "fantasy")     return "DejaVu Sans";
     if (name == "system-ui")   return "Liberation Sans";
@@ -168,6 +167,11 @@ sk_sp<SkTypeface> resolveFontFamilyList(std::string_view cssFamily,
         noteFontLookup("matchFamilyStyle", name.c_str(), -1,
                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
         if (tf) return tf;
+#if !defined(_WIN32) && !defined(__APPLE__)
+        if (name == "monospace") {
+            if (auto tfMono = sk_sp<SkTypeface>(mgr->matchFamilyStyle("Liberation Mono", style))) return tfMono;
+        }
+#endif
         if (const char* alternate = alternateFamilyName(name))
             if (auto tfAlt = sk_sp<SkTypeface>(mgr->matchFamilyStyle(alternate, style))) return tfAlt;
     }

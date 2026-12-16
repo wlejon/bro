@@ -171,7 +171,7 @@ void DrawTraversal::paintContent(dom::Element* elem, const htmlayout::css::Compu
                                  float childOffsetY) {
     if (visible) drawPseudo(elem, "before", childOffsetX, childOffsetY);
 
-    if (!elem->textareaControl()) {
+    if (!elem->textareaControl() && !elem->selectControl()) {
         std::vector<dom::Node*> floatedChildren;
         for (auto* child : elem->composedChildNodes()) {
             if (child && child->nodeType() == dom::NodeType::Element) {

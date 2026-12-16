@@ -249,16 +249,12 @@ textarea:disabled {
     background-color: rgba(239, 239, 239, 0.3);
 }
 
-/* Options live in the select's popup, never in document flow: keep them
-   display:none so getBoundingClientRect reports an empty rect (as browsers do
-   for a closed select's options) instead of projecting them onto the select's
-   content origin. Chromium computes display:block for them (a known, accepted
-   computed-style delta) — display:block here would report the select-origin
-   projection and 0px used sizes, which is worse than the display mismatch.
-   The padding matches the browser's option box for parity of the computed
-   style. */
+/* Options live in the select's popup, never in document flow (layout_node_adapter
+   skips laying out <select> children, element_geometry returns an empty rect, and
+   computedProperty returns the specified width/height). Computed display matches
+   Chromium's UA sheet (`option { display: block }`). */
 option {
-    display: none;
+    display: block;
     padding: 0 2px 1px 2px;
 }
 

@@ -384,6 +384,12 @@ AbsoluteRect absoluteBorderBox(const Element* el) {
     // none and contents generate no box: empty rect (CSSOM; Chromium agrees).
     if (dIt != cs.end() && (dIt->second == "none" || dIt->second == "contents"))
         return {};
+    // Descendants of widget-replaced <select> (<option>, <optgroup>) live in
+    // the popup rather than document flow and generate no document box.
+    for (const Element* p = el->parentElement(); p; p = p->parentElement()) {
+        const std::string& pt = p->tagName();
+        if (pt == "select" || pt == "SELECT") return {};
+    }
 
     AbsoluteFrame frame = computeAbsoluteFrame(el);
     auto& box = el->layoutBox();

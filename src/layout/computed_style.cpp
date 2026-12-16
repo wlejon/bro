@@ -320,8 +320,16 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
         }
         // display:none / display:contents — no box is generated, so Chrome
         // returns the specified value, not a laid-out (zero) used value.
+        // Same for <select> descendants (<option>/<optgroup>), which live in
+        // the popup rather than generating a document layout box.
         if (disp == "none" || disp == "contents") {
             return value.empty() ? std::string("auto") : value;
+        }
+        for (auto* p = el->parentElement(); p; p = p->parentElement()) {
+            const std::string& pt = p->tagName();
+            if (pt == "select" || pt == "SELECT") {
+                return value.empty() ? std::string("auto") : value;
+            }
         }
         auto& box = el->layoutBox();
         float v = (prop == "width")
