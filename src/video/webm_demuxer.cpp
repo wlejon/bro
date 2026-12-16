@@ -64,19 +64,19 @@ bool WebMDemuxer::open(const std::string& path) {
 
     long long pos = 0;
     mkvparser::EBMLHeader ebml;
-    if (ebml.Parse(reader_.get(), pos) < 0) {
+    if (ebml.Parse(reader_.get(), pos) != 0) {
         lastError_ = "not a valid EBML file";
         return false;
     }
 
     mkvparser::Segment* rawSegment = nullptr;
-    if (mkvparser::Segment::CreateInstance(reader_.get(), pos, rawSegment) < 0) {
+    if (mkvparser::Segment::CreateInstance(reader_.get(), pos, rawSegment) != 0 || !rawSegment) {
         lastError_ = "failed to create segment";
         return false;
     }
     segment_.reset(rawSegment);
 
-    if (segment_->Load() < 0) {
+    if (segment_->Load() != 0) {
         lastError_ = "failed to load segment";
         return false;
     }
