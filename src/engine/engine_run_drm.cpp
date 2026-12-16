@@ -345,6 +345,7 @@ double Engine::drmTickWorld(double scaledFrameDtMs) {
             sg.graph->tickAnimations(frameDt);
         }
         drainWheelSmoothing(frameDt);
+        tickInputAssist();
     }
 
     const double now = util::currentTimeMs();

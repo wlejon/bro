@@ -154,7 +154,16 @@ Engine::Engine(const EngineConfig& config)
     , elementScrollbar_(config.elementScrollbar)
     , uiFrameIntervalMs_(config.graphics.maxFrameIntervalMs) {
     try {
-        construct(config);
+        // The app's directory spelled as on disk, once: "d:/x" given on the
+        // command line reads D:\x, as the /app mount resolves it, so
+        // bro.appDir, relative paths and /app agree.
+        EngineConfig c = config;
+        if (!c.appDir.empty()) {
+            std::error_code ec;
+            const std::filesystem::path p = std::filesystem::weakly_canonical(std::filesystem::path(c.appDir), ec);
+            if (!ec && !p.empty()) c.appDir = p.generic_string();
+        }
+        construct(c);
     } catch (...) {
         teardown();
         throw;
@@ -254,6 +263,7 @@ void Engine::construct(const EngineConfig& config) {
     audioOutputPolicy_ = config.manifest.audioOutput;
     defineVideoOutputDefaults(*settings_);
     videoOutputPolicy_ = config.manifest.videoOutput;
+    initInputAssist();
 
     // === What the app may do (app_permissions.h) ===
     // Before any realm exists: every check from the first script on reads it.
@@ -617,6 +627,7 @@ void Engine::construct(const EngineConfig& config) {
             inputConfig_.doubleClickThresholdMs = inpSettings.doubleClickThresholdMs;
             inputConfig_.doubleClickDistancePx = inpSettings.doubleClickDistancePx;
         }
+        if (category == "*" || category.rfind("input", 0) == 0) applyInputAssist();
         if (category == "appearance" || category == "*") {
             applyColorScheme();
         }

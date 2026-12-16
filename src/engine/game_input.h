@@ -41,6 +41,13 @@ public:
     bool gamepadRumbleTriggers(int index, float leftMagnitude, float rightMagnitude, int durationMs);
     // Close every real device (shutdown).
     void closeAllGamepads();
+    // The viewer's input settings changed (input_assist.h): the sticks are
+    // shaped again, and actions no longer toggled let go.
+    void inputAssistChanged();
+    // The face-button labels to show for a pad: "xbox" (A B X Y),
+    // "playstation" (shapes) or "nintendo" (B A Y X), the viewer's choice or,
+    // on "auto", what the pad's name suggests ("xbox" when it suggests none).
+    std::string gamepadLabels(int index) const;
 
     // ---- actions -----------------------------------------------------------
     // The bound inputs' strongest value (0..1) / whether any is held.
@@ -64,6 +71,8 @@ private:
     void gamepadButtonChanged(GamepadState& gp, int w3cIndex, float value);
     void gamepadAxisChanged(GamepadState& gp, int w3cAxis, float value);
     void evaluateAxisActions(GamepadState& gp, int w3cAxis);
+    // The logical stick (0 left, 1 right) shaped from its pad stick.
+    void shapeGamepadStick(GamepadState& gp, int stick);
     void dispatchGamepadConnectionEvent(const GamepadState& gp, bool connected);
 
     Engine& engine_;
@@ -71,6 +80,8 @@ private:
     bool gamepadsStarted_ = false;
     std::unordered_map<int, std::string> heldKeys_;  // keycode -> web key, while down
     int actionMouseDownMask_ = 0;
+    // Toggled actions (input.actions.toggle) a press has turned on.
+    std::unordered_map<std::string, bool> toggled_;
 };
 
 } // namespace bro::engine

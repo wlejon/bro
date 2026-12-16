@@ -479,6 +479,7 @@ void Engine::windowedFrame(bool modal) {
                 : 1.0f / 60.0f;
             if (wheelDt > 0.1f) wheelDt = 0.1f;
             drainWheelSmoothing(wheelDt);
+            tickInputAssist();
         }
 
         const double now = headlessPipeline_ ? clock_.virtualNow() : util::currentTimeMs();

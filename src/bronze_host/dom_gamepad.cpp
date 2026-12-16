@@ -78,6 +78,9 @@ Value buildGamepadSnapshot(const engine::GamepadState& gp) {
     obj.set("axes", axesArr);
 
     int index = gp.index;
+    // bro's own: the face-button labels to show ("xbox", "playstation",
+    // "nintendo"), the viewer's choice or what the pad's name suggests.
+    if (auto* eng = hostEngine()) obj.set("labels", ev::fromUtf8(eng->gameInput().gamepadLabels(index)));
     ObjectBuilder actuator;
     actuator.set("type", ev::fromUtf8("dual-rumble"));
     Value effectsArr = hostArrayOf(2, [](size_t i) -> Value {

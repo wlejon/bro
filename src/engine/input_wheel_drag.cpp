@@ -75,6 +75,10 @@ void Engine::scrollViewportTo(float y) {
 
 void Engine::handleWheel(float x, float y, float dx, float dy) {
     noteUserActivity();
+    if (inputAssist_.invertScroll) {
+        dx = -dx;
+        dy = -dy;
+    }
     dismissTitleTooltip();
     if (!document_) return;
 

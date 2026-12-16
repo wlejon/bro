@@ -4,7 +4,10 @@
 <title>Input</title>
 <link rel="stylesheet" href="../lib/panel.css">
 <style>
+.page { display: none; overflow-y: auto; padding-right: 8px; }
+.page.on { display: block; }
 #actions-list { overflow-y: auto; padding-right: 6px; }
+#pad-list { white-space: pre; font-family: Consolas, monospace; font-size: 12px; color: #c9ced4; }
 .action-row { height: 32px; line-height: 32px; white-space: nowrap; border-bottom: 1px solid #23272b; }
 .action-name { display: inline-block; width: 220px; color: #dfe3e7; vertical-align: middle; overflow: hidden; text-overflow: ellipsis; }
 .action-name.system { color: #8b929a; }
@@ -28,209 +31,30 @@
 .key-chip:hover { border-color: #56606b; }
 .key-chip.capturing { background: #213a5c; border-color: #3d8bfd; color: #ffffff; font-family: system-ui, sans-serif; }
 .no-actions { color: #8b929a; padding: 6px 0; }
+input[type=text] {
+    background: #23272c;
+    color: #e4e7eb;
+    border: 1px solid #363b42;
+    border-radius: 6px;
+    padding: 3px 6px;
+    font-family: system-ui, sans-serif;
+    font-size: 13px;
+    vertical-align: middle;
+}
 </style>
 </head>
 <body>
 <div id="panel">
-    <h1>Input</h1>
-    <div id="groups"></div>
+    <div id="tabs" class="tabs"></div>
+    <div id="pages"></div>
     <div id="footer"></div>
 </div>
 
 <script src="../lib/panel-runtime.js"></script>
 <script src="../lib/panel-controls.js"></script>
-<script>
-(function() {
-    var UI = PanelUI, el = UI.el;
-    var panel = document.getElementById('panel');
-    var groups = document.getElementById('groups');
-    var actionsList;
-
-    var mouse = UI.group(groups, { title: 'Mouse' });
-    UI.slider(mouse.body, { label: 'Scroll speed', key: 'input.scrollSpeed', min: 1, max: 200, step: 1,
-                            fmt: function(v) { return Math.round(v) + ' px'; } });
-    UI.slider(mouse.body, { label: 'Double-click', key: 'input.doubleClickThresholdMs', min: 100, max: 1000, step: 10,
-                            fmt: function(v) { return Math.round(v) + ' ms'; } });
-    UI.slider(mouse.body, { label: 'Double-click reach', key: 'input.doubleClickDistancePx', min: 1, max: 24, step: 1,
-                            fmt: function(v) { return Math.round(v) + ' px'; } });
-
-    var keys = UI.group(groups, { title: 'Controls', hint: 'Click a key to change it, right-click to remove it, + to add another. Esc cancels.' });
-    actionsList = el('div', null, keys.body);
-    actionsList.id = 'actions-list';
-
-    // The list takes the height left above the footer.
-    PanelLayout.onResize(function() {
-        PanelLayout.positionContent(panel);
-        var h = PanelLayout.content().height;
-        actionsList.style.setProperty('max-height', Math.max(80, h - 14 - 40 - 150 - 90 - 60) + 'px');
-    });
-
-    // While a chip is capturing a new key, all other interactions are blocked
-    // and the next non-modifier keydown replaces (or appends to) the action.
-    var capturing = null; // { action, slot (-1 = append) }
-
-    var NAMES = {
-        ' ': 'Space', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Escape: 'Esc', Enter: 'Enter',
-        Tab: 'Tab', Backspace: 'Bksp', Delete: 'Del', Mouse0: 'L-Click', Mouse1: 'M-Click', Mouse2: 'R-Click',
-        Mouse3: 'Mouse4', Mouse4: 'Mouse5', WheelUp: 'Wheel↑', WheelDown: 'Wheel↓'
-    };
-    function keyLabel(key) {
-        if (!key) return '';
-        if (NAMES[key]) return NAMES[key];
-        return key.length === 1 ? key.toUpperCase() : key;
-    }
-    // A readable name: "system_toggle_perf" -> "Toggle perf (system)".
-    function actionLabel(a) {
-        var sys = a.indexOf('system_') === 0;
-        var s = (sys ? a.slice(7) : a).replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2');
-        s = s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
-        return sys ? s + '  (bro)' : s;
-    }
-
-    function sortActions(list) {
-        return list.slice().sort(function(a, b) {
-            var sa = a.action.indexOf('system_') === 0 ? 1 : 0, sb = b.action.indexOf('system_') === 0 ? 1 : 0;
-            if (sa !== sb) return sa - sb;
-            return a.action < b.action ? -1 : (a.action > b.action ? 1 : 0);
-        });
-    }
-
-    function stopCapture() { capturing = null; render(); }
-    function beginCapture(action, slot) { capturing = { action: action, slot: slot }; render(); }
-
-    function applyCaptureKey(key) {
-        if (!capturing) return;
-        var action = capturing.action;
-        var keys = bro.settings.getActionKeys(action) || [];
-        // Esc cancels a capture instead of binding itself.
-        if (key === 'Escape') { stopCapture(); return; }
-        // A key bound elsewhere moves here: no silent double-bind.
-        var owner = bro.settings.getKeyAction(key);
-        if (owner && owner !== action)
-            bro.settings.rebindAction(owner, (bro.settings.getActionKeys(owner) || []).filter(function(k) { return k !== key; }));
-        var next = keys.slice();
-        if (capturing.slot < 0) { if (next.indexOf(key) < 0) next.push(key); }
-        else next[capturing.slot] = key;
-        next = next.filter(function(k, i) { return next.indexOf(k) === i; });
-        bro.settings.rebindAction(action, next);
-        stopCapture();
-    }
-
-    function removeKey(action, slot) {
-        var keys = bro.settings.getActionKeys(action) || [];
-        if (slot < 0 || slot >= keys.length) return;
-        keys.splice(slot, 1);
-        bro.settings.rebindAction(action, keys);
-        render();
-    }
-
-    function render() {
-        try { renderImpl(); }
-        catch (e) {
-            actionsList.innerHTML = '';
-            el('div', 'no-actions', actionsList, 'Input panel error: ' + (e && e.message ? e.message : e));
-        }
-    }
-
-    function renderImpl() {
-        var getApp = bro.settings.getAppActions || bro.settings.getActions;
-        var actions = sortActions(getApp.call(bro.settings));
-        actionsList.innerHTML = '';
-        if (actions.length === 0) { el('div', 'no-actions', actionsList, 'This app defines no controls.'); return; }
-        actions.forEach(buildRow);
-    }
-
-    function buildRow(action) {
-        var row = el('div', 'action-row', actionsList);
-        var name = el('span', 'action-name' + (action.action.indexOf('system_') === 0 ? ' system' : ''), row, actionLabel(action.action));
-        name.title = action.action;
-        (action.keys || []).forEach(function(k, i) { row.appendChild(buildKeyChip(action.action, i, k)); });
-        if (capturing && capturing.action === action.action && capturing.slot < 0) {
-            el('span', 'key-chip capturing', row, 'press a key…');
-        } else {
-            var add = UI.button(row, '+', function(e) {
-                e.stopPropagation();
-                if (capturing) { stopCapture(); return; }
-                beginCapture(action.action, -1);
-            }, 'small ghost');
-            add.title = 'Add a key';
-        }
-        var reset = UI.button(row, 'default', function(e) {
-            e.stopPropagation();
-            bro.settings.resetAction(action.action);
-            render();
-        }, 'small ghost');
-        reset.title = 'Back to the default keys';
-    }
-
-    function buildKeyChip(action, slot, key) {
-        var isCapturing = capturing && capturing.action === action && capturing.slot === slot;
-        var chip = el('span', 'key-chip' + (isCapturing ? ' capturing' : ''), null, isCapturing ? 'press a key…' : keyLabel(key));
-        chip.title = isCapturing ? 'Press any key to rebind, Esc to cancel' : 'Click to change, right-click to remove';
-        chip.addEventListener('click', function(e) {
-            e.stopPropagation();
-            if (capturing) { stopCapture(); return; }
-            beginCapture(action, slot);
-        });
-        chip.addEventListener('contextmenu', function(e) {
-            e.preventDefault();
-            e.stopPropagation();
-            if (!capturing) removeKey(action, slot);
-        });
-        return chip;
-    }
-
-    function isModifierOnly(key) { return key === 'Shift' || key === 'Control' || key === 'Alt' || key === 'Meta'; }
-
-    // Capture listens on window so it fires regardless of focus target.
-    window.addEventListener('keydown', function(e) {
-        if (!capturing) return;
-        e.preventDefault();
-        e.stopPropagation();
-        if (!isModifierOnly(e.key)) applyCaptureKey(e.key);
-    }, true);
-    // Mouse buttons and the wheel bind too while capturing.
-    window.addEventListener('mousedown', function(e) {
-        if (!capturing) return;
-        e.preventDefault();
-        e.stopPropagation();
-        applyCaptureKey('Mouse' + e.button);
-    }, true);
-    window.addEventListener('wheel', function(e) {
-        if (!capturing) return;
-        e.preventDefault();
-        e.stopPropagation();
-        applyCaptureKey(e.deltaY < 0 ? 'WheelUp' : 'WheelDown');
-    }, { capture: true, passive: false });
-    document.body.addEventListener('click', function() { if (capturing) stopCapture(); });
-
-    // Resets: input preferences, and every binding (kept to put back).
-    var footer = document.getElementById('footer');
-    var right = el('span', 'right', footer);
-    UI.resetButton(right, footer, { label: 'Reset mouse…', what: function() { return 'mouse settings'; },
-                                    prefixes: function() { return ['input.scrollSpeed', 'input.doubleClickThresholdMs', 'input.doubleClickDistancePx']; } })
-        .id = 'reset-input';
-    UI.resetButton(right, footer, {
-        label: 'Reset controls…', what: function() { return 'every control'; },
-        snapshot: function() {
-            var snap = {};
-            (bro.settings.getAppActions || bro.settings.getActions).call(bro.settings)
-                .forEach(function(a) { snap[a.action] = (a.keys || []).slice(); });
-            return snap;
-        },
-        doReset: function() { bro.settings.resetAllActions(); },
-        restore: function(snap) { for (var a in snap) bro.settings.rebindAction(a, snap[a]); },
-        after: render
-    }).id = 'reset-bindings';
-
-    var wasVisible = false;
-    setInterval(function() {
-        var v = __bro.settingsUI.isVisible();
-        if (v && !wasVisible) { UI.refreshAll(); render(); }
-        wasVisible = v;
-    }, 250);
-    render();
-})();
-</script>
+<script src="../lib/panel-tabs.js"></script>
+<script src="../lib/input-panel.js"></script>
+<script src="../lib/input-controls.js"></script>
+<script>InputPanel.start();</script>
 </body>
 </html>

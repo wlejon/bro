@@ -21,6 +21,7 @@
 #include "util/log.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 
 namespace bro::engine {
@@ -149,6 +150,8 @@ void GameInput::dispatchGamepadConnectionEvent(const GamepadState& gp, bool conn
 // edge (1/0 for digital buttons, the trigger's analog value for 6/7).
 void GameInput::gamepadButtonChanged(GamepadState& gp, int w3cIndex, float value) {
     if (w3cIndex < 0 || w3cIndex >= kGamepadButtonCount) return;
+    // The viewer's confirm and cancel trade places (input.gamepad.swapConfirm).
+    if (engine_.inputAssist().swapConfirm && w3cIndex <= 1) w3cIndex = 1 - w3cIndex;
     value = std::clamp(value, 0.0f, 1.0f);
     const bool wasPressed = gp.buttons[w3cIndex] >= kGamepadTriggerPressThreshold;
     const bool pressed = value >= kGamepadTriggerPressThreshold;
@@ -168,10 +171,66 @@ void GameInput::gamepadButtonChanged(GamepadState& gp, int w3cIndex, float value
 void GameInput::gamepadAxisChanged(GamepadState& gp, int w3cAxis, float value) {
     if (w3cAxis < 0 || w3cAxis >= kGamepadAxisCount) return;
     value = std::clamp(value, -1.0f, 1.0f);
-    if (gp.axes[w3cAxis] == value) return;
-    gp.axes[w3cAxis] = value;
-    gp.timestampMs = util::currentTimeMs();
-    evaluateAxisActions(gp, w3cAxis);
+    if (gp.rawAxes[w3cAxis] == value) return;
+    gp.rawAxes[w3cAxis] = value;
+    const int padStick = w3cAxis / 2;
+    shapeGamepadStick(gp, engine_.inputAssist().swapSticks ? 1 - padStick : padStick);
+}
+
+// The viewer's stick settings (input_assist.h) between the pad and the page:
+// which pad stick drives the logical one, its Y inverted, then the radial
+// deadzone and curve. navigator.getGamepads() and the axis action bindings
+// both read the shaped axes.
+void GameInput::shapeGamepadStick(GamepadState& gp, int stick) {
+    const InputAssistConfig& c = engine_.inputAssist();
+    const int pad = c.swapSticks ? 1 - stick : stick;
+    float x = gp.rawAxes[pad * 2], y = gp.rawAxes[pad * 2 + 1];
+    if (stick == 0 ? c.invertLeftY : c.invertRightY) y = -y;
+    shapeStick(x, y, c.stickDeadzone, c.stickCurve);
+    const float shaped[2] = {x, y};
+    for (int i = 0; i < 2; i++) {
+        const int axis = stick * 2 + i;
+        if (gp.axes[axis] == shaped[i]) continue;
+        gp.axes[axis] = shaped[i];
+        gp.timestampMs = util::currentTimeMs();
+        evaluateAxisActions(gp, axis);
+    }
+}
+
+void GameInput::inputAssistChanged() {
+    for (auto& gp : gamepads_) {
+        if (!gp.connected) continue;
+        shapeGamepadStick(gp, 0);
+        shapeGamepadStick(gp, 1);
+    }
+    const auto& toggles = engine_.inputAssist().toggleActions;
+    for (auto it = toggled_.begin(); it != toggled_.end();) {
+        if (toggles.count(it->first)) { ++it; continue; }
+        // No longer toggled: an action left on lets go.
+        if (it->second) {
+            if (Settings* s = engine_.settings()) {
+                const auto keys = s->getKeysForAction(it->first);
+                if (!keys.empty()) {
+                    it->second = false;
+                    dispatchActionEventForKey(keys.front(), "up", 0.0f);
+                }
+            }
+        }
+        it = toggled_.erase(it);
+    }
+}
+
+std::string GameInput::gamepadLabels(int index) const {
+    const std::string& chosen = engine_.inputAssist().labels;
+    if (chosen != "auto") return chosen;
+    if (index < 0 || index >= static_cast<int>(gamepads_.size())) return "xbox";
+    std::string id = gamepads_[static_cast<size_t>(index)].id;
+    std::transform(id.begin(), id.end(), id.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    for (const char* s : {"playstation", "dualsense", "dualshock", "ps3", "ps4", "ps5", "sony"})
+        if (id.find(s) != std::string::npos) return "playstation";
+    for (const char* s : {"nintendo", "switch", "joy-con", "joycon"})
+        if (id.find(s) != std::string::npos) return "nintendo";
+    return "xbox";
 }
 
 // ---------------------------------------------------------------------------
@@ -303,8 +362,11 @@ bool GameInput::gamepadRumble(int index, float strongMagnitude, float weakMagnit
                            int durationMs) {
     GamepadState* gp = connectedGamepadAt(index);
     if (!gp) return false;
-    strongMagnitude = std::clamp(strongMagnitude, 0.0f, 1.0f);
-    weakMagnitude = std::clamp(weakMagnitude, 0.0f, 1.0f);
+    // Scaled by the viewer's vibration strength (input.gamepad.vibration);
+    // what the pad is sent is what is recorded.
+    const float vib = engine_.inputAssist().vibration;
+    strongMagnitude = std::clamp(strongMagnitude, 0.0f, 1.0f) * vib;
+    weakMagnitude = std::clamp(weakMagnitude, 0.0f, 1.0f) * vib;
     durationMs = std::max(0, durationMs);
     gp->rumbleStrong = strongMagnitude;
     gp->rumbleWeak = weakMagnitude;
@@ -320,8 +382,9 @@ bool GameInput::gamepadRumbleTriggers(int index, float leftMagnitude,
                                    float rightMagnitude, int durationMs) {
     GamepadState* gp = connectedGamepadAt(index);
     if (!gp) return false;
-    leftMagnitude = std::clamp(leftMagnitude, 0.0f, 1.0f);
-    rightMagnitude = std::clamp(rightMagnitude, 0.0f, 1.0f);
+    const float vib = engine_.inputAssist().vibration;
+    leftMagnitude = std::clamp(leftMagnitude, 0.0f, 1.0f) * vib;
+    rightMagnitude = std::clamp(rightMagnitude, 0.0f, 1.0f) * vib;
     durationMs = std::max(0, durationMs);
     gp->rumbleLeftTrigger = leftMagnitude;
     gp->rumbleRightTrigger = rightMagnitude;

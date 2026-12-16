@@ -168,11 +168,22 @@ class Gamepad {
   buttons;
 
   /**
-   *  4 stick axis values [-1.0 - 1.0]
+   *  4 stick axis values [-1.0 - 1.0], as the viewer's settings shape them
+   *  (deadzone, curve, inversion, swapped sticks: input.gamepad.* in
+   *  settings.md). The buttons likewise (south and east swapped).
    * @readonly
    * @type {Array<number>}
    */
   axes;
+
+  /**
+   *  bro's own: the face-button labels to show, "xbox" (A B X Y),
+   *  "playstation" (shapes) or "nintendo" (B A Y X): the viewer's choice
+   *  (input.gamepad.labels), or what the pad's name suggests.
+   * @readonly
+   * @type {"xbox" | "playstation" | "nintendo"}
+   */
+  labels;
 
   /**
    *  Timestamp in ms when the state changed

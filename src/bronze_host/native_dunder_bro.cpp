@@ -190,6 +190,17 @@ std::string settingsAppName() {
     return eng ? eng->appTitle() : std::string();
 }
 
+// What sticky keys holds for the next key or click, as modifier bits
+// (1 Shift, 64 Ctrl, 256 Alt, 1024 the system key).
+ev::Value settingsStickyModifiers() {
+    auto* eng = hostEngine();
+    const auto [latched, locked] = eng ? eng->stickyModifiers() : std::pair<int, int>{0, 0};
+    ev::ObjectBuilder o;
+    o.set("latched", static_cast<double>(latched));
+    o.set("locked", static_cast<double>(locked));
+    return o.build();
+}
+
 std::string activePanel() {
     auto* eng = hostEngine();
     return eng ? eng->systemPanels().activePanel() : std::string();
@@ -326,6 +337,7 @@ void installDunderBroApi(ev::Value dunderRoot) {
             .fn<&settingsGetScope>("getScope")
             .rawFn("setScope", 1, &settingsSetScopeFn)
             .fn<&settingsAppName>("appName")
+            .fn<&settingsStickyModifiers>("stickyModifiers")
             .fn<&settingsToggle>("toggle")
             .fn<&settingsIsVisible>("isVisible")
             .fn<&settingsGetViewport>("getViewport");

@@ -123,6 +123,15 @@ void GameInput::dispatchActionEventForKey(const std::string& key, const char* ph
     if (!settings || !doc || !doc->body()) return;
     std::string action = settings->getActionForKey(key);
     if (action.empty()) return;
+    // A toggled action (input.actions.toggle): a press turns it on and the
+    // next press off; releases do nothing.
+    if (engine_.inputAssist().toggleActions.count(action)) {
+        if (std::strcmp(phase ? phase : "", "down") != 0) return;
+        bool& on = toggled_[action];
+        on = !on;
+        phase = on ? "down" : "up";
+        strength = on ? 1.0f : 0.0f;
+    }
 
     dom::CustomEvent evt("action", /*bubbles=*/true, /*cancelable=*/true);
     evt.setIsTrusted(true);
@@ -203,6 +212,10 @@ float GameInput::actionStrength(const std::string& action) const {
     const Settings* settings = engine_.settings();
     const int pressedButtons = engine_.pressedMouseButtons();
     if (!settings) return 0.0f;
+    if (engine_.inputAssist().toggleActions.count(action)) {
+        auto it = toggled_.find(action);
+        return it != toggled_.end() && it->second ? 1.0f : 0.0f;
+    }
     float best = 0.0f;
     for (const auto& key : settings->getKeysForAction(action)) {
         // Mouse button: 0/1.
@@ -244,6 +257,10 @@ bool GameInput::actionPressed(const std::string& action) const {
     const Settings* settings = engine_.settings();
     const int pressedButtons = engine_.pressedMouseButtons();
     if (!settings) return false;
+    if (engine_.inputAssist().toggleActions.count(action)) {
+        auto it = toggled_.find(action);
+        return it != toggled_.end() && it->second;
+    }
     for (const auto& key : settings->getKeysForAction(action)) {
         int domButton = mouseBindingButton(key);
         if (domButton >= 0) {

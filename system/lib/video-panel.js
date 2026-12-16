@@ -1,102 +1,23 @@
-// The Video settings panel (system/settings/video.html): the shell (tabs,
-// footer, the tick, sizing, what the app allows) and the Display tab. The
-// other tabs are their own files (video-quality.js, video-picture.js,
-// video-comfort.js, video-perf.js), each adding itself through
-// window.VideoPanel; video.html calls VideoPanel.start() once all are in.
-// A part the app has turned off (bro.video.output.policy) shows as off here.
+// The Video settings panel (system/settings/video.html): a panel of tabs
+// (panel-tabs.js) and its Display tab. The other tabs are their own files
+// (video-quality.js, video-picture.js, video-comfort.js, video-perf.js), each
+// adding itself through window.VideoPanel; video.html calls
+// VideoPanel.start() once all are in. A part the app has turned off
+// (bro.video.output.policy) shows as off here.
 (function() {
     var UI = PanelUI, el = UI.el;
     var out = bro.video && bro.video.output;
-    var panel = document.getElementById('panel');
-    var tabsEl = document.getElementById('tabs');
-    var pagesEl = document.getElementById('pages');
-    var footer = document.getElementById('footer');
-    var tabs = [], current = null, groups = [];
-    var OFF_NOTE = 'Off in this app: it keeps its own look here. Your setting returns in other apps.';
 
-    function policy() {
-        try { return out ? out.policy() : null; } catch (e) { return null; }
-    }
-
-    var VP = {
-        UI: UI, el: el, out: out,
-
-        // A tab. opts: what (the name a reset asks about), resets() (the
-        // prefixes it resets). The tab may set show, hide, tick() and
-        // resize(width, height).
-        addTab: function(id, label, opts) {
-            var t = { id: id, label: label, what: (opts && opts.what) || label.toLowerCase(),
-                      resets: (opts && opts.resets) || function() { return []; } };
-            t.tab = el('span', 'tab', tabsEl, label);
-            t.tab.id = 'tab-' + id;
-            t.page = el('div', 'page', pagesEl);
-            t.tab.addEventListener('click', function() { VP.showTab(t); });
-            tabs.push(t);
-            return t;
-        },
-
-        // A group (PanelUI.group); `part` is the policy part that turns it
-        // off in this app.
-        group: function(parent, opts) {
-            if (opts.part) opts.offNote = OFF_NOTE;
-            var g = UI.group(parent, opts);
-            if (opts.part) groups.push({ g: g, part: opts.part });
-            return g;
-        },
-
-        // A labelled row: the label, then whatever the caller puts in it.
-        row: function(parent, label, hint) {
-            var r = el('div', 'row', parent);
-            var l = el('span', 'label', r, label);
-            if (hint) l.title = hint;
-            return r;
-        },
-
-        info: function() {
-            try { return out ? out.info() : {}; } catch (e) { return {}; }
-        },
-
-        refreshPolicy: function() {
-            var p = policy();
-            for (var i = 0; i < groups.length; i++) {
-                var off = !!(p && p[groups[i].part] === false);
-                groups[i].g.note.style.setProperty('display', off ? 'block' : 'none');
-                groups[i].g.refresh();
-            }
-        },
-
-        showTab: function(t) {
-            if (typeof t === 'string') t = tabs.filter(function(x) { return x.id === t; })[0];
-            if (!t) return;
-            if (current && current !== t && current.hide) current.hide();
-            current = t;
-            for (var i = 0; i < tabs.length; i++) {
-                tabs[i].tab.className = 'tab' + (tabs[i] === t ? ' on' : '');
-                tabs[i].page.className = 'page' + (tabs[i] === t ? ' on' : '');
-            }
-            if (t.show) t.show();
-            VP.refreshPolicy();
-            layout();
-        },
-
-        current: function() { return current; },
-        width: function() { return PanelLayout.content().inner - 10; },
-
-        start: function() {
-            footerBar();
-            PanelLayout.onResize(layout);
-            VP.showTab(tabs[0]);
-        }
+    var VP = PanelTabs.create({
+        policy: function() { return out ? out.policy() : null; },
+        offNote: 'Off in this app: it keeps its own look here. Your setting returns in other apps.',
+        resetAll: { label: 'Reset all video…', what: 'every video setting', prefixes: ['graphics'], id: 'reset-video' }
+    });
+    VP.out = out;
+    VP.info = function() {
+        try { return out ? out.info() : {}; } catch (e) { return {}; }
     };
     window.VideoPanel = VP;
-
-    function layout() {
-        PanelLayout.positionContent(panel);
-        var c = PanelLayout.content();
-        var h = c.height - 14 - 44 - 50 - 8;
-        for (var i = 0; i < tabs.length; i++) tabs[i].page.style.setProperty('height', h + 'px');
-        if (current && current.resize) current.resize(VP.width(), h);
-    }
 
     // ── Display ───────────────────────────────────────────────────────────
     var disp = VP.addTab('display', 'Display', {
@@ -215,32 +136,4 @@
         disp.resize = function(w) { capSlider.input.style.setProperty('width', Math.max(160, Math.min(360, w - 30 - 120 - 84)) + 'px'); };
     })();
 
-    // ── Footer: the resets ────────────────────────────────────────────────
-    function footerBar() {
-        var right = el('span', 'right', footer);
-        UI.resetButton(right, footer, {
-            label: 'Reset tab…',
-            what: function() { return current ? 'the ' + current.what : 'this tab'; },
-            prefixes: function() { return current ? current.resets() : []; },
-            after: function() { VP.refreshPolicy(); }
-        }).id = 'reset-tab';
-        UI.resetButton(right, footer, {
-            label: 'Reset all video…', what: function() { return 'every video setting'; },
-            prefixes: function() { return ['graphics']; }
-        }).id = 'reset-video';
-        setInterval(function() {
-            if (!__bro.settingsUI.isVisible() || !current) return;
-            if (current.tick) current.tick();
-        }, 100);
-    }
-
-    // A panel shown again finds the settings as they are now (a window
-    // drag, F11, an app's allow).
-    var wasVisible = false;
-    setInterval(function() {
-        var v = __bro.settingsUI.isVisible();
-        if (v && !wasVisible) { UI.refreshAll(); VP.refreshPolicy(); if (current && current.show) current.show(); layout(); }
-        if (!v && wasVisible) { UI.flush(); if (current && current.hide) current.hide(); }
-        wasVisible = v;
-    }, 250);
 })();

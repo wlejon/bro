@@ -27,7 +27,8 @@ struct GamepadState {
     bool connected = false;
     bool virtualPad = false;        // injected via the headless seam, no OS device
     float buttons[kGamepadButtonCount] = {};  // analog value 0..1 per button
-    float axes[kGamepadAxisCount] = {};       // -1..1
+    float axes[kGamepadAxisCount] = {};       // -1..1, as the viewer's settings shape them
+    float rawAxes[kGamepadAxisCount] = {};    // -1..1, as the pad reports them
     // Per axis-direction action latch for "gamepad:<axis>+/-" bindings
     // ([axis][0] = negative direction, [axis][1] = positive). Set when the
     // deflection crosses the action's deadzone, cleared when it falls back

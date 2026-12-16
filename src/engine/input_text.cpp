@@ -377,6 +377,11 @@ void Engine::commitActiveComposition() {
 
 void Engine::handleTextInput(const std::string& text) {
     noteUserActivity();
+    // The text goes with its key through the viewer's keyboard settings.
+    if (assistTakesKeys()) {
+        keyAssist_->text(text);
+        return;
+    }
     // The text of a keydown the page cancelled: dropped (engine.h).
     if (dropTextAfterKeyDown_) {
         dropTextAfterKeyDown_ = false;

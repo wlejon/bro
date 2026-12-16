@@ -250,6 +250,7 @@ void Engine::advanceTime(double ms) {
         }
 
         drainWheelSmoothing(static_cast<float>(step) / 1000.0f);
+        tickInputAssist();
 
         // The step's sound, then the media, then rAF — the order the windowed
         // frame sees them in. There the device plays continuously and

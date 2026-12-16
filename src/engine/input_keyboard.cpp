@@ -198,6 +198,12 @@ bool stepClosedSelect(dom::Element* el, int keycode) {
 
 void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
     noteUserActivity();
+    // The viewer's keyboard settings hold back, drop or pass the key; what
+    // passes comes back here (input_assist_engine.cpp).
+    if (assistTakesKeys()) {
+        keyAssist_->keyDown(keycode, scancode, mod, repeat, clock_.now());
+        return;
+    }
     dismissTitleTooltip();
     dropTextAfterKeyDown_ = false;
     if (!modifierBitForKeycode(keycode)) dom::Document::noteInputModality(true);
@@ -606,6 +612,10 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
 
 void Engine::handleKeyUp(int keycode, int scancode, int mod, bool repeat) {
     noteUserActivity();
+    if (assistTakesKeys()) {
+        keyAssist_->keyUp(keycode, scancode, mod, clock_.now());
+        return;
+    }
     dropTextAfterKeyDown_ = false;
     heldModifierMask_ &= ~modifierBitForKeycode(keycode);
     gameInput_->noteKeyReleased(keycode);

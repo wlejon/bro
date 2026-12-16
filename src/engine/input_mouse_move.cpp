@@ -197,6 +197,10 @@ void Engine::recheckHover() {
 
 void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
     noteUserActivity();
+    // The viewer's sensitivity and inversion shape the motion (movementX/Y);
+    // the pointer's position stays where the system put it.
+    xrel *= inputAssist_.sensitivity;
+    yrel *= inputAssist_.invertY ? -inputAssist_.sensitivity : inputAssist_.sensitivity;
     pointerInWindow_ = true;
     if (lockedElement_.held() && !lockedElement_.get()) exitPointerLock();
 

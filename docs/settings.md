@@ -236,6 +236,33 @@ bro.settings.set("audio.eq.bands", [
 | `input.doubleClickThresholdMs` | number | 500.0 | Max time between clicks for double-click (ms) |
 | `input.doubleClickDistancePx` | float | 5.0 | Max movement between clicks for double-click (px) |
 
+#### Input assistance
+
+The viewer's input settings sit between the devices and every app (`engine/input_assist.h`). An app sees keys, text, buttons, motion and sticks as they shape them, with nothing of its own to do; the Preferences panels and test scripts go through them too.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `input.keyboard.repeat` | bool | true | Off: a held key never repeats |
+| `input.keyboard.repeatDelayMs` | number | 0 | The engine repeats a held key after this (0 = the system's; 500 when only the rate is set) |
+| `input.keyboard.repeatRate` | number | 0 | Repeats a second once started (0 = the system's; 30 when only the delay is set) |
+| `input.keyboard.slowKeysMs` | number | 0 | A key counts only once held this long; let go sooner, it never happened (0 = off) |
+| `input.keyboard.bounceKeysMs` | number | 0 | The same key pressed again this soon after its release is ignored (0 = off) |
+| `input.keyboard.stickyKeys` | bool | false | Shift, Ctrl, Alt or the system key pressed alone holds for the next key or click; twice locks it, a third time lets go. Held through another key it is an ordinary chord |
+| `input.mouse.swapButtons` | bool | false | The right button is primary |
+| `input.mouse.sensitivity` | float | 1 | Scales `movementX`/`movementY` (what a pointer-locked game reads; 0.1 - 10). The pointer itself moves as the system sets |
+| `input.mouse.invertY` | bool | false | Inverts `movementY` |
+| `input.scroll.invert` | bool | false | Natural scrolling: the wheel moves the content the other way |
+| `input.gamepad.deadzone` | float | 0 | Radial stick deadzone (0 - 0.5; 0 = as the pad reports). Past it the deflection is rescaled to 0 - 1 |
+| `input.gamepad.curve` | float | 1 | Exponent on that deflection (0.25 - 4): above 1 finer near the centre, below quicker off it |
+| `input.gamepad.invertLeftY`, `.invertRightY` | bool | false | Inverts a stick's vertical axis |
+| `input.gamepad.swapSticks` | bool | false | The left stick drives the right's axes and the other way |
+| `input.gamepad.swapConfirm` | bool | false | The bottom (south) and right (east) buttons trade places |
+| `input.gamepad.vibration` | float | 1 | Scales every rumble (0 - 1) |
+| `input.gamepad.labels` | text | `"auto"` | The face-button labels apps show: `xbox` (A B X Y), `playstation` (shapes), `nintendo` (B A Y X), or `auto` from the pad's name. Read as `Gamepad.labels` |
+| `input.actions.toggle` | text | `""` | Actions (comma list) a press turns on and the next press off, for whoever can't hold a key. Their releases do nothing; `isActionPressed` and the `action` events follow the toggle |
+
+Slow keys and the engine's repeat run on the engine's clock, so headless `advanceTime` moves them. The text a key types goes with its key: held back with it, dropped with it, typed again on each repeat, and typed as shifted while sticky keys holds Shift (the layout's shifted character). Gamepad settings shape `navigator.getGamepads()` axes and buttons and the `gamepad:` action bindings alike.
+
 ### Appearance (`appearance.*`)
 
 | Key | Type | Default | Description |
@@ -481,6 +508,14 @@ Its scripts are `system/lib/video-panel.js` (the shell and Display), `video-qual
 - **Output**: how the limiter catches peaks and what it is doing, output gain, levels and loudness, the output's delay, and what this app allows.
 
 A footer holds Bypass for comparing and the resets, which ask first and can be undone. A part the app has turned off shows as off in this app.
+
+The Input panel has four tabs over the input and [input assistance](#input-assistance) keys:
+- **Keyboard**: repeat on or off, its delay and rate; slow keys, bounce keys, sticky keys; a field to try them in, with what sticky keys holds.
+- **Mouse**: the primary button, double-click time and reach, sensitivity and inverted motion, scroll speed and direction.
+- **Gamepad**: deadzone, response curve, inverted sticks, swapped sticks, which button confirms, the face-button labels, vibration strength, and each connected pad's sticks as the app reads them.
+- **Controls**: the app's actions with their keys (click a key to rebind it, right-click to remove it, + to add one), each with **Press to toggle**.
+
+Its scripts are `system/lib/input-panel.js` (Keyboard, Mouse, Gamepad) and `input-controls.js`. The Video and Input panels' tab shell is `system/lib/panel-tabs.js`.
 
 In an app with a layer of its own, the header's **Changes apply to** switch picks where the panels' changes go: **All apps** (the default) or **Only <app>**. A control whose key this app sets of its own shows a **This app ×** chip; clicking it hands the key back to the all-apps value. Its changes keep going to this app while it sets the key, whatever the switch says. With All apps, a reset forgets the value for this app and for all apps; with Only <app>, only this app's. Its scripts are `system/lib/audio-panel.js` (the shell and Volume), `audio-eq-tab.js`, `audio-dynamics.js`, `audio-hearing.js` and `audio-output-tab.js`, drawing with `audio-eq.js` and `audio-plots.js` on `panel-controls.js`. Apps extend the dialog by dropping HTML files into `<app-dir>/system/settings/`. The engine scans that directory at startup and the nav auto-populates tabs from whatever it finds, no registration step.
 

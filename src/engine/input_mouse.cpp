@@ -122,6 +122,7 @@ bool Engine::iframeHandleMouseUp(dom::Element* frameEl, float docX, float docY,
 
 void Engine::handleMouseDown(float x, float y, int button) {
     noteUserActivity();
+    if (inputAssist_.swapButtons && (button == 1 || button == 3)) button = 4 - button;
     dismissTitleTooltip();
     dom::Document::noteInputModality(false);   // a click does not show :focus-visible
     if (lockedElement_.held() && !lockedElement_.get()) exitPointerLock();
@@ -385,6 +386,13 @@ void Engine::handleMouseDown(float x, float y, int button) {
 
 void Engine::handleMouseUp(float x, float y, int button) {
     noteUserActivity();
+    if (inputAssist_.swapButtons && (button == 1 || button == 3)) button = 4 - button;
+    // A click (down, up and its click event) used sticky keys' modifiers:
+    // the one-shot ones let go once it is done.
+    struct ClickDone {
+        KeyboardAssist* k;
+        ~ClickDone() { if (k) k->consumeLatch(); }
+    } clickDone{keyAssist_.get()};
     if (lockedElement_.held() && !lockedElement_.get()) exitPointerLock();
     dom::Element* lockedUp = lockedElement_.get();
     const float prevMouseX = lastMouseX_, prevMouseY = lastMouseY_;

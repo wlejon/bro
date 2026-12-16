@@ -714,6 +714,18 @@ private:
 
     int heldModifierMask_ = 0;
 
+    // The viewer's input settings (input_assist.h). Keys pass through
+    // keyAssist_ while any keyboard setting is on; what it lets through comes
+    // back into handleKeyDown/Up and handleTextInput with assistDelivering_
+    // set.
+    InputAssistConfig inputAssist_;
+    std::unique_ptr<KeyboardAssist> keyAssist_;
+    bool assistDelivering_ = false;
+    void initInputAssist();
+    void applyInputAssist();
+    void tickInputAssist();
+    bool assistTakesKeys() const { return !assistDelivering_ && keyAssist_ && inputAssist_.keyboardActive(); }
+
     bool selectionDragging_ = false;
     dom::TextNodeHandle selectionAnchorNode_;
     int selectionAnchorOffset_ = 0;

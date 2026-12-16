@@ -15,6 +15,7 @@
 #include "engine/frame_stats.h"
 #include "engine/gpu_canvases.h"
 #include "engine/iframe.h"
+#include "engine/input_assist.h"
 #include "engine/menu_bar.h"
 #include "engine/mouse_dispatch_state.h"
 #include "engine/scrollbar.h"
@@ -201,6 +202,10 @@ public:
     // Controllers and action bindings (game_input.h).
     GameInput& gameInput() { return *gameInput_; }
     const GameInput& gameInput() const { return *gameInput_; }
+    /// The viewer's input settings as they apply now (input_assist.h).
+    const InputAssistConfig& inputAssist() const { return inputAssist_; }
+    /// Modifiers sticky keys holds for the next key or click: {latched, locked}.
+    std::pair<int, int> stickyModifiers() const;
     // The DOM mouse buttons held now (bit 0 left, 1 right, 2 middle, ...).
     int pressedMouseButtons() const { return pressedButtons_; }
 
