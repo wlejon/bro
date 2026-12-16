@@ -71,8 +71,20 @@ public:
     /// Re-checked against the mesh on every call so updateMesh() with a
     /// mismatched mesh degrades to a static (bind-buffer) draw, not UB.
     bool skinReady() const {
-        return boneCount_ > 0 && !weights_.empty() &&
-               weights_.size() / 4 == mesh().vertexCount();
+        const auto& w = skinWeights();
+        return boneCount_ > 0 && !w.empty() && w.size() / 4 == currentMesh().vertexCount();
+    }
+
+    /// Draw skinned `geometry` (SharedGeometry::skin), which other nodes may
+    /// draw too: its bones become the node's, the palette the bind pose.
+    /// False (and nothing changed) when the geometry has no skin.
+    bool setSkinnedGeometry(std::shared_ptr<const SharedGeometry> geometry);
+
+    /// The skinned geometry whose skin the current level draws with, or null
+    /// when the node's own streams (setSkin) skin it.
+    const SharedGeometry* skinSource() const {
+        const SharedGeometry* g = currentGeometry();
+        return g && g->skinned() ? g : nullptr;
     }
 
     // --- Palette ---
@@ -83,8 +95,14 @@ public:
     /// GPU upload happens on the next render. Returns the number of matrices
     /// staged. Callable every frame from the JS thread; cheap memcpy.
     int setSkinningMatrices(const float* mats, size_t count);
-    const std::vector<float>& skinWeights() const { return weights_; }
-    const std::vector<uint16_t>& skinJoints() const { return joints_; }
+    const std::vector<float>& skinWeights() const {
+        const SharedGeometry* s = skinSource();
+        return s ? s->skin.weights : weights_;
+    }
+    const std::vector<uint16_t>& skinJoints() const {
+        const SharedGeometry* s = skinSource();
+        return s ? s->skin.joints : joints_;
+    }
     const std::vector<float>& skinPalette() const { return palette_; }
 
     /// Moves when the joint/weight streams change (the renderer re-uploads

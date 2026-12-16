@@ -104,11 +104,14 @@ public:
     // The base mesh (setMesh) stays the raycast/BVH source — set it to the
     // highest-detail level if the node must be pickable. Culling bounds are
     // the union of all levels (+ base mesh), so a level switch never pops.
-    // Not supported on SkinnedMeshNode (setLodMeshes warns and ignores;
-    // per-instance LOD for InstancedMeshNode is likewise out of scope).
+    // A level is a mesh of the node's own or shared geometry (no copy, one
+    // GPU copy for every node drawing it). A SkinnedMeshNode's levels are
+    // skinned geometry (SharedGeometry::skin), each level's own skin over
+    // the same bones; per-instance LOD for InstancedMeshNode is out of scope.
 
     struct LodLevel {
         bromesh::MeshData mesh;
+        std::shared_ptr<const SharedGeometry> geometry;   // when set, drawn instead of `mesh`
         float maxDist = 0.0f;   // level draws while cameraDist < maxDist
     };
 
@@ -131,10 +134,24 @@ public:
     /// present and non-empty, otherwise returns base mesh().
     const bromesh::MeshData& currentMesh() const {
         if (!lods_.empty() && lodSelected_ >= 0 && static_cast<size_t>(lodSelected_) < lods_.size()) {
-            const auto& lodMesh = lods_[static_cast<size_t>(lodSelected_)].mesh;
+            const LodEntry& e = lods_[static_cast<size_t>(lodSelected_)];
+            const auto& lodMesh = e.geometry ? e.geometry->mesh : e.mesh;
             if (!lodMesh.empty()) return lodMesh;
         }
         return mesh();
+    }
+
+    /// The shared geometry currentMesh() is, or null when it is a mesh of the node's own.
+    const SharedGeometry* currentGeometry() const { return currentGeometryRef().get(); }
+    /// The same, held: the GPU copy lives while some node holds it.
+    const std::shared_ptr<const SharedGeometry>& currentGeometryRef() const {
+        static const std::shared_ptr<const SharedGeometry> none;
+        if (!lods_.empty() && lodSelected_ >= 0 && static_cast<size_t>(lodSelected_) < lods_.size()) {
+            const LodEntry& e = lods_[static_cast<size_t>(lodSelected_)];
+            if (e.geometry && !e.geometry->mesh.empty()) return e.geometry;
+            if (!e.mesh.empty()) return none;
+        }
+        return geometry_;
     }
 
     /// True when the node has geometry to draw: a non-empty base mesh or a LOD
@@ -709,6 +726,7 @@ private:
     // copy per level, all under geometryGeneration_.
     struct LodEntry {
         bromesh::MeshData mesh;
+        std::shared_ptr<const SharedGeometry> geometry;
         float maxDist = 0.0f;
         bool hasColors = false;
     };

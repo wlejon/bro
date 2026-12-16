@@ -244,8 +244,19 @@ private:
                              VkBuffer dstVb, const VkDescriptorBufferInfo& paletteUbo, uint32_t vertexCount);
     StaticBlas* ensureStaticBlas(SceneGpu& gpu, VkCommandBuffer cmd, const MeshDraw& draw,
                                  uint64_t frameIndex);
-    DynamicBlas* updateSkinnedBlas(SceneGpu& gpu, VkCommandBuffer cmd, const MeshDraw& draw,
-                                   const float* bonePalette, size_t boneFloats, uint64_t frameIndex);
+    // Skinned meshes (scene_rt_skinned.cpp): each one's vertices posed now,
+    // and its BLAS refit with every other's in one build after them all.
+    DynamicBlas* prepareSkinnedBlas(SceneGpu& gpu, VkCommandBuffer cmd, const MeshDraw& draw,
+                                    const float* bonePalette, size_t boneFloats, uint64_t frameIndex);
+    void flushSkinnedBlas(SceneGpu& gpu, VkCommandBuffer cmd);
+    struct SkinnedBuild {
+        VkAccelerationStructureGeometryKHR geom{};
+        VkAccelerationStructureKHR as = VK_NULL_HANDLE;
+        uint32_t triCount = 0;
+        bool create = false;
+        VkDeviceSize scratch = 0;
+    };
+    std::vector<SkinnedBuild> skinnedBuilds_;
     DynamicBlas* updateDynamicVertexBlas(SceneGpu& gpu, VkCommandBuffer cmd, const MeshDraw& draw,
                                          uint64_t frameIndex);
     bool buildVoxelAabbBlas(SceneGpu& gpu, VkCommandBuffer cmd, const std::vector<VkAabbPositionsKHR>& aabbs);

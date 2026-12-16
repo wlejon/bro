@@ -98,9 +98,11 @@ SpriteNode* SceneGraph::createSprite(const std::string& name) {
     return ptr;
 }
 
-uint32_t SceneGraph::createGeometry(bromesh::MeshData&& mesh) {
+uint32_t SceneGraph::createGeometry(bromesh::MeshData&& mesh, const bromesh::SkinData* skin) {
+    auto made = SharedGeometry::make(std::move(mesh), skin);
+    if (!made) return 0;
     const uint32_t id = nextGeometry_++;
-    geometries_[id] = SharedGeometry::make(std::move(mesh));
+    geometries_[id] = std::move(made);
     return id;
 }
 

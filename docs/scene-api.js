@@ -562,10 +562,19 @@ class SceneGraph {
    *   // later, as the camera moves away: no upload
    *   node.destroy();
    *   node = scene.createMesh({ geometry: far, position: [x, 0, z] });
+   *
+   * With `{ skin }` (four weights and joints a vertex, at most 256 bones)
+   * the geometry is skinned, for `createSkinnedMesh` and `createCreature`
+   * (`geometry`, and `lods` of it): its skin has one GPU copy too.
+   * @example
+   *   const lods = [[body, 14], [coarser, 45], [coarsest, Infinity]]
+   *       .map(([{ mesh, skin }, maxDist]) => ({ geometry: scene.createGeometry(mesh, { skin }), maxDist }));
+   *   for (const at of spots) scene.createCreature({ lods, ...rig, at });
    * @param {Mesh} mesh
+   * @param {{skin?: SkinData}} [opts]
    * @returns {SceneGeometry}
    */
-  createGeometry(mesh) {}
+  createGeometry(mesh, opts) {}
 
   /**
    * @param {SkinnedMeshNodeOptions} [opts]

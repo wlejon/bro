@@ -24,14 +24,26 @@ struct SharedGeometry {
     float vegetationHeight = 0.0f; // the tallest vegetation record's height (0: none)
     uint64_t generation = 0;       // a resource generation of its own (never shared with a node's)
 
+    /// Its skin, for a SkinnedMeshNode drawing it: four joints and weights a
+    /// vertex, and how many bones they name (0: none). Every skinned node
+    /// drawing it shares the one GPU copy (vk::SceneGpuResources::skinAttributes).
+    struct Skin {
+        std::vector<float> weights;
+        std::vector<uint16_t> joints;
+        int bones = 0;
+    } skin;
+    bool skinned() const { return skin.bones > 0 && skin.weights.size() / 4 == mesh.vertexCount(); }
+
     /// The raycast BVH over it, built on first use.
     const bromesh::MeshBVH& bvh() const {
         std::call_once(bvhOnce_, [this] { bvh_ = bromesh::MeshBVH::build(mesh); });
         return bvh_;
     }
 
-    /// `mesh` taken as the geometry, its derived data made now.
-    static std::shared_ptr<const SharedGeometry> make(bromesh::MeshData&& mesh);
+    /// `mesh` taken as the geometry, its derived data made now; with `skin`
+    /// (its streams the mesh's vertex count, at most 256 bones) skinned too.
+    /// Null when the skin does not fit the mesh.
+    static std::shared_ptr<const SharedGeometry> make(bromesh::MeshData&& mesh, const bromesh::SkinData* skin = nullptr);
 
 private:
     mutable std::once_flag bvhOnce_;

@@ -132,10 +132,17 @@
 
 /**
  * `scene.createCreature` options: a skinned mesh's (as `createSkinnedMesh`
- * takes them: `mesh`, `skin`, `name`, `castsShadow`, material keys) and its rig.
+ * takes them: `mesh` and `skin`, or skinned `geometry` and `lods`, `name`,
+ * `castsShadow`, material keys) and its rig. A herd made from one body gives
+ * each the same `lods` (skinned geometry at a few levels of detail,
+ * `scene.createGeometry(mesh, { skin })`): the body is uploaded once, a far
+ * one draws and casts its coarse level, and the ray-traced scene refits every
+ * creature's in one build a frame.
  * @typedef {Object} CreatureOptions
- * @property {Mesh|Object} mesh
- * @property {SkinData} skin - its bone indices are `bones` order.
+ * @property {Mesh|Object} [mesh] - with `skin`, when not `geometry` / `lods`.
+ * @property {SkinData} [skin] - its bone indices are `bones` order.
+ * @property {SceneGeometry} [geometry] - skinned geometry (SkinnedMeshNodeOptions.geometry).
+ * @property {Array<{geometry: SceneGeometry, maxDist?: number}>} [lods] - levels of it (SkinnedMeshNodeOptions.lods).
  * @property {Array<CreatureBone|Array>} bones
  * @property {string|number} [root=0]
  * @property {Array<CreatureLeg>} [legs]

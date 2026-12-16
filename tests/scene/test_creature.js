@@ -175,6 +175,30 @@ if (!scene) {
     advanceTime(1000);
     assert(auto.z > 0.3, `scene step: the tick walks it (${auto.z.toFixed(2)})`);
 
+    // ── one body, shared, at levels of detail ────────────────────────────
+    // Two creatures drawing the same skinned geometry: each draws the level
+    // its distance picks, posed by its own rig.
+    const coarse = bro.creature.flesh(parts, { cell: 0.05, melt: 0.03, share: 0.03 });
+    assert(coarse.positions.length < body.positions.length / 3, `levels: the coarse body is smaller (${coarse.positions.length / 3} vertices)`);
+    const near = scene.createGeometry(mesh, { skin });
+    const far = scene.createGeometry(new Mesh({ positions: coarse.positions, normals: coarse.normals, indices: coarse.indices }),
+        { skin: new SkinData({ boneWeights: coarse.weights, boneIndices: coarse.bones, inverseBindMatrices: inverse, boneCount: bones.length }) });
+    const lods = [{ geometry: near, maxDist: 12 }, { geometry: far }];
+    const close = scene.createCreature({ ...def, mesh: undefined, skin: undefined, lods, name: 'close', at: [10, 0] });
+    const away = scene.createCreature({ ...def, mesh: undefined, skin: undefined, lods, name: 'away', at: [10, 30] });
+    scene.setCamera({ fov: 60, near: 0.1, far: 200, position: [14, 3, -2], target: [10, 1, 0] });
+    close.going = away.going = 1;
+    for (let i = 0; i < 30; i++) { close.step(1 / 30); away.step(1 / 30); }
+    flush();
+    assert(close.node.lodLevel === 0 && away.node.lodLevel === 1, `levels: near draws level 0, far level 1 (${close.node.lodLevel}, ${away.node.lodLevel})`);
+    assert(close.node.skinReady && away.node.skinReady, 'levels: both draw skinned');
+    assert(close.z > 0.5 && away.z > 30.5, `levels: each walks on its own rig (${close.z.toFixed(2)}, ${away.z.toFixed(2)})`);
+    let refusedSkin = false;
+    try { scene.createGeometry(mesh, { skin: new SkinData({ boneWeights: coarse.weights, boneIndices: coarse.bones, boneCount: bones.length }) }); } catch (e) { refusedSkin = e instanceof TypeError; }
+    assert(refusedSkin, 'levels: a skin that does not fit the mesh is refused');
+    close.node.destroy();
+    away.node.destroy();
+
     // ── refusals ─────────────────────────────────────────────────────────
     const refuse = (patch, what) => {
         let msg = '';

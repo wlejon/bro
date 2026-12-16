@@ -77,8 +77,9 @@ public:
 
     /// Shared geometry (SharedGeometry) under a handle of the graph's: made
     /// from `mesh` now, held until releaseGeometry (and after, while a node
-    /// draws it). Handles start at 1 and are never reused.
-    uint32_t createGeometry(bromesh::MeshData&& mesh);
+    /// draws it), skinned with `skin` when given. Handles start at 1 and are
+    /// never reused; 0 when the skin does not fit the mesh.
+    uint32_t createGeometry(bromesh::MeshData&& mesh, const bromesh::SkinData* skin = nullptr);
     /// The geometry of handle `id`; null once released (or never made).
     std::shared_ptr<const SharedGeometry> geometry(uint32_t id) const;
     void releaseGeometry(uint32_t id) { geometries_.erase(id); }

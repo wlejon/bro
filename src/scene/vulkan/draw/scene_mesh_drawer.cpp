@@ -180,12 +180,10 @@ VkDescriptorSet SceneMeshDrawer::boneSet(SceneFrame& frame, const SkinnedMeshNod
     const std::vector<float>& palette = node.skinPalette();
     motion_.note(frame, node.id(), node.worldMatrix(), palette.data(), palette.size() / 16, then_);
     const VkDescriptorBufferInfo then = frame.gpu.device.frameStorage(then_.data(), then_.size() * sizeof(float));
-    std::vector<float> bones(kBonePaletteSize * 16, 0.0f);
-    for (uint32_t b = 0; b < kBonePaletteSize; ++b) {
-        bones[b * 16 + 0] = bones[b * 16 + 5] = bones[b * 16 + 10] = bones[b * 16 + 15] = 1.0f;
-    }
-    std::memcpy(bones.data(), palette.data(), std::min(palette.size(), bones.size()) * sizeof(float));
-    const VkDescriptorBufferInfo ubo = frame.gpu.device.frameUniform(bones.data(), bones.size() * sizeof(float));
+    // The block is the whole cap; only the node's bones are written (its joints name no others).
+    const VkDescriptorBufferInfo ubo = frame.gpu.device.frameUniform(
+        palette.data(), std::min<size_t>(palette.size(), kBonePaletteSize * 16) * sizeof(float),
+        kBonePaletteSize * 16 * sizeof(float));
     VkDescriptorSet set = frame.gpu.device.frameSet(defaults_->boneLayout);
     if (!then.buffer || !ubo.buffer || !set) return VK_NULL_HANDLE;
     SceneVkDescriptorWriter writer;
@@ -378,12 +376,13 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, MeshNode& node, MeshDraw& out) 
     const bromesh::MeshData& data = node.currentMesh();
     if (data.empty()) return false;
     const uint32_t slot = &data == &node.mesh() ? 0u : static_cast<uint32_t>(node.selectedLod()) + 1u;
-    // Shared geometry has one copy for every node drawing it.
-    const bool shared = slot == 0 && node.geometry();
+    // Shared geometry (the base mesh's or a level's) has one copy for every node drawing it.
+    const std::shared_ptr<const SharedGeometry>& geometry = node.currentGeometryRef();
+    const bool shared = geometry != nullptr;
     const GpuMesh* gm;
     {
         stalls::Part part("mesh upload");
-        gm = shared ? frame.gpu.resources.sharedMesh(node.geometry())
+        gm = shared ? frame.gpu.resources.sharedMesh(geometry)
                     : frame.gpu.resources.mesh(node.id(), slot, node.geometryGeneration(), data);
     }
     if (!gm) return false;
@@ -428,7 +427,7 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, MeshNode& node, MeshDraw& out) 
     // dynamic vertex buffer's: vertices may move out of static chunk bounds.
     if (out.kind == MeshKind::Static && !out.dynamicVertices && !out.lines && !node.customShader()) {
         stalls::Part part("mesh chunks");
-        const GpuMesh* c = shared ? frame.gpu.resources.sharedMesh(node.geometry(), true)
+        const GpuMesh* c = shared ? frame.gpu.resources.sharedMesh(geometry, true)
                                   : frame.gpu.resources.chunked(node.id(), slot, node.geometryGeneration(), data);
         if (c && !c->chunks.empty()) {
             out.chunks = &c->chunks;

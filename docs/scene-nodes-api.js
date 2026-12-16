@@ -111,7 +111,14 @@
  * @property {Mesh|string} [mesh] - A Mesh object (or raw `positions`/`indices`/... streams as in
  *   MeshGeometry), or a primitive name read exactly as MeshNodeOptions reads it.
  * @property {Mesh} [data] - Alias of `mesh` for a Mesh object.
- * @property {SkinData} [skin]
+ * @property {SkinData} [skin] - Required with `mesh`; with `geometry` or `lods` the geometry brings its own.
+ * @property {SceneGeometry} [geometry] - Skinned geometry (`createGeometry(mesh, { skin })`) drawn
+ *   instead of a mesh of the node's own: one GPU copy of its vertices and skin for every node drawing it,
+ *   so a herd made from one body uploads it once. Also what `scene.raycast` hits (in its bind pose).
+ * @property {Array<{geometry: SceneGeometry, maxDist?: number}>} [lods] - Levels of detail, each skinned
+ *   geometry over the same bones: the first whose `maxDist` (m, from the camera to the node; default
+ *   Infinity) passes the node's distance draws, in every pass (colour, shadow, ray tracing), the last
+ *   beyond them all. Without `geometry`, the first level's is the node's own.
  * @property {Skeleton} [skeleton]
  * @property {string} [material]
  * @property {Array<number>} [position]

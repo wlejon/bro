@@ -89,9 +89,7 @@ void MeshNode::recomputeBounds() {
     // is conservative for whichever level is selected on any given frame.
     bool any = false;
     bromath::AABB3 acc{};
-    auto merge = [&](const bromesh::MeshData& m) {
-        if (m.empty()) return;
-        bromath::AABB3 b = bromesh::computeBBox(m);
+    auto mergeBox = [&](const bromath::AABB3& b) {
         if (!any) {
             acc = b;
             any = true;
@@ -104,24 +102,45 @@ void MeshNode::recomputeBounds() {
                    std::max(acc.max.y, b.max.y),
                    std::max(acc.max.z, b.max.z)};
     };
-    merge(base);
-    for (auto& e : lods_) merge(e.mesh);
+    auto merge = [&](const bromesh::MeshData& m) {
+        if (!m.empty()) mergeBox(bromesh::computeBBox(m));
+    };
+    if (geometry_) {
+        if (!geometry_->mesh.empty()) mergeBox(geometry_->bounds);
+    } else {
+        merge(base);
+    }
+    for (auto& e : lods_) {
+        if (e.geometry) {
+            if (!e.geometry->mesh.empty()) mergeBox(e.geometry->bounds);
+        } else {
+            merge(e.mesh);
+        }
+    }
     bounds_ = any ? acc : bromath::AABB3{};
 }
 
 void MeshNode::setLodMeshes(std::vector<LodLevel> levels) {
+    // A skinned node's levels are skinned geometry: each brings the skin of its own vertices.
     if (asSkinnedMesh()) {
-        LOG_WARN("setLodMeshes: not supported on skinned meshes (ignored)");
-        return;
+        for (const auto& lv : levels) {
+            if (!lv.geometry || !lv.geometry->skinned()) {
+                LOG_WARN("setLodMeshes: a skinned mesh's levels must be skinned geometry (ignored)");
+                return;
+            }
+        }
     }
     lods_.clear();
     lods_.reserve(levels.size());
     for (auto& lv : levels) {
         LodEntry e;
-        e.mesh = std::move(lv.mesh);
-        ensureTangents(e.mesh);
+        e.geometry = std::move(lv.geometry);
+        if (!e.geometry) {
+            e.mesh = std::move(lv.mesh);
+            ensureTangents(e.mesh);
+        }
         e.maxDist = lv.maxDist;
-        e.hasColors = e.mesh.hasColors();
+        e.hasColors = e.geometry ? e.geometry->mesh.hasColors() : e.mesh.hasColors();
         lods_.push_back(std::move(e));
     }
     std::stable_sort(lods_.begin(), lods_.end(),

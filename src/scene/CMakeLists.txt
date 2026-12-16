@@ -195,6 +195,7 @@ add_library(bro_scene STATIC
     vulkan/lighting/pass_reflection_probe.cpp
     vulkan/rt/scene_ray_world.cpp
     vulkan/rt/scene_rt_blas.cpp
+    vulkan/rt/scene_rt_skinned.cpp
     vulkan/rt/scene_rt_hooks_and_instances.cpp
     vulkan/rt/scene_rt_queries.cpp
     vulkan/rt/pass_rt_gi.cpp

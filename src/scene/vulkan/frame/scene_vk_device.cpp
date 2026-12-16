@@ -5,6 +5,7 @@
 #include "scene/vulkan/frame/scene_shader_sets.h"
 #include "util/log.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace bro::scene::vk {
@@ -162,6 +163,13 @@ VkDescriptorBufferInfo SceneVkDevice::frameUniform(const void* data, VkDeviceSiz
     render::UploadSlice slice = frameUpload(size, context_.deviceProperties().limits.minUniformBufferOffsetAlignment);
     if (!slice) return {};
     std::memcpy(slice.mapped, data, static_cast<size_t>(size));
+    return {slice.buffer, slice.offset, size};
+}
+
+VkDescriptorBufferInfo SceneVkDevice::frameUniform(const void* data, VkDeviceSize used, VkDeviceSize size) {
+    render::UploadSlice slice = frameUpload(size, context_.deviceProperties().limits.minUniformBufferOffsetAlignment);
+    if (!slice) return {};
+    std::memcpy(slice.mapped, data, static_cast<size_t>(std::min(used, size)));
     return {slice.buffer, slice.offset, size};
 }
 

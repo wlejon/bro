@@ -70,6 +70,22 @@ bool SkinnedMeshNode::setSkin(const bromesh::SkinData& skin) {
     return true;
 }
 
+bool SkinnedMeshNode::setSkinnedGeometry(std::shared_ptr<const SharedGeometry> geometry) {
+    if (!geometry || !geometry->skinned()) return false;
+    const int bones = geometry->skin.bones;
+    setGeometry(std::move(geometry));
+    weights_.clear();
+    joints_.clear();
+    boneCount_ = bones;
+    skinGeneration_ = nextResourceGeneration();
+    palette_.assign((size_t)boneCount_ * 16, 0.0f);
+    for (int b = 0; b < boneCount_; ++b) {
+        float* m = &palette_[(size_t)b * 16];
+        m[0] = m[5] = m[10] = m[15] = 1.0f;
+    }
+    return true;
+}
+
 bromath::AABB3 SkinnedMeshNode::posedLocalBounds() const {
     const bromath::AABB3& bind = localBounds();
     if (boneCount_ <= 0 || palette_.size() < (size_t)boneCount_ * 16)

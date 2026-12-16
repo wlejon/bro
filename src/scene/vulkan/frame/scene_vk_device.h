@@ -89,6 +89,9 @@ public:
     /// A copy of `data` in this frame's upload memory, aligned for use as a
     /// uniform buffer.
     VkDescriptorBufferInfo frameUniform(const void* data, VkDeviceSize size);
+    /// A uniform buffer of `size` bytes of which the first `used` are `data`'s;
+    /// the rest is left as it is (for a block the shader reads only the front of).
+    VkDescriptorBufferInfo frameUniform(const void* data, VkDeviceSize used, VkDeviceSize size);
     /// A copy of `data` in this frame's upload memory, aligned for use as a
     /// storage buffer.
     VkDescriptorBufferInfo frameStorage(const void* data, VkDeviceSize size);

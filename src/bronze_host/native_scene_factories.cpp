@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -407,8 +408,18 @@ Value createGeometry(Value self, std::span<const Value> args) {
     if (!g || !md) return ev::throwTypeError("bro.scene.SceneGraph.prototype.createGeometry: takes a Mesh");
     bromesh::MeshData mesh = *md;
     if (mesh.normals.empty() && !mesh.positions.empty()) bromesh::computeNormals(mesh);
-    uint32_t id = g->createGeometry(std::move(mesh));
-    if (!id) return ev::throwTypeError("bro.scene.SceneGraph.prototype.createGeometry: takes a Mesh");
+    // { skin }: skinned geometry, for skinned meshes and creatures (and their levels of detail).
+    const bromesh::SkinData* skin = nullptr;
+    if (args.size() > 1 && ev::isObject(args[1])) {
+        Value skinVal = ev::getProperty(args[1], "skin");
+        if (!ev::isUndefined(skinVal)) {
+            skin = ev::isObject(skinVal) ? bromesh::api::skinDataOf(skinVal) : nullptr;
+            if (!skin) return ev::throwTypeError("bro.scene.SceneGraph.prototype.createGeometry: 'skin' must be a SkinData");
+        }
+    }
+    uint32_t id = g->createGeometry(std::move(mesh), skin);
+    if (!id) return ev::throwTypeError(skin ? "bro.scene.SceneGraph.prototype.createGeometry: the skin does not fit the mesh (four weights and joints a vertex, at most 256 bones)"
+                                            : "bro.scene.SceneGraph.prototype.createGeometry: takes a Mesh");
 
     std::weak_ptr<scene::SceneGraph::LivenessToken> tok = g->livenessToken();
     ev::ObjectBuilder ob;
@@ -484,20 +495,60 @@ Value createSkinnedMesh(Value self, std::span<const Value> args) {
     if (!g || !g->root()) return ev::undefined();
     const Rooted opts(args.empty() ? ev::undefined() : args[0]);
     if (!ev::isObject(opts)) return ev::throwTypeError("createSkinnedMesh: options object with 'skin' is required");
-    Value skinVal = ev::getProperty(opts, "skin");
-    const auto* sd = ev::isObject(skinVal) ? bromesh::api::skinDataOf(skinVal) : nullptr;
-    if (!sd) return ev::throwTypeError("createSkinnedMesh: 'skin' option (SkinData) is required");
-
-    bromesh::MeshData meshData;
-    readOrBuildMeshData(opts, meshData);
-    if (sd->boneWeights.size() / 4 != meshData.positions.size() / 3) {
-        return ev::throwTypeError("createSkinnedMesh: skin vertex count does not match mesh vertex count");
+    // Skinned geometry (createGeometry(mesh, { skin })), shared with other nodes, and levels of it.
+    auto geometryOf = [&](Value v) -> std::shared_ptr<const scene::SharedGeometry> {
+        if (!ev::isObject(v)) return nullptr;
+        Value idVal = ev::getProperty(v, "id");
+        auto geo = ev::isNumber(idVal) ? g->geometry(static_cast<uint32_t>(ev::toDouble(idVal))) : nullptr;
+        return geo && geo->skinned() ? geo : nullptr;
+    };
+    std::shared_ptr<const scene::SharedGeometry> geometry;
+    if (const Rooted geoVal(ev::getProperty(opts, "geometry")); !ev::isUndefined(geoVal)) {
+        geometry = geometryOf(geoVal);
+        if (!geometry) return ev::throwTypeError("createSkinnedMesh: 'geometry' must be skinned geometry (createGeometry(mesh, { skin })) not yet released");
+    }
+    std::vector<scene::MeshNode::LodLevel> levels;
+    if (const Rooted lodsVal(ev::getProperty(opts, "lods")); ev::isObject(lodsVal)) {
+        Value lenV = ev::getProperty(lodsVal, "length");
+        uint32_t n = 0;
+        if (!ev::isNumber(lenV) || !lengthWithin(ev::toDouble(lenV), kMaxHostListLength, n))
+            return ev::throwTypeError("createSkinnedMesh: 'lods' is an array of { geometry, maxDist }");
+        for (uint32_t i = 0; i < n; ++i) {
+            const Rooted item(ev::getElement(lodsVal, i));
+            scene::MeshNode::LodLevel lv;
+            lv.geometry = ev::isObject(item) ? geometryOf(ev::getProperty(item, "geometry")) : nullptr;
+            if (!lv.geometry) return ev::throwTypeError("createSkinnedMesh: each of 'lods' is { geometry, maxDist }, its geometry skinned");
+            Value md = ev::getProperty(item, "maxDist");
+            lv.maxDist = ev::isNumber(md) ? static_cast<float>(ev::toDouble(md)) : std::numeric_limits<float>::infinity();
+            if (lv.geometry->skin.bones != (geometry ? geometry : levels.empty() ? lv.geometry : levels[0].geometry)->skin.bones)
+                return ev::throwTypeError("createSkinnedMesh: every level's skin must name the same bones");
+            levels.push_back(std::move(lv));
+        }
+        if (!geometry && !levels.empty()) geometry = levels[0].geometry;
     }
     auto* node = g->createSkinnedMesh();
-    g->root()->addChild(node);
-    if (meshData.normals.empty() && !meshData.positions.empty()) bromesh::computeNormals(meshData);
-    node->setMesh(std::move(meshData));
-    node->setSkin(*sd);
+    if (geometry) {
+        g->root()->addChild(node);
+        node->setSkinnedGeometry(geometry);
+        if (!levels.empty()) node->setLodMeshes(std::move(levels));
+    } else {
+        Value skinVal = ev::getProperty(opts, "skin");
+        const auto* sd = ev::isObject(skinVal) ? bromesh::api::skinDataOf(skinVal) : nullptr;
+        if (!sd) {
+            g->destroyNode(node);
+            return ev::throwTypeError("createSkinnedMesh: 'skin' option (SkinData) is required");
+        }
+        bromesh::MeshData meshData;
+        readOrBuildMeshData(opts, meshData);
+        if (sd->boneWeights.size() / 4 != meshData.positions.size() / 3) {
+            g->destroyNode(node);
+            return ev::throwTypeError("createSkinnedMesh: skin vertex count does not match mesh vertex count");
+        }
+        g->root()->addChild(node);
+        if (meshData.normals.empty() && !meshData.positions.empty()) bromesh::computeNormals(meshData);
+        node->setMesh(std::move(meshData));
+        node->setSkin(*sd);
+    }
 
     if (Value skelProp = ev::getProperty(opts, "skeleton"); ev::isObject(skelProp)) {
         if (const auto* skel = bromesh::api::skeletonOf(skelProp)) {

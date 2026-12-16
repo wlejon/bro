@@ -152,6 +152,7 @@ void SceneGpuResources::pruneShared() {
     for (auto it = shared_.begin(); it != shared_.end();) {
         if (it->second.owner.expired()) {
             destroy(it->second.mesh);
+            allocator_.destroyBuffer(it->second.skin);
             it = shared_.erase(it);
         } else {
             ++it;
@@ -325,15 +326,9 @@ const SceneVkImage* SceneGpuResources::texture(uint32_t id, TextureSlot slot, co
     return &entry.image;
 }
 
-VkBuffer SceneGpuResources::skinAttributes(const SkinnedMeshNode& node, size_t vertexCount) {
-    Skin& entry = skins_[node.id()];
-    if (entry.buffer.isValid() && entry.generation == node.skinGeneration() && entry.vertexCount == vertexCount)
-        return entry.buffer.buffer;
-
-    allocator_.destroyBuffer(entry.buffer);
+std::vector<uint8_t> SceneGpuResources::packSkin(const std::vector<uint16_t>& joints, const std::vector<float>& weights,
+                                                  size_t vertexCount) {
     std::vector<uint8_t> bytes(vertexCount * kSkinStride, 0);
-    const auto& joints = node.skinJoints();
-    const auto& weights = node.skinWeights();
     for (size_t v = 0; v < vertexCount; ++v) {
         auto* dstJ = reinterpret_cast<uint16_t*>(bytes.data() + v * kSkinStride);
         auto* dstW = reinterpret_cast<float*>(bytes.data() + v * kSkinStride + 8);
@@ -344,6 +339,29 @@ VkBuffer SceneGpuResources::skinAttributes(const SkinnedMeshNode& node, size_t v
             dstW[0] = 1.0f;
         }
     }
+    return bytes;
+}
+
+VkBuffer SceneGpuResources::skinAttributes(const SkinnedMeshNode& node, size_t vertexCount) {
+    // Skinned geometry: one copy for every node drawing it, made with its mesh's.
+    if (const SharedGeometry* source = node.skinSource()) {
+        if (!sharedMesh(node.currentGeometryRef())) return VK_NULL_HANDLE;
+        Shared& s = shared_[source->generation];
+        if (!s.skin.isValid()) {
+            const std::vector<uint8_t> bytes = packSkin(source->skin.joints, source->skin.weights, vertexCount);
+            if (!allocator_.createVertexBuffer(bytes.size(), bytes.data(), s.skin)) {
+                LOG_ERROR("SceneGpuResources: Failed uploading a shared skin (%zu vertices)", vertexCount);
+                return VK_NULL_HANDLE;
+            }
+        }
+        return s.skin.buffer;
+    }
+    Skin& entry = skins_[node.id()];
+    if (entry.buffer.isValid() && entry.generation == node.skinGeneration() && entry.vertexCount == vertexCount)
+        return entry.buffer.buffer;
+
+    allocator_.destroyBuffer(entry.buffer);
+    const std::vector<uint8_t> bytes = packSkin(node.skinJoints(), node.skinWeights(), vertexCount);
     if (!allocator_.createVertexBuffer(bytes.size(), bytes.data(), entry.buffer)) {
         LOG_ERROR("SceneGpuResources: Failed uploading the skin of node %u", node.id());
         skins_.erase(node.id());
@@ -750,7 +768,10 @@ void SceneGpuResources::releaseNodes(std::span<const uint32_t> ids) {
 void SceneGpuResources::cleanup() {
     for (auto& [k, m] : meshes_) destroy(m);
     meshes_.clear();
-    for (auto& [g, s] : shared_) destroy(s.mesh);
+    for (auto& [g, s] : shared_) {
+        destroy(s.mesh);
+        allocator_.destroyBuffer(s.skin);
+    }
     shared_.clear();
     for (auto& [k, t] : textures_) allocator_.destroyImage(t.image);
     textures_.clear();

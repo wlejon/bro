@@ -201,8 +201,12 @@ private:
     };
     struct Shared {
         GpuMesh mesh;
+        SceneVkBuffer skin;   // skinned geometry's joints and weights (kSkinStride a vertex)
         std::weak_ptr<const SharedGeometry> owner;
     };
+    /// Joints and weights packed kSkinStride a vertex.
+    static std::vector<uint8_t> packSkin(const std::vector<uint16_t>& joints, const std::vector<float>& weights,
+                                         size_t vertexCount);
     /// `entry` rebuilt from `data` (false, and empty, when an upload fails).
     bool upload(GpuMesh& entry, uint64_t generation, const bromesh::MeshData& data, uint32_t copies = 1);
     /// `entry`'s triangles sorted into chunks (GpuMesh::chunks), when it is big enough.
