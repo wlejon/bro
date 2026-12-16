@@ -153,7 +153,7 @@ pub fn sun_moving_radius_eval(
     reach: f32
 ) -> f32 {
     if disc <= 0.0 || m.inside < 0.0 { return 0.0; }
-    let b = sun_blockers(shadow_moving_map, m.lo, m.hi, m.t, m.z, m.grad, reach, 2.0 * m.texel_w / span);
+    let b = sun_blockers(shadow_moving_map, m.lo, m.hi, m.t, m.z, m.grad, reach, 2.0 * m.texel_w / span, 8);
     if b.y <= 0.0 { return 0.0; }
     return 0.5 * disc * (b.x / b.y) * span;
 }
@@ -190,7 +190,7 @@ pub fn local_penumbra_radius(
     let rz = th_ref_z + max(th_depth - 1.0, 0.0);
     let b = sun_blockers(
         shadow_pool, tf - border + 1.0, tf + (SP_PAGE as f32) + border - 1.0, tf + in_page, rz,
-        vec2<f32>(0.0), clamp(radius / texel_top, 1.0, 16.0), 0.0);
+        vec2<f32>(0.0), clamp(radius / texel_top, 1.0, 16.0), 0.0, 8);
     if b.y <= 0.0 { return -1.0; }
     let d_r = local_eye_depth(depth_info, min(th_depth, 1.0));
     let d_b = local_eye_depth(depth_info, rz - b.x / b.y);
@@ -211,19 +211,24 @@ pub fn sun_penumbra_radius(
     let rz = select(gh_ref_z >= 1.0, gh_depth, gh_ref_z);
     let grad = sp_g * (texel_g / span);
     // (The casters are looked for in a coarse level, whose texels the radius
-    // would step from one to the next of: where the frames are gathered the
-    // search moves about within a texel, a different way at each point, and
-    // the radius comes out even across them.)
-    var off = vec2<f32>(0.0);
-    if (scene::camera.frame.z > 0.0) {
-        let cell = vec2<i32>(floor(fract(pf + in_page) * 8192.0));
-        let k = ((scene::camera.frame.x as i32) & 1023) as f32;
-        off = fract(vec2<f32>(scene::hash2(cell.x as u32, cell.y as u32), scene::hash2(cell.y as u32, cell.x as u32)) +
-                    vec2<f32>(0.7548777, 0.5698403) * k) - 0.5;
+    // would step from one to the next of, a soft edge swelling in blocks: the
+    // search is made at the centres of the four texels about the point and
+    // what it found weighed as they are near, so the radius runs smoothly
+    // over them, and is the same each render: a shadow moving with the sun
+    // has no grain to settle.)
+    let lo = pf - (SP_BORDER as f32) + 1.0;
+    let hi = pf + ((SP_PAGE + SP_BORDER) as f32) - 1.0;
+    let t = pf + in_page;
+    let c0 = floor(t - 0.5) + 0.5;
+    let f = t - c0;
+    var b = vec2<f32>(0.0);
+    for (var k: i32 = 0; k < 4; k += 1) {
+        let o = vec2<f32>((k & 1) as f32, (k >> 1) as f32);
+        let c = c0 + o;
+        let w = select(o.x > 0.5, f.x, 1.0 - f.x) * select(o.y > 0.5, f.y, 1.0 - f.y);
+        b += w * sun_blockers(shadow_pool, lo, hi, c, rz + dot(grad, c - t), grad, (SP_BORDER - 1) as f32,
+                              2.0 * texel_g / span, 4);
     }
-    let b = sun_blockers(
-        shadow_pool, pf - (SP_BORDER as f32) + 1.0, pf + ((SP_PAGE + SP_BORDER) as f32) - 1.0,
-        pf + in_page + off, rz + dot(grad, off), grad, (SP_BORDER - 1) as f32, 2.0 * texel_g / span);
     if b.y <= 0.0 { return 0.0; }
     return 0.5 * disc * (b.x / b.y) * span;
 }
@@ -514,12 +519,13 @@ pub fn sun_blockers(
     ref_z: f32,
     grad: vec2<f32>,
     radius: f32,
-    eps: f32
+    eps: f32,
+    taps: i32
 ) -> vec2<f32> {
     var sum: f32 = 0.0;
     var n: f32 = 0.0;
-    for (var i: i32 = 0; i < 8; i += 1) {
-        let tc = clamp(t0 + vogel(i, 8) * radius, lo, hi);
+    for (var i: i32 = 0; i < taps; i += 1) {
+        let tc = clamp(t0 + vogel(i, taps) * radius, lo, hi);
         let g0 = floor(tc - 0.5);
         for (var k: i32 = 0; k < 4; k += 1) {
             let c = g0 + vec2<f32>((k & 1) as f32, (k >> 1) as f32);
@@ -535,8 +541,8 @@ pub fn sun_blockers(
     return vec2<f32>(sum, n);
 }
 
-// The receiver-plane filter over a disc of `radius` texels about t0: 12
-// bilinear taps on a Vogel disc, kept to texels [lo, hi]. The disc turns
+// The receiver-plane filter over a disc of `radius` texels about t0: 12 to
+// 32 bilinear taps on a Vogel disc, kept to texels [lo, hi]. The disc turns
 // by a hash of where t0 falls, an eighth of a texel to a cell: with one
 // disc everywhere each tap's edge is a copy of the caster's, offset, and a
 // penumbra stretched over a low sun shows them as streaks; turned, they
@@ -563,13 +569,18 @@ pub fn sun_disc_filter(
     let a = 6.2831853 * fract(scene::hash2(cell.x as i32 as u32, cell.y as i32 as u32) + turn);
     let cs = cos(a);
     let sn = sin(a);
+    // (Taps as the disc is wide: twelve over a texel and a half, up to 32 at
+    // four. A wide penumbra sampled thinly is grain each render, which the
+    // gathering smooths only while the shadow stands still: one moving with
+    // the sun never settles.)
+    let taps = clamp((8.0 * radius) as i32, 12, 32);
     var s: f32 = 0.0;
-    for (var i: i32 = 0; i < 12; i += 1) {
-        let v = vogel(i, 12);
+    for (var i: i32 = 0; i < taps; i += 1) {
+        let v = vogel(i, taps);
         let o = vec2<f32>(v.x * cs - v.y * sn, v.x * sn + v.y * cs) * radius;
         s += sun_tap(pool, cmp, inv_pool, lo, hi, t0 + o, t0, ref_z, grad, slack);
     }
-    return s / 12.0;
+    return s / (taps as f32);
 }
 
 pub fn sun_page_filter(
