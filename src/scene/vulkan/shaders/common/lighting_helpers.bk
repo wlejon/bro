@@ -510,7 +510,10 @@ fn vogel(i: i32, n: i32) -> vec2<f32> {
 
 // The casters over a receiver plane within `radius` texels of t0 in a
 // rect [lo, hi] of `pool`: x the sum of how far each texel's depth lies
-// above the plane (past `eps`), y how many do. 8 taps of 2x2 texels.
+// above the plane (past `eps`), y how many do, each texel of a tap's 2x2
+// weighted as a bilinear tap weights it. (Counted whole, the average jumps
+// as a tap crosses into the next texel, and with it the penumbra: an edge
+// moving with the sun ran and stalled once a texel of the level searched.)
 pub fn sun_blockers(
     pool: texture2d_shadow,
     lo: vec2<f32>,
@@ -527,14 +530,17 @@ pub fn sun_blockers(
     for (var i: i32 = 0; i < taps; i += 1) {
         let tc = clamp(t0 + vogel(i, taps) * radius, lo, hi);
         let g0 = floor(tc - 0.5);
+        let f = tc - 0.5 - g0;
         for (var k: i32 = 0; k < 4; k += 1) {
-            let c = g0 + vec2<f32>((k & 1) as f32, (k >> 1) as f32);
+            let o = vec2<f32>((k & 1) as f32, (k >> 1) as f32);
+            let c = g0 + o;
             let z = pool.fetch(vec2<i32>(c), 0);
             let d = ref_z + dot(grad, c + 0.5 - t0) - eps - z;
+            let w = mix(1.0 - f.x, f.x, o.x) * mix(1.0 - f.y, f.y, o.y);
             // (A texel no caster was drawn into holds the far bound: none.)
             if d > 0.0 && z < 1.0 {
-                sum += d;
-                n += 1.0;
+                sum += w * d;
+                n += w;
             }
         }
     }

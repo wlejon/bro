@@ -357,6 +357,15 @@ void testInvalidation() {
     // nothing.
     frame(p, plan, eye, {near, far}, downSun(bromath::vnorm(Vec3{std::sin(0.001f), -1.0f, 0.0f})));
     check(!p.entry(near).dirty && !p.entry(far).dirty && !p.building(), "a turn under the threshold keeps the pages");
+    // Turning a little every frame (a day run past), the next begins before
+    // the turn reaches the threshold, so the shadows move in small steps.
+    bool began = false;
+    for (int f = 1; f <= 12 && !began; ++f) {
+        const float a = 0.001f + 0.00003f * static_cast<float>(f);   // (0.00136 at most: under sunTurn)
+        frame(p, plan, eye, {near, far}, downSun(bromath::vnorm(Vec3{std::sin(a), -1.0f, 0.0f})));
+        began = p.building();
+    }
+    check(began, "a steady turn begins the next under the threshold");
 }
 
 /// The level-`level` entry under `p` in the clipmap being built.

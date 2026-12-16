@@ -374,15 +374,30 @@ void ShadowPages::setSun(const ShadowSun& sun) {
     sun_.on = true;
     // How fast it turns, and how far it has since the shown clipmap.
     const auto between = [](const double a[3], const double b[3]) { return std::acos(std::clamp(dot3(a, b), -1.0, 1.0)); };
-    if (dot3(turnNow_, turnNow_) > 0.5) turnRate_ += 0.2 * (between(turnNow_, d) - turnRate_);
+    if (dot3(turnNow_, turnNow_) > 0.5) {
+        const double step = between(turnNow_, d);
+        turnRate_ += 0.2 * (step - turnRate_);
+        turning_ = step > 1e-7 ? turning_ + 1 : 0;
+    }
     std::memcpy(turnNow_, d, sizeof(d));
     behind_ = between(sun_.d, d);
 
     // The sun turned past the shown clipmap, or its casters outgrew the
     // depth range: the next one begins, about the eye, in light space of the
     // sun as it is now.
+    // While it turns steadily (every frame of the last kSteadyRun) and fast
+    // enough to pass sunTurn within kSteadyFrames (a day run past, a few
+    // seconds' turn of a degree), the next begins as soon as the last is
+    // shown: shadows that moved by sunTurn at a time would surge and stall
+    // under the history's ease, where steps a few frames apart glide. A sun
+    // turning as slowly as the real one, or set once, keeps sunTurn.
+    constexpr double kSteadyFrames = 600.0, kSteadyTurn = 1e-5;
+    constexpr int kSteadyRun = 8;
+    const double sunTurn = static_cast<double>(config_.sunTurn);
+    const bool steady = turning_ >= kSteadyRun && turnRate_ * kSteadyFrames >= sunTurn;
+    const double turn = steady ? kSteadyTurn : sunTurn;
     const bool outgrown = fitRange(sun_, sun.casters, sun.depthCasters, false);
-    if (!building_ && (outgrown || dot3(sun_.d, d) < std::cos(static_cast<double>(config_.sunTurn)))) {
+    if (!building_ && (outgrown || dot3(sun_.d, d) < std::cos(turn))) {
         next_ = Sun{};
         next_.had = true;
         next_.lightId = sun.lightId;

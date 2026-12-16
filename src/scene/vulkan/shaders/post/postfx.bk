@@ -599,12 +599,17 @@ fn ssr_oct_decode(e: vec2<f32>) -> vec3<f32> {
     return normalize(vec3<f32>(x, y, z));
 }
 
-// Two numbers in [0, 1) for pixel `px` on render `frame`, different each.
+// Two numbers in [0, 1) for pixel `px` on render `frame`: the R2 sequence
+// along the renders, shifted by a gradient noise of the pixel. Each pixel's
+// renders cover the square evenly (any few in a row, in every part of it),
+// and its neighbours' are offset from its own, so the gathered renders
+// settle on the lobe's average in a few frames; numbers drawn afresh each
+// render leave a grain that boils as long as the gather lets go of what it
+// held.
 fn ssr_noise(px: vec2<f32>, frame: f32) -> vec2<f32> {
-    let q = px + vec2<f32>(frame * 5.588238, frame * 3.1415926);
-    let a = fract(52.9829189 * fract(dot(q, vec2<f32>(0.06711056, 0.00583715))));
-    let b = fract(52.9829189 * fract(dot(q + vec2<f32>(17.0, 59.0), vec2<f32>(0.00583715, 0.06711056))));
-    return vec2<f32>(a, b);
+    let ign = fract(52.9829189 * fract(dot(px, vec2<f32>(0.06711056, 0.00583715))));
+    let ign2 = fract(52.9829189 * fract(dot(px + vec2<f32>(17.0, 59.0), vec2<f32>(0.00583715, 0.06711056))));
+    return fract(vec2<f32>(ign, ign2) + frame * vec2<f32>(0.7548777, 0.5698403));
 }
 
 @fragment fn ssr_frag(

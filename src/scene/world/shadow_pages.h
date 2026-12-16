@@ -29,10 +29,14 @@
 // one frame, the old one's pages freed: every shadow moves at once by the
 // turn, as the sun moved, the lit surfaces easing across
 // (vulkan/shadow/pass_shadow_history.h). A turn while one is built waits for
-// it. While the sun turns fast enough to see (a day run past in seconds),
-// the next one goes ahead of the shown one's refinement and is drawn as many
-// levels coarser as lets it be whole in about ten frames (planNext): the
-// shadows move in small steps, softer, and sharpen once the sun rests.
+// it. While the sun turns steadily, frame after frame, fast enough to pass
+// sunTurn within a few seconds (a day run past), the next begins as soon as
+// the last is shown, not at sunTurn: steps a few frames apart, which the
+// ease glides together, where steps of sunTurn surged and stalled. While it
+// turns fast enough to see, the next one goes ahead of the shown one's
+// refinement and is drawn as many levels coarser as lets it be whole in
+// about ten frames (planNext): the shadows move softer, and sharpen once
+// the sun rests.
 //
 // Pages. Each map's entries hold the page they stand for, its physical page
 // in the pool (SP_STRIDE texels with its border) when it has one, whether it
@@ -435,6 +439,7 @@ private:
     void planNext();
     double turnNow_[3] = {};          // the sun's direction last set
     double turnRate_ = 0.0;           // radians a frame it turns by, smoothed
+    int turning_ = 0;                 // frames in a row it has turned
     double behind_ = 0.0;             // radians the shown clipmap is behind it
     double drawRate_ = 8.0;           // pages the grants draw a frame, smoothed
     int coarser_ = 0;                 // levels coarser than asked the built clipmap is drawn

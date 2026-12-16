@@ -289,10 +289,24 @@ fn rt_refl_denoise() {
                     let ratio = (lum_c + 0.005) / (lum_p + 0.005);
                     let moving = length(refl_params.eye_delta.xyz) > 0.002 || length(mot) > 0.001;
                     var prev_n = max(prev_h.w, 1.0);
-                    if refl_params.eye_frac.w > 0.5 || ratio > 2.5 || ratio < 0.4 {
+                    // (A glossy surface's ray is one of a wide lobe, half its
+                    // pixels' a render: by a window one finds the sky, thousands
+                    // of times the room, and its neighbour a dark frame. Read as
+                    // the light changing, that let go of what was gathered every
+                    // few renders, and the sill boiled for good. There a ray is
+                    // held to four times what was gathered either way, and only
+                    // a change past that lets go: a lamp lit, a cloud gone.)
+                    let glossy = rough > 0.20;
+                    let far_off = select(glossy, ratio > 8.0 || ratio < 0.125, ratio > 2.5 || ratio < 0.4);
+                    if refl_params.eye_frac.w > 0.5 {
                         prev_n = min(prev_n, 2.0);
+                    } else if far_off {
+                        prev_n = min(prev_n, select(glossy, 6.0, 2.0));
                     } else if moving {
                         prev_n = min(prev_n, 6.0);
+                    }
+                    if glossy && prev_n >= 4.0 && lum_c > 0.0 {
+                        cur_rad *= clamp(lum_c, 0.25 * lum_p, 4.0 * lum_p) / lum_c;
                     }
                     let max_n = select(rough < 0.06, 4.0, 48.0);
                     next_n = min(prev_n + 1.0, max_n);
