@@ -1,6 +1,7 @@
 #include "engine/engine.h"
 #include "engine/config_loader.h"
 #include "engine/app_runtime.h"
+#include "engine/audio_output.h"
 #include "engine/audio_timeline.h"
 #include "engine/audio_emitter_manager.h"
 #include "engine/control.h"
@@ -248,6 +249,8 @@ void Engine::construct(const EngineConfig& config) {
     settings_->defineEngineAction("system_reload_app",
                                   watchSources_ ? std::vector<std::string>{"F5"} : std::vector<std::string>{});
     settings_->applyAppOverrides(config.graphics, config.input);
+    defineAudioOutputDefaults(*settings_);
+    audioOutputPolicy_ = config.manifest.audioOutput;
 
     // === What the app may do (app_permissions.h) ===
     // Before any realm exists: every check from the first script on reads it.
@@ -601,12 +604,7 @@ void Engine::construct(const EngineConfig& config) {
             if (key == "maxFps" || key == "*")
                 frameCapIntervalMs_ = g.maxFps > 0.0 ? 1000.0 / g.maxFps : 0.0;
         }
-        if ((category == "audio" || category == "*") && audioEngine_) {
-            auto& a = settings_->audio();
-            float vol = a.muted ? 0.0f : a.masterVolume;
-            audioEngine_->setMasterGain(vol);
-            audioEngine_->setOutputLatencyOffsetSeconds(a.outputLatencyOffsetMs * 1e-3);
-        }
+        if (category == "audio" || category == "*") applyAudioSettings();
         if (category == "input" || category == "*") {
             auto& inpSettings = settings_->input();
             inputConfig_.scrollSpeed = inpSettings.scrollSpeed;

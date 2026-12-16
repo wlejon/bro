@@ -146,13 +146,19 @@ ev::Value buildGraphics(const engine::GraphicsSettings& g) {
     return o.build();
 }
 
-ev::Value buildAudio(const engine::AudioSettings& a) {
+// The typed audio fields, then the output stage's keys (engine/audio_output.h)
+// under their names past "audio." ("music.volume", "eq.bands", ...).
+ev::Value buildAudio(const engine::SettingsData& data) {
+    const engine::AudioSettings& a = data.audio;
     ev::ObjectBuilder o;
     o.set("masterVolume", static_cast<double>(a.masterVolume));
-    o.set("musicVolume", static_cast<double>(a.musicVolume));
-    o.set("sfxVolume", static_cast<double>(a.sfxVolume));
     o.set("muted", a.muted);
     o.set("outputLatencyOffsetMs", a.outputLatencyOffsetMs);
+    for (const auto& [key, value] : data.custom) {
+        if (key.compare(0, 6, "audio.") != 0) continue;
+        ev::Persistent tv(typedFromString(value));
+        o.set(key.substr(6), tv.get());
+    }
     return o.build();
 }
 
@@ -260,14 +266,14 @@ ev::Value settingsGetAllFn(ev::Value /*self*/, std::span<const ev::Value> args) 
     const std::string cat = (!args.empty() && !ev::isUndefined(args[0])) ? ev::toUtf8(args[0]) : std::string();
     const engine::SettingsData data = s->current();
     if (cat == "graphics") return buildGraphics(data.graphics);
-    if (cat == "audio") return buildAudio(data.audio);
+    if (cat == "audio") return buildAudio(data);
     if (cat == "input") return buildInput(data.input);
     if (cat == "appearance") return buildAppearance(data.appearance);
     if (!cat.empty()) return buildCustomCategory(data, cat);
 
     ev::ObjectBuilder o;
     o.set("graphics", buildGraphics(data.graphics));
-    o.set("audio", buildAudio(data.audio));
+    o.set("audio", buildAudio(data));
     o.set("input", buildInput(data.input));
     o.set("appearance", buildAppearance(data.appearance));
     return o.build();

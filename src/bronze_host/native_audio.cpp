@@ -22,6 +22,7 @@ namespace bro::bronze_host {
 void installWorldAudioEmittersApi(ObjectBuilder& audioObj);
 void installWorldAudioGpuApi(ObjectBuilder& audioObj);
 void installWorldAudioAcousticsApi(ObjectBuilder& audioObj);
+void installAudioOutputApi(ObjectBuilder& audioObj);
 
 namespace {
 
@@ -199,6 +200,7 @@ void installWorldAudioApi() {
     installWorldAudioEmittersApi(audioObj);
     installWorldAudioGpuApi(audioObj);
     installWorldAudioAcousticsApi(audioObj);
+    installAudioOutputApi(audioObj);
 
     broObj.set(ev::setProperty(broObj.get(), "audio", audioObj.get()));
 }

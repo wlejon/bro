@@ -1114,6 +1114,20 @@ class AudioContext {
   getBusPan(busId) {}
   /** @param {number} busId @param {boolean} muted */
   setBusMuted(busId, muted) {}
+  /**
+   * The sound group a bus's sound belongs to, where it reaches the master bus,
+   * for the listener's group volumes and equalizers (settings.md "Audio
+   * output"). A sound's own group (setVoiceGroup, setPlaybackGroup) counts when
+   * it plays straight to master. Untagged sound is 'effects'. Throws TypeError
+   * on another name.
+   * @param {number} busId
+   * @param {'music'|'effects'|'voice'|'ambience'|'interface'} group
+   */
+  setBusGroup(busId, group) {}
+  /** @param {number} voiceId @param {'music'|'effects'|'voice'|'ambience'|'interface'} group  See setBusGroup. */
+  setVoiceGroup(voiceId, group) {}
+  /** @param {number} playbackId @param {'music'|'effects'|'voice'|'ambience'|'interface'} group  See setBusGroup. */
+  setPlaybackGroup(playbackId, group) {}
   /** @param {number} busId @returns {boolean} */
   getBusMuted(busId) {}
   /**
@@ -1422,7 +1436,12 @@ class AudioContext {
   /** Milliseconds. @param {number} ms */
   setCompressorRelease(ms) {}
 
-  /** The master output limiter (on by default). @param {boolean} enabled */
+  /**
+   * The output limiter, last in the output stage (on by default). Whether it
+   * catches peaks on the sample or with 5 ms of lookahead is the listener's
+   * `audio.limiter.mode` (settings.md "Audio output").
+   * @param {boolean} enabled
+   */
   setLimiterEnabled(enabled) {}
   /** @param {number} dB  Default -6. */
   setLimiterThreshold(dB) {}

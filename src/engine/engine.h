@@ -432,6 +432,12 @@ public:
     broaudio::Engine* audioEngine();
     const broaudio::Engine* audioEngine() const { return audioEngine_.get(); }
     broaudio::Engine* existingAudioEngine() const { return audioEngine_.get(); }
+    /// The audio settings (volume, the output stage's keys) onto the audio
+    /// engine, as far as the app's policy lets them apply.
+    void applyAudioSettings();
+    /// What of the listener's output the app lets apply (audio_output_policy.h).
+    const AudioOutputPolicy& audioOutputPolicy() const { return audioOutputPolicy_; }
+    void allowAudioOutput(const AudioOutputPolicy& policy);
     AudioTimeline& audioTimeline();
     const AudioTimeline* existingAudioTimeline() const { return audioTimeline_.get(); }
     WorldAudio& worldAudio();

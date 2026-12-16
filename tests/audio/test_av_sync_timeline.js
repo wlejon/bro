@@ -7,6 +7,11 @@ const ctx = new AudioContext();
 assert(bro.audio.available === true, 'bro.audio.available is true');
 assert(typeof ctx.totalOutputLatency === 'number', 'ctx.totalOutputLatency exists');
 assert(ctx.outputLatency === 0, 'headless outputLatency contract stays 0');
+// The instant limiter (the default) adds no delay; the listener's lookahead
+// limiter adds its 5 ms, which the rest of this test accounts for.
+assert(ctx.totalOutputLatency === 0, 'instant limiter: headless totalOutputLatency 0, got ' + ctx.totalOutputLatency);
+bro.settings.set('audio.limiter.mode', 'lookahead');
+sleep(30);  // settings apply on the next frame
 assert(ctx.totalOutputLatency > 0.004 && ctx.totalOutputLatency < 0.007,
     'headless totalOutputLatency equals ~5 ms limiter lookahead, got ' + ctx.totalOutputLatency);
 
@@ -114,4 +119,5 @@ const trace = bro.audio.syncTrace(16);
 assert(trace.length >= 2, 'syncTrace recorded entries');
 
 bro.audio.unregisterClock(clockId);
+bro.settings.reset('audio');
 console.log('PASS: test_av_sync_timeline');

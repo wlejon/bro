@@ -20,7 +20,8 @@ bro.settings.get("audio.masterVolume")      // 1.0
 bro.settings.get("graphics.width")          // 1920
 
 let all = bro.settings.getAll("audio");
-// { masterVolume: 1, musicVolume: 1, sfxVolume: 1, muted: false }
+// { masterVolume: 1, muted: false, outputLatencyOffsetMs: 0,
+//   "music.volume": 1, "eq.bands": [], "limiter.mode": "instant", ... }
 ```
 
 ### Writing settings
@@ -95,9 +96,61 @@ let modes = bro.settings.getDisplayModes();
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `audio.masterVolume` | float | 1.0 | Master volume (0.0 - 1.0) |
-| `audio.musicVolume` | float | 1.0 | Music volume (0.0 - 1.0) |
-| `audio.sfxVolume` | float | 1.0 | Sound effects volume (0.0 - 1.0) |
 | `audio.muted` | bool | false | Master mute toggle |
+| `audio.outputLatencyOffsetMs` | number | 0 | Added to the reported output latency, for a device that reports it wrong |
+
+#### Audio output
+
+The listener's shaping of everything an app plays, applied in broaudio's
+output stage after the app's own master bus (`src/engine/audio_output.cpp`
+holds the keys and their defaults). Every sound belongs to one of five
+**groups**, `music`, `effects`, `voice`, `ambience` and `interface`: the app
+tags its voices, playbacks and buses (`setVoiceGroup`, `setPlaybackGroup`,
+`setBusGroup`, [audio-engine-api.js](audio-engine-api.js)), and an untagged
+sound is an effect. Groups cost nothing while every group is at full volume,
+unmuted and unequalized: sounds then sum straight into the master bus.
+
+None of it adds delay, except the lookahead limiter when the listener picks it.
+An app turns parts off with `bro.json`'s `audioOutput` (below) or
+`bro.audio.output.allow` ([audio-output-api.js](audio-output-api.js)), which also
+has the meters, spectra and curve responses the Audio panel draws.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `audio.bypass` | bool | false | Sets aside every equalizer, hearing compensation, stereo width and swap, crossfeed, night mode and leveller (volumes, mutes, mono, balance and the limiter stay), to compare |
+| `audio.<group>.volume` | float | 1 | A group's volume (0 - 2) |
+| `audio.<group>.muted` | bool | false | Mutes a group |
+| `audio.<group>.eq.on`, `.eq.preamp`, `.eq.bands` | curve | on, 0, `[]` | A group's own equalizer |
+| `audio.eq.on`, `.preamp`, `.bands` | curve | on, 0, `[]` | The tone equalizer, over the whole output |
+| `audio.correction.on`, `.preamp`, `.bands` | curve | off, 0, `[]` | Headphone or speaker correction, applied first. `audio.correction.name` names it (text) |
+| `audio.hearing.on` | bool | false | Hearing compensation |
+| `audio.hearing.left`, `.right` | number[6] | zeros | Each ear's boost in dB (-12 - +24) at 250, 500, 1000, 2000, 4000 and 8000 Hz |
+| `audio.stereo.balance` | float | 0 | -1 (left) - +1 (right) |
+| `audio.stereo.width` | float | 1 | 0 (mono) - 2 (twice as wide) |
+| `audio.stereo.mono` | bool | false | Both ears hear both channels |
+| `audio.stereo.swap` | bool | false | Swaps left and right |
+| `audio.crossfeed.on`, `.amount` | bool, float | off, 0.5 | Headphone crossfeed: each ear hears the other channel's lows, delayed and softened, as from speakers (amount 0 - 1) |
+| `audio.night.on`, `.amount` | bool, float | off, 0.5 | Night mode: loud moments pulled down and quiet ones lifted toward the mix's recent level (amount 0 - 1) |
+| `audio.leveller.on` | bool | false | Holds the output's loudness near a target, slowly |
+| `audio.leveller.target` | number | -20 | Its target in LUFS (-40 - -6) |
+| `audio.leveller.maxBoost` | number | 12 | The most it lifts, in dB (0 - 24) |
+| `audio.output.gain` | number | 0 | Gain before the limiter, in dB (-30 - +18) |
+| `audio.limiter.mode` | text | `"instant"` | `"instant"` (catches peaks on the sample, no delay) or `"lookahead"` (5 ms of delay, gentler). Whether the limiter runs, its ceiling and release are the app's (`setLimiterEnabled`, ...) |
+
+A **curve**'s bands are an array of `{type, freq, gain, q, slope, channel, on}`:
+`type` is `bell`, `lowshelf`, `highshelf`, `lowcut`, `highcut`, `notch` or
+`bandpass`; `freq` in Hz; `gain` in dB (-30 - +30, bells and shelves); `q`
+(0.1 - 40); `slope` in dB per octave for cuts (6 - 48); `channel` is `both`,
+`left`, `right`, `mid` or `side`. Up to 24 bands. Missing fields take
+`bell`, 1000 Hz, 0 dB, Q 0.707, 12 dB/oct, `both`, on.
+
+```js
+bro.settings.set("audio.voice.volume", 1.3);
+bro.settings.set("audio.eq.bands", [
+    { type: "lowshelf", freq: 105, gain: 4 },
+    { type: "bell", freq: 3200, gain: -2.5, q: 1.4 },
+]);
+```
 
 ### Input (`input.*`)
 
@@ -303,6 +356,7 @@ Settings changed via `bro.settings.set()` take effect immediately:
 | `graphics.maxFps` | Changes the present-rate cap |
 | `audio.masterVolume` | Adjusts master gain |
 | `audio.muted` | Mutes/unmutes audio |
+| Audio output keys | Reshape the output on the next frame, gliding rather than clicking |
 | `input.*` | Updates input behavior immediately |
 | Action bindings | Lookup tables rebuilt immediately |
 
@@ -404,6 +458,27 @@ Settings from `bro.json` flow into the app override layer. These keys are suppor
 ```
 
 User overrides take priority over `bro.json` values.
+
+`audioOutput` says which parts of the listener's [audio output](#audio-output)
+apply while the app runs. A part turned off acts as if the listener had it off;
+their settings are kept for other apps, and the Audio panel shows the part as
+off in this app. The parts are `groups` (group volumes, mutes and equalizers),
+`eq` (the tone equalizer), `correction`, `hearing` (with mono and balance),
+`spatial` (width, swap, crossfeed) and `dynamics` (night mode, leveller).
+
+| Value | Parts that apply |
+|-------|------------------|
+| `true` (the default) | All |
+| `false` or `"exact"` | `correction` and `hearing` only: the app's own mix exactly, through the listener's headphones and ears. For a music app, a mastering tool, a rhythm game |
+| `"none"` | None |
+| `{"dynamics": false, ...}` | All but those set false |
+
+```json
+{ "audioOutput": { "dynamics": false } }
+```
+
+An app can change its policy at run time with `bro.audio.output.allow(...)`
+([audio-output-api.js](audio-output-api.js)).
 
 Additionally, `bro.json` carries **startup-only window-management keys**. These
 configure the window at creation and are *not* settings (no user-override layer,

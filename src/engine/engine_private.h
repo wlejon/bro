@@ -533,6 +533,7 @@ private:
     std::vector<std::pair<std::string, bool>> activePackSubsystems_;
     std::vector<std::string> enabledPacks_;
     bool packsRestricted_ = false;
+    AudioOutputPolicy audioOutputPolicy_;
     std::vector<std::pair<uint64_t, PendingWorkSource>> pendingWorkSources_;
     uint64_t nextPendingWorkSource_ = 1;
     std::vector<std::function<void(double)>> frameCallbacks_;

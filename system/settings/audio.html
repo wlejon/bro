@@ -132,7 +132,7 @@ h1 {
     </div>
 
     <div class="slider-row">
-        <span class="label">SFX</span>
+        <span class="label">Effects</span>
         <span class="slider-track" id="sfx-track"><span class="slider-fill" id="sfx-fill"></span></span>
         <span class="slider-value" id="sfx-val">100%</span>
     </div>
@@ -157,8 +157,8 @@ h1 {
 
     var sliders = [
         { key: 'audio.masterVolume', track: 'master-track', fill: 'master-fill', val: 'master-val' },
-        { key: 'audio.musicVolume', track: 'music-track', fill: 'music-fill', val: 'music-val' },
-        { key: 'audio.sfxVolume', track: 'sfx-track', fill: 'sfx-fill', val: 'sfx-val' }
+        { key: 'audio.music.volume', track: 'music-track', fill: 'music-fill', val: 'music-val' },
+        { key: 'audio.effects.volume', track: 'sfx-track', fill: 'sfx-fill', val: 'sfx-val' }
     ];
 
     var muteCb = document.getElementById('mute-cb');
@@ -173,7 +173,7 @@ h1 {
 
     function load() {
         var all = bro.settings.getAll();
-        var vals = [all.audio.masterVolume, all.audio.musicVolume, all.audio.sfxVolume];
+        var vals = [all.audio.masterVolume, all.audio['music.volume'], all.audio['effects.volume']];
         for (var i = 0; i < sliders.length; i++) {
             var pct = Math.round(vals[i] * 100);
             sliders[i].fillEl.style.setProperty('width', pct + '%');

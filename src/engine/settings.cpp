@@ -229,6 +229,11 @@ void Settings::setDefault(const std::string& key, int value) {
     setDefault(key, std::to_string(value));
 }
 
+void Settings::defineEngineDefaults(const std::vector<std::pair<std::string, std::string>>& defaults) {
+    for (const auto& [key, value] : defaults) defaults_.custom[key] = value;
+    resolve();
+}
+
 // ---------------------------------------------------------------------------
 // Get resolved value as string
 // ---------------------------------------------------------------------------
@@ -250,14 +255,6 @@ std::string Settings::getString(const std::string& key) const {
 
     if (key == "audio.masterVolume") {
         char buf[64]; snprintf(buf, sizeof(buf), "%g", static_cast<double>(a.masterVolume));
-        return buf;
-    }
-    if (key == "audio.musicVolume") {
-        char buf[64]; snprintf(buf, sizeof(buf), "%g", static_cast<double>(a.musicVolume));
-        return buf;
-    }
-    if (key == "audio.sfxVolume") {
-        char buf[64]; snprintf(buf, sizeof(buf), "%g", static_cast<double>(a.sfxVolume));
         return buf;
     }
     if (key == "audio.muted") return a.muted ? "true" : "false";
@@ -487,15 +484,11 @@ void Settings::resolveAudio() {
     r = defaults_.audio;
 
     if (appPresence_.count("audio.masterVolume")) r.masterVolume = appOverrides_.audio.masterVolume;
-    if (appPresence_.count("audio.musicVolume")) r.musicVolume = appOverrides_.audio.musicVolume;
-    if (appPresence_.count("audio.sfxVolume")) r.sfxVolume = appOverrides_.audio.sfxVolume;
     if (appPresence_.count("audio.muted")) r.muted = appOverrides_.audio.muted;
     if (appPresence_.count("audio.outputLatencyOffsetMs"))
         r.outputLatencyOffsetMs = appOverrides_.audio.outputLatencyOffsetMs;
 
     if (userPresence_.count("audio.masterVolume")) r.masterVolume = userOverrides_.audio.masterVolume;
-    if (userPresence_.count("audio.musicVolume")) r.musicVolume = userOverrides_.audio.musicVolume;
-    if (userPresence_.count("audio.sfxVolume")) r.sfxVolume = userOverrides_.audio.sfxVolume;
     if (userPresence_.count("audio.muted")) r.muted = userOverrides_.audio.muted;
     if (userPresence_.count("audio.outputLatencyOffsetMs"))
         r.outputLatencyOffsetMs = userOverrides_.audio.outputLatencyOffsetMs;
@@ -609,8 +602,6 @@ void Settings::applyToLayer(SettingsData& data, std::set<std::string>& presence,
 
     // Audio
     if (key == "audio.masterVolume") { if (!parseFloat(data.audio.masterVolume)) presence.erase(key); return; }
-    if (key == "audio.musicVolume") { if (!parseFloat(data.audio.musicVolume)) presence.erase(key); return; }
-    if (key == "audio.sfxVolume") { if (!parseFloat(data.audio.sfxVolume)) presence.erase(key); return; }
     if (key == "audio.muted") { data.audio.muted = (value == "true"); return; }
     if (key == "audio.outputLatencyOffsetMs") { if (!parseDouble(data.audio.outputLatencyOffsetMs)) presence.erase(key); return; }
 

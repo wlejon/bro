@@ -27,10 +27,11 @@ struct GraphicsSettings {
     double maxFps = 0.0;  // present-rate cap independent of vsync (0 = uncapped)
 };
 
+// The output stage's keys (sound groups, equalizers, hearing, ...) are
+// `audio.*` keys without typed fields, defined with their engine defaults by
+// engine/audio_output.h.
 struct AudioSettings {
     float masterVolume = 1.0f;
-    float musicVolume = 1.0f;
-    float sfxVolume = 1.0f;
     bool muted = false;
     double outputLatencyOffsetMs = 0.0;
 };
@@ -101,6 +102,10 @@ public:
     void setDefault(const std::string& key, double value);
     void setDefault(const std::string& key, bool value);
     void setDefault(const std::string& key, int value);
+
+    /// Engine-layer defaults for keys without typed fields (the lowest
+    /// layer: apps and users override them, a reset returns to them).
+    void defineEngineDefaults(const std::vector<std::pair<std::string, std::string>>& defaults);
 
     /// Get a setting value as string (for JS API).
     std::string getString(const std::string& key) const;

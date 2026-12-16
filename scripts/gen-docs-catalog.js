@@ -113,6 +113,7 @@ const API_GROUPS = [
     ['audio-engine-api.js', 'AudioContext engine API: id-addressed voices, clips, buses, effects'],
     ['audio-synth-graph-api.js', 'SynthGraph: procedural sound voices from declarative graphs'],
     ['audio-world-api.js', 'bro.audio: physical materials, emitters, AV-sync timeline, GPU streams, world acoustics, replay'],
+    ['audio-output-api.js', "bro.audio.output: the listener's output stage, what an app lets apply, meters, spectra, curve responses"],
     ['ear-api.js', 'bro.ear: offline audio analysis, spectrograms, comparison, fitting'],
     ['mic-api.js', 'bro.mic: live mic chunk consumer'],
   ]],

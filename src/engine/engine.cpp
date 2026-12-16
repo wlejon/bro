@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/audio_output.h"
 #include "engine/audio_timeline.h"
 #include "engine/audio_emitter_manager.h"
 #include "engine/inspector.h"
@@ -679,14 +680,27 @@ broaudio::Engine* Engine::audioEngine() {
             }
         }
         SceneAudioSync::install(audioEngine_.get());
-        if (settings_) {
-            const auto& audio = settings_->audio();
-            audioEngine_->setMasterGain(audio.muted ? 0.0f : audio.masterVolume);
-            audioEngine_->setOutputLatencyOffsetSeconds(audio.outputLatencyOffsetMs * 1e-3);
-        }
+        applyAudioSettings();
         if (clock_.paused()) audioEngine_->setMasterPaused(true);
     }
     return audioEngine_.get();
+}
+
+void Engine::applyAudioSettings() {
+    if (!audioEngine_ || !settings_) return;
+    const auto& audio = settings_->audio();
+    audioEngine_->setMasterGain(audio.muted ? 0.0f : audio.masterVolume);
+    audioEngine_->setOutputLatencyOffsetSeconds(audio.outputLatencyOffsetMs * 1e-3);
+    // The listener's settings over what is the app's (the limiter's on,
+    // ceiling and release, set through the AudioContext).
+    audioEngine_->output().edit([&](broaudio::OutputConfig& c) {
+        c = buildOutputConfig(*settings_, audioOutputPolicy_, c);
+    });
+}
+
+void Engine::allowAudioOutput(const AudioOutputPolicy& policy) {
+    audioOutputPolicy_ = policy;
+    applyAudioSettings();
 }
 
 AudioTimeline& Engine::audioTimeline() {
@@ -724,11 +738,7 @@ void Engine::configureHeadlessRealtimeAudio(double simulatedLatencyMs) {
         audioEngine_->initHeadless();
     }
     SceneAudioSync::install(audioEngine_.get());
-    if (settings_) {
-        const auto& audio = settings_->audio();
-        audioEngine_->setMasterGain(audio.muted ? 0.0f : audio.masterVolume);
-        audioEngine_->setOutputLatencyOffsetSeconds(audio.outputLatencyOffsetMs * 1e-3);
-    }
+    applyAudioSettings();
     if (clock_.paused()) audioEngine_->setMasterPaused(true);
 }
 

@@ -35,12 +35,12 @@ bro.settings.set('audio.muted', false);
 assert(bro.settings.get('audio.muted') === false, 'unset muted');
 
 // setDefault — lower priority than set
-bro.settings.setDefault('audio.sfxVolume', 0.3);
-assert(Math.abs(bro.settings.get('audio.sfxVolume') - 0.3) < 0.001, 'setDefault applied');
+bro.settings.setDefault('audio.effects.volume', 0.3);
+assert(Math.abs(bro.settings.get('audio.effects.volume') - 0.3) < 0.001, 'setDefault applied');
 
 // User set overrides default
-bro.settings.set('audio.sfxVolume', 0.8);
-assert(Math.abs(bro.settings.get('audio.sfxVolume') - 0.8) < 0.001, 'set overrides default');
+bro.settings.set('audio.effects.volume', 0.8);
+assert(Math.abs(bro.settings.get('audio.effects.volume') - 0.8) < 0.001, 'set overrides default');
 
 // =========================================================================
 // getAll
@@ -58,13 +58,15 @@ assert(typeof audioCat.masterVolume === 'number', 'category has masterVolume');
 // =========================================================================
 // reset
 // =========================================================================
-bro.settings.set('audio.musicVolume', 0.2);
-assert(Math.abs(bro.settings.get('audio.musicVolume') - 0.2) < 0.001, 'set musicVolume');
+bro.settings.set('audio.music.volume', 0.2);
+assert(Math.abs(bro.settings.get('audio.music.volume') - 0.2) < 0.001, 'set music.volume');
 bro.settings.reset('audio');
-// After reset, masterVolume should be back to default (1.0 if no app override)
-const afterReset = bro.settings.get('audio.musicVolume');
-assert(Math.abs(afterReset - 1.0) < 0.001 || afterReset !== 0.2,
-       'reset reverts audio.musicVolume, got ' + afterReset);
+// After reset the user's value is gone: back to the engine's default, 1.
+const afterReset = bro.settings.get('audio.music.volume');
+assert(Math.abs(afterReset - 1.0) < 0.001, 'reset reverts audio.music.volume, got ' + afterReset);
+// The output stage's keys are in the audio category with their defaults.
+assert(audioCat['music.volume'] === 1 || audioCat['music.volume'] === 0.2, 'getAll(audio) has music.volume');
+assert(bro.settings.get('audio.limiter.mode') === 'instant', 'limiter mode defaults to instant');
 
 // =========================================================================
 // Action binding
