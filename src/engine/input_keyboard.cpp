@@ -250,7 +250,34 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
 
     if (handleGlobalHotkey(keycode, mod, repeat)) return;
 
-    if (!document_) return;
+    if (!document_) {
+        if (!repeat && settings_ && isPreferencesChord(keycode, mod)) {
+            systemPanels_->toggleSettings();
+            uiDirty_ = true;
+        }
+        return;
+    }
+
+    // Ctrl+, (Cmd+, on macOS): let the page handle its own Preferences chord
+    // first (e.g. helmapps/radio, helmapps/music); if the page does not call
+    // preventDefault(), open bro's System Settings panel.
+    if (!repeat && settings_ && isPreferencesChord(keycode, mod)) {
+        dom::Element* kdTarget = document_->activeElement();
+        if (!kdTarget) kdTarget = document_->body();
+        bool prevented = false;
+        if (kdTarget) {
+            auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
+            evt.setIsComposing(compositionActive());
+            dispatchEvent(kdTarget, evt);
+            prevented = evt.defaultPrevented();
+        }
+        if (!prevented) {
+            systemPanels_->toggleSettings();
+            uiDirty_ = true;
+        }
+        dropTextAfterKeyDown_ = true;
+        return;
+    }
 
     if (isPreferencesChord(keycode, mod)) {
         auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);

@@ -493,6 +493,10 @@ ComputePipelineBuild VulkanCompute::buildPipeline(const ComputePipelineDesc& des
     const VkSpecializationMapEntry entries[3] = {
         {0, 0, sizeof(uint32_t)}, {1, sizeof(uint32_t), sizeof(uint32_t)}, {2, 2 * sizeof(uint32_t), sizeof(uint32_t)}};
     VkSpecializationInfo spec{3, entries, sizeof(desc.localSize), desc.localSize};
+    VkPipelineShaderStageRequiredSubgroupSizeCreateInfo reqSubgroup{};
+    reqSubgroup.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO;
+    reqSubgroup.requiredSubgroupSize = 32;
+
     VkComputePipelineCreateInfo pci{};
     pci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
     pci.flags = pipelineStatsFlags();
@@ -501,6 +505,9 @@ ComputePipelineBuild VulkanCompute::buildPipeline(const ComputePipelineDesc& des
     pci.stage.module = module;
     pci.stage.pName = desc.entry.c_str();
     pci.stage.pSpecializationInfo = desc.localSizeSpecConstants ? &spec : nullptr;
+    if (context_->preferWave32Compute() && desc.spirv.size() > 8192) {
+        pci.stage.pNext = &reqSubgroup;
+    }
     pci.layout = b.layout;
     const VkResult res = vkCreateComputePipelines(dev, context_->pipelineCache(), 1, &pci, nullptr, &b.pipeline);
     vkDestroyShaderModule(dev, module, nullptr);

@@ -154,6 +154,8 @@ public:
     size_t samplerCount() const { return samplers_.size(); }
     /// The compute features that were enabled (VulkanComputeFeatures).
     const VulkanComputeFeatures& computeFeatures() const { return computeFeatures_; }
+    /// Request wave32 compute pipelines on Mesa RADV via Vulkan 1.3 subgroupSizeControl.
+    bool preferWave32Compute() const { return preferWave32Compute_; }
     /// Hardware ray query (VK_KHR_ray_query + VK_KHR_acceleration_structure).
     bool hasRayQuery() const { return static_cast<bool>(rt_); }
     const VulkanRtDispatch& rt() const { return rt_; }
@@ -316,6 +318,7 @@ private:
 
     uint32_t apiVersion_ = 0;
     bool synchronization2_ = false;
+    bool preferWave32Compute_ = false;
     bool samplerMirrorClampToEdge_ = false;
     bool externalMemoryWin32_ = false;
     bool externalMemory_ = false;

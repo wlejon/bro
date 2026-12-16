@@ -190,6 +190,7 @@ void PassRtReflections::record(SceneFrame& frame) {
         eyeFrac[a] = static_cast<float>(absEye[a] - q * kBaseCell);
     }
 
+    const uint32_t seedFrame = hasGiHistory ? frame.view.frameIndex : 0u;
     RtReflParamsGpu u{};
     std::memcpy(u.prevViewProj, gi_.prevViewProj().data, sizeof(u.prevViewProj));
     u.eyeDelta[0] = hasGiHistory ? gi_.eyeDelta()[0] : 0.0f;
@@ -199,7 +200,7 @@ void PassRtReflections::record(SceneFrame& frame) {
     u.eyeCell[0] = eyeCell[0];
     u.eyeCell[1] = eyeCell[1];
     u.eyeCell[2] = eyeCell[2];
-    u.eyeCell[3] = static_cast<int32_t>(frame.view.frameIndex);
+    u.eyeCell[3] = static_cast<int32_t>(seedFrame);
     u.eyeFrac[0] = eyeFrac[0];
     u.eyeFrac[1] = eyeFrac[1];
     u.eyeFrac[2] = eyeFrac[2];

@@ -238,6 +238,7 @@ void PassRtGi::record(SceneFrame& frame) {
     hasHistoryUsed_ = hasHistory_;
     jumpStateUsed_ = jumpState;
 
+    const uint32_t seedFrame = hasHistory_ ? frame.view.frameIndex : 0u;
     RtGiParamsGpu u{};
     std::memcpy(u.prevViewProj, prevViewProj_.data, sizeof(u.prevViewProj));
     u.eyeDelta[0] = eyeDelta[0];
@@ -247,7 +248,7 @@ void PassRtGi::record(SceneFrame& frame) {
     u.eyeCell[0] = eyeCell[0];
     u.eyeCell[1] = eyeCell[1];
     u.eyeCell[2] = eyeCell[2];
-    u.eyeCell[3] = static_cast<int32_t>(frame.view.frameIndex);
+    u.eyeCell[3] = static_cast<int32_t>(seedFrame);
     u.eyeFrac[0] = eyeFrac[0];
     u.eyeFrac[1] = eyeFrac[1];
     u.eyeFrac[2] = eyeFrac[2];
@@ -259,7 +260,7 @@ void PassRtGi::record(SceneFrame& frame) {
     u.extra[0] = std::max(frame.renderer.bounceIntensity(), 1.0f);
     u.extra[1] = 80.0f;
     u.extra[2] = static_cast<float>(SceneBounce::kLevels);
-    u.extra[3] = static_cast<float>(frame.view.frameIndex & 255u);
+    u.extra[3] = static_cast<float>(seedFrame & 255u);
 
     const VkDescriptorBufferInfo ubo = device_->frameUniform(&u, sizeof(u));
     VkDescriptorSet set2 = device_->frameSet(setLayout_);

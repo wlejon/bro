@@ -523,8 +523,11 @@ bool VulkanContext::createLogicalDevice() {
     // Compute features (VulkanComputeFeatures): what SPIR-V compiled outside
     // bro asks for (brokernel's kernels reach their buffers by address and
     // compute in 64-bit), each enabled where the device has it.
+    VkPhysicalDeviceVulkan13Features have13{};
+    have13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     VkPhysicalDeviceVulkan12Features have12{};
     have12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    have12.pNext = &have13;
     VkPhysicalDeviceVulkan11Features have11{};
     have11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
     have11.pNext = &have12;
@@ -532,6 +535,8 @@ bool VulkanContext::createLogicalDevice() {
     have.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
     have.pNext = &have11;
     vkGetPhysicalDeviceFeatures2(physicalDevice_, &have);
+
+    vulkan13Features.subgroupSizeControl = have13.subgroupSizeControl;
 
     VkPhysicalDeviceVulkan12Features vulkan12Features{};
     vulkan12Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
@@ -559,8 +564,14 @@ bool VulkanContext::createLogicalDevice() {
     compute.shaderInt64 = deviceFeatures_.shaderInt64 == VK_TRUE;
     compute.shaderInt16 = deviceFeatures_.shaderInt16 == VK_TRUE;
     {
+        VkPhysicalDeviceDriverProperties driverProps{};
+        driverProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
+        VkPhysicalDeviceSubgroupSizeControlProperties subgroupSizeProps{};
+        subgroupSizeProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES;
+        subgroupSizeProps.pNext = &driverProps;
         VkPhysicalDeviceIDProperties idProps{};
         idProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
+        idProps.pNext = &subgroupSizeProps;
         VkPhysicalDeviceSubgroupProperties subgroup{};
         subgroup.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
         subgroup.pNext = &idProps;
@@ -573,6 +584,15 @@ bool VulkanContext::createLogicalDevice() {
         compute.subgroupBasic = inCompute && (subgroup.supportedOperations & VK_SUBGROUP_FEATURE_BASIC_BIT);
         compute.subgroupShuffle = inCompute && (subgroup.supportedOperations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT);
         compute.subgroupSize = subgroup.subgroupSize;
+        // Work around Mesa RADV ACO wave64 instruction-scheduler miscompilation
+        // on heavy compute shaders that spill SGPRs into LDS (and cut scratch
+        // memory + enable RDNA3 VOPD dual-issue) via Vulkan 1.3 subgroupSizeControl.
+        preferWave32Compute_ =
+            (driverProps.driverID == VK_DRIVER_ID_MESA_RADV) &&
+            (have13.subgroupSizeControl == VK_TRUE) &&
+            (subgroupSizeProps.minSubgroupSize <= 32u) &&
+            (subgroupSizeProps.maxSubgroupSize >= 32u) &&
+            ((subgroupSizeProps.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0);
     }
 
     // Optional core features, each enabled where the device has it; the
