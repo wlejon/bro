@@ -349,6 +349,11 @@ public:
     /// where a dozen would smear it.
     void setRestless(bool b) { restless_ = b; }
     bool restless() const { return restless_; }
+    /// Lit as flesh: where its surface's subsurface says (a hook's, or the
+    /// node's), light comes on past the terminator reddened, as through skin,
+    /// and through what is thin when lit from behind (an ear against the sun).
+    void setFlesh(bool b) { flesh_ = b; }
+    bool flesh() const { return flesh_; }
 
     void setReceivesShadow(bool b) { receivesShadow_ = b; }
     bool receivesShadow() const { return receivesShadow_; }
@@ -785,6 +790,7 @@ private:
     bool receivesShadow_ = true;
     bool fleeting_ = false;
     bool restless_ = false;
+    bool flesh_ = false;
     bool twoSided_ = false;
     bool frontCull_ = false;
     bool volume_ = false;

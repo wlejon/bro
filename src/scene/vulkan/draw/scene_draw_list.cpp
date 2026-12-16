@@ -190,6 +190,10 @@ void buildDrawLists(SceneFrame& frame) {
             draw.push.pbrParams[3] = static_cast<float>(static_cast<uint32_t>(draw.push.pbrParams[3]) |
                                                         mesh_flags::kRestless);
         }
+        if (type == SceneNode::Type::Mesh && static_cast<MeshNode*>(node)->flesh()) {
+            draw.push.pbrParams[3] = static_cast<float>(static_cast<uint32_t>(draw.push.pbrParams[3]) |
+                                                        mesh_flags::kFlesh);
+        }
         draw.cameraCulled = culled;
         draw.order = node->drawOrder();
         placeDraw(frame, node, bounds, draw);

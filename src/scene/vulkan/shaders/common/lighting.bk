@@ -713,6 +713,8 @@ pub struct Surface {
     two_sided: bool,
     subsurface: f32,
     translucency: f32,
+    // Lit as flesh by its subsurface (gbuffer::FLESH; local_lighting::eval_flesh).
+    flesh: bool,
     sun_visibility: f32,
     sky_visibility: f32,
     sky_normal: vec3<f32>,
@@ -876,6 +878,24 @@ pub fn direct_light_split(s: Surface) -> Direct {
         let leaf_shadow = select(leafy && s.receives_shadow, 0.1 + 0.9 * vis, 1.0);
         var c: vec3<f32> = local_lighting::eval_subsurface_leaf(
             n, v, l, nl, s.base_color, s.two_sided, s.subsurface, s.translucency, radiance, leaf_shadow);
+        if s.flesh && s.subsurface > 0.0 {
+            let fl = local_lighting::eval_flesh(n, v, l, nl, s.base_color, s.subsurface, radiance);
+            if most(fl) > 0.0 {
+                // (Past the terminator the shadow map has it in its own shade:
+                // its shadow is looked for a little toward the light instead,
+                // out of its own body, or out of a thin ear, but not out from
+                // under the shadow of anything else.)
+                var held: f32 = 1.0;
+                if s.receives_shadow {
+                    if nl >= 0.3 && vis >= 0.0 {
+                        held = vis;
+                    } else {
+                        held = max(light_shadow(i, s.position, s.cam_dist, light_dist, l, 1.0, 1.0), 0.0);
+                    }
+                }
+                c += held * fl;
+            }
+        }
         if diff_nl > 0.0 {
             var shadow: f32 = 1.0;
             if leafy {

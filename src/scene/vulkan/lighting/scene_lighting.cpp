@@ -404,11 +404,19 @@ VkDescriptorSet lightingSetFor(SceneFrame& frame, const ProbeLighting* probe, co
     // A probe's slot (its index in frame.probeLightingSets, plus one): the
     // G-buffer keeps it, and the deferred light lights the pixel with a set
     // carrying that probe.
+    // (The G-buffer has 7 bits for it, gbuffer::PROBE_MASK: past 127 probes
+    // in one frame, the rest light without theirs.)
     size_t slot = 0;
     if (probe) {
-        setProbe(light, *probe->node, probe->mipLevels, frame.view.eye);
         const auto it = std::find(frame.probeSlotNodes.begin(), frame.probeSlotNodes.end(), probe->node->id());
         slot = static_cast<size_t>(it - frame.probeSlotNodes.begin()) + 1;
+        if (slot > 127) {
+            probe = nullptr;
+            slot = 0;
+        }
+    }
+    if (probe) {
+        setProbe(light, *probe->node, probe->mipLevels, frame.view.eye);
         light.probeParams[3] = static_cast<float>(slot);
     }
     const SceneVkImage* shadeImage = shade ? frame.gpu.resources.shadeMap(*shade) : nullptr;

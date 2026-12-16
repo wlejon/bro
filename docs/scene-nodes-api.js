@@ -67,6 +67,10 @@
  * @property {boolean} [frontCull] - Cull front faces (`VK_CULL_MODE_FRONT_BIT`) for inverted-hull outlines.
  * @property {string} [cullMode] - `'back' | 'front' | 'none'`.
  * @property {number} [subsurface]
+ * @property {boolean} [flesh] - Lit as flesh by its `subsurface` (a hook's, per pixel, or the node's): light
+ *   carried on past the terminator, reddened as through skin, and, lit from behind, through what is thin (an ear
+ *   against the sun) by its subsurface squared, so a body is not lit through. Its shadow there is looked for a
+ *   little toward the light, out of its own shade. Sun and the scene's lights other than the tiled local ones.
  * @property {number} [alphaCutoff]
  * @property {boolean} [vertexColorTint] - Unset: a mesh's `colors` replace the albedo. `true`: the albedo is
  *   `color` × the vertex colour, so baked shading survives a runtime `node.color` change. `false`: ignore them.

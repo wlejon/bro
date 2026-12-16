@@ -208,6 +208,24 @@ pub fn eval_subsurface_leaf(
     return c;
 }
 
+// Flesh (gbuffer::FLESH) by `amount` (its subsurface, 0..1): the light a skin
+// carries on round past where the light leaves it, reddened by the blood it
+// goes through; and, lit from behind, what comes through where it is thin (an
+// ear against the sun), by amount squared, so a body is not lit through.
+pub fn eval_flesh(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, nl: f32, base_color: vec3<f32>,
+                  amount: f32, radiance: vec3<f32>) -> vec3<f32> {
+    let a = clamp(amount, 0.0, 1.0);
+    if (a <= 0.0) { return vec3<f32>(0.0, 0.0, 0.0); }
+    let blood = vec3<f32>(1.0, 0.36, 0.22);
+    let w = 0.6 * a;
+    let round = max(0.0, (nl + w) / (1.0 + w)) - max(nl, 0.0);
+    let carried = base_color * mix(vec3<f32>(1.0), blood, 0.75) * max(round, 0.0) / scene::PI;
+    let back = pow(max(dot(-v, l), 0.0), 4.0);
+    let through = smoothstep(0.0, 0.5, -nl) * back * a * a;
+    let lit = sqrt(base_color) * blood * through * 0.8;
+    return (carried + lit) * radiance;
+}
+
 pub fn eval_env_fill(enc_ambient: vec3<f32>, ni: vec3<f32>, up: vec3<f32>, diffuse_occ: vec3<f32>,
                      base_color: vec3<f32>, metallic: f32) -> vec3<f32> {
     if (enc_ambient.x + enc_ambient.y + enc_ambient.z <= 0.0) {

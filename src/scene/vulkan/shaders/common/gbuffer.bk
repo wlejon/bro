@@ -30,6 +30,13 @@ import lighting;
 import ambient;
 
 pub const PROBE_SHIFT: u32 = 8u;
+// The probe slot is bits 8..14 (probe_slot); bit 15 is FLESH.
+pub const PROBE_MASK: u32 = 127u;
+// Lit as flesh (MeshNode::flesh): light carried past the terminator,
+// reddened, and through what is thin when lit from behind, by its subsurface.
+pub const FLESH: u32 = 32768u;
+
+pub fn probe_slot(flags: u32) -> u32 { return (flags >> PROBE_SHIFT) & PROBE_MASK; }
 
 pub const RECEIVES_SHADOW: u32 = 1u;
 pub const TWO_SIDED: u32 = 2u;
@@ -351,6 +358,7 @@ pub fn light_with(dry: Surface, pos: vec3<f32>, occlusion: f32, blended: bool, s
             two_sided: (flags & TWO_SIDED) != 0u,
             subsurface: s.subsurface,
             translucency: leaf ? (s.subsurface > 0.0 ? min(1.4 * s.subsurface, 1.0) : 0.6) : 0.0,
+            flesh: (flags & FLESH) != 0u && !leaf,
             sun_visibility: s.sun_visibility,
             sky_visibility: s.sky_visibility,
             sky_normal: s.sky_normal,

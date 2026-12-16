@@ -64,6 +64,8 @@ pub const VERTEX_MOVED: u32       = 524288u;
 // A coat's shells (MeshNode::Coat): instance i the shell (i + 1) / count of
 // the way out, its hairs cut from it; extra.x packs the coat (shell_of).
 pub const SHELL: u32              = 1048576u;
+// Lit as flesh (MeshNode::flesh): gbuffer::FLESH.
+pub const FLESH: u32              = 2097152u;
 pub const VERTEX_COLOR_SHIFT: u32 = 10u;
 
 @binding(2, 0) pub var albedo_map: sampler2d<vec4<f32>>;
@@ -626,6 +628,8 @@ pub fn shell_shade(push: Push, s: Surface, inst_color: vec4<f32>) -> Surface {
     o.base_color = s.base_color * mix(0.74, 1.06, h);
     o.roughness = max(s.roughness, 0.72);
     o.specular = s.specular * 0.6;
+    // (Hair carries little of the light round the way flesh under it does.)
+    o.subsurface = s.subsurface * 0.2;
     return o;
 }
 
@@ -856,6 +860,9 @@ pub fn gbuffer_surface(push: Push, world_pos: vec3<f32>, geom_n: vec3<f32>, in_u
     }
     if ((fl & RESTLESS) != 0u) {
         gflags = gflags | gbuffer::RESTLESS;
+    }
+    if ((fl & FLESH) != 0u) {
+        gflags = gflags | gbuffer::FLESH;
     }
     gflags = gflags | (((lighting::lighting.probe_params.w + 0.5) as u32) << gbuffer::PROBE_SHIFT);
     var ao: f32 = veg_ao;

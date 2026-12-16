@@ -282,6 +282,7 @@ void applyMeshMaterialOpts(scene::MeshNode* node, Value optsIn) {
         optNum(mat, "roughness", [&](float v) { node->setRoughness(v); });
     }
     applyCommonMeshOpts(node, opts);
+    optFlag(opts, "flesh", [&](bool v) { node->setFlesh(v); });
 
     Value tsVal = ev::getProperty(opts, "twoSided");
     if (ev::isUndefined(tsVal)) tsVal = ev::getProperty(opts, "doubleSided");

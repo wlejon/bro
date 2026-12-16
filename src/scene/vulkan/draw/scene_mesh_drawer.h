@@ -84,6 +84,7 @@ constexpr uint32_t kMoved = 131072;      // a static mesh that has moved since l
 constexpr uint32_t kRestless = 262144;   // blended, and gathered over a few renders only (MeshNode::restless)
 constexpr uint32_t kVertexMoved = 524288; // GPU-streamed VB with previous-frame vertices bound at set 3 binding 5
 constexpr uint32_t kShell = 1048576;      // a coat's shells (MeshNode::Coat), extra[0] packing it (mesh.bk coat_of)
+constexpr uint32_t kFlesh = 2097152;      // lit as flesh by its subsurface (MeshNode::flesh, gbuffer::FLESH)
 /// The vertex colour mode (0 none, 1 replaces the albedo, 2 tints it) in bits 10-11.
 constexpr uint32_t vertexColor(int mode) { return static_cast<uint32_t>(mode & 3) << 10; }
 }
