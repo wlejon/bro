@@ -62,6 +62,7 @@ void installCoreMediaApis(engine::Engine& engine, bool installHooks) {
             if (ev::microtasksPending()) ev::drainMicrotasks();
         });
         engine.addShutdownHook([] { broa11y::api::shutdownA11yAsync(); });
+        engine.addShutdownHook([] { broaudio::api::shutdownAudio(); });
     }
 }
 
