@@ -438,6 +438,10 @@ public:
     /// What of the listener's output the app lets apply (audio_output_policy.h).
     const AudioOutputPolicy& audioOutputPolicy() const { return audioOutputPolicy_; }
     void allowAudioOutput(const AudioOutputPolicy& policy);
+    /// Hear one sound group alone (broaudio::SoundGroup's index), or all
+    /// again (-1). The Audio panel's solo: it is never saved.
+    void soloAudioGroup(int group);
+    int soloedAudioGroup() const { return audioSoloGroup_; }
     AudioTimeline& audioTimeline();
     const AudioTimeline* existingAudioTimeline() const { return audioTimeline_.get(); }
     WorldAudio& worldAudio();

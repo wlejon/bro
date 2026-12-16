@@ -2,173 +2,37 @@
 <html>
 <head>
 <title>Audio</title>
+<link rel="stylesheet" href="../lib/panel.css">
 <style>
-html, body {
-    margin: 0;
-    padding: 0;
-    background: transparent;
-    font-family: Consolas, monospace;
-    font-size: 12px;
-    color: #e0e0e0;
-    color-scheme: dark;
-}
-
-/* The card content region; positioned by JS to match the nav modal. */
-#panel {
-    position: absolute;
-    background: #1a1a1a;
-    padding: 12px 20px 0 20px;
-    box-sizing: border-box;
-    accent-color: #40a0f0;
-}
-
-#tabs {
-    height: 26px;
-    border-bottom: 1px solid #2a2a2a;
-    margin-bottom: 10px;
-    white-space: nowrap;
-}
-.atab {
-    display: inline-block;
-    padding: 4px 9px 6px 9px;
-    color: #8a8f96;
-    cursor: pointer;
-    border-bottom: 2px solid transparent;
-}
-.atab:hover { color: #d0d4d8; }
-.atab.on { color: #e8eef4; border-bottom-color: #40a0f0; }
-.atab.off { color: #5a5f66; }
-
-.page { display: none; }
+.page { display: none; overflow-y: auto; padding-right: 8px; }
 .page.on { display: block; }
-
-h2 {
-    margin: 16px 0 6px 0;
-    font-size: 11px;
-    font-weight: bold;
-    color: #7f8a96;
-    text-transform: uppercase;
-    letter-spacing: 1px;
-}
-.page > .section:first-child > h2 { margin-top: 0; }
-.hint { color: #6a7078; font-size: 11px; margin: -2px 0 6px 0; }
-
-.arow { height: 24px; line-height: 24px; white-space: nowrap; }
-.alabel { display: inline-block; width: 96px; color: #999; vertical-align: middle; }
-.arange { width: 200px; height: 18px; vertical-align: middle; }
-.avalue { display: inline-block; width: 70px; text-align: right; color: #ccc; vertical-align: middle; margin-right: 8px; }
-
-.achip {
-    display: inline-block;
-    padding: 2px 8px;
-    border: 1px solid #3a3a3a;
-    background: #202224;
-    color: #8a8f96;
-    cursor: pointer;
-    vertical-align: middle;
-    line-height: 16px;
-    margin-right: 4px;
-}
-.achip:hover { border-color: #555; color: #c8ccd0; }
-.achip.on { background: #1e3a5a; border-color: #40a0f0; color: #a8d4ff; }
-.achip.small { padding: 0 5px; font-size: 11px; }
-.achip.mute.on { background: #4a2020; border-color: #e06060; color: #ffb0b0; }
-
-.abtn {
-    display: inline-block;
-    padding: 3px 10px;
-    background: #222222;
-    border: 1px solid #3a3a3a;
-    color: #ccc;
-    cursor: pointer;
-    vertical-align: middle;
-    line-height: 16px;
-    margin-right: 4px;
-}
-.abtn:hover { background: #2a2a2a; border-color: #555; }
-.abtn.danger:hover { border-color: #e06060; color: #ffb0b0; }
-
-.aselect {
-    background: #111111;
-    color: #e0e0e0;
-    border: 1px solid #333;
-    padding: 2px 4px;
-    font-family: Consolas, monospace;
-    font-size: 12px;
-    vertical-align: middle;
-    margin-right: 6px;
-}
-
-.ameter {
-    display: inline-block;
-    position: relative;
-    height: 6px;
-    background: #111315;
-    border: 1px solid #262a2e;
-    vertical-align: middle;
-}
-.ameter .afill { position: absolute; left: 0; top: 0; height: 6px; background: #3f9a5c; }
-.ameter .afill.hot { background: #e0a040; }
-.ameter .ahold { position: absolute; top: 0; width: 2px; height: 6px; background: #c8d0d8; }
-.ameter.gr .afill { background: #d08040; }
-/* Two meters stacked, left over right, in one row. */
-.stereo { display: inline-block; width: 82px; vertical-align: middle; line-height: 7px; }
-.stereo .ameter { height: 4px; }
-.stereo .ameter .afill, .stereo .ameter .ahold { height: 4px; }
-
-.apolicy {
-    display: none;
-    margin: 2px 0 6px 0;
-    padding: 4px 8px;
-    background: #2a2416;
-    border: 1px solid #5a4a20;
-    color: #e0c070;
-    font-size: 11px;
-}
-.blocked .apolicy { display: block; }
-.blocked .body { opacity: 0.45; }
-
-.readout { color: #ccc; }
-.dim { color: #6a7078; }
-
-textarea {
-    width: 496px;
-    height: 70px;
-    background: #111111;
-    color: #d0d4d8;
-    border: 1px solid #333;
-    font-family: Consolas, monospace;
-    font-size: 11px;
-    padding: 4px;
-    box-sizing: border-box;
-    resize: none;
-}
-
-canvas { display: block; }
-
-#footer {
-    position: absolute;
-    left: 20px;
-    right: 20px;
-    bottom: 0;
-    height: 38px;
-    line-height: 38px;
-    border-top: 1px solid #2a2a2a;
-    white-space: nowrap;
-}
-#latency { float: right; color: #7f8a96; }
+.cols { white-space: nowrap; }
+.col { display: inline-block; vertical-align: top; white-space: normal; }
+.readout { color: #e4e7eb; }
+.stat { display: inline-block; margin-right: 18px; color: #8b929a; }
+.stat b { color: #e4e7eb; font-weight: 600; margin-left: 4px; }
+.bigtone { font-size: 22px; font-weight: 600; color: #f1f3f5; }
+.levelbar { display: inline-block; position: relative; height: 8px; border-radius: 4px; background: #121417; vertical-align: middle; overflow: hidden; }
+.levelbar .fill { position: absolute; left: 0; top: 0; height: 100%; background: #3d8bfd; }
+#latency { color: #8b929a; margin-left: 12px; }
 </style>
 </head>
 <body>
 <div id="panel">
-    <div id="tabs"></div>
+    <div id="tabs" class="tabs"></div>
     <div id="pages"></div>
     <div id="footer"></div>
 </div>
 
 <script src="../lib/panel-runtime.js"></script>
-<script src="../lib/audio-controls.js"></script>
+<script src="../lib/panel-controls.js"></script>
 <script src="../lib/audio-eq.js"></script>
+<script src="../lib/audio-plots.js"></script>
 <script src="../lib/audio-panel.js"></script>
+<script src="../lib/audio-eq-tab.js"></script>
+<script src="../lib/audio-dynamics.js"></script>
+<script src="../lib/audio-hearing.js"></script>
+<script src="../lib/audio-output-tab.js"></script>
+<script>AudioPanel.start();</script>
 </body>
 </html>

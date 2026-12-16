@@ -13,12 +13,7 @@
     function EqGraph(canvas, opts) {
         this.canvas = canvas;
         this.ctx = canvas.getContext('2d');
-        this.w = opts.width;
-        this.h = opts.height;
-        canvas.width = this.w;
-        canvas.height = this.h;
-        canvas.style.setProperty('width', this.w + 'px');
-        canvas.style.setProperty('height', this.h + 'px');
+        this.setSize(opts.width, opts.height);
         this.range = opts.range || 18;            // +- dB shown
         this.editable = opts.editable !== false;
         this.onChange = opts.onChange || function() {};
@@ -32,6 +27,21 @@
         this.padL = 26; this.padB = 14;
         if (this.editable) this.wire();
     }
+
+    EqGraph.prototype.setSize = function(w, h) {
+        this.w = Math.max(120, Math.round(w));
+        this.h = Math.max(40, Math.round(h));
+        this.canvas.width = this.w;
+        this.canvas.height = this.h;
+        this.canvas.style.setProperty('width', this.w + 'px');
+        this.canvas.style.setProperty('height', this.h + 'px');
+    };
+    // A new size (the panel grew or shrank): redraws at it.
+    EqGraph.prototype.resize = function(w, h) {
+        if (Math.round(w) === this.w && Math.round(h) === this.h) return;
+        this.setSize(w, h);
+        this.recompute();
+    };
 
     EqGraph.prototype.x = function(f) {
         var t = Math.log(f / MIN_HZ) / Math.log(MAX_HZ / MIN_HZ);
@@ -191,7 +201,7 @@
 
         // Grid.
         g.lineWidth = 1;
-        g.font = '9px Consolas, monospace';
+        g.font = '10px system-ui, sans-serif';
         g.textBaseline = 'middle';
         for (var gi = 0; gi < GRID_HZ.length; gi++) {
             var gx = Math.round(this.x(GRID_HZ[gi])) + 0.5;
@@ -257,7 +267,7 @@
 
         // Nodes.
         g.textAlign = 'center';
-        g.font = 'bold 9px Consolas, monospace';
+        g.font = 'bold 10px system-ui, sans-serif';
         for (var i = 0; i < this.curve.bands.length; i++) {
             var b = this.curve.bands[i];
             var p = this.nodePos(b);
@@ -280,7 +290,7 @@
         if (this.editable && this.curve.bands.length === 0) {
             g.fillStyle = '#5a636c';
             g.textAlign = 'center';
-            g.font = '11px Consolas, monospace';
+            g.font = '12px system-ui, sans-serif';
             g.fillText('Double-click to add a band', (this.padL + w) / 2, this.y(0) - 14);
         }
     };

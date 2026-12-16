@@ -35,7 +35,7 @@ h1 { margin: 0 0 14px 0; font-size: 17px; font-weight: 600; color: #f1f3f5; }
 .group-title { font-size: 13px; font-weight: 600; color: #eef1f4; vertical-align: middle; }
 .group-head .switchbox { float: right; }
 .group-hint { color: #8b929a; font-size: 12px; margin: -2px 0 8px 0; }
-.group.off .group-body { opacity: 0.45; }
+.group.off .group-body { opacity: 0.6; }
 
 .row { height: 28px; line-height: 28px; white-space: nowrap; }
 .label { display: inline-block; width: 120px; color: #a7adb4; vertical-align: middle; }

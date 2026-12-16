@@ -194,7 +194,8 @@
                 g.className = 'group' + (on && !blocked ? '' : ' off');
             }
             if (sw) UI.onRefresh(showOff);
-            return { el: g, head: head, body: body, note: note, refresh: showOff };
+            return { el: g, head: head, body: body, note: note, toggle: sw,
+                     refresh: function() { if (sw) sw.refresh(); showOff(); } };
         },
 
         // Meters: set(level 0..1) with a peak hold.
@@ -212,6 +213,7 @@
                     else if (++holdAge > 20) lastHold = Math.max(level, lastHold - 0.02);
                     fill.style.setProperty('width', Math.round(level * width) + 'px');
                     hold.style.setProperty('left', Math.round(lastHold * (width - 2)) + 'px');
+                    hold.style.setProperty('display', lastHold > 0.01 ? 'block' : 'none');
                     fill.className = 'fill' + (level > 0.97 ? ' hot' : '');
                 }
             };

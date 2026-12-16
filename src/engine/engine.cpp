@@ -695,7 +695,16 @@ void Engine::applyAudioSettings() {
     // ceiling and release, set through the AudioContext).
     audioEngine_->output().edit([&](broaudio::OutputConfig& c) {
         c = buildOutputConfig(*settings_, audioOutputPolicy_, c);
+        // A soloed group (the Audio panel's, never saved) mutes the others.
+        if (audioSoloGroup_ >= 0)
+            for (int g = 0; g < broaudio::kSoundGroups; ++g)
+                if (g != audioSoloGroup_) c.groups[static_cast<size_t>(g)].muted = true;
     });
+}
+
+void Engine::soloAudioGroup(int group) {
+    audioSoloGroup_ = (group >= 0 && group < broaudio::kSoundGroups) ? group : -1;
+    applyAudioSettings();
 }
 
 void Engine::allowAudioOutput(const AudioOutputPolicy& policy) {

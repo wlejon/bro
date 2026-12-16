@@ -150,6 +150,20 @@ const bro_audio_output = {
   watchGroups(on) {},
 
   /**
+   * Hear one sound group alone, or every group again with null: the others
+   * play muted until then. It is never saved (the Audio panel clears it when
+   * it closes). Throws TypeError on an unknown group.
+   * @param {string|null} group
+   */
+  solo(group) {},
+
+  /**
+   * The group heard alone, or null.
+   * @returns {string|null}
+   */
+  soloed() {},
+
+  /**
    * Read a parametric EQ in Equalizer APO's text form, which AutoEq publishes
    * per headphone ("Preamp: -6.2 dB", "Filter 1: ON PK Fc 105 Hz Gain -2.1 dB
    * Q 0.70", ...): PK, LS/LSC, HS/HSC, LP, HP, NO and BP filters, Q or "BW Oct".

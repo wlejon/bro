@@ -271,6 +271,25 @@ void installAudioOutputApi(ObjectBuilder& audioObj) {
         return o.get();
     });
 
+    // solo(group | null): hear one group alone, or all again. Never saved.
+    out.def("solo", 1, [](Value, std::span<const Value> a) -> Value {
+        auto* eng = hostEngine();
+        if (!eng) return ev::undefined();
+        broaudio::SoundGroup g;
+        if (!a.empty() && ev::isString(a[0]) && broaudio::parseSoundGroup(ev::toUtf8(a[0]), g))
+            eng->soloAudioGroup(static_cast<int>(g));
+        else if (a.empty() || ev::isNull(a[0]) || ev::isUndefined(a[0]))
+            eng->soloAudioGroup(-1);
+        else
+            return ev::throwTypeError("bro.audio.output.solo: a group's name, or null");
+        return ev::undefined();
+    });
+    out.def("soloed", 0, [](Value, std::span<const Value>) -> Value {
+        auto* eng = hostEngine();
+        const int g = eng ? eng->soloedAudioGroup() : -1;
+        return g < 0 ? ev::null() : ev::fromUtf8(kGroupNames[g]);
+    });
+
     out.def("watchGroups", 1, [](Value, std::span<const Value> a) -> Value {
         auto* eng = hostEngine();
         if (broaudio::Engine* ae = eng ? eng->existingAudioEngine() : nullptr)
