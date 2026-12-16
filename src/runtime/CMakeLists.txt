@@ -180,6 +180,15 @@ add_library(bro_libbro INTERFACE)
 target_link_libraries(bro_libbro INTERFACE libbro bronze::runtime_shared)
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.27)
     target_link_libraries(bro_libbro INTERFACE "$<COMPILE_ONLY:bro_runtime_usage>")
+else()
+    # COMPILE_ONLY is 3.27's; before it, the same compile usage read off the
+    # targets (these properties evaluate through their link interfaces).
+    target_include_directories(bro_libbro INTERFACE
+        "$<TARGET_PROPERTY:bro_runtime_usage,INTERFACE_INCLUDE_DIRECTORIES>")
+    target_compile_definitions(bro_libbro INTERFACE
+        "$<TARGET_PROPERTY:bro_runtime_usage,INTERFACE_COMPILE_DEFINITIONS>")
+    target_compile_options(bro_libbro INTERFACE
+        "$<TARGET_PROPERTY:bro_runtime_usage,INTERFACE_COMPILE_OPTIONS>")
 endif()
 add_library(bro::libbro ALIAS bro_libbro)
 
