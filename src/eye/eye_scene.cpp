@@ -726,7 +726,7 @@ EyeSceneResult auditScene(scene::SceneGraph& graph, const EyeSceneOptions& opts)
         const bromath::Vec3 origEye = graph.cameraEye();
         const float nearZ = graph.cameraNearZ();
         const float farZ = graph.cameraFarZ();
-        const float fovY = graph.cameraFovY();
+        const float fovY = graph.viewFovY();   // as drawn: world per screen pixel
         const float p00 = origP.at(0, 0);
         const float p11 = origP.at(1, 1);
         const float aspect = (std::abs(p00) > 1e-6f && std::abs(p11) > 1e-6f) ? (p11 / p00) : 1.0f;
