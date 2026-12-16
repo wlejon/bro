@@ -11,8 +11,9 @@ Persistent, layered settings system for graphics, audio, input, and appearance c
 | `bro.settings.get(key)` | Get a single setting value (typed: boolean, number, or string) |
 | `bro.settings.getAll()` | Get all settings as `{graphics: {...}, audio: {...}, input: {...}, appearance: {...}}` |
 | `bro.settings.getAll(category)` | Get all settings in a category (`"graphics"`, `"audio"`, `"input"`, or `"appearance"`) |
-| `bro.settings.getDefaults()` | Get app/engine defaults (from `bro.json`/engine layer), independent of user overrides |
-| `bro.settings.getDefaults(category)` | Get app/engine defaults for a category |
+| `bro.settings.getDefaults()` | `{graphics: {...}}`: the graphics settings without the user's overrides (the engine and `bro.json` layers) |
+| `bro.settings.getDefaults("graphics")` | The same, for graphics alone (other categories give `{}`) |
+| `bro.settings.getUser(prefix)` | `{key: value}` of what the user set themselves under `prefix` (a category, a part of one such as `"audio.eq"`, or one key; all when omitted): what a reset of it would forget, so a panel can put it back |
 
 ```js
 bro.settings.get("graphics.vsync")         // true
@@ -46,12 +47,17 @@ bro.settings.setDefault("graphics.height", 720);
 
 | Function | Description |
 |----------|-------------|
-| `bro.settings.reset(category)` | Clear user overrides for a category, reverting to app/engine defaults |
+| `bro.settings.reset(prefix)` | Clear the user's overrides under `prefix`, reverting to app/engine defaults: a category, a part of one (`"audio.eq"`), or one key (`"audio.eq.on"`) |
 | `bro.settings.reset()` | Clear all user overrides |
 
 ```js
 bro.settings.reset("audio");    // audio reverts to defaults
 bro.settings.reset();           // everything reverts to defaults
+
+// Undo a reset: put back what the user had set.
+const saved = bro.settings.getUser("audio.eq");
+bro.settings.reset("audio.eq");
+for (const [k, v] of Object.entries(saved)) bro.settings.set(k, v);
 ```
 
 ### Observing changes

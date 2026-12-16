@@ -239,9 +239,24 @@ void Settings::defineEngineDefaults(const std::vector<std::pair<std::string, std
 // ---------------------------------------------------------------------------
 
 std::string Settings::getString(const std::string& key) const {
-    auto& g = resolved_.graphics;
-    auto& a = resolved_.audio;
-    auto& i = resolved_.input;
+    return valueString(resolved_, key);
+}
+
+std::vector<std::pair<std::string, std::string>> Settings::userValues(const std::string& prefix) const {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const auto& key : userPresence_) {
+        const bool under = key == prefix || prefix.empty() ||
+                           (key.size() > prefix.size() && key.compare(0, prefix.size(), prefix) == 0 &&
+                            key[prefix.size()] == '.');
+        if (under) out.emplace_back(key, valueString(userOverrides_, key));
+    }
+    return out;
+}
+
+std::string Settings::valueString(const SettingsData& d, const std::string& key) {
+    auto& g = d.graphics;
+    auto& a = d.audio;
+    auto& i = d.input;
 
     if (key == "graphics.width") return std::to_string(g.width);
     if (key == "graphics.height") return std::to_string(g.height);
@@ -276,9 +291,9 @@ std::string Settings::getString(const std::string& key) const {
         return buf;
     }
 
-    if (key == "appearance.colorScheme") return resolved_.appearance.colorScheme;
+    if (key == "appearance.colorScheme") return d.appearance.colorScheme;
 
-    if (auto it = resolved_.custom.find(key); it != resolved_.custom.end()) return it->second;
+    if (auto it = d.custom.find(key); it != d.custom.end()) return it->second;
 
     return "";
 }
@@ -290,8 +305,9 @@ std::string Settings::getString(const std::string& key) const {
 void Settings::resetCategory(const std::string& category) {
     std::string prefix = category + ".";
     std::vector<std::string> toRemove;
+    // Every key under the category, or the one key it names ("audio.eq.on").
     for (auto& key : userPresence_) {
-        if (key.substr(0, prefix.size()) == prefix) {
+        if (key == category || key.substr(0, prefix.size()) == prefix) {
             toRemove.push_back(key);
         }
     }

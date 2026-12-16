@@ -109,6 +109,9 @@ public:
 
     /// Get a setting value as string (for JS API).
     std::string getString(const std::string& key) const;
+    /// The values the user has set themselves under `prefix` ("audio", or one
+    /// key), as text: what a reset of that prefix forgets, to put back.
+    std::vector<std::pair<std::string, std::string>> userValues(const std::string& prefix) const;
 
     // --- Reset ---
     void resetCategory(const std::string& category);
@@ -153,6 +156,7 @@ private:
     void resolveInput();
     void resolveAppearance();
     void resolveCustom();
+    static std::string valueString(const SettingsData& d, const std::string& key);
     void rebuildKeyToAction();
 
     // Apply a key=value into a SettingsData + mark presence

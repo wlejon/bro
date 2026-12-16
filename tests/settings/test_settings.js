@@ -64,6 +64,19 @@ bro.settings.reset('audio');
 // After reset the user's value is gone: back to the engine's default, 1.
 const afterReset = bro.settings.get('audio.music.volume');
 assert(Math.abs(afterReset - 1.0) < 0.001, 'reset reverts audio.music.volume, got ' + afterReset);
+// getUser: only what the user set; a reset of one exact key; putting it back.
+bro.settings.set('audio.eq.on', false);
+bro.settings.set('audio.eq.preamp', -3);
+const mine = bro.settings.getUser('audio.eq');
+assert(mine['audio.eq.on'] === false && mine['audio.eq.preamp'] === -3 && !('audio.eq.bands' in mine),
+       'getUser has what the user set: ' + JSON.stringify(mine));
+bro.settings.reset('audio.eq.on');
+assert(bro.settings.get('audio.eq.on') === true && bro.settings.get('audio.eq.preamp') === -3, 'reset of one key');
+bro.settings.reset('audio.eq');
+for (const [k, v] of Object.entries(mine)) bro.settings.set(k, v);
+assert(bro.settings.get('audio.eq.on') === false && bro.settings.get('audio.eq.preamp') === -3, 'put back');
+bro.settings.reset('audio');
+assert(Object.keys(bro.settings.getUser('audio')).length === 0, 'nothing of the user after a reset');
 // The output stage's keys are in the audio category with their defaults.
 assert(audioCat['music.volume'] === 1 || audioCat['music.volume'] === 0.2, 'getAll(audio) has music.volume');
 assert(bro.settings.get('audio.limiter.mode') === 'instant', 'limiter mode defaults to instant');

@@ -292,6 +292,20 @@ ev::Value settingsGetDefaultsFn(ev::Value /*self*/, std::span<const ev::Value> a
     return ev::createObject();
 }
 
+// getUser(prefix?): {key: value} of what the user set themselves under the
+// prefix (a category, a part of one, or one key), typed as get() types them.
+ev::Value settingsGetUserFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    auto* s = store();
+    ev::ObjectBuilder o;
+    if (!s) return o.build();
+    const std::string prefix = (!args.empty() && !ev::isUndefined(args[0])) ? ev::toUtf8(args[0]) : std::string();
+    for (const auto& [key, value] : s->userValues(prefix)) {
+        ev::Persistent tv(typedFromString(value));
+        o.set(key, tv.get());
+    }
+    return o.build();
+}
+
 ev::Value settingsSetFn(ev::Value /*self*/, std::span<const ev::Value> args) {
     writeSetting(false,
                  args.empty() ? ev::undefined() : args[0],
@@ -435,6 +449,7 @@ void installSettingsApi(ev::Value broRoot) {
         .rawFn("get", 1, &settingsGetFn)
         .rawFn("getAll", 1, &settingsGetAllFn)
         .rawFn("getDefaults", 1, &settingsGetDefaultsFn)
+        .rawFn("getUser", 1, &settingsGetUserFn)
         .rawFn("set", 2, &settingsSetFn)
         .rawFn("setDefault", 2, &settingsSetDefaultFn)
         .rawFn("reset", 1, &settingsResetFn)
