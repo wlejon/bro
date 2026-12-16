@@ -12,7 +12,8 @@
     PanelLayout.onResize(function() { PanelLayout.positionContent(panel); });
 
     var GROUPS = [['music', 'Music'], ['effects', 'Effects'], ['voice', 'Voice'], ['ambience', 'Ambience'], ['interface', 'Interface']];
-    var HEAR_HZ = ['250', '500', '1k', '2k', '4k', '8k'];
+    var HEAR_HZ = ['125', '250', '500', '1k', '2k', '3k', '4k', '6k', '8k'];
+    var HEAR_ZERO = [0, 0, 0, 0, 0, 0, 0, 0, 0];
     var tabsEl = document.getElementById('tabs');
     var pagesEl = document.getElementById('pages');
     var footer = document.getElementById('footer');
@@ -343,8 +344,9 @@
     var nightMeter, nightText, levMeter, levText;
     (function() {
         var n = section(dyn.page, 'Night mode', 'dynamics', 'Pulls loud moments down and lifts quiet ones: for late nights and noisy rooms.');
-        var a = UI.slider(n, { label: 'Amount', key: 'audio.night.amount', min: 0, max: 1, step: 0.01, fmt: UI.pctText });
+        var a = UI.slider(n, { label: 'Compress', key: 'audio.night.compress', min: 0, max: 1, step: 0.01, fmt: UI.pctText });
         UI.toggle(a.row, { label: 'On', key: 'audio.night.on' });
+        UI.slider(n, { label: 'Lift', key: 'audio.night.lift', min: 0, max: 1, step: 0.01, fmt: UI.pctText });
         var mr = el('div', 'arow', n);
         el('span', 'alabel', mr, 'Working');
         nightMeter = UI.meter(mr, 200, 'gr');
@@ -384,26 +386,26 @@
         HEAR_HZ.forEach(function(f) {
             var c = el('span', 'dim', head, f + ' Hz');
             c.style.setProperty('display', 'inline-block');
-            c.style.setProperty('width', '66px');
+            c.style.setProperty('width', '48px');
             c.style.setProperty('text-align', 'center');
         });
         var inputs = { left: [], right: [] }, labels = { left: [], right: [] };
         ['left', 'right'].forEach(function(ear) {
             var row = el('div', 'arow', h);
             el('span', 'alabel', row, ear === 'left' ? 'Left ear' : 'Right ear');
-            for (var i = 0; i < 6; i++) (function(i) {
+            for (var i = 0; i < 9; i++) (function(i) {
                 var cell = el('span', null, row);
                 cell.style.setProperty('display', 'inline-block');
-                cell.style.setProperty('width', '66px');
+                cell.style.setProperty('width', '48px');
                 var input = el('input', 'arange', cell);
                 input.type = 'range'; input.min = '-12'; input.max = '24'; input.step = '0.5';
-                input.style.setProperty('width', '60px');
+                input.style.setProperty('width', '42px');
                 inputs[ear].push(input);
                 function write(now) {
                     var v = Number(input.value);
                     var ears = linked ? ['left', 'right'] : [ear];
                     ears.forEach(function(e) {
-                        var arr = UI.getJson('audio.hearing.' + e, [0, 0, 0, 0, 0, 0]).slice();
+                        var arr = UI.getJson('audio.hearing.' + e, HEAR_ZERO).slice();
                         arr[i] = v;
                         inputs[e][i].value = String(v);
                         labels[e][i].textContent = (v > 0 ? '+' : '') + v;
@@ -418,18 +420,18 @@
             vals.style.setProperty('height', '14px');
             vals.style.setProperty('line-height', '12px');
             el('span', 'alabel', vals, '');
-            for (var j = 0; j < 6; j++) {
+            for (var j = 0; j < 9; j++) {
                 var lb = el('span', 'dim', vals, '0');
                 lb.style.setProperty('display', 'inline-block');
-                lb.style.setProperty('width', '66px');
+                lb.style.setProperty('width', '48px');
                 lb.style.setProperty('text-align', 'center');
                 labels[ear].push(lb);
             }
         });
         UI.onRefresh(function() {
             ['left', 'right'].forEach(function(ear) {
-                var arr = UI.getJson('audio.hearing.' + ear, [0, 0, 0, 0, 0, 0]);
-                for (var i = 0; i < 6; i++) {
+                var arr = UI.getJson('audio.hearing.' + ear, HEAR_ZERO);
+                for (var i = 0; i < 9; i++) {
                     inputs[ear][i].value = String(arr[i] || 0);
                     labels[ear][i].textContent = ((arr[i] || 0) > 0 ? '+' : '') + (arr[i] || 0);
                 }
@@ -441,15 +443,8 @@
             var bins = 200;
             try {
                 // The curve as set (whatever "on" says), drawn dim when off.
-                var l = UI.getJson('audio.hearing.left', []), rr = UI.getJson('audio.hearing.right', []);
-                var bands = [];
-                var hz = [250, 500, 1000, 2000, 4000, 8000];
-                for (var i = 0; i < 6; i++) {
-                    bands.push({ type: 'bell', freq: hz[i], gain: l[i] || 0, q: 1.41, channel: 'left' });
-                    bands.push({ type: 'bell', freq: hz[i], gain: rr[i] || 0, q: 1.41, channel: 'right' });
-                }
                 this.curve = { on: UI.get('audio.hearing.on') === true, preamp: 0, bands: [] };
-                this.resp = out.response({ on: true, bands: bands }, bins);
+                this.resp = out.response('hearing', bins);
             } catch (e) { this.resp = null; }
             this.draw();
         };

@@ -118,6 +118,33 @@ threw = false;
 try { out.parseCorrection('hello'); } catch (e) { threw = e instanceof TypeError; }
 assert(threw, 'text with no filters is a TypeError');
 
+// Hearing: nine audiogram frequencies; a 3 kHz lift shows at 3 kHz, scaled by strength.
+assert(out.hearingHz.length === 9 && out.hearingHz[5] === 3000, 'audiogram frequencies');
+bro.settings.set('audio.hearing.on', true);
+bro.settings.set('audio.hearing.left', JSON.stringify([0, 0, 0, 0, 0, 12, 0, 0, 0]));
+bro.settings.set('audio.hearing.strength', 0.5);
+const hr = out.response('hearing', 1, 3000, 3000.01);
+near(hr.left[0], 6, 0.3, 'hearing at 3 kHz, half strength');
+near(hr.right[0], 0, 0.01, 'the other ear');
+
+// Night mode's law follows its amounts.
+bro.settings.set('audio.night.compress', 0);
+bro.settings.set('audio.night.lift', 0);
+let nc = out.nightCurve(-30, -80, 0, 9);
+assert(nc.levels.length === 9 && nc.gains.every(g => Math.abs(g) < 1e-4), 'no compress, no lift: flat');
+bro.settings.set('audio.night.compress', 1);
+bro.settings.set('audio.night.lift', 1);
+nc = out.nightCurve(-30, -80, 0, 9);   // levels -80, -70, ..., 0
+assert(nc.gains[8] < -10 && nc.gains[3] > 5, 'loud comes down, quiet comes up: ' + nc.gains);
+
+// The test tone silences the program while it plays, and gives it back.
+out.testTone({ freq: 1000, level: -20, ear: 'right', pulsed: false });
+sleep(250);
+m = out.meters();
+assert(m.out.peak[0] < 1e-4 && m.out.peak[1] > 0.05, 'tone in the right ear only: ' + JSON.stringify(m.out.peak));
+out.testTone(null);
+assert(waitUntil(() => out.meters().out.peak[0] > 0.01), 'the program returns');
+
 ctx.stopVoice(v, ctx.currentTime);
 bro.settings.reset('audio');
 sleep(30);

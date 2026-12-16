@@ -44,6 +44,13 @@ const bro_audio_output = {
   parts: ['groups', 'eq', 'correction', 'hearing', 'spatial', 'dynamics'],
 
   /**
+   * The audiogram frequencies of hearing compensation, in Hz: one value per
+   * ear at each in `audio.hearing.left` / `.right`.
+   * @type {number[]}
+   */
+  hearingHz: [125, 250, 500, 1000, 2000, 3000, 4000, 6000, 8000],
+
+  /**
    * What applies in this app now (bro.json `audioOutput`, then `allow`).
    * @returns {AudioOutputPolicy}
    */
@@ -65,13 +72,42 @@ const bro_audio_output = {
    * what enters it (`in`) and what leaves it (`out`), each group's peak
    * (while the groups are routed: something set on one, or `watchGroups`),
    * the night mode's and limiter's reduction (dB, 0 or below), the leveller's
-   * gain (dB), and momentary loudness (LUFS). `active` is false before the app
-   * has made any sound.
+   * gain (dB), and momentary loudness (LUFS) out and in. `nightMode` is what
+   * night mode judges: the moment's level and the mix's running level it
+   * compares against (dBFS, -120 while it is off), and its gain now (dB, up
+   * positive). `hearingMix` is the share of the hearing lift applied now (1,
+   * or less while `audio.hearing.compress` spares a loud moment). `active` is
+   * false before the app has made any sound.
    * @returns {{active: boolean, in: {peak: number[], rms: number[]}, out: {peak: number[], rms: number[]},
    *            groups: {music: number, effects: number, voice: number, ambience: number, interface: number},
-   *            groupsRouted: boolean, night: number, limiter: number, leveller: number, loudness: number}}
+   *            groupsRouted: boolean, night: number, limiter: number, leveller: number, loudness: number,
+   *            loudnessIn: number, nightMode: {level: number, reference: number, gain: number}, hearingMix: number}}
    */
   meters() {},
+
+  /**
+   * Night mode's law with the settings as they stand: its gain in dB (down
+   * negative, up positive) for a moment at each level from `fromDb` to `toDb`,
+   * when the mix's running level is `referenceDb`. Attack and release smooth
+   * it in time; this is where it heads.
+   * @param {number} [referenceDb=-30]
+   * @param {number} [fromDb=-80]
+   * @param {number} [toDb=0]
+   * @param {number} [points=81]
+   * @returns {{levels: number[], gains: number[]}|null}
+   */
+  nightCurve(referenceDb, fromDb, toDb, points) {},
+
+  /**
+   * Play a hearing test's tone: a sine at `freq` Hz, peaking at `level` dBFS,
+   * in one ear or both, pulsed 200 ms on and off unless `pulsed` is false.
+   * The app's sound goes silent while it plays. Only the correction curve
+   * shapes it (the headphones as measured); the tone, hearing and stereo
+   * settings do not. `testTone(null)` stops it and the sound returns.
+   * Throws TypeError without an audio device.
+   * @param {{freq?: number, level?: number, ear?: 'left'|'right'|'both', pulsed?: boolean}|null} tone
+   */
+  testTone(tone) {},
 
   /**
    * The spectrum of the last ~85 ms, before (`'in'`) or after (`'out'`) the

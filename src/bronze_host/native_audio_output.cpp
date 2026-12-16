@@ -76,22 +76,7 @@ bool curveFor(engine::Engine& eng, Value which, broaudio::EqCurve& out) {
         const broaudio::OutputConfig c = engine::buildOutputConfig(*s, engine::AudioOutputPolicy{}, broaudio::OutputConfig{});
         if (name == "eq") { out = c.tone; return true; }
         if (name == "correction") { out = c.correction; return true; }
-        if (name == "hearing") {
-            out = broaudio::EqCurve{};
-            out.on = c.hearing.on;
-            for (int i = 0; i < broaudio::OutputConfig::kHearingBands; ++i) {
-                broaudio::EqBand b;
-                b.freq = broaudio::OutputConfig::kHearingHz[i];
-                b.q = 1.41f;
-                b.channel = broaudio::EqChannel::Left;
-                b.gainDb = c.hearing.left[i];
-                out.add(b);
-                b.channel = broaudio::EqChannel::Right;
-                b.gainDb = c.hearing.right[i];
-                out.add(b);
-            }
-            return true;
-        }
+        if (name == "hearing") { out = broaudio::hearingCurve(c.hearing); return true; }
         broaudio::SoundGroup g;
         if (broaudio::parseSoundGroup(name, g)) { out = c.groups[static_cast<size_t>(g)].eq; return true; }
         return false;
@@ -125,6 +110,7 @@ void installAudioOutputApi(ObjectBuilder& audioObj) {
         uint32_t i = 0;
         for (const char* p : engine::AudioOutputPolicy::kParts) parts.set(ev::setElement(parts.get(), i++, ev::fromUtf8(p)));
         out.set("parts", parts.get());
+        out.set("hearingHz", numberArray(broaudio::OutputConfig::kHearingHz, broaudio::OutputConfig::kHearingBands));
     }
 
     out.def("policy", 0, [](Value, std::span<const Value>) -> Value {
@@ -180,7 +166,59 @@ void installAudioOutputApi(ObjectBuilder& audioObj) {
         o.set("limiter", static_cast<double>(m.limiterReductionDb));
         o.set("leveller", static_cast<double>(m.levellerGainDb));
         o.set("loudness", static_cast<double>(m.loudnessLufs));
+        o.set("loudnessIn", static_cast<double>(m.loudnessInLufs));
+        ObjectBuilder night;
+        night.set("level", static_cast<double>(m.nightLevelDb));
+        night.set("reference", static_cast<double>(m.nightRefDb));
+        night.set("gain", static_cast<double>(m.nightGainDb));
+        o.set("nightMode", night.get());
+        o.set("hearingMix", static_cast<double>(m.hearingMix));
         return o.get();
+    });
+
+    // nightCurve(referenceDb = -30, fromDb = -80, toDb = 0, points = 81):
+    // {levels, gains}: night mode's gain in dB for a moment at each level,
+    // with the settings as they stand, against a mix at referenceDb.
+    out.def("nightCurve", 4, [](Value, std::span<const Value> a) -> Value {
+        auto* eng = hostEngine();
+        auto* s = eng ? eng->settings() : nullptr;
+        if (!s) return ev::null();
+        const broaudio::OutputConfig c = engine::buildOutputConfig(*s, engine::AudioOutputPolicy{}, broaudio::OutputConfig{});
+        const float ref = static_cast<float>(numArg(a, 0, -30.0));
+        const float lo = static_cast<float>(numArg(a, 1, -80.0)), hi = static_cast<float>(numArg(a, 2, 0.0));
+        const int n = std::clamp(static_cast<int>(numArg(a, 3, 81)), 2, 1024);
+        std::vector<float> lv(static_cast<size_t>(n)), g(static_cast<size_t>(n));
+        for (int i = 0; i < n; ++i) {
+            lv[static_cast<size_t>(i)] = lo + (hi - lo) * static_cast<float>(i) / static_cast<float>(n - 1);
+            g[static_cast<size_t>(i)] = broaudio::OutputStage::nightGainDb(c.night, lv[static_cast<size_t>(i)], ref);
+        }
+        ObjectBuilder o;
+        o.set("levels", numberArray(lv.data(), n));
+        o.set("gains", numberArray(g.data(), n));
+        return o.get();
+    });
+
+    // testTone({freq, level, ear, pulsed}) plays a hearing test's tone over
+    // silence; testTone(null) stops it and the program returns.
+    out.def("testTone", 1, [](Value, std::span<const Value> a) -> Value {
+        auto* eng = hostEngine();
+        broaudio::Engine* ae = eng ? eng->audioEngine() : nullptr;
+        if (!ae) return ev::throwTypeError("bro.audio.output.testTone: no audio device");
+        broaudio::OutputStage::TestTone t;
+        if (!a.empty() && ev::isObject(a[0])) {
+            const Value o = a[0];
+            auto num = [&](const char* k, double d) { Value v = ev::getProperty(o, k); return ev::isNumber(v) ? ev::toDouble(v) : d; };
+            t.on = true;
+            t.freq = static_cast<float>(num("freq", 1000.0));
+            t.levelDb = static_cast<float>(num("level", -40.0));
+            const Value ear = ev::getProperty(o, "ear");
+            const std::string e = ev::isString(ear) ? ev::toUtf8(ear) : "both";
+            t.ear = e == "left" ? -1 : e == "right" ? 1 : 0;
+            const Value p = ev::getProperty(o, "pulsed");
+            t.pulsed = ev::isUndefined(p) ? true : ev::toBool(p);
+        }
+        ae->output().setTestTone(t);
+        return ev::undefined();
     });
 
     // spectrum(where = 'out', bins = 96, minHz = 20, maxHz = 20000): dB per

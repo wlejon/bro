@@ -82,8 +82,10 @@ std::vector<AudioOutputKey> makeKeys()
         {"audio.correction.bands", "[]"},
         {"audio.correction.name", ""},
         {"audio.hearing.on", "false"},
-        {"audio.hearing.left", "[0,0,0,0,0,0]"},
-        {"audio.hearing.right", "[0,0,0,0,0,0]"},
+        {"audio.hearing.left", "[0,0,0,0,0,0,0,0,0]"},
+        {"audio.hearing.right", "[0,0,0,0,0,0,0,0,0]"},
+        {"audio.hearing.strength", "1"},
+        {"audio.hearing.compress", "0"},
         {"audio.stereo.balance", "0"},
         {"audio.stereo.width", "1"},
         {"audio.stereo.mono", "false"},
@@ -91,10 +93,16 @@ std::vector<AudioOutputKey> makeKeys()
         {"audio.crossfeed.on", "false"},
         {"audio.crossfeed.amount", "0.5"},
         {"audio.night.on", "false"},
-        {"audio.night.amount", "0.5"},
+        {"audio.night.compress", "0.5"},
+        {"audio.night.lift", "0.5"},
+        {"audio.night.attack", "10"},
+        {"audio.night.release", "300"},
+        {"audio.night.window", "3"},
         {"audio.leveller.on", "false"},
         {"audio.leveller.target", "-20"},
         {"audio.leveller.maxBoost", "12"},
+        {"audio.leveller.maxCut", "12"},
+        {"audio.leveller.speed", "1"},
         {"audio.output.gain", "0"},
         {"audio.limiter.mode", "instant"},
     };
@@ -136,7 +144,8 @@ struct Reader {
         c.preampDb = std::clamp(num(prefix + ".preamp", 0.0f), -30.0f, 30.0f);
         return c;
     }
-    void six(const std::string& key, float (&out)[OutputConfig::kHearingBands]) const {
+    // One value per audiogram frequency (OutputConfig::kHearingHz).
+    void bands(const std::string& key, float (&out)[OutputConfig::kHearingBands]) const {
         util::JsonValue v;
         for (float& f : out) f = 0.0f;
         if (!util::parseJson(text(key), v) || !v.isArray()) return;
@@ -234,8 +243,10 @@ OutputConfig buildOutputConfig(const Settings& settings, const AudioOutputPolicy
     if (p.eq && shape) c.tone = r.curve("audio.eq");
     if (p.hearing) {
         c.hearing.on = shape && r.flag("audio.hearing.on");
-        r.six("audio.hearing.left", c.hearing.left);
-        r.six("audio.hearing.right", c.hearing.right);
+        r.bands("audio.hearing.left", c.hearing.left);
+        r.bands("audio.hearing.right", c.hearing.right);
+        c.hearing.strength = std::clamp(r.num("audio.hearing.strength", 1.0f), 0.0f, 1.0f);
+        c.hearing.compress = std::clamp(r.num("audio.hearing.compress", 0.0f), 0.0f, 1.0f);
         c.stereo.balance = std::clamp(r.num("audio.stereo.balance", 0.0f), -1.0f, 1.0f);
         c.stereo.mono = r.flag("audio.stereo.mono");
     }
@@ -247,10 +258,16 @@ OutputConfig buildOutputConfig(const Settings& settings, const AudioOutputPolicy
     }
     if (p.dynamics && shape) {
         c.night.on = r.flag("audio.night.on");
-        c.night.amount = std::clamp(r.num("audio.night.amount", 0.5f), 0.0f, 1.0f);
+        c.night.compress = std::clamp(r.num("audio.night.compress", 0.5f), 0.0f, 1.0f);
+        c.night.lift = std::clamp(r.num("audio.night.lift", 0.5f), 0.0f, 1.0f);
+        c.night.attackMs = std::clamp(r.num("audio.night.attack", 10.0f), 1.0f, 200.0f);
+        c.night.releaseMs = std::clamp(r.num("audio.night.release", 300.0f), 20.0f, 3000.0f);
+        c.night.windowS = std::clamp(r.num("audio.night.window", 3.0f), 0.5f, 20.0f);
         c.leveller.on = r.flag("audio.leveller.on");
         c.leveller.targetLufs = std::clamp(r.num("audio.leveller.target", -20.0f), -40.0f, -6.0f);
         c.leveller.maxBoostDb = std::clamp(r.num("audio.leveller.maxBoost", 12.0f), 0.0f, 24.0f);
+        c.leveller.maxCutDb = std::clamp(r.num("audio.leveller.maxCut", 12.0f), 0.0f, 24.0f);
+        c.leveller.speed = std::clamp(r.num("audio.leveller.speed", 1.0f), 0.25f, 4.0f);
     }
     c.outputGainDb = std::clamp(r.num("audio.output.gain", 0.0f), -30.0f, 18.0f);
     c.limiter.mode = r.text("audio.limiter.mode") == "lookahead" ? broaudio::LimiterMode::Lookahead

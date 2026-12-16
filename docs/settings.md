@@ -130,16 +130,22 @@ has the meters, spectra and curve responses the Audio panel draws.
 | `audio.eq.on`, `.preamp`, `.bands` | curve | on, 0, `[]` | The tone equalizer, over the whole output |
 | `audio.correction.on`, `.preamp`, `.bands` | curve | off, 0, `[]` | Headphone or speaker correction, applied first. `audio.correction.name` names it (text) |
 | `audio.hearing.on` | bool | false | Hearing compensation |
-| `audio.hearing.left`, `.right` | number[6] | zeros | Each ear's boost in dB (-12 - +24) at 250, 500, 1000, 2000, 4000 and 8000 Hz |
+| `audio.hearing.left`, `.right` | number[9] | zeros | Each ear's boost in dB (-12 - +24) at 125, 250, 500, 1000, 2000, 3000, 4000, 6000 and 8000 Hz (`bro.audio.output.hearingHz`) |
+| `audio.hearing.strength` | float | 1 | Scales every band (0 - 1) |
+| `audio.hearing.compress` | float | 0 | How much less of the boost loud moments get (0 - 1): all of it below -50 dBFS, and at 1 none at -10 dBFS |
 | `audio.stereo.balance` | float | 0 | -1 (left) - +1 (right) |
 | `audio.stereo.width` | float | 1 | 0 (mono) - 2 (twice as wide) |
 | `audio.stereo.mono` | bool | false | Both ears hear both channels |
 | `audio.stereo.swap` | bool | false | Swaps left and right |
 | `audio.crossfeed.on`, `.amount` | bool, float | off, 0.5 | Headphone crossfeed: each ear hears the other channel's lows, delayed and softened, as from speakers (amount 0 - 1) |
-| `audio.night.on`, `.amount` | bool, float | off, 0.5 | Night mode: loud moments pulled down and quiet ones lifted toward the mix's recent level (amount 0 - 1) |
+| `audio.night.on` | bool | false | Night mode: loud moments pulled down and quiet ones lifted, judged against the mix's own running level |
+| `audio.night.compress`, `.lift` | float | 0.5, 0.5 | How far loud moments come down and quiet ones come up (0 - 1 each; 0 leaves that side alone) |
+| `audio.night.attack`, `.release` | number | 10, 300 | How fast it acts on a loud moment and lets go, in ms (1 - 200, 20 - 3000) |
+| `audio.night.window` | number | 3 | How long it listens to judge the mix's level, in seconds (0.5 - 20) |
 | `audio.leveller.on` | bool | false | Holds the output's loudness near a target, slowly |
 | `audio.leveller.target` | number | -20 | Its target in LUFS (-40 - -6) |
-| `audio.leveller.maxBoost` | number | 12 | The most it lifts, in dB (0 - 24) |
+| `audio.leveller.maxBoost`, `.maxCut` | number | 12, 12 | The most it lifts and lowers, in dB (0 - 24) |
+| `audio.leveller.speed` | float | 1 | 0.25 - 4: at 1 it moves at most 3 dB/s up and 8 dB/s down |
 | `audio.output.gain` | number | 0 | Gain before the limiter, in dB (-30 - +18) |
 | `audio.limiter.mode` | text | `"instant"` | `"instant"` (catches peaks on the sample, no delay) or `"lookahead"` (5 ms of delay, gentler). Whether the limiter runs, its ceiling and release are the app's (`setLimiterEnabled`, ...) |
 
