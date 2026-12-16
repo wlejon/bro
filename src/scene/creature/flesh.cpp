@@ -9,6 +9,9 @@ namespace bro::scene::creature {
 
 namespace {
 
+// The least radius a part is drawn with, in cells.
+constexpr float kThinnest = 0.6f;
+
 // How far (m) a point lies outside a part's surface (negative inside).
 inline float partOff(const FleshPart& s, float x, float y, float z) {
     const float ax = s.a.x, ay = s.a.y, az = s.a.z;
@@ -20,10 +23,20 @@ inline float partOff(const FleshPart& s, float x, float y, float z) {
 
 }  // namespace
 
-bool buildFlesh(const std::vector<FleshPart>& parts, const FleshOptions& o, FleshMesh& out, size_t maxCells) {
+bool buildFlesh(const std::vector<FleshPart>& given, const FleshOptions& o, FleshMesh& out, size_t maxCells) {
     out = FleshMesh{};
-    if (parts.empty() || !(o.cell > 0.0f) || !(o.melt > 0.0f) || !(o.share > 0.0f)) return false;
+    if (given.empty() || !(o.cell > 0.0f) || !(o.melt > 0.0f) || !(o.share > 0.0f)) return false;
     const float cell = o.cell, melt = o.melt, share = o.share;
+    // No part thinner than the grid holds: a shank of less than about a cell
+    // across falls between its corners and comes apart in beads (a coarse
+    // level of detail's legs), so it is drawn that thick instead.
+    std::vector<FleshPart> parts(given);
+    const float thinnest = kThinnest * cell;
+    for (FleshPart& s : parts) {
+        const float w = s.flat > 0.0f ? std::min(1.0f, s.flat) : 1.0f;
+        s.ra = std::max(s.ra, thinnest / w);
+        s.rb = std::max(s.rb, thinnest / w);
+    }
     const float room = 5.0f * melt + 2.0f * cell;
     float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
     std::vector<std::array<float, 6>> box(parts.size());
