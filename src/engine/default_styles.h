@@ -136,7 +136,7 @@ button, input[type="button"], input[type="submit"], input[type="reset"] {
     padding: 1px 6px;
     border: 2px solid #767676;
     border-radius: 3px;
-    background-color: #f0f0f0;
+    background-color: #efefef;
     color: #000;
     text-align: center;
     cursor: pointer;
@@ -184,6 +184,7 @@ select {
     box-sizing: border-box;
     padding: 0;
     border: 1px solid #767676;
+    background-color: #efefef;
 }
 
 /* The native terminal (layout/el_terminal.h): a block of cells in a

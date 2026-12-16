@@ -165,14 +165,23 @@ bool overflowBelongsToViewport(dom::Element* elem);
 // Lengths, radii, collapsed tables
 // ---------------------------------------------------------------------------
 
-// Parse a CSS length value (px, em, %) into pixels. Percentage is relative to ref.
+// Parse a CSS length or percentage value into pixels. Percentage is relative to ref.
 inline float parseLengthPx(const std::string& val, float ref = 0) {
     if (val.empty()) return 0;
     char* end = nullptr;
     float v = std::strtof(val.c_str(), &end);
     if (end == val.c_str()) return 0;
-    if (end && *end == '%') return v * ref / 100.0f;
-    return v; // px or unitless
+    if (!end || *end == '\0') return v;
+    if (*end == '%') return v * ref / 100.0f;
+    std::string_view u(end);
+    if (u == "px" || u == "PX") return v;
+    if (u == "pt" || u == "PT") return v * (96.0f / 72.0f);
+    if (u == "pc" || u == "PC") return v * 16.0f;
+    if (u == "in" || u == "IN") return v * 96.0f;
+    if (u == "cm" || u == "CM") return v * (96.0f / 2.54f);
+    if (u == "mm" || u == "MM") return v * (96.0f / 25.4f);
+    if (u == "q"  || u == "Q")  return v * (96.0f / 101.6f);
+    return v;
 }
 
 // Per-corner border radii for a box of (boxW, boxH), overlap-scaled.

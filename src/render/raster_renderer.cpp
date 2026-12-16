@@ -287,6 +287,11 @@ const RasterRenderer::FontEntry* RasterRenderer::getOrCreateFont(FontRef ref) {
     // quantizes every advance and drifts a run's width away from what the
     // font actually specifies. Browsers position text subpixel; so do we.
     sk_font->setSubpixel(true);
+#if !defined(_WIN32) && !defined(__APPLE__)
+    if (!custom.face) {
+        sk_font->setHinting(SkFontHinting::kSlight);
+    }
+#endif
     if (ref.geometric) applyGeometricOutlines(*sk_font);
     applyFontSynthesis(*sk_font, custom);
     auto [ins, _] = fonts_.emplace(std::move(key),

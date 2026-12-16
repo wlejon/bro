@@ -238,6 +238,9 @@ void CanvasScene::applyFont() {
     // unless the font opts in, which quantizes every advance and drifts a
     // string's measured width away from what the font specifies.
     f.setSubpixel(true);
+#if !defined(_WIN32) && !defined(__APPLE__)
+    f.setHinting(SkFontHinting::kSlight);
+#endif
 
     static constexpr size_t kMaxFontCache = 256;
     if (fontCache_.size() >= kMaxFontCache) fontCache_.clear();

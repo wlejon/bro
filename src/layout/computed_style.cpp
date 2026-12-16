@@ -43,10 +43,8 @@ std::string resolveColorToRgb(const std::string& value) {
     if (value == "currentcolor" || value == "currentColor" || value == "inherit")
         return value;
 
-    auto c = htmlayout::css::parseColor(value);
-    // parseColor returns {0,0,0,0} for unrecognized — if alpha is 0 and input
-    // wasn't "transparent", it likely failed to parse
-    if (c.a == 0 && c.r == 0 && c.g == 0 && c.b == 0 && value != "transparent")
+    htmlayout::css::Color c;
+    if (!htmlayout::css::tryParseColor(value, c))
         return value;
 
     // CSSOM: rgb() when opaque, rgba() with the shortest alpha that

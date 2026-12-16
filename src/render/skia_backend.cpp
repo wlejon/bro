@@ -202,6 +202,15 @@ const SkiaRenderer::FontEntry* SkiaRenderer::getOrCreateFont(FontRef ref) {
     // quantizes every advance and drifts a run's width away from what the
     // font actually specifies. Browsers position text subpixel; so do we.
     sk_font->setSubpixel(true);
+#if !defined(_WIN32) && !defined(__APPLE__)
+    // FreeType's default kNormal executes horizontal TrueType bytecode hinting,
+    // snapping glyph advances to integers even with setSubpixel(true). System
+    // fonts on Linux follow Fontconfig's slight-hinting default, while custom
+    // @font-face web fonts keep Skia's default kNormal to match Blink/Chromium.
+    if (!custom.face) {
+        sk_font->setHinting(SkFontHinting::kSlight);
+    }
+#endif
     if (ref.geometric) applyGeometricOutlines(*sk_font);
     applyFontSynthesis(*sk_font, custom);
 
