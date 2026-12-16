@@ -295,15 +295,32 @@ jobs:
           BRO_RAY_QUERY: 0
         run: ./tests/run_tests.sh
 
+      # Synchronization validation with LunarG's current layer: noble's
+      # vulkan-validationlayers (1.3.275) reports hazards between submissions
+      # that a host wait on the timeline already ordered (15 on the native
+      # tests, against 1 real one under 1.4.363). It runs whether or not the
+      # JS suite above passed; the two are independent.
       - name: Vulkan sync validation (native GPU tests)
-        if: matrix.test && inputs.test && runner.os == 'Linux'
+        if: ${{ !cancelled() && matrix.test && inputs.test && runner.os == 'Linux' }}
         shell: bash
         env:
           BRO_VK_SYNC_VALIDATION: 1
           BRO_TEST_JS: 0
           BRO_TEST_BRONZE: 0
           BRO_TEST_WINDOWED: 0
-        run: ./tests/run_tests.sh bro_vulkan
+          LAYER_SDK: "1.4.363.0"
+          LAYER_SDK_SHA256: 197962f5cbf80baf2775a03336a01cee7c8745686c65aaa70d3f751ade4d7e43
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/vksdk.tar.xz" \
+            "https://sdk.lunarg.com/sdk/download/$LAYER_SDK/linux/vulkansdk-linux-x86_64-$LAYER_SDK.tar.xz"
+          echo "$LAYER_SDK_SHA256  $RUNNER_TEMP/vksdk.tar.xz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/vksdk"
+          tar -xJf "$RUNNER_TEMP/vksdk.tar.xz" -C "$RUNNER_TEMP/vksdk" \
+            "$LAYER_SDK/x86_64/share/vulkan/explicit_layer.d" "$LAYER_SDK/x86_64/lib"
+          sdk="$RUNNER_TEMP/vksdk/$LAYER_SDK/x86_64"
+          export VK_LAYER_PATH="$sdk/share/vulkan/explicit_layer.d"
+          export LD_LIBRARY_PATH="$sdk/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          ./tests/run_tests.sh bro_vulkan
 
       # macOS renders through MoltenVK, which needs a Metal device. The arm64
       # runner is a VM, and whether it exposes one (Apple's paravirtual GPU)

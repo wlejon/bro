@@ -405,6 +405,8 @@ private:
     uint64_t timestampMask_ = 0;
     uint64_t timingFrame_ = 0;            // presents timed so far
     uint64_t timingWritten_[kTimingSlots] = {};   // the present (1-based) a slot holds, 0 none
+    uint64_t timingTicket_[kTimingSlots] = {};    // its submission's ticket, 0 not submitted yet
+    void submittedTiming(uint64_t ticket);
     uint32_t timingSlot_ = 0;             // the slot of the present being recorded
     uint64_t timingNewest_ = 0;
     PresentTiming timing_;

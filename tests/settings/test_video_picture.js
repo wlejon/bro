@@ -76,15 +76,20 @@ const info = bro.video.output.info();
 assert(typeof info.rayTracing === 'boolean' && typeof info.hdr === 'boolean', 'info: ' + JSON.stringify(info));
 
 // The presenter's GPU time: a present costs something, the picture pass
-// nothing while neutral and something while on.
+// nothing while neutral and something while on. Nothing is the GPU's floor
+// between two timestamps written back to back (0.0065 ms on an M-series
+// Mac): a small part of the present, and well under the pass when it runs.
 if (info.gpu) {
     px();
     let t = perf.presentMs();
-    assert(t.total > 0 && t.picture >= 0 && t.picture < 0.005, 'a neutral present, no picture pass: ' + JSON.stringify(t));
+    const neutral = t.picture;
+    assert(t.total > 0 && t.picture >= 0 && t.picture < Math.max(0.005, t.total / 4),
+           'a neutral present, no picture pass: ' + JSON.stringify(t));
     bro.settings.set('graphics.picture.contrast', 1.3);
     px(); px();
     t = perf.presentMs();
-    assert(t.picture > 0 && t.total >= t.picture, 'the picture pass timed: ' + JSON.stringify(t));
+    assert(t.picture > 2 * neutral && t.total >= t.picture, 'the picture pass timed: ' + JSON.stringify(t) +
+           ' (neutral ' + neutral + ')');
     assert(__bro.perf.present > 0, 'and in __bro.perf: ' + __bro.perf.present);
     bro.settings.reset('graphics');
 }
