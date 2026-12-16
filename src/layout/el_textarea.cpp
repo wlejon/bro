@@ -601,14 +601,14 @@ void ElTextarea::getContentSize(float& w, float& h) {
     // same integer column width Chromium uses. Reserve a vertical-scrollbar
     // gutter (~15px) inside the content box, as browsers do for a textarea.
     float charW = renderer_->measureText("0", fr).width;
-    float colW = std::round(charW);
+    float colW = std::ceil(charW);
     // Rows height uses the browser's "normal" line box. Blink (and htmlayout's
     // metrics adapter) rounds the font ascent, descent and leading to integers
     // *independently* before summing — round(ascent)+round(descent)+round(gap)
     // — so a rows="N" textarea is exactly N of those line boxes tall.
     auto lm = render::LineMetrics::from(renderer_->measureText("M", fr));
     float lineH = lineStep_(fr, std::round(lm.ascent) + std::round(lm.descent) + std::round(lm.leading));
-    w = cols() * colW + 15.0f;
+    w = cols() * colW + 16.0f;
     h = rows() * lineH;
 }
 

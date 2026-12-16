@@ -34,6 +34,17 @@ float attrFloat(const dom::Element* el, const char* name, float fallback) {
     return (end == v.c_str() || !std::isfinite(f)) ? fallback : f;
 }
 
+float attrLength(const dom::Element* el, const char* name, float refSize, float fallback) {
+    const std::string& v = attrOf(el, name);
+    if (v.empty()) return fallback;
+    char* end = nullptr;
+    float f = std::strtof(v.c_str(), &end);
+    if (end == v.c_str() || !std::isfinite(f)) return fallback;
+    while (*end && std::isspace(static_cast<unsigned char>(*end))) ++end;
+    if (*end == '%' && refSize > 0.0f) return f * 0.01f * refSize;
+    return f;
+}
+
 std::vector<float> parseNumberList(const std::string& s) {
     std::vector<float> out;
     const char* p = s.c_str();
@@ -161,7 +172,7 @@ const dom::Element* findById(const dom::Element* root, const std::string& id) {
     return nullptr;
 }
 
-std::string shapeToPathData(const dom::Element* el) {
+std::string shapeToPathData(const dom::Element* el, float vpW, float vpH) {
     std::string tag = lower(el->tagName());
     char buf[512];
 
@@ -169,10 +180,10 @@ std::string shapeToPathData(const dom::Element* el) {
         return attrOf(el, "d");
     }
     if (tag == "rect") {
-        float w = attrFloat(el, "width", -1.0f), h = attrFloat(el, "height", -1.0f);
+        float w = attrLength(el, "width", vpW, -1.0f), h = attrLength(el, "height", vpH, -1.0f);
         if (w <= 0 || h <= 0) return "";
-        float x = attrFloat(el, "x"), y = attrFloat(el, "y");
-        float rx = attrFloat(el, "rx", -1.0f), ry = attrFloat(el, "ry", -1.0f);
+        float x = attrLength(el, "x", vpW), y = attrLength(el, "y", vpH);
+        float rx = attrLength(el, "rx", vpW, -1.0f), ry = attrLength(el, "ry", vpH, -1.0f);
         if (rx < 0 && ry < 0) { rx = ry = 0; }
         else if (rx < 0) rx = ry;
         else if (ry < 0) ry = rx;
@@ -195,9 +206,10 @@ std::string shapeToPathData(const dom::Element* el) {
         return buf;
     }
     if (tag == "circle") {
-        float r = attrFloat(el, "r", -1.0f);
+        float vpDiag = (vpW > 0.0f && vpH > 0.0f) ? (std::hypot(vpW, vpH) * 0.70710678f) : 0.0f;
+        float r = attrLength(el, "r", vpDiag, -1.0f);
         if (r <= 0) return "";
-        float cx = attrFloat(el, "cx"), cy = attrFloat(el, "cy");
+        float cx = attrLength(el, "cx", vpW), cy = attrLength(el, "cy", vpH);
         // SVG-2 canonical circle path: start at (cx+r, cy) and sweep clockwise
         // through four quarter arcs, matching Blink/Skia addOval so that
         // stroke-dasharray phases align with Chromium.
@@ -211,11 +223,11 @@ std::string shapeToPathData(const dom::Element* el) {
         return buf;
     }
     if (tag == "ellipse") {
-        float rx = attrFloat(el, "rx", -1.0f), ry = attrFloat(el, "ry", -1.0f);
+        float rx = attrLength(el, "rx", vpW, -1.0f), ry = attrLength(el, "ry", vpH, -1.0f);
         if (rx < 0) rx = ry;
         if (ry < 0) ry = rx;
         if (rx <= 0 || ry <= 0) return "";
-        float cx = attrFloat(el, "cx"), cy = attrFloat(el, "cy");
+        float cx = attrLength(el, "cx", vpW), cy = attrLength(el, "cy", vpH);
         std::snprintf(buf, sizeof(buf),
             "M%g %gA%g %g 0 0 1 %g %gA%g %g 0 0 1 %g %gA%g %g 0 0 1 %g %gA%g %g 0 0 1 %g %gZ",
             cx + rx, cy,
@@ -226,8 +238,8 @@ std::string shapeToPathData(const dom::Element* el) {
         return buf;
     }
     if (tag == "line") {
-        float x1 = attrFloat(el, "x1"), y1 = attrFloat(el, "y1");
-        float x2 = attrFloat(el, "x2"), y2 = attrFloat(el, "y2");
+        float x1 = attrLength(el, "x1", vpW), y1 = attrLength(el, "y1", vpH);
+        float x2 = attrLength(el, "x2", vpW), y2 = attrLength(el, "y2", vpH);
         std::snprintf(buf, sizeof(buf), "M%g %gL%g %g", x1, y1, x2, y2);
         return buf;
     }

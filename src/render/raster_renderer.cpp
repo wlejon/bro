@@ -586,20 +586,20 @@ void RasterRenderer::setClipPolygon(std::span<const render::PointF> points) {
 
 void RasterRenderer::fillLinearGradient(float x, float y, float w, float h,
                                          float startX, float startY, float endX, float endY,
-                                         std::span<const ColorStop> stops) {
-    paintLinearGradient(canvas_, x, y, w, h, startX, startY, endX, endY, stops);
+                                         std::span<const ColorStop> stops, bool repeat) {
+    paintLinearGradient(canvas_, x, y, w, h, startX, startY, endX, endY, stops, repeat);
 }
 
 void RasterRenderer::fillRadialGradient(float x, float y, float w, float h,
                                          float cx, float cy, float rx, float ry,
-                                         std::span<const ColorStop> stops) {
-    paintRadialGradient(canvas_, x, y, w, h, cx, cy, rx, ry, stops);
+                                         std::span<const ColorStop> stops, bool repeat) {
+    paintRadialGradient(canvas_, x, y, w, h, cx, cy, rx, ry, stops, repeat);
 }
 
 void RasterRenderer::fillConicGradient(float x, float y, float w, float h,
                                         float cx, float cy, float angleDeg,
-                                        std::span<const ColorStop> stops) {
-    paintConicGradient(canvas_, x, y, w, h, cx, cy, angleDeg, stops);
+                                        std::span<const ColorStop> stops, bool repeat) {
+    paintConicGradient(canvas_, x, y, w, h, cx, cy, angleDeg, stops, repeat);
 }
 
 void RasterRenderer::drawSvgPath(std::string_view d, PathFillRule rule,

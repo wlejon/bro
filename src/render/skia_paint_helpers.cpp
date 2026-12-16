@@ -127,10 +127,30 @@ SkColor colorToSkColor(bromath::Color c) {
 
 void paintLinearGradient(SkCanvas* canvas, float x, float y, float w, float h,
                          float startX, float startY, float endX, float endY,
-                         std::span<const ColorStop> stops) {
+                         std::span<const ColorStop> stops, bool repeat) {
     if (!canvas || stops.empty()) return;
     SkPoint pts[2] = {{startX, startY}, {endX, endY}};
-    auto shader = SkShaders::LinearGradient(pts, SkGradient(buildGradColors(stops), kCSSGradInterp));
+    SkTileMode tm = SkTileMode::kClamp;
+    std::vector<ColorStop> remapped;
+    std::span<const ColorStop> useStops = stops;
+    if (repeat && stops.size() >= 2) {
+        const float first = stops.front().offset;
+        const float last = stops.back().offset;
+        const float period = last - first;
+        if (period > 1e-5f) {
+            const float dx = endX - startX;
+            const float dy = endY - startY;
+            pts[0] = {startX + first * dx, startY + first * dy};
+            pts[1] = {startX + last * dx, startY + last * dy};
+            remapped.reserve(stops.size());
+            for (const auto& s : stops) {
+                remapped.push_back({std::clamp((s.offset - first) / period, 0.0f, 1.0f), s.color});
+            }
+            useStops = remapped;
+            tm = SkTileMode::kRepeat;
+        }
+    }
+    auto shader = SkShaders::LinearGradient(pts, SkGradient(buildGradColors(useStops, tm), kCSSGradInterp));
     SkPaint paint;
     paint.setShader(shader);
     paint.setStyle(SkPaint::kFill_Style);
@@ -142,8 +162,41 @@ void paintLinearGradient(SkCanvas* canvas, float x, float y, float w, float h,
 
 void paintRadialGradient(SkCanvas* canvas, float x, float y, float w, float h,
                          float cx, float cy, float rx, float ry,
-                         std::span<const ColorStop> stops) {
+                         std::span<const ColorStop> stops, bool repeat) {
     if (!canvas || stops.empty()) return;
+    SkTileMode tm = SkTileMode::kClamp;
+    std::vector<ColorStop> remapped;
+    std::span<const ColorStop> useStops = stops;
+    float firstFrac = 0.0f;
+    float lastFrac = 1.0f;
+    bool useConical = false;
+    if (repeat && stops.size() >= 2) {
+        const float first = stops.front().offset;
+        const float last = stops.back().offset;
+        const float period = last - first;
+        if (period > 1e-5f) {
+            remapped.reserve(stops.size());
+            for (const auto& s : stops) {
+                remapped.push_back({std::clamp((s.offset - first) / period, 0.0f, 1.0f), s.color});
+            }
+            useStops = remapped;
+            tm = SkTileMode::kRepeat;
+            firstFrac = std::max(0.0f, first);
+            lastFrac = std::max(firstFrac + 1e-5f, last);
+            useConical = firstFrac > 1e-5f;
+        }
+    }
+    auto makeShader = [&](float radius) {
+        float rEnd = std::max(0.001f, radius * lastFrac);
+        if (useConical) {
+            float rStart = std::max(0.0f, radius * firstFrac);
+            return SkShaders::TwoPointConicalGradient(
+                {cx, cy}, rStart, {cx, cy}, rEnd,
+                SkGradient(buildGradColors(useStops, tm), kCSSGradInterp));
+        }
+        return SkShaders::RadialGradient({cx, cy}, rEnd,
+                                         SkGradient(buildGradColors(useStops, tm), kCSSGradInterp));
+    };
     float r = std::max(rx, ry);
     if (r < 0.001f) r = 0.001f;
     SkPaint paint;
@@ -157,13 +210,13 @@ void paintRadialGradient(SkCanvas* canvas, float x, float y, float w, float h,
         canvas->translate(cx, cy);
         canvas->scale(1.0f, ry / rx);
         canvas->translate(-cx, -cy);
-        paint.setShader(SkShaders::RadialGradient({cx, cy}, rx, SkGradient(buildGradColors(stops), kCSSGradInterp)));
+        paint.setShader(makeShader(rx));
         const float invS = rx / ry;
         const float pyTop = cy + (y - cy) * invS;
         const float pyBottom = cy + ((y + h) - cy) * invS;
         canvas->drawRect(SkRect::MakeLTRB(x, pyTop, x + w, pyBottom), paint);
     } else {
-        paint.setShader(SkShaders::RadialGradient({cx, cy}, r, SkGradient(buildGradColors(stops), kCSSGradInterp)));
+        paint.setShader(makeShader(r));
         canvas->drawRect(SkRect::MakeXYWH(x, y, w, h), paint);
     }
     canvas->restore();
@@ -171,13 +224,33 @@ void paintRadialGradient(SkCanvas* canvas, float x, float y, float w, float h,
 
 void paintConicGradient(SkCanvas* canvas, float x, float y, float w, float h,
                         float cx, float cy, float angleDeg,
-                        std::span<const ColorStop> stops) {
+                        std::span<const ColorStop> stops, bool repeat) {
     if (!canvas || stops.empty()) return;
     // Full [0, 360] sweep rotated by -90 deg (12 o'clock) + CSS "from" angle
     // so the [270, 360) arc isn't clamped to the last stop.
+    float startDeg = 0.0f;
+    float endDeg = 360.0f;
+    SkTileMode tm = SkTileMode::kClamp;
+    std::vector<ColorStop> remapped;
+    std::span<const ColorStop> useStops = stops;
+    if (repeat && stops.size() >= 2) {
+        const float first = stops.front().offset;
+        const float last = stops.back().offset;
+        const float period = last - first;
+        if (period > 1e-5f) {
+            startDeg = first * 360.0f;
+            endDeg = last * 360.0f;
+            remapped.reserve(stops.size());
+            for (const auto& s : stops) {
+                remapped.push_back({std::clamp((s.offset - first) / period, 0.0f, 1.0f), s.color});
+            }
+            useStops = remapped;
+            tm = SkTileMode::kRepeat;
+        }
+    }
     SkMatrix lm = SkMatrix::RotateDeg(angleDeg - 90.0f, {cx, cy});
-    auto shader = SkShaders::SweepGradient({cx, cy}, 0.0f, 360.0f,
-                                           SkGradient(buildGradColors(stops), kCSSGradInterp), &lm);
+    auto shader = SkShaders::SweepGradient({cx, cy}, startDeg, endDeg,
+                                           SkGradient(buildGradColors(useStops, tm), kCSSGradInterp), &lm);
     SkPaint paint;
     paint.setShader(shader);
     paint.setStyle(SkPaint::kFill_Style);

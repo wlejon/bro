@@ -11,20 +11,20 @@ namespace bro::render {
 
 void SkiaRenderer::fillLinearGradient(float x, float y, float w, float h,
                                       float startX, float startY, float endX, float endY,
-                                      std::span<const ColorStop> stops) {
-    paintLinearGradient(canvas_, x, y, w, h, startX, startY, endX, endY, stops);
+                                      std::span<const ColorStop> stops, bool repeat) {
+    paintLinearGradient(canvas_, x, y, w, h, startX, startY, endX, endY, stops, repeat);
 }
 
 void SkiaRenderer::fillRadialGradient(float x, float y, float w, float h,
                                       float cx, float cy, float rx, float ry,
-                                      std::span<const ColorStop> stops) {
-    paintRadialGradient(canvas_, x, y, w, h, cx, cy, rx, ry, stops);
+                                      std::span<const ColorStop> stops, bool repeat) {
+    paintRadialGradient(canvas_, x, y, w, h, cx, cy, rx, ry, stops, repeat);
 }
 
 void SkiaRenderer::fillConicGradient(float x, float y, float w, float h,
                                      float cx, float cy, float angleDeg,
-                                     std::span<const ColorStop> stops) {
-    paintConicGradient(canvas_, x, y, w, h, cx, cy, angleDeg, stops);
+                                     std::span<const ColorStop> stops, bool repeat) {
+    paintConicGradient(canvas_, x, y, w, h, cx, cy, angleDeg, stops, repeat);
 }
 
 void SkiaRenderer::drawSvgPath(std::string_view d, PathFillRule rule,

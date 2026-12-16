@@ -438,15 +438,17 @@ void RecordingRenderer::setClipPolygon(std::span<const PointF> points) {
 void RecordingRenderer::fillLinearGradient(float x, float y, float w, float h,
                                            float startX, float startY,
                                            float endX, float endY,
-                                           std::span<const ColorStop> stops) {
+                                           std::span<const ColorStop> stops,
+                                           bool repeat) {
     if (!buffer_) {
         measureRenderer_->fillLinearGradient(x, y, w, h, startX, startY,
-                                             endX, endY, stops);
+                                             endX, endY, stops, repeat);
         return;
     }
     Cmd_FillLinearGradient cmd{};
     cmd.x = x; cmd.y = y; cmd.w = w; cmd.h = h;
     cmd.startX = startX; cmd.startY = startY; cmd.endX = endX; cmd.endY = endY;
+    cmd.repeat = repeat ? 1u : 0u;
     auto [off, count] = buffer_->pushSpan(stops);
     cmd.stopsOffset = off;
     cmd.stopsLen = count;
@@ -455,14 +457,16 @@ void RecordingRenderer::fillLinearGradient(float x, float y, float w, float h,
 
 void RecordingRenderer::fillRadialGradient(float x, float y, float w, float h,
                                            float cx, float cy, float rx, float ry,
-                                           std::span<const ColorStop> stops) {
+                                           std::span<const ColorStop> stops,
+                                           bool repeat) {
     if (!buffer_) {
-        measureRenderer_->fillRadialGradient(x, y, w, h, cx, cy, rx, ry, stops);
+        measureRenderer_->fillRadialGradient(x, y, w, h, cx, cy, rx, ry, stops, repeat);
         return;
     }
     Cmd_FillRadialGradient cmd{};
     cmd.x = x; cmd.y = y; cmd.w = w; cmd.h = h;
     cmd.cx = cx; cmd.cy = cy; cmd.rx = rx; cmd.ry = ry;
+    cmd.repeat = repeat ? 1u : 0u;
     auto [off, count] = buffer_->pushSpan(stops);
     cmd.stopsOffset = off;
     cmd.stopsLen = count;
@@ -471,14 +475,16 @@ void RecordingRenderer::fillRadialGradient(float x, float y, float w, float h,
 
 void RecordingRenderer::fillConicGradient(float x, float y, float w, float h,
                                           float cx, float cy, float angleDeg,
-                                          std::span<const ColorStop> stops) {
+                                          std::span<const ColorStop> stops,
+                                          bool repeat) {
     if (!buffer_) {
-        measureRenderer_->fillConicGradient(x, y, w, h, cx, cy, angleDeg, stops);
+        measureRenderer_->fillConicGradient(x, y, w, h, cx, cy, angleDeg, stops, repeat);
         return;
     }
     Cmd_FillConicGradient cmd{};
     cmd.x = x; cmd.y = y; cmd.w = w; cmd.h = h;
     cmd.cx = cx; cmd.cy = cy; cmd.angleDeg = angleDeg;
+    cmd.repeat = repeat ? 1u : 0u;
     auto [off, count] = buffer_->pushSpan(stops);
     cmd.stopsOffset = off;
     cmd.stopsLen = count;

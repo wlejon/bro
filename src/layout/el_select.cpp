@@ -114,7 +114,7 @@ void ElSelect::getContentSize(float& w, float& h) {
             maxW = std::max(maxW, tm.width);
         }
     }
-    w = maxW + 20; // widest option label + dropdown-arrow area
+    w = std::ceil(maxW) + 20.0f; // widest option label + dropdown-arrow area
     // Closed-select content height: one "normal" line box (per-component
     // rounded ascent+descent+leading, as Blink/htmlayout compute it) plus the
     // 1px the browser reserves for the control's inner frame — border-box then

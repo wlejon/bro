@@ -12,15 +12,21 @@
 
 namespace bro::layout {
 
-// Return true if `elem` is a table-cell whose enclosing table has
-// `border-collapse: collapse`. In that case, borders are painted centered on
-// the cell's border-box edge so adjacent cells share a single grid line.
-static bool isCellInCollapsedTable(dom::Element* elem) {
+// Return true if `elem` is a table interior part (cell/row/row-group/col/col-group)
+// whose enclosing table has `border-collapse: collapse`. In that case, its borders
+// participate in CSS 2.1 §17.6.2.1 grid resolution at the table level rather than
+// painting per-element.
+static bool isPartOfCollapsedTable(dom::Element* elem) {
     if (!elem) return false;
     auto& cs = elem->computedStyle();
     auto dIt = cs.find("display");
-    if (dIt == cs.end() || dIt->second != "table-cell") return false;
-    // Walk up looking for the enclosing table.
+    if (dIt == cs.end()) return false;
+    const std::string& d = dIt->second;
+    if (d != "table-cell" && d != "table-row" &&
+        d != "table-row-group" && d != "table-header-group" && d != "table-footer-group" &&
+        d != "table-column" && d != "table-column-group") {
+        return false;
+    }
     auto* p = elem->layoutParent();
     while (p) {
         auto& ps = p->computedStyle();
@@ -35,23 +41,338 @@ static bool isCellInCollapsedTable(dom::Element* elem) {
     return false;
 }
 
-// Find the enclosing collapsed-mode table for a cell. Returns nullptr if not
-// in a collapsed table.
-static dom::Element* enclosingCollapsedTable(dom::Element* elem) {
-    if (!elem) return nullptr;
-    auto* p = elem->layoutParent();
-    while (p) {
-        auto& ps = p->computedStyle();
-        auto pdIt = ps.find("display");
-        const std::string& pd = (pdIt != ps.end()) ? pdIt->second : std::string{};
-        if (pd == "table" || pd == "inline-table") {
-            auto bcIt = ps.find("border-collapse");
-            if (bcIt != ps.end() && bcIt->second == "collapse") return p;
-            return nullptr;
-        }
-        p = p->layoutParent();
+namespace {
+
+struct CollapsedEdge {
+    float width = 0.0f;
+    std::string style = "none";
+    bromath::Color color{};
+    int styleRank = 0;
+    int specificity = 0; // cell=6, row=5, rowgroup=4, col=3, colgroup=2, table=1
+    bool hidden = false;
+};
+
+int collapsedStyleRank(const std::string& st) {
+    if (st == "double") return 8;
+    if (st == "solid")  return 7;
+    if (st == "dashed") return 6;
+    if (st == "dotted") return 5;
+    if (st == "ridge")  return 4;
+    if (st == "outset") return 3;
+    if (st == "groove") return 2;
+    if (st == "inset")  return 1;
+    return 0;
+}
+
+CollapsedEdge readCollapsedSide(const dom::Element* elem, int side, int specificity) {
+    static const char* kWidthProps[4] = {"border-top-width", "border-right-width",
+                                         "border-bottom-width", "border-left-width"};
+    static const char* kStyleProps[4] = {"border-top-style", "border-right-style",
+                                         "border-bottom-style", "border-left-style"};
+    static const char* kColorProps[4] = {"border-top-color", "border-right-color",
+                                         "border-bottom-color", "border-left-color"};
+    CollapsedEdge e;
+    e.specificity = specificity;
+    if (!elem) return e;
+    const auto& s = elem->computedStyle();
+    auto stIt = s.find(kStyleProps[side]);
+    if (stIt == s.end() || stIt->second.empty() || stIt->second == "none") return e;
+    e.style = stIt->second;
+    if (e.style == "hidden") {
+        e.hidden = true;
+        return e;
     }
-    return nullptr;
+    e.styleRank = collapsedStyleRank(e.style);
+    if (e.styleRank == 0) return e;
+
+    float wpx = 3.0f; // CSS medium default
+    auto wIt = s.find(kWidthProps[side]);
+    if (wIt != s.end() && !wIt->second.empty()) {
+        const std::string& wv = wIt->second;
+        if (wv == "thin") wpx = 1.0f;
+        else if (wv == "medium") wpx = 3.0f;
+        else if (wv == "thick") wpx = 5.0f;
+        else wpx = styleLengthPx(s, kWidthProps[side]);
+    }
+    if (wpx <= 0.0f) {
+        e.style = "none";
+        e.styleRank = 0;
+        return e;
+    }
+    e.width = wpx;
+    e.color = cfromColor8({0, 0, 0, 255});
+    auto cIt = s.find(kColorProps[side]);
+    if (cIt == s.end() || cIt->second.empty() ||
+        cIt->second == "currentcolor" || cIt->second == "currentColor") {
+        auto fgIt = s.find("color");
+        if (fgIt != s.end()) DrawTraversal::tryParseColor(fgIt->second, e.color);
+    } else {
+        DrawTraversal::tryParseColor(cIt->second, e.color);
+    }
+    return e;
+}
+
+// CSS 2.1 §17.6.2.1 border conflict resolution: true iff `cand` beats `cur`.
+bool collapsedEdgeBeats(const CollapsedEdge& cand, const CollapsedEdge& cur) {
+    if (cur.hidden) return false;
+    if (cand.hidden) return true;
+    if (cand.width <= 0.0f) return false;
+    if (cur.width <= 0.0f) return true;
+    if (std::abs(cand.width - cur.width) > 0.01f) return cand.width > cur.width;
+    if (cand.styleRank != cur.styleRank) return cand.styleRank > cur.styleRank;
+    if (cand.specificity != cur.specificity) return cand.specificity > cur.specificity;
+    return false; // tie keeps earlier-submitted (top/left in LTR)
+}
+
+void mergeCollapsedEdge(CollapsedEdge& dst, const CollapsedEdge& cand) {
+    if (collapsedEdgeBeats(cand, dst)) dst = cand;
+}
+
+size_t snapGridCoord(const std::vector<float>& coords, float v) {
+    size_t best = 0;
+    float bestDist = std::abs(coords[0] - v);
+    for (size_t i = 1; i < coords.size(); ++i) {
+        float d = std::abs(coords[i] - v);
+        if (d < bestDist) { bestDist = d; best = i; }
+    }
+    return best;
+}
+
+} // namespace
+
+void DrawTraversal::drawCollapsedTableBorders(dom::Element* table, float tableContentX, float tableContentY) {
+    if (!table) return;
+    struct PlacedBox {
+        dom::Element* elem = nullptr;
+        float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        int specificity = 0;
+    };
+    std::vector<PlacedBox> cells, rows, rowGroups, cols, colGroups;
+
+    auto displayOf = [](const dom::Element* el) -> std::string {
+        auto& cs = el->computedStyle();
+        auto it = cs.find("display");
+        return (it != cs.end()) ? it->second : std::string{};
+    };
+
+    auto collect = [&](auto&& self, dom::Element* parent, float ox, float oy) -> void {
+        for (auto* child : parent->composedChildNodes()) {
+            if (!child || child->nodeType() != dom::NodeType::Element) continue;
+            auto* el = static_cast<dom::Element*>(child);
+            const std::string d = displayOf(el);
+            if (d == "none" || d == "table-caption") continue;
+            if (d == "table" || d == "inline-table") continue; // nested table paints its own borders
+            const auto& lb = el->layoutBox();
+            float ex0 = ox + lb.contentRect.x - lb.padding.left - lb.border.left;
+            float ey0 = oy + lb.contentRect.y - lb.padding.top - lb.border.top;
+            float ex1 = ex0 + lb.fullWidth();
+            float ey1 = ey0 + lb.fullHeight();
+            float childOx = ox + lb.contentRect.x;
+            float childOy = oy + lb.contentRect.y;
+
+            if (d == "table-cell") {
+                if (lb.fullWidth() > 0.0f && lb.fullHeight() > 0.0f)
+                    cells.push_back({el, ex0, ey0, ex1, ey1, 6});
+                continue; // do not descend into cell contents
+            }
+            if (d == "table-row") {
+                if (lb.fullWidth() > 0.0f && lb.fullHeight() > 0.0f)
+                    rows.push_back({el, ex0, ey0, ex1, ey1, 5});
+                self(self, el, childOx, childOy);
+            } else if (d == "table-row-group" || d == "table-header-group" || d == "table-footer-group") {
+                if (lb.fullWidth() > 0.0f && lb.fullHeight() > 0.0f)
+                    rowGroups.push_back({el, ex0, ey0, ex1, ey1, 4});
+                self(self, el, childOx, childOy);
+            } else if (d == "table-column") {
+                if (lb.fullWidth() > 0.0f && lb.fullHeight() > 0.0f)
+                    cols.push_back({el, ex0, ey0, ex1, ey1, 3});
+            } else if (d == "table-column-group") {
+                if (lb.fullWidth() > 0.0f && lb.fullHeight() > 0.0f)
+                    colGroups.push_back({el, ex0, ey0, ex1, ey1, 2});
+                self(self, el, childOx, childOy);
+            }
+        }
+    };
+    collect(collect, table, tableContentX, tableContentY);
+    if (cells.empty()) return;
+
+    std::vector<float> xs, ys;
+    xs.reserve(cells.size() * 2);
+    ys.reserve(cells.size() * 2);
+    for (const auto& c : cells) {
+        xs.push_back(c.x0); xs.push_back(c.x1);
+        ys.push_back(c.y0); ys.push_back(c.y1);
+    }
+    auto dedup = [](std::vector<float>& v) {
+        std::sort(v.begin(), v.end());
+        std::vector<float> out;
+        for (float val : v) {
+            if (out.empty() || std::abs(val - out.back()) > 0.35f) out.push_back(val);
+        }
+        v.swap(out);
+    };
+    dedup(xs);
+    dedup(ys);
+    if (xs.size() < 2 || ys.size() < 2) return;
+    const size_t nCols = xs.size() - 1;
+    const size_t nRows = ys.size() - 1;
+
+    std::vector<CollapsedEdge> hEdges((nRows + 1) * nCols);
+    std::vector<CollapsedEdge> vEdges(nRows * (nCols + 1));
+    auto hAt = [&](size_t r, size_t c) -> CollapsedEdge& { return hEdges[r * nCols + c]; };
+    auto vAt = [&](size_t r, size_t c) -> CollapsedEdge& { return vEdges[r * (nCols + 1) + c]; };
+
+    // Sort cells visually top-to-bottom, left-to-right so ties keep top/left cell.
+    std::sort(cells.begin(), cells.end(), [](const PlacedBox& a, const PlacedBox& b) {
+        if (std::abs(a.y0 - b.y0) > 0.35f) return a.y0 < b.y0;
+        return a.x0 < b.x0;
+    });
+
+    auto applyBox = [&](const PlacedBox& pb) {
+        size_t c0 = snapGridCoord(xs, pb.x0);
+        size_t c1 = snapGridCoord(xs, pb.x1);
+        size_t r0 = snapGridCoord(ys, pb.y0);
+        size_t r1 = snapGridCoord(ys, pb.y1);
+        if (c1 <= c0 || r1 <= r0) return;
+        CollapsedEdge topE = readCollapsedSide(pb.elem, 0, pb.specificity);
+        CollapsedEdge rightE = readCollapsedSide(pb.elem, 1, pb.specificity);
+        CollapsedEdge botE = readCollapsedSide(pb.elem, 2, pb.specificity);
+        CollapsedEdge leftE = readCollapsedSide(pb.elem, 3, pb.specificity);
+        for (size_t c = c0; c < c1; ++c) {
+            mergeCollapsedEdge(hAt(r0, c), topE);
+            mergeCollapsedEdge(hAt(r1, c), botE);
+        }
+        for (size_t r = r0; r < r1; ++r) {
+            mergeCollapsedEdge(vAt(r, c0), leftE);
+            mergeCollapsedEdge(vAt(r, c1), rightE);
+        }
+    };
+
+    for (const auto& c : cells) applyBox(c);
+    for (const auto& r : rows) applyBox(r);
+    for (const auto& rg : rowGroups) applyBox(rg);
+    for (const auto& col : cols) applyBox(col);
+    for (const auto& cg : colGroups) applyBox(cg);
+
+    // Table outer border (specificity = 1).
+    {
+        CollapsedEdge tTop = readCollapsedSide(table, 0, 1);
+        CollapsedEdge tRight = readCollapsedSide(table, 1, 1);
+        CollapsedEdge tBot = readCollapsedSide(table, 2, 1);
+        CollapsedEdge tLeft = readCollapsedSide(table, 3, 1);
+        for (size_t c = 0; c < nCols; ++c) {
+            mergeCollapsedEdge(hAt(0, c), tTop);
+            mergeCollapsedEdge(hAt(nRows, c), tBot);
+        }
+        for (size_t r = 0; r < nRows; ++r) {
+            mergeCollapsedEdge(vAt(r, 0), tLeft);
+            mergeCollapsedEdge(vAt(r, nCols), tRight);
+        }
+    }
+
+    struct SegDraw {
+        bool horizontal;
+        size_t r, c;
+        CollapsedEdge edge;
+    };
+    std::vector<SegDraw> segs;
+    segs.reserve(hEdges.size() + vEdges.size());
+    for (size_t r = 0; r <= nRows; ++r) {
+        for (size_t c = 0; c < nCols; ++c) {
+            const auto& e = hAt(r, c);
+            if (!e.hidden && e.width > 0.0f) segs.push_back({true, r, c, e});
+        }
+    }
+    for (size_t r = 0; r < nRows; ++r) {
+        for (size_t c = 0; c <= nCols; ++c) {
+            const auto& e = vAt(r, c);
+            if (!e.hidden && e.width > 0.0f) segs.push_back({false, r, c, e});
+        }
+    }
+    // Paint lower-priority segments first so higher-priority borders cleanly
+    // win corner and T-junction pixels.
+    std::stable_sort(segs.begin(), segs.end(), [](const SegDraw& a, const SegDraw& b) {
+        if (std::abs(a.edge.width - b.edge.width) > 0.01f) return a.edge.width < b.edge.width;
+        if (a.edge.styleRank != b.edge.styleRank) return a.edge.styleRank < b.edge.styleRank;
+        return a.edge.specificity < b.edge.specificity;
+    });
+
+    auto perpVert = [&](size_t r, size_t c) -> CollapsedEdge {
+        CollapsedEdge best;
+        if (r > 0) mergeCollapsedEdge(best, vAt(r - 1, c));
+        if (r < nRows) mergeCollapsedEdge(best, vAt(r, c));
+        return best;
+    };
+    auto perpHoriz = [&](size_t r, size_t c) -> CollapsedEdge {
+        CollapsedEdge best;
+        if (c > 0) mergeCollapsedEdge(best, hAt(r, c - 1));
+        if (c < nCols) mergeCollapsedEdge(best, hAt(r, c));
+        return best;
+    };
+
+    auto paintSeg = [&](const SegDraw& s) {
+        const auto& e = s.edge;
+        const float w0 = e.width;
+        float sx = 0, sy = 0, sw = 0, sh = 0;
+        if (s.horizontal) {
+            CollapsedEdge pL = perpVert(s.r, s.c);
+            CollapsedEdge pR = perpVert(s.r, s.c + 1);
+            float extL = (pL.width > 0.0f && pL.style == "double" && collapsedEdgeBeats(pL, e))
+                             ? -pL.width * 0.5f
+                             : pL.width * 0.5f;
+            float extR = (pR.width > 0.0f && pR.style == "double" && collapsedEdgeBeats(pR, e))
+                             ? -pR.width * 0.5f
+                             : pR.width * 0.5f;
+            sx = xs[s.c] - extL;
+            sw = (xs[s.c + 1] + extR) - sx;
+            sy = ys[s.r] - w0 * 0.5f;
+            sh = w0;
+        } else {
+            CollapsedEdge pT = perpHoriz(s.r, s.c);
+            CollapsedEdge pB = perpHoriz(s.r + 1, s.c);
+            float extT = (pT.width > 0.0f && pT.style == "double" && collapsedEdgeBeats(pT, e))
+                             ? -pT.width * 0.5f
+                             : pT.width * 0.5f;
+            float extB = (pB.width > 0.0f && pB.style == "double" && collapsedEdgeBeats(pB, e))
+                             ? -pB.width * 0.5f
+                             : pB.width * 0.5f;
+            sx = xs[s.c] - w0 * 0.5f;
+            sw = w0;
+            sy = ys[s.r] - extT;
+            sh = (ys[s.r + 1] + extB) - sy;
+        }
+        if (sw <= 0.0f || sh <= 0.0f) return;
+
+        if (e.style == "double" && w0 >= 3.0f) {
+            float t = std::max(1.0f, std::floor(w0 / 3.0f));
+            if (s.horizontal) {
+                renderer_->fillRect(sx, sy, sw, t, e.color);
+                renderer_->fillRect(sx, sy + sh - t, sw, t, e.color);
+            } else {
+                renderer_->fillRect(sx, sy, t, sh, e.color);
+                renderer_->fillRect(sx + sw - t, sy, t, sh, e.color);
+            }
+            return;
+        }
+        if (e.style == "dashed" || e.style == "dotted") {
+            float dashLen = (e.style == "dotted") ? std::max(1.0f, w0) : std::max(2.0f, w0 * 3.0f);
+            float gapLen = (e.style == "dotted") ? std::max(1.0f, w0) : std::max(2.0f, w0 * 2.0f);
+            float step = dashLen + gapLen;
+            if (s.horizontal) {
+                for (float p = sx; p < sx + sw; p += step) {
+                    renderer_->fillRect(p, sy, std::min(dashLen, sx + sw - p), sh, e.color);
+                }
+            } else {
+                for (float p = sy; p < sy + sh; p += step) {
+                    renderer_->fillRect(sx, p, sw, std::min(dashLen, sy + sh - p), e.color);
+                }
+            }
+            return;
+        }
+        renderer_->fillRect(sx, sy, sw, sh, e.color);
+    };
+
+    for (const auto& s : segs) paintSeg(s);
 }
 
 float DrawTraversal::fieldsetTopShift(dom::Element* elem, float x, float y,
@@ -89,103 +410,11 @@ void DrawTraversal::drawBorders(const PaintBox& pb, float x, float y, float w, f
     bool rounded = !radii.isZero();
 
     // --- border-collapse: collapse painting ---------------------------------
-    // Table cells in collapsed mode paint each side centered on the cell's
-    // border-box edge so adjacent cells share a single grid line. The table
-    // itself paints its outer border the same way (its layout box.border has
-    // been zeroed by the table layout — we read widths from the style).
-    bool cellCollapse  = isCellInCollapsedTable(elem);
-    bool tableCollapse = isCollapsedTable(elem);
-    if (cellCollapse || tableCollapse) {
-        struct Side { float wpx; std::string color; std::string st; };
-        const char* widthProps[4] = {"border-top-width", "border-right-width",
-                                     "border-bottom-width", "border-left-width"};
-        const char* styleProps2[4] = {"border-top-style", "border-right-style",
-                                      "border-bottom-style", "border-left-style"};
-        const char* colorProps2[4] = {"border-top-color", "border-right-color",
-                                      "border-bottom-color", "border-left-color"};
-        Side sides4[4];
-        for (int i = 0; i < 4; ++i) {
-            auto stIt = style.find(styleProps2[i]);
-            sides4[i].st = (stIt == style.end()) ? "solid" : stIt->second;
-            sides4[i].wpx = (sides4[i].st == "none") ? 0.0f
-                                                     : styleLengthPx(style, widthProps[i]);
-            auto cIt = style.find(colorProps2[i]);
-            sides4[i].color = (cIt == style.end()) ? "" : cIt->second;
-        }
-        // Cells in collapsed mode: the layout `box.border` for cells is still
-        // their full unmerged border. Use box values to keep sub-px parity
-        // with what the cell would have drawn pre-collapse-fix.
-        if (cellCollapse) {
-            sides4[0].wpx = box.border.top;
-            sides4[1].wpx = box.border.right;
-            sides4[2].wpx = box.border.bottom;
-            sides4[3].wpx = box.border.left;
-        }
-        auto parseColor = [&](const std::string& s) -> bromath::Color {
-            bromath::Color c = cfromColor8({0, 0, 0, 255});
-            if (!s.empty()) tryParseColor(s, c);
-            return c;
-        };
-        // Each side: rect spans from outer half-line to inner half-line,
-        // centered on the cell's border-box edge.
-        float T = sides4[0].wpx, R = sides4[1].wpx,
-              B = sides4[2].wpx, L = sides4[3].wpx;
-
-        auto paintStripe = [&](int idx, float sx, float sy, float sw, float sh) {
-            if (sides4[idx].st == "none" || sides4[idx].wpx <= 0) return;
-            bromath::Color c = parseColor(sides4[idx].color);
-            const std::string& st = sides4[idx].st;
-            bool horizontal = (idx == 0 || idx == 2);
-            float w0 = horizontal ? sh : sw; // border thickness
-            if (st == "double") {
-                // Two strokes each ~floor(width/3), separated by a gap.
-                float t = std::max(1.0f, std::floor(w0 / 3.0f));
-                if (horizontal) {
-                    renderer_->fillRect(sx, sy, sw, t, c);
-                    renderer_->fillRect(sx, sy + sh - t, sw, t, c);
-                } else {
-                    renderer_->fillRect(sx, sy, t, sh, c);
-                    renderer_->fillRect(sx + sw - t, sy, t, sh, c);
-                }
-                return;
-            }
-            // Solid (and unknown-style fallback). Collapsed-border mode does
-            // not render dashed/dotted stripes; they paint as solid.
-            renderer_->fillRect(sx, sy, sw, sh, c);
-        };
-
-        // For cells: only paint top + left. The shared bottom/right edges with
-        // neighbors are painted by the next row/column's top/left — painting
-        // both sides would double the gridline. The table's outer bottom/right
-        // are painted by the table itself (post-children pass). The cell's
-        // outer top/left edges are also handled by the table when this cell
-        // sits flush against the table's content area, so we suppress those
-        // to avoid stacking with the table's outer paint.
-        // For tables: paint all four outer sides.
-        bool suppressTop  = false;
-        bool suppressLeft = false;
-        if (cellCollapse) {
-            if (auto* tbl = enclosingCollapsedTable(elem)) {
-                const auto& tcr = tbl->layoutBox().contentRect;
-                const float eps = 0.5f;
-                if (std::abs(y - tcr.y) < eps) suppressTop = true;
-                if (std::abs(x - tcr.x) < eps) suppressLeft = true;
-            }
-        }
-        // Top
-        if (!suppressTop)
-            paintStripe(0, x - L * 0.5f, y - T * 0.5f, w + (L + R) * 0.5f, T);
-        // Left
-        if (!suppressLeft)
-            paintStripe(3, x - L * 0.5f, y - T * 0.5f, L, h + (T + B) * 0.5f);
-        // Tables: also paint bottom + right outer edges (cells never paint these).
-        if (tableCollapse) {
-            paintStripe(2, x - L * 0.5f, y + h - B * 0.5f, w + (L + R) * 0.5f, B);
-            paintStripe(1, x + w - R * 0.5f, y - T * 0.5f, R, h + (T + B) * 0.5f);
-        }
+    // Collapsed table borders are resolved and painted once at the <table>
+    // level after cell backgrounds/content via drawCollapsedTableBorders().
+    if (isPartOfCollapsedTable(elem) || isCollapsedTable(elem)) {
         return;
     }
-    // --- end border-collapse painting ---------------------------------------
 
     // CSS border-image: when border-image-source names a loaded image it
     // REPLACES the normal border painting for this element (Backgrounds-3

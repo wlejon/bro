@@ -26,6 +26,10 @@ const std::string& attrOf(const dom::Element* el, const char* name);
 // Parse an attribute as a float, returning `fallback` when absent/unparsable.
 float attrFloat(const dom::Element* el, const char* name, float fallback = 0.0f);
 
+// Parse an SVG length attribute, resolving trailing `%` against `refSize`
+// (when `refSize > 0`). Returns `fallback` when absent/unparsable.
+float attrLength(const dom::Element* el, const char* name, float refSize, float fallback = 0.0f);
+
 // Whitespace/comma separated float list (viewBox, polygon points).
 std::vector<float> parseNumberList(const std::string& s);
 
@@ -53,7 +57,7 @@ const dom::Element* findById(const dom::Element* root, const std::string& id);
 // <path> into path data ('d') in the element's local user units. Returns "" if
 // `el` is not a basic shape or has no geometry. For <path> returns the `d`
 // attribute directly.
-std::string shapeToPathData(const dom::Element* el);
+std::string shapeToPathData(const dom::Element* el, float vpW = 0.0f, float vpH = 0.0f);
 
 // Tight fill bounding box of a path 'd' string (geometry only, no stroke).
 // Returns false when the path has no points.

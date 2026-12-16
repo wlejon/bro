@@ -22,6 +22,7 @@ namespace bro::layout {
 using svgcommon::lower;
 using svgcommon::attrOf;
 using svgcommon::attrFloat;
+using svgcommon::attrLength;
 using svgcommon::parseNumberList;
 using svgcommon::isNonRendered;
 using svgcommon::parseTransformList;
@@ -52,7 +53,8 @@ struct FillBounds {
 // metrics, non-rendered element).
 bool localFillBoundsImpl(const dom::Element* el, const dom::Element* idScope,
                          SvgTextMeasurer* meas, FillBounds& out, int depth,
-                         std::vector<const dom::Element*>& activeUse, int& visited) {
+                         std::vector<const dom::Element*>& activeUse, int& visited,
+                         float vpW, float vpH) {
     constexpr int kMaxVisits = 16384;
     if (!el || depth > 12 || visited >= kMaxVisits) return false;
     ++visited;
@@ -67,33 +69,34 @@ bool localFillBoundsImpl(const dom::Element* el, const dom::Element* idScope,
         return true;
     }
     if (tag == "rect" || tag == "image" || tag == "foreignobject") {
-        float w = attrFloat(el, "width"), h = attrFloat(el, "height");
-        float x = attrFloat(el, "x"), y = attrFloat(el, "y");
+        float w = attrLength(el, "width", vpW), h = attrLength(el, "height", vpH);
+        float x = attrLength(el, "x", vpW), y = attrLength(el, "y", vpH);
         if (!std::isfinite(w) || !std::isfinite(h) || !std::isfinite(x) || !std::isfinite(y) || w < 0 || h < 0)
             return false;
         out.join(x, y, x + w, y + h);
         return true;
     }
     if (tag == "circle") {
-        float r = attrFloat(el, "r");
-        float cx = attrFloat(el, "cx"), cy = attrFloat(el, "cy");
+        float vpDiag = (vpW > 0.0f && vpH > 0.0f) ? (std::hypot(vpW, vpH) * 0.70710678f) : 0.0f;
+        float r = attrLength(el, "r", vpDiag);
+        float cx = attrLength(el, "cx", vpW), cy = attrLength(el, "cy", vpH);
         if (!std::isfinite(r) || !std::isfinite(cx) || !std::isfinite(cy) || r < 0) return false;
         out.join(cx - r, cy - r, cx + r, cy + r);
         return true;
     }
     if (tag == "ellipse") {
-        float rx = attrFloat(el, "rx", -1.0f), ry = attrFloat(el, "ry", -1.0f);
+        float rx = attrLength(el, "rx", vpW, -1.0f), ry = attrLength(el, "ry", vpH, -1.0f);
         if (rx < 0) rx = ry; // rx="auto" tracks ry and vice versa
         if (ry < 0) ry = rx;
-        float cx = attrFloat(el, "cx"), cy = attrFloat(el, "cy");
+        float cx = attrLength(el, "cx", vpW), cy = attrLength(el, "cy", vpH);
         if (!std::isfinite(rx) || !std::isfinite(ry) || !std::isfinite(cx) || !std::isfinite(cy) || rx < 0 || ry < 0)
             return false;
         out.join(cx - rx, cy - ry, cx + rx, cy + ry);
         return true;
     }
     if (tag == "line") {
-        float x1 = attrFloat(el, "x1"), y1 = attrFloat(el, "y1");
-        float x2 = attrFloat(el, "x2"), y2 = attrFloat(el, "y2");
+        float x1 = attrLength(el, "x1", vpW), y1 = attrLength(el, "y1", vpH);
+        float x2 = attrLength(el, "x2", vpW), y2 = attrLength(el, "y2", vpH);
         if (!std::isfinite(x1) || !std::isfinite(y1) || !std::isfinite(x2) || !std::isfinite(y2)) return false;
         out.join(std::min(x1, x2), std::min(y1, y2), std::max(x1, x2), std::max(y1, y2));
         return true;
@@ -138,7 +141,7 @@ bool localFillBoundsImpl(const dom::Element* el, const dom::Element* idScope,
                 std::string ctag = lower(child->tagName());
                 if (isNonRendered(ctag)) continue;
                 FillBounds c1;
-                if (!localFillBoundsImpl(child, idScope, meas, c1, depth + 1, activeUse, visited)) continue;
+                if (!localFillBoundsImpl(child, idScope, meas, c1, depth + 1, activeUse, visited, vpW, vpH)) continue;
                 SkRect mapped = ownTransform(child, ctag)
                                     .mapRect(SkRect::MakeLTRB(c1.l, c1.t, c1.r, c1.b));
                 cb.joinRect(mapped);
@@ -156,7 +159,7 @@ bool localFillBoundsImpl(const dom::Element* el, const dom::Element* idScope,
             return true;
         }
         FillBounds tb;
-        if (!localFillBoundsImpl(target, idScope, meas, tb, depth + 1, activeUse, visited)) return false;
+        if (!localFillBoundsImpl(target, idScope, meas, tb, depth + 1, activeUse, visited, vpW, vpH)) return false;
         SkMatrix m = ownTransform(target, ttag);
         m.postTranslate(attrFloat(el, "x"), attrFloat(el, "y"));
         SkRect mapped = m.mapRect(SkRect::MakeLTRB(tb.l, tb.t, tb.r, tb.b));
@@ -172,7 +175,7 @@ bool localFillBoundsImpl(const dom::Element* el, const dom::Element* idScope,
             auto it = cs.find("display");
             if (it != cs.end() && it->second == "none") continue;
             FillBounds cb;
-            if (!localFillBoundsImpl(child, idScope, meas, cb, depth + 1, activeUse, visited)) continue;
+            if (!localFillBoundsImpl(child, idScope, meas, cb, depth + 1, activeUse, visited, vpW, vpH)) continue;
             SkRect mapped = ownTransform(child, ctag)
                                 .mapRect(SkRect::MakeLTRB(cb.l, cb.t, cb.r, cb.b));
             out.joinRect(mapped);
@@ -186,9 +189,17 @@ bool localFillBoundsImpl(const dom::Element* el, const dom::Element* idScope,
 
 bool localFillBounds(const dom::Element* el, const dom::Element* idScope,
                      SvgTextMeasurer* meas, FillBounds& out, int depth) {
+    float vpW = 0.0f, vpH = 0.0f;
+    if (idScope) {
+        auto& sb = idScope->layoutBox();
+        vpW = sb.contentRect.width;
+        vpH = sb.contentRect.height;
+        std::vector<float> vb = parseNumberList(attrOf(idScope, "viewBox"));
+        if (vb.size() == 4 && vb[2] > 0 && vb[3] > 0) { vpW = vb[2]; vpH = vb[3]; }
+    }
     std::vector<const dom::Element*> activeUse;
     int visited = 0;
-    return localFillBoundsImpl(el, idScope, meas, out, depth, activeUse, visited);
+    return localFillBoundsImpl(el, idScope, meas, out, depth, activeUse, visited, vpW, vpH);
 }
 
 } // namespace

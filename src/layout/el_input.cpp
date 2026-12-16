@@ -141,17 +141,17 @@ void ElInput::getContentSize(float& w, float& h, float maxWidth) {
         std::string s = getAttr("size");
         if (!s.empty()) { int v = atoi(s.c_str()); if (v > 0) sizeAttr = v; }
     }
-    float avgChar = 8.0f;
+    float charW = 8.9f;
     float lineH = 16.0f;
     if (renderer_) {
         auto fr = getFontRef();
-        float alpha = renderer_->measureText("abcdefghijklmnopqrstuvwxyz", fr).width;
-        if (alpha > 0) avgChar = alpha / 26.0f;
+        float zeroW = renderer_->measureText("0", fr).width;
+        if (zeroW > 0) charW = zeroW;
         auto lm = render::LineMetrics::from(renderer_->measureText("M", fr));
-        float lh = lm.lineHeight();
+        float lh = std::round(lm.ascent) + std::round(lm.descent) + std::round(lm.leading);
         if (lh > 0) lineH = lh;
     }
-    w = std::round(sizeAttr * avgChar + 38.4f);
+    w = std::round(sizeAttr * charW + 29.0f);
     // Don't overflow a narrow containing box (preserves the prior clamp for
     // inputs placed in tight columns).
     if (maxWidth > 0 && maxWidth < 200 && maxWidth < w) w = maxWidth;

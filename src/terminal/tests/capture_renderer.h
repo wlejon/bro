@@ -84,11 +84,11 @@ public:
     void setClip(float x, float y, float w, float h) override;
     void resetClip() override {}
     void fillLinearGradient(float, float, float, float, float, float, float, float,
-                            std::span<const render::ColorStop>) override {}
+                            std::span<const render::ColorStop>, bool = false) override {}
     void fillRadialGradient(float, float, float, float, float, float, float, float,
-                            std::span<const render::ColorStop>) override {}
+                            std::span<const render::ColorStop>, bool = false) override {}
     void fillConicGradient(float, float, float, float, float, float, float,
-                           std::span<const render::ColorStop>) override {}
+                           std::span<const render::ColorStop>, bool = false) override {}
     void beginFrame(int, int) override {}
     void endFrame() override {}
 };

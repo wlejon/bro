@@ -112,9 +112,9 @@ struct Cmd_SetClipRRect      { float x, y, w, h; Radii r; };
 struct Cmd_ResetClip         {};
 struct Cmd_SetClipPolygon    { uint32_t pointsOffset, pointsLen; };  // arena: PointF[]
 
-struct Cmd_FillLinearGradient { float x, y, w, h, startX, startY, endX, endY; uint32_t stopsOffset, stopsLen; }; // arena: ColorStop[]
-struct Cmd_FillRadialGradient { float x, y, w, h, cx, cy, rx, ry;             uint32_t stopsOffset, stopsLen; }; // arena: ColorStop[]
-struct Cmd_FillConicGradient  { float x, y, w, h, cx, cy, angleDeg;            uint32_t stopsOffset, stopsLen; }; // arena: ColorStop[]
+struct Cmd_FillLinearGradient { float x, y, w, h, startX, startY, endX, endY; uint32_t repeat, stopsOffset, stopsLen; }; // arena: ColorStop[]
+struct Cmd_FillRadialGradient { float x, y, w, h, cx, cy, rx, ry;             uint32_t repeat, stopsOffset, stopsLen; }; // arena: ColorStop[]
+struct Cmd_FillConicGradient  { float x, y, w, h, cx, cy, angleDeg;           uint32_t repeat, stopsOffset, stopsLen; }; // arena: ColorStop[]
 
 struct Cmd_BeginFrame { int width, height; };
 struct Cmd_EndFrame   {};

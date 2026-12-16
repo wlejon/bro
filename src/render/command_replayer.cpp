@@ -247,15 +247,18 @@ void CommandReplayer::replay(const CommandBuffer& buffer) {
             } else if constexpr (std::is_same_v<T, Cmd_FillLinearGradient>) {
                 dst_->fillLinearGradient(c.x, c.y, c.w, c.h,
                                          c.startX, c.startY, c.endX, c.endY,
-                                         buffer.spanAt<ColorStop>(c.stopsOffset, c.stopsLen));
+                                         buffer.spanAt<ColorStop>(c.stopsOffset, c.stopsLen),
+                                         c.repeat != 0);
             } else if constexpr (std::is_same_v<T, Cmd_FillRadialGradient>) {
                 dst_->fillRadialGradient(c.x, c.y, c.w, c.h,
                                          c.cx, c.cy, c.rx, c.ry,
-                                         buffer.spanAt<ColorStop>(c.stopsOffset, c.stopsLen));
+                                         buffer.spanAt<ColorStop>(c.stopsOffset, c.stopsLen),
+                                         c.repeat != 0);
             } else if constexpr (std::is_same_v<T, Cmd_FillConicGradient>) {
                 dst_->fillConicGradient(c.x, c.y, c.w, c.h,
                                         c.cx, c.cy, c.angleDeg,
-                                        buffer.spanAt<ColorStop>(c.stopsOffset, c.stopsLen));
+                                        buffer.spanAt<ColorStop>(c.stopsOffset, c.stopsLen),
+                                        c.repeat != 0);
 
             } else if constexpr (std::is_same_v<T, Cmd_BeginFrame>) {
                 dst_->beginFrame(c.width, c.height);

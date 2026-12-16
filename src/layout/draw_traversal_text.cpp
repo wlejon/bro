@@ -118,9 +118,10 @@ void DrawTraversal::drawText(dom::Node* textNode, dom::Element* parent,
     render::FontRef fontRef = getFontRef(parent);
 
     // Pull vertical metrics straight from the renderer (empty-text measureText
-    // returns just font metrics, no glyph shaping).
+    // returns just font metrics, no glyph shaping). Match SkiaTextMetrics::ascent()
+    // rounding so fractional line-height baselines align with layout.
     auto baseMetrics = renderer_->measureText("", fontRef);
-    float ascent  = baseMetrics.ascent;
+    float ascent  = std::round(baseMetrics.ascent);
     float descent = baseMetrics.descent;
     float lineH   = std::round(baseMetrics.ascent + baseMetrics.descent + baseMetrics.leading);
     if (lineH <= 0) lineH = fontRef.size * 1.2f;
@@ -172,13 +173,84 @@ void DrawTraversal::drawText(dom::Node* textNode, dom::Element* parent,
         wordSpacing = resolveSpacing("word-spacing");
     }
 
-    // Parse text-decoration
-    std::string decoration;
-    auto tdIt = style.find("text-decoration");
-    if (tdIt != style.end()) decoration = tdIt->second;
-    if (decoration.empty()) {
-        auto tdlIt = style.find("text-decoration-line");
-        if (tdlIt != style.end()) decoration = tdlIt->second;
+    // Collect text-decoration from this element and decorating ancestors
+    // (CSS Text Decoration 3 §3: decorations propagate from in-flow ancestors
+    // with the decorating element's color, thickness, and font size, stopping
+    // at atomic inlines / out-of-flow boxes).
+    struct DecoLayer {
+        bool underline = false;
+        bool overline = false;
+        bool lineThrough = false;
+        bromath::Color color{};
+        float thickness = 1.0f;
+    };
+    std::vector<DecoLayer> decoLayers;
+    {
+        auto parseDecoThickness = [](const htmlayout::css::ComputedStyle& s, float fs) -> float {
+            float defT = std::max(1.0f, std::round(fs / 15.0f));
+            auto it = s.find("text-decoration-thickness");
+            if (it == s.end() || it->second.empty() ||
+                it->second == "auto" || it->second == "from-font") {
+                return defT;
+            }
+            const std::string& v = it->second;
+            char* end = nullptr;
+            float n = std::strtof(v.c_str(), &end);
+            if (end == v.c_str() || !std::isfinite(n) || n <= 0.0f) return defT;
+            std::string unit(end);
+            if (unit == "em") return std::max(1.0f, n * fs);
+            if (unit == "rem") return std::max(1.0f, n * 16.0f);
+            if (unit == "%") return std::max(1.0f, n * 0.01f * fs);
+            return std::max(1.0f, n);
+        };
+        for (dom::Element* anc = parent; anc; anc = anc->parentElement()) {
+            const auto& as = anc->computedStyle();
+            std::string lineVal;
+            auto tdlIt = as.find("text-decoration-line");
+            if (tdlIt != as.end() && !tdlIt->second.empty()) lineVal = tdlIt->second;
+            if (lineVal.empty()) {
+                auto tdIt = as.find("text-decoration");
+                if (tdIt != as.end()) lineVal = tdIt->second;
+            }
+            if (!lineVal.empty() && lineVal != "none") {
+                DecoLayer layer;
+                layer.underline = lineVal.find("underline") != std::string::npos;
+                layer.overline = lineVal.find("overline") != std::string::npos;
+                layer.lineThrough = lineVal.find("line-through") != std::string::npos;
+                if (layer.underline || layer.overline || layer.lineThrough) {
+                    float ancFs = fontRef.size;
+                    auto fsIt = as.find("font-size");
+                    if (fsIt != as.end()) {
+                        char* end = nullptr;
+                        float v = std::strtof(fsIt->second.c_str(), &end);
+                        if (end != fsIt->second.c_str() && v > 0.0f) ancFs = v;
+                    }
+                    layer.color = cfromColor8({0, 0, 0, 255});
+                    auto dcIt = as.find("text-decoration-color");
+                    if (dcIt != as.end() && !dcIt->second.empty() &&
+                        dcIt->second != "currentcolor" && dcIt->second != "currentColor") {
+                        tryParseColor(dcIt->second, layer.color);
+                    } else {
+                        auto acIt = as.find("color");
+                        if (acIt != as.end()) tryParseColor(acIt->second, layer.color);
+                    }
+                    layer.thickness = parseDecoThickness(as, ancFs);
+                    decoLayers.push_back(layer);
+                }
+            }
+            // Stop propagation at atomic inlines, floats, abspos/fixed, or tables.
+            auto dIt = as.find("display");
+            if (dIt != as.end()) {
+                const auto& d = dIt->second;
+                if (d == "inline-block" || d == "inline-flex" || d == "inline-grid" ||
+                    d == "inline-table" || d == "table") break;
+            }
+            auto fIt = as.find("float");
+            if (fIt != as.end() && !fIt->second.empty() && fIt->second != "none") break;
+            auto pIt = as.find("position");
+            if (pIt != as.end() && (pIt->second == "absolute" || pIt->second == "fixed")) break;
+        }
+        std::reverse(decoLayers.begin(), decoLayers.end());
     }
 
     // Text-align: compute offset when layout provides a content width
@@ -234,20 +306,19 @@ void DrawTraversal::drawText(dom::Node* textNode, dom::Element* parent,
             renderer_->drawText(line, lx, ly, fontRef, color);
         }
 
-        // Draw text-decoration
-        if (!decoration.empty() && decoration != "none") {
-            float decoThickness = std::max(1.0f, ascent / 12.0f);
-            if (decoration.find("underline") != std::string::npos) {
-                float uy = ly + descent * 0.4f;
-                renderer_->drawLine(lx, uy, lx + tm.width, uy, color, decoThickness);
+        // Draw text-decoration layers (outermost ancestor first)
+        for (const auto& dl : decoLayers) {
+            if (dl.underline) {
+                float uy = ly + std::max(1.0f, std::round(descent * 0.45f)) + dl.thickness * 0.5f;
+                renderer_->drawLine(lx, uy, lx + tm.width, uy, dl.color, dl.thickness);
             }
-            if (decoration.find("overline") != std::string::npos) {
-                float oy = ly - ascent;
-                renderer_->drawLine(lx, oy, lx + tm.width, oy, color, decoThickness);
+            if (dl.overline) {
+                float oy = ly - ascent + dl.thickness * 0.5f;
+                renderer_->drawLine(lx, oy, lx + tm.width, oy, dl.color, dl.thickness);
             }
-            if (decoration.find("line-through") != std::string::npos) {
+            if (dl.lineThrough) {
                 float sy = ly - ascent * 0.35f;
-                renderer_->drawLine(lx, sy, lx + tm.width, sy, color, decoThickness);
+                renderer_->drawLine(lx, sy, lx + tm.width, sy, dl.color, dl.thickness);
             }
         }
     };

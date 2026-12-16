@@ -214,10 +214,11 @@ std::unique_ptr<StackingContext> DrawTraversal::buildStackingContextTree(
     const bool canSkipScanned = topLayerSet.empty() && frameSet.empty();
 
     std::function<bool(dom::Element*, StackingContext*, float, float,
-                       const std::vector<ClipRect>&)> visit;
+                       const std::vector<ClipRect>&, bool)> visit;
     visit = [&](dom::Element* elem, StackingContext* currentSC,
                 float offX, float offY,
-                const std::vector<ClipRect>& ancestorClips) -> bool {
+                const std::vector<ClipRect>& ancestorClips,
+                bool inPositionedNonSC) -> bool {
         if (!elem) return false;
         auto& style = elem->computedStyle();
 
@@ -273,12 +274,15 @@ std::unique_ptr<StackingContext> DrawTraversal::buildStackingContextTree(
         bool isThisRoot = (elem == root);
         bool isSC = inTopLayer || isFrame || isOverlay || createsStackingContext(elem, isThisRoot);
         bool positioned = isPositioned(style);
+        auto floatIt = style.find("float");
+        bool isFloat = (floatIt != style.end() && !floatIt->second.empty() && floatIt->second != "none");
 
         static const std::string kStatic = "static";
         const std::string& elemPosition = styleProp(style, "position", kStatic);
         std::vector<ClipRect> ownClips = clipsFor(elem, elemPosition, inClips);
 
         StackingContext* descendantSC = currentSC;
+        bool childInPositionedNonSC = inPositionedNonSC;
 
         if (isSC && !isThisRoot) {
             auto sc = std::make_unique<StackingContext>();
@@ -291,6 +295,7 @@ std::unique_ptr<StackingContext> DrawTraversal::buildStackingContextTree(
             descendantSC = sc.get();
             currentSC->children.push_back(std::move(sc));
             skipSet_.insert(elem);
+            childInPositionedNonSC = false;
         } else if (positioned && !isThisRoot) {
             StackingContext::PositionedEntry pe;
             pe.elem = elem;
@@ -300,8 +305,18 @@ std::unique_ptr<StackingContext> DrawTraversal::buildStackingContextTree(
             pe.ancestorClips = ownClips;
             currentSC->positionedNonSC.push_back(std::move(pe));
             skipSet_.insert(elem);
+            childInPositionedNonSC = true;
+        } else if (isFloat && !isThisRoot && !inPositionedNonSC) {
+            StackingContext::PositionedEntry fe;
+            fe.elem = elem;
+            fe.offsetX = offX;
+            fe.offsetY = offY;
+            fe.tieBreaker = dfsCounter++;
+            fe.ancestorClips = ownClips;
+            currentSC->floatsNonSC.push_back(std::move(fe));
+            skipSet_.insert(elem);
         }
-        const bool selfEntry = !isThisRoot && (isSC || positioned);
+        const bool selfEntry = !isThisRoot && (isSC || positioned || (isFloat && !inPositionedNonSC));
 
         if (canSkipScanned && elem->stackScanEpoch() != 0 && !elem->stackScanFoundAny() &&
             elem->paintStamp() < elem->stackScanEpoch())
@@ -319,7 +334,7 @@ std::unique_ptr<StackingContext> DrawTraversal::buildStackingContextTree(
 
         bool foundAny = false;
         elem->forEachComposedChild([&](dom::Element* child) {
-            if (visit(child, descendantSC, childOffX, childOffY, childClips)) foundAny = true;
+            if (visit(child, descendantSC, childOffX, childOffY, childClips, childInPositionedNonSC)) foundAny = true;
         });
         elem->setStackScan(scanEpoch, foundAny);
 
@@ -352,7 +367,7 @@ std::unique_ptr<StackingContext> DrawTraversal::buildStackingContextTree(
     for (auto* child : root->composedChildNodes()) {
         if (child && child->nodeType() == dom::NodeType::Element) {
             visit(static_cast<dom::Element*>(child),
-                  rootSC.get(), rChildOffX, rChildOffY, rootClips);
+                  rootSC.get(), rChildOffX, rChildOffY, rootClips, false);
         }
     }
 

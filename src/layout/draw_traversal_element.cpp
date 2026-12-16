@@ -718,13 +718,11 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
         paintReplacedContent(elem, style, box, offsetX, offsetY);
     }
 
-    // For tables in border-collapse mode, repaint the table's outer border
-    // AFTER cells so it wins on the gridline (per CSS 17.6.2 paint order:
-    // cells, then rows, then row-groups, then cols, then col-groups, then
-    // table — last in the list paints on top). drawBorders() handles the
-    // collapsed-mode centering when isCollapsedTable() is true.
+    // For tables in border-collapse mode, paint the entire resolved collapsed
+    // border grid once AFTER cell backgrounds and content (CSS 2.1 §17.6.2.1).
     if (visible && isCollapsedTable(elem)) {
-        drawBorders(paintBoxOf(elem), bx, by, bw, bh);
+        drawCollapsedTableBorders(elem, x - dom::clampedScrollLeftOf(elem),
+                                  y - dom::clampedScrollTopOf(elem));
     }
 
     if (needsClip) {

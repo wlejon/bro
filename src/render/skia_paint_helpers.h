@@ -19,15 +19,15 @@ SkColor colorToSkColor(bromath::Color c);
 
 void paintLinearGradient(SkCanvas* canvas, float x, float y, float w, float h,
                          float startX, float startY, float endX, float endY,
-                         std::span<const ColorStop> stops);
+                         std::span<const ColorStop> stops, bool repeat = false);
 
 void paintRadialGradient(SkCanvas* canvas, float x, float y, float w, float h,
                          float cx, float cy, float rx, float ry,
-                         std::span<const ColorStop> stops);
+                         std::span<const ColorStop> stops, bool repeat = false);
 
 void paintConicGradient(SkCanvas* canvas, float x, float y, float w, float h,
                         float cx, float cy, float angleDeg,
-                        std::span<const ColorStop> stops);
+                        std::span<const ColorStop> stops, bool repeat = false);
 
 void paintSvgPath(SkCanvas* canvas, std::string_view d, PathFillRule rule,
                   const GradientPaint& fill, std::span<const ColorStop> fillStops,

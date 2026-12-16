@@ -487,10 +487,22 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
         paintWalkItems(items);
     }
 
-    // Steps 3-5 are folded into step 1 above (in-flow descendants paint via
-    // drawElementContent in tree order — this gives correct ordering for the
-    // common case; perfect block-then-float-then-inline separation would need
-    // a deeper layout-tree split that bro doesn't currently materialize).
+    // Step 4: non-positioned, non-SC floated descendants in tree order
+    // (CSS 2.1 Appendix E layer 5: painted after in-flow block backgrounds
+    // and borders in this stacking context, even when a float overflows its
+    // parent block onto a following sibling block).
+    if (!suppressSelf && !sc->floatsNonSC.empty()) {
+        std::vector<WalkItem> floatItems;
+        floatItems.reserve(sc->floatsNonSC.size());
+        for (auto& fe : sc->floatsNonSC) {
+            floatItems.push_back({fe.elem, [this, &fe, &pushClips, &popClips]() {
+                pushClips(fe.ancestorClips);
+                drawElementContent(fe.elem, fe.offsetX, fe.offsetY);
+                popClips(fe.ancestorClips);
+            }});
+        }
+        paintWalkItems(floatItems, sc);
+    }
 
     // Step 6: positioned non-SC descendants AND child SCs with z-index:auto/0,
     // interleaved in tree order.

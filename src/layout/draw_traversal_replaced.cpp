@@ -197,7 +197,7 @@ void DrawTraversal::paintContent(dom::Element* elem, const htmlayout::css::Compu
                 run.text.empty())
                 continue;
             render::FontRef fontRef = getFontRef(elem);
-            float ascent = renderer_->measureText("", fontRef).ascent;
+            float ascent = std::round(renderer_->measureText("", fontRef).ascent);
             bromath::Color color = cfromColor8({0, 0, 0, 255});
             auto cIt = style.find("color");
             if (cIt != style.end()) tryParseColor(cIt->second, color);

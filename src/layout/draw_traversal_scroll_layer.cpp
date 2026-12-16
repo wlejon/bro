@@ -232,6 +232,7 @@ void collectContexts(const StackingContext* sc,
                      std::unordered_map<const dom::Element*, const StackingContext*>& roots,
                      std::unordered_map<const dom::Element*, const StackingContext*>& positioned) {
     roots[sc->root] = sc;
+    for (const auto& fe : sc->floatsNonSC) positioned[fe.elem] = sc;
     for (const auto& pe : sc->positionedNonSC) positioned[pe.elem] = sc;
     for (const auto& c : sc->children) collectContexts(c.get(), roots, positioned);
 }

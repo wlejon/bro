@@ -175,6 +175,14 @@ sk_sp<SkTypeface> resolveFontFamilyList(std::string_view cssFamily,
         if (const char* alternate = alternateFamilyName(name))
             if (auto tfAlt = sk_sp<SkTypeface>(mgr->matchFamilyStyle(alternate, style))) return tfAlt;
     }
+#if !defined(_WIN32) && !defined(__APPLE__)
+    // Blink/Chromium falls back to the UA default serif face (Liberation Serif
+    // on Linux) when no family in the CSS list is installed, rather than
+    // FontConfig's generic sans default.
+    if (const char* serifFallback = resolveGenericFamily("serif")) {
+        if (auto tfSerif = sk_sp<SkTypeface>(mgr->matchFamilyStyle(serifFallback, style))) return tfSerif;
+    }
+#endif
     return sk_sp<SkTypeface>(mgr->matchFamilyStyle(nullptr, style));
 }
 

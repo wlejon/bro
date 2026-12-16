@@ -136,13 +136,13 @@ public:
 
     void fillLinearGradient(float x, float y, float w, float h,
                             float startX, float startY, float endX, float endY,
-                            std::span<const ColorStop> stops) override;
+                            std::span<const ColorStop> stops, bool repeat = false) override;
     void fillRadialGradient(float x, float y, float w, float h,
                             float cx, float cy, float rx, float ry,
-                            std::span<const ColorStop> stops) override;
+                            std::span<const ColorStop> stops, bool repeat = false) override;
     void fillConicGradient(float x, float y, float w, float h,
                            float cx, float cy, float angleDeg,
-                           std::span<const ColorStop> stops) override;
+                           std::span<const ColorStop> stops, bool repeat = false) override;
 
     /// Draw on the GPU through `gpu`: right after construction, before
     /// anything is drawn.

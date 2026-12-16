@@ -546,70 +546,10 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w
                     }
                 }
 
-                // repeating-*-gradient: tile the resolved stop pattern across
-                // [0,1]. The renderer uses a clamp tile mode, so we materialize
-                // the repetition as explicit stops here (including tiling
-                // backward when firstOff > 0 and linearly interpolating any
-                // segment crossing 0.0 or 1.0).
-                if (isRepeating && stops.size() >= 2) {
-                    float firstOff = stops.front().offset;
-                    float period = stops.back().offset - firstOff;
-                    if (period > 1e-4f && (firstOff > 1e-4f || period < 0.999f)) {
-                        auto lerpColor = [](const bromath::Color& a, const bromath::Color& b, float t) -> bromath::Color {
-                            t = std::clamp(t, 0.0f, 1.0f);
-                            return bromath::Color{
-                                a.r + (b.r - a.r) * t,
-                                a.g + (b.g - a.g) * t,
-                                a.b + (b.b - a.b) * t,
-                                a.a + (b.a - a.a) * t,
-                            };
-                        };
-                        std::vector<render::ColorStop> tiled;
-                        float startBase = firstOff;
-                        if (startBase > 0.0f) {
-                            startBase -= std::ceil(startBase / period) * period;
-                        }
-                        bool hasPrev = false;
-                        float prevOff = 0.0f;
-                        bromath::Color prevCol{};
-                        for (float base = startBase;
-                             base < 1.0f + period && tiled.size() < 8192;
-                             base += period) {
-                            bool done = false;
-                            for (const auto& s : stops) {
-                                float off = base + (s.offset - firstOff);
-                                if (off < 0.0f) {
-                                    hasPrev = true;
-                                    prevOff = off;
-                                    prevCol = s.color;
-                                    continue;
-                                }
-                                if (tiled.empty() && hasPrev && off > 0.0f) {
-                                    float span = off - prevOff;
-                                    float t = span > 1e-6f ? (-prevOff / span) : 0.0f;
-                                    tiled.push_back({0.0f, lerpColor(prevCol, s.color, t)});
-                                }
-                                if (off >= 1.0f) {
-                                    if (hasPrev && prevOff < 1.0f) {
-                                        float span = off - prevOff;
-                                        float t = span > 1e-6f ? ((1.0f - prevOff) / span) : 1.0f;
-                                        tiled.push_back({1.0f, lerpColor(prevCol, s.color, t)});
-                                    } else {
-                                        tiled.push_back({1.0f, s.color});
-                                    }
-                                    done = true;
-                                    break;
-                                }
-                                tiled.push_back({off, s.color});
-                                hasPrev = true;
-                                prevOff = off;
-                                prevCol = s.color;
-                            }
-                            if (done) break;
-                        }
-                        if (tiled.size() >= 2) stops.swap(tiled);
-                    }
-                }
+                // repeating-*-gradient is handed directly to Skia with
+                // SkTileMode::kRepeat (rescaling endpoints/sweep to the stop
+                // period in skia_paint_helpers.cpp) so hard stop transitions
+                // stay crisp without manual stop-tiling seams.
 
                 if (stops.size() >= 2) {
                     // Compute per-cell box from background-size + position +
@@ -712,15 +652,15 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w
                         float dx = sa * lineLen / 2.0f;
                         float dy = ca * lineLen / 2.0f;
                         renderer_->fillLinearGradient(gx, gy, gw, gh,
-                            cx2 - dx, cy2 - dy, cx2 + dx, cy2 + dy, stops);
+                            cx2 - dx, cy2 - dy, cx2 + dx, cy2 + dy, stops, isRepeating);
                     } else if (isRadial) {
                         float rcx, rcy, rx, ry;
                         radialGeometry(gw, gh, rcx, rcy, rx, ry);
                         renderer_->fillRadialGradient(gx, gy, gw, gh,
-                            gx + rcx, gy + rcy, rx, ry, stops);
+                            gx + rcx, gy + rcy, rx, ry, stops, isRepeating);
                     } else if (val.find("conic-gradient") != std::string::npos) {
                         renderer_->fillConicGradient(gx, gy, gw, gh,
-                            gx + gw/2, gy + gh/2, conicFromDeg, stops);
+                            gx + gw/2, gy + gh/2, conicFromDeg, stops, isRepeating);
                     }
                     } // per-cell loop
                     if (needClip) renderer_->restore();

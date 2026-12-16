@@ -72,6 +72,10 @@ struct StackingContext {
         // outermost-first. Re-applied around the entry's drawElementContent call.
         std::vector<ClipRect> ancestorClips;
     };
+    // Step 4: non-positioned, non-SC floated descendants painted in tree order
+    // after all in-flow block backgrounds/borders in this stacking context
+    // (CSS 2.1 Appendix E layer 5).
+    std::vector<PositionedEntry> floatsNonSC;
     std::vector<PositionedEntry> positionedNonSC;
 
     // Child stacking contexts (each painted recursively). Sorted by z-index then
@@ -367,6 +371,7 @@ private:
     // background, is the coverage of what was painted in it.
     void paintMaskImage(const htmlayout::css::ComputedStyle& style, float x, float y, float w, float h);
     void drawBorders(const PaintBox& pb, float x, float y, float w, float h);
+    void drawCollapsedTableBorders(dom::Element* table, float tableContentX, float tableContentY);
     // CSS border-image (Backgrounds-3 §6): draws the nine-slice over the
     // border area when border-image-source names a loaded raster image.
     // Returns true when border-image took over painting (normal border

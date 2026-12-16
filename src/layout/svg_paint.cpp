@@ -208,7 +208,7 @@ SkRect svgObjectBounds(SvgPaintCtx& ctx, const dom::Element* el) {
                                 attrFloat(el, "height", styleFloat(el, "height", 0.0f)));
     }
     SkRect b = SkRect::MakeEmpty();
-    pathBounds(shapeToPathData(el), b);
+    pathBounds(shapeToPathData(el, ctx.vpW, ctx.vpH), b);
     return b;
 }
 
@@ -237,7 +237,7 @@ void addClipGeometry(SvgPaintCtx& ctx, const dom::Element* c, const SkMatrix& m,
             out.addPath(runOutline(ctx.r, run), cm);
         return;
     }
-    const std::string d = shapeToPathData(c);
+    const std::string d = shapeToPathData(c, ctx.vpW, ctx.vpH);
     if (d.empty()) return;
     auto p = SkParsePath::FromSVGString(d.c_str());
     if (!p) return;
@@ -276,7 +276,7 @@ bool resolveClip(SvgPaintCtx& ctx, const dom::Element* el, SkPath& out, std::str
         if (count == 1 && attrOf(only, "transform").empty()) {
             const std::string tag = lower(only->tagName());
             if (tag != "use" && tag != "text") {
-                outD = shapeToPathData(only);
+                outD = shapeToPathData(only, ctx.vpW, ctx.vpH);
                 if (outD.empty() || !SkParsePath::FromSVGString(outD.c_str(), &out)) {
                     out = SkPath();
                     return true;   // a clip with no geometry clips everything away
@@ -724,7 +724,7 @@ void paintContent(SvgPaintCtx& ctx, const dom::Element* el, const std::string& t
     } else if (tag == "foreignobject") {
         paintForeignObject(ctx, el);
     } else {
-        std::string d = shapeToPathData(el);
+        std::string d = shapeToPathData(el, ctx.vpW, ctx.vpH);
         if (!d.empty()) {
             paintShape(ctx, el, d);
             if (tag == "path" || tag == "line" || tag == "polyline" || tag == "polygon")

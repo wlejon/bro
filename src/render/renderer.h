@@ -544,16 +544,19 @@ public:
     // callers should still see un-clipped output rather than a crash.
     virtual void setClipPolygon(std::span<const PointF> /*points*/) {}
 
-    // Gradient fills (color stops must be sorted by offset 0..1)
+    // Gradient fills (color stops must be sorted by offset 0..1 unless repeat=true)
     virtual void fillLinearGradient(float x, float y, float w, float h,
                                     float startX, float startY, float endX, float endY,
-                                    std::span<const ColorStop> stops) = 0;
+                                    std::span<const ColorStop> stops,
+                                    bool repeat = false) = 0;
     virtual void fillRadialGradient(float x, float y, float w, float h,
                                     float cx, float cy, float rx, float ry,
-                                    std::span<const ColorStop> stops) = 0;
+                                    std::span<const ColorStop> stops,
+                                    bool repeat = false) = 0;
     virtual void fillConicGradient(float x, float y, float w, float h,
                                    float cx, float cy, float angleDeg,
-                                   std::span<const ColorStop> stops) = 0;
+                                   std::span<const ColorStop> stops,
+                                   bool repeat = false) = 0;
 
     virtual void beginFrame(int width, int height) = 0;
     virtual void endFrame() = 0;
