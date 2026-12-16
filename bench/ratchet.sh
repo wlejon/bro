@@ -300,9 +300,9 @@ for key in "${ORDER[@]}"; do
   if [ -z "$gold" ]; then
     status="[NEW]"; bound="-"; delta="-"; gold="-"; NEWS=$((NEWS + 1))
   else
-    bound=$(awk "BEGIN { printf \"%.1f\", $gold * (1 + $margin) }")
+    bound=$(awk "BEGIN { b = $gold * (1 + $margin); printf (b < 1 ? \"%.2f\" : \"%.1f\"), b }")
     delta=$(awk "BEGIN { printf \"%+.1f%%\", 100 * ($med / $gold - 1) }")
-    if awk "BEGIN { exit !($med <= $bound) }"; then status="[PASS]"; else status="[FAIL]"; FAILS=$((FAILS + 1)); fi
+    if awk "BEGIN { exit !($med <= $gold * (1 + $margin) + 1e-9) }"; then status="[PASS]"; else status="[FAIL]"; FAILS=$((FAILS + 1)); fi
   fi
   pct=$(awk "BEGIN { printf \"%d%%\", $margin * 100 + 0.5 }")
   printf '%-26s %6s %10s %10s %10s %-19s %9s  %s\n' "$key" "$pct" "$gold" "$bound" "$med" "[$lo-$hi]" "$delta" "$status"
