@@ -1,62 +1,79 @@
 # Standalone / libFuzzer-compatible fuzz harnesses for untrusted input parsers.
 # Built when -DBRO_BUILD_FUZZERS=ON. By default each binary embeds a deterministic
 # corpus + mutation driver (fuzz_driver.h) so it runs directly under GCC/Clang
-# ASan+UBSan without needing -fsanitize=fuzzer.
+# ASan+UBSan without needing -fsanitize=fuzzer. Set -DBRO_FUZZ_LIBFUZZER=ON
+# with Clang to link real coverage-guided libFuzzer (-fsanitize=fuzzer).
 
-add_executable(bro_fuzz_html_css_svg fuzz_html_css_svg.cpp)
-target_link_libraries(bro_fuzz_html_css_svg PRIVATE
+option(BRO_FUZZ_LIBFUZZER "Link fuzz harnesses with Clang libFuzzer (-fsanitize=fuzzer)" OFF)
+
+function(bro_add_fuzzer target source)
+    add_executable(${target} ${source})
+    target_link_libraries(${target} PRIVATE ${ARGN})
+    target_include_directories(${target} PRIVATE ${bro_SOURCE_DIR}/src)
+    if(BRO_FUZZ_LIBFUZZER)
+        target_compile_definitions(${target} PRIVATE BRO_FUZZ_LIBFUZZER=1)
+        target_compile_options(${target} PRIVATE -fsanitize=fuzzer)
+        target_link_options(${target} PRIVATE -fsanitize=fuzzer)
+    endif()
+endfunction()
+
+bro_add_fuzzer(bro_fuzz_html_css_svg fuzz_html_css_svg.cpp
     bro_engine
     bro_layout
     bro_dom
     bro_render
     bro_util
 )
-target_include_directories(bro_fuzz_html_css_svg PRIVATE ${bro_SOURCE_DIR}/src)
 
-add_executable(bro_fuzz_json_settings fuzz_json_settings.cpp)
-target_link_libraries(bro_fuzz_json_settings PRIVATE
+bro_add_fuzzer(bro_fuzz_json_settings fuzz_json_settings.cpp
     bro_engine
     bro_util
 )
-target_include_directories(bro_fuzz_json_settings PRIVATE ${bro_SOURCE_DIR}/src)
 
-add_executable(bro_fuzz_terminal_vt fuzz_terminal_vt.cpp)
-target_link_libraries(bro_fuzz_terminal_vt PRIVATE
+bro_add_fuzzer(bro_fuzz_terminal_vt fuzz_terminal_vt.cpp
     bro_terminal
     bro_util
 )
-target_include_directories(bro_fuzz_terminal_vt PRIVATE ${bro_SOURCE_DIR}/src)
 
-add_executable(bro_fuzz_image_decode fuzz_image_decode.cpp)
-target_link_libraries(bro_fuzz_image_decode PRIVATE
+bro_add_fuzzer(bro_fuzz_image_decode fuzz_image_decode.cpp
     broimage
 )
-target_include_directories(bro_fuzz_image_decode PRIVATE ${bro_SOURCE_DIR}/src)
 
-add_executable(bro_fuzz_mesh_import fuzz_mesh_import.cpp)
-target_link_libraries(bro_fuzz_mesh_import PRIVATE
+bro_add_fuzzer(bro_fuzz_mesh_import fuzz_mesh_import.cpp
     bromesh
 )
-target_include_directories(bro_fuzz_mesh_import PRIVATE ${bro_SOURCE_DIR}/src)
 
-add_executable(bro_fuzz_brokernel fuzz_brokernel.cpp)
-target_link_libraries(bro_fuzz_brokernel PRIVATE
+bro_add_fuzzer(bro_fuzz_brokernel fuzz_brokernel.cpp
     brokernel
 )
-target_include_directories(bro_fuzz_brokernel PRIVATE ${bro_SOURCE_DIR}/src)
 
-add_executable(bro_fuzz_brolink_wire fuzz_brolink_wire.cpp)
-target_link_libraries(bro_fuzz_brolink_wire PRIVATE
+bro_add_fuzzer(bro_fuzz_brolink_wire fuzz_brolink_wire.cpp
     brolink
     bromux
     bropty
 )
-target_include_directories(bro_fuzz_brolink_wire PRIVATE ${bro_SOURCE_DIR}/src)
 
-add_executable(bro_fuzz_webgl_tile fuzz_webgl_tile.cpp)
-target_link_libraries(bro_fuzz_webgl_tile PRIVATE
+bro_add_fuzzer(bro_fuzz_webgl_tile fuzz_webgl_tile.cpp
     bro_webgl
     bro_tile
     bro_util
 )
-target_include_directories(bro_fuzz_webgl_tile PRIVATE ${bro_SOURCE_DIR}/src)
+
+bro_add_fuzzer(bro_fuzz_bronze_search fuzz_bronze_search.cpp
+    bronze_parse
+    bronze_lex
+    bronze_regex
+    bronze_support
+    brosearch
+)
+
+bro_add_fuzzer(bro_fuzz_audio_video fuzz_audio_video.cpp
+    broaudio
+    bro_video
+    bro_util
+)
+
+bro_add_fuzzer(bro_fuzz_table_box3d fuzz_table_box3d.cpp
+    brotable
+    box3d
+)
