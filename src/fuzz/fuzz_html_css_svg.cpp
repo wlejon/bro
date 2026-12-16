@@ -5,6 +5,7 @@
 #include "fuzz_driver.h"
 
 #include "dom/document.h"
+#include "layout/draw_traversal.h"
 #include "layout/skia_text_metrics.h"
 #include "layout/svg_geometry.h"
 #include "layout/svg_paint.h"
@@ -56,6 +57,12 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         doc.parse(html, css);
         doc.resolveStyles();
         doc.performLayout(256.0f, 256.0f, metrics);
+        if (auto* root = doc.documentElement()) {
+            bro::layout::DrawTraversal dt(&raster);
+            raster.beginFrame(256, 256);
+            dt.draw(root, 0.0f, 0.0f, 256, 256);
+            raster.endFrame();
+        }
     } else if (mode == 1) {
         // Parse as XML/SVG and exercise SVG geometry + RasterRenderer paint.
         bro::dom::Document doc(bro::dom::Document::Unlisted{});
@@ -76,6 +83,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         doc.performLayout(256.0f, 256.0f, metrics);
         if (auto* root = doc.documentElement()) {
             walkSvgGeometry(root, &raster);
+            bro::layout::DrawTraversal dt(&raster);
+            raster.beginFrame(256, 256);
+            dt.draw(root, 0.0f, 0.0f, 256, 256);
+            raster.endFrame();
         }
     }
     return 0;
