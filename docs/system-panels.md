@@ -99,24 +99,23 @@ A panel's script can define any of these on `window`; the engine calls them when
 | `window.__onDismiss` | Sent to the splash panel when the engine starts to dismiss it (with `bro-dismiss` set on its `<html>`) |
 | `window.__onPanelsReady` | Fired once, when this panel has been built. Every panel is listed from startup, so the panel list it reads is complete (used by `nav.html` to build tabs; a settings tab is built when it is first shown) |
 
-## `<script src>` support
+## `<script src>` and `<link rel="stylesheet">` support
 
-Panels support both inline `<script>` bodies and `<script src="...">`, resolved relative to the panel's own directory (via the same `AppLoader::resolvePath`/`loadFile` used for app documents). This is how the settings/nav panels share layout code. See `PanelLayout` below.
+Panels support both inline `<script>` bodies and `<script src="...">`, resolved relative to the panel's own directory (via the same `AppLoader::resolvePath`/`loadFile` used for app documents). This is how the settings/nav panels share layout code. See `PanelLayout` below. `<link rel="stylesheet" href="...">` resolves the same way, and its CSS joins the panel's `<style>` blocks in document order: the preferences panels share `system/lib/panel.css`.
 
 Put shared helpers in `system/lib/` and reference them by **relative path** (`lib/panel-runtime.js` from `nav.html`; `../lib/panel-runtime.js` from `settings/*.html`) rather than through the `/system` asset mount. The mount resolves to `<appDir>/system` (or the project-root `system`), which is a *different* directory than the `system` scan root. They usually coincide but aren't guaranteed to, so a relative path sidesteps the ambiguity.
 
 ## `PanelLayout`, shared modal geometry
 
-`system/lib/panel-runtime.js` exposes `window.PanelLayout`, used by `nav.html` and all three settings tabs so the preferences modal's card/sidebar/content geometry is defined exactly once:
+`system/lib/panel-runtime.js` exposes `window.PanelLayout`, used by `nav.html` and all three settings tabs so the preferences modal's card/sidebar/content geometry is defined exactly once. The card is sized from the viewport: 72% of its width (760 to 1120 px) and 82% of its height (540 to 780 px), never closer than 12 px to an edge:
 
 ```js
-PanelLayout.CARD_W   // 720
-PanelLayout.CARD_H   // 520
-PanelLayout.SIDEBAR_W // 180
-PanelLayout.HEADER_H  // 44
+PanelLayout.SIDEBAR_W // 200
+PanelLayout.HEADER_H  // 52
 
 PanelLayout.cardRect(vp)     // { left, top, width, height }, the whole modal card
 PanelLayout.contentRect(vp)  // { left, top, width, height }, inside the card, right of the sidebar, below the header
+PanelLayout.content()        // contentRect of the viewport now, for a panel sizing its own parts
 
 PanelLayout.positionCard(cardEl, backdropEl)  // nav.html: position the card + size the backdrop
 PanelLayout.positionContent(panelEl)          // settings/*.html: position this tab's content
@@ -125,6 +124,16 @@ PanelLayout.onResize(fn)  // call fn() now, then wire it as window.__onResize
 ```
 
 A new panel loads `panel-runtime.js` and calls `PanelLayout.onResize(...)` rather than re-deriving these constants; any file under `system/settings/` shows the pattern.
+
+## `PanelUI`, shared controls
+
+`system/lib/panel-controls.js` exposes `window.PanelUI`, the controls the settings panels build from, drawn by `system/lib/panel.css`:
+
+- `slider`, `toggle` (a switch), `tag` (a small lit pill), `seg` (a segmented choice) and `select`, each bound to a settings key (or a `get`/`set` pair). Writes while a control drags are throttled to one per 60 ms, since every `bro.settings.set` saves the file.
+- `group` is a titled block with an optional on/off switch in its head; the body dims while it is off. Its `part` option names an `audioOutput` policy part, and the group shows a note when the app has turned that part off.
+- `meter`, `stereoMeter` and `meterPos` show levels with a peak hold.
+- `onRefresh(fn)` / `refreshAll()` re-read every control, for example after a reset.
+- `resetButton(parent, footer, opts)` resets in two steps. The first click asks in the footer ("Reset graphics to the defaults?" with Cancel and Reset). Once confirmed it resets, and for 15 s a toast offers Undo, which puts back what the user had set: by default each prefix's `bro.settings.getUser` values, or a `snapshot`/`doReset`/`restore` trio for state that is not settings keys (the Input panel's bindings use one).
 
 ## `__bro` reference
 

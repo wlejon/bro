@@ -228,15 +228,29 @@ void SystemPanels::load(SystemDocument& liveDoc) {
     const float vpW = static_cast<float>(engine.viewportWidth());
     const float vpH = static_cast<float>(engine.viewportHeight());
 
-    // Extract inline CSS from <style> elements
+    // The author CSS: <link rel=stylesheet href> files (resolved like
+    // <script src>, so panels share a stylesheet) and <style> blocks, in
+    // document order.
     std::string authorStyles;
     {
-        std::regex styleRe(R"(<style[^>]*>([\s\S]*?)</style>)",
+        std::regex styleRe(R"(<style[^>]*>([\s\S]*?)</style>|<link([^>]*)>)",
                            std::regex_constants::icase);
+        std::regex relRe(R"(rel\s*=\s*["']?stylesheet)", std::regex_constants::icase);
+        std::regex hrefRe(R"(href\s*=\s*["']([^"']+)["'])", std::regex_constants::icase);
         auto begin = std::sregex_iterator(html.begin(), html.end(), styleRe);
         auto end = std::sregex_iterator();
         for (auto it = begin; it != end; ++it) {
-            authorStyles += (*it)[1].str() + "\n";
+            if ((*it)[1].matched) {
+                authorStyles += (*it)[1].str() + "\n";
+                continue;
+            }
+            const std::string attrs = (*it)[2].str();
+            std::smatch href;
+            if (!std::regex_search(attrs, relRe) || !std::regex_search(attrs, href, hrefRe)) continue;
+            const std::string path = AppLoader::resolvePath(dirPath, href[1].str(), &engine_.assetMounts());
+            std::string css = AppLoader::loadFile(path);
+            if (css.empty()) LOG_WARN("System panel '%s': stylesheet %s not found", liveDoc.name.c_str(), path.c_str());
+            authorStyles += css + "\n";
         }
     }
 

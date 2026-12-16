@@ -1,0 +1,183 @@
+/* The preferences panels' shared look (system/nav.html, system/settings/*.html):
+   type, surfaces, controls. Each panel links it and adds only its own layout. */
+
+html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    font-family: system-ui, sans-serif;
+    font-size: 13px;
+    color: #e4e7eb;
+    color-scheme: dark;
+}
+
+/* A settings panel's content region, positioned by PanelLayout to the right
+   of the nav's sidebar; its bottom-right corner is the card's. */
+#panel {
+    position: absolute;
+    background: #181a1d;
+    box-sizing: border-box;
+    padding: 14px 24px 0 24px;
+    border-bottom-right-radius: 10px;
+    accent-color: #3d8bfd;
+}
+
+h1 { margin: 0 0 14px 0; font-size: 17px; font-weight: 600; color: #f1f3f5; }
+
+.group {
+    background: #1e2125;
+    border: 1px solid #2a2e33;
+    border-radius: 8px;
+    padding: 10px 14px 10px 14px;
+    margin-bottom: 10px;
+}
+.group-head { height: 24px; line-height: 24px; margin-bottom: 4px; white-space: nowrap; }
+.group-title { font-size: 13px; font-weight: 600; color: #eef1f4; vertical-align: middle; }
+.group-head .switchbox { float: right; }
+.group-hint { color: #8b929a; font-size: 12px; margin: -2px 0 8px 0; }
+.group.off .group-body { opacity: 0.45; }
+
+.row { height: 28px; line-height: 28px; white-space: nowrap; }
+.label { display: inline-block; width: 120px; color: #a7adb4; vertical-align: middle; }
+.value { display: inline-block; width: 74px; text-align: right; color: #e4e7eb; vertical-align: middle; margin-right: 10px; }
+.muted { color: #8b929a; }
+.faint { color: #6b727a; }
+.readout { color: #e4e7eb; }
+
+input[type=range] { height: 18px; vertical-align: middle; }
+
+select {
+    background: #23272c;
+    color: #e4e7eb;
+    border: 1px solid #363b42;
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-family: system-ui, sans-serif;
+    font-size: 13px;
+    vertical-align: middle;
+    accent-color: #3d8bfd;
+}
+
+textarea {
+    background: #141619;
+    color: #d6dbe0;
+    border: 1px solid #33383e;
+    border-radius: 6px;
+    font-family: Consolas, monospace;
+    font-size: 12px;
+    padding: 6px 8px;
+    box-sizing: border-box;
+    resize: none;
+}
+
+/* Buttons. */
+.btn {
+    display: inline-block;
+    padding: 4px 12px;
+    line-height: 18px;
+    background: #2a2e34;
+    border: 1px solid #383d44;
+    border-radius: 6px;
+    color: #dfe3e7;
+    cursor: pointer;
+    vertical-align: middle;
+    margin-right: 6px;
+}
+.btn:hover { background: #33383f; border-color: #474d55; }
+.btn.primary { background: #3d8bfd; border-color: #3d8bfd; color: #ffffff; }
+.btn.primary:hover { background: #5599ff; border-color: #5599ff; }
+.btn.danger { background: #3a2226; border-color: #6b3038; color: #ffb4b4; }
+.btn.danger:hover { background: #4a2a2f; border-color: #8a3c46; }
+.btn.ghost { background: transparent; border-color: transparent; color: #9aa1a9; }
+.btn.ghost:hover { background: #262a2f; color: #e4e7eb; }
+.btn.small { padding: 1px 8px; font-size: 12px; }
+
+/* An on/off switch with its label. */
+.switchbox { display: inline-block; cursor: pointer; vertical-align: middle; white-space: nowrap; margin-right: 12px; line-height: 18px; }
+.switch {
+    display: inline-block;
+    position: relative;
+    width: 30px;
+    height: 16px;
+    border-radius: 8px;
+    background: #3a3f46;
+    vertical-align: middle;
+    transition: background-color 120ms;
+}
+.switch .knob {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 12px;
+    height: 12px;
+    border-radius: 6px;
+    background: #c3c9cf;
+    transition: left 120ms;
+}
+.switchbox.on .switch { background: #3d8bfd; }
+.switchbox.on .switch .knob { left: 16px; background: #ffffff; }
+.switchbox .slabel { margin-left: 7px; color: #c9ced4; vertical-align: middle; }
+.switchbox:hover .slabel { color: #ffffff; }
+
+/* Pills: a choice among a few (segmented), or a small toggle. */
+.seg { display: inline-block; vertical-align: middle; line-height: 18px; background: #202327; border: 1px solid #33383e; border-radius: 7px; padding: 2px; white-space: nowrap; }
+.seg .pill { display: inline-block; padding: 2px 10px; line-height: 18px; border-radius: 5px; color: #a7adb4; cursor: pointer; }
+.seg .pill:hover { color: #ffffff; }
+.seg .pill.on { background: #343a42; color: #ffffff; }
+.pill.tag {
+    display: inline-block; padding: 0 7px; line-height: 18px; border-radius: 5px; font-size: 12px;
+    border: 1px solid #383d44; color: #9aa1a9; background: #23272c; cursor: pointer; vertical-align: middle; margin-right: 4px;
+}
+.pill.tag:hover { color: #ffffff; border-color: #4a5058; }
+.pill.tag.on { background: #213a5c; border-color: #3d8bfd; color: #cfe2ff; }
+.pill.tag.mute.on { background: #4a2328; border-color: #d65a64; color: #ffc4c8; }
+.pill.tag.solo.on { background: #4a4020; border-color: #d6b24a; color: #ffeab0; }
+
+/* Meters. */
+.meter { display: inline-block; position: relative; height: 6px; background: #121417; border-radius: 3px; vertical-align: middle; overflow: hidden; }
+.meter .fill { position: absolute; left: 0; top: 0; height: 100%; background: #3fb27f; border-radius: 3px; }
+.meter .fill.hot { background: #e8a23c; }
+.meter .hold { position: absolute; top: 0; width: 2px; height: 100%; background: #d5dbe1; }
+.meter.reduce .fill { background: #e0874a; }
+.stereo { display: inline-block; vertical-align: middle; line-height: 6px; }
+.stereo .meter { height: 4px; display: block; margin: 1px 0; }
+
+/* Notes. */
+.note { padding: 6px 10px; border-radius: 6px; font-size: 12px; margin: 0 0 8px 0; }
+.note.warn { background: #2c2617; border: 1px solid #5c4b1f; color: #ecc97a; }
+.note.info { background: #17222e; border: 1px solid #24405e; color: #a9cdf5; }
+
+/* The panel's footer and its toast. */
+#footer {
+    position: absolute;
+    left: 24px;
+    right: 24px;
+    bottom: 0;
+    height: 50px;
+    line-height: 50px;
+    border-top: 1px solid #2a2e33;
+    white-space: nowrap;
+}
+#footer .right { float: right; }
+.confirm { color: #ffcf9a; margin-right: 10px; vertical-align: middle; }
+.toast {
+    position: absolute;
+    bottom: 58px;
+    right: 24px;
+    padding: 0 6px 0 14px;
+    height: 34px;
+    line-height: 34px;
+    background: #2a2f36;
+    border: 1px solid #3c434c;
+    border-radius: 8px;
+    color: #e9edf1;
+    white-space: nowrap;
+}
+
+/* Tabs inside a panel. */
+.tabs { height: 32px; border-bottom: 1px solid #2a2e33; margin-bottom: 12px; white-space: nowrap; }
+.tab { display: inline-block; padding: 6px 12px 7px 12px; color: #9aa1a9; cursor: pointer; border-bottom: 2px solid transparent; }
+.tab:hover { color: #e4e7eb; }
+.tab.on { color: #ffffff; border-bottom-color: #3d8bfd; }
+
+canvas { display: block; border-radius: 6px; }

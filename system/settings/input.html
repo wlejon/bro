@@ -2,328 +2,116 @@
 <html>
 <head>
 <title>Input</title>
+<link rel="stylesheet" href="../lib/panel.css">
 <style>
-html, body {
-    margin: 0;
-    padding: 0;
-    background: transparent;
-    font-family: Consolas, monospace;
-    font-size: 12px;
-    color: #e0e0e0;
-}
-
-#panel {
-    position: absolute;
-    background: #1a1a1a;
-    padding: 24px 28px;
-    box-sizing: border-box;
-}
-
-h1 {
-    margin: 0 0 20px 0;
-    font-size: 16px;
-    font-weight: bold;
-    color: #e0e0e0;
-}
-
-h2 {
-    margin: 18px 0 10px 0;
-    font-size: 12px;
-    color: #888;
-    font-weight: bold;
-    text-transform: uppercase;
-    letter-spacing: 1px;
-}
-
-.slider-row {
-    margin-bottom: 14px;
-    height: 20px;
-}
-
-.label {
-    display: inline-block;
-    width: 140px;
-    color: #999;
-    vertical-align: middle;
-    line-height: 20px;
-}
-
-.slider-track {
-    display: inline-block;
-    width: 200px;
-    height: 10px;
-    background: #111111;
-    border: 1px solid #2a2a2a;
-    vertical-align: middle;
-    cursor: pointer;
-}
-
-.slider-fill {
-    display: inline-block;
-    height: 10px;
-    background: #f0c040;
-    min-width: 0;
-}
-
-.slider-value {
-    display: inline-block;
-    width: 60px;
-    text-align: right;
-    color: #ccc;
-    margin-left: 10px;
-    vertical-align: middle;
-    line-height: 20px;
-}
-
-/* Panel inner area is 428px. h1 (~36) + 2 sliders (~68) + h2 (~42) plus
-   footer reservation (~64) leaves ~218px for the action list. Using a hair
-   less so the scrollbar thumb has breathing room above the footer rule. */
-#actions-list {
-    max-height: 210px;
-    overflow-y: auto;
-    padding-right: 4px;
-}
-
-.action-row {
-    padding: 5px 0;
-    min-height: 22px;
-}
-
-.action-name {
-    display: inline-block;
-    width: 180px;
-    color: #ccc;
-    vertical-align: middle;
-}
-
+#actions-list { overflow-y: auto; padding-right: 6px; }
+.action-row { height: 32px; line-height: 32px; white-space: nowrap; border-bottom: 1px solid #23272b; }
+.action-name { display: inline-block; width: 220px; color: #dfe3e7; vertical-align: middle; overflow: hidden; text-overflow: ellipsis; }
+.action-name.system { color: #8b929a; }
 .key-chip {
     display: inline-block;
-    padding: 3px 8px;
+    padding: 0 9px;
+    line-height: 22px;
     margin-right: 6px;
-    background: #222;
-    border: 1px solid #3a3a3a;
-    color: #f0c040;
+    background: #262a30;
+    border: 1px solid #3a4048;
+    border-bottom-width: 2px;
+    border-radius: 5px;
+    color: #e9edf1;
     cursor: pointer;
     vertical-align: middle;
-    min-width: 24px;
+    min-width: 14px;
     text-align: center;
-}
-
-.key-chip:hover {
-    background: #2a2a2a;
-    border-color: #555;
-}
-
-.key-chip.capturing {
-    background: #3a2a10;
-    border-color: #f0c040;
-    color: #fff;
-}
-
-.key-chip.empty {
-    color: #666;
-    font-style: italic;
-}
-
-.row-btn {
-    display: inline-block;
-    padding: 3px 8px;
-    margin-right: 6px;
-    background: #1f1f1f;
-    border: 1px solid #333;
-    color: #999;
-    cursor: pointer;
-    vertical-align: middle;
-}
-
-.row-btn:hover {
-    background: #262626;
-    border-color: #555;
-    color: #ccc;
-}
-
-.row-btn.subtle {
-    background: transparent;
-    border: 1px solid transparent;
-    color: #666;
-}
-
-.row-btn.subtle:hover {
-    border-color: #333;
-    color: #aaa;
-}
-
-.conflict {
-    color: #e06060;
-    font-size: 11px;
-    margin-left: 200px;
-    padding: 2px 0;
-}
-
-.no-actions {
-    color: #666;
-    padding: 4px 0;
-}
-
-.footer {
-    position: absolute;
-    left: 28px;
-    right: 28px;
-    bottom: 20px;
-    border-top: 1px solid #2a2a2a;
-    padding-top: 14px;
-}
-
-.btn {
-    display: inline-block;
-    padding: 6px 14px;
-    margin-right: 8px;
-    background: #222222;
-    border: 1px solid #3a3a3a;
-    color: #ccc;
-    cursor: pointer;
     font-family: Consolas, monospace;
     font-size: 12px;
 }
-
-.btn:hover {
-    background: #2a2a2a;
-    border-color: #555;
-}
+.key-chip:hover { border-color: #56606b; }
+.key-chip.capturing { background: #213a5c; border-color: #3d8bfd; color: #ffffff; font-family: system-ui, sans-serif; }
+.no-actions { color: #8b929a; padding: 6px 0; }
 </style>
 </head>
 <body>
 <div id="panel">
     <h1>Input</h1>
-
-    <div class="slider-row">
-        <span class="label">Scroll Speed</span>
-        <span class="slider-track" id="scroll-track"><span class="slider-fill" id="scroll-fill"></span></span>
-        <span class="slider-value" id="scroll-val">48</span>
-    </div>
-
-    <div class="slider-row">
-        <span class="label">Double-Click (ms)</span>
-        <span class="slider-track" id="dblclick-track"><span class="slider-fill" id="dblclick-fill"></span></span>
-        <span class="slider-value" id="dblclick-val">500</span>
-    </div>
-
-    <h2>Action Bindings</h2>
-    <div id="actions-list"></div>
-
-    <div class="footer">
-        <span class="btn" id="reset-btn">Reset Input Prefs</span>
-        <span class="btn" id="reset-bindings-btn">Reset All Bindings</span>
-    </div>
+    <div id="groups"></div>
+    <div id="footer"></div>
 </div>
 
 <script src="../lib/panel-runtime.js"></script>
+<script src="../lib/panel-controls.js"></script>
 <script>
 (function() {
+    var UI = PanelUI, el = UI.el;
     var panel = document.getElementById('panel');
+    var groups = document.getElementById('groups');
+    var actionsList;
+
+    var mouse = UI.group(groups, { title: 'Mouse' });
+    UI.slider(mouse.body, { label: 'Scroll speed', key: 'input.scrollSpeed', min: 1, max: 200, step: 1,
+                            fmt: function(v) { return Math.round(v) + ' px'; } });
+    UI.slider(mouse.body, { label: 'Double-click', key: 'input.doubleClickThresholdMs', min: 100, max: 1000, step: 10,
+                            fmt: function(v) { return Math.round(v) + ' ms'; } });
+    UI.slider(mouse.body, { label: 'Double-click reach', key: 'input.doubleClickDistancePx', min: 1, max: 24, step: 1,
+                            fmt: function(v) { return Math.round(v) + ' px'; } });
+
+    var keys = UI.group(groups, { title: 'Controls', hint: 'Click a key to change it, right-click to remove it, + to add another. Esc cancels.' });
+    actionsList = el('div', null, keys.body);
+    actionsList.id = 'actions-list';
+
+    // The list takes the height left above the footer.
     PanelLayout.onResize(function() {
         PanelLayout.positionContent(panel);
+        var h = PanelLayout.content().height;
+        actionsList.style.setProperty('max-height', Math.max(80, h - 14 - 40 - 150 - 90 - 60) + 'px');
     });
-
-    var scrollTrack = document.getElementById('scroll-track');
-    var scrollFill = document.getElementById('scroll-fill');
-    var scrollVal = document.getElementById('scroll-val');
-
-    var dblclickTrack = document.getElementById('dblclick-track');
-    var dblclickFill = document.getElementById('dblclick-fill');
-    var dblclickVal = document.getElementById('dblclick-val');
-
-    var actionsList = document.getElementById('actions-list');
-    var resetBtn = document.getElementById('reset-btn');
-    var resetBindingsBtn = document.getElementById('reset-bindings-btn');
-
-    var scrollMin = 1, scrollMax = 200;
-    var dblMin = 100, dblMax = 1000;
 
     // While a chip is capturing a new key, all other interactions are blocked
     // and the next non-modifier keydown replaces (or appends to) the action.
-    var capturing = null; // { action, slot (-1 = append), chip }
+    var capturing = null; // { action, slot (-1 = append) }
 
+    var NAMES = {
+        ' ': 'Space', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Escape: 'Esc', Enter: 'Enter',
+        Tab: 'Tab', Backspace: 'Bksp', Delete: 'Del', Mouse0: 'L-Click', Mouse1: 'M-Click', Mouse2: 'R-Click',
+        Mouse3: 'Mouse4', Mouse4: 'Mouse5', WheelUp: 'Wheel↑', WheelDown: 'Wheel↓'
+    };
     function keyLabel(key) {
         if (!key) return '';
-        if (key === ' ') return 'Space';
-        if (key === 'ArrowLeft')  return 'Left';
-        if (key === 'ArrowRight') return 'Right';
-        if (key === 'ArrowUp')    return 'Up';
-        if (key === 'ArrowDown')  return 'Down';
-        if (key === 'Escape')    return 'Esc';
-        if (key === 'Enter')     return 'Enter';
-        if (key === 'Tab')       return 'Tab';
-        if (key === 'Backspace') return 'Bksp';
-        if (key === 'Delete')    return 'Del';
-        if (key === 'Mouse0')    return 'L-Click';
-        if (key === 'Mouse1')    return 'M-Click';
-        if (key === 'Mouse2')    return 'R-Click';
-        if (key === 'Mouse3')    return 'Mouse4';
-        if (key === 'Mouse4')    return 'Mouse5';
-        if (key === 'WheelUp')   return 'Wheel\u2191';
-        if (key === 'WheelDown') return 'Wheel\u2193';
-        if (key === 'Shift' || key === 'Control' || key === 'Alt' || key === 'Meta') return key;
-        if (key.length === 1) return key.toUpperCase();
-        return key;
+        if (NAMES[key]) return NAMES[key];
+        return key.length === 1 ? key.toUpperCase() : key;
+    }
+    // A readable name: "system_toggle_perf" -> "Toggle perf (system)".
+    function actionLabel(a) {
+        var sys = a.indexOf('system_') === 0;
+        var s = (sys ? a.slice(7) : a).replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2');
+        s = s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+        return sys ? s + '  (bro)' : s;
     }
 
-    // System/engine actions (system_toggle_*) are rebindable but conceptually
-    // distinct. We still show them; a prefix filters them visually.
     function sortActions(list) {
         return list.slice().sort(function(a, b) {
-            var sa = a.action.indexOf('system_') === 0 ? 1 : 0;
-            var sb = b.action.indexOf('system_') === 0 ? 1 : 0;
+            var sa = a.action.indexOf('system_') === 0 ? 1 : 0, sb = b.action.indexOf('system_') === 0 ? 1 : 0;
             if (sa !== sb) return sa - sb;
             return a.action < b.action ? -1 : (a.action > b.action ? 1 : 0);
         });
     }
 
-    function stopCapture() {
-        capturing = null;
-        render();
-    }
-
-    function beginCapture(action, slot) {
-        capturing = { action: action, slot: slot };
-        render();
-    }
+    function stopCapture() { capturing = null; render(); }
+    function beginCapture(action, slot) { capturing = { action: action, slot: slot }; render(); }
 
     function applyCaptureKey(key) {
         if (!capturing) return;
         var action = capturing.action;
         var keys = bro.settings.getActionKeys(action) || [];
-
-        // Esc cancels a capture instead of binding itself — otherwise every
-        // action would end up bound to Esc during a mis-click.
+        // Esc cancels a capture instead of binding itself.
         if (key === 'Escape') { stopCapture(); return; }
-
-        // If this key is already bound elsewhere, unbind it there so there's
-        // no silent double-bind. Same-action reassignment is allowed.
+        // A key bound elsewhere moves here: no silent double-bind.
         var owner = bro.settings.getKeyAction(key);
-        if (owner && owner !== action) {
-            var ownerKeys = bro.settings.getActionKeys(owner) || [];
-            var filtered = [];
-            for (var i = 0; i < ownerKeys.length; i++) {
-                if (ownerKeys[i] !== key) filtered.push(ownerKeys[i]);
-            }
-            bro.settings.rebindAction(owner, filtered);
-        }
-
+        if (owner && owner !== action)
+            bro.settings.rebindAction(owner, (bro.settings.getActionKeys(owner) || []).filter(function(k) { return k !== key; }));
         var next = keys.slice();
-        if (capturing.slot < 0) {
-            // Append (but don't duplicate).
-            if (next.indexOf(key) < 0) next.push(key);
-        } else {
-            next[capturing.slot] = key;
-            // De-dupe adjacent slot with same key.
-            var seen = {};
-            var deduped = [];
-            for (var j = 0; j < next.length; j++) {
-                if (!seen[next[j]]) { seen[next[j]] = true; deduped.push(next[j]); }
-            }
-            next = deduped;
-        }
+        if (capturing.slot < 0) { if (next.indexOf(key) < 0) next.push(key); }
+        else next[capturing.slot] = key;
+        next = next.filter(function(k, i) { return next.indexOf(k) === i; });
         bro.settings.rebindAction(action, next);
         stopCapture();
     }
@@ -336,175 +124,72 @@ h2 {
         render();
     }
 
-    function renderError(msg) {
-        actionsList.innerHTML = '';
-        var err = document.createElement('div');
-        err.className = 'no-actions';
-        err.style.setProperty('color', '#e06060');
-        err.textContent = msg;
-        actionsList.appendChild(err);
-    }
-
     function render() {
         try { renderImpl(); }
-        catch (e) { renderError('Input panel error: ' + (e && e.message ? e.message : e)); }
+        catch (e) {
+            actionsList.innerHTML = '';
+            el('div', 'no-actions', actionsList, 'Input panel error: ' + (e && e.message ? e.message : e));
+        }
     }
 
     function renderImpl() {
-        var all = bro.settings.getAll();
-
-        var scrollPct = (all.input.scrollSpeed - scrollMin) / (scrollMax - scrollMin);
-        scrollPct = Math.max(0, Math.min(1, scrollPct));
-        scrollFill.style.setProperty('width', Math.round(scrollPct * 100) + '%');
-        scrollVal.textContent = Math.round(all.input.scrollSpeed).toString();
-
-        var dblPct = (all.input.doubleClickThresholdMs - dblMin) / (dblMax - dblMin);
-        dblPct = Math.max(0, Math.min(1, dblPct));
-        dblclickFill.style.setProperty('width', Math.round(dblPct * 100) + '%');
-        dblclickVal.textContent = Math.round(all.input.doubleClickThresholdMs).toString();
-
         var getApp = bro.settings.getAppActions || bro.settings.getActions;
         var actions = sortActions(getApp.call(bro.settings));
         actionsList.innerHTML = '';
-        if (actions.length === 0) {
-            var noAct = document.createElement('div');
-            noAct.className = 'no-actions';
-            noAct.textContent = 'No actions defined by this app';
-            actionsList.appendChild(noAct);
-            return;
-        }
-        for (var i = 0; i < actions.length; i++) {
-            buildRow(actions[i]);
-        }
+        if (actions.length === 0) { el('div', 'no-actions', actionsList, 'This app defines no controls.'); return; }
+        actions.forEach(buildRow);
     }
 
     function buildRow(action) {
-        var row = document.createElement('div');
-        row.className = 'action-row';
-
-        var nameSpan = document.createElement('span');
-        nameSpan.className = 'action-name';
-        nameSpan.textContent = action.action;
-        row.appendChild(nameSpan);
-
-        var keys = action.keys || [];
-        for (var i = 0; i < keys.length; i++) {
-            row.appendChild(buildKeyChip(action.action, i, keys[i]));
-        }
-
-        // Capturing-append placeholder: replaces the Add button while active.
+        var row = el('div', 'action-row', actionsList);
+        var name = el('span', 'action-name' + (action.action.indexOf('system_') === 0 ? ' system' : ''), row, actionLabel(action.action));
+        name.title = action.action;
+        (action.keys || []).forEach(function(k, i) { row.appendChild(buildKeyChip(action.action, i, k)); });
         if (capturing && capturing.action === action.action && capturing.slot < 0) {
-            var chip = document.createElement('span');
-            chip.className = 'key-chip capturing';
-            chip.textContent = 'press a key…';
-            row.appendChild(chip);
+            el('span', 'key-chip capturing', row, 'press a key…');
         } else {
-            var add = document.createElement('span');
-            add.className = 'row-btn';
-            add.textContent = '+';
-            add.title = 'Add key';
-            (function(name) {
-                add.addEventListener('click', function(e) {
-                    e.stopPropagation();
-                    if (capturing) { stopCapture(); return; }
-                    beginCapture(name, -1);
-                });
-            })(action.action);
-            row.appendChild(add);
-        }
-
-        var reset = document.createElement('span');
-        reset.className = 'row-btn subtle';
-        reset.textContent = 'reset';
-        reset.title = 'Restore default keys';
-        (function(name) {
-            reset.addEventListener('click', function(e) {
+            var add = UI.button(row, '+', function(e) {
                 e.stopPropagation();
-                bro.settings.resetAction(name);
-                render();
-            });
-        })(action.action);
-        row.appendChild(reset);
-
-        actionsList.appendChild(row);
+                if (capturing) { stopCapture(); return; }
+                beginCapture(action.action, -1);
+            }, 'small ghost');
+            add.title = 'Add a key';
+        }
+        var reset = UI.button(row, 'default', function(e) {
+            e.stopPropagation();
+            bro.settings.resetAction(action.action);
+            render();
+        }, 'small ghost');
+        reset.title = 'Back to the default keys';
     }
 
     function buildKeyChip(action, slot, key) {
-        var chip = document.createElement('span');
         var isCapturing = capturing && capturing.action === action && capturing.slot === slot;
-        chip.className = 'key-chip' + (isCapturing ? ' capturing' : '');
-        chip.textContent = isCapturing ? 'press a key…' : keyLabel(key);
-        chip.title = isCapturing
-            ? 'Press any key to rebind, Esc to cancel'
-            : 'Click to rebind, right-click to remove';
-
+        var chip = el('span', 'key-chip' + (isCapturing ? ' capturing' : ''), null, isCapturing ? 'press a key…' : keyLabel(key));
+        chip.title = isCapturing ? 'Press any key to rebind, Esc to cancel' : 'Click to change, right-click to remove';
         chip.addEventListener('click', function(e) {
             e.stopPropagation();
-            if (capturing && !isCapturing) { stopCapture(); return; }
-            if (isCapturing) { stopCapture(); return; }
+            if (capturing) { stopCapture(); return; }
             beginCapture(action, slot);
         });
-        // Right-click removes the key from the list.
         chip.addEventListener('contextmenu', function(e) {
             e.preventDefault();
             e.stopPropagation();
-            if (capturing) return;
-            removeKey(action, slot);
+            if (!capturing) removeKey(action, slot);
         });
         return chip;
     }
 
-    scrollTrack.addEventListener('click', function(e) {
-        if (capturing) { stopCapture(); return; }
-        var rect = scrollTrack.getBoundingClientRect();
-        var pct = (e.clientX - rect.left) / rect.width;
-        pct = Math.max(0, Math.min(1, pct));
-        bro.settings.set('input.scrollSpeed', scrollMin + pct * (scrollMax - scrollMin));
-        render();
-    });
-
-    dblclickTrack.addEventListener('click', function(e) {
-        if (capturing) { stopCapture(); return; }
-        var rect = dblclickTrack.getBoundingClientRect();
-        var pct = (e.clientX - rect.left) / rect.width;
-        pct = Math.max(0, Math.min(1, pct));
-        bro.settings.set('input.doubleClickThresholdMs', dblMin + pct * (dblMax - dblMin));
-        render();
-    });
-
-    resetBtn.addEventListener('click', function(e) {
-        e.stopPropagation();
-        if (capturing) { stopCapture(); return; }
-        bro.settings.reset('input');
-        render();
-    });
-
-    resetBindingsBtn.addEventListener('click', function(e) {
-        e.stopPropagation();
-        if (capturing) { stopCapture(); return; }
-        bro.settings.resetAllActions();
-        render();
-    });
-
-    // Modifier-only presses shouldn't be accepted as a binding — wait for a
-    // real key. The user can still bind "Shift" etc. via the keyup side if
-    // nothing else came, but for capture we gate on non-modifier only.
-    function isModifierOnly(key) {
-        return key === 'Shift' || key === 'Control' || key === 'Alt' || key === 'Meta';
-    }
+    function isModifierOnly(key) { return key === 'Shift' || key === 'Control' || key === 'Alt' || key === 'Meta'; }
 
     // Capture listens on window so it fires regardless of focus target.
     window.addEventListener('keydown', function(e) {
         if (!capturing) return;
         e.preventDefault();
         e.stopPropagation();
-        if (isModifierOnly(e.key)) return;
-        applyCaptureKey(e.key);
+        if (!isModifierOnly(e.key)) applyCaptureKey(e.key);
     }, true);
-
-    // Mouse + wheel capture while rebinding. Uses the same capture-phase
-    // pattern as keydown so the click/scroll is consumed before anything
-    // in the panel (chip handlers, body click-to-cancel) can react.
+    // Mouse buttons and the wheel bind too while capturing.
     window.addEventListener('mousedown', function(e) {
         if (!capturing) return;
         e.preventDefault();
@@ -517,11 +202,33 @@ h2 {
         e.stopPropagation();
         applyCaptureKey(e.deltaY < 0 ? 'WheelUp' : 'WheelDown');
     }, { capture: true, passive: false });
+    document.body.addEventListener('click', function() { if (capturing) stopCapture(); });
 
-    document.body.addEventListener('click', function() {
-        if (capturing) stopCapture();
-    });
+    // Resets: input preferences, and every binding (kept to put back).
+    var footer = document.getElementById('footer');
+    var right = el('span', 'right', footer);
+    UI.resetButton(right, footer, { label: 'Reset mouse…', what: function() { return 'mouse settings'; },
+                                    prefixes: function() { return ['input.scrollSpeed', 'input.doubleClickThresholdMs', 'input.doubleClickDistancePx']; } })
+        .id = 'reset-input';
+    UI.resetButton(right, footer, {
+        label: 'Reset controls…', what: function() { return 'every control'; },
+        snapshot: function() {
+            var snap = {};
+            (bro.settings.getAppActions || bro.settings.getActions).call(bro.settings)
+                .forEach(function(a) { snap[a.action] = (a.keys || []).slice(); });
+            return snap;
+        },
+        doReset: function() { bro.settings.resetAllActions(); },
+        restore: function(snap) { for (var a in snap) bro.settings.rebindAction(a, snap[a]); },
+        after: render
+    }).id = 'reset-bindings';
 
+    var wasVisible = false;
+    setInterval(function() {
+        var v = __bro.settingsUI.isVisible();
+        if (v && !wasVisible) { UI.refreshAll(); render(); }
+        wasVisible = v;
+    }, 250);
     render();
 })();
 </script>

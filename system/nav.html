@@ -1,99 +1,94 @@
 <!DOCTYPE html>
 <html>
 <head>
+<link rel="stylesheet" href="lib/panel.css">
 <style>
-html, body {
-    margin: 0;
-    padding: 0;
-    background: transparent;
-    font-family: Consolas, monospace;
-    font-size: 12px;
-    color: #e0e0e0;
-}
-
 /* Full-viewport dim. Click dismisses the modal. Size set by JS because
    htmlayout's absolute-position height:100% doesn't always resolve here. */
 #backdrop {
     position: absolute;
     top: 0;
     left: 0;
-    background: rgba(0, 0, 0, 160);
+    background: rgba(0, 0, 0, 0.55);
 }
 
-/* Centered card. Positioned by JS to keep the layout math in one place
-   (panels fit into the content region on the right of the sidebar). */
+/* The card, positioned and sized by PanelLayout (panels fit into the
+   content region right of the sidebar and below the header). */
 #card {
     position: absolute;
-    background: #1a1a1a;
-    border: 1px solid #333;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 180);
+    background: #181a1d;
+    border: 1px solid #2c3035;
+    border-radius: 10px;
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
 }
 
 #header {
     position: absolute;
     top: 0;
     left: 0;
-    width: 100%;
-    height: 44px;
-    background: #202020;
-    border-bottom: 1px solid #333;
+    right: 0;
+    height: 52px;
+    border-bottom: 1px solid #2a2e33;
 }
 
 #title {
     position: absolute;
-    top: 14px;
-    left: 18px;
-    font-size: 14px;
-    font-weight: bold;
-    color: #e0e0e0;
+    top: 0;
+    left: 20px;
+    line-height: 52px;
+    font-size: 15px;
+    font-weight: 600;
+    color: #f1f3f5;
+}
+
+#hint {
+    position: absolute;
+    top: 0;
+    right: 56px;
+    line-height: 52px;
+    font-size: 12px;
+    color: #6b727a;
 }
 
 #close {
     position: absolute;
-    top: 0;
-    right: 0;
-    width: 44px;
-    height: 44px;
+    top: 10px;
+    right: 10px;
+    width: 32px;
+    height: 32px;
+    line-height: 30px;
     text-align: center;
-    line-height: 44px;
     font-size: 18px;
+    border-radius: 6px;
     cursor: pointer;
-    color: #999;
+    color: #9aa1a9;
 }
-
-#close:hover {
-    color: #fff;
-    background: #2a2a2a;
-}
+#close:hover { color: #ffffff; background: #2a2e34; }
 
 #sidebar {
     position: absolute;
-    top: 44px;
+    top: 52px;
     left: 0;
-    width: 180px;
-    height: 476px;
-    background: #181818;
-    border-right: 1px solid #2a2a2a;
-    padding: 8px 0;
+    bottom: 0;
+    width: 200px;
+    box-sizing: border-box;
+    background: #15171a;
+    border-right: 1px solid #2a2e33;
+    border-bottom-left-radius: 10px;
+    padding: 10px 0;
 }
 
-.tab {
-    padding: 9px 18px;
+.navitem {
+    margin: 1px 10px;
+    padding: 0 12px;
+    height: 34px;
+    line-height: 34px;
+    border-radius: 6px;
     cursor: pointer;
-    color: #999;
-    border-left: 2px solid transparent;
+    color: #a7adb4;
 }
-
-.tab:hover {
-    background: #202020;
-    color: #ccc;
-}
-
-.tab.active {
-    color: #64dc64;
-    background: #222222;
-    border-left-color: #64dc64;
-}
+.navitem:hover { background: #1f2226; color: #e4e7eb; }
+.navitem.active { background: #22303f; color: #ffffff; }
 </style>
 </head>
 <body>
@@ -101,6 +96,7 @@ html, body {
 <div id="card">
     <div id="header">
         <span id="title">Preferences</span>
+        <span id="hint">Ctrl+, or Esc to close</span>
         <span id="close">×</span>
     </div>
     <div id="sidebar"></div>
@@ -113,13 +109,15 @@ html, body {
     var sidebar = document.getElementById('sidebar');
     var closeBtn = document.getElementById('close');
     var backdrop = document.getElementById('backdrop');
+    if (globalThis.process && process.platform === 'darwin')
+        document.getElementById('hint').textContent = 'Cmd+, or Esc to close';
 
     function buildTabs() {
         var panels = __bro.settingsUI.getSettingsPanels();
         sidebar.innerHTML = '';
         for (var i = 0; i < panels.length; i++) {
             var t = document.createElement('div');
-            t.className = 'tab';
+            t.className = 'navitem';
             t.textContent = panels[i].label || panels[i].name;
             t.setAttribute('data-panel', panels[i].name);
             (function(name) {
@@ -138,28 +136,31 @@ html, body {
         var tabs = sidebar.children;
         for (var i = 0; i < tabs.length; i++) {
             var p = tabs[i].getAttribute('data-panel');
-            tabs[i].className = (p === active) ? 'tab active' : 'tab';
+            tabs[i].className = (p === active) ? 'navitem active' : 'navitem';
         }
     }
 
-    closeBtn.addEventListener('click', function() {
-        __bro.settingsUI.toggle();
-    });
+    closeBtn.addEventListener('click', function() { __bro.settingsUI.toggle(); });
 
     // Click on backdrop (but not the card) dismisses the modal.
-    backdrop.addEventListener('click', function() {
-        __bro.settingsUI.toggle();
-    });
+    backdrop.addEventListener('click', function() { __bro.settingsUI.toggle(); });
 
-    // Panels may not all be loaded yet — engine fires __onPanelsReady after
-    // every system panel is registered. Build tabs there. (Also build now in
-    // case a panel we care about loaded before us; harmless if empty.)
+    // Panels may not all be loaded yet: the engine fires __onPanelsReady
+    // after every system panel is registered. Build tabs there too.
     buildTabs();
     window.__onPanelsReady = buildTabs;
 
     PanelLayout.onResize(function() {
         PanelLayout.positionCard(card, backdrop);
+        refreshActive();
     });
+    // A panel shown another way (a script, a key) lights its item too.
+    var lastActive = '';
+    setInterval(function() {
+        if (!__bro.settingsUI.isVisible()) return;
+        var a = __bro.settingsUI.getActivePanel();
+        if (a !== lastActive) { lastActive = a; refreshActive(); }
+    }, 150);
 })();
 </script>
 </body>
