@@ -44,7 +44,11 @@ const RESTLESS_HELD: f32 = 2.0;
 const REACH: f32 = 2.29;
 // How many deviations the box holds: of a pixel at rest, and of one the view
 // moves over the screen. (At rest a detail finer than a pixel is in some
-// renders and not in others, and a tight box would drop it each time.)
+// renders and not in others, and a tight box would drop it each time.) Never
+// past the darkest and brightest of the render's samples about it: what was
+// held, found again each render a little sharpened by the resampling, would
+// build up there, render after render, into a bright line along every edge of
+// a view held still.
 const BOX_STILL: f32 = 2.2;
 const BOX_MOVING: f32 = 1.0;
 
@@ -186,8 +190,8 @@ fn sample_catmull_rom(tex: sampler2d<vec4<f32>>, uv: vec2<f32>, size: vec2<f32>)
             let mean = m1 / 9.0;
             let dev = sqrt(max(m2 / 9.0 - mean * mean, vec3<f32>(0.0)));
             let box = mix(BOX_STILL, BOX_MOVING, smoothstep(0.0, 1.5, moved));
-            let a = max(mean - dev * box, mix(lo - dev, lo, smoothstep(0.0, 1.5, moved)));
-            let b = min(mean + dev * box, mix(hi + dev, hi, smoothstep(0.0, 1.5, moved)));
+            let a = max(mean - dev * box, lo);
+            let b = min(mean + dev * box, hi);
             let kept = clamp(h, a, b);
             // What had to be moved far holds that much less.
             let off = length(kept - h) / (length(dev) + 0.02);
