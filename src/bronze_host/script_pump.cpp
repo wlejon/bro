@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <mutex>
 #include <thread>
 
@@ -36,10 +37,25 @@ void watch(embed::HostInterrupt* target) {
     }
 }
 
+// process.exit() leaves without the engine's shutdown, and exit() then
+// destroys g_thread: a thread still joinable there calls std::terminate.
+// Registered after g_thread is built, this runs before its destructor.
+void joinAtExit() {
+    if (!g_thread.joinable()) return;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        g_stop = true;
+    }
+    g_cv.notify_all();
+    g_thread.join();
+}
+
 }  // namespace
 
 void startScriptPumpWatchdog() {
     if (g_thread.joinable()) return;
+    static const bool atExit = (std::atexit(joinAtExit), true);
+    (void)atExit;
     embed::HostInterrupt* target = embed::registerHostInterrupt(&onInterrupt, nullptr);
     g_stop = false;
     g_thread = std::thread(watch, target);

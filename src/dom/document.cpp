@@ -33,14 +33,16 @@ namespace bro::dom {
 // made and destroyed on the main thread, but a worker's DOMParser makes its
 // own on the worker's thread, so the set takes a lock. A document parsed on
 // the image decoder thread for an <img>'s SVG (Document(Unlisted)) is never
-// in it.
+// in it. Both are never destroyed: a document held by a namespace-scope
+// static (DOMParser's) is destroyed at exit(), after any function-local
+// static first used later than that static was built.
 static std::mutex& liveDocumentsMutex() {
-    static std::mutex m;
-    return m;
+    static auto* m = new std::mutex;
+    return *m;
 }
 static std::unordered_set<const Document*>& liveDocuments() {
-    static std::unordered_set<const Document*> s;
-    return s;
+    static auto* s = new std::unordered_set<const Document*>;
+    return *s;
 }
 
 // The registered documents this thread made, copied out of the lock: no

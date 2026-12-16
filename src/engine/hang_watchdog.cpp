@@ -154,6 +154,11 @@ void run() {
 uint64_t hangReportCount() { return g_reports.load(std::memory_order_relaxed); }
 
 void startHangWatchdog(std::function<render::VulkanContext*()> context, HangLimits limits) {
+    // process.exit() skips the engine's stopHangWatchdog, and exit() then
+    // destroys the threads: one still joinable there calls std::terminate.
+    // Registered after they are built, this runs before their destructors.
+    static const bool atExit = (std::atexit([] { stopHangWatchdog(); }), true);
+    (void)atExit;
     std::lock_guard<std::mutex> lock(g_mu);
     if (g_thread.joinable()) return;
     g_stop = false;
