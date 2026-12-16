@@ -3,6 +3,7 @@
 
 #include "scene/nodes/gaussian_splat_node.h"
 #include "render/vulkan_compute.h"
+#include "render/vulkan_pipeline_cache.h"
 #include "render/vulkan_util.h"
 #include "scene/scene_graph.h"
 #include "scene/vulkan/frame/scene_frame.h"
@@ -52,7 +53,7 @@ VkPipeline makeSortComputePipe(VkDevice dev, VkPipelineLayout pipeLayout, const 
     ci.stage = stage;
     ci.layout = pipeLayout;
     VkPipeline pipe = VK_NULL_HANDLE;
-    vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &ci, nullptr, &pipe);
+    vkCreateComputePipelines(dev, render::VulkanPipelineCache::forDevice(dev), 1, &ci, nullptr, &pipe);
     SceneVkShaderModule::destroy(dev, mod);
     return pipe;
 }

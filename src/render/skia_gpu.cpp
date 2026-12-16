@@ -335,6 +335,10 @@ bool SkiaGpu::init() {
 
 LayerSurface SkiaGpu::makeSurface(int width, int height) {
     if (!context_ || width <= 0 || height <= 0) return {};
+    // Reclaim any completed retired surfaces before allocating a new one so
+    // offscreen / rapid-resize / headless loops recycle VRAM promptly instead
+    // of letting retired_ grow until a window composite runs.
+    collect();
     Lock lock(*this);
 
     auto img = std::make_shared<SkiaImage>();
@@ -391,21 +395,24 @@ LayerSurface SkiaGpu::makeSurface(int width, int height) {
 
 void SkiaGpu::finish(std::span<SkSurface* const> surfaces) {
     if (!context_) return;
-    Lock lock(*this);
-    const skgpu::MutableTextureState readable =
-        skgpu::MutableTextureStates::MakeVulkan(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_QUEUE_FAMILY_IGNORED);
-    if (surfaces.empty()) context_->flush(GrFlushInfo{});
-    for (SkSurface* s : surfaces)
-        if (s) context_->flush(s, GrFlushInfo{}, &readable);
-    context_->submit(GrSyncCpu::kNo);
-    // Scratch and cached resources nothing has used for a while go (layers
-    // and blurs sized to windows long closed), at most once a second: the
-    // budget alone would let them pile up to its limit.
-    const auto now = std::chrono::steady_clock::now();
-    if (now - lastCleanup_ >= std::chrono::seconds(1)) {
-        lastCleanup_ = now;
-        context_->performDeferredCleanup(std::chrono::seconds(10));
+    {
+        Lock lock(*this);
+        const skgpu::MutableTextureState readable =
+            skgpu::MutableTextureStates::MakeVulkan(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_QUEUE_FAMILY_IGNORED);
+        if (surfaces.empty()) context_->flush(GrFlushInfo{});
+        for (SkSurface* s : surfaces)
+            if (s) context_->flush(s, GrFlushInfo{}, &readable);
+        context_->submit(GrSyncCpu::kNo);
+        // Scratch and cached resources nothing has used for a while go (layers
+        // and blurs sized to windows long closed), at most once a second: the
+        // budget alone would let them pile up to its limit.
+        const auto now = std::chrono::steady_clock::now();
+        if (now - lastCleanup_ >= std::chrono::seconds(1)) {
+            lastCleanup_ = now;
+            context_->performDeferredCleanup(std::chrono::seconds(10));
+        }
     }
+    collect();
 }
 
 void SkiaGpu::retire(VkImage image, VkImageView view, uint64_t allocId) {
