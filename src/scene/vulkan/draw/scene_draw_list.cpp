@@ -14,6 +14,36 @@ namespace bro::scene::vk {
 
 namespace {
 
+// A coat's shells (MeshNode::Coat): the node's skinned draw again, an
+// instance a shell, while it is near and at its finest level. Its hairs
+// shorten over the last third of the way out to maxDist, so the coat does
+// not come and go at once. Its fade out (far past any coat) is left off the
+// shells, whose extra[0] is the coat's; a node fading in or clipped near has none.
+void addShells(const SceneFrame& frame, const MeshNode& node, const MeshDraw& base, SceneDrawLists& lists) {
+    if (!node.hasCoat() || (node.hasLodChain() && node.selectedLod() != 0)) return;
+    if (base.push.extra[0] > 0.0f || (base.push.extra[0] < 0.0f && -base.push.extra[0] >= 4096.0f)) return;
+    const MeshNode::Coat& c = node.coat();
+    const bromath::Mat4& w = node.worldMatrix();
+    const bromath::Vec3 at{w.at(0, 3), w.at(1, 3), w.at(2, 3)};
+    const float d = bromath::vlen(at - frame.view.eye);
+    if (!(d < c.maxDist)) return;
+    const float fade = std::clamp((c.maxDist - d) / (0.34f * c.maxDist), 0.0f, 1.0f);
+    const float mm = std::clamp(std::round(c.length * fade * 1000.0f), 0.0f, 999.0f);
+    if (mm < 1.0f) return;
+    const float shells = static_cast<float>(std::clamp(c.shells, 1, 63));
+    const float tens = std::clamp(std::round(c.density / 10.0f), 1.0f, 255.0f);
+    MeshDraw shell = base;
+    shell.shells = true;
+    shell.castsShadow = false;
+    shell.probed = false;
+    shell.instanceCount = static_cast<uint32_t>(shells);
+    shell.push.extra[0] = (tens * 64.0f + shells) * 1000.0f + mm;
+    shell.push.pbrParams[3] = static_cast<float>(static_cast<uint32_t>(base.push.pbrParams[3]) | mesh_flags::kShell);
+    const auto index = static_cast<uint32_t>(lists.meshes.size());
+    lists.meshes.push_back(shell);
+    lists.opaque.push_back(index);
+}
+
 // The node's world bounds (the shadow pass and probe faces cull by them),
 // their centre (probe selection) and its view depth (the opaque order),
 // relative to nothing but the scene's own frame.
@@ -170,6 +200,8 @@ void buildDrawLists(SceneFrame& frame) {
                                                      : static_cast<InstancedMeshNode*>(node)->fleeting());
         (overlay ? lists.overlay : !draw.translucent ? lists.opaque : fleeting ? lists.fleeting : lists.translucent)
             .push_back(index);
+        if (type == SceneNode::Type::Mesh && draw.kind == MeshKind::Skinned && !draw.translucent && !overlay)
+            addShells(frame, *static_cast<MeshNode*>(node), draw, lists);
     }
 
     // Near and solid first (MeshDraw::order, then nearest first within an

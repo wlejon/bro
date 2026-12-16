@@ -379,6 +379,21 @@ public:
     void setSubsurface(float s) { subsurface_ = s; }
     float subsurface() const { return subsurface_; }
 
+    /// A coat of hair over a skinned mesh: within `maxDist` m of the camera,
+    /// at its finest level of detail, the mesh is drawn again `shells` times,
+    /// each a little farther out (to `length` m), cut to the hairs (`density`
+    /// a metre each way, over its uv in metres) that reach it (mesh.bk's
+    /// coats). The shells cast no shadow and are not in the ray world.
+    struct Coat {
+        float length = 0.0f;
+        int shells = 0;
+        float density = 300.0f;
+        float maxDist = 12.0f;
+    };
+    void setCoat(const Coat& c) { coat_ = c; }
+    const Coat& coat() const { return coat_; }
+    bool hasCoat() const { return coat_.length > 0.0f && coat_.shells > 0; }
+
     /// Alpha cutoff threshold. 0 (default) disables. When >0, fragments with
     /// baseAlpha (texture.a * uColor.a, or vColor.a) below this threshold
     /// are discarded — for cut-out leaves/petals using straight-alpha textures.
@@ -774,6 +789,7 @@ private:
     bool frontCull_ = false;
     bool volume_ = false;
     float subsurface_ = 0.0f;
+    Coat coat_;
     float alphaCutoff_ = 0.0f;
     float windMask_ = 0.0f;
     float vegetationHeight_ = 0.0f;

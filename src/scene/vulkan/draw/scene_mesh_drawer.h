@@ -83,6 +83,7 @@ constexpr uint32_t kCoverageCut = 65536; // kCoverage at one sample: cut by a mo
 constexpr uint32_t kMoved = 131072;      // a static mesh that has moved since last render: set 3 says from where
 constexpr uint32_t kRestless = 262144;   // blended, and gathered over a few renders only (MeshNode::restless)
 constexpr uint32_t kVertexMoved = 524288; // GPU-streamed VB with previous-frame vertices bound at set 3 binding 5
+constexpr uint32_t kShell = 1048576;      // a coat's shells (MeshNode::Coat), extra[0] packing it (mesh.bk coat_of)
 /// The vertex colour mode (0 none, 1 replaces the albedo, 2 tints it) in bits 10-11.
 constexpr uint32_t vertexColor(int mode) { return static_cast<uint32_t>(mode & 3) << 10; }
 }
@@ -251,6 +252,8 @@ struct MeshDraw {
     /// (kMaskVisible + optional kMaskShadowCaster) and raster shadow passes (e.g.
     /// solid proxy meshes for GaussianSplatNode).
     bool raytraceOnly = false;
+    /// A coat's shells (MeshNode::Coat): drawn by the camera alone, an instance a shell.
+    bool shells = false;
     /// In probe faces at all (MeshNode::probed).
     bool probed = true;
     /// How it casts (SceneRenderer::shadowMotion): in the cached depth, in

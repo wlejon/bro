@@ -327,7 +327,7 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
     // 1. Gather meshes into BLAS + TLAS instances.
     for (const MeshDraw& draw : frame.lists.meshes) {
         if (instances.size() + reservedGpuSlots >= kMaxTlasInstances) break;
-        if (draw.lines || draw.translucent || streamless(draw.kind)) continue;
+        if (draw.lines || draw.translucent || draw.shells || streamless(draw.kind)) continue;
         if (draw.vertices == VK_NULL_HANDLE || draw.indices == VK_NULL_HANDLE) continue;
 
         const MeshNode* node = lookup(meshNodes, draw.nodeId);

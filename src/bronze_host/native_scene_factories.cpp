@@ -550,6 +550,20 @@ Value createSkinnedMesh(Value self, std::span<const Value> args) {
         node->setSkin(*sd);
     }
 
+    // { coat: { length, shells, density, maxDist } }: shells of hair (MeshNode::Coat).
+    if (const Rooted coatVal(ev::getProperty(opts, "coat")); ev::isObject(coatVal)) {
+        scene::MeshNode::Coat c;
+        auto num = [&](const char* k, float def) {
+            Value v = ev::getProperty(coatVal, k);
+            const double d = ev::isNumber(v) ? ev::toDouble(v) : def;
+            return std::isfinite(d) ? static_cast<float>(d) : def;
+        };
+        c.length = std::clamp(num("length", 0.01f), 0.0f, 0.999f);
+        c.shells = static_cast<int>(std::clamp(num("shells", 12.0f), 1.0f, 63.0f));
+        c.density = std::clamp(num("density", 300.0f), 10.0f, 2550.0f);
+        c.maxDist = std::max(0.0f, num("maxDist", 12.0f));
+        node->setCoat(c);
+    }
     if (Value skelProp = ev::getProperty(opts, "skeleton"); ev::isObject(skelProp)) {
         if (const auto* skel = bromesh::api::skeletonOf(skelProp)) {
             node->ensurePlayer().setSkeleton(std::make_shared<bromesh::Skeleton>(*skel));

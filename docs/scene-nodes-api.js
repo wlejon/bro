@@ -119,6 +119,15 @@
  *   geometry over the same bones: the first whose `maxDist` (m, from the camera to the node; default
  *   Infinity) passes the node's distance draws, in every pass (colour, shadow, ray tracing), the last
  *   beyond them all. Without `geometry`, the first level's is the node's own.
+ * @property {{length?: number, shells?: number, density?: number, maxDist?: number}} [coat] - A coat of
+ *   hair: within `maxDist` m of the camera (default 12), at its finest level, the mesh is drawn again
+ *   `shells` times (default 12, at most 63) in one instanced draw, each a little farther out along its
+ *   normals, out to `length` m (default 0.01), swept back along its tangent (its uv's first axis) and let
+ *   down, and cut to the hairs that reach it: `density` a metre each way over its uv (default 300; the
+ *   uv in metres), each its own length and tapering to its tip, darker toward its
+ *   root. Where the mesh has vertex colours their w is how hairy it is there (0 bare). Its hairs shorten
+ *   over the last third of the way to `maxDist`. The shells cast no shadow, are in no probe face and not
+ *   in the ray world; a custom shader hook shades them as it shades the mesh.
  * @property {Skeleton} [skeleton]
  * @property {string} [material]
  * @property {Array<number>} [position]

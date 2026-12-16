@@ -140,7 +140,10 @@ import hook;
     let t = normalize(scene::mul3(m3, scene::mul3(skin_n, in_tangent.xyz)));
     let b = cross(n, t) * in_tangent.w;
     let col = mesh::vertex_color_mode(push) != 0u ? in_color : vec4<f32>(1.0);
-    mesh::emit_standard(world_pos, n, t, b, in_uv, col, vec4<f32>(1.0), mesh::skin_moved(wp0, in_pos, in_joints, in_weights));
+    // (A coat's shell: lifted off the skin; its height for the fragment's cut.)
+    let sh = mesh::shell_height(push, instance_index());
+    let shell_pos = vec4<f32>(world_pos.xyz + mesh::shell_offset(push, n, t, mesh::hair_of(push, in_color), sh), 1.0);
+    mesh::emit_standard(shell_pos, n, t, b, in_uv, col, vec4<f32>(1.0, 1.0, 1.0, sh), mesh::skin_moved(wp0, in_pos, in_joints, in_weights));
 }
 
 @vertex fn mesh_scatter_vert(
@@ -606,7 +609,9 @@ fn hook_instance_moved(push: mesh::Push, v_in: mesh::Vertex, v: mesh::Vertex, in
     let n = normalize(scene::mul3(scene::transpose3(inv_m3), v.normal));
     let t = normalize(scene::mul3(m3, scene::mul3(skin_n, in_tangent.xyz)));
     let b = cross(n, t) * in_tangent.w;
-    mesh::emit_standard(world_pos, n, t, b, v.uv, v.color, vec4<f32>(1.0),
+    let sh = mesh::shell_height(push, instance_index());
+    let shell_pos = vec4<f32>(world_pos.xyz + mesh::shell_offset(push, n, t, mesh::hair_of(push, in_color), sh), 1.0);
+    mesh::emit_standard(shell_pos, n, t, b, v.uv, v.color, vec4<f32>(1.0, 1.0, 1.0, sh),
                         scene::mul3(m3, hook_moved(v_in, v)) + mesh::skin_moved(wp0, in_pos, in_joints, in_weights));
     mesh::emit_custom(v);
 }
@@ -634,7 +639,9 @@ fn hook_instance_moved(push: mesh::Push, v_in: mesh::Vertex, v: mesh::Vertex, in
     let n = normalize(scene::mul3(scene::transpose3(inv_m3), n_skin));
     let t = normalize(scene::mul3(m3, scene::mul3(skin_n, in_tangent.xyz)));
     let b = cross(n, t) * in_tangent.w;
-    mesh::emit_standard(world_pos, n, t, b, in_uv, in_color, vec4<f32>(1.0), mesh::skin_moved(wp0, in_pos, in_joints, in_weights));
+    let sh = mesh::shell_height(push, instance_index());
+    let shell_pos = vec4<f32>(world_pos.xyz + mesh::shell_offset(push, n, t, mesh::hair_of(push, in_color), sh), 1.0);
+    mesh::emit_standard(shell_pos, n, t, b, in_uv, in_color, vec4<f32>(1.0, 1.0, 1.0, sh), mesh::skin_moved(wp0, in_pos, in_joints, in_weights));
     mesh::emit_custom(v);
 }
 
@@ -662,7 +669,7 @@ fn hook_instance_moved(push: mesh::Push, v_in: mesh::Vertex, v: mesh::Vertex, in
 ) {
     let v = mesh::make_frag_vertex(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, v0, v1, v2, v3, v4, v5, vi, in_inst_color);
     let s0 = mesh::prepare_surface(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, front_facing());
-    let s = hook::fragment(v, s0);
+    let s = mesh::shell_shade(push, hook::fragment(v, s0), in_inst_color);
     let out = mesh::gbuffer_surface(push, world_pos, normalize(in_normal), in_uv, s, false, 1.0);
     layers::append(out, mesh::screen_motion(world_pos, moved));
 }
@@ -685,12 +692,12 @@ fn hook_instance_moved(push: mesh::Push, v_in: mesh::Vertex, v: mesh::Vertex, in
     @location(14) moved: vec3<f32>,
     push: mesh::Push
 ) {
-    if (mesh::faded(push, world_pos)) {
+    if (mesh::faded(push, world_pos) || mesh::shell_cut(push, in_uv, in_color, in_inst_color)) {
         discard_fragment();
     }
     let v = mesh::make_frag_vertex(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, v0, v1, v2, v3, v4, v5, vi, in_inst_color);
     let s0 = mesh::prepare_surface(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, front_facing());
-    let s = hook::fragment(v, s0);
+    let s = mesh::shell_shade(push, hook::fragment(v, s0), in_inst_color);
     if (mesh::hook_cut(push, s)) {
         discard_fragment();
     }
@@ -718,7 +725,7 @@ fn hook_instance_moved(push: mesh::Push, v_in: mesh::Vertex, v: mesh::Vertex, in
 ) {
     let v = mesh::make_frag_vertex(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, v0, v1, v2, v3, v4, v5, vi, in_inst_color);
     let s0 = mesh::prepare_surface(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, front_facing());
-    let s = hook::fragment(v, s0);
+    let s = mesh::shell_shade(push, hook::fragment(v, s0), in_inst_color);
     let out = mesh::gbuffer_surface(push, world_pos, normalize(in_normal), in_uv, s, false, 1.0);
     gbuffer::write(out, mesh::screen_motion(world_pos, moved));
 }
@@ -741,12 +748,12 @@ fn hook_instance_moved(push: mesh::Push, v_in: mesh::Vertex, v: mesh::Vertex, in
     @location(14) moved: vec3<f32>,
     push: mesh::Push
 ) {
-    if (mesh::faded(push, world_pos)) {
+    if (mesh::faded(push, world_pos) || mesh::shell_cut(push, in_uv, in_color, in_inst_color)) {
         discard_fragment();
     }
     let v = mesh::make_frag_vertex(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, v0, v1, v2, v3, v4, v5, vi, in_inst_color);
     let s0 = mesh::prepare_surface(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, front_facing());
-    let s = hook::fragment(v, s0);
+    let s = mesh::shell_shade(push, hook::fragment(v, s0), in_inst_color);
     if (mesh::hook_cut(push, s)) {
         discard_fragment();
     }
@@ -799,7 +806,7 @@ fn prep_light_surface(s: mesh::Surface) -> mesh::Surface {
 ) {
     let v = mesh::make_frag_vertex(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, v0, v1, v2, v3, v4, v5, vi, in_inst_color);
     let s0 = mesh::prepare_surface(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, front_facing());
-    let s1 = prep_light_surface(hook::fragment(v, s0));
+    let s1 = prep_light_surface(mesh::shell_shade(push, hook::fragment(v, s0), in_inst_color));
     let s = hook::light(v, s1);
     let out = mesh::gbuffer_surface(push, world_pos, normalize(in_normal), in_uv, s, false, 1.0);
     layers::append(out, mesh::screen_motion(world_pos, moved));
@@ -823,12 +830,12 @@ fn prep_light_surface(s: mesh::Surface) -> mesh::Surface {
     @location(14) moved: vec3<f32>,
     push: mesh::Push
 ) {
-    if (mesh::faded(push, world_pos)) {
+    if (mesh::faded(push, world_pos) || mesh::shell_cut(push, in_uv, in_color, in_inst_color)) {
         discard_fragment();
     }
     let v = mesh::make_frag_vertex(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, v0, v1, v2, v3, v4, v5, vi, in_inst_color);
     let s0 = mesh::prepare_surface(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, front_facing());
-    let s1 = prep_light_surface(hook::fragment(v, s0));
+    let s1 = prep_light_surface(mesh::shell_shade(push, hook::fragment(v, s0), in_inst_color));
     if (mesh::hook_cut(push, s1)) {
         discard_fragment();
     }
@@ -857,7 +864,7 @@ fn prep_light_surface(s: mesh::Surface) -> mesh::Surface {
 ) {
     let v = mesh::make_frag_vertex(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, v0, v1, v2, v3, v4, v5, vi, in_inst_color);
     let s0 = mesh::prepare_surface(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, front_facing());
-    let s1 = prep_light_surface(hook::fragment(v, s0));
+    let s1 = prep_light_surface(mesh::shell_shade(push, hook::fragment(v, s0), in_inst_color));
     let s = hook::light(v, s1);
     let out = mesh::gbuffer_surface(push, world_pos, normalize(in_normal), in_uv, s, false, 1.0);
     gbuffer::write(out, mesh::screen_motion(world_pos, moved));
@@ -881,12 +888,12 @@ fn prep_light_surface(s: mesh::Surface) -> mesh::Surface {
     @location(14) moved: vec3<f32>,
     push: mesh::Push
 ) {
-    if (mesh::faded(push, world_pos)) {
+    if (mesh::faded(push, world_pos) || mesh::shell_cut(push, in_uv, in_color, in_inst_color)) {
         discard_fragment();
     }
     let v = mesh::make_frag_vertex(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, v0, v1, v2, v3, v4, v5, vi, in_inst_color);
     let s0 = mesh::prepare_surface(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, front_facing());
-    let s1 = prep_light_surface(hook::fragment(v, s0));
+    let s1 = prep_light_surface(mesh::shell_shade(push, hook::fragment(v, s0), in_inst_color));
     if (mesh::hook_cut(push, s1)) {
         discard_fragment();
     }

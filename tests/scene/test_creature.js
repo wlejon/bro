@@ -193,6 +193,19 @@ if (!scene) {
     assert(close.node.lodLevel === 0 && away.node.lodLevel === 1, `levels: near draws level 0, far level 1 (${close.node.lodLevel}, ${away.node.lodLevel})`);
     assert(close.node.skinReady && away.node.skinReady, 'levels: both draw skinned');
     assert(close.z > 0.5 && away.z > 30.5, `levels: each walks on its own rig (${close.z.toFixed(2)}, ${away.z.toFixed(2)})`);
+    // A coat: shells drawn near, none far; none in the shadow or the ray world.
+    const furred = scene.createCreature({ ...def, mesh: undefined, skin: undefined, lods, name: 'furred', at: [12, 0], coat: { length: 0.02, shells: 8, density: 200, maxDist: 10 } });
+    furred.step(1 / 30);
+    perf.drawCounts();
+    flush();
+    advanceTime(16);
+    const shellsOf = () => perf.drawCounts().filter((e) => e.name === 'furred').reduce((m, e) => Math.max(m, e.instances), 0);
+    assert(shellsOf() === 8, `coat: near, its 8 shells are drawn (${shellsOf()})`);
+    furred.place(12, 60);
+    furred.step(1 / 30);
+    advanceTime(16);
+    assert(shellsOf() <= 1, `coat: far, none (${shellsOf()})`);
+    furred.node.destroy();
     let refusedSkin = false;
     try { scene.createGeometry(mesh, { skin: new SkinData({ boneWeights: coarse.weights, boneIndices: coarse.bones, boneCount: bones.length }) }); } catch (e) { refusedSkin = e instanceof TypeError; }
     assert(refusedSkin, 'levels: a skin that does not fit the mesh is refused');
