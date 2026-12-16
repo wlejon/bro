@@ -78,13 +78,15 @@ until(() => fs.existsSync(`${out}.claim-while-held`), 30000, 'the first to ask w
 assert(read('claim-while-held') === false, 'claimInstance is refused while another instance holds the channel');
 
 fs.writeFileSync(`${out}.second-leave`, '1');
-until(() => exits.second !== undefined, 30000, 'the second to exit');
-// macOS CI twice had a second that did not exit in 30 s: what it was doing.
+until(() => exits.second !== undefined, 90000, 'the second to exit');
+// macOS CI (three times) and a Mac under a big build had a second that did
+// not exit in 30 s, its page never stalled (the watchdog said nothing):
+// exits get the launch's headroom, and a miss still prints what it did.
 if (exits.second === undefined) console.log('the second, still running:\n' + tail('second'));
 assert(exits.second === 0, 'the second passed: exit ' + exits.second);
 fs.writeFileSync(`${out}.second-gone`, '1');
 
-until(() => exits.first !== undefined, 30000, 'the first to finish');
+until(() => exits.first !== undefined, 90000, 'the first to finish');
 assert(exits.first === 0, 'the first passed: exit ' + exits.first);
 assert(read('claim-after') === true, 'claimInstance takes the channel once nobody holds it');
 assert(read('holds-after') === true, 'and singleInstance says so');

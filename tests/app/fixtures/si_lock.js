@@ -12,9 +12,9 @@ const out = process.env.BRO_TEST_SI_OUT;
 const role = process.env.BRO_TEST_SI_ROLE;
 const mark = (name, data) => fs.writeFileSync(`${out}.${name}`, JSON.stringify(data === undefined ? true : data));
 const waitFor = (name) => {
-    const end = Date.now() + 30000;
+    const end = Date.now() + 120000;
     while (!fs.existsSync(`${out}.${name}`) && Date.now() < end) { advanceTime(16); wallSleep(10); }
-    assert(fs.existsSync(`${out}.${name}`), `${role} waited 30 s for ${name}`);
+    assert(fs.existsSync(`${out}.${name}`), `${role} waited 120 s for ${name}`);
 };
 
 // macOS CI had a second whose page thread went quiet for 30 s after

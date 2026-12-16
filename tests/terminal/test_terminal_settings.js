@@ -45,7 +45,9 @@ function printed(text, setup) {
     const t = makeTerminal();
     if (setup) setup(t);
     t.spawn({ command: CHILD, args: ['print', text + 'PRINTED\\n'] });
-    waitFor(() => t.screenText().includes('PRINTED') && !t.running, 'the child\'s output');
+    const done = () => t.screenText().includes('PRINTED') && !t.running;
+    assert(waitUntil(done, { wallMs: 5 }), 'timed out waiting for the child\'s output (running ' + t.running +
+           ', screen ' + JSON.stringify(t.screenText().trim()) + ')');
     advanceTime(16);
     return t;
 }
