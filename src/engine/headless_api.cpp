@@ -18,6 +18,7 @@
 #include "render/renderer.h"
 #include "render/raster_renderer.h"
 #include "render/skia_backend.h"
+#include "render/skia_gpu.h"
 #include "render/command_buffer.h"
 #include "render/vulkan_context.h"
 #include "render/vulkan_presenter.h"
@@ -195,6 +196,7 @@ void Engine::flush() {
     // (render/gpu_image_upload.h); capturePixels and readbacks never defer.
     for (auto& cs : canvasScenes_.all()) cs->rasterize(/*mayDefer=*/true);
     canvasScenes_.dropGone(document_.get());
+    if (skiaGpu_) skiaGpu_->collect();
 
     // Headless has no present: the first flush after the page loaded is its
     // first frame (the page laid out and its canvases drawn), for startup
@@ -419,6 +421,7 @@ std::vector<uint8_t> Engine::capturePixelsImpl(uint64_t* held) {
         cs->rasterize();
     }
     canvasScenes_.dropGone(document_.get());
+    if (skiaGpu_) skiaGpu_->collect();
 
     if (systemPanels_->anyVisible()) {
         systemPanels_->tick(clock_.virtualNow());

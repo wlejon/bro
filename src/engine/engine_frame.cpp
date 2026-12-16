@@ -30,6 +30,7 @@
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/native_window.h"
 #include "render/skia_backend.h"
+#include "render/skia_gpu.h"
 
 #include <broaudio/engine.h>
 #include "scene/scene_graph.h"
@@ -420,7 +421,10 @@ void Engine::windowedFrame(bool modal) {
 
         if (framePresenter_->consumeIfReady()) traceRasterConsumed();
 
-        if (canvasScenes_.hasParked() && framePresenter_->isRasterIdle()) canvasScenes_.releaseParked();
+        if (canvasScenes_.hasParked() && framePresenter_->isRasterIdle()) {
+            canvasScenes_.releaseParked();
+            if (skiaGpu_) skiaGpu_->collect();
+        }
         {
             const double t = util::currentTimeMs();
             rec.miscMs = t - tPhase;

@@ -10,10 +10,23 @@ function settleAllocs() {
     for (let i = 0; i < 3; i++) {
         __host.gc();
         advanceTime(16);
+        flush();
     }
     const g = __host.memory().gpu;
     assert(g && typeof g.poolAllocations === 'number', 'GPU memory stats available');
     return g;
+}
+
+function waitPoolBounded(limit, label) {
+    let last = 0;
+    const ok = waitUntil(() => {
+        __host.gc();
+        advanceTime(16);
+        flush();
+        last = __host.memory().gpu.poolAllocations;
+        return last <= limit;
+    });
+    assert(ok, `${label}: late=${last} limit=${limit}`);
 }
 
 const probeCv = document.createElement('canvas');
@@ -50,11 +63,11 @@ if (!probeGl) {
         document.body.removeChild(cv);
         cv = null;
         ctx = null;
+        flush();
         if (c === 5) c2dEarly = settleAllocs();
     }
-    const c2dLate = settleAllocs();
-    assert(c2dLate.poolAllocations <= c2dEarly.poolAllocations + 12,
-           `Canvas2D retired surfaces must not accumulate linearly: early=${c2dEarly.poolAllocations} late=${c2dLate.poolAllocations}`);
+    waitPoolBounded(c2dEarly.poolAllocations + 12,
+                    `Canvas2D retired surfaces must not accumulate linearly (early=${c2dEarly.poolAllocations})`);
 
     // 2. WebGL2: 12 create / draw / resize / destroy cycles must stay bounded.
     let glEarly = null;
@@ -83,11 +96,11 @@ if (!probeGl) {
         document.body.removeChild(cv);
         cv = null;
         gl = null;
+        flush();
         if (c === 3) glEarly = settleAllocs();
     }
-    const glLate = settleAllocs();
-    assert(glLate.poolAllocations <= glEarly.poolAllocations + 4,
-           `WebGL2 pool allocations must stay bounded: early=${glEarly.poolAllocations} late=${glLate.poolAllocations}`);
+    waitPoolBounded(glEarly.poolAllocations + 4,
+                    `WebGL2 pool allocations must stay bounded (early=${glEarly.poolAllocations})`);
 
     // 3. 3D <scene>: 8 create / render / resize / destroy cycles must stay bounded.
     let scEarly = null;
@@ -113,9 +126,9 @@ if (!probeGl) {
         document.body.removeChild(cv);
         cv = null;
         sc = null;
+        flush();
         if (c === 2) scEarly = settleAllocs();
     }
-    const scLate = settleAllocs();
-    assert(scLate.poolAllocations <= scEarly.poolAllocations + 8,
-           `Scene pool allocations must stay bounded: early=${scEarly.poolAllocations} late=${scLate.poolAllocations}`);
+    waitPoolBounded(scEarly.poolAllocations + 8,
+                    `Scene pool allocations must stay bounded (early=${scEarly.poolAllocations})`);
 }
