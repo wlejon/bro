@@ -365,6 +365,7 @@ target_link_libraries(bro_bronze_host PUBLIC
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(bro_bronze_host PUBLIC broseat broseat_api)
 endif()
+bro_pch(bro_bronze_host <embed/embed_bind.h>)
 
 # In static pack mode (Windows, or embedders linking bro_bronze_host directly),
 # build the enabled bro_ext_<pack> targets as STATIC libraries and link them

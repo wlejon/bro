@@ -66,6 +66,9 @@ if(BRO_COMPILER_CACHE AND NOT CMAKE_GENERATOR MATCHES "^Visual Studio" AND NOT C
         if(_bro_launcher_name STREQUAL "ccache")
             get_filename_component(_bro_projects_root "${CMAKE_SOURCE_DIR}/.." ABSOLUTE)
             list(APPEND _bro_launcher "base_dir=${_bro_projects_root}")
+            # A source compiled with a precompiled header (cmake/bro_pch.cmake)
+            # is cached only with these.
+            list(APPEND _bro_launcher "sloppiness=pch_defines,time_macros,include_file_mtime,include_file_ctime")
         endif()
         foreach(_lang C CXX OBJC OBJCXX)
             set(CMAKE_${_lang}_COMPILER_LAUNCHER "${_bro_launcher}")
@@ -344,5 +347,7 @@ add_subdirectory(third_party)
 
 # ─── glslang (in-process GLSL -> SPIR-V, build time and run time) ────────────
 include(cmake/glslang.cmake)
+
+include(cmake/bro_pch.cmake)
 
 add_subdirectory(src)
