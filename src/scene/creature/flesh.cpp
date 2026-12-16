@@ -12,40 +12,103 @@ namespace {
 // The least radius a part is drawn with, in cells.
 constexpr float kThinnest = 0.6f;
 
-// How far (m) a point lies outside a part's surface (negative inside).
-inline float partOff(const FleshPart& s, float x, float y, float z) {
-    const float ax = s.a.x, ay = s.a.y, az = s.a.z;
-    const float bx = s.b.x - ax, by = s.b.y - ay, bz = s.b.z - az, l = bx * bx + by * by + bz * bz;
-    const float t = l > 0.0f ? std::clamp(((x - ax) * bx + (y - ay) * by + (z - az) * bz) / l, 0.0f, 1.0f) : 0.0f;
-    const float dx = (x - ax - bx * t) / (s.flat != 0.0f ? s.flat : 1.0f), dy = y - ay - by * t, dz = z - az - bz * t;
-    return std::sqrt(dx * dx + dy * dy + dz * dz) - (s.ra + (s.rb - s.ra) * t);
+// A part made ready to measure: its axis and section frame, its profile.
+struct Shape {
+    float a[3], d[3], s[3], v[3];   // from a, along it (unit), across it, its up
+    float len, ra, rb, bulge;       // bulge: added at its middle, 4t(1-t) of it
+    float iflat, iup, idown;        // its section's scales, inverted
+    float melt;
+    int bone;
+    bool cut;
+};
+
+Shape shapeOf(const FleshPart& p, float melt) {
+    Shape h{};
+    const float a[3] = {p.a.x, p.a.y, p.a.z}, b[3] = {p.b.x, p.b.y, p.b.z};
+    float d[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (len > 1e-6f) for (float& c : d) c /= len;
+    else { d[0] = 0; d[1] = 0; d[2] = 1; }
+    // Across it level (square to the world's up), unless it is near upright: then square to forward.
+    const float ref[3] = {0, std::fabs(d[1]) > 0.9f ? 0.0f : 1.0f, std::fabs(d[1]) > 0.9f ? 1.0f : 0.0f};
+    float s[3] = {ref[1] * d[2] - ref[2] * d[1], ref[2] * d[0] - ref[0] * d[2], ref[0] * d[1] - ref[1] * d[0]};
+    const float sl = std::sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]);
+    for (float& c : s) c /= sl;
+    // (A part pointing down has its across flipped to keep +x its left.)
+    if (s[0] < -1e-4f) for (float& c : s) c = -c;
+    const float v[3] = {d[1] * s[2] - d[2] * s[1], d[2] * s[0] - d[0] * s[2], d[0] * s[1] - d[1] * s[0]};
+    const float vs = (std::fabs(d[1]) > 0.9f ? v[2] : v[1]) < 0.0f ? -1.0f : 1.0f;   // its up up (or forward)
+    for (int j = 0; j < 3; ++j) { h.a[j] = a[j]; h.d[j] = d[j]; h.s[j] = s[j]; h.v[j] = v[j] * vs; }
+    h.len = len;
+    h.ra = p.ra;
+    h.rb = p.rb;
+    h.bulge = p.mid >= 0.0f ? p.mid - 0.5f * (p.ra + p.rb) : 0.0f;
+    h.iflat = 1.0f / (p.flat != 0.0f ? p.flat : 1.0f);
+    h.iup = 1.0f / (p.up > 0.0f ? p.up : 1.0f);
+    h.idown = 1.0f / (p.down > 0.0f ? p.down : 1.0f);
+    h.melt = p.melt > 0.0f ? p.melt : melt;
+    h.bone = p.bone;
+    h.cut = p.cut;
+    return h;
 }
+
+// How far (m) a point lies outside a part's surface (negative inside).
+inline float partOff(const Shape& h, float x, float y, float z) {
+    const float px = x - h.a[0], py = y - h.a[1], pz = z - h.a[2];
+    const float along = px * h.d[0] + py * h.d[1] + pz * h.d[2];
+    const float t = h.len > 0.0f ? std::clamp(along / h.len, 0.0f, 1.0f) : 0.0f;
+    const float ed = along - t * h.len;
+    const float es = (px * h.s[0] + py * h.s[1] + pz * h.s[2]) * h.iflat;
+    const float ev = px * h.v[0] + py * h.v[1] + pz * h.v[2];
+    const float evs = ev * (ev >= 0.0f ? h.iup : h.idown);
+    return std::sqrt(ed * ed + es * es + evs * evs) - (h.ra + (h.rb - h.ra) * t + h.bulge * 4.0f * t * (1.0f - t));
+}
+
+// How much a part holds a point: over 1 inside it.
+inline float held(const Shape& h, float d) { return std::exp(-std::max(-0.2f, d) / h.melt); }
+
+// The body's field from what is added (U) and what is cut (C): over 1 inside.
+// (A soft difference: 1/f = 1/U + C, so far from a cut it is U, and inside one it falls under 1.)
+inline float bodyOf(float U, float C) { return U / (1.0f + U * C); }
 
 }  // namespace
 
 bool buildFlesh(const std::vector<FleshPart>& given, const FleshOptions& o, FleshMesh& out, size_t maxCells) {
     out = FleshMesh{};
     if (given.empty() || !(o.cell > 0.0f) || !(o.melt > 0.0f) || !(o.share > 0.0f)) return false;
-    const float cell = o.cell, melt = o.melt, share = o.share;
+    const float cell = o.cell, share = o.share;
     // No part thinner than the grid holds: a shank of less than about a cell
     // across falls between its corners and comes apart in beads (a coarse
-    // level of detail's legs), so it is drawn that thick instead.
-    std::vector<FleshPart> parts(given);
+    // level of detail's legs), so it is drawn that thick instead. (A cut is
+    // left as it is: under a cell it carves nothing.)
+    std::vector<Shape> shapes;
+    shapes.reserve(given.size());
     const float thinnest = kThinnest * cell;
-    for (FleshPart& s : parts) {
-        const float w = s.flat > 0.0f ? std::min(1.0f, s.flat) : 1.0f;
-        s.ra = std::max(s.ra, thinnest / w);
-        s.rb = std::max(s.rb, thinnest / w);
+    bool any = false;
+    for (const FleshPart& g : given) {
+        FleshPart p = g;
+        if (!p.cut) {
+            const float w = std::min({p.flat > 0.0f ? p.flat : 1.0f, p.up > 0.0f ? p.up : 1.0f, p.down > 0.0f ? p.down : 1.0f, 1.0f});
+            p.ra = std::max(p.ra, thinnest / w);
+            p.rb = std::max(p.rb, thinnest / w);
+            if (p.mid >= 0.0f) p.mid = std::max(p.mid, thinnest / w);
+            any = true;
+        }
+        shapes.push_back(shapeOf(p, o.melt));
     }
-    const float room = 5.0f * melt + 2.0f * cell;
+    if (!any) return false;
     float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
-    std::vector<std::array<float, 6>> box(parts.size());
-    for (size_t n = 0; n < parts.size(); ++n) {
-        const FleshPart& s = parts[n];
-        const float a[3] = {s.a.x, s.a.y, s.a.z}, b[3] = {s.b.x, s.b.y, s.b.z};
+    std::vector<std::array<float, 6>> box(shapes.size());
+    std::vector<float> room(shapes.size());
+    for (size_t n = 0; n < shapes.size(); ++n) {
+        const Shape& h = shapes[n];
+        room[n] = 5.0f * h.melt + 2.0f * cell;
+        const float r = std::max({h.ra, h.rb, h.ra + h.bulge, h.rb + h.bulge}) * std::max({1.0f / h.iflat, 1.0f / h.iup, 1.0f / h.idown, 1.0f}) + room[n];
         for (int j = 0; j < 3; ++j) {
-            box[n][j] = std::min(a[j] - s.ra, b[j] - s.rb) - room;
-            box[n][3 + j] = std::max(a[j] + s.ra, b[j] + s.rb) + room;
+            const float e = h.a[j] + h.d[j] * h.len;
+            box[n][j] = std::min(h.a[j], e) - r;
+            box[n][3 + j] = std::max(h.a[j], e) + r;
+            if (h.cut) continue;
             lo[j] = std::min(lo[j], box[n][j]);
             hi[j] = std::max(hi[j], box[n][3 + j]);
         }
@@ -57,10 +120,13 @@ bool buildFlesh(const std::vector<FleshPart>& given, const FleshOptions& o, Fles
     if (nx < 3 || ny < 3 || nz < 3 || total > maxCells) return false;
     auto at = [&](int i, int j, int k) { return (static_cast<size_t>(k) * ny + j) * nx + i; };
 
-    // What every part adds at each corner of the grid: over 1 is inside.
-    std::vector<float> full(total, 0.0f);
+    // What every part adds (or cuts) at each corner of the grid: over 1 is inside.
+    std::vector<float> full(total, 0.0f), carved;
     const int dims[3] = {nx, ny, nz};
-    for (size_t n = 0; n < parts.size(); ++n) {
+    for (size_t n = 0; n < shapes.size(); ++n) {
+        const Shape& h = shapes[n];
+        if (h.cut && carved.empty()) carved.assign(total, 0.0f);
+        std::vector<float>& into = h.cut ? carved : full;
         int r0[3], r1[3];
         for (int j = 0; j < 3; ++j) {
             r0[j] = std::clamp(static_cast<int>(std::lround((box[n][j] - lo[j]) / cell)), 0, dims[j] - 1);
@@ -68,11 +134,12 @@ bool buildFlesh(const std::vector<FleshPart>& given, const FleshOptions& o, Fles
         }
         for (int k = r0[2]; k <= r1[2]; ++k)
             for (int j = r0[1]; j <= r1[1]; ++j)
-                for (int i = r0[0]; i <= r1[0]; ++i) {
-                    const float d = partOff(parts[n], lo[0] + i * cell, lo[1] + j * cell, lo[2] + k * cell);
-                    full[at(i, j, k)] += std::exp(-std::max(-0.2f, d) / melt);
-                }
+                for (int i = r0[0]; i <= r1[0]; ++i)
+                    into[at(i, j, k)] += held(h, partOff(h, lo[0] + i * cell, lo[1] + j * cell, lo[2] + k * cell));
     }
+    if (!carved.empty())
+        for (size_t q = 0; q < total; ++q) full[q] = bodyOf(full[q], carved[q]);
+    carved = {};
     auto depth = [&](size_t q) { return -std::log(full[q] + 1e-9f); };
 
     // A vertex in each cell the surface passes through, at the mean of where it crosses the cell's edges.
@@ -136,35 +203,36 @@ bool buildFlesh(const std::vector<FleshPart>& given, const FleshOptions& o, Fles
     out.weights.assign(4 * count, 0.0f);
     out.bones.assign(4 * count, 0u);
     auto sum = [&](float x, float y, float z) {
-        float f = 0.0f;
-        for (const FleshPart& s : parts) {
-            const float d = partOff(s, x, y, z);
-            if (d < room) f += std::exp(-d / melt);
+        float U = 0.0f, C = 0.0f;
+        for (size_t n = 0; n < shapes.size(); ++n) {
+            const float d = partOff(shapes[n], x, y, z);
+            if (d < room[n]) (shapes[n].cut ? C : U) += held(shapes[n], d);
         }
-        return -std::log(f + 1e-9f);
+        return -std::log(bodyOf(U, C) + 1e-9f);
     };
-    std::vector<std::pair<int, float>> held;
+    std::vector<std::pair<int, float>> hold;
     for (size_t q = 0; q < count; ++q) {
         const float x = positions[3 * q], y = positions[3 * q + 1], z = positions[3 * q + 2], e = cell * 0.5f;
         const float g[3] = {sum(x + e, y, z) - sum(x - e, y, z), sum(x, y + e, z) - sum(x, y - e, z), sum(x, y, z + e) - sum(x, y, z - e)};
         float l = std::sqrt(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
         if (!(l > 0.0f)) l = 1.0f;
         for (int j = 0; j < 3; ++j) out.normals[3 * q + j] = g[j] / l;
-        held.clear();
-        for (const FleshPart& s : parts) {
-            const float w = std::exp(-std::max(-4.0f * share, partOff(s, x, y, z)) / share);
+        hold.clear();
+        for (const Shape& h : shapes) {
+            if (h.cut) continue;
+            const float w = std::exp(-std::max(-4.0f * share, partOff(h, x, y, z)) / share);
             if (w <= 1e-4f) continue;
-            auto it = std::find_if(held.begin(), held.end(), [&](const auto& h) { return h.first == s.bone; });
-            if (it == held.end()) held.emplace_back(s.bone, w);
+            auto it = std::find_if(hold.begin(), hold.end(), [&](const auto& b) { return b.first == h.bone; });
+            if (it == hold.end()) hold.emplace_back(h.bone, w);
             else it->second += w;
         }
-        std::stable_sort(held.begin(), held.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
-        const size_t m = std::min<size_t>(4, held.size());
+        std::stable_sort(hold.begin(), hold.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+        const size_t m = std::min<size_t>(4, hold.size());
         float all = 0.0f;
-        for (size_t i = 0; i < m; ++i) all += held[i].second;
+        for (size_t i = 0; i < m; ++i) all += hold[i].second;
         for (size_t i = 0; i < m; ++i) {
-            out.bones[4 * q + i] = static_cast<uint32_t>(std::max(0, held[i].first));
-            out.weights[4 * q + i] = held[i].second / all;
+            out.bones[4 * q + i] = static_cast<uint32_t>(std::max(0, hold[i].first));
+            out.weights[4 * q + i] = hold[i].second / all;
         }
         if (m == 0) out.weights[4 * q] = 1.0f;
     }

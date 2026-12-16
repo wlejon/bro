@@ -194,14 +194,22 @@
  */
 
 /**
- * `bro.creature.flesh` parts: a cone with round ends from `a` to `b`.
+ * `bro.creature.flesh` parts: a cone with round ends from `a` to `b`, anywhere
+ * (a muscle sits off its bone). Its section is in its own frame: across it is
+ * level and square to it, its up square to that; a part near upright (a leg)
+ * has its up forward, so a leg's `up` is its front and `down` its back.
  * @typedef {Object} FleshPart
  * @property {Array<number>} a
  * @property {Array<number>} b
  * @property {number} ra - radius at a (m).
  * @property {number} rb - radius at b.
+ * @property {number} [mid] - its radius halfway, swelling to it (a muscle's belly); unset, a straight taper.
  * @property {number} [flat=1] - how wide it is for its height (1 round).
- * @property {number} bone - the bone that carries it.
+ * @property {number} [up=1] - how far its section reaches above its axis, for its radius.
+ * @property {number} [down=1] - and below it: a barrel's belly hangs (down 1.3, up 0.8).
+ * @property {number} [melt] - how softly it runs into the rest (m): small for a bone's edge, large for a belly; unset, the body's.
+ * @property {boolean} [cut] - carved out of the rest, as softly as its melt (an eye's socket, a flank's hollow), not added.
+ * @property {number} bone - the bone that carries it (unused by a cut).
  */
 
 /**

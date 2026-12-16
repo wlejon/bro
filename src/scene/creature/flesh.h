@@ -1,10 +1,18 @@
 #pragma once
 
-// An animal's body from tapered volumes: each a cone with round ends laid
-// along a bone, run together where they meet (a soft union of their distance
-// fields), surfaced as one mesh (a vertex in each grid cell the surface
-// crosses, at the mean of its edge crossings) and skinned to the bones whose
-// flesh lies nearest each vertex.
+// An animal's body from tapered volumes: each a cone with round ends from a
+// to b (anywhere: a muscle sits off its bone), swelling toward its middle by
+// `mid`, its section `flat` wide for its height and fuller below its axis
+// than above by `down` / `up`; run together where they meet (a soft union of
+// their distance fields, each part as softly as its own `melt`), less what
+// the `cut` parts carve out of it (an eye's socket, a flank's hollow), and
+// surfaced as one mesh (a vertex in each grid cell the surface crosses, at
+// the mean of its edge crossings), skinned to the bones whose flesh lies
+// nearest each vertex.
+//
+// A part's section is in its own frame: across it (`flat`) is level and
+// square to it, its up square to that; a part near upright (a leg) has its
+// up forward, so a leg's `up` is its front and `down` its back.
 
 #include <bromath/vec.h>
 
@@ -17,6 +25,11 @@ struct FleshPart {
     bromath::Vec3 a{0, 0, 0}, b{0, 0, 0};
     float ra = 0.0f, rb = 0.0f;
     float flat = 1.0f;   // how wide it is for its height (1: round)
+    float mid = -1.0f;   // its radius halfway (m), swelling to it (< 0: a straight taper)
+    float up = 1.0f;     // how far its section reaches above its axis, for its radius
+    float down = 1.0f;   // and below it
+    float melt = 0.0f;   // how softly it runs into the rest (m; 0: the body's melt)
+    bool cut = false;    // carved out of the rest, not added to it
     int bone = 0;
 };
 
