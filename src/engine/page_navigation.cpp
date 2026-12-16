@@ -46,9 +46,16 @@ bool isWithin(const fs::path& path, const fs::path& root) {
 
 std::string Engine::appUrlForPath(const std::string& path) const {
     if (appDir_.empty() || path.empty()) return {};
+    // Resolved on disk, so both are spelled alike: `d:/x` and `D:\x` are one
+    // folder on Windows, as is a symlink and its target.
+    auto resolve = [](const std::string& s) {
+        std::error_code ec;
+        fs::path r = fs::weakly_canonical(fs::absolute(fs::path(std::u8string(s.begin(), s.end())), ec), ec);
+        return ec ? fs::absolute(s, ec).lexically_normal() : r;
+    };
     std::error_code ec;
-    const fs::path root = fs::absolute(appDir_, ec).lexically_normal();
-    fs::path p = fs::absolute(path, ec).lexically_normal();
+    const fs::path root = resolve(appDir_);
+    fs::path p = resolve(path);
     if (p == root) return kAppUrlRoot;
     if (!isWithin(p, root)) return {};
     bool folder = fs::is_directory(p, ec);
