@@ -645,6 +645,24 @@ bool VulkanContext::createLogicalDevice() {
         restartFeatures.primitiveTopologyPatchListRestart = VK_FALSE;
         if (!listRestart_) chain = restartFeatures.pNext;
     }
+#ifdef VK_EXT_ROBUSTNESS_2_EXTENSION_NAME
+    // Stricter out-of-bounds zero-return guarantees for untrusted WebGL/compute
+    // shaders where supported by the device.
+    VkPhysicalDeviceRobustness2FeaturesEXT robustness2Features{};
+    robustness2Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT;
+    if (hasExtension(availExts, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME)) {
+        probe(robustness2Features);
+        if (!deviceFeatures.robustBufferAccess) {
+            robustness2Features.robustBufferAccess2 = VK_FALSE;
+        }
+        robustness2Features.nullDescriptor = VK_FALSE;
+        if (robustness2Features.robustBufferAccess2 || robustness2Features.robustImageAccess2) {
+            enabledExtensions.push_back(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
+        } else {
+            chain = robustness2Features.pNext;
+        }
+    }
+#endif
 #ifdef VK_KHR_PRESENT_WAIT_EXTENSION_NAME
     VkPhysicalDevicePresentIdFeaturesKHR presentIdFeatures{};
     presentIdFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR;

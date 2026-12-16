@@ -87,5 +87,17 @@ if (!gl) {
         gl.deleteBuffer(pbo);
     }
 
+    // 5. Shader complexity caps reject oversized and deeply nested GLSL bombs cleanly.
+    {
+        const deep = '('.repeat(160) + '1.0' + ')'.repeat(160);
+        const rDeep = compile(gl.FRAGMENT_SHADER,
+            '#version 300 es\nprecision mediump float;\nout vec4 o;\nvoid main() { o = vec4(' + deep + '); }\n');
+        assert(!rDeep.ok, 'pathologically nested GLSL expression must be rejected');
+
+        const huge = '#version 300 es\nprecision mediump float;\nout vec4 o;\n//' + 'a'.repeat(1024 * 1024 + 64) + '\nvoid main(){o=vec4(1.0);}\n';
+        const rHuge = compile(gl.FRAGMENT_SHADER, huge);
+        assert(!rHuge.ok, 'oversized >1MiB GLSL shader must be rejected');
+    }
+
     console.log('test_webgl_extension_sanitization: OK');
 }

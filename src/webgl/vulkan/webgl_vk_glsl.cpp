@@ -835,8 +835,65 @@ TypeInfo typeInfo(GLenum type) {
     }
 }
 
+bool validateShaderComplexity(const std::string& src, std::string& log) {
+    constexpr size_t kMaxShaderSourceBytes = 1024 * 1024;
+    constexpr int kMaxBracketDepth = 128;
+    constexpr int kMaxPreprocessorDefines = 4096;
+    if (src.size() > kMaxShaderSourceBytes) {
+        log = "ERROR: 0:1: shader source exceeds maximum allowed size\n";
+        return false;
+    }
+    int depth = 0;
+    int defines = 0;
+    bool lineStart = true;
+    for (size_t i = 0; i < src.size(); ++i) {
+        const char c = src[i];
+        if (c == '/' && i + 1 < src.size() && src[i + 1] == '/') {
+            const size_t nl = src.find('\n', i + 2);
+            if (nl == std::string::npos) break;
+            i = nl;
+            lineStart = true;
+            continue;
+        }
+        if (c == '/' && i + 1 < src.size() && src[i + 1] == '*') {
+            const size_t end = src.find("*/", i + 2);
+            if (end == std::string::npos) break;
+            i = end + 1;
+            continue;
+        }
+        if (c == '\n') {
+            lineStart = true;
+            continue;
+        }
+        if (lineStart) {
+            if (c == ' ' || c == '\t' || c == '\r') continue;
+            lineStart = false;
+            if (c == '#') {
+                size_t p = src.find_first_not_of(" \t", i + 1);
+                if (p != std::string::npos && startsWith(src, p, "define") &&
+                    (p + 6 == src.size() || !isIdentChar(src[p + 6]))) {
+                    if (++defines > kMaxPreprocessorDefines) {
+                        log = "ERROR: 0:1: shader exceeds maximum preprocessor #define limit\n";
+                        return false;
+                    }
+                }
+            }
+        }
+        if (c == '(' || c == '{' || c == '[') {
+            if (++depth > kMaxBracketDepth) {
+                log = "ERROR: 0:1: shader exceeds maximum expression/block nesting depth\n";
+                return false;
+            }
+        } else if (c == ')' || c == '}' || c == ']') {
+            if (depth > 0) --depth;
+        }
+    }
+    return true;
+}
+
 bool compile(const std::string& source, GLenum type, std::string& log, bool webgl1) {
     log.clear();
+    if (!validateShaderComplexity(source, log)) return false;
     if (webgl1 && dialectOf(source) == Dialect::Es300) {
         log = "ERROR: 0:1: '300' : version number not supported\n";
         return false;
@@ -856,6 +913,10 @@ LinkResult link(const std::string& vertexSource, const std::string& fragmentSour
                 const std::unordered_map<std::string, GLuint>& boundAttribs, const Limits& limits,
                 const FeedbackRequest& feedback) {
     LinkResult result;
+    if (!validateShaderComplexity(vertexSource, result.log) ||
+        !validateShaderComplexity(fragmentSource, result.log)) {
+        return result;
+    }
     auto lock = webgl::acquireGlslang();
     if (!lock.owns_lock()) {
         result.log = "ERROR: the shader compiler failed to initialise\n";
