@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -28,6 +29,14 @@ namespace bro::engine {
 // JSON persistence helpers
 // ---------------------------------------------------------------------------
 
+// A number as settings text: the shortest form that reads back the same, so
+// a large one (a time in ms since the epoch) keeps every digit.
+static std::string numberText(double v) {
+    char buf[32];
+    auto r = std::to_chars(buf, buf + sizeof(buf), v);
+    return std::string(buf, r.ptr);
+}
+
 static std::map<std::string, std::string> loadJson(const std::string& path) {
     std::map<std::string, std::string> result;
     std::ifstream file(path, std::ios::binary);
@@ -44,9 +53,7 @@ static std::map<std::string, std::string> loadJson(const std::string& path) {
         } else if (val.type == util::JsonValue::Type::Bool) {
             result[key] = val.boolean ? "true" : "false";
         } else if (val.isNumber() && std::isfinite(val.number)) {
-            char buf[64];
-            std::snprintf(buf, sizeof(buf), "%g", val.number);
-            result[key] = buf;
+            result[key] = numberText(val.number);
         }
     }
     return result;
@@ -255,9 +262,7 @@ void Settings::setUser(const std::string& key, const std::string& value, Setting
 }
 
 void Settings::setUser(const std::string& key, double value, SettingsScope scope) {
-    char buf[64];
-    snprintf(buf, sizeof(buf), "%g", value);
-    setUser(key, std::string(buf), scope);
+    setUser(key, numberText(value), scope);
 }
 
 void Settings::setUser(const std::string& key, bool value, SettingsScope scope) {
@@ -278,9 +283,7 @@ void Settings::setDefault(const std::string& key, const std::string& value) {
 }
 
 void Settings::setDefault(const std::string& key, double value) {
-    char buf[64];
-    snprintf(buf, sizeof(buf), "%g", value);
-    setDefault(key, std::string(buf));
+    setDefault(key, numberText(value));
 }
 
 void Settings::setDefault(const std::string& key, bool value) {
