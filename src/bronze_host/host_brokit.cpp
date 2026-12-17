@@ -158,6 +158,18 @@ void installBrokitSqliteJsApi() {
     brokit::api::installSqliteJS();
 }
 
+// require('crypto') as Node's module (createHash, createHmac, ...); the web
+// `crypto` global is installed eagerly and is what the module carries as
+// `webcrypto`.
+void installBrokitCryptoJsApi() {
+    brokit::api::installCryptoHash();
+}
+
+// require('download'): a URL to a file on a native thread.
+void installBrokitDownloadJsApi() {
+    brokit::api::installDownload();
+}
+
 void installBrokitNetJsApi() {
     brokit::api::installNet();
     brokit::api::installNetJS();

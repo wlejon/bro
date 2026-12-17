@@ -18,7 +18,8 @@
 //     const util = require('util');       // format, inspect, promisify, types, ...
 //     const url = require('url');         // URL, URLSearchParams, fileURLToPath, ...
 //     const buffer = require('buffer');   // Buffer
-//     const crypto = require('crypto');   // the global crypto: getRandomValues, randomUUID, subtle (no createHash)
+//     const crypto = require('crypto');   // createHash, createHmac, randomBytes, ...; webcrypto, subtle
+//     const download = require('download'); // brokit's own: a URL to a file on a native thread
 //
 //   These are not globals, in any kind of script: a page <script>, a
 //   headless classic script, a headless ES module script (one with a
@@ -514,6 +515,73 @@ const all = db.prepare('SELECT * FROM items').all();
 const tx = db.transaction((names) => { for (const n of names) ins.run(n); });
 tx(['beta', 'gamma']);
 db.close();
+
+
+// -----------------------------------------------------------------------------
+// crypto, require('crypto') / require('node:crypto'), Node's crypto module
+// -----------------------------------------------------------------------------
+// Hashing is native and incremental: update() hashes each piece as it is
+// given, so a multi-gigabyte file can be hashed a chunk at a time without
+// holding it whole (crypto.subtle.digest takes one buffer). Algorithms: md5,
+// sha1, sha256, sha384, sha512 (any case; 'SHA-256' too). The module carries
+// the web crypto global as `webcrypto` and its `subtle`.
+
+const nodeCrypto = require('crypto');
+
+nodeCrypto.createHash('sha256').update('abc').digest('hex');   // 'ba7816bf...'
+const fileHash = nodeCrypto.createHash('sha256');
+fileHash.update(chunk1);                     // string (utf8, or name the encoding:
+fileHash.update('6869', 'hex');              //   hex, base64, base64url, latin1, ascii, utf16le),
+fileHash.copy();                             //   Buffer, TypedArray, DataView, ArrayBuffer
+fileHash.digest();                           // → Buffer; or digest('hex' | 'base64' | 'base64url' | 'latin1')
+// update() or digest() after digest() throws, code 'ERR_CRYPTO_HASH_FINALIZED'.
+nodeCrypto.createHmac('sha256', key).update(data).digest('hex');
+nodeCrypto.hash('sha1', data);               // one shot, hex unless an encoding is named
+nodeCrypto.getHashes();                      // ['md5', 'sha1', 'sha256', 'sha384', 'sha512']
+nodeCrypto.randomBytes(32);                  // → Buffer (randomBytes(n, cb) calls back later)
+nodeCrypto.randomUUID();
+nodeCrypto.timingSafeEqual(a, b);            // equal-length byte inputs, else RangeError
+nodeCrypto.webcrypto === crypto;             // true; nodeCrypto.subtle === crypto.subtle
+
+
+// -----------------------------------------------------------------------------
+// download, require('download'), a URL to a file (brokit's own, not Node's)
+// -----------------------------------------------------------------------------
+// One http(s) URL to one file, on a native thread: the bytes never pass
+// through JavaScript, so a page or Worker downloading gigabytes keeps
+// running. Available in pages, Workers and bro-server.
+//
+//   * It writes `<dest>.part` and renames it over `dest` once complete and
+//     verified; dest's folder is created. With `resume` (the default) a .part
+//     left by an earlier attempt, abort or run is continued with a Range
+//     request; a server that ignores the range starts the file over.
+//   * A dropped connection, a stall (under 1 byte/s for 60 s), a timeout,
+//     408, 429 and 5xx are retried `retries` times (default 4) with a growing
+//     pause, each resuming from the bytes on disk. Another 4xx fails at once.
+//   * Redirects (up to 10) are followed, and the headers that carry a
+//     credential (Authorization, Cookie, Proxy-Authorization) go only to the
+//     first URL's scheme, host and port: a redirect to a CDN gets the others.
+//   * Every byte is hashed (SHA-256) as it arrives; `sha256` and `size`, when
+//     given, are checked against the whole file, and a mismatch deletes it.
+//   * The access gate is asked about the URL, each redirect target, and dest
+//     (write), as fetch() and fs are.
+
+const download = require('download');        // the function; also require('download').download
+
+const ac = new AbortController();
+const got = await download('https://example.com/weights.safetensors', '/models/x/weights.safetensors', {
+    headers: { Authorization: `Bearer ${token}` },   // an object, a Headers, or [name, value] pairs
+    sha256: expectedHex,                     // optional: a mismatch rejects, code 'integrity'
+    size: expectedBytes,                     // optional: a mismatch rejects, code 'integrity'
+    resume: true,                            // default
+    retries: 4,                              // default; 0 to 20
+    signal: ac.signal,                       // abort: rejects with the signal's reason; the .part stays
+    onProgress: ({ done, total }) => {},     // about every 50 ms; total is 0 while unknown.
+});                                          //   A throw from it stops the download and is its rejection.
+// got: { path, bytes, sha256, status, url }   url: the one that answered, after redirects
+// A rejection's `code`: 'http' (with `status`), 'network' (retries used up),
+// 'integrity', 'io', or ERR_ACCESS_DENIED; a TypeError for a URL that is not
+// http(s) or a dest that is not a path.
 
 
 // =============================================================================

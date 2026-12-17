@@ -26,6 +26,8 @@ void installBrokitIndexedDbJsApi();
 void installBrokitCompressionJsApi();
 void installBrokitSqliteJsApi();
 void installBrokitNetJsApi();
+void installBrokitCryptoJsApi();
+void installBrokitDownloadJsApi();
 
 // A brokit `File` read off disk (host_file_path.cpp): bytes, the MIME type
 // its extension implies, `lastModified`, and the non-standard `.path` — the

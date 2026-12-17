@@ -714,6 +714,14 @@ void installDeferredModules() {
                 deferMember(g, brokitModules.get(), name);
             }
         }
+        {
+            ModuleGroup& g = newGroup("brokit.crypto", &installBrokitCryptoJsApi);
+            deferMember(g, brokitModules.get(), "crypto");
+        }
+        {
+            ModuleGroup& g = newGroup("brokit.download", &installBrokitDownloadJsApi);
+            deferMember(g, brokitModules.get(), "download");
+        }
     }
 }
 

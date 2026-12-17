@@ -253,6 +253,8 @@ void WorkerInstance::threadFunc() {
     bk::installHttpJS();
     bk::installSqlite();
     bk::installSqliteJS();
+    bk::installCryptoHash();
+    bk::installDownload();
     bk::installRequire();
     bk::setRequireEvaluator(evalRequireModule);  // in process, through the code cache
     auto* eng = hostEngine();
