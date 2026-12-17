@@ -262,6 +262,7 @@ declare namespace bro {
     cues: any;
     decompose: any;
     fit: any;
+    load: any;
     loadClap: any;
     loudness: any;
     measure: any;

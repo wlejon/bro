@@ -12,6 +12,8 @@
  *   bro.ear.transcribe(clip, opts?)       the clip event by event: each hit's leading
  *                                         edge, attack click, octave levels and decays,
  *                                         and a one-line text per event
+ *   bro.ear.load(clip, opts?)             the decoded samples, mono at the clip's rate
+ *                                         (the decoder a Worker has)
  *   bro.ear.compare(clip, reference, opts?)  distance from a reference recording,
  *                                         overall and per component; lower = closer
  *   bro.ear.spectrogram(clipOrClips, opts?)  an RGBA image with labelled axes,
@@ -610,6 +612,31 @@ bro.ear.measure = function(clip, opts) {};
  *     if (e.riseTime > 0.002 || e.attackHighDb < -30) console.log('no crack at', e.onsetTime);
  */
 bro.ear.transcribe = function(clip, opts) {};
+
+/**
+ * A decoded clip.
+ * @typedef {Object} EarLoadedClip
+ * @property {Float32Array} samples  mono (multichannel input averaged)
+ * @property {number} sampleRate     the file's own rate; not resampled
+ * @property {number} channels       always 1
+ * @property {number} duration       seconds
+ */
+
+/**
+ * The clip as every analysis here sees it: decoded and mixed to mono at its
+ * own rate. In a Worker this is the decoder (AudioContext.decodeAudioFile is
+ * main-thread only).
+ * @param {EarClip} clip
+ * @param {{sampleRate?: number}} [opts]  the rate of a bare Float32Array clip
+ * @returns {EarLoadedClip}
+ * @throws {TypeError} for a value that is not a clip, or a bare Float32Array without opts.sampleRate
+ * @throws {Error} when a path does not decode
+ *
+ * @example
+ *   const { samples, sampleRate } = bro.ear.load('refs/voice.flac');
+ *   const xvector = qwen.embedSpeaker(samples, sampleRate);
+ */
+bro.ear.load = function(clip, opts) {};
 
 /**
  * How far `clip` is from `reference`. Lower is closer; the components say
