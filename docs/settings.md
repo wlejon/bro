@@ -155,6 +155,8 @@ An app turns parts off with `bro.json`'s `videoOutput` (below) or
 | `graphics.comfort.fov` | float | 1 | Widens or narrows every perspective camera's field of view (0.5 - 2, on the tangent). `scene.camera`'s fov reads back the app's value |
 | `graphics.comfort.lensEffects` | bool | true | Depth of field and tilt-shift |
 | `graphics.comfort.reduceMotion` | bool | false | Lens effects off, and `@media (prefers-reduced-motion: reduce)` matches in every document |
+| `graphics.comfort.flashes` | text | `"mild"` (`"off"` in `bro-headless`) | Flash reduction, in every app whatever its policy: the screen's mean light may rise only so fast, and a frame brighter than that is dimmed to it, so a white flash, a strobe or lightning across the screen comes out dim. Darkening is let through at once, and a still screen is exact. `mild` lets black reach white in half a second, `strong` in two, `off`. The presenter measures each frame before its picture pass (`render/vulkan_presenter_flash.cpp`) |
+| `time.speed` | float | 1 | The viewer's speed for the app's clock (0.1 - 4): over `bro.time.scale`, so animations, timers, rAF time and game time run slower or faster (sound keeps its pitch). An app that must keep its own pace sets `bro.time.followsViewer = false`, and the panel says so ([time-api.js](time-api.js)) |
 
 ```js
 bro.settings.set("graphics.colorVision.mode", "deutan");
@@ -517,7 +519,7 @@ Default panels are `Video`, `Audio`, `Input`, and `Reading`, covering the keys i
 - **Display**: window size (a preset or exact width and height), windowed or fullscreen, resizable, vsync, a frame cap (presets or an exact rate), the background rate, and what the display and GPU offer.
 - **Quality**: a preset (App, Low, Medium, High, Ultra; changing a choice shows Custom), antialiasing, upscaling and sharpening, render resolution, shadows, ambient occlusion, reflections, bounce light, ray tracing, bloom, dither, and the frame budget.
 - **Picture**: a calibration pattern for brightness and contrast, the picture sliders and invert, and colour vision. A colour test shows pairs of shades along each confusion line, with the filters set aside while it runs. The pairs you can't tell apart suggest a correction.
-- **Comfort**: field of view, lens effects, reduce motion.
+- **Comfort**: field of view, lens effects, reduce motion, flash reduction, and the game speed (with a note in an app that keeps its own pace).
 - **Performance**: the frame rate and its history, where a frame's time goes (script, layout, raster, GPU, draw, present and the picture pass's part of it), the perf overlay, and what this app allows.
 
 Its scripts are `system/lib/video-panel.js` (the shell and Display), `video-quality.js`, `video-picture.js`, `video-comfort.js` and `video-perf.js`. The Audio panel has six tabs over the [audio output](#audio-output) keys:

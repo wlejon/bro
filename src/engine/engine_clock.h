@@ -29,7 +29,15 @@ public:
     }
     bool paused() const { return paused_; }
     void setPaused(bool paused) { paused_ = paused; }
-    double effectiveScale() const { return paused_ ? 0.0 : scale_; }
+    // The viewer's speed (time.speed): over the app's scale, unless the app
+    // keeps its own pace (bro.time.followsViewer = false).
+    double viewerScale() const { return viewer_; }
+    void setViewerScale(double s) {
+        if (std::isfinite(s)) viewer_ = std::clamp(s, 0.1, 4.0);
+    }
+    bool followsViewer() const { return followsViewer_; }
+    void setFollowsViewer(bool f) { followsViewer_ = f; }
+    double effectiveScale() const { return paused_ ? 0.0 : scale_ * (followsViewer_ ? viewer_ : 1.0); }
 
     // Advance by `wallMs` of wall time; returns the scaled step.
     double step(double wallMs) {
@@ -59,6 +67,8 @@ public:
 private:
     double now_ = 0.0;
     double scale_ = 1.0;
+    double viewer_ = 1.0;
+    bool followsViewer_ = true;
     bool paused_ = false;
     double lastWallMs_ = 0.0;
     double virtual_ = 0.0;

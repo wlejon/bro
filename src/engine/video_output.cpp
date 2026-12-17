@@ -88,6 +88,7 @@ const std::vector<VideoOutputKey>& videoOutputKeys()
         {"graphics.comfort.fov", "1"},
         {"graphics.comfort.lensEffects", "true"},
         {"graphics.comfort.reduceMotion", "false"},
+        {"graphics.comfort.flashes", "mild"},
     };
     return keys;
 }
@@ -198,6 +199,11 @@ render::PictureAdjust buildPicture(const Settings& settings, const VideoOutputPo
         m = mul(sat, wb);
     }
     if (policy.colorVision) m = mul(colorVision(r), m);
+    // Flash reduction, whatever the app's policy: how fast the screen's mean
+    // light may rise (relative luminance per second). Mild lets black reach
+    // white in half a second; strong takes two.
+    const std::string flashes = r.text("graphics.comfort.flashes");
+    p.flashRise = flashes == "strong" ? 0.5f : flashes == "off" ? 0.0f : 2.0f;
     for (int i = 0; i < 9; ++i) p.color[i] = std::fabs(m[i] - kIdentity[i]) < 1e-6f ? kIdentity[i] : m[i];
     return p;
 }

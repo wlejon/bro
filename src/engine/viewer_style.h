@@ -20,4 +20,8 @@ void defineViewerStyleDefaults(Settings& settings);
 /// settings (graphics.comfort.reduceMotion and what the app allows).
 dom::ViewerPrefs readViewerPrefs(const Settings& settings, bool reducedMotion);
 
+/// The viewer's speed for the app's clock (time.speed, 0.1 - 4), over the
+/// app's own scale unless it keeps its pace (EngineClock::followsViewer).
+double viewerSpeed(const Settings& settings);
+
 } // namespace bro::engine

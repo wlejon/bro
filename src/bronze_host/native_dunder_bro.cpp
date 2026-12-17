@@ -177,6 +177,12 @@ ev::Value settingsAppSettings() {
     return o.build();
 }
 
+// Whether the app's clock follows the viewer's speed (bro.time.followsViewer).
+bool settingsFollowsViewerSpeed() {
+    auto* eng = hostEngine();
+    return !eng || eng->clock().followsViewer();
+}
+
 double settingsAppSettingsGeneration() {
     auto* eng = hostEngine();
     auto* s = eng ? eng->settings() : nullptr;
@@ -372,6 +378,7 @@ void installDunderBroApi(ev::Value dunderRoot) {
             .fn<&settingsAppName>("appName")
             .fn<&settingsAppSettings>("appSettings")
             .fn<&settingsAppSettingsGeneration>("appSettingsGeneration")
+            .fn<&settingsFollowsViewerSpeed>("followsViewerSpeed")
             .fn<&settingsStickyModifiers>("stickyModifiers")
             .fn<&settingsToggle>("toggle")
             .fn<&settingsIsVisible>("isVisible")

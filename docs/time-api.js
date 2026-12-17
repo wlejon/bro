@@ -88,6 +88,23 @@ bro.time.scale;
 bro.time.paused;
 
 /**
+ * The viewer's speed (the time.speed setting, 0.1 - 4; default 1), read-only.
+ * While bro.time.followsViewer is true the clock runs at scale * viewerScale.
+ * @readonly
+ * @type {number}
+ */
+bro.time.viewerScale;
+
+/**
+ * Whether the clock follows the viewer's speed (default true). An app whose
+ * pace must not change (a rhythm game, a multiplayer match, a timed exam)
+ * sets it false; the Preferences panel tells the viewer this app keeps its
+ * own pace.
+ * @type {boolean}
+ */
+bro.time.followsViewer;
+
+/**
  * Current scaled engine time in milliseconds (read-only).
  * This is the clock timers, rAF and transitions run on.
  * @readonly

@@ -30,6 +30,17 @@ void timePausedSet(bool v) noexcept {
     if (auto* eng = hostEngine()) eng->setTimePaused(v);
 }
 
+double timeViewerScaleGet() noexcept {
+    auto* eng = hostEngine();
+    return eng ? eng->clock().viewerScale() : 1.0;
+}
+bool timeFollowsViewerGet() noexcept {
+    auto* eng = hostEngine();
+    return !eng || eng->clock().followsViewer();
+}
+void timeFollowsViewerSet(bool v) noexcept {
+    if (auto* eng = hostEngine()) eng->clock().setFollowsViewer(v);
+}
 double timeNowGet() noexcept {
     auto* eng = hostEngine();
     return eng ? eng->clock().now() : hostClockMs();
@@ -44,6 +55,8 @@ void installTimeApi(Value broRoot) {
     ev::bindNamespace(timeObj, "bro.time")
         .prop<&timeScaleGet, &timeScaleSet>("scale")
         .prop<&timePausedGet, &timePausedSet>("paused")
+        .prop<&timeViewerScaleGet>("viewerScale")
+        .prop<&timeFollowsViewerGet, &timeFollowsViewerSet>("followsViewer")
         .prop<&timeNowGet>("now");
 }
 

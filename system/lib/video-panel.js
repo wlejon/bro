@@ -11,7 +11,7 @@
     var VP = PanelTabs.create({
         policy: function() { return out ? out.policy() : null; },
         offNote: 'Off in this app: it keeps its own look here. Your setting returns in other apps.',
-        resetAll: { label: 'Reset all video…', what: 'every video setting', prefixes: ['graphics'], id: 'reset-video' }
+        resetAll: { label: 'Reset all video…', what: 'every video setting', prefixes: ['graphics', 'time.speed'], id: 'reset-video' }
     });
     VP.out = out;
     VP.info = function() {

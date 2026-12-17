@@ -27,6 +27,7 @@ constexpr std::pair<const char*, const char*> kKeys[] = {
     {"appearance.forcedColors.buttonText", "#ffffff"},
     {"appearance.forcedColors.highlight", "#1aebff"},
     {"appearance.reduceTransparency", "false"},
+    {"time.speed", "1"},
 };
 
 struct Palette {
@@ -64,6 +65,11 @@ void defineViewerStyleDefaults(Settings& settings)
     std::vector<std::pair<std::string, std::string>> defs;
     for (const auto& [k, v] : kKeys) defs.emplace_back(k, v);
     settings.defineEngineDefaults(defs);
+}
+
+double viewerSpeed(const Settings& s)
+{
+    return num(s, "time.speed", 1, 0.1f, 4);
 }
 
 dom::ViewerPrefs readViewerPrefs(const Settings& s, bool reducedMotion)

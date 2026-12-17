@@ -263,8 +263,12 @@ void Engine::construct(const EngineConfig& config) {
     defineAudioOutputDefaults(*settings_);
     audioOutputPolicy_ = config.manifest.audioOutput;
     defineVideoOutputDefaults(*settings_);
+    // Headless, a screenshot shows the frame as drawn: flash reduction starts
+    // off (a test turns it on to see it work).
+    if (displayMode_ == DisplayMode::Headless) settings_->defineEngineDefaults({{"graphics.comfort.flashes", "off"}});
     videoOutputPolicy_ = config.manifest.videoOutput;
     defineViewerStyleDefaults(*settings_);
+    clock_.setViewerScale(viewerSpeed(*settings_));
     initInputAssist();
 
     // === What the app may do (app_permissions.h) ===
@@ -636,6 +640,7 @@ void Engine::construct(const EngineConfig& config) {
         // ("text.scale" and the like, appearance.contrast and forced colours.)
         if (category == "*" || category.rfind("text", 0) == 0 || category.rfind("appearance", 0) == 0)
             applyViewerPrefs();
+        if (category == "*" || category == "time") clock_.setViewerScale(viewerSpeed(*settings_));
         // Last, so an observer reads the engine's post-change state.
         if (settingsObserver_) settingsObserver_(category, key);
     });

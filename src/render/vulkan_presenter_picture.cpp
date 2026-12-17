@@ -17,6 +17,7 @@ struct PicturePush {
     float row[3][4];
     float tone[4];    // brightness, contrast, 1/gamma, sharpen
     float texel[4];   // 1/width, 1/height, PQ target, invert
+    float flash[4];   // dim by the flash state's gain (vulkan_presenter_flash.cpp)
 };
 
 } // namespace
@@ -28,6 +29,7 @@ void VulkanPresenter::destroyPictureResources() {
     destroyImageNow(pictureSrc_);
     if (picturePipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device, picturePipelineLayout_, nullptr);
     picturePipelineLayout_ = VK_NULL_HANDLE;
+    destroyFlashResources();
 }
 
 bool VulkanPresenter::recordPresented(VkCommandBuffer cmd, const PresentFrame& frame, const Target& target,
@@ -50,11 +52,13 @@ bool VulkanPresenter::recordPictured(VkCommandBuffer cmd, const PresentFrame& fr
     };
     VkDevice device = context_.device();
     if (picturePipelineLayout_ == VK_NULL_HANDLE) {
+        // Set 0 the frame, set 1 the flash state.
+        const VkDescriptorSetLayout sets[2] = {blendSetLayout_, blendSetLayout_};
         const VkPushConstantRange push{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(PicturePush)};
         VkPipelineLayoutCreateInfo info{};
         info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        info.setLayoutCount = 1;
-        info.pSetLayouts = &blendSetLayout_;
+        info.setLayoutCount = 2;
+        info.pSetLayouts = sets;
         info.pushConstantRangeCount = 1;
         info.pPushConstantRanges = &push;
         if (vkCreatePipelineLayout(device, &info, nullptr, &picturePipelineLayout_) != VK_SUCCESS) {
@@ -93,6 +97,12 @@ bool VulkanPresenter::recordPictured(VkCommandBuffer cmd, const PresentFrame& fr
     toRead.dstAccess = VK_ACCESS_SHADER_READ_BIT;
     cmdImageBarrier(cmd, toRead);
 
+    // The frame's light measured for flash reduction (or, off, any state to
+    // bind). Without it the frame goes on undimmed.
+    VkDescriptorSet flashSet = VK_NULL_HANDLE;
+    bool flash = picture_.flashRise > 0.0f && recordFlash(cmd, src.view, target.pq, flashSet);
+    if (!flash && !flashStateSet(cmd, flashSet)) return false;
+
     ImageBarrier toTarget;
     toTarget.image = target.image;
     toTarget.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -130,11 +140,12 @@ bool VulkanPresenter::recordPictured(VkCommandBuffer cmd, const PresentFrame& fr
     push.texel[1] = 1.0f / static_cast<float>(target.height);
     push.texel[2] = target.pq ? 1.0f : 0.0f;
     push.texel[3] = picture_.invert ? 1.0f : 0.0f;
+    push.flash[0] = flash ? 1.0f : 0.0f;
 
+    const VkDescriptorSet sets[2] = {draw.set, flashSet};
     vkCmdBeginRendering(cmd, &rendering);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, picturePipelineLayout_, 0, 1, &draw.set, 0,
-                            nullptr);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, picturePipelineLayout_, 0, 2, sets, 0, nullptr);
     const VkViewport vp{0.0f, 0.0f, static_cast<float>(target.width), static_cast<float>(target.height), 0.0f, 1.0f};
     const VkRect2D scissor{{0, 0}, {target.width, target.height}};
     vkCmdSetViewport(cmd, 0, 1, &vp);

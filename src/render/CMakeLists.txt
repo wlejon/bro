@@ -67,6 +67,7 @@ add_library(bro_render STATIC
     vulkan_presenter.cpp
     vulkan_presenter_blend.cpp
     vulkan_presenter_picture.cpp
+    vulkan_presenter_flash.cpp
     vulkan_presenter_timing.cpp
     vulkan_util.cpp
     frame_damage.cpp

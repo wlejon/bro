@@ -82,12 +82,17 @@ struct PictureAdjust {
     float gamma = 1.0f;        // the signal raised to 1/gamma (above 1 lifts the shadows)
     float sharpen = 0.0f;      // 0 - 1
     bool invert = false;
+    // Flash reduction (vulkan_presenter_flash.cpp): how fast the frame's mean
+    // relative luminance may rise, per second; a frame brighter than that is
+    // dimmed to it. 0 = off.
+    float flashRise = 0.0f;
 
     bool active() const {
         static constexpr float kIdentity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
         for (int i = 0; i < 9; ++i)
             if (color[i] != kIdentity[i]) return true;
-        return brightness != 0.0f || contrast != 1.0f || gamma != 1.0f || sharpen > 0.0f || invert;
+        return brightness != 0.0f || contrast != 1.0f || gamma != 1.0f || sharpen > 0.0f || invert ||
+               flashRise > 0.0f;
     }
 };
 
@@ -315,6 +320,15 @@ private:
     bool recordPictured(VkCommandBuffer cmd, const PresentFrame& frame, const Target& target,
                         VkPipelineStageFlags acquireStages, VkImageLayout& targetLayout, bool timed);
     void destroyPictureResources();
+    // vulkan_presenter_flash.cpp: the frame in `frame` (shader-readable)
+    // measured into this frame's flash state, which `stateSet` describes
+    // (shader-readable when this returns true).
+    bool recordFlash(VkCommandBuffer cmd, VkImageView frame, bool pq, VkDescriptorSet& stateSet);
+    // The flash state for a frame that skips the measure (flashRise 0): any
+    // shader-readable image, its gain unread.
+    bool flashStateSet(VkCommandBuffer cmd, VkDescriptorSet& stateSet);
+    bool ensureFlashState(VkCommandBuffer cmd);
+    void destroyFlashResources();
     using TextureRing = std::vector<Image>[VulkanFrames::kFramesInFlight];
     Image* slotTexture(TextureRing& ring, size_t index, uint32_t width, uint32_t height, VkFormat format);
     bool uploadLayerTexture(VkCommandBuffer cmd, const PresentPixels& layer, size_t index, const Target& target,
@@ -392,6 +406,14 @@ private:
     Image pictureSrc_;
     VkPipelineLayout picturePipelineLayout_ = VK_NULL_HANDLE;
     std::map<VkFormat, VkPipeline> picturePipelines_;
+    // Flash reduction: two 1x1 states, this frame's written from the last's.
+    Image flashState_[2];
+    int flashIndex_ = 0;
+    bool flashPrimed_ = false;
+    double flashLastMs_ = 0.0;
+    VkPipelineLayout flashPipelineLayout_ = VK_NULL_HANDLE;
+    VkPipeline flashPipeline_ = VK_NULL_HANDLE;
+    bool flashPipelineTried_ = false;
 
     // vulkan_presenter_timing.cpp: a ring of timestamp triples (start, the
     // layers on, end) around each recordPresented.
