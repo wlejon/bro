@@ -189,14 +189,14 @@ if (bro.kernel && bro.kernel.available && bro.tensor && bro.tensor.available !==
 
     if (bro.kernel.gpu) {
         const engBuf = bro.kernel.createBuffer(8 * 4, { residency: 'gpu' });
-        let threw = false;
-        try {
-            kCopy2.dispatch(8, engBuf, zcBuf);
-        } catch (e) {
-            threw = String(e.message || e).includes('copy: true');
-        }
         if (thrownGuardNeeded(t)) {
-            assert(threw, 'mixing engine buffer with zero-copy Vulkan tensor throws clear error');
+            // Mixed engine buffer + zero-copy Vulkan tensor bridges seamlessly via GPU D2D (no CPU staging).
+            kCopy2.dispatch(8, engBuf, zcBuf);
+            const bridged = engBuf.read(new Float32Array(8));
+            const tNow = t.download();
+            for (let i = 0; i < 8; i++) {
+                assert(Math.abs(bridged[i] - (tNow[i] + 1.0)) < 1e-4, `bridged mixed dispatch[${i}]=${bridged[i]} want ${tNow[i] + 1.0}`);
+            }
         }
         const stagedBuf = bro.kernel.fromTensor(t, { copy: true, residency: 'gpu' });
         kCopy2.dispatch(8, engBuf, stagedBuf);
