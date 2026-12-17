@@ -199,6 +199,7 @@ set(BRO_BRONZE_HOST_SOURCES
     native_audio_captions.cpp
     native_locale.cpp
     native_dunder_privacy.cpp
+    native_dunder_power.cpp
     native_audio_gpu.cpp
     native_audio_acoustics.cpp
     native_audio_output.cpp

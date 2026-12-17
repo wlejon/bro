@@ -46,6 +46,7 @@
 namespace bro::bronze_host {
 
 Value createSceneGraphValue(scene::SceneGraph* sg, dom::Element* canvas);
+Value hostSetPowerFn(Value, std::span<const Value> a);   // native_dunder_power.cpp
 
 namespace {
 
@@ -580,6 +581,10 @@ void installHeadlessTestHooks(engine::Engine& engine) {
         auto* ae = eng ? eng->audioEngine() : nullptr;
         return ev::fromDouble(ae ? ae->masterGain() : -1.0);
     });
+
+    // __host.setPower({state, percent} | null): a battery for the engine
+    // instead of the machine's (native_dunder_power.cpp).
+    host.def("setPower", 1, &hostSetPowerFn);
 
     {
         ev::Persistent win(ev::createObject());

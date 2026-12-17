@@ -15,6 +15,7 @@
 #include "engine/video_output.h"
 #include "engine/viewer_style.h"
 #include "engine/locale_prefs.h"
+#include "engine/power_saver.h"
 #include "engine/window_host.h"
 #include "engine/layout_pipeline.h"
 #include "engine/scene_audio_sync.h"
@@ -385,8 +386,11 @@ void Engine::applyVideoSettings() {
     if (windowHosts_)
         for (auto& host : windowHosts_->all())
             if (host && host->presenter) host->presenter->setPicture(picture);
-    scene::setQualityOverride(buildQualityOverride(*settings_, videoOutputPolicy_));
+    scene::QualityOverride quality = buildQualityOverride(*settings_, videoOutputPolicy_);
+    if (powerSaver_) quality = applyPowerSaver(*settings_, quality);
+    scene::setQualityOverride(quality);
     unfocusedFps_ = backgroundFps(*settings_);
+    powerSaverFps_ = powerSaver_ ? powerSaverFps(*settings_) : 0.0;
     // Reduced motion is part of what every document is told.
     applyViewerPrefs();
 }
@@ -429,6 +433,30 @@ void Engine::applyAttention() {
     clock_.setViewerPaused(!windowFocused_ && pauseInBackground(*settings_));
     if (clock_.halted() != wasHalted && audioEngine_) audioEngine_->setMasterPaused(clock_.halted());
     applyAudioSettings();
+}
+
+// The battery saver (power_saver.h): the battery read every 5 s (cheap, and
+// a charge moves slowly), the saver turned on or off as power.* says, and
+// the video settings applied again when it changes.
+void Engine::updatePowerSaver(bool force) {
+    if (!settings_) return;
+    const double now = util::currentTimeMs();
+    if (!force && now - lastPowerPollMs_ < 5000.0) return;
+    lastPowerPollMs_ = now;
+    if (!powerOverridden_) power_ = platform::systemInfo().power();
+    const bool active = powerSaverActive(*settings_, power_);
+    if (active != powerSaver_ || force) {
+        const bool changed = active != powerSaver_;
+        powerSaver_ = active;
+        applyVideoSettings();
+        if (changed && systemPanels_) systemPanels_->markDirty();
+    }
+}
+
+void Engine::setPowerOverride(const platform::PowerInfo* power) {
+    powerOverridden_ = power != nullptr;
+    if (power) power_ = *power;
+    updatePowerSaver(true);
 }
 
 // The viewer's language and region (locale_prefs.h): what every page formats

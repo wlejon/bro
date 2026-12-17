@@ -310,6 +310,17 @@ The locale every page formats in by default, and the viewer's own formats over i
 
 The clock and date order apply where a page formats in the viewer's locale (none named, or that same tag); a page naming another locale gets its formats as they are.
 
+### Power (`power.*`)
+
+The battery saver (`engine/power_saver.h`): while it is on, every app is held to a lower frame rate and, unless the viewer keeps them, renders without the costliest 3D effects. No app policy turns it off. The engine reads the battery every 5 s. `bro-headless` starts with it off (`__host.setPower({state, percent})` gives a test a battery). The Power panel holds them.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `power.saver` | text | `"low"` | When it is on: `off`, `low` (on battery at `power.lowPercent` or less), `battery` (on any battery) or `always` |
+| `power.lowPercent` | number | 20 | The charge that counts as low, 1 - 100 |
+| `power.saverFps` | number | 30 | The frame rate every app is held to while it is on (0: unchanged), 10 - 240 |
+| `power.saverEffects` | bool | true | While on, also turn off ambient occlusion, reflections, bounce light and lens effects, and render 3D at 75% resolution at most |
+
 ### Attention (`attention.*`)
 
 What apps may do to get the viewer's attention, and the app while another window has focus (`engine/viewer_style.h`). The Notifications panel holds them.
@@ -609,6 +620,8 @@ The Notifications panel (`system/lib/notifications-panel.js`) has two tabs:
 - **In the background**: the volume while another window has focus, and pausing the app until you come back.
 
 The Privacy panel (`system/lib/privacy-panel.js`) is this app's permissions (docs/apps.md, Permissions) rather than settings: each capability it declares with the viewer's answer (Allow, Ask, Deny) and when it was last used, the files and folders picked for it with Forget beside each, and Forget every answer. Changes go to the grant store through `__bro.privacy` and reach the running app at once; only the viewer's own clicks there make them.
+
+The Power panel (`system/lib/power-panel.js`) shows the battery (on battery, charging, the charge and time left) and whether the saver is on, and sets when it turns on, what counts as low, its frame rate and whether it trims effects.
 
 The Language panel (`system/lib/language-panel.js`) chooses the region (or the system's), the clock, date order, first day of the week, measures and temperature, with a sample of a date, a long date, a time, a number and measures written that way.
 

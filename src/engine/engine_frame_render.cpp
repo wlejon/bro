@@ -331,6 +331,7 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
         rec.gcMs = util::currentTimeMs() - tGc;
     }
 
+    updatePowerSaver(false);   // (reads the battery every few seconds)
     {
         double capMs = frameCapIntervalMs_;
         // Unfocused, a window slows down; one showing a remote screen does
@@ -338,6 +339,8 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
         // picture it holds back is latency).
         if (!windowFocused_ && !windowHosts_->anyFocused() && frameRemoteViews_.empty() && unfocusedFps_ > 0.0)
             capMs = std::max(capMs, 1000.0 / unfocusedFps_);
+        // The battery saver holds every app to its rate.
+        if (powerSaverFps_ > 0.0) capMs = std::max(capMs, 1000.0 / powerSaverFps_);
         if (capMs > 0.0 && !(headlessPipeline_ && pipelineStepMs_ > 0.0)) {
             double elapsed = util::currentTimeMs() - frameStart;
             double sleepMs = capMs - elapsed;

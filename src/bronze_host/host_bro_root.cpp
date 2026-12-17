@@ -91,7 +91,7 @@ void installBroRoots(engine::Engine& engine) {
                                      "flora", "tensor", "ai", "search", "profiler", "models", "dynamics",
                                      "wl", "remote", "cas", "camera", "broadcast", "video"}));
     ev::Persistent dunderRoot(
-        makeRoot({"splash", "viewport", "perf", "bronze", "menu", "settingsUI", "inspector", "captions", "privacy"}));
+        makeRoot({"splash", "viewport", "perf", "bronze", "menu", "settingsUI", "inspector", "captions", "privacy", "power"}));
     ev::Persistent* bro = &broRoot;
     ev::Persistent* dunder = &dunderRoot;
     publish("bro", broRoot);

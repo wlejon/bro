@@ -5,6 +5,7 @@
 #include "engine/video_output.h"
 #include "engine/viewer_style.h"
 #include "engine/locale_prefs.h"
+#include "engine/power_saver.h"
 #include "engine/audio_timeline.h"
 #include "engine/audio_emitter_manager.h"
 #include "engine/control.h"
@@ -270,6 +271,9 @@ void Engine::construct(const EngineConfig& config) {
     videoOutputPolicy_ = config.manifest.videoOutput;
     defineViewerStyleDefaults(*settings_);
     defineLocaleDefaults(*settings_);
+    definePowerDefaults(*settings_);
+    // (Nor does a headless run on a laptop's battery change what it draws.)
+    if (displayMode_ == DisplayMode::Headless) settings_->defineEngineDefaults({{"power.saver", "off"}});
     clock_.setViewerScale(viewerSpeed(*settings_));
     // The Profiles panel's (system/lib/profiles-panel.js): named copies of
     // the profile every app shares, when each is switched to, the one in use.
@@ -649,6 +653,7 @@ void Engine::construct(const EngineConfig& config) {
         if (category == "*" || category == "captions") applyCaptionSettings();
         if (category == "*" || category == "attention") applyAttention();
         if (category == "*" || category == "locale") applyLocale(true);
+        if (category == "*" || category == "power") updatePowerSaver(true);
         // Last, so an observer reads the engine's post-change state.
         if (settingsObserver_) settingsObserver_(category, key);
     });
@@ -657,6 +662,7 @@ void Engine::construct(const EngineConfig& config) {
     applyVideoSettings();
     applyCaptionSettings();
     applyLocale(false);
+    updatePowerSaver(true);
 
     resetMenuBarDefaults();
 

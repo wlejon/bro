@@ -623,6 +623,13 @@ private:
     // viewer's hand (__bro.privacy's changes) checks it. Script-made events
     // never raise it.
     int panelGesture_ = 0;
+    // The battery saver (power_saver.h): the battery read every few seconds
+    // (or the headless override), whether the saver is on, its frame cap.
+    platform::PowerInfo power_;
+    bool powerOverridden_ = false;
+    bool powerSaver_ = false;
+    double powerSaverFps_ = 0.0;
+    double lastPowerPollMs_ = -1e9;
     dom::ElementHandle systemHoverTarget_;
     SystemDocument* systemHoverDoc_ = nullptr;
 

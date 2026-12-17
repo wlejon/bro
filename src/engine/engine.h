@@ -28,6 +28,7 @@
 #include "engine/engine_drm.h"
 #include "platform/window.h"
 #include "platform/screen_grab.h"
+#include "platform/system_info.h"
 #include "dom/event_target.h"
 #include "dom/node_handle.h"
 #include "dom/scroll_absorber.h"
@@ -481,6 +482,14 @@ public:
     /// Whether the viewer's own input to a system panel is being dispatched
     /// now (a panel's click or key handler is running for it).
     bool panelGesture() const { return panelGesture_ > 0; }
+    /// The battery as last read, and whether the viewer's battery saver is
+    /// on (power_saver.h). `force` re-reads now; otherwise every few seconds.
+    const platform::PowerInfo& powerInfo() const { return power_; }
+    bool powerSaver() const { return powerSaver_; }
+    void updatePowerSaver(bool force);
+    /// Headless: the battery as given instead of the machine's (null: the
+    /// machine's again).
+    void setPowerOverride(const platform::PowerInfo* power);
     /// Switch or open headless audio on the Null realtime thread with simulated latency (ms)
     /// for real-paced AV-sync tests.
     void configureHeadlessRealtimeAudio(double simulatedLatencyMs);
