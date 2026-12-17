@@ -236,15 +236,20 @@ float CreatureRig::gaitBob(const GaitDef& g, float duty, float rate) const {
     // Exactly, not sampled, so its fall is free right up to a foot's touching down: each foot's
     // share of its height over a cycle w (0 at touchdown) is the periodic double integral of its
     // push less its share of its weight, a sine over its stance and a parabola after it.
+    // (Each push skewed early by a second harmonic, `kEarly` of it: a leg takes the weight as it
+    // lands, braking the fall, rather than easing into it; no stronger over its stance for it.)
+    constexpr float kEarly = 0.4f;
     const float d = std::clamp(duty, 0.02f, 0.98f), n = static_cast<float>(feet_.size());
     const float A = kPi / (2.0f * d * n), b = 1.0f / n, ad = A * d / kPi;
     const float C1 = 0.5f * b - ad + ad * d, D1 = C1 + ad, D0 = -ad * d;
+    const float Ke = A * kEarly * d / (2.0f * kPi);
     auto H = [&](float u) {
         float h = 0.0f;
         for (size_t l = 0; l < feet_.size(); ++l) {
             const float w = u + g.phases[l] - std::floor(u + g.phases[l]);
             h += w < d ? -ad * (d / kPi) * std::sin(kPi * w / d) - 0.5f * b * w * w + C1 * w
-                       : -0.5f * b * w * w + D1 * w + D0;
+                           + Ke * (w - d / (2.0f * kPi) * std::sin(2.0f * kPi * w / d)) - Ke * d * w
+                       : -0.5f * b * w * w + D1 * w + D0 + Ke * d * (1.0f - w);
         }
         return h;
     };
