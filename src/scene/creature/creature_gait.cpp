@@ -316,7 +316,11 @@ void CreatureRig::fitBody(float dt) {
         lean_ = std::clamp(lean_, -0.6f, 0.6f);
     }
     // Let down as far as its standing feet were past reach, and up again as they are not.
-    const float dipTo = reachShort_ > 0.0f ? std::min(def_.dip, dipped_ + reachShort_) : std::max(0.0f, dipped_ - 0.01f);
+    // (In the air, nothing down, it is let down no further nor up: its fall is all that moves it.)
+    bool standing = false;
+    for (const Foot& f : feet_) standing = standing || !f.lifted;
+    const float dipTo = !standing ? dipped_
+                      : reachShort_ > 0.0f ? std::min(def_.dip, dipped_ + reachShort_) : std::max(0.0f, dipped_ - 0.01f);
     // (Sprung, critically damped, so a foot lifting, which changes where it is let down to,
     // changes how fast it goes there smoothly, never all at once.)
     if (dt > 0.0f) {
