@@ -54,6 +54,9 @@ if (!bro.terminal.persistentAvailable) {
     const id = a.sessionId;
     assert(typeof id === 'number' && id > 0, 'a session id: ' + id);
     assert(a.running && a.pid > 0, 'running with a pid');
+    // Wait for the shell's initial prompt before writing so the PTY does not
+    // echo the command before /bin/sh prints "$ " (which puts "$ row-1" on one line).
+    waitFor(() => a.screenText().trim().length > 0, 'initial shell prompt');
     a.write((WIN ? 'for /L %i in (1,1,40) do @echo row-%i' : 'i=1; while [ $i -le 40 ]; do echo row-$i; i=$((i+1)); done') + ENTER);
     // Until the shell's prompt is back after the rows: the screen is still.
     waitFor(() => /^row-40[^\n]*\n(?:[ \t\r]*\n)*[ \t]*\S/m.test(a.screenText()), 'the rows and the prompt');
