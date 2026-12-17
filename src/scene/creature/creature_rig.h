@@ -101,6 +101,10 @@ public:
     float speed() const { return speed_; }
     float pitch() const { return pitch_ + lean_; }
     float cycle() const { return round_; }
+    /// m its gait's rise and fall carries its body above its standing height (- below).
+    float bob() const { return bob_; }
+    /// m it is let down by so its standing feet reach.
+    float dipped() const { return dipped_; }
     /// Which gait it is in: 0 the first, 1 the second, 0.5 halfway between.
     float gaitLevel() const { return static_cast<float>(gaitLo_) + gaitK_ * static_cast<float>(gaitHi_ - gaitLo_); }
     /// How much gait `g` is in use, 0..1.
@@ -157,7 +161,7 @@ private:
     float planeH_ = 0, planeF_ = 0, planeL_ = 0;  // the ground's plane under it: height, rise forward and to its left
     std::vector<float> footDrop_;                 // per leg, m below that plane a foot may be set down
     float standH_ = 0;                            // m its legs stand, hip over foot, on the mean
-    float reachShort_ = 0, dipped_ = 0;   // how far its standing feet were past reach; how far it is let down
+    float reachShort_ = 0, dipped_ = 0, dipV_ = 0;   // how far its standing feet were past reach; how far it is let down
     bool wasStill_ = true;
     Drive lastDrive_ = Drive::Walk;
     float round_ = 0, gaitK_ = 0, t_ = 0;

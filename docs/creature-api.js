@@ -252,6 +252,10 @@ class Creature {
   pitch;
   /** @readonly @type {number} 0..1 through its gait's cycle. */
   cycle;
+  /** @readonly @type {number} m its body is carried above (+) or below its standing height by its gait's rise and fall (`bob`). */
+  bob;
+  /** @readonly @type {number} m it is let down by so its standing feet reach (at most its `dip`). */
+  dipped;
   /** @readonly @type {number} which gait it is in: 0 the first, 1 the second, 1.5 halfway from the second to the third. */
   gait;
 

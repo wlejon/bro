@@ -310,7 +310,17 @@ void CreatureRig::fitBody(float dt) {
     }
     // Let down as far as its standing feet were past reach, and up again as they are not.
     const float dipTo = reachShort_ > 0.0f ? std::min(def_.dip, dipped_ + reachShort_) : std::max(0.0f, dipped_ - 0.01f);
-    dipped_ += (dipTo - dipped_) * (dt > 0.0f ? std::min(1.0f, 10.0f * dt) : 1.0f);
+    // (Sprung, critically damped, so a foot lifting, which changes where it is let down to,
+    // changes how fast it goes there smoothly, never all at once.)
+    if (dt > 0.0f) {
+        constexpr float w = 20.0f;
+        dipV_ += (w * w * (dipTo - dipped_) - 2.0f * w * dipV_) * dt;
+        dipped_ = std::clamp(dipped_ + dipV_ * dt, 0.0f, def_.dip);
+        if (dipped_ <= 0.0f && dipV_ < 0.0f) dipV_ = 0.0f;
+    } else {
+        dipped_ = dipTo;
+        dipV_ = 0.0f;
+    }
 }
 
 } // namespace bro::scene::creature
