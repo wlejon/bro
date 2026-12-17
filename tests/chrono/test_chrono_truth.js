@@ -66,6 +66,10 @@ assert(Math.abs(air(Y).mean - 0.6) < 0.01, `a 0.4 g flight floats 0.6 g: ${air(Y
 const whole = (f) => f.stances.filter((s) => s.t1 - s.t0 > 0.1);
 assert(Y.feet.every((f) => whole(f).length === 2 && whole(f).every((s) => s.slide > 4.5 && s.slide <= 5)), `5 cm slides measured: ${JSON.stringify(Y.feet[0].stances)}`);
 assert(X.curves['withers height above standing'] && X.curves['body pitch, nose up'] && X.curves["rig: gait's rise and fall (bob)"], 'the recorder keeps its curves');
+// From above, a straight run stays on its line and goes forward.
+const tops = good.frames.map((f) => f.top);
+assert(tops.every((p) => p.spine.length === 3 && p.feet.length === 2 && p.spine.every(([, l]) => Math.abs(l) < 1e-6)), `from above, a straight run stays on its line: ${JSON.stringify(tops[1])}`);
+assert(tops[tops.length - 1].spine[0][0] - tops[0].spine[0][0] > 1, 'from above, it goes forward');
 
 const out = chrono.render({ title: 'ground truth', runs: [good, bad] });
 assert(out.width === 1600 && out.height > 1000 && out.data.length === 4 * out.width * out.height, 'an image');

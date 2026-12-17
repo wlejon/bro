@@ -97,7 +97,27 @@
         const travelH = Math.max(PERSON + 0.1, bodyTop) * TS + 40;
         const titleH = 56, rowGap = 40, barsH = 22 + Math.max(...rows.map((k) => k.legs.length)) * 16 + 26;
         const COMPARE_H = 300;
-        const Htot = Math.ceil(titleH + 24 + COMPARE_H + 30 + rows.length * (24 + travelH + 24 + stripRows * stripH + barsH + 24 + pathH + rowGap) + 20);
+        // From above (runs recorded with it): one scale for every take, each
+        // from where its back started.
+        const hasAbove = rows.every((k) => k.r.frames[0].top && k.r.frames[0].top.spine.length > 1);
+        const ABOVE_H = hasAbove ? 340 : 0, AB = { s: 1, a0: 0, l0: 0 };
+        if (hasAbove) {
+            let amin = Infinity, amax = -Infinity, lmin = Infinity, lmax = -Infinity;
+            for (const k of rows) {
+                const o = k.r.frames[0].top.spine[0];
+                for (const f of k.r.frames) {
+                    if (f.t < k.t0 - 1e-9 || f.t > k.t0 + k.span + 1e-9) continue;
+                    for (const p of [...f.top.spine, ...f.top.feet]) {
+                        amin = Math.min(amin, p[0] - o[0]); amax = Math.max(amax, p[0] - o[0]);
+                        lmin = Math.min(lmin, p[1] - o[1]); lmax = Math.max(lmax, p[1] - o[1]);
+                    }
+                }
+                k.ao = o;
+            }
+            AB.s = Math.min((W - 2 * PAD - 120) / Math.max(PERSON, amax - amin), (ABOVE_H - 60) / Math.max(0.5, lmax - lmin));
+            AB.a0 = amin; AB.l0 = (lmin + lmax) / 2;
+        }
+        const Htot = Math.ceil(titleH + 24 + COMPARE_H + 30 + rows.length * (24 + travelH + 24 + stripRows * stripH + barsH + 24 + pathH + ABOVE_H + rowGap) + 20);
 
         const cv = document.createElement('canvas');
         cv.width = W; cv.height = Htot;
@@ -142,12 +162,46 @@
             }
         }
 
+        // From above, when the runs were recorded with it: where its back went
+        // over the span, at one scale for every take, and where its feet stood.
+        // A turn bends the line of backs; a straight run keeps it straight.
+        function fromAbove(k, y) {
+            const { r, t0, legs } = k, t1 = t0 + k.span;
+            text(`${r.name} from above over ${whole ? 'the take' : 'the stride'}, every take at one scale: its back, hip to head, every quarter second (first pale, last dark; dot = head); prints where its feet stood; it starts heading right`, PAD, y + 16, 15, '#222', true);
+            const top = y + 24, h = ABOVE_H - 34, base = top + h / 2;
+            const P = (a, l) => [PAD + 60 + (a - k.ao[0] - AB.a0) * AB.s, base - (l - k.ao[1] - AB.l0) * AB.s];
+            g.strokeStyle = '#999'; g.lineWidth = 3; line(PAD, top + h - 6, PAD + PERSON * AB.s, top + h - 6);
+            text('a person, lying down', PAD, top + h - 12, 11, '#777');
+            const inSpan = r.frames.filter((f) => f.t >= t0 - 1e-9 && f.t <= t1 + 1e-9);
+            for (const l of legs) {
+                const i = r.feet.indexOf(l.foot);
+                for (const [a, b] of l.foot.stance) {
+                    if (b < t0 || a > t1) continue;
+                    const f = k.at((Math.max(a, t0) + Math.min(b, t1)) / 2), [px, py] = P(...f.top.feet[i]);
+                    g.beginPath(); g.ellipse(px, py, 7, 4, 0, 0, Math.PI * 2);
+                    if (l.far) { g.strokeStyle = l.colour; g.lineWidth = 2; g.stroke(); } else { g.fillStyle = l.colour; g.fill(); }
+                }
+            }
+            let next = t0;
+            for (const f of inSpan) {
+                if (f.t < next - 1e-9) continue;
+                next += 0.25;
+                const u = k.span > 0 ? (f.t - t0) / k.span : 1, s = f.top.spine;
+                g.strokeStyle = `rgba(0,0,0,${0.15 + 0.7 * u})`; g.lineWidth = 3;
+                g.beginPath(); s.forEach((p, j) => (j ? g.lineTo(...P(...p)) : g.moveTo(...P(...p)))); g.stroke();
+                g.fillStyle = `rgba(192,57,43,${0.2 + 0.8 * u})`; g.beginPath(); g.arc(...P(...s[s.length - 1]), 3.5, 0, Math.PI * 2); g.fill();
+            }
+            return top + h;
+        }
+
         let y = compare(titleH);
         for (const k of rows) {
             y = travelling(k, y);
             y = filmStrip(k, y);
             y = footBars(k, y);
-            y = paths(k, y) + rowGap;
+            y = paths(k, y);
+            if (ABOVE_H) y = fromAbove(k, y);
+            y += rowGap;
         }
 
         // Every take side by side, at one scale, large: its body at its
@@ -183,6 +237,9 @@
         function travelling(k, y) {
             const { r, t0 } = k, win = WIN(k);
             text(`${r.name}: as it travels, where its body really was every 1/15 s over ${whole ? 'the whole take' : 'half a second'} (far apart = fast), beside a person for size${whole ? '' : '; every take here over the same half second, at the same scale'}`, PAD, y + 16, 15, '#222', true);
+            // A take that turns: its back's path from above leaves its first
+            // line by more than half a metre.
+            const turns = ABOVE_H && Math.max(...r.frames.filter((f) => f.t >= t0 - 1e-9 && f.t <= t0 + win + 1e-9).map((f) => Math.abs(f.top.spine[0][1] - k.ao[1]))) > 0.5;
             y += 24;
             const base = y + travelH - 16, pc = PAD + 40, ph = PERSON * TS;
             g.strokeStyle = '#999'; g.lineWidth = 1; line(PAD, base, W - PAD, base);
@@ -202,6 +259,7 @@
             g.fillStyle = '#d68910';
             for (let j = 0; j <= n; j++) { const [x] = P(k.hipAt(t0 + (win * j) / n)[1], 0); g.beginPath(); g.arc(x, dy, 3.5, 0, Math.PI * 2); g.fill(); }
             text('hips every 1/15 s: dots spreading = speeding up, closing = slowing', PAD + 100, dy - 6, 12, '#d68910');
+            if (turns) text('it turns (see it from above): this view follows beside it, its path unrolled', PAD + 590, dy - 6, 12, '#c0392b');
             const walk = 1.5 * win * TS, [wx0] = P(r.points.hip[0][1], 0);
             g.strokeStyle = 'rgba(120,120,120,0.6)'; g.lineWidth = 2; g.setLineDash([5, 4]); line(wx0, base + 8, wx0 + walk, base + 8); g.setLineDash([]);
             line(wx0 + walk, base + 8, wx0 + walk - 7, base + 4); line(wx0 + walk, base + 8, wx0 + walk - 7, base + 12);

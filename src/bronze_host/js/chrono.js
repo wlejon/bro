@@ -216,8 +216,8 @@
     // ---- recording a creature -------------------------------------------------
 
     // Samples a bro.creature Creature as it is posed, into a run. Bones are named
-    // as the creature's rig names them; the side view looks along the way it
-    // faces when the recorder is made.
+    // as the creature's rig names them; the side view follows beside it (below),
+    // and each frame also holds the moment from above.
     function recorder(creature, o) {
         if (!creature || typeof creature.boneWorld !== 'function') throw new TypeError('bro.chrono.recorder: a Creature is required');
         o = o || {};
@@ -230,8 +230,21 @@
             if (!m) throw new RangeError(`bro.chrono.recorder: no bone ${n}`);
             return m;
         };
-        const x0 = creature.x * fx + creature.z * fz;
-        const side = (n) => { const m = bone(n); return [m[12] * fx + m[14] * fz - x0, m[13]]; };
+        const x0 = creature.x * fx + creature.z * fz, l0 = creature.x * fz - creature.z * fx;
+        // The side view follows it, as a camera tracking alongside would: each
+        // sample looks along the way it faces then, and lays its travel out as
+        // the distance its root has gone over the ground (its path unrolled),
+        // so a turn neither foreshortens it nor slows it in this view.
+        const view = { hx: fx, hz: fz, rx: creature.x, rz: creature.z, s: 0 };
+        const follow = () => {
+            const y = creature.yaw || 0, rx = creature.x, rz = creature.z;
+            view.s += Math.hypot(rx - view.rx, rz - view.rz);
+            Object.assign(view, { hx: Math.sin(y), hz: Math.cos(y), rx, rz });
+        };
+        const side = (n) => { const m = bone(n); return [view.s + (m[12] - view.rx) * view.hx + (m[14] - view.rz) * view.hz, m[13]]; };
+        // From above: along the way it first faced, and across it (+ = to its
+        // left as it first faced).
+        const above = (n) => { const m = bone(n); return [m[12] * fx + m[14] * fz - x0, m[12] * fz - m[14] * fx - l0]; };
         const standWithers = pts.withers ? bone(pts.withers)[13] : undefined;
         const standHip = pts.hip ? bone(pts.hip)[13] : undefined;
         // The back's bend at its middle bone: the turn from hip→middle to
@@ -253,11 +266,14 @@
         let lastT = null;
         return {
             sample(t) {
+                follow();
                 const segs = [];
                 const chain = (names, far) => { for (let j = 1; j < names.length; j++) segs.push([...side(names[j - 1]), ...side(names[j]), far ? 1 : 0]); };
                 for (const c of chains) chain(c, false);
                 for (const l of legs) chain(l.chain, l.far);
-                run.frames.push({ t, segs });
+                // From above: the first chain's bones (the spine) and each foot.
+                const top = { spine: (chains[0] || []).map(above), feet: legs.map((l) => above(l.chain[l.chain.length - 1])) };
+                run.frames.push({ t, segs, top });
                 for (const k of Object.keys(pts)) run.points[k].push([t, ...side(pts[k])]);
                 legs.forEach((l, k) => {
                     run.feet[k].track.push([t, ...side(l.chain[l.chain.length - 1])]);

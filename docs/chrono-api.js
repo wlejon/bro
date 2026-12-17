@@ -64,7 +64,7 @@
  * @property {string} name
  * @property {number} [standHeight] - m, the withers' height standing (a dashed line).
  * @property {number} [standHip] - m, the hip's height standing.
- * @property {Array<{t: number, segs: Array<Array<number>>}>} frames - a stick figure per sample: segments [x0, y0, x1, y1, far] (far 1: drawn faint).
+ * @property {Array<{t: number, segs: Array<Array<number>>, top?: {spine: Array<Array<number>>, feet: Array<Array<number>>}}>} frames - a stick figure per sample: segments [x0, y0, x1, y1, far] (far 1: drawn faint); `top` (the recorder writes it) is the same moment seen from above, its first chain's bones and its feet as [along, across] (m: along the way it first faced, across it + to its left).
  * @property {Object<string, Array<Array<number>>>} points - tracked points, [t, x, y] per sample; head, withers and hip have their own colours.
  * @property {Array<{name: string, track: Array<Array<number>>, stance: Array<Array<number>>}>} feet - each foot's [t, x, y] track and its stances [t0, t1] (first and last sample down). LF RF LM RM LH RH L R have their own colours.
  * @property {Object<string, ChronoCurve>} curves
@@ -145,6 +145,12 @@ bro.chrono.render = function(trace, opts) {};
  *   the body at its highest in the stride (blue) and its lowest (red), so how
  *   far apart the two are is how far it rises and falls; and the back alone,
  *   its tilt taken out, so only its bend shows.
+ * - when every run has frames seen from above (`top`, as the recorder writes
+ *   them): where its back went over the ground, every quarter second, at one
+ *   scale for all takes, with prints where its feet stood, so a turn shows as
+ *   the line of backs bending. Its hip dots above the travelling strip are
+ *   then spaced by distance over the ground, so turning away from the camera
+ *   isn't read as slowing.
  *
  * Each run's first chain must be the spine, hip first with the head at its
  * end, followed by any tail, then one chain per foot in `run.feet` order
@@ -178,8 +184,13 @@ bro.chrono.describe = function(measure) {};
 
 /**
  * Records a Creature (docs/creature-api.js) as it is posed, sample by sample.
- * The side view looks along the way it faces when the recorder is made; its
- * standing heights are read then too, so make it while the creature stands.
+ * The side view follows it, as a camera tracking alongside would: each sample
+ * looks along the way it faces then, with its travel laid out as the distance
+ * its root has gone over the ground, so a turn neither foreshortens it nor
+ * slows it there (a straight run is the same either way). Each frame also
+ * holds the moment seen from above (`top`), where turns show. Its standing
+ * heights are read when the recorder is made, so make it while the creature
+ * stands.
  * Records the heights above standing of the withers and hip, the head above
  * the withers, the body's pitch, the back's bend from standing (when it has
  * the spine's bones), and the rig's `bob` and `dipped`.
