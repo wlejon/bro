@@ -174,9 +174,12 @@
         refreshActive();
     });
     // A panel shown another way (a script, a key) lights its item too.
-    var lastActive = '';
+    // The app's own panel comes and goes with what it declares.
+    var lastActive = '', lastDeclared = -1;
     setInterval(function() {
         if (!__bro.settingsUI.isVisible()) return;
+        var g = __bro.settingsUI.appSettingsGeneration();
+        if (g !== lastDeclared) { lastDeclared = g; buildTabs(); }
         var a = __bro.settingsUI.getActivePanel();
         if (a !== lastActive) { lastActive = a; refreshActive(); }
     }, 150);

@@ -156,16 +156,49 @@ ev::Value settingsGetAllPanels() {
     return arr.build();
 }
 
+// The settings the app declared (bro.settings.declare), each {key, spec}
+// with the spec as the app gave it, and a generation that changes with them.
+ev::Value settingsAppSettings() {
+    ev::ObjectBuilder o;
+    ev::ArrayBuilder items;
+    auto* eng = hostEngine();
+    auto* s = eng ? eng->settings() : nullptr;
+    if (s) {
+        for (const auto& d : s->declared()) {
+            ev::ObjectBuilder it;
+            it.set("key", d.key);
+            ev::CallResult spec = ev::parseJson(d.spec);
+            it.set("spec", spec.thrown ? ev::undefined() : spec.value);
+            items.push(it.build());
+        }
+    }
+    o.set("generation", s ? static_cast<double>(s->declaredGeneration()) : 0.0);
+    o.set("items", items.build());
+    return o.build();
+}
+
+double settingsAppSettingsGeneration() {
+    auto* eng = hostEngine();
+    auto* s = eng ? eng->settings() : nullptr;
+    return s ? static_cast<double>(s->declaredGeneration()) : 0.0;
+}
+
 ev::Value settingsGetSettingsPanels() {
     ev::ArrayBuilder arr;
     if (auto* eng = hostEngine()) {
-        for (const auto& d : eng->systemPanels().docs()) {
-            if (d.group != "settings") continue;
-            ev::ObjectBuilder o;
-            o.set("name", d.name);
-            o.set("label", d.tabLabel);
-            arr.push(o.build());
-        }
+        // The app's own panel first, once it declares a setting, named after
+        // the app; then the engine's.
+        const bool declared = eng->settings() && !eng->settings()->declared().empty();
+        for (int pass = 0; pass < 2; ++pass)
+            for (const auto& d : eng->systemPanels().docs()) {
+                if (d.group != "settings") continue;
+                const bool appPanel = d.name == "settings/app";
+                if (appPanel != (pass == 0) || (appPanel && !declared)) continue;
+                ev::ObjectBuilder o;
+                o.set("name", d.name);
+                o.set("label", appPanel && !eng->appTitle().empty() ? eng->appTitle() : d.tabLabel);
+                arr.push(o.build());
+            }
     }
     return arr.build();
 }
@@ -337,6 +370,8 @@ void installDunderBroApi(ev::Value dunderRoot) {
             .fn<&settingsGetScope>("getScope")
             .rawFn("setScope", 1, &settingsSetScopeFn)
             .fn<&settingsAppName>("appName")
+            .fn<&settingsAppSettings>("appSettings")
+            .fn<&settingsAppSettingsGeneration>("appSettingsGeneration")
             .fn<&settingsStickyModifiers>("stickyModifiers")
             .fn<&settingsToggle>("toggle")
             .fn<&settingsIsVisible>("isVisible")

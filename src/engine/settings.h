@@ -167,6 +167,18 @@ public:
     /// perf overlay toggles aren't an app concern.
     std::vector<ActionBinding> getAppActions() const;
 
+    // --- The app's own settings, described for Preferences ---
+    /// bro.settings.declare: `spec` is the description as JSON (label, type,
+    /// options, range, group, tab), shown in the app's Preferences panel.
+    /// Declaring a key again replaces it; the order is the first declare's.
+    void declare(const std::string& key, const std::string& spec);
+    struct Declared { std::string key, spec; };
+    const std::vector<Declared>& declared() const { return declared_; }
+    /// Bumped by every declare or clear, for a panel to rebuild.
+    uint64_t declaredGeneration() const { return declaredGeneration_; }
+    /// Forget them (the app reloads and declares again).
+    void clearDeclared();
+
     // --- Persistence ---
     void save();
     void load();
@@ -229,6 +241,9 @@ private:
     // defineAction (engine-wide actions declared via defineEngineAction
     // are excluded — they're not listed on the app's Input panel).
     std::set<std::string> appDeclaredActions_;
+
+    std::vector<Declared> declared_;
+    uint64_t declaredGeneration_ = 0;
 
     std::string persistPath_;
     std::string sharedPath_;

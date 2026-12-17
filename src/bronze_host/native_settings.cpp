@@ -351,6 +351,34 @@ ev::Value settingsSetDefaultFn(ev::Value /*self*/, std::span<const ev::Value> ar
     return ev::undefined();
 }
 
+// bro.settings.declare(key, spec): the app's own setting, described for the
+// app's Preferences panel (system/lib/app-panel.js), its default set as
+// setDefault would.
+ev::Value settingsDeclareFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    ev::Persistent kp(args.empty() ? ev::undefined() : args[0]);
+    ev::Persistent sp(args.size() > 1 ? args[1] : ev::undefined());
+    const std::string key = ev::toUtf8(kp.get());
+    if (key.empty()) ev::throwTypeError("bro.settings.declare: a key is required");
+    if (!ev::isObject(sp.get())) ev::throwTypeError("bro.settings.declare: " + key + " needs a description object");
+    ev::Value typeV = ev::getProperty(sp.get(), "type");
+    const std::string type = ev::isUndefined(typeV) ? std::string() : ev::toUtf8(typeV);
+    static constexpr std::string_view kTypes[] = {"toggle", "slider", "choice", "text", "color"};
+    bool known = false;
+    for (auto t : kTypes) known = known || type == t;
+    if (!known)
+        ev::throwTypeError("bro.settings.declare: " + key + "'s type is one of toggle, slider, choice, text, color, not '" +
+                           type + "'");
+    if (type == "choice") {
+        ev::Value opts = ev::getProperty(sp.get(), "options");
+        if (!isJsArray(opts)) ev::throwTypeError("bro.settings.declare: choice " + key + " needs options");
+    }
+    ev::Value def = ev::getProperty(sp.get(), "default");
+    if (!ev::isUndefined(def)) writeSetting(true, kp.get(), def);
+    const std::string spec = stringifyJs(sp.get());
+    if (auto* s = store()) s->declare(key, spec);
+    return ev::undefined();
+}
+
 ev::Value settingsResetFn(ev::Value /*self*/, std::span<const ev::Value> args) {
     auto* s = store();
     if (!s) return ev::undefined();
@@ -485,6 +513,7 @@ void installSettingsApi(ev::Value broRoot) {
         .rawFn("set", 2, &settingsSetFn)
         .rawFn("setDefault", 2, &settingsSetDefaultFn)
         .rawFn("reset", 1, &settingsResetFn)
+        .rawFn("declare", 2, &settingsDeclareFn)
         .rawFn("scopeOf", 1, &settingsScopeOfFn)
         .prop<&settingsPerApp>("perApp")
         .rawFn("defineAction", 3, &settingsDefineActionFn)

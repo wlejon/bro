@@ -511,6 +511,22 @@ std::vector<ActionBinding> Settings::getAppActions() const {
     return out;
 }
 
+void Settings::declare(const std::string& key, const std::string& spec) {
+    ++declaredGeneration_;
+    for (auto& d : declared_)
+        if (d.key == key) {
+            d.spec = spec;
+            return;
+        }
+    declared_.push_back({key, spec});
+}
+
+void Settings::clearDeclared() {
+    if (declared_.empty()) return;
+    declared_.clear();
+    ++declaredGeneration_;
+}
+
 std::vector<std::string> Settings::getKeysForAction(const std::string& action) const {
     for (auto& b : resolved_.input.actionBindings) {
         if (b.action == action) return b.keys;

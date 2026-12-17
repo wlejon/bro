@@ -41,6 +41,7 @@ let all = bro.settings.getAll("audio");
 |----------|-------------|
 | `bro.settings.set(key, value, {scope})` | Set a user override (persisted, takes effect immediately). `scope`: `"app"` (the default: this app's own layer), `"all"` (the profile every app shares), or `"auto"` (this app's own where it already sets the key, else the scope the Preferences header shows; what the panels write). Another scope is a `TypeError`; a key that is each app's own goes to this app's layer whatever the scope |
 | `bro.settings.setDefault(key, value)` | Set an app-level default (not persisted, overridden by user settings) |
+| `bro.settings.declare(key, spec)` | Describe one of the app's own settings for Preferences: the app's panel shows it ([The app's own settings](#the-apps-own-settings)). `spec.default`, when given, is set as `setDefault` would. An unknown `spec.type`, or a `choice` without `options`, is a `TypeError` |
 
 ```js
 // User overrides, persisted (see Persistence), applied at runtime
@@ -547,9 +548,32 @@ In an app with a layer of its own, the header's **Changes apply to** switch pick
 
 See [system-panels.md](system-panels.md) for the full system-panel authoring surface (the `__bro` bridge, panel lifecycle hooks, `<script src>` support). The rest of this section covers just the settings-specific piece: getting a new tab's content region positioned correctly.
 
-### Adding an app panel
+### The app's own settings
 
-Create `<app-dir>/system/settings/gameplay.html`:
+An app describes its own settings with `bro.settings.declare`, and Preferences shows them first in its list, in a panel named after the app (`system/settings/app.html`, `system/lib/app-panel.js`). The panel appears with the first declaration, follows later ones, and starts again from nothing when the app reloads. Its controls write the app's own keys, which are always this app's layer, and its footer resets one tab or every declared key.
+
+```js
+bro.settings.declare("game.difficulty", { type: "choice", label: "Difficulty", group: "Play", default: "normal",
+                                          options: [["easy", "Easy"], ["normal", "Normal"], ["hard", "Hard"]] });
+bro.settings.declare("game.hints", { type: "toggle", label: "Hints", text: "Show where to go next", group: "Play", default: true });
+bro.settings.declare("game.fov", { type: "slider", label: "Field of view", min: 60, max: 110, step: 1, unit: "°", group: "Camera", default: 80 });
+bro.settings.declare("game.cape", { type: "color", label: "Cape", tab: "Profile", default: "#aa3322" });
+```
+
+| Spec field | Meaning |
+|------------|---------|
+| `type` | `toggle` (a switch), `slider`, `choice`, `text`, or `color` (`#rrggbb`) |
+| `label`, `hint` | The row's label (the key when omitted) and its tooltip |
+| `group`, `tab` | The group the row sits in and the tab the group is on, in the order first declared. With one tab the strip is hidden |
+| `default` | The app's default, as `setDefault` |
+| `min`, `max`, `step`, `unit`, `percent` | A slider's range, step, and how its value reads (`percent: true` shows 0.5 as 50%) |
+| `options` | A choice's values: plain values, `[value, label]`, or `{value, label}`. Up to four are pills, more a list. The value written keeps its type |
+| `text` | A toggle's text beside the switch |
+| `placeholder` | A text field's placeholder |
+
+### A panel of its own
+
+For anything the declared controls can't show, an app can bring its own panel. Create `<app-dir>/system/settings/gameplay.html`:
 
 ```html
 <!DOCTYPE html>

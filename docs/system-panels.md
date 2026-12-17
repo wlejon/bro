@@ -166,10 +166,12 @@ The preferences-modal chrome, distinct from `bro.settings.*` (the settings *valu
 | `__bro.settingsUI.getActivePanel()` | The currently active panel name |
 | `__bro.settingsUI.getScope()` / `setScope(s)` | Where the panels' changes go, `"all"` (every app) or `"app"` (this one over them): what `bro.settings.set(k, v, {scope: "auto"})` follows ([settings.md](settings.md)). The Preferences header's switch |
 | `__bro.settingsUI.appName()` | The running app's title, for the panels' "this app" |
+| `__bro.settingsUI.appSettings()` | `{generation, items: [{key, spec}]}`: the settings the app declared (`bro.settings.declare`), in order |
+| `__bro.settingsUI.appSettingsGeneration()` | A number that changes whenever the app declares a setting or reloads |
 | `__bro.settingsUI.stickyModifiers()` | `{latched, locked}`: the modifiers sticky keys holds for the next key or click, as bits (1 Shift, 64 Ctrl, 256 Alt, 1024 the system key) |
 | `__bro.settingsUI.toggle()` | Open/close the preferences modal |
 | `__bro.settingsUI.isVisible()` | Whether the modal is open |
-| `__bro.settingsUI.getSettingsPanels()` | Panels in the `"settings"` group only: `[{name, label}]`; what `nav.html` builds tabs from |
+| `__bro.settingsUI.getSettingsPanels()` | Panels in the `"settings"` group only: `[{name, label}]`; what `nav.html` builds tabs from. `settings/app` comes first, labelled with the app's title, and only once the app declares a setting |
 | `__bro.settingsUI.getViewport()` | `{width, height, contentTop}`: current viewport metrics, consumed by `PanelLayout` |
 
 ### `__bro.splash`

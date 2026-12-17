@@ -24,7 +24,7 @@
     // The row's mark that this app sets a key of its own, over every app's:
     // a chip "This app ×" whose × hands the key back to the all-apps value.
     function markApp(host, key) {
-        if (!host || !key || !bro.settings.perApp) return;
+        if (!host || !key || !bro.settings.perApp || UI.ownKeysOnly) return;
         if (!host._scopeKeys) {
             host._scopeKeys = [];
             var chip = el('span', 'scope-chip', host, 'This app');
@@ -96,6 +96,12 @@
 
         onRefresh: function(fn) { refreshers.push(fn); fn(); },
         refreshAll: function() { for (var i = 0; i < refreshers.length; i++) refreshers[i](); },
+        // For controls a panel builds again: mark() before building them,
+        // dropFrom(mark) before the next build forgets the old ones.
+        mark: function() { return refreshers.length; },
+        // A panel of the app's own keys (app-panel.js) marks none as its own.
+        ownKeysOnly: false,
+        dropFrom: function(n) { refreshers.length = Math.min(refreshers.length, n); },
 
         // A labelled range bound to a key (or to onInput alone). opts: label,
         // key, min, max, step, fmt(v), toUi/fromUi (a scale such as log),

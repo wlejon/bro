@@ -257,6 +257,8 @@ void Engine::performAppReload() {
     iframes_->reset();
 
     windowHosts_->destroyAll();
+    // The new page declares its own settings again (bro.settings.declare).
+    if (settings_) settings_->clearDeclared();
     if (displayMode_ == DisplayMode::Headless) {
         if (auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get()))
             drainLayerSurfaceFrees(skia);

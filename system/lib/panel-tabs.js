@@ -69,6 +69,8 @@
                     if (!t) return;
                     if (current && current !== t && current.hide) current.hide();
                     current = t;
+                    // One tab needs no strip (the space stays, as the pages' height assumes it).
+                    tabsEl.style.setProperty('visibility', tabs.length > 1 ? 'visible' : 'hidden');
                     for (var i = 0; i < tabs.length; i++) {
                         tabs[i].tab.className = 'tab' + (tabs[i] === t ? ' on' : '');
                         tabs[i].page.className = 'page' + (tabs[i] === t ? ' on' : '');
@@ -76,6 +78,17 @@
                     if (t.show) t.show();
                     P.refreshPolicy();
                     layout();
+                },
+
+                // Take every tab away, for a panel that builds them again.
+                clear: function() {
+                    for (var i = 0; i < tabs.length; i++) {
+                        tabsEl.removeChild(tabs[i].tab);
+                        pagesEl.removeChild(tabs[i].page);
+                    }
+                    tabs.length = 0;
+                    groups.length = 0;
+                    current = null;
                 },
 
                 current: function() { return current; },
