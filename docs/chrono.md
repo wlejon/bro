@@ -91,7 +91,9 @@ enough to make up for the time spent falling: the less of the stride some foot
 is down, the harder the pushes must be. What counts is the time with any foot
 down, not each foot's share: a stride a quarter in the air needs pushes
 averaging only +1/3 g over the other three quarters (0.25 × 1 g = 0.75 × 1/3 g).
-Planted feet carry the body and do not slide.
+Planted feet carry the body and do not slide. Legs only push, never pull, so
+the acceleration never goes below -1 g, feet down or not: below it, for longer
+than a sample, something drags the body down.
 
 The hip stands in for the body's centre: whichever feet are down carry it (the
 trunk is one stiff piece, so fores alone lift the hip too). Only the hip must
