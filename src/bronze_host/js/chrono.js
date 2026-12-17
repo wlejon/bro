@@ -43,6 +43,26 @@
         return p.length > 1 ? Math.abs(p[p.length - 1][1] - p[0][1]) * 100 : 0;
     }
 
+    // The lowest the foot's tracked point is while down in any of a run's
+    // stances: its height when planted (the point is a joint, not the sole).
+    function groundOf(run) {
+        let g = Infinity;
+        for (const f of run.feet) for (const [t, , y] of f.track) if (f.stance.some(([a, b]) => t >= a && t <= b)) g = Math.min(g, y);
+        return Number.isFinite(g) ? g : 0;
+    }
+
+    // A stance, measured: its slide; `lift`, the closest its foot came to the
+    // ground while counted down (cm above the run's planted height: a foot that
+    // never got near it carried nothing); whether the window cut it; whether it
+    // is a single sample (a touch, not a stance).
+    function stanceOf(run, foot, a, b, ground) {
+        const ts = run.frames, t0 = ts[0].t, t1 = ts[ts.length - 1].t, dt = ts.length > 1 ? ts[1].t - ts[0].t : 0;
+        let lift = Infinity;
+        for (const [t, , y] of foot.track) if (t >= a && t <= b) lift = Math.min(lift, (y - ground) * 100);
+        return { t0: a, t1: b, slide: slideOf(foot, a, b), lift: Number.isFinite(lift) ? lift : 0, cut: a <= t0 + dt / 2 || b >= t1 - dt / 2, touch: b - a < dt / 2 };
+    }
+    const AIRBORNE_FOOT = 2;   // cm: counted down but never within this of where feet plant: not on the ground
+
     // A point's vertical acceleration (g) by central differences of its height.
     function accelerationOf(run, point) {
         const p = run.points[point || 'hip'];
@@ -68,7 +88,7 @@
     function airOf(curve, flights) {
         return {
             unit: curve.unit, derived: true,
-            note: 'above 0: falling slower than free fall (floats); below 0: pulled down harder',
+            note: 'above 0: falls slower than free fall (floats; something holds it up); below 0: pulled down harder',
             values: curve.values.map(([t, v]) => [t, flights.some(([a, b]) => t > a && t < b) ? v - curve.guide.value : NaN]),
         };
     }
@@ -85,7 +105,7 @@
         return {
             title: trace.title || 'motion',
             runs: trace.runs.map((r) => {
-                const flights = flightsOf(r), dur = r.frames[r.frames.length - 1].t;
+                const flights = flightsOf(r), dur = r.frames[r.frames.length - 1].t, ground = groundOf(r);
                 const curves = {};
                 for (const name of Object.keys(r.curves)) {
                     const c = r.curves[name], s = stats(c.values);
@@ -101,7 +121,7 @@
                     feet: r.feet.map((f) => ({
                         name: f.name,
                         down: f.stance.reduce((s, [a, b]) => s + b - a, 0) / dur,
-                        stances: f.stance.map(([a, b]) => ({ t0: a, t1: b, slide: slideOf(f, a, b) })),
+                        stances: f.stance.map(([a, b]) => stanceOf(r, f, a, b, ground)),
                     })),
                     curves,
                 };
@@ -115,7 +135,13 @@
             lines.push(`${r.name}: ${r.samples} samples over ${r.duration.toFixed(2)} s`);
             lines.push(`  airborne ${(100 * r.airborne).toFixed(0)}% of the time, in ${r.flights.length} flights: ${r.flights.map(([a, b]) => `${a.toFixed(3)}-${b.toFixed(3)}`).join(', ')} s`);
             for (const f of r.feet) {
-                lines.push(`  ${f.name}: down ${(100 * f.down).toFixed(0)}%; stances ${f.stances.map((s) => `${s.t0.toFixed(3)}-${s.t1.toFixed(3)} s slides ${s.slide.toFixed(1)} cm`).join('; ')}`);
+                const one = (s) => {
+                    let d = `${s.t0.toFixed(3)}-${s.t1.toFixed(3)} s ` + (s.touch ? 'a single-sample touch' : `slides ${s.slide.toFixed(1)} cm`);
+                    if (s.lift > AIRBORNE_FOOT) d += `, never within ${s.lift.toFixed(1)} cm of the ground while counted down`;
+                    if (s.cut) d += ' (cut by the window)';
+                    return d;
+                };
+                lines.push(`  ${f.name}: down ${(100 * f.down).toFixed(0)}%; stances ${f.stances.length ? f.stances.map(one).join('; ') : 'none'}`);
             }
             for (const name of Object.keys(r.curves)) {
                 const c = r.curves[name];
@@ -219,7 +245,22 @@
         const doc = globalThis.document;
         if (!doc) throw new Error('bro.chrono.render: needs a document (a page or bro-headless)');
         const W = opts.width || 1600, pad = 20;
-        const runs = trace.runs.map((r) => Object.assign({}, r, { curves: Object.assign({}, r.curves) }));
+        // Each run's side view measured from where it starts, so takes recorded
+        // apart (far along the ground from one another) still share the view.
+        const runs = trace.runs.map((r) => {
+            let x0 = Infinity;
+            for (const s of r.frames[0].segs) x0 = Math.min(x0, s[0], s[2]);
+            if (!Number.isFinite(x0)) x0 = 0;
+            const mv = (p) => [p[0], p[1] - x0, p[2]];
+            const points = {};
+            for (const k of Object.keys(r.points)) points[k] = r.points[k].map(mv);
+            return Object.assign({}, r, {
+                curves: Object.assign({}, r.curves), points,
+                frames: r.frames.map((f) => ({ t: f.t, segs: f.segs.map((s) => [s[0] - x0, s[1], s[2] - x0, s[3], s[4]]) })),
+                feet: r.feet.map((f) => Object.assign({}, f, { track: f.track.map(mv) })),
+            });
+        });
+        const measured = measure(trace);
         const flights = runs.map(flightsOf);
         runs.forEach((r, ri) => {
             for (const name of Object.keys(r.curves)) {
@@ -326,23 +367,30 @@
         // 2. Footfalls: a bar per leg while its foot is down, with how far it slid.
         runs.forEach((r, ri) => {
             text(`${r.name}: footfalls`, pad, y + 14, { bold: true, colour: RUN_COLOURS[ri % 4] });
-            text('bar = foot down; "slides" = how far the foot moved along the ground from touchdown to lift-off; grey = every foot off the ground; a jagged end = cut by the window', pad + 150, y + 14, { size: 12, colour: '#555' });
+            text('bar = foot down; "slides" = how far the foot moved along the ground from touchdown to lift-off; grey = every foot off the ground; jagged end = cut by the window; outlined = counted down but off the ground', pad + 150, y + 14, { size: 12, colour: '#555' });
             const top = y + 26, h = r.feet.length * fallRowH;
             g.fillStyle = '#e0e0e0';
             for (const [a, b] of flights[ri]) g.fillRect(tX(a), top, Math.max(1, tX(b) - tX(a)), h);
+            const runEnd = r.frames[r.frames.length - 1].t;
             r.feet.forEach((f, k) => {
                 const yy = top + k * fallRowH, colour = legColour(f, k);
                 text(f.name, pad + 80, yy + 13, { size: 13, align: 'right', bold: true, colour });
-                for (const [a, b] of f.stance) {
-                    g.fillStyle = colour;
-                    g.fillRect(tX(a), yy + 3, Math.max(2, tX(b) - tX(a)), fallRowH - 6);
-                    if (tX(b) - tX(a) > 80) text(`slides ${slideOf(f, a, b).toFixed(1)} cm`, tX(a) + 4, yy + 12, { size: 11, colour: '#fff', bold: true });
+                measured.runs[ri].feet[k].stances.forEach((s) => {
+                    const x0 = tX(s.t0), w = Math.max(3, tX(s.t1) - x0), up = s.lift > AIRBORNE_FOOT;
+                    if (up) {
+                        // Counted down while its foot is off the ground: an outline, not a bar.
+                        g.strokeStyle = colour; g.lineWidth = 2; g.setLineDash([4, 2]);
+                        g.strokeRect(x0 + 1, yy + 4, w - 2, fallRowH - 8); g.setLineDash([]);
+                    } else { g.fillStyle = colour; g.fillRect(x0, yy + 3, w, fallRowH - 6); }
+                    const label = s.touch ? 'touch' : s.cut ? 'cut' : up ? `never within ${s.lift.toFixed(0)} cm of the ground` : `slides ${s.slide.toFixed(1)} cm`;
+                    if (w > 80) text(label, x0 + 6, yy + 12, { size: 11, colour: up ? colour : '#fff', bold: true });
+                    else if (s.touch || up) text(label, x0 + w + 3, yy + 12, { size: 10, colour, bold: true });
                     g.fillStyle = '#fff';
-                    for (const [cut, x, dir] of [[a <= sampleDt / 2, tX(a), 4], [b >= tMax - sampleDt * 1.5, tX(b), -4]]) {
+                    for (const [cut, x, dir] of [[s.cut && s.t0 <= sampleDt / 2, x0, 4], [s.cut && s.t1 >= runEnd - sampleDt / 2, x0 + w, -4]]) {
                         if (!cut) continue;
                         for (let j = 0; j < 3; j++) { g.beginPath(); g.moveTo(x, yy + 3 + 4 * j); g.lineTo(x + dir, yy + 5 + 4 * j); g.lineTo(x, yy + 7 + 4 * j); g.fill(); }
                     }
-                }
+                });
             });
             g.fillStyle = '#000';
             for (const fr of r.frames) if (onDot(fr.t)) g.fillRect(Math.round(tX(fr.t)), top - 4, 1, 3);
@@ -380,7 +428,14 @@
                 const h = curveH / runs.length;
                 for (const [a, b] of flights[ri]) g.fillRect(tX(a), top + ri * h, Math.max(1, tX(b) - tX(a)), h);
             });
-            if (runs.length > 1 && sameCurves(cs)) text('identical in every take', W - pad, y + 14, { size: 13, bold: true, align: 'right' });
+            // What the lane says about itself, at the right of its title row (out of the curves' way).
+            const right = [];
+            if (guide) {
+                const avgs = runs.map((r) => { const s = r.curves[name] && stats(r.curves[name].values); return `${r.name} ${s ? s.mean.toFixed(2) : '-'}`; });
+                right.push(`dashed: ${guide.label.replace(/ \(dashed, in flight\)$/, '')}, in flight`, `average (about 0 when right): ${avgs.join(', ')} ${c0.unit}`);
+            }
+            if (runs.length > 1 && sameCurves(cs)) right.push('identical in every take');
+            if (right.length) text(right.join('   ·   '), W - pad, y + 14, { size: 12, bold: right[right.length - 1] === 'identical in every take', align: 'right', colour: '#222' });
             const step = niceStep((hi - lo) / 4);
             for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
                 g.strokeStyle = Math.abs(v) < step / 1000 ? '#777' : '#ddd'; g.lineWidth = 1;
@@ -391,7 +446,6 @@
                 g.strokeStyle = '#000'; g.lineWidth = 2.5; g.setLineDash([6, 3]);
                 for (const [a, b] of flights[ri]) line(tX(a), Y(guide.value), tX(b), Y(guide.value));
                 g.setLineDash([]);
-                if (ri === 0) text(guide.label, tx1 - 4, Y(guide.value) + 15, { size: 11, align: 'right' });
             });
             runs.forEach((r, ri) => {
                 const c = r.curves[name]; if (!c) return;
@@ -417,27 +471,23 @@
                     } else if (onDot(t)) { g.beginPath(); g.arc(tX(t), Y(v), 1.8, 0, 7); g.fill(); }
                 }
             });
-            if (guide) {
-                const avgs = runs.map((r) => { const s = r.curves[name] && stats(r.curves[name].values); return `${r.name} ${s ? s.mean.toFixed(2) : '-'}`; });
-                text(`average over the take (should be about 0): ${avgs.join(', ')} ${c0.unit}`, tx0 + 6, top + curveH - 6, { size: 11, colour: '#333' });
-            }
             y = top + curveH + 10;
         }
         g.strokeStyle = '#000'; g.lineWidth = 1; line(tx0, y, tx1, y);
         { const ts = niceStep(tMax / 8); g.fillStyle = '#000'; for (let t = 0; t <= tMax + 1e-9; t += ts) g.fillRect(Math.round(tX(t)), y, 1, 6); }
         timeLabels(y + 20, 12, '#000');
         if (runs.length > 1) {
+            // A swatch drawn as its lines are (the first wide and pale), then its name.
             let lx = tx0;
             runs.forEach((r, ri) => {
-                text(r.name, lx, y + 46, { size: 15, bold: true, colour: RUN_COLOURS[ri % 4] });
-                g.fillStyle = RUN_COLOURS[ri % 4]; g.fillRect(lx + 20, y + 40, 30, ri === 0 ? 5 : 2);
-                lx += 100;
+                g.fillStyle = RUN_COLOURS[ri % 4] + (ri === 0 ? '99' : ''); g.fillRect(lx, y + 40, 30, ri === 0 ? 5 : 2);
+                text(r.name, lx + 38, y + 46, { size: 15, bold: true, colour: RUN_COLOURS[ri % 4] });
+                g.font = 'bold 15px sans-serif'; lx += 38 + g.measureText(r.name).width + 40;
             });
         }
         const img = g.getImageData(0, 0, W, H);
         if (opts.path) globalThis.bro.image.encodePngFile(opts.path, img.data, W, H, 4);
-        const m = measure(trace);
-        return { width: W, height: H, data: img.data, measure: m, text: describe(m) };
+        return { width: W, height: H, data: img.data, measure: measured, text: describe(measured) };
     }
 
     globalThis.__bro_chrono = { render, measure, describe, recorder, accelerationOf, addAcceleration, flightsOf };

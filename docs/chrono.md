@@ -20,8 +20,10 @@ apart = fast, bunched = slow or still.
 - trails: black = the head, blue = the withers (shoulders), orange = the hip.
 - dashed lines: the withers' (blue) and hip's (orange) height when standing.
 - feet: fore feet are reds (LF dark red, RF pink), hind feet greens (LH dark
-  green, RH teal). A thin line is the foot's path through the air; big dots are
-  the foot on the ground. A planted, holding foot is a tight cluster of big
+  green, RH teal). The point tracked is the last bone of the leg (a hoof's or
+  paw's joint), so a planted foot sits a centimetre or so above the ground
+  line, not on it. A thin line is the foot's path through the air; big dots
+  are the samples the rig counts the foot as down. A planted, holding foot is a tight cluster of big
   dots; a smear, hook or arc of big dots is a foot moving while it should be
   planted (sliding).
 - figures are drawn to a shared scale unless the panel says "drawn to its own
@@ -30,8 +32,15 @@ apart = fast, bunched = slow or still.
 ## Footfalls, one per take
 A row per leg (LF, RF, LH, RH): a bar while that foot is on the ground. "slides
 N cm" on a bar: how far the foot moved along the ground between touchdown and
-lift-off (net distance). Grey bands: every foot off the ground (flight). Ticks
-along the top every 17 ms. A jagged end means the window cut that stance off.
+lift-off (net distance; a back-and-forth shows as a hook in the side view).
+Grey bands: every foot off the ground (flight). Ticks along the top every
+17 ms. Other marks on a bar:
+- a jagged end, "cut": the window cut that stance off, so its slide is not
+  measured.
+- "touch": counted down for a single sample, a brush rather than a stance.
+- an outline, "never within N cm of the ground": the rig counts the foot down,
+  but it never came closer than that to where feet plant. It is not carrying
+  anything: a foot that never reaches the ground.
 
 ## Curves, takes overlaid
 Each lane plots one quantity over time, all takes on the same axis. The first
@@ -44,9 +53,11 @@ colour (X's in the upper half of the lane, Y's in the lower).
 - body pitch (deg): the slope of the line hip to withers; positive = nose up.
   The trunk pitches about the hip, so the withers rise and fall with pitch as
   well as with the body.
-- rig lanes, the parts the rig adds to the body's height: "bob", its gait's
-  rise and fall; "dipped", how far it is let down so its standing feet reach
-  the ground (shown negative, down).
+- rig lanes, two of the parts the rig adds to the body's height: "bob", its
+  gait's rise and fall; "dipped", how far it is let down so its standing feet
+  reach the ground (shown negative, down). They are not all of it: a posture
+  held at a pace (a crouched runner standing taller as it runs) moves the
+  height too and has no lane, so heights need not add up from these two.
 - hip vertical acceleration (g): from the hip's height by finite differences
   between samples. Positive = being pushed up, negative = pulled down. Black
   dashes at -1 g during each take's flights. The lane is scaled to most of the
@@ -55,7 +66,11 @@ colour (X's in the upper half of the lane, Y's in the lower).
   which the eye sees as a pop. Printed in the lane: the average over the take.
 - in the air: how far from falling freely (g): the same acceleration, only
   while airborne, minus -1 g. Above 0 = falling slower than free fall (floats);
-  below 0 = pulled down harder than gravity.
+  below 0 = pulled down harder than gravity. In the air nothing can push the
+  body, so a curve climbing above 0 means something in the rig is holding it
+  up: often a foot that should be down (check the footfalls at that time).
+- each lane's title row says, at its right, the guide's level, the average
+  over the take, and when the takes are identical.
 
 ## Physics you may need
 A body in the air with nothing touching the ground falls freely: its vertical
