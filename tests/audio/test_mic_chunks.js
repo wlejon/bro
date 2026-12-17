@@ -152,6 +152,25 @@ function ok(name) { passed++; console.log('  ok - ' + name); }
   ok('samples mode delivers per-chunk PCM that reassembles the input');
 }
 
-console.log(`\nbro.mic: ${passed}/5 checks passed`);
+// ── 6. A live start with no microphone to open says so ─────────────────────
+// Headless has no capture backend: onError hears ENODEV during start, and the
+// session stays up for feed().
+if (bro.mic.backend() === 'none') {
+  let err = null;
+  const got = [];
+  bro.mic.start({ chunkFrames: 160, targetRate: 0, live: true, samples: true,
+                  onChunk: (c) => got.push(c), onError: (e) => { err = e; } });
+  assert(err && err.code === 'ENODEV' && /no microphone/.test(err.message), `no microphone is ENODEV: ${err && err.message}`);
+  assert(bro.mic.isActive(), 'the session stays started');
+  bro.mic.feed(new Float32Array(320), ENGINE_RATE);
+  bro.mic.drain();
+  assert(got.length === 2, `feed still delivers (${got.length} chunks)`);
+  bro.mic.stop();
+  ok('a live start with no microphone reports ENODEV and still takes feed()');
+} else {
+  ok('no-microphone check left out: a real audio backend (' + bro.mic.backend() + ')');
+}
+
+console.log(`\nbro.mic: ${passed}/6 checks passed`);
 
 }  // runMicChunks

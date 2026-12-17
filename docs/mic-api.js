@@ -58,7 +58,9 @@
  * @property {Function} [onError] -  (err: Error) => void, on the main thread, when the capture is ended
  *   for the app: the user took `mic` back while it ran (bro --revoke-app, helm's App Permissions).
  *   err.name is 'PermissionRevoked', err.code 'EACCES'; the device is closed and not reopened, and
- *   a later bro.mic.start throws the same refusal.
+ *   a later bro.mic.start throws the same refusal. Also, during start({ live: true }), when no
+ *   microphone could be opened (no capture device, or an audio backend without capture, as headless
+ *   has): err.code 'ENODEV'. The session stays started, so feed() still delivers chunks.
  * @property {number} [targetPeak] -  AGC target peak level in [0, 1] (default 0.95).
  * @property {number} [halfLifeSec] -  AGC running-peak decay half-life in seconds.
  * @property {number} [noiseGate] -  AGC noise gate threshold (chunks below this do not raise running peak).
