@@ -109,9 +109,9 @@ void setFormValue(dom::Element* el, std::string_view value) {
     //      directly so the displayed selection moves immediately without
     //      waiting for a re-layout.
     if (tagIs(el, "select", "SELECT")) {
+        // Every option, also those inside an <optgroup>, in the order selectedIndex counts them.
         int matchIdx = -1, idx = 0;
-        for (auto* child : el->children()) {
-            if (!tagIs(child, "option", "OPTION")) continue;
+        for (auto* child : selectOptions(el)) {
             std::string ov = optionValue(child);
             if (matchIdx < 0 && ov == s) {
                 matchIdx = idx;

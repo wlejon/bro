@@ -196,5 +196,17 @@ assert(Math.abs(m.getBoundingClientRect().width - narrow) < 0.5,
        'and shrinking the label shrinks it back (' +
        m.getBoundingClientRect().width + ' vs ' + narrow + ')');
 
+// value = '...' finds an option inside an <optgroup>, counted as selectedIndex counts it.
+const og = document.createElement('select');
+og.innerHTML = '<optgroup label="Image"><option value="a">A</option><option value="b">B</option></optgroup>' +
+    '<optgroup label="Music"><option value="c">C</option></optgroup>';
+root.appendChild(og);
+flush();
+og.value = 'c';
+assert(og.value === 'c', 'value set to an option in the second optgroup reads back (' + og.value + ')');
+assert(og.selectedIndex === 2, 'and selectedIndex counts across the groups (' + og.selectedIndex + ')');
+og.value = 'b';
+assert(og.value === 'b' && og.selectedIndex === 1, 'and moves back into the first group');
+
 // Cleanup
 root.innerHTML = '';
