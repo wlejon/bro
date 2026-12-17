@@ -58,7 +58,7 @@ void Document::orderSheets(const std::vector<Element*>& order) {
     // element first, then the element-owned ones by tree position), then the
     // document's adopted sheets, then shadow-scoped ones as they came.
     auto rank = [&](const RetainedSheet& rs) -> std::pair<int, size_t> {
-        if (rs.origin == htmlayout::css::Origin::UserAgent) return {0, 0};
+        if (rs.origin != htmlayout::css::Origin::Author) return {0, 0};
         if (rs.scope) return {4, 0};
         if (rs.adopted) return {3, 0};
         if (!rs.owner) return {1, 0};
@@ -237,7 +237,7 @@ void Document::forgetSheetOwner(const Element* owner) {
         retainedSheets_.erase(std::remove_if(retainedSheets_.begin(), retainedSheets_.end(),
                                              [](const RetainedSheet& rs) {
                                                  return !rs.owner && !rs.scope && rs.disabled && !rs.linked &&
-                                                        rs.origin != htmlayout::css::Origin::UserAgent;
+                                                        rs.origin == htmlayout::css::Origin::Author;
                                              }),
                               retainedSheets_.end());
 }

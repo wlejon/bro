@@ -134,6 +134,7 @@ Engine::PipelineRun Engine::runPipelineFrames(int frames, const PipelineRunOptio
 
 bool Engine::presentHeadlessPipelineFrame(const render::PresentFrame& frame) {
     bool presented = false;
+    updatePresentComfort();
     if (vulkanPresenter_) {
         presented = vulkanPresenter_->present(frame);
         if (!presented) LOG_ERROR("Engine: presenting the headless pipeline frame failed");

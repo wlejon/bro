@@ -10,6 +10,9 @@ html, body {
     color: #e4e7eb;
     color-scheme: dark;
 }
+/* The viewer's accent (appearance.accent) when they chose one: set on the
+   root by panel-controls.js. */
+:root { --accent: #3d8bfd; }
 
 /* A settings panel's content region, positioned by PanelLayout to the right
    of the nav's sidebar; PanelLayout sets its side padding to centre the
@@ -19,7 +22,7 @@ html, body {
     background: #181a1d;
     box-sizing: border-box;
     padding: 14px 24px 0 24px;
-    accent-color: #3d8bfd;
+    accent-color: var(--accent);
 }
 
 h1 { margin: 0 0 14px 0; font-size: 17px; font-weight: 600; color: #f1f3f5; }
@@ -55,7 +58,7 @@ select {
     font-family: system-ui, sans-serif;
     font-size: 13px;
     vertical-align: middle;
-    accent-color: #3d8bfd;
+    accent-color: var(--accent);
 }
 
 textarea {
@@ -84,7 +87,7 @@ textarea {
     margin-right: 6px;
 }
 .btn:hover { background: #33383f; border-color: #474d55; }
-.btn.primary { background: #3d8bfd; border-color: #3d8bfd; color: #ffffff; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
 .btn.primary:hover { background: #5599ff; border-color: #5599ff; }
 .btn.danger { background: #3a2226; border-color: #6b3038; color: #ffb4b4; }
 .btn.danger:hover { background: #4a2a2f; border-color: #8a3c46; }
@@ -114,7 +117,7 @@ textarea {
     background: #c3c9cf;
     transition: left 120ms;
 }
-.switchbox.on .switch { background: #3d8bfd; }
+.switchbox.on .switch { background: var(--accent); }
 .switchbox.on .switch .knob { left: 16px; background: #ffffff; }
 .switchbox .slabel { margin-left: 7px; color: #c9ced4; vertical-align: middle; }
 .switchbox:hover .slabel { color: #ffffff; }
@@ -129,7 +132,7 @@ textarea {
     border: 1px solid #383d44; color: #9aa1a9; background: #23272c; cursor: pointer; vertical-align: middle; margin-right: 4px;
 }
 .pill.tag:hover { color: #ffffff; border-color: #4a5058; }
-.pill.tag.on { background: #213a5c; border-color: #3d8bfd; color: #cfe2ff; }
+.pill.tag.on { background: #213a5c; border-color: var(--accent); color: #cfe2ff; }
 .pill.tag.mute.on { background: #4a2328; border-color: #d65a64; color: #ffc4c8; }
 .pill.tag.solo.on { background: #4a4020; border-color: #d6b24a; color: #ffeab0; }
 /* A key this app sets of its own, over every app's; click to hand it back. */
@@ -185,10 +188,10 @@ textarea {
 .tabs { height: 32px; border-bottom: 1px solid #2a2e33; margin-bottom: 12px; white-space: nowrap; }
 .tab { display: inline-block; padding: 6px 12px 7px 12px; color: #9aa1a9; cursor: pointer; border-bottom: 2px solid transparent; }
 .tab:hover { color: #e4e7eb; }
-.tab.on { color: #ffffff; border-bottom-color: #3d8bfd; }
+.tab.on { color: #ffffff; border-bottom-color: var(--accent); }
 
 /* A search's match, lit for a moment (PanelUI.reveal). */
-.found { outline: 2px solid #3d8bfd; outline-offset: 2px; border-radius: 4px; }
+.found { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 
 /* Forced colours (Reading > Colours): every background is the canvas and
    every border the text colour, so state shows by border. */

@@ -291,7 +291,14 @@ void Document::setViewerPrefs(const ViewerPrefs& p) {
     const bool mediaChanged = !hasMediaContext_ || m.reducedMotion != p.reducedMotion || m.contrast != p.contrast ||
                               m.forcedColors != p.forcedColors || m.reducedTransparency != p.reducedTransparency;
     const bool styleChanged = cascade_.userStyle() != p.userStyle;
-    if (!mediaChanged && !styleChanged) return;
+    const bool sheetChanged = viewerCss_ != p.userCss;
+    animationScale_ = p.animationScale;
+    if (!mediaChanged && !styleChanged && !sheetChanged) return;
+    if (sheetChanged) {
+        viewerCss_ = p.userCss;
+        placeViewerSheet();
+        if (!mediaChanged) rebuildCascade();
+    }
     hasMediaContext_ = true;
     m.reducedMotion = p.reducedMotion;
     m.contrast = p.contrast;
@@ -308,6 +315,17 @@ void Document::setViewerPrefs(const ViewerPrefs& p) {
         mediaRebuilt_ = true;
         markDirty();
     }
+}
+
+void Document::placeViewerSheet() {
+    retainedSheets_.erase(std::remove_if(retainedSheets_.begin(), retainedSheets_.end(),
+                                         [](const RetainedSheet& rs) { return rs.viewer; }),
+                          retainedSheets_.end());
+    if (viewerCss_.empty()) return;
+    RetainedSheet rs{htmlayout::css::parse(viewerCss_), nullptr, htmlayout::css::Origin::User, false};
+    rs.viewer = true;
+    rs.source = viewerCss_;
+    retainedSheets_.insert(retainedSheets_.begin(), std::move(rs));
 }
 
 void Document::setMediaResolution(float dppx) {
@@ -354,7 +372,7 @@ void Document::replaceLinkedSheets(const std::vector<AuthorSheet>& sheets) {
     };
     for (auto& rs : retainedSheets_) {
         if (rs.linked) { place(); continue; }
-        if (rs.origin != htmlayout::css::Origin::UserAgent) place();
+        if (rs.origin == htmlayout::css::Origin::Author) place();
         next.push_back(std::move(rs));
     }
     place();

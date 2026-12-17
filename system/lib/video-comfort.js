@@ -1,9 +1,10 @@
 // The Video panel's Comfort tab (system/settings/video.html): what makes a
 // scene easier to watch for long (graphics.comfort.*): a wider or narrower
 // view than the app's, its lens effects off, and reduced motion, which pages
-// see as @media (prefers-reduced-motion: reduce). Flash reduction and the
-// game speed sit outside the app's comfort policy: flash reduction applies
-// in every app, and the speed in every app that follows it.
+// see as @media (prefers-reduced-motion: reduce). Flash reduction, the steady
+// view (a vignette while the 3D camera moves, a centre mark) and the game
+// speed sit outside the app's comfort policy: the first two apply in every
+// app, and the speed in every app that follows it.
 (function() {
     var VP = VideoPanel, UI = VP.UI, el = VP.el;
 
@@ -36,6 +37,22 @@
             hint: 'The screen may brighten only so fast: a flash, a strobe or lightning across it comes out dim. Applies in every app.' });
         var fr = VP.row(f.body, 'Flash reduction');
         UI.seg(fr, { key: 'graphics.comfort.flashes', options: [['off', 'Off'], ['mild', 'Mild'], ['strong', 'Strong']] }).el.id = 'comfort-flashes';
+
+        // Every app with 3D, whatever it allows.
+        var g = VP.group(tab.page, { title: 'Steady view',
+            hint: 'For motion sickness in 3D: the edges close in while the camera turns or moves, and a mark at the centre gives the eye a fixed point. Shown only over 3D, in every app.' });
+        var vr = VP.row(g.body, 'Vignette');
+        UI.seg(vr, { key: 'graphics.comfort.vignette', options: [['off', 'Off'], ['moving', 'While moving'], ['always', 'Always']] }).el.id = 'comfort-vignette';
+        var vs = UI.slider(g.body, { label: 'How far in', key: 'graphics.comfort.vignetteStrength', min: 0.1, max: 0.9, step: 0.05,
+            fmt: function(x) { return Math.round(x * 100) + '%'; } });
+        vs.input.id = 'comfort-vignette-strength';
+        sliders.push(vs);
+        var dr = VP.row(g.body, 'Centre mark');
+        UI.seg(dr, { key: 'graphics.comfort.centerDot', options: [['off', 'Off'], ['dot', 'Dot'], ['cross', 'Cross']] }).el.id = 'comfort-dot';
+        var ds = UI.slider(g.body, { label: 'Mark size', key: 'graphics.comfort.centerDotSize', min: 2, max: 16, step: 1,
+            fmt: function(x) { return Math.round(x) + ' px'; } });
+        ds.input.id = 'comfort-dot-size';
+        sliders.push(ds);
 
         var s = VP.group(tab.page, { title: 'Speed', hint: 'The app\'s clock slower or faster: its animations, timers and game time. Sound keeps its pitch.' });
         var speed = UI.slider(s.body, { label: 'Game speed', key: 'time.speed', min: 0.25, max: 2, step: 0.05, snap: 1, snapBy: 0.03,

@@ -465,6 +465,8 @@ void SceneRenderer::render3D() {
     collectInteriorVolumes(frameInteriorVolumes_);
     exposureDt_ = pendingExposureDt_;
     pendingExposureDt_ = 0.0f;
+    // The camera's motion this frame, for the viewer's motion comfort.
+    comfortTracker_.note(graph_.viewMatrix(), graph_.cameraEye(), exposureDt_);
     prepareShadows(frameLights_);
 
     vkBridge_->setInspect(inspect_);

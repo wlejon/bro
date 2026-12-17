@@ -156,6 +156,10 @@ An app turns parts off with `bro.json`'s `videoOutput` (below) or
 | `graphics.comfort.lensEffects` | bool | true | Depth of field and tilt-shift |
 | `graphics.comfort.reduceMotion` | bool | false | Lens effects off, and `@media (prefers-reduced-motion: reduce)` matches in every document |
 | `graphics.comfort.flashes` | text | `"mild"` (`"off"` in `bro-headless`) | Flash reduction, in every app whatever its policy: the screen's mean light may rise only so fast, and a frame brighter than that is dimmed to it, so a white flash, a strobe or lightning across the screen comes out dim. Darkening is let through at once, and a still screen is exact. `mild` lets black reach white in half a second, `strong` in two, `off`. The presenter measures each frame before its picture pass (`render/vulkan_presenter_flash.cpp`) |
+| `graphics.comfort.vignette` | text | `"off"` | The steady view's vignette, in every app whatever its policy, only while a 3D scene draws: `moving` darkens the edges as the camera turns or moves (2 rad/s of turn or 15 m/s counts in full, closing in over about 80 ms and opening over 350 ms; a cut counts as still), `always` keeps them darkened. Every scene's camera is measured as it renders (`scene/camera_comfort.h`), and the presenter's picture pass draws it |
+| `graphics.comfort.vignetteStrength` | number | 0.6 | How far the vignette darkens the corners, 0.1 - 0.9 |
+| `graphics.comfort.centerDot` | text | `"off"` | A mark at the window's centre for the eye to rest on, only while a 3D scene draws: `dot` or `cross`, white ringed in black |
+| `graphics.comfort.centerDotSize` | number | 4 | The mark's core, in CSS px (2 - 16) |
 | `time.speed` | float | 1 | The viewer's speed for the app's clock (0.1 - 4): over `bro.time.scale`, so animations, timers, rAF time and game time run slower or faster (sound keeps its pitch). An app that must keep its own pace sets `bro.time.followsViewer = false`, and the panel says so ([time-api.js](time-api.js)) |
 
 ```js
@@ -286,6 +290,10 @@ bro.settings.set("appearance.colorScheme", "light");
 | `appearance.reduceTransparency` | bool | false | `@media (prefers-reduced-transparency: reduce)` matches |
 | `appearance.forcedColors` | text | `"off"` | Forced colours: a palette replaces every page's (text, painted backgrounds, borders, links, buttons; shadows and gradients go). `dark` (white on black, yellow links), `light` (black on white), `deep` (white on dark grey, cyan links), `warm` (dark grey on cream), or `custom`. `@media (forced-colors: active)` matches, and `(prefers-contrast)` answers `more` for dark and light, `custom` for the others, unless `appearance.contrast` says otherwise. An element with `forced-color-adjust: none` keeps its own colours; pictures, canvases, video and 3D are untouched |
 | `appearance.forcedColors.background`, `.text`, `.link`, `.button`, `.buttonText`, `.highlight` | text | the dark palette | The `custom` palette, as `#rrggbb` |
+| `appearance.accent` | text | `""` | The viewer's accent colour (`#rrggbb` or a name; empty: the app's). Controls a page leaves at `accent-color: auto` take it, and so does the `AccentColor` system colour wherever a page names it, with `AccentColorText` black or white over it |
+| `appearance.focusRing` | text | `"app"` | `visible`: what has keyboard focus (`:focus-visible`) is outlined 2 px in every page, even one that set `outline: none`; `strong`: 4 px, 3 px out. The ring comes from the viewer's sheet at the user origin with `!important`, which beats a page's own `!important` |
+| `appearance.focusRing.color` | text | `""` | The ring's colour (empty: the accent) |
+| `appearance.animationSpeed` | number | 1 | How fast pages' CSS transitions and animations run, 0 to 4: their durations and delays are divided by it, and 0 finishes them at once. Script animations (`element.animate`, canvas, 3D) keep their pace; `time.speed` slows an app's own clock |
 
 ### Text and reading (`text.*`)
 
@@ -515,11 +523,11 @@ It is written automatically on every `bro.settings.set()` or `bro.settings.rebin
 
 The engine ships a standard Preferences dialog reachable in every app, menu bar or not, with **Ctrl+,** (**Cmd+,** on macOS; the page's keydown sees the chord first, and an app that cancels it keeps it for its own settings), and also via **Edit → Preferences** or any key an app binds to `system_toggle_settings` (unbound by default). It's a modal: backdrop click or **ESC** dismisses it.
 
-Default panels are `Video`, `Audio`, `Input`, `Reading` and `Profiles`, covering the keys in the tables above. The Video panel has five tabs over the graphics and [video output](#video-output) keys:
+Default panels are `Video`, `Audio`, `Input`, `Reading`, `Appearance` and `Profiles`, covering the keys in the tables above. The Video panel has five tabs over the graphics and [video output](#video-output) keys:
 - **Display**: window size (a preset or exact width and height), windowed or fullscreen, resizable, vsync, a frame cap (presets or an exact rate), the background rate, and what the display and GPU offer.
 - **Quality**: a preset (App, Low, Medium, High, Ultra; changing a choice shows Custom), antialiasing, upscaling and sharpening, render resolution, shadows, ambient occlusion, reflections, bounce light, ray tracing, bloom, dither, and the frame budget.
 - **Picture**: a calibration pattern for brightness and contrast, the picture sliders and invert, and colour vision. A colour test shows pairs of shades along each confusion line, with the filters set aside while it runs. The pairs you can't tell apart suggest a correction.
-- **Comfort**: field of view, lens effects, reduce motion, flash reduction, and the game speed (with a note in an app that keeps its own pace).
+- **Comfort**: field of view, lens effects, reduce motion, flash reduction, the steady view (a vignette while moving or always, how far in, a centre dot or cross and its size), and the game speed (with a note in an app that keeps its own pace).
 - **Performance**: the frame rate and its history, where a frame's time goes (script, layout, raster, GPU, draw, present and the picture pass's part of it), the perf overlay, and what this app allows.
 
 Its scripts are `system/lib/video-panel.js` (the shell and Display), `video-quality.js`, `video-picture.js`, `video-comfort.js` and `video-perf.js`. The Audio panel has six tabs over the [audio output](#audio-output) keys:
@@ -544,7 +552,13 @@ The Reading panel has two tabs over the [text](#text-and-reading-text) and appea
 - **Text**: size, the smallest text, a font (a list or any installed font), spacing with one button for comfortable spacing, and a sample page.
 - **Colours**: contrast, less transparency, forced colours chosen from swatches of each palette, your own palette's colours, and the sample.
 
-Its script is `system/lib/reading-panel.js`. The Video, Input, Reading, Profiles and app panels' tab shell is `system/lib/panel-tabs.js`.
+Its script is `system/lib/reading-panel.js`.
+
+The Appearance panel has two tabs:
+- **Accent and focus**: accent swatches or any `#rrggbb`, the focus ring (the app's, always shown, thick) and its colour, and a sample of accent controls beside a button that hides its outline.
+- **Animation**: the speed, with Off, Slower, Normal and Faster, and a moving sample.
+
+Its script is `system/lib/appearance-panel.js`. The Video, Input, Reading, Appearance, Profiles and app panels' tab shell is `system/lib/panel-tabs.js`.
 
 The Profiles panel keeps named copies of the profile every app shares (everything set for All apps), in `profiles.saved`, with the one in use in `profiles.active`:
 - **Profiles**: use one (what it sets is set, the rest of the shared profile goes back to the defaults; an app's own settings stay), update it with the settings as they are, delete it (with undo), or save the settings as a new one. Each can switch in by itself when a gamepad connects or when the window is on a given display (`profiles.rules`), and the one before comes back when that ends. The panel watches for these whether Preferences is open or not, built at startup once there is a rule.

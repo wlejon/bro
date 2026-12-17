@@ -491,6 +491,7 @@ bool Engine::presentCurrentFrame(bool mayHold) {
         return true;
     }
     const render::PresentFrame frame = fc.describe();
+    updatePresentComfort();
     bool presented = false;
     if (vulkanPresenter_ && !vulkanPresenter_->isHeadless()) {
         if (!vulkanPresenter_->present(frame)) {
@@ -529,6 +530,7 @@ std::vector<uint8_t> Engine::readCompositedFrame(uint64_t* held) {
     const bool cpuOnly = !fc.hasImages();
     if (cpuOnly) fc.segmentCanvas();  // a frame nothing was drawn into is black
     const render::PresentFrame frame = fc.describe();
+    updatePresentComfort();
     if (!cpuOnly && vulkanPresenter_ && vulkanPresenter_->isHeadless()) {
         std::vector<uint8_t> pixels;
         uint32_t w = 0, h = 0;

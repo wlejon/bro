@@ -391,6 +391,13 @@
 
     window.PanelUI = UI;
 
+    // The panels in the viewer's accent when they chose one (panel.css's
+    // --accent), else their own blue.
+    UI.onRefresh(function() {
+        var a = String(bro.settings.get('appearance.accent') || '');
+        document.documentElement.style.setProperty('--accent', /^#[0-9a-fA-F]{6}$/.test(a) ? a : '#3d8bfd');
+    });
+
     // A search that named this panel (settings/<its title>): shown, it
     // brings the match into view.
     var self = 'settings/' + String(document.title || '').toLowerCase();

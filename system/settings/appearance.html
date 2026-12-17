@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Appearance</title>
+<link rel="stylesheet" href="../lib/panel.css">
+<style>
+.page { display: none; overflow-y: auto; padding-right: 8px; }
+.page.on { display: block; }
+.swatch { display: inline-block; vertical-align: middle; width: 30px; height: 30px; margin: 0 8px 6px 0; border-radius: 15px;
+          border: 2px solid #3a4048; cursor: pointer; box-sizing: border-box; forced-color-adjust: none; }
+.swatch.on { border: 3px solid #ffffff; }
+.swatch.app { background: linear-gradient(135deg, #3d8bfd 50%, #2b2d31 50%); }
+.sample { background: #f4f1ea; color: #2b2b2b; border-radius: 8px; padding: 12px 16px; margin-top: 6px; max-width: 560px; }
+.sample p { margin: 0 0 8px 0; font-size: 14px; }
+.sample .sys { background: AccentColor; color: AccentColorText; border: none; border-radius: 5px; padding: 4px 12px; }
+.sample .own { outline: none; background: #2a62c9; color: #ffffff; border: none; border-radius: 5px; padding: 4px 12px; margin-left: 8px; }
+.mover { width: 34px; height: 34px; border-radius: 6px; background: #3d8bfd; animation: slide 1.2s ease-in-out infinite alternate; }
+.track { background: #23272c; border-radius: 8px; padding: 8px; max-width: 420px; }
+@keyframes slide { from { margin-left: 0; } to { margin-left: 360px; } }
+input[type=text] {
+    background: #23272c;
+    color: #e4e7eb;
+    border: 1px solid #363b42;
+    border-radius: 6px;
+    padding: 3px 6px;
+    font-family: system-ui, sans-serif;
+    font-size: 13px;
+    vertical-align: middle;
+}
+</style>
+</head>
+<body>
+<div id="panel">
+    <div id="tabs" class="tabs"></div>
+    <div id="pages"></div>
+    <div id="footer"></div>
+</div>
+
+<script src="../lib/panel-runtime.js"></script>
+<script src="../lib/panel-controls.js"></script>
+<script src="../lib/panel-tabs.js"></script>
+<script src="../lib/appearance-panel.js"></script>
+<script>AppearancePanel.start();</script>
+</body>
+</html>

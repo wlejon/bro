@@ -34,6 +34,7 @@ struct PicturePush {
     tone: vec4<f32>,   // brightness, contrast, 1/gamma, sharpen
     texel: vec4<f32>,  // 1/width, 1/height, PQ target (0/1), invert (0/1)
     flash: vec4<f32>,  // x: dim by flash_state's gain (0/1)
+    comfort: vec4<f32>, // vignette now (0 - 0.9), centre mark (0 none, 1 dot, 2 cross), its size px, width / height
 }
 
 // present_flash_frag's: the frame's mean light, measured, and how far it may
@@ -152,6 +153,27 @@ fn bt2020_to_bt709(c: vec3<f32>) -> vec3<f32> {
     v = (v - vec3<f32>(0.5)) * u.tone.y + vec3<f32>(0.5) + vec3<f32>(u.tone.x);
     if (u.texel.w > 0.5) {
         v = vec3<f32>(1.0) - clamp(v, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    // Motion comfort: the edges closing in, and a mark at the centre (white,
+    // ringed in black so it shows on any picture).
+    if (u.comfort.x > 0.0) {
+        let asp = vec2<f32>(u.comfort.w, 1.0);
+        let r = length((uv - vec2<f32>(0.5)) * 2.0 * asp) / length(asp);
+        v = v * (1.0 - u.comfort.x * smoothstep(0.4, 1.0, r));
+    }
+    if (u.comfort.y > 0.5) {
+        let p = abs((uv - vec2<f32>(0.5)) / u.texel.xy);
+        let size = u.comfort.z;
+        var d: f32 = length(p) - size * 0.5;
+        if (u.comfort.y > 1.5) {
+            // A cross: two bars, three times the size long, a third as thick.
+            let bar = max(size * 0.2, 0.75);
+            d = min(max(p.x - size * 1.5, p.y - bar), max(p.y - size * 1.5, p.x - bar));
+        }
+        let ring = clamp(1.5 - d, 0.0, 1.0) * 0.85;
+        let core = clamp(0.5 - d, 0.0, 1.0);
+        v = mix(v, vec3<f32>(0.0), ring);
+        v = mix(v, vec3<f32>(1.0), core);
     }
     var out: vec3<f32> = clamp(v, vec3<f32>(0.0), vec3<f32>(1.0));
     if (pq) {

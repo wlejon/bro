@@ -8,6 +8,7 @@
 
 #include "render/layer_image.h"
 #include "scene/custom_shader.h"
+#include "scene/camera_comfort.h"
 #include "scene/exposure.h"
 #include "scene/quality_override.h"
 #include "scene/gbuffer_export_types.h"
@@ -817,6 +818,7 @@ private:
     std::vector<std::pair<std::string, int>> pageWork_;   // setPageWork's, by kind in order set
     ExposureSettings exposure_;
     float pendingExposureDt_ = 0.0f;   // scene time since the last render
+    CameraMotionTracker comfortTracker_;   // camera_comfort.h
     float exposureDt_ = 0.0f;          // this render's
     float gamma_ = 2.2f;
     float whiteBalance_ = 0.0f;

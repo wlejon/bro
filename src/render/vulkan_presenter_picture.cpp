@@ -8,6 +8,8 @@
 #include "render/vulkan_util.h"
 #include "util/log.h"
 
+#include <algorithm>
+
 namespace bro::render {
 
 namespace {
@@ -18,6 +20,7 @@ struct PicturePush {
     float tone[4];    // brightness, contrast, 1/gamma, sharpen
     float texel[4];   // 1/width, 1/height, PQ target, invert
     float flash[4];   // dim by the flash state's gain (vulkan_presenter_flash.cpp)
+    float comfort[4]; // vignette now, centre mark (0/1/2), its size in px, width / height
 };
 
 } // namespace
@@ -35,9 +38,10 @@ void VulkanPresenter::destroyPictureResources() {
 bool VulkanPresenter::recordPresented(VkCommandBuffer cmd, const PresentFrame& frame, const Target& target,
                                       VkPipelineStageFlags acquireStages, VkImageLayout& targetLayout) {
     const bool timed = beginTiming(cmd);
-    const bool ok = picture_.active() ? recordPictured(cmd, frame, target, acquireStages, targetLayout, timed)
-                                      : recordFrame(cmd, frame, target, acquireStages, targetLayout);
-    if (timed && !picture_.active()) markTiming(cmd, 1);
+    const bool pictured = this->pictured();
+    const bool ok = pictured ? recordPictured(cmd, frame, target, acquireStages, targetLayout, timed)
+                             : recordFrame(cmd, frame, target, acquireStages, targetLayout);
+    if (timed && !pictured) markTiming(cmd, 1);
     if (timed && ok) markTiming(cmd, 2);
     return ok;
 }
@@ -141,6 +145,13 @@ bool VulkanPresenter::recordPictured(VkCommandBuffer cmd, const PresentFrame& fr
     push.texel[2] = target.pq ? 1.0f : 0.0f;
     push.texel[3] = picture_.invert ? 1.0f : 0.0f;
     push.flash[0] = flash ? 1.0f : 0.0f;
+    if (comfortScene_) {
+        const float v = std::clamp(picture_.vignette, 0.0f, 0.9f);
+        push.comfort[0] = picture_.vignetteAlways ? v : v * std::clamp(comfortMotion_, 0.0f, 1.0f);
+        push.comfort[1] = static_cast<float>(picture_.centerDot);
+        push.comfort[2] = std::max(picture_.dotSize, 1.0f);
+    }
+    push.comfort[3] = static_cast<float>(target.width) / static_cast<float>(std::max(target.height, 1u));
 
     const VkDescriptorSet sets[2] = {draw.set, flashSet};
     vkCmdBeginRendering(cmd, &rendering);

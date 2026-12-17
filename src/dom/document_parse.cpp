@@ -83,6 +83,10 @@ void Document::parse(const std::string& html, const std::vector<AuthorSheet>& au
         addSheetToCascade(htmlayout::css::parse(uaCss), nullptr,
                           htmlayout::css::Origin::UserAgent);
     }
+    // The viewer's sheet (setViewerPrefs), kept across the new page.
+    placeViewerSheet();
+    for (const auto& rs : retainedSheets_)
+        if (rs.viewer) cascade_.addStylesheet(rs.sheet, nullptr, hasMediaContext_ ? &mediaContext_ : nullptr, rs.origin);
 
     // Add author CSS (app stylesheets), each its own sheet with its own base
     // so its relative URLs (@import, @font-face src) resolve against it.

@@ -94,6 +94,7 @@ add_library(bro_scene STATIC
     scene_graph.cpp
     scene_graph_html.cpp
     scene_renderer.cpp
+    camera_comfort.cpp
     quality_override.cpp
     scene_renderer_shadow.cpp
     scene_gpu_mesh_readback.cpp

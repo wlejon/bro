@@ -89,6 +89,10 @@ const std::vector<VideoOutputKey>& videoOutputKeys()
         {"graphics.comfort.lensEffects", "true"},
         {"graphics.comfort.reduceMotion", "false"},
         {"graphics.comfort.flashes", "mild"},
+        {"graphics.comfort.vignette", "off"},
+        {"graphics.comfort.vignetteStrength", "0.6"},
+        {"graphics.comfort.centerDot", "off"},
+        {"graphics.comfort.centerDotSize", "4"},
     };
     return keys;
 }
@@ -204,6 +208,16 @@ render::PictureAdjust buildPicture(const Settings& settings, const VideoOutputPo
     // white in half a second; strong takes two.
     const std::string flashes = r.text("graphics.comfort.flashes");
     p.flashRise = flashes == "strong" ? 0.5f : flashes == "off" ? 0.0f : 2.0f;
+    // Motion comfort over 3D, whatever the app's policy too: a vignette as
+    // the camera moves (or always), and a centre mark.
+    const std::string vig = r.text("graphics.comfort.vignette");
+    if (vig == "moving" || vig == "always") {
+        p.vignette = r.num("graphics.comfort.vignetteStrength", 0.6f, 0.0f, 0.9f);
+        p.vignetteAlways = vig == "always";
+    }
+    const std::string dot = r.text("graphics.comfort.centerDot");
+    p.centerDot = dot == "dot" ? 1 : dot == "cross" ? 2 : 0;
+    p.dotSize = r.num("graphics.comfort.centerDotSize", 4.0f, 2.0f, 16.0f);
     for (int i = 0; i < 9; ++i) p.color[i] = std::fabs(m[i] - kIdentity[i]) < 1e-6f ? kIdentity[i] : m[i];
     return p;
 }

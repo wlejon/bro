@@ -36,9 +36,16 @@ struct ViewerPrefs {
     bool forcedColors = false;
     bool reducedTransparency = false;
     htmlayout::css::UserStyle userStyle;
+    // The viewer's own sheet, at the user origin (focus rings): a page's
+    // normal rules beat it, its !important ones beat the page's.
+    std::string userCss;
+    // CSS transitions' and animations' durations and delays times this (0:
+    // they finish at once).
+    float animationScale = 1.0f;
     bool operator==(const ViewerPrefs& o) const {
         return reducedMotion == o.reducedMotion && contrast == o.contrast && forcedColors == o.forcedColors &&
-               reducedTransparency == o.reducedTransparency && userStyle == o.userStyle;
+               reducedTransparency == o.reducedTransparency && userStyle == o.userStyle && userCss == o.userCss &&
+               animationScale == o.animationScale;
     }
 };
 
@@ -660,6 +667,8 @@ public:
     // style (text size and spacing, a font, forced colours). A change
     // restyles the whole document.
     void setViewerPrefs(const ViewerPrefs& prefs);
+    // What the viewer's animation speed makes CSS durations (ViewerPrefs).
+    float animationScale() const { return animationScale_; }
 
     // Device pixel ratio (dppx) for @media (resolution) and the -webkit-
     // device-pixel-ratio features. Same contract as setMediaViewport.
@@ -914,7 +923,12 @@ private:
         bool edited = false;
         bool disabled = false;
         bool adopted = false;
+        bool viewer = false;   // the viewer's user-origin sheet (ViewerPrefs::userCss)
     };
+    std::string viewerCss_;
+    float animationScale_ = 1.0f;
+    // Put the viewer's sheet among the retained ones (replacing the last).
+    void placeViewerSheet();
     // Re-add every retained sheet that is not disabled, in order, and force a
     // full restyle (rules changed under every element).
     void rebuildCascade();

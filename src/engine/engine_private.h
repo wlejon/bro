@@ -327,6 +327,9 @@ private:
     void updateSelectionSnapshot();
     void drawSelectionHighlight(render::Renderer* renderer, float docOffsetY);
     bool systemHandleKeyDown(int keycode, int scancode, int mod, bool repeat);
+    // The 3D camera's motion onto the presenters (engine_lifecycle.cpp).
+    void updatePresentComfort();
+    double comfortLastMs_ = -1.0;
     // Preferences' text fields (system_panels_input.cpp): typed text into the
     // focused one (true while Preferences has the keys).
     bool systemHandleTextInput(const std::string& text);

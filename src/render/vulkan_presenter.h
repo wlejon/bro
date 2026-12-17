@@ -86,7 +86,16 @@ struct PictureAdjust {
     // relative luminance may rise, per second; a frame brighter than that is
     // dimmed to it. 0 = off.
     float flashRise = 0.0f;
+    // Motion comfort, drawn only while a 3D scene draws (setComfort): the
+    // edges darkened by up to `vignette` (0 - 0.9) as the camera turns or
+    // moves, or always, and a dot (1) or cross (2) at the centre for the eye
+    // to rest on, `dotSize` device px across its core.
+    float vignette = 0.0f;
+    bool vignetteAlways = false;
+    int centerDot = 0;
+    float dotSize = 4.0f;
 
+    bool comfort() const { return vignette > 0.0f || centerDot > 0; }
     bool active() const {
         static constexpr float kIdentity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
         for (int i = 0; i < 9; ++i)
@@ -202,6 +211,11 @@ public:
     /// the page, the scenes, the panels); a neutral one costs nothing.
     void setPicture(const PictureAdjust& p) { picture_ = p; }
     const PictureAdjust& picture() const { return picture_; }
+    /// This frame's 3D state for the picture's motion comfort: whether a
+    /// scene draws, and how hard its camera moves (0 - 1).
+    void setComfort(bool scene3d, float motion) { comfortScene_ = scene3d; comfortMotion_ = motion; }
+    /// Whether this frame goes through the picture pass.
+    bool pictured() const { return picture_.active() || (comfortScene_ && picture_.comfort()); }
 
     /// The GPU time of the newest finished present: `totalMs` putting the
     /// frame's layers on the target, through the picture pass when there is
@@ -403,6 +417,8 @@ private:
 
     // The picture pass (setPicture).
     PictureAdjust picture_;
+    bool comfortScene_ = false;
+    float comfortMotion_ = 0.0f;
     Image pictureSrc_;
     VkPipelineLayout picturePipelineLayout_ = VK_NULL_HANDLE;
     std::map<VkFormat, VkPipeline> picturePipelines_;

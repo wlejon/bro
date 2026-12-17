@@ -3,6 +3,7 @@
 #include "engine/settings.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 
@@ -27,6 +28,10 @@ constexpr std::pair<const char*, const char*> kKeys[] = {
     {"appearance.forcedColors.buttonText", "#ffffff"},
     {"appearance.forcedColors.highlight", "#1aebff"},
     {"appearance.reduceTransparency", "false"},
+    {"appearance.accent", ""},
+    {"appearance.focusRing", "app"},
+    {"appearance.focusRing.color", ""},
+    {"appearance.animationSpeed", "1"},
     {"time.speed", "1"},
 };
 
@@ -56,6 +61,16 @@ float num(const Settings& s, const char* key, float fallback, float lo, float hi
     const double d = t.empty() ? 0.0 : std::strtod(t.c_str(), &end);
     if (t.empty() || end == t.c_str() || !std::isfinite(d)) return fallback;
     return std::clamp(static_cast<float>(d), lo, hi);
+}
+
+// A colour a setting names, if it is a plain one (#hex or a name): nothing
+// else reaches the generated sheet.
+std::string cssColorOrEmpty(const std::string& v)
+{
+    if (v.empty() || v.size() > 32) return {};
+    for (char c : v)
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '#') return {};
+    return v;
 }
 
 } // namespace
@@ -113,6 +128,21 @@ dom::ViewerPrefs readViewerPrefs(const Settings& s, bool reducedMotion)
         }
     }
     p.forcedColors = u.forcedColors;
+
+    u.accent = cssColorOrEmpty(s.getString("appearance.accent"));
+    // A focus ring the page cannot hide (its outline: none loses to the
+    // user origin's !important), in the ring's colour, else the accent.
+    const std::string ring = s.getString("appearance.focusRing");
+    if (ring == "visible" || ring == "strong") {
+        std::string colour = cssColorOrEmpty(s.getString("appearance.focusRing.color"));
+        if (colour.empty()) colour = "AccentColor";
+        const bool strong = ring == "strong";
+        p.userCss = std::string(":focus-visible { outline: ") + (strong ? "4px" : "2px") + " solid " + colour +
+                    " !important; outline-offset: " + (strong ? "3px" : "2px") + " !important; }";
+    }
+    // Animation speed: 0 finishes CSS animations at once; 2 is twice as fast.
+    const float speed = num(s, "appearance.animationSpeed", 1, 0, 4);
+    p.animationScale = speed <= 0.01f ? 0.0f : 1.0f / speed;
     // Under forced colours a page that asks sees the palette's contrast
     // (CSS Media Queries 5: a forced palette is a contrast preference).
     if (p.forcedColors && p.contrast == "no-preference") p.contrast = high ? "more" : "custom";

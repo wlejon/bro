@@ -7,6 +7,7 @@
 #include "dom/css_interpolation.h"
 #include "dom/web_animations.h"
 #include "dom/element.h"
+#include "dom/document.h"
 
 #include <algorithm>
 #include <cmath>
@@ -256,7 +257,12 @@ void AnimationManager::onStyleChange(dom::Element* elem,
     for (size_t i = 0; i < next.size(); ++i) {
         CssAnimationLayer& layer = next[i];
         if (layer.name.empty() || layer.name == "none") continue;
-        const LayerSpec spec = layerSpec(lists, i);
+        LayerSpec spec = layerSpec(lists, i);
+        // The viewer's animation speed (Document::animationScale).
+        if (const Document* doc = elem->document(); doc && doc->animationScale() != 1.0f) {
+            spec.duration *= doc->animationScale();
+            spec.delay *= doc->animationScale();
+        }
         WebAnimation* rec = layer.id ? web_->find(layer.id) : nullptr;
 
         if (!rec) {

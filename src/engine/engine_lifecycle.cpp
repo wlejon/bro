@@ -65,6 +65,7 @@
 #include "render/vulkan_context.h"
 #include "render/vulkan_swapchain.h"
 #include "render/vulkan_presenter.h"
+#include "scene/camera_comfort.h"
 #include "util/time.h"
 #include <algorithm>
 #include <cmath>
@@ -377,7 +378,8 @@ void Engine::applyColorScheme() {
 
 void Engine::applyVideoSettings() {
     if (!settings_) return;
-    const render::PictureAdjust picture = buildPicture(*settings_, videoOutputPolicy_);
+    render::PictureAdjust picture = buildPicture(*settings_, videoOutputPolicy_);
+    picture.dotSize *= std::max(deviceScale_.ratio, 1.0f);   // CSS px onto the drawable
     if (vulkanPresenter_) vulkanPresenter_->setPicture(picture);
     if (windowHosts_)
         for (auto& host : windowHosts_->all())
@@ -386,6 +388,23 @@ void Engine::applyVideoSettings() {
     unfocusedFps_ = backgroundFps(*settings_);
     // Reduced motion is part of what every document is told.
     applyViewerPrefs();
+}
+
+// The 3D camera's motion for the presenters' motion comfort (vignette and
+// centre mark, PictureAdjust), once per frame on the engine's clock.
+void Engine::updatePresentComfort() {
+    const double now = clock_.now();
+    if (comfortLastMs_ >= 0.0 && now <= comfortLastMs_) return;   // the same frame
+    // (All the time since the last present: a still spell eases it out fully.)
+    const float dt = comfortLastMs_ < 0.0 ? 0.0f : static_cast<float>(std::min(now - comfortLastMs_, 10000.0) / 1000.0);
+    comfortLastMs_ = now;
+    const scene::CameraComfort c = scene::takeCameraComfort(dt);
+    // (A scene's layer is volatile, so frames keep coming while it shows and
+    // the vignette eases out on screen.)
+    if (vulkanPresenter_) vulkanPresenter_->setComfort(c.drawing, c.motion);
+    if (windowHosts_)
+        for (auto& host : windowHosts_->all())
+            if (host && host->presenter) host->presenter->setComfort(c.drawing, c.motion);
 }
 
 bool Engine::reducedMotion() const {

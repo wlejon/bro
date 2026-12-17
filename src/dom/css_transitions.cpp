@@ -6,6 +6,7 @@
 
 #include "dom/css_transitions.h"
 #include "dom/element.h"
+#include "dom/document.h"
 #include "dom/css_interpolation.h"
 #include "dom/web_animations.h"
 
@@ -286,9 +287,12 @@ void TransitionManager::onStyleChange(dom::Element* elem,
         auto oldIt = oldStyle.find(prop);
         std::string oldVal = oldIt != oldStyle.end() ? oldIt->second : std::string();
         const size_t i = static_cast<size_t>(idx);
-        const double duration = std::max(0.0, parseDurationMs(lists.durations[i % lists.durations.size()]));
+        // Times the viewer's animation speed (Document::animationScale).
+        const double viewer = elem->document() ? elem->document()->animationScale() : 1.0;
+        const double duration =
+            viewer * std::max(0.0, parseDurationMs(lists.durations[i % lists.durations.size()]));
         const double delay =
-            lists.delays.empty() ? 0.0 : parseDurationMs(lists.delays[i % lists.delays.size()]);
+            viewer * (lists.delays.empty() ? 0.0 : parseDurationMs(lists.delays[i % lists.delays.size()]));
         const TimingFunction timing = lists.timings.empty()
                                           ? TimingFunction::ease()
                                           : parseTimingFunction(lists.timings[i % lists.timings.size()]);
