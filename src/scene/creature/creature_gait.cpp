@@ -254,8 +254,10 @@ float CreatureRig::gaitBob(const GaitDef& g, float duty, float rate, float* pitc
     // push less its share of its weight, a sine over its stance and a parabola after it.
     // (A push skewed by a second harmonic, `kEarly` of it, early or late as below: a leg landing
     // out of a flight takes the weight as it lands, braking the fall, rather than easing into it;
-    // no stronger over its stance for it.)
-    constexpr float kEarly = 0.4f;
+    // no stronger over its stance for it. Lightly: skewed further, where one foot hands its weight
+    // to the next, the one's spent end and the other's unready start sum to less than either's
+    // push, and its body sagged with two feet under it.)
+    constexpr float kEarly = 0.2f;
     const float d = std::clamp(duty, 0.02f, 0.98f), n = static_cast<float>(feet_.size());
     const float A = kPi / (2.0f * d * n), b = 1.0f / n, ad = A * d / kPi;
     const float C1 = 0.5f * b - ad + ad * d, D1 = C1 + ad, D0 = -ad * d;
@@ -273,9 +275,9 @@ float CreatureRig::gaitBob(const GaitDef& g, float duty, float rate, float* pitc
             before = before || downAt(m, touch - 0.01f);
             after = after || downAt(m, lift + 0.01f);
         }
-        // (One that does both, a trotter's, braking its landing a little, half as much, so as to
-        // push on through to its lifting.)
-        skew[l] = !before && !after ? 0.5f * kEarly : !before ? kEarly : !after ? -kEarly : 0.0f;
+        // (One that does both, a trotter's, braking its landing as much, and pushing on through
+        // to its lifting: no less, or its fores go past their reach late in their stance.)
+        skew[l] = !before ? kEarly : !after ? -kEarly : 0.0f;
     }
     // (Each foot's term as if it bore an even share; it bears footShare of its weight, its push
     // and its share of its fall both that much, so its term scales by it.)
