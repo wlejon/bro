@@ -478,6 +478,9 @@ public:
     Captions& captions() { return captions_; }
     /// Whether the viewer shows captions or sound indicators (captions.*).
     bool captionsShown() const;
+    /// Whether the viewer's own input to a system panel is being dispatched
+    /// now (a panel's click or key handler is running for it).
+    bool panelGesture() const { return panelGesture_ > 0; }
     /// Switch or open headless audio on the Null realtime thread with simulated latency (ms)
     /// for real-paced AV-sync tests.
     void configureHeadlessRealtimeAudio(double simulatedLatencyMs);

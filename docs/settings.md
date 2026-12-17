@@ -608,6 +608,8 @@ The Notifications panel (`system/lib/notifications-panel.js`) has two tabs:
 - **Notifications**: quiet for an hour, three hours or until turned off, with when it ends; notifications shown with sound, silently or not at all; flashing allowed or never.
 - **In the background**: the volume while another window has focus, and pausing the app until you come back.
 
+The Privacy panel (`system/lib/privacy-panel.js`) is this app's permissions (docs/apps.md, Permissions) rather than settings: each capability it declares with the viewer's answer (Allow, Ask, Deny) and when it was last used, the files and folders picked for it with Forget beside each, and Forget every answer. Changes go to the grant store through `__bro.privacy` and reach the running app at once; only the viewer's own clicks there make them.
+
 The Language panel (`system/lib/language-panel.js`) chooses the region (or the system's), the clock, date order, first day of the week, measures and temperature, with a sample of a date, a long date, a time, a number and measures written that way.
 
 The Video, Input, Reading, Appearance, Notifications, Language, Profiles and app panels' tab shell is `system/lib/panel-tabs.js`.

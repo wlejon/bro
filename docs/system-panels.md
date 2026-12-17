@@ -182,6 +182,8 @@ The preferences-modal chrome, distinct from `bro.settings.*` (the settings *valu
 
 | Function | Description |
 |---|---|
+| `__bro.privacy.state()` | `{app, id, identity, install, devMode, capabilities, picked}`: this app's permissions for the Privacy panel. `capabilities` is each ask capability it declares, `{name, summary, decision ('allow', 'deny' or 'ask'), lastUsed}` (ms since the epoch, 0 never), and `picked` the files and folders picked for it (docs/apps.md, Permissions) |
+| `__bro.privacy.set(capability, decision)` / `forget(path)` / `reset()` | Answer one capability for this app, take back a picked path, or forget every answer, in the grant store (the running app sees it at once). Taken only while the engine dispatches the viewer's own click or key to a system panel (`Engine::panelGesture`); called any other way (an app's own script reaches `__bro` too) it throws |
 | `__bro.captions.state()` | `{generation, lines, indicators}`: the captions showing now (`{id, text, speaker, sound, placed, yaw, pitch, distance}`, past ones dropped; a placed one's direction from the audio listener in degrees, yaw positive to the right) and the sound indicators (`{yaw, pitch, distance, level, label}`: placed sound captions and the loudest world audio emitters, merged within 20 degrees) |
 | `__bro.splash.dismiss()` | Hides the splash panel now. The stock `splash.html` never calls it (the engine hides it 0.45 s after `bro-dismiss`); an app's own splash page may, when its fade ends sooner |
 

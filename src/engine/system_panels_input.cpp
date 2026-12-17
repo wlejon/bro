@@ -22,6 +22,15 @@
 
 namespace bro::engine {
 
+namespace {
+// Engine::panelGesture() for the span of one trusted dispatch to a panel.
+struct GestureScope {
+    int& depth;
+    explicit GestureScope(int& d) : depth(d) { ++depth; }
+    ~GestureScope() { --depth; }
+};
+} // namespace
+
 // ---------------------------------------------------------------------------
 // Mouse input
 // ---------------------------------------------------------------------------
@@ -112,6 +121,7 @@ bool Engine::systemHandleMouseDown(float x, float y, int button) {
                 controlDragIsPanel_ = true;
             }
 
+            GestureScope gesture(panelGesture_);
             dispatchDocMousePress(cctx, doc.mouseState, target, evt, x, y, intent);
             return true;
         }
@@ -145,6 +155,7 @@ bool Engine::systemHandleMouseUp(float x, float y, int button) {
             upEvt.setIsTrusted(true);
             applyMouseOffset(upEvt, target);
 
+            GestureScope gesture(panelGesture_);
             dispatchDocMouseRelease(cctx, doc.mouseState, target, upEvt,
                                     x, y, button, 0, 0, 0, 0, x, y,
                                     util::currentTimeMs(),
@@ -295,6 +306,7 @@ bool Engine::systemHandleKeyDown(int keycode, int scancode, int mod, bool repeat
         evt.setMetaKey((mod & platform::kmod::Gui) != 0);
         evt.setRepeat(repeat);
         evt.setIsTrusted(true);
+        GestureScope gesture(panelGesture_);
         dom::dispatchDomEvent(body, evt);
         if (evt.defaultPrevented()) prevented = true;
     }
@@ -385,6 +397,7 @@ bool Engine::systemHandleKeyUp(int keycode, int scancode, int mod, bool repeat) 
         evt.setMetaKey((mod & platform::kmod::Gui) != 0);
         evt.setRepeat(repeat);
         evt.setIsTrusted(true);
+        GestureScope gesture(panelGesture_);
         dom::dispatchDomEvent(body, evt);
         if (evt.defaultPrevented()) prevented = true;
     }

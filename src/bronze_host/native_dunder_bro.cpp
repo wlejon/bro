@@ -412,12 +412,15 @@ void inspToggle() {
 }  // namespace
 
 void installDunderCaptions(ev::Value captionsRoot);   // native_audio_captions.cpp
+void installDunderPrivacy(ev::Value privacyRoot);     // native_dunder_privacy.cpp
 
 void installDunderBroApi(ev::Value dunderRoot) {
     ev::Persistent root(dunderRoot);
 
     if (ev::Value captions = ev::getProperty(root.get(), "captions"); ev::isObject(captions))
         installDunderCaptions(captions);
+    if (ev::Value privacy = ev::getProperty(root.get(), "privacy"); ev::isObject(privacy))
+        installDunderPrivacy(privacy);
 
     if (ev::Value splash = ev::getProperty(root.get(), "splash"); ev::isObject(splash)) {
         ev::bindNamespace(splash, "__bro.splash")

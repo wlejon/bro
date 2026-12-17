@@ -362,6 +362,13 @@ refused, nothing kept, asked again at the next use. The shell names the
 capability from its own catalogue, never from the requester's text, and
 drops a request for anything that is not an ask capability.
 
+**In the app's own Preferences.** Preferences > Privacy (Ctrl+,) shows the
+running app's declared capabilities with the user's answer to each, when
+each was last used, and the paths picked for it, and changes them: Allow,
+Ask or Deny per capability, Forget per path, Forget every answer. Only the
+user's own clicks there change anything (docs/system-panels.md,
+`__bro.privacy`); the app's script cannot.
+
 **While the app runs.** Every bro process reads the grant store again
 within a quarter second of a change: `bro --revoke-app` in a terminal, the
 shell's `bro.permissions.set`, another app's prompt being answered. A

@@ -618,6 +618,11 @@ private:
     std::vector<uint64_t> appModuleHandles_;
     double lastSystemRafMs_ = 0.0;
     bool systemMouseConsumed_ = false;
+    // Raised while the engine dispatches the viewer's own input (a trusted
+    // mouse or key event) to a system panel: what a panel may only do at the
+    // viewer's hand (__bro.privacy's changes) checks it. Script-made events
+    // never raise it.
+    int panelGesture_ = 0;
     dom::ElementHandle systemHoverTarget_;
     SystemDocument* systemHoverDoc_ = nullptr;
 
