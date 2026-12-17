@@ -119,6 +119,23 @@
         return { min, max, mean: sum / v.length };
     };
 
+    // The order feet come down in over one stride, from the first touchdown in
+    // the window: "RH LH LF RF"; feet down within a sample of each other
+    // together, "LF+RH".
+    function orderOf(feet, t0, dt) {
+        const downs = [];
+        for (const f of feet) for (const s of f.stances) if (s.t0 > t0 + dt / 2 && !s.touch) downs.push([s.t0, f.name]);
+        downs.sort((a, b) => a[0] - b[0]);
+        const seen = new Set(), groups = [];
+        for (const [t, name] of downs) {
+            if (seen.has(name)) break;
+            seen.add(name);
+            const last = groups[groups.length - 1];
+            if (last && t - last.t <= dt * 1.5) last.names.push(name); else groups.push({ t, names: [name] });
+        }
+        return groups.length ? { from: groups[0].t, order: groups.map((gr) => gr.names.join('+')).join(' ') } : null;
+    }
+
     function measure(trace) {
         return {
             title: trace.title || 'motion',
@@ -133,14 +150,16 @@
                         if (a) curves[`${AIR} (${c.guide.value} ${c.unit})`] = Object.assign({ unit: c.unit }, a);
                     }
                 }
+                const feet = r.feet.map((f) => ({
+                    name: f.name,
+                    down: f.stance.reduce((s, [a, b]) => s + b - a, 0) / dur,
+                    stances: f.stance.map(([a, b]) => stanceOf(r, f, a, b, ground)),
+                }));
+                const dt = r.frames.length > 1 ? r.frames[1].t - r.frames[0].t : 0;
                 return {
                     name: r.name, duration: dur, samples: r.frames.length, flights,
                     airborne: flights.reduce((s, [a, b]) => s + b - a, 0) / dur,
-                    feet: r.feet.map((f) => ({
-                        name: f.name,
-                        down: f.stance.reduce((s, [a, b]) => s + b - a, 0) / dur,
-                        stances: f.stance.map(([a, b]) => stanceOf(r, f, a, b, ground)),
-                    })),
+                    feet, footfallOrder: orderOf(feet, r.frames[0].t, dt),
                     curves,
                 };
             }),
@@ -154,6 +173,7 @@
             lines.push(r.flights.length
                 ? `  airborne ${(100 * r.airborne).toFixed(0)}% of the time, in ${r.flights.length} flights: ${r.flights.map(([a, b]) => `${a.toFixed(3)}-${b.toFixed(3)}`).join(', ')} s`
                 : '  never airborne: some foot is always down');
+            if (r.footfallOrder) lines.push(`  feet come down in the order ${r.footfallOrder.order} (from ${r.footfallOrder.from.toFixed(3)} s)`);
             for (const f of r.feet) {
                 const one = (s) => {
                     let d = `${s.t0.toFixed(3)}-${s.t1.toFixed(3)} s ` + (s.touch ? 'a single-sample touch' : `slides ${s.slide.toFixed(1)} cm`);
@@ -386,7 +406,9 @@
 
         // 2. Footfalls: a bar per leg while its foot is down, with how far it slid.
         runs.forEach((r, ri) => {
+            const order = measured.runs[ri].footfallOrder;
             text(`${r.name}: footfalls`, pad, y + 14, { bold: true, colour: RUN_COLOURS[ri % 4] });
+            if (order) text(`feet come down: ${order.order}`, W - pad, y + 14, { size: 12, bold: true, align: 'right', colour: '#222' });
             text('bar = foot down; "slides" = how far the foot moved along the ground from touchdown to lift-off; grey = every foot off the ground; jagged end = cut by the window; outlined = counted down but off the ground', pad + 150, y + 14, { size: 12, colour: '#555' });
             const top = y + 26, h = r.feet.length * fallRowH;
             g.fillStyle = '#e0e0e0';

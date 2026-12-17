@@ -48,7 +48,13 @@ a hook in the side view). Grey bands: every foot off the ground (flight). A
 hairline band, a sample or two (under 10 ms), is a real gap in the rig where
 one foot lifts just before the next lands; the eye sees no flight there. Each
 take is recorded for the same number of its own strides, so a faster take
-ends sooner. Other marks on a bar:
+ends sooner. At the right of each take's title, "feet come down:" gives the
+order feet land over one stride, from the first touchdown in the window. A
+stride is a cycle, so "LF RF RH LH" is the same gait as "RH LH LF RF". In a
+gallop, the hinds then the fores landing in the same order (LH RH, LF RF) is
+transverse, a horse's; landing around the body (RH LH, LF RF) is rotary, a
+dog's or cat's. Feet down within a sample of each other are joined: "LF+RH".
+Other marks on a bar:
 - a jagged end, "cut": the window cut that stance off, so its slide is not
   measured.
 - "touch": counted down for a single sample, a brush rather than a stance.
