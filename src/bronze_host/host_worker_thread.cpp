@@ -726,6 +726,10 @@ void WorkerInstance::threadFunc() {
     brokit::api::uninstallWebSocket();
     brokit::api::uninstallNet();
     brokit::api::uninstallFSWatch();
+    // Here, not in the thread's exit: brokit's download table is thread_local,
+    // and on Windows its destructor would join each download's thread under
+    // the loader lock, which that thread needs to end.
+    brokit::api::resetDownloads();
     brokit::api::cleanupSqlite();
     brokit::api::cleanupIndexedDB();
     uninstallRejectionTracking();
