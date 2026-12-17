@@ -132,6 +132,15 @@ std::string checkedPath(const std::string& path) {
     const fs::file_type leaf = fs::symlink_status(abs, ec).type();
     if (leaf != fs::file_type::regular && leaf != fs::file_type::directory && leaf != fs::file_type::not_found)
         return canonicalPath(path);
+#ifdef __APPLE__
+    // A Mac volume is case- and normalization-insensitive by default, so a
+    // leaf that exists may be spelled otherwise than it is stored:
+    // `GRANTS.JSON` (or `grantſ.json`) opens bro's grants.json, and a check
+    // comparing the spelling would miss the protected file. realpath answers
+    // each existing component's on-disk name, so an existing leaf is resolved
+    // in full; one that does not exist names no file another spelling could.
+    if (leaf != fs::file_type::not_found) return canonicalPath(path);
+#endif
     const std::string dirKey = u8str(abs.parent_path());
     std::string dir;
     {
