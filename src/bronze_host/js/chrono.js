@@ -133,7 +133,9 @@
         const lines = [];
         for (const r of m.runs) {
             lines.push(`${r.name}: ${r.samples} samples over ${r.duration.toFixed(2)} s`);
-            lines.push(`  airborne ${(100 * r.airborne).toFixed(0)}% of the time, in ${r.flights.length} flights: ${r.flights.map(([a, b]) => `${a.toFixed(3)}-${b.toFixed(3)}`).join(', ')} s`);
+            lines.push(r.flights.length
+                ? `  airborne ${(100 * r.airborne).toFixed(0)}% of the time, in ${r.flights.length} flights: ${r.flights.map(([a, b]) => `${a.toFixed(3)}-${b.toFixed(3)}`).join(', ')} s`
+                : '  never airborne: some foot is always down');
             for (const f of r.feet) {
                 const one = (s) => {
                     let d = `${s.t0.toFixed(3)}-${s.t1.toFixed(3)} s ` + (s.touch ? 'a single-sample touch' : `slides ${s.slide.toFixed(1)} cm`);
@@ -406,14 +408,13 @@
             const vals = cs.flatMap((c) => (c ? c.values : []).map((v) => v[1])).filter(Number.isFinite);
             let lo, hi;
             if (!vals.length) { lo = -1; hi = 1; }
-            else if (guide) {
-                // Scaled to most of the values (2nd..98th percentile): a few
+            else if (guide || c0.derived) {
+                // Scaled to most of the values (5th..95th percentile): a few
                 // spikes don't flatten it; the clipped are marked with their value.
                 const s = vals.slice().sort((a, b) => a - b), q = (p) => s[Math.min(s.length - 1, Math.max(0, Math.round(p * (s.length - 1))))];
-                lo = Math.min(q(0.02), guide.value, 0); hi = Math.max(q(0.98), 0);
+                lo = Math.min(q(0.05), guide ? guide.value : 0, 0); hi = Math.max(q(0.95), 0);
             } else {
                 lo = Math.min(...vals); hi = Math.max(...vals);
-                if (c0.derived) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
             }
             // Offsets from a guide span at least ±0.5 of their unit: small looks small.
             if (c0.derived) { lo = Math.min(lo, -0.5); hi = Math.max(hi, 0.5); }
