@@ -109,8 +109,9 @@
  * @property {number} [ease=3] - 1/s its weight comes to what it is set to (0: at once).
  * @property {number} [weight=0] - its weight to begin with.
  * @property {{gait?: string, speed?: number}} [follow] - its weight follows how much the
- *   named gait is in use, or the speed (speed / `speed`, to 1), and `pose()` does not set it:
- *   a trot's carriage of the head, the nod of walking.
+ *   named gait is in use, or the speed (speed / `speed`, to 1), or with both, the one times
+ *   the other, and `pose()` does not set it: a trot's carriage of the head, the nod of
+ *   walking, a gallop's rock growing as it goes faster.
  * @property {'time'|'cycle'} [clock='time'] - its swings keep time, or keep step with the gait.
  */
 

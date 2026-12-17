@@ -13,8 +13,9 @@ namespace bro::scene::creature {
 void CreatureRig::easeLayers(float dt) {
     for (size_t p = 0; p < poseW_.size(); ++p) {
         const PoseDef& P = def_.poses[p];
-        if (P.followGait >= 0) poseTo_[p] = gaitShare(P.followGait);
-        else if (P.followSpeed > 0.0f) poseTo_[p] = clamp01(speed_ / P.followSpeed);
+        if (P.followGait >= 0 || P.followSpeed > 0.0f)
+            poseTo_[p] = (P.followGait >= 0 ? gaitShare(P.followGait) : 1.0f)
+                       * (P.followSpeed > 0.0f ? clamp01(speed_ / P.followSpeed) : 1.0f);
         poseW_[p] += (poseTo_[p] - poseW_[p]) * easeBy(poseEase_[p], dt);
         poseClock_[p] = P.clockCycle ? std::fmod(round_ * poseRate_[p], 1.0f)
                                      : std::fmod(poseClock_[p] + poseRate_[p] * dt, 1.0f);

@@ -74,7 +74,7 @@ struct PoseDef {
     float ease = 3.0f;     // 1/s its weight comes to what it is set to
     float weight = 0.0f;   // weight to begin with
     int followGait = -1;   // >= 0: its weight is how much that gait is in use
-    float followSpeed = 0; // > 0: its weight is speed / followSpeed (to 1)
+    float followSpeed = 0; // > 0: its weight is speed / followSpeed (to 1); with followGait, times that
     bool clockCycle = false;  // its swing keeps time with the gait's cycle
 };
 
