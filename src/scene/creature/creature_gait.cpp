@@ -201,8 +201,10 @@ void CreatureRig::stepFeet(float dt) {
         }
         swing(f, li, t, (1.0f - t) * swingDur, swingDur);
     }
-    // Its body's rise and fall, each gait's of its own, blended as its gaits are.
-    bob_ = std::min(1.0f, speed_) * mix(gaitBob(a, rate), gaitBob(b, rate), K);
+    // Its body's rise and fall, each gait's of its own, blended as its gaits are. (At the
+    // pace its speed steps at: a step hurried for a foot past reach does not throw it.)
+    const float paceRate = speed_ > 0.08f ? std::max(0.5f, speed_ / len) : rate;
+    bob_ = std::min(1.0f, speed_) * mix(gaitBob(a, paceRate), gaitBob(b, paceRate), K);
 }
 
 float CreatureRig::gaitBob(const GaitDef& g, float rate) const {
