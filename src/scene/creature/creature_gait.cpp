@@ -97,7 +97,10 @@ void CreatureRig::stepFeet(float dt) {
     float rate = speed_ > 0.08f ? std::max(0.5f, speed_ / len)
                : (astray > 0.08f * a.stride[0] || anyLifted) ? 0.6f : 0.0f;
     // A standing foot past reach (left behind as it slowed, or turned from): step sooner.
-    if (reachShort_ > 0.01f) rate = std::max(rate, 1.6f);
+    // (Running, eased into and out of, so its cycle never lurches and its body's rise and fall
+    // with it; walking, at once, as a foot left behind must be.)
+    hurry_ += ((reachShort_ > 0.01f ? 1.0f : 0.0f) - hurry_) * mix(1.0f, std::min(1.0f, 25.0f * dt), smooth(1.2f, 2.0f, speed_));
+    rate = std::max(rate, mix(rate, 1.6f, hurry_));
     const float duty = mix(a.duty, b.duty, K);
     const std::vector<float>& phases = K > 0.5f ? b.phases : a.phases;
     if (rate > 0.0f && wasStill_ && !anyLifted) {

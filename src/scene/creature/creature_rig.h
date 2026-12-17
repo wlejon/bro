@@ -161,7 +161,7 @@ private:
     float planeH_ = 0, planeF_ = 0, planeL_ = 0;  // the ground's plane under it: height, rise forward and to its left
     std::vector<float> footDrop_;                 // per leg, m below that plane a foot may be set down
     float standH_ = 0;                            // m its legs stand, hip over foot, on the mean
-    float reachShort_ = 0, dipped_ = 0, dipV_ = 0;   // how far its standing feet were past reach; how far it is let down
+    float reachShort_ = 0, dipped_ = 0, dipV_ = 0, hurry_ = 0;   // how far its standing feet were past reach; how far it is let down
     bool wasStill_ = true;
     Drive lastDrive_ = Drive::Walk;
     float round_ = 0, gaitK_ = 0, t_ = 0;
