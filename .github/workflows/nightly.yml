@@ -572,7 +572,11 @@ jobs:
             bro_fuzz_image_decode \
             bro_fuzz_mesh_import \
             bro_fuzz_brokernel \
-            bro_fuzz_brolink_wire
+            bro_fuzz_brolink_wire \
+            bro_fuzz_webgl_tile \
+            bro_fuzz_bronze_search \
+            bro_fuzz_audio_video \
+            bro_fuzz_table_box3d
 
       - name: Run ASan+UBSan native tests & fuzz smoke
         shell: bash
@@ -587,13 +591,23 @@ jobs:
             echo "=== $t ==="
             "./build-asan/$t"
           done
-          ./build-asan/bro_fuzz_json_settings --iterations=5000
-          ./build-asan/bro_fuzz_terminal_vt --iterations=1500
-          ./build-asan/bro_fuzz_html_css_svg --iterations=1000
-          ./build-asan/bro_fuzz_image_decode --iterations=5000
-          ./build-asan/bro_fuzz_mesh_import --iterations=3000
-          ./build-asan/bro_fuzz_brokernel --iterations=1500
-          ./build-asan/bro_fuzz_brolink_wire --iterations=5000
+          # A new mutation seed each night (the date, so a failure reproduces
+          # locally with the --seed printed here), on top of every corpus seed
+          # run verbatim; a fixed seed would replay the same mutations forever.
+          FUZZ_SEED=$(date -u +%Y%m%d)
+          echo "fuzz mutation seed: $FUZZ_SEED (reproduce: <fuzzer> --seed=$FUZZ_SEED --iterations=N)"
+          fuzz() { echo "=== $1 ==="; "./build-asan/$1" --seed="$FUZZ_SEED" --iterations="$2"; }
+          fuzz bro_fuzz_json_settings 5000
+          fuzz bro_fuzz_terminal_vt 1500
+          fuzz bro_fuzz_html_css_svg 1000
+          fuzz bro_fuzz_image_decode 5000
+          fuzz bro_fuzz_mesh_import 3000
+          fuzz bro_fuzz_brokernel 1500
+          fuzz bro_fuzz_brolink_wire 5000
+          fuzz bro_fuzz_webgl_tile 2000
+          fuzz bro_fuzz_bronze_search 2000
+          fuzz bro_fuzz_audio_video 2000
+          fuzz bro_fuzz_table_box3d 2000
 
   publish:
     name: Publish rolling nightly
