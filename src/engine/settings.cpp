@@ -726,7 +726,7 @@ void Settings::applyToLayer(SettingsData& data, std::set<std::string>& presence,
         double v = 0.0;
         if (!parseDouble(v)) return false;
         // Converting a double outside float's range is undefined ("1e39").
-        if (std::fabs(v) > static_cast<double>(std::numeric_limits<float>::max())) {
+        if (std::fabs(v) > static_cast<double>((std::numeric_limits<float>::max)())) {
             LOG_WARN("settings: ignoring out-of-range number '%s' for '%s'", value.c_str(), key.c_str());
             return false;
         }
