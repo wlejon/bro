@@ -405,6 +405,7 @@ private:
     std::atomic<int> rows_;
     std::atomic<bool> spawned_{false};
     std::atomic<bool> exited_{false};
+    bool ptyReleased_ = false;  // the session thread's: an exited PTY's descriptors closed
     std::atomic<int64_t> pid_{0};
     std::atomic<int> exitCode_{0};
     std::atomic<bool> haveExitCode_{false};

@@ -425,6 +425,20 @@ void TermSession::threadMain() {
             if (!more || stop_.load(std::memory_order_acquire)) break;
             std::this_thread::yield();
         }
+        // Exited, every byte parsed: the PTY is let go now, not when the
+        // element is (a removed <terminal> waits for collection, and each one
+        // kept a master and a kqueue: macOS's 511 ran out). terminate() on an
+        // exited child signals nothing; outside mu_, as it joins the PTY's
+        // threads, which wake() this one.
+        if (exited() && !ptyReleased_) {
+            ptyReleased_ = true;
+            std::shared_ptr<bropty::IPtyProcess> pty;
+            {
+                std::lock_guard<std::mutex> g(mu_);
+                pty = pty_;
+            }
+            if (pty) pty->terminate();
+        }
         const bool activity = fgPoke_.exchange(false, std::memory_order_relaxed) ||
                               bytesParsed_.load(std::memory_order_relaxed) != parsedBefore;
         foregroundAt = pollForeground(Clock::now(), activity);
