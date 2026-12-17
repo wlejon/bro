@@ -1,8 +1,8 @@
 #pragma once
 
 // Incremental SHA-1 and SHA-256 (FIPS 180-4), portable and dependency-free:
-// what bro.models.fetch checks a downloaded file against while it streams to
-// disk (util/model_fetch.h). SHA-256 is a Hugging Face LFS file's oid; SHA-1
+// what bro.models.fetch checks a file an earlier fetch left in place against
+// (bronze_host/model_fetch.h). SHA-256 is a Hugging Face LFS file's oid; SHA-1
 // is a small file's git blob id, taken over "blob <size>\0" + the bytes.
 //
 //   bro::util::Sha256 h;
