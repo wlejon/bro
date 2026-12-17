@@ -27,6 +27,17 @@ function rms(a, begin, end, stride, offset) {
     return Math.sqrt(s / Math.max(1, n));
 }
 
+// The RMS of a recording between `from` and `to` seconds before its end. A
+// recording is read from its end: playFor stops it once the stream has
+// played what it asked, but how long the stream took to start after a seek
+// (refilling, the mixer holding its cursor and playing silence) is in front,
+// and on a loaded runner that ran past a window counted from the start.
+function tailRms(rec, from, to) {
+    const ch = Math.max(1, ctx.recordingChannels || 1);
+    const frames = Math.floor(rec.length / ch);
+    return rms(rec, Math.max(0, frames - Math.floor(from * sr)), frames - Math.floor(to * sr), ch, 0);
+}
+
 function zeroCrossHz(a, sr, stride, offset, begin, end) {
     let c = 0, prev = a[begin * stride + offset];
     for (let i = begin + 1; i < end; i++) {
@@ -107,7 +118,7 @@ function waitForStats(id, pred, timeoutMs) {
     const gulp = Math.ceil(sr * 0.05);
     playFor(0.5);
     let rec = ctx.stopRecording();
-    const loud = rms(rec, Math.floor(0.1 * sr), Math.floor(0.45 * sr), 2, 0);
+    const loud = tailRms(rec, 0.4, 0.05);
     assert(loud > 0.1, 'Opus stream is audible in its tone half, rms ' + loud);
 
     // Seek into the silent half: the decoder bisects to the page before
@@ -118,7 +129,7 @@ function waitForStats(id, pred, timeoutMs) {
     ctx.startRecording();
     playFor(0.3);
     rec = ctx.stopRecording();
-    const after = rms(rec, Math.floor(0.05 * sr), Math.floor(0.25 * sr), 2, 0);
+    const after = tailRms(rec, 0.25, 0.05);
     assert(after < 0.01, 'after seeking to 2.0 s the stream plays the silent half, rms ' + after);
     const pos = ctx.getPlaybackPositionSeconds(id);
     // Past the seek and still in the file: how far past depends on when the
@@ -132,7 +143,7 @@ function waitForStats(id, pred, timeoutMs) {
     ctx.startRecording();
     playFor(0.3);
     rec = ctx.stopRecording();
-    const back = rms(rec, Math.floor(0.05 * sr), Math.floor(0.25 * sr), 2, 0);
+    const back = tailRms(rec, 0.25, 0.05);
     assert(back > 0.1, 'seeking back to 1.0 s plays the tone again, rms ' + back);
     ctx.closeStream(id);
 }
@@ -143,14 +154,18 @@ function waitForStats(id, pred, timeoutMs) {
 {
     const id = ctx.createStreamFromFile(MONO);
     assert(id >= 0, 'mono Opus streams');
+    // Until it finishes, for as long as it keeps playing: a loaded runner's
+    // audio thread plays the 2 s in more than that (stopped 10 s without
+    // progress, not at a fixed time).
     const fin = (function () {
-        const gulp = Math.ceil(sr * 0.1);
-        for (let t = 0; t < 3000; t += 100) {
-            const st = waitForStats(id, s => s.bufferedFrames >= gulp + 1024 || s.decodedFrames >= 2 * sr - 64, 5000);
+        let played = -1, since = Date.now();
+        while (Date.now() - since < 10000) {
+            const st = ctx.getStreamStats(id);
             if (st && st.finished) return st;
+            if (st && st.playedFrames !== played) { played = st.playedFrames; since = Date.now(); }
             sleep(100);
         }
-        return waitForStats(id, s => s.finished, 5000);
+        return null;
     })();
     assert(fin && fin.finished, 'mono Opus stream played to the end');
     assert(Math.abs(fin.decodedFrames - 2 * sr) < 64, 'streamed 2 s of frames, got ' + fin.decodedFrames);
