@@ -226,14 +226,19 @@ float CreatureRig::gaitBob(const GaitDef& g, float rate) const {
     }
     if (sum <= 0.0f) return walk;
     const float mean = sum / N, step = 1.0f / (rate * N);
-    // (Highest, in its flight, at the height it stands: it sinks onto its legs, never stretches them.)
+    // (Highest, in its flight, `bob` above the height it stands: with none, it sinks onto its legs,
+    // never stretches them; a crouched runner, a hare, unfolds into its flight.)
     float v[N], h[N], vm = 0.0f, hm = -1e9f, vel = 0.0f, y = 0.0f;
     for (int i = 0; i < N; ++i) { vel += 9.81f * (load[i] / mean - 1.0f) * step; v[i] = vel; vm += vel; }
     vm /= N;
     for (int i = 0; i < N; ++i) { y += (v[i] - vm) * step; h[i] = y; hm = std::max(hm, y); }
     const float at = round_ * N;
-    const int i0 = static_cast<int>(at) % N, i1 = (i0 + 1) % N;
-    return mix(walk, mix(h[i0], h[i1], at - std::floor(at)) - hm, run);
+    // (Read between its samples smoothly, Catmull-Rom, so its pace changes without a kink.)
+    const int i1 = static_cast<int>(at) % N, i0 = (i1 + N - 1) % N, i2 = (i1 + 1) % N, i3 = (i1 + 2) % N;
+    const float t = at - std::floor(at), t2 = t * t, t3 = t2 * t;
+    const float y1 = 0.5f * (2.0f * h[i1] + (h[i2] - h[i0]) * t + (2.0f * h[i0] - 5.0f * h[i1] + 4.0f * h[i2] - h[i3]) * t2
+                             + (3.0f * h[i1] - h[i0] - 3.0f * h[i2] + h[i3]) * t3);
+    return mix(walk, y1 - hm + g.bob, run);
 }
 
 void CreatureRig::fitBody(float dt) {

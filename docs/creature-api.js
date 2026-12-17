@@ -84,7 +84,7 @@
  * @property {number} [bob=0] - m the body rises and falls, twice a cycle, walking. Running (a foot
  *   down 50% of the time or less; blending in from 60%) its height is its legs' pushes instead: each
  *   foot pushes as a half sine over its stance, as strong over a cycle as its weight, and between
- *   them it falls at g, highest in its flight, and there no higher than it stands.
+ *   them it falls at g, highest in its flight, and there `bob` higher than it stands.
  * @property {Array<number>} [stride=[0.8, 0.2]] - a stride's length: a + b * speed (m).
  */
 
