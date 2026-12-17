@@ -1,6 +1,6 @@
 // bro.models (docs/models-api.js): where model weights live. The search list is
 // util/model_dirs.h's: BRO_MODELS, then the `models.dirs` setting, then the
-// per-user models directory. fetch and available run util/model_fetch.h's jobs
+// per-user models directory. fetch and available run model_fetch.h's jobs
 // on their own threads, installing into the per-user directory from the
 // `models.sources` setting's datasets; each promise is settled from a 50 ms
 // poll on the host timer table (hostSetTimeout).
@@ -9,6 +9,7 @@
 // engine's thread reads. A Worker is handed the directory the page found.
 
 #include "bronze_host/host_bro_namespaces.h"
+#include "bronze_host/model_fetch.h"
 #include "bronze_host/host_runtime.h"
 #include "embed/embed_bind.h"
 #include "embed/embed_object_builder.h"
@@ -16,7 +17,6 @@
 #include "engine/engine.h"
 #include "engine/settings.h"
 #include "util/model_dirs.h"
-#include "util/model_fetch.h"
 
 #include <algorithm>
 #include <map>
@@ -52,7 +52,7 @@ std::vector<std::string> currentDirs() {
 // thread; one still stopping waits in the registry, never joined from a poll.
 // The registry is a cold control path: a mutex is fine (AGENTS.md threading).
 
-using bro::util::ModelFetchJob;
+using bro::bronze_host::ModelFetchJob;
 
 struct SharedJob {
     std::shared_ptr<ModelFetchJob> job;  // shared only with a successor waiting on it
@@ -162,7 +162,7 @@ int32_t fetchStart(const std::string& n, bool listOnly) {
         shared = std::make_shared<SharedJob>();
         shared->job = std::make_shared<ModelFetchJob>(
             n, bro::util::userModelsDir(),
-            bro::util::parseModelSources(settingString("models.sources")), listOnly, std::move(after));
+            bro::bronze_host::parseModelSources(settingString("models.sources")), listOnly, std::move(after));
     }
     ++shared->live;
     const int id = r.nextId++;
@@ -497,7 +497,7 @@ Value modelsDirs(Value, std::span<const Value>) {
 
 Value modelsSources(Value, std::span<const Value>) {
     std::vector<std::string> labels;
-    for (const auto& s : bro::util::parseModelSources(settingString("models.sources"))) labels.push_back(s.label);
+    for (const auto& s : bro::bronze_host::parseModelSources(settingString("models.sources"))) labels.push_back(s.label);
     return stringArray(labels);
 }
 

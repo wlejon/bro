@@ -148,6 +148,7 @@ set(BRO_BRONZE_HOST_SOURCES
     native_time.cpp
     native_paths.cpp
     native_models.cpp
+    model_fetch.cpp
     native_cas.cpp
     native_camera.cpp
     native_broadcast.cpp

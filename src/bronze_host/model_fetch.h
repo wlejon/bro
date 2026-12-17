@@ -19,10 +19,12 @@
 // every file is in, the folder is renamed to `<root>/<name>` in one step, so
 // bro.models.find never sees a half-installed model. A file is verified
 // against the listing: an LFS file's sha256 (lfs.oid), any other file's git
-// blob id (sha1 over "blob <size>\0" + bytes). A transfer that fails is
-// retried, resuming from the bytes already on disk (an HTTP Range request);
-// an interrupted fetch leaves its .part files for the next one to resume. A
-// file whose hash does not match is deleted and the fetch fails.
+// blob id (sha1 over "blob <size>\0" + bytes). Each file is one of brokit's
+// FileDownloads (api/download_core.h, what require('download') runs): a
+// transfer that fails is retried, resuming from the bytes already on disk (an
+// HTTP Range request); an interrupted fetch leaves its .part files for the
+// next one to resume. A file whose hash does not match is deleted and the
+// fetch fails.
 
 #include <atomic>
 #include <cstdint>
@@ -32,7 +34,7 @@
 #include <thread>
 #include <vector>
 
-namespace bro::util {
+namespace bro::bronze_host {
 
 struct ModelSource {
     std::string endpoint;  // "https://huggingface.co"
@@ -111,4 +113,4 @@ private:
     std::thread th_;
 };
 
-} // namespace bro::util
+} // namespace bro::bronze_host

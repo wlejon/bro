@@ -1,5 +1,6 @@
-#include "util/model_fetch.h"
+#include "bronze_host/model_fetch.h"
 
+#include "api/download_core.h"
 #include "util/json_in.h"
 #include "util/sha.h"
 
@@ -13,13 +14,11 @@
 #include <system_error>
 #include <utility>
 
-#ifdef BRO_HAVE_CURL
 #include <curl/curl.h>
-#endif
 
 namespace fs = std::filesystem;
 
-namespace bro::util {
+namespace bro::bronze_host {
 
 const char* defaultModelSources() {
     return "wlejon/brovisionml-data wlejon/brosoundml-data wlejon/bro-assets";
@@ -106,14 +105,6 @@ void ModelFetchJob::finish(State st, std::string dir, std::string error, std::st
     file_.clear();
 }
 
-#ifndef BRO_HAVE_CURL
-
-void ModelFetchJob::run() {
-    finish(State::Failed, {}, "this build of bro has no HTTP client (libcurl)", "unsupported");
-}
-
-#else
-
 namespace {
 
 struct FileEntry {
@@ -136,7 +127,8 @@ std::string encodePath(const std::string& p) {
 }
 
 // Retry a transient failure this many times after the first try.
-constexpr int kAttempts = 4;
+constexpr int kRetries = 3;
+constexpr const char* kUserAgent = "bro-models";
 
 bool sleepUnlessCancelled(const ModelFetchJob& job, int ms) {
     const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
@@ -149,24 +141,6 @@ bool sleepUnlessCancelled(const ModelFetchJob& job, int ms) {
 
 int progressCb(void* p, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
     return static_cast<const ModelFetchJob*>(p)->cancelled() ? 1 : 0;
-}
-
-void commonOpts(CURL* easy, const std::string& url, ModelFetchJob* job) {
-    curl_easy_setopt(easy, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(easy, CURLOPT_MAXREDIRS, 10L);
-#if LIBCURL_VERSION_NUM >= 0x075500
-    curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, "http,https,file");
-    curl_easy_setopt(easy, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
-#endif
-    curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 20L);
-    // A stalled transfer (under 1 byte/s for 60 s) is an error, retried.
-    curl_easy_setopt(easy, CURLOPT_LOW_SPEED_LIMIT, 1L);
-    curl_easy_setopt(easy, CURLOPT_LOW_SPEED_TIME, 60L);
-    curl_easy_setopt(easy, CURLOPT_USERAGENT, "bro-models");
-    curl_easy_setopt(easy, CURLOPT_NOPROGRESS, 0L);
-    curl_easy_setopt(easy, CURLOPT_XFERINFOFUNCTION, progressCb);
-    curl_easy_setopt(easy, CURLOPT_XFERINFODATA, job);
 }
 
 size_t toString(void* data, size_t size, size_t nmemb, void* userp) {
@@ -186,22 +160,26 @@ Got getText(ModelFetchJob* job, const std::string& url, std::string& body, std::
     CURL* easy = curl_easy_init();
     if (!easy) { err = "curl_easy_init failed"; return Got::Fatal; }
     body.clear();
-    commonOpts(easy, url, job);
+    curl_easy_setopt(easy, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(easy, CURLOPT_MAXREDIRS, 10L);
+    curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, "http,https");
+    curl_easy_setopt(easy, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+    curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT, 20L);
+    curl_easy_setopt(easy, CURLOPT_TIMEOUT, 60L);
+    curl_easy_setopt(easy, CURLOPT_USERAGENT, kUserAgent);
+    curl_easy_setopt(easy, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(easy, CURLOPT_XFERINFOFUNCTION, progressCb);
+    curl_easy_setopt(easy, CURLOPT_XFERINFODATA, job);
     curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, toString);
     curl_easy_setopt(easy, CURLOPT_WRITEDATA, &body);
-    curl_easy_setopt(easy, CURLOPT_TIMEOUT, 60L);
     curl_easy_setopt(easy, CURLOPT_ACCEPT_ENCODING, "");
     const CURLcode rc = curl_easy_perform(easy);
     long status = 0;
     curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &status);
     curl_easy_cleanup(easy);
     if (job->cancelled()) return Got::Cancelled;
-    if (rc != CURLE_OK) {
-        // file:// sources answer a missing listing as a missing file.
-        if (rc == CURLE_FILE_COULDNT_READ_FILE) return Got::NotFound;
-        err = curl_easy_strerror(rc);
-        return Got::Transient;
-    }
+    if (rc != CURLE_OK) { err = curl_easy_strerror(rc); return Got::Transient; }
     if (status == 404) return Got::NotFound;
     if (status >= 500 || status == 408 || status == 429) { err = "HTTP " + std::to_string(status); return Got::Transient; }
     if (status >= 400) { err = "HTTP " + std::to_string(status); return Got::Fatal; }
@@ -210,7 +188,7 @@ Got getText(ModelFetchJob* job, const std::string& url, std::string& body, std::
 
 Got getTextRetrying(ModelFetchJob* job, const std::string& url, std::string& body, std::string& err) {
     Got g = Got::Fatal;
-    for (int a = 0; a < kAttempts; ++a) {
+    for (int a = 0; a <= kRetries; ++a) {
         if (a > 0 && !sleepUnlessCancelled(*job, 250 << (a - 1))) return Got::Cancelled;
         g = getText(job, url, body, err);
         if (g != Got::Transient) return g;
@@ -226,16 +204,16 @@ Got listTree(ModelFetchJob* job, const ModelSource& src, const std::string& dir,
     std::string body;
     const Got g = getTextRetrying(job, url, body, err);
     if (g != Got::Ok) return g;
-    JsonValue v;
+    util::JsonValue v;
     std::string perr;
-    if (!parseJson(body, v, &perr) || !v.isArray()) {
+    if (!util::parseJson(body, v, &perr) || !v.isArray()) {
         // HF answers a path that is a file (or a missing one, on some
         // mirrors) with an object, not a folder listing.
         if (v.isObject()) return Got::NotFound;
         err = "unreadable listing from " + url + (perr.empty() ? "" : ": " + perr);
         return Got::Transient;
     }
-    for (const JsonValue& e : v.array) {
+    for (const util::JsonValue& e : v.array) {
         const std::string& type = e.get("type").string;
         const std::string& path = e.get("path").string;
         if (path.empty()) continue;
@@ -247,12 +225,12 @@ Got listTree(ModelFetchJob* job, const ModelSource& src, const std::string& dir,
         if (type != "file") continue;
         FileEntry f;
         f.path = path;
-        auto numU64 = [](const JsonValue& jv) -> uint64_t {
+        auto numU64 = [](const util::JsonValue& jv) -> uint64_t {
             if (!jv.isNumber() || !std::isfinite(jv.number) || jv.number < 0.0 || jv.number > 1e16) return 0;
             return static_cast<uint64_t>(jv.number);
         };
         f.size = numU64(e.get("size"));
-        const JsonValue& lfs = e.get("lfs");
+        const util::JsonValue& lfs = e.get("lfs");
         if (lfs.isObject() && lfs.get("oid").isString()) {
             f.sha256 = lfs.get("oid").string;
             if (lfs.get("size").isNumber()) f.size = numU64(lfs.get("size"));
@@ -264,60 +242,32 @@ Got listTree(ModelFetchJob* job, const ModelSource& src, const std::string& dir,
     return Got::Ok;
 }
 
-// Hashes a file as the listing names it: sha256 of the bytes, or a git blob id.
-struct Hasher {
-    bool blob;
-    Sha256 s256;
-    Sha1 s1;
-    Hasher(const FileEntry& f) : blob(f.sha256.empty()) {
-        if (blob) {
-            const std::string head = "blob " + std::to_string(f.size) + std::string(1, '\0');
-            s1.update(head.data(), head.size());
-        }
+// Whether a file already in place matches the listing: its sha256, or its git
+// blob id. A fetch checks again what an earlier one finished.
+bool fileMatches(const fs::path& file, const FileEntry& f, ModelFetchJob* job) {
+    const bool blob = f.sha256.empty();
+    util::Sha256 s256;
+    util::Sha1 s1;
+    if (blob) {
+        const std::string head = "blob " + std::to_string(f.size) + std::string(1, '\0');
+        s1.update(head.data(), head.size());
     }
-    void update(const void* d, size_t n) { if (blob) s1.update(d, n); else s256.update(d, n); }
-    bool matches(const FileEntry& f) {
-        std::string want = blob ? f.sha1 : f.sha256;
-        std::transform(want.begin(), want.end(), want.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-        return (blob ? s1.hex() : s256.hex()) == want;
-    }
-};
-
-struct Sink {
-    ModelFetchJob* job;
-    std::ofstream* out;
-    Hasher* hasher;
-    uint64_t written = 0;
-    bool ioError = false;
-};
-
-size_t toFile(void* data, size_t size, size_t nmemb, void* userp) {
-    auto* s = static_cast<Sink*>(userp);
-    const size_t n = size * nmemb;
-    if (s->job->cancelled()) return 0;
-    s->out->write(static_cast<const char*>(data), static_cast<std::streamsize>(n));
-    if (!*s->out) { s->ioError = true; return 0; }
-    s->hasher->update(data, n);
-    s->written += n;
-    s->job->addDone(n);
-    return n;
-}
-
-// Hash the bytes already in `part` (a resumed file) into `h`.
-bool hashExisting(const fs::path& part, uint64_t n, Hasher& h, ModelFetchJob* job) {
-    std::ifstream in(part, std::ios::binary);
+    std::ifstream in(file, std::ios::binary);
     if (!in) return false;
     std::vector<char> buf(1 << 20);
-    uint64_t left = n;
+    uint64_t left = f.size;
     while (left > 0) {
         if (job->cancelled()) return false;
         const size_t take = static_cast<size_t>(std::min<uint64_t>(left, buf.size()));
         in.read(buf.data(), static_cast<std::streamsize>(take));
         if (in.gcount() != static_cast<std::streamsize>(take)) return false;
-        h.update(buf.data(), take);
+        if (blob) s1.update(buf.data(), take);
+        else s256.update(buf.data(), take);
         left -= take;
     }
-    return true;
+    std::string want = blob ? f.sha1 : f.sha256;
+    std::transform(want.begin(), want.end(), want.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return (blob ? s1.hex() : s256.hex()) == want;
 }
 
 struct FileResult {
@@ -326,95 +276,34 @@ struct FileResult {
     std::string code;  // for Fatal: "integrity" | "io" | "network"
 };
 
-// Download one file into `dest` (via `dest.part`), verified. The job's `done`
-// counts this file's bytes on disk: it falls only when bytes are discarded.
+// Download one file into `dest` (via `dest.part`), verified, as a brokit
+// FileDownload. The job's `done` counts this file's bytes on disk.
 FileResult fetchFile(ModelFetchJob* job, const ModelSource& src, const FileEntry& f, const fs::path& dest) {
-    const fs::path part = fs::path(dest.string() + ".part");
-    const std::string url = src.endpoint + "/datasets/" + src.repo + "/resolve/main/" + encodePath(f.path);
-    std::error_code ec;
-    fs::create_directories(dest.parent_path(), ec);
-    std::string lastErr;
+    brokit::api::DownloadSpec spec;
+    spec.url = src.endpoint + "/datasets/" + src.repo + "/resolve/main/" + encodePath(f.path);
+    const std::u8string d = dest.u8string();
+    spec.dest.assign(d.begin(), d.end());
+    spec.size = static_cast<int64_t>(f.size);
+    if (!f.sha256.empty()) spec.sha256 = f.sha256;
+    else spec.gitSha1 = f.sha1;
+    spec.retries = kRetries;
+    spec.userAgent = kUserAgent;
+
     uint64_t counted = 0;  // this file's bytes in the job's `done`
     auto account = [&](uint64_t n) { job->addDone(n - counted); counted = n; };  // wraps as a subtraction
-    for (int a = 0; a < kAttempts; ++a) {
-        if (a > 0 && !sleepUnlessCancelled(*job, 250 << (a - 1))) return {Got::Cancelled, {}, {}};
-        if (job->cancelled()) return {Got::Cancelled, {}, {}};
-
-        uint64_t have = 0;
-        if (fs::exists(part, ec)) have = fs::file_size(part, ec);
-        if (ec || have > f.size) { fs::remove(part, ec); have = 0; }
-
-        Hasher hasher(f);
-        if (have > 0 && !hashExisting(part, have, hasher, job)) {
-            if (job->cancelled()) return {Got::Cancelled, {}, {}};
-            fs::remove(part, ec);
-            have = 0;
-            hasher = Hasher(f);
-        }
-        account(have);
-
-        bool transferred = true;
-        uint64_t got = have;
-        if (have < f.size || f.size == 0) {
-            std::ofstream out(part, std::ios::binary | std::ios::app);
-            if (!out) return {Got::Fatal, "cannot write " + part.string(), "io"};
-            CURL* easy = curl_easy_init();
-            if (!easy) return {Got::Fatal, "curl_easy_init failed", "io"};
-            Sink sink{job, &out, &hasher};
-            commonOpts(easy, url, job);
-            curl_easy_setopt(easy, CURLOPT_WRITEFUNCTION, toFile);
-            curl_easy_setopt(easy, CURLOPT_WRITEDATA, &sink);
-            curl_easy_setopt(easy, CURLOPT_FAILONERROR, 1L);
-            if (have > 0) curl_easy_setopt(easy, CURLOPT_RESUME_FROM_LARGE, static_cast<curl_off_t>(have));
-            const CURLcode rc = curl_easy_perform(easy);
-            long status = 0;
-            curl_easy_getinfo(easy, CURLINFO_RESPONSE_CODE, &status);
-            curl_easy_cleanup(easy);
-            out.close();
-            got = have + sink.written;
-            counted = got;  // the sink added what it wrote
-            if (job->cancelled()) return {Got::Cancelled, {}, {}};
-            if (sink.ioError) return {Got::Fatal, "cannot write " + part.string() + " (disk full?)", "io"};
-            if (rc != CURLE_OK) {
-                transferred = false;
-                if (rc == CURLE_RANGE_ERROR || status == 416) {
-                    // The server will not resume: start this file over.
-                    fs::remove(part, ec);
-                    account(0);
-                } else if (rc == CURLE_HTTP_RETURNED_ERROR && status >= 400 && status < 500 &&
-                           status != 408 && status != 429) {
-                    return {Got::Fatal, "HTTP " + std::to_string(status) + " for " + url, "network"};
-                }
-                lastErr = std::string(curl_easy_strerror(rc)) +
-                          (status ? " (HTTP " + std::to_string(status) + ")" : std::string()) + " for " + url;
-            }
-        }
-        if (!transferred || got != f.size) {
-            if (transferred) lastErr = "short transfer of " + f.path + ": " + std::to_string(got) + " of " +
-                                       std::to_string(f.size) + " bytes";
-            continue;  // the next attempt resumes from what is on disk
-        }
-        if (!hasher.matches(f)) {
-            fs::remove(part, ec);
-            account(0);
-            return {Got::Fatal,
-                    f.path + " does not match the source's " + (f.sha256.empty() ? "git blob sha1 " + f.sha1
-                                                                                : "sha256 " + f.sha256),
-                    "integrity"};
-        }
-        fs::rename(part, dest, ec);
-#if defined(_WIN32)
-        if (ec) {
-            std::error_code rmEc;
-            fs::remove(dest, rmEc);
-            ec.clear();
-            fs::rename(part, dest, ec);
-        }
-#endif
-        if (ec) return {Got::Fatal, "cannot rename " + part.string() + ": " + ec.message(), "io"};
-        return {Got::Ok, {}, {}};
+    brokit::api::FileDownload dl(std::move(spec));
+    while (!dl.waitFor(50)) {
+        if (job->cancelled()) dl.cancel();
+        account(dl.snapshot().done);
     }
-    return {Got::Transient, lastErr, "network"};
+    const brokit::api::FileDownload::Snapshot s = dl.snapshot();
+    using DS = brokit::api::FileDownload::State;
+    if (s.state == DS::Done) { account(f.size); return {Got::Ok, {}, {}}; }
+    account(s.done);
+    if (s.state == DS::Cancelled || job->cancelled()) return {Got::Cancelled, {}, {}};
+    if (s.code == "integrity" || s.code == "io") return {Got::Fatal, s.error, s.code};
+    if (s.code == "http") return {Got::Fatal, s.error, "network"};
+    return {Got::Transient, s.error, "network"};
 }
 
 // A rename can fail for a moment on Windows while a scanner holds a file.
@@ -499,8 +388,7 @@ void ModelFetchJob::run() {
         setFile(rel);
         // A file finished by an earlier fetch is checked again, not trusted.
         if (fs::exists(target, ec) && fs::file_size(target, ec) == f.size && !ec) {
-            Hasher h(f);
-            if (hashExisting(target, f.size, h, this) && h.matches(f)) { addDone(f.size); continue; }
+            if (fileMatches(target, f, this)) { addDone(f.size); continue; }
             if (cancelled()) { finish(State::Cancelled, {}, "cancelled", "aborted"); return; }
             fs::remove(target, ec);
         }
@@ -528,6 +416,4 @@ void ModelFetchJob::run() {
     finish(State::Done, dest.string(), {}, {});
 }
 
-#endif  // BRO_HAVE_CURL
-
-} // namespace bro::util
+} // namespace bro::bronze_host
