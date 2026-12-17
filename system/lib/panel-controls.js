@@ -98,6 +98,34 @@
         refreshAll: function() { for (var i = 0; i < refreshers.length; i++) refreshers[i](); },
         // For controls a panel builds again: mark() before building them,
         // dropFrom(mark) before the next build forgets the old ones.
+        // Bring a search's match into view (nav.html's search,
+        // __bro.settingsUI.reveal): the element whose text it is, its tab
+        // shown (the tab at its page's place in #tabs), scrolled to and lit.
+        reveal: function(text) {
+            var classes = ['label', 'slabel', 'group-title', 'tab', 'pill', 'group-hint'];
+            var found = null;
+            classes.some(function(c) {
+                var list = document.querySelectorAll('.' + c);
+                for (var i = 0; i < list.length; i++)
+                    if (list[i].textContent === text) { found = list[i]; return true; }
+                return false;
+            });
+            if (!found) return false;
+            for (var p = found; p; p = p.parentNode) {
+                if (p.className && String(p.className).split(' ').indexOf('page') >= 0) {
+                    var pages = p.parentNode.children, tabs = document.getElementById('tabs');
+                    for (var i = 0; tabs && i < pages.length; i++)
+                        if (pages[i] === p && tabs.children[i]) tabs.children[i].click();
+                    break;
+                }
+            }
+            var lit = found.className === 'label' || found.className === 'slabel' ? found.parentNode : found;
+            if (lit.scrollIntoView) lit.scrollIntoView({ block: 'center' });
+            lit.classList.add('found');
+            setTimeout(function() { lit.classList.remove('found'); }, 1600);
+            return true;
+        },
+
         mark: function() { return refreshers.length; },
         // A panel of the app's own keys (app-panel.js) marks none as its own.
         ownKeysOnly: false,
@@ -362,4 +390,13 @@
     };
 
     window.PanelUI = UI;
+
+    // A search that named this panel (settings/<its title>): shown, it
+    // brings the match into view.
+    var self = 'settings/' + String(document.title || '').toLowerCase();
+    setInterval(function() {
+        if (!__bro.settingsUI.isVisible() || __bro.settingsUI.getActivePanel() !== self) return;
+        var text = __bro.settingsUI.takeReveal(self);
+        if (text) UI.reveal(text);
+    }, 120);
 })();

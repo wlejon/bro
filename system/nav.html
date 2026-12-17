@@ -89,6 +89,23 @@
 @media (forced-colors: active) {
     .navitem.active { border: 1px solid; line-height: 32px; }
 }
+#search {
+    display: block;
+    margin: 0 10px 8px 10px;
+    width: 200px;
+    box-sizing: border-box;
+    background: #23272c;
+    color: #e4e7eb;
+    border: 1px solid #363b42;
+    border-radius: 6px;
+    padding: 5px 8px;
+    font-size: 13px;
+}
+#results { display: none; }
+.result { margin: 1px 10px; padding: 5px 12px; border-radius: 6px; cursor: pointer; color: #e4e7eb; }
+.result:hover { background: #1f2226; }
+.result .where { display: block; font-size: 11px; color: #8b929a; }
+.noresult { margin: 6px 22px; color: #8b929a; font-size: 12px; }
 </style>
 </head>
 <body>
@@ -99,14 +116,14 @@
         <span id="hint">Ctrl+, or Esc to close</span>
         <span id="close">×</span>
     </div>
-    <div id="sidebar"></div>
+    <div id="sidebar"><input id="search" type="text" placeholder="Search settings"><div id="navlist"></div><div id="results"></div></div>
 </div>
 
 <script src="lib/panel-runtime.js"></script>
 <script>
 (function() {
     var card = document.getElementById('card');
-    var sidebar = document.getElementById('sidebar');
+    var sidebar = document.getElementById('navlist');
     var closeBtn = document.getElementById('close');
     if (globalThis.process && process.platform === 'darwin')
         document.getElementById('hint').textContent = 'Cmd+, or Esc to close';
@@ -140,6 +157,46 @@
     }
 
     closeBtn.addEventListener('click', function() { __bro.settingsUI.toggle(); });
+
+    // Search every panel's settings: matches in place of the list, each
+    // showing its panel with the match brought into view.
+    var search = document.getElementById('search');
+    var results = document.getElementById('results');
+    function runSearch() {
+        var q = search.value.trim();
+        results.innerHTML = '';
+        var searching = q.length >= 2;
+        sidebar.style.setProperty('display', searching ? 'none' : 'block');
+        results.style.setProperty('display', searching ? 'block' : 'none');
+        if (!searching) return;
+        var found = __bro.settingsUI.search(q);
+        if (!found.length) {
+            var none = document.createElement('div');
+            none.className = 'noresult';
+            none.textContent = 'Nothing matches "' + q + '".';
+            results.appendChild(none);
+            return;
+        }
+        found.forEach(function(r) {
+            var d = document.createElement('div');
+            d.className = 'result';
+            d.textContent = r.text;
+            var w = document.createElement('span');
+            w.className = 'where';
+            w.textContent = r.label;
+            d.appendChild(w);
+            d.addEventListener('click', function() {
+                __bro.settingsUI.reveal(r.panel, r.text);
+                __bro.settingsUI.show(r.panel);
+                refreshActive();
+            });
+            results.appendChild(d);
+        });
+    }
+    search.addEventListener('input', runSearch);
+    search.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape' && search.value) { search.value = ''; runSearch(); e.stopPropagation(); e.preventDefault(); }
+    });
 
     // The scope of the panels' changes (bro.settings.set's 'auto'): every
     // app, or this one over them. Only an app with settings of its own.

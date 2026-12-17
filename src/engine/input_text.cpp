@@ -387,8 +387,10 @@ void Engine::handleTextInput(const std::string& text) {
         dropTextAfterKeyDown_ = false;
         return;
     }
-    if (!document_) return;
     if (isControlChar(text)) return;
+    // Open Preferences takes the typing (its search, a profile's name).
+    if (systemHandleTextInput(text)) return;
+    if (!document_) return;
     if (capturedRemoteView()) return;  // its keys went to the remote screen
 
     if (overlayMgr_->handleTextInput(text)) {

@@ -1,5 +1,6 @@
 // Engine system panel input & inspection methods (split from system_panels.cpp).
 #include "engine/engine.h"
+#include "engine/input_common.h"
 #include "engine/key_mapping.h"
 #include "engine/overflow.h"
 #include "engine/replaced_elements.h"
@@ -9,6 +10,10 @@
 #include "dom/event.h"
 #include "dom/event_dispatch.h"
 #include "layout/box.h"
+#include "layout/el_input.h"
+#include "layout/el_textarea.h"
+#include "layout/key_handle_result.h"
+#include "platform/window.h"
 #include "layout/layout_node_adapter.h"
 #include "platform/keys.h"
 #include "platform/wheel.h"
@@ -215,13 +220,70 @@ bool Engine::systemHandleMouseMove(float x, float y) {
 // Keyboard input (modal panels)
 // ---------------------------------------------------------------------------
 
+// A shown Preferences document's focused text field, and its document.
+dom::Element* Engine::systemFocusedField(SystemDocument*& docOut) {
+    docOut = nullptr;
+    if (!systemPanels_->settingsVisible()) return nullptr;
+    for (auto& doc : systemPanels_->docs()) {
+        if ((doc.group != "nav" && doc.group != "settings") || !systemPanels_->visible(doc) || !doc.document) continue;
+        dom::Element* el = doc.document->activeElement();
+        if (!el) continue;
+        auto* input = getElInput(el);
+        auto* ta = getElTextarea(el);
+        if ((input && input->isFocused() && input->isTextType(el)) || (ta && ta->isFocused())) {
+            docOut = &doc;
+            return el;
+        }
+    }
+    return nullptr;
+}
+
+// A key or text's edit of a panel's field: its input and change events in
+// that document, and a field that lets go of focus, blurred.
+void Engine::systemApplyFieldResult(SystemDocument& doc, dom::Element* el, const layout::KeyHandleResult& r) {
+    if (r.dispatchInput) {
+        dom::InputEvent evt("input");
+        evt.setData(r.inputData);
+        evt.setInputType(r.inputType);
+        evt.setIsTrusted(true);
+        dom::dispatchDomEvent(el, evt);
+    }
+    if (r.dispatchChange || (r.unfocus && takeValueChange(el))) {
+        dom::Event change("change");
+        change.setIsTrusted(true);
+        dom::dispatchDomEvent(el, change);
+    }
+    if (r.unfocus && doc.document) {
+        if (auto* input = getElInput(el)) input->setFocused(false);
+        if (auto* ta = getElTextarea(el)) ta->setFocused(false);
+        doc.document->setActiveElement(nullptr);
+        safeStopTextInput(window_.get());
+    }
+    if (doc.document) doc.document->markDirty();
+    systemPanels_->markDirty();
+    uiDirty_ = true;
+}
+
+bool Engine::systemHandleTextInput(const std::string& text) {
+    SystemDocument* doc = nullptr;
+    dom::Element* el = systemFocusedField(doc);
+    if (!el) return systemPanels_->settingsVisible();   // the panels have the keys, not the page
+    layout::KeyHandleResult r;
+    if (auto* ta = getElTextarea(el)) r = ta->handleTextInput(el, text);
+    else if (auto* input = getElInput(el)) r = input->handleTextInput(el, text);
+    if (r.handled) systemApplyFieldResult(*doc, el, r);
+    return true;
+}
+
 bool Engine::systemHandleKeyDown(int keycode, int scancode, int mod, bool repeat) {
     if (!systemPanels_->settingsVisible()) return false;
     bool prevented = false;
     for (auto& doc : systemPanels_->docs()) {
         if (doc.group != "nav" && doc.group != "settings") continue;
         if (!systemPanels_->visible(doc) || !doc.document) continue;
-        auto* body = doc.document->body();
+        // To the focused element (a field's own listeners), else the body.
+        dom::Element* body = doc.document->activeElement();
+        if (!body) body = doc.document->body();
         if (!body) continue;
         dom::KeyboardEvent evt("keydown");
         evt.setKey(sdlKeycodeToWebKey(keycode, mod));
@@ -234,6 +296,25 @@ bool Engine::systemHandleKeyDown(int keycode, int scancode, int mod, bool repeat
         evt.setIsTrusted(true);
         dom::dispatchDomEvent(body, evt);
         if (evt.defaultPrevented()) prevented = true;
+    }
+    // Then the focused field edits (caret, delete, Enter), and Escape there
+    // leaves the field rather than closing Preferences.
+    if (!prevented) {
+        SystemDocument* doc = nullptr;
+        if (dom::Element* el = systemFocusedField(doc)) {
+            layout::KeyHandleResult r;
+            if (auto* input = getElInput(el)) r = input->handleKeyDown(el, keycode, mod);
+            else if (auto* ta = getElTextarea(el)) r = ta->handleKeyDown(el, keycode, mod);
+            if (r.handled) {
+                systemApplyFieldResult(*doc, el, r);
+                prevented = true;
+            } else if (keycode == platform::kc::Escape) {
+                layout::KeyHandleResult leave;
+                leave.unfocus = true;
+                systemApplyFieldResult(*doc, el, leave);
+                prevented = true;
+            }
+        }
     }
     return prevented;
 }

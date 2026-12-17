@@ -138,7 +138,14 @@ void SystemPanels::loadDir(const std::string& systemDir) {
 
 void SystemPanels::loadVisible() {
     for (auto& doc : docs_) {
-        if (!doc.loaded && visible(doc)) load(doc);
+        if (doc.loaded) continue;
+        // The Profiles panel watches for the devices its rules name, shown
+        // or not (profiles-panel.js): it is built as soon as there are rules.
+        const bool watcher = doc.name == "settings/profiles" && engine_.settings() && [&] {
+            const std::string rules = engine_.settings()->getString("profiles.rules");
+            return !rules.empty() && rules != "[]";
+        }();
+        if (visible(doc) || watcher) load(doc);
     }
 }
 
@@ -442,6 +449,9 @@ void SystemPanels::layout(layout::SkiaTextMetrics& metrics) {
         if (!visible(doc) || !doc.document) continue;
         if (!doc.document->isDirty()) continue;
         engine_.noteHoverRecheck();  // laid out again: what is under a still pointer
+        // Controls a script added since (a <select> a panel builds) get theirs.
+        if (doc.document->isStructureDirty())
+            ensureReplacedElements(doc.document->documentElement(), engine_.renderer(), engine_.audioEngineSource());
         doc.document->resolveStyles();
         // Its transitions and animations, after the resolve that starts
         // them, at the time it resolved at (as a sub-document's record).

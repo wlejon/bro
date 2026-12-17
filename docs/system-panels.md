@@ -167,6 +167,8 @@ The preferences-modal chrome, distinct from `bro.settings.*` (the settings *valu
 | `__bro.settingsUI.getScope()` / `setScope(s)` | Where the panels' changes go, `"all"` (every app) or `"app"` (this one over them): what `bro.settings.set(k, v, {scope: "auto"})` follows ([settings.md](settings.md)). The Preferences header's switch |
 | `__bro.settingsUI.appName()` | The running app's title, for the panels' "this app" |
 | `__bro.settingsUI.appSettings()` | `{generation, items: [{key, spec}]}`: the settings the app declared (`bro.settings.declare`), in order |
+| `__bro.settingsUI.search(text)` | `[{panel, label, text}]`: every settings panel's labels, group titles, tabs and choices holding `text` (any case, two characters or more), at most 40. Panels not yet shown are built first |
+| `__bro.settingsUI.reveal(panel, text)` / `takeReveal(panel)` | What a panel shown from a search brings into view: set by the search, taken once by that panel (`PanelUI.reveal` in `panel-controls.js` polls it for its own name, `settings/<its title>`) |
 | `__bro.settingsUI.followsViewerSpeed()` | Whether the app's clock follows the viewer's speed (`bro.time.followsViewer`) |
 | `__bro.settingsUI.appSettingsGeneration()` | A number that changes whenever the app declares a setting or reloads |
 | `__bro.settingsUI.stickyModifiers()` | `{latched, locked}`: the modifiers sticky keys holds for the next key or click, as bits (1 Shift, 64 Ctrl, 256 Alt, 1024 the system key) |

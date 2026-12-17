@@ -515,7 +515,7 @@ It is written automatically on every `bro.settings.set()` or `bro.settings.rebin
 
 The engine ships a standard Preferences dialog reachable in every app, menu bar or not, with **Ctrl+,** (**Cmd+,** on macOS; the page's keydown sees the chord first, and an app that cancels it keeps it for its own settings), and also via **Edit → Preferences** or any key an app binds to `system_toggle_settings` (unbound by default). It's a modal: backdrop click or **ESC** dismisses it.
 
-Default panels are `Video`, `Audio`, `Input`, and `Reading`, covering the keys in the tables above. The Video panel has five tabs over the graphics and [video output](#video-output) keys:
+Default panels are `Video`, `Audio`, `Input`, `Reading` and `Profiles`, covering the keys in the tables above. The Video panel has five tabs over the graphics and [video output](#video-output) keys:
 - **Display**: window size (a preset or exact width and height), windowed or fullscreen, resizable, vsync, a frame cap (presets or an exact rate), the background rate, and what the display and GPU offer.
 - **Quality**: a preset (App, Low, Medium, High, Ultra; changing a choice shows Custom), antialiasing, upscaling and sharpening, render resolution, shadows, ambient occlusion, reflections, bounce light, ray tracing, bloom, dither, and the frame budget.
 - **Picture**: a calibration pattern for brightness and contrast, the picture sliders and invert, and colour vision. A colour test shows pairs of shades along each confusion line, with the filters set aside while it runs. The pairs you can't tell apart suggest a correction.
@@ -544,7 +544,17 @@ The Reading panel has two tabs over the [text](#text-and-reading-text) and appea
 - **Text**: size, the smallest text, a font (a list or any installed font), spacing with one button for comfortable spacing, and a sample page.
 - **Colours**: contrast, less transparency, forced colours chosen from swatches of each palette, your own palette's colours, and the sample.
 
-Its script is `system/lib/reading-panel.js`. The Video, Input and Reading panels' tab shell is `system/lib/panel-tabs.js`.
+Its script is `system/lib/reading-panel.js`. The Video, Input, Reading, Profiles and app panels' tab shell is `system/lib/panel-tabs.js`.
+
+The Profiles panel keeps named copies of the profile every app shares (everything set for All apps), in `profiles.saved`, with the one in use in `profiles.active`:
+- **Profiles**: use one (what it sets is set, the rest of the shared profile goes back to the defaults; an app's own settings stay), update it with the settings as they are, delete it (with undo), or save the settings as a new one. Each can switch in by itself when a gamepad connects or when the window is on a given display (`profiles.rules`), and the one before comes back when that ends. The panel watches for these whether Preferences is open or not, built at startup once there is a rule.
+- **Export and import**: the profiles and their rules as text to copy, and text pasted from another machine imported (its profiles added, replacing any of the same name).
+
+Its script is `system/lib/profiles-panel.js`.
+
+The sidebar's **Search settings** field finds a setting in any panel by its words: labels, group titles, tabs and choices, each result naming its panel (`__bro.settingsUI.search`). Choosing one shows the panel with the setting brought into view and lit for a moment (`PanelUI.reveal`, on the tab it is on). A panel never shown yet is built for the search.
+
+Text fields in Preferences take typing like the app's own (the search, a profile's name, a font, a colour): keys go to the focused field after its listeners, and Escape there leaves the field rather than closing Preferences.
 
 In an app with a layer of its own, the header's **Changes apply to** switch picks where the panels' changes go: **All apps** (the default) or **Only <app>**. A control whose key this app sets of its own shows a **This app ×** chip; clicking it hands the key back to the all-apps value. Its changes keep going to this app while it sets the key, whatever the switch says. With All apps, a reset forgets the value for this app and for all apps; with Only <app>, only this app's. Its scripts are `system/lib/audio-panel.js` (the shell and Volume), `audio-eq-tab.js`, `audio-dynamics.js`, `audio-hearing.js` and `audio-output-tab.js`, drawing with `audio-eq.js` and `audio-plots.js` on `panel-controls.js`. Apps extend the dialog by dropping HTML files into `<app-dir>/system/settings/`. The engine scans that directory at startup and the nav auto-populates tabs from whatever it finds, no registration step.
 

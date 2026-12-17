@@ -327,6 +327,11 @@ private:
     void updateSelectionSnapshot();
     void drawSelectionHighlight(render::Renderer* renderer, float docOffsetY);
     bool systemHandleKeyDown(int keycode, int scancode, int mod, bool repeat);
+    // Preferences' text fields (system_panels_input.cpp): typed text into the
+    // focused one (true while Preferences has the keys).
+    bool systemHandleTextInput(const std::string& text);
+    dom::Element* systemFocusedField(SystemDocument*& docOut);
+    void systemApplyFieldResult(SystemDocument& doc, dom::Element* el, const layout::KeyHandleResult& r);
     bool systemHandleKeyUp(int keycode, int scancode, int mod, bool repeat);
 
     void rasterThreadFunc();

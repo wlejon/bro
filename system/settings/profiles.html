@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Profiles</title>
+<link rel="stylesheet" href="../lib/panel.css">
+<style>
+.page { display: none; overflow-y: auto; padding-right: 8px; }
+.page.on { display: block; }
+input[type=text] {
+    background: #23272c;
+    color: #e4e7eb;
+    border: 1px solid #363b42;
+    border-radius: 6px;
+    padding: 3px 6px;
+    font-family: system-ui, sans-serif;
+    font-size: 13px;
+    vertical-align: middle;
+}
+</style>
+</head>
+<body>
+<div id="panel">
+    <div id="tabs" class="tabs"></div>
+    <div id="pages"></div>
+    <div id="footer"></div>
+</div>
+
+<script src="../lib/panel-runtime.js"></script>
+<script src="../lib/panel-controls.js"></script>
+<script src="../lib/panel-tabs.js"></script>
+<script src="../lib/profiles-panel.js"></script>
+</body>
+</html>

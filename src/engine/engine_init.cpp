@@ -269,6 +269,9 @@ void Engine::construct(const EngineConfig& config) {
     videoOutputPolicy_ = config.manifest.videoOutput;
     defineViewerStyleDefaults(*settings_);
     clock_.setViewerScale(viewerSpeed(*settings_));
+    // The Profiles panel's (system/lib/profiles-panel.js): named copies of
+    // the profile every app shares, when each is switched to, the one in use.
+    settings_->defineEngineDefaults({{"profiles.saved", "{}"}, {"profiles.rules", "[]"}, {"profiles.active", ""}});
     initInputAssist();
 
     // === What the app may do (app_permissions.h) ===

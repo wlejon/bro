@@ -16,8 +16,12 @@
 #include "render/vulkan_presenter.h"
 #include "scene/scene_renderer.h"
 
+#include "dom/document.h"
+
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 
@@ -175,6 +179,92 @@ ev::Value settingsAppSettings() {
     o.set("generation", s ? static_cast<double>(s->declaredGeneration()) : 0.0);
     o.set("items", items.build());
     return o.build();
+}
+
+// Preferences search: every settings panel's labels, group titles, tabs and
+// choices whose text holds `query` (any case), [{panel, label, text}], at
+// most 40. The panel then shows the match with reveal (panel-tabs.js).
+std::string lowerAscii(std::string s) {
+    for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+bool hasClassToken(const std::string& cls, std::string_view token) {
+    size_t i = 0;
+    while (i < cls.size()) {
+        while (i < cls.size() && cls[i] == ' ') ++i;
+        size_t j = i;
+        while (j < cls.size() && cls[j] != ' ') ++j;
+        if (std::string_view(cls).substr(i, j - i) == token) return true;
+        i = j;
+    }
+    return false;
+}
+ev::Value settingsSearchFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    ev::ArrayBuilder arr;
+    const std::string q = lowerAscii(ev::toUtf8(args.empty() ? ev::undefined() : args[0]));
+    auto* eng = hostEngine();
+    if (!eng || q.size() < 2) return arr.build();
+    static constexpr std::string_view kClasses[] = {"label", "slabel", "group-title", "tab", "pill", "group-hint"};
+    const bool declared = eng->settings() && !eng->settings()->declared().empty();
+    int n = 0;
+    for (auto& d : eng->systemPanels().docs()) {
+        if (d.group != "settings") continue;
+        const bool appPanel = d.name == "settings/app";
+        if (appPanel && !declared) continue;
+        if (!d.loaded) eng->systemPanels().load(d);   // a panel not yet shown is built to be searched
+        if (!d.document) continue;
+        const std::string panelLabel = appPanel && !eng->appTitle().empty() ? eng->appTitle() : d.tabLabel;
+        std::vector<std::string> seen;
+        // The panel's tree as it stands (what is attached, in order).
+        std::function<void(dom::Node*, const std::function<void(dom::Element*)>&)> walk =
+            [&](dom::Node* node, const std::function<void(dom::Element*)>& fn) {
+                if (!node) return;
+                if (node->nodeType() == dom::NodeType::Element) fn(static_cast<dom::Element*>(node));
+                for (dom::Node* c : node->childNodes()) walk(c, fn);
+            };
+        walk(d.document->documentElement(), [&](dom::Element* el) {
+            if (n >= 40) return;
+            const std::string& cls = el->className();
+            bool match = false;
+            for (auto c : kClasses) match = match || hasClassToken(cls, c);
+            if (!match) return;
+            std::string text = el->textContent();
+            if (text.empty() || text.size() > 200 || lowerAscii(text).find(q) == std::string::npos) return;
+            if (std::find(seen.begin(), seen.end(), text) != seen.end()) return;
+            seen.push_back(text);
+            ev::ObjectBuilder o;
+            o.set("panel", d.name);
+            o.set("label", panelLabel);
+            o.set("text", text);
+            arr.push(o.build());
+            ++n;
+        });
+    }
+    return arr.build();
+}
+
+// What a panel shown from a search should bring into view: set by the
+// search, taken (once) by the panel it names.
+std::string& pendingReveal() {
+    static std::string text;
+    return text;
+}
+std::string& pendingRevealPanel() {
+    static std::string panel;
+    return panel;
+}
+ev::Value settingsRevealFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    pendingRevealPanel() = ev::toUtf8(args.empty() ? ev::undefined() : args[0]);
+    pendingReveal() = ev::toUtf8(args.size() > 1 ? args[1] : ev::undefined());
+    return ev::undefined();
+}
+ev::Value settingsTakeRevealFn(ev::Value /*self*/, std::span<const ev::Value> args) {
+    const std::string panel = ev::toUtf8(args.empty() ? ev::undefined() : args[0]);
+    if (pendingReveal().empty() || panel != pendingRevealPanel()) return ev::fromUtf8("");
+    std::string t = std::move(pendingReveal());
+    pendingReveal().clear();
+    pendingRevealPanel().clear();
+    return ev::fromUtf8(t);
 }
 
 // Whether the app's clock follows the viewer's speed (bro.time.followsViewer).
@@ -379,6 +469,9 @@ void installDunderBroApi(ev::Value dunderRoot) {
             .fn<&settingsAppSettings>("appSettings")
             .fn<&settingsAppSettingsGeneration>("appSettingsGeneration")
             .fn<&settingsFollowsViewerSpeed>("followsViewerSpeed")
+            .rawFn("search", 1, &settingsSearchFn)
+            .rawFn("reveal", 2, &settingsRevealFn)
+            .rawFn("takeReveal", 1, &settingsTakeRevealFn)
             .fn<&settingsStickyModifiers>("stickyModifiers")
             .fn<&settingsToggle>("toggle")
             .fn<&settingsIsVisible>("isVisible")
