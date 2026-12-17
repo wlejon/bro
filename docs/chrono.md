@@ -77,9 +77,18 @@ A body in the air with nothing touching the ground falls freely: its vertical
 acceleration is exactly -1 g the whole time, so its height traces a smooth
 downward-curving arc peaking mid-flight. Over a whole stride the average
 vertical acceleration is 0, so the legs, while on the ground, push upward
-enough to make up for the time spent falling: the less of the stride the feet
-are down, the harder each push must be. Planted feet carry the body and do not
-slide.
+enough to make up for the time spent falling: the less of the stride some foot
+is down, the harder the pushes must be. What counts is the time with any foot
+down, not each foot's share: a stride a quarter in the air needs pushes
+averaging only +1/3 g over the other three quarters (0.25 × 1 g = 0.75 × 1/3 g).
+Planted feet carry the body and do not slide.
+
+The hip stands in for the body's centre: whichever feet are down carry it (the
+trunk is one stiff piece, so fores alone lift the hip too). Only the hip must
+fall freely in the air. The trunk can keep turning there, nose up or down at a
+steady rate, so the withers, pitch and head need not trace an arc in a flight.
+"bob" is the part of the hip's rise and fall the rig adds for its gait, so the
+hip following it is expected, not by itself a sign of scripting.
 
 ## The text
 `render` and `describe` give the same facts as text: the share of the take

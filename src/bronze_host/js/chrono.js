@@ -470,7 +470,7 @@
                         lastMark = t;
                         const up = v > hi, yy = up ? top : top + curveH;
                         g.beginPath(); g.moveTo(tX(t) - 5, yy + (up ? 8 : -8)); g.lineTo(tX(t) + 5, yy + (up ? 8 : -8)); g.lineTo(tX(t), yy); g.fill();
-                        text(`${v > 0 ? '+' : ''}${v.toFixed(0)}`, tX(t) + 6, yy + (up ? 9 + 11 * ri : -2 - 11 * ri), { size: 10, colour, bold: true });
+                        text(`${v > 0 ? '+' : ''}${fmt(v)}`, tX(t) + 6, yy + (up ? 9 + 11 * ri : -2 - 11 * ri), { size: 10, colour, bold: true });
                     } else if (onDot(t)) { g.beginPath(); g.arc(tX(t), Y(v), 1.8, 0, 7); g.fill(); }
                 }
             });
