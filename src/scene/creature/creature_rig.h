@@ -125,6 +125,8 @@ private:
     void move(float dt);
     void fitBody(float dt);
     void stepFeet(float dt);
+    /// How high (m) gait `g`, stepped `rate` times a second, carries its body now.
+    float gaitBob(const GaitDef& g, float rate) const;
     /// Where its foot rests, `ahead` m on and turned by `turnAhead`, set `wide` m further out from its middle on its own side.
     Vec3 under(int leg, float ahead, float turnAhead, float wide = 0.0f) const;
     Vec3 footing(int leg, Vec3 to) const;

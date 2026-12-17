@@ -201,7 +201,39 @@ void CreatureRig::stepFeet(float dt) {
         }
         swing(f, li, t, (1.0f - t) * swingDur, swingDur);
     }
-    bob_ = mix(a.bob, b.bob, K) * std::min(1.0f, speed_) * std::cos(4.0f * kPi * round_);
+    // Its body's rise and fall, each gait's of its own, blended as its gaits are.
+    bob_ = std::min(1.0f, speed_) * mix(gaitBob(a, rate), gaitBob(b, rate), K);
+}
+
+float CreatureRig::gaitBob(const GaitDef& g, float rate) const {
+    // Walking, it vaults over its legs, `bob` up and down twice a cycle.
+    // Running (a foot down 50% of the time or less, wholly), its height is what
+    // its legs' pushes make of it: each foot pushes as a half sine over its
+    // stance, the pushes together as strong over a cycle as its weight, and
+    // between them it falls at g, highest in its flight.
+    const float walk = g.bob * std::cos(4.0f * kPi * round_);
+    const float run = std::clamp((0.6f - g.duty) / 0.1f, 0.0f, 1.0f);
+    if (run <= 0.0f || rate < 0.3f || g.phases.size() < feet_.size()) return walk;
+    constexpr int N = 64;
+    float load[N], sum = 0.0f;
+    for (int i = 0; i < N; ++i) {
+        load[i] = 0.0f;
+        for (size_t l = 0; l < feet_.size(); ++l) {
+            const float u = std::fmod(static_cast<float>(i) / N + g.phases[l], 1.0f);
+            if (u < g.duty) load[i] += std::sin(kPi * u / g.duty);
+        }
+        sum += load[i];
+    }
+    if (sum <= 0.0f) return walk;
+    const float mean = sum / N, step = 1.0f / (rate * N);
+    // (Highest, in its flight, at the height it stands: it sinks onto its legs, never stretches them.)
+    float v[N], h[N], vm = 0.0f, hm = -1e9f, vel = 0.0f, y = 0.0f;
+    for (int i = 0; i < N; ++i) { vel += 9.81f * (load[i] / mean - 1.0f) * step; v[i] = vel; vm += vel; }
+    vm /= N;
+    for (int i = 0; i < N; ++i) { y += (v[i] - vm) * step; h[i] = y; hm = std::max(hm, y); }
+    const float at = round_ * N;
+    const int i0 = static_cast<int>(at) % N, i1 = (i0 + 1) % N;
+    return mix(walk, mix(h[i0], h[i1], at - std::floor(at)) - hm, run);
 }
 
 void CreatureRig::fitBody(float dt) {
