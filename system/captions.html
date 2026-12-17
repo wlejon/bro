@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Captions</title>
+<style>
+/* The viewer's captions overlay (engine/captions.h): the app's captions as
+   they play, and marks at the screen's edge toward the loudest sounds. It
+   never takes the pointer (the engine skips it when hit testing). */
+html, body { margin: 0; padding: 0; background: transparent; font-family: system-ui, sans-serif; overflow: hidden; }
+#lines { position: absolute; left: 0; right: 0; text-align: center; }
+.line { display: inline-block; margin: 3px 0; padding: 4px 12px; border-radius: 6px; color: #ffffff; line-height: 1.3; }
+.speaker { font-weight: 600; margin-right: 6px; }
+.sound { font-style: italic; color: #e8e2c8; }
+.dir { display: inline-block; margin-right: 8px; color: #ffd75e; }
+.ind { position: absolute; width: 0; height: 0; }
+.ind .chev { position: absolute; left: -14px; top: -14px; width: 28px; height: 28px; text-align: center;
+             font-size: 22px; line-height: 28px; color: #ffd75e;
+             text-shadow: 0 0 2px #000000, 0 0 2px #000000, 0 0 3px #000000; }
+.ind .lab { position: absolute; left: -60px; top: 14px; width: 120px; text-align: center; }
+.ind .lab span { font-size: 12px; color: #ffffff; background: rgba(0, 0, 0, 0.7); border-radius: 4px; padding: 1px 6px; }
+</style>
+</head>
+<body>
+<div id="inds"></div>
+<div id="lines"></div>
+<script>
+(function() {
+    var linesEl = document.getElementById('lines');
+    var indsEl = document.getElementById('inds');
+    function setting(k) { return bro.settings.get(k); }
+    function on(k) { var v = setting(k); return v === true || v === 'true'; }
+    // A direction as an arrow: ahead is up, behind is down.
+    function arrow(yaw) { return '<span class="dir" style="transform: rotate(' + yaw + 'deg)">\u25B2</span>'; }
+    function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); }
+    var last = '';
+    function draw() {
+        var st = __bro.captions.state();
+        var w = __bro.viewport.width, h = __bro.viewport.height;
+        var size = Math.max(0.5, Math.min(3, Number(setting('captions.size')) || 1));
+        var bg = Math.max(0, Math.min(1, Number(setting('captions.background'))));
+        var showLines = on('captions.show'), sounds = on('captions.sounds'), marks = on('captions.indicators');
+        var top = setting('captions.position') === 'top';
+        var html = '';
+        if (showLines) {
+            st.lines.forEach(function(l) {
+                if (l.sound && !sounds) return;
+                var body = l.sound ? '<span class="sound">[' + esc(l.text) + ']</span>' : esc(l.text);
+                var who = !l.sound && l.speaker ? '<span class="speaker">' + esc(l.speaker) + ':</span>' : '';
+                html += '<div><span class="line" data-id="' + l.id + '" style="font-size: ' + Math.round(22 * size) +
+                        'px; background: rgba(0, 0, 0, ' + bg + ')">' + (l.placed ? arrow(l.yaw) : '') + who + body + '</span></div>';
+            });
+        }
+        var ind = '';
+        if (marks) {
+            var cx = w / 2, cy = h / 2, rx = w / 2 - 40, ry = h / 2 - 40;
+            st.indicators.forEach(function(i) {
+                var a = i.yaw * Math.PI / 180;
+                var x = cx + rx * Math.sin(a), y = cy - ry * Math.cos(a);
+                var o = (0.35 + 0.65 * i.level).toFixed(2);
+                ind += '<div class="ind" style="left: ' + Math.round(x) + 'px; top: ' + Math.round(y) + 'px; opacity: ' + o + '">' +
+                       '<div class="chev" style="transform: rotate(' + i.yaw + 'deg)">\u25B2</div>' +
+                       (i.label ? '<div class="lab"><span>' + esc(i.label) + '</span></div>' : '') + '</div>';
+            });
+        }
+        var key = html + '|' + ind + '|' + top + h + marks;
+        if (key === last) return;
+        last = key;
+        linesEl.innerHTML = html;
+        indsEl.innerHTML = ind;
+        // Clear of the edge marks when they show.
+        var gap = marks ? 84 : 48;
+        linesEl.style.setProperty('top', top ? (gap - 24) + 'px' : 'auto');
+        linesEl.style.setProperty('bottom', top ? 'auto' : gap + 'px');
+    }
+    window.__captionsDraw = draw;
+    setInterval(draw, 50);
+    draw();
+})();
+</script>
+</body>
+</html>

@@ -528,6 +528,9 @@ private:
     std::unique_ptr<broaudio::Engine> audioEngine_;
     std::unique_ptr<AudioTimeline> audioTimeline_;
     std::unique_ptr<WorldAudio> worldAudio_;
+    Captions captions_;
+    bool captionsShown_ = false;
+    void applyCaptionSettings();
     // The device opened on a thread at launch (beginAudioWarmup), taken by the
     // first audioEngine().
     std::future<std::unique_ptr<broaudio::Engine>> audioWarm_;

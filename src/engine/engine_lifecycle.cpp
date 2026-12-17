@@ -407,6 +407,18 @@ void Engine::updatePresentComfort() {
             if (host && host->presenter) host->presenter->setComfort(c.drawing, c.motion);
 }
 
+bool Engine::captionsShown() const { return captionsShown_; }
+
+// The captions overlay shows while captions or sound indicators are on.
+void Engine::applyCaptionSettings() {
+    const bool shown = settings_ && (settings_->getString("captions.show") == "true" ||
+                                     settings_->getString("captions.indicators") == "true");
+    if (shown != captionsShown_) {
+        captionsShown_ = shown;
+        if (systemPanels_) systemPanels_->markDirty();
+    }
+}
+
 bool Engine::reducedMotion() const {
     return settings_ && bro::engine::reducedMotion(*settings_, videoOutputPolicy_);
 }

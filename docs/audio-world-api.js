@@ -488,6 +488,40 @@ const bro_audio = {
    * @returns {{samples: Float32Array, sampleRate: number, channels: number}|null}
    */
   renderReplay(capture, opts) {},
+
+  /**
+   * Caption what the app plays, for a viewer who can't hear it: a line of
+   * speech with its speaker, or a sound described (`sound: true`, "door
+   * slams"). When the viewer turns captions on (Preferences > Audio >
+   * Captions) the engine shows it over the app for its time, by default long
+   * enough to read (1.5 s plus 60 ms a character, at most 8 s); six at most
+   * show, the oldest going first. A line with a world `position` shows the
+   * direction it came from, from the listener (the audio listener's pose),
+   * and with sound indicators on marks that direction at the screen's edge.
+   * Caption whether or not they show: the viewer may turn them on at any
+   * time. Returns the line's id (0 for empty text).
+   * @param {string} text
+   * @param {{speaker?: string, sound?: boolean, position?: number[], duration?: number}} [opts]
+   *   `duration` in ms, on the app's clock.
+   * @returns {number}
+   * @example
+   * bro.audio.caption('Over here!', { speaker: 'Mara', position: mara.position });
+   * bro.audio.caption('glass shatters', { sound: true, position: [4, 1, -2] });
+   */
+  caption(text, opts) {},
+
+  /**
+   * Take a caption down before its time (speech cut off).
+   * @param {number} id  What `caption` returned.
+   */
+  endCaption(id) {},
+
+  /**
+   * Whether the viewer shows captions (`captions.show`): an app with
+   * subtitles of its own can leave them to the engine's. Read-only.
+   * @type {boolean}
+   */
+  captionsWanted: false,
 };
 
 /** @namespace bro */

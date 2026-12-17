@@ -59,6 +59,7 @@ declare namespace bro {
   };
   export const audio: {
     bindWorld: any;
+    caption: any;
     output: any;
     renderReplay: any;
     [key: string]: any;
@@ -2077,12 +2078,14 @@ declare class GpuOccupancyScanner {
   bindScene(...args: any[]): any;
   bindVoxelWorld(...args: any[]): any;
   bindWorld(...args: any[]): any;
+  caption(...args: any[]): any;
   clearSyncTrace(...args: any[]): any;
   clocks(...args: any[]): any;
   createEmitter(...args: any[]): any;
   createGpuOccupancyScanner(...args: any[]): any;
   createGpuStream(...args: any[]): any;
   destroy(...args: any[]): any;
+  endCaption(...args: any[]): any;
   environmentState(...args: any[]): any;
   getSpatialMode(...args: any[]): any;
   materials(...args: any[]): any;

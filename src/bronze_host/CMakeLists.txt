@@ -196,6 +196,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_table_ecs.cpp
     native_audio.cpp
     native_audio_world.cpp
+    native_audio_captions.cpp
     native_audio_gpu.cpp
     native_audio_acoustics.cpp
     native_audio_output.cpp

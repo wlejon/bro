@@ -33,6 +33,12 @@ constexpr std::pair<const char*, const char*> kKeys[] = {
     {"appearance.focusRing.color", ""},
     {"appearance.animationSpeed", "1"},
     {"time.speed", "1"},
+    {"captions.show", "false"},
+    {"captions.sounds", "true"},
+    {"captions.size", "1"},
+    {"captions.background", "0.75"},
+    {"captions.position", "bottom"},
+    {"captions.indicators", "false"},
 };
 
 struct Palette {

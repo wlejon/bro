@@ -210,6 +210,9 @@ void SystemPanels::scanDir(const std::string& baseDir, const std::string& relPat
         } else if (fullRel == "status") {
             doc.tabLabel = "";
             doc.group = "status";
+        } else if (fullRel == "captions") {
+            doc.tabLabel = "";
+            doc.group = "captions";
         } else if (fullRel.rfind("settings/", 0) == 0) {
             doc.group = "settings";
             std::string leaf = stem;
@@ -347,6 +350,7 @@ bool SystemPanels::visible(const SystemDocument& doc) const {
     if (doc.group == "inspector") return engine_.inspector().visible();
     if (doc.group == "splash") return engine_.splash().splashVisible();
     if (doc.group == "status") return engine_.splash().statusVisible();
+    if (doc.group == "captions") return engine_.captionsShown();
     return false;
 }
 
@@ -361,7 +365,8 @@ bool SystemPanels::isHidden(const dom::Document* doc) const {
 bool SystemPanels::anyVisible() const {
     const SplashStatus& splash = engine_.splash();
     return perfVisible_ || settingsVisible_ || engine_.menuBar().visible
-        || engine_.inspector().visible() || splash.splashVisible() || splash.statusVisible();
+        || engine_.inspector().visible() || splash.splashVisible() || splash.statusVisible()
+        || engine_.captionsShown();
 }
 
 void SystemPanels::togglePerf() {

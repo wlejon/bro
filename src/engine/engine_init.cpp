@@ -644,12 +644,14 @@ void Engine::construct(const EngineConfig& config) {
         if (category == "*" || category.rfind("text", 0) == 0 || category.rfind("appearance", 0) == 0)
             applyViewerPrefs();
         if (category == "*" || category == "time") clock_.setViewerScale(viewerSpeed(*settings_));
+        if (category == "*" || category == "captions") applyCaptionSettings();
         // Last, so an observer reads the engine's post-change state.
         if (settingsObserver_) settingsObserver_(category, key);
     });
 
     // (The viewer's video settings as saved, from the first frame.)
     applyVideoSettings();
+    applyCaptionSettings();
 
     resetMenuBarDefaults();
 

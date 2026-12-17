@@ -90,6 +90,16 @@ public:
     void listenerPosition(float out[3]) const noexcept;
     void listenerPose(float pos[3], float fwd[3], float up[3]) const noexcept;
 
+    // What is loudest right now, from the last tick's audibility ranking: up
+    // to eight emitters, where they are, how loud (0 - 1) and what they are
+    // made of. The viewer's sound indicators (engine/captions.h) show these.
+    struct HeardSound {
+        float pos[3] = {0, 0, 0};
+        float level = 0.0f;
+        std::string material;
+    };
+    const std::vector<HeardSound>& heard() const noexcept { return heard_; }
+
     // Emitters. An autoPrune desc returns the autoPrune emitter already made for the same
     // material, clock, shape and half-octave of size whose position lies in the same
     // kContactCellM cell, if there is one, rather than making another.
@@ -220,6 +230,7 @@ private:
     float listenerFwd_[3] = {0, 0, -1};
     float listenerUp_[3] = {0, 1, 0};
     float listenerVel_[3] = {0, 0, 0};
+    std::vector<HeardSound> heard_;
 
     uint32_t nextEmitterId_ = 1;
     std::unordered_map<uint32_t, Emitter> emitters_;

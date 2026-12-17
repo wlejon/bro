@@ -295,6 +295,19 @@ bro.settings.set("appearance.colorScheme", "light");
 | `appearance.focusRing.color` | text | `""` | The ring's colour (empty: the accent) |
 | `appearance.animationSpeed` | number | 1 | How fast pages' CSS transitions and animations run, 0 to 4: their durations and delays are divided by it, and 0 finishes them at once. Script animations (`element.animate`, canvas, 3D) keep their pace; `time.speed` slows an app's own clock |
 
+### Captions (`captions.*`)
+
+What apps caption with `bro.audio.caption` ([audio-world-api.js](audio-world-api.js)), shown by the engine's captions overlay (`system/captions.html`, `engine/captions.h`) over every app. The overlay never takes the pointer.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `captions.show` | bool | false | Show the app's captions: speech with its speaker, sounds in brackets, an arrow toward a placed one. Apps read it as `bro.audio.captionsWanted` |
+| `captions.sounds` | bool | true | Sounds described as well as speech |
+| `captions.size` | number | 1 | Their size, 0.5 - 3 (1: 22 px) |
+| `captions.background` | number | 0.75 | How dark their backing is, 0 - 1 |
+| `captions.position` | text | `"bottom"` | `bottom` or `top` |
+| `captions.indicators` | bool | false | Marks at the screen's edge toward the loudest sounds: every placed sound caption, and the loudest world audio emitters (by the world audio's own audibility ranking, named by material), brighter the louder. Ahead is the top edge |
+
 ### Text and reading (`text.*`)
 
 Every page's text as the viewer reads best (`engine/viewer_style.h`, applied by htmlayout's user style to every computed style, in the app's document, its iframes, other windows and the system panels alike). The page does nothing; `getComputedStyle` and layout show the change.
@@ -536,6 +549,7 @@ Its scripts are `system/lib/video-panel.js` (the shell and Display), `video-qual
 - **Headphones**: paste an AutoEq / Equalizer APO correction; crossfeed, width and swap.
 - **Dynamics**: the last ten seconds of loudness in and out with each stage's gain; night mode with strengths, its amounts and timing, and its law drawn with where the sound is now; the leveller.
 - **Hearing**: per-ear compensation drawn as an audiogram, with strength and how much less loud moments get. A hearing test plays pulsed tones per ear and frequency, rising until you hear them. Each threshold is read against ISO 226's threshold of hearing, and the result is how far each one sits from the best. Balance and mono.
+- **Captions**: the app's captions on or off, sounds described too, their size, backing and place, a sample, and sound indicators (`system/lib/audio-captions.js`).
 - **Output**: how the limiter catches peaks and what it is doing, output gain, levels and loudness, the output's delay, and what this app allows.
 
 A footer holds Bypass for comparing and the resets, which ask first and can be undone. A part the app has turned off shows as off in this app.

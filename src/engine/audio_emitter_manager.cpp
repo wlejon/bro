@@ -718,6 +718,16 @@ void WorldAudio::tick(broaudio::Engine* audio, AudioTimeline& timeline, double s
     std::sort(active.begin(), active.end(), [](const Candidate& a, const Candidate& b) {
         return a.score > b.score;
     });
+    heard_.clear();
+    for (size_t i = 0; i < active.size() && heard_.size() < 8; ++i) {
+        const Emitter& e = emitters_[active[i].id];
+        HeardSound h;
+        for (int k = 0; k < 3; ++k) h.pos[k] = e.pos[k];
+        h.level = 1.0f - std::exp(-2.0f * active[i].score / (e.voiceSlot >= 0 ? 1.25f : 1.0f));
+        if (h.level < 0.05f) break;
+        h.material = materials_.get(e.materialId).name;
+        heard_.push_back(std::move(h));
+    }
 
     // 2. Partition into top `allowedVoices` (voiced) vs virtual/clustered.
     const size_t voiceCut = std::min(active.size(), static_cast<size_t>(std::max(0, allowedVoices)));

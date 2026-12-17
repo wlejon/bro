@@ -259,6 +259,7 @@ void Engine::performAppReload() {
     windowHosts_->destroyAll();
     // The new page declares its own settings again (bro.settings.declare).
     if (settings_) settings_->clearDeclared();
+    captions_.clear();   // and captions its own sounds
     if (displayMode_ == DisplayMode::Headless) {
         if (auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get()))
             drainLayerSurfaceFrees(skia);

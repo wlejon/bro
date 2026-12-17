@@ -5,6 +5,7 @@
 #include "dom/web_animations.h"
 #include "engine/app_loader.h"
 #include "engine/app_permissions.h"
+#include "engine/captions.h"
 #include "engine/device_scale.h"
 #include "engine/engine_clock.h"
 #include "engine/scroll_layers.h"
@@ -466,6 +467,10 @@ public:
     const AudioTimeline* existingAudioTimeline() const { return audioTimeline_.get(); }
     WorldAudio& worldAudio();
     WorldAudio* existingWorldAudio() const { return worldAudio_.get(); }
+    /// The app's captions and the viewer's sound indicators (captions.h).
+    Captions& captions() { return captions_; }
+    /// Whether the viewer shows captions or sound indicators (captions.*).
+    bool captionsShown() const;
     /// Switch or open headless audio on the Null realtime thread with simulated latency (ms)
     /// for real-paced AV-sync tests.
     void configureHeadlessRealtimeAudio(double simulatedLatencyMs);

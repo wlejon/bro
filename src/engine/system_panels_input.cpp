@@ -28,6 +28,7 @@ namespace bro::engine {
 
 dom::Element* Engine::systemHitTest(SystemDocument& doc, float x, float y) {
     if (!doc.document || !doc.document->documentElement()) return nullptr;
+    if (doc.group == "captions") return nullptr;   // shown over the app, never in its way
     auto* root = doc.document->layoutRoot();
     if (!root) return nullptr;
     auto* node = htmlayout::layout::hitTest(root, x, y);

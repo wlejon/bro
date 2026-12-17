@@ -25,6 +25,7 @@ Both scans match panels by relative path (`menu.html`, `settings/video.html`, et
 | Perf HUD | `system/perf.html` | overlay toggle | `system_toggle_perf` action (default `F8`): frame/phase timings plus a "Secondary windows" section (one row per live `bro.window.open` window, hidden when there are none) |
 | Preferences modal | `system/nav.html` + `system/settings/{graphics,audio,input}.html` | `SystemPanels::settingsVisible()` | Ctrl+, (Cmd+, on macOS), the `system_toggle_settings` action, or the `__system.preferences` menu item |
 | Splash screen | `system/splash.html` | `Engine::splash().splashVisible()` | shown automatically at startup if `splash().splashEnabled()`; dismisses itself (see "Background work" below) |
+| Captions | `system/captions.html` | `Engine::captionsShown()` | while `captions.show` or `captions.indicators` is on: the app's captions and the sound indicators, polled from `__bro.captions.state()` every 50 ms. It never takes the pointer: hit testing skips it |
 | Work status | `system/status.html` | `Engine::splash().statusVisible()` | shown by the engine after the splash while the scene's pipelines build; fades out when they are done |
 | DOM inspector | `system/inspector.html` | `Engine::inspector().visible()` | the `__system.inspector` menu item |
 
@@ -181,6 +182,7 @@ The preferences-modal chrome, distinct from `bro.settings.*` (the settings *valu
 
 | Function | Description |
 |---|---|
+| `__bro.captions.state()` | `{generation, lines, indicators}`: the captions showing now (`{id, text, speaker, sound, placed, yaw, pitch, distance}`, past ones dropped; a placed one's direction from the audio listener in degrees, yaw positive to the right) and the sound indicators (`{yaw, pitch, distance, level, label}`: placed sound captions and the loudest world audio emitters, merged within 20 degrees) |
 | `__bro.splash.dismiss()` | Hides the splash panel now. The stock `splash.html` never calls it (the engine hides it 0.45 s after `bro-dismiss`); an app's own splash page may, when its fade ends sooner |
 
 ### `__bro.inspector`
