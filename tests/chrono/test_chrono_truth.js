@@ -70,6 +70,8 @@ assert(X.curves['withers height above standing'] && X.curves['body pitch, nose u
 const tops = good.frames.map((f) => f.top);
 assert(tops.every((p) => p.spine.length === 3 && p.feet.length === 2 && p.spine.every(([, l]) => Math.abs(l) < 1e-6)), `from above, a straight run stays on its line: ${JSON.stringify(tops[1])}`);
 assert(tops[tops.length - 1].spine[0][0] - tops[0].spine[0][0] > 1, 'from above, it goes forward');
+// From behind, a run that neither leans nor sways stays upright over its root.
+assert(good.frames.every((f) => f.back && f.back.spine.every(([c]) => Math.abs(c) < 1e-6)), `from behind, it stays upright: ${JSON.stringify(good.frames[1].back)}`);
 
 const out = chrono.render({ title: 'ground truth', runs: [good, bad] });
 assert(out.width === 1600 && out.height > 1000 && out.data.length === 4 * out.width * out.height, 'an image');

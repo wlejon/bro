@@ -101,6 +101,10 @@
         // from where its back started.
         const hasAbove = rows.every((k) => k.r.frames[0].top && k.r.frames[0].top.spine.length > 1);
         const ABOVE_H = hasAbove ? 340 : 0, AB = { s: 1, a0: 0, l0: 0 };
+        // From behind: a panel at the right of the view from above, at one
+        // true scale for every take (the tallest fits).
+        const BEHIND_W = hasAbove && rows.every((k) => k.r.frames[0].back) ? 300 : 0;
+        const BEHIND_S = BEHIND_W ? Math.min(...rows.map((k) => (ABOVE_H - 34 - 54) / k.bt)) : 1;
         if (hasAbove) {
             let amin = Infinity, amax = -Infinity, lmin = Infinity, lmax = -Infinity;
             for (const k of rows) {
@@ -114,7 +118,7 @@
                 }
                 k.ao = o;
             }
-            AB.s = Math.min((W - 2 * PAD - 120) / Math.max(PERSON, amax - amin), (ABOVE_H - 60) / Math.max(0.5, lmax - lmin));
+            AB.s = Math.min((W - 2 * PAD - 120 - BEHIND_W - 20) / Math.max(PERSON, amax - amin), (ABOVE_H - 60) / Math.max(0.5, lmax - lmin));
             AB.a0 = amin; AB.l0 = (lmin + lmax) / 2;
         }
         const Htot = Math.ceil(titleH + 24 + COMPARE_H + 30 + rows.length * (24 + travelH + 24 + stripRows * stripH + barsH + 24 + pathH + ABOVE_H + rowGap) + 20);
@@ -191,7 +195,40 @@
                 g.beginPath(); s.forEach((p, j) => (j ? g.lineTo(...P(...p)) : g.moveTo(...P(...p)))); g.stroke();
                 g.fillStyle = `rgba(192,57,43,${0.2 + 0.8 * u})`; g.beginPath(); g.arc(...P(...s[s.length - 1]), 3.5, 0, Math.PI * 2); g.fill();
             }
+            if (BEHIND_W) fromBehind(k, inSpan, top, h);
             return top + h;
+        }
+
+        // From behind, as the side view follows it, at true scale (one scale for
+        // every take), to the right of the view from above: its hips, shoulders
+        // and head every 1/30 s, stacked in place, its feet on the ground. A body
+        // that leans tilts the stack; one that sways spreads it side to side.
+        function fromBehind(k, inSpan, top, h) {
+            const x0 = W - PAD - BEHIND_W, cx = x0 + BEHIND_W / 2, base = top + h - 4;
+            const S = BEHIND_S;
+            const P = ([c, hgt]) => [cx - c * S, base - (hgt - k.ground) * S];
+            g.fillStyle = '#fafafa'; g.fillRect(x0, top, BEHIND_W, h);
+            text('from behind (its left on the left):', x0 + 6, top + 14, 12, '#555');
+            text('hips, shoulders, head every 1/30 s', x0 + 6, top + 28, 12, '#555');
+            g.strokeStyle = '#999'; g.lineWidth = 1; line(x0, base, x0 + BEHIND_W, base);
+            g.strokeStyle = 'rgba(40,120,200,0.35)'; g.setLineDash([4, 4]); line(cx, base, cx, top + 34); g.setLineDash([]);
+            text('upright', cx + 4, top + 44, 11, 'rgba(40,120,200,0.8)');
+            const sp = k.r.frames[0].back.spine.length, idx = { hips: 0, shoulders: Math.min(2, sp - 1), head: sp - 1 };
+            const COL = { hips: '#d68910', shoulders: '#2471a3', head: '#c0392b' };
+            let next = k.t0;
+            for (const f of inSpan) {
+                if (f.t < next - 1e-9) continue;
+                next += 1 / 30;
+                const b = f.back.spine;
+                g.strokeStyle = 'rgba(0,0,0,0.12)'; g.lineWidth = 2;
+                g.beginPath(); g.moveTo(...P(b[idx.hips])); g.lineTo(...P(b[idx.shoulders])); g.lineTo(...P(b[idx.head])); g.stroke();
+                for (const [name, i] of Object.entries(idx)) { g.fillStyle = COL[name]; g.beginPath(); g.arc(...P(b[i]), 2.5, 0, Math.PI * 2); g.fill(); }
+                k.legs.forEach((l) => {
+                    if (!downAt(l.foot, f.t)) return;
+                    const [fx] = P(f.back.feet[k.r.feet.indexOf(l.foot)]);
+                    g.fillStyle = l.colour; g.globalAlpha = 0.25; g.fillRect(fx - 3, base - 2, 6, 4); g.globalAlpha = 1;
+                });
+            }
         }
 
         let y = compare(titleH);

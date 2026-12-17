@@ -64,7 +64,7 @@
  * @property {string} name
  * @property {number} [standHeight] - m, the withers' height standing (a dashed line).
  * @property {number} [standHip] - m, the hip's height standing.
- * @property {Array<{t: number, segs: Array<Array<number>>, top?: {spine: Array<Array<number>>, feet: Array<Array<number>>}}>} frames - a stick figure per sample: segments [x0, y0, x1, y1, far] (far 1: drawn faint); `top` (the recorder writes it) is the same moment seen from above, its first chain's bones and its feet as [along, across] (m: along the way it first faced, across it + to its left).
+ * @property {Array<{t: number, segs: Array<Array<number>>, top?: {spine: Array<Array<number>>, feet: Array<Array<number>>}, back?: {spine: Array<Array<number>>, feet: Array<Array<number>>}}>} frames - a stick figure per sample: segments [x0, y0, x1, y1, far] (far 1: drawn faint); `top` (the recorder writes it) is the same moment seen from above, its first chain's bones and its feet as [along, across] (m: along the way it first faced, across it + to its left); `back` is the same moment from behind, as the side view follows it: [across, height] (m: across the way it faces then, + to its left, from its root).
  * @property {Object<string, Array<Array<number>>>} points - tracked points, [t, x, y] per sample; head, withers and hip have their own colours.
  * @property {Array<{name: string, track: Array<Array<number>>, stance: Array<Array<number>>}>} feet - each foot's [t, x, y] track and its stances [t0, t1] (first and last sample down). LF RF LM RM LH RH L R have their own colours.
  * @property {Object<string, ChronoCurve>} curves
@@ -148,9 +148,10 @@ bro.chrono.render = function(trace, opts) {};
  * - when every run has frames seen from above (`top`, as the recorder writes
  *   them): where its back went over the ground, every quarter second, at one
  *   scale for all takes, with prints where its feet stood, so a turn shows as
- *   the line of backs bending. Its hip dots above the travelling strip are
- *   then spaced by distance over the ground, so turning away from the camera
- *   isn't read as slowing.
+ *   the line of backs bending. Beside it, when the frames also hold `back`,
+ *   the take from behind at one true scale for all takes: its hips,
+ *   shoulders and head every 1/30 s stacked over its feet beside an upright
+ *   line, so a lean tilts the stack and a sway spreads it side to side.
  *
  * Each run's first chain must be the spine, hip first with the head at its
  * end, followed by any tail, then one chain per foot in `run.feet` order

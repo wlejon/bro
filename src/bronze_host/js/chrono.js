@@ -273,7 +273,11 @@
                 for (const l of legs) chain(l.chain, l.far);
                 // From above: the first chain's bones (the spine) and each foot.
                 const top = { spine: (chains[0] || []).map(above), feet: legs.map((l) => above(l.chain[l.chain.length - 1])) };
-                run.frames.push({ t, segs, top });
+                // From behind, as the side view follows it: across the way it
+                // faces now (+ = its left, from its root) and height.
+                const behind = (n) => { const m = bone(n); return [(m[12] - view.rx) * view.hz - (m[14] - view.rz) * view.hx, m[13]]; };
+                const back = { spine: (chains[0] || []).map(behind), feet: legs.map((l) => behind(l.chain[l.chain.length - 1])) };
+                run.frames.push({ t, segs, top, back });
                 for (const k of Object.keys(pts)) run.points[k].push([t, ...side(pts[k])]);
                 legs.forEach((l, k) => {
                     run.feet[k].track.push([t, ...side(l.chain[l.chain.length - 1])]);
