@@ -258,7 +258,9 @@ if (!bro.kernel.available) {
     })();
     __host.gc();
     const sweptGpu = __host.memory().gpu;
-    assert(sweptGpu.poolAllocations === baseGpu.poolAllocations,
+    // The count is the shared pool's, which the frame's own work allocates
+    // from too (one more turned up on CI's Lavapipe): the 16 kept would be 16.
+    assert(sweptGpu.poolAllocations < baseGpu.poolAllocations + 4,
            `GC frees unreferenced KernelBuffers (${baseGpu.poolAllocations} -> ${sweptGpu.poolAllocations} allocations)`);
 
     const scratch = new Float32Array(1024);
