@@ -438,10 +438,12 @@
             if (runs.length > 1 && sameCurves(cs)) right.push('identical in every take');
             if (right.length) text(right.join('   ·   '), W - pad, y + 14, { size: 12, bold: right[right.length - 1] === 'identical in every take', align: 'right', colour: '#222' });
             const step = niceStep((hi - lo) / 4);
+            // As many decimals as the step needs, so no two labels read the same.
+            const dp = Math.max(0, Math.ceil(-Math.log10(step) - 1e-9));
             for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
                 g.strokeStyle = Math.abs(v) < step / 1000 ? '#777' : '#ddd'; g.lineWidth = 1;
                 line(tx0, Math.round(Y(v)) + 0.5, tx1, Math.round(Y(v)) + 0.5);
-                text(fmt(v), tx0 - 6, Y(v) + 4, { size: 11, colour: '#555', align: 'right' });
+                text(Math.abs(v) < step / 1000 ? '0' : v.toFixed(dp), tx0 - 6, Y(v) + 4, { size: 11, colour: '#555', align: 'right' });
             }
             if (guide) runs.forEach((r, ri) => {
                 g.strokeStyle = '#000'; g.lineWidth = 2.5; g.setLineDash([6, 3]);
