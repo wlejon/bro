@@ -262,8 +262,13 @@ Value js_kernelFromTensor(Value, std::span<const Value> args) {
             }
         }
     }
+    // A CPU tensor's own memory serves only where kernels run on the CPU: it
+    // has no device address, so a GPU dispatch refuses it ("host-only"); with
+    // a GPU it is staged into a shared buffer like any other copy.
+    ev::Persistent kernelObj(getKernelRoot("bro.kernel.fromTensor"));
+    const bool kernelsOnGpu = ev::toBool(ev::getProperty(kernelObj.get(), "gpu"));
     const bool canZeroCopy = (view.is_vulkan() && view.device_address != 0) ||
-                             (!view.is_gpu() && view.host_ptr != nullptr);
+                             (!kernelsOnGpu && !view.is_gpu() && view.host_ptr != nullptr);
     if (!forceCopy && !hasExplicitResidency && canZeroCopy) {
         auto tkb = std::make_shared<TensorKernelBuffer>(args[0], t, view);
         return brokernel::api::bufferValue(std::move(tkb));
@@ -271,9 +276,8 @@ Value js_kernelFromTensor(Value, std::span<const Value> args) {
 
     const size_t nbytes = t->bytes();
 
-    ev::Persistent kernelObj(getKernelRoot("bro.kernel.fromTensor"));
     if (!hasExplicitResidency) {
-        residency = ev::toBool(ev::getProperty(kernelObj.get(), "gpu")) ? "shared" : "host";
+        residency = kernelsOnGpu ? "shared" : "host";
     }
 
     ev::Persistent createFn(ev::getProperty(kernelObj.get(), "createBuffer"));

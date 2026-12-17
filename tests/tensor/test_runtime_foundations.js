@@ -46,6 +46,9 @@ function near(a, b, tol, msg) {
     const ktIn = K.fromTensor(tIn);
     const ktOut = K.fromTensor(tOut);
     fn.dispatch([N], ktIn, kIn, kOut, ktOut, N);
+    // Zero-copy only over a Vulkan tensor's own memory: a Metal or CPU tensor
+    // is staged (docs/kernel-api.js fromTensor), and written back explicitly.
+    if (!String(tOut.device).startsWith('vulkan')) K.copyToTensor(ktOut, tOut);
 
     const kRes = new Float32Array(N);
     kOut.read(kRes);
