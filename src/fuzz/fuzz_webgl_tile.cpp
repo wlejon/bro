@@ -73,14 +73,15 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
 
 #ifndef BRO_FUZZ_LIBFUZZER
 int main(int argc, char** argv) {
+    using bro::fuzz::lit;
     const std::vector<std::string> seeds = {
-        std::string("\x00#version 300 es\nprecision highp float;\nin vec3 a_pos;\nvoid main(){gl_Position=vec4(a_pos,1.0);}\n", 88),
-        std::string("\x00#extension GL_EXT_spirv_intrinsics : require\n#extension GL_OES_standard_derivatives : enable\nvoid main(){gl_FragColor=vec4(1.0);}\n", 132),
-        std::string("\x01#version 300 es\nin vec2 a_pos;void main(){gl_Position=vec4(a_pos,0.0,1.0);}#version 300 es\nprecision mediump float;out vec4 o;void main(){o=vec4(1.0);}", 149),
-        std::string("\x03BTIL\x01\x00\x01\x00\x02\x00\x00\x00\x02\x00\x00\x00\x01\x00L\x00\x00\x01\x00\x02\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00", 52),
-        std::string("\x04/lib/../../etc/passwd", 22),
-        std::string("\x04/lib/a/b/../../../system/x", 27),
-        std::string("\x02\x03\x02\x23\x07\x00\x00\x01\x00\x00\x00\x00\x00\x10\x00\x00\x00\x00\x00\x00\x00\x04\x00\x3b\x00\x01\x00\x00\x00\x02\x00\x00\x00\x06\x00\x00\x00", 37),
+        lit("\x00#version 300 es\nprecision highp float;\nin vec3 a_pos;\nvoid main(){gl_Position=vec4(a_pos,1.0);}\n"),
+        lit("\x00#extension GL_EXT_spirv_intrinsics : require\n#extension GL_OES_standard_derivatives : enable\nvoid main(){gl_FragColor=vec4(1.0);}\n"),
+        lit("\x01#version 300 es\nin vec2 a_pos;void main(){gl_Position=vec4(a_pos,0.0,1.0);}#version 300 es\nprecision mediump float;out vec4 o;void main(){o=vec4(1.0);}"),
+        lit("\x03" "BTIL\x01\x00\x01\x00\x02\x00\x00\x00\x02\x00\x00\x00\x01\x00L\x00\x00\x01\x00\x02\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"),
+        lit("\x04/lib/../../etc/passwd"),
+        lit("\x04/lib/a/b/../../../system/x"),
+        lit("\x02\x03\x02\x23\x07\x00\x00\x01\x00\x00\x00\x00\x00\x10\x00\x00\x00\x00\x00\x00\x00\x04\x00\x3b\x00\x01\x00\x00\x00\x02\x00\x00\x00\x06\x00\x00\x00"),
     };
     return bro::fuzz::runStandalone("bro_fuzz_webgl_tile", argc, argv, seeds, 2000, 4096);
 }

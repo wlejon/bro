@@ -43,3 +43,13 @@ if(NOT TARGET glslang::glslang OR NOT TARGET glslang::glslang-default-resource-l
     message(FATAL_ERROR "bro: glslang ${BRO_GLSLANG_VERSION} did not define glslang::glslang "
                         "and glslang::glslang-default-resource-limits")
 endif()
+
+# Upstream glslang's #version scanner accumulates digits into signed `int`
+# without overflow checks; exempt third-party glslang from signed-integer-overflow
+# under UBSan so bro_fuzz_webgl_tile doesn't halt on upstream code.
+if(TARGET glslang AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    string(TOUPPER "${BRO_SANITIZE}" _bro_glslang_san)
+    if(_bro_glslang_san STREQUAL "UBSAN" OR _bro_glslang_san STREQUAL "ASAN_UBSAN")
+        target_compile_options(glslang PRIVATE -fno-sanitize=signed-integer-overflow)
+    endif()
+endif()

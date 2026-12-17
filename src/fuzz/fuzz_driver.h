@@ -15,6 +15,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size);
 #ifndef BRO_FUZZ_LIBFUZZER
 namespace bro::fuzz {
 
+template <size_t N>
+inline std::string lit(const char (&s)[N]) {
+    return std::string(s, N - 1);
+}
+
 inline uint64_t nextRand(uint64_t& state) {
     state ^= state >> 12;
     state ^= state << 25;

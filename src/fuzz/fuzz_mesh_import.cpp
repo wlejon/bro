@@ -139,7 +139,7 @@ int main(int argc, char** argv) {
         lit("\x06glTF\x02\x00\x00\x00\x30\x00\x00\x00\x1c\x00\x00\x00JSON"
             "{\"asset\":{\"version\":\"2.0\"}}  "),
         // 7: Draco / FBX header
-        lit("\x07DRACO\x02\x02\x00\x00\x00"),
+        lit("\x07" "DRACO\x02\x02\x00\x00\x00"),
     };
     return bro::fuzz::runStandalone("bro_fuzz_mesh_import", argc, argv, seeds, 3000, 16384);
 }
