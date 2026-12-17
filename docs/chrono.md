@@ -101,9 +101,12 @@ the acceleration never goes below -1 g, feet down or not: below it, for longer
 than a sample, something drags the body down.
 
 The trunk's middle stands in for the body's centre: whichever feet are down
-carry it, hinds and fores alike. The trunk also turns, nose up as the fores
-push and nose down as the hinds do, so its ends rise and fall with the turn
-as well as with the body. A fore's push lifts the middle and the withers but
+carry it, hinds and fores alike. The trunk also turns: the fores' push turns
+it toward nose up and the hinds' toward nose down. A push changes how fast the
+trunk turns, not the angle itself, so the pitch curve bends upward while the
+fores push and downward while the hinds do. Its highs and lows come later,
+often in the next stance. Its ends rise and fall with the turn as well as with
+the body. A fore's push lifts the middle and the withers but
 can leave the hip still or sinking. The hip and withers heights show how each
 end moves; only the middle's acceleration shows what the legs push. Only the
 middle must fall freely in the air. The trunk can keep turning there, nose up
