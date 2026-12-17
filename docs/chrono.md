@@ -53,12 +53,15 @@ identical you see an orange line inside a blue band, and the lane says
 "identical in every take". Each take's flights are shaded behind in its own
 colour (X's in the upper half of the lane, Y's in the lower).
 - withers / hip height above standing (cm): how the body rises and falls.
+  Its mean is the posture the animal runs in, which its kind decides: a
+  horse runs let down several cm, while a hare crouched at rest runs higher.
+  A mean above or below 0 is not by itself a fault. Judge the swing about it.
 - head above withers (cm): the head's own rise and fall on the shoulders.
 - body pitch (deg): the slope of the line hip to withers; positive = nose up.
   0 is level, not the standing pose: an animal standing higher at the hip than
   the withers sits below 0 throughout.
-  The trunk pitches about the hip, so the withers rise and fall with pitch as
-  well as with the body.
+  The trunk may pitch about its middle, so the withers and the hip rise and
+  fall with pitch as well as with the body.
 - rig lanes, two of the parts the rig adds to the body's height: "bob", its
   gait's rise and fall; "dipped", how far it is let down so its standing feet
   reach the ground (shown negative, down). They are not all of it: a posture
