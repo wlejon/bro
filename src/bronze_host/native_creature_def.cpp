@@ -256,6 +256,7 @@ bool readCreatureDef(Value opts, cr::CreatureDef& d, std::string* err) {
     num(opts, "bodyEase", d.bodyEase);
     num(opts, "sink", d.sink);
     num(opts, "dip", d.dip);
+    num(opts, "pitchGyration", d.pitchGyration);
     num(opts, "farDistance", d.farDistance);
     float every = static_cast<float>(d.farEvery);
     if (num(opts, "farEvery", every)) d.farEvery = std::max(1, static_cast<int>(every));

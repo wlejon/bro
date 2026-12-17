@@ -104,6 +104,8 @@ public:
     float cycle() const { return round_; }
     /// m its gait's rise and fall carries its body above its standing height (- below).
     float bob() const { return bob_; }
+    /// radians its gait's pushes pitch it by, nose down + (CreatureDef::pitchGyration).
+    float gaitPitch() const { return gaitPitch_; }
     /// m it is let down by so its standing feet reach.
     float dipped() const { return dipped_; }
     /// Which gait it is in: 0 the first, 1 the second, 0.5 halfway between.
@@ -131,7 +133,9 @@ private:
     void fitBody(float dt);
     void stepFeet(float dt);
     /// How high (m) gait `g`, each foot down `duty` of its cycle, stepped `rate` times a second, carries its body now.
-    float gaitBob(const GaitDef& g, float duty, float rate) const;
+    float gaitBob(const GaitDef& g, float duty, float rate, float* pitch = nullptr) const;
+    /// Its trunk's middle, model space: over the middle of its feet, at the height of its hips and shoulders.
+    Vec3 trunkMiddle() const;
     /// Where its foot rests, `ahead` m on and turned by `turnAhead`, set `wide` m further out from its middle on its own side.
     Vec3 under(int leg, float ahead, float turnAhead, float wide = 0.0f) const;
     Vec3 footing(int leg, Vec3 to) const;
@@ -157,7 +161,7 @@ private:
 
     // Where it is and how it goes.
     float x_ = 0, z_ = 0, high_ = 0, yaw_ = 0, speed_ = 0;
-    float pitch_ = 0, groundRoll_ = 0, bob_ = 0;
+    float pitch_ = 0, groundRoll_ = 0, bob_ = 0, gaitPitch_ = 0;
     float lean_ = 0;  // more pitch, toward the end whose standing feet were past reach
     float planeH_ = 0, planeF_ = 0, planeL_ = 0;  // the ground's plane under it: height, rise forward and to its left
     std::vector<float> footDrop_;                 // per leg, m below that plane a foot may be set down

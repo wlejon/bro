@@ -180,6 +180,7 @@
  * @property {number} [bodyEase=7] - 1/s its height and lean follow the ground.
  * @property {number} [sink=0.012] - m it stands into the ground.
  * @property {number} [dip=0.05] - m at most its body is let down for standing feet past reach.
+ * @property {number} [pitchGyration=0] - running, its trunk's radius of gyration as a share of the span of its feet: each foot's push pitches it about its middle by how far ahead or behind it stands (its fores lift its nose, its hinds its hips), turning on steadily in its flight. 0: its pushes do not pitch it.
  * @property {number} [farDistance=90] - m from the camera past which, standing still, it is posed every `farEvery` steps.
  * @property {number} [farEvery=4]
  */
@@ -255,6 +256,8 @@ class Creature {
   cycle;
   /** @readonly @type {number} m its body is carried above (+) or below its standing height by its gait's rise and fall (`bob`). */
   bob;
+  /** @readonly @type {number} radians its gait's pushes pitch it by, nose down + (`pitchGyration`). */
+  gaitPitch;
   /** @readonly @type {number} m it is let down by so its standing feet reach (at most its `dip`). */
   dipped;
   /** @readonly @type {number} which gait it is in: 0 the first, 1 the second, 1.5 halfway from the second to the third. */

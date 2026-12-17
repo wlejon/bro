@@ -138,8 +138,19 @@ void CreatureRig::setFootRaise(int leg, float m) {
     if (leg >= 0 && leg < static_cast<int>(feet_.size())) feet_[leg].raise = m;
 }
 
+Vec3 CreatureRig::trunkMiddle() const {
+    Vec3 m{0, 0, 0};
+    if (def_.legs.empty()) return m;
+    for (const auto& leg : def_.legs) {
+        m.y += def_.bones[leg.bones.front()].rest.y;
+        m.z += def_.bones[leg.bones.back()].rest.z;
+    }
+    const float n = static_cast<float>(def_.legs.size());
+    return {0.0f, m.y / n, m.z / n};
+}
+
 Quat CreatureRig::bodyTurn() const {
-    return qmul(about(kUp, yaw_), qmul(about(kLeft, pitch_ + lean_ + tilt), about(kFore, groundRoll_ + roll)));
+    return qmul(about(kUp, yaw_), qmul(about(kLeft, pitch_ + lean_ + gaitPitch_ + tilt), about(kFore, groundRoll_ + roll)));
 }
 
 void CreatureRig::step(float dt, const Vec3* eye) {
@@ -170,6 +181,11 @@ void CreatureRig::step(float dt, const Vec3* eye) {
         if (dx * dx + dz * dz > def_.farDistance * def_.farDistance && (++farSkip_ % def_.farEvery) != 0) return;
     }
     nodeAt_ = {x_, high_ + height + bob_ - dipped_, z_};
+    // (Its gait's pitch turns it about its trunk's middle, between its hips and shoulders, not the ground under it.)
+    if (gaitPitch_ != 0.0f) {
+        const Vec3 mid = trunkMiddle(), turned = bromath::qrotate(about(kLeft, gaitPitch_), mid);
+        nodeAt_ = nodeAt_ + bromath::qrotate(about(kUp, yaw_), mid - turned);
+    }
     layerLocals();
     forward(false, 0.0f);
     reachShort_ = 0.0f;

@@ -273,6 +273,7 @@ void installCreatureApi(Value broRoot) {
             .rawProp("pitch", getF([](const cr::CreatureRig& r) { return r.pitch(); }))
             .rawProp("cycle", getF([](const cr::CreatureRig& r) { return r.cycle(); }))
             .rawProp("bob", getF([](const cr::CreatureRig& r) { return r.bob(); }))
+            .rawProp("gaitPitch", getF([](const cr::CreatureRig& r) { return r.gaitPitch(); }))
             .rawProp("dipped", getF([](const cr::CreatureRig& r) { return r.dipped(); }))
             .rawProp("gait", getF([](const cr::CreatureRig& r) { return r.gaitLevel(); }))
             .rawProp("going", getF([](const cr::CreatureRig& r) { return r.going; }),
