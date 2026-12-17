@@ -60,7 +60,10 @@ void CreatureRig::solveLeg(int leg) {
     f.stretch = over - L.slide;  // (less than 0: slack)
     if (over > 0.0f) {
         // Past its reach: the body is let down for it next step, and its root slides toward it now.
-        if (!f.lifted) reachShort_ = std::max(reachShort_, over * f.grounded);
+        // (Running, a foot at the end of its stance, about to lift, does not pull its body down
+        // to it: legs only push, and it is gone a moment later.)
+        const float leaving = smooth(2.0f, 3.0f, speed_) * std::max(smooth(0.85f, 1.0f, f.stanceU), smooth(0.12f, 0.0f, f.stanceU) * (f.stanceU > 0.0f ? 1.0f : 0.0f));
+        if (!f.lifted) reachShort_ = std::max(reachShort_, over * f.grounded * (1.0f - leaving));
         const float slide = std::min(L.slide, over);
         hip = hip + dir * slide;
         at_[B[0]] = hip;

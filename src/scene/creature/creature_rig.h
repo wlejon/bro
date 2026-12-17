@@ -55,6 +55,7 @@ public:
         float grounded = 1.0f, groundedTo = 1.0f;   // 1: set on the ground; 0: posed
         float raise = 0.0f;   // m the app holds it up by
         float stretch = 0.0f; // m past its leg's reach, as last solved
+        float stanceU = 0.0f; // how far through its stance its gait has it, 0..1 (0 out of turn or stopped)
         bool forced = false;  // stepping out of its gait's turn (it was stretched too far)
         bool hold = false;    // set down out of turn: stays till its gait has it down
         float swingT = 0.0f, swingDur = 0.0f;
