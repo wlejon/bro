@@ -57,7 +57,7 @@
  * @property {number} [standHip] - m, the hip's height standing.
  * @property {Array<{t: number, segs: Array<Array<number>>}>} frames - a stick figure per sample: segments [x0, y0, x1, y1, far] (far 1: drawn faint).
  * @property {Object<string, Array<Array<number>>>} points - tracked points, [t, x, y] per sample; head, withers and hip have their own colours.
- * @property {Array<{name: string, track: Array<Array<number>>, stance: Array<Array<number>>}>} feet - each foot's [t, x, y] track and its stances [t0, t1] (first and last sample down). LF RF LH RH have their own colours.
+ * @property {Array<{name: string, track: Array<Array<number>>, stance: Array<Array<number>>}>} feet - each foot's [t, x, y] track and its stances [t0, t1] (first and last sample down). LF RF LM RM LH RH L R have their own colours.
  * @property {Object<string, ChronoCurve>} curves
  */
 

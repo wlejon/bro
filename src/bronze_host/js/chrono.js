@@ -14,7 +14,8 @@
 
     const RUN_COLOURS = ['#1f5fbf', '#e8600c', '#2a9d3a', '#9b3fb5'];
     // Fore feet reds, hind feet greens; left darker, right lighter.
-    const LEG_COLOURS = { LF: '#c0151b', RF: '#f06aa8', LH: '#1d7a2e', RH: '#36c2b4' };
+    // Left dark, right light; fore red, middle amber, hind (and a biped's L/R) green.
+    const LEG_COLOURS = { LF: '#c0151b', RF: '#f06aa8', LM: '#8a5a00', RM: '#f0b429', LH: '#1d7a2e', RH: '#36c2b4', L: '#1d7a2e', R: '#36c2b4' };
     const MORE_LEGS = ['#8a5a00', '#d9a400', '#5a4a9a', '#9a8ad8'];
     const PT_COLOURS = { head: '#222222', withers: '#1f77b4', hip: '#ff7f0e' };
     const AIR = 'in the air: how far from falling freely';

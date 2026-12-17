@@ -20,7 +20,8 @@ apart = fast, bunched = slow or still.
 - trails: black = the head, blue = the withers (shoulders), orange = the hip.
 - dashed lines: the withers' (blue) and hip's (orange) height when standing.
 - feet: fore feet are reds (LF dark red, RF pink), hind feet greens (LH dark
-  green, RH teal). The point tracked is the last bone of the leg (a hoof's or
+  green, RH teal); a six-legged body's middle feet ambers (LM dark, RM light),
+  a two-legged one's greens (L dark, R light). The point tracked is the last bone of the leg (a hoof's or
   paw's joint), so a planted foot sits a centimetre or so above the ground
   line, not on it. A thin line is the foot's path through the air; big dots
   are the samples the rig counts the foot as down. A planted, holding foot is a tight cluster of big
@@ -30,7 +31,7 @@ apart = fast, bunched = slow or still.
   size" (used when comparing animals of different sizes).
 
 ## Footfalls, one per take
-A row per leg (LF, RF, LH, RH): a bar while that foot is on the ground. "slides
+A row per leg (LF, RF, LH, RH, or as the body has them): a bar while that foot is on the ground. "slides
 N cm" on a bar: how far the foot moved along the ground between touchdown and
 lift-off (net distance; a back-and-forth shows as a hook in the side view).
 Grey bands: every foot off the ground (flight). A hairline band, a sample or
