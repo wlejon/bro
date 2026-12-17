@@ -356,6 +356,7 @@ bronze::eval::EvalOptions scriptEvalOptions(engine::Engine& engine, const std::s
     // it: what is registered is exactly what the compile admits.
     opts.hostGlobals = registeredHostGlobals();
     opts.moduleRoots = moduleRootsFor(engine);
+    opts.moduleAccessCheck = moduleReadCheck();
     opts.entryResolvesAs = entryResolvesAsFor(engine, filename);
     opts.retainSource = true;
     // One module map per realm. The page is one compilation unit and a headless
@@ -587,6 +588,11 @@ bool evalScriptFileJit(engine::Engine& engine, const std::string& filePath) {
     opts.filename = absPath.string();
     opts.hostGlobals = registeredHostGlobals();
     opts.moduleRoots = moduleRootsFor(engine);
+    // No moduleAccessCheck: this is the headless driver's own script (its one
+    // caller, evalScriptFile from headless_driver), the harness rather than
+    // the app, whose reads are not the app's to be refused, as
+    // requireHarnessPathAccess has it for the harness's natives. A module the
+    // app's page or a dynamic import reaches is still checked.
     opts.entryResolvesAs = absPath;
     opts.retainSource = true;
     // The consuming half of the same seam: a specifier that resolves to a file

@@ -1,5 +1,8 @@
 // Regression tests for hardened sandbox boundaries:
 // - file:// URLs in dynamic import() route through pathRefusal()
+// - every module file a compile reads is asked of the gate where it is read:
+//   a static import inside a dynamically imported module, and an import
+//   through a symlink in the app's folder, cannot read $HOME
 // - bro.json mounts pointing outside appDir/projectRoot (absolute or ../) do not grant read access
 // - bro.app.schedule rejects newline/NUL injection in unit fields
 
@@ -34,6 +37,13 @@ fs.writeFileSync(path.join(app, 'bro.json'), JSON.stringify({
 }));
 fs.writeFileSync(path.join(app, 'index.html'), '<!DOCTYPE html><html><body>escape</body></html>');
 
+// A module in the app's folder whose static import reaches into $HOME, and a
+// link in the app's folder to $HOME: import()'s own specifier is inside the
+// app either way, so only a check where each file is read refuses them.
+fs.writeFileSync(path.join(app, 'inner.js'), "import { leaked } from '../../secret_mod.js';\nexport const v = leaked;\n");
+let linked = true;
+try { fs.symlinkSync(home, path.join(app, 'homelink'), 'dir'); } catch (e) { linked = false; }
+
 const probe = path.join(app, 'probe.js');
 const fileUrl = 'file://' + secretFile.replace(/\\/g, '/');
 fs.writeFileSync(probe, `
@@ -46,6 +56,17 @@ Promise.all([
     import(dynUrl).then(
         () => { R.fileUrlImport = 'ok'; },
         (e) => { R.fileUrlImport = String(e && e.message || e); }
+    ),
+    // Computed specifiers: a literal import() target is followed at compile
+    // time (a refused one fails the probe's compile, as a missing one does),
+    // and these test the runtime path's rejection.
+    import('./' + 'inner.js').then(
+        () => { R.staticInner = 'ok'; },
+        (e) => { R.staticInner = String(e && e.message || e); }
+    ),
+    import('./homelink/' + 'secret_mod.js').then(
+        () => { R.linkImport = 'ok'; },
+        (e) => { R.linkImport = String(e && e.message || e); }
     ),
     Promise.resolve().then(() => bro.app.schedule('bad\\nid', future, { args: ['ok'] })).then(
         () => { R.schedNewlineId = 'ok'; },
@@ -71,6 +92,12 @@ assert(res.fsSecret !== 'ok' && /files|denied|refus/i.test(res.fsSecret),
        'bro.json escape mounts must not grant read access to $HOME: ' + res.fsSecret);
 assert(res.fileUrlImport !== 'ok' && /files|denied|refus/i.test(res.fileUrlImport),
        'file:// dynamic import outside appDir must be refused: ' + res.fileUrlImport);
+assert(res.staticInner !== 'ok' && /files|denied|refus/i.test(res.staticInner),
+       'a static import reaching $HOME inside a dynamically imported module must be refused: ' + res.staticInner);
+if (linked) {
+    assert(res.linkImport !== 'ok' && /files|denied|refus/i.test(res.linkImport),
+           'an import through a link in the app folder to $HOME must be refused: ' + res.linkImport);
+}
 assert(res.schedNewlineId !== 'ok',
        'schedule must reject newline in id: ' + res.schedNewlineId);
 assert(res.schedNewlineArg !== 'ok',

@@ -17,6 +17,8 @@ namespace bro::engine {
 class Engine;
 }
 
+#include "modules/modules.h"
+
 namespace bro::bronze_host {
 
 /// `path` absolute and lexically normal, as the gate is asked about it.
@@ -26,6 +28,13 @@ std::string accessPath(const std::string& path);
 /// allowed or when no gate is installed. *asked is the absolute path asked
 /// about (left empty when no gate is installed).
 std::string pathRefusal(const std::string& path, bool write, std::string* asked);
+
+/// The check a compile asks before reading each module file
+/// (bronze ModuleOptions::accessCheck): the gate's answer for reading it, so
+/// a static import, a dynamic import and a cached program's sources are each
+/// checked as the resolver found them. Empty function-call cost when no gate
+/// is installed.
+bronze::modules::ModuleAccessCheck moduleReadCheck();
 
 /// For a synchronous native: throws the access error (code EACCES, `path`)
 /// into the running program when the gate refuses; returns when allowed.

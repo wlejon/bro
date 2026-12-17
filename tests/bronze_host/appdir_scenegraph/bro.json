@@ -2,5 +2,6 @@
     "title": "bronze scene graph probe",
     "width": 640,
     "height": 480,
-    "splash": false
+    "splash": false,
+    "permissions": ["files"]
 }

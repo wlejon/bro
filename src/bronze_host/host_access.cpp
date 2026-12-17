@@ -48,6 +48,14 @@ std::string pathRefusal(const std::string& path, bool write, std::string* asked)
     return refused;
 }
 
+bronze::modules::ModuleAccessCheck moduleReadCheck() {
+    return [](const std::filesystem::path& resolved) -> std::string {
+        if (!ev::accessGateActive()) return {};
+        const std::u8string u = resolved.u8string();
+        return pathRefusal(std::string(u.begin(), u.end()), false, nullptr);
+    };
+}
+
 void requirePathAccess(const std::string& path, bool write) {
     std::string asked;
     const std::string refused = pathRefusal(path, write, &asked);

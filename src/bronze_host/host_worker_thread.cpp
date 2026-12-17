@@ -377,6 +377,7 @@ void WorkerInstance::threadFunc() {
                     o.moduleRoots.push_back({prefix, std::filesystem::path(target)});
             }
             o.retainSource = true;
+            o.moduleAccessCheck = moduleReadCheck();
             o.shareAcrossThreads = true;
             o.classicScript = true;  // importScripts' scripts are classic scripts
             applyCodeCacheOptions(o);
@@ -397,6 +398,7 @@ void WorkerInstance::threadFunc() {
     bronze::eval::EvalOptions opts;
     opts.filename = resolvedPath.string();
     opts.entryResolvesAs = resolvedPath;
+    opts.moduleAccessCheck = moduleReadCheck();
     opts.hostGlobals = registeredHostGlobals();
     if (mounts_) {
         for (const auto& [prefix, target] : mounts_->mounts()) {
