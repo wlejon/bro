@@ -74,6 +74,7 @@ const API_GROUPS = [
     ['pointer-api.js', 'Pointer + Touch Events: capture, compat synthesis'],
     ['gamepad-api.js', 'Gamepad API: snapshots, rumble, action bindings'],
     ['time-api.js', 'bro.time: global pause + timescale'],
+    ['locale-api.js', "bro.locale: the viewer's language, region, clock, units; Intl's default"],
     ['abort-api.js', 'AbortController & AbortSignal: cancellation primitives'],
     ['canvas-api.js', 'HTMLCanvasElement & CanvasRenderingContext2D'],
     ['webgl2-api.js', 'WebGL2RenderingContext: 3D hardware-accelerated graphics'],

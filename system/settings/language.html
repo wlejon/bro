@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Language</title>
+<link rel="stylesheet" href="../lib/panel.css">
+<style>
+.page { display: none; overflow-y: auto; padding-right: 8px; }
+.page.on { display: block; }
+.sample { background: #23272c; border-radius: 8px; padding: 10px 14px; margin-top: 6px; max-width: 560px; }
+.sample div { margin: 3px 0; font-size: 14px; }
+.sample .k { display: inline-block; width: 120px; color: #9aa3ad; }
+select {
+    background: #23272c;
+    color: #e4e7eb;
+    border: 1px solid #363b42;
+    border-radius: 6px;
+    padding: 3px 6px;
+    font-family: system-ui, sans-serif;
+    font-size: 13px;
+}
+</style>
+</head>
+<body>
+<div id="panel">
+    <div id="tabs" class="tabs"></div>
+    <div id="pages"></div>
+    <div id="footer"></div>
+</div>
+
+<script src="../lib/panel-runtime.js"></script>
+<script src="../lib/panel-controls.js"></script>
+<script src="../lib/panel-tabs.js"></script>
+<script src="../lib/language-panel.js"></script>
+<script>LanguagePanel.start();</script>
+</body>
+</html>

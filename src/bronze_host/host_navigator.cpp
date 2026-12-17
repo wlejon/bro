@@ -11,6 +11,7 @@
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_web_globals.h"
 #include "engine/engine.h"
+#include "engine/locale_prefs.h"
 #include "platform/clipboard.h"
 #include "platform/system_info.h"
 
@@ -176,9 +177,15 @@ void installNavigatorGlobal() {
     {
         unsigned hc = std::thread::hardware_concurrency();
         nav.set("hardwareConcurrency", ev::fromDouble(hc > 0 ? static_cast<double>(hc) : 1.0));
-        nav.set("languages", hostArrayOf(2, [](size_t i) {
-            return ev::fromUtf8(i == 0 ? "en-US" : "en");
-        }));
+        // The viewer's language and region (engine/locale_prefs.h), read as
+        // they are now: a change fires window's languagechange.
+        nav.accessor("language", [](Value, std::span<const Value>) -> Value {
+            return ev::fromUtf8(engine::viewerLocale()->tag);
+        });
+        nav.accessor("languages", [](Value, std::span<const Value>) -> Value {
+            auto loc = engine::viewerLocale();
+            return hostArrayOf(loc->languages.size(), [&loc](size_t i) { return ev::fromUtf8(loc->languages[i]); });
+        });
         nav.set("onLine", ev::fromBool(true));
         nav.set("cookieEnabled", ev::fromBool(false));
         nav.set("product", ev::fromUtf8("Gecko"));

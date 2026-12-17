@@ -19,6 +19,7 @@
 #include "bronze_host/host_extensions.h"
 #include "bronze_host/host_eye.h"
 #include "bronze_host/host_media.h"
+#include "bronze_host/native_locale.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_natives.h"
 #include "bronze_host/host_permissions.h"
@@ -126,6 +127,10 @@ void installBroRoots(engine::Engine& engine) {
     {
         ev::Persistent media(makeBroMediaValue());
         ev::setProperty(bro->get(), "media", media.get());
+    }
+    {
+        ev::Persistent locale(makeBroLocaleValue());
+        ev::setProperty(bro->get(), "locale", locale.get());
     }
     {
         ev::Persistent eye(makeBroEyeValue(true));

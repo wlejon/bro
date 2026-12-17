@@ -89,7 +89,7 @@ assert((1234567).toLocaleString('en-US') === '1,234,567',
 const d = new Date(2024, 2, 5, 14, 30, 0);   // 5 March 2024, 14:30 local
 assert(d.toLocaleDateString('en-US') === '3/5/2024',
        'en-US writes the month first: ' + d.toLocaleDateString('en-US'));
-assert(d.toLocaleDateString('en-GB') === '5/3/2024',
+assert(d.toLocaleDateString('en-GB') === '05/03/2024',
        'en-GB writes the day first: ' + d.toLocaleDateString('en-GB'));
 assert(d.toLocaleTimeString('en-US').indexOf('2:30') === 0,
        'en-US uses a 12-hour clock: ' + d.toLocaleTimeString('en-US'));

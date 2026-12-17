@@ -335,6 +335,9 @@ public:
     void dispatchWindowFocusChange(bool focused);
     // The viewer's attention.* (background volume, pause in background).
     void applyAttention();
+    // The viewer's locale.* (engine/locale_prefs.h); `announce` fires
+    // window's languagechange when it changed.
+    void applyLocale(bool announce);
 
     // Headless & DOM API
     dom::Document* document() const { return document_.get(); }

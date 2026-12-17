@@ -154,6 +154,10 @@
           "desc": "bro.time: global pause + timescale"
         },
         {
+          "file": "locale-api.js",
+          "desc": "bro.locale: the viewer's language, region, clock, units; Intl's default"
+        },
+        {
           "file": "abort-api.js",
           "desc": "AbortController & AbortSignal: cancellation primitives"
         },

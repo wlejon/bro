@@ -24,6 +24,7 @@ add_library(bro_engine STATIC
     audio_material_stop.cpp
     audio_emitter_manager.cpp
     captions.cpp
+    locale_prefs.cpp
     audio_acoustics.cpp
     audio_acoustics_env.cpp
     audio_dynamics_bridge.cpp

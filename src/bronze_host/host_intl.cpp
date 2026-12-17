@@ -4,10 +4,13 @@
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_builder.h"
 #include "engine/engine.h"
+#include "engine/locale_prefs.h"
+#include "util/locale_data.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <ctime>
 #include <functional>
 #include <iomanip>
 #include <sstream>
@@ -81,22 +84,31 @@ std::string regionOf(const std::string& tag) {
     return "";
 }
 
+// The viewer's locale (engine/locale_prefs.h): a formatter given none formats
+// in it, and in it the viewer's own clock and date order hold.
+std::string defaultLocale() { return engine::viewerLocale()->tag; }
+
+util::LocaleData localeDataFor(const std::string& locale) {
+    auto viewer = engine::viewerLocale();
+    if (locale == viewer->tag) return viewer->data;
+    return util::lookupLocale(locale);
+}
+
 std::string pickLocale(std::span<const Value> a, size_t idx = 0) {
-    if (a.size() <= idx || ev::isUndefined(a[idx]) || ev::isNull(a[idx])) return "en-US";
+    if (a.size() <= idx || ev::isUndefined(a[idx]) || ev::isNull(a[idx])) return defaultLocale();
     const Value& v = a[idx];  // the rooted slot, current across the reads
     if (ev::isString(v)) return canonicalize(ev::toUtf8(v));
     if (ev::isObject(v)) {
         Value lenVal = ev::getProperty(v, "length");
         if (ev::isNumber(lenVal)) {
             uint32_t len = satCast<uint32_t>(ev::toDouble(lenVal));
-            if (len > 0) {
-                Value first = ev::getElement(v, 0);
-                if (ev::isString(first)) return canonicalize(ev::toUtf8(first));
-            }
+            if (len == 0) return defaultLocale();
+            Value first = ev::getElement(v, 0);
+            if (ev::isString(first)) return canonicalize(ev::toUtf8(first));
         }
         return canonicalize(ev::toUtf8(v));
     }
-    return "en-US";
+    return defaultLocale();
 }
 
 // ---------------------------------------------------------------------------
@@ -140,38 +152,6 @@ NumberFormatOptions parseNumberFormatOptions(std::span<const Value> a) {
     }
     if (opt.maxFractionDigits < opt.minFractionDigits) opt.maxFractionDigits = opt.minFractionDigits;
     return opt;
-}
-
-std::string groupStandard(const std::string& digits, const std::string& sep) {
-    if (digits.size() <= 3) return digits;
-    std::string res;
-    size_t rem = digits.size() % 3;
-    if (rem > 0) {
-        res += digits.substr(0, rem);
-        if (rem < digits.size()) res += sep;
-    }
-    for (size_t i = rem; i < digits.size(); i += 3) {
-        if (i > rem) res += sep;
-        res += digits.substr(i, 3);
-    }
-    return res;
-}
-
-std::string groupIndian(const std::string& digits, const std::string& sep) {
-    if (digits.size() <= 3) return digits;
-    std::string last3 = digits.substr(digits.size() - 3);
-    std::string rest = digits.substr(0, digits.size() - 3);
-    std::vector<std::string> pairs;
-    for (long long i = static_cast<long long>(rest.size()); i > 0; i -= 2) {
-        long long st = std::max(0LL, i - 2);
-        pairs.insert(pairs.begin(), rest.substr(static_cast<size_t>(st), static_cast<size_t>(i - st)));
-    }
-    std::string res;
-    for (size_t i = 0; i < pairs.size(); ++i) {
-        if (i > 0) res += sep;
-        res += pairs[i];
-    }
-    return res + sep + last3;
 }
 
 struct FormattedNumber {
@@ -221,18 +201,10 @@ FormattedNumber formatNumberDetails(double num, const NumberFormatOptions& opt) 
         fracPart.push_back('0');
     }
 
-    std::string lang = languageOf(opt.locale);
-    std::string reg = regionOf(opt.locale);
-    std::string groupSep = (lang == "de") ? "." : ",";
-    std::string decSep = (lang == "de") ? "," : ".";
-    bool isIndian = (reg == "IN" || opt.locale == "en-IN");
-
-    std::string formattedInt;
-    if (opt.useGrouping) {
-        formattedInt = isIndian ? groupIndian(intPart, groupSep) : groupStandard(intPart, groupSep);
-    } else {
-        formattedInt = intPart;
-    }
+    const util::LocaleData data = localeDataFor(opt.locale);
+    const std::string groupSep = data.group;
+    const std::string decSep = data.decimal;
+    const std::string formattedInt = opt.useGrouping ? util::groupDigits(intPart, data) : intPart;
 
     if (opt.style == "currency") {
         if (opt.currency == "USD") fn.currencyPrefix = "$";
@@ -475,40 +447,58 @@ Value makeCollatorInstance(const CollatorOptions& opt) {
 
 struct DateTimeOptions {
     std::string locale = "en-US";
-    std::string monthStyle;  // "long", "numeric", etc.
-    std::string dateStyle;
-    std::string timeStyle;
-    bool hasYear = false;
-    bool hasMonth = false;
-    bool hasDay = false;
-    bool hasHour = false;
-    bool hasMinute = false;
-    bool hasSecond = false;
+    util::DateRequest req;
+    // The options as given, for resolvedOptions.
+    std::string dateStyle, timeStyle;
 };
 
-DateTimeOptions parseDateTimeOptions(std::span<const Value> a) {
+// The fields asked for (year, month: 'long', hour12, dateStyle, ...).
+// `defaults` is what toLocaleDateString / toLocaleTimeString / toLocaleString
+// add when none of a kind was asked for.
+DateTimeOptions parseDateTimeOptions(std::span<const Value> a, bool defDate = true, bool defTime = false) {
     DateTimeOptions opt;
     opt.locale = pickLocale(a, 0);
+    util::DateRequest& r = opt.req;
     if (a.size() > 1 && ev::isObject(a[1])) {
         const Value& o = a[1];  // the rooted slot, current across the reads
-        Value v = ev::getProperty(o, "month");
-        if (ev::isString(v)) { opt.monthStyle = ev::toUtf8(v); opt.hasMonth = true; }
-        v = ev::getProperty(o, "year");
-        if (!ev::isUndefined(v)) opt.hasYear = true;
-        v = ev::getProperty(o, "day");
-        if (!ev::isUndefined(v)) opt.hasDay = true;
-        v = ev::getProperty(o, "hour");
-        if (!ev::isUndefined(v)) opt.hasHour = true;
-        v = ev::getProperty(o, "minute");
-        if (!ev::isUndefined(v)) opt.hasMinute = true;
-        v = ev::getProperty(o, "second");
-        if (!ev::isUndefined(v)) opt.hasSecond = true;
+        auto str = [&](const char* k) { Value v = ev::getProperty(o, k); return ev::isString(v) ? ev::toUtf8(v) : std::string(); };
+        const std::string month = str("month"), weekday = str("weekday");
+        if (!month.empty()) { r.month = true; r.monthStyle = month == "long" ? 'l' : (month == "short" || month == "narrow") ? 's' : 'n'; }
+        if (!weekday.empty()) { r.weekday = true; r.weekdayStyle = weekday == "long" ? 'l' : 's'; }
+        r.year = !ev::isUndefined(ev::getProperty(o, "year"));
+        r.day = !ev::isUndefined(ev::getProperty(o, "day"));
+        r.hour = !ev::isUndefined(ev::getProperty(o, "hour"));
+        r.minute = !ev::isUndefined(ev::getProperty(o, "minute"));
+        r.second = !ev::isUndefined(ev::getProperty(o, "second"));
+        Value h12 = ev::getProperty(o, "hour12");
+        if (ev::isBool(h12)) r.hourCycle = ev::toBool(h12) ? 12 : 24;
+        const std::string hc = str("hourCycle");
+        if (r.hourCycle == 0 && !hc.empty()) r.hourCycle = (hc == "h11" || hc == "h12") ? 12 : 24;
+        opt.dateStyle = str("dateStyle");
+        opt.timeStyle = str("timeStyle");
+        if (!opt.dateStyle.empty()) {
+            r.year = r.month = r.day = true;
+            r.monthStyle = opt.dateStyle == "short" ? 'n' : opt.dateStyle == "medium" ? 's' : 'l';
+            r.weekday = opt.dateStyle == "full";
+        }
+        if (!opt.timeStyle.empty()) {
+            r.hour = r.minute = true;
+            r.second = opt.timeStyle != "short";
+        }
+    }
+    const bool anyDate = r.year || r.month || r.day || r.weekday;
+    const bool anyTime = r.hour || r.minute || r.second;
+    if (!anyDate && !anyTime) {
+        if (defDate) r.year = r.month = r.day = true;
+        if (defTime) r.hour = r.minute = r.second = true;
     }
     return opt;
 }
 
-std::string formatDateTimeDetails(Value dateIn, const DateTimeOptions& opt) {
-    int year = 1970, month = 0, day = 1, hours = 0, minutes = 0, seconds = 0;
+// The date's local fields: a Date's own getters, a number as ms since the
+// epoch, or now.
+util::DateFields dateFieldsOf(Value dateIn) {
+    util::DateFields f;
     if (ev::isObject(dateIn)) {
         // Rooted: each getter read and call below allocates.
         const Rooted dateVal(dateIn);
@@ -520,47 +510,34 @@ std::string formatDateTimeDetails(Value dateIn, const DateTimeOptions& opt) {
             }
             return 0;
         };
-        year = callGetter("getFullYear");
-        month = callGetter("getMonth");
-        day = callGetter("getDate");
-        hours = callGetter("getHours");
-        minutes = callGetter("getMinutes");
-        seconds = callGetter("getSeconds");
+        f.year = callGetter("getFullYear");
+        f.month = callGetter("getMonth");
+        f.day = callGetter("getDate");
+        f.weekday = callGetter("getDay");
+        f.hour = callGetter("getHours");
+        f.minute = callGetter("getMinutes");
+        f.second = callGetter("getSeconds");
+        return f;
     }
+    const std::time_t t = ev::isNumber(dateIn) ? static_cast<std::time_t>(std::floor(ev::toDouble(dateIn) / 1000.0)) : std::time(nullptr);
+    std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+    f.year = tm.tm_year + 1900;
+    f.month = tm.tm_mon;
+    f.day = tm.tm_mday;
+    f.weekday = tm.tm_wday;
+    f.hour = tm.tm_hour;
+    f.minute = tm.tm_min;
+    f.second = tm.tm_sec;
+    return f;
+}
 
-    if (opt.monthStyle == "long") {
-        static const char* kMonths[] = {
-            "January", "February", "March", "April", "May", "June",
-            "July", "August", "September", "October", "November", "December"
-        };
-        const char* mName = (month >= 0 && month < 12) ? kMonths[month] : "";
-        return std::string(mName) + " " + std::to_string(day) + ", " + std::to_string(year);
-    }
-
-    std::string lang = languageOf(opt.locale);
-    std::string reg = regionOf(opt.locale);
-
-    // If only time was requested (hour/minute/second without year/month/day):
-    if (opt.hasHour && !opt.hasYear && !opt.hasMonth) {
-        char buf[64];
-        if (lang == "de" || reg == "DE") {
-            snprintf(buf, sizeof(buf), "%02d:%02d:%02d", hours, minutes, seconds);
-        } else {
-            int h12 = hours % 12;
-            if (h12 == 0) h12 = 12;
-            snprintf(buf, sizeof(buf), "%d:%02d:%02d %s", h12, minutes, seconds, hours >= 12 ? "PM" : "AM");
-        }
-        return buf;
-    }
-
-    // Date formatting:
-    if (reg == "GB" || opt.locale == "en-GB") {
-        return std::to_string(day) + "/" + std::to_string(month + 1) + "/" + std::to_string(year);
-    }
-    if (lang == "de" || reg == "DE") {
-        return std::to_string(day) + "." + std::to_string(month + 1) + "." + std::to_string(year);
-    }
-    return std::to_string(month + 1) + "/" + std::to_string(day) + "/" + std::to_string(year);
+std::string formatDateTimeDetails(Value dateIn, const DateTimeOptions& opt) {
+    return util::formatDate(dateFieldsOf(dateIn), opt.req, localeDataFor(opt.locale));
 }
 
 // One `{type, value}` part — the shape every Intl formatToParts answers with.
@@ -616,6 +593,15 @@ Value makeDateTimeFormatInstance(const DateTimeOptions& opt) {
     b.def("resolvedOptions", 0, [opt](Value, std::span<const Value>) {
         ObjectBuilder r;
         r.set("locale", ev::fromUtf8(opt.locale));
+        r.set("calendar", ev::fromUtf8("gregory"));
+        r.set("numberingSystem", ev::fromUtf8("latn"));
+        if (opt.req.hour) {
+            const bool h12 = opt.req.hourCycle == 12 || (opt.req.hourCycle == 0 && localeDataFor(opt.locale).h12);
+            r.set("hourCycle", ev::fromUtf8(h12 ? "h12" : "h23"));
+            r.set("hour12", ev::fromBool(h12));
+        }
+        if (!opt.dateStyle.empty()) r.set("dateStyle", ev::fromUtf8(opt.dateStyle));
+        if (!opt.timeStyle.empty()) r.set("timeStyle", ev::fromUtf8(opt.timeStyle));
         return r.get();
     });
     return b.get();
@@ -876,23 +862,24 @@ void installIntlGlobals() {
             return ev::fromUtf8(formatNumberDetails(n, opt).fullString);
         });
 
-    // Date.prototype.toLocaleDateString & Date.prototype.toLocaleTimeString
+    // Date.prototype.toLocaleString, toLocaleDateString, toLocaleTimeString:
+    // the fields asked for, else the date, the time, or both.
+    ev::setLocaleMethod(ev::LocaleMethod::DateToLocaleString,
+        [](Value thisValue, std::span<const Value> a) {
+            const Rooted date(thisValue);  // the option reads allocate
+            DateTimeOptions opt = parseDateTimeOptions(a, true, true);
+            return ev::fromUtf8(formatDateTimeDetails(date, opt));
+        });
     ev::setLocaleMethod(ev::LocaleMethod::DateToLocaleDateString,
         [](Value thisValue, std::span<const Value> a) {
             const Rooted date(thisValue);  // the option reads allocate
-            DateTimeOptions opt = parseDateTimeOptions(a);
-            opt.hasYear = true;
-            opt.hasMonth = true;
-            opt.hasDay = true;
+            DateTimeOptions opt = parseDateTimeOptions(a, true, false);
             return ev::fromUtf8(formatDateTimeDetails(date, opt));
         });
     ev::setLocaleMethod(ev::LocaleMethod::DateToLocaleTimeString,
         [](Value thisValue, std::span<const Value> a) {
             const Rooted date(thisValue);  // the option reads allocate
-            DateTimeOptions opt = parseDateTimeOptions(a);
-            opt.hasHour = true;
-            opt.hasMinute = true;
-            opt.hasSecond = true;
+            DateTimeOptions opt = parseDateTimeOptions(a, false, true);
             return ev::fromUtf8(formatDateTimeDetails(date, opt));
         });
 

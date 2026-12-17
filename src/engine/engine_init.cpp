@@ -4,6 +4,7 @@
 #include "engine/audio_output.h"
 #include "engine/video_output.h"
 #include "engine/viewer_style.h"
+#include "engine/locale_prefs.h"
 #include "engine/audio_timeline.h"
 #include "engine/audio_emitter_manager.h"
 #include "engine/control.h"
@@ -268,6 +269,7 @@ void Engine::construct(const EngineConfig& config) {
     if (displayMode_ == DisplayMode::Headless) settings_->defineEngineDefaults({{"graphics.comfort.flashes", "off"}});
     videoOutputPolicy_ = config.manifest.videoOutput;
     defineViewerStyleDefaults(*settings_);
+    defineLocaleDefaults(*settings_);
     clock_.setViewerScale(viewerSpeed(*settings_));
     // The Profiles panel's (system/lib/profiles-panel.js): named copies of
     // the profile every app shares, when each is switched to, the one in use.
@@ -646,6 +648,7 @@ void Engine::construct(const EngineConfig& config) {
         if (category == "*" || category == "time") clock_.setViewerScale(viewerSpeed(*settings_));
         if (category == "*" || category == "captions") applyCaptionSettings();
         if (category == "*" || category == "attention") applyAttention();
+        if (category == "*" || category == "locale") applyLocale(true);
         // Last, so an observer reads the engine's post-change state.
         if (settingsObserver_) settingsObserver_(category, key);
     });
@@ -653,6 +656,7 @@ void Engine::construct(const EngineConfig& config) {
     // (The viewer's video settings as saved, from the first frame.)
     applyVideoSettings();
     applyCaptionSettings();
+    applyLocale(false);
 
     resetMenuBarDefaults();
 

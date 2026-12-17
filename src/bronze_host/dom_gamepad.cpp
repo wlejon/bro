@@ -165,7 +165,6 @@ Value makeNavigatorValue() {
 #else
     b.set("platform", ev::fromUtf8("Linux x86_64"));
 #endif
-    b.set("language", ev::fromUtf8("en-US"));
     b.set("maxTouchPoints", ev::fromDouble(0));
     b.def("getGamepads", 0, [](Value, std::span<const Value>) {
         auto* engine = hostEngine();

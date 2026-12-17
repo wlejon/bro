@@ -14,6 +14,7 @@
 #include "engine/frame_presenter.h"
 #include "engine/video_output.h"
 #include "engine/viewer_style.h"
+#include "engine/locale_prefs.h"
 #include "engine/window_host.h"
 #include "engine/layout_pipeline.h"
 #include "engine/scene_audio_sync.h"
@@ -428,6 +429,25 @@ void Engine::applyAttention() {
     clock_.setViewerPaused(!windowFocused_ && pauseInBackground(*settings_));
     if (clock_.halted() != wasHalted && audioEngine_) audioEngine_->setMasterPaused(clock_.halted());
     applyAudioSettings();
+}
+
+// The viewer's language and region (locale_prefs.h): what every page formats
+// in by default. A page hears of a change as window's languagechange.
+void Engine::applyLocale(bool announce) {
+    if (!settings_) return;
+    ViewerLocale next = readViewerLocale(*settings_);
+    auto cur = viewerLocale();
+    const bool changed = next.tag != cur->tag || next.languages != cur->languages ||
+                         next.overrides.hourCycle != cur->overrides.hourCycle ||
+                         next.overrides.dateOrder != cur->overrides.dateOrder ||
+                         next.overrides.firstDay != cur->overrides.firstDay ||
+                         next.imperial != cur->imperial || next.fahrenheit != cur->fahrenheit;
+    setViewerLocale(std::move(next));
+    if (changed && announce) {
+        dom::Event evt("languagechange", false, false);
+        evt.setIsTrusted(true);
+        dispatchWindowEvent(evt);
+    }
 }
 
 bool Engine::reducedMotion() const {

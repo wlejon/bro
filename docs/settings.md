@@ -295,6 +295,21 @@ bro.settings.set("appearance.colorScheme", "light");
 | `appearance.focusRing.color` | text | `""` | The ring's colour (empty: the accent) |
 | `appearance.animationSpeed` | number | 1 | How fast pages' CSS transitions and animations run, 0 to 4: their durations and delays are divided by it, and 0 finishes them at once. Script animations (`element.animate`, canvas, 3D) keep their pace; `time.speed` slows an app's own clock |
 
+### Language and region (`locale.*`)
+
+The locale every page formats in by default, and the viewer's own formats over it (`engine/locale_prefs.h`, data in `util/locale_data.h`). Intl, `toLocale*String` and `navigator.language(s)` use it; apps read it as `bro.locale` ([locale-api.js](locale-api.js)). A change fires window's `languagechange`. The Language panel holds them.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `locale.language` | text | `""` | A BCP 47 tag (`de-DE`), or empty for the OS's first preferred language |
+| `locale.hourCycle` | text | `"auto"` | `auto` (the region's), `12` or `24` |
+| `locale.dateOrder` | text | `"auto"` | `auto`, `dmy`, `mdy` or `ymd`: a numeric date's order, keeping the region's separator |
+| `locale.firstDay` | text | `"auto"` | `auto`, `monday`, `saturday` or `sunday` |
+| `locale.units` | text | `"auto"` | `auto`, `metric` or `imperial` |
+| `locale.temperature` | text | `"auto"` | `auto`, `celsius` or `fahrenheit` |
+
+The clock and date order apply where a page formats in the viewer's locale (none named, or that same tag); a page naming another locale gets its formats as they are.
+
 ### Attention (`attention.*`)
 
 What apps may do to get the viewer's attention, and the app while another window has focus (`engine/viewer_style.h`). The Notifications panel holds them.
@@ -593,7 +608,9 @@ The Notifications panel (`system/lib/notifications-panel.js`) has two tabs:
 - **Notifications**: quiet for an hour, three hours or until turned off, with when it ends; notifications shown with sound, silently or not at all; flashing allowed or never.
 - **In the background**: the volume while another window has focus, and pausing the app until you come back.
 
-The Video, Input, Reading, Appearance, Notifications, Profiles and app panels' tab shell is `system/lib/panel-tabs.js`.
+The Language panel (`system/lib/language-panel.js`) chooses the region (or the system's), the clock, date order, first day of the week, measures and temperature, with a sample of a date, a long date, a time, a number and measures written that way.
+
+The Video, Input, Reading, Appearance, Notifications, Language, Profiles and app panels' tab shell is `system/lib/panel-tabs.js`.
 
 The Profiles panel keeps named copies of the profile every app shares (everything set for All apps), in `profiles.saved`, with the one in use in `profiles.active`:
 - **Profiles**: use one (what it sets is set, the rest of the shared profile goes back to the defaults; an app's own settings stay), update it with the settings as they are, delete it (with undo), or save the settings as a new one. Each can switch in by itself when a gamepad connects or when the window is on a given display (`profiles.rules`), and the one before comes back when that ends. The panel watches for these whether Preferences is open or not, built at startup once there is a rule.
