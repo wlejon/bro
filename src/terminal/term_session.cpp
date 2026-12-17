@@ -429,7 +429,10 @@ void TermSession::threadMain() {
         // element is (a removed <terminal> waits for collection, and each one
         // kept a master and a kqueue: macOS's 511 ran out). terminate() on an
         // exited child signals nothing; outside mu_, as it joins the PTY's
-        // threads, which wake() this one.
+        // threads, which wake() this one. Not on Windows, where terminate()
+        // also ends the child's job, and what it started lives as long as
+        // the session.
+#if !defined(_WIN32)
         if (exited() && !ptyReleased_) {
             ptyReleased_ = true;
             std::shared_ptr<bropty::IPtyProcess> pty;
@@ -439,6 +442,7 @@ void TermSession::threadMain() {
             }
             if (pty) pty->terminate();
         }
+#endif
         const bool activity = fgPoke_.exchange(false, std::memory_order_relaxed) ||
                               bytesParsed_.load(std::memory_order_relaxed) != parsedBefore;
         foregroundAt = pollForeground(Clock::now(), activity);

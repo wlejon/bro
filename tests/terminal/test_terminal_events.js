@@ -13,14 +13,14 @@ const fs = require('fs');
 const CHILD = path.join(path.dirname(process.execPath),
                         process.platform === 'win32' ? 'bro_pty_child.exe' : 'bro_pty_child');
 
-function waitFor(pred, what, ms) {
+function waitFor(pred, what, ms, detail) {
     const end = Date.now() + (ms || 15000);
     while (Date.now() < end) {
         advanceTime(16);
         if (pred()) return true;
         wallSleep(5);
     }
-    assert(pred(), 'timed out waiting for ' + what);
+    assert(pred(), 'timed out waiting for ' + what + (detail ? detail() : ''));
     return false;
 }
 
@@ -126,7 +126,8 @@ if (fs.existsSync(CHILD)) {
     const titles = [];
     c.addEventListener('titlechange', (ev) => titles.push(ev.detail.title));
     c.spawn({ command: CHILD, args: ['print', '\\e]2;From the child\\e\\'] });
-    waitFor(() => titles.includes('From the child'), 'the child\'s title');
+    waitFor(() => titles.includes('From the child'), 'the child\'s title', 0,
+            () => ' (running ' + c.running + ', exit ' + c.exitCode + ', titles ' + JSON.stringify(titles) + ')');
 
     // Read-write: a read is answered from the clipboard by default, by
     // the page when it cancels the event, and refused by denyClipboard.
