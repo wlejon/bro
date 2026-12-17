@@ -207,6 +207,7 @@
  * @property {number} [flat=1] - how wide it is for its height (1 round).
  * @property {number} [up=1] - how far its section reaches above its axis, for its radius.
  * @property {number} [down=1] - and below it: a barrel's belly hangs (down 1.3, up 0.8).
+ * @property {number} [square=0] - its section from round (0) to a box with rounded corners (1): a head's flat sides and brow, a cannon's flattened shank, a hoof's wall.
  * @property {number} [melt] - how softly it runs into the rest (m): small for a bone's edge, large for a belly; unset, the body's.
  * @property {boolean} [cut] - carved out of the rest, as softly as its melt (an eye's socket, a flank's hollow), not added.
  * @property {number} bone - the bone that carries it (unused by a cut).

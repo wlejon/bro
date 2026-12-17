@@ -17,6 +17,7 @@ struct Shape {
     float a[3], d[3], s[3], v[3];   // from a, along it (unit), across it, its up
     float len, ra, rb, bulge;       // bulge: added at its middle, 4t(1-t) of it
     float iflat, iup, idown;        // its section's scales, inverted
+    float pn;                       // its section's norm: 2 round, to 8 a rounded box
     float melt;
     int bone;
     bool cut;
@@ -46,6 +47,7 @@ Shape shapeOf(const FleshPart& p, float melt) {
     h.iflat = 1.0f / (p.flat != 0.0f ? p.flat : 1.0f);
     h.iup = 1.0f / (p.up > 0.0f ? p.up : 1.0f);
     h.idown = 1.0f / (p.down > 0.0f ? p.down : 1.0f);
+    h.pn = 2.0f + 6.0f * std::clamp(p.square, 0.0f, 1.0f);
     h.melt = p.melt > 0.0f ? p.melt : melt;
     h.bone = p.bone;
     h.cut = p.cut;
@@ -61,7 +63,12 @@ inline float partOff(const Shape& h, float x, float y, float z) {
     const float es = (px * h.s[0] + py * h.s[1] + pz * h.s[2]) * h.iflat;
     const float ev = px * h.v[0] + py * h.v[1] + pz * h.v[2];
     const float evs = ev * (ev >= 0.0f ? h.iup : h.idown);
-    return std::sqrt(ed * ed + es * es + evs * evs) - (h.ra + (h.rb - h.ra) * t + h.bulge * 4.0f * t * (1.0f - t));
+    const float r = h.ra + (h.rb - h.ra) * t + h.bulge * 4.0f * t * (1.0f - t);
+    if (h.pn <= 2.01f) return std::sqrt(ed * ed + es * es + evs * evs) - r;
+    // (Square: across its section the p-norm, a superellipse, flat sides with rounded corners.)
+    const float m = std::max(std::fabs(es), std::fabs(evs));
+    const float q = m > 1e-9f ? m * std::pow(std::pow(std::fabs(es) / m, h.pn) + std::pow(std::fabs(evs) / m, h.pn), 1.0f / h.pn) : 0.0f;
+    return std::sqrt(ed * ed + q * q) - r;
 }
 
 // How much a part holds a point: over 1 inside it.
@@ -103,7 +110,8 @@ bool buildFlesh(const std::vector<FleshPart>& given, const FleshOptions& o, Fles
     for (size_t n = 0; n < shapes.size(); ++n) {
         const Shape& h = shapes[n];
         room[n] = 5.0f * h.melt + 2.0f * cell;
-        const float r = std::max({h.ra, h.rb, h.ra + h.bulge, h.rb + h.bulge}) * std::max({1.0f / h.iflat, 1.0f / h.iup, 1.0f / h.idown, 1.0f}) + room[n];
+        // (A square section's corners reach out to √2 of its radius.)
+        const float r = std::max({h.ra, h.rb, h.ra + h.bulge, h.rb + h.bulge}) * std::max({1.0f / h.iflat, 1.0f / h.iup, 1.0f / h.idown, 1.0f}) * (h.pn > 2.01f ? 1.42f : 1.0f) + room[n];
         for (int j = 0; j < 3; ++j) {
             const float e = h.a[j] + h.d[j] * h.len;
             box[n][j] = std::min(h.a[j], e) - r;

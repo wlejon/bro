@@ -3,8 +3,9 @@
 // An animal's body from tapered volumes: each a cone with round ends from a
 // to b (anywhere: a muscle sits off its bone), swelling toward its middle by
 // `mid`, its section `flat` wide for its height and fuller below its axis
-// than above by `down` / `up`; run together where they meet (a soft union of
-// their distance fields, each part as softly as its own `melt`), less what
+// than above by `down` / `up`, from round to square by `square`; run
+// together where they meet (a soft union of their distance fields, each
+// part as softly as its own `melt`), less what
 // the `cut` parts carve out of it (an eye's socket, a flank's hollow), and
 // surfaced as one mesh (a vertex in each grid cell the surface crosses, at
 // the mean of its edge crossings), skinned to the bones whose flesh lies
@@ -28,6 +29,7 @@ struct FleshPart {
     float mid = -1.0f;   // its radius halfway (m), swelling to it (< 0: a straight taper)
     float up = 1.0f;     // how far its section reaches above its axis, for its radius
     float down = 1.0f;   // and below it
+    float square = 0.0f; // its section from round (0) to a box with rounded corners (1): a head's flat sides, a cannon, a hoof
     float melt = 0.0f;   // how softly it runs into the rest (m; 0: the body's melt)
     bool cut = false;    // carved out of the rest, not added to it
     int bone = 0;

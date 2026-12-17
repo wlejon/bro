@@ -186,6 +186,7 @@ Value fleshFn(Value, std::span<const Value> a) {
         f("mid", part.mid);
         f("up", part.up);
         f("down", part.down);
+        f("square", part.square);
         f("melt", part.melt);
         part.cut = ev::toBool(ev::getProperty(p, "cut"));
         float bone = 0.0f;
