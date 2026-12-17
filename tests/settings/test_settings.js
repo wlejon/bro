@@ -152,4 +152,19 @@ assert(Array.isArray(modes), 'getDisplayModes returns array');
 // =========================================================================
 // Cleanup - reset to defaults
 // =========================================================================
+// Numbers keep their value through the settings layers: an integer setting of
+// a million stays a million (it was written "1e+06" and read back as 1), a
+// value with more than six significant digits keeps them, and a float setting
+// out of float's range is refused rather than converted (undefined behaviour).
+bro.settings.set('graphics.width', 1000000);
+assert(bro.settings.get('graphics.width') === 1000000, 'a million survives as an integer setting, got ' + bro.settings.get('graphics.width'));
+bro.settings.set('audio.outputLatencyOffsetMs', 1234567.5);
+assert(bro.settings.get('audio.outputLatencyOffsetMs') === 1234567.5, 'seven significant digits survive, got ' + bro.settings.get('audio.outputLatencyOffsetMs'));
+bro.settings.set('input.scrollSpeed', 2);
+bro.settings.set('input.scrollSpeed', 1e39);
+assert(Number.isFinite(bro.settings.get('input.scrollSpeed')), 'an out-of-range float setting is refused, got ' + bro.settings.get('input.scrollSpeed'));
+bro.settings.reset('graphics.width');
+bro.settings.reset('audio.outputLatencyOffsetMs');
+bro.settings.reset('input.scrollSpeed');
+
 bro.settings.reset();

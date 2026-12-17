@@ -9,7 +9,9 @@
 #include <charconv>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
+#include <limits>
 #include <fstream>
 #include <sstream>
 #include <system_error>
@@ -24,6 +26,7 @@
 #endif
 
 namespace bro::engine {
+
 
 // ---------------------------------------------------------------------------
 // JSON persistence helpers
@@ -333,31 +336,25 @@ std::string Settings::valueString(const SettingsData& d, const std::string& key)
     if (key == "graphics.vsync") return g.vsync ? "true" : "false";
     if (key == "graphics.resizable") return g.resizable ? "true" : "false";
     if (key == "graphics.maxFps") {
-        char buf[64]; snprintf(buf, sizeof(buf), "%g", g.maxFps);
-        return buf;
+        return numberText(g.maxFps);
     }
 
     if (key == "audio.masterVolume") {
-        char buf[64]; snprintf(buf, sizeof(buf), "%g", static_cast<double>(a.masterVolume));
-        return buf;
+        return numberText(static_cast<double>(a.masterVolume));
     }
     if (key == "audio.muted") return a.muted ? "true" : "false";
     if (key == "audio.outputLatencyOffsetMs") {
-        char buf[64]; snprintf(buf, sizeof(buf), "%g", a.outputLatencyOffsetMs);
-        return buf;
+        return numberText(a.outputLatencyOffsetMs);
     }
 
     if (key == "input.scrollSpeed") {
-        char buf[64]; snprintf(buf, sizeof(buf), "%g", static_cast<double>(i.scrollSpeed));
-        return buf;
+        return numberText(static_cast<double>(i.scrollSpeed));
     }
     if (key == "input.doubleClickThresholdMs") {
-        char buf[64]; snprintf(buf, sizeof(buf), "%g", i.doubleClickThresholdMs);
-        return buf;
+        return numberText(i.doubleClickThresholdMs);
     }
     if (key == "input.doubleClickDistancePx") {
-        char buf[64]; snprintf(buf, sizeof(buf), "%g", static_cast<double>(i.doubleClickDistancePx));
-        return buf;
+        return numberText(static_cast<double>(i.doubleClickDistancePx));
     }
 
     if (key == "appearance.colorScheme") return d.appearance.colorScheme;
@@ -696,11 +693,17 @@ void Settings::rebuildKeyToAction() {
 void Settings::applyToLayer(SettingsData& data, std::set<std::string>& presence,
                             const std::string& key, const std::string& value) {
     auto parseInt = [&](int& out) -> bool {
+        // Read as a number, so an integer written in exponent form ("1e+06",
+        // as older settings files have it) is the integer, then truncated as
+        // stoi would and held to int's range.
         try {
             size_t end = 0;
-            int v = std::stoi(value, &end);
-            if (end == 0) return false;
-            out = v;
+            const double v = std::stod(value, &end);
+            if (end == 0 || !std::isfinite(v) || v < -2147483648.0 || v >= 2147483648.0) {
+                LOG_WARN("settings: ignoring invalid integer '%s' for '%s'", value.c_str(), key.c_str());
+                return false;
+            }
+            out = static_cast<int>(std::trunc(v));
             return true;
         } catch (...) {
             LOG_WARN("settings: ignoring invalid integer '%s' for '%s'", value.c_str(), key.c_str());
@@ -722,6 +725,11 @@ void Settings::applyToLayer(SettingsData& data, std::set<std::string>& presence,
     auto parseFloat = [&](float& out) -> bool {
         double v = 0.0;
         if (!parseDouble(v)) return false;
+        // Converting a double outside float's range is undefined ("1e39").
+        if (std::fabs(v) > static_cast<double>(std::numeric_limits<float>::max())) {
+            LOG_WARN("settings: ignoring out-of-range number '%s' for '%s'", value.c_str(), key.c_str());
+            return false;
+        }
         out = static_cast<float>(v);
         return true;
     };
