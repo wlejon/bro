@@ -17,6 +17,7 @@
 #include "dom/document.h"
 #include "layout/el_terminal.h"
 #include "platform/event_loop.h"
+#include "render/vulkan_presenter.h"
 #include "util/main_loop_wake.h"
 #include "util/time.h"
 
@@ -72,6 +73,7 @@ bool Engine::windowIdle() const {
         layoutPipeline_->promotedActive() || layoutPipeline_->baseAnimated())
         return false;
     if (!framePresenter_ || !framePresenter_->isRasterIdle()) return false;
+    if (vulkanPresenter_ && vulkanPresenter_->flashSettling()) return false;  // presents still owed
     if (wheelResidualY_ != 0.0f) return false;
     if (inputRegionStale_) return false;  // a click-through region still to catch up
     if (control_ && control_->hasTickers()) return false;  // input timelines, recordings

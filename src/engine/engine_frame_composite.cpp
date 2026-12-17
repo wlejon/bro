@@ -440,6 +440,9 @@ bool Engine::presentDirectScanout() {
 
 bool Engine::holdUnchangedFrame() {
     if (!composite_->unchanged()) return false;
+    // Flash reduction still letting the frame's light up: presented again,
+    // it comes up to what was drawn (held, it would stay dimmed).
+    if (vulkanPresenter_ && vulkanPresenter_->flashSettling()) return false;
     if (displayMode_ == DisplayMode::Drm) {
 #ifdef __linux__
         auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
@@ -481,6 +484,7 @@ bool Engine::presentCurrentFrame(bool mayHold) {
         return false;
     }
     FrameComposite& fc = *composite_;
+    if (vulkanPresenter_ && !fc.unchanged()) vulkanPresenter_->flashOwe();
     fc.invalidatePresented();
     if (presentDirectScanout()) {
         fc.drop();

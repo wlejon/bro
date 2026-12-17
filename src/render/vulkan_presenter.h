@@ -211,6 +211,13 @@ public:
     /// the page, the scenes, the panels); a neutral one costs nothing.
     void setPicture(const PictureAdjust& p) { picture_ = p; }
     const PictureAdjust& picture() const { return picture_; }
+    /// Flash reduction lets a brighter frame up only over presents. Each
+    /// measure is read back (without waiting) and flashSettling() is true
+    /// while the last one read showed the frame still dimmed, or a frame
+    /// that changed (flashOwe) has not been read yet: the engine presents an
+    /// unchanged frame again rather than holding it, else it stays dimmed.
+    void flashOwe() { flashOwed_ = flashSerial_ + 1; }
+    bool flashSettling();
     /// This frame's 3D state for the picture's motion comfort: whether a
     /// scene draws, and how hard its camera moves (0 - 1).
     void setComfort(bool scene3d, float motion) { comfortScene_ = scene3d; comfortMotion_ = motion; }
@@ -427,6 +434,21 @@ private:
     int flashIndex_ = 0;
     bool flashPrimed_ = false;
     double flashLastMs_ = 0.0;
+    // The measures read back (flashSettling): a slot of 4 halves for each
+    // state, the submission that wrote it, and which measure it was.
+    VkBuffer flashReadBuffer_ = VK_NULL_HANDLE;
+    VkDeviceMemory flashReadMemory_ = VK_NULL_HANDLE;
+    VkDeviceSize flashReadOffset_ = 0;
+    uint64_t flashReadAllocId_ = 0;
+    void* flashReadMapped_ = nullptr;
+    uint64_t flashReadTicket_[2] = {0, 0};
+    uint64_t flashReadSerial_[2] = {0, 0};
+    uint64_t flashSerial_ = 0;   // measures recorded
+    uint64_t flashOwed_ = 0;     // the first measure that shows the changed frame
+    uint64_t flashSeen_ = 0;     // the newest measure read
+    bool flashDimmed_ = false;   // that measure's frame was still dimmed
+    int flashPendingSlot_ = -1;  // the slot this frame's measure was copied to
+    void submittedFlash(uint64_t ticket);
     VkPipelineLayout flashPipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline flashPipeline_ = VK_NULL_HANDLE;
     bool flashPipelineTried_ = false;

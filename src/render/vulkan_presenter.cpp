@@ -515,6 +515,7 @@ bool VulkanPresenter::presentToSwapchain(const PresentFrame& frame) {
         cmd, {{swapchain_->acquireSemaphore(), kAcquireStages, 0}},
         {{swapchain_->presentSemaphore(imageIndex), 0}});
     submittedTiming(ticket);
+    submittedFlash(ticket);
     if (ticket == 0) {
         swapchain_->abandonAcquire(0);
         if (capture) {
@@ -582,6 +583,7 @@ bool VulkanPresenter::presentOffscreen(const PresentFrame& frame) {
 
     const uint64_t ticket = frames.submit(cmd);
     submittedTiming(ticket);
+    submittedFlash(ticket);
     if (ticket == 0 || !recorded) return false;
     readbackTicket_ = ticket;
     return true;
