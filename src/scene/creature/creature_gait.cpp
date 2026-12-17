@@ -262,8 +262,9 @@ float CreatureRig::gaitBob(const GaitDef& g, float duty, float rate, float* pitc
             before = before || downAt(m, touch - 0.01f);
             after = after || downAt(m, lift + 0.01f);
         }
-        // (One that does both, a trotter's, braking its landing first.)
-        skew[l] = !before ? kEarly : !after ? -kEarly : 0.0f;
+        // (One that does both, a trotter's, braking its landing a little, half as much, so as to
+        // push on through to its lifting.)
+        skew[l] = !before && !after ? 0.5f * kEarly : !before ? kEarly : !after ? -kEarly : 0.0f;
     }
     // (Each foot's term as if it bore an even share; it bears footShare of its weight, its push
     // and its share of its fall both that much, so its term scales by it.)
