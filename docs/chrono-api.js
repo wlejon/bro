@@ -127,7 +127,8 @@ bro.chrono.render = function(trace, opts) {};
  *
  * At the top, every take side by side at one scale, large: its body at its
  * highest in the stride (blue) and its lowest (red), so how much each rises
- * and falls compares across takes at a glance.
+ * and falls compares across takes at a glance; beside each, how far a person
+ * jogging rises and falls, at the same size, as a reference.
  *
  * Per take, top to bottom:
  * - as it travels: the body where it really was every 1/15 s, over the same

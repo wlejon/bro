@@ -97,6 +97,8 @@
         const travelH = Math.max(PERSON + 0.1, bodyTop) * TS + 40;
         const titleH = 56, rowGap = 40, barsH = 22 + Math.max(...rows.map((k) => k.legs.length)) * 16 + 26;
         const COMPARE_H = 300;
+        // A person jogging rises and falls about this much (m) each step.
+        const JOG = 0.09;
         // From above (runs recorded with it): one scale for every take, each
         // from where its back started.
         const hasAbove = rows.every((k) => k.r.frames[0].top && k.r.frames[0].top.spine.length > 1);
@@ -264,6 +266,15 @@
                 drawBody(lo, P, k, 'rgba(192,57,43,0.35)', 'rgba(192,57,43,0.12)', CS, false);
                 drawBody(hi, P, k, 'rgba(36,113,163,0.35)', 'rgba(36,113,163,0.12)', CS, false);
                 text(k.r.name, PAD + cw * i + 8, y + 14, 15, '#222', true);
+                // How far a person jogging rises and falls, at the same size,
+                // level with its back: a reference for how much is a lot.
+                const jx = PAD + cw * i + 14, jh = JOG * CS;
+                g.lineWidth = 3;
+                g.strokeStyle = 'rgba(36,113,163,0.8)'; line(jx, sy - jh / 2, jx + 26, sy - jh / 2);
+                g.strokeStyle = 'rgba(192,57,43,0.8)'; line(jx, sy + jh / 2, jx + 26, sy + jh / 2);
+                g.strokeStyle = '#777'; g.lineWidth = 1; line(jx + 13, sy - jh / 2, jx + 13, sy + jh / 2);
+                text('a person jogging', jx, sy + jh / 2 + 14, 11, '#777');
+                text('rises and falls this much', jx, sy + jh / 2 + 27, 11, '#777');
             }
             return y + COMPARE_H + 30;
         }

@@ -19,11 +19,12 @@ Read from images alone, fresh readers:
   one;
 - called two copies of the same take identical.
 
-Some things read only as a comparison between takes. Readers rank how much
-bodies rise and fall (×0.5 against ×1 against ×2) and which take strides
-quicker, but their words for one take alone run mild: a horse whose trunk
-rises and falls 12 cm was called "modest". So draw a take beside another
-before reading those, and never take one adjective as a verdict.
+Readers rank how much bodies rise and fall across takes (×0.5 against ×1
+against ×2). For one take alone they read it against the jogging person
+drawn beside it: a leopard's 1.3 cm as "less than a jogging person", a
+horse's 12 cm as "one and a half to two times", and 24 cm as "about twice".
+Without that reference their words ran mild ("barely moves" for 12 cm).
+Stride rate reads only as a comparison between takes.
 
 A reader describes the take it is given. Record several strides, and check
 that the take is steady, before reading it as an animal's gait: a short take
