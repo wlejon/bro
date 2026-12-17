@@ -67,7 +67,8 @@ colour (X's in the upper half of the lane, Y's in the lower).
 - hip vertical acceleration (g): from the hip's height by finite differences
   between samples. Positive = being pushed up, negative = pulled down. Black
   dashes at -1 g during each take's flights. The lane is scaled to most of the
-  values; a spike beyond it is a triangle at the edge with its value.
+  values; a spike beyond it is a triangle at the edge, at the spike's peak,
+  labelled with the peak's value in its take's colour.
   One-sample spikes mean the height has a kink (a sudden change of speed),
   which the eye sees as a pop when it is big: what the eye sees is the change
   of speed, the spike's height times its width. A sample is about 4 ms, so a

@@ -457,6 +457,7 @@
                 for (const [a, b] of flights[ri]) line(tX(a), Y(guide.value), tX(b), Y(guide.value));
                 g.setLineDash([]);
             });
+            const marks = [];
             runs.forEach((r, ri) => {
                 const c = r.curves[name]; if (!c) return;
                 const colour = RUN_COLOURS[ri % 4], wide = ri === 0 && runs.length > 1;
@@ -469,22 +470,29 @@
                 }
                 g.stroke();
                 g.fillStyle = colour;
-                let lastMark = -1;
+                // A run of clipped samples (one side, gaps under 20 ms) is one mark,
+                // at its extreme and labelled with it.
+                let ex = null;
                 for (const [t, v] of c.values) {
                     if (!Number.isFinite(v)) continue;
                     if (v > hi || v < lo) {
-                        if (t - lastMark < 0.02) continue;
-                        lastMark = t;
-                        const up = v > hi, yy = up ? top : top + curveH;
-                        g.beginPath(); g.moveTo(tX(t) - 5, yy + (up ? 8 : -8)); g.lineTo(tX(t) + 5, yy + (up ? 8 : -8)); g.lineTo(tX(t), yy); g.fill();
-                        // On a white patch, clear of the triangle, so its sign reads.
-                        const label = `${v > 0 ? '+' : '−'}${fmt(Math.abs(v))}`, ly = yy + (up ? 9 + 11 * ri : -2 - 11 * ri);
-                        g.font = 'bold 10px sans-serif';
-                        g.fillStyle = 'rgba(255,255,255,0.85)'; g.fillRect(tX(t) + 7, ly - 9, g.measureText(label).width + 3, 11);
-                        text(label, tX(t) + 8, ly, { size: 10, colour, bold: true });
+                        const up = v > hi;
+                        if (ex && ex.up === up && t - ex.last < 0.02) { ex.last = t; if (up ? v > ex.v : v < ex.v) { ex.t = t; ex.v = v; } }
+                        else { ex = { up, t, v, last: t, ri, colour }; marks.push(ex); }
                     } else if (onDot(t)) { g.beginPath(); g.arc(tX(t), Y(v), 1.8, 0, 7); g.fill(); }
                 }
             });
+            // Drawn after every take's curve, so no curve covers a label.
+            for (const { up, t, v, ri, colour } of marks) {
+                const yy = up ? top : top + curveH;
+                g.fillStyle = colour;
+                g.beginPath(); g.moveTo(tX(t) - 5, yy + (up ? 8 : -8)); g.lineTo(tX(t) + 5, yy + (up ? 8 : -8)); g.lineTo(tX(t), yy); g.fill();
+                // On a white patch, clear of the triangle, so its sign reads.
+                const label = `${v > 0 ? '+' : '−'}${fmt(Math.abs(v))}`, ly = yy + (up ? 9 + 11 * ri : -2 - 11 * ri);
+                g.font = 'bold 10px sans-serif';
+                g.fillStyle = 'rgba(255,255,255,0.9)'; g.fillRect(tX(t) + 7, ly - 9, g.measureText(label).width + 3, 11);
+                text(label, tX(t) + 8, ly, { size: 10, colour, bold: true });
+            }
             y = top + curveH + 10;
         }
         g.strokeStyle = '#000'; g.lineWidth = 1; line(tx0, y, tx1, y);
