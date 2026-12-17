@@ -173,6 +173,7 @@ void CreatureRig::stepFeet(float dt) {
         const int li = static_cast<int>(l);
         const float u = std::fmod(round_ + phases[l], 1.0f);
         f.stanceU = rate > 0.0f && u < duty ? u / duty : 0.0f;
+        f.stanceDur = rate > 0.0f ? duty / rate : 0.0f;
         // Stretched past reach (left behind as it slowed or turned): it steps now, out of turn.
         // (Only while as many stand as its legs need: a biped never lifts both;
         // one stretched far, as it bolts, goes while any other stands.)
