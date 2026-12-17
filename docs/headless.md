@@ -1,4 +1,3 @@
-| `revealedPaths([{ clear }])` | The paths `bro.app.revealPath` was asked to show, oldest first; headless opens no file browser. `{ clear: true }` also forgets them. |
 # bro-headless
 
 Headless mode for bro runs the full engine pipeline (GPU rendering, real fonts, WebGL) without a visible window. Driven entirely by JavaScript: write test scripts, automate screenshots, and manipulate the DOM using the same language your apps are written in.
@@ -144,6 +143,7 @@ gamepad/`"action"` stream on the main window (see
 | `lastDownload()` | Absolute path of the file the most recent `<a download>` click saved, or `null` if none has. Lets a test assert on an app's export without knowing the user's Downloads folder. See docs/file-api.js. |
 | `__host.setPower({state, percent})` / `__host.setPower(null)` | A battery for the engine instead of the machine's (`state`: `battery`, `charging`, `charged` or `mains`), so the battery saver (docs/settings.md, Power) turns on and off as it would; null gives the machine's back |
 | `__host.audioMasterGain()` | The audio output's master gain as the engine set it (volume, mute, the background volume) |
+| `revealedPaths([{ clear }])` | The paths `bro.app.revealPath` was asked to show, oldest first; headless opens no file browser. `{ clear: true }` also forgets them. |
 | `requestClose()` | What a click on the window's close button asks: fires the cancelable `beforeunload` at the window and returns whether the page let it close (false when a listener called `preventDefault()`). Headless never closes on it. See docs/window-api.js. |
 | `setDialogAnswer(accept)` | What `alert`/`confirm`/`prompt` do with no user to ask. Headless never blocks on them: the message is logged and the call returns at once, accepting by default (`confirm` → `true`, `prompt` → its default value). Pass `false` to take the cancel branch instead (`confirm` → `false`, `prompt` → `null`) until set back. See docs/dialogs-api.js. Once called, it also answers bro's permission prompts (Allow / Deny); until it is, a permission prompt is refused and nothing is kept (docs/apps.md, Permissions). A shell serving the run's profile (another bro-headless under the same `BRO_APP_HOME`, `--grant permissions`, subscribed to `bro.permissions.on('request')`) is asked first and answers instead, waiting as a dialog would (tests/permissions/test_permissions_prompts.js). Only under a scratch profile: a headless run on the user's own profile never asks the desktop's shell. |
 | `resize(w, h)` | Resize the virtual viewport. Each side is clamped to [1, 16384], the largest image a Vulkan device must support. |
@@ -256,7 +256,7 @@ checking what other apps paste. See [clipboard-api.js](clipboard-api.js).
 
 ### Settings
 
-The `bro.settings` API is available in headless mode for reading and writing persistent engine settings (graphics, audio, input, action bindings). See [settings.md](settings.md) for the full API reference.
+The `bro.settings` API is available in headless mode for reading and writing persistent engine settings (graphics, audio, input, action bindings). See [settings.md](settings.md) for the full API reference. A run keeps settings of its own, deleted at exit, so a test never touches the user's. With `BRO_SETTINGS_FILE=<path>` the app's settings are kept in that file instead and stay after exit, for a test of what one run leaves the next (tests/settings/test_window_prefs.js).
 
 ### Window management, screen, and battery
 

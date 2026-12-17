@@ -6,6 +6,7 @@
 #include "engine/viewer_style.h"
 #include "engine/locale_prefs.h"
 #include "engine/power_saver.h"
+#include "engine/window_placement.h"
 #include "engine/audio_timeline.h"
 #include "engine/audio_emitter_manager.h"
 #include "engine/control.h"
@@ -121,6 +122,42 @@ platform::WindowConfig primaryWindowConfig(const EngineConfig& config, const Gra
 }
 
 }  // namespace
+
+// The window where it was when the app last closed (window_placement.h):
+// its kept size, and its position where a display still shows it (the window
+// system judges: platform::WindowConfig::onScreenOnly).
+bool Engine::applyKeptPlacement(platform::WindowConfig& wc) {
+    if (!settings_) return false;
+    const WindowPlacement p = readWindowPlacement(*settings_);
+    if (!p.valid) return false;
+    LOG_INFO("Window: opening where it was (%s)", placementText(p).c_str());
+    wc.x = p.x;
+    wc.y = p.y;
+    wc.onScreenOnly = true;
+    wc.width = static_cast<uint32_t>(p.width);
+    wc.height = static_cast<uint32_t>(p.height);
+    return true;
+}
+
+// window.onTop over the manifest's alwaysOnTop.
+void Engine::applyWindowOnTop() {
+    if (!window_ || !settings_) return;
+    const int v = windowOnTop(*settings_);
+    const bool on = v < 0 ? appAlwaysOnTop_ : v > 0;
+    if (window_->isAlwaysOnTop() != on) window_->setAlwaysOnTop(on);
+}
+
+// Where the window is as the app closes, kept for its next run.
+void Engine::keepWindowPlacement() {
+    // Only an app with a settings layer of its own: an app with no id shares
+    // the profile with every other, and one place would open them all.
+    if (!window_ || !settings_ || !settings_->perApp() || settings_->getString("window.remember") != "true") return;
+    if (window_->isFullscreen() || window_->isMinimized()) return;
+    const WindowPlacement p = currentPlacement(*window_);
+    if (!p.valid) return;
+    settings_->setUser("window.placement", placementText(p));
+    settings_->save();
+}
 
 // The manifest's icon (SVG rasterized, or any bitmap broimage reads), else
 // bro's own system/icon.png. SDL hands it to the window system: the window
@@ -272,6 +309,8 @@ void Engine::construct(const EngineConfig& config) {
     defineViewerStyleDefaults(*settings_);
     defineLocaleDefaults(*settings_);
     definePowerDefaults(*settings_);
+    defineWindowDefaults(*settings_);
+    appAlwaysOnTop_ = config.graphics.alwaysOnTop;
     // (Nor does a headless run on a laptop's battery change what it draws.)
     if (displayMode_ == DisplayMode::Headless) settings_->defineEngineDefaults({{"power.saver", "off"}});
     clock_.setViewerScale(viewerSpeed(*settings_));
@@ -447,10 +486,11 @@ void Engine::construct(const EngineConfig& config) {
             // wait on the window.
             platform::WindowConfig wc = primaryWindowConfig(config, gfx, platform::GraphicsBackend::Software);
             wc.hidden = true;
+            applyKeptPlacement(wc);
             window_ = platform::createWindow(wc);
 
             const auto& wcfg = config.graphics;
-            if (wcfg.alwaysOnTop) window_->setAlwaysOnTop(true);
+            applyWindowOnTop();
             if (wcfg.minWidth > 0 || wcfg.minHeight > 0)
                 window_->setMinimumSize(wcfg.minWidth, wcfg.minHeight);
             if (wcfg.maxWidth > 0 || wcfg.maxHeight > 0)
@@ -476,10 +516,13 @@ void Engine::construct(const EngineConfig& config) {
             gpuMs += util::currentTimeMs() - t0;
         });
         {
-            window_ = platform::createWindow(primaryWindowConfig(config, gfx, platform::GraphicsBackend::Vulkan));
+            platform::WindowConfig wc = primaryWindowConfig(config, gfx, platform::GraphicsBackend::Vulkan);
+            const bool placed = applyKeptPlacement(wc);
+            window_ = platform::createWindow(wc);
 
             const auto& wcfg = config.graphics;
-            if (wcfg.alwaysOnTop) window_->setAlwaysOnTop(true);
+            if (placed && readWindowPlacement(*settings_).maximized) window_->maximize();
+            applyWindowOnTop();
             if (wcfg.minWidth > 0 || wcfg.minHeight > 0)
                 window_->setMinimumSize(wcfg.minWidth, wcfg.minHeight);
             if (wcfg.maxWidth > 0 || wcfg.maxHeight > 0)
@@ -654,6 +697,7 @@ void Engine::construct(const EngineConfig& config) {
         if (category == "*" || category == "attention") applyAttention();
         if (category == "*" || category == "locale") applyLocale(true);
         if (category == "*" || category == "power") updatePowerSaver(true);
+        if (category == "*" || category == "window") applyWindowOnTop();
         // Last, so an observer reads the engine's post-change state.
         if (settingsObserver_) settingsObserver_(category, key);
     });

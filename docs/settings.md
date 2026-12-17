@@ -8,7 +8,7 @@ engine defaults < the app's (`bro.json`, `setDefault`) < the user's for all apps
 
 An app with no id has no layer of its own: its user layer is the shared profile.
 
-Some keys are each app's own whatever the scope. These are the window's size and fullscreen (`graphics.width`, `.height`, `.fullscreen`), the action bindings, and an app's own keys (any key the engine doesn't define, such as `game.difficulty`).
+Some keys are each app's own whatever the scope. These are the window's size, fullscreen and kept place (`graphics.width`, `.height`, `.fullscreen`, `window.placement`), the action bindings, and an app's own keys (any key the engine doesn't define, such as `game.difficulty`).
 
 ## JS API: `bro.settings`
 
@@ -309,6 +309,16 @@ The locale every page formats in by default, and the viewer's own formats over i
 | `locale.temperature` | text | `"auto"` | `auto`, `celsius` or `fahrenheit` |
 
 The clock and date order apply where a page formats in the viewer's locale (none named, or that same tag); a page naming another locale gets its formats as they are.
+
+### Window (`window.*`)
+
+Where each app's window opens and whether it stays above others (`engine/window_placement.h`). The Window panel holds them.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `window.remember` | bool | true | Open each app's window where it was when it last closed: its position, size and whether it was maximized. A place no display shows any more is ignored, and the window opens centered as usual. Only an app with an id (a settings layer of its own) is remembered. |
+| `window.placement` | text | `""` | Each app's own (whatever the scope): its kept place, `x,y,width,height,maximized`, written as the app closes (not while fullscreen or minimized) |
+| `window.onTop` | text | `"app"` | `app` (the manifest's `alwaysOnTop` and `bro.window.alwaysOnTop`), `always` or `never` for the main window |
 
 ### Power (`power.*`)
 
@@ -620,6 +630,8 @@ The Notifications panel (`system/lib/notifications-panel.js`) has two tabs:
 - **In the background**: the volume while another window has focus, and pausing the app until you come back.
 
 The Privacy panel (`system/lib/privacy-panel.js`) is this app's permissions (docs/apps.md, Permissions) rather than settings: each capability it declares with the viewer's answer (Allow, Ask, Deny) and when it was last used, the files and folders picked for it with Forget beside each, and Forget every answer. Changes go to the grant store through `__bro.privacy` and reach the running app at once; only the viewer's own clicks there make them.
+
+The Window panel (`system/lib/window-panel.js`) turns remembering on and off, shows the place kept for this app with a button to forget it, and sets keep-on-top.
 
 The Power panel (`system/lib/power-panel.js`) shows the battery (on battery, charging, the charge and time left) and whether the saver is on, and sets when it turns on, what counts as low, its frame rate and whether it trims effects.
 

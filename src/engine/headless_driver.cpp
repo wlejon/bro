@@ -285,6 +285,12 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
                 (tmp / ("bro_headless_shared_settings_" + std::to_string(stamp) + ".json")).u8string();
             config.sharedSettingsPath.assign(su.begin(), su.end());
             headlessSharedSettingsPath() = config.sharedSettingsPath;
+            // BRO_SETTINGS_FILE: the app's settings in that file instead, kept
+            // at exit, for a test of what one run leaves the next.
+            if (const char* keep = std::getenv("BRO_SETTINGS_FILE"); keep && *keep) {
+                config.settingsPath = keep;
+                headlessSettingsPath().clear();
+            }
         }
 
 #ifdef _WIN32

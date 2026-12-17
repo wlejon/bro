@@ -179,9 +179,24 @@ SdlWindow::SdlWindow(const WindowConfig& cfg)
     // on the desktop the process runs on, and headless tests must stay
     // desk-independent (the offscreen stand-in included).
     if (!cfg.hidden && !m_keepHidden) {
+        bool useXY = cfg.x != WindowConfig::kPosUnset && cfg.y != WindowConfig::kPosUnset;
+        if (useXY && cfg.onScreenOnly) {
+            useXY = false;
+            const int cx = cfg.x + toWindowUnits(m_width) / 2, ty = cfg.y + 8;
+            int count = 0;
+            if (SDL_DisplayID* ids = SDL_GetDisplays(&count)) {
+                for (int i = 0; i < count && !useXY; i++) {
+                    SDL_Rect r{};
+                    if (SDL_GetDisplayUsableBounds(ids[i], &r))
+                        useXY = cx >= r.x && cx < r.x + r.w && ty >= r.y && ty < r.y + r.h;
+                }
+                SDL_free(ids);
+            }
+            if (!useXY) LOG_INFO("Window: %d,%d is on no display now; placing it as usual", cfg.x, cfg.y);
+        }
         // Clamp to the display's usable area so the whole window — title bar
         // and borders included — fits on screen, then center it.
-        if (cfg.fitToWorkArea && !cfg.borderless) {
+        if (cfg.fitToWorkArea && !cfg.borderless && !useXY) {
             SDL_DisplayID disp = SDL_GetDisplayForWindow(m_window);
             SDL_Rect usable{};
             if (disp && SDL_GetDisplayUsableBounds(disp, &usable)) {
@@ -203,7 +218,7 @@ SdlWindow::SdlWindow(const WindowConfig& cfg)
                 SDL_SetWindowPosition(m_window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
             }
         }
-        if (cfg.x != WindowConfig::kPosUnset && cfg.y != WindowConfig::kPosUnset) {
+        if (useXY) {
             SDL_SetWindowPosition(m_window, cfg.x, cfg.y);
         } else if (cfg.displayId != 0) {
             moveToDisplay(cfg.displayId);

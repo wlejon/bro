@@ -92,6 +92,7 @@ void Engine::shutdown() {
     shutdownDone_ = true;
     bronze_host::flushHostStorage();
     if (displayMode_ == DisplayMode::Windowed && window_ && !window_->isHidden()) {
+        keepWindowPlacement();
         window_->hide();
         window_->sync();
     }

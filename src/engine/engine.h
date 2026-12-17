@@ -490,6 +490,9 @@ public:
     /// Headless: the battery as given instead of the machine's (null: the
     /// machine's again).
     void setPowerOverride(const platform::PowerInfo* power);
+    /// The app's own always-on-top for its main window (bro.window.alwaysOnTop,
+    /// the manifest's), which window.onTop "always"/"never" overrides.
+    void setAppAlwaysOnTop(bool on) { appAlwaysOnTop_ = on; applyWindowOnTop(); }
     /// Switch or open headless audio on the Null realtime thread with simulated latency (ms)
     /// for real-paced AV-sync tests.
     void configureHeadlessRealtimeAudio(double simulatedLatencyMs);

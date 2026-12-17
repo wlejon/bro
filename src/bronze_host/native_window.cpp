@@ -95,7 +95,12 @@ bool borderlessGet() { auto* w = windowCurrentPlatform(); return w && w->isBorde
 void borderlessSet(ev::Value v) { if (auto* w = windowCurrentPlatform()) w->setBorderless(ev::toBool(v)); }
 
 bool alwaysOnTopGet() { auto* w = windowCurrentPlatform(); return w && w->isAlwaysOnTop(); }
-void alwaysOnTopSet(ev::Value v) { if (auto* w = windowCurrentPlatform()) w->setAlwaysOnTop(ev::toBool(v)); }
+// The main window's goes through the engine, under the viewer's window.onTop.
+void alwaysOnTopSet(ev::Value v) {
+    auto* eng = hostEngine();
+    if (eng && !windowChildHost()) { eng->setAppAlwaysOnTop(ev::toBool(v)); return; }
+    if (auto* w = windowCurrentPlatform()) w->setAlwaysOnTop(ev::toBool(v));
+}
 
 // The main window's only: a secondary window (bro.window.open) is opaque
 // and takes all of its input.

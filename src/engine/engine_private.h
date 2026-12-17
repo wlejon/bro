@@ -630,6 +630,11 @@ private:
     bool powerSaver_ = false;
     double powerSaverFps_ = 0.0;
     double lastPowerPollMs_ = -1e9;
+    // The window's kept placement and on-top (window_placement.h).
+    bool appAlwaysOnTop_ = false;           // the manifest's own
+    bool applyKeptPlacement(platform::WindowConfig& wc);
+    void applyWindowOnTop();
+    void keepWindowPlacement();
     dom::ElementHandle systemHoverTarget_;
     SystemDocument* systemHoverDoc_ = nullptr;
 

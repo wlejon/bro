@@ -103,7 +103,9 @@ bro.window.state;
 bro.window.borderless;
 
 /**
- * Whether the window stays pinned above standard windows.
+ * Whether the window stays pinned above standard windows. The main window's
+ * is the viewer's to override (window.onTop, docs/settings.md "Window"): an
+ * app's request is kept and applies while that setting is the app's.
  * @type {boolean}
  */
 bro.window.alwaysOnTop;

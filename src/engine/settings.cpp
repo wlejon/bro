@@ -108,11 +108,11 @@ static void saveJson(const std::string& path,
     }
 }
 
-// The keys that are each app's own whatever the scope: its window's size and
-// fullscreen, and its action bindings.
+// The keys that are each app's own whatever the scope: its window's size,
+// fullscreen and kept placement, and its action bindings.
 static bool appOnlyKey(const std::string& key) {
     return key == "graphics.width" || key == "graphics.height" || key == "graphics.fullscreen" ||
-           key.rfind("input.bindings.", 0) == 0;
+           key == "window.placement" || key.rfind("input.bindings.", 0) == 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -408,7 +408,12 @@ void Settings::resetCategory(const std::string& category, SettingsScope scope) {
     if (app) save();
     if (shared) saveShared();
 
-    if (changeCallback_) changeCallback_(category, "*");
+    // A reset of one key ("window.onTop") reaches its category's appliers too.
+    if (changeCallback_) {
+        const size_t dot = category.find('.');
+        if (dot == std::string::npos) changeCallback_(category, "*");
+        else changeCallback_(category.substr(0, dot), category.substr(dot + 1));
+    }
 }
 
 void Settings::resetAll(SettingsScope scope) {

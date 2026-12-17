@@ -88,6 +88,9 @@ struct WindowConfig {
     /// centering on `displayId`, else the OS decides.
     int x = kPosUnset;
     int y = kPosUnset;
+    /// The position only where a display's work area holds the title bar's
+    /// middle; else as without one (a kept place on a display since unplugged).
+    bool onScreenOnly = false;
     uint32_t displayId = 0;
     GraphicsBackend backend = GraphicsBackend::Vulkan;
     /// The application's identity for the desktop: Wayland app_id, X11
