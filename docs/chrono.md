@@ -71,7 +71,8 @@ colour (X's in the upper half of the lane, Y's in the lower).
   spike of 1 g changes the speed by 4 cm/s (unseen), one of 10 g by 40 cm/s (a
   pop). Printed in the lane: the average over the take.
 - in the air: how far from falling freely (g): the same acceleration, only
-  while airborne, minus -1 g. Above 0 = falling slower than free fall (floats);
+  while airborne, minus -1 g. A flight's first and last samples are left out:
+  their differences reach the ground on either side. Above 0 = falling slower than free fall (floats);
   below 0 = pulled down harder than gravity. In the air nothing can push the
   body, so a curve climbing above 0 means something in the rig is holding it
   up: often a foot that should be down (check the footfalls at that time).

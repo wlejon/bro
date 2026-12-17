@@ -85,11 +85,15 @@
     }
 
     // A guide's lane, airborne only: how far the curve is from its guide.
+    // A flight's samples whose differences reach only airborne samples: not its
+    // first (a) nor its last (just before b, the first down), whose central
+    // differences straddle a lift-off or a touchdown.
     function airOf(curve, flights) {
+        const v = curve.values, dt = v.length > 1 ? (v[v.length - 1][0] - v[0][0]) / (v.length - 1) : 0;
         return {
             unit: curve.unit, derived: true,
             note: 'above 0: falls slower than free fall (floats; something holds it up); below 0: pulled down harder',
-            values: curve.values.map(([t, v]) => [t, flights.some(([a, b]) => t > a && t < b) ? v - curve.guide.value : NaN]),
+            values: curve.values.map(([t, v]) => [t, flights.some(([a, b]) => t > a + dt / 2 && t < b - 1.5 * dt) ? v - curve.guide.value : NaN]),
         };
     }
 
