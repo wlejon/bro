@@ -60,9 +60,10 @@ void CreatureRig::layerLocals() {
     const LookDef& L = def_.look;
     for (size_t k = 0; k < L.bones.size(); ++k) {
         // (Its yaw turns each joint about the body's up, however the neck is bent;
-        // its pitch nods each about its own left.)
+        // its pitch nods each about its own left. Running, its neck takes back
+        // `headSteady` of its gait's pitch, its head carried level through it.)
         gazeTurn_[L.bones[k]] += L.share[k] * gazeYaw_;
-        localRot_[L.bones[k]].x -= L.share[k] * gazePitch_;
+        localRot_[L.bones[k]].x -= L.share[k] * (gazePitch_ + def_.headSteady * gaitPitch_);
     }
     for (const TwitchDef& tw : def_.twitches) localRot_[tw.bone] += tw.amp * twitchAt(tw);
 }

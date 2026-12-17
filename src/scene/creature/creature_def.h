@@ -122,6 +122,7 @@ struct CreatureDef {
     float dip = 0.05f;         // m at most it lowers itself by for its legs to reach
     float pitchGyration = 0.0f; // running, its trunk's radius of gyration for the span of its feet; 0, its pushes do not pitch it
     float foreLoad = 0.5f;      // the share of its weight its feet ahead of their middle bear (a horse's 0.58)
+    float headSteady = 0.0f;    // how much of its gait's pitch its neck (its look's bones) takes back, its head kept level
     float farDistance = 90.0f; // m past which, standing, it is posed every farEvery steps
     int farEvery = 4;
 };
