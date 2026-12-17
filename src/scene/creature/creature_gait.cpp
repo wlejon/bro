@@ -179,9 +179,16 @@ void CreatureRig::stepFeet(float dt) {
         int up = 0;
         for (const Foot& o : feet_) up += o.lifted ? 1 : 0;
         const int legsN = static_cast<int>(feet_.size());
-        const bool far = f.stretch > 0.06f;
+        // (Running, any stretch past reach is far: it has flights, and a foot dragged on the
+        // ground behind it, as its gait's phases change under it, is worse than one more up.
+        // So is one stood a good deal longer than its gait's stance: a change of phases kept it
+        // down while its body ran on.)
+        const bool running = duty < 0.6f;
+        f.downFor = f.lifted ? 0.0f : f.downFor + dt;
+        const bool stood = running && rate > 0.5f && f.downFor > 1.25f * duty / rate;
+        const bool far = stood || f.stretch > (running ? 0.03f : 0.06f);
         const bool room = (2 * (up + 1) <= legsN && (legsN > 2 || up == 0)) || (far && up + 1 < legsN);
-        if (!f.lifted && !f.forced && (!f.hold || far) && f.stretch > 0.03f && f.grounded > 0.5f && room) {
+        if (!f.lifted && !f.forced && (!f.hold || far) && (f.stretch > 0.03f || stood) && f.grounded > 0.5f && room) {
             f.forced = true;
             f.hold = false;
             f.lifted = true;
