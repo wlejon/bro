@@ -234,6 +234,15 @@
         const side = (n) => { const m = bone(n); return [m[12] * fx + m[14] * fz - x0, m[13]]; };
         const standWithers = pts.withers ? bone(pts.withers)[13] : undefined;
         const standHip = pts.hip ? bone(pts.hip)[13] : undefined;
+        // The back's bend at its middle bone: the turn from hip→middle to
+        // middle→shoulders, + = arched (rounded up), from standing.
+        const spine = o.spine === undefined ? ['pelvis', 'loin', 'chest'] : o.spine;
+        const hasSpine = !!spine && spine.every((n) => creature.boneWorld(n));
+        const bendNow = () => {
+            const [p, l, c] = spine.map(side);
+            return (Math.atan2(l[1] - p[1], l[0] - p[0]) - Math.atan2(c[1] - l[1], c[0] - l[0])) * 180 / Math.PI;
+        };
+        const standBend = hasSpine ? bendNow() : 0;
         const run = {
             name: o.name || 'take', standHeight: standWithers, standHip,
             frames: [], points: {}, feet: legs.map((l) => ({ name: l.name, track: [], stance: [] })), curves: {},
@@ -264,6 +273,7 @@
                     const a = side(pts.hip), b = side(pts.withers);
                     curve('body pitch, nose up', 'deg').push([t, Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI]);
                 }
+                if (hasSpine) curve('back bend from standing, arched up', 'deg').push([t, bendNow() - standBend]);
                 if (typeof creature.bob === 'number') curve("rig: gait's rise and fall (bob)", 'cm').push([t, 100 * creature.bob]);
                 if (typeof creature.dipped === 'number') curve('rig: let down for its feet to reach (dipped)', 'cm').push([t, -100 * creature.dipped]);
                 lastT = t;

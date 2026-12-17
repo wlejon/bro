@@ -131,12 +131,14 @@ bro.chrono.describe = function(measure) {};
  * The side view looks along the way it faces when the recorder is made; its
  * standing heights are read then too, so make it while the creature stands.
  * Records the heights above standing of the withers and hip, the head above
- * the withers, the body's pitch, and the rig's `bob` and `dipped`.
+ * the withers, the body's pitch, the back's bend from standing (when it has
+ * the spine's bones), and the rig's `bob` and `dipped`.
  *
  * @param {Creature} creature
  * @param {Object} [opts]
  * @param {string} [opts.name='take']
  * @param {{head?: string, withers?: string, hip?: string}} [opts.points] - bones; default head, chest, pelvis.
+ * @param {?Array<string>} [opts.spine] - three bones, hip to middle to shoulders, whose bend at the middle is "back bend from standing, arched up" (deg); default pelvis, loin, chest, skipped when the creature lacks one; null for none.
  * @param {Array<Array<string>>} [opts.chains] - bone chains drawn in the figure (spine, tail).
  * @param {Array<{name: string, foot: number, chain: Array<string>, far?: boolean}>} [opts.legs] - each leg: its `creature.feet` index, its bones root to foot (the last is the foot), far legs faint.
  * @returns {ChronoRecorder}

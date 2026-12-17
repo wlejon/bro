@@ -90,6 +90,11 @@ average over each take, and "identical in every take".
   a fore's push lifts the middle and the withers but can leave the hip still
   or sinking. In the air nothing turns it, so it keeps turning at a steady
   rate: the pitch, hip, withers and head need not trace an arc in a flight.
+- back bend from standing (deg): how the back bends at its middle, the turn
+  from the hip's segment to the shoulders' segment, against its bend standing.
+  Positive = arched (rounded up, the feet drawn together), negative = hollowed
+  (stretched out). A galloping dog or cat arches as its hinds swing under it
+  and hollows as it stretches out; a horse's or a trotter's back barely bends.
 - rig lanes, two of the parts the rig adds to the body's height: "bob", its
   gait's rise and fall; "dipped", how far it is let down so its standing feet
   reach the ground (shown negative, down). They are not all of it: a posture
