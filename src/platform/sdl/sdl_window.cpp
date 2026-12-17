@@ -3,6 +3,7 @@
 #include "platform/sdl/sdl_drag.h"
 #include "platform/sdl/sdl_click_through.h"
 #include "platform/desktop_platform.h"
+#include "platform/window_fit.h"
 #include "util/log.h"
 
 #include <SDL3/SDL.h>
@@ -180,19 +181,42 @@ SdlWindow::SdlWindow(const WindowConfig& cfg)
     // desk-independent (the offscreen stand-in included).
     if (!cfg.hidden && !m_keepHidden) {
         bool useXY = cfg.x != WindowConfig::kPosUnset && cfg.y != WindowConfig::kPosUnset;
+        int posX = cfg.x, posY = cfg.y;
         if (useXY && cfg.onScreenOnly) {
             useXY = false;
             const int cx = cfg.x + toWindowUnits(m_width) / 2, ty = cfg.y + 8;
+            SDL_Rect on{};
             int count = 0;
             if (SDL_DisplayID* ids = SDL_GetDisplays(&count)) {
                 for (int i = 0; i < count && !useXY; i++) {
                     SDL_Rect r{};
-                    if (SDL_GetDisplayUsableBounds(ids[i], &r))
-                        useXY = cx >= r.x && cx < r.x + r.w && ty >= r.y && ty < r.y + r.h;
+                    if (SDL_GetDisplayUsableBounds(ids[i], &r) &&
+                        cx >= r.x && cx < r.x + r.w && ty >= r.y && ty < r.y + r.h) {
+                        useXY = true;
+                        on = r;
+                    }
                 }
                 SDL_free(ids);
             }
             if (!useXY) LOG_INFO("Window: %d,%d is on no display now; placing it as usual", cfg.x, cfg.y);
+            // A kept place shows the whole window, title bar ends included: a
+            // size kept from a larger display (or a scale since changed) fits
+            // the work area it opens on, and a window hanging off its edge
+            // slides back onto it.
+            if (useXY && !cfg.borderless) {
+                FrameBorders b;
+                SDL_GetWindowBordersSize(m_window, &b.top, &b.left, &b.bottom, &b.right);
+                const int wantW = toWindowUnits(m_width), wantH = toWindowUnits(m_height);
+                const ClientRect fit = fitOnWorkArea({on.x, on.y, on.w, on.h}, b, {posX, posY, wantW, wantH});
+                if (fit.w != wantW || fit.h != wantH) {
+                    LOG_INFO("Window: kept size %dx%d fits the display as %dx%d", wantW, wantH, fit.w, fit.h);
+                    SDL_SetWindowSize(m_window, fit.w, fit.h);
+                    m_width = static_cast<uint32_t>(std::lround(fit.w / m_cssScale));
+                    m_height = static_cast<uint32_t>(std::lround(fit.h / m_cssScale));
+                }
+                posX = fit.x;
+                posY = fit.y;
+            }
         }
         // Clamp to the display's usable area so the whole window — title bar
         // and borders included — fits on screen, then center it.
@@ -219,7 +243,7 @@ SdlWindow::SdlWindow(const WindowConfig& cfg)
             }
         }
         if (useXY) {
-            SDL_SetWindowPosition(m_window, cfg.x, cfg.y);
+            SDL_SetWindowPosition(m_window, posX, posY);
         } else if (cfg.displayId != 0) {
             moveToDisplay(cfg.displayId);
         }

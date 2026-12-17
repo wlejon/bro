@@ -138,6 +138,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 target_compile_definitions(bro_platform PRIVATE BRO_HAVE_WAYLAND_BACKEND=${_bro_have_wayland})
 
+if(BRO_BUILD_TESTS)
+    # Where a window opening at a kept place goes (window_fit.h; pure).
+    add_executable(bro_window_fit_test tests/test_window_fit.cpp)
+    target_include_directories(bro_window_fit_test PRIVATE ${bro_SOURCE_DIR}/src)
+    target_compile_features(bro_window_fit_test PRIVATE cxx_std_20)
+endif()
+
 if(BRO_BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(bro_drm_screen_test tests/test_drm_screen.cpp)
     target_link_libraries(bro_drm_screen_test PRIVATE
