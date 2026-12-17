@@ -10,13 +10,24 @@ to be. Don't judge it yourself if you made it: you'll see what you meant, not
 what's there.
 
 Read from images alone, fresh readers:
-- named gaits and footfall orders: a trot on diagonal pairs, rotary or
-  transverse gallops, a bound;
+- named gaits and footfall orders: a four-beat walk's sequence, a trot on
+  diagonal pairs, a pace, rotary or transverse gallops, a bound, and a
+  six-legged walker's ripple and tripods;
 - found flights and speeds (to within about 1 m/s), sizes against the person,
-  speeding up and slowing down;
-- told a bending back from a tilting one;
-- said "rigid trunk on busy legs" of bodies that barely rise or fall;
+  speeding up and slowing down, and a quick start or stop from a gradual one;
+- told a straight back from a bending one, and a bending back from a tilting
+  one;
 - called two copies of the same take identical.
+
+Some things read only as a comparison between takes. Readers rank how much
+bodies rise and fall (×0.5 against ×1 against ×2) and which take strides
+quicker, but their words for one take alone run mild: a horse whose trunk
+rises and falls 12 cm was called "modest". So draw a take beside another
+before reading those, and never take one adjective as a verdict.
+
+A reader describes the take it is given. Record several strides, and check
+that the take is steady, before reading it as an animal's gait: a short take
+can be one stride of a start-up.
 
 **`bro.chrono.render` is the instrument.** It draws lanes of measured curves,
 each scaled to fill its lane, so small motions look large. Use it to find

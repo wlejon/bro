@@ -139,7 +139,8 @@ bro.chrono.render = function(trace, opts) {};
  *   purple (far side pale), a mark under each planted foot, "all feet off the
  *   ground" when none is.
  * - when each foot is down, under the strip's moment numbers, with the spans
- *   where no foot is down shaded.
+ *   where no foot is down shaded. Every take's bars are on one clock, framed
+ *   to its length, so a shorter take or a quicker stride ends sooner.
  * - the paths of the head, shoulders, hips and feet, a dot every 1/60 s, over
  *   the body at its highest in the stride (blue) and its lowest (red), so how
  *   far apart the two are is how far it rises and falls; and the back alone,
