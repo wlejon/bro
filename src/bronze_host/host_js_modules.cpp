@@ -56,6 +56,7 @@ extern "C" void bro_image_gpu_main();
 extern "C" void bro_vision_wildlife_main();
 extern "C" void bro_vision_wildlife_bursts_main();
 extern "C" void bro_scene_impostor_main();
+extern "C" void bro_chrono_main();
 
 namespace bro::bronze_host {
 
@@ -189,6 +190,18 @@ void installImageGpuModule() {
     bronze::embed::runEntry(bro_image_gpu_main);
     adoptGlobalProperty("__bro_image_gpu");
     mountOnNamespace("image", "gpu", "__bro_image_gpu");
+}
+
+// js/chrono.js reads document and bro.image only when called.
+void installChronoModule() {
+    bronze::embed::runEntry(bro_chrono_main);
+    adoptGlobalProperty("__bro_chrono");
+    ev::GlobalValue gt = ev::globalValue("globalThis");
+    if (!gt.found || !ev::isObject(gt.value)) return;
+    const ev::Persistent globalObj(gt.value);
+    const ev::Persistent broVal(ev::getProperty(globalObj.get(), "bro"));
+    Value v = ev::getProperty(globalObj.get(), "__bro_chrono");
+    if (ev::isObject(broVal.get()) && !ev::isUndefined(v)) ev::setProperty(broVal.get(), "chrono", v);
 }
 
 // js/vision_wildlife.js reads bro.vision / bro.lm / bro.image / bro.models
@@ -598,6 +611,12 @@ void installDeferredModules() {
         deferGlobal(g, "__bro_image_gpu");
         const ev::Persistent image(broMember("image"));
         deferMember(g, image.get(), "gpu");
+    }
+    // bro.chrono (js/chrono.js): motion over time, drawn.
+    {
+        ModuleGroup& g = newGroup("chrono", &installChronoModule);
+        deferGlobal(g, "__bro_chrono");
+        deferMember(g, bro.get(), "chrono");
     }
     // Every module of the family, in the boot order: each lists the classes an
     // earlier one lifted in js/module.globals.

@@ -510,6 +510,7 @@ else()
     bro_compile_js(vision_wildlife bro_vision_wildlife_main)
     bro_compile_js(vision_wildlife_bursts bro_vision_wildlife_bursts_main)
     bro_compile_js(scene_impostor bro_scene_impostor_main)
+    bro_compile_js(chrono     bro_chrono_main)
 
     add_library(bro_bronze_js STATIC ${BRO_COMPILED_JS_OBJECTS})
     # Nothing in it is C++; the archiver still has to be told which one to be.

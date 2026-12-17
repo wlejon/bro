@@ -1,0 +1,73 @@
+# Reading a chrono image
+
+`bro.chrono.render` (docs/chrono-api.js) draws a motion over time in one
+picture, from the animated rig's own data (not from rendered pixels). This page
+is how to read one; it is written to be handed, with an image, to a reader who
+has seen neither.
+
+An image holds one take, or two takes (X and Y) drawn on the same scales so
+they compare directly. Below the side views, time runs left to right in every
+lane on one shared axis (seconds, labelled under the footfalls and at the
+bottom).
+
+## Side view, one per take
+The creature seen from its side as it moves forward (left to right) along the
+ground line. Here left to right is distance, not time: a 1 m bar sits at the
+lower right. Grey stick figures show its pose now and then, each tagged "t=..."
+above it with its time; the far-side legs are faint. Coloured trails follow
+parts of it with one dot every 17 ms, so the spacing of the dots is speed: far
+apart = fast, bunched = slow or still.
+- trails: black = the head, blue = the withers (shoulders), orange = the hip.
+- dashed lines: the withers' (blue) and hip's (orange) height when standing.
+- feet: fore feet are reds (LF dark red, RF pink), hind feet greens (LH dark
+  green, RH teal). A thin line is the foot's path through the air; big dots are
+  the foot on the ground. A planted, holding foot is a tight cluster of big
+  dots; a smear, hook or arc of big dots is a foot moving while it should be
+  planted (sliding).
+- figures are drawn to a shared scale unless the panel says "drawn to its own
+  size" (used when comparing animals of different sizes).
+
+## Footfalls, one per take
+A row per leg (LF, RF, LH, RH): a bar while that foot is on the ground. "slides
+N cm" on a bar: how far the foot moved along the ground between touchdown and
+lift-off (net distance). Grey bands: every foot off the ground (flight). Ticks
+along the top every 17 ms. A jagged end means the window cut that stance off.
+
+## Curves, takes overlaid
+Each lane plots one quantity over time, all takes on the same axis. The first
+take (X, blue) is drawn wide and pale underneath, so where the takes are
+identical you see an orange line inside a blue band, and the lane says
+"identical in every take". Each take's flights are shaded behind in its own
+colour (X's in the upper half of the lane, Y's in the lower).
+- withers / hip height above standing (cm): how the body rises and falls.
+- head above withers (cm): the head's own rise and fall on the shoulders.
+- body pitch (deg): the slope of the line hip to withers; positive = nose up.
+  The trunk pitches about the hip, so the withers rise and fall with pitch as
+  well as with the body.
+- rig lanes, the parts the rig adds to the body's height: "bob", its gait's
+  rise and fall; "dipped", how far it is let down so its standing feet reach
+  the ground (shown negative, down).
+- hip vertical acceleration (g): from the hip's height by finite differences
+  between samples. Positive = being pushed up, negative = pulled down. Black
+  dashes at -1 g during each take's flights. The lane is scaled to most of the
+  values; a spike beyond it is a triangle at the edge with its value.
+  One-sample spikes mean the height has a kink (a sudden change of speed),
+  which the eye sees as a pop. Printed in the lane: the average over the take.
+- in the air: how far from falling freely (g): the same acceleration, only
+  while airborne, minus -1 g. Above 0 = falling slower than free fall (floats);
+  below 0 = pulled down harder than gravity.
+
+## Physics you may need
+A body in the air with nothing touching the ground falls freely: its vertical
+acceleration is exactly -1 g the whole time, so its height traces a smooth
+downward-curving arc peaking mid-flight. Over a whole stride the average
+vertical acceleration is 0, so the legs, while on the ground, push upward
+enough to make up for the time spent falling: the less of the stride the feet
+are down, the harder each push must be. Planted feet carry the body and do not
+slide.
+
+## The text
+`render` and `describe` give the same facts as text: the share of the take
+airborne and each flight's span; for each foot, its share down and each stance
+with its slide; for each curve, its range and mean. Read the image for how the
+motion reads; read the text for the exact numbers.

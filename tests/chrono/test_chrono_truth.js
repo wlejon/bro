@@ -1,0 +1,78 @@
+// bro.chrono against ground truth: a two-footed body bouncing exactly as physics
+// says (each stance a half-sine push, each flight a parabola at -1 g, feet still)
+// must measure 0 g off free fall in the air, 0 cm slides and an average
+// acceleration of 0; the same body with known faults (feet sliding 5 cm, a
+// flight falling at 0.4 g) must measure them. Sampled through bro.chrono.recorder
+// from a stand-in with a Creature's boneWorld / feet / bob / dipped.
+
+const chrono = bro.chrono;
+assert(chrono && typeof chrono.render === 'function', 'bro.chrono is there');
+
+const g = 9.81, dt = 1 / 240, speed = 3, stand = 0.6;
+const Ts = 0.2, Tf = 0.15, T = Ts + Tf;
+
+function take(name, { slide = 0, gFlight = g } = {}) {
+    // In flight the body leaves at vy = gFlight*Tf/2 and comes back at -vy; in
+    // stance a push A sin(pi t/Ts) - g turns -vy into +vy.
+    const v = gFlight * Tf / 2, A = (2 * v + g * Ts) * Math.PI / (2 * Ts);
+    let y = stand - 0.03, vy = -v, t = 0;
+    const at = (p) => { const m = new Float32Array(16); m[0] = m[5] = m[10] = m[15] = 1; m[12] = 0; m[13] = p[1]; m[14] = p[0]; return m; };
+    const pose = {};
+    const creature = {
+        x: 0, z: 0, yaw: 0, bob: 0, dipped: 0,
+        feet: [{ lifted: false }, { lifted: false }],
+        boneWorld: (n) => (pose[n] ? at(pose[n]) : null),
+    };
+    const place = () => {
+        const ph = t % T, x = speed * t, down = ph < Ts - 1e-9;
+        const plant = speed * (Math.floor(t / T + 1e-9) * T + Ts / 2);
+        const fx = down ? plant + slide * (ph / Ts - 0.5) : plant + speed * T * ((ph - Ts) / Tf);
+        const fy = down ? 0 : 0.08 * Math.sin(Math.PI * (ph - Ts) / Tf);
+        Object.assign(pose, { pelvis: [x - 0.25, y], chest: [x + 0.25, y], head: [x + 0.4, y + 0.15], fore: [fx + 0.25, fy], hind: [fx - 0.25, fy] });
+        creature.feet[0].lifted = creature.feet[1].lifted = !down;
+        creature.bob = y - stand;
+    };
+    y = stand; place(); y = stand - 0.03;   // stood at its standing height first
+    const rec = chrono.recorder(creature, {
+        name,
+        chains: [['pelvis', 'chest', 'head']],
+        legs: [{ name: 'LF', foot: 0, chain: ['chest', 'fore'] }, { name: 'LH', foot: 1, chain: ['pelvis', 'hind'], far: true }],
+    });
+    const n = Math.round(2 * T / dt);
+    for (let k = 0; k <= n; k++) {
+        t = k * dt; place(); rec.sample(t);
+        for (let s = 0; s < 20; s++) {
+            const p = (t + s * dt / 20) % T, a = p < Ts ? A * Math.sin(Math.PI * p / Ts) - g : -gFlight;
+            vy += a * dt / 20; y += vy * dt / 20;
+        }
+    }
+    return rec.run();
+}
+
+const good = take('X'), bad = take('Y', { slide: 0.05, gFlight: 0.4 * g });
+const m = chrono.measure({ runs: [good, bad] });
+const air = (r) => r.curves['in the air: how far from falling freely (-1 g)'];
+const [X, Y] = m.runs;
+
+assert(X.flights.length === 2 && Math.abs(X.flights[0][0] - Ts) < 2 * dt, `two flights, the first from ${Ts} s: ${JSON.stringify(X.flights)}`);
+assert(air(X) && Math.abs(air(X).min) < 0.01 && Math.abs(air(X).max) < 0.01, `in the air it falls freely: ${JSON.stringify(air(X))}`);
+assert(Math.abs(X.curves['hip vertical acceleration'].mean) < 0.02, 'its acceleration averages 0');
+assert(X.feet.every((f) => f.stances.every((s) => s.slide < 0.05)), 'planted feet do not slide');
+assert(Math.abs(air(Y).mean - 0.6) < 0.01, `a 0.4 g flight floats 0.6 g: ${air(Y).mean}`);
+// (The window ends on the first sample of a third stance, which has not slid yet.)
+const whole = (f) => f.stances.filter((s) => s.t1 - s.t0 > 0.1);
+assert(Y.feet.every((f) => whole(f).length === 2 && whole(f).every((s) => s.slide > 4.5 && s.slide <= 5)), `5 cm slides measured: ${JSON.stringify(Y.feet[0].stances)}`);
+assert(X.curves['withers height above standing'] && X.curves['body pitch, nose up'] && X.curves["rig: gait's rise and fall (bob)"], 'the recorder keeps its curves');
+
+const out = chrono.render({ title: 'ground truth', runs: [good, bad] });
+assert(out.width === 1600 && out.height > 1000 && out.data.length === 4 * out.width * out.height, 'an image');
+assert(/X: 169 samples/.test(out.text) && /slides 4\.9 cm/.test(out.text), `its text says what it measured:\n${out.text}`);
+// Ink where the side view is: the stick figures are drawn.
+let ink = 0;
+for (let i = 0; i < 4 * 1600 * 300; i += 4) if (out.data[i] < 128) ink++;
+assert(ink > 2000, `the side view is drawn (${ink} dark pixels)`);
+
+let threw = false;
+try { chrono.recorder({}, {}); } catch (e) { threw = e instanceof TypeError; }
+assert(threw, 'a recorder needs a Creature');
+console.log('PASS test_chrono_truth');
