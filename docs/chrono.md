@@ -66,7 +66,10 @@ colour (X's in the upper half of the lane, Y's in the lower).
   dashes at -1 g during each take's flights. The lane is scaled to most of the
   values; a spike beyond it is a triangle at the edge with its value.
   One-sample spikes mean the height has a kink (a sudden change of speed),
-  which the eye sees as a pop. Printed in the lane: the average over the take.
+  which the eye sees as a pop when it is big: what the eye sees is the change
+  of speed, the spike's height times its width. A sample is about 4 ms, so a
+  spike of 1 g changes the speed by 4 cm/s (unseen), one of 10 g by 40 cm/s (a
+  pop). Printed in the lane: the average over the take.
 - in the air: how far from falling freely (g): the same acceleration, only
   while airborne, minus -1 g. Above 0 = falling slower than free fall (floats);
   below 0 = pulled down harder than gravity. In the air nothing can push the
