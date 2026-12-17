@@ -241,16 +241,34 @@ float CreatureRig::gaitBob(const GaitDef& g, float duty, float rate, float* pitc
     // Exactly, not sampled, so its fall is free right up to a foot's touching down: each foot's
     // share of its height over a cycle w (0 at touchdown) is the periodic double integral of its
     // push less its share of its weight, a sine over its stance and a parabola after it.
-    // (Each push skewed early by a second harmonic, `kEarly` of it: a leg takes the weight as it
-    // lands, braking the fall, rather than easing into it; no stronger over its stance for it.)
+    // (A push skewed by a second harmonic, `kEarly` of it, early or late as below: a leg landing
+    // out of a flight takes the weight as it lands, braking the fall, rather than easing into it;
+    // no stronger over its stance for it.)
     constexpr float kEarly = 0.4f;
     const float d = std::clamp(duty, 0.02f, 0.98f), n = static_cast<float>(feet_.size());
     const float A = kPi / (2.0f * d * n), b = 1.0f / n, ad = A * d / kPi;
     const float C1 = 0.5f * b - ad + ad * d, D1 = C1 + ad, D0 = -ad * d;
-    const float Ke = A * kEarly * d / (2.0f * kPi);
+    // (Skewed early only for a foot that lands out of a flight, no other down as it touches; one
+    // that launches it, none down as it lifts, skewed late, pushing hardest as it leaves; the rest
+    // even. A push skewed early carries little at its end: a foot that did so as it launched
+    // would stay down bearing nothing, its flight a fall off it rather than a vault.)
+    float skew[8] = {0};
+    auto downAt = [&](size_t l, float u) { const float w = u + g.phases[l] - std::floor(u + g.phases[l]); return w < d; };
+    for (size_t l = 0; l < feet_.size() && l < 8; ++l) {
+        const float touch = -g.phases[l], lift = touch + d;
+        bool before = false, after = false;
+        for (size_t m = 0; m < feet_.size(); ++m) {
+            if (m == l) continue;
+            before = before || downAt(m, touch - 0.01f);
+            after = after || downAt(m, lift + 0.01f);
+        }
+        // (One that does both, a trotter's, braking its landing first.)
+        skew[l] = !before ? kEarly : !after ? -kEarly : 0.0f;
+    }
     // (Each foot's term as if it bore an even share; it bears footShare of its weight, its push
     // and its share of its fall both that much, so its term scales by it.)
     auto foot = [&](size_t l, float u) {
+        const float Ke = A * skew[l < 8 ? l : 0] * d / (2.0f * kPi);
         const float w = u + g.phases[l] - std::floor(u + g.phases[l]);
         const float even = w < d ? -ad * (d / kPi) * std::sin(kPi * w / d) - 0.5f * b * w * w + C1 * w
                                        + Ke * (w - d / (2.0f * kPi) * std::sin(2.0f * kPi * w / d)) - Ke * d * w
