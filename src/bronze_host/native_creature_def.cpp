@@ -109,6 +109,7 @@ bool readLegs(Value arr, cr::CreatureDef& d, std::string* err) {
         num(item, "footFold", l.footFold);
         num(item, "footLevel", l.footLevel);
         num(item, "slide", l.slide);
+        num(item, "out", l.out);
         d.legs.push_back(std::move(l));
     }
     return true;

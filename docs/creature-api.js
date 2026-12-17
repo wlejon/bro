@@ -52,6 +52,7 @@
  * @property {number} [footFold=0.9] - how far the foot follows its fold.
  * @property {number} [footLevel=0.9] - how much of the body's pitch the foot undoes (1: level with the world).
  * @property {number} [slide=0] - m the leg's root slides toward a foot past its reach (a shoulder blade's travel).
+ * @property {number} [out=0] - m wider (out from the body's middle, on its own side) it sets its foot down at a fast gait: all of it where its gait has a foot down 40% of the time or less, none at 60% or more (a hind foot landing beside the print the fore on its side has just left, not on its heel).
  *
  * A standing foot still past reach after its slide lets the body down (see
  * `dip`) and, walking, pitches it toward that end until the foot reaches (a fore

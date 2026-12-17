@@ -14,8 +14,9 @@ float CreatureRig::groundAt(float x, float z) const {
     return 0.0f;
 }
 
-Vec3 CreatureRig::under(int leg, float ahead, float turnAhead) const {
-    const Vec3 r = def_.bones[def_.legs[leg].bones.back()].rest;
+Vec3 CreatureRig::under(int leg, float ahead, float turnAhead, float wide) const {
+    Vec3 r = def_.bones[def_.legs[leg].bones.back()].rest;
+    r.x += r.x < 0.0f ? -wide : wide;
     const float mid = yaw_ + 0.5f * turnAhead, yaw = yaw_ + turnAhead;
     const float ox = x_ + ahead * std::sin(mid), oz = z_ + ahead * std::cos(mid);
     const float s = std::sin(yaw), c = std::cos(yaw);
@@ -116,7 +117,10 @@ void CreatureRig::stepFeet(float dt) {
     // it does not throw it.
     auto swing = [&](Foot& f, int l, float t, float togo, float dur) {
         const float ahead = togo + 0.5f * duty / std::max(rate, 0.5f);
-        const Vec3 aim = footing(l, under(l, speed_ * ahead, turn * ahead));
+        // (Going fast, a leg with `out` sets its foot down that much wider: a hind
+        // landing beside the print its fore has just left, not on its heel.)
+        const float wide = def_.legs[l].out * std::clamp((0.6f - duty) / 0.2f, 0.0f, 1.0f);
+        const Vec3 aim = footing(l, under(l, speed_ * ahead, turn * ahead, wide));
         if (f.swingS <= 0.0f && f.swingV <= 0.0f) f.to = aim;
         f.to = f.to + (aim - f.to) * std::min(1.0f, 10.0f * dt);
         const Vec3 to = f.to;

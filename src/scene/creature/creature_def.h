@@ -37,6 +37,7 @@ struct LegDef {
     float footFold = 0.9f;  // how far the foot follows that fold
     float footLevel = 0.9f; // how much of the body's pitch the foot undoes
     float slide = 0.0f;     // m its root may slide toward a foot past its reach (a shoulder blade's travel)
+    float out = 0.0f;       // m wider its foot is set down at a gait whose feet are down 40% of the time or less (none at 60%): a hind beside its fore's print
 };
 
 /// A way of going: full at `speed` (m/s), coming in from `from`. Each leg
