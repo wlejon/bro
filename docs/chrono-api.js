@@ -78,12 +78,14 @@
  * What `measure` finds in each run.
  * @typedef {Object} ChronoMeasure
  * @property {string} title
- * @property {Array<{name: string, duration: number, samples: number, flights: Array<Array<number>>, airborne: number, feet: Array<{name: string, down: number, stances: Array<{t0: number, t1: number, slide: number}>}>, footfallOrder: ?{order: string, from: number}, curves: Object<string, {unit: string, min: number, max: number, mean: number}>}>} runs
+ * @property {Array<{name: string, duration: number, samples: number, flights: Array<Array<number>>, airborne: number, feet: Array<{name: string, down: number, stances: Array<{t0: number, t1: number, slide: number}>}>, footfallOrder: ?{order: string, from: number}, pace: ?{speed: number, stride: ?number, strideLength: ?number}, curves: Object<string, {unit: string, min: number, max: number, mean: number}>}>} runs
  *   `airborne` and a foot's `down` are shares of the run (0..1); a stance's
  *   `slide` is cm moved along the ground from touchdown to lift-off.
  *   `footfallOrder.order` is the order feet come down over one stride from the
  *   first touchdown in the window (at `from` s), "RH LH LF RF"; feet down
- *   within a sample of each other are joined, "LF+RH". Each
+ *   within a sample of each other are joined, "LF+RH". `pace.speed` is m/s
+ *   (the hip's way along the ground over the run), `pace.stride` the mean s
+ *   between one foot's touchdowns, `pace.strideLength` m. Each
  *   curve with a guide adds "in the air: how far from falling freely (<guide> <unit>)".
  */
 

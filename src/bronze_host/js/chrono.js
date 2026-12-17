@@ -136,6 +136,23 @@
         return groups.length ? { from: groups[0].t, order: groups.map((gr) => gr.names.join('+')).join(' ') } : null;
     }
 
+    // How fast it goes (m/s, the hip's way along the ground over the take) and
+    // its stride: the mean time between one foot's touchdowns, and the ground
+    // covered in it.
+    function paceOf(r, feet, dt) {
+        const h = r.points.hip || r.points.withers;
+        if (!h || h.length < 2) return null;
+        const dur = h[h.length - 1][0] - h[0][0];
+        const speed = dur > 0 ? Math.abs(h[h.length - 1][1] - h[0][1]) / dur : 0;
+        const gaps = [];
+        for (const f of feet) {
+            const t0s = f.stances.filter((s) => !s.touch && s.t0 > r.frames[0].t + dt / 2).map((s) => s.t0);
+            for (let j = 1; j < t0s.length; j++) gaps.push(t0s[j] - t0s[j - 1]);
+        }
+        const stride = gaps.length ? gaps.reduce((a, b) => a + b, 0) / gaps.length : null;
+        return { speed, stride, strideLength: stride === null ? null : speed * stride };
+    }
+
     function measure(trace) {
         return {
             title: trace.title || 'motion',
@@ -159,17 +176,22 @@
                 return {
                     name: r.name, duration: dur, samples: r.frames.length, flights,
                     airborne: flights.reduce((s, [a, b]) => s + b - a, 0) / dur,
-                    feet, footfallOrder: orderOf(feet, r.frames[0].t, dt),
+                    feet, footfallOrder: orderOf(feet, r.frames[0].t, dt), pace: paceOf(r, feet, dt),
                     curves,
                 };
             }),
         };
     }
 
+    function paceText(p) {
+        return `going ${p.speed.toFixed(1)} m/s` + (p.stride ? `, a stride every ${p.stride.toFixed(2)} s (${(1 / p.stride).toFixed(1)} a second) covering ${p.strideLength.toFixed(1)} m` : '');
+    }
+
     function describe(m) {
         const lines = [];
         for (const r of m.runs) {
             lines.push(`${r.name}: ${r.samples} samples over ${r.duration.toFixed(2)} s`);
+            if (r.pace) lines.push(`  ${paceText(r.pace)}`);
             lines.push(r.flights.length
                 ? `  airborne ${(100 * r.airborne).toFixed(0)}% of the time, in ${r.flights.length} flights: ${r.flights.map(([a, b]) => `${a.toFixed(3)}-${b.toFixed(3)}`).join(', ')} s`
                 : '  never airborne: some foot is always down');
@@ -359,6 +381,8 @@
             const ox = pad - e.xmin * scale, gy = y + sideH - 20;
             const P = (x, yy) => [ox + x * scale, gy - yy * scale];
             text(`${r.name}: side view as it goes${opts.ownSize ? ' (drawn to its own size)' : ''}`, pad, y + 14, { bold: true, colour: RUN_COLOURS[ri % 4] });
+            const pace = measured.runs[ri].pace;
+            if (pace) text(paceText(pace), W - pad, y + 14, { size: 12, bold: true, align: 'right', colour: '#222' });
             text(`a dot every ${Math.round(1000 * dotDt)} ms (spacing = speed); feet: big dots while down; far legs faint`, pad + 520, y + 14, { size: 12, colour: '#555' });
             g.strokeStyle = '#888'; g.lineWidth = 1; line(pad, gy + 0.5, W - pad, gy + 0.5);
             const m = scale, mx = W - pad - m - 34;

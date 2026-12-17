@@ -37,6 +37,10 @@ standing.
   moving while it should be planted (sliding).
 - figures are drawn to a shared scale unless the panel says "drawn to its own
   size" (used when comparing animals of different sizes).
+- at the right of each take's title: how fast it goes (its hip's way along the
+  ground over the take), how often a stride comes (the mean time between one
+  foot's touchdowns) and the ground it covers. Read speed here, not from the
+  trails.
 - other bodies: a six-legged body's middle feet are ambers (LM dark, RM
   light); a two-legged body's feet are greens (L dark, R light).
 
