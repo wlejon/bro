@@ -33,8 +33,11 @@ apart = fast, bunched = slow or still.
 A row per leg (LF, RF, LH, RH): a bar while that foot is on the ground. "slides
 N cm" on a bar: how far the foot moved along the ground between touchdown and
 lift-off (net distance; a back-and-forth shows as a hook in the side view).
-Grey bands: every foot off the ground (flight). Ticks along the top every
-17 ms. Other marks on a bar:
+Grey bands: every foot off the ground (flight). A hairline band, a sample or
+two (under 10 ms), is a real gap in the rig where one foot lifts just before
+the next lands; the eye sees no flight there. Ticks along the top every
+17 ms. Each take is recorded for the same number of its own strides, so a
+faster take ends sooner. Other marks on a bar:
 - a jagged end, "cut": the window cut that stance off, so its slide is not
   measured.
 - "touch": counted down for a single sample, a brush rather than a stance.
