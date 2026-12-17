@@ -287,12 +287,18 @@ jobs:
       # Four jobs on the runner's four cores (the scene group is dealt into
       # chunks for them). Ray queries off: Lavapipe has them, and compiling the
       # ray-traced light's shaders on the CPU cost every scene test seconds.
+      # Lavapipe at 128 bits: its 256-bit code runs the same SPIR-V to other
+      # results on the Intel runners than on the AMD ones (test_sun_penumbra's
+      # moving edge, 0.28 m on two Xeons, 0.50 m on two EPYCs, a Mac and
+      # Lavapipe at 128 bits on the Xeons), and which a run gets is chance.
+      # About a tenth slower.
       - name: Test (headless Vulkan / Lavapipe)
         if: matrix.test && inputs.test && runner.os == 'Linux'
         shell: bash
         env:
           BRO_TEST_JOBS: 4
           BRO_RAY_QUERY: 0
+          LP_NATIVE_VECTOR_WIDTH: 128
         run: ./tests/run_tests.sh
 
       # Synchronization validation with LunarG's current layer: noble's
@@ -305,6 +311,7 @@ jobs:
         shell: bash
         env:
           BRO_VK_SYNC_VALIDATION: 1
+          LP_NATIVE_VECTOR_WIDTH: 128
           BRO_TEST_JS: 0
           BRO_TEST_BRONZE: 0
           BRO_TEST_WINDOWED: 0
