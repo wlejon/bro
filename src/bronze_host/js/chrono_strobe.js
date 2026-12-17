@@ -12,7 +12,9 @@
     'use strict';
 
     const W = 1600, PAD = 30, PER_ROW = 4, PERSON = 1.75;
-    const FORE = '#1e8449', HIND = '#8e44ad';
+    const FORE = '#1e8449', HIND = '#8e44ad', MID = '#b9770e', LEG = '#566573';
+    // A leg's own colour drawn in the body: dark near side, pale far side.
+    const LIMB = { front: ['#145a32', '#a9cfb6'], hind: ['#5b2c6f', '#cdb3d8'], middle: ['#7e5109', '#e5c48f'], '': ['#2c3e50', '#bfc9ca'] };
     const BODY = '#333', BODY_FAR = '#b5b5b5';
 
     // Chains back from the flat segment list: a new chain wherever a segment
@@ -29,10 +31,13 @@
 
     function legsOf(r) {
         const chains = chainsOf(r.frames[0].segs), first = chains.length - r.feet.length;
+        // Front (F) green, hind (H) purple, middle (M) amber; a leg named by
+        // side alone (a biped's L, R) is grey.
         return r.feet.map((foot, i) => {
-            const c = chains[first + i], fore = /F/.test(foot.name) || (!/H/.test(foot.name) && i < 2);
+            const c = chains[first + i], place = /F/.test(foot.name) ? 'front' : /H/.test(foot.name) ? 'hind' : /M/.test(foot.name) ? 'middle' : '';
             const side = foot.name.startsWith('R') ? 'far' : 'near';
-            return { c, foot, fore, far: c.far, colour: fore ? FORE : HIND, label: `${fore ? 'front' : 'hind'} foot, ${side} side` };
+            const colour = { front: FORE, hind: HIND, middle: MID }[place] || LEG;
+            return { c, foot, place, far: c.far, colour, label: `${place ? place + ' ' : ''}foot, ${side} side` };
         });
     }
     const downAt = (foot, t) => foot.stance.some(([a, b]) => t >= a - 1e-9 && t <= b + 1e-9);
@@ -114,8 +119,7 @@
                 const c = chains[ci];
                 g.strokeStyle = c.far ? far : near;
                 if (solid && ci >= firstLeg) {
-                    const fore = k.legs[ci - firstLeg].fore;
-                    g.strokeStyle = c.far ? (fore ? '#a9cfb6' : '#cdb3d8') : (fore ? '#145a32' : '#5b2c6f');
+                    g.strokeStyle = LIMB[k.legs[ci - firstLeg].place][c.far ? 1 : 0];
                 }
                 for (let j = 0; j < c.n; j++) {
                     const s = segs[c.start + j];
@@ -241,8 +245,11 @@
             y += 24;
             let lx = PAD;
             const key = (s, c) => { g.fillStyle = c; g.fillRect(lx, y + 4, 18, 4); text(s, lx + 24, y + 12, 13, c); g.font = '13px sans-serif'; lx += 24 + g.measureText(s).width + 24; };
-            for (const [s, c] of [['head', '#c0392b'], ['shoulders', '#2471a3'], ['hips', '#d68910'], ['front feet', FORE], ['hind feet (far side pale)', HIND]]) key(s, c);
             const note = (s, c) => { text(s, lx, y + 12, 13, c); g.font = '13px sans-serif'; lx += g.measureText(s).width + 24; };
+            for (const [s, c] of [['head', '#c0392b'], ['shoulders', '#2471a3'], ['hips', '#d68910']]) key(s, c);
+            const seen = new Set();
+            for (const l of legs) if (!seen.has(l.place)) { seen.add(l.place); key(`${l.place || 'the'} feet`, l.colour); }
+            note('far side pale', '#888');
             note('dashed: the height of its back standing still', 'rgba(40,120,200,0.9)');
             note('grey lines: the back, hip to shoulders, every 1/30 s', '#555');
             const pbase = y + pathH - 20, pcx = W / 2, PS = k.PS;
