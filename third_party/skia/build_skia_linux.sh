@@ -73,7 +73,9 @@ build_config() {
     "
 
     bin/gn gen "out/$config" --args="$args"
-    ninja -C "out/$config" skia pathops
+    # BRO_COMPILE_JOBS bounds it as it bounds bro's own build (a shared
+    # machine, or one short of RAM); unset, ninja uses every core.
+    ninja ${BRO_COMPILE_JOBS:+-j "$BRO_COMPILE_JOBS"} -C "out/$config" skia pathops
 
     # Place the built library where CMake expects it. Skia's GN "skia" target
     # excludes pathops; bro's SVG module needs SkPathOps::Op so merge the
@@ -116,8 +118,11 @@ if [ "$(git rev-parse HEAD)" != "$SKIA_COMMIT" ]; then
 fi
 
 echo "=== Syncing Skia dependencies ==="
-git config --global http.version HTTP/1.1
-git config --global http.postBuffer 524288000
+# For every git this script and git-sync-deps run, without changing the
+# user's global git config.
+export GIT_CONFIG_COUNT=2
+export GIT_CONFIG_KEY_0=http.version GIT_CONFIG_VALUE_0=HTTP/1.1
+export GIT_CONFIG_KEY_1=http.postBuffer GIT_CONFIG_VALUE_1=524288000
 
 # Replace the multithread() call with a serial loop so fetches go one at a
 # time. Idempotent: only patches if the original form is still there.

@@ -87,10 +87,21 @@ pipelines persist in `<user cache dir>/pipeline-cache/` beside the code cache
 - **CMake** 3.24+ and **Ninja** (`-G Ninja`, or install `ninja-build`)
 - System packages (Skia + runtime):
   `build-essential cmake ninja-build libfreetype-dev libfontconfig-dev libjpeg-dev libpng-dev libwebp-dev`
+- System packages for the Linux desktop substrate (SDL's video and audio
+  backends, `broseat`, `brodisplays`, `brocompositor`, `brovideo`); configure
+  fails without the seat, display and input ones. The same list CI installs
+  (`.github/workflows/ci.yml`):
+  `libgl1-mesa-dev libegl1-mesa-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libsystemd-dev libseat-dev libxcb-randr0-dev libxau-dev libinput-dev libdrm-dev libgbm-dev`
 - **vcpkg** (networking, video, AVIF, navmesh). The video dep
   (libvpx) assembles with **`nasm`**, so `sudo apt-get install nasm` (vcpkg
   auto-acquires it on Windows/macOS, but refuses to on Linux).
-- **Vulkan 1.3** headers and loader: `sudo apt-get install libvulkan-dev`
+- **Vulkan 1.3** headers and loader: `sudo apt-get install libvulkan-dev`.
+  The headers must be 1.3.255 or newer (brotensor's Vulkan backend uses
+  `VK_KHR_cooperative_matrix`; configure says so when they are older).
+  Debian 12 ships 1.3.239: install newer ones with vcpkg
+  (`vcpkg install vulkan-headers`, then configure with
+  `-DVulkan_INCLUDE_DIR=$VCPKG_ROOT/installed/x64-linux/include`) or the
+  LunarG SDK, and keep the distro's loader.
   (Arch: `vulkan-headers vulkan-icd-loader`), plus a driver: your GPU's
   (Mesa RADV/ANV, NVIDIA) or `mesa-vulkan-drivers` for Lavapipe, the software
   device headless runs on without a GPU. `vulkan-validationlayers` is
@@ -152,13 +163,17 @@ and drops them into `third_party/skia/`. The Release library is used for **all**
 configs, including Debug. There is nothing to do; it just works on:
 
 - **Windows** (x64)
-- **Linux** (x64)
+- **Linux** (x64) with glibc 2.38+ and libstdc++ 13+ (Ubuntu 24.04, Debian 13,
+  Fedora 39 or newer). The library is built against them, so on an older
+  distro (Debian 12: glibc 2.36, GCC 12) bro compiles but libbro fails to link
+  (`__isoc23_strtoull`, `_M_replace_cold`): build Skia by hand there.
 - **macOS** Apple Silicon (arm64)
 
 Disable the download with `-DBRO_FETCH_SKIA=OFF`. You need to **build Skia by
 hand** only in these cases (no prebuilt is hosted, or you want a different one):
 
 - **Intel (x86_64) macOS**, where no prebuilt arm64 lib would link
+- **Linux with glibc older than 2.38** (Debian 12 and the like), see above
 - a **Windows Debug** Skia lib (the hosted lib is Release; only needed if you
   specifically want a Debug Skia)
 - a **different Skia version**
