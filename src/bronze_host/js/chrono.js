@@ -418,7 +418,9 @@
             }
             // Offsets from a guide span at least ±0.5 of their unit: small looks small.
             if (c0.derived) { lo = Math.min(lo, -0.5); hi = Math.max(hi, 0.5); }
-            if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
+            // Any lane spans at least one of its units, so a curve that barely
+            // moves (a rig part at rest, 1e-7 cm) draws flat, not magnified.
+            if (hi - lo < 1) { const m = (hi + lo) / 2; lo = m - 0.5; hi = m + 0.5; }
             const mg = (hi - lo) * 0.1; lo -= mg; hi += mg;
             const title = `${name} (${c0.unit})`;
             text(title, pad, y + 14, { bold: true });
