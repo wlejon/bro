@@ -126,7 +126,9 @@
  * @property {string|number} bone
  * @property {Array<number>} [tip] - [x, y, z] the rest point it swings by (default its first child's rest point).
  * @property {number} [stiffness=120] - 1/s^2 it is pulled back by.
- * @property {number} [damping=9] - 1/s.
+ * @property {number} [damping=9] - 1/s, of how it moves against where its rest point is carried (not
+ *   through the air): going steadily it hangs as it does standing, and swings as its body starts, stops,
+ *   turns and bounces. Put far (a few arms' lengths in a step), it starts over there.
  * @property {number} [gravity=0] - m/s^2 it hangs by.
  */
 

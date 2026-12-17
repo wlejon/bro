@@ -165,7 +165,7 @@ private:
     // Layers.
     std::vector<float> poseW_, poseTo_, poseEase_, poseClock_, poseRate_;
     float gazeYaw_ = 0, gazePitch_ = 0;
-    struct Spring { Vec3 p{0, 0, 0}, v{0, 0, 0}; bool live = false; };
+    struct Spring { Vec3 p{0, 0, 0}, v{0, 0, 0}, t{0, 0, 0}; bool live = false; };   // t: where its target was last step
     std::vector<Spring> springs_;
     std::vector<int> springOf_;   // per bone: index into def_.springs, or -1
 

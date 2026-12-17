@@ -73,20 +73,29 @@ void CreatureRig::applySprings(int bone, float dt) {
     const Vec3 arm = bromath::qrotate(turn_[bone], mulEach(scale_[bone], S.tip - def_.bones[bone].rest));
     const Vec3 T = base + arm;
     const float len = bromath::vlen(arm);
-    if (!s.live || dt <= 0.0f || len < 1e-5f) {
-        if (dt > 0.0f || !s.live) { s.p = T; s.v = {0, 0, 0}; s.live = true; }
+    // (A jump of its target further than a few arms' lengths is the creature put
+    // somewhere new, not moving: it starts over there.)
+    const bool moved = s.live && bromath::vlen(T - s.t) > 4.0f * len;
+    if (!s.live || dt <= 0.0f || len < 1e-5f || moved) {
+        if (dt > 0.0f || !s.live || moved) { s.p = T; s.v = {0, 0, 0}; s.t = T; s.live = true; }
         return;
     }
+    // Its damping is of how it moves against its target, not through the air:
+    // going steadily, a tail hangs as it does standing, and swings only as the
+    // body starts, stops, turns and bounces.
     const int steps = std::max(1, static_cast<int>(std::ceil(dt * 120.0f)));
     const float h = dt / static_cast<float>(steps);
+    const Vec3 from = s.t, vT = (T - from) * (1.0f / dt);
     for (int i = 0; i < steps; ++i) {
-        s.v += ((T - s.p) * S.stiffness + Vec3{0, -S.gravity, 0}) * h;
-        s.v *= std::exp(-S.damping * h);
+        const Vec3 Ti = from + (T - from) * (static_cast<float>(i + 1) / static_cast<float>(steps));
+        s.v += ((Ti - s.p) * S.stiffness + Vec3{0, -S.gravity, 0}) * h;
+        s.v = vT + (s.v - vT) * std::exp(-S.damping * h);
         s.p += s.v * h;
         const Vec3 r = s.p - base;
         const float l = bromath::vlen(r);
         if (l > 1e-6f) s.p = base + r * (len / l);
     }
+    s.t = T;
     turn_[bone] = qmul(bromath::qfromTo(arm, s.p - base), turn_[bone]);
 }
 
