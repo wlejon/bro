@@ -340,8 +340,9 @@ void CreatureRig::fitBody(float dt) {
     // (Sprung, critically damped, so a foot lifting, which changes where it is let down to,
     // changes how fast it goes there smoothly, never all at once.)
     if (dt > 0.0f) {
+        // (In the air it coasts as it was going: nothing pushes it, so nothing slows its fall.)
         constexpr float w = 20.0f;
-        dipV_ += (w * w * (dipTo - dipped_) - 2.0f * w * dipV_) * dt;
+        if (standing) dipV_ += (w * w * (dipTo - dipped_) - 2.0f * w * dipV_) * dt;
         dipped_ = std::clamp(dipped_ + dipV_ * dt, 0.0f, def_.dip);
         if (dipped_ <= 0.0f && dipV_ < 0.0f) dipV_ = 0.0f;
     } else {
