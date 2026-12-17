@@ -134,8 +134,10 @@ private:
     void stepFeet(float dt);
     /// How high (m) gait `g`, each foot down `duty` of its cycle, stepped `rate` times a second, carries its body now.
     float gaitBob(const GaitDef& g, float duty, float rate, float* pitch = nullptr) const;
-    /// Its trunk's middle, model space: over the middle of its feet, at the height of its hips and shoulders.
+    /// Its weight's middle, model space: over its feet as their shares of its weight have it, at the height of its hips and shoulders.
     Vec3 trunkMiddle() const;
+    /// The share of its weight foot `leg` bears (CreatureDef::foreLoad); its feet's shares sum to 1.
+    float footShare(int leg) const;
     /// Where its foot rests, `ahead` m on and turned by `turnAhead`, set `wide` m further out from its middle on its own side.
     Vec3 under(int leg, float ahead, float turnAhead, float wide = 0.0f) const;
     Vec3 footing(int leg, Vec3 to) const;

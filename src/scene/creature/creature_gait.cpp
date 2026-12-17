@@ -248,11 +248,14 @@ float CreatureRig::gaitBob(const GaitDef& g, float duty, float rate, float* pitc
     const float A = kPi / (2.0f * d * n), b = 1.0f / n, ad = A * d / kPi;
     const float C1 = 0.5f * b - ad + ad * d, D1 = C1 + ad, D0 = -ad * d;
     const float Ke = A * kEarly * d / (2.0f * kPi);
+    // (Each foot's term as if it bore an even share; it bears footShare of its weight, its push
+    // and its share of its fall both that much, so its term scales by it.)
     auto foot = [&](size_t l, float u) {
         const float w = u + g.phases[l] - std::floor(u + g.phases[l]);
-        return w < d ? -ad * (d / kPi) * std::sin(kPi * w / d) - 0.5f * b * w * w + C1 * w
-                           + Ke * (w - d / (2.0f * kPi) * std::sin(2.0f * kPi * w / d)) - Ke * d * w
-                     : -0.5f * b * w * w + D1 * w + D0 + Ke * d * (1.0f - w);
+        const float even = w < d ? -ad * (d / kPi) * std::sin(kPi * w / d) - 0.5f * b * w * w + C1 * w
+                                       + Ke * (w - d / (2.0f * kPi) * std::sin(2.0f * kPi * w / d)) - Ke * d * w
+                                 : -0.5f * b * w * w + D1 * w + D0 + Ke * d * (1.0f - w);
+        return n * footShare(static_cast<int>(l)) * even;
     };
     auto H = [&](float u) {
         float h = 0.0f;
@@ -270,14 +273,15 @@ float CreatureRig::gaitBob(const GaitDef& g, float duty, float rate, float* pitc
     const float hm = den < -1e-9f ? h1 - 0.125f * (h2 - h0) * (h2 - h0) / den : h1;
     const float scale = 9.81f / (rate * rate);
     // Its pitch, as its height is, what its pushes make of it: each foot's push turns it about
-    // its middle by how far ahead of it or behind that foot stands (its fores lift its nose, its
-    // hinds its hips), against its trunk's inertia (its radius of gyration `pitchGyration` of
-    // the span of its feet); in its flight it turns steadily on, no push to turn it.
+    // its weight's middle by how far ahead of it or behind that foot stands (its fores lift its
+    // nose, its hinds its hips), against its trunk's inertia (its radius of gyration `pitchGyration`
+    // of the span of its feet); in its flight it turns steadily on, no push to turn it.
     if (pitch && def_.pitchGyration > 0.0f) {
-        float lo = 1e9f, hi = -1e9f, mid = 0.0f;
+        float lo = 1e9f, hi = -1e9f;
+        const float mid = trunkMiddle().z;
         for (size_t l = 0; l < feet_.size(); ++l) {
             const float z = def_.bones[def_.legs[l].bones.back()].rest.z;
-            lo = std::min(lo, z); hi = std::max(hi, z); mid += z / n;
+            lo = std::min(lo, z); hi = std::max(hi, z);
         }
         const float k = def_.pitchGyration * (hi - lo);
         if (k > 1e-3f) {

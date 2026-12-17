@@ -138,15 +138,31 @@ void CreatureRig::setFootRaise(int leg, float m) {
     if (leg >= 0 && leg < static_cast<int>(feet_.size())) feet_[leg].raise = m;
 }
 
+float CreatureRig::footShare(int leg) const {
+    // (Its feet ahead of their middle bear `foreLoad` of its weight between them, those behind
+    // the rest, one at their middle half its even share each way.)
+    const size_t n = def_.legs.size();
+    if (n == 0) return 0.0f;
+    float mid = 0.0f;
+    for (const auto& l : def_.legs) mid += def_.bones[l.bones.back()].rest.z / static_cast<float>(n);
+    auto end = [&](int l) {
+        const float dz = def_.bones[def_.legs[l].bones.back()].rest.z - mid;
+        return dz > 1e-3f ? def_.foreLoad : dz < -1e-3f ? 1.0f - def_.foreLoad : 0.5f;
+    };
+    float sum = 0.0f;
+    for (size_t l = 0; l < n; ++l) sum += end(static_cast<int>(l));
+    return sum > 0.0f ? end(leg) / sum : 1.0f / static_cast<float>(n);
+}
+
 Vec3 CreatureRig::trunkMiddle() const {
     Vec3 m{0, 0, 0};
     if (def_.legs.empty()) return m;
-    for (const auto& leg : def_.legs) {
-        m.y += def_.bones[leg.bones.front()].rest.y;
-        m.z += def_.bones[leg.bones.back()].rest.z;
+    for (size_t l = 0; l < def_.legs.size(); ++l) {
+        const auto& leg = def_.legs[l];
+        m.y += def_.bones[leg.bones.front()].rest.y / static_cast<float>(def_.legs.size());
+        m.z += def_.bones[leg.bones.back()].rest.z * footShare(static_cast<int>(l));
     }
-    const float n = static_cast<float>(def_.legs.size());
-    return {0.0f, m.y / n, m.z / n};
+    return {0.0f, m.y, m.z};
 }
 
 Quat CreatureRig::bodyTurn() const {
