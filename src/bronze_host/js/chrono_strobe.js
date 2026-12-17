@@ -88,6 +88,9 @@
             k.PS = Math.min((W - 2 * PAD) / (3 * k.bl), (pathH - 40) / k.bt);
         }
         const WIN = (k) => (whole ? k.span : Math.min(0.5, k.dur));
+        // The foot bars of every take on one clock: a shorter take or a
+        // quicker stride is a shorter bar.
+        const CLOCK = Math.max(...rows.map((k) => k.span));
         let travel = 0;
         for (const k of rows) travel = Math.max(travel, Math.abs(k.cam(k.t0 + WIN(k)) - k.cam(k.t0)) + 2 * bodyLen);
         const TS = Math.min(scale, (W - 2 * PAD - 120) / travel, 220 / Math.max(PERSON, bodyTop));
@@ -242,11 +245,12 @@
         // no foot is.
         function footBars(k, y) {
             const { r, t0, legs } = k, lx0 = PAD + 170, lx1 = W - PAD, rowH = 16;
-            const tx = (t) => lx0 + (lx1 - lx0) * (t - t0) / k.span;
-            text(`${r.name}: when each foot is on the ground over ${whole ? 'the take' : 'the stride'} (bar = down; numbers = the moments above)`, PAD, y + 14, 14, '#222', true);
+            const tx = (t) => lx0 + (lx1 - lx0) * (t - t0) / CLOCK;
+            text(`${r.name}: when each foot is on the ground over ${whole ? 'the take' : 'the stride'} (bar = down; numbers = the moments above)${rows.length > 1 ? `; every take's bars on one clock, so a shorter ${whole ? 'take' : 'stride'} ends sooner` : ''}`, PAD, y + 14, 14, '#222', true);
             const top = y + 22;
+            g.strokeStyle = '#ccc'; g.lineWidth = 1; g.strokeRect(lx0, top - 1, tx(t0 + k.span) - lx0, legs.length * rowH + 2);
             g.fillStyle = 'rgba(192,57,43,0.12)';
-            for (let t = t0; t < t0 + k.span; t += 1 / 480) if (!legs.some((l) => downAt(l.foot, t))) g.fillRect(tx(t), top, (lx1 - lx0) / (k.span * 480) + 0.5, legs.length * rowH);
+            for (let t = t0; t < t0 + k.span; t += 1 / 480) if (!legs.some((l) => downAt(l.foot, t))) g.fillRect(tx(t), top, (lx1 - lx0) / (CLOCK * 480) + 0.5, legs.length * rowH);
             legs.forEach((l, li) => {
                 text(l.label, PAD, top + li * rowH + 12, 12, l.colour);
                 for (const [a, b] of l.foot.stance) {
