@@ -62,22 +62,27 @@ void CreatureRig::move(float dt) {
 void CreatureRig::stepFeet(float dt) {
     if (def_.legs.empty()) return;
     const auto& G = def_.gaits;
-    // Which two gaits it is between, and how far on.
-    int lo = 0, hi = 0;
+    // Which two gaits it is between, and how far on (past its last pair, all the
+    // way into the faster; below its first, none).
+    int lo = 0, hi = G.size() > 1 ? 1 : 0;
     float k = 0.0f;
     for (size_t i = 1; i < G.size(); ++i) {
-        float w = smooth(G[i].from, G[i].speed, speed_);
+        const float w = smooth(G[i].from, G[i].speed, speed_);
         if (w <= 0.0f) break;
-        if (w >= 1.0f) { lo = hi = static_cast<int>(i); k = 0.0f; continue; }
         lo = static_cast<int>(i) - 1; hi = static_cast<int>(i); k = w;
     }
     if (lo != gaitLo_ || hi != gaitHi_) {
-        // Into another pair: carry how far it was into the faster one.
-        if (hi == gaitLo_) gaitK_ = 1.0f - gaitK_;
-        else if (lo == gaitHi_) gaitK_ = 0.0f;
-        gaitLo_ = lo; gaitHi_ = hi;
+        // Into the next pair up (or down) only once it has eased wholly into the
+        // gait the two share, so its blend never jumps; till then, on toward it.
+        const bool pair = gaitLo_ != gaitHi_;
+        if (pair && lo == gaitHi_ && gaitK_ < 0.99f) { lo = gaitLo_; hi = gaitHi_; k = 1.0f; }
+        else if (pair && hi == gaitLo_ && gaitK_ > 0.01f) { lo = gaitLo_; hi = gaitHi_; k = 0.0f; }
+        else {
+            gaitK_ = !pair ? k : lo == gaitHi_ ? 0.0f : hi == gaitLo_ ? 1.0f : k;
+            gaitLo_ = lo; gaitHi_ = hi;
+        }
     }
-    gaitK_ += (k - gaitK_) * std::min(1.0f, 4.0f * dt);
+    gaitK_ += (k - gaitK_) * std::min(1.0f, 8.0f * dt);
     const GaitDef& a = G[gaitLo_];
     const GaitDef& b = G[gaitHi_];
     const float K = gaitK_;
