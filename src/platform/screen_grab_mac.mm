@@ -248,4 +248,14 @@ Status grab(int x, int y, int width, int height, Grab& out, std::string& why, bo
     return Status::Ok;
 }
 
+std::vector<AppWindow> windows(std::string* why) {
+    if (why) *why = "listing other apps' windows is not built on macOS";
+    return {};
+}
+
+Status grabWindow(uint64_t, Grab&, std::string& why) {
+    why = "capturing one window is not built on macOS";
+    return Status::Unsupported;
+}
+
 }  // namespace bro::platform::screen

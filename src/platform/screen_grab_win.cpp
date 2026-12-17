@@ -11,6 +11,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <dwmapi.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <shellscalingapi.h>
@@ -410,6 +411,164 @@ Status grab(int x, int y, int width, int height, Grab& out, std::string& why, bo
     out.backend = usedDxgi && !usedGdi ? "dxgi" : usedGdi && !usedDxgi ? "gdi" : "dxgi+gdi";
     if (cursor) drawCursor(out);
     return Status::Ok;
+}
+
+// ── Other apps' windows ─────────────────────────────────────────────────────
+
+namespace {
+
+std::string narrow(const wchar_t* w, int n = -1) {
+    if (!w) return {};
+    const int bytes = WideCharToMultiByte(CP_UTF8, 0, w, n, nullptr, 0, nullptr, nullptr);
+    if (bytes <= 0) return {};
+    std::string s(static_cast<size_t>(bytes), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w, n, s.data(), bytes, nullptr, nullptr);
+    if (n < 0 && !s.empty() && s.back() == '\0') s.pop_back();
+    return s;
+}
+
+std::string exeName(DWORD pid) {
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return {};
+    wchar_t path[MAX_PATH];
+    DWORD len = MAX_PATH;
+    std::string name;
+    if (QueryFullProcessImageNameW(h, 0, path, &len)) {
+        std::string full = narrow(path, static_cast<int>(len));
+        const size_t slash = full.find_last_of("\\/");
+        name = slash == std::string::npos ? full : full.substr(slash + 1);
+    }
+    CloseHandle(h);
+    return name;
+}
+
+// The frame a person sees: DWM's bounds (without the invisible resize border).
+RECT visibleFrame(HWND hwnd) {
+    RECT r{};
+    if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof(r)))) GetWindowRect(hwnd, &r);
+    return r;
+}
+
+bool listable(HWND hwnd) {
+    if (!IsWindowVisible(hwnd)) return false;
+    if (GetWindowTextLengthW(hwnd) == 0) return false;
+    const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (ex & WS_EX_TOOLWINDOW) return false;
+    if (GetWindow(hwnd, GW_OWNER) != nullptr && !(ex & WS_EX_APPWINDOW)) return false;
+    DWORD cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) return false;
+    return true;
+}
+
+}  // namespace
+
+std::vector<AppWindow> windows(std::string* why) {
+    DpiScope dpi;
+    std::vector<AppWindow> list;
+    EnumWindows(
+        [](HWND hwnd, LPARAM lp) -> BOOL {
+            if (!listable(hwnd)) return TRUE;
+            auto& out = *reinterpret_cast<std::vector<AppWindow>*>(lp);
+            AppWindow w;
+            w.id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(hwnd));
+            wchar_t title[512];
+            const int n = GetWindowTextW(hwnd, title, 512);
+            w.title = narrow(title, n);
+            DWORD pid = 0;
+            GetWindowThreadProcessId(hwnd, &pid);
+            w.pid = pid;
+            w.app = exeName(pid);
+            const RECT r = visibleFrame(hwnd);
+            w.x = r.left;
+            w.y = r.top;
+            w.width = r.right - r.left;
+            w.height = r.bottom - r.top;
+            w.minimized = IsIconic(hwnd) != 0;
+            out.push_back(std::move(w));
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&list));
+    if (list.empty() && why) *why = "no windows are shown on this desktop";
+    return list;
+}
+
+Status grabWindow(uint64_t id, Grab& out, std::string& why) {
+    DpiScope dpi;
+    HWND hwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(id));
+    if (!IsWindow(hwnd)) {
+        why = "that window is gone";
+        return Status::Failed;
+    }
+    if (IsIconic(hwnd)) {
+        why = "that window is minimized";
+        return Status::Failed;
+    }
+    // PrintWindow draws the whole window rect (with its invisible border); the
+    // visible frame is cut from it.
+    RECT wr{};
+    GetWindowRect(hwnd, &wr);
+    const RECT vr = visibleFrame(hwnd);
+    const int ww = wr.right - wr.left, wh = wr.bottom - wr.top;
+    if (ww <= 0 || wh <= 0) {
+        why = "that window has no size";
+        return Status::Failed;
+    }
+    HDC screen = GetDC(nullptr);
+    if (!screen) {
+        why = "GetDC failed (no interactive desktop)";
+        return Status::Unsupported;
+    }
+    HDC mem = CreateCompatibleDC(screen);
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+    bi.bmiHeader.biWidth = ww;
+    bi.bmiHeader.biHeight = -wh;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HBITMAP bmp = mem ? CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0) : nullptr;
+    Status st = Status::Failed;
+    if (bmp && bits) {
+        HGDIOBJ old = SelectObject(mem, bmp);
+        // PW_RENDERFULLCONTENT (2): DirectX and DWM-composed content too.
+        const bool ok = PrintWindow(hwnd, mem, 2) != 0;
+        SelectObject(mem, old);
+        if (ok) {
+            GdiFlush();
+            const int cx = std::clamp(static_cast<int>(vr.left - wr.left), 0, ww);
+            const int cy = std::clamp(static_cast<int>(vr.top - wr.top), 0, wh);
+            const int cw = std::clamp(static_cast<int>(vr.right - vr.left), 1, ww - cx);
+            const int ch = std::clamp(static_cast<int>(vr.bottom - vr.top), 1, wh - cy);
+            out.x = vr.left;
+            out.y = vr.top;
+            out.width = cw;
+            out.height = ch;
+            out.rgba.assign(static_cast<size_t>(cw) * ch * 4, 0);
+            const uint8_t* src = static_cast<const uint8_t*>(bits);
+            for (int y = 0; y < ch; ++y) {
+                const uint8_t* s = src + (static_cast<size_t>(cy + y) * ww + cx) * 4;
+                uint8_t* d = out.rgba.data() + static_cast<size_t>(y) * cw * 4;
+                for (int x = 0; x < cw; ++x) {
+                    d[x * 4 + 0] = s[x * 4 + 2];
+                    d[x * 4 + 1] = s[x * 4 + 1];
+                    d[x * 4 + 2] = s[x * 4 + 0];
+                    d[x * 4 + 3] = 255;
+                }
+            }
+            out.backend = "printwindow";
+            st = Status::Ok;
+        } else {
+            why = inputDesktopIsSecure() ? "the screen is locked (the secure desktop has the display)" : "PrintWindow refused that window";
+            st = inputDesktopIsSecure() ? Status::Denied : Status::Failed;
+        }
+    } else {
+        why = "could not allocate the capture bitmap";
+    }
+    if (bmp) DeleteObject(bmp);
+    if (mem) DeleteDC(mem);
+    ReleaseDC(nullptr, screen);
+    return st;
 }
 
 }  // namespace bro::platform::screen

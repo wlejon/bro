@@ -1,10 +1,12 @@
 # Screen capture: what is actually on screen
 
-Two forms of `bro.window.captureScreen` (reference: [window-api.js](window-api.js)):
+Three forms of `bro.window.captureScreen` (reference: [window-api.js](window-api.js)):
 
 - **The desktop**, `captureScreen({display, rect, path, pixels})`: every
   app's windows, from the OS, on every platform. Behind the `screen`
   capability. A Promise of the pixels (and a PNG when asked).
+- **One app's window**, `captureScreen({window})`: that window's own
+  picture, even under others (Windows). Also behind `screen`.
 - **The frame bro shows**, `captureScreen(path)`: synchronous, a PNG. Under
   `bro --drm` that is the KMS scanout (client windows, the shell and its
   overlays); elsewhere the app's own composite.
@@ -36,6 +38,22 @@ on screen, a screenshot app's own window included: hide it first.
 
 Headless captures the real desktop as well (bro-headless on a desktop
 machine); where there is none it is refused with `ENOTSUP` or `EPERM`.
+
+## One app's window
+
+```js
+const wins = bro.window.captureWindows();   // [{ id, title, app, pid, x, y, width, height, minimized }], front to back
+const shot = await bro.window.captureScreen({ window: wins[0].id });
+// -> { x, y, width, height, display: -1, window, backend: 'printwindow', pixels }
+```
+
+The window's own picture, whatever covers it: on Windows `PrintWindow`
+with full content, so DirectX, GPU and browser windows draw too; the result
+is the visible frame DWM draws (no invisible resize border). The list holds
+shown, titled, uncloaked top-level windows, without tool windows. A gone or
+minimized window rejects with `EIO`. Both are behind `screen` (the list too,
+since titles say what someone is doing). macOS and Wayland list no windows
+and refuse the capture with `ENOTSUP`.
 
 ## The frame bro shows
 

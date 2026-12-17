@@ -411,13 +411,35 @@ bro.window.captureScreen('/tmp/desktop.png');
 bro.window.captureDisplays();
 
 /**
+ * @typedef {Object} CaptureWindow
+ * @property {number} id - what `captureScreen({window})` names; good while the window lives
+ * @property {string} title
+ * @property {string} app - its executable's name ('firefox.exe')
+ * @property {number} pid
+ * @property {number} x - its visible frame's left edge on the virtual desktop, pixels
+ * @property {number} y
+ * @property {number} width
+ * @property {number} height
+ * @property {boolean} minimized - a minimized window has no picture to capture
+ */
+
+/**
+ * Other apps' top-level windows that have a title and are shown, front to back (Windows;
+ * empty on macOS and Wayland, which have no window capture yet). Gated by `screen` like their
+ * pixels, since titles say what someone is doing: refused, it throws with `code: 'EACCES'`.
+ * @returns {CaptureWindow[]}
+ */
+bro.window.captureWindows();
+
+/**
  * @typedef {Object} DesktopCapture
  * @property {number} x - the captured rectangle's left edge on the virtual desktop
  * @property {number} y
  * @property {number} width
  * @property {number} height
- * @property {number} display - the display's index, or -1 for the whole desktop
- * @property {string} backend - 'dxgi' | 'gdi' | 'dxgi+gdi' | 'screencapturekit' | 'wlr-screencopy' | 'kms'
+ * @property {number} display - the display's index, or -1 for the whole desktop or a window
+ * @property {number} [window] - the window's id, for a window capture
+ * @property {string} backend - 'dxgi' | 'gdi' | 'dxgi+gdi' | 'screencapturekit' | 'wlr-screencopy' | 'kms' | 'printwindow'
  * @property {Uint8Array} [pixels] - RGBA8, top-down, opaque, width * height * 4 (unless `pixels: false`)
  * @property {string} [path] - the PNG written, when `path` was given
  */
@@ -442,7 +464,13 @@ bro.window.captureDisplays();
  * composite. A screenshot app hides its own window first (`bro.window.setOpacity(0)` and a frame
  * or two), since the capture shows whatever is on screen.
  *
+ * A `window` (an id from captureWindows()) captures that window alone, its own picture whatever
+ * covers it (Windows: PrintWindow with full content, so DirectX and browser windows draw too;
+ * 'ENOTSUP' elsewhere). The result is its visible frame; `display`, `rect`, `path` and `cursor`
+ * do not apply. A gone or minimized window rejects with 'EIO'.
+ *
  * @param {Object} options
+ * @param {number} [options.window] a window's id from captureWindows(): that window alone
  * @param {number|'primary'|'all'} [options.display='all'] an index from captureDisplays()
  * @param {{x:number, y:number, width:number, height:number}} [options.rect] a part of it, in
  *        pixels from the display's top-left corner (the desktop's, for 'all'); clipped to it

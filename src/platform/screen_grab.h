@@ -51,4 +51,23 @@ std::vector<Display> displays(std::string* why = nullptr);
 /// outside every display read black. `cursor`: draw the pointer in.
 Status grab(int x, int y, int width, int height, Grab& out, std::string& why, bool cursor = false);
 
+/// Another app's top-level window: what a window capture names.
+struct AppWindow {
+    uint64_t id = 0;           // the OS's handle, as a number; good while the window lives
+    std::string title;
+    std::string app;           // its executable's name ("firefox.exe")
+    uint32_t pid = 0;
+    int x = 0, y = 0;          // its visible frame, virtual desktop pixels
+    int width = 0, height = 0;
+    bool minimized = false;    // a minimized window has no picture to capture
+};
+
+/// The windows on the desktop that have a title and are shown (not cloaked,
+/// not tool windows), front to back. Empty where there is no backend.
+std::vector<AppWindow> windows(std::string* why = nullptr);
+
+/// One window's own picture, whatever covers it (Windows: PrintWindow with
+/// full content); out.x/y is its frame's place on the desktop.
+Status grabWindow(uint64_t id, Grab& out, std::string& why);
+
 }  // namespace bro::platform::screen

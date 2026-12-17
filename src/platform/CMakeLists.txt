@@ -42,9 +42,10 @@ if(WIN32)
     target_sources(bro_platform PRIVATE desktop_notifications_win.cpp)
     # The session's screen and input for a bro that is the OS shell (desktop_session.h).
     target_sources(bro_platform PRIVATE desktop_session_win.cpp)
-    # The desktop's pixels (screen_grab.h): DXGI duplication, GDI fallback.
+    # The desktop's pixels (screen_grab.h): DXGI duplication, GDI fallback; one
+    # window's own picture (PrintWindow) and its frame (dwmapi).
     target_sources(bro_platform PRIVATE screen_grab_win.cpp)
-    target_link_libraries(bro_platform PRIVATE d3d11 shcore)
+    target_link_libraries(bro_platform PRIVATE d3d11 shcore dwmapi)
     # Scheduled launches (app_schedule.h): Task Scheduler.
     target_sources(bro_platform PRIVATE app_schedule_win.cpp)
     target_link_libraries(bro_platform PRIVATE taskschd oleaut32)

@@ -4,6 +4,7 @@
 // (Engine::grabDesktop). Behind the `screen` capability.
 //
 //   bro.window.captureDisplays()        -> [{ index, name, x, y, width, height, scale, primary }]
+//   bro.window.captureWindows()         -> [{ id, title, app, pid, x, y, width, height, minimized }]
 //   bro.window._captureDesktop(options) -> Promise<{ x, y, width, height, display, backend, pixels?, path? }>
 //
 // installWindowDesktopApi (native_window_desktop.cpp) takes _captureDesktop off
@@ -15,6 +16,7 @@
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
+#include "bronze_host/host_window_capture.h"
 #include "engine/app_permissions.h"
 #include "engine/capture_path.h"
 #include "engine/engine.h"
@@ -50,6 +52,12 @@ Value errorWithCode(const std::string& message, const char* code) {
     return err.get();
 }
 
+}  // namespace
+
+Value screenCaptureError(const std::string& message, const char* code) { return errorWithCode(message, code); }
+
+namespace {
+
 Value rejected(const std::string& message, const char* code) {
     ev::Persistent promise(ev::createPromise());
     ev::Persistent err(errorWithCode("bro.window.captureScreen: " + message, code));
@@ -78,6 +86,20 @@ Value displayValue(const scr::Display& d) {
     return b.get();
 }
 
+Value windowValue(const scr::AppWindow& w) {
+    ObjectBuilder b;
+    b.set("id", ev::fromDouble(static_cast<double>(w.id)));
+    b.set("title", ev::fromUtf8(w.title));
+    b.set("app", ev::fromUtf8(w.app));
+    b.set("pid", ev::fromDouble(w.pid));
+    b.set("x", ev::fromDouble(w.x));
+    b.set("y", ev::fromDouble(w.y));
+    b.set("width", ev::fromDouble(w.width));
+    b.set("height", ev::fromDouble(w.height));
+    b.set("minimized", ev::fromBool(w.minimized));
+    return b.get();
+}
+
 double numberProp(Value o, const char* key, double fallback) {
     Value v = ev::getProperty(o, key);
     return ev::isNumber(v) ? ev::toDouble(v) : fallback;
@@ -95,12 +117,36 @@ void installBroWindowScreenCapture(Value broWinIn) {
         return hostArrayOf(list.size(), [&list](size_t i) { return displayValue(list[i]); });
     });
 
+    // Other apps' windows: their titles say what someone is doing, so the
+    // list is behind `screen` like their pixels.
+    win.def("captureWindows", 0, [](Value, std::span<const Value>) -> Value {
+        if (std::string refused = engine::appPermissions().use("screen", "list other apps' windows");
+            !refused.empty()) {
+            return ev::throwValue(errorWithCode("bro.window.captureWindows: " + refused, "EACCES"));
+        }
+        std::vector<scr::AppWindow> list = scr::windows();
+        return hostArrayOf(list.size(), [&list](size_t i) { return windowValue(list[i]); });
+    });
+
     win.def("_captureDesktop", 1, [](Value, std::span<const Value> a) -> Value {
         auto* eng = hostEngine();
         if (!eng) return rejected("no engine", "ENOTSUP");
         const Rooted optsArg(hasArg(a, 0) ? a[0] : ev::undefined());
         if (std::string refused = engine::appPermissions().use("screen", "capture the screen"); !refused.empty())
             return rejected(refused, "EACCES");
+
+        // One window's own picture, whatever covers it: taken off the page
+        // thread (host_window_capture.cpp).
+        if (ev::isObject(optsArg.get())) {
+            Value wv = ev::getProperty(optsArg.get(), "window");
+            if (!ev::isUndefined(wv) && !ev::isNull(wv)) {
+                if (!ev::isNumber(wv)) return rejected("window must be an id from captureWindows()", "EINVAL");
+                const auto id = static_cast<uint64_t>(ev::toDouble(wv));
+                Value px = ev::getProperty(optsArg.get(), "pixels");
+                const bool wantPx = ev::isUndefined(px) || ev::isNull(px) || ev::toBool(px);
+                return captureWindowAsync(id, wantPx);
+            }
+        }
 
         std::string displayArg = "all";
         int displayIndex = -1;

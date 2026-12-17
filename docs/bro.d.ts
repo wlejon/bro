@@ -1197,6 +1197,7 @@ declare namespace bro {
     borderless: any;
     captureDisplays: any;
     captureScreen: any;
+    captureWindows: any;
     clickThrough: any;
     displayMode: any;
     flash: any;
