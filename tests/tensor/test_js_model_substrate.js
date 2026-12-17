@@ -188,7 +188,7 @@ function maxAbsDiff(a, b) {
     const Yref = t.createTensor(B, OUT, isGpu ? 'fp16' : 'fp32');
     t.linearForwardBatchedWqEx(Wq, scales, null, X, t.LinearActivation.none, t.LinearEpilogue.store, Yq);
     if (isGpu) t.linearForwardBatchedFp16(W, null, X, Yref);
-    else t.linearForwardBatched(W, null, X, Yref);
+    else t.linearForwardBatchedEx(W, null, X, t.LinearActivation.none, t.LinearEpilogue.store, null, Yref);
     assert(maxAbsDiff(Yq.download(), Yref.download()) < 0.15,
            `FP8 linearForwardBatchedWqEx diff=${maxAbsDiff(Yq.download(), Yref.download())}`);
 
