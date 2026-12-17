@@ -56,8 +56,10 @@ const [X, Y] = m.runs;
 
 assert(X.flights.length === 2 && Math.abs(X.flights[0][0] - Ts) < 2 * dt, `two flights, the first from ${Ts} s: ${JSON.stringify(X.flights)}`);
 assert(air(X) && Math.abs(air(X).min) < 0.01 && Math.abs(air(X).max) < 0.01, `in the air it falls freely: ${JSON.stringify(air(X))}`);
-const acc = X.curves['body vertical acceleration'] || X.curves['hip vertical acceleration'];
-assert(acc && Math.abs(acc.mean) < 0.02, 'its acceleration averages 0');
+// With hip and withers, the acceleration is the trunk's middle's ("body").
+const acc = X.curves['body vertical acceleration'];
+assert(acc && Math.abs(acc.mean) < 0.02, `the body's acceleration averages 0: ${Object.keys(X.curves).join(', ')}`);
+assert(/feet come down in the order/.test(chrono.describe(m)), 'the text gives the order feet come down');
 assert(X.feet.every((f) => f.stances.every((s) => s.slide < 0.05)), 'planted feet do not slide');
 assert(Math.abs(air(Y).mean - 0.6) < 0.01, `a 0.4 g flight floats 0.6 g: ${air(Y).mean}`);
 // (The window ends on the first sample of a third stance, which has not slid yet.)
