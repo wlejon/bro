@@ -839,6 +839,19 @@ gpu.selfAttentionBiasInt8wFp16(X, Wq_int8, sq, Wk_int8, sk,
                                numHeads, /*scale*/ 1.0, O);
 
 
+/** Quantise a weight matrix W (out, in) per output row into INT8 or FP8_E4M3 + FP32 scales. */
+gpu.quantizeRows(W, "fp8_e4m3", Wq, scales);
+
+/** Dequantise per-row INT8 or FP8_E4M3 weights back to FP16/BF16/FP32. */
+gpu.dequantizeRows(Wq, scales, "fp16", W);
+
+/**
+ * Fused per-row INT8 / FP8_E4M3 weight-only linear with LinearActivation and
+ * LinearEpilogue (store / accumulate / geglu / swiglu): Y = act(X @ (scale*Wq)^T + bias).
+ */
+gpu.linearForwardBatchedWqEx(Wq, scales, /*bias|null*/ null, X_BD,
+                             gpu.LinearActivation.none, gpu.LinearEpilogue.store, Y_BD);
+
 // -----------------------------------------------------------------------------
 // GGUF k-quant weight inference (Q4_K / Q6_K / Q8_0)
 // -----------------------------------------------------------------------------
@@ -846,6 +859,9 @@ gpu.selfAttentionBiasInt8wFp16(X, Wq_int8, sq, Wk_int8, sk,
 // Either dequantise a block-quantised weight to FP16 once (for tests, or when
 // one weight is reused across many matmuls), or run a weight-only-quant linear
 // with the weight left k-quant and X / Y FP16. GPU-only.
+
+/** Quantise FP16/FP32 weight matrix X on-device into GGUF block-quant dtype (e.g. 'q4_k', 'q8_0'). */
+gpu.quantizeGguf(X, "q4_k", Y);
 
 gpu.dequantQ4kToFp16(W_q4k, W_fp16);
 gpu.dequantQ6kToFp16(W_q6k, W_fp16);

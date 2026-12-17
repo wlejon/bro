@@ -541,8 +541,11 @@ declare namespace bro {
     initReflexCheckpoint: any;
     loadClip: any;
     loadClipModel: any;
+    loadClipTokenizer: any;
     loadGemma2: any;
+    loadGemmaTokenizer: any;
     loadHf: any;
+    loadHfTokenizer: any;
     loadLaya: any;
     loadLayaAsync: any;
     loadLlama3Tokenizer: any;
@@ -556,6 +559,7 @@ declare namespace bro {
     loadReflex: any;
     loadReflexTrainer: any;
     loadT5: any;
+    loadT5Tokenizer: any;
     loadTokenizer: any;
     solveWithProver: any;
     synthesizeVerifiedFunction: any;
@@ -947,6 +951,7 @@ declare namespace bro {
   };
   export const tensor: {
     adamStep: any;
+    backend: any;
     createSharedBuffer: any;
     createTape: any;
     createTensor: any;

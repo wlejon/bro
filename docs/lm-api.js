@@ -1461,6 +1461,47 @@ bro.lm.loadTokenizer = function(opts) {};
  */
 bro.lm.loadLlama3Tokenizer = function(pathOrOpts) {};
 
+/**
+ * Load a standalone CLIP BPE tokenizer from a directory (containing vocab.json
+ * and merges.txt, or tokenizer/vocab.json + tokenizer/merges.txt) or
+ * `{ vocabPath, mergesPath }`.
+ *
+ * @param {(string|{vocabPath: string, mergesPath: string})} dirOrOpts
+ * @returns {ClipTokenizer} handle with encode(text) -> Int32Array(77),
+ *   tokenize(text) -> Int32Array, bosId, eosId, padId, maxLength, vocabCount, mergeCount
+ */
+bro.lm.loadClipTokenizer = function(dirOrOpts) {};
+
+/**
+ * Load a standalone T5 SentencePiece Unigram tokenizer from a tokenizer.json
+ * path, directory, or `{ tokenizerPath }`.
+ *
+ * @param {(string|{tokenizerPath: string})} pathOrOpts
+ * @returns {T5Tokenizer} handle with encode(text, maxLength=512), tokenize(text),
+ *   decode(ids), padId, eosId, unkId, vocabCount
+ */
+bro.lm.loadT5Tokenizer = function(pathOrOpts) {};
+
+/**
+ * Load a standalone Gemma SentencePiece-BPE tokenizer from a tokenizer.json
+ * path, directory, or `{ tokenizerPath }`.
+ *
+ * @param {(string|{tokenizerPath: string})} pathOrOpts
+ * @returns {GemmaTokenizer} handle with encode(text, addBos=true, addEos=false),
+ *   tokenize(text), decode(ids, skipSpecial=false), bosId, eosId, padId, unkId, vocabCount
+ */
+bro.lm.loadGemmaTokenizer = function(pathOrOpts) {};
+
+/**
+ * Load a standalone Hugging Face tokenizer.json (ByteLevel or Metaspace BPE)
+ * without weights.
+ *
+ * @param {(string|{tokenizerPath: string})} pathOrOpts
+ * @returns {HfTokenizer} handle with encode(text), kind, vocabCount,
+ *   clsId, sepId, padId, maskId, unkId
+ */
+bro.lm.loadHfTokenizer = function(pathOrOpts) {};
+
 /** Alias of bro.lm.loadQwen. */
 bro.lm.loadModel = function(ggufPath, opts) {};
 

@@ -112,12 +112,15 @@ gpu.dtype;
 // -----------------------------------------------------------------------------
 
 /**
- * Allocate an owning device tensor, zero-filled. dtype defaults to FP32.
+ * Allocate an owning device tensor, zero-filled. dtype defaults to FP32,
+ * device defaults to bro.tensor.backend (pass 'cpu' for host offload or
+ * 'cuda:1' / 'vulkan:0' for explicit multi-GPU placement).
  * Throws if brotensor is compiled out, or RangeError on negative dims.
  *
  * @param {number} rows
  * @param {number} [cols=1]
  * @param {string|number} [dtype="fp32"]
+ * @param {string} [device]
  * @returns {GpuTensor}
  */
 const t   = gpu.createTensor(3, 4);
@@ -126,21 +129,27 @@ const q8  = gpu.createTensor(8, 16, gpu.dtype.int8);
 
 /**
  * The class itself, for `x instanceof bro.tensor.GpuTensor`. It is not
- * constructible: instances only come from createTensor(), clone(),
- * SafetensorsFile#get() and the other ops that return one.
+ * constructible: instances only come from createTensor(), clone(), view(),
+ * to(), SafetensorsFile#get(), GgufFile#get() and the other ops that return one.
  */
 gpu.GpuTensor;
 
 t.rows;          // 3
 t.cols;          // 4
-t.shape;         // [3, 4] (getter/setter: `[rows, cols]`; setting `t.shape = [r, c]` reshapes in place when `r * c === t.size`)
+t.shape;         // [3, 4] (getter/setter: setting `t.shape = [r, c]` reshapes rows/cols in place when product === t.size)
 t.size;          // 12   (rows * cols)
 t.bytes;         // 48   (size * sizeof(dtype))
-t.dtype();       // "fp32" | "fp16" | "bf16" | "int8" | "int32" | "f64"
+t.device;        // "cpu" | "vulkan" | "cuda" | "metal" | "cuda:1" | ...
+t.disposed;      // false until dispose() is called
+t.dtype();       // "fp32" | "fp16" | "bf16" | "int8" | "int32" | "f64" | "fp8_e4m3" | "q4_k" | ...
 
 t.zero();                   // device memset to 0
 t.resize(2, 6);             // reallocates, dtype defaults back to fp32
 t.resize(2, 6, "fp16");     // reallocates AND switches dtype to FP16
+t.reshape(6, 2);            // zero-copy in-place reshape (rows*cols must equal size); returns t
+const sub = t.view(2, 2, 4);// zero-copy sub-tensor view at element offset 2, shape (2, 4); pins backing storage
+const cpu = t.to("cpu");    // migrate tensor to target device ('cpu' for offload, 'vulkan', 'cuda:1', ...)
+t.dispose();                // immediately release device memory without waiting for GC (idempotent)
 const dup = t.clone();      // owning device-side copy (same shape + dtype)
 
 /**
@@ -268,37 +277,88 @@ const hdr = f.header();
 hdr['model.embed_tokens.weight'].shape;   // e.g. [151936, 1024]
 
 /**
+ * File-level `__metadata__` string->string map from the safetensors header.
+ * @returns {Object<string, string>}
+ */
+const stMeta = f.metadata();
+
+/**
  * Upload one tensor as a GpuTensor. brotensor tensors are 2D: with rows/cols
  * omitted an N-D source flattens to (shape[0], numel/shape[0]).
  *
- * The dtype string selects how the source is uploaded, and may be passed in
- * place of, or after, rows/cols:
- *   "native"  (default) keep the file's dtype (F32/F16/BF16).
- *   "compute"           the backend's compute dtype: FP16 on a GPU build,
- *                       FP32 on CPU. BF16 sources are converted. The
- *                       model-loader path.
- *   "fp16"              always FP16, converting an F32 source.
+ * Accepts either positional args `(name, rows?, cols?, dtype?, device?)` or
+ * `(name, { rows?, cols?, dtype?, device? })`.
+ *
+ * The dtype string selects how the source is uploaded:
+ *   "native"  (default) keep the file's dtype (F32/F16/BF16/I8/I32/F8_E4M3).
+ *   "compute"           FP16 on GPU, FP32 on CPU (converting BF16/F8_E4M3 as needed).
+ *   "fp16" | "fp32" | "bf16"   explicit arithmetic dtype conversion.
  *
  * @param {string} name
- * @param {number|string} [rows]
- * @param {number} [cols]
+ * @param {number|string|object} [rowsOrOpts]
+ * @param {number|string} [colsOrDevice]
  * @param {string} [dtype="native"]
+ * @param {string} [device]
  * @returns {GpuTensor}   RangeError on an unknown name, TypeError on a bad read.
  */
 const W  = f.get('model.layers.0.self_attn.q_proj.weight');            // native
 const Wc = f.get('model.layers.0.self_attn.q_proj.weight', 'compute'); // FP16 on GPU
 const We = f.get('embedding.weight', 1024, 768, 'compute');            // explicit 2D
+const Wcpu = f.get('embedding.weight', { dtype: 'native', device: 'cpu' });
 
 /** Release the mmap early. GC releases it otherwise; calls after it throw. */
 f.close();
 
 /**
- * Write GpuTensors to a .safetensors file. FP32 and FP16 values only (anything
- * else throws); shape is stored as the tensor's (rows, cols).
+ * Write GpuTensors to a .safetensors file (FP32/FP16/BF16/INT8/INT32/FP8_E4M3).
+ * Optional `metadata` writes the header's `__metadata__` map.
  * @param {string} path
  * @param {Object<string, GpuTensor>} tensors
+ * @param {Object<string, string>} [metadata]
  */
-gpu.saveSafetensors('out/checkpoint.safetensors', { weight: W, bias: b });
+gpu.saveSafetensors('out/checkpoint.safetensors', { weight: W, bias: b }, { format: 'pt' });
+
+// -----------------------------------------------------------------------------
+// GGUF, load + GPU graph capture + transposes
+// -----------------------------------------------------------------------------
+
+/**
+ * Open a .gguf file (mmap, zero-copy read).
+ * @param {string} path
+ * @returns {GgufFile}
+ */
+const gf = gpu.openGguf('weights/model.gguf');
+gpu.GgufFile;
+gf.count;
+gf.version;
+gf.names();
+gf.header();
+gf.metadata();
+const gW = gf.get('blk.0.attn_q.weight');
+const gWcpu = gf.get('blk.0.attn_q.weight', { device: 'cpu' });
+gf.close();
+
+/** Hardware-tiled 2D matrix transpose: (rows, cols) -> (cols, rows). */
+gpu.transpose2d(X, Y);
+
+/** Hardware-tiled batched transpose: (batch, rows, cols) -> (batch, cols, rows). */
+gpu.transposeBatched(X, batch, rows, cols, Y);
+
+/** True when GPU graph capture (CUDA graph / Vulkan command-buffer replay) is available. */
+gpu.graphCaptureAvailable(/*device*/ undefined);
+
+/**
+ * Capture a fixed-shape sequence of GPU ops into a replayable GpuGraph.
+ * Warm up once before capturing so outputs are allocated, then call replay().
+ * @param {function(): void} fn
+ * @param {string} [device]
+ * @returns {GpuGraph}
+ */
+const graph = gpu.captureGraph(() => { /* ops */ });
+gpu.GpuGraph;
+graph.ready;
+graph.replay();
+graph.dispose();
 
 
 // -----------------------------------------------------------------------------
@@ -584,6 +644,21 @@ gpu.ropeApplyPerhead(X, cosTbl, sinTbl, headDim, numHeads, Y);
 // -----------------------------------------------------------------------------
 // AdaLN modulation (DiT / SD3 / Flux)
 // -----------------------------------------------------------------------------
+
+/**
+ * Fused residual-add + RMSNorm: h += proj; out = rmsNorm(h, gamma, eps).
+ */
+gpu.fusedResidualRmsNorm(h, proj, gamma, 1e-5, out);
+
+/**
+ * Fused residual-add + LayerNorm: x += res; out = layerNorm(x, gamma, beta, eps).
+ */
+gpu.fusedResidualLayernorm(x, res, gamma, beta, 1e-5, out);
+
+/**
+ * Fused DiT LayerNorm + AdaLN modulation: out = layerNorm(x, gamma, beta, eps) * (1 + scale) + shift.
+ */
+gpu.fusedLayernormModulate(x, gamma, beta, scale, shift, 1e-5, out);
 
 /**
  * Adaptive-LayerNorm modulation: Y = X * (1 + scale) + shift, with the
