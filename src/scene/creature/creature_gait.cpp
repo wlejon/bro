@@ -224,8 +224,11 @@ void CreatureRig::stepFeet(float dt) {
     const float paceRate = speed_ > 0.08f ? std::max(0.5f, speed_ / len) : rate;
     float pa = 0.0f, pb = 0.0f;
     const float ba = gaitBob(a, dutyA, paceRate, &pa), bb = gaitBob(b, dutyB, paceRate, &pb);
-    bob_ = std::min(1.0f, speed_) * mix(ba, bb, K);
-    gaitPitch_ = std::min(1.0f, speed_) * mix(pa, pb, K);
+    // (Taken from the nearer gait over the most of its blend, crossing over in its middle third:
+    // a mix of two rises and falls is neither's fall, and floats it in its flights.)
+    const float Kb = smooth(1.0f / 3.0f, 2.0f / 3.0f, K);
+    bob_ = std::min(1.0f, speed_) * mix(ba, bb, Kb);
+    gaitPitch_ = std::min(1.0f, speed_) * mix(pa, pb, Kb);
 }
 
 float CreatureRig::gaitBob(const GaitDef& g, float duty, float rate, float* pitch) const {
