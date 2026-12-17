@@ -10,6 +10,8 @@
 #include "bronze_host/host_kernel_gpu.h"
 #include "bronze_host/host_worker_msg.h"
 #include "engine/engine.h"
+
+#include <broaudio/engine.h>
 #include "engine/hang_watchdog.h"
 #include "render/gpu_breadcrumbs.h"
 #include "dom/document.h"
@@ -569,6 +571,14 @@ void installHeadlessTestHooks(engine::Engine& engine) {
         res.set("bytes", ev::fromDouble(static_cast<double>(msg.data.size())));
         res.set("value", out.get());
         return res.get();
+    });
+
+    // __host.audioMasterGain(): the output's master gain as the engine set it
+    // (volume, mute, the background volume), starting the audio engine.
+    host.def("audioMasterGain", 0, [](Value, std::span<const Value>) -> Value {
+        auto* eng = hostEngine();
+        auto* ae = eng ? eng->audioEngine() : nullptr;
+        return ev::fromDouble(ae ? ae->masterGain() : -1.0);
     });
 
     {

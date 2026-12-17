@@ -11,6 +11,7 @@
 #include "embed/embed_object_builder.h"
 #include "engine/app_runtime.h"
 #include "engine/engine.h"
+#include "engine/viewer_style.h"
 #include "platform/desktop_bell.h"
 #include "platform/desktop_hotkeys.h"
 #include "platform/desktop_notifications.h"
@@ -185,6 +186,12 @@ ev::Value winRemoveEventListenerFn(ev::Value /*self*/, std::span<const ev::Value
 
 ev::Value flashFn(ev::Value /*self*/, std::span<const ev::Value> args) {
     const bool on = (args.empty() || ev::isUndefined(args[0])) ? true : ev::toBool(args[0]);
+    // The viewer may refuse apps flashing for attention (attention.flash);
+    // turning a flash off always goes through.
+    if (on) {
+        auto* eng = hostEngine();
+        if (eng && eng->settings() && !engine::attentionFlashAllowed(*eng->settings())) return ev::fromBool(false);
+    }
     if (auto* child = windowChildHost()) {
         return ev::fromBool(child->window ? child->window->flash(on) : true);
     }
@@ -195,6 +202,7 @@ ev::Value flashFn(ev::Value /*self*/, std::span<const ev::Value> args) {
 }
 
 bool beepFn() {
+    if (auto* eng = hostEngine(); eng && eng->settings() && !engine::beepAllowed(*eng->settings())) return false;
     return platform::desktop::beep();
 }
 
@@ -278,6 +286,12 @@ ev::Value notifyFn(ev::Value /*self*/, std::span<const ev::Value> args) {
     }
 
     requireIconAccess(opts.icon.c_str());
+    // The viewer's attention.notifications and quiet: none shows (0), or
+    // shows without its sound.
+    if (auto* eng = hostEngine(); eng && eng->settings()) {
+        if (!engine::notificationsAllowed(*eng->settings())) return ev::fromDouble(0);
+        if (engine::notificationsSilent(*eng->settings())) opts.silent = true;
+    }
     const engine::AppRuntimeInfo& app = engine::currentApp();
     opts.appId = app.id;
     opts.appName = app.manifest.name.empty() ? app.id : app.manifest.name;
@@ -469,8 +483,7 @@ void shutdownSingleInstanceFn() {
 
 void simulateFocusFn(bool gained) {
     if (auto* eng = hostEngine()) {
-        eng->setWindowFocused(gained);
-        eng->dispatchWindowFocusChange(gained);
+        eng->setWindowFocused(gained);   // as the window system's focus event
     } else {
         dispatchWindowFocus(gained);
     }

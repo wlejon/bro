@@ -37,7 +37,12 @@ public:
     }
     bool followsViewer() const { return followsViewer_; }
     void setFollowsViewer(bool f) { followsViewer_ = f; }
-    double effectiveScale() const { return paused_ ? 0.0 : scale_ * (followsViewer_ ? viewer_ : 1.0); }
+    // The viewer's pause (attention.pauseInBackground while the window is
+    // unfocused): like the viewer's speed, only for an app that follows it.
+    void setViewerPaused(bool p) { viewerPaused_ = p; }
+    // Stopped, by the app's pause or the viewer's.
+    bool halted() const { return paused_ || (viewerPaused_ && followsViewer_); }
+    double effectiveScale() const { return halted() ? 0.0 : scale_ * (followsViewer_ ? viewer_ : 1.0); }
 
     // Advance by `wallMs` of wall time; returns the scaled step.
     double step(double wallMs) {
@@ -69,6 +74,7 @@ private:
     double scale_ = 1.0;
     double viewer_ = 1.0;
     bool followsViewer_ = true;
+    bool viewerPaused_ = false;
     bool paused_ = false;
     double lastWallMs_ = 0.0;
     double virtual_ = 0.0;

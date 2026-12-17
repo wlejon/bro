@@ -257,10 +257,7 @@ void Engine::installWindowEventHandlers() {
     eventLoop_->onFocusLost = [this, mainWin](uint32_t id) {
         if (appReloading_) return;
         if (mainWin(id)) {
-            windowFocused_ = false;
-            exitPointerLock();
-            setPageVisibility(false);
-            dispatchWindowFocusChange(false);
+            setWindowFocused(false);
         } else {
             windowHosts_->focusChanged(id, false);
         }
@@ -268,9 +265,7 @@ void Engine::installWindowEventHandlers() {
     eventLoop_->onFocusGained = [this, mainWin](uint32_t id) {
         if (appReloading_) return;
         if (mainWin(id)) {
-            windowFocused_ = true;
-            setPageVisibility(true);
-            dispatchWindowFocusChange(true);
+            setWindowFocused(true);
         } else {
             windowHosts_->focusChanged(id, true);
         }
@@ -708,6 +703,18 @@ void Engine::flushLayoutForRead(dom::Document* doc) {
         ++rec.forcedLayouts;
         rec.forcedLayoutMs += util::currentTimeMs() - tForced;
     }
+}
+
+// The main window gained or lost input focus (the window system's event, or
+// headless windowFocus()): the page told, and what the viewer asks of an app
+// in the background (attention.*) applied.
+void Engine::setWindowFocused(bool focused) {
+    if (windowFocused_ == focused) return;
+    windowFocused_ = focused;
+    if (!focused) exitPointerLock();
+    setPageVisibility(focused);
+    dispatchWindowFocusChange(focused);
+    applyAttention();
 }
 
 void Engine::dispatchWindowFocusChange(bool focused) {

@@ -329,8 +329,12 @@ public:
     bool pageVisible() const { return pageVisible_; }
     void setFullscreenState(bool fullscreen);
     bool isWindowFocused() const { return windowFocused_; }
-    void setWindowFocused(bool f) { windowFocused_ = f; }
+    // The main window gained or lost focus: the page told (blur / focus,
+    // document.hidden), and the viewer's attention.* applied.
+    void setWindowFocused(bool focused);
     void dispatchWindowFocusChange(bool focused);
+    // The viewer's attention.* (background volume, pause in background).
+    void applyAttention();
 
     // Headless & DOM API
     dom::Document* document() const { return document_.get(); }

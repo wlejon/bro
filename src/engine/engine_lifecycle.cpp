@@ -419,6 +419,17 @@ void Engine::applyCaptionSettings() {
     }
 }
 
+// What the viewer asks of the app in the background (attention.*): its
+// sound at the background volume, and its clock (and sound) stopped while
+// unfocused if they ask, for an app that follows the viewer.
+void Engine::applyAttention() {
+    if (!settings_) return;
+    const bool wasHalted = clock_.halted();
+    clock_.setViewerPaused(!windowFocused_ && pauseInBackground(*settings_));
+    if (clock_.halted() != wasHalted && audioEngine_) audioEngine_->setMasterPaused(clock_.halted());
+    applyAudioSettings();
+}
+
 bool Engine::reducedMotion() const {
     return settings_ && bro::engine::reducedMotion(*settings_, videoOutputPolicy_);
 }

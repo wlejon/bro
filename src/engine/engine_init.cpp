@@ -645,6 +645,7 @@ void Engine::construct(const EngineConfig& config) {
             applyViewerPrefs();
         if (category == "*" || category == "time") clock_.setViewerScale(viewerSpeed(*settings_));
         if (category == "*" || category == "captions") applyCaptionSettings();
+        if (category == "*" || category == "attention") applyAttention();
         // Last, so an observer reads the engine's post-change state.
         if (settingsObserver_) settingsObserver_(category, key);
     });

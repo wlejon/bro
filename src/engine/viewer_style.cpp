@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 
@@ -39,6 +40,12 @@ constexpr std::pair<const char*, const char*> kKeys[] = {
     {"captions.background", "0.75"},
     {"captions.position", "bottom"},
     {"captions.indicators", "false"},
+    {"attention.backgroundVolume", "1"},
+    {"attention.pauseInBackground", "false"},
+    {"attention.flash", "allow"},
+    {"attention.notifications", "all"},
+    {"attention.quiet", "false"},
+    {"attention.quietUntil", "0"},
 };
 
 struct Palette {
@@ -92,6 +99,24 @@ double viewerSpeed(const Settings& s)
 {
     return num(s, "time.speed", 1, 0.1f, 4);
 }
+
+float backgroundVolume(const Settings& s) { return num(s, "attention.backgroundVolume", 1, 0, 1); }
+bool pauseInBackground(const Settings& s) { return s.getString("attention.pauseInBackground") == "true"; }
+bool attentionFlashAllowed(const Settings& s) { return s.getString("attention.flash") != "never" && !attentionQuiet(s); }
+
+bool attentionQuiet(const Settings& s)
+{
+    if (s.getString("attention.quiet") != "true") return false;
+    const double until = std::atof(s.getString("attention.quietUntil").c_str());
+    if (until <= 0) return true;
+    const double now = static_cast<double>(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count());
+    return now < until;
+}
+
+bool notificationsAllowed(const Settings& s) { return s.getString("attention.notifications") != "off" && !attentionQuiet(s); }
+bool notificationsSilent(const Settings& s) { return s.getString("attention.notifications") == "silent"; }
+bool beepAllowed(const Settings& s) { return s.getString("attention.notifications") == "all" && !attentionQuiet(s); }
 
 dom::ViewerPrefs readViewerPrefs(const Settings& s, bool reducedMotion)
 {

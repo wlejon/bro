@@ -12,6 +12,7 @@
 #include "engine/overflow.h"
 #include "engine/replaced_elements.h"
 #include "engine/touch_input.h"
+#include "engine/viewer_style.h"
 #include "dom/element_geometry.h"
 
 #include <filesystem>
@@ -92,6 +93,7 @@ void Engine::setTimePaused(bool paused)
 {
     if (clock_.paused() == paused) return;
     clock_.setPaused(paused);
+    paused = clock_.halted();   // (or the viewer's pause holds it)
     // Suspend/resume audio output with the clock. broaudio's master pause is
     // a transport freeze (silence out, engine clock stops), not a mute — so
     // scheduled notes/clips resume exactly in place. Timescale is deliberately
@@ -681,7 +683,7 @@ broaudio::Engine* Engine::audioEngine() {
         }
         SceneAudioSync::install(audioEngine_.get());
         applyAudioSettings();
-        if (clock_.paused()) audioEngine_->setMasterPaused(true);
+        if (clock_.halted()) audioEngine_->setMasterPaused(true);
     }
     return audioEngine_.get();
 }
@@ -689,7 +691,9 @@ broaudio::Engine* Engine::audioEngine() {
 void Engine::applyAudioSettings() {
     if (!audioEngine_ || !settings_) return;
     const auto& audio = settings_->audio();
-    audioEngine_->setMasterGain(audio.muted ? 0.0f : audio.masterVolume);
+    // In the background, at the viewer's background volume (attention.*).
+    const float away = windowFocused_ ? 1.0f : backgroundVolume(*settings_);
+    audioEngine_->setMasterGain(audio.muted ? 0.0f : audio.masterVolume * away);
     audioEngine_->setOutputLatencyOffsetSeconds(audio.outputLatencyOffsetMs * 1e-3);
     // The listener's settings over what is the app's (the limiter's on,
     // ceiling and release, set through the AudioContext).
@@ -748,7 +752,7 @@ void Engine::configureHeadlessRealtimeAudio(double simulatedLatencyMs) {
     }
     SceneAudioSync::install(audioEngine_.get());
     applyAudioSettings();
-    if (clock_.paused()) audioEngine_->setMasterPaused(true);
+    if (clock_.halted()) audioEngine_->setMasterPaused(true);
 }
 
 broaudio::AudioDeviceConfig Engine::audioDeviceConfig() const {

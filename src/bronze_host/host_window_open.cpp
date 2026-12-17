@@ -6,6 +6,7 @@
 #include "bronze_host/host_worker_msg.h"
 #include "bronze_host/host_compartment.h"
 #include "engine/engine.h"
+#include "engine/viewer_style.h"
 #include "platform/system_info.h"
 #include "platform/window.h"
 #include "util/log.h"
@@ -266,27 +267,22 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
         return ev::undefined();
     });
 
-    b.def("flash", 1, [id](Value, std::span<const Value> a) -> Value {
+    // flash(on) / requestAttention(on): unless the viewer refuses apps
+    // flashing for attention (attention.flash); turning one off always goes.
+    auto flash = [id](Value, std::span<const Value> a) -> Value {
         bool on = a.empty() || ev::toBool(a[0]);
         auto it = s_handleStates.find(id);
         if (it != s_handleStates.end() && it->second->engine) {
+            auto* st = it->second->engine->settings();
+            if (on && st && !engine::attentionFlashAllowed(*st)) return ev::fromBool(false);
             if (auto* host = it->second->engine->windowHosts().byId(id)) {
                 if (host->window) return ev::fromBool(host->window->flash(on));
             }
         }
         return ev::fromBool(true);
-    });
-
-    b.def("requestAttention", 1, [id](Value, std::span<const Value> a) -> Value {
-        bool on = a.empty() || ev::toBool(a[0]);
-        auto it = s_handleStates.find(id);
-        if (it != s_handleStates.end() && it->second->engine) {
-            if (auto* host = it->second->engine->windowHosts().byId(id)) {
-                if (host->window) return ev::fromBool(host->window->flash(on));
-            }
-        }
-        return ev::fromBool(true);
-    });
+    };
+    b.def("flash", 1, flash);
+    b.def("requestAttention", 1, flash);
 
     b.def("focus", 0, [id](Value, std::span<const Value>) -> Value {
         auto it = s_handleStates.find(id);

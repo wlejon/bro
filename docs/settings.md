@@ -295,6 +295,21 @@ bro.settings.set("appearance.colorScheme", "light");
 | `appearance.focusRing.color` | text | `""` | The ring's colour (empty: the accent) |
 | `appearance.animationSpeed` | number | 1 | How fast pages' CSS transitions and animations run, 0 to 4: their durations and delays are divided by it, and 0 finishes them at once. Script animations (`element.animate`, canvas, 3D) keep their pace; `time.speed` slows an app's own clock |
 
+### Attention (`attention.*`)
+
+What apps may do to get the viewer's attention, and the app while another window has focus (`engine/viewer_style.h`). The Notifications panel holds them.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `attention.notifications` | text | `"all"` | `bro.window.notify`: `all` (shown, with sound), `silent` (shown without sound) or `off` (not shown: `notify` returns 0) |
+| `attention.flash` | text | `"allow"` | `allow` or `never`: whether `bro.window.flash` / `requestAttention` (and a window handle's) flash the taskbar. Turning a flash off always goes through |
+| `attention.quiet` | bool | false | Quiet: no notifications, flashing or beeps from any app |
+| `attention.quietUntil` | number | 0 | When quiet ends, ms since the epoch (0: when it is turned off) |
+| `attention.backgroundVolume` | number | 1 | The app's sound while its window is unfocused, 0 - 1 of its volume |
+| `attention.pauseInBackground` | bool | false | Stop the app's clock and sound while its window is unfocused, unless the app keeps its own pace (`bro.time.followsViewer = false`) |
+
+`bro.window.beep` sounds only with `attention.notifications` at `all` and not quiet. The unfocused frame rate is `graphics.backgroundFps`.
+
 ### Captions (`captions.*`)
 
 What apps caption with `bro.audio.caption` ([audio-world-api.js](audio-world-api.js)), shown by the engine's captions overlay (`system/captions.html`, `engine/captions.h`) over every app. The overlay never takes the pointer.
@@ -543,7 +558,7 @@ Default panels are `Video`, `Audio`, `Input`, `Reading`, `Appearance` and `Profi
 - **Comfort**: field of view, lens effects, reduce motion, flash reduction, the steady view (a vignette while moving or always, how far in, a centre dot or cross and its size), and the game speed (with a note in an app that keeps its own pace).
 - **Performance**: the frame rate and its history, where a frame's time goes (script, layout, raster, GPU, draw, present and the picture pass's part of it), the perf overlay, and what this app allows.
 
-Its scripts are `system/lib/video-panel.js` (the shell and Display), `video-quality.js`, `video-picture.js`, `video-comfort.js` and `video-perf.js`. The Audio panel has six tabs over the [audio output](#audio-output) keys:
+Its scripts are `system/lib/video-panel.js` (the shell and Display), `video-quality.js`, `video-picture.js`, `video-comfort.js` and `video-perf.js`. The Audio panel has seven tabs over the [audio output](#audio-output) keys:
 - **Volume**: master and group volumes with live meters, mute, and solo (one group alone while the panel is open, never saved).
 - **Equalizer**: the tone curve and each group's on a graph over the output's spectrum. Drag a node for frequency and gain, use the wheel for Q or slope, and double-click to add a band. It has presets and copying a curve to another, each undoable.
 - **Headphones**: paste an AutoEq / Equalizer APO correction; crossfeed, width and swap.
@@ -572,7 +587,13 @@ The Appearance panel has two tabs:
 - **Accent and focus**: accent swatches or any `#rrggbb`, the focus ring (the app's, always shown, thick) and its colour, and a sample of accent controls beside a button that hides its outline.
 - **Animation**: the speed, with Off, Slower, Normal and Faster, and a moving sample.
 
-Its script is `system/lib/appearance-panel.js`. The Video, Input, Reading, Appearance, Profiles and app panels' tab shell is `system/lib/panel-tabs.js`.
+Its script is `system/lib/appearance-panel.js`.
+
+The Notifications panel (`system/lib/notifications-panel.js`) has two tabs:
+- **Notifications**: quiet for an hour, three hours or until turned off, with when it ends; notifications shown with sound, silently or not at all; flashing allowed or never.
+- **In the background**: the volume while another window has focus, and pausing the app until you come back.
+
+The Video, Input, Reading, Appearance, Notifications, Profiles and app panels' tab shell is `system/lib/panel-tabs.js`.
 
 The Profiles panel keeps named copies of the profile every app shares (everything set for All apps), in `profiles.saved`, with the one in use in `profiles.active`:
 - **Profiles**: use one (what it sets is set, the rest of the shared profile goes back to the defaults; an app's own settings stay), update it with the settings as they are, delete it (with undo), or save the settings as a new one. Each can switch in by itself when a gamepad connects or when the window is on a given display (`profiles.rules`), and the one before comes back when that ends. The panel watches for these whether Preferences is open or not, built at startup once there is a rule.

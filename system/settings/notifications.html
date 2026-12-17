@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Notifications</title>
+<link rel="stylesheet" href="../lib/panel.css">
+<style>
+.page { display: none; overflow-y: auto; padding-right: 8px; }
+.page.on { display: block; }
+.state { margin-left: 12px; color: #9aa3ad; font-size: 13px; }
+</style>
+</head>
+<body>
+<div id="panel">
+    <div id="tabs" class="tabs"></div>
+    <div id="pages"></div>
+    <div id="footer"></div>
+</div>
+
+<script src="../lib/panel-runtime.js"></script>
+<script src="../lib/panel-controls.js"></script>
+<script src="../lib/panel-tabs.js"></script>
+<script src="../lib/notifications-panel.js"></script>
+<script>NotificationsPanel.start();</script>
+</body>
+</html>

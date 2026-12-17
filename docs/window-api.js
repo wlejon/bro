@@ -271,6 +271,8 @@ bro.window.removeEventListener = function(type, listener) {};
 
 /**
  * Flashes the taskbar/dock button to request user attention until focused.
+ * Returns false without flashing when the viewer refuses it
+ * (`attention.flash` never, or quiet; docs/settings.md "Attention").
  * @param {boolean} [on=true]
  * @returns {boolean}
  */
@@ -284,7 +286,8 @@ bro.window.flash = function(on) {};
 bro.window.requestAttention = function(on) {};
 
 /**
- * Plays the system's default alert or bell sound.
+ * Plays the system's default alert or bell sound. Returns false without a
+ * sound when the viewer has notifications silent or off, or is quiet.
  * @returns {boolean}
  */
 bro.window.beep = function() {};
@@ -299,7 +302,9 @@ bro.window.beep = function() {};
 bro.window.setProgress = function(state, value) {};
 
 /**
- * Displays a desktop notification.
+ * Displays a desktop notification. The viewer decides (`attention.*`,
+ * docs/settings.md "Attention"): with notifications off or quiet none shows
+ * and it returns 0; with them silent it shows without sound.
  *
  * An `icon` path is a file the platform reads, so it is read as `fs` would
  * read it (docs/apps.md, Permissions): one in the user's home outside the
