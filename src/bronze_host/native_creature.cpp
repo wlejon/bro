@@ -65,19 +65,24 @@ Value vec3Value(cr::Vec3 v) {
 using Getter = float (*)(const cr::CreatureRig&);
 using Setter = void (*)(cr::CreatureRig&, float);
 
-template <Getter G>
-Value getF(Value self, std::span<const Value>) {
-    auto* r = rigOf(self);
-    return ev::fromDouble(r ? G(*r) : 0.0);
+// The accessor bound as a function argument, not a template one: GCC 12
+// cannot take a lambda as a non-type template argument (an unresolved
+// overload there), and rawProp holds a NativeFn anyway.
+ev::NativeFn getF(Getter g) {
+    return [g](Value self, std::span<const Value>) -> Value {
+        auto* r = rigOf(self);
+        return ev::fromDouble(r ? g(*r) : 0.0);
+    };
 }
 
-template <Setter S>
-Value setF(Value self, std::span<const Value> a) {
-    if (auto* r = rigOf(self); r && !a.empty() && ev::isNumber(a[0])) {
-        const double d = ev::toDouble(a[0]);
-        if (std::isfinite(d)) S(*r, static_cast<float>(d));
-    }
-    return ev::undefined();
+ev::NativeFn setF(Setter set) {
+    return [set](Value self, std::span<const Value> a) -> Value {
+        if (auto* r = rigOf(self); r && !a.empty() && ev::isNumber(a[0])) {
+            const double d = ev::toDouble(a[0]);
+            if (std::isfinite(d)) set(*r, static_cast<float>(d));
+        }
+        return ev::undefined();
+    };
 }
 
 Value creatureStep(Value self, std::span<const Value> a) {
@@ -260,28 +265,28 @@ void installCreatureApi(Value broRoot) {
             .rawCtor(0, [](Value, std::span<const Value>) -> Value {
                 return ev::throwTypeError("bro.creature.Creature is not constructible: scene.createCreature makes one");
             })
-            .rawProp("x", getF<[](const cr::CreatureRig& r) { return r.x(); }>)
-            .rawProp("y", getF<[](const cr::CreatureRig& r) { return r.y(); }>)
-            .rawProp("z", getF<[](const cr::CreatureRig& r) { return r.z(); }>)
-            .rawProp("yaw", getF<[](const cr::CreatureRig& r) { return r.yaw(); }>)
-            .rawProp("speed", getF<[](const cr::CreatureRig& r) { return r.speed(); }>)
-            .rawProp("pitch", getF<[](const cr::CreatureRig& r) { return r.pitch(); }>)
-            .rawProp("cycle", getF<[](const cr::CreatureRig& r) { return r.cycle(); }>)
-            .rawProp("gait", getF<[](const cr::CreatureRig& r) { return r.gaitLevel(); }>)
-            .rawProp("going", getF<[](const cr::CreatureRig& r) { return r.going; }>,
-                     setF<[](cr::CreatureRig& r, float v) { r.going = v; }>)
-            .rawProp("turn", getF<[](const cr::CreatureRig& r) { return r.turn; }>,
-                     setF<[](cr::CreatureRig& r, float v) { r.turn = v; }>)
-            .rawProp("lookYaw", getF<[](const cr::CreatureRig& r) { return r.lookYaw; }>,
-                     setF<[](cr::CreatureRig& r, float v) { r.lookYaw = v; }>)
-            .rawProp("lookPitch", getF<[](const cr::CreatureRig& r) { return r.lookPitch; }>,
-                     setF<[](cr::CreatureRig& r, float v) { r.lookPitch = v; }>)
-            .rawProp("tilt", getF<[](const cr::CreatureRig& r) { return r.tilt; }>,
-                     setF<[](cr::CreatureRig& r, float v) { r.tilt = v; }>)
-            .rawProp("roll", getF<[](const cr::CreatureRig& r) { return r.roll; }>,
-                     setF<[](cr::CreatureRig& r, float v) { r.roll = v; }>)
-            .rawProp("height", getF<[](const cr::CreatureRig& r) { return r.height; }>,
-                     setF<[](cr::CreatureRig& r, float v) { r.height = v; }>)
+            .rawProp("x", getF([](const cr::CreatureRig& r) { return r.x(); }))
+            .rawProp("y", getF([](const cr::CreatureRig& r) { return r.y(); }))
+            .rawProp("z", getF([](const cr::CreatureRig& r) { return r.z(); }))
+            .rawProp("yaw", getF([](const cr::CreatureRig& r) { return r.yaw(); }))
+            .rawProp("speed", getF([](const cr::CreatureRig& r) { return r.speed(); }))
+            .rawProp("pitch", getF([](const cr::CreatureRig& r) { return r.pitch(); }))
+            .rawProp("cycle", getF([](const cr::CreatureRig& r) { return r.cycle(); }))
+            .rawProp("gait", getF([](const cr::CreatureRig& r) { return r.gaitLevel(); }))
+            .rawProp("going", getF([](const cr::CreatureRig& r) { return r.going; }),
+                     setF([](cr::CreatureRig& r, float v) { r.going = v; }))
+            .rawProp("turn", getF([](const cr::CreatureRig& r) { return r.turn; }),
+                     setF([](cr::CreatureRig& r, float v) { r.turn = v; }))
+            .rawProp("lookYaw", getF([](const cr::CreatureRig& r) { return r.lookYaw; }),
+                     setF([](cr::CreatureRig& r, float v) { r.lookYaw = v; }))
+            .rawProp("lookPitch", getF([](const cr::CreatureRig& r) { return r.lookPitch; }),
+                     setF([](cr::CreatureRig& r, float v) { r.lookPitch = v; }))
+            .rawProp("tilt", getF([](const cr::CreatureRig& r) { return r.tilt; }),
+                     setF([](cr::CreatureRig& r, float v) { r.tilt = v; }))
+            .rawProp("roll", getF([](const cr::CreatureRig& r) { return r.roll; }),
+                     setF([](cr::CreatureRig& r, float v) { r.roll = v; }))
+            .rawProp("height", getF([](const cr::CreatureRig& r) { return r.height; }),
+                     setF([](cr::CreatureRig& r, float v) { r.height = v; }))
             .rawProp("drive",
                      [](Value self, std::span<const Value>) -> Value {
                          auto* r = rigOf(self);
