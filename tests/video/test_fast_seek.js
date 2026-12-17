@@ -75,5 +75,10 @@ assert(near(v.currentTime, 2.0), `fastSeek(2.95) lands on 2.0 (${v.currentTime.t
 assert(v.stepFrame(1) === 1 && near(v.currentTime, 2.1),
        `stepFrame(1) from it is frame 2.1 (${v.currentTime.toFixed(3)}s)`);
 
-fs.unlinkSync(src);
+// The video lets go of the file first; on Windows a file still open cannot go.
+v.removeAttribute('src');
+v.load();
+v.remove();
+flush();
+try { fs.unlinkSync(src); } catch (e) {}
 console.log('PASS test_fast_seek');
