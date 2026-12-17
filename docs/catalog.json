@@ -330,6 +330,10 @@
         {
           "file": "mic-api.js",
           "desc": "bro.mic: live mic chunk consumer"
+        },
+        {
+          "file": "loopback-api.js",
+          "desc": "bro.loopback: what the machine plays (system mix or one app's audio) as live chunks"
         }
       ]
     },

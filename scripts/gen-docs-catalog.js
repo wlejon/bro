@@ -120,6 +120,7 @@ const API_GROUPS = [
     ['audio-output-api.js', "bro.audio.output: the listener's output stage, what an app lets apply, meters, spectra, curve responses"],
     ['ear-api.js', 'bro.ear: offline audio analysis, spectrograms, comparison, fitting'],
     ['mic-api.js', 'bro.mic: live mic chunk consumer'],
+    ['loopback-api.js', "bro.loopback: what the machine plays (system mix or one app's audio) as live chunks"],
   ]],
   ['On-device AI/ML', [
     ['gpu-api.js', 'bro.gpu: runtime backend probe (vulkan / cuda / metal / cpu)'],
