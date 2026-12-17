@@ -101,12 +101,13 @@ void CreatureRig::stepFeet(float dt) {
     // with it; walking, at once, as a foot left behind must be.)
     hurry_ += ((reachShort_ > 0.01f ? 1.0f : 0.0f) - hurry_) * mix(1.0f, std::min(1.0f, 25.0f * dt), smooth(1.2f, 2.0f, speed_));
     rate = std::max(rate, mix(rate, 1.6f, hurry_));
-    // Running past its gait's own speed, each foot stands no further than it did at that
-    // speed: its stride lengthens, its stances shorten, its flights lengthen.
+    // Running past its gait's own speed, its stride lengthens and its stances shorten, as
+    // the root of how much longer its stride is: each foot stands a little further than it
+    // did at that speed, its flights a little longer.
     auto dutyOf = [&](const GaitDef& g) {
         const float run = std::clamp((0.6f - g.duty) / 0.1f, 0.0f, 1.0f);
         const float at = g.stride[0] + g.stride[1] * g.speed, now = g.stride[0] + g.stride[1] * std::max(speed_, g.speed);
-        return g.duty * mix(1.0f, std::max(0.65f, at / std::max(now, 0.05f)), run);
+        return g.duty * mix(1.0f, std::max(0.65f, std::sqrt(at / std::max(now, 0.05f))), run);
     };
     const float dutyA = dutyOf(a), dutyB = dutyOf(b);
     const float duty = mix(dutyA, dutyB, K);
