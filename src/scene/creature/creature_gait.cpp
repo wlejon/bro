@@ -101,7 +101,15 @@ void CreatureRig::stepFeet(float dt) {
     // with it; walking, at once, as a foot left behind must be.)
     hurry_ += ((reachShort_ > 0.01f ? 1.0f : 0.0f) - hurry_) * mix(1.0f, std::min(1.0f, 25.0f * dt), smooth(1.2f, 2.0f, speed_));
     rate = std::max(rate, mix(rate, 1.6f, hurry_));
-    const float duty = mix(a.duty, b.duty, K);
+    // Running past its gait's own speed, each foot stands no further than it did at that
+    // speed: its stride lengthens, its stances shorten, its flights lengthen.
+    auto dutyOf = [&](const GaitDef& g) {
+        const float run = std::clamp((0.6f - g.duty) / 0.1f, 0.0f, 1.0f);
+        const float at = g.stride[0] + g.stride[1] * g.speed, now = g.stride[0] + g.stride[1] * std::max(speed_, g.speed);
+        return g.duty * mix(1.0f, std::max(0.65f, at / std::max(now, 0.05f)), run);
+    };
+    const float dutyA = dutyOf(a), dutyB = dutyOf(b);
+    const float duty = mix(dutyA, dutyB, K);
     const std::vector<float>& phases = K > 0.5f ? b.phases : a.phases;
     if (rate > 0.0f && wasStill_ && !anyLifted) {
         // Setting off: the foot left farthest behind lifts first.
@@ -212,10 +220,10 @@ void CreatureRig::stepFeet(float dt) {
     // Its body's rise and fall, each gait's of its own, blended as its gaits are. (At the
     // pace its speed steps at: a step hurried for a foot past reach does not throw it.)
     const float paceRate = speed_ > 0.08f ? std::max(0.5f, speed_ / len) : rate;
-    bob_ = std::min(1.0f, speed_) * mix(gaitBob(a, paceRate), gaitBob(b, paceRate), K);
+    bob_ = std::min(1.0f, speed_) * mix(gaitBob(a, dutyA, paceRate), gaitBob(b, dutyB, paceRate), K);
 }
 
-float CreatureRig::gaitBob(const GaitDef& g, float rate) const {
+float CreatureRig::gaitBob(const GaitDef& g, float duty, float rate) const {
     // Walking, it vaults over its legs, `bob` up and down twice a cycle.
     // Running (a foot down 50% of the time or less, wholly), its height is what
     // its legs' pushes make of it: each foot pushes as a half sine over its
@@ -230,7 +238,7 @@ float CreatureRig::gaitBob(const GaitDef& g, float rate) const {
         load[i] = 0.0f;
         for (size_t l = 0; l < feet_.size(); ++l) {
             const float u = std::fmod(static_cast<float>(i) / N + g.phases[l], 1.0f);
-            if (u < g.duty) load[i] += std::sin(kPi * u / g.duty);
+            if (u < duty) load[i] += std::sin(kPi * u / duty);
         }
         sum += load[i];
     }
