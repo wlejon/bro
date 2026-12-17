@@ -93,7 +93,8 @@
         const TS = Math.min(scale, (W - 2 * PAD - 120) / travel, 220 / Math.max(PERSON, bodyTop));
         const travelH = Math.max(PERSON + 0.1, bodyTop) * TS + 40;
         const titleH = 56, rowGap = 40, barsH = 22 + Math.max(...rows.map((k) => k.legs.length)) * 16 + 26;
-        const Htot = Math.ceil(titleH + rows.length * (24 + travelH + 24 + stripRows * stripH + barsH + 24 + pathH + rowGap) + 20);
+        const COMPARE_H = 300;
+        const Htot = Math.ceil(titleH + 24 + COMPARE_H + 30 + rows.length * (24 + travelH + 24 + stripRows * stripH + barsH + 24 + pathH + rowGap) + 20);
 
         const cv = document.createElement('canvas');
         cv.width = W; cv.height = Htot;
@@ -138,12 +139,39 @@
             }
         }
 
-        let y = titleH;
+        let y = compare(titleH);
         for (const k of rows) {
             y = travelling(k, y);
             y = filmStrip(k, y);
             y = footBars(k, y);
             y = paths(k, y) + rowGap;
+        }
+
+        // Every take side by side, at one scale, large: its body at its
+        // highest in the span (blue) and its lowest (red), by its trunk's
+        // middle. How far apart the two are is how far it rises and falls,
+        // read across takes without looking further down.
+        function compare(y) {
+            text(`${rows.length > 1 ? 'every take side by side, at one scale' : 'its rise and fall'}: the body at its highest in ${whole ? 'the take' : 'the stride'} (blue) and lowest (red); further apart = rises and falls more`, PAD, y + 16, 15, '#222', true);
+            y += 24;
+            const n = rows.length, cw = (W - 2 * PAD) / n;
+            const CS = Math.min(...rows.map((k) => Math.min((cw - 20) / (2 * k.bl), COMPARE_H / k.bt)));
+            for (let i = 0; i < n; i++) {
+                const k = rows[i], sp = chainsOf(k.r.frames[0].segs)[0];
+                const mid = (f) => (f.segs[sp.start][1] + f.segs[sp.start + Math.min(1, sp.n - 1)][3]) / 2;
+                const inSpan = k.r.frames.filter((f) => f.t >= k.t0 - 1e-9 && f.t <= k.t0 + k.span + 1e-9);
+                let hi = inSpan[0], lo = inSpan[0];
+                for (const f of inSpan) { if (mid(f) > mid(hi)) hi = f; if (mid(f) < mid(lo)) lo = f; }
+                const cx = PAD + cw * (i + 0.5), base = y + COMPARE_H + 10;
+                const P = (x, yy, tt) => [cx + (x - k.cam(tt)) * CS, base - (yy - k.ground) * CS];
+                g.strokeStyle = '#999'; g.lineWidth = 1; line(PAD + cw * i + 6, base, PAD + cw * (i + 1) - 6, base);
+                g.strokeStyle = 'rgba(40,120,200,0.35)'; g.setLineDash([4, 4]);
+                const sy = base - (k.H - k.ground) * CS; line(PAD + cw * i + 6, sy, PAD + cw * (i + 1) - 6, sy); g.setLineDash([]);
+                drawBody(lo, P, k, 'rgba(192,57,43,0.35)', 'rgba(192,57,43,0.12)', CS, false);
+                drawBody(hi, P, k, 'rgba(36,113,163,0.35)', 'rgba(36,113,163,0.12)', CS, false);
+                text(k.r.name, PAD + cw * i + 8, y + 14, 15, '#222', true);
+            }
+            return y + COMPARE_H + 30;
         }
 
         // Where the body really was every 1/15 s, beside a person 1.75 m tall;
@@ -237,11 +265,11 @@
         }
 
         // The paths of the head, shoulders, hips and feet over a faint pose,
-        // the back's outline every 1/30 s, and the back alone with its tilt
+        // the body at its highest and lowest, and the back alone with its tilt
         // taken out (only its bend left).
         function paths(k, y) {
             const { r, t0, legs } = k;
-            text(`${r.name}: the paths its head, shoulders, hips and feet trace over ${whole ? 'the take' : 'the stride'}, as the camera sees them, at the size of the pose drawn under them; a dot every 1/60 s (dots far apart = moving fast)`, PAD, y + 18, 15, '#222', true);
+            text(`${r.name}: paths of head, shoulders, hips and feet over ${whole ? 'the take' : 'the stride'}, a dot every 1/60 s; under them its body at its highest (blue) and lowest (red)`, PAD, y + 18, 15, '#222', true);
             y += 24;
             let lx = PAD;
             const key = (s, c) => { g.fillStyle = c; g.fillRect(lx, y + 4, 18, 4); text(s, lx + 24, y + 12, 13, c); g.font = '13px sans-serif'; lx += 24 + g.measureText(s).width + 24; };
@@ -251,24 +279,26 @@
             for (const l of legs) if (!seen.has(l.place)) { seen.add(l.place); key(`${l.place || 'the'} feet`, l.colour); }
             note('far side pale', '#888');
             note('dashed: the height of its back standing still', 'rgba(40,120,200,0.9)');
-            note('grey lines: the back, hip to shoulders, every 1/30 s', '#555');
             const pbase = y + pathH - 20, pcx = W / 2, PS = k.PS;
             const P = (x, yy, tt) => [pcx + (x - k.cam(tt)) * PS, pbase - (yy - k.ground) * PS];
             g.strokeStyle = '#999'; g.lineWidth = 1; line(PAD, pbase, W - PAD, pbase);
             g.strokeStyle = 'rgba(40,120,200,0.35)'; g.setLineDash([4, 4]);
             const sy = pbase - (k.H - k.ground) * PS; line(PAD, sy, W - PAD, sy); g.setLineDash([]);
-            drawBody(r.frames[0], P, k, '#ececec', '#f5f5f5', PS, false);
             const sp = chainsOf(r.frames[0].segs)[0], t1 = t0 + k.span;
             const inSpan = r.frames.filter((f) => f.t >= t0 - 1e-9 && f.t <= t1 + 1e-9);
             const every = (dt, fn) => { let next = t0; for (const f of inSpan) if (f.t >= next - 1e-9) { fn(f); next += dt; } };
+            // The body at its highest in the stride (blue) and its lowest (red),
+            // by the height of its trunk's middle, at the same size: how far
+            // apart the two are is how far it rises and falls.
+            {
+                const mid = (f) => { const s = f.segs; return (s[sp.start][1] + s[sp.start + Math.min(1, sp.n - 1)][3]) / 2; };
+                let hi = inSpan[0], lo = inSpan[0];
+                for (const f of inSpan) { if (mid(f) > mid(hi)) hi = f; if (mid(f) < mid(lo)) lo = f; }
+                drawBody(lo, P, k, 'rgba(192,57,43,0.22)', 'rgba(192,57,43,0.08)', PS, false);
+                drawBody(hi, P, k, 'rgba(36,113,163,0.22)', 'rgba(36,113,163,0.08)', PS, false);
+            }
             if (sp.n >= 2) {
-                g.strokeStyle = 'rgba(60,60,60,0.35)'; g.lineWidth = 1.5;
-                every(1 / 30, (f) => {
-                    const s = f.segs;
-                    g.beginPath(); g.moveTo(...P(s[sp.start][0], s[sp.start][1], f.t));
-                    for (let j = 0; j < 2; j++) g.lineTo(...P(s[sp.start + j][2], s[sp.start + j][3], f.t));
-                    g.stroke();
-                });
+                g.lineWidth = 1.5;
                 const bx = W - PAD - 260, by = pbase - (pathH - 40) * 0.45;
                 let len0 = 0;
                 g.strokeStyle = 'rgba(60,60,60,0.45)';

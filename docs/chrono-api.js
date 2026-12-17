@@ -125,6 +125,10 @@ bro.chrono.render = function(trace, opts) {};
  * Draw a trace as the body itself, at true scale, with no numbers. Writes a
  * PNG when `opts.path` is given. Needs a document (a page, or bro-headless).
  *
+ * At the top, every take side by side at one scale, large: its body at its
+ * highest in the stride (blue) and its lowest (red), so how much each rises
+ * and falls compares across takes at a glance.
+ *
  * Per take, top to bottom:
  * - as it travels: the body where it really was every 1/15 s, over the same
  *   half second for every take (or the whole take), at one scale for all,
@@ -136,9 +140,10 @@ bro.chrono.render = function(trace, opts) {};
  *   ground" when none is.
  * - when each foot is down, under the strip's moment numbers, with the spans
  *   where no foot is down shaded.
- * - the paths of the head, shoulders, hips and feet over a faint pose, a dot
- *   every 1/60 s; the back's outline every 1/30 s; and the back alone, its
- *   tilt taken out, so only its bend shows.
+ * - the paths of the head, shoulders, hips and feet, a dot every 1/60 s, over
+ *   the body at its highest in the stride (blue) and its lowest (red), so how
+ *   far apart the two are is how far it rises and falls; and the back alone,
+ *   its tilt taken out, so only its bend shows.
  *
  * Each run's first chain must be the spine, hip first with the head at its
  * end, followed by any tail, then one chain per foot in `run.feet` order
