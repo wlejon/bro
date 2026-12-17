@@ -43,8 +43,11 @@ function near(a, b, tol, msg) {
     kIn.write(b);
 
     // Mix zero-copy K.fromTensor(tIn/tOut) with plain engine K.createBuffer(kIn/kOut) in ONE dispatch!
-    const ktIn = K.fromTensor(tIn);
-    const ktOut = K.fromTensor(tOut);
+    // A CPU tensor wraps as a host buffer, which a GPU dispatch refuses: it
+    // is staged instead ({ copy: true }), as the CPU tensors on Linux's CI are.
+    const stage = K.gpu && String(tIn.device).startsWith('cpu') ? { copy: true } : undefined;
+    const ktIn = K.fromTensor(tIn, stage);
+    const ktOut = K.fromTensor(tOut, stage);
     fn.dispatch([N], ktIn, kIn, kOut, ktOut, N);
     // Zero-copy only over a Vulkan tensor's own memory: a Metal or CPU tensor
     // is staged (docs/kernel-api.js fromTensor), and written back explicitly.
@@ -116,7 +119,8 @@ function near(a, b, tol, msg) {
             }
         }
     `).kernel('chw_to_rgba');
-    shader.dispatch([W * H], K.fromTensor(receivedTensor), outBuf, W * H);
+    const stageRx = String(receivedTensor.device).startsWith('cpu') ? { copy: true } : undefined;
+    shader.dispatch([W * H], K.fromTensor(receivedTensor, stageRx), outBuf, W * H);
     kctx.present(outBuf);
     flush();
     const rgba = new Uint8Array(W * H * 4);
