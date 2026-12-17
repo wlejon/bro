@@ -68,6 +68,18 @@ struct AudioPeaks {
 bool analyzeAudioPeaks(const std::string& path, int buckets, AudioPeaks& out,
                        Window window = {});
 
+struct AudioPcm {
+    uint32_t sampleRate = 0;
+    uint32_t channels = 0;
+    std::vector<float> samples;   // interleaved, frames * channels
+};
+
+// The whole audio track as float PCM at its own rate: a video file's sound
+// through the media backends (WebM/Opus here), else an audio-only file (WAV,
+// FLAC, MP3, Ogg) through broaudio. False when there is none this build reads.
+// For an editor, which places the sound of a clip beside its pictures.
+bool decodeAudioTrack(const std::string& path, AudioPcm& out);
+
 struct ThumbnailStrip {
     int width = 0;      // of one thumbnail
     int height = 0;

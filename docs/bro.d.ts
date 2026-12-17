@@ -655,6 +655,7 @@ declare namespace bro {
   };
   export const media: {
     canDecode: any;
+    decodeAudio: any;
     openVideo: any;
     peaks: any;
     tags: any;

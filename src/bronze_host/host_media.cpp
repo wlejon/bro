@@ -134,6 +134,21 @@ static Value js_media_thumbnails(Value, std::span<const Value> a) {
     return out.get();
 }
 
+// bro.media.decodeAudio(path) -> { sampleRate, channels, samples } | null: the
+// whole audio track, a video file's included.
+static Value js_media_decodeAudio(Value, std::span<const Value> a) {
+    if (a.empty()) return ev::throwTypeError("decodeAudio(path)");
+    std::string path = readableMediaPath(ev::toUtf8(a[0]));
+    video::AudioPcm pcm;
+    if (!video::decodeAudioTrack(path, pcm)) return ev::null();
+    ObjectBuilder out;
+    out.set("sampleRate", ev::fromDouble(pcm.sampleRate));
+    out.set("channels", ev::fromDouble(pcm.channels));
+    out.set("duration", ev::fromDouble(double(pcm.samples.size()) / pcm.channels / pcm.sampleRate));
+    out.set("samples", makeFloat32Array(pcm.samples));
+    return out.get();
+}
+
 // bro.media.openVideo(path) -> VideoReader: a video's pictures by time, for an
 // editor (video/frame_reader.h).
 static HostClass g_videoReaderClass;
@@ -327,6 +342,7 @@ Value makeBroMediaValue() {
     media.def("canDecode", 1, js_media_canDecode);
     if (!g_videoReaderClass.installed()) g_videoReaderClass.install("VideoReader", 0, nullptr, decorateVideoReader, false);
     media.def("openVideo", 1, js_media_openVideo);
+    media.def("decodeAudio", 1, js_media_decodeAudio);
     return media.get();
 }
 

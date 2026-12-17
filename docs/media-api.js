@@ -279,6 +279,16 @@ bro.media.canDecode = function(type) {};
  */
 bro.media.openVideo = function(path) {};
 
+/**
+ * A file's whole audio track as float PCM at its own rate: a video's sound (WebM/Opus here,
+ * a host backend's codecs too) or an audio-only file (WAV, FLAC, MP3, Ogg). For an editor that
+ * places a clip's sound beside its pictures. Synchronous, the whole track at once.
+ *
+ * @param {string} path
+ * @returns {{sampleRate: number, channels: number, duration: number, samples: Float32Array}|null} samples interleaved; null when there is no audio this build reads
+ */
+bro.media.decodeAudio = function(path) {};
+
 class VideoReader {
   /** The displayed width (after the turn), pixels. @readonly @type {number} */
   width;

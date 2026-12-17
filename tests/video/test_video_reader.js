@@ -64,4 +64,24 @@ try { bro.media.openVideo(path.join(os.tmpdir(), 'bro_reader_missing.webm')); } 
 assert(err && /openVideo/.test(err.message), `a missing file throws: ${err && err.message}`);
 
 fs.rmSync(src, { force: true });
+
+// bro.media.decodeAudio: a video's own sound, which broaudio's file decoders do not read.
+{
+    const av = path.join(os.tmpdir(), 'bro_reader_av_' + Date.now() + '.webm');
+    const e = new VideoEncoder({ path: av, width: 64, height: 48, fps: 10, quality: 'realtime', audioSampleRate: 48000, audioChannels: 1 });
+    const tone = new Float32Array(4800);
+    for (let i = 0; i < tone.length; i++) tone[i] = Math.sin(i * 2 * Math.PI * 440 / 48000) * 0.5;
+    const pic = new Uint8Array(64 * 48 * 4).fill(200);
+    for (let f = 0; f < 20; f++) { e.addFrameRGBA(pic); e.addAudioFramesPCM(tone); }
+    e.finish();
+    const pcm = bro.media.decodeAudio(av);
+    assert(pcm && pcm.sampleRate === 48000 && pcm.channels === 1, `a webm's sound decodes (${pcm && pcm.sampleRate}/${pcm && pcm.channels})`);
+    assert(Math.abs(pcm.duration - 2) < 0.1, `its duration (${pcm.duration})`);
+    let e2 = 0;
+    for (let i = 24000; i < 72000; i++) e2 += pcm.samples[i] * pcm.samples[i];
+    const rms = Math.sqrt(e2 / 48000);
+    assert(Math.abs(rms - 0.354) < 0.05, `the tone's level comes back (${rms.toFixed(3)})`);
+    assert(bro.media.decodeAudio(path.join(os.tmpdir(), 'bro_reader_none.webm')) === null, 'no file is null');
+    fs.rmSync(av, { force: true });
+}
 console.log('test_video_reader OK');

@@ -289,6 +289,49 @@ bool analyzeAudioPeaks(const std::string& path, int buckets, AudioPeaks& out,
     return total > 0;
 }
 
+bool decodeAudioTrack(const std::string& path, AudioPcm& out) {
+    out = AudioPcm{};
+    Opened opened = openAny(path, TrackKind::Audio);
+    if (!opened) {
+#if defined(BRO_VIDEO_HAS_BROAUDIO) && BRO_VIDEO_HAS_BROAUDIO
+        broaudio::AudioFileStream s;
+        if (!s.open(path.c_str())) return false;
+        const int ch = s.channels(), rate = s.sampleRate();
+        if (ch <= 0 || rate <= 0) return false;
+        out.sampleRate = static_cast<uint32_t>(rate);
+        out.channels = static_cast<uint32_t>(ch);
+        constexpr int kChunk = 8192;
+        std::vector<float> buf(static_cast<size_t>(kChunk) * ch);
+        for (;;) {
+            const int got = s.readFrames(buf.data(), kChunk);
+            if (got <= 0) break;
+            out.samples.insert(out.samples.end(), buf.begin(), buf.begin() + static_cast<size_t>(got) * ch);
+        }
+        return !out.samples.empty();
+#else
+        return false;
+#endif
+    }
+    const TrackInfo* track = firstTrack(*opened.source, TrackKind::Audio);
+    if (!track) return false;
+    auto dec = opened.backend.makeAudioDecoder ? opened.backend.makeAudioDecoder(*track) : nullptr;
+    if (!dec) return false;
+    opened.source->setActiveTracks({track->id});
+    out.sampleRate = track->sampleRate;
+    out.channels = track->channels;
+    MediaPacket pkt;
+    AudioFrame frame;
+    while (opened.source->readPacket(pkt)) {
+        if (pkt.trackId != track->id) continue;
+        if (!dec->decode(pkt, frame)) continue;
+        if (frame.sampleRate) out.sampleRate = frame.sampleRate;
+        if (frame.channels) out.channels = frame.channels;
+        out.samples.insert(out.samples.end(), frame.samples.begin(), frame.samples.end());
+    }
+    if (!out.channels) out.channels = 1;
+    return out.sampleRate > 0 && !out.samples.empty();
+}
+
 bool grabThumbnails(const std::string& path, int count, int height,
                     ThumbnailStrip& out, Window window) {
     if (count <= 0 || height <= 0) return false;
