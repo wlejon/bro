@@ -22,6 +22,14 @@ void stopBackgroundCompiles();
 /// cache directory, or BRO_CODE_CACHE_DIR; nothing when BRO_CODE_CACHE=0.
 void applyCodeCacheOptions(bronze::eval::EvalOptions& opts);
 
+/// Runs a CommonJS module for brokit's require() (brokit::api::
+/// setRequireEvaluator): `code` is the module's envelope, `file` its path. The
+/// compile is in process and goes through the code cache, on the calling
+/// thread (page or worker), so a launch of an unchanged app finds every
+/// required module compiled. brokit's own fallback builds each module into a
+/// native library on every launch, about half a second a module.
+bronze::embed::CallResult evalRequireModule(const std::string& code, const std::string& file);
+
 /// The compile-and-run behind evalScriptJit: what the program produced — its
 /// completion value, or what it threw — with nothing logged and no failure
 /// latched. This is what a caller that has its own use for the outcome wants:

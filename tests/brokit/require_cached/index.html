@@ -1,0 +1,26 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>require through the code cache</title></head>
+<body>
+<script>
+// require()'s module graph, run in process (bronze_host::evalRequireModule):
+// a cycle, a shared exports object, a module that throws, a JSON module.
+const out = {};
+const a = require('./lib/a.js');
+out.cycle = a.seenB + '/' + require('./lib/b.js').seenA;
+out.same = require('./lib/a.js') === a;
+out.json = require('./lib/data.json').n;
+for (let i = 0; i < 2; ++i) {
+    try {
+        require('./lib/throws.js');
+        out['throw' + i] = 'no throw';
+    } catch (e) {
+        out['throw' + i] = (e instanceof RangeError) + ':' + e.message;
+    }
+}
+out.ranTimes = globalThis.__throwsRan;
+out.closure = a.add(2, 3);
+window.REQ = out;
+const w = new Worker('worker.js');
+w.onmessage = (ev) => { window.REQ.worker = ev.data; };
+</script>
+</body></html>

@@ -47,6 +47,7 @@
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_brokit.h"
+#include "bronze_host/eval_jit.h"
 #include "bronze_host/host_solve.h"
 #include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_web_globals.h"
@@ -239,6 +240,7 @@ void installBrokitGlobals(engine::Engine& engine) {
     adoptGlobalProperty("Buffer");
     adoptGlobalProperty("structuredClone");
     bk::installRequire();
+    bk::setRequireEvaluator(evalRequireModule);  // in process, through the code cache
     // Not bk::installImage(): broimage_api installs the same typed-array
     // kernels (and the codecs beside them) onto `bro.image`, from
     // installCoreApis, so brokit's copy would only be overwritten.

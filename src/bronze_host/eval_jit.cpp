@@ -440,6 +440,19 @@ void applyCodeCacheOptions(bronze::eval::EvalOptions& opts) {
     configureCodeCache(opts);
 }
 
+bronze::embed::CallResult evalRequireModule(const std::string& code, const std::string& file) {
+    bronze::eval::EvalOptions opts;
+    opts.filename = file;
+    opts.hostGlobals = registeredHostGlobals();
+    opts.moduleAccessCheck = moduleReadCheck();
+    opts.retainSource = true;
+    // One compile for every thread that requires the file: a page and its
+    // workers often share modules.
+    opts.shareAcrossThreads = true;
+    configureCodeCache(opts);
+    return bronze::eval::evalScript(code, opts);
+}
+
 std::string wrapAsyncIife(const std::string& code, const std::string& filename) {
     // The filename as a JS string literal: backslashes (Windows paths),
     // quotes and newlines escaped.

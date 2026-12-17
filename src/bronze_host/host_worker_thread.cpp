@@ -254,6 +254,7 @@ void WorkerInstance::threadFunc() {
     bk::installSqlite();
     bk::installSqliteJS();
     bk::installRequire();
+    bk::setRequireEvaluator(evalRequireModule);  // in process, through the code cache
     auto* eng = hostEngine();
     if (mounts_) {
         for (const auto& [prefix, target] : mounts_->mounts()) {
