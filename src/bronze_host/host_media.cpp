@@ -10,6 +10,13 @@
 #include <string>
 #include <vector>
 #include "video/media_analysis.h"
+#include "video/frame_reader.h"
+#include "bronze_host/host_class.h"
+#include "bronze_host/host_rooted.h"
+
+#include <algorithm>
+#include <cstring>
+#include <memory>
 #include "broaudio/io/audio_tags.h"
 
 namespace bro::bronze_host {
@@ -125,6 +132,64 @@ static Value js_media_thumbnails(Value, std::span<const Value> a) {
         ev::fillTypedArray(data, std::span<const uint8_t>(strip.rgba.data(), strip.rgba.size()));
     out.set("data", data);
     return out.get();
+}
+
+// bro.media.openVideo(path) -> VideoReader: a video's pictures by time, for an
+// editor (video/frame_reader.h).
+static HostClass g_videoReaderClass;
+
+static video::VideoFrameReader* getVideoReader(Value v) {
+    return static_cast<video::VideoFrameReader*>(g_videoReaderClass.unwrap(v));
+}
+
+static Value js_media_openVideo(Value, std::span<const Value> a) {
+    if (a.empty()) return ev::throwTypeError("openVideo(path)");
+    std::string path = readableMediaPath(ev::toUtf8(a[0]));
+    auto reader = std::make_unique<video::VideoFrameReader>();
+    std::string why;
+    if (!reader->open(path, why)) return ev::throwError("bro.media.openVideo: " + why + ": " + path);
+    const double w = reader->width(), h = reader->height(), dur = reader->duration() / 1e9;
+    const double fps = reader->frameRate(), rot = reader->rotation();
+    ev::Persistent handle(g_videoReaderClass.createInstance(std::move(reader)));
+    ev::setProperty(handle.get(), "width", ev::fromDouble(w));
+    ev::setProperty(handle.get(), "height", ev::fromDouble(h));
+    ev::setProperty(handle.get(), "duration", ev::fromDouble(dur));
+    ev::setProperty(handle.get(), "frameRate", ev::fromDouble(fps));
+    ev::setProperty(handle.get(), "rotation", ev::fromDouble(rot));
+    return handle.get();
+}
+
+static void decorateVideoReader(ObjectBuilder& proto) {
+    // frameAt(seconds, { width, height, into }) -> { time, width, height, data }
+    proto.def("frameAt", 2, [](Value thisVal, std::span<const Value> a) -> Value {
+        auto* r = getVideoReader(thisVal);
+        if (!r) return ev::throwTypeError("VideoReader.frameAt: invalid this");
+        const double secs = !a.empty() && ev::isNumber(a[0]) ? ev::toDouble(a[0]) : 0.0;
+        const Rooted opts(a.size() >= 2 ? a[1] : ev::undefined());
+        int w = std::clamp(intOption(opts.get(), "width", 0), 0, 16384);
+        int h = std::clamp(intOption(opts.get(), "height", 0), 0, 16384);
+        if (w > 0 && h <= 0) h = std::max(1, static_cast<int>(std::lround(double(w) * r->height() / r->width())));
+        if (h > 0 && w <= 0) w = std::max(1, static_cast<int>(std::lround(double(h) * r->width() / r->height())));
+        std::vector<uint8_t> rgba;
+        video::TimeNs pts = 0;
+        const auto t = static_cast<video::TimeNs>(std::max(0.0, secs) * 1e9);
+        if (!r->frameAt(t, w, h, rgba, pts)) return ev::null();
+        if (w <= 0) { w = r->width(); h = r->height(); }
+        ObjectBuilder out;
+        out.set("time", ev::fromDouble(pts / 1e9));
+        out.set("width", ev::fromDouble(w));
+        out.set("height", ev::fromDouble(h));
+        // `into`: a Uint8Array of exactly width * height * 4, filled in place.
+        Value into = ev::isObject(opts.get()) ? ev::getProperty(opts.get(), "into") : ev::undefined();
+        auto info = ev::typedArrayInfo(into);
+        if (info.data && info.byteLength == rgba.size()) {
+            std::memcpy(info.data, rgba.data(), rgba.size());
+            out.set("data", into);
+        } else {
+            out.set("data", makeUint8Array(rgba));
+        }
+        return out.get();
+    });
 }
 
 #ifndef BROAUDIO_HAS_AAC
@@ -260,6 +325,8 @@ Value makeBroMediaValue() {
     media.def("thumbnails", 2, js_media_thumbnails);
     media.def("tags", 1, js_media_tags);
     media.def("canDecode", 1, js_media_canDecode);
+    if (!g_videoReaderClass.installed()) g_videoReaderClass.install("VideoReader", 0, nullptr, decorateVideoReader, false);
+    media.def("openVideo", 1, js_media_openVideo);
     return media.get();
 }
 

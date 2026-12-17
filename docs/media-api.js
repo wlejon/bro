@@ -256,4 +256,51 @@ bro.media.tags = function(path) {};
  */
 bro.media.canDecode = function(type) {};
 
+/**
+ * A video file's pictures by time, for an editor or a render: open once, then ask for the
+ * picture showing at any time. Exact: `frameAt(t)` is the last picture whose timestamp is at or
+ * before `t` (the first picture for a `t` before it, the last past the end). Reading forward
+ * decodes on from the picture held; going back, or jumping more than two seconds ahead, seeks to
+ * the keyframe before and decodes forward. A quarter-turned phone clip comes out upright, its
+ * width and height swapped. Opened through the media backends: WebM (VP8/VP9) in bro, anything a
+ * host's registered backend reads. Reading a path outside the app's folders needs `files`.
+ * Synchronous; one reader is used on one thread.
+ *
+ * @example
+ * const clip = bro.media.openVideo('clips/take3.webm');
+ * const buf = new Uint8Array(640 * 360 * 4);
+ * for (let t = 0; t < clip.duration; t += 1 / 30) {
+ *     const f = clip.frameAt(t, { width: 640, height: 360, into: buf });   // f.data === buf
+ *     encoder.addFrameRGBA(f.data);
+ * }
+ *
+ * @param {string} path
+ * @returns {VideoReader} throws an Error saying why when no video track can be read
+ */
+bro.media.openVideo = function(path) {};
+
+class VideoReader {
+  /** The displayed width (after the turn), pixels. @readonly @type {number} */
+  width;
+  /** The displayed height, pixels. @readonly @type {number} */
+  height;
+  /** The video track's duration, seconds. @readonly @type {number} */
+  duration;
+  /** The container's average frame rate; 0 when it declares none. For display only. @readonly @type {number} */
+  frameRate;
+  /** Quarter turns applied to make it upright: 0, 90, 180 or 270. @readonly @type {number} */
+  rotation;
+
+  /**
+   * The picture showing at `seconds`, as RGBA (top-down, opaque), scaled to `width` x `height`
+   * (one of them alone keeps the aspect; neither is the displayed size). `into`: a Uint8Array of
+   * exactly width * height * 4 to fill instead of a new one. `time` is the picture's own timestamp.
+   *
+   * @param {number} seconds
+   * @param {{width?: number, height?: number, into?: Uint8Array}} [options]
+   * @returns {{time: number, width: number, height: number, data: Uint8Array}|null} null when the file gives no picture
+   */
+  frameAt(seconds, options) {}
+}
+
 

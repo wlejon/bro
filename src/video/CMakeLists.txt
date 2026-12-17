@@ -17,6 +17,7 @@ add_library(bro_video STATIC
     video_pipeline.cpp
     video_pipeline_sync.cpp
     media_analysis.cpp
+    frame_reader.cpp
 )
 target_include_directories(bro_video PUBLIC ${bro_SOURCE_DIR}/src)
 target_link_libraries(bro_video

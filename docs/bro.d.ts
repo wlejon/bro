@@ -655,6 +655,7 @@ declare namespace bro {
   };
   export const media: {
     canDecode: any;
+    openVideo: any;
     peaks: any;
     tags: any;
     thumbnails: any;
@@ -3586,6 +3587,11 @@ declare class VideoEncoder {
   addFrameRGBA(...args: any[]): any;
   addViewportFrame(...args: any[]): any;
   finish(...args: any[]): any;
+  [key: string]: any;
+}
+declare class VideoReader {
+  constructor(...args: any[]);
+  frameAt(...args: any[]): any;
   [key: string]: any;
 }
 declare class Voice {
