@@ -64,9 +64,22 @@
     }
     const AIRBORNE_FOOT = 2;   // cm: counted down but never within this of where feet plant: not on the ground
 
+    // "body": the trunk's middle, halfway from hip to withers, when there is no
+    // point of that name. A trunk turning about its middle moves its ends with
+    // the turn: the hip sinks as fores lift the body and the withers as hinds do,
+    // so only the middle shows what the legs push.
+    function pointOf(run, point) {
+        const name = point || defaultPoint(run);
+        if (run.points[name]) return run.points[name];
+        const h = run.points.hip, w = run.points.withers;
+        if (name !== 'body' || !h || !w) return undefined;
+        return h.map((q, j) => [q[0], (q[1] + w[j][1]) / 2, (q[2] + w[j][2]) / 2]);
+    }
+    function defaultPoint(run) { return run.points.body || (run.points.hip && run.points.withers) ? 'body' : 'hip'; }
+
     // A point's vertical acceleration (g) by central differences of its height.
     function accelerationOf(run, point) {
-        const p = run.points[point || 'hip'];
+        const p = pointOf(run, point);
         if (!p || p.length < 3) return [];
         const out = [];
         for (let j = 1; j + 1 < p.length; j++) {
@@ -77,7 +90,7 @@
     }
 
     function addAcceleration(run, point) {
-        const name = point || 'hip';
+        const name = point || defaultPoint(run);
         run.curves[`${name} vertical acceleration`] = {
             unit: 'g', values: accelerationOf(run, name),
             guide: { value: -1, label: '-1 g: falling freely (dashed, in flight)' },
@@ -217,7 +230,7 @@
             run() {
                 const out = JSON.parse(JSON.stringify(run));
                 out.feet.forEach((f, k) => { if (down[k] !== null) f.stance.push([down[k], lastT]); });
-                if (pts.hip && out.points.hip.length > 2) addAcceleration(out, 'hip');
+                if (pts.hip && out.points.hip.length > 2) addAcceleration(out);
                 return out;
             },
         };

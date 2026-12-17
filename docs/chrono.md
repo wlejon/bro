@@ -67,8 +67,9 @@ colour (X's in the upper half of the lane, Y's in the lower).
   reach the ground (shown negative, down). They are not all of it: a posture
   held at a pace (a crouched runner standing taller as it runs) moves the
   height too and has no lane, so heights need not add up from these two.
-- hip vertical acceleration (g): from the hip's height by finite differences
-  between samples. Positive = being pushed up, negative = pulled down. Black
+- body vertical acceleration (g): the trunk's middle, halfway from hip to
+  withers, by finite differences of its height between samples (a body with
+  no withers is measured at its hip: "hip vertical acceleration"). Positive = being pushed up, negative = pulled down. Black
   dashes at -1 g during each take's flights. The lane is scaled to most of the
   values; a spike beyond it is a triangle at the edge, at the spike's peak,
   labelled with the peak's value in its take's colour.
@@ -99,12 +100,17 @@ Planted feet carry the body and do not slide. Legs only push, never pull, so
 the acceleration never goes below -1 g, feet down or not: below it, for longer
 than a sample, something drags the body down.
 
-The hip stands in for the body's centre: whichever feet are down carry it (the
-trunk is one stiff piece, so fores alone lift the hip too). Only the hip must
-fall freely in the air. The trunk can keep turning there, nose up or down at a
-steady rate, so the withers, pitch and head need not trace an arc in a flight.
-"bob" is the part of the hip's rise and fall the rig adds for its gait, so the
-hip following it is expected, not by itself a sign of scripting.
+The trunk's middle stands in for the body's centre: whichever feet are down
+carry it, hinds and fores alike. The trunk also turns, nose up as the fores
+push and nose down as the hinds do, so its ends rise and fall with the turn
+as well as with the body. A fore's push lifts the middle and the withers but
+can leave the hip still or sinking. The hip and withers heights show how each
+end moves; only the middle's acceleration shows what the legs push. Only the
+middle must fall freely in the air. The trunk can keep turning there, nose up
+or down at a steady rate, so the hip, withers, pitch and head need not trace an
+arc in a flight. "bob" is the part of the body's rise and fall the rig adds for
+its gait, so the hip following it is expected, not by itself a sign of
+scripting.
 
 ## The text
 `render` and `describe` give the same facts as text: the share of the take

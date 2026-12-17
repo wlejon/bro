@@ -16,7 +16,7 @@
  * - footfalls per take: a bar per leg while its foot is down, how far it slid,
  *   flights (every foot up) shaded.
  * - a lane per curve, takes overlaid on one axis; a curve with a `guide` (the
- *   hip's vertical acceleration, guide -1 g) gets a second lane under it: how
+ *   body's vertical acceleration, guide -1 g) gets a second lane under it: how
  *   far it is from the guide while airborne.
  *
  * A trace is plain data, so anything that moves can be drawn: record a
@@ -87,7 +87,7 @@
 /**
  * @typedef {Object} ChronoRecorder
  * @property {function(number): ChronoRecorder} sample - record the creature as it is posed now, at time t (s).
- * @property {function(): ChronoRun} run - what it has recorded, with the hip's vertical acceleration (g, guide -1) added.
+ * @property {function(): ChronoRun} run - what it has recorded, with the body's vertical acceleration (g, guide -1; the trunk's middle, or the hip without withers) added.
  */
 
 // ── Functions ────────────────────────────────────────────────────────────────
@@ -141,8 +141,11 @@ bro.chrono.recorder = function(creature, opts) {};
 
 /**
  * A point's vertical acceleration (g) by central differences of its height.
+ * "body", when the run has no point of that name, is the trunk's middle,
+ * halfway from hip to withers: what the legs push shows there, not at either
+ * end of a turning trunk.
  * @param {ChronoRun} run
- * @param {string} [point='hip']
+ * @param {string} [point] - default "body" when the run has hip and withers, else "hip".
  * @returns {Array<Array<number>>} [t, g]
  */
 bro.chrono.accelerationOf = function(run, point) {};
@@ -150,7 +153,7 @@ bro.chrono.accelerationOf = function(run, point) {};
 /**
  * Add "<point> vertical acceleration" (g, guide -1 g) to a run's curves.
  * @param {ChronoRun} run
- * @param {string} [point='hip']
+ * @param {string} [point] - as accelerationOf.
  * @returns {ChronoRun} the run
  */
 bro.chrono.addAcceleration = function(run, point) {};
