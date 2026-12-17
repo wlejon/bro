@@ -858,21 +858,41 @@ bro.image.applyExifOrientation = function(pixels, width, height, orient) {};
 // an EACCES Error, writing nothing, when the app may not (see ERRORS above).
 
 /**
- * PNG, lossless.
+ * PNG, lossless. Pass either a numeric `strideBytes` or `{ strideBytes?, text? }`
+ * where `text` is a `{ keyword: value }` map or array of `{ keyword, text }`
+ * entries written as `tEXt` (7-bit ASCII) or `iTXt` (UTF-8) chunks right after IHDR.
  * @param {string} path
  * @param {ArrayBufferView} pixels
  * @param {number} width
  * @param {number} height
  * @param {number} channels
- * @param {number} [strideBytes=0] row pitch in bytes; 0 = tightly packed
+ * @param {number|{strideBytes?:number, text?:Object<string, string>|Array<{keyword:string, text:string}>}} [strideBytesOrOpts=0]
  * @returns {boolean} true
  * @throws {Error} `encodePngFile: could not write <path>` when the file cannot be written
  *   (its directory missing, no permission); the directory is not created
  */
-bro.image.encodePngFile = function(path, pixels, width, height, channels, strideBytes) {};
+bro.image.encodePngFile = function(path, pixels, width, height, channels, strideBytesOrOpts) {};
 
-/** PNG into memory. @returns {Uint8Array|null} */
-bro.image.encodePng = function(pixels, width, height, channels, strideBytes) {};
+/**
+ * PNG into memory. Accepts either a numeric `strideBytes` or `{ strideBytes?, text? }`
+ * for embedding `tEXt`/`iTXt` metadata chunks (e.g. ComfyUI workflow JSON).
+ * @param {ArrayBufferView} pixels
+ * @param {number} width
+ * @param {number} height
+ * @param {number} channels
+ * @param {number|{strideBytes?:number, text?:Object<string, string>|Array<{keyword:string, text:string}>}} [strideBytesOrOpts=0]
+ * @returns {Uint8Array|null}
+ */
+bro.image.encodePng = function(pixels, width, height, channels, strideBytesOrOpts) {};
+
+/**
+ * Read a PNG's header and textual metadata (`tEXt`, `zTXt`, `iTXt`) from a file
+ * path or in-memory bytes without decoding pixels. Returns `null` when the file
+ * cannot be opened or is not a valid PNG.
+ * @param {string|ArrayBufferView|ArrayBuffer} pathOrBytes
+ * @returns {{width:number, height:number, bitDepth:number, colorType:number, text:Object<string, string>, entries:Array<{keyword:string, text:string}>}|null}
+ */
+bro.image.readPngInfo = function(pathOrBytes) {};
 
 /**
  * JPEG, lossy. `channels` is 1 (gray) or 3 (RGB).

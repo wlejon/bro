@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <bromesh/mesh_data.h>
+#include <brotensor/api.h>
 
 namespace brotable {
 class TableSnapshot;
@@ -76,6 +77,10 @@ struct Message {
     // deserializeMessage, which is why the slots are mutable behind a const
     // message: a transfer is one-shot, like a detached ArrayBuffer.
     mutable std::vector<std::unique_ptr<bromesh::MeshData>> transferredMeshes;
+    // A GpuTensor listed in the transfer list moves across realms with zero
+    // GPU copy: the sender's handle is marked disposed and the receiver mints
+    // a GpuTensor over the same device allocation.
+    mutable std::vector<std::unique_ptr<brotensor::api::TransferredTensor>> transferredTensors;
 };
 
 // The structured-clone writer. `val` and every entry of `transfers` need only

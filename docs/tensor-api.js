@@ -518,7 +518,7 @@ gpu.layernormBackward(dY, xhat, gamma, ln.rstd, dX, dGamma, dBeta);
 
 /**
  * Inference-only batched LayerNorm, one block per row, no caches, no sync.
- *   X_RD: (R, D)   gamma: (D,)   beta: (D,)   Y_RD: (R, D), resized if needed.
+ *   X_RD: (R, D)   gamma: (D,) or null (non-affine)   beta: (D,) or null   Y_RD: (R, D), resized if needed.
  */
 gpu.layernormForwardInferenceBatched(X_RD, gamma, beta, Y_RD, 1e-5);
 gpu.layernormForwardInferenceBatchedFp16(X_RD, gamma, beta, Y_RD, 1e-5);
@@ -540,8 +540,8 @@ gpu.layernormBackwardBatchedWithCaches(dY, Xhat, gamma, Rstd, dX, dGamma, dBeta)
 
 /**
  * Llama-style RMSNorm, per row:
- *   rms[b] = sqrt(mean_j x[b,j]^2 + eps);  y[b,j] = x[b,j]*gamma[j]/rms[b]
- *   X: (B, D)   gamma: (D, 1)   Y: (B, D), resized + dtype-matched.
+ *   rms[b] = sqrt(mean_j x[b,j]^2 + eps);  y[b,j] = x[b,j]*(gamma ? gamma[j] : 1)/rms[b]
+ *   X: (B, D)   gamma: (D, 1) or null (non-affine)   Y: (B, D), resized + dtype-matched.
  */
 gpu.rmsNormForward(X, gamma, 1e-5, Y);
 gpu.rmsNormBackward(X, gamma, dY, 1e-5, dX, dGamma);   // dGamma accumulates
@@ -656,7 +656,8 @@ gpu.fusedResidualRmsNorm(h, proj, gamma, 1e-5, out);
 gpu.fusedResidualLayernorm(x, res, gamma, beta, 1e-5, out);
 
 /**
- * Fused DiT LayerNorm + AdaLN modulation: out = layerNorm(x, gamma, beta, eps) * (1 + scale) + shift.
+ * Fused DiT LayerNorm + AdaLN modulation: out = layerNorm(x, gamma|null, beta|null, eps) * (1 + scale) + shift.
+ * Pass `gamma = null` and `beta = null` for Flux/SD3.5/Wan non-affine AdaLN-Zero.
  */
 gpu.fusedLayernormModulate(x, gamma, beta, scale, shift, 1e-5, out);
 
@@ -918,6 +919,147 @@ gpu.adamStep(param, grad, m, v, lr, beta1, beta2, eps, step);
 // Differentiable tape (`bro.tensor.createTape()`, `DiffTape`) and zero-copy
 // shared engine/tensor buffers (`bro.tensor.createSharedBuffer()`) are
 // documented in **docs/tensor-tape-api.js**.
+
+
+// -----------------------------------------------------------------------------
+// Multi-GPU scoping, exact memory telemetry, Torch RNG, GGUF Q4_0/Q5_0/Q5_K,
+// extended elementwise/reductions, 5D permute, and 3D causal video VAE ops
+// -----------------------------------------------------------------------------
+
+/**
+ * Current thread-local/global default compute device string (e.g. 'vulkan:0', 'cuda:0', 'cpu').
+ * @returns {string}
+ */
+bro.tensor.defaultDevice = function() {};
+
+/**
+ * Set the global default compute device for subsequent tensor allocations.
+ * @param {string} device - 'cpu' | 'vulkan' | 'vulkan:N' | 'cuda' | 'cuda:N' | 'metal'
+ * @returns {string} Resolved default device string
+ */
+bro.tensor.setDefaultDevice = function(device) {};
+
+/**
+ * Execute `fn()` inside a thread-local `DeviceScope` pinned to `device` (useful
+ * for pinning individual Workers to separate cards like 'cuda:0' and 'cuda:1').
+ * @param {string} device
+ * @param {function(): *} fn
+ * @returns {*} Return value of `fn()`
+ */
+bro.tensor.withDevice = function(device, fn) {};
+
+/**
+ * Exact live brotensor allocation telemetry for `device` (defaults to current default device).
+ * @param {string} [device]
+ * @returns {{device:string, liveBytes:number, peakBytes:number, liveCount:number, totalAllocs:number}}
+ */
+bro.tensor.memoryStats = function(device) {};
+
+/**
+ * Reset the high-water `peakBytes` counter for `device` to its current `liveBytes`.
+ * @param {string} [device]
+ */
+bro.tensor.resetPeakMemoryStats = function(device) {};
+
+/**
+ * Pure-C++ multi-GPU P2P gradient/parameter collectives across device replicas.
+ * @param {Array<GpuTensor>} masterTensors
+ * @param {Array<Array<GpuTensor>>} workerTensors
+ * @param {number} [scale=1.0]
+ */
+bro.tensor.reduceToMasterP2P = function(masterTensors, workerTensors, scale) {};
+/** @param {Array<GpuTensor>} masterTensors @param {Array<Array<GpuTensor>>} workerTensors */
+bro.tensor.broadcastFromMasterP2P = function(masterTensors, workerTensors) {};
+/** @param {Array<Array<GpuTensor>>} replicaTensors @param {number} [scale=1.0] */
+bro.tensor.allReduceSumP2P = function(replicaTensors, scale) {};
+
+/**
+ * PyTorch CPU Generator-compatible normal noise (MT19937 + Box-Muller), matching
+ * `torch.randn(..., generator=torch.Generator().manual_seed(seed))` for 1:1 ComfyUI seed parity.
+ * @param {number} rows
+ * @param {number} cols
+ * @param {number} seed
+ * @param {string|number} [dtype='fp32']
+ * @param {string} [device]
+ * @returns {GpuTensor}
+ */
+bro.tensor.randnTorch = function(rows, cols, seed, dtype, device) {};
+
+/**
+ * Dequantize any supported GGUF weight (`q4_0`, `q5_0`, `q8_0`, `q4_k`, `q5_k`, `q6_k`) to FP16.
+ * @param {GpuTensor} Wq
+ * @param {GpuTensor} [out]
+ * @returns {GpuTensor}
+ */
+bro.tensor.dequantizeGguf = function(Wq, out) {};
+
+/**
+ * Batched linear over any supported GGUF weight (`q4_0`, `q5_0`, `q8_0`, `q4_k`, `q5_k`, `q6_k`):
+ * `Y_BD = X_BD @ dequant(Wq)^T (+ bias)`.
+ * @param {GpuTensor} Wq
+ * @param {GpuTensor|null} bias
+ * @param {GpuTensor} X_BD
+ * @param {GpuTensor} Y_BD
+ */
+bro.tensor.linearForwardBatchedGguf = function(Wq, bias, X_BD, Y_BD) {};
+
+/** Elementwise in-place binary math (`y -= x`, `y /= x`, `y = max(y, x)`, `y = min(y, x)`). */
+bro.tensor.subInplace = function(y, x) {};
+bro.tensor.divInplace = function(y, x) {};
+bro.tensor.maxInplace = function(y, x) {};
+bro.tensor.minInplace = function(y, x) {};
+
+/** Elementwise unary math (`sqrt`, `abs`, `neg`, `pow(x, exponent)`). */
+bro.tensor.sqrtForward = function(x, y) {};
+bro.tensor.absForward = function(x, y) {};
+bro.tensor.negForward = function(x, y) {};
+bro.tensor.powScalarForward = function(x, exponent, y) {};
+
+/**
+ * 2D broadcast binary op: `Y = op(A, B)` where `A` is `(R, C)` and `B` is `(R, C)`,
+ * `(1, C)`, `(R, 1)`, or `(1, 1)`. `op` is `'add'|'sub'|'mul'|'div'` (or `0..3`).
+ * @param {GpuTensor} A
+ * @param {GpuTensor} B
+ * @param {'add'|'sub'|'mul'|'div'|number} op
+ * @param {GpuTensor} Y
+ */
+bro.tensor.broadcastBinary = function(A, B, op, Y) {};
+
+/**
+ * Elementwise ternary select: `Y[i] = cond[i] !== 0 ? A[i] : B[i]`.
+ * @param {GpuTensor} cond
+ * @param {GpuTensor} A
+ * @param {GpuTensor} B
+ * @param {GpuTensor} Y
+ */
+bro.tensor.whereForward = function(cond, A, B, Y) {};
+
+/** Row/column reductions (`meanRows`, `meanCols`, `maxRows`, `minRows`). */
+bro.tensor.meanRows = function(X, Y) {};
+bro.tensor.meanCols = function(X, Y) {};
+bro.tensor.maxRows = function(X, Y) {};
+bro.tensor.minRows = function(X, Y) {};
+
+/**
+ * Arbitrary up-to-5D axis permutation (`dims` = logical input shape, `perm` = axis order).
+ * Bit-exact for 2-byte and 4-byte dtypes.
+ * @param {GpuTensor} X
+ * @param {Array<number>} dims
+ * @param {Array<number>} perm
+ * @param {GpuTensor} Y
+ */
+bro.tensor.permute = function(X, dims, perm, Y) {};
+
+/**
+ * 3D padding on NCTHW `(N, C*T*H*W)` for causal video VAEs. `mode`: `'zero'|'reflect'|'replicate'` (or `0..2`).
+ */
+bro.tensor.pad3dForward = function(X, N, C, T, H, W, pt0, pt1, ph0, ph1, pw0, pw1, mode, Y) {};
+
+/** 3D nearest-neighbor upsample on NCTHW by integer scales `(st, sh, sw)`. */
+bro.tensor.upsampleNearest3d = function(X, N, C, T, H, W, st, sh, sw, Y) {};
+
+/** 3D average downsample on NCTHW by integer strides `(st, sh, sw)` dividing `(T, H, W)`. */
+bro.tensor.downsampleAvg3d = function(X, N, C, T, H, W, st, sh, sw, Y) {};
 
 
 // -----------------------------------------------------------------------------

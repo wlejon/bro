@@ -8,17 +8,23 @@
 #include <span>
 #include <string>
 
+#include <brotensor/tensor.h>
+
 namespace brass::target { struct SpirvKernel; }
-namespace brotensor {
-struct Device;
-struct Tensor;
-}
 
 namespace bro::bronze_host {
 
 void installKernelTensorInterop();
 
+struct BrotensorVkBinding {
+    brotensor::Device device = brotensor::Device::CPU;
+    uint64_t baseAddr = 0;
+    size_t bytes = 0;
+    brotensor::Tensor* tensor = nullptr;
+};
+
 bool lookupBrotensorVulkanAddress(uint64_t addr, brotensor::Device& outDev);
+bool lookupBrotensorVulkanBuffer(uint64_t addr, BrotensorVkBinding& out);
 bool dispatchSpirvOnBrotensor(brotensor::Device vkDev, const brass::target::SpirvKernel& spirv,
                               const brokernel::GpuLaunch& launch, std::string* err);
 

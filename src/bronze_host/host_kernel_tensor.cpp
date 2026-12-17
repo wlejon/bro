@@ -30,10 +30,12 @@ namespace {
 namespace ev = bronze::embed;
 using Value = bronze::Value;
 
+class TensorKernelBuffer;
+
 struct TensorRegEntry {
     size_t bytes = 0;
     brotensor::Device device = brotensor::Device::CPU;
-    uint32_t refs = 0;
+    std::vector<TensorKernelBuffer*> owners;
 };
 
 std::mutex& tensorRegMutex() {
@@ -46,21 +48,24 @@ std::unordered_map<uint64_t, TensorRegEntry>& tensorRegMap() {
     return map;
 }
 
-void registerTensorVkAddress(uint64_t addr, size_t bytes, brotensor::Device dev) {
+void registerTensorVkAddress(uint64_t addr, size_t bytes, brotensor::Device dev, TensorKernelBuffer* owner) {
     if (addr == 0) return;
     std::lock_guard<std::mutex> lk(tensorRegMutex());
     auto& e = tensorRegMap()[addr];
     e.bytes = std::max(e.bytes, bytes);
     e.device = dev;
-    ++e.refs;
+    if (owner) e.owners.push_back(owner);
 }
 
-void unregisterTensorVkAddress(uint64_t addr) {
+void unregisterTensorVkAddress(uint64_t addr, TensorKernelBuffer* owner) {
     if (addr == 0) return;
     std::lock_guard<std::mutex> lk(tensorRegMutex());
     auto& m = tensorRegMap();
     auto it = m.find(addr);
-    if (it != m.end() && --it->second.refs == 0) {
+    if (it == m.end()) return;
+    auto& v = it->second.owners;
+    v.erase(std::remove(v.begin(), v.end(), owner), v.end());
+    if (v.empty()) {
         m.erase(it);
     }
 }
@@ -75,13 +80,13 @@ public:
           device_(v.device) {
         (void)t;
         if (isVulkan_) {
-            registerTensorVkAddress(address_, std::max<size_t>(bytes_, 4), device_);
+            registerTensorVkAddress(address_, std::max<size_t>(bytes_, 4), device_, this);
         }
     }
 
     ~TensorKernelBuffer() override {
         if (isVulkan_) {
-            unregisterTensorVkAddress(address_);
+            unregisterTensorVkAddress(address_, this);
         }
     }
 
@@ -764,6 +769,27 @@ bool lookupBrotensorVulkanAddress(uint64_t addr, brotensor::Device& outDev) {
         }
     }
     return false;
+}
+
+bool lookupBrotensorVulkanBuffer(uint64_t addr, BrotensorVkBinding& out) {
+    if (addr == 0) return false;
+    TensorKernelBuffer* owner = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(tensorRegMutex());
+        for (const auto& [base, e] : tensorRegMap()) {
+            if (addr >= base && (addr - base) < e.bytes) {
+                out.device = e.device;
+                out.baseAddr = base;
+                out.bytes = e.bytes;
+                owner = e.owners.empty() ? nullptr : e.owners.back();
+                break;
+            }
+        }
+    }
+    if (!owner) return false;
+    out.tensor = owner->tensorPtr();
+    if (out.tensor) out.bytes = out.tensor->bytes();
+    return out.tensor != nullptr;
 }
 
 bool dispatchSpirvOnBrotensor(brotensor::Device vkDev, const brass::target::SpirvKernel& spirv,

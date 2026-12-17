@@ -842,12 +842,16 @@ gpu.selfAttentionBiasInt8wFp16(X, Wq_int8, sq, Wk_int8, sk,
 /** Quantise a weight matrix W (out, in) per output row into INT8 or FP8_E4M3 + FP32 scales. */
 gpu.quantizeRows(W, "fp8_e4m3", Wq, scales);
 
-/** Dequantise per-row INT8 or FP8_E4M3 weights back to FP16/BF16/FP32. */
+/**
+ * Dequantise INT8, FP8_E4M3, or FP8_E5M2 weights back to FP16/BF16/FP32.
+ * `scales` (FP32) may be per-row `(out, 1)`, per-tensor scalar `(1, 1)`, or a 2D block grid `(ceil(out/br), ceil(in/bk))`.
+ */
 gpu.dequantizeRows(Wq, scales, "fp16", W);
 
 /**
- * Fused per-row INT8 / FP8_E4M3 weight-only linear with LinearActivation and
+ * Fused INT8 / FP8_E4M3 / FP8_E5M2 weight-only linear with LinearActivation and
  * LinearEpilogue (store / accumulate / geglu / swiglu): Y = act(X @ (scale*Wq)^T + bias).
+ * Supports per-row `(out, 1)`, per-tensor scalar `(1, 1)`, and 2D block `(ceil(out/br), ceil(in/bk))` FP32 scales.
  */
 gpu.linearForwardBatchedWqEx(Wq, scales, /*bias|null*/ null, X_BD,
                              gpu.LinearActivation.none, gpu.LinearEpilogue.store, Y_BD);

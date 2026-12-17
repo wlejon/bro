@@ -553,6 +553,18 @@ private:
              const brokernel::GpuLaunch& launch, const render::ComputeBuffer* counts, size_t offset,
              std::string* err) {
         util::ScriptGpuWait scriptWait;
+        struct BridgedTensorParam {
+            uint64_t baseAddr = 0;
+            brotensor::Tensor* tensor = nullptr;
+            size_t bytes = 0;
+            bool readIn = false;
+            bool writeBack = false;
+            std::shared_ptr<render::ComputeBuffer> cb;
+        };
+        std::vector<BridgedTensorParam> bridged;
+        brokernel::GpuLaunch patchedLaunch;
+        const brokernel::GpuLaunch* activeLaunch = &launch;
+
         {
             bool sawTensorVk = false;
             bool sawEngineVk = false;
@@ -574,25 +586,82 @@ private:
                     sawEngineVk = true;
                 }
             }
-            if (sawTensorVk && sawEngineVk) {
-                if (err) {
-                    *err = "cannot mix bro.kernel engine GPU buffers with zero-copy bro.tensor Vulkan buffers in "
-                           "one dispatch; pass { copy: true } to bro.kernel.fromTensor";
-                }
-                return false;
-            }
-            if (sawTensorVk) {
-                if (counts) {
-                    if (err) *err = "a counted dispatch does not run on zero-copy bro.tensor buffers";
-                    return false;
-                }
+            if (sawTensorVk && !sawEngineVk && !counts) {
                 return dispatchSpirvOnBrotensor(tensorDev, kernel.spirv, launch, err);
             }
+            if (sawTensorVk) {
+                // Mixed bro.tensor Vulkan buffers + bro.kernel engine buffers (or counted dispatch):
+                // bridge tensor buffers into the engine VulkanContext via external-memory D2D copy
+                // (zero CPU staging) so arbitrary GpuTensors interoperate seamlessly with .bk shaders
+                // and canvas.getContext('kernel') output buffers.
+                if (lost(*device_, err)) return false;
+                render::VulkanContext* ctx = device_->context();
+                patchedLaunch = launch;
+                auto findOrAdd = [&](const BrotensorVkBinding& bind) -> BridgedTensorParam& {
+                    for (auto& bp : bridged) {
+                        if (bp.baseAddr == bind.baseAddr) return bp;
+                    }
+                    bridged.push_back({bind.baseAddr, bind.tensor, bind.bytes, false, false, {}});
+                    return bridged.back();
+                };
+                for (const brokernel::KernelParamInfo& p : kernel.params) {
+                    if (p.role != brokernel::ParamRole::Store && p.role != brokernel::ParamRole::Stencil) continue;
+                    if (p.mir_param_index >= launch.args.size()) continue;
+                    const auto& a = launch.args[p.mir_param_index];
+                    if (a.kind() != brass::gpu::VulkanArg::Kind::U64 || a.bits() == 0) continue;
+                    BrotensorVkBinding bind;
+                    if (!lookupBrotensorVulkanBuffer(a.bits(), bind)) continue;
+                    auto& bp = findOrAdd(bind);
+                    if (p.access != brokernel::AccessMode::Write) bp.readIn = true;
+                    if (p.access != brokernel::AccessMode::Read) bp.writeBack = true;
+                }
+                for (auto& bp : bridged) {
+                    const size_t allocBytes = std::max<size_t>(bp.bytes, 4);
+                    bp.cb = ctx->compute().createBuffer(allocBytes, err);
+                    if (!bp.cb) {
+                        for (auto& prev : bridged) {
+                            if (prev.cb) prev.cb->releaseDeferred();
+                        }
+                        return false;
+                    }
+                    if (bp.readIn && bp.bytes > 0) {
+                        if (!copyTensorToComputeBuffer(ctx, *bp.tensor, *bp.cb, 0, bp.bytes, err)) {
+                            for (auto& prev : bridged) {
+                                if (prev.cb) prev.cb->releaseDeferred();
+                            }
+                            return false;
+                        }
+                    }
+                }
+                for (const brokernel::KernelParamInfo& p : kernel.params) {
+                    if (p.role != brokernel::ParamRole::Store && p.role != brokernel::ParamRole::Stencil) continue;
+                    if (p.mir_param_index >= patchedLaunch.args.size()) continue;
+                    const auto& a = patchedLaunch.args[p.mir_param_index];
+                    if (a.kind() != brass::gpu::VulkanArg::Kind::U64 || a.bits() == 0) continue;
+                    for (const auto& bp : bridged) {
+                        if (a.bits() >= bp.baseAddr && (a.bits() - bp.baseAddr) < std::max<size_t>(bp.bytes, 4)) {
+                            patchedLaunch.args[p.mir_param_index] =
+                                brass::gpu::VulkanArg(static_cast<uint64_t>(bp.cb->address() + (a.bits() - bp.baseAddr)));
+                            break;
+                        }
+                    }
+                }
+                activeLaunch = &patchedLaunch;
+            }
         }
-        if (lost(*device_, err)) return false;
+        auto releaseBridged = [&]() {
+            for (auto& bp : bridged) {
+                if (bp.cb) bp.cb->releaseDeferred();
+            }
+        };
+        if (lost(*device_, err)) {
+            releaseBridged();
+            return false;
+        }
         std::vector<uint8_t> block;
-        if (std::string bad = brass::gpu::pack_push_constants(kernel.spirv, launch.args, block); !bad.empty()) {
+        if (std::string bad = brass::gpu::pack_push_constants(kernel.spirv, activeLaunch->args, block); !bad.empty()) {
             if (err) *err = bad;
+            releaseBridged();
             return false;
         }
         auto& p = static_cast<Program&>(program);
@@ -602,20 +671,25 @@ private:
             // device liveness afterward.
             auto buildFut = std::move(p.build);
             auto built = util::waitPumping(buildFut, util::PumpReason::GpuWait);
-            if (lost(*device_, err)) return false;
+            if (lost(*device_, err)) {
+                releaseBridged();
+                return false;
+            }
             p.pipeline = device_->context()->compute().adoptPipeline(std::move(built), &p.error);
         }
         render::VulkanCompute& compute = device_->context()->compute();
         if (!p.pipeline) {
             if (err) *err = p.error;
+            releaseBridged();
             return false;
         }
-        bool known = launchAccesses(kernel, launch, access_);
+        bool known = launchAccesses(kernel, *activeLaunch, access_);
         if (kernel.spirv.spilled_params) {
             uint64_t paramAddr = 0;
             render::ComputeAccess paramRead{};
             if (!compute.uploadSpilledParams(block, paramAddr, paramRead)) {
                 if (err) *err = "failed to upload spilled kernel parameters";
+                releaseBridged();
                 return false;
             }
             if (known) access_.push_back(paramRead);
@@ -625,14 +699,36 @@ private:
         if (counts && known) access_.push_back(render::ComputeAccess{counts->address() + offset, 12, false});
         const auto access = known ? std::span<const render::ComputeAccess>(access_)
                                   : std::span<const render::ComputeAccess>(render::kAnyAccess);
-        if (counts ? compute.dispatchCounted(*p.pipeline, block, *counts, offset, access)
-                   : compute.dispatch(*p.pipeline, block, launch.groups, access))
-            return true;
-        if (err) {
-            *err = isDeviceLost(*device_->context()) ? kDeviceLostError
-                                                     : ("the GPU dispatch of '" + kernel.name + "' failed");
+        const bool dispatched = counts ? compute.dispatchCounted(*p.pipeline, block, *counts, offset, access)
+                                       : compute.dispatch(*p.pipeline, block, activeLaunch->groups, access);
+        if (!dispatched) {
+            releaseBridged();
+            if (err) {
+                *err = isDeviceLost(*device_->context()) ? kDeviceLostError
+                                                         : ("the GPU dispatch of '" + kernel.name + "' failed");
+            }
+            return false;
         }
-        return false;
+        if (!bridged.empty()) {
+            bool anyWriteBack = false;
+            for (const auto& bp : bridged) {
+                if (bp.writeBack && bp.bytes > 0) anyWriteBack = true;
+            }
+            if (anyWriteBack) {
+                compute.flush();
+                render::VulkanContext* ctx = device_->context();
+                for (const auto& bp : bridged) {
+                    if (bp.writeBack && bp.bytes > 0) {
+                        if (!copyComputeBufferToTensor(ctx, *bp.cb, 0, *bp.tensor, bp.bytes, err)) {
+                            releaseBridged();
+                            return false;
+                        }
+                    }
+                }
+            }
+            releaseBridged();
+        }
+        return true;
     }
 
 private:

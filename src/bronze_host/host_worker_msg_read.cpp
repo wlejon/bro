@@ -17,6 +17,7 @@
 #include "embed/embed_clone.h"
 #include "runtime/heap.h"
 #include <bromesh/api.h>
+#include <brotensor/api.h>
 #include <array>
 #include <cstdlib>
 #include <deque>
@@ -41,7 +42,7 @@ bool makesObject(uint8_t tag) {
     case kArray: case kObject: case kObjectLayout: case kArrayBuffer: case kBufferBlock:
     case kSharedArrayBuffer: case kTypedArray: case kTransferImageBitmap: case kDate: case kRegExp:
     case kMap: case kSet: case kError: case kDataView: case kTransferMesh:
-    case kTableSnapshot:
+    case kTableSnapshot: case kTransferTensor:
         return true;
     default:
         return false;
@@ -242,6 +243,16 @@ Value ReaderState::tagged(uint8_t tag, size_t slot, int depth) {
         ensureMeshApi();
         std::unique_ptr<bromesh::MeshData> data = std::move(msg_.transferredMeshes[idx]);
         return bromesh::api::makeMeshValue(std::move(*data));
+    }
+    case kTransferTensor: {
+        if (!r_.ok(4)) return ev::throwTypeError("postMessage: truncated tensor transfer index");
+        const uint32_t idx = r_.u32();
+        if (idx >= msg_.transferredTensors.size() || !msg_.transferredTensors[idx]) {
+            return ev::throwTypeError("postMessage: invalid tensor transfer index");
+        }
+        ensureTensorApi();
+        std::unique_ptr<brotensor::api::TransferredTensor> moved = std::move(msg_.transferredTensors[idx]);
+        return brotensor::api::createGpuTensorFromTransferred(std::move(*moved));
     }
     case kTypedArray: {
         if (!r_.ok(1 + 4 + 4)) return ev::throwTypeError("postMessage: truncated typed array header");

@@ -16,6 +16,7 @@
 #include "embed/embed_clone.h"
 #include "runtime/heap.h"
 #include <bromesh/api.h>
+#include <brotensor/api.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -432,6 +433,29 @@ bool Writer::handle(uint32_t m) {
         out_.u32(idx);
         return true;
     }
+    // A GpuTensor is TRANSFERABLE (zero GPU copy): its device allocation moves
+    // across realms by pointer/owner, and the sender's handle is marked disposed.
+    if (brotensor::api::isGpuTensorValue(val)) {
+        if (target_ == CloneTarget::Wire) {
+            ev::throwTypeError("postMessage: GpuTensor cannot cross the network");
+            return false;
+        }
+        if (!isTransferred(val, transfers_)) {
+            ev::throwTypeError("postMessage: GpuTensor must be listed in the transferList");
+            return false;
+        }
+        auto moved = std::make_unique<brotensor::api::TransferredTensor>();
+        std::string err;
+        if (!brotensor::api::takeTensorFromHandle(val, *moved, &err)) {
+            ev::throwTypeError(std::string("postMessage: ") + (err.empty() ? "GpuTensor transfer failed" : err));
+            return false;
+        }
+        const uint32_t idx = static_cast<uint32_t>(msg_.transferredTensors.size());
+        msg_.transferredTensors.push_back(std::move(moved));
+        out_.u8(kTransferTensor);
+        out_.u32(idx);
+        return true;
+    }
     if (isInstanceOf(mem_, m, "Node")) {
         ev::throwTypeError("postMessage: DOM Nodes are not cloneable");
         return false;
@@ -590,6 +614,7 @@ bool serializeMessage(Value val, std::span<const Value> transfers, Message& out,
     out.transferredImages.clear();
     out.sharedSnapshots.clear();
     out.transferredMeshes.clear();
+    out.transferredTensors.clear();
     if (target == CloneTarget::Wire && !transferRoots.empty()) {
         ev::throwTypeError("postMessage: a transfer list cannot cross the network");
         return false;
