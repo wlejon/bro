@@ -202,7 +202,7 @@
 //   const t = tbl.toTensor(['x', 'y'], { dtype: 'f32', device: 'cpu', out: existingTensor });
 //   const t2 = bro.table.fromTensor(t, ['x', 'y']);
 //   const shared = tbl.packToShared(['vx', 'vy', 'vz', 'r', 'g', 'b'], { dtype: 'f32', out: prevShared });
-//   // shared: { buffer: KernelBuffer, tensor: GpuTensor, rows, cols, byteLength, zeroCopy }
+//   // shared: { buffer: KernelBuffer, tensor: GpuTensor, rows, cols, byteLength, zeroCopy, why? }
 //   const written = tbl.unpackFromShared(shared, ['vx', 'vy', 'vz', 'r', 'g', 'b'], { stride: 6 });
 //   const inst = tbl.syncToInstancedMesh(instNode, { buffer: prevBuf, scale: 0.25, posCols: ['px','py','pz'], quatCols: ['qx','qy','qz','qw'], colorCols: ['r','g','b','a'] });
 //   const splat = tbl.syncToGaussianSplat(splatNode, { buffer: prevBuf, scale: 0.1, opacity: 0.9 });

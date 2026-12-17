@@ -20,6 +20,12 @@ const gpu = bro.tensor;
  * shaders, `bro.dynamics` (`syncColliders`, `applyImpulsesBatch`), and
  * `bro.kernel.dispatch`.
  *
+ * `zeroCopy` is false when the tensor's device cannot share the engine's
+ * memory: the bytes are then copied by `syncToEngine` / `syncToTensor`. For a
+ * GPU device asked for, `why` says what stood in the way (the tensor's GPU is
+ * not the engine's Vulkan device; the engine cannot export memory; an export
+ * or import failed). `table.packToShared` gives the same two fields.
+ *
  * Also aliased as `bro.kernel.createSharedTensor(rows, cols?, options?)`.
  * Passing `shared.tensor` to `bro.kernel.fromTensor(shared.tensor)` returns
  * the same engine-backed `KernelBuffer` without copying.
@@ -34,6 +40,7 @@ const gpu = bro.tensor;
  *   cols: number,
  *   byteLength: number,
  *   zeroCopy: boolean,
+ *   why?: string,
  *   syncToEngine(): object,
  *   syncToTensor(): object
  * }}

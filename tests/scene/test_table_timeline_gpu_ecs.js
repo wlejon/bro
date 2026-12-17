@@ -98,7 +98,11 @@ bro.tensor.init();
     const velCols = ['vx', 'vy', 'vz', 'r', 'g', 'b'];
     const shared = tbl.packToShared(velCols);
     assert(shared.rows === N && shared.cols === 6, `unexpected shared shape: ${shared.rows}x${shared.cols}`);
-    assert(shared.zeroCopy === true, 'expected zeroCopy SharedBuffer on Vulkan');
+    if (!shared.zeroCopy && /not the engine's Vulkan device/.test(shared.why || '')) {
+        skipTest(`no zero-copy here: ${shared.why} (tensor on ${bro.tensor.backend})`);
+        return;
+    }
+    assert(shared.zeroCopy === true, 'expected zeroCopy SharedBuffer on Vulkan: ' + (shared.why || ''));
 
     let instBuf = null;
     let tick10Pos = null;

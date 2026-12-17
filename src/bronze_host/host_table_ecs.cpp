@@ -199,6 +199,7 @@ Value packSnapshotToShared(const TableSnapshot& snap, Value colsArg, Value optsA
     ob.set("cols", ev::fromDouble(static_cast<double>(cols)));
     ob.set("byteLength", ev::fromDouble(static_cast<double>(alloc.byteLength)));
     ob.set("zeroCopy", ev::fromBool(alloc.zeroCopy));
+    if (!alloc.why.empty()) ob.set("why", ev::fromUtf8(alloc.why));
     return ob.get();
 }
 

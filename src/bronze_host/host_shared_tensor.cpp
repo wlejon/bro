@@ -166,6 +166,7 @@ Value js_createSharedImpl(std::span<const Value> args, const char* fnName) {
     obj.set("cols", ev::fromDouble(cols));
     obj.set("byteLength", ev::fromDouble(static_cast<double>(alloc.byteLength)));
     obj.set("zeroCopy", ev::fromBool(alloc.zeroCopy));
+    if (!alloc.why.empty()) obj.set("why", ev::fromUtf8(alloc.why));
     obj.set("_devType", ev::fromDouble(static_cast<int>(alloc.device.type)));
     obj.set("_devIdx", ev::fromDouble(alloc.device.index));
     obj.def("syncToEngine", 0, js_syncToEngine);
@@ -197,11 +198,19 @@ bool createZeroCopySharedTensor(int rows, int cols, brotensor::Dtype dt, brotens
 
         // 1. GPU zero-copy path: exported ComputeBuffer <-> brotensor imported external Tensor::view.
         if (dev.is_gpu()) {
-            if (auto* comp = engineCompute(); auto* ctx = engineVulkanContext()) {
-                if (comp && ctx && ctx->isValid() && ctx->hasExternalMemory() &&
-                    brotensor::interop::can_import_external_buffer(dev, ctx->deviceUUID())) {
+            auto* comp = engineCompute();
+            auto* ctx = engineVulkanContext();
+            if (!comp || !ctx || !ctx->isValid()) {
+                out.why = "the engine has no Vulkan device to share memory with";
+            } else if (!ctx->hasExternalMemory()) {
+                out.why = "the engine's Vulkan device cannot export memory";
+            } else if (!brotensor::interop::can_import_external_buffer(dev, ctx->deviceUUID())) {
+                out.why = "the tensor's GPU is not the engine's Vulkan device";
+            } else {
+                {
                     std::string expErr;
                     auto cb = comp->createExportedBuffer(static_cast<VkDeviceSize>(nbytes), &expErr);
+                    if (!cb || !cb->exportedInfo()) out.why = "exporting the engine's buffer failed: " + expErr;
                     if (cb && cb->exportedInfo()) {
                         cb->setExportReleaseHook([](uint64_t id) { brotensor::interop::release_external_buffer(id); });
                         comp->flush();
@@ -224,12 +233,14 @@ bool createZeroCopySharedTensor(int rows, int cols, brotensor::Dtype dt, brotens
                             out.computeBuffer = cb;
                             out.device = view.device;
                             out.zeroCopy = true;
+                            out.why.clear();
                             ev::Persistent tenVal(brotensor::api::createGpuTensorValueWithOwner(std::move(view), cb));
                             ev::Persistent bufVal(brokernel::api::bufferValue(wrapEngineComputeBuffer(cb)));
                             out.tensorJs = tenVal.get();
                             out.bufferJs = bufVal.get();
                             return true;
                         }
+                        out.why = "importing the engine's buffer into the tensor failed: " + impErr;
                     }
                 }
             }
@@ -257,6 +268,7 @@ bool createZeroCopySharedTensor(int rows, int cols, brotensor::Dtype dt, brotens
                             out.computeBuffer = cb;
                             out.device = view.device;
                             out.zeroCopy = true;
+                            out.why.clear();
                             ev::Persistent tenVal(brotensor::api::createGpuTensorValueWithOwner(std::move(view), cb));
                             ev::Persistent bufVal(brokernel::api::bufferValue(wrapEngineComputeBuffer(cb)));
                             out.tensorJs = tenVal.get();

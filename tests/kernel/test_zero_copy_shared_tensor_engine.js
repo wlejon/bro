@@ -17,8 +17,14 @@ document.body.appendChild(canvas);
 flush();
 
 const scene = canvas.getContext('scene');
+// A tensor GPU that is not the engine's Vulkan device (WSL: CUDA on the card,
+// the scene on llvmpipe) shares no memory with it: there is nothing to test.
+const probe = scene && bro.tensor.createSharedBuffer(1, 16);
+const unshared = probe && !probe.zeroCopy && /not the engine's Vulkan device/.test(probe.why || '');
 if (!scene) {
     missingGpuContext('scene');
+} else if (unshared) {
+    skipTest(`no zero-copy here: ${probe.why} (tensor on ${bro.tensor.backend})`);
 } else {
     scene.setAmbient(0.25, 0.25, 0.28);
     scene.setCamera({

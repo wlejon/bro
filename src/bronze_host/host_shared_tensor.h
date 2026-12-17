@@ -19,6 +19,11 @@ struct SharedTensorAllocation {
     brotensor::Device device = brotensor::Device::CPU;
     size_t byteLength = 0;
     bool zeroCopy = false;
+    /// Why a buffer asked for on a GPU device is not zero-copy (empty when it
+    /// is, or when the device asked for was the CPU): the tensor's GPU and the
+    /// engine's Vulkan device are not one device, or the engine cannot export
+    /// memory, or an export or import failed.
+    std::string why;
 };
 
 /// Allocates a single physical buffer shared zero-copy between bro's engine
