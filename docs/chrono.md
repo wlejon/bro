@@ -1,9 +1,28 @@
 # Reading a chrono image
 
-`bro.chrono.render` (docs/chrono-api.js) draws a motion over time in one
-picture, from the animated rig's own data (not from rendered pixels). This page
-is how to read one; it is written to be handed, with an image, to a reader who
-has seen neither.
+bro.chrono draws a motion over time two ways (docs/chrono-api.js).
+
+**To see a motion, use `bro.chrono.strobe`.** It draws the body itself at true
+scale with no numbers, and its own labels say how to read it. Hand a fresh
+reader the image alone and ask them to describe the motion in plain words, as
+if watching it. Then compare their description with what you meant the motion
+to be. Don't judge it yourself if you made it: you'll see what you meant, not
+what's there.
+
+Read from images alone, fresh readers:
+- named gaits and footfall orders: a trot on diagonal pairs, rotary or
+  transverse gallops, a bound;
+- found flights and speeds (to within about 1 m/s), sizes against the person,
+  speeding up and slowing down;
+- told a bending back from a tilting one;
+- said "rigid trunk on busy legs" of bodies that barely rise or fall;
+- called two copies of the same take identical.
+
+**`bro.chrono.render` is the instrument.** It draws lanes of measured curves,
+each scaled to fill its lane, so small motions look large. Use it to find
+where a fault comes from in the rig, never to set how much something should
+move. The rest of this page is how to read it. It is written to be handed,
+with a render image, to a reader who has seen neither.
 
 ## Conventions
 - Takes: an image holds one take or two (X and Y), drawn on the same scales so

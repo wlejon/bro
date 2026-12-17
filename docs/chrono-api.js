@@ -3,13 +3,22 @@
  * bro.chrono - Motion Over Time, Drawn to Be Judged
  * =============================================================================
  *
- * One image of a motion over time, plus the numbers behind it, for judging how
- * a motion reads (weight, rhythm, contacts) and finding where it breaks. It is
- * drawn from what the rig did (bone positions, foot contacts, the rig's own
- * read-outs), not from rendered pixels. How to read the image is in
- * docs/chrono.md; hand that page to whoever reads one.
+ * Two images of a motion over time, both drawn from what the rig did (bone
+ * positions, foot contacts, the rig's own read-outs), not from rendered pixels.
  *
- * The image, top to bottom:
+ * `strobe` is the one to see a motion by. It shows the body itself at true
+ * scale with no numbers: where it travelled beside a person, a film strip of
+ * evenly timed moments, when each foot is down, and the paths its head,
+ * shoulders, hips and feet trace. Its labels say how to read it, so a reader
+ * needs nothing else. Have a fresh reader describe it in plain words, and
+ * compare that with what you meant the motion to be.
+ *
+ * `render` is the instrument: lanes of measured curves (cm, g, deg), each
+ * scaled to fill its lane, so a 2 cm rise can look as large as an 8 cm one.
+ * Use it to find where a fault comes from, not to judge how a motion looks or
+ * to set targets. How to read it is in docs/chrono.md.
+ *
+ * The `render` image, top to bottom:
  * - a side view per take: stick figures spread along the ground as it goes,
  *   each tagged with its time; head / withers / hip trails with a dot every
  *   17 ms; each foot's path, with big dots while it is down; a 1 m bar.
@@ -111,6 +120,41 @@
  *   the RGBA pixels, what was measured, and the same as text.
  */
 bro.chrono.render = function(trace, opts) {};
+
+/**
+ * Draw a trace as the body itself, at true scale, with no numbers. Writes a
+ * PNG when `opts.path` is given. Needs a document (a page, or bro-headless).
+ *
+ * Per take, top to bottom:
+ * - as it travels: the body where it really was every 1/15 s, over the same
+ *   half second for every take (or the whole take), at one scale for all,
+ *   beside a person 1.75 m tall; its hips as dots above (spreading = speeding
+ *   up); an arrow for how far a brisk walker gets in the same time.
+ * - a film strip: evenly timed moments of one stride (or the whole take), the
+ *   camera gliding along, the body drawn thick, front legs green and hind
+ *   purple (far side pale), a mark under each planted foot, "all feet off the
+ *   ground" when none is.
+ * - when each foot is down, under the strip's moment numbers, with the spans
+ *   where no foot is down shaded.
+ * - the paths of the head, shoulders, hips and feet over a faint pose, a dot
+ *   every 1/60 s; the back's outline every 1/30 s; and the back alone, its
+ *   tilt taken out, so only its bend shows.
+ *
+ * Each run's first chain must be the spine, hip first with the head at its
+ * end, followed by any tail, then one chain per foot in `run.feet` order
+ * (feet named with F or H for front or hind, L or R for near or far side).
+ * This is the order the menagerie's recorder uses. Each run needs
+ * `points.hip` too.
+ *
+ * @param {ChronoTrace} trace
+ * @param {Object} [opts]
+ * @param {string} [opts.path] - write the image here as a PNG.
+ * @param {boolean} [opts.whole=false] - draw the whole take (a start, a stop, a change of gait), the camera following its smoothed travel, not one stride at a steady glide.
+ * @param {number} [opts.frames] - moments in the film strip; default 12, or 16 when `whole`.
+ * @returns {{width: number, height: number, data: Uint8ClampedArray}} the RGBA pixels.
+ * @throws {TypeError} without runs; {RangeError} for a run with no hip or no frames.
+ */
+bro.chrono.strobe = function(trace, opts) {};
 
 /**
  * What a trace's runs did: flights, stances and slides, each curve's range.

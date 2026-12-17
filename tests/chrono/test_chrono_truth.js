@@ -75,7 +75,21 @@ let ink = 0;
 for (let i = 0; i < 4 * 1600 * 300; i += 4) if (out.data[i] < 128) ink++;
 assert(ink > 2000, `the side view is drawn (${ink} dark pixels)`);
 
+// The strobe: the body drawn, one take's rows under the other's; the same take
+// twice draws twice the ink of it once.
+const darkOf = (img) => { let n = 0; for (let i = 0; i < img.data.length; i += 4) if (img.data[i] < 128) n++; return n; };
+const sb = chrono.strobe({ title: 'strobe', runs: [good, bad] });
+assert(sb.width === 1600 && sb.height > 1000 && sb.data.length === 4 * sb.width * sb.height, `a strobe image (${sb.width}x${sb.height})`);
+assert(darkOf(sb) > 20000, `the strobe draws bodies (${darkOf(sb)} dark pixels)`);
+const once = darkOf(chrono.strobe({ runs: [good] })), twice = darkOf(chrono.strobe({ runs: [good, good] }));
+assert(Math.abs(twice / once - 2) < 0.05, `the same take twice draws twice the ink (${once}, ${twice})`);
+const all = chrono.strobe({ runs: [good] }, { whole: true });
+assert(all.height > 500, 'a whole take is drawn');
 let threw = false;
+try { chrono.strobe({ runs: [] }); } catch (e) { threw = e instanceof TypeError; }
+assert(threw, 'a strobe needs runs');
+
+threw = false;
 try { chrono.recorder({}, {}); } catch (e) { threw = e instanceof TypeError; }
 assert(threw, 'a recorder needs a Creature');
 console.log('PASS test_chrono_truth');
