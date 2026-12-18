@@ -183,8 +183,11 @@
         if (!tr || !Array.isArray(tr.runs) || !tr.runs.length) throw new TypeError('bro.chrono.see: a trace with runs');
         const form = opts.form || 'trace';
         if (form !== 'trace' && form !== 'back') throw new RangeError(`bro.chrono.see: no form "${form}" (trace, back)`);
-        const takes = tr.runs.map((r) => {
-            if (!r.points || !r.points.hip || !r.frames || !r.frames.length) throw new RangeError(`bro.chrono.see: run ${r.name} has no hip or no frames`);
+        const takes = tr.runs.map((run) => {
+            // Only frames with a body drawn in them (a recorder's first
+            // sample can hold none).
+            const r = Object.assign({}, run, { frames: (run.frames || []).filter((f) => f.segs && f.segs.length) });
+            if (!r.points || !r.points.hip || !r.frames.length) throw new RangeError(`bro.chrono.see: run ${r.name} has no hip or no frames`);
             const m = chrono.measure({ runs: [r] }).runs[0];
             return { r, stride: m.pace && m.pace.stride ? m.pace.stride : 0.5 };
         });

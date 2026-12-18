@@ -103,6 +103,8 @@ assert(tr.width === 1400 && tr.patches <= 4784 && tr.data.length === 4 * tr.widt
 assert(darkOf(tr) > 3000, `the trace draws its paths and clock (${darkOf(tr)} dark pixels)`);
 const bk = chrono.see({ runs: [good] }, { form: 'back' });
 assert(bk.patches <= 4784 && bk.height < tr.height, `a back close-up (${bk.width}x${bk.height})`);
+const blank = Object.assign({}, good, { frames: [{ t: good.frames[0].t, segs: [] }].concat(good.frames.slice(1)) });
+assert(chrono.see({ runs: [blank] }, { form: 'back' }).patches > 0, 'see skips a frame with no body in it');
 const many = chrono.see({ runs: Array(12).fill(good) });
 assert(many.patches <= 4784, `many takes shrink to fit the budget (${many.patches} patches)`);
 threw = false;
