@@ -36,6 +36,7 @@ add_library(bro_engine STATIC
     engine_frame_composite.cpp
     engine_compile_frame.cpp
     engine_init.cpp
+    engine_page_load.cpp
     page_scripts.cpp
     engine_init_subsystems.cpp
     engine_init_drm.cpp

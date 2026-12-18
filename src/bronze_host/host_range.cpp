@@ -17,6 +17,7 @@
 #include "dom/text_offsets.h"
 #include "dom/text_node.h"
 #include "layout/selection_geometry.h"
+#include "layout/skia_text_metrics.h"
 #include "engine/engine.h"
 
 #include <algorithm>

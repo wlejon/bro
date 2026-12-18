@@ -34,13 +34,10 @@
 #include "dom/scroll_absorber.h"
 #include "engine/drag_drop.h"
 #include "layout/draw_traversal.h"
-#include "layout/skia_text_metrics.h"
 #include "render/skia_backend.h"
 #include "render/damage.h"
-#include "render/kernel_canvas.h"
 #include "util/asset_mounts.h"
 #include "util/page_pump.h"
-#include "webgl/webgl_types.h"
 
 
 #include <atomic>
@@ -55,8 +52,6 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
-#include <include/core/SkSurface.h>
-#include <vulkan/vulkan.h>
 
 namespace bro::render {
 struct PresentFrame; struct PresentImage;
@@ -64,7 +59,7 @@ class VulkanContext; class VulkanSwapchain; class VulkanPresenter;
 enum class ReadbackFormat : uint8_t;
 }
 namespace bro::a11y { class AccessibilityBridge; }
-namespace bro::layout { class ElRemoteView; }
+namespace bro::layout { class ElRemoteView; class SkiaTextMetrics; }
 
 namespace bro::engine {
 

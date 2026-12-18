@@ -16,6 +16,7 @@
 #include "canvas/canvas_scene.h"
 #include "dom/element.h"
 #include "platform/window.h"
+#include "render/kernel_canvas.h"
 #include "render/pixel_convert.h"
 #include "render/vulkan_compute.h"
 #include "render/vulkan_context.h"
