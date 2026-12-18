@@ -28,6 +28,7 @@ function(bro_define_pack pack)
             ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
         )
         target_compile_definitions(${_target} PRIVATE BRO_PACK_SHARED=1 BRONZE_EMBED_SHARED)
+        target_include_directories(${_target} BEFORE PRIVATE "${BRO_FENCE_NO_ENGINE_IMPL}")
         target_include_directories(${_target} PRIVATE
             "${bro_SOURCE_DIR}/src"
             "${_bro_pack_root}"
@@ -45,7 +46,8 @@ function(bro_define_pack pack)
             # No COMPILE_ONLY before 3.27 (the minimum is 3.24): the engine's
             # headers and definitions read off its targets, as bro-config does,
             # or a pack's sources miss htmlayout's css/cascade.h and the rest.
-            target_include_directories(${_target} PRIVATE
+            target_include_directories(${_target} BEFORE PRIVATE "${BRO_FENCE_NO_ENGINE_IMPL}")
+        target_include_directories(${_target} PRIVATE
                 "$<TARGET_PROPERTY:bro_runtime_usage,INTERFACE_INCLUDE_DIRECTORIES>")
             target_compile_definitions(${_target} PRIVATE
                 "$<TARGET_PROPERTY:bro_runtime_usage,INTERFACE_COMPILE_DEFINITIONS>")
@@ -84,6 +86,7 @@ function(bro_define_pack pack)
         set(_bro_built_shared_packs "${_bro_built_shared_packs}" PARENT_SCOPE)
     else()
         add_library(${_target} STATIC ${P_SOURCES})
+        target_include_directories(${_target} BEFORE PRIVATE "${BRO_FENCE_NO_ENGINE_IMPL}")
         target_include_directories(${_target} PRIVATE
             "${bro_SOURCE_DIR}/src"
             "${_bro_pack_root}"

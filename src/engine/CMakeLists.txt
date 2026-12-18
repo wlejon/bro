@@ -131,6 +131,7 @@ add_library(bro_engine STATIC
     gizmo_mesh.cpp
     gizmo_routing.cpp
 )
+target_include_directories(bro_engine BEFORE PRIVATE "${BRO_FENCE_ENGINE_NO_BRONZE_HOST}")
 target_include_directories(bro_engine PUBLIC ${bro_SOURCE_DIR}/src)
 # engineVersion() (app_exe.cpp) leads with bro's own version.
 set_source_files_properties(app_exe.cpp PROPERTIES COMPILE_DEFINITIONS "BRO_VERSION_STRING=\"${PROJECT_VERSION}\"")

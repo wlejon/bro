@@ -263,6 +263,7 @@ set(BRO_BRONZE_HOST_SOURCES
 )
 
 add_library(bro_bronze_host STATIC ${BRO_BRONZE_HOST_SOURCES})
+target_include_directories(bro_bronze_host BEFORE PRIVATE "${BRO_FENCE_NO_ENGINE_IMPL}")
 target_include_directories(bro_bronze_host PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/..
     ${CMAKE_CURRENT_SOURCE_DIR}

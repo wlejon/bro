@@ -123,7 +123,6 @@ std::string g_nsMode = "idle";
 double nsValueGet() noexcept { return g_nsValue; }
 void nsValueSet(double v) noexcept { g_nsValue = v; }
 const char* nsModeGet() noexcept { return g_nsMode.c_str(); }
-void nsSetMode(std::string_view m) { g_nsMode.assign(m); }
 double nsMul(double a, std::optional<double> b) { return a * b.value_or(2.0); }
 double nsReqAdd(double a, double b) { return a + b; }
 

@@ -126,11 +126,19 @@ void analyzeRadiometry(scene::SceneGraph& graph, engine::Engine* eng,
                 for (int dx = -1; dx <= 1; ++dx) {
                     if (dx == 0 && dy == 0) continue;
                     const size_t ni = static_cast<size_t>(y + dy) * w + (x + dx);
-                    if (depth[ni] > 1e-7f) neigh[nCnt++] = linY[ni];
+                    if (depth[ni] > 1e-7f && nCnt < 8) neigh[nCnt++] = linY[ni];
                 }
             }
             if (nCnt < 6) continue;
-            std::sort(neigh, neigh + nCnt);
+            for (int i = 1; i < nCnt; ++i) {
+                const float key = neigh[i];
+                int j = i - 1;
+                while (j >= 0 && neigh[j] > key) {
+                    neigh[j + 1] = neigh[j];
+                    --j;
+                }
+                neigh[j + 1] = key;
+            }
             const float med = neigh[nCnt / 2];
             if (cY > std::max(0.75f, med * 6.0f)) ++fireflyCount;
         }

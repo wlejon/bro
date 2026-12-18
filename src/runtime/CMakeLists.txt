@@ -37,6 +37,7 @@ set_target_properties(libbro PROPERTIES
     ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
     WINDOWS_EXPORT_ALL_SYMBOLS OFF)
 target_compile_definitions(libbro PRIVATE BRO_RUNTIME_BUILD)
+target_include_directories(libbro BEFORE PRIVATE "${BRO_FENCE_NO_ENGINE_IMPL}")
 target_include_directories(libbro PUBLIC ${bro_SOURCE_DIR}/src)
 
 # Windows: a running bro maps libbro and its executable, and the linker cannot

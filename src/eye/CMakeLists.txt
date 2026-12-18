@@ -30,6 +30,7 @@ add_library(bro_eye STATIC
     eye_gait.cpp
 )
 
+target_include_directories(bro_eye BEFORE PRIVATE "${BRO_FENCE_NO_ENGINE_IMPL}")
 target_include_directories(bro_eye PUBLIC ${bro_SOURCE_DIR}/src)
 target_link_libraries(bro_eye PUBLIC bro_engine broimage::broimage)
 target_compile_features(bro_eye PUBLIC cxx_std_20)

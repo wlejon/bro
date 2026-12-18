@@ -4,6 +4,24 @@ include(${bro_SOURCE_DIR}/cmake/sdl_fence.cmake)
 bro_sdl_fence_dir(BRO_SDL_FENCE_DIR)
 include_directories(BEFORE "${BRO_SDL_FENCE_DIR}")
 
+# Architectural layer fences enforcing the acyclic module DAG:
+#   - bro_dom must not include bro::layout headers (htmlayout's layout/box.h
+#     and layout/formatting_context.h live in htmlayout, not src/layout/).
+#   - bro_engine must not include bronze_host headers (use host_runtime_bridge.h).
+#   - engine_impl.h / engine_state.h are private to src/engine/.
+include(${bro_SOURCE_DIR}/cmake/layer_fence.cmake)
+bro_layer_fence_dir(dom_no_layout layout
+    "src/dom must not include bro::layout headers: use dom::ReplacedControl or dom adapters"
+    BRO_FENCE_DOM_NO_LAYOUT)
+bro_layer_fence_dir(engine_no_bronze_host bronze_host
+    "src/engine must not include bronze_host headers: use engine/host_runtime_bridge.h"
+    BRO_FENCE_ENGINE_NO_BRONZE_HOST)
+bro_file_fence_dir(no_engine_impl
+    "engine_impl.h and engine_state.h are private to src/engine: use engine/engine.h"
+    BRO_FENCE_NO_ENGINE_IMPL
+    engine/engine_impl.h
+    engine/engine_state.h)
+
 option(BRO_WARNINGS "Enable compiler warnings on bro's own src/ targets" ON)
 if(BRO_WARNINGS)
     if(MSVC)
