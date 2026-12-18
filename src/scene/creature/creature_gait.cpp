@@ -8,6 +8,11 @@
 
 namespace bro::scene::creature {
 
+// The longest a foot takes to swing, seconds, a walk's step: slowing, it shortens its steps, not
+// its swings. (Its cycle slowed with its speed, a trot pulled up hard hung a foot in the air for a
+// second and more, the beast stood on three bent legs; now the foot is down and waits.)
+constexpr float kSwingMost = 0.4f;
+
 float CreatureRig::groundAt(float x, float z) const {
     float y = 0.0f;
     if (ground_ && ground_->heightAt(x, z, y)) return y;
@@ -71,18 +76,22 @@ void CreatureRig::stepFeet(float dt) {
         if (w <= 0.0f) break;
         lo = static_cast<int>(i) - 1; hi = static_cast<int>(i); k = w;
     }
+    // (Waiting to pass into the next pair, it eases there quicker: one pair after another at its
+    // own pace, a horse pulled up from a gallop was still trotting, flights and all, at a walk's
+    // speed, half a second behind its going.)
+    float ease = 8.0f;
     if (lo != gaitLo_ || hi != gaitHi_) {
         // Into the next pair up (or down) only once it has eased wholly into the
         // gait the two share, so its blend never jumps; till then, on toward it.
         const bool pair = gaitLo_ != gaitHi_;
-        if (pair && lo == gaitHi_ && gaitK_ < 0.99f) { lo = gaitLo_; hi = gaitHi_; k = 1.0f; }
-        else if (pair && hi == gaitLo_ && gaitK_ > 0.01f) { lo = gaitLo_; hi = gaitHi_; k = 0.0f; }
+        if (pair && lo == gaitHi_ && gaitK_ < 0.99f) { lo = gaitLo_; hi = gaitHi_; k = 1.0f; ease = 20.0f; }
+        else if (pair && hi == gaitLo_ && gaitK_ > 0.01f) { lo = gaitLo_; hi = gaitHi_; k = 0.0f; ease = 20.0f; }
         else {
             gaitK_ = !pair ? k : lo == gaitHi_ ? 0.0f : hi == gaitLo_ ? 1.0f : k;
             gaitLo_ = lo; gaitHi_ = hi;
         }
     }
-    gaitK_ += (k - gaitK_) * std::min(1.0f, 8.0f * dt);
+    gaitK_ += (k - gaitK_) * std::min(1.0f, ease * dt);
     const GaitDef& a = G[gaitLo_];
     const GaitDef& b = G[gaitHi_];
     const float K = gaitK_;
@@ -94,8 +103,10 @@ void CreatureRig::stepFeet(float dt) {
         astray = std::max(astray, std::hypot(u.x - feet_[l].at.x, u.z - feet_[l].at.z));
         anyLifted = anyLifted || feet_[l].lifted;
     }
+    // (The cycle a swing of at most kSwingMost takes, its gait's share of it off the ground.)
+    const float stillRate = (1.0f - mix(a.duty, b.duty, K)) / kSwingMost;
     float rate = speed_ > 0.08f ? std::max(0.5f, speed_ / len)
-               : (astray > 0.08f * a.stride[0] || anyLifted) ? 0.6f : 0.0f;
+               : (astray > 0.08f * a.stride[0] || anyLifted) ? std::max(0.6f, stillRate) : 0.0f;
     // A standing foot past reach (left behind as it slowed, or turned from): step sooner.
     // (Running, eased into and out of, so its cycle never lurches and its body's rise and fall
     // with it; walking, at once, as a foot left behind must be.)
@@ -110,8 +121,12 @@ void CreatureRig::stepFeet(float dt) {
         return g.duty * mix(1.0f, std::max(0.65f, std::sqrt(at / std::max(now, 0.05f))), run);
     };
     const float dutyA = dutyOf(a), dutyB = dutyOf(b);
-    const float duty = mix(dutyA, dutyB, K);
-    const std::vector<float>& phases = K > 0.5f ? b.phases : a.phases;
+    // (Stopped, the steps that set its feet back under it are a walk's, its slowest gait's stances
+    // and order, whatever gait it is still easing down from: a gallop's short stances there threw
+    // a standing horse off all four feet.)
+    const bool settling = speed_ <= 0.08f;
+    const float duty = settling ? std::max(mix(dutyA, dutyB, K), G[0].duty) : mix(dutyA, dutyB, K);
+    const std::vector<float>& phases = settling ? G[0].phases : K > 0.5f ? b.phases : a.phases;
     if (rate > 0.0f && wasStill_ && !anyLifted) {
         // Setting off: the foot left farthest behind lifts first.
         const float fx = std::sin(yaw_), fz = std::cos(yaw_);
@@ -140,6 +155,10 @@ void CreatureRig::stepFeet(float dt) {
         const Vec3 aim = footing(l, under(l, speed_ * ahead, turn * ahead, wide));
         if (f.swingS <= 0.0f && f.swingV <= 0.0f) f.to = aim;
         f.to = f.to + (aim - f.to) * std::min(1.0f, 10.0f * dt);
+        // (Stopped, its time up, it is set down where it is: reached out ahead for the pace it had,
+        // its aim came back under it as it stopped, and the foot walked back through the air to it,
+        // held up a second and more.)
+        if (settling && t >= 1.0f) f.to = Vec3{f.at.x, groundAt(f.at.x, f.at.z), f.at.z};
         const Vec3 to = f.to;
         const float d = std::max(dur, 0.05f);
         const float v = std::clamp((smooth(0.05f, 0.95f, t) - f.swingS) / dt, 0.0f, std::min(1.8f / d, f.swingV + 8.0f / (d * d) * dt));
@@ -161,7 +180,7 @@ void CreatureRig::stepFeet(float dt) {
         f.lift = std::sin(kPi * f.swingS) * lift;
         f.fold = std::sin(kPi * std::min(1.0f, f.swingS * 1.25f)) * foldBy;
     };
-    const float swingDur = (1.0f - duty) / std::max(rate, 1e-3f);
+    const float swingDur = std::min(kSwingMost, (1.0f - duty) / std::max(rate, 1e-3f));
     auto land = [&](Foot& f, int l) {
         f.lifted = false;
         f.at.y = groundAt(f.at.x, f.at.z);
@@ -218,18 +237,31 @@ void CreatureRig::stepFeet(float dt) {
             f.fold *= std::max(0.0f, 1.0f - 14.0f * dt);
             continue;
         }
-        const float t = (u - duty) / (1.0f - duty);
+        float t = (u - duty) / (1.0f - duty);
+        // (Settling its feet under it, stopped, it lifts one at a time: two together, a side's pair,
+        // stood it on its other two.)
+        if (!f.lifted && settling && legsN > 2 && up > 0) { f.fold *= std::max(0.0f, 1.0f - 14.0f * dt); continue; }
         if (!f.lifted) {
             f.lifted = true;
             f.from = f.at;
             f.swingS = f.swingV = 0.0f;
+            f.swingT = 0.0f;
             footfalls_.push_back({li, 0, f.at, speed_});
+        } else {
+            // Up, its swing goes on at its own pace whatever its gait does: a change of phases that
+            // set its place in the cycle back held it hovering, then threw it on to catch up. Done
+            // before its gait has it down, it stands and waits for it.
+            t = std::max(t, std::min(1.0f, f.swingT + dt / std::max(swingDur, 0.05f)));
         }
+        f.swingT = t;
         swing(f, li, t, (1.0f - t) * swingDur, swingDur);
+        if (t >= 1.0f && f.swingS >= 0.999f) { land(f, li); f.hold = true; }
     }
     // Its body's rise and fall, each gait's of its own, blended as its gaits are. (At the
     // pace its speed steps at: a step hurried for a foot past reach does not throw it.)
-    const float paceRate = speed_ > 0.08f ? std::max(0.5f, speed_ / len) : rate;
+    // (Never slower than its feet's swings let its cycle go: a running gait's rise and fall grows as
+    // its cycle slows, and one reckoned at a crawl's cycle dropped a slowing horse 13 cm.)
+    const float paceRate = speed_ > 0.08f ? std::max(stillRate, speed_ / len) : rate;
     float pa = 0.0f, pb = 0.0f;
     const float ba = gaitBob(a, dutyA, paceRate, &pa), bb = gaitBob(b, dutyB, paceRate, &pb);
     // (Taken from the nearer gait over the most of its blend, crossing over in its middle third:
