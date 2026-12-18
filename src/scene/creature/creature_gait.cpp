@@ -250,7 +250,9 @@ void CreatureRig::stepFeet(float dt) {
         // down while its body ran on.)
         const bool running = duty < 0.6f;
         f.downFor = f.lifted ? 0.0f : f.downFor + dt;
-        const bool stood = running && rate > 0.5f && f.downFor > 1.25f * duty / rate;
+        // (Twice: at 1.25 times, a trotting horse's feet, standing 46% of its cycle for its gait's
+        // 40%, were thrown up a little early every stride, and its trot broke up into a shuffle.)
+        const bool stood = running && rate > 0.5f && f.downFor > 2.0f * duty / rate;
         // (Walking, one its body has let down for, past its reach by more than half as much as it
         // may let down if it stood up, steps: slowing, its cycle slowed with it, and a hind stood
         // on till 67 cm behind its place, the horse crouched 12 cm over it, braced, not standing.)
