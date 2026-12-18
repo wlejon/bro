@@ -1,6 +1,7 @@
 #include "bronze_host/eval.h"
 #include "bronze_host/eval_jit.h"
 #include "bronze_host/host_access.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_gc.h"
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_compartment.h"
@@ -27,7 +28,13 @@ using Value = bronze::Value;
 
 namespace {
 
-static std::unordered_map<std::string, ev::Persistent> s_dynFnCache;
+struct EvalDynCache {
+    std::unordered_map<std::string, ev::Persistent> dynFnCache;
+};
+
+EvalDynCache& evalDynCache() {
+    return hostContext().slot<EvalDynCache>(HostSlot::Eval);
+}
 
 void cleanGlobalProp(const std::string& name) {
     ev::GlobalValue gt = ev::globalValue("globalThis");
@@ -180,8 +187,6 @@ bool evalScriptFile(engine::Engine& engine, const std::string& filePath) {
 
 namespace {
 
-static engine::Engine* s_activeEngine = nullptr;
-
 const char* sourcePrefixFor(ev::DynamicFunctionKind kind) {
     switch (kind) {
         case ev::DynamicFunctionKind::Generator: return "(function* anonymous(";
@@ -192,7 +197,8 @@ const char* sourcePrefixFor(ev::DynamicFunctionKind kind) {
 }
 
 bronze::Value dynamicFunction(ev::DynamicFunctionKind kind, std::span<const bronze::Value> args) {
-    if (!s_activeEngine) {
+    engine::Engine* activeEngine = hostContext().engine;
+    if (!activeEngine) {
         return ev::throwError("new Function: no active engine available");
     }
 
@@ -214,8 +220,9 @@ bronze::Value dynamicFunction(ev::DynamicFunctionKind kind, std::span<const bron
     // it), so one compartment's compiled `new Function` is never another's.
     const std::string cacheKey = std::to_string(currentCompartmentId()) + "\n" +
                                  std::to_string(static_cast<int>(kind)) + "\n" + params + "\n" + body;
-    auto it = s_dynFnCache.find(cacheKey);
-    if (it != s_dynFnCache.end() && !ev::isUndefined(it->second.get())) {
+    auto& dynFnCache = evalDynCache().dynFnCache;
+    auto it = dynFnCache.find(cacheKey);
+    if (it != dynFnCache.end() && !ev::isUndefined(it->second.get())) {
         return it->second.get();
     }
 
@@ -225,17 +232,18 @@ bronze::Value dynamicFunction(ev::DynamicFunctionKind kind, std::span<const bron
     // evalScript, one bad body latched the page's failure flag, and every
     // later `new Function` in the page then failed as well.
     const std::string expr = std::string(sourcePrefixFor(kind)) + params + ") {\n" + body + "\n})";
-    auto res = evalScriptJitResult(*s_activeEngine, expr, "<new Function>", nullptr, false, ScriptGoal::Module);
+    auto res = evalScriptJitResult(*activeEngine, expr, "<new Function>", nullptr, false, ScriptGoal::Module);
     if (res.thrown) return ev::throwValue(res.value);
     if (!ev::isFunction(res.value)) return ev::throwError("new Function: created function was not found");
-    ev::Persistent& cached = s_dynFnCache[cacheKey];
+    ev::Persistent& cached = dynFnCache[cacheKey];
     cached.set(res.value);
     return cached.get();
 }
 
 bronze::Value dynamicEval(bronze::Value source) {
     if (!ev::isString(source)) return source;
-    if (!s_activeEngine) {
+    engine::Engine* activeEngine = hostContext().engine;
+    if (!activeEngine) {
         return ev::throwError("eval: no active engine available");
     }
     const std::string code = ev::toUtf8(source);
@@ -247,7 +255,7 @@ bronze::Value dynamicEval(bronze::Value source) {
     // path, whose failure latch then failed the statement retry that had in
     // fact succeeded. What the script threw is rethrown as the value it was,
     // for the caller's catch.
-    auto res = evalScriptJitResult(*s_activeEngine, code, "<eval>");
+    auto res = evalScriptJitResult(*activeEngine, code, "<eval>");
     if (res.thrown) return ev::throwValue(res.value);
     return res.value;
 }
@@ -300,7 +308,8 @@ Value errorValue(const std::string& message) {
 // settles as a job, as always.
 Value dynamicImport(Value specifierValue, const std::string& referrerUrl) {
     ev::Persistent promise(ev::createPromise());
-    if (!s_activeEngine) {
+    engine::Engine* activeEngine = hostContext().engine;
+    if (!activeEngine) {
         ev::Persistent err(errorValue("import(): no active engine available"));
         ev::rejectPromise(promise.get(), err.get());
         return promise.get();
@@ -336,7 +345,7 @@ Value dynamicImport(Value specifierValue, const std::string& referrerUrl) {
         std::filesystem::path sp(std::u8string(specifier.begin(), specifier.end()));
         if (sp.is_absolute()) {
             // Virtual mount prefixes (e.g. /lib/...) resolve through assetMounts.
-            std::string mounted = s_activeEngine->assetMounts().resolve(specifier);
+            std::string mounted = activeEngine->assetMounts().resolve(specifier);
             if (!mounted.empty()) {
                 resolvedTarget = std::filesystem::path(std::u8string(mounted.begin(), mounted.end())).lexically_normal();
             } else {
@@ -366,7 +375,7 @@ Value dynamicImport(Value specifierValue, const std::string& referrerUrl) {
 
     const std::string code =
         "import * as __broDynamicImport from " + util::jsonQuote(specifier) + ";\n__broDynamicImport\n";
-    auto res = evalScriptJitResult(*s_activeEngine, code, referrer, nullptr, false, ScriptGoal::Module);
+    auto res = evalScriptJitResult(*activeEngine, code, referrer, nullptr, false, ScriptGoal::Module);
     ev::Persistent value(res.value);
     if (res.thrown) {
         ev::rejectPromise(promise.get(), value.get());
@@ -379,21 +388,25 @@ Value dynamicImport(Value specifierValue, const std::string& referrerUrl) {
 } // namespace
 
 void installDynamicHooks(engine::Engine& engine) {
-    s_activeEngine = &engine;
+    if (!hostContext().engine) hostContext().engine = &engine;
     ev::setDynamicFunctionHook(dynamicFunction);
     ev::setDynamicEvalHook(dynamicEval);
     ev::setDynamicImportHook(dynamicImport);
 }
 
 void clearDynamicModules() {
-    s_dynFnCache.clear();
+    if (auto* c = hostContext().slotIfPresent<EvalDynCache>(HostSlot::Eval)) {
+        c->dynFnCache.clear();
+    }
 }
 
 void clearDynamicFunctionsForCompartment(uint64_t compartmentId) {
+    auto* c = hostContext().slotIfPresent<EvalDynCache>(HostSlot::Eval);
+    if (!c) return;
     const std::string prefix = std::to_string(compartmentId) + "\n";
-    for (auto it = s_dynFnCache.begin(); it != s_dynFnCache.end();) {
+    for (auto it = c->dynFnCache.begin(); it != c->dynFnCache.end();) {
         if (it->first.compare(0, prefix.size(), prefix) == 0) {
-            it = s_dynFnCache.erase(it);
+            it = c->dynFnCache.erase(it);
         } else {
             ++it;
         }

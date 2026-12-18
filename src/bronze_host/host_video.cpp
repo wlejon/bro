@@ -38,6 +38,7 @@
 
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_class.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_web_globals.h"
@@ -94,21 +95,18 @@ struct HostVideoEncoder {
     void releaseHdrOutput();
 };
 
-// How many encoders hold the engine's HDR output on.
-int g_hdrOutputHolds = 0;
-
 void holdHdrOutput(HostVideoEncoder* d) {
     engine::Engine* engine = hostEngine();
     if (!engine || d->holdsHdrOutput) return;
     d->holdsHdrOutput = true;
-    if (g_hdrOutputHolds++ == 0) engine->setHdrOutput(true);
+    if (hostContext().hdrOutputHolds++ == 0) engine->setHdrOutput(true);
 }
 
 void HostVideoEncoder::releaseHdrOutput() {
     if (!holdsHdrOutput) return;
     holdsHdrOutput = false;
     engine::Engine* engine = hostEngine();
-    if (--g_hdrOutputHolds == 0 && engine) engine->setHdrOutput(false);
+    if (--hostContext().hdrOutputHolds == 0 && engine) engine->setHdrOutput(false);
 }
 
 // Encode the held viewport frame, if any, before whatever comes next.

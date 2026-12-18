@@ -47,6 +47,7 @@
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_brokit.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/eval_jit.h"
 #include "bronze_host/host_solve.h"
 #include "bronze_host/host_js_modules.h"
@@ -82,7 +83,9 @@ struct BrokitPumps {
     ev::Persistent fsAsyncHasPending;
 };
 
-BrokitPumps* g_pumps = nullptr;
+BrokitPumps* brokitPumpsIfPresent() {
+    return hostContext().slotIfPresent<BrokitPumps>(HostSlot::Brokit);
+}
 
 Value globalProperty(const char* name) {
     ev::GlobalValue gt = ev::globalValue("globalThis");
@@ -177,8 +180,8 @@ void installBrokitNetJsApi() {
     brokit::api::installHttp();
     brokit::api::installHttpJS();
     adoptGlobalProperty("WebSocketServer");
-    if (g_pumps && currentCompartmentId() == 0) {
-        g_pumps->netTick.set(globalProperty("__brokit_net_tick"));
+    if (BrokitPumps* pumps = brokitPumpsIfPresent(); pumps && currentCompartmentId() == 0) {
+        pumps->netTick.set(globalProperty("__brokit_net_tick"));
     }
 }
 
@@ -294,13 +297,13 @@ void installBrokitGlobals(engine::Engine& engine) {
     }
 
     if (currentCompartmentId() == 0) {
-        if (!g_pumps) g_pumps = new BrokitPumps();
-        g_pumps->fetchTick.set(globalProperty("__brokit_fetch_tick"));
-        g_pumps->wsTick.set(globalProperty("__brokit_ws_tick"));
-        g_pumps->fsWatchTick.set(globalProperty("__brokit_fs_watch_tick"));
-        g_pumps->fsAsyncTick.set(globalProperty("__brokit_fs_async_tick"));
-        g_pumps->fetchHasPending.set(globalProperty("__brokit_fetch_has_pending"));
-        g_pumps->fsAsyncHasPending.set(globalProperty("__brokit_fs_async_has_pending"));
+        BrokitPumps& pumps = hostContext().slot<BrokitPumps>(HostSlot::Brokit);
+        pumps.fetchTick.set(globalProperty("__brokit_fetch_tick"));
+        pumps.wsTick.set(globalProperty("__brokit_ws_tick"));
+        pumps.fsWatchTick.set(globalProperty("__brokit_fs_watch_tick"));
+        pumps.fsAsyncTick.set(globalProperty("__brokit_fs_async_tick"));
+        pumps.fetchHasPending.set(globalProperty("__brokit_fetch_has_pending"));
+        pumps.fsAsyncHasPending.set(globalProperty("__brokit_fs_async_has_pending"));
     }
 }
 
@@ -308,12 +311,13 @@ void dropBrokitPumpsForCompartment(uint64_t) {}
 
 void pumpBrokitTicks() {
     drainSolveAsyncCompletions();
-    if (!g_pumps) return;
-    callTick(g_pumps->fetchTick, "__brokit_fetch_tick");
-    callTick(g_pumps->wsTick, "__brokit_ws_tick");
-    callTick(g_pumps->netTick, "__brokit_net_tick");
-    callTick(g_pumps->fsWatchTick, "__brokit_fs_watch_tick");
-    callTick(g_pumps->fsAsyncTick, "__brokit_fs_async_tick");
+    BrokitPumps* pumps = brokitPumpsIfPresent();
+    if (!pumps) return;
+    callTick(pumps->fetchTick, "__brokit_fetch_tick");
+    callTick(pumps->wsTick, "__brokit_ws_tick");
+    callTick(pumps->netTick, "__brokit_net_tick");
+    callTick(pumps->fsWatchTick, "__brokit_fs_watch_tick");
+    callTick(pumps->fsAsyncTick, "__brokit_fs_async_tick");
 }
 
 void resetBrokitForReload() {
@@ -324,7 +328,7 @@ void resetBrokitForReload() {
     // fetch or fs.promises reaction would do the same. Only the main
     // thread's state: each worker's brokit is its own, and its thread is
     // already stopped by detachAllWorkersForReload.
-    if (!g_pumps) return;
+    if (!brokitPumpsIfPresent()) return;
     brokit::api::resetPageState();
 }
 
@@ -337,7 +341,7 @@ void drainMicrotasksAndLocalFetches(bool always) {
     const auto start = std::chrono::steady_clock::now();
     for (int round = 0;; ++round) {
         if ((always && round == 0) || ev::microtasksPending()) ev::drainMicrotasks();
-        if (!g_pumps || round >= kMaxRounds) return;
+        if (!brokitPumpsIfPresent() || round >= kMaxRounds) return;
         const double ms = std::chrono::duration<double, std::milli>(
                               std::chrono::steady_clock::now() - start).count();
         if (ms >= kBudgetMs && round > 0) return;
@@ -347,13 +351,14 @@ void drainMicrotasksAndLocalFetches(bool always) {
 
 bool brokitHasWorkInFlight() {
     if (hasSolveAsyncInFlight()) return true;
-    if (!g_pumps) return false;
+    BrokitPumps* pumps = brokitPumpsIfPresent();
+    if (!pumps) return false;
     // Only requests that complete: brokit's websocket, net and fs.watch
     // predicates are true for as long as a socket or a watcher is merely
     // open, and an app holding one (lib/settings.js watches its settings
     // file) would never be idle and never be collected.
-    return askPending(g_pumps->fetchHasPending) ||
-           askPending(g_pumps->fsAsyncHasPending);
+    return askPending(pumps->fetchHasPending) ||
+           askPending(pumps->fsAsyncHasPending);
 }
 
 bool waitHostServerEvents(double timeoutMs) {

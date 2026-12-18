@@ -24,6 +24,7 @@
 // and outlive the compiled program's run.
 
 #include "bronze_host/bronze_host.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/webgl_internal.h"
 #include "bronze_host/host_canvas2d.h"
 #include "bronze_host/host_runtime.h"
@@ -98,8 +99,7 @@ struct RafEntry {
     ev::Persistent fn;
 };
 
-struct HostState {
-    engine::Engine* engine = nullptr;
+struct HostFrameState {
     std::vector<RafEntry> rafPending;
     std::unordered_set<int32_t> rafActiveBatchCancelled;
     int32_t nextRafId = 1;
@@ -109,7 +109,13 @@ struct HostState {
     double clockMs = 0.0;
 };
 
-HostState* g_host = nullptr;
+HostFrameState& frameState() {
+    return hostContext().slot<HostFrameState>(HostSlot::Frame);
+}
+
+HostFrameState* frameStateIfPresent() {
+    return hostContext().slotIfPresent<HostFrameState>(HostSlot::Frame);
+}
 
 // ---------------------------------------------------------------------------
 // requestAnimationFrame
@@ -120,26 +126,28 @@ HostState* g_host = nullptr;
 // and a cancelAnimationFrame from inside a callback cancels matching entries in both
 // not-yet-moved future entries and the currently executing batch.
 void fireAnimationFrames() {
-    if (g_host->rafPending.empty()) return;
+    HostFrameState& fs = frameState();
+    if (fs.rafPending.empty()) return;
 
-    std::vector<RafEntry> current = std::move(g_host->rafPending);
-    g_host->rafPending.clear();
-    g_host->rafActiveBatchCancelled.clear();
+    std::vector<RafEntry> current = std::move(fs.rafPending);
+    fs.rafPending.clear();
+    fs.rafActiveBatchCancelled.clear();
 
     // A hidden system panel's callbacks wait, in order, ahead of anything
     // registered this frame (SystemPanels::isHidden).
     std::vector<RafEntry> waiting;
+    engine::Engine* eng = hostContext().engine;
     for (RafEntry& entry : current) {
-        if (g_host->rafActiveBatchCancelled.count(entry.id)) {
+        if (fs.rafActiveBatchCancelled.count(entry.id)) {
             continue;
         }
-        if (g_host->engine && g_host->engine->systemPanels().isHidden(entry.doc)) {
+        if (eng && eng->systemPanels().isHidden(entry.doc)) {
             waiting.push_back(std::move(entry));
             continue;
         }
         // An entry of the compartment of the document that asked for it; one
         // torn down since gets nothing.
-        runEntry(entry.doc, EntryKind::Async, [fn = entry.fn, clockMs = g_host->clockMs] {
+        runEntry(entry.doc, EntryKind::Async, [fn = entry.fn, clockMs = fs.clockMs] {
             Value ts = ev::fromDouble(clockMs);
             ev::CallResult r = ev::call(fn.get(), ev::undefined(), std::span<const Value>(&ts, 1));
             if (r.thrown) {
@@ -151,12 +159,12 @@ void fireAnimationFrames() {
     if (!waiting.empty()) {
         std::vector<RafEntry> carried;
         for (RafEntry& entry : waiting) {
-            if (!g_host->rafActiveBatchCancelled.count(entry.id)) carried.push_back(std::move(entry));
+            if (!fs.rafActiveBatchCancelled.count(entry.id)) carried.push_back(std::move(entry));
         }
-        for (RafEntry& entry : g_host->rafPending) carried.push_back(std::move(entry));
-        g_host->rafPending = std::move(carried);
+        for (RafEntry& entry : fs.rafPending) carried.push_back(std::move(entry));
+        fs.rafPending = std::move(carried);
     }
-    g_host->rafActiveBatchCancelled.clear();
+    fs.rafActiveBatchCancelled.clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -240,14 +248,15 @@ void hostFrame(double dtMs) {
     reapDeadCompartments();                              // 0
     serviceCompartmentFibers();                          // 0b
     drainMicrotasksAndLocalFetches();                    // 1
-    g_host->clockMs += dtMs;                             // 2
+    HostFrameState& fs = frameState();
+    fs.clockMs += dtMs;                                  // 2
     drainHostTasks();                                    // 3
     pumpBrokitTicks();                                   // 3b
     drainWorkerMessages();                               // 3c
     pollNet();                                           // 3d
     drainSteamEvents();                                  // 3e
     drainHostWindowMessages();                           // 3f
-    fireHostTimers(g_host->clockMs);                     // 4
+    fireHostTimers(fs.clockMs);                          // 4
     fireAnimationFrames();                               // 5
     drainMicrotasksAndLocalFetches(/*always=*/true);     // 6
     fireHostObserverFrame();                             // 6b
@@ -270,9 +279,11 @@ Value makeRequestAnimationFrame() {
                 return ev::throwTypeError(
                     "requestAnimationFrame: first argument must be a function");
             }
-            int32_t id = g_host->nextRafId++;
-            dom::Document* curDoc = currentHostDocument() ? currentHostDocument() : (g_host->engine ? g_host->engine->document() : nullptr);
-            g_host->rafPending.push_back({id, curDoc, ev::Persistent(fn)});
+            HostFrameState& fs = frameState();
+            int32_t id = fs.nextRafId++;
+            engine::Engine* eng = hostContext().engine;
+            dom::Document* curDoc = currentHostDocument() ? currentHostDocument() : (eng ? eng->document() : nullptr);
+            fs.rafPending.push_back({id, curDoc, ev::Persistent(fn)});
             return ev::fromDouble(id);
         },
         1);
@@ -282,14 +293,15 @@ Value makeCancelAnimationFrame() {
     return ev::makeFunction(
         [](Value, std::span<const Value> a) {
             int32_t id = i32At(a, 0);
-            auto& pending = g_host->rafPending;
+            HostFrameState& fs = frameState();
+            auto& pending = fs.rafPending;
             for (auto it = pending.begin(); it != pending.end(); ++it) {
                 if (it->id == id) {
                     pending.erase(it);
                     break;
                 }
             }
-            g_host->rafActiveBatchCancelled.insert(id);
+            fs.rafActiveBatchCancelled.insert(id);
             return ev::undefined();
         },
         1);
@@ -309,36 +321,39 @@ void drainDeferredPersistents() {
 }
 
 double hostFrameDueInMs() {
-    if (!g_host) return std::numeric_limits<double>::infinity();
-    if (!g_host->rafPending.empty() || ev::microtasksPending()) return 0.0;
+    HostFrameState* fs = frameStateIfPresent();
+    if (!fs) return std::numeric_limits<double>::infinity();
+    if (!fs->rafPending.empty() || ev::microtasksPending()) return 0.0;
     // A picture finished decoding off the page thread: the frame pump has its
     // load to settle and its paint to redo.
     if (layout::imageSettlesPending()) return 0.0;
-    double due = nextHostTimerDueMs() - g_host->clockMs;
+    double due = nextHostTimerDueMs() - fs->clockMs;
     due = std::min(due, ev::nextAsyncAtomicsTimeoutMs());
     // A painted animated image's next frame (render/animated_image.h), on
     // the engine's clock.
-    if (g_host->engine) {
+    if (engine::Engine* eng = hostContext().engine) {
         const double animDue = render::nextImageAnimationDueMs();
         if (animDue != std::numeric_limits<double>::infinity())
-            due = std::min(due, animDue - g_host->engine->clock().now());
+            due = std::min(due, animDue - eng->clock().now());
     }
     return std::max(0.0, due);
 }
 
 double hostTimerDueInMs() {
-    if (!g_host) return std::numeric_limits<double>::infinity();
+    HostFrameState* fs = frameStateIfPresent();
+    if (!fs) return std::numeric_limits<double>::infinity();
     if (ev::microtasksPending()) return 0.0;
-    double due = nextHostTimerDueMs() - g_host->clockMs;
+    double due = nextHostTimerDueMs() - fs->clockMs;
     due = std::min(due, ev::nextAsyncAtomicsTimeoutMs());
     return std::max(0.0, due);
 }
 
 void clearHostAnimationFramesForDocument(dom::Document* doc) {
-    if (!g_host || !doc) return;
-    auto it = std::remove_if(g_host->rafPending.begin(), g_host->rafPending.end(),
+    HostFrameState* fs = frameStateIfPresent();
+    if (!fs || !doc) return;
+    auto it = std::remove_if(fs->rafPending.begin(), fs->rafPending.end(),
                              [doc](const RafEntry& e) { return e.doc == doc; });
-    g_host->rafPending.erase(it, g_host->rafPending.end());
+    fs->rafPending.erase(it, fs->rafPending.end());
 }
 
 // The same surface the `document` global has — createElement, the queries, the
@@ -430,11 +445,12 @@ void reportBronzeError(const char* origin, Value thrown) {
 // an ELAPSED clock, not a wall clock: three.js's Clock only ever subtracts two
 // readings, and an origin of zero keeps a headless run's output free of the one
 // number that would differ every time it ran.
-double hostClockMs() { return g_host ? g_host->clockMs : 0.0; }
+double hostClockMs() {
+    HostFrameState* fs = frameStateIfPresent();
+    return fs ? fs->clockMs : 0.0;
+}
 
-engine::Engine* hostEngine() { return g_host ? g_host->engine : nullptr; }
-
-
+engine::Engine* hostEngine() { return hostContext().engine; }
 
 // Identity — the value the program already holds for `el`, so
 // `event.target === canvas` is true inside a compiled listener. It asks the
@@ -442,7 +458,7 @@ engine::Engine* hostEngine() { return g_host ? g_host->engine : nullptr; }
 // wrapped, not just the canvases: a UI tests target identity on every element
 // it built, not only on the one it draws into.
 Value hostValueForElement(dom::Element* el) {
-    if (!g_host || !el) return ev::undefined();
+    if (!hostContext().installed || !el) return ev::undefined();
     return hostElementValue(el);
 }
 
@@ -452,7 +468,8 @@ Value hostValueForElement(dom::Element* el) {
 static void snapshotBaselineGlobalProps();
 
 void installWebHostGlobals(engine::Engine& engine) {
-    if (g_host) {
+    HostContext& ctx = hostContext();
+    if (ctx.installed) {
         LOG_WARN("bronze_host: installWebHostGlobals called twice; ignoring");
         return;
     }
@@ -464,10 +481,22 @@ void installWebHostGlobals(engine::Engine& engine) {
     // compile is given (eval_jit.cpp, host_worker_thread.cpp, app_aot.cpp).
     // There is no manifest to keep in step. registerGlobal roots each value for the
     // life of the process.
-    //
-    // Never freed — see the lifetime note at the top of this file.
-    g_host = new HostState();
-    g_host->engine = &engine;
+    ctx.installed = true;
+    ctx.engine = &engine;
+    (void)frameState();
+    engine.addShutdownHook([&ctx, &engine] {
+        ctx.runTeardownHooks();
+        if (HostFrameState* fs = ctx.slotIfPresent<HostFrameState>(HostSlot::Frame)) {
+            fs->rafPending.clear();
+            fs->rafActiveBatchCancelled.clear();
+        }
+        ctx.fullscreenElement = nullptr;
+        ctx.hdrOutputHolds = 0;
+        ctx.errorDispatchDepth = 0;
+        ctx.resetSlot(HostSlot::HeadlessHooks);
+        if (ctx.engine == &engine) ctx.engine = nullptr;
+        if (ctx.tilesReportingEngine == &engine) ctx.tilesReportingEngine = nullptr;
+    });
     if (engine.document()) {
         engine.document()->setElementClonedCallback(&fireElementCloned);
     }
@@ -558,7 +587,7 @@ void installRealmHostGlobals(engine::Engine& engine, Compartment& c) {
         installAttributeHandlerHook();
     }
     // window, self, top, parent and the window-shaped surface (dom_window.cpp).
-    installWindowGlobal(g_host->engine);
+    installWindowGlobal(hostContext().engine);
     // A frame's or an appview's `parent` and `top` stand for its host page's
     // window: postMessage only, as a cross-origin window is (host_membrane.h).
     if (c.parent && (c.kind == CompartmentKind::Frame || c.kind == CompartmentKind::AppView))
@@ -651,8 +680,6 @@ void installRealmHostGlobals(engine::Engine& engine, Compartment& c) {
     installInterfaceTags();
 }
 
-static std::vector<std::string> s_baselineGlobalProps;
-
 // Object.getOwnPropertyNames(globalThis), as strings. Every heap value is
 // rooted across the calls and element reads, each of which may allocate.
 static bool globalOwnPropertyNames(std::vector<std::string>& out) {
@@ -696,7 +723,7 @@ static void clearGlobalProp(const std::string& key) {
 static void snapshotBaselineGlobalProps() {
     snapshotBaselineHostGlobals();
     std::vector<std::string> names;
-    if (globalOwnPropertyNames(names)) s_baselineGlobalProps = std::move(names);
+    if (globalOwnPropertyNames(names)) hostContext().baselineGlobalProps = std::move(names);
 }
 
 void resetGlobalExpandos() {
@@ -708,15 +735,16 @@ void resetGlobalExpandos() {
     clearWindowName(0);
     clearParsedDocuments();
     clearWindowProxies(0);
-    if (g_host) {
-        g_host->rafPending.clear();
+    if (HostFrameState* fs = frameStateIfPresent()) {
+        fs->rafPending.clear();
     }
     clearWindowListeners();
     resetWindowHostOpenState();
     cleanupSteamBindings();
     std::vector<std::string> names;
     if (globalOwnPropertyNames(names)) {
-        std::unordered_set<std::string> baseline(s_baselineGlobalProps.begin(), s_baselineGlobalProps.end());
+        const auto& baseList = hostContext().baselineGlobalProps;
+        std::unordered_set<std::string> baseline(baseList.begin(), baseList.end());
         for (const auto& key : names) {
             if (baseline.find(key) == baseline.end()) clearGlobalProp(key);
         }
@@ -726,7 +754,7 @@ void resetGlobalExpandos() {
 }
 
 bool isWebHostGlobalsInstalled() {
-    return g_host != nullptr;
+    return hostContext().installed;
 }
 
 std::vector<std::string> registeredHostGlobals() {
@@ -738,9 +766,11 @@ std::vector<std::string> registeredHostGlobals() {
 // A hidden system panel's waiting callbacks are not pending work: they run only
 // once the panel shows, so they must not keep the host from counting as idle.
 bool hasPendingAnimationFrames() {
-    if (!g_host) return false;
-    for (const RafEntry& entry : g_host->rafPending) {
-        if (!g_host->engine || !g_host->engine->systemPanels().isHidden(entry.doc)) return true;
+    HostFrameState* fs = frameStateIfPresent();
+    if (!fs) return false;
+    engine::Engine* eng = hostContext().engine;
+    for (const RafEntry& entry : fs->rafPending) {
+        if (!eng || !eng->systemPanels().isHidden(entry.doc)) return true;
     }
     return false;
 }

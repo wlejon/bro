@@ -8,6 +8,7 @@
 // `BRO_SHARED_PACKS=OFF` (Windows and standalone static embedders).
 
 #include "bronze_host/host_extensions.h"
+#include "bronze_host/host_context.h"
 
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_bro_namespaces.h"
@@ -130,8 +131,6 @@ PackRegistry& registry() {
     static auto* r = new PackRegistry();
     return *r;
 }
-
-engine::Engine* g_activeEngine = nullptr;
 
 // The packs the calling worker thread installed, in order (a pack's entry
 // lives in the registry, which never drops one).
@@ -312,7 +311,7 @@ std::string resolveHostAssetPath(const std::string& path) {
     return brokit::api::resolveAssetPath(path);
 }
 
-engine::Engine* activeExtensionEngine() { return g_activeEngine; }
+engine::Engine* activeExtensionEngine() { return hostContext().engine; }
 
 bool isPackAvailable(engine::Engine* engine, std::string_view pack) {
     if (engine && !engine->isPackEnabled(pack)) return false;
@@ -334,7 +333,7 @@ bool isPackAvailableForWorker(std::string_view pack) {
 }
 
 const PackExtension* ensurePackLoaded(std::string_view pack, bool attachEngine) {
-    engine::Engine* eng = attachEngine ? g_activeEngine : nullptr;
+    engine::Engine* eng = attachEngine ? hostContext().engine : nullptr;
     if (eng && !eng->isPackEnabled(pack)) return nullptr;
 
     const PackExtension* ext = nullptr;
@@ -361,20 +360,22 @@ const PackExtension* ensurePackLoaded(std::string_view pack, bool attachEngine) 
 bool installPackRealm(std::string_view pack) {
     const PackExtension* ext = ensurePackLoaded(pack, /*attachEngine=*/true);
     if (!ext || !ext->installRealm) return false;
-    ext->installRealm(g_activeEngine);
+    ext->installRealm(hostContext().engine);
     return true;
 }
 
 bool installPackSecondary(std::string_view pack) {
     const PackExtension* ext = ensurePackLoaded(pack, /*attachEngine=*/true);
     if (!ext || !ext->installSecondary) return false;
-    ext->installSecondary(g_activeEngine);
+    ext->installSecondary(hostContext().engine);
     return true;
 }
 
 void installCoreApis(engine::Engine& engine) {
-    const bool installHooks = (g_activeEngine != &engine);
-    if (!g_activeEngine) g_activeEngine = &engine;
+    HostContext& ctx = hostContext();
+    const bool installHooks = (ctx.coreApisEngine != &engine);
+    if (!ctx.engine) ctx.engine = &engine;
+    ctx.coreApisEngine = &engine;
     {
         PackRegistry& r = registry();
         std::lock_guard<std::mutex> lock(r.mu);
@@ -383,8 +384,9 @@ void installCoreApis(engine::Engine& engine) {
         r.workerEnabledPacks = engine.enabledPacks();
     }
     if (installHooks) {
-        engine.addShutdownHook([&engine] {
-            if (g_activeEngine == &engine) g_activeEngine = nullptr;
+        engine.addShutdownHook([&ctx, &engine] {
+            if (ctx.coreApisEngine == &engine) ctx.coreApisEngine = nullptr;
+            if (ctx.engine == &engine) ctx.engine = nullptr;
             PackRegistry& r = registry();
             std::lock_guard<std::mutex> lock(r.mu);
             r.attachedByEngine.erase(&engine);

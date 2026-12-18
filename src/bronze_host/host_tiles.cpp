@@ -1,5 +1,7 @@
 #include "bronze_host/host_tiles.h"
 #include "bronze_host/host_tiles_internal.h"
+#include "bronze_host/host_context.h"
+#include "bronze_host/host_runtime.h"
 
 #include "bronze_host/host_kernel_gpu.h"
 #include "bronze_host/host_rooted.h"
@@ -272,9 +274,9 @@ void writeDrawList(Cache& c) {
 // What the next batch may spend, from the milliseconds the frame leaves its
 // refinement (Engine::refineBudgetMs: production runs in the gap after the
 // frame's work) and what this cache's tiles cost.
-engine::Engine* g_engine = nullptr;
 void pace(Cache& c) {
-    const double budget = g_engine ? g_engine->refineBudgetMs() : -1.0;
+    engine::Engine* eng = hostEngine();
+    const double budget = eng ? eng->refineBudgetMs() : -1.0;
     c.spendMs = std::numeric_limits<double>::infinity();
     if (budget < 0.0) {
         c.batchSize = c.producePerUpdate;
@@ -567,10 +569,10 @@ void installTiles(engine::Engine& engine) {
     // What the caches still owe their views, as perf.settle waits for it:
     // wanted tiles not produced, and height ranges and detail not read back
     // (the tree refines a tile's selection by them).
-    static engine::Engine* s_reporting = nullptr;
-    g_engine = &engine;
-    if (s_reporting != &engine) {
-        s_reporting = &engine;
+    HostContext& ctx = hostContext();
+    if (!ctx.engine) ctx.engine = &engine;
+    if (ctx.tilesReportingEngine != &engine) {
+        ctx.tilesReportingEngine = &engine;
         engine.addPendingWorkSource([](std::vector<std::string>& out) {
             uint32_t pending = 0, reports = 0;
             for (const Cache* c : s_live) {

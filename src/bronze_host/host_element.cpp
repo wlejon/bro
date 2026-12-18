@@ -12,6 +12,7 @@
 #include "bronze_host/host_image.h"
 #include "bronze_host/host_node.h"
 #include "bronze_host/host_element.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_dom_lists.h"
 #include "bronze_host/host_document.h"
 #include "bronze_host/host_globals_internal.h"
@@ -47,8 +48,6 @@
 namespace bro::bronze_host {
 
 namespace {
-
-dom::Element* s_fullscreenElement = nullptr;
 
 HostNodeState* stateFor(dom::Node* node) { return hostNodeStateFor(node); }
 
@@ -221,11 +220,11 @@ void installAttributeHandlerHook() {
 }
 
 void setHostFullscreenElement(dom::Element* el) {
-    s_fullscreenElement = el;
+    hostContext().fullscreenElement = el;
 }
 
 dom::Element* hostFullscreenElement() {
-    return s_fullscreenElement;
+    return hostContext().fullscreenElement;
 }
 
 dom::Element* hostElementOf(Value v) {

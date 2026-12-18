@@ -3,6 +3,7 @@
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_class.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_events.h"
 #include "bronze_host/host_element.h"
@@ -50,8 +51,6 @@ Value hostSetPowerFn(Value, std::span<const Value> a);   // native_dunder_power.
 
 namespace {
 
-std::vector<std::string> g_callLog;
-
 struct SeenEvent {
     bool any = false;
     std::string type;
@@ -64,7 +63,16 @@ struct SeenEvent {
     bool defaultPrevented = false;
     double clientX = 0, clientY = 0;
     std::string key;
-} g_lastEvent;
+};
+
+struct HeadlessHooksState {
+    std::vector<std::string> callLog;
+    SeenEvent lastEvent;
+};
+
+HeadlessHooksState& hooksState() {
+    return hostContext().slot<HeadlessHooksState>(HostSlot::HeadlessHooks);
+}
 
 struct ListenerBehaviour {
     bool preventDefault = false;
@@ -97,24 +105,25 @@ dom::ListenerOptions readOptions(Value obj, ListenerBehaviour* behaviour) {
 
 dom::EventCallback makeLoggingListener(std::string tag, ListenerBehaviour behaviour) {
     return [tag = std::move(tag), behaviour](dom::Event& ev) {
-        g_callLog.push_back(tag);
+        auto& st = hooksState();
+        st.callLog.push_back(tag);
 
-        g_lastEvent = SeenEvent{};
-        g_lastEvent.any = true;
-        g_lastEvent.type = ev.type();
-        g_lastEvent.targetTag = elementLabel(ev.target());
-        g_lastEvent.currentTargetTag = elementLabel(ev.currentTarget());
-        g_lastEvent.eventPhase = ev.eventPhase();
-        g_lastEvent.bubbles = ev.bubbles();
-        g_lastEvent.cancelable = ev.cancelable();
-        g_lastEvent.isTrusted = ev.isTrusted();
-        g_lastEvent.defaultPrevented = ev.defaultPrevented();
+        st.lastEvent = SeenEvent{};
+        st.lastEvent.any = true;
+        st.lastEvent.type = ev.type();
+        st.lastEvent.targetTag = elementLabel(ev.target());
+        st.lastEvent.currentTargetTag = elementLabel(ev.currentTarget());
+        st.lastEvent.eventPhase = ev.eventPhase();
+        st.lastEvent.bubbles = ev.bubbles();
+        st.lastEvent.cancelable = ev.cancelable();
+        st.lastEvent.isTrusted = ev.isTrusted();
+        st.lastEvent.defaultPrevented = ev.defaultPrevented();
         if (auto* me = dynamic_cast<dom::MouseEvent*>(&ev)) {
-            g_lastEvent.clientX = me->clientX();
-            g_lastEvent.clientY = me->clientY();
+            st.lastEvent.clientX = me->clientX();
+            st.lastEvent.clientY = me->clientY();
         }
         if (auto* ke = dynamic_cast<dom::KeyboardEvent*>(&ev)) {
-            g_lastEvent.key = ke->key();
+            st.lastEvent.key = ke->key();
         }
 
         if (behaviour.preventDefault) ev.preventDefault();
@@ -480,40 +489,43 @@ void installHeadlessTestHooks(engine::Engine& engine) {
 
     host.def("note", 1, [](Value, std::span<const Value> a) {
         if (!a.empty() && ev::isString(a[0])) {
-            g_callLog.push_back(ev::toUtf8(a[0]));
+            hooksState().callLog.push_back(ev::toUtf8(a[0]));
         }
         return ev::undefined();
     });
 
     host.def("log", 0, [](Value, std::span<const Value>) {
         ev::Persistent arr(ev::parseJson("[]").value);
-        for (size_t i = 0; i < g_callLog.size(); ++i) {
-            ev::Persistent s(ev::fromUtf8(g_callLog[i]));
+        const auto& callLog = hooksState().callLog;
+        for (size_t i = 0; i < callLog.size(); ++i) {
+            ev::Persistent s(ev::fromUtf8(callLog[i]));
             ev::setElement(arr.get(), static_cast<uint32_t>(i), s.get());
         }
         return arr.get();
     });
 
     host.def("clearLog", 0, [](Value, std::span<const Value>) {
-        g_callLog.clear();
-        g_lastEvent = SeenEvent{};
+        auto& st = hooksState();
+        st.callLog.clear();
+        st.lastEvent = SeenEvent{};
         return ev::undefined();
     });
 
     host.def("lastEvent", 0, [](Value, std::span<const Value>) {
-        if (!g_lastEvent.any) return ev::null();
+        const auto& lastEvent = hooksState().lastEvent;
+        if (!lastEvent.any) return ev::null();
         ObjectBuilder o;
-        o.set("type", ev::fromUtf8(g_lastEvent.type));
-        o.set("target", ev::fromUtf8(g_lastEvent.targetTag));
-        o.set("currentTarget", ev::fromUtf8(g_lastEvent.currentTargetTag));
-        o.set("eventPhase", ev::fromDouble(g_lastEvent.eventPhase));
-        o.set("bubbles", ev::fromBool(g_lastEvent.bubbles));
-        o.set("cancelable", ev::fromBool(g_lastEvent.cancelable));
-        o.set("isTrusted", ev::fromBool(g_lastEvent.isTrusted));
-        o.set("defaultPrevented", ev::fromBool(g_lastEvent.defaultPrevented));
-        o.set("clientX", ev::fromDouble(g_lastEvent.clientX));
-        o.set("clientY", ev::fromDouble(g_lastEvent.clientY));
-        o.set("key", ev::fromUtf8(g_lastEvent.key));
+        o.set("type", ev::fromUtf8(lastEvent.type));
+        o.set("target", ev::fromUtf8(lastEvent.targetTag));
+        o.set("currentTarget", ev::fromUtf8(lastEvent.currentTargetTag));
+        o.set("eventPhase", ev::fromDouble(lastEvent.eventPhase));
+        o.set("bubbles", ev::fromBool(lastEvent.bubbles));
+        o.set("cancelable", ev::fromBool(lastEvent.cancelable));
+        o.set("isTrusted", ev::fromBool(lastEvent.isTrusted));
+        o.set("defaultPrevented", ev::fromBool(lastEvent.defaultPrevented));
+        o.set("clientX", ev::fromDouble(lastEvent.clientX));
+        o.set("clientY", ev::fromDouble(lastEvent.clientY));
+        o.set("key", ev::fromUtf8(lastEvent.key));
         return o.get();
     });
 

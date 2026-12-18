@@ -22,6 +22,7 @@
 // A promise nothing handled is the other report, `unhandledrejection`, raised
 // from bronze's rejection hook (host_rejection_events.cpp).
 
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_events.h"
 #include "util/log.h"
@@ -32,11 +33,10 @@ namespace {
 
 // Re-entrancy guard: an error thrown by an `error` handler is logged, never
 // re-dispatched (the web does the same — it would loop forever otherwise).
-int g_inErrorDispatch = 0;
-
 struct DispatchGuard {
-    DispatchGuard() { ++g_inErrorDispatch; }
-    ~DispatchGuard() { --g_inErrorDispatch; }
+    int& depth;
+    explicit DispatchGuard(int& d) : depth(d) { ++depth; }
+    ~DispatchGuard() { --depth; }
 };
 
 // `Name: message` for an Error, the ToString of anything else. Not
@@ -60,9 +60,10 @@ std::string errorMessageText(const ev::Persistent& thrown) {
 }  // namespace
 
 bool hostDispatchUncaughtError(Value thrown) {
-    if (g_inErrorDispatch > 0) return false;
+    int& depth = hostContext().errorDispatchDepth;
+    if (depth > 0) return false;
     if (!hostEngine()) return false;
-    DispatchGuard guard;
+    DispatchGuard guard(depth);
 
     ev::Persistent thrownP(thrown);
     const std::string message = "Uncaught " + errorMessageText(thrownP);

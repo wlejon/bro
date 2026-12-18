@@ -34,6 +34,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_profile.cpp
     host_telemetry.cpp
     app_aot.cpp
+    host_context.cpp
     host_runtime_bridge.cpp
     dom_globals.cpp
     dom_window.cpp
