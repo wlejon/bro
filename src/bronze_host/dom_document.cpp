@@ -16,7 +16,6 @@
 #include "bronze_host/host_html_interfaces.h"
 #include "bronze_host/host_range.h"
 #include "bronze_host/host_selection.h"
-#include "bronze_host/host_selection.h"
 #include "bronze_host/host_matchmedia.h"
 #include "bronze_host/host_node_sweep.h"
 #include "bronze_host/host_web_animations.h"

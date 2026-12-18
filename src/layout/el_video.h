@@ -114,14 +114,13 @@ public:
     /// 0, 90, 180 or 270. Read-only — it comes from the container.
     int videoRotation() const { return rotation_; }
 
-    bro::video::VideoPipeline* pipeline() const { return pipeline_; }
+    bro::video::VideoPipeline* pipeline() const { return pipeline_.get(); }
 
     /// Current decoded frame RGBA pixels and dimensions (or nullptr if unavailable).
     const uint8_t* currentFrameRgba(int* outW, int* outH);
 
     // Dispatch any pending HTMLMediaElement events on the element's
-    // listeners. MUST be called on the main thread. draw() runs on the raster
-    // thread, so the engine pumps events from its main loop instead.
+    // listeners. MUST be called on the main thread (Engine::pumpVideoEvents).
     //
     // `advanceClock` false leaves a sound-only element's position where it is
     // (a picture's is only ever moved by draw() or advancePipeline()): the
@@ -142,10 +141,19 @@ public:
 private:
     render::Renderer* renderer_;
     dom::Element* elem_ = nullptr;
-    // Owning raw pointer (not unique_ptr) so ElVideo's destructor does not
-    // need VideoPipeline complete — that would force the vcpkg-backed video/*
-    // headers into core layout. new/delete happen only in el_video.cpp.
-    bro::video::VideoPipeline* pipeline_ = nullptr;
+    // Out-of-line ~ElVideo() in el_video.cpp keeps VideoPipeline/MediaSource/
+    // AudioDecoder incomplete in this header without raw new/delete.
+    std::unique_ptr<bro::video::VideoPipeline> pipeline_;
+
+    // Cached immutable RGBA snapshot of the latest decoded video frame so
+    // draw() passes SharedPixels by reference (avoiding copying full RGBA
+    // frames into CommandBuffer on every repaint).
+    std::shared_ptr<std::vector<uint8_t>> cachedFramePixels_;
+    uint64_t cachedFrameId_ = 0;
+    int cachedFrameW_ = 0;
+    int cachedFrameH_ = 0;
+    int64_t cachedFramePts_ = -1;
+    void invalidateCachedFrame();
 
     int intrinsicWidth_ = 300;
     int intrinsicHeight_ = 150;
@@ -189,8 +197,8 @@ private:
     // Streaming route. Its own demuxer + decoder: VideoPipeline's source is
     // filtered down to the video track, and interleaving two consumers on one
     // demuxer would need a packet queue between them.
-    bro::video::MediaSource* audioSource_ = nullptr;
-    bro::video::AudioDecoder* audioStreamDec_ = nullptr;
+    std::unique_ptr<bro::video::MediaSource> audioSource_;
+    std::unique_ptr<bro::video::AudioDecoder> audioStreamDec_;
     uint32_t audioSourceTrackId_ = 0;
     int audioStreamId_ = -1;
     int audioStreamChannels_ = 0;

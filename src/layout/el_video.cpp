@@ -1,5 +1,6 @@
 #include "layout/el_video.h"
 
+#include "render/image_store.h"
 #include "render/renderer.h"
 
 #include <cmath>
@@ -42,7 +43,15 @@ ElVideo::~ElVideo() {
     closeStreamingAudio();
     stopAudioPlayback();
     if (audioEngine_ && audioClipId_ >= 0) { audioEngine_->deleteClip(audioClipId_); audioClipId_ = -1; }
-    delete pipeline_;
+    pipeline_.reset();
+}
+
+void ElVideo::invalidateCachedFrame() {
+    cachedFramePixels_.reset();
+    cachedFrameId_ = 0;
+    cachedFrameW_ = 0;
+    cachedFrameH_ = 0;
+    cachedFramePts_ = -1;
 }
 
 void ElVideo::unload() {
@@ -54,8 +63,8 @@ void ElVideo::unload() {
     stopAudioPlayback();
     if (audioEngine_ && audioClipId_ >= 0) audioEngine_->deleteClip(audioClipId_);
     audioClipId_ = -1;
-    delete pipeline_;
-    pipeline_ = nullptr;
+    pipeline_.reset();
+    invalidateCachedFrame();
     currentSrc_.clear();
     hasPicture_ = true;
     intrinsicWidth_ = 300;
@@ -95,17 +104,16 @@ bool ElVideo::load(const std::string& path) {
     // file has sound to stream, dropped (on this thread, after the join) if not.
     std::future<OpenedSource> audioOpen;
     if (audioEngine_) audioOpen = std::async(std::launch::async, [resolved] { return openSource(resolved); });
-    auto* p = new bro::video::VideoPipeline();
+    auto p = std::make_unique<bro::video::VideoPipeline>();
     if (!p->open(resolved)) {
         if (audioOpen.valid()) audioOpen.get();
-        delete p;
         errorCode_ = 4;  // MEDIA_ERR_SRC_NOT_SUPPORTED
         errorMessage_ = "MEDIA_ELEMENT_ERROR: cannot open '" + path +
-                        "' (missing, or not a WebM with VP8/VP9 video or Opus audio)";
+                        "' (missing, or unsupported media container/codec)";
         pendingError_ = true;
         return false;
     }
-    pipeline_ = p;
+    pipeline_ = std::move(p);
     // displayWidth/Height rather than frameWidth/Height: a clip recorded
     // sideways is 1920x1080 in the file and 1080x1920 on the page, and the
     // intrinsic size is what the page lays out against.
@@ -198,8 +206,8 @@ bool ElVideo::openStreamingAudio(const std::string& resolvedPath, OpenedSource o
     audioEngine_->setPlaybackPlaying(streamId, false);
     audioEngine_->setPlaybackGain(streamId, muted_ ? 0.0f : static_cast<float>(volume_));
 
-    audioSource_ = source.release();
-    audioStreamDec_ = decoder.release();
+    audioSource_ = std::move(source);
+    audioStreamDec_ = std::move(decoder);
     audioSourceTrackId_ = trackId;
     audioStreamId_ = streamId;
     audioStreamChannels_ = static_cast<int>(channels);
@@ -218,10 +226,8 @@ bool ElVideo::openStreamingAudio(const std::string& resolvedPath, OpenedSource o
 void ElVideo::closeStreamingAudio() {
     if (audioEngine_ && audioStreamId_ >= 0) audioEngine_->closeStream(audioStreamId_);
     audioStreamId_ = -1;
-    delete audioStreamDec_;
-    audioStreamDec_ = nullptr;
-    delete audioSource_;
-    audioSource_ = nullptr;
+    audioStreamDec_.reset();
+    audioSource_.reset();
     audioSourceTrackId_ = 0;
     audioStreamChannels_ = 0;
     audioStreamRate_ = 0;
@@ -731,14 +737,32 @@ void ElVideo::draw(render::Renderer* renderer,
     // while the element is not being drawn, which is the whole of what a
     // pictureless <video> is.
     auto callerLock = pipeline_->lockCaller();
-    if (pipeline_->hasVideo()) pipeline_->advance();
-    // NOTE: pumpEvents() runs on the main thread (Engine::pumpVideoEvents)
-    // — event dispatching occurs on the main thread, and draw() executes on the raster
-    // thread. Pipeline state read here (currentPts, hasFrame) is written by
-    // this advance() call; main-thread pumpEvents reads it with a stale-
-    // read tolerance (same discipline as the rest of the pipeline state).
+    const bool advanced = pipeline_->hasVideo() ? pipeline_->advance() : false;
+    // DrawTraversal records into RecordingRenderer on the main thread, and
+    // pumpEvents() runs on the main thread as well. Keep callerLock around
+    // advance() + frame snapshot so background decoding cannot race the copy.
 
     if (pipeline_->hasFrame() && !pipeline_->currentRgba().empty()) {
+        const int frameW = pipeline_->frameWidth();
+        const int frameH = pipeline_->frameHeight();
+        const int64_t framePts = pipeline_->currentPts();
+        const auto& rgba = pipeline_->currentRgba();
+        if (advanced || !cachedFramePixels_ || cachedFrameW_ != frameW ||
+            cachedFrameH_ != frameH || cachedFramePts_ != framePts ||
+            cachedFramePixels_->size() != rgba.size()) {
+            cachedFramePixels_ = std::make_shared<std::vector<uint8_t>>(rgba);
+            cachedFrameId_ = render::newPixelsId();
+            cachedFrameW_ = frameW;
+            cachedFrameH_ = frameH;
+            cachedFramePts_ = framePts;
+        }
+        render::SharedPixels sharedPx;
+        sharedPx.id = cachedFrameId_;
+        sharedPx.width = cachedFrameW_;
+        sharedPx.height = cachedFrameH_;
+        sharedPx.rgba = cachedFramePixels_->data();
+        sharedPx.owner = cachedFramePixels_;
+
         // The picture is fitted at the size it is *shown*, which is the
         // decoded frame size swapped at a quarter turn. Fitting at the frame's
         // own size would letterbox a portrait clip as though it were
@@ -775,6 +799,8 @@ void ElVideo::draw(render::Renderer* renderer,
         // deliberately outside it — it is the element's box, in the page's
         // coordinates, and rotating it would crop the picture at an angle.
         const int rot = pipeline_->rotationDegrees();
+        const float srcW = static_cast<float>(frameW);
+        const float srcH = static_cast<float>(frameH);
         if (rot != 0) {
             const float cx = dx + dw * 0.5f;
             const float cy = dy + dh * 0.5f;
@@ -787,18 +813,12 @@ void ElVideo::draw(render::Renderer* renderer,
             renderer->save();
             renderer->translate(cx, cy);
             renderer->rotate(static_cast<float>(rot));
-            renderer->drawPixelsRGBA(pipeline_->currentRgba().data(),
-                                      pipeline_->frameWidth(),
-                                      pipeline_->frameHeight(),
-                                      pipeline_->frameWidth() * 4,
-                                      -bw * 0.5f, -bh * 0.5f, bw, bh);
+            renderer->drawSharedPixels(sharedPx, 0.0f, 0.0f, srcW, srcH,
+                                       -bw * 0.5f, -bh * 0.5f, bw, bh);
             renderer->restore();
         } else {
-            renderer->drawPixelsRGBA(pipeline_->currentRgba().data(),
-                                      pipeline_->frameWidth(),
-                                      pipeline_->frameHeight(),
-                                      pipeline_->frameWidth() * 4,
-                                      dx, dy, dw, dh);
+            renderer->drawSharedPixels(sharedPx, 0.0f, 0.0f, srcW, srcH,
+                                       dx, dy, dw, dh);
         }
         if (needClip) renderer->restore();
     } else {
@@ -850,7 +870,7 @@ void ElVideo::pumpEvents(bool advanceClock) {
     // Keep the audio ring ahead of the mixer. Deliberately before the jsCtx_
     // guard: a document with no JS listeners still has to make sound.
     pumpStreamingAudio();
-    // And start it once the picture it is waiting for has been made � see
+    // And start it once the picture it is waiting for has been made — see
     // `armAudio`. Here because this is the one call this element gets per frame
     // on the main thread; the picture arrives on the worker and says nothing.
     openAudioGate();

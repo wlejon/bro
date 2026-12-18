@@ -46,8 +46,6 @@
 #include "layout/draw_traversal.h"
 #include "layout/element_ref_adapter.h"
 #include "layout/skia_text_metrics.h"
-#include "layout/element_ref_adapter.h"
-#include "layout/layout_node_adapter.h"
 #include "layout/el_input.h"
 #include "layout/el_textarea.h"
 #include "layout/el_select.h"
