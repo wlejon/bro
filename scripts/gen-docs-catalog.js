@@ -40,6 +40,7 @@ const GUIDE_ORDER = [
   ['agent-control.md', 'bro-ctl: local control socket for screenshots, input, eval, recordings'],
   ['agent-view.md', 'Agent view: element-handle UI inspection and control via bro-ctl view'],
   ['agent-inbox.md', 'Agent inbox: bro-ctl ask / inbox commands across apps or --remote'],
+  ['acuity.md', 'Measured visual acuity limits when a coding agent inspects rendered images'],
   ['settings.md', 'Settings system: defaults, overrides, action binding'],
   ['system-panels.md', 'System panels: __bro bridge, panel authoring, PanelLayout'],
   ['screen-capture.md', 'Screen capture across platforms and KMS scanout under bro --drm'],
@@ -65,7 +66,10 @@ const API_GROUPS = [
     ['file-api.js', 'Blob / File, FileReader, URL.createObjectURL'],
     ['clipboard-api.js', 'navigator.clipboard, ClipboardItem, and copy/cut/paste events'],
     ['video-api.js', '<video> playback, VideoEncoder (WebM/VP9), GifEncoder'],
+    ['video-output-api.js', "bro.video.output: viewer video output settings, picture/color-vision pass, and device capabilities"],
     ['media-api.js', 'VideoEncoder, GifEncoder, and bro.media (peaks, thumbnails, probe, tags)'],
+    ['camera-api.js', 'bro.camera: live webcam capture (SDL3) and virtual dataset replay'],
+    ['broadcast-api.js', 'bro.broadcast: alpha-capable outbound video stream publishing (PipeWire / OBS)'],
     ['iframe-api.js', '<iframe src=dir>: isolated sub-document'],
     ['appview-api.js', '<appview src=dir>: inline child app compartment with capability prompts'],
     ['window-api.js', 'bro.window: multi-window, borderless, displays'],
@@ -90,6 +94,8 @@ const API_GROUPS = [
   ['Graphics & 3D', [
     ['scene-api.js', '3D scene graph: SceneGraph, node core, cameras, render settings'],
     ['scene-nodes-api.js', 'Scene node types: meshes, splats, shapes, sprites, particles, decals, probes'],
+    ['scene-capture-api.js', 'SceneGraph tensor raycasting and GPU frame/G-buffer tensor capture extensions'],
+    ['scene-splat-api.js', 'GPU-resident zero-copy GaussianSplatNode buffer binding extensions'],
     ['vegetation-api.js', 'Vegetation records and their wind sway (setVegetation)'],
     ['lighting-api.js', 'PBR lighting: dir/point/spot lights, materials, tonemap'],
     ['kernel-api.js', "bro.kernel: brokernel CPU/GPU compute kernels and 'kernel' canvas contexts"],
@@ -125,6 +131,7 @@ const API_GROUPS = [
     ['models-api.js', 'bro.models: model weights discovery and verified resumable downloads'],
     ['tensor-api.js', 'bro.tensor: GpuTensor, RNG, safetensors, dense ops, optimisers'],
     ['tensor-nn-api.js', 'bro.tensor part 2: attention, conv, quant, audio/codec ops'],
+    ['tensor-tape-api.js', 'bro.tensor.createTape: unified reverse-mode autodiff tape and zero-copy tensor/engine buffers'],
     ['lm-api.js', 'bro.lm: Qwen3 / Mistral text generation'],
     ['lm-reflex-api.js', 'bro.lm.loadReflex / loadReflexTrainer: sub-millisecond sliver reflex models, batched scoring, and online DAgger training'],
     ['laya-api.js', 'bro.lm.loadLaya: Laya neural decision model & multi-GPU scheduler'],
@@ -217,7 +224,10 @@ function extractMdSummary(path) {
 function extractJsSummary(path) {
   const lines = Bronze.fs.readText(path).split(/\r?\n/).slice(0, 25);
   for (const line of lines) {
-    const s = line.trim().replace(/^[/*]+/, '').replace(/[*/]+$/, '').trim();
+    let s = line.trim().replace(/^[/*]+/, '').replace(/[*/]+$/, '').trim();
+    if (s.startsWith('@fileoverview')) {
+      s = s.slice('@fileoverview'.length).trim();
+    }
     if (!s || /^[=\-* ]+$/.test(s) || s.startsWith('@')) continue;
     return s.slice(0, 140);
   }

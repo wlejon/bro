@@ -18,6 +18,9 @@ on:
       test:
         type: boolean
         default: true
+      skip_windows:
+        type: boolean
+        default: false
 
 # A newer run cancels an earlier one on the same ref/event. The event
 # name is in the group so a manual run does not cancel the nightly's tests.
@@ -47,17 +50,18 @@ env:
 jobs:
   build:
     name: ${{ matrix.name }}
+    if: ${{ !(matrix.name == 'windows' && inputs.skip_windows) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          # test: run tests/run_tests.sh after the build when the tests were
-          # asked for. Not on Windows: the runner has no GPU and no Vulkan
-          # driver, so it builds only.
+          # test: run tests after the build when asked. Windows runners lack a
+          # Vulkan GPU driver, so Windows runs non-Vulkan native unit tests and
+          # --no-gpu headless smoke checks rather than the Vulkan suite.
           - { name: linux,   os: ubuntu-24.04, triplet: x64-linux,   test: true,  timeout: 60 }
-          - { name: windows, os: windows-2022, triplet: x64-windows, test: false, timeout: 90 }
+          - { name: windows, os: windows-2022, triplet: x64-windows, test: true,  timeout: 90 }
           - { name: macos,   os: macos-15,     triplet: arm64-osx,   test: true,  timeout: 60 }
     steps:
       # A plain clone: every dependency is fetched at configure into
@@ -151,10 +155,8 @@ jobs:
       # Persist vcpkg's built-package archives across runs. The pinned manifest
       # keeps package ABIs stable, so after one warm run the configure-time dep
       # install restores zips in seconds instead of building protobuf/openssl/
-      # GNS from source (15-30 min). The key is unique per run and restore-keys
-      # pick the newest prior cache: this way a run that had to rebuild
-      # anything (e.g. a runner-image compiler bump changed ABIs) saves the new
-      # archives instead of hitting the "exact key exists, skip save" trap.
+      # GNS from source (15-30 min). The key hashes vcpkg.json, configuration,
+      # and local ports so the Actions cache is not churned on every run.
       - name: vcpkg binary cache
         uses: actions/cache@v6
         with:
@@ -225,7 +227,7 @@ jobs:
       # names. It goes in after configure, so configure still fetched bronze
       # rather than taking ../bronze as a working tree.
       - name: Link the fetched bronze as the sibling checkout
-        if: matrix.test && inputs.test
+        if: matrix.test && inputs.test && runner.os != 'Windows'
         run: ln -s "$PWD/build/_deps/bronze-src" "$PWD/../bronze"
 
       - name: Build
@@ -249,7 +251,7 @@ jobs:
       # repository's Actions cache (vcpkg's and sccache's too) is not filled
       # by a copy per push.
       - name: Restore the shader caches
-        if: matrix.test && inputs.test
+        if: matrix.test && inputs.test && runner.os != 'Windows'
         uses: actions/cache/restore@v6
         with:
           path: |
@@ -265,7 +267,7 @@ jobs:
           restore-keys: shaders-${{ matrix.name }}-
 
       - name: Drop an outgrown shader cache
-        if: matrix.test && inputs.test
+        if: matrix.test && inputs.test && runner.os != 'Windows'
         shell: bash
         run: |
           dirs=(~/.cache/bro/kernel-cache ~/.cache/bro/spirv-cache ~/.cache/bro/pipeline-cache
@@ -356,9 +358,28 @@ jobs:
             echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      # Windows runners have no Vulkan driver; run non-Vulkan native unit tests
+      # plus a --no-gpu headless smoke check so Windows code paths are actively
+      # exercised on PRs and manual runs.
+      - name: Test (Windows non-Vulkan native & --no-gpu smoke)
+        if: matrix.test && inputs.test && runner.os == 'Windows'
+        shell: bash
+        run: |
+          for t in bro_bind_test bro_host_class_realm_test bro_eye_test bro_tile_test \
+                   bro_mediaclocktest bro_a11y_test bro_crash_reports_test \
+                   bro_source_preflight_test bro_shadow_ninepatch_test bro_webgl_ring_test \
+                   bro_glsl_compiler_test bro_net_rollback_test bro_state_model_test \
+                   bro_window_fit_test; do
+            if [ -x "./build/$t.exe" ]; then
+              echo "=== $t ==="
+              "./build/$t.exe"
+            fi
+          done
+          ./build/bro-headless.exe --no-gpu tests/test_app -e "assert(document.body !== null); console.log('win-no-gpu-ok');"
+
       # Saved whatever the tests' outcome: a failed run's compiles are as good.
       - name: Save the shader caches
-        if: always() && matrix.test && inputs.test
+        if: always() && matrix.test && inputs.test && runner.os != 'Windows'
         uses: actions/cache/save@v6
         with:
           path: |

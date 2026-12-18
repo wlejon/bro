@@ -51,10 +51,14 @@ extern "C" void bro_intl_locale_main();
 extern "C" void bro_events_main();
 extern "C" void bro_clipboard_main();
 extern "C" void bro_notification_main();
+#if defined(BRO_PACK_NET_ENABLED)
 extern "C" void bro_net_sync_main();
+#endif
 extern "C" void bro_image_gpu_main();
+#if defined(BRO_PACK_VISION_ENABLED)
 extern "C" void bro_vision_wildlife_main();
 extern "C" void bro_vision_wildlife_bursts_main();
+#endif
 extern "C" void bro_scene_impostor_main();
 
 namespace bro::bronze_host {
@@ -181,8 +185,10 @@ void installNotificationModule() {
 }
 
 void installNetSyncModule() {
+#if defined(BRO_PACK_NET_ENABLED)
     bronze::embed::runEntry(bro_net_sync_main);
     adoptGlobalProperty("__bro_net_sync");
+#endif
 }
 
 void installImageGpuModule() {
@@ -194,10 +200,12 @@ void installImageGpuModule() {
 // js/vision_wildlife.js reads bro.vision / bro.lm / bro.image / bro.models
 // only when called, so it needs nothing but the `bro.vision` it mounts on.
 void installVisionWildlifeModule() {
+#if defined(BRO_PACK_VISION_ENABLED)
     bronze::embed::runEntry(bro_vision_wildlife_main);
     bronze::embed::runEntry(bro_vision_wildlife_bursts_main);
     adoptGlobalProperty("__bro_vision_wildlife");
     mountOnNamespace("vision", "wildlife", "__bro_vision_wildlife");
+#endif
 }
 
 void installTerrainModule() {

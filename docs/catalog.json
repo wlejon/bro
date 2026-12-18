@@ -37,6 +37,10 @@
       "desc": "Agent inbox: bro-ctl ask / inbox commands across apps or --remote"
     },
     {
+      "file": "acuity.md",
+      "desc": "Measured visual acuity limits when a coding agent inspects rendered images"
+    },
+    {
       "file": "settings.md",
       "desc": "Settings system: defaults, overrides, action binding"
     },
@@ -79,10 +83,6 @@
     {
       "file": "multi-repo-workflow.md",
       "desc": "Working across bro and its sibling repos"
-    },
-    {
-      "file": "acuity.md",
-      "desc": "Measured facts about what Claude (Opus 5.5) sees in an image opened with the"
     }
   ],
   "apiGroups": [
@@ -122,8 +122,20 @@
           "desc": "<video> playback, VideoEncoder (WebM/VP9), GifEncoder"
         },
         {
+          "file": "video-output-api.js",
+          "desc": "bro.video.output: viewer video output settings, picture/color-vision pass, and device capabilities"
+        },
+        {
           "file": "media-api.js",
           "desc": "VideoEncoder, GifEncoder, and bro.media (peaks, thumbnails, probe, tags)"
+        },
+        {
+          "file": "camera-api.js",
+          "desc": "bro.camera: live webcam capture (SDL3) and virtual dataset replay"
+        },
+        {
+          "file": "broadcast-api.js",
+          "desc": "bro.broadcast: alpha-capable outbound video stream publishing (PipeWire / OBS)"
         },
         {
           "file": "iframe-api.js",
@@ -217,6 +229,14 @@
         {
           "file": "scene-nodes-api.js",
           "desc": "Scene node types: meshes, splats, shapes, sprites, particles, decals, probes"
+        },
+        {
+          "file": "scene-capture-api.js",
+          "desc": "SceneGraph tensor raycasting and GPU frame/G-buffer tensor capture extensions"
+        },
+        {
+          "file": "scene-splat-api.js",
+          "desc": "GPU-resident zero-copy GaussianSplatNode buffer binding extensions"
         },
         {
           "file": "vegetation-api.js",
@@ -351,6 +371,10 @@
         {
           "file": "tensor-nn-api.js",
           "desc": "bro.tensor part 2: attention, conv, quant, audio/codec ops"
+        },
+        {
+          "file": "tensor-tape-api.js",
+          "desc": "bro.tensor.createTape: unified reverse-mode autodiff tape and zero-copy tensor/engine buffers"
         },
         {
           "file": "lm-api.js",
@@ -626,35 +650,6 @@
         {
           "file": "vfs-api.js",
           "desc": "bro.vfs: desktop virtual filesystem, mounts, trash, and file ops (helm)"
-        }
-      ]
-    },
-    {
-      "heading": "Other APIs",
-      "items": [
-        {
-          "file": "broadcast-api.js",
-          "desc": "bro.broadcast - Alpha-Capable Outbound Video Stream Publishing (PipeWire / OBS)"
-        },
-        {
-          "file": "camera-api.js",
-          "desc": "bro.camera - Live Webcam Capture (SDL3 SDL_Camera) & Virtual Dataset Replay"
-        },
-        {
-          "file": "scene-capture-api.js",
-          "desc": "Scene tensor raycasting and GPU frame/G-buffer tensor capture extensions on `SceneGraph`."
-        },
-        {
-          "file": "scene-splat-api.js",
-          "desc": "GPU-resident zero-copy GaussianSplatNode extensions."
-        },
-        {
-          "file": "tensor-tape-api.js",
-          "desc": "bro.tensor.createTape & Zero-Copy Shared Tensor/Engine Buffers"
-        },
-        {
-          "file": "video-output-api.js",
-          "desc": "it: which parts of the viewer's settings apply here, and what the device"
         }
       ]
     }

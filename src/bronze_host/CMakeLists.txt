@@ -262,6 +262,12 @@ set(BRO_BRONZE_HOST_SOURCES
 )
 
 add_library(bro_bronze_host STATIC ${BRO_BRONZE_HOST_SOURCES})
+if("net" IN_LIST BRO_ENABLED_PACKS)
+    target_compile_definitions(bro_bronze_host PRIVATE BRO_PACK_NET_ENABLED=1)
+endif()
+if("vision" IN_LIST BRO_ENABLED_PACKS)
+    target_compile_definitions(bro_bronze_host PRIVATE BRO_PACK_VISION_ENABLED=1)
+endif()
 target_include_directories(bro_bronze_host PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/..
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -506,10 +512,14 @@ else()
     bro_compile_js(events     bro_events_main)
     bro_compile_js(clipboard  bro_clipboard_main)
     bro_compile_js(notification bro_notification_main)
-    bro_compile_js(net_sync   bro_net_sync_main)
+    if("net" IN_LIST BRO_ENABLED_PACKS)
+        bro_compile_js(net_sync   bro_net_sync_main)
+    endif()
     bro_compile_js(image_gpu  bro_image_gpu_main)
-    bro_compile_js(vision_wildlife bro_vision_wildlife_main)
-    bro_compile_js(vision_wildlife_bursts bro_vision_wildlife_bursts_main)
+    if("vision" IN_LIST BRO_ENABLED_PACKS)
+        bro_compile_js(vision_wildlife bro_vision_wildlife_main)
+        bro_compile_js(vision_wildlife_bursts bro_vision_wildlife_bursts_main)
+    endif()
     bro_compile_js(scene_impostor bro_scene_impostor_main)
 
     add_library(bro_bronze_js STATIC ${BRO_COMPILED_JS_OBJECTS})
