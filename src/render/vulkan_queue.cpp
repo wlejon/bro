@@ -35,14 +35,16 @@ std::mutex gQueuesMutex;
 std::condition_variable gQueuesCv;
 std::vector<RegisteredQueue> gQueues;
 
-// Every queue's vkQueueSubmit and vkQueuePresentKHR, one at a time. Each
-// queue's thread still makes its own calls (no caller waits for one), but
-// two queues' calls never run at once: on NVIDIA's Windows driver a
-// submission to the async compute queue made while the graphics queue's
+// Every queue's vkQueueSubmit (and vkQueuePresentKHR on Windows), one at a
+// time. Each queue's thread still makes its own calls (no caller waits for
+// one), but two queues' submits never run at once: on NVIDIA's Windows driver
+// a submission to the async compute queue made while the graphics queue's
 // thread was in its own submit or present hung the GPU now and then (a TDR,
 // no fault reported): the planet's boot, its rivers' background job beside
 // presented frames, lost the device in 4 of 6 windowed launches, 0 of 6 with
-// the calls taken in turn.
+// the calls taken in turn. On non-Windows platforms vkQueuePresentKHR stays
+// outside this mutex so vsync/compositor present stalls do not block async
+// compute or upload submissions.
 std::mutex gDriverCallsMutex;
 
 void registerQueue(VkSemaphore timeline, VulkanQueue* queue) {
@@ -321,7 +323,9 @@ void VulkanQueue::run() {
 
 bool VulkanQueue::execute(Op& op) {
     if (op.kind == Op::Kind::Present) {
+#if defined(_WIN32)
         std::lock_guard<std::mutex> driver(gDriverCallsMutex);
+#endif
         VkPresentInfoKHR info{};
         info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
         info.waitSemaphoreCount = static_cast<uint32_t>(op.presentWaits.size());

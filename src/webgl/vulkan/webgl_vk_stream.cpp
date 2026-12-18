@@ -80,7 +80,10 @@ VkCommandBuffer WebGLVkStream::commands() {
     VkCommandBufferBeginInfo begin{};
     begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(cmd, &begin);
+    if (vkBeginCommandBuffer(cmd, &begin) != VK_SUCCESS) {
+        LOG_ERROR("WebGLVkStream: vkBeginCommandBuffer failed");
+        return VK_NULL_HANDLE;
+    }
     cmd_ = cmd;
     return cmd_;
 }
@@ -106,7 +109,10 @@ VkCommandBuffer WebGLVkStream::prePassCommands() {
     VkCommandBufferBeginInfo begin{};
     begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(cmd, &begin);
+    if (vkBeginCommandBuffer(cmd, &begin) != VK_SUCCESS) {
+        LOG_ERROR("WebGLVkStream: vkBeginCommandBuffer failed for pre-pass");
+        return VK_NULL_HANDLE;
+    }
     prePassCmd_ = cmd;
     return prePassCmd_;
 }
@@ -118,21 +124,31 @@ bool WebGLVkStream::submit() {
     if (prePassCmd_ != VK_NULL_HANDLE || cmd_ != VK_NULL_HANDLE) {
         render::QueueSubmit batch;
         if (prePassCmd_ != VK_NULL_HANDLE) {
-            vkEndCommandBuffer(prePassCmd_);
-            batch.commandBuffers.push_back(prePassCmd_);
+            if (vkEndCommandBuffer(prePassCmd_) != VK_SUCCESS) {
+                LOG_ERROR("WebGLVkStream: vkEndCommandBuffer failed for pre-pass");
+                ok = false;
+            } else {
+                batch.commandBuffers.push_back(prePassCmd_);
+            }
             prePassCmd_ = VK_NULL_HANDLE;
         }
         if (cmd_ != VK_NULL_HANDLE) {
-            vkEndCommandBuffer(cmd_);
-            batch.commandBuffers.push_back(cmd_);
+            if (vkEndCommandBuffer(cmd_) != VK_SUCCESS) {
+                LOG_ERROR("WebGLVkStream: vkEndCommandBuffer failed");
+                ok = false;
+            } else {
+                batch.commandBuffers.push_back(cmd_);
+            }
             cmd_ = VK_NULL_HANDLE;
         }
-        const uint64_t ticket = context_.queue().submit(batch);
-        if (ticket == 0) {
-            LOG_ERROR("WebGLVkStream: submitting recorded commands failed");
-            ok = false;
-        } else {
-            lastTicket_ = ticket;
+        if (ok && !batch.commandBuffers.empty()) {
+            const uint64_t ticket = context_.queue().submit(batch);
+            if (ticket == 0) {
+                LOG_ERROR("WebGLVkStream: submitting recorded commands failed");
+                ok = false;
+            } else {
+                lastTicket_ = ticket;
+            }
         }
     }
     // A segment with nothing allocated and nothing to release stays open: it
@@ -271,9 +287,14 @@ VkDescriptorSet WebGLVkStream::allocDescriptorSet(VkDescriptorSetLayout layout) 
         }
         info.descriptorPool = segment.descriptorPools[segment.activeDescriptorPool];
         VkDescriptorSet set = VK_NULL_HANDLE;
-        if (vkAllocateDescriptorSets(context_.device(), &info, &set) == VK_SUCCESS) {
+        const VkResult res = vkAllocateDescriptorSets(context_.device(), &info, &set);
+        if (res == VK_SUCCESS) {
             ++segment.descriptorSets;
             return set;
+        }
+        if (res != VK_ERROR_OUT_OF_POOL_MEMORY && res != VK_ERROR_FRAGMENTED_POOL) {
+            LOG_ERROR("WebGLVkStream: vkAllocateDescriptorSets failed (%d)", static_cast<int>(res));
+            return VK_NULL_HANDLE;
         }
         ++segment.activeDescriptorPool;
     }

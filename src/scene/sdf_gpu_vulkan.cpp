@@ -64,8 +64,10 @@ render::VulkanCompute* engineCompute() {
 // Compiled pipelines, for the compute they were made on (a different one
 // drops them all). Main thread, as VulkanCompute is.
 struct PipelineCache {
+    static constexpr size_t kMaxCachedPipelines = 128;
     render::VulkanCompute* compute = nullptr;
     std::unordered_map<uint64_t, std::shared_ptr<render::ComputePipeline>> pipelines;
+    std::vector<uint64_t> insertionOrder;
     std::shared_ptr<render::ComputeBuffer> gridOutBuf;
     std::shared_ptr<render::ComputeBuffer> rayInBuf;
     std::shared_ptr<render::ComputeBuffer> rayOutBuf;
@@ -93,6 +95,7 @@ std::shared_ptr<render::ComputePipeline> cachedPipeline(
     PipelineCache& cache = pipelineCache();
     if (cache.compute != &compute) {
         cache.pipelines.clear();
+        cache.insertionOrder.clear();
         cache.gridOutBuf.reset();
         cache.rayInBuf.reset();
         cache.rayOutBuf.reset();
@@ -108,7 +111,15 @@ std::shared_ptr<render::ComputePipeline> cachedPipeline(
     desc.pushConstantBytes = pushBytes;
     desc.localSize[0] = localSizeX;
     auto pipeline = compute.createPipeline(desc);
-    if (pipeline) cache.pipelines[key] = pipeline;
+    if (pipeline) {
+        if (cache.pipelines.size() >= PipelineCache::kMaxCachedPipelines && !cache.insertionOrder.empty()) {
+            const uint64_t oldest = cache.insertionOrder.front();
+            cache.insertionOrder.erase(cache.insertionOrder.begin());
+            cache.pipelines.erase(oldest);
+        }
+        cache.pipelines[key] = pipeline;
+        cache.insertionOrder.push_back(key);
+    }
     return pipeline;
 }
 
@@ -129,6 +140,7 @@ uint32_t SdfGpuTracer::cachedVulkanPipelineCount() {
 void SdfGpuTracer::releasePipelines() {
     PipelineCache& cache = pipelineCache();
     cache.pipelines.clear();
+    cache.insertionOrder.clear();
     cache.gridOutBuf.reset();
     cache.rayInBuf.reset();
     cache.rayOutBuf.reset();

@@ -127,13 +127,21 @@ VKAPI_ATTR VkResult VKAPI_CALL routedDeviceWaitIdle(VkDevice device) {
 // with a lane-divergent index wrong: whole waves take a neighbouring
 // interval's scale and bias, so the ramp extrapolates past its stops in
 // blocky, hue-shifted squares wherever a wave straddles a stop. The same read
-// from a uniform buffer is correct, so Skia is told the device has no push
-// constant space and puts every uniform in its uniform buffer: one path on
-// every driver, at the cost of a descriptor bind per program change.
+// from a uniform buffer is correct, so on RADV Skia is told the device has no
+// push constant space and puts uniforms in its uniform buffer; other drivers
+// keep their push constants.
 VKAPI_ATTR void VKAPI_CALL skiaPhysicalDeviceProperties(VkPhysicalDevice physicalDevice,
                                                         VkPhysicalDeviceProperties* properties) {
     vkGetPhysicalDeviceProperties(physicalDevice, properties);
-    properties->limits.maxPushConstantsSize = 0;
+    if (properties && properties->apiVersion >= VK_API_VERSION_1_2) {
+        VkPhysicalDeviceDriverProperties driverProps{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+        VkPhysicalDeviceProperties2 props2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        props2.pNext = &driverProps;
+        vkGetPhysicalDeviceProperties2(physicalDevice, &props2);
+        if (driverProps.driverID == VK_DRIVER_ID_MESA_RADV) {
+            properties->limits.maxPushConstantsSize = 0;
+        }
+    }
 }
 
 PFN_vkVoidFunction skiaGetProc(const char* name, VkInstance instance, VkDevice device) {

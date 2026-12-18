@@ -219,6 +219,14 @@ bool VulkanPresenter::ensureReadbackBuffer(VkDeviceSize size) {
             readbackSize_ = b.size;
             return true;
         }
+        // Drop undersized spares when growing so resizing does not accumulate dead staging buffers.
+        VulkanContext* ctx = &context_;
+        for (const auto& dead : spareReadbacks_) {
+            VkBuffer buf = dead.buffer;
+            uint64_t id = dead.allocId;
+            context_.frames().defer([ctx, buf, id]() { ctx->destroyBuffer(buf, id); });
+        }
+        spareReadbacks_.clear();
     }
     if (readbackBuffer_ != VK_NULL_HANDLE) {
         VulkanContext* ctx = &context_;
@@ -283,6 +291,18 @@ bool VulkanPresenter::presentToKms(const PresentFrame& frame) {
 // submission; they are made readable here (moved to SHADER_READ_ONLY when
 // their producer left them in another layout) and handed back in the layout
 // they came in, whatever happens in between.
+static bool isFirstImageBase(const PresentFrame& frame, bool targetPq) {
+    if (frame.below || frame.images.empty()) return false;
+    const bool clearIsTransparent = frame.clearColor[0] == 0.0f && frame.clearColor[1] == 0.0f &&
+                                    frame.clearColor[2] == 0.0f && frame.clearColor[3] == 0.0f;
+    if (!clearIsTransparent) return false;
+    const PresentImage& first = frame.images.front();
+    return first && !first.clipped && first.alpha == 1.0f && first.pq == targetPq &&
+           first.dstX == 0.0f && first.dstY == 0.0f &&
+           first.dstW == static_cast<float>(first.width) &&
+           first.dstH == static_cast<float>(first.height);
+}
+
 bool VulkanPresenter::recordFrame(VkCommandBuffer cmd, const PresentFrame& frame, const Target& target,
                                   VkPipelineStageFlags acquireStages, VkImageLayout& targetLayout) {
     ImageBarrier toDst;
@@ -299,13 +319,7 @@ bool VulkanPresenter::recordFrame(VkCommandBuffer cmd, const PresentFrame& frame
     // being sampled elsewhere in frame.images: if so, skip the intermediate
     // SHADER_READ_ONLY_OPTIMAL round-trip and transition directly to TRANSFER_SRC.
     const PresentImage* first = frame.images.empty() ? nullptr : &frame.images.front();
-    const bool clearIsTransparent = frame.clearColor[0] == 0.0f && frame.clearColor[1] == 0.0f &&
-                                    frame.clearColor[2] == 0.0f && frame.clearColor[3] == 0.0f;
-    const bool imageIsBase = !frame.below && clearIsTransparent && first && *first && !first->clipped &&
-                             first->alpha == 1.0f &&
-                             first->pq == target.pq && first->dstX == 0.0f && first->dstY == 0.0f &&
-                             first->dstW == static_cast<float>(first->width) &&
-                             first->dstH == static_cast<float>(first->height);
+    const bool imageIsBase = isFirstImageBase(frame, target.pq);
     bool baseOnlyBlit = imageIsBase;
     if (baseOnlyBlit) {
         for (size_t i = 1; i < frame.images.size(); ++i) {
@@ -367,15 +381,9 @@ bool VulkanPresenter::recordLayers(VkCommandBuffer cmd, const PresentFrame& fram
     // in when it lands 1:1 at the top-left uncut — a copy only equals
     // blending it when what it would blend over is transparent.
     const PresentImage* first = frame.images.empty() ? nullptr : &frame.images.front();
-    const bool clearIsTransparent = frame.clearColor[0] == 0.0f && frame.clearColor[1] == 0.0f &&
-                                    frame.clearColor[2] == 0.0f && frame.clearColor[3] == 0.0f;
     // (A copy carries no transfer: an image is a base only in the target's
     // own, and on a PQ target the layer below is blended, carried to PQ.)
-    const bool imageIsBase = !frame.below && clearIsTransparent && first && *first && !first->clipped &&
-                             first->alpha == 1.0f &&
-                             first->pq == target.pq && first->dstX == 0.0f && first->dstY == 0.0f &&
-                             first->dstW == static_cast<float>(first->width) &&
-                             first->dstH == static_cast<float>(first->height);
+    const bool imageIsBase = isFirstImageBase(frame, target.pq);
     const bool belowCopied = frame.below && !target.pq;
     const uint32_t baseW = belowCopied ? frame.below.width : imageIsBase ? first->width : 0;
     const uint32_t baseH = belowCopied ? frame.below.height : imageIsBase ? first->height : 0;
@@ -851,6 +859,17 @@ bool VulkanPresenter::takeHeldReadback(uint64_t id, std::vector<uint8_t>& outPix
     heldReadbacks_.erase(it);
     const bool done = context_.queue().wait(held.ticket);
     if (format) *format = held.format;
+    constexpr size_t kMaxSpareReadbacks = 4;
+    auto recycleReadback = [&](const ReadbackBuffer& b) {
+        if (spareReadbacks_.size() < kMaxSpareReadbacks) {
+            spareReadbacks_.push_back(b);
+        } else {
+            VulkanContext* ctx = &context_;
+            const VkBuffer buf = b.buffer;
+            const uint64_t alloc = b.allocId;
+            context_.frames().defer([ctx, buf, alloc]() { ctx->destroyBuffer(buf, alloc); });
+        }
+    };
     if (done && held.format != ReadbackFormat::Rgba) {
         // (The caller's vector keeps its capacity: no page faults a frame.)
         // NV12 is 1.5 bytes a pixel, P010 3.
@@ -860,14 +879,14 @@ bool VulkanPresenter::takeHeldReadback(uint64_t id, std::vector<uint8_t>& outPix
         std::memcpy(outPixels.data(), held.buf.mapped, bytes);
         outWidth = held.w;
         outHeight = held.h;
-        spareReadbacks_.push_back(held.buf);
+        recycleReadback(held.buf);
     } else if (done) {
         const size_t rowBytes = static_cast<size_t>(held.w) * 4;
         outPixels.resize(rowBytes * held.h);
         copyPixels32(outPixels.data(), rowBytes, held.buf.mapped, rowBytes, held.w, held.h, held.bgra);
         outWidth = held.w;
         outHeight = held.h;
-        spareReadbacks_.push_back(held.buf);
+        recycleReadback(held.buf);
     } else {
         // (Not known to be finished with: retired once the frame ring is.)
         VulkanContext* ctx = &context_;

@@ -181,7 +181,15 @@ void noteDeviceQueue(VkDevice device, render::VulkanQueue* queue) {
 void noteSpirv(std::shared_ptr<ShaderRecipe> recipe) {
     if (t_compilingB || !recipe || recipe->words.empty()) return;
     std::lock_guard<std::recursive_mutex> g(lock());
-    recipes()[hashWords(recipe->words.data(), recipe->words.size())] = std::move(recipe);
+    auto& map = recipes();
+    constexpr size_t kMaxRecipes = 512;
+    if (map.size() >= kMaxRecipes) {
+        for (auto it = map.begin(); it != map.end(); ) {
+            if (it->second.use_count() == 1) it = map.erase(it);
+            else ++it;
+        }
+    }
+    map[hashWords(recipe->words.data(), recipe->words.size())] = std::move(recipe);
 }
 
 bool compilingSetB() { return t_compilingB; }
