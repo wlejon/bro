@@ -10,6 +10,7 @@
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_gc.h"
 #include "bronze_host/host_worker_internal.h"
+#include "bronze_host/host_runtime_bridge.h"
 #include "dom/document.h"
 #include "engine/app_exe.h"
 #include "engine/app_runtime.h"
@@ -748,7 +749,11 @@ bool loadAheadAotUnit(engine::Engine& engine, const std::string& execCode, bronz
     return true;
 }
 
-void beginAotUnitRuns() { s_runOrdinals.clear(); }
+void beginAotUnitRuns() {
+    // Ensure static embedders do not dead-strip host_runtime_bridge.cpp.
+    (void)&registerHostRuntimeBridge;
+    s_runOrdinals.clear();
+}
 
 std::optional<bronze::eval::LoadedModule> takeAotUnit(engine::Engine& engine, const std::string& execCode,
                                                       bronze::eval::EvalOptions& opts, bool pageUnit) {

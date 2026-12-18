@@ -21,7 +21,6 @@
 #include "platform/dialogs.h"
 #include "platform/keys.h"
 #include "platform/window.h"
-#include "bronze_host/host_anchor_download.h"
 #include "util/string_utils.h"
 
 #include <algorithm>

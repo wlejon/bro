@@ -8,11 +8,7 @@
 #include "engine/capabilities.h"
 #include "engine/control.h"
 
-#include "bronze_host/bronze_host.h"
-#include "bronze_host/eval.h"
-#include "bronze_host/host_gc.h"
-#include "bronze_host/host_headless.h"
-#include "bronze_host/host_script_log.h"
+#include "engine/host_runtime_bridge.h"
 #include "render/vulkan_debug.h"
 #include "platform/desktop_notifications.h"
 #include "platform/desktop_platform.h"
@@ -261,9 +257,9 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         }
     }
 
-    bro::bronze_host::setScriptArgs(scriptArgs);
-    bro::bronze_host::setScriptLogPath(scriptLogPath);
-    bro::bronze_host::clearTestFailure();
+    hostRuntimeBridge().setScriptArgs(scriptArgs);
+    hostRuntimeBridge().setScriptLogPath(scriptLogPath);
+    hostRuntimeBridge().clearTestFailure();
 
     int exitCode = 0;
 
@@ -376,7 +372,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         // running them (bronze_host/app_aot.h). Nothing else is to happen in
         // this realm, so the run ends here, with the build's verdict.
         if (!aotBuildDir.empty()) {
-            const int status = (bro::bronze_host::hasTestFailure() || engine->hasTestFailure()) ? 1 : 0;
+            const int status = (hostRuntimeBridge().hasTestFailure() || engine->hasTestFailure()) ? 1 : 0;
             engine.reset();
             if (hooks.beforeExit) hooks.beforeExit();
             fflush(stdout);
@@ -402,9 +398,9 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         // before the script, so its first parallel collection does not
         // create them in its pause. A page without scripts has no realm
         // yet; then they start once the script's is installed, below.
-        bro::bronze_host::hostStartGcHelpers();
+        hostRuntimeBridge().hostStartGcHelpers();
 
-        if (bro::bronze_host::hasTestFailure() || engine->hasTestFailure()) {
+        if (hostRuntimeBridge().hasTestFailure() || engine->hasTestFailure()) {
             exitCode = 1;
         }
 
@@ -420,8 +416,8 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
             // stdout; a throw or rejection prints its stack on stderr.
             // A page without scripts has no realm yet, and the eval command
             // registers with it.
-            if (!bro::bronze_host::isWebHostGlobalsInstalled()) {
-                bro::bronze_host::installWebHostGlobals(*engine);
+            if (!hostRuntimeBridge().isWebHostGlobalsInstalled()) {
+                hostRuntimeBridge().installWebHostGlobals(*engine);
             }
             struct EvalState {
                 bool done = false;
@@ -448,21 +444,21 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
             } else if (evalState->payload != "undefined") {
                 std::cout << evalState->payload << std::endl;
             }
-            if (bro::bronze_host::hasTestFailure() || engine->hasTestFailure()) {
+            if (hostRuntimeBridge().hasTestFailure() || engine->hasTestFailure()) {
                 exitCode = 1;
             }
         }
 
         if (!scriptPath.empty()) {
-            if (!bro::bronze_host::isWebHostGlobalsInstalled()) {
-                bro::bronze_host::installWebHostGlobals(*engine);
+            if (!hostRuntimeBridge().isWebHostGlobalsInstalled()) {
+                hostRuntimeBridge().installWebHostGlobals(*engine);
             }
-            bro::bronze_host::hostStartGcHelpers();
+            hostRuntimeBridge().hostStartGcHelpers();
             engine->setDriverScriptRunning(true);
-            bool ok = bro::bronze_host::evalScriptFile(*engine, scriptPath);
+            bool ok = hostRuntimeBridge().evalScriptFile(*engine, scriptPath);
             engine->setDriverScriptRunning(false);
             drainAppReloads();
-            if (!ok || bro::bronze_host::hasTestFailure() || engine->hasTestFailure()) {
+            if (!ok || hostRuntimeBridge().hasTestFailure() || engine->hasTestFailure()) {
                 exitCode = 1;
             }
         }
@@ -470,7 +466,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         engine.reset();
 
         // A skipped run that did not also fail is neither a pass nor a fail.
-        if (exitCode == 0 && bro::bronze_host::wasTestSkipped()) exitCode = 77;
+        if (exitCode == 0 && hostRuntimeBridge().wasTestSkipped()) exitCode = 77;
     } catch (const std::exception& e) {
         LOG_ERROR("Fatal: %s", e.what());
         exitCode = 1;

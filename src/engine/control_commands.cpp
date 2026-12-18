@@ -4,7 +4,7 @@
 // control_input.cpp, recording in control_record.cpp; the commands that need
 // the JS realm (eval, dom, inspect) are bronze_host's (host_control.cpp).
 
-#include "bronze_host/bronze_host.h"
+#include "engine/host_runtime_bridge.h"
 #include "engine/control.h"
 #include "engine/control_helpers.h"
 #include "engine/engine.h"
@@ -463,7 +463,7 @@ void cmdWaitIdle(ControlServer& s, const ControlCallPtr& call) {
         }
         if (settleMs > 0 && !e.clock().paused()) {
             const double scale = e.clock().effectiveScale();
-            const double dueIn = scale > 0 ? bronze_host::hostTimerDueInMs() / scale : 0;
+            const double dueIn = scale > 0 ? hostRuntimeBridge().hostTimerDueInMs() / scale : 0;
             if (elapsed + dueIn <= settleMs) *quiet = 0;  // script work still to come
         }
         if (*quiet >= quietFrames) {

@@ -4,7 +4,7 @@
 #include "engine/sub_document.h"
 #include "engine/iframe.h"
 
-#include "bronze_host/bronze_host.h"
+#include "engine/host_runtime_bridge.h"
 
 #include "engine/default_styles.h"
 #include "engine/app_loader.h"
@@ -208,7 +208,7 @@ void buildSubDocDocument(SubDocRef d, const SubDocSource& src, const std::string
 
 void runSubDocScripts(SubDocRef d, const SubDocSource& src, Engine* engine, bool isChild) {
     if (!engine || !d.document) return;
-    bro::bronze_host::runHostSubDocScripts(*engine, d.document.get(),
+    hostRuntimeBridge().runHostSubDocScripts(*engine, d.document.get(),
                                            src.manifest.scripts,
                                            src.appDir, src.manifest.basePath,
                                            isChild);
@@ -398,11 +398,7 @@ std::vector<uint8_t> captureSubDoc(SubDocRef d, render::SkiaRenderer* skia,
 void teardownSubDoc(SubDocRef d) {
     if (d.document) {
         dom::Document* doc = d.document.get();
-        bro::bronze_host::clearHostTimersForDocument(doc);
-        bro::bronze_host::clearHostAnimationFramesForDocument(doc);
-        bro::bronze_host::clearHostElementsForDocument(doc);
-        bro::bronze_host::destroyCompartmentForDocument(doc);
-        bro::bronze_host::clearHostDocument(doc);
+        hostRuntimeBridge().teardownSubDocument(doc);
     }
     d.animations.clear();  // their records name its elements
     d.document.reset();

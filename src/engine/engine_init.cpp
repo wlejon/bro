@@ -61,11 +61,7 @@
 #include "render/kernel_shader.h"
 #include "render/system_font_mgr.h"
 
-#include "bronze_host/app_aot.h"
-#include "bronze_host/eval.h"
-#include "bronze_host/eval_jit.h"
-#include "bronze_host/host_permissions.h"
-#include "bronze_host/script_pump.h"
+#include "engine/host_runtime_bridge.h"
 #include "engine/source_watcher.h"
 #include "engine/splash_status.h"
 #include "engine/touch_input.h"
@@ -211,6 +207,7 @@ Engine::Engine(const EngineConfig& config)
 }
 
 void Engine::construct(const EngineConfig& config) {
+    if (config.hostBridge) setHostRuntimeBridge(config.hostBridge);
     overlayMgr_ = std::make_unique<OverlayManager>();
     titleTooltip_ = std::make_unique<TitleTooltip>();
     editUndo_ = std::make_unique<DomUndoHistories>();
@@ -567,7 +564,7 @@ void Engine::construct(const EngineConfig& config) {
     util::startPumpWatch();
     util::bootMark("window");
     util::notePagePump();
-    if (displayMode_ != DisplayMode::Server) bronze_host::startScriptPumpWatchdog();
+    if (displayMode_ != DisplayMode::Server) hostRuntimeBridge().startScriptPumpWatchdog();
     // A window whose page thread stops for good is reported and ended.
     if (displayMode_ == DisplayMode::Windowed || displayMode_ == DisplayMode::Drm)
         startHangWatchdog([this] { return vulkanContext_.get(); });

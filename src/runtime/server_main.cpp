@@ -9,6 +9,7 @@
 #include "bronze_host/app_aot.h"
 #include "bronze_host/eval.h"
 #include "bronze_host/host_headless.h"
+#include "bronze_host/host_runtime_bridge.h"
 #include "bronze_host/host_script_log.h"
 #include "util/exe_dir.h"
 #include "util/interrupt.h"
@@ -25,6 +26,7 @@
 
 int bro::runtime::runServerMain(int argc, char* argv[]) {
     bro::util::installSignalHandler();
+    bro::bronze_host::registerHostRuntimeBridge();
 
     bool showHelp = false;
     for (int i = 1; i < argc; ++i) {

@@ -9,6 +9,7 @@
 #include "dom/element.h"
 #include "dom/event.h"
 #include "bronze_host/host_profile.h"
+#include "bronze_host/host_runtime_bridge.h"
 #include "bronze_host/host_storage.h"
 #include "util/crash_handler.h"
 #include "embed/embed_profiler.h"
@@ -20,6 +21,7 @@ int bro::runtime::runHeadlessMain(int argc, char* argv[]) {
     // that renders for an hour and then segfaults used to discard every line
     // it had written along with the reason it died.
     bro::util::installCrashHandler("bro-headless");
+    bro::bronze_host::registerHostRuntimeBridge();
 
     bro::engine::HeadlessHooks hooks;
     hooks.beforeExit = [] {

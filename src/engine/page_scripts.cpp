@@ -4,7 +4,7 @@
 
 #include "engine/engine.h"
 #include "engine/app_loader.h"
-#include "bronze_host/eval.h"
+#include "engine/host_runtime_bridge.h"
 
 #include <algorithm>
 #include <optional>
@@ -34,7 +34,7 @@ std::vector<std::string> Engine::classicScriptTexts() const {
 }
 
 // The page's classic scripts as one unit, compiled as classic scripts
-// (bronze_host::ScriptGoal::ClassicScripts): each script's top-level var and
+// (ScriptGoal::ClassicScripts): each script's top-level var and
 // function declarations become the global object's as that script starts,
 // and let, const and class are the unit's, shared as the web's global lexical
 // scope shares them. Each script is entered by a marker statement
@@ -54,19 +54,19 @@ std::string Engine::combineClassicScripts(const std::vector<std::string>& texts,
         return ordinal < classicScriptFetch_.size() ? classicScriptFetch_[ordinal] : kScriptInline;
     };
     auto loaded = [&](size_t ordinal) {
-        return fetch(ordinal) == kScriptFetched ? bronze_host::classicScriptEventCall("load") : std::string();
+        return fetch(ordinal) == kScriptFetched ? hostRuntimeBridge().classicScriptEventCall("load") : std::string();
     };
     std::string combined;
     for (size_t i = 0; i < texts.size(); ++i) {
         combined += i == 0 ? std::string() : "\n;" + loaded(first + i - 1);
-        combined += bronze_host::classicScriptMarker(first + i);
+        combined += hostRuntimeBridge().classicScriptMarker(first + i);
         if (i > 0) combined += "\n";
-        if (fetch(first + i) == kScriptFailed) combined += bronze_host::classicScriptEventCall("error");
+        if (fetch(first + i) == kScriptFailed) combined += hostRuntimeBridge().classicScriptEventCall("error");
         combined += texts[i];
     }
     if (!texts.empty()) {
         combined += "\n;" + loaded(first + texts.size() - 1) +
-                    bronze_host::classicScriptMarker(first + texts.size()) + "\n";
+                    hostRuntimeBridge().classicScriptMarker(first + texts.size()) + "\n";
     }
     return combined;
 }
@@ -78,14 +78,14 @@ std::string Engine::combineClassicScripts(const std::vector<std::string>& texts,
 // lost.
 void Engine::runClassicScripts(const std::vector<std::string>& texts, const std::string& code,
                                const std::string& name, size_t first) {
-    if (first == 0) bronze_host::snapshotClassicScripts();
-    bronze_host::clearClassicScriptMarker();
-    if (bronze_host::evalAppScript(*this, code, name, false, bronze_host::ScriptGoal::ClassicScripts)) {
-        bronze_host::takeClassicScriptMarker();
+    if (first == 0) hostRuntimeBridge().snapshotClassicScripts();
+    hostRuntimeBridge().clearClassicScriptMarker();
+    if (hostRuntimeBridge().evalAppScript(*this, code, name, false, ScriptGoal::ClassicScripts)) {
+        hostRuntimeBridge().takeClassicScriptMarker();
         return;
     }
     setTestFailure(true);
-    const int marked = bronze_host::takeClassicScriptMarker();
+    const int marked = hostRuntimeBridge().takeClassicScriptMarker();
     const int reached = marked < 0 ? -1 : marked - static_cast<int>(first);
     if (reached >= static_cast<int>(texts.size())) return;  // ran to its end
     if (reached < 0) {
@@ -101,7 +101,7 @@ void Engine::runClassicScripts(const std::vector<std::string>& texts, const std:
     const size_t restFirst = first + static_cast<size_t>(reached) + 1;
     // Blank lines first, so the rest's scripts keep the lines they have in
     // this unit and an error names the same line either way.
-    const size_t marker = code.find(bronze_host::classicScriptMarker(restFirst));
+    const size_t marker = code.find(hostRuntimeBridge().classicScriptMarker(restFirst));
     const size_t lines = marker == std::string::npos
         ? 0 : static_cast<size_t>(std::count(code.begin(), code.begin() + static_cast<std::ptrdiff_t>(marker), '\n')) + 1;
     runClassicScripts(rest, std::string(lines, '\n') + combineClassicScripts(rest, restFirst), name, restFirst);

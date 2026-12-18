@@ -12,8 +12,7 @@
 #include "webgl/webgl2_context.h"
 #include "platform/window.h"
 #include "util/time.h"
-#include "bronze_host/host_gc.h"
-#include "bronze_host/host_window_open.h"
+#include "engine/host_runtime_bridge.h"
 #include "engine/engine_drm.h"
 #include "render/software_cursor.h"
 #include "render/vulkan_presenter.h"
@@ -186,7 +185,7 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
 
             iframes_->processPendingReloads();
             windowHosts_->processPending();
-            bro::bronze_host::drainHostWindowMessages();
+            hostRuntimeBridge().drainHostWindowMessages();
 
             iframes_->syncIfNeeded();
             recordIframeLayers();
@@ -327,7 +326,7 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
     // in the time left before the next frame, rather than inside one.
     {
         const double tGc = util::currentTimeMs();
-        rec.gcWork = static_cast<uint8_t>(bronze_host::hostCollectBetweenFrames());
+        rec.gcWork = static_cast<uint8_t>(hostRuntimeBridge().hostCollectBetweenFrames());
         rec.gcMs = util::currentTimeMs() - tGc;
     }
 

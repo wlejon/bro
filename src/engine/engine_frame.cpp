@@ -27,8 +27,7 @@
 #include "platform/desktop_platform.h"
 #include "platform/event_loop.h"
 #include "platform/window.h"
-#include "bronze_host/bronze_host.h"
-#include "bronze_host/native_window.h"
+#include "engine/host_runtime_bridge.h"
 #include "render/skia_backend.h"
 #include "render/skia_gpu.h"
 
@@ -65,7 +64,7 @@ void Engine::run() {
 
     if (displayMode_ == DisplayMode::Server) {
         running_ = true;
-        util::setMainLoopWaker(&bronze_host::wakeHostServerWait);
+        util::setMainLoopWaker(&wakeHostServerWaitTrampoline);
         if (serverTickRateExplicit_) {
             LOG_INFO("[server] Running at %.0f ticks/sec", serverTickRate_);
         } else {
@@ -100,19 +99,19 @@ void Engine::run() {
                 if (!clock_.paused()) {
                     const double scale = clock_.effectiveScale();
                     if (scale > 0.0) {
-                        const double timerWaitMs = bronze_host::hostTimerDueInMs() / scale;
+                        const double timerWaitMs = hostRuntimeBridge().hostTimerDueInMs() / scale;
                         waitMs = std::min(waitMs, timerWaitMs);
-                        if (timerWaitMs > 0.0 && bronze_host::hostFrameDueInMs() <= 0.0) {
+                        if (timerWaitMs > 0.0 && hostRuntimeBridge().hostFrameDueInMs() <= 0.0) {
                             const double rafWaitMs = std::max(0.0, (1000.0 / serverTickRate_) - elapsed);
                             waitMs = std::min(waitMs, rafWaitMs);
                         }
                     }
                 }
-                if (bronze_host::brokitHasWorkInFlight()) {
+                if (hostRuntimeBridge().brokitHasWorkInFlight()) {
                     waitMs = std::min(waitMs, 5.0);
                 }
                 if (waitMs > 0.0) {
-                    bronze_host::waitHostServerEvents(waitMs);
+                    hostRuntimeBridge().waitHostServerEvents(waitMs);
                 }
             }
         }
@@ -723,7 +722,7 @@ void Engine::dispatchWindowFocusChange(bool focused) {
         evt.setIsTrusted(true);
         dispatchEvent(document_->documentElement(), evt);
     }
-    bronze_host::dispatchWindowFocus(focused);
+    hostRuntimeBridge().dispatchWindowFocus(focused);
 }
 
 } // namespace bro::engine

@@ -4,10 +4,7 @@
 #include "engine/replaced_elements.h"
 
 #include "a11y/a11y_bridge.h"
-#include "bronze_host/app_aot.h"
-#include "bronze_host/eval.h"
-#include "bronze_host/eval_jit.h"
-#include "bronze_host/host_permissions.h"
+#include "engine/host_runtime_bridge.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/event.h"
@@ -171,9 +168,9 @@ void Engine::initAppRealm() {
         if (!aotBuildDir_.empty()) {
             // `bro-headless --aot-build`: this realm is the one the units are
             // compiled against, and none of them runs.
-            if (!bro::bronze_host::buildAppAot(*this, units, aotBuildDir_)) setTestFailure(true);
+            if (!hostRuntimeBridge().buildAppAot(*this, units, aotBuildDir_)) setTestFailure(true);
         } else {
-            bro::bronze_host::beginAotUnitRuns();
+            hostRuntimeBridge().beginAotUnitRuns();
             // The classic scripts run while the document is loading; parsing
             // is then over (readiness "interactive"), and the module scripts,
             // deferred on the web, run before DOMContentLoaded.
@@ -183,8 +180,8 @@ void Engine::initAppRealm() {
                     continue;
                 }
                 if (document_) dom::advanceDocumentReadiness(document_.get(), "interactive");
-                if (!bro::bronze_host::evalAppScript(*this, unit.code, unit.name, unit.moduleFile,
-                                                  bronze_host::ScriptGoal::Module)) {
+                if (!hostRuntimeBridge().evalAppScript(*this, unit.code, unit.name, unit.moduleFile,
+                                                  ScriptGoal::Module)) {
                     setTestFailure(true);
                 }
             }
@@ -192,7 +189,7 @@ void Engine::initAppRealm() {
     }
 
     // A compile begun at launch that no run took (nothing should be left).
-    bronze_host::discardAppScriptCompile();
+    hostRuntimeBridge().discardAppScriptCompile();
     fireLinkedSheetEvents();
 
     dispatchDocumentReadyEvents();
@@ -207,7 +204,7 @@ void Engine::beginPageCompile() {
     // The page's scripts are fetched here, before any realm installs the
     // access policy: install it now, so a script over http is asked of the
     // app's `net` like every later load rather than fetched unasked.
-    bronze_host::installAccessPolicy();
+    hostRuntimeBridge().installAccessPolicy();
     manifest_ = loadPageManifest();
     manifestFresh_ = true;
     util::setAssetPathContext(manifest_.basePath, &assetMounts_);
@@ -217,8 +214,8 @@ void Engine::beginPageCompile() {
     if (!aotBuildDir_.empty()) return;
     const std::vector<PageScriptUnit> units = pageScriptUnits();
     if (units.empty()) return;
-    bronze_host::startAppScriptCompile(*this, units[0].code, units[0].name, units[0].moduleFile,
-                                       bronze_host::pageUnitGoal(units[0].classicScripts));
+    hostRuntimeBridge().startAppScriptCompile(*this, units[0].code, units[0].name, units[0].moduleFile,
+                                       pageUnitGoal(units[0].classicScripts));
 }
 
 // A page that plays sound opens the audio device on its first <video> or

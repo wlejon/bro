@@ -24,7 +24,7 @@
 #include "engine/engine.h"
 #include "engine/config_loader.h"
 #include "engine/sub_document.h"
-#include "bronze_host/host_window_open.h"
+#include "engine/host_runtime_bridge.h"
 
 #include "dom/document.h"
 #include "dom/event.h"
@@ -154,7 +154,7 @@ void WindowHosts::processPending() {
         h->swapchain.reset();
         h->window.reset();
         hosts_.erase(hosts_.begin() + static_cast<ptrdiff_t>(i));
-        bro::bronze_host::windowHostNotifyClosed(id);
+        hostRuntimeBridge().windowHostNotifyClosed(id);
     }
 
     platform::Window* mainWindow = engine_.window();
@@ -247,7 +247,7 @@ void WindowHosts::processPending() {
             if (hosts_[i]->id == id) {
                 release(*hosts_[i]);
                 hosts_.erase(hosts_.begin() + static_cast<ptrdiff_t>(i));
-                bro::bronze_host::windowHostNotifyClosed(id);
+                hostRuntimeBridge().windowHostNotifyClosed(id);
                 break;
             }
         }
@@ -322,7 +322,7 @@ void WindowHosts::destroyAll() {
     for (auto& h : hosts_) {
         uint64_t id = h->id;
         release(*h);
-        bro::bronze_host::windowHostNotifyClosed(id);
+        hostRuntimeBridge().windowHostNotifyClosed(id);
     }
     rasterHosts_.clear();
     hosts_.clear();  // destroys each host's presenter, swapchain, then SDL window
@@ -521,7 +521,7 @@ void WindowHosts::createDoc(WindowHost& h, SubDocSource& source) {
              static_cast<unsigned long long>(h.id));
 
     h.loadFired = true;
-    bro::bronze_host::windowHostNotifyLoaded(h.id);
+    hostRuntimeBridge().windowHostNotifyLoaded(h.id);
 }
 
 void WindowHosts::teardownDoc(WindowHost& h) {
@@ -536,7 +536,7 @@ void WindowHosts::syncBox(WindowHost& h) {
     if (w == h.boxW && ht == h.boxH) return;
     h.boxW = w;
     h.boxH = ht;
-    bro::bronze_host::windowHostNotifyResized(h.id, w, ht);
+    hostRuntimeBridge().windowHostNotifyResized(h.id, w, ht);
     if (h.document) {
         h.document->setMediaViewport(static_cast<float>(w), static_cast<float>(ht));
         h.document->markDirty();

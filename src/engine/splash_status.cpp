@@ -8,7 +8,7 @@
 #include "engine/app_runtime.h"
 #include "engine/engine.h"
 
-#include "bronze_host/bronze_host.h"
+#include "engine/host_runtime_bridge.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "scene/vulkan/frame/scene_vk_target_format.h"
@@ -48,7 +48,7 @@ bool forNextLaunch(const std::string& line) { return line.rfind("building native
 
 std::vector<std::string> buildingLines(bool forSplash) {
     std::vector<std::string> lines;
-    bronze_host::buildingWork(lines);
+    hostRuntimeBridge().buildingWork(lines);
     if (forSplash) std::erase_if(lines, forNextLaunch);
     return lines;
 }
@@ -146,7 +146,7 @@ bool SplashStatus::framesFlowing() const {
 
 bool SplashStatus::backgroundWorkPending() {
     std::vector<std::string> lines;
-    bronze_host::buildingWork(lines);
+    hostRuntimeBridge().buildingWork(lines);
     return !lines.empty();
 }
 
@@ -241,7 +241,7 @@ void SplashStatus::tickSplash(double nowMs) {
         // frame forever, and a pending frame callback keeps the window from
         // ever idling.
         if (splash && splash->document)
-            bronze_host::clearHostAnimationFramesForDocument(splash->document.get());
+            hostRuntimeBridge().clearHostAnimationFramesForDocument(splash->document.get());
         return;
     }
     const double elapsed = nowMs - startMs_;
@@ -265,7 +265,7 @@ void SplashStatus::tickSplash(double nowMs) {
             }
             // An app's own splash page may run its own fade, and dismiss
             // itself through __bro.splash.dismiss() when it is done.
-            bronze_host::triggerSplashDismiss(splash->document.get());
+            hostRuntimeBridge().triggerSplashDismiss(splash->document.get());
         }
     }
     if (dismissTriggered_ && nowMs - dismissStartMs_ >= kDismissFadeMs) dismissSplash();

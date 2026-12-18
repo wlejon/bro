@@ -11,8 +11,7 @@
 #include "engine/navmesh_subsystem.h"
 #include "engine/scene_audio_sync.h"
 #include "engine/terminal_layers.h"
-#include "bronze_host/eval.h"
-#include "bronze_host/host_window_open.h"
+#include "engine/host_runtime_bridge.h"
 #include "audio_inference/audio_inference.h"
 
 #include "render/renderer.h"
@@ -143,7 +142,7 @@ void Engine::flush() {
 
     iframes_->processPendingReloads();
     windowHosts_->processPending();
-    bro::bronze_host::drainHostWindowMessages();
+    hostRuntimeBridge().drainHostWindowMessages();
 
     iframes_->syncIfNeeded();
 
@@ -332,7 +331,7 @@ void Engine::advanceTime(double ms) {
 }
 
 std::string Engine::eval(const std::string& code) {
-    bool ok = bro::bronze_host::evalScript(*this, code);
+    bool ok = hostRuntimeBridge().evalScript(*this, code);
     flush();
     if (!ok) {
         setTestFailure(true);

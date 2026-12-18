@@ -1,6 +1,6 @@
 #include "engine/element_activation.h"
 
-#include "bronze_host/host_anchor_download.h"
+#include "engine/host_runtime_bridge.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/event.h"
@@ -15,14 +15,6 @@
 #include <filesystem>
 #include <string>
 #include <vector>
-
-namespace bro::bronze_host {
-// element.focus()'s steps (declared in host_events.h, which is too heavy to
-// pull into the engine layer for one function).
-void hostFocusElement(dom::Element* el);
-// A link's activation: navigate to its href (host_location.cpp).
-void hostFollowHyperlink(dom::Element* anchor);
-}  // namespace bro::bronze_host
 
 namespace bro::engine {
 
@@ -177,7 +169,7 @@ void labelActivation(dom::Element* label, const dom::MouseEvent& click) {
     // Focused through element.focus()'s steps, so the engine knows (Space
     // toggles a checkbox afterwards), as a browser's label does for a real
     // click and for label.click() alike.
-    bronze_host::hostFocusElement(control);
+    hostRuntimeBridge().hostFocusElement(control);
     dom::MouseEvent forwarded("click");
     forwarded.setClientX(click.clientX()); forwarded.setClientY(click.clientY());
     forwarded.setScreenX(click.screenX()); forwarded.setScreenY(click.screenY());
@@ -218,8 +210,8 @@ void runActivationBehavior(dom::Element* el, const dom::MouseEvent& click) {
         // <a download>: save the link's bytes. Building a Blob, minting an
         // object URL and calling link.click() is how every "Export" button on
         // the web works.
-        if (bronze_host::runAnchorDownload(el)) return;
-        bronze_host::hostFollowHyperlink(el);
+        if (hostRuntimeBridge().runAnchorDownload(el)) return;
+        hostRuntimeBridge().hostFollowHyperlink(el);
         return;
     }
     if (tagIs(el, "label", "LABEL")) {

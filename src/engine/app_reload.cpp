@@ -20,13 +20,7 @@
 #include "util/log.h"
 #include "util/time.h"
 
-#include "bronze_host/bronze_host.h"
-#include "bronze_host/app_aot.h"
-#include "bronze_host/eval_jit.h"
-#include "bronze_host/host_gc.h"
-#include "bronze_host/host_headless.h"
-#include "bronze_host/host_js_modules.h"
-#include "embed/embed.h"
+#include "engine/host_runtime_bridge.h"
 #include <brocompositor/api.h>
 #include "a11y/a11y_bridge.h"
 
@@ -81,11 +75,7 @@ int envSwitch(const char* name, const char* onValue, const char* offValue) {
 } // namespace
 
 void Engine::unloadAppModules() {
-    for (uint64_t handle : appModuleHandles_) {
-        if (handle != 0) bronze::embed::unloadModule(handle);
-    }
-    appModuleHandles_.clear();
-    bronze_host::clearAllReloadedModules();
+    hostRuntimeBridge().unloadAppModules(appModuleHandles_);
 }
 
 void Engine::requestAppReload() {
@@ -191,7 +181,7 @@ void Engine::firePageHide() {
     dom::Event hide("pagehide", /*bubbles=*/false, /*cancelable=*/false);
     hide.setIsTrusted(true);
     dom::dispatchWindowEvent(document_.get(), hide);
-    if (bronze::embed::microtasksPending()) bronze::embed::drainMicrotasks();
+    hostRuntimeBridge().drainMicrotasksIfPending();
     writeAotHarvests();
 }
 
@@ -204,8 +194,7 @@ void Engine::writeAotHarvests() {
     // representation rows. No program armed: nothing is written. The
     // harvests of a long enough run then become the units' profiles, and
     // their modules are built on them.
-    bronze::embed::writeInlineCacheHarvests();
-    bronze_host::settleAotHarvests(*this);
+    hostRuntimeBridge().flushAotHarvests(*this);
 }
 
 void Engine::performAppReload() {
@@ -225,7 +214,7 @@ void Engine::performAppReload() {
     // say: Images' full-resolution decode) left a reaction queued, and run
     // after the unload below that reaction read the old page's module state
     // freed. A browser runs the checkpoint before a navigation too.
-    if (bronze::embed::microtasksPending()) bronze::embed::drainMicrotasks();
+    hostRuntimeBridge().drainMicrotasksIfPending();
     pageHideFired_ = false;   // the next page gets its own
     sourceWatcher_->forgetChanges();
 
@@ -302,7 +291,7 @@ void Engine::performAppReload() {
         a11yBridge_.reset();
     }
     if (document_) {
-        bro::bronze_host::clearHostElementsForDocument(document_.get());
+        hostRuntimeBridge().clearHostElementsForDocument(document_.get());
     }
     document_.reset();
     documentHeight_ = 0.0f;
@@ -311,20 +300,7 @@ void Engine::performAppReload() {
     selectionDragging_ = false;
     selectionPastThreshold_ = false;
 
-    bro::bronze_host::detachAllWorkersForReload();
-    bro::bronze_host::resetBrokitForReload();
-    bro::bronze_host::clearHostTimers();
-    bro::bronze_host::resetGlobalExpandos();
-    bro::bronze_host::clearHostMediaQueries();
-    bro::bronze_host::clearHostCanvases();
-    bro::bronze_host::clearAllElementListeners();
-    bro::bronze_host::resetHostObservers();
-    bro::bronze_host::resetCustomElementsRegistry();
-    bro::bronze_host::clearParsedDocuments();
-    bro::bronze_host::clearDynamicModules();
-    bro::bronze_host::clearMenuHandlers();
-    bro::bronze_host::clearAppInstanceListeners();
-    bro::bronze_host::shutdownPackApisForReload();
+    hostRuntimeBridge().resetRealmForReload();
     if (onShutdownForReload_) onShutdownForReload_();
     // The compositor outlives the page (a shell host reloading its shell):
     // the old page's listeners and edge reservations go with it, or the new
@@ -335,10 +311,10 @@ void Engine::performAppReload() {
     // Kept, it would make the new page's compile bind every file the old one
     // imported as an external instance: edits to those modules would never
     // load, and a renamed export would read undefined.
-    bronze::embed::clearModuleRegistry();
+    hostRuntimeBridge().clearModuleRegistry();
     if (!appModuleHandles_.empty()) {
         unloadAppModules();
-        bro::bronze_host::hostCollectGarbage();
+        hostRuntimeBridge().hostCollectGarbage();
     }
 
     if (displayMode_ == DisplayMode::Windowed && splash_->splashEnabled()) {
@@ -352,9 +328,9 @@ void Engine::performAppReload() {
     // either is set, so one reload that threw (a syntax error mid-edit) left
     // every reload after it reporting a throw that nothing logged.
     const bool failedBefore = hasTestFailure();
-    const bool hostFailedBefore = bro::bronze_host::hasTestFailure();
+    const bool hostFailedBefore = hostRuntimeBridge().hasTestFailure();
     clearTestFailure();
-    bro::bronze_host::clearTestFailure();
+    hostRuntimeBridge().clearTestFailure();
     std::string failure;
     try {
         initAppRealm();
@@ -371,7 +347,7 @@ void Engine::performAppReload() {
     }
     if (!failure.empty()) showAppReloadFailure(failure);
     if (failedBefore) setTestFailure(true);
-    if (hostFailedBefore) bro::bronze_host::setTestFailure(true);
+    if (hostFailedBefore) hostRuntimeBridge().setTestFailure(true);
 
     // The terminal sessions the old page parked in its pagehide wait for
     // this page's adopt() from now: their grace period counts from the boot

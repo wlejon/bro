@@ -5,7 +5,7 @@
 #include "engine/engine.h"
 #include "engine/inspector.h"
 #include "engine/splash_status.h"
-#include "bronze_host/bronze_host.h"
+#include "engine/host_runtime_bridge.h"
 #include "engine/default_styles.h"
 #include "engine/app_loader.h"
 #include "layout/box.h"
@@ -97,7 +97,7 @@ void SystemPanels::destroy() {
     for (auto& doc : docs_) {
         if (doc.animations) doc.animations->clear();  // their records name its elements
         // Its compartment (realm, grants' view, membrane entries) goes first.
-        if (doc.document) bro::bronze_host::destroyCompartmentForDocument(doc.document.get());
+        if (doc.document) hostRuntimeBridge().destroyCompartmentForDocument(doc.document.get());
         doc.document.reset();
         doc.animations.reset();
     }
@@ -323,7 +323,7 @@ void SystemPanels::load(SystemDocument& liveDoc) {
     }
 
     if (!scripts.empty()) {
-        bro::bronze_host::runHostSubDocScripts(engine, liveDoc.document.get(),
+        hostRuntimeBridge().runHostSubDocScripts(engine, liveDoc.document.get(),
                                                scripts, dirPath, dirPath, false);
         ensureReplacedElements(liveDoc.document->documentElement(), engine.renderer(),
                                engine.audioEngineSource());
@@ -335,7 +335,7 @@ void SystemPanels::load(SystemDocument& liveDoc) {
 
     // Every panel is listed from startup, so a script that queries the
     // panel list (the preferences nav building its tabs) sees the full set.
-    bronze_host::triggerPanelsReady(liveDoc.document.get());
+    hostRuntimeBridge().triggerPanelsReady(liveDoc.document.get());
 }
 
 // ---------------------------------------------------------------------------
@@ -486,7 +486,7 @@ void SystemPanels::notify(const std::string& who, const char* hook) {
     for (auto& doc : docs_) {
         if (!doc.document) continue;
         if (!who.empty() && doc.name != who && doc.group != who) continue;
-        bronze_host::triggerPanelHook(doc.document.get(), hook);
+        hostRuntimeBridge().triggerPanelHook(doc.document.get(), hook);
     }
     dirty_ = true;
 }

@@ -8,7 +8,7 @@
 // touched that is running anyway, shows up here by name. Reading smaps walks
 // every mapping, so this is a command to run, not a per-frame call.
 
-#include "bronze_host/bronze_host.h"
+#include "engine/host_runtime_bridge.h"
 #include "engine/engine.h"
 #include "render/image_store.h"
 #include "render/skia_gpu.h"
@@ -360,11 +360,11 @@ std::string Engine::memoryReport(bool detail) {
     (void)detail;
 #endif
 
-    const bronze_host::JsMemoryStats js = bronze_host::jsMemoryStats();
+    const JsMemoryStats js = hostRuntimeBridge().jsMemoryStats();
     out += "js        heap used " + mb(static_cast<double>(js.heapUsed)) + "  committed " +
            mb(static_cast<double>(js.heapCommitted)) + "  reserved " + mb(static_cast<double>(js.heapReserved)) +
            "  collections " + std::to_string(js.collections) + "\n";
-    const bronze_host::CompiledBodyStats bodies = bronze_host::compiledBodyStats();
+    const CompiledBodyStats bodies = hostRuntimeBridge().compiledBodyStats();
     out += "mir       function bodies held " + mb(static_cast<double>(bodies.liveBytes)) + "  built " +
            std::to_string(bodies.built) + "  released " + std::to_string(bodies.released) + "\n";
 
@@ -395,8 +395,8 @@ std::string Engine::memoryReport(bool detail) {
     out += " scenes:" + std::to_string(sceneGraphs_.size());
     out += "\n";
     // The wrapper modules entered when a program first touches them.
-    const std::string loaded = bronze_host::loadedModuleGroups();
-    const std::string deferred = bronze_host::deferredModuleGroups();
+    const std::string loaded = hostRuntimeBridge().loadedModuleGroups();
+    const std::string deferred = hostRuntimeBridge().deferredModuleGroups();
     out += "modules   loaded: " + (loaded.empty() ? std::string("-") : loaded) +
            "  deferred: " + (deferred.empty() ? std::string("-") : deferred) + "\n";
     return out;
@@ -418,10 +418,10 @@ void Engine::configureHeap() {
 }
 
 std::string Engine::trimMemory() {
-    std::string js = "js heap released " + mb(static_cast<double>(bronze_host::releaseIdleJsHeap())) +
+    std::string js = "js heap released " + mb(static_cast<double>(hostRuntimeBridge().releaseIdleJsHeap())) +
                      " of young pages\n";
     js += "script function bodies released " +
-          mb(static_cast<double>(bronze_host::releaseIdleCompiledBodies())) + "\n";
+          mb(static_cast<double>(hostRuntimeBridge().releaseIdleCompiledBodies())) + "\n";
 #if defined(__linux__) && defined(__GLIBC__)
     auto before = readRollup()["Private_Dirty"];
     malloc_trim(0);

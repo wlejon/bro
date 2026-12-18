@@ -13,7 +13,7 @@
 #include "engine/layout_pipeline.h"
 #include "engine/splash_status.h"
 
-#include "bronze_host/bronze_host.h"
+#include "engine/host_runtime_bridge.h"
 #include "dom/document.h"
 #include "layout/el_terminal.h"
 #include "platform/event_loop.h"
@@ -79,7 +79,7 @@ bool Engine::windowIdle() const {
     if (control_ && control_->hasTickers()) return false;  // input timelines, recordings
     // Script with work for the very next frame: a requestAnimationFrame
     // callback, promise jobs, a host task, a timer already due.
-    if (!clock_.paused() && bronze_host::hostFrameDueInMs() <= 0.0) return false;
+    if (!clock_.paused() && hostRuntimeBridge().hostFrameDueInMs() <= 0.0) return false;
     return true;
 }
 
@@ -100,8 +100,8 @@ void Engine::releaseHeapOnHeldFrame() {
     // The JS heap's young generation first (a minor collection empties its
     // eden, whose pages then go), the compiled functions' MIR bodies (their
     // bytecode or native code is what runs), then the C heap's free pages.
-    bronze_host::releaseIdleJsHeap();
-    bronze_host::releaseIdleCompiledBodies();
+    hostRuntimeBridge().releaseIdleJsHeap();
+    hostRuntimeBridge().releaseIdleCompiledBodies();
     releaseFreeHeapPages();
 }
 
@@ -110,7 +110,7 @@ void Engine::idleWait() {
     if (!clock_.paused()) {
         // Timer deadlines are on the scaled clock.
         const double scale = clock_.effectiveScale();
-        if (scale > 0.0) waitMs = std::min(waitMs, bronze_host::hostFrameDueInMs() / scale);
+        if (scale > 0.0) waitMs = std::min(waitMs, hostRuntimeBridge().hostFrameDueInMs() / scale);
     }
     const double now = util::currentTimeMs();
     layout::ElTerminal::forEach([&](layout::ElTerminal& t) { waitMs = std::min(waitMs, t.nextRepaintInMs(now)); });

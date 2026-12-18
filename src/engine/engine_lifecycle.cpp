@@ -21,12 +21,7 @@
 #include "engine/scene_audio_sync.h"
 #include "engine/terminal_layers.h"
 
-#include "bronze_host/bronze_host.h"
-#include "bronze_host/eval_jit.h"
-#include "bronze_host/script_pump.h"
-#include "bronze_host/host_gc.h"
-#include "bronze_host/host_storage.h"
-#include "embed/embed.h"
+#include "engine/host_runtime_bridge.h"
 #include "engine/source_watcher.h"
 #include "engine/splash_status.h"
 #include "engine/touch_input.h"
@@ -75,7 +70,7 @@
 namespace bro::engine {
 
 void Engine::stopBackgroundServices() {
-    bro::bronze_host::terminateAllWorkers();
+    hostRuntimeBridge().terminateAllWorkers();
     auto hooks = std::move(backgroundStopHooks_);
     backgroundStopHooks_.clear();
     for (auto& hook : hooks) hook();
@@ -90,7 +85,7 @@ void Engine::shutdown() {
     if (displayMode_ != DisplayMode::Server) firePageHide();
     else writeAotHarvests();
     shutdownDone_ = true;
-    bronze_host::flushHostStorage();
+    hostRuntimeBridge().flushHostStorage();
     if (displayMode_ == DisplayMode::Windowed && window_ && !window_->isHidden()) {
         keepWindowPlacement();
         window_->hide();
@@ -111,8 +106,7 @@ void Engine::shutdown() {
 
     // No JS compile may still be running on bronze's compile pool while the
     // engine tears down: queued ones are dropped, running ones finish.
-    bronze_host::stopBackgroundCompiles();
-    bronze::embed::setAtomicsWaitWakeCallback(nullptr, nullptr);
+    hostRuntimeBridge().stopBackgroundCompiles();
 
     if (framePresenter_) framePresenter_->postShutdown();
     if (rasterThread_.joinable()) rasterThread_.join();
@@ -140,7 +134,7 @@ void Engine::teardown() {
     brocompositor::api::setPointerSource({});
     brocompositor::api::setActivationTokenSource({});
     brocompositor::api::setWindowIconSource({});
-    bronze_host::stopScriptPumpWatchdog();
+    hostRuntimeBridge().stopScriptPumpWatchdog();
     stopHangWatchdog();
     removePagePump();
     scene::SceneRenderer::waitForBuiltinShaders();
@@ -155,17 +149,17 @@ void Engine::teardown() {
     if (sourceWatcher_) sourceWatcher_->stop();
     // A launch that failed between starting the page's compile and running
     // it: the compile is waited out before anything it read goes away.
-    bronze_host::discardAppScriptCompile();
+    hostRuntimeBridge().discardAppScriptCompile();
 
     shutdown();
 
     // Join dedicated JS Workers, audio inference, and background pack services
     // BEFORE shutting down bro.tensor so no worker or neural-audio model uses
     // tensor/CUDA resources after teardown.
-    bro::bronze_host::terminateAllWorkers();
+    hostRuntimeBridge().terminateAllWorkers();
     if (audioInference_) audioInference_->shutdown();
     stopBackgroundServices();
-    bro::bronze_host::releaseDynamicsWorlds();
+    hostRuntimeBridge().releaseDynamicsWorlds();
 
     brotensor::shutdown();
 
@@ -218,7 +212,7 @@ void Engine::teardown() {
     audioInference_.reset();
     if (worldAudio_) worldAudio_->shutdown(audioEngine_.get());
     SceneAudioSync::shutdown();
-    bro::bronze_host::hostCollectGarbage();
+    hostRuntimeBridge().hostCollectGarbage();
     if (a11yBridge_) a11yBridge_.reset();
     document_.reset();
     // A device opened at launch that nothing asked for: joined, then closed.
@@ -227,7 +221,7 @@ void Engine::teardown() {
     renderer_.reset();
 
     unloadAppModules();
-    bro::bronze_host::hostCollectGarbage();
+    hostRuntimeBridge().hostCollectGarbage();
 
     // Skia's context goes once nothing draws with it or holds one of its
     // surface images (the layer lists in the frame presenter do), and before
@@ -522,7 +516,7 @@ void Engine::deliverMediaQueryChangesAllRealms() {
     for (auto& h : windowHosts_->all()) {
         if (h && h->document && h->document->mediaRestylePending()) h->document->resolveStyles();
     }
-    bro::bronze_host::deliverHostMediaQueryChanges();
+    hostRuntimeBridge().deliverHostMediaQueryChanges();
 }
 
 } // namespace bro::engine

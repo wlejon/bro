@@ -1,0 +1,131 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace bro::dom {
+class Document;
+class Element;
+}
+
+namespace bro::engine {
+
+class Engine;
+struct ScriptEntry;
+struct PageScriptUnit;
+
+enum class ScriptGoal { Module, Unit, ClassicScript, ClassicScripts };
+
+inline ScriptGoal pageUnitGoal(const std::vector<std::string>& classicScripts) {
+    return classicScripts.empty() ? ScriptGoal::Module : ScriptGoal::ClassicScripts;
+}
+
+struct JsMemoryStats {
+    size_t heapUsed = 0;
+    size_t heapCommitted = 0;
+    size_t heapReserved = 0;
+    uint64_t collections = 0;
+};
+
+struct CompiledBodyStats {
+    uint64_t built = 0;
+    uint64_t released = 0;
+    size_t liveBytes = 0;
+};
+
+// Abstraction seam keeping bro_engine free of bronze_host / bronze::embed links.
+// bronze_host registers a singleton implementation (registerHostRuntimeBridge);
+// tests or embedders without a JS host get safe no-ops by default.
+class HostRuntimeBridge {
+public:
+    virtual ~HostRuntimeBridge() = default;
+
+    // Script compilation & execution
+    virtual bool buildAppAot(Engine&, const std::vector<PageScriptUnit>&, const std::string&) { return false; }
+    virtual void beginAotUnitRuns() {}
+    virtual bool evalAppScript(Engine&, const std::string&, const std::string&, bool, ScriptGoal) { return false; }
+    virtual bool evalScript(Engine&, const std::string&, const std::string& = {}, ScriptGoal = ScriptGoal::Unit) { return false; }
+    virtual bool evalScriptFile(Engine&, const std::string&) { return false; }
+    virtual bool startAppScriptCompile(Engine&, const std::string&, const std::string&, bool, ScriptGoal) { return false; }
+    virtual void discardAppScriptCompile() {}
+    virtual void stopBackgroundCompiles() {}
+    virtual void flushAotHarvests(Engine&) {}
+
+    // Classic script splitting helpers
+    virtual std::string classicScriptMarker(size_t) { return {}; }
+    virtual std::string classicScriptEventCall(const char*) { return {}; }
+    virtual void snapshotClassicScripts() {}
+    virtual void clearClassicScriptMarker() {}
+    virtual int takeClassicScriptMarker() { return -1; }
+
+    // Globals, realm & policy
+    virtual void installAccessPolicy() {}
+    virtual bool isWebHostGlobalsInstalled() { return false; }
+    virtual void installWebHostGlobals(Engine&) {}
+    virtual void runHostSubDocScripts(Engine&, dom::Document*, const std::vector<ScriptEntry>&,
+                                      const std::string&, const std::string&, bool) {}
+    virtual void drainMicrotasksIfPending() {}
+    virtual void resetRealmForReload() {}
+    virtual void clearModuleRegistry() {}
+    virtual void unloadAppModules(std::vector<uint64_t>&) {}
+    virtual void teardownSubDocument(dom::Document*) {}
+    virtual void clearHostElementsForDocument(dom::Document*) {}
+    virtual void destroyCompartmentForDocument(const dom::Document*) {}
+    virtual void clearHostAnimationFramesForDocument(dom::Document*) {}
+
+    // GC & memory reporting
+    virtual void hostStartGcHelpers() {}
+    virtual void hostCollectGarbage() {}
+    virtual uint32_t hostCollectBetweenFrames() { return 0; }
+    virtual size_t releaseIdleJsHeap() { return 0; }
+    virtual size_t releaseIdleCompiledBodies() { return 0; }
+    virtual JsMemoryStats jsMemoryStats() { return {}; }
+    virtual CompiledBodyStats compiledBodyStats() { return {}; }
+    virtual std::string loadedModuleGroups() { return {}; }
+    virtual std::string deferredModuleGroups() { return {}; }
+
+    // Timers, event loop, workers, storage & lifecycle
+    virtual double hostTimerDueInMs() { return 0.0; }
+    virtual double hostFrameDueInMs() { return 0.0; }
+    virtual bool brokitHasWorkInFlight() { return false; }
+    virtual bool waitHostServerEvents(double) { return false; }
+    virtual void wakeHostServerWait() {}
+    virtual void startScriptPumpWatchdog() {}
+    virtual void stopScriptPumpWatchdog() {}
+    virtual void terminateAllWorkers() {}
+    virtual void flushHostStorage() {}
+    virtual void releaseDynamicsWorlds() {}
+    virtual void deliverHostMediaQueryChanges() {}
+    virtual void buildingWork(std::vector<std::string>&) {}
+
+    // DOM / window / panel / splash notifications
+    virtual void hostFocusElement(dom::Element*) {}
+    virtual bool runAnchorDownload(dom::Element*) { return false; }
+    virtual void hostFollowHyperlink(dom::Element*) {}
+    virtual void dispatchWindowFocus(bool) {}
+    virtual void drainHostWindowMessages() {}
+    virtual void windowHostNotifyClosed(uint64_t) {}
+    virtual void windowHostNotifyLoaded(uint64_t) {}
+    virtual void windowHostNotifyResized(uint64_t, int, int) {}
+    virtual void triggerPanelsReady(dom::Document*) {}
+    virtual void triggerPanelHook(dom::Document*, const char*) {}
+    virtual void triggerSplashDismiss(dom::Document*) {}
+
+    // Headless test & script state
+    virtual void setScriptArgs(const std::vector<std::string>&) {}
+    virtual void setScriptLogPath(const std::string&) {}
+    virtual bool hasTestFailure() { return false; }
+    virtual void clearTestFailure() {}
+    virtual void setTestFailure(bool) {}
+    virtual bool wasTestSkipped() { return false; }
+};
+
+HostRuntimeBridge& hostRuntimeBridge();
+void setHostRuntimeBridge(HostRuntimeBridge* bridge);
+
+// Static callback adapter for util::setMainLoopWaker without exposing bronze_host.
+void wakeHostServerWaitTrampoline();
+
+} // namespace bro::engine

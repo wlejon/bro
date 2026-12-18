@@ -11,6 +11,7 @@
 namespace bro::engine {
 
 class Engine;
+class HostRuntimeBridge;
 
 enum class DisplayMode { Windowed, Headless, Server, Drm };
 
@@ -145,6 +146,8 @@ struct EngineConfig {
     // Empty means all installed packs are enabled unless `manifest.packsSpecified`
     // is set; pass {"none"} to disable all optional packs explicitly.
     std::vector<std::string> enabledPacks;
+    // Optional custom HostRuntimeBridge override (null uses the registered global bridge).
+    HostRuntimeBridge* hostBridge = nullptr;
 };
 
 } // namespace bro::engine

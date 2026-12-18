@@ -78,6 +78,16 @@ class Iframes;  // engine/iframe.h
 class WindowHosts;  // engine/window_host.h
 struct ControlContext;  // engine/replaced_elements.h
 
+/// A unit of page JavaScript compiled and run as one module/classic script.
+struct PageScriptUnit {
+    std::string code;
+    std::string name;
+    bool moduleFile = false;
+    // The classic unit's scripts, each as written (combineClassicScripts
+    // made `code` of them); empty for a module script's unit.
+    std::vector<std::string> classicScripts;
+};
+
 class Engine {
 public:
     explicit Engine(const EngineConfig& config);
@@ -746,14 +756,7 @@ public:
     /// then each module script — an external one named for its file, once per
     /// file; an inline one named for the page. Empty when bro-server skips
     /// the page.
-    struct PageScriptUnit {
-        std::string code;
-        std::string name;
-        bool moduleFile = false;
-        // The classic unit's scripts, each as written (combineClassicScripts
-        // made `code` of them); empty for a module script's unit.
-        std::vector<std::string> classicScripts;
-    };
+    using PageScriptUnit = bro::engine::PageScriptUnit;
     std::vector<PageScriptUnit> pageScriptUnits() const;
     /// The app is the desktop shell: it was granted the `shell` capability,
     /// which only the host executable grants (app_permissions.h).
