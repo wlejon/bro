@@ -434,9 +434,11 @@ void CreatureRig::fitBody(float dt) {
     // (In the air, nothing down, it is let down no further nor up: its fall is all that moves it.)
     bool standing = false;
     for (const Foot& f : feet_) standing = standing || !f.lifted;
-    // (Up again slowly while it goes, 2 cm/s, so going it settles as low as its stride needs
-    // rather than creeping up each stance and being pulled down at its end; 8 cm/s standing.)
-    const float upRate = mix(0.08f, 0.02f, smooth(0.3f, 1.0f, speed_));
+    // (Up again slowly while it goes, 2 cm/s and a part of how far down it is, so going it
+    // settles as low as its stride needs rather than creeping up each stance and being pulled
+    // down at its end, yet comes up out of a crouch a start or a stop left it in within a second
+    // or two, not five, its legs bent all the while; 8 cm/s standing.)
+    const float upRate = mix(0.08f, 0.02f + 0.6f * dipped_, smooth(0.3f, 1.0f, speed_));
     const float dipTo = !standing ? dipped_
                       : reachShort_ > 0.0f ? std::min(def_.dip, dipped_ + reachShort_) : std::max(0.0f, dipped_ - upRate / 10.0f);
     // (Sprung, critically damped, so a foot lifting, which changes where it is let down to,
