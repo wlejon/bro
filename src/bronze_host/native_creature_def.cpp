@@ -216,6 +216,7 @@ bool readSprings(Value arr, cr::CreatureDef& d, std::string* err) {
         num(item, "stiffness", s.stiffness);
         num(item, "damping", s.damping);
         num(item, "gravity", s.gravity);
+        num(item, "drag", s.drag);
         d.springs.push_back(s);
     }
     return true;

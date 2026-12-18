@@ -84,13 +84,14 @@ void CreatureRig::applySprings(int bone, float dt) {
     }
     // Its damping is of how it moves against its target, not through the air:
     // going steadily, a tail hangs as it does standing, and swings only as the
-    // body starts, stops, turns and bounces.
+    // body starts, stops, turns and bounces. The air's drag is of how it moves
+    // through the air: going steadily at v, it trails drag·v/stiffness behind.
     const int steps = std::max(1, static_cast<int>(std::ceil(dt * 120.0f)));
     const float h = dt / static_cast<float>(steps);
     const Vec3 from = s.t, vT = (T - from) * (1.0f / dt);
     for (int i = 0; i < steps; ++i) {
         const Vec3 Ti = from + (T - from) * (static_cast<float>(i + 1) / static_cast<float>(steps));
-        s.v += ((Ti - s.p) * S.stiffness + Vec3{0, -S.gravity, 0}) * h;
+        s.v += ((Ti - s.p) * S.stiffness + Vec3{0, -S.gravity, 0} - s.v * S.drag) * h;
         s.v = vT + (s.v - vT) * std::exp(-S.damping * h);
         s.p += s.v * h;
         const Vec3 r = s.p - base;

@@ -135,6 +135,8 @@
  *   through the air): going steadily it hangs as it does standing, and swings as its body starts, stops,
  *   turns and bounces. Put far (a few arms' lengths in a step), it starts over there.
  * @property {number} [gravity=0] - m/s^2 it hangs by.
+ * @property {number} [drag=0] - 1/s, the air's hold on it: going steadily at v m/s it trails
+ *   drag·v/stiffness m behind where it would hang (as hair streams out behind the faster it goes).
  */
 
 /**
