@@ -554,14 +554,7 @@ private:
     /// Host-visible memory of at least `size` bytes that a copy recorded into
     /// the command stream can land in, for readbacks (valid until the next).
     void* readbackMemory(VkDeviceSize size);
-    struct Readback {
-        VkBuffer buffer = VK_NULL_HANDLE;
-        VkDeviceMemory memory = VK_NULL_HANDLE;
-        VkDeviceSize offset = 0;
-        uint64_t allocId = 0;
-        void* mapped = nullptr;
-        VkDeviceSize size = 0;
-    };
+    using Readback = ReadbackBuffer;
     Readback readback_;
 
     // Framebuffers (webgl_vk_context_framebuffers.cpp, _blit.cpp, _clear.cpp,
@@ -668,11 +661,7 @@ private:
     void destroyQueries();
 
     // Clears under partial write masks (webgl_vk_context_maskedclear.cpp).
-    struct MaskedClear {
-        VkPipelineLayout layout = VK_NULL_HANDLE;
-        VkShaderModule vertex = VK_NULL_HANDLE;
-        std::unordered_map<std::string, VkShaderModule> fragments;  // by written attachments' kinds
-    };
+    using MaskedClear = MaskedClearState;
     MaskedClear maskedClear_;
     bool maskedClearResources();
     VkShaderModule maskedClearShader(uint32_t colorMask);
@@ -690,18 +679,6 @@ private:
     /// `allowed` does not name, INVALID_OPERATION when none is bound.
     enum TargetSet : uint8_t { k2DTargets = 1, k3DTargets = 2, kTextureTargets = 4 };
     VkTextureResource* textureForTarget(GLenum target, uint8_t allowed);
-    /// Client pixels an upload reads: bytes of (format, type) under the
-    /// unpack state, or a decoded DOM source (RGBA8, alignment 1).
-    struct PixelSource {
-        const void* data = nullptr;
-        size_t size = 0;
-        GLenum format = 0, type = 0;
-        bool dom = false;
-        uint32_t domWidth = 0, domHeight = 0;
-        bool pbo = false;  // from PIXEL_UNPACK_BUFFER (no flip / premultiply)
-        bool raw = false;  // tightly packed, no unpack state (internal copies)
-        bool premultiplied = false;  // source RGBA is already premultiplied
-    };
     UnpackState unpackState(const PixelSource& src) const;
     /// Validation shared by texImage* / texStorage*: the level's size
     /// against the limits of `target`. False with the GL error.
@@ -746,13 +723,6 @@ private:
                          uint32_t& count) const;
     VkImageView sampledView(VkTextureResource& tex, uint32_t base, uint32_t count);
     VkSampler samplerFor(const SamplerState& state, const TexFormat& tf, bool mipmapped);
-    struct SamplerKey {
-        uint32_t bits = 0;
-        float minLod = 0.0f, maxLod = 0.0f, anisotropy = 0.0f;
-        bool operator<(const SamplerKey& o) const {
-            return std::tie(bits, minLod, maxLod, anisotropy) < std::tie(o.bits, o.minLod, o.maxLod, o.anisotropy);
-        }
-    };
     std::map<SamplerKey, VkSampler> samplerCache_;
     void destroySamplerCache();
     bool setSamplerParameter(SamplerState& state, GLenum pname, GLint i, GLfloat f, bool isFloat);
@@ -853,17 +823,7 @@ private:
 
     bool inRenderPass_ = false;
 
-    // Sampled in place of a missing or incomplete texture, which GL reads as
-    // (0, 0, 0, 1): one per component kind (float, int, uint, and depth for
-    // shadow samplers, which compare to 0), each with a 2D, 2D-array, cube
-    // and (but depth) 3D view.
-    struct Placeholder {
-        VkImage layered = VK_NULL_HANDLE;  // six layers, cube compatible
-        VkDeviceMemory layeredMemory = VK_NULL_HANDLE;
-        VkImage volume = VK_NULL_HANDLE;
-        VkDeviceMemory volumeMemory = VK_NULL_HANDLE;
-        std::array<VkImageView, 4> views{};  // 2D, 2D array, cube, 3D
-    };
+    using Placeholder = PlaceholderTexture;
     std::array<Placeholder, 4> placeholders_{};  // float, int, uint, depth
     VkSampler placeholderSampler_ = VK_NULL_HANDLE;
     void createPlaceholders();

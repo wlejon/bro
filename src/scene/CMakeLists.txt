@@ -111,6 +111,7 @@ add_library(bro_scene STATIC
     creature/flesh.cpp
     tween.cpp
     clip_player.cpp
+    sdf_gpu_lower.cpp
     sdf_gpu_tracer.cpp
     sdf_gpu_vulkan.cpp
     agent_binding.cpp

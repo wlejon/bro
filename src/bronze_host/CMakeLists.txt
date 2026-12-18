@@ -104,6 +104,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_headless.cpp
     host_headless_input.cpp
     host_headless_frame.cpp
+    host_headless_inspect.cpp
     host_headless_scene.cpp
     host_control.cpp
     host_control_ctl.cpp
@@ -224,14 +225,17 @@ set(BRO_BRONZE_HOST_SOURCES
     native_scene_shader_args.cpp
     native_scene_lods.cpp
     native_scene_extras.cpp
+    native_scene_extras_ops.cpp
     native_scene_attach.cpp
     native_scene_core.cpp
     native_scene_lighting.cpp
     native_scene_camera.cpp
     native_scene_env.cpp
+    native_scene_pick.cpp
     native_scene_raycast.cpp
     native_scene_capture.cpp
     native_scene_factories.cpp
+    native_scene_factories_fx.cpp
     native_scene_particles.cpp
     native_scene_terrain.cpp
     native_scene_tile.cpp
@@ -250,6 +254,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_tiles.cpp
     host_tiles_ops.cpp
     host_kernel_tensor.cpp
+    host_kernel_tensor_dispatch.cpp
     host_shared_tensor.cpp
     host_diff_tape.cpp
     host_diff_tape_kernel.cpp

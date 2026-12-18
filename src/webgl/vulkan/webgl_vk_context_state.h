@@ -9,6 +9,9 @@
 #include <vulkan/vulkan.h>
 #include <array>
 #include <cstdint>
+#include <string>
+#include <tuple>
+#include <unordered_map>
 #include <vector>
 
 namespace bro::webgl::vk {
@@ -140,6 +143,53 @@ struct PassBindings {
     /// Bind vertex buffers [0, count): only the run of bindings that differs.
     void bindVertexBuffers(VkCommandBuffer cmd, uint32_t count, const VkBuffer* buffers, const VkDeviceSize* offsets);
     void bindIndexBuffer(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset, VkIndexType type);
+};
+
+// Host-visible staging buffer reused for readPixels readbacks.
+struct ReadbackBuffer {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    VkDeviceSize offset = 0;
+    uint64_t allocId = 0;
+    void* mapped = nullptr;
+    VkDeviceSize size = 0;
+};
+
+// Cached shaders/layout for clears under partial write masks.
+struct MaskedClearState {
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkShaderModule vertex = VK_NULL_HANDLE;
+    std::unordered_map<std::string, VkShaderModule> fragments;  // by written attachments' kinds
+};
+
+// Client pixels an upload reads: bytes of (format, type) under the
+// unpack state, or a decoded DOM source (RGBA8, alignment 1).
+struct PixelSource {
+    const void* data = nullptr;
+    size_t size = 0;
+    GLenum format = 0, type = 0;
+    bool dom = false;
+    uint32_t domWidth = 0, domHeight = 0;
+    bool pbo = false;  // from PIXEL_UNPACK_BUFFER (no flip / premultiply)
+    bool raw = false;  // tightly packed, no unpack state (internal copies)
+    bool premultiplied = false;  // source RGBA is already premultiplied
+};
+
+struct SamplerKey {
+    uint32_t bits = 0;
+    float minLod = 0.0f, maxLod = 0.0f, anisotropy = 0.0f;
+    bool operator<(const SamplerKey& o) const {
+        return std::tie(bits, minLod, maxLod, anisotropy) < std::tie(o.bits, o.minLod, o.maxLod, o.anisotropy);
+    }
+};
+
+// Sampled in place of a missing or incomplete texture (GL reads (0,0,0,1)).
+struct PlaceholderTexture {
+    VkImage layered = VK_NULL_HANDLE;  // six layers, cube compatible
+    VkDeviceMemory layeredMemory = VK_NULL_HANDLE;
+    VkImage volume = VK_NULL_HANDLE;
+    VkDeviceMemory volumeMemory = VK_NULL_HANDLE;
+    std::array<VkImageView, 4> views{};  // 2D, 2D array, cube, 3D
 };
 
 } // namespace bro::webgl::vk

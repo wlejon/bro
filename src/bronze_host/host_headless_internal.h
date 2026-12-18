@@ -49,6 +49,7 @@ void buildTreeString(std::ostringstream& out, bro::dom::Element* el, int depth, 
 
 void installHeadlessInput(engine::Engine& engine);
 void installHeadlessFrame(engine::Engine& engine);
+void installHeadlessInspect(engine::Engine& engine);
 void installHeadlessTestHooks(engine::Engine& engine);
 // perf.pendingWork / settle / loadShaderSet / useShaderSet / compareShaders
 // (host_headless_scene.cpp), through installHeadlessFrame's perf object.
