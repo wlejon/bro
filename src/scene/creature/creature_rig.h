@@ -135,7 +135,8 @@ private:
     void fitBody(float dt);
     void stepFeet(float dt);
     /// How high (m) gait `g`, each foot down `duty` of its cycle, stepped `rate` times a second, carries its body now.
-    float gaitBob(const GaitDef& g, float duty, float rate, float* pitch = nullptr) const;
+    // (`at`: where in its cycle that gait is, its own phase offset on the clock.)
+    float gaitBob(const GaitDef& g, float duty, float rate, float at, float* pitch = nullptr) const;
     /// Its weight's middle, model space: over its feet as their shares of its weight have it, at the height of its hips and shoulders.
     Vec3 trunkMiddle() const;
     /// The share of its weight foot `leg` bears (CreatureDef::foreLoad); its feet's shares sum to 1.
@@ -168,6 +169,10 @@ private:
     float pitch_ = 0, groundRoll_ = 0, bob_ = 0, gaitPitch_ = 0;
     float lean_ = 0;  // more pitch, toward the end whose standing feet were past reach
     float bank_ = 0;  // roll into a turn, as its speed and turn swing it out
+    // Per gait, how far on the cycle its phases are shifted: set as its feet take up that gait's
+    // phases, so they change as little as can be; and which gait's phases the feet go by.
+    std::vector<float> gaitOff_, phaseNow_;
+    int phaseSet_ = -1;
     float planeH_ = 0, planeF_ = 0, planeL_ = 0;  // the ground's plane under it: height, rise forward and to its left
     std::vector<float> footDrop_;                 // per leg, m below that plane a foot may be set down
     float standH_ = 0;                            // m its legs stand, hip over foot, on the mean

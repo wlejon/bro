@@ -88,6 +88,7 @@ void CreatureRig::place(float x, float z, float yaw) {
         f.lift = f.fold = f.stretch = 0.0f;
     }
     pitch_ = groundRoll_ = lean_ = bank_ = 0.0f;
+    phaseSet_ = -1;
     fitBody(0.0f);
     for (auto& s : springs_) s.live = false;
     posed_ = false;
