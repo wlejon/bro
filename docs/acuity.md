@@ -1,7 +1,7 @@
 # What an agent sees in an image
 
 Measured facts about what Claude (Opus 5.5) sees in an image opened with the
-Read tool, for anyone drawing images an agent will read: `bro.chrono`,
+Read tool, for anyone drawing images an agent will read:
 `bro.eye` critics, screenshots, render checks. Every number here comes from
 generated test images with a known answer, read by fresh agents that were
 given only the image (about 60 readings, December 2026). One or two readers

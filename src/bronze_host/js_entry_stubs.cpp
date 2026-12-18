@@ -20,9 +20,6 @@ void bro_image_gpu_main() {}
 void bro_vision_wildlife_main() {}
 void bro_vision_wildlife_bursts_main() {}
 void bro_scene_impostor_main() {}
-void bro_chrono_main() {}
-void bro_chrono_strobe_main() {}
-void bro_chrono_see_main() {}
 void bro_lm_main() {}
 void bro_rave_main() {}
 void bro_gesture_main() {}

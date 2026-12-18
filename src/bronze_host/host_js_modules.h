@@ -68,8 +68,6 @@ void installNotificationModule();
 void installGlobalPrototype(const char* ctorName);
 void installNetSyncModule();
 void installImageGpuModule();
-// js/chrono.js: bro.chrono (render, measure, recorder), docs/chrono-api.js.
-void installChronoModule();
 // js/vision_wildlife.js: `__bro_vision_wildlife` mounted as
 // bro.vision.wildlife. Main realm and Worker realms, after the sibling APIs
 // built `bro.vision`.
