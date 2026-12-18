@@ -114,9 +114,9 @@ void Engine::Impl::dispatchDrmInput(const platform::DrmInputEvent& ev) {
     if (pointer) {
         // The cursor is drawn by the composite (or the cursor plane) under
         // its own frame key: moving it re-records nothing.
-        cursorVisible_ = true;
-        lastMouseX_ = ev.x;
-        lastMouseY_ = ev.y;
+        input_.cursorVisible = true;
+        input_.lastMouseX = ev.x;
+        input_.lastMouseY = ev.y;
     }
     if (ev.type == EvType::MouseDown || ev.type == EvType::MouseWheel ||
         ev.type == EvType::TouchDown)
@@ -269,8 +269,8 @@ bool Engine::Impl::routeDrmPointer(const platform::DrmInputEvent& ev) {
             }
             if (px != x || py != y) {
                 if (ctx.input) ctx.input->setCursorPosition(static_cast<float>(px), static_cast<float>(py));
-                lastMouseX_ = static_cast<float>(px);
-                lastMouseY_ = static_cast<float>(py);
+                input_.lastMouseX = static_cast<float>(px);
+                input_.lastMouseY = static_cast<float>(py);
             }
             bool onClient = constraint != PC::None || ctx.pressToClient ||
                             (!ctx.pressToShell && drmPointerOnClient(ev.x, ev.y, nullptr));
@@ -285,8 +285,8 @@ bool Engine::Impl::routeDrmPointer(const platform::DrmInputEvent& ev) {
                 // Onto a client: the shell's hover leaves whatever was under it.
                 ctx.pointerOnClient = true;
                 engine_.handleMouseMove(-1.0f, -1.0f, 0.0f, 0.0f);
-                lastMouseX_ = ev.x;
-                lastMouseY_ = ev.y;
+                input_.lastMouseX = ev.x;
+                input_.lastMouseY = ev.y;
             }
             return true;
         }

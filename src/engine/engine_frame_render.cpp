@@ -73,7 +73,7 @@ void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double w
     if (layoutSignaled) {
         if (layoutPipeline_->claimDone()) {
             traceLayoutClaimed();
-            layoutPassMs = frameTrace_->current().layoutWaitMs;
+            layoutPassMs = trace_.frameTrace->current().layoutWaitMs;
             updateDocumentHeight();
 
             if (document_ && !document_->scrollToBottomElements().empty()) {
@@ -104,12 +104,12 @@ void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double w
             iframes_->syncAllBoxes();
             engine_.deliverMediaQueryChangesAllRealms();
 
-            bool promotedSetChanged = (promotedElements_ != basePromotedSet_);
+            bool promotedSetChanged = (raster_.promotedElements != raster_.basePromotedSet);
             // An animation the compositor cannot carry changed the base this
             // pass; the pass cleared the document's dirty flag behind it.
-            if (baseWasDirty || promotedSetChanged || !baseValid_ || layoutPipeline_->baseAnimated()) {
+            if (baseWasDirty || promotedSetChanged || !raster_.baseValid || layoutPipeline_->baseAnimated()) {
                 uiDirty_ = true;
-                appBaseDirty_ = true;
+                raster_.appBaseDirty = true;
             }
         }
     }
@@ -128,37 +128,37 @@ void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double w
             auto rsnap = buildRasterSnapshot();
 
             const std::unordered_set<dom::Element*>* pset =
-                promotedElements_.empty() ? nullptr : &promotedElements_;
+                raster_.promotedElements.empty() ? nullptr : &raster_.promotedElements;
 
             bool scrollOrInsetChanged =
-                rsnap.scrollY != baseScrollY_ ||
-                rsnap.insetTop != baseInsetTop_ ||
-                rsnap.insetRight != baseInsetRight_ ||
-                rsnap.insetBottom != baseInsetBottom_;
-            bool baseNeedsRecord = appBaseDirty_ || scrollOrInsetChanged ||
-                                   !baseValid_ || !hasRenderedOnce_;
+                rsnap.scrollY != raster_.baseScrollY ||
+                rsnap.insetTop != raster_.baseInsetTop ||
+                rsnap.insetRight != raster_.baseInsetRight ||
+                rsnap.insetBottom != raster_.baseInsetBottom;
+            bool baseNeedsRecord = raster_.appBaseDirty || scrollOrInsetChanged ||
+                                   !raster_.baseValid || !hasRenderedOnce_;
 
             if (baseNeedsRecord) {
                 // The last recording becomes the one this is diffed against
                 // (the raster thread is idle: nothing replays either).
                 const double tBase = util::currentTimeMs();
-                std::swap(baseCommands_, prevBaseCommands_);
-                recordAppLayers(baseCommands_,
+                std::swap(raster_.baseCommands, raster_.prevBaseCommands);
+                recordAppLayers(raster_.baseCommands,
                                 rsnap.vpWidth, rsnap.vpHeight,
                                 rsnap.insetTop, rsnap.insetRight, rsnap.insetBottom,
-                                rsnap.scrollY, pset, /*promotedOnly=*/false, &baseScrollLayers_);
-                ++baseGeneration_;
-                baseDamage_.push(baseGeneration_, recordDamage(prevBaseCommands_, baseCommands_));
-                frameStats_.baseRecordMs += util::currentTimeMs() - tBase;
-                basePromotedSet_ = promotedElements_;
-                baseScrollY_ = rsnap.scrollY;
-                baseInsetTop_ = rsnap.insetTop;
-                baseInsetRight_ = rsnap.insetRight;
-                baseInsetBottom_ = rsnap.insetBottom;
-                baseValid_ = true;
-                appBaseDirty_ = false;
-                ++frameStats_.baseRecords;
-                frameTrace_->current().recorded = true;
+                                rsnap.scrollY, pset, /*promotedOnly=*/false, &raster_.baseScrollLayers);
+                ++raster_.baseGeneration;
+                raster_.baseDamage.push(raster_.baseGeneration, recordDamage(raster_.prevBaseCommands, raster_.baseCommands));
+                trace_.frameStats.baseRecordMs += util::currentTimeMs() - tBase;
+                raster_.basePromotedSet = raster_.promotedElements;
+                raster_.baseScrollY = rsnap.scrollY;
+                raster_.baseInsetTop = rsnap.insetTop;
+                raster_.baseInsetRight = rsnap.insetRight;
+                raster_.baseInsetBottom = rsnap.insetBottom;
+                raster_.baseValid = true;
+                raster_.appBaseDirty = false;
+                ++trace_.frameStats.baseRecords;
+                trace_.frameTrace->current().recorded = true;
             }
 
             backBuf.placed.clear();
@@ -210,7 +210,7 @@ void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double w
             // refresh later. A raster that takes longer is shown next frame,
             // as before.
             if (windowedPipeline()) {
-                const double period = frameTrace_->refreshPeriodMs() > 0.0 ? frameTrace_->refreshPeriodMs() : 1000.0 / 60.0;
+                const double period = trace_.frameTrace->refreshPeriodMs() > 0.0 ? trace_.frameTrace->refreshPeriodMs() : 1000.0 / 60.0;
                 const double waitMs = frameStart + period * 0.5 - util::currentTimeMs();
                 if (waitMs > 0.0 && framePresenter_->waitForRaster(waitMs) && framePresenter_->consumeIfReady())
                     traceRasterConsumed();
@@ -219,13 +219,13 @@ void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double w
     }
 
     // A click-through region held back by its budget catches up.
-    if (inputRegionStale_) updateInputRegion();
+    if (clickThrough_.inputRegionStale) updateInputRegion();
 
     auto layers = framePresenter_->currentLayers();
 
-    frameTrace_->current().recordMs = util::currentTimeMs() - tRecord;
-    frameStats_.accumRasterMs += util::currentTimeMs() - tRaster;
-    frameStats_.accumLayoutMs += layoutPassMs;
+    trace_.frameTrace->current().recordMs = util::currentTimeMs() - tRecord;
+    trace_.frameStats.accumRasterMs += util::currentTimeMs() - tRaster;
+    trace_.frameStats.accumLayoutMs += layoutPassMs;
 
     double tGpu = util::currentTimeMs();
 
@@ -254,7 +254,7 @@ void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double w
         resizeHoldSinceMs_ = 0.0;
     }
 
-    FrameRecord& rec = frameTrace_->current();
+    FrameRecord& rec = trace_.frameTrace->current();
     if (!holdForResize) {
         // Bring each composited canvas up to date: replay what its script drew
         // since the last frame (on the GPU, leaving its image ready to sample).
@@ -270,7 +270,7 @@ void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double w
         // The live loop's frame: a WebGL canvas's script runs its next frame
         // while the WebGL thread replays this one. A headless step is not
         // live: what it composites is what its script drew.
-        gpuCanvases_->setFramesMayLag(displayMode_ != DisplayMode::Headless || headlessPipeline_);
+        gpuCanvases_->setFramesMayLag(displayMode_ != DisplayMode::Headless || headless_.pipeline);
         compositeLayers(layers.appLayers, layers.appInsetTop);
         compositeRemainingClientWindows();
 
@@ -286,22 +286,22 @@ void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double w
         // host has no cursor of its own, but draws a client's (tests read it).
         if (displayMode_ == DisplayMode::Headless) {
             drawClientCursorIntoFrame();
-        } else if (displayMode_ == DisplayMode::Drm && !drmPlaceHardwareCursor() && cursorVisible_ &&
-                   !lockedElement_.get() && !drawClientCursorIntoFrame()) {
+        } else if (displayMode_ == DisplayMode::Drm && !drmPlaceHardwareCursor() && input_.cursorVisible &&
+                   !input_.lockedElement.get() && !drawClientCursorIntoFrame()) {
             const std::string shape = engine_.screenCursorShape();
             if (shape != "none") {
                 if (SkCanvas* canvas = composite_->segmentCanvas()) {
                     const float sx = composite_->scaleX(viewportWidth_);
                     const float sy = composite_->scaleY(viewportHeight_);
-                    render::drawSoftwareCursor(canvas, lastMouseX_ * sx, lastMouseY_ * sy, shape, deviceScale_.render);
+                    render::drawSoftwareCursor(canvas, input_.lastMouseX * sx, input_.lastMouseY * sy, shape, deviceScale_.render);
                     composite_->addKey(std::hash<std::string>{}(shape));
-                    composite_->addKey(static_cast<uint64_t>(std::lround(lastMouseX_ * sx)) << 32 ^
-                                static_cast<uint32_t>(std::lround(lastMouseY_ * sy)));
+                    composite_->addKey(static_cast<uint64_t>(std::lround(input_.lastMouseX * sx)) << 32 ^
+                                static_cast<uint32_t>(std::lround(input_.lastMouseY * sy)));
                 }
             }
         }
 
-        frameStats_.accumGpuMs += util::currentTimeMs() - tGpu;
+        trace_.frameStats.accumGpuMs += util::currentTimeMs() - tGpu;
 
         const double tPresent = util::currentTimeMs();
         rec.compositeMs = tPresent - tGpu;
@@ -337,11 +337,11 @@ void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double w
         // Unfocused, a window slows down; one showing a remote screen does
         // not (it is watched while the user works elsewhere, and every
         // picture it holds back is latency).
-        if (!windowFocused_ && !windowHosts_->anyFocused() && frameRemoteViews_.empty() && unfocusedFps_ > 0.0)
+        if (!windowFocused_ && !windowHosts_->anyFocused() && remote_.frameViews.empty() && unfocusedFps_ > 0.0)
             capMs = std::max(capMs, 1000.0 / unfocusedFps_);
         // The battery saver holds every app to its rate.
-        if (powerSaverFps_ > 0.0) capMs = std::max(capMs, 1000.0 / powerSaverFps_);
-        if (capMs > 0.0 && !(headlessPipeline_ && pipelineStepMs_ > 0.0)) {
+        if (power_.saverFps > 0.0) capMs = std::max(capMs, 1000.0 / power_.saverFps);
+        if (capMs > 0.0 && !(headless_.pipeline && headless_.pipelineStepMs > 0.0)) {
             double elapsed = util::currentTimeMs() - frameStart;
             double sleepMs = capMs - elapsed;
             if (sleepMs > 0.5) {
@@ -352,7 +352,7 @@ void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double w
         }
     }
 
-    if (frameStats_.addFrame(util::currentTimeMs() - frameStart)) {
+    if (trace_.frameStats.addFrame(util::currentTimeMs() - frameStart)) {
         if (systemPanels_->perfVisible()) uiDirty_ = true;
     }
 }

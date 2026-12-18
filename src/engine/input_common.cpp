@@ -234,8 +234,8 @@ void deleteRangeContents(dom::Document* doc,
 }
 
 int Engine::currentModState() const {
-    return (impl_->window_ ? static_cast<int>(platform::keyboard().modState()) : 0) | impl_->heldModifierMask_ |
-           (impl_->keyAssist_ ? impl_->keyAssist_->latchedMods() : 0);
+    return (impl_->window_ ? static_cast<int>(platform::keyboard().modState()) : 0) | impl_->input_.heldModifierMask |
+           (impl_->input_.keyAssist ? impl_->input_.keyAssist->latchedMods() : 0);
 }
 
 } // namespace bro::engine

@@ -41,10 +41,10 @@ void Engine::Impl::initInputAssist()
 {
     KeyboardAssist::Sink sink;
     auto deliver = [this](auto&& fn) {
-        const bool was = assistDelivering_;
-        assistDelivering_ = true;
+        const bool was = input_.assistDelivering;
+        input_.assistDelivering = true;
         fn();
-        assistDelivering_ = was;
+        input_.assistDelivering = was;
     };
     sink.down = [this, deliver](int k, int s, int m, bool r) { deliver([&] { engine_.handleKeyDown(k, s, m, r); }); };
     sink.up = [this, deliver](int k, int s, int m, bool r) { deliver([&] { engine_.handleKeyUp(k, s, m, r); }); };
@@ -57,28 +57,28 @@ void Engine::Impl::initInputAssist()
         if (cp < 0x20 || cp == 0x7F || (cp & (1u << 30))) return {};
         return utf8(cp);
     };
-    keyAssist_ = std::make_unique<KeyboardAssist>(std::move(sink));
+    input_.keyAssist = std::make_unique<KeyboardAssist>(std::move(sink));
     defineInputAssistDefaults(*settings_);
     applyInputAssist();
 }
 
 void Engine::Impl::applyInputAssist()
 {
-    if (!settings_ || !keyAssist_) return;
-    inputAssist_ = readInputAssist(*settings_);
-    keyAssist_->configure(inputAssist_);
+    if (!settings_ || !input_.keyAssist) return;
+    input_.inputAssist = readInputAssist(*settings_);
+    input_.keyAssist->configure(input_.inputAssist);
     gameInput_->inputAssistChanged();
 }
 
 void Engine::Impl::tickInputAssist()
 {
-    if (keyAssist_ && inputAssist_.keyboardActive()) keyAssist_->tick(clock_.now());
+    if (input_.keyAssist && input_.inputAssist.keyboardActive()) input_.keyAssist->tick(clock_.now());
 }
 
 std::pair<int, int> Engine::stickyModifiers() const
 {
-    if (!impl_->keyAssist_) return {0, 0};
-    return {impl_->keyAssist_->latchedMods(), impl_->keyAssist_->lockedMods()};
+    if (!impl_->input_.keyAssist) return {0, 0};
+    return {impl_->input_.keyAssist->latchedMods(), impl_->input_.keyAssist->lockedMods()};
 }
 
 } // namespace bro::engine

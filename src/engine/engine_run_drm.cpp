@@ -53,11 +53,11 @@ void Engine::Impl::runDrm() {
     splash_->restartSplashClock(util::currentTimeMs());
     platform::desktop::resetHotkeyKeyState();
 
-    rasterReady_.store(false, std::memory_order_relaxed);
+    raster_.ready.store(false, std::memory_order_relaxed);
     framePresenter_ = std::make_unique<FramePresenter>();
     layoutPipeline_ = std::make_unique<LayoutPipeline>();
-    rasterThread_ = std::thread(&Engine::Impl::rasterThreadFunc, this);
-    rasterReady_.wait(false, std::memory_order_acquire);
+    raster_.thread = std::thread(&Engine::Impl::rasterThreadFunc, this);
+    raster_.ready.wait(false, std::memory_order_acquire);
     engine_.startControl();
 
     auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
@@ -104,10 +104,10 @@ void Engine::Impl::drmFrame() {
     if (audioTimeline_) {
         auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
         const double period = (kms && kms->refreshPeriodMs() > 0.5) ? kms->refreshPeriodMs() : (1000.0 / 60.0);
-        audioTimeline_->beginFrame(frameNumber_, frameStart, clockAt, clock_.now() * 1e-3,
+        audioTimeline_->beginFrame(trace_.frameNumber, frameStart, clockAt, clock_.now() * 1e-3,
                                    /*steppedHeadless=*/false, period);
     }
-    FrameRecord& rec = frameTrace_->current();
+    FrameRecord& rec = trace_.frameTrace->current();
 
     double t = util::currentTimeMs();
     rec.eventsMs = t - frameStart;
@@ -192,7 +192,7 @@ void Engine::Impl::drmPaceNextFrame(double frameStart) {
 #ifdef __linux__
     auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
     if (!kms) return;
-    FrameRecord& rec = frameTrace_->current();
+    FrameRecord& rec = trace_.frameTrace->current();
     const double t0 = util::currentTimeMs();
 
     struct pollfd fds[3];
@@ -226,7 +226,7 @@ void Engine::Impl::drmPaceNextFrame(double frameStart) {
     };
 
     // This frame's flip.
-    const bool committed = drmCtx_ && drmCtx_->flipFrame == frameNumber_;
+    const bool committed = drmCtx_ && drmCtx_->flipFrame == trace_.frameNumber;
     if (!waitHandlingInput(t0 + 50.0, true)) {
         rec.pacingWaitMs += util::currentTimeMs() - t0;
         return;
@@ -238,7 +238,7 @@ void Engine::Impl::drmPaceNextFrame(double frameStart) {
     }
     const double period = kms->refreshPeriodMs();
     const double lastVblank = kms->lastFlip().vblankMs;
-    const bool held = heldFrame_ == frameNumber_;
+    const bool held = heldFrame_ == trace_.frameNumber;
     if (kms->flipPending() || period <= 0.0 || (!committed && (!held || lastVblank <= 0.0))) {
         // Nothing went to the screen (a VT switch, a failed commit): keep the
         // loop from spinning.
@@ -286,7 +286,7 @@ void Engine::Impl::drmFlipLanded(double vblankMs, uint32_t sequence) {
     auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
     const double period = kms ? kms->refreshPeriodMs() : 0.0;
     const uint64_t flipFrame = drmCtx_ ? drmCtx_->flipFrame : 0;
-    frameTrace_->notePresentation(flipFrame, vblankMs, sequence, period);
+    trace_.frameTrace->notePresentation(flipFrame, vblankMs, sequence, period);
     if (audioTimeline_) {
         audioTimeline_->notePresentation(flipFrame, vblankMs);
     }
@@ -324,7 +324,7 @@ void Engine::Impl::drmPollPlatform() {
     if (drmCtx_->seat) drmCtx_->seat->pollEvents();
     if (drmCtx_->input)
         drmCtx_->input->pollEvents([this](const platform::DrmInputEvent& ev) {
-            ++frameTrace_->current().inputEvents;
+            ++trace_.frameTrace->current().inputEvents;
             dispatchDrmInput(ev);
         });
     // Client events, then the shell's window frames moved with them.
@@ -368,7 +368,7 @@ double Engine::Impl::drmTickWorld(double scaledFrameDtMs) {
         auto pumps = framePumps_;
         for (auto& pump : pumps) pump();
     }
-    frameTrace_->current().jsMs = util::currentTimeMs() - tJs;
+    trace_.frameTrace->current().jsMs = util::currentTimeMs() - tJs;
 
     SceneAudioSync::sync(worldFrameDt);
     if (worldAudio_) {
@@ -420,7 +420,7 @@ bool Engine::Impl::drmSignalLayout(bool baseWasDirty) {
     ls.insetRight = engine_.contentRight();
     ls.insetBottom = engine_.contentBottom();
     ls.animationsActive = animActive;
-    ls.hoveredElement = hoveredElement_.get();
+    ls.hoveredElement = input_.hoveredElement.get();
     ls.timeMs = clock_.now();
     runLayoutPass(ls);
     noteHoverRecheck();

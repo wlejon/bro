@@ -48,16 +48,16 @@ namespace bro::engine {
 // to the raster thread's GPU context; it is released there.
 void Engine::Impl::queueLayerSurfaceFree(render::LayerSurface&& surf) {
     if (!surf.surface) return;
-    layerSurfaceFrees_.push_back(std::move(surf));
+    raster_.layerSurfaceFrees.push_back(std::move(surf));
 }
 
 // Raster thread.
 void Engine::Impl::drainLayerSurfaceFrees(render::SkiaRenderer* renderer) {
-    if (layerSurfaceFrees_.empty()) return;
+    if (raster_.layerSurfaceFrees.empty()) return;
     if (renderer) {
-        for (auto& s : layerSurfaceFrees_) renderer->releaseLayerSurface(s);
+        for (auto& s : raster_.layerSurfaceFrees) renderer->releaseLayerSurface(s);
     }
-    layerSurfaceFrees_.clear();
+    raster_.layerSurfaceFrees.clear();
 }
 
 dom::WebAnimationManager& Engine::webAnimationManagerFor(const dom::Document* doc) {

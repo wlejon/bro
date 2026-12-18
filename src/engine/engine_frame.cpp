@@ -50,8 +50,8 @@
 namespace bro::engine {
 
 double Engine::serverUptime() const {
-    if (impl_->serverStartTime_ <= 0.0) return 0.0;
-    return (util::currentTimeMs() - impl_->serverStartTime_) / 1000.0;
+    if (impl_->server_.startTime <= 0.0) return 0.0;
+    return (util::currentTimeMs() - impl_->server_.startTime) / 1000.0;
 }
 
 void Engine::run() {
@@ -66,13 +66,13 @@ void Engine::run() {
     if (impl_->displayMode_ == DisplayMode::Server) {
         impl_->running_ = true;
         util::setMainLoopWaker(&wakeHostServerWaitTrampoline);
-        if (impl_->serverTickRateExplicit_) {
-            LOG_INFO("[server] Running at %.0f ticks/sec", impl_->serverTickRate_);
+        if (impl_->server_.tickRateExplicit) {
+            LOG_INFO("[server] Running at %.0f ticks/sec", impl_->server_.tickRate);
         } else {
             LOG_INFO("[server] Running (event-driven)");
         }
 
-        while (impl_->running_ && !impl_->serverStopRequested_ && !bro::util::interrupted()) {
+        while (impl_->running_ && !impl_->server_.stopRequested && !bro::util::interrupted()) {
             double tickStart = util::currentTimeMs();
 
             const double scaledTickDtMs = impl_->clock_.step(impl_->clock_.wallSince(tickStart));
@@ -84,12 +84,12 @@ void Engine::run() {
             auto pumps = impl_->framePumps_;
             for (auto& pump : pumps) pump();
 
-            if (!impl_->running_ || impl_->serverStopRequested_ || bro::util::interrupted()) break;
+            if (!impl_->running_ || impl_->server_.stopRequested || bro::util::interrupted()) break;
 
             double elapsed = util::currentTimeMs() - tickStart;
-            bool fixedTick = impl_->serverTickRateExplicit_;
+            bool fixedTick = impl_->server_.tickRateExplicit;
             if (fixedTick) {
-                double tickIntervalMs = 1000.0 / impl_->serverTickRate_;
+                double tickIntervalMs = 1000.0 / impl_->server_.tickRate;
                 double sleepMs = tickIntervalMs - elapsed;
                 if (sleepMs > 0.5) {
                     std::this_thread::sleep_for(
@@ -103,7 +103,7 @@ void Engine::run() {
                         const double timerWaitMs = hostBridge().hostTimerDueInMs() / scale;
                         waitMs = std::min(waitMs, timerWaitMs);
                         if (timerWaitMs > 0.0 && hostBridge().hostFrameDueInMs() <= 0.0) {
-                            const double rafWaitMs = std::max(0.0, (1000.0 / impl_->serverTickRate_) - elapsed);
+                            const double rafWaitMs = std::max(0.0, (1000.0 / impl_->server_.tickRate) - elapsed);
                             waitMs = std::min(waitMs, rafWaitMs);
                         }
                     }
@@ -251,7 +251,7 @@ void Engine::Impl::installWindowEventHandlers() {
     eventLoop_->onGamepadButton = [this](uint32_t id, int b, bool down) { if (!appReloading_) gameInput_->handleGamepadButton(id, b, down); };
     eventLoop_->onGamepadAxis = [this](uint32_t id, int a, float v) { if (!appReloading_) gameInput_->handleGamepadAxis(id, a, v); };
     eventLoop_->onPointerLeft = [this, mainWin](uint32_t id) {
-        if (mainWin(id)) pointerInWindow_ = false;
+        if (mainWin(id)) input_.pointerInWindow = false;
         else if (WindowHost* h = windowHosts_->bySdlId(id)) h->pointerIn = false;
     };
     eventLoop_->onFocusLost = [this, mainWin](uint32_t id) {
@@ -300,13 +300,13 @@ void Engine::Impl::installWindowEventHandlers() {
 // The raster worker and the handoff between it and this thread, and the
 // layout pass's state (the pass itself runs on this thread).
 void Engine::Impl::startFramePipeline() {
-    rasterReady_.store(false, std::memory_order_relaxed);
+    raster_.ready.store(false, std::memory_order_relaxed);
 
     framePresenter_ = std::make_unique<FramePresenter>();
     layoutPipeline_ = std::make_unique<LayoutPipeline>();
 
-    rasterThread_ = std::thread(&Engine::Impl::rasterThreadFunc, this);
-    rasterReady_.wait(false, std::memory_order_acquire);
+    raster_.thread = std::thread(&Engine::Impl::rasterThreadFunc, this);
+    raster_.ready.wait(false, std::memory_order_acquire);
 }
 
 // One frame of the windowed loop. Headless runs the same frame through
@@ -317,7 +317,7 @@ void Engine::Impl::startFramePipeline() {
 void Engine::Impl::windowedFrame(bool modal) {
     // Stepped headless frames: the clock moves a fixed step per frame and
     // nothing waits on the wall clock.
-    const bool stepped = headlessPipeline_ && pipelineStepMs_ > 0.0;
+    const bool stepped = headless_.pipeline && headless_.pipelineStepMs > 0.0;
     {
         // Where the window system says when it wants the next frame (a
         // Wayland frame callback), wait for that here, before input is read
@@ -326,7 +326,7 @@ void Engine::Impl::windowedFrame(bool modal) {
         // holds the finished frame until the compositor's next frame, and
         // everything it shows is a refresh older than it need be.
         const double frameWaitStart = util::currentTimeMs();
-        if (window_ && !headlessPipeline_ && !modal) window_->waitForFrame(kFrameWaitMaxMs);
+        if (window_ && !headless_.pipeline && !modal) window_->waitForFrame(kFrameWaitMaxMs);
         double frameStart = util::currentTimeMs();
         splash_->noteFrame(frameStart);
         // The window was resized while a busy stretch drew the splash: the
@@ -346,8 +346,8 @@ void Engine::Impl::windowedFrame(bool modal) {
         double clockAt = frameStart;
         if (!vulkanSwapchain_ || vulkanSwapchain_->vsync() ||
             vulkanSwapchain_->presentMode() == VK_PRESENT_MODE_FIFO_KHR) {   // vsync off, no MAILBOX/IMMEDIATE
-            const double last = frameTrace_->lastPresentationMs();
-            const double period = frameTrace_->refreshPeriodMs();
+            const double last = trace_.frameTrace->lastPresentationMs();
+            const double period = trace_.frameTrace->refreshPeriodMs();
             if (last > 0.0 && period > 0.0 && frameStart - last < 1000.0) {
                 clockAt = last + period;
                 while (clockAt < frameStart + 1.0) clockAt += period;
@@ -355,22 +355,22 @@ void Engine::Impl::windowedFrame(bool modal) {
         }
         double wallFrameDtMs = 0.0;
         if (stepped) {
-            wallFrameDtMs = pipelineStepMs_;
+            wallFrameDtMs = headless_.pipelineStepMs;
         } else {
             wallFrameDtMs = clock_.wallSince(clockAt);
         }
         // Headless keeps its virtual clock on the frames' time, so what a
         // script does after the run (advanceTime, timers) carries on from it.
-        if (headlessPipeline_) clock_.advanceVirtual(wallFrameDtMs);
+        if (headless_.pipeline) clock_.advanceVirtual(wallFrameDtMs);
         const double scaledFrameDtMs = clock_.step(wallFrameDtMs);
         // The record spans the wait: it is this frame's pacing.
         traceFrameBegin(frameWaitStart);
-        frameTrace_->current().pacingWaitMs = frameStart - frameWaitStart;
+        trace_.frameTrace->current().pacingWaitMs = frameStart - frameWaitStart;
         if (audioTimeline_) {
-            const double refresh = frameTrace_->refreshPeriodMs() > 0.5
-                ? frameTrace_->refreshPeriodMs() : (1000.0 / 60.0);
+            const double refresh = trace_.frameTrace->refreshPeriodMs() > 0.5
+                ? trace_.frameTrace->refreshPeriodMs() : (1000.0 / 60.0);
             const double predDisplayMs = clockAt > frameStart ? clockAt : (frameStart + refresh);
-            audioTimeline_->beginFrame(frameNumber_, frameStart, predDisplayMs,
+            audioTimeline_->beginFrame(trace_.frameNumber, frameStart, predDisplayMs,
                                        clock_.now() * 1e-3, stepped, refresh);
         }
         // Stepped headless pipeline frames have no realtime audio device thread;
@@ -382,7 +382,7 @@ void Engine::Impl::windowedFrame(bool modal) {
             if (audioFrames > 0) audioEngine_->renderBlock(audioFrames);
         }
 
-        FrameRecord& rec = frameTrace_->current();
+        FrameRecord& rec = trace_.frameTrace->current();
         double tPhase = util::currentTimeMs();
         rec.eventsMs = tPhase - frameStart;
         control_->pump();
@@ -481,7 +481,7 @@ void Engine::Impl::windowedFrame(bool modal) {
             tickInputAssist();
         }
 
-        const double now = headlessPipeline_ ? clock_.virtualNow() : util::currentTimeMs();
+        const double now = headless_.pipeline ? clock_.virtualNow() : util::currentTimeMs();
         systemPanels_->tick(now);
         if (!clock_.paused() && iframes_->tick(clock_.now())) uiDirty_ = true;
         if (!clock_.paused() && windowHosts_->tick(clock_.now())) uiDirty_ = true;
@@ -555,7 +555,7 @@ void Engine::Impl::windowedFrame(bool modal) {
             ls.insetRight       = engine_.contentRight();
             ls.insetBottom      = engine_.contentBottom();
             ls.animationsActive = animActive;
-            ls.hoveredElement   = hoveredElement_.get();
+            ls.hoveredElement   = input_.hoveredElement.get();
             ls.timeMs           = clock_.now();
             const double tPass = util::currentTimeMs();
             runLayoutPass(ls);
@@ -573,8 +573,8 @@ void Engine::Impl::windowedFrame(bool modal) {
         // A held frame: nothing is due, so wait for work rather than run
         // the next frame (engine_idle.cpp). Outside the frame records: an
         // idle stretch is not a frame.
-        if (idleHeld_) {
-            idleHeld_ = false;
+        if (headless_.idleHeld) {
+            headless_.idleHeld = false;
             if (!stepped && !modal) idleWait();
         }
     }
@@ -640,7 +640,7 @@ void Engine::flushLayoutForRead(dom::Document* doc) {
     if (doc == impl_->document_.get()) {
         width  = static_cast<float>(contentWidth());
         height = static_cast<float>(contentHeight());
-        hovered = impl_->hoveredElement_.get();
+        hovered = impl_->input_.hoveredElement.get();
     } else {
         bool found = false;
         for (auto& sys : impl_->systemPanels_->docs()) {
@@ -673,7 +673,7 @@ void Engine::flushLayoutForRead(dom::Document* doc) {
     const double tForced = util::currentTimeMs();
     if (doc->isStructureDirty()) impl_->ensureReplacedElements(doc->documentElement());
 
-    dom::Element* previousHover = impl_->hoveredElement_.get();
+    dom::Element* previousHover = impl_->input_.hoveredElement.get();
     layout::ElementRefAdapter::setHoveredElement(hovered);
     // A transition or animation this resolve starts starts now, on the
     // scaled clock, as one the frame's layout pass starts does (it hands the
@@ -698,8 +698,8 @@ void Engine::flushLayoutForRead(dom::Document* doc) {
     doc->noteLayoutCurrent();
 
     // Script-forced layout (a geometry read after a mutation), for the trace.
-    if (impl_->frameTrace_) {
-        FrameRecord& rec = impl_->frameTrace_->current();
+    if (impl_->trace_.frameTrace) {
+        FrameRecord& rec = impl_->trace_.frameTrace->current();
         ++rec.forcedLayouts;
         rec.forcedLayoutMs += util::currentTimeMs() - tForced;
     }

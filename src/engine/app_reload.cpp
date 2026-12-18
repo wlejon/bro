@@ -104,7 +104,7 @@ void Engine::Impl::initAppWatcher() {
     // Headless frames of the windowed pipeline (runPipelineFrames) watch as a
     // window does: the watcher's per-frame poll is part of that frame.
     const bool editLoop = displayMode_ == DisplayMode::Windowed || displayMode_ == DisplayMode::Drm ||
-                          headlessPipelineStarted_;
+                          headless_.pipelineStarted;
     if (!watchSources_ || !editLoop || appDir_.empty()) {
         sourceWatcher_->stop();
         return;
@@ -259,27 +259,27 @@ void Engine::Impl::performAppReload() {
     transitionManager_.clearAll();
     animationManager_.clearAll();
     webAnimationManager_.clearAll();
-    promotedElements_.clear();
-    basePromotedSet_.clear();
-    baseScrollLayers_.clear();
-    captureScrollLayers_.clear();
-    baseCommands_.clear();
-    prevBaseCommands_.clear();
-    ++baseGeneration_;
-    baseDamage_.clear();
-    captureCommands_.clear();
-    capturePrevCommands_.clear();
-    ++captureGeneration_;
-    captureDamage_.clear();
-    baseValid_ = false;
-    appBaseDirty_ = true;
-    lastLayoutContentW_ = lastLayoutContentH_ = -1;
-    hoveredHtmlNode_ = nullptr;
-    hoveredHtmlElement_.reset();
-    htmlNodeMouseDownNode_ = nullptr;
-    htmlNodeMouseDownElement_.reset();
-    dragDrop_.cancel();
-    pointerCaptures_.clear();
+    raster_.promotedElements.clear();
+    raster_.basePromotedSet.clear();
+    raster_.baseScrollLayers.clear();
+    raster_.captureScrollLayers.clear();
+    raster_.baseCommands.clear();
+    raster_.prevBaseCommands.clear();
+    ++raster_.baseGeneration;
+    raster_.baseDamage.clear();
+    raster_.captureCommands.clear();
+    raster_.capturePrevCommands.clear();
+    ++raster_.captureGeneration;
+    raster_.captureDamage.clear();
+    raster_.baseValid = false;
+    raster_.appBaseDirty = true;
+    raster_.lastLayoutContentW = raster_.lastLayoutContentH = -1;
+    input_.hoveredHtmlNode = nullptr;
+    input_.hoveredHtmlElement.reset();
+    input_.htmlNodeMouseDownNode = nullptr;
+    input_.htmlNodeMouseDownElement.reset();
+    input_.dragDrop.cancel();
+    input_.pointerCaptures.clear();
     touch_->reset();
     {
         std::lock_guard<std::mutex> flk(loadedFontsMu_);
@@ -298,8 +298,8 @@ void Engine::Impl::performAppReload() {
     documentHeight_ = 0.0f;
     setViewportScrollY(0.0f);   // document_ is gone; nothing to mirror into
     wheelResidualY_ = 0.0f;
-    selectionDragging_ = false;
-    selectionPastThreshold_ = false;
+    input_.selectionDragging = false;
+    input_.selectionPastThreshold = false;
 
     hostBridge().resetRealmForReload();
     if (onShutdownForReload_) onShutdownForReload_();

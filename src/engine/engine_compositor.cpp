@@ -166,16 +166,16 @@ void Engine::Impl::recordAppLayers(render::CommandBuffer& outBuffer,
 }
 
 bool Engine::Impl::absorbLayerScroll(dom::Element* e, float scrollLeft, float scrollTop) {
-    if (!e || !document_ || e->document() != document_.get() || !baseValid_ ||
+    if (!e || !document_ || e->document() != document_.get() || !raster_.baseValid ||
         !layout::DrawTraversal::paintCacheEnabled())
         return false;
     // What the base paints where a scroll inside it puts it: a selection
     // highlight or caret, the inspector's highlight, an overlay.
-    const auto& sel = selectionSnapshot_;
+    const auto& sel = input_.selectionSnapshot;
     if (!sel.rects.empty() || sel.hasCaret || !sel.compUnderlines.empty()) return false;
     if (inspector_->visible() || overlayMgr_->hasActive()) return false;
     bool rasterDue = false;
-    if (!baseScrollLayers_.scrollTo(e, scrollLeft, scrollTop, deviceScale_.render, &rasterDue)) return false;
+    if (!raster_.baseScrollLayers.scrollTo(e, scrollLeft, scrollTop, deviceScale_.render, &rasterDue)) return false;
     if (rasterDue) uiDirty_ = true;  // a raster pass, no record: the layer at its new phase
     return true;
 }
@@ -243,7 +243,7 @@ void Engine::Impl::replayAppLayers(render::SkiaRenderer* renderer,
         if (held->baseGen == baseGen) damage = render::Damage{};
         else if (!history || !history->since(held->baseGen, baseGen, damage)) damage.setFull();
     }
-    if (damage.full && held) pageWholeHistory_.fetch_add(1, std::memory_order_relaxed);
+    if (damage.full && held) raster_.pageWholeHistory.fetch_add(1, std::memory_order_relaxed);
     SkIRect clip = SkIRect::MakeEmpty();
     if (!damage.full && !damage.empty) {
         clip = SkRect::MakeLTRB(damage.x0 * scale, damage.y0 * scale, damage.x1 * scale, damage.y1 * scale)
@@ -271,7 +271,7 @@ void Engine::Impl::replayAppLayers(render::SkiaRenderer* renderer,
         SkRect cover;
         if (!render::coveringBounds(buffer, cssClip, cover)) {
             damage.setFull();
-            pageWholeCover_.fetch_add(1, std::memory_order_relaxed);
+            raster_.pageWholeCover.fetch_add(1, std::memory_order_relaxed);
         } else {
             area = SkRect::MakeLTRB(cover.fLeft * scale, cover.fTop * scale, cover.fRight * scale,
                                     cover.fBottom * scale)
@@ -284,7 +284,7 @@ void Engine::Impl::replayAppLayers(render::SkiaRenderer* renderer,
             if (!area.intersect(SkIRect::MakeWH(surfW, surfH)) ||
                 static_cast<int64_t>(area.width()) * area.height() * 10 > static_cast<int64_t>(surfW) * surfH * 6) {
                 damage.setFull();
-                pageWholeArea_.fetch_add(1, std::memory_order_relaxed);
+                raster_.pageWholeArea.fetch_add(1, std::memory_order_relaxed);
             }
         }
     }
@@ -363,7 +363,7 @@ void Engine::Impl::replayAppLayers(render::SkiaRenderer* renderer,
                         baseGen, scale, nullptr);
         return;
     }
-    if (partialPass) pagePartialRasters_.fetch_add(1, std::memory_order_relaxed);
+    if (partialPass) raster_.pagePartialRasters.fetch_add(1, std::memory_order_relaxed);
     if (partialPass && ScrollLayerSet::verifyPartial()) {
         // A check for tests (setScrollLayerVerify): the same recording whole,
         // split at the same breaks, beside the pool; every pixel the same.
@@ -399,7 +399,7 @@ void Engine::Impl::replayAppLayers(render::SkiaRenderer* renderer,
             };
             uint64_t n = 0;
             for (size_t i = 0; i < a.size(); ++i) n += differ(a[i], b[i]);
-            pagePartialMismatch_.fetch_add(n, std::memory_order_relaxed);
+            raster_.pagePartialMismatch.fetch_add(n, std::memory_order_relaxed);
         }
     }
     if (htmlLayerIdx == 0 || replayer.draws() != drawsAtSwitch) outLayers.push_back(htmlLayerOf(pool[htmlLayerIdx]));
@@ -441,7 +441,7 @@ void Engine::Impl::replayPlacedPromoted(render::SkiaRenderer* renderer, LayerBuf
         // A piece painted in is kept by its place in the order.
         const uint64_t key = rec.placed ? rec.nodeId : (uint64_t{1} << 63) | piece++;
         if (!renderer || rec.commands.commandCount() == 0) continue;
-        if (rec.placed) placedLayers_.fetch_add(1, std::memory_order_relaxed);
+        if (rec.placed) raster_.placedLayers.fetch_add(1, std::memory_order_relaxed);
         HtmlPoolState::Placed& h = held.placed[key];
         h.seen = true;
         // What it paints at rest is the same frame to frame while it
@@ -480,7 +480,7 @@ void Engine::Impl::replayPlacedPromoted(render::SkiaRenderer* renderer, LayerBuf
             std::swap(h.commands, rec.commands);
             h.scale = scale;
             h.bounds = b;
-            if (rec.placed) placedRasters_.fetch_add(1, std::memory_order_relaxed);
+            if (rec.placed) raster_.placedRasters.fetch_add(1, std::memory_order_relaxed);
         }
         if (!h.surface.image) continue;
         UILayer layer = htmlLayerOf(h.surface);

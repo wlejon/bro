@@ -166,8 +166,8 @@ void Engine::requestTopLayerClose(dom::Document* doc) {
 }
 
 dom::Element* Engine::pointerCaptureFor(int pointerId) const {
-    auto it = impl_->pointerCaptures_.find(pointerId);
-    return it == impl_->pointerCaptures_.end() ? nullptr : it->second.get();
+    auto it = impl_->input_.pointerCaptures.find(pointerId);
+    return it == impl_->input_.pointerCaptures.end() ? nullptr : it->second.get();
 }
 
 void Engine::Impl::dispatchPointerAlias(const char* type, dom::Element* target,
@@ -217,8 +217,8 @@ void Engine::Impl::dispatchPointerAlias(const char* type, dom::Element* target,
     dom::dispatchDomEvent(target, pe);
     // Implicit release (spec): the pointerup/pointercancel that ends the
     // gesture also ends the capture.
-    auto capIt = pointerCaptures_.find(kMousePointerId);
-    if (!isDown && capIt != pointerCaptures_.end() && capIt->second.held() &&
+    auto capIt = input_.pointerCaptures.find(kMousePointerId);
+    if (!isDown && capIt != input_.pointerCaptures.end() && capIt->second.held() &&
         (std::strcmp(type, "pointerup") == 0 ||
          std::strcmp(type, "pointercancel") == 0)) {
         engine_.releasePointerCapture(capIt->second.get(), kMousePointerId);
@@ -233,7 +233,7 @@ bool Engine::setPointerCapture(dom::Element* target, int pointerId) {
     // is always live. Unknown ids are a silent no-op (the web throws
     // NotFoundError; bro's binding layer stays exception-free here).
     if (pointerId != kMousePointerId && !impl_->touch_->hasPointer(pointerId)) return false;
-    auto& handle = impl_->pointerCaptures_[pointerId];
+    auto& handle = impl_->input_.pointerCaptures[pointerId];
     if (handle.get() == target) return true;
     handle.assign(impl_->document_.get(), target);
     dom::Event evt("gotpointercapture", /*bubbles=*/true, /*cancelable=*/false);
@@ -243,12 +243,12 @@ bool Engine::setPointerCapture(dom::Element* target, int pointerId) {
 }
 
 void Engine::releasePointerCapture(dom::Element* target, int pointerId) {
-    auto it = impl_->pointerCaptures_.find(pointerId);
-    if (it == impl_->pointerCaptures_.end() || !it->second.held()) return;
+    auto it = impl_->input_.pointerCaptures.find(pointerId);
+    if (it == impl_->input_.pointerCaptures.end() || !it->second.held()) return;
     dom::Element* cur = it->second.get();
     // Only the holder may release; a stale (freed) holder always releases.
     if (cur && target != cur) return;
-    impl_->pointerCaptures_.erase(it);
+    impl_->input_.pointerCaptures.erase(it);
     if (cur) {
         dom::Event evt("lostpointercapture", /*bubbles=*/true,
                        /*cancelable=*/false);
@@ -319,7 +319,7 @@ void Engine::Impl::pumpVideoEvents() {
     const bool hold = mediaHeldForStep_;
     // Headless frames run through the windowed pipeline (runPipelineFrames)
     // have the raster thread drawing the video, as a window does.
-    const bool advanceHere = (displayMode_ == DisplayMode::Headless) && !headlessPipeline_ && !hold;
+    const bool advanceHere = (displayMode_ == DisplayMode::Headless) && !headless_.pipeline && !hold;
     pumpDocumentVideos(document_.get(), anyPlaying, advanceHere, !hold);
     // Playing <video> elements don't mutate the DOM, so nothing else would
     // mark the document dirty. Force a re-raster each frame while any video
@@ -386,12 +386,12 @@ Engine::ContentInsets Engine::contentInsets() const {
 }
 
 void Engine::Impl::updateSelectionSnapshot() {
-    selectionSnapshot_.rects.clear();
-    selectionSnapshot_.hasCaret = false;
-    selectionSnapshot_.compUnderlines.clear();
+    input_.selectionSnapshot.rects.clear();
+    input_.selectionSnapshot.hasCaret = false;
+    input_.selectionSnapshot.compUnderlines.clear();
     // Default: translucent accent blue (#3377ff at 1/3 alpha), legible because
     // the highlight paints OVER the glyphs.
-    selectionSnapshot_.highlight = bromath::cfromColor8({0x33, 0x77, 0xff, 0x55});
+    input_.selectionSnapshot.highlight = bromath::cfromColor8({0x33, 0x77, 0xff, 0x55});
     if (!document_ || !textMetrics_) return;
 
     // Contenteditable IME preedit: a thin underline segment per line the
@@ -400,21 +400,21 @@ void Engine::Impl::updateSelectionSnapshot() {
     // the Selection logic below (it does not depend on the live range: the
     // preedit's provisional splice IS the range's neighborhood, and the
     // collapsed-caret path underneath still paints the composition cursor).
-    if (editComp_.active) {
+    if (input_.editComp.active) {
         auto* tn = editableCompositionTarget();   // drops a stale composition
-        if (tn && editComp_.length > 0) {
+        if (tn && input_.editComp.length > 0) {
             auto rects = layout::getSelectionRects(
-                document_.get(), tn, editComp_.start,
-                tn, editComp_.start + editComp_.length, *textMetrics_);
+                document_.get(), tn, input_.editComp.start,
+                tn, input_.editComp.start + input_.editComp.length, *textMetrics_);
             auto* ctxEl = nearestElementAncestor(tn);
-            selectionSnapshot_.compColor = bromath::Color{0.0f, 0.0f, 0.0f, 1.0f};
-            if (auto* host = editComp_.host.get()) {
+            input_.selectionSnapshot.compColor = bromath::Color{0.0f, 0.0f, 0.0f, 1.0f};
+            if (auto* host = input_.editComp.host.get()) {
                 auto& style = host->computedStyle();
                 auto cIt = style.find("color");
                 bromath::Color parsed;
                 if (cIt != style.end() && !cIt->second.empty() &&
                     layout::DrawTraversal::tryParseColor(cIt->second, parsed)) {
-                    selectionSnapshot_.compColor = parsed;
+                    input_.selectionSnapshot.compColor = parsed;
                 }
             }
             for (const auto& r : rects) {
@@ -425,7 +425,7 @@ void Engine::Impl::updateSelectionSnapshot() {
                                 : dom::AbsoluteRect{r.x, r.y, r.width, r.height};
                 // 1px line hugging the bottom of the line box (glyphs sit on
                 // the baseline above it — reads as the IME underline).
-                selectionSnapshot_.compUnderlines.push_back(
+                input_.selectionSnapshot.compUnderlines.push_back(
                     {pr.x, pr.y + pr.height - 2.0f, pr.width, 1.0f});
             }
         }
@@ -472,14 +472,14 @@ void Engine::Impl::updateSelectionSnapshot() {
                 layout::pseudoColor(selStyle, "background-color", bg) &&
                 bg.a > 0.0f) {
                 if (bg.a > 0.5f) bg.a = 0.5f;
-                selectionSnapshot_.highlight = bg;
+                input_.selectionSnapshot.highlight = bg;
             }
         }
-        selectionSnapshot_.rects.reserve(rects.size());
+        input_.selectionSnapshot.rects.reserve(rects.size());
         for (const auto& r : rects) {
             auto pr = ctxEl ? dom::projectRectThroughAncestors(ctxEl, r.x, r.y, r.width, r.height)
                              : dom::AbsoluteRect{r.x, r.y, r.width, r.height};
-            selectionSnapshot_.rects.push_back({pr.x, pr.y, pr.width, pr.height});
+            input_.selectionSnapshot.rects.push_back({pr.x, pr.y, pr.width, pr.height});
         }
         return;
     }
@@ -498,10 +498,10 @@ void Engine::Impl::updateSelectionSnapshot() {
     auto* ctxEl = nearestElementAncestor(tn);
     auto pr = ctxEl ? dom::projectRectThroughAncestors(ctxEl, cx, cy, 0.0f, ch)
                      : dom::AbsoluteRect{cx, cy, 0.0f, ch};
-    selectionSnapshot_.hasCaret = true;
-    selectionSnapshot_.caretX = pr.x;
-    selectionSnapshot_.caretY = pr.y;
-    selectionSnapshot_.caretHeight = pr.height;
+    input_.selectionSnapshot.hasCaret = true;
+    input_.selectionSnapshot.caretX = pr.x;
+    input_.selectionSnapshot.caretY = pr.y;
+    input_.selectionSnapshot.caretHeight = pr.height;
 }
 
 void Engine::Impl::drawSelectionHighlight(render::Renderer* renderer, float docOffsetY) {
@@ -510,20 +510,20 @@ void Engine::Impl::drawSelectionHighlight(render::Renderer* renderer, float docO
     // or the translucent accent default). NOTE: bromath::Color is float 0-1 —
     // the old hardcoded {0x33, 0x77, 0xff, 0x55} int literals saturated every
     // channel to 1.0 and painted the highlight as OPAQUE WHITE over the text.
-    for (const auto& r : selectionSnapshot_.rects) {
+    for (const auto& r : input_.selectionSnapshot.rects) {
         renderer->fillRect(r.x, r.y + docOffsetY, r.w, r.h,
-                           selectionSnapshot_.highlight);
+                           input_.selectionSnapshot.highlight);
     }
-    if (selectionSnapshot_.hasCaret) {
+    if (input_.selectionSnapshot.hasCaret) {
         bromath::Color caretColor{1.0f, 1.0f, 1.0f, 1.0f};
-        renderer->fillRect(selectionSnapshot_.caretX,
-                           selectionSnapshot_.caretY + docOffsetY,
-                           1.5f, selectionSnapshot_.caretHeight, caretColor);
+        renderer->fillRect(input_.selectionSnapshot.caretX,
+                           input_.selectionSnapshot.caretY + docOffsetY,
+                           1.5f, input_.selectionSnapshot.caretHeight, caretColor);
     }
     // Contenteditable IME preedit underline (see updateSelectionSnapshot).
-    for (const auto& r : selectionSnapshot_.compUnderlines) {
+    for (const auto& r : input_.selectionSnapshot.compUnderlines) {
         renderer->fillRect(r.x, r.y + docOffsetY, r.w, r.h,
-                           selectionSnapshot_.compColor);
+                           input_.selectionSnapshot.compColor);
     }
 }
 
@@ -734,8 +734,8 @@ void Engine::configureHeadlessRealtimeAudio(double simulatedLatencyMs) {
     // read, so each runFrames({ realAudio }) reopening it cut the audio and
     // left an analyser reading freed memory.
     const double latencyMs = std::max(0.0, simulatedLatencyMs);
-    if (impl_->audioEngine_ && impl_->headlessRealtimeAudioLatencyMs_ == latencyMs) return;
-    impl_->headlessRealtimeAudioLatencyMs_ = latencyMs;
+    if (impl_->audioEngine_ && impl_->headless_.realtimeAudioLatencyMs == latencyMs) return;
+    impl_->headless_.realtimeAudioLatencyMs = latencyMs;
     if (impl_->audioEngine_) {
         impl_->audioEngine_->shutdown();
         impl_->audioEngine_.reset();
@@ -771,7 +771,7 @@ AudioInference* Engine::audioInference() {
         impl_->audioInference_ = std::make_unique<AudioInference>();
         // Headless runs it inline from advanceTime until the windowed
         // pipeline is running.
-        if (impl_->displayMode_ == DisplayMode::Windowed || impl_->headlessPipelineStarted_)
+        if (impl_->displayMode_ == DisplayMode::Windowed || impl_->headless_.pipelineStarted)
             impl_->audioInference_->startThread();
     }
     return impl_->audioInference_.get();

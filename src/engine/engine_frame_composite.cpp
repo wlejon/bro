@@ -122,7 +122,7 @@ void Engine::Impl::beginFrameComposite() {
     const int fbW = deviceScale_.drawableW > 0 ? deviceScale_.drawableW : viewportWidth_;
     const int fbH = deviceScale_.drawableH > 0 ? deviceScale_.drawableH : viewportHeight_;
     composite_->begin(fbW, fbH, transparentFrames());
-    frameRemoteViews_.clear();
+    remote_.frameViews.clear();
     if (framePresenter_) composite_->addKey(framePresenter_->generation());
 }
 
@@ -273,9 +273,9 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
             [&](const render::RemoteViewLayerSource& src) {
                 // A remote screen, letterboxed inside the content box (its
                 // aspect kept, centred), sampled where the decoder put it.
-                if (!remoteViewHost_) return;
+                if (!remote_.host) return;
                 uint64_t serial = 0;
-                const render::LayerImage img = remoteViewHost_->layerImage(src.viewId, serial);
+                const render::LayerImage img = remote_.host->layerImage(src.viewId, serial);
                 fc.addKey(src.viewId);
                 fc.addKey(serial);
                 if (!img || img.layout == VK_IMAGE_LAYOUT_UNDEFINED || img.width == 0 || img.height == 0) return;
@@ -286,7 +286,7 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
                 fit.x = quad.x + (quad.w - fit.w) * 0.5f;
                 fit.y = quad.y + (quad.h - fit.h) * 0.5f;
                 placeLayerImage(img, fit);
-                frameRemoteViews_.push_back(src.viewId);
+                remote_.frameViews.push_back(src.viewId);
             },
             [&](const render::CanvasLayerSource& src) {
                 canvas::CanvasScene* cs = canvasScenes_.byId(src.sceneId);
@@ -426,7 +426,7 @@ bool Engine::Impl::presentDirectScanout() {
     if (displayMode_ != DisplayMode::Drm || !drmCtx_ || fc.directBlocker() < 0) return false;
     auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
     if (!kms) return false;
-    uint8_t& miss = frameTrace_->current().scanoutMiss;
+    uint8_t& miss = trace_.frameTrace->current().scanoutMiss;
     // 1: something GPU-drawn above it; 2: something drawn on the CPU above it.
     if (const int blocker = fc.directBlocker(); blocker > 0) return miss = static_cast<uint8_t>(blocker), false;
     if (static_cast<uint32_t>(fc.width()) != kms->width() || static_cast<uint32_t>(fc.height()) != kms->height())
@@ -453,26 +453,26 @@ bool Engine::Impl::holdUnchangedFrame() {
         // plane alone, at the next vblank.
         if (kms->cursorChanged()) {
             if (!kms->presentCursorOnly()) return false;
-            if (drmCtx_) drmCtx_->flipFrame = frameNumber_;
-            frameTrace_->current().presented = 3;
+            if (drmCtx_) drmCtx_->flipFrame = trace_.frameNumber;
+            trace_.frameTrace->current().presented = 3;
         }
 #else
         return false;
 #endif
-    } else if (!windowedPipeline() || (!window_ && !headlessPipeline_)) {
+    } else if (!windowedPipeline() || (!window_ && !headless_.pipeline)) {
         return false;
-    } else if (headlessPipeline_ || !window_->holdFrame()) {
+    } else if (headless_.pipeline || !window_->holdFrame()) {
         // The window system cannot pace a loop that presents nothing
         // (SDL): hold only when nothing is about to change, and let the
         // loop wait for work (engine_idle.cpp). Otherwise the present keeps
         // the beat, as before.
         if (!windowIdle()) return false;
-        idleHeld_ = true;
+        headless_.idleHeld = true;
     }
     composite_->drop();
     engine_.releaseHeapOnHeldFrame();
-    heldFrame_ = frameNumber_;
-    if (headlessPipeline_) ++pipelineRun_.held;
+    heldFrame_ = trace_.frameNumber;
+    if (headless_.pipeline) ++headless_.pipelineRun.held;
     return true;
 }
 
@@ -491,8 +491,8 @@ bool Engine::Impl::presentCurrentFrame(bool mayHold) {
     if (presentDirectScanout()) {
         fc.drop();
         noteFramePresented();
-        if (drmCtx_) drmCtx_->flipFrame = frameNumber_;
-        frameTrace_->current().presented = 2;  // scanned out directly; its flip fills in the vblank
+        if (drmCtx_) drmCtx_->flipFrame = trace_.frameNumber;
+        trace_.frameTrace->current().presented = 2;  // scanned out directly; its flip fills in the vblank
         fc.notePresented(mayHold);
         return true;
     }
@@ -505,13 +505,13 @@ bool Engine::Impl::presentCurrentFrame(bool mayHold) {
         } else {
             noteFramePresented();  // the first one logs the launch's time to it
             util::bootPresent(presentWhat_);
-            if (drmCtx_) drmCtx_->flipFrame = frameNumber_;  // a KMS flip landing later belongs to this frame
+            if (drmCtx_) drmCtx_->flipFrame = trace_.frameNumber;  // a KMS flip landing later belongs to this frame
             presented = true;
-            if (remoteViewHost_ && !frameRemoteViews_.empty())
-                remoteViewHost_->presented(frameRemoteViews_.data(), frameRemoteViews_.size());
+            if (remote_.host && !remote_.frameViews.empty())
+                remote_.host->presented(remote_.frameViews.data(), remote_.frameViews.size());
         }
         fc.releaseSubmitted();
-    } else if (headlessPipeline_) {
+    } else if (headless_.pipeline) {
         // Headless frames of the windowed pipeline present to the offscreen
         // target, paced as a 60 Hz FIFO swapchain would pace them.
         presented = presentHeadlessPipelineFrame(frame);
@@ -531,7 +531,7 @@ bool Engine::Impl::presentCurrentFrame(bool mayHold) {
 // CPU composite is read straight from it; one with GPU layers is composited by
 // the presenter and read back, in one submission and one wait.
 std::vector<uint8_t> Engine::Impl::readCompositedFrame(uint64_t* held) {
-    pipelinePresentedLast_ = false;  // the presenter's readback (or the CPU frame) is this capture now
+    headless_.pipelinePresentedLast = false;  // the presenter's readback (or the CPU frame) is this capture now
     FrameComposite& fc = *composite_;
     const bool cpuOnly = !fc.hasImages();
     if (cpuOnly) fc.segmentCanvas();  // a frame nothing was drawn into is black
@@ -586,7 +586,7 @@ bool Engine::capturePresentsRequested() {
 std::vector<uint8_t> Engine::headlessPresentedPixels() {
     if (impl_->displayMode_ != DisplayMode::Headless) return {};
     // A capture since (frameImage, a screenshot) composited a frame of its own.
-    if (!impl_->pipelinePresentedLast_) return {};
+    if (!impl_->headless_.pipelinePresentedLast) return {};
     if (impl_->vulkanPresenter_ && impl_->vulkanPresenter_->isHeadless()) {
         std::vector<uint8_t> pixels;
         uint32_t w = 0, h = 0;

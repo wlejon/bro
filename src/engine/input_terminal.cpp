@@ -188,7 +188,7 @@ void Engine::Impl::pumpTerminals() {
         const bool focused = windowFocused_ && doc && doc->activeElement() == el;
         // A repaint is the terminal's own layer: the page is not re-recorded.
         if (t.pump(now, focused, deviceScale_.render)) repaint = true;
-        if (t.takeCursorChanged() && el && hoveredElement_.get() == el) updateCursorFromHover(el);
+        if (t.takeCursorChanged() && el && input_.hoveredElement.get() == el) updateCursorFromHover(el);
     });
     // Sessions a page parked (terminal.park, for the next page to adopt)
     // that no one took within the grace period are ended here.

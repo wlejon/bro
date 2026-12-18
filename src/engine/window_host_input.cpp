@@ -182,7 +182,7 @@ void Engine::Impl::windowHostApplyKeyResult(WindowHost& h, dom::Element* el,
 }
 
 const std::string& Engine::resolvedCursor(uint64_t hostId) const {
-    if (hostId == 0) return impl_->resolvedCursor_;
+    if (hostId == 0) return impl_->input_.resolvedCursor;
     if (const WindowHost* h = impl_->windowHosts_->byId(hostId)) return h->resolvedCursor;
     return kDefaultCursor;
 }
@@ -235,8 +235,8 @@ void Engine::hostMouseDown(uint64_t hostId, float x, float y, int sdlButton) {
     PressIntent intent;
     intent.ordinal = pressOrdinal(h.mouseState, target, x, y,
                                   impl_->clickClockMs(),
-                                  impl_->inputConfig_.doubleClickThresholdMs,
-                                  impl_->inputConfig_.doubleClickDistancePx);
+                                  impl_->input_.config.doubleClickThresholdMs,
+                                  impl_->input_.config.doubleClickDistancePx);
     intent.extend = (mod & platform::kmod::Shift) != 0;
 
     // Drag-selection inside this window's text controls. Per-window, so a drag
@@ -289,8 +289,8 @@ void Engine::hostMouseUp(uint64_t hostId, float x, float y, int sdlButton) {
                             x, y, button, h.pressedButtons, mod,
                             x - prevX, y - prevY, x, y,
                             impl_->clickClockMs(),
-                            impl_->inputConfig_.doubleClickThresholdMs,
-                            impl_->inputConfig_.doubleClickDistancePx);
+                            impl_->input_.config.doubleClickThresholdMs,
+                            impl_->input_.config.doubleClickDistancePx);
     impl_->windowHostRepaint(h);
 }
 
@@ -447,12 +447,12 @@ void Engine::hostKeyDown(uint64_t hostId, int keycode, int scancode, int mod,
     WindowHost* hp = impl_->windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
-    impl_->dropTextAfterKeyDown_ = false;
+    impl_->input_.dropTextAfterKeyDown = false;
 
     // The physical keyboard is one device shared by every window: keep the
     // modifier/held-key bookkeeping that feeds simulated modifier state and
     // polled action queries current no matter which window has focus.
-    impl_->heldModifierMask_ |= modifierBitForKeycode(keycode);
+    impl_->input_.heldModifierMask |= modifierBitForKeycode(keycode);
     impl_->gameInput_->noteKeyHeld(keycode, sdlKeycodeToWebKey(keycode, mod));
 
     // System hotkeys stay GLOBAL — F8 (or whatever the user bound) toggles the
@@ -524,7 +524,7 @@ void Engine::hostKeyDown(uint64_t hostId, int keycode, int scancode, int mod,
     auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
     dom::Element* target = activeEl ? activeEl : h.document->body();
     if (target) impl_->windowHostDispatch(h, target, evt);
-    if (evt.defaultPrevented()) impl_->dropTextAfterKeyDown_ = true;
+    if (evt.defaultPrevented()) impl_->input_.dropTextAfterKeyDown = true;
 }
 
 void Engine::hostKeyUp(uint64_t hostId, int keycode, int scancode, int mod,
@@ -532,9 +532,9 @@ void Engine::hostKeyUp(uint64_t hostId, int keycode, int scancode, int mod,
     WindowHost* hp = impl_->windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
-    impl_->dropTextAfterKeyDown_ = false;
+    impl_->input_.dropTextAfterKeyDown = false;
 
-    impl_->heldModifierMask_ &= ~modifierBitForKeycode(keycode);
+    impl_->input_.heldModifierMask &= ~modifierBitForKeycode(keycode);
     impl_->gameInput_->noteKeyReleased(keycode);
 
     auto evt = makeKeyboardEvent("keyup", keycode, scancode, mod, repeat);
@@ -551,8 +551,8 @@ void Engine::hostTextInput(uint64_t hostId, const std::string& text) {
     WindowHost* hp = impl_->windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
-    if (impl_->dropTextAfterKeyDown_) {
-        impl_->dropTextAfterKeyDown_ = false;
+    if (impl_->input_.dropTextAfterKeyDown) {
+        impl_->input_.dropTextAfterKeyDown = false;
         return;
     }
     if (isControlChar(text)) return;
@@ -697,7 +697,7 @@ void Engine::hostWheel(uint64_t hostId, float x, float y, float dx, float dy) {
     dom::Element* target = impl_->windowHostHitTest(h, x, y);
 
     platform::shiftWheelToHorizontal(dx, dy, (currentModState() & platform::kmod::Shift) != 0);
-    const float pxPerTick = impl_->inputConfig_.scrollSpeed;
+    const float pxPerTick = impl_->input_.config.scrollSpeed;
     const float pxX = platform::wheelDeltaToPixels(dx, pxPerTick);
     const float pxY = platform::wheelDeltaToPixels(dy, pxPerTick);
 

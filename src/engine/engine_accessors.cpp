@@ -13,16 +13,16 @@ render::VulkanContext* Engine::vulkanContext() const { return impl_->vulkanConte
 render::SkiaGpu* Engine::skiaGpu() const { return impl_->skiaGpu_.get(); }
 render::VulkanPresenter* Engine::vulkanPresenter() const { return impl_->vulkanPresenter_.get(); }
 
-float Engine::pointerX() const { return impl_->lastMouseX_; }
-float Engine::pointerY() const { return impl_->lastMouseY_; }
+float Engine::pointerX() const { return impl_->input_.lastMouseX; }
+float Engine::pointerY() const { return impl_->input_.lastMouseY; }
 
-void Engine::setRemoteViewHost(RemoteViewHost* host) { impl_->remoteViewHost_ = host; }
-RemoteViewHost* Engine::remoteViewHost() const { return impl_->remoteViewHost_; }
+void Engine::setRemoteViewHost(RemoteViewHost* host) { impl_->remote_.host = host; }
+RemoteViewHost* Engine::remoteViewHost() const { return impl_->remote_.host; }
 
 GameInput& Engine::gameInput() { return *impl_->gameInput_; }
 const GameInput& Engine::gameInput() const { return *impl_->gameInput_; }
-const InputAssistConfig& Engine::inputAssist() const { return impl_->inputAssist_; }
-int Engine::pressedMouseButtons() const { return impl_->pressedButtons_; }
+const InputAssistConfig& Engine::inputAssist() const { return impl_->input_.inputAssist; }
+int Engine::pressedMouseButtons() const { return impl_->input_.pressedButtons; }
 TouchInput& Engine::touch() { return *impl_->touch_; }
 
 WindowHosts& Engine::windowHosts() { return *impl_->windowHosts_; }
@@ -30,15 +30,15 @@ const WindowHosts& Engine::windowHosts() const { return *impl_->windowHosts_; }
 
 void Engine::requestPresent() { impl_->uiDirty_ = true; }
 
-float Engine::getLastMouseX() const { return impl_->lastMouseX_; }
-float Engine::getLastMouseY() const { return impl_->lastMouseY_; }
-const std::string& Engine::resolvedCursor() const { return impl_->resolvedCursor_; }
-bool Engine::isCursorVisible() const { return impl_->cursorVisible_; }
-void Engine::setCursorVisible(bool v) { impl_->cursorVisible_ = v; }
+float Engine::getLastMouseX() const { return impl_->input_.lastMouseX; }
+float Engine::getLastMouseY() const { return impl_->input_.lastMouseY; }
+const std::string& Engine::resolvedCursor() const { return impl_->input_.resolvedCursor; }
+bool Engine::isCursorVisible() const { return impl_->input_.cursorVisible; }
+void Engine::setCursorVisible(bool v) { impl_->input_.cursorVisible = v; }
 
-bool Engine::hasPointerLock() const { return impl_->lockedElement_.get() != nullptr; }
-dom::Element* Engine::pointerLockElement() const { return impl_->lockedElement_.get(); }
-dom::Element* Engine::lockedElement() const { return impl_->lockedElement_.get(); }
+bool Engine::hasPointerLock() const { return impl_->input_.lockedElement.get() != nullptr; }
+dom::Element* Engine::pointerLockElement() const { return impl_->input_.lockedElement.get(); }
+dom::Element* Engine::lockedElement() const { return impl_->input_.lockedElement.get(); }
 
 bool Engine::pageVisible() const { return impl_->pageVisible_; }
 bool Engine::isWindowFocused() const { return impl_->windowFocused_; }
@@ -64,8 +64,8 @@ void Engine::onFrame(std::function<void(double dtMs)> cb) {
 void Engine::addFramePump(std::function<void()> pump) {
     impl_->framePumps_.push_back(std::move(pump));
 }
-void Engine::noteUserActivity() { impl_->lastUserActivityMs_ = activityClockMs(); }
-double Engine::lastUserActivityMs() const { return impl_->lastUserActivityMs_; }
+void Engine::noteUserActivity() { impl_->input_.lastUserActivityMs = activityClockMs(); }
+double Engine::lastUserActivityMs() const { return impl_->input_.lastUserActivityMs; }
 void Engine::addShutdownHook(std::function<void()> hook) {
     impl_->shutdownHooks_.push_back(std::move(hook));
 }
@@ -84,10 +84,10 @@ int Engine::soloedAudioGroup() const { return impl_->audioSoloGroup_; }
 const AudioTimeline* Engine::existingAudioTimeline() const { return impl_->audioTimeline_.get(); }
 WorldAudio* Engine::existingWorldAudio() const { return impl_->worldAudio_.get(); }
 Captions& Engine::captions() { return impl_->captions_; }
-bool Engine::panelGesture() const { return impl_->panelGesture_ > 0; }
+bool Engine::panelGesture() const { return impl_->input_.panelGesture > 0; }
 
-const platform::PowerInfo& Engine::powerInfo() const { return impl_->power_; }
-bool Engine::powerSaver() const { return impl_->powerSaver_; }
+const platform::PowerInfo& Engine::powerInfo() const { return impl_->power_.info; }
+bool Engine::powerSaver() const { return impl_->power_.saver; }
 void Engine::setAppAlwaysOnTop(bool on) { impl_->appAlwaysOnTop_ = on; impl_->applyWindowOnTop(); }
 
 const AudioInference* Engine::audioInference() const { return impl_->audioInference_.get(); }
@@ -120,8 +120,8 @@ void Engine::addAppModuleHandle(uint64_t handle) {
 }
 
 platform::Window* Engine::window() const { return impl_->window_.get(); }
-bool Engine::clickThrough() const { return impl_->clickThrough_; }
-const std::vector<platform::WindowRect>& Engine::inputRegion() const { return impl_->inputRegion_; }
+bool Engine::clickThrough() const { return impl_->clickThrough_.enabled; }
+const std::vector<platform::WindowRect>& Engine::inputRegion() const { return impl_->clickThrough_.inputRegion; }
 
 const std::string& Engine::appDir() const { return impl_->appDir_; }
 const std::string& Engine::aotDir() const { return impl_->aotDir_; }
@@ -136,7 +136,7 @@ const std::function<void()>& Engine::onShutdownForReload() const { return impl_-
 
 const util::AssetMounts& Engine::assetMounts() const { return impl_->assetMounts_; }
 const AppManifest& Engine::manifest() const { return impl_->manifest_; }
-dom::Element* Engine::hoveredElement() const { return impl_->hoveredElement_.get(); }
+dom::Element* Engine::hoveredElement() const { return impl_->input_.hoveredElement.get(); }
 
 int Engine::viewportWidth() const { return impl_->viewportWidth_; }
 int Engine::viewportHeight() const { return impl_->viewportHeight_; }
@@ -147,14 +147,14 @@ int Engine::contentHeight() const { auto i = contentInsets(); return impl_->view
 Inspector& Engine::inspector() { return *impl_->inspector_; }
 const Inspector& Engine::inspector() const { return *impl_->inspector_; }
 
-double Engine::perfFps() const { return impl_->frameStats_.statsFps; }
-double Engine::perfFrameTimeMs() const { return impl_->frameStats_.statsFrameTimeMs; }
-double Engine::perfJsMs() const { return impl_->frameStats_.phaseJsMs; }
-double Engine::perfLayoutMs() const { return impl_->frameStats_.phaseLayoutMs; }
-double Engine::perfRasterMs() const { return impl_->frameStats_.phaseRasterMs; }
-double Engine::perfGpuMs() const { return impl_->frameStats_.phaseGpuMs; }
-double Engine::perfDrawMs() const { return impl_->frameStats_.phaseDrawMs; }
-const FrameStats& Engine::frameStats() const { return impl_->frameStats_; }
+double Engine::perfFps() const { return impl_->trace_.frameStats.statsFps; }
+double Engine::perfFrameTimeMs() const { return impl_->trace_.frameStats.statsFrameTimeMs; }
+double Engine::perfJsMs() const { return impl_->trace_.frameStats.phaseJsMs; }
+double Engine::perfLayoutMs() const { return impl_->trace_.frameStats.phaseLayoutMs; }
+double Engine::perfRasterMs() const { return impl_->trace_.frameStats.phaseRasterMs; }
+double Engine::perfGpuMs() const { return impl_->trace_.frameStats.phaseGpuMs; }
+double Engine::perfDrawMs() const { return impl_->trace_.frameStats.phaseDrawMs; }
+const FrameStats& Engine::frameStats() const { return impl_->trace_.frameStats; }
 
 layout::PaintCacheStats Engine::paintCacheStats() const {
     return impl_->drawTraversal_ ? impl_->drawTraversal_->paintCacheStats() : layout::PaintCacheStats{};
@@ -163,39 +163,39 @@ layout::DrawTraversal::ScrollLayerStats Engine::scrollLayerStats() const {
     return impl_->drawTraversal_ ? impl_->drawTraversal_->scrollLayerStats() : layout::DrawTraversal::ScrollLayerStats{};
 }
 uint64_t Engine::scrollLayerRasters() const {
-    return impl_->baseScrollLayers_.rasters() + impl_->captureScrollLayers_.rasters();
+    return impl_->raster_.baseScrollLayers.rasters() + impl_->raster_.captureScrollLayers.rasters();
 }
 uint64_t Engine::pagePartialMismatch() const {
-    return impl_->pagePartialMismatch_.load(std::memory_order_relaxed);
+    return impl_->raster_.pagePartialMismatch.load(std::memory_order_relaxed);
 }
 uint64_t Engine::pagePartialRasters() const {
-    return impl_->pagePartialRasters_.load(std::memory_order_relaxed);
+    return impl_->raster_.pagePartialRasters.load(std::memory_order_relaxed);
 }
 uint64_t Engine::placedLayers() const {
-    return impl_->placedLayers_.load(std::memory_order_relaxed);
+    return impl_->raster_.placedLayers.load(std::memory_order_relaxed);
 }
 uint64_t Engine::placedRasters() const {
-    return impl_->placedRasters_.load(std::memory_order_relaxed);
+    return impl_->raster_.placedRasters.load(std::memory_order_relaxed);
 }
 uint64_t Engine::pageWholeHistory() const {
-    return impl_->pageWholeHistory_.load(std::memory_order_relaxed);
+    return impl_->raster_.pageWholeHistory.load(std::memory_order_relaxed);
 }
 uint64_t Engine::pageWholeCover() const {
-    return impl_->pageWholeCover_.load(std::memory_order_relaxed);
+    return impl_->raster_.pageWholeCover.load(std::memory_order_relaxed);
 }
 uint64_t Engine::pageWholeArea() const {
-    return impl_->pageWholeArea_.load(std::memory_order_relaxed);
+    return impl_->raster_.pageWholeArea.load(std::memory_order_relaxed);
 }
 uint64_t Engine::rasterPassCount() const {
-    return impl_->rasterPasses_.load(std::memory_order_relaxed);
+    return impl_->raster_.passes.load(std::memory_order_relaxed);
 }
 double Engine::rasterPassMsTotal() const {
-    return impl_->rasterUs_.load(std::memory_order_relaxed) / 1000.0;
+    return impl_->raster_.us.load(std::memory_order_relaxed) / 1000.0;
 }
 
-FrameTrace& Engine::frameTrace() { return *impl_->frameTrace_; }
+FrameTrace& Engine::frameTrace() { return *impl_->trace_.frameTrace; }
 ControlServer& Engine::control() { return *impl_->control_; }
-uint64_t Engine::frameNumber() const { return impl_->frameNumber_; }
+uint64_t Engine::frameNumber() const { return impl_->trace_.frameNumber; }
 
 void Engine::setSettingsObserver(SettingsObserver observer) {
     impl_->settingsObserver_ = std::move(observer);
@@ -205,16 +205,16 @@ EngineClock& Engine::clock() { return impl_->clock_; }
 const EngineClock& Engine::clock() const { return impl_->clock_; }
 dom::WebAnimationManager& Engine::webAnimationManager() { return impl_->webAnimationManager_; }
 
-void Engine::requestServerStop() { impl_->serverStopRequested_ = true; }
-double Engine::serverTickRate() const { return impl_->serverTickRate_; }
-bool Engine::hasExplicitServerTickRate() const { return impl_->serverTickRateExplicit_; }
+void Engine::requestServerStop() { impl_->server_.stopRequested = true; }
+double Engine::serverTickRate() const { return impl_->server_.tickRate; }
+bool Engine::hasExplicitServerTickRate() const { return impl_->server_.tickRateExplicit; }
 void Engine::setServerTickRate(double hz) {
     if (hz <= 0.0) {
-        impl_->serverTickRateExplicit_ = false;
-        impl_->serverTickRate_ = 60.0;
+        impl_->server_.tickRateExplicit = false;
+        impl_->server_.tickRate = 60.0;
     } else {
-        impl_->serverTickRateExplicit_ = true;
-        impl_->serverTickRate_ = hz;
+        impl_->server_.tickRateExplicit = true;
+        impl_->server_.tickRate = hz;
     }
 }
 

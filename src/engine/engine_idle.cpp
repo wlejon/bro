@@ -63,8 +63,8 @@ void Engine::Impl::removeMainLoopWaker() {
 bool Engine::Impl::windowIdle() const {
     // Headless frames of the windowed pipeline wait on the event loop when
     // there is one, else they sleep (idleWait).
-    if (!headlessPipeline_ && (!eventLoop_ || !eventLoop_->canWaitEvents())) return false;
-    if (!hasRenderedOnce_ || uiDirty_ || systemPanels_->dirty() || appBaseDirty_ || splash_->splashVisible() || splash_->statusVisible() ||
+    if (!headless_.pipeline && (!eventLoop_ || !eventLoop_->canWaitEvents())) return false;
+    if (!hasRenderedOnce_ || uiDirty_ || systemPanels_->dirty() || raster_.appBaseDirty || splash_->splashVisible() || splash_->statusVisible() ||
         pendingAppReload_)
         return false;
     if (document_ && document_->isDirty()) return false;
@@ -76,7 +76,7 @@ bool Engine::Impl::windowIdle() const {
     if (!framePresenter_ || !framePresenter_->isRasterIdle()) return false;
     if (vulkanPresenter_ && vulkanPresenter_->flashSettling()) return false;  // presents still owed
     if (wheelResidualY_ != 0.0f) return false;
-    if (inputRegionStale_) return false;  // a click-through region still to catch up
+    if (clickThrough_.inputRegionStale) return false;  // a click-through region still to catch up
     if (control_ && control_->hasTickers()) return false;  // input timelines, recordings
     // Script with work for the very next frame: a requestAnimationFrame
     // callback, promise jobs, a host task, a timer already due.
@@ -90,14 +90,14 @@ void Engine::releaseHeapOnHeldFrame() {
     // layouts and rasters), so the first releases come soon after it (2 s,
     // then 10 s); later ones at most once a minute. Only after frames were
     // drawn since the last: an idle window frees nothing new.
-    if (impl_->heldFrame_ + 1 != impl_->frameNumber_) impl_->drawnSinceTrim_ = true;  // the frame before this one was drawn
-    if (!impl_->drawnSinceTrim_ || impl_->displayMode_ != DisplayMode::Windowed) return;
+    if (impl_->heldFrame_ + 1 != impl_->trace_.frameNumber) impl_->trace_.drawnSinceTrim = true;  // the frame before this one was drawn
+    if (!impl_->trace_.drawnSinceTrim || impl_->displayMode_ != DisplayMode::Windowed) return;
     const double sinceStart = sinceStartMs();
     if (sinceStart < 2000.0) return;
-    const double gap = impl_->lastTrimMs_ < 10000.0 ? 8000.0 : 60000.0;
-    if (impl_->lastTrimMs_ >= 0.0 && sinceStart - impl_->lastTrimMs_ < gap) return;
-    impl_->lastTrimMs_ = sinceStart;
-    impl_->drawnSinceTrim_ = false;
+    const double gap = impl_->trace_.lastTrimMs < 10000.0 ? 8000.0 : 60000.0;
+    if (impl_->trace_.lastTrimMs >= 0.0 && sinceStart - impl_->trace_.lastTrimMs < gap) return;
+    impl_->trace_.lastTrimMs = sinceStart;
+    impl_->trace_.drawnSinceTrim = false;
     // The JS heap's young generation first (a minor collection empties its
     // eden, whose pages then go), the compiled functions' MIR bodies (their
     // bytecode or native code is what runs), then the C heap's free pages.

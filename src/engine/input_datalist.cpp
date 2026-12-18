@@ -72,7 +72,7 @@ bool takesSuggestions(dom::Element* el, layout::ElInput* input) {
 }  // namespace
 
 void Engine::Impl::updateDatalist(dom::Element* el, bool explicitOpen) {
-    if (datalistPicking_ || !document_ || !el) return;
+    if (input_.datalistPicking || !document_ || !el) return;
     DatalistOverlay* open = activeDatalist(*overlayMgr_);
     if (open && open->dismissRequested()) return;
 
@@ -137,9 +137,9 @@ void Engine::Impl::updateDatalist(dom::Element* el, bool explicitOpen) {
         if (!r.handled) return;
         r.inputType = "insertReplacementText";
         r.inputData = value;
-        datalistPicking_ = true;
+        input_.datalistPicking = true;
         applyKeyResult(e, r);
-        datalistPicking_ = false;
+        input_.datalistPicking = false;
     };
 
     auto overlay = std::make_unique<DatalistOverlay>(

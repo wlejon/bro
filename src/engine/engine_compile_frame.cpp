@@ -116,9 +116,9 @@ void Engine::drawBootFrame() {
     impl_->beginGpuFrame();
     skia->beginFrame(w, h);
     skia->setDeviceScale(impl_->deviceScale_.render);
-    impl_->replayAppLayers(skia, appCmds, impl_->screenshotHtmlPool_, impl_->screenshotHtmlPoolW_, impl_->screenshotHtmlPoolH_,
+    impl_->replayAppLayers(skia, appCmds, impl_->raster_.screenshotHtmlPool, impl_->raster_.screenshotHtmlPoolW, impl_->raster_.screenshotHtmlPoolH,
                     impl_->deviceScale_.toDevice(cw), impl_->deviceScale_.toDevice(ch), appLayers);
-    impl_->replaySystemPanelLayers(skia, sysCmds, impl_->screenshotSystemPool_, impl_->screenshotSystemPoolW_, impl_->screenshotSystemPoolH_,
+    impl_->replaySystemPanelLayers(skia, sysCmds, impl_->raster_.screenshotSystemPool, impl_->raster_.screenshotSystemPoolW, impl_->raster_.screenshotSystemPoolH,
                             impl_->deviceScale_.toDevice(w), impl_->deviceScale_.toDevice(h), systemLayers);
     skia->setDeviceScale(1.0f);
     skia->endFrame();

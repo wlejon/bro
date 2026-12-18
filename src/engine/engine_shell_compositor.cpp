@@ -60,8 +60,8 @@ bool Engine::Impl::startShellCompositor(uint32_t width, uint32_t height, const s
         // pollEvents feeds the window manager; the API only reports.
         brocompositor::api::setHostFeedsEvents(true);
         brocompositor::api::setPointerSource([this](int32_t& x, int32_t& y) {
-            x = static_cast<int32_t>(std::floor(lastMouseX_));
-            y = static_cast<int32_t>(std::floor(lastMouseY_));
+            x = static_cast<int32_t>(std::floor(input_.lastMouseX));
+            y = static_cast<int32_t>(std::floor(input_.lastMouseY));
             return true;
         });
         // A launcher's processes get a token, so their first window takes
@@ -180,15 +180,15 @@ bool Engine::injectHostPointer(const std::string& type, float x, float y, int bu
     else return false;
     ev.x = x;
     ev.y = y;
-    ev.dx = x - impl_->lastMouseX_;
-    ev.dy = y - impl_->lastMouseY_;
+    ev.dx = x - impl_->input_.lastMouseX;
+    ev.dy = y - impl_->input_.lastMouseY;
     ev.button = button > 0 ? button : 1;
     ev.wheelDy = wheelDy;
     // Seen by the shell: whether routing left it for the document.
     noteUserActivity();
-    impl_->lastMouseX_ = x;
-    impl_->lastMouseY_ = y;
-    impl_->cursorVisible_ = true;  // the cursor is the composite's (its own frame key), not the UI's
+    impl_->input_.lastMouseX = x;
+    impl_->input_.lastMouseY = y;
+    impl_->input_.cursorVisible = true;  // the cursor is the composite's (its own frame key), not the UI's
     if (impl_->routeDrmPointer(ev)) {
         impl_->pollShellCompositor();
         return false;
@@ -197,7 +197,7 @@ bool Engine::injectHostPointer(const std::string& type, float x, float y, int bu
     impl_->pollShellCompositor();
     return true;
 #else
-    if (type == "move") handleMouseMove(x, y, x - impl_->lastMouseX_, y - impl_->lastMouseY_);
+    if (type == "move") handleMouseMove(x, y, x - impl_->input_.lastMouseX, y - impl_->input_.lastMouseY);
     else if (type == "down") handleMouseDown(x, y, button > 0 ? button : 1);
     else if (type == "up") handleMouseUp(x, y, button > 0 ? button : 1);
     else if (type == "wheel") handleWheel(x, y, 0.0f, wheelDy);

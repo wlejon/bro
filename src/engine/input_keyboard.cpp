@@ -202,13 +202,13 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
     // The viewer's keyboard settings hold back, drop or pass the key; what
     // passes comes back here (input_assist_engine.cpp).
     if (impl_->assistTakesKeys()) {
-        impl_->keyAssist_->keyDown(keycode, scancode, mod, repeat, impl_->clock_.now());
+        impl_->input_.keyAssist->keyDown(keycode, scancode, mod, repeat, impl_->clock_.now());
         return;
     }
     impl_->dismissTitleTooltip();
-    impl_->dropTextAfterKeyDown_ = false;
+    impl_->input_.dropTextAfterKeyDown = false;
     if (!modifierBitForKeycode(keycode)) dom::Document::noteInputModality(true);
-    impl_->heldModifierMask_ |= modifierBitForKeycode(keycode);
+    impl_->input_.heldModifierMask |= modifierBitForKeycode(keycode);
     impl_->gameInput_->noteKeyHeld(keycode, sdlKeycodeToWebKey(keycode, mod));
 
     // A captured <remoteview> takes every key, ahead of everything of bro's
@@ -276,7 +276,7 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
             impl_->systemPanels_->toggleSettings();
             impl_->uiDirty_ = true;
         }
-        impl_->dropTextAfterKeyDown_ = true;
+        impl_->input_.dropTextAfterKeyDown = true;
         return;
     }
 
@@ -347,7 +347,7 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
                 evt.setIsComposing(impl_->compositionActive());
                 impl_->dispatchEvent(kdTarget, evt);
                 if (evt.defaultPrevented()) {
-                    impl_->dropTextAfterKeyDown_ = true;
+                    impl_->input_.dropTextAfterKeyDown = true;
                     return;
                 }
             }
@@ -499,7 +499,7 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
                 impl_->uiDirty_ = true;
                 return true;
             case KeyActivation::OnKeyUp:
-                impl_->spaceActivation_.assign(impl_->document_.get(), el);
+                impl_->input_.spaceActivation.assign(impl_->document_.get(), el);
                 return true;
             case KeyActivation::None:
                 break;
@@ -518,7 +518,7 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
         impl_->dispatchEvent(activeEl, evt);
         keydownDispatched = true;
         if (evt.defaultPrevented()) {
-            impl_->dropTextAfterKeyDown_ = true;
+            impl_->input_.dropTextAfterKeyDown = true;
             return;
         }
         // A listener may have moved focus or removed the control.
@@ -625,7 +625,7 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
         if (target) {
             impl_->dispatchEvent(target, evt);
             if (evt.defaultPrevented()) {
-                impl_->dropTextAfterKeyDown_ = true;
+                impl_->input_.dropTextAfterKeyDown = true;
             } else if (target == impl_->document_->activeElement() &&
                        (keyActivates(target) || (!impl_->overlayMgr_->hasActive() && stepClosedSelect(target, keycode)))) {
                 impl_->uiDirty_ = true;
@@ -641,11 +641,11 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
 void Engine::handleKeyUp(int keycode, int scancode, int mod, bool repeat) {
     noteUserActivity();
     if (impl_->assistTakesKeys()) {
-        impl_->keyAssist_->keyUp(keycode, scancode, mod, impl_->clock_.now());
+        impl_->input_.keyAssist->keyUp(keycode, scancode, mod, impl_->clock_.now());
         return;
     }
-    impl_->dropTextAfterKeyDown_ = false;
-    impl_->heldModifierMask_ &= ~modifierBitForKeycode(keycode);
+    impl_->input_.dropTextAfterKeyDown = false;
+    impl_->input_.heldModifierMask &= ~modifierBitForKeycode(keycode);
     impl_->gameInput_->noteKeyReleased(keycode);
 
     if (impl_->remoteKey(scancode, mod, false, repeat)) return;
@@ -671,8 +671,8 @@ void Engine::handleKeyUp(int keycode, int scancode, int mod, bool repeat) {
     // The Space keyup clicks what its keydown armed, if focus stayed on it
     // and the keyup was not cancelled.
     if (keycode == platform::kc::Space) {
-        dom::Element* armed = impl_->spaceActivation_.get();
-        impl_->spaceActivation_.reset();
+        dom::Element* armed = impl_->input_.spaceActivation.get();
+        impl_->input_.spaceActivation.reset();
         if (armed && armed == target && armed == impl_->document_->activeElement() && !evt.defaultPrevented()) {
             keyboardClick(armed);
             impl_->uiDirty_ = true;

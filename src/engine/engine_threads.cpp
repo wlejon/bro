@@ -155,8 +155,8 @@ void Engine::Impl::runLayoutPass(const LayoutPassSnapshot& snap) {
             const double tStyle = util::currentTimeMs();
             document_->resolveStyles();
             const double tTick = util::currentTimeMs();
-            layoutPassTimes_ = PassTimes{};
-            layoutPassTimes_.styleMs = tTick - tStyle;
+            raster_.layoutPassTimes = PassTimes{};
+            raster_.layoutPassTimes.styleMs = tTick - tStyle;
 
             // Decided AFTER resolveStyles so it sees layoutDirty_ promotions:
             // a paint-only (hover) frame whose re-resolve turned up a real
@@ -169,8 +169,8 @@ void Engine::Impl::runLayoutPass(const LayoutPassSnapshot& snap) {
             bool layoutAffecting = document_->isLayoutDirty() ||
                                    document_->isStructureDirty() ||
                                    !document_->layoutRoot() ||
-                                   contentW != lastLayoutContentW_ ||
-                                   contentH != lastLayoutContentH_;
+                                   contentW != raster_.lastLayoutContentW ||
+                                   contentH != raster_.lastLayoutContentH;
 
             bool animActive = transitionManager_.tick(now) | animationManager_.tick(now) |
                               webAnimationManager_.tick(now);
@@ -183,7 +183,7 @@ void Engine::Impl::runLayoutPass(const LayoutPassSnapshot& snap) {
             // base re-records exactly as before. The ticks deferred markDirty
             // to here so this decision — which needs both managers — is made in
             // one place, after both have advanced.
-            promotedElements_.clear();
+            raster_.promotedElements.clear();
             // No compositor layers while the top layer is in use: a promoted
             // layer composites over the whole base, and the top layer has to
             // stay above everything. Those animations re-record instead.
@@ -201,7 +201,7 @@ void Engine::Impl::runLayoutPass(const LayoutPassSnapshot& snap) {
             for (auto* e : webAnimationManager_.activeThisTick()) {
                 if (!topLayerActive && dom::isTransformOpacityOnly(e, webAnimationManager_) &&
                     !subtreeHasBackdropFilter(e))
-                    promotedElements_.insert(e);
+                    raster_.promotedElements.insert(e);
                 else
                     paintIn(e);
             }
@@ -209,10 +209,10 @@ void Engine::Impl::runLayoutPass(const LayoutPassSnapshot& snap) {
             // composites over them anyway), until none is.
             for (bool demoted = true; demoted;) {
                 demoted = false;
-                for (auto it = promotedElements_.begin(); it != promotedElements_.end();) {
-                    if (laterContentOverlaps(*it, promotedElements_)) {
+                for (auto it = raster_.promotedElements.begin(); it != raster_.promotedElements.end();) {
+                    if (laterContentOverlaps(*it, raster_.promotedElements)) {
                         paintIn(*it);
-                        it = promotedElements_.erase(it);
+                        it = raster_.promotedElements.erase(it);
                         demoted = true;
                     } else {
                         ++it;
@@ -221,14 +221,14 @@ void Engine::Impl::runLayoutPass(const LayoutPassSnapshot& snap) {
             }
 
             layoutPipeline_->setAnimationsActive(animActive);
-            layoutPipeline_->setPromotedActive(!promotedElements_.empty());
+            layoutPipeline_->setPromotedActive(!raster_.promotedElements.empty());
             layoutPipeline_->setBaseAnimated(baseAnimated);
             const double tLayout = util::currentTimeMs();
-            layoutPassTimes_.animTickMs = tLayout - tTick;
-            layoutPassTimes_.activeAnimations =
+            raster_.layoutPassTimes.animTickMs = tLayout - tTick;
+            raster_.layoutPassTimes.activeAnimations =
                 static_cast<uint32_t>(webAnimationManager_.activeThisTick().size());
-            layoutPassTimes_.promoted = static_cast<uint32_t>(promotedElements_.size());
-            layoutPassTimes_.layoutPerformed = layoutAffecting;
+            raster_.layoutPassTimes.promoted = static_cast<uint32_t>(raster_.promotedElements.size());
+            raster_.layoutPassTimes.layoutPerformed = layoutAffecting;
 
             // Skip the full layoutTree() pass on a promoted-only frame — the
             // layout is identical to last frame, only paint-time transforms
@@ -238,11 +238,11 @@ void Engine::Impl::runLayoutPass(const LayoutPassSnapshot& snap) {
                 document_->performLayout(static_cast<float>(contentW),
                                          static_cast<float>(contentH),
                                          *textMetrics_);
-                lastLayoutContentW_ = contentW;
-                lastLayoutContentH_ = contentH;
+                raster_.lastLayoutContentW = contentW;
+                raster_.lastLayoutContentH = contentH;
                 if (a11yBridge_) a11yBridge_->markStale();
             }
-            layoutPassTimes_.layoutMs = util::currentTimeMs() - tLayout;
+            raster_.layoutPassTimes.layoutMs = util::currentTimeMs() - tLayout;
             document_->clearDirty();
             // An animation that finished on this pass's tick marked its
             // element for the pass that settles its value; the clear above
@@ -263,8 +263,8 @@ void Engine::Impl::runLayoutPass(const LayoutPassSnapshot& snap) {
 // ---------------------------------------------------------------------------
 
 void Engine::Impl::rasterThreadFunc() {
-    rasterReady_.store(true, std::memory_order_release);
-    rasterReady_.notify_one();
+    raster_.ready.store(true, std::memory_order_release);
+    raster_.ready.notify_one();
 
     // Per-thread Skia renderer, on the shared GPU context when there is one.
     // It records each layer without the context lock (the main thread's
@@ -330,19 +330,19 @@ void Engine::Impl::rasterThreadFunc() {
         // the promoted subtree commands are this slot's fresh per-frame buffer,
         // replayed on top. Both reads are ordered after main's writes by the
         // FrameWorker request handshake.
-        replayAppLayers(rasterRenderer.get(), baseCommands_,
-                        htmlSurfacePool_[back], htmlSurfacePoolW_[back],
-                        htmlSurfacePoolH_[back],
+        replayAppLayers(rasterRenderer.get(), raster_.baseCommands,
+                        raster_.htmlSurfacePool[back], raster_.htmlSurfacePoolW[back],
+                        raster_.htmlSurfacePoolH[back],
                         contentW, contentH,
                         backBuf.appLayers,
                         &backBuf.promotedCommands,
-                        &htmlPoolState_[back], baseGeneration_, snap.scale, &baseDamage_);
-        replayPlacedPromoted(rasterRenderer.get(), backBuf, htmlPoolState_[back], contentW, contentH, snap.scale);
+                        &raster_.htmlPoolState[back], raster_.baseGeneration, snap.scale, &raster_.baseDamage);
+        replayPlacedPromoted(rasterRenderer.get(), backBuf, raster_.htmlPoolState[back], contentW, contentH, snap.scale);
         // The base's scroll layers, each window recorded since it was drawn.
-        baseScrollLayers_.replay(rasterRenderer.get());
+        raster_.baseScrollLayers.replay(rasterRenderer.get());
         replaySystemPanelLayers(rasterRenderer.get(), backBuf.systemCommands,
-                                systemSurfacePool_[back], systemSurfacePoolW_[back],
-                                systemSurfacePoolH_[back],
+                                raster_.systemSurfacePool[back], raster_.systemSurfacePoolW[back],
+                                raster_.systemSurfacePoolH[back],
                                 ds.toDevice(snap.vpWidth), ds.toDevice(snap.vpHeight),
                                 backBuf.systemLayers);
 
@@ -363,9 +363,9 @@ void Engine::Impl::rasterThreadFunc() {
         rasterRenderer->setDeviceScale(1.0f);
         rasterRenderer->endFrame();
 
-        rasterPassTimes_.rasterMs = util::currentTimeMs() - tRaster;
-        rasterPasses_.fetch_add(1, std::memory_order_relaxed);
-        rasterUs_.fetch_add(static_cast<uint64_t>(rasterPassTimes_.rasterMs * 1000.0), std::memory_order_relaxed);
+        raster_.rasterPassTimes.rasterMs = util::currentTimeMs() - tRaster;
+        raster_.passes.fetch_add(1, std::memory_order_relaxed);
+        raster_.us.fetch_add(static_cast<uint64_t>(raster_.rasterPassTimes.rasterMs * 1000.0), std::memory_order_relaxed);
         framePresenter_->publishResult();
     }
 
@@ -373,11 +373,11 @@ void Engine::Impl::rasterThreadFunc() {
     // surfaces this thread drew. Reading the iframes and window hosts here is
     // race-free: the main thread is blocked in rasterThread_.join().
     for (int i = 0; i < 2; ++i) {
-        htmlSurfacePool_[i].clear();
-        htmlPoolState_[i] = {};
-        systemSurfacePool_[i].clear();
+        raster_.htmlSurfacePool[i].clear();
+        raster_.htmlPoolState[i] = {};
+        raster_.systemSurfacePool[i].clear();
     }
-    baseScrollLayers_.clear();
+    raster_.baseScrollLayers.clear();
     for (auto& d : iframes_->docs()) {
         if (!d) continue;
         d->surface.reset();

@@ -76,7 +76,7 @@ void Engine::scrollViewportTo(float y) {
 
 void Engine::handleWheel(float x, float y, float dx, float dy) {
     noteUserActivity();
-    if (impl_->inputAssist_.invertScroll) {
+    if (impl_->input_.inputAssist.invertScroll) {
         dx = -dx;
         dy = -dy;
     }
@@ -100,15 +100,15 @@ void Engine::handleWheel(float x, float y, float dx, float dy) {
     dom::Element* target = hitTest(docX, docY);
 
     platform::shiftWheelToHorizontal(dx, dy, (currentModState() & platform::kmod::Shift) != 0);
-    const float pxPerTick = impl_->inputConfig_.scrollSpeed;
+    const float pxPerTick = impl_->input_.config.scrollSpeed;
     const float pxX = platform::wheelDeltaToPixels(dx, pxPerTick);
     const float pxY = platform::wheelDeltaToPixels(dy, pxPerTick);
 
     if (target) {
         dom::WheelEvent wheelEvt("wheel", true, true);
         int mod = currentModState();
-        populateMouseEvent(wheelEvt, x, y, -1, impl_->pressedButtons_,
-                           x - impl_->lastMouseX_, y - impl_->lastMouseY_, impl_->scrollY_, mod,
+        populateMouseEvent(wheelEvt, x, y, -1, impl_->input_.pressedButtons,
+                           x - impl_->input_.lastMouseX, y - impl_->input_.lastMouseY, impl_->scrollY_, mod,
                            static_cast<float>(contentTop()));
         // +dy is "scroll up", the DOM's +deltaY "toward the bottom": negate.
         // +dx is already the DOM's "toward the right".
@@ -218,8 +218,8 @@ void Engine::handleDropFile(const std::vector<std::string>& paths, float x, floa
     if (!impl_->document_) return;
     if (paths.empty()) return;
 
-    float dropX = (x >= 0) ? x : impl_->lastMouseX_;
-    float dropY = (y >= 0) ? y : impl_->lastMouseY_;
+    float dropX = (x >= 0) ? x : impl_->input_.lastMouseX;
+    float dropY = (y >= 0) ? y : impl_->input_.lastMouseY;
     float docX = dropX, docY = dropY - static_cast<float>(contentTop()) + impl_->scrollY_;
     dom::Element* target = hitTest(docX, docY);
     if (!target) target = impl_->document_->body();
@@ -238,8 +238,8 @@ void Engine::handleDropFile(const std::vector<std::string>& paths, float x, floa
 void Engine::handleDropText(const std::string& text, float x, float y) {
     if (!impl_->document_) return;
 
-    float dropX = (x >= 0) ? x : impl_->lastMouseX_;
-    float dropY = (y >= 0) ? y : impl_->lastMouseY_;
+    float dropX = (x >= 0) ? x : impl_->input_.lastMouseX;
+    float dropY = (y >= 0) ? y : impl_->input_.lastMouseY;
     float docX = dropX, docY = dropY - static_cast<float>(contentTop()) + impl_->scrollY_;
     dom::Element* target = hitTest(docX, docY);
     if (!target) target = impl_->document_->body();

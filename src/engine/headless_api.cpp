@@ -76,7 +76,7 @@ void Engine::flush() {
         bool animActive = impl_->transitionManager_.tick(impl_->clock_.now()) |
                           impl_->animationManager_.tick(impl_->clock_.now()) |
                           impl_->webAnimationManager_.tick(impl_->clock_.now());
-        impl_->frameTrace_->current().animating |= animActive;
+        impl_->trace_.frameTrace->current().animating |= animActive;
         if (animActive) {
             impl_->document_->markPaintDirty();
             impl_->uiDirty_ = true;
@@ -90,12 +90,12 @@ void Engine::flush() {
         }
         impl_->noteHoverRecheck();  // laid out again: what is under a still pointer
 
-        dom::Element* previousHover = impl_->hoveredElement_.get();
+        dom::Element* previousHover = impl_->input_.hoveredElement.get();
         layout::ElementRefAdapter::setHoveredElement(previousHover);
         const double tStyle = util::currentTimeMs();
         impl_->document_->resolveStyles();
         const double tLayout = util::currentTimeMs();
-        impl_->frameTrace_->current().styleMs += tLayout - tStyle;
+        impl_->trace_.frameTrace->current().styleMs += tLayout - tStyle;
 
         if (impl_->document_->isLayoutDirty() || impl_->document_->isStructureDirty() || !impl_->document_->layoutRoot()) {
             impl_->document_->performLayout(static_cast<float>(contentWidth()),
@@ -103,8 +103,8 @@ void Engine::flush() {
                                      *impl_->textMetrics_);
             impl_->updateDocumentHeight();
             if (impl_->a11yBridge_) impl_->a11yBridge_->markStale();
-            impl_->frameTrace_->current().layoutRan = impl_->frameTrace_->current().layoutPerformed = true;
-            impl_->frameTrace_->current().layoutPassMs += util::currentTimeMs() - tLayout;
+            impl_->trace_.frameTrace->current().layoutRan = impl_->trace_.frameTrace->current().layoutPerformed = true;
+            impl_->trace_.frameTrace->current().layoutPassMs += util::currentTimeMs() - tLayout;
         }
 
         impl_->document_->clearDirty();
@@ -247,7 +247,7 @@ void Engine::advanceTime(double ms) {
 
         const double scaledStep = impl_->clock_.step(step);
         if (impl_->audioTimeline_) {
-            impl_->audioTimeline_->beginFrame(impl_->frameNumber_, impl_->clock_.virtualNow(), impl_->clock_.virtualNow(),
+            impl_->audioTimeline_->beginFrame(impl_->trace_.frameNumber, impl_->clock_.virtualNow(), impl_->clock_.virtualNow(),
                                        impl_->clock_.now() * 1e-3, /*steppedHeadless=*/true, step > 0.5 ? step : 16.0);
         }
 
@@ -283,13 +283,13 @@ void Engine::advanceTime(double ms) {
         // Agent-control commands and the input they play out (control.h):
         // a headless frame is this step.
         const double tControl = util::currentTimeMs();
-        impl_->frameTrace_->current().miscMs = tControl - tStep;
+        impl_->trace_.frameTrace->current().miscMs = tControl - tStep;
         impl_->control_->pump();
         const double tTick = util::currentTimeMs();
-        impl_->frameTrace_->current().controlMs = tTick - tControl;
+        impl_->trace_.frameTrace->current().controlMs = tTick - tControl;
 
         if (!impl_->clock_.paused()) impl_->fireFrameCallbacks(scaledStep);
-        impl_->frameTrace_->current().jsMs = util::currentTimeMs() - tTick;
+        impl_->trace_.frameTrace->current().jsMs = util::currentTimeMs() - tTick;
         impl_->tickTitleTooltip();  // a title's wait runs on the step's clock
 
         if (impl_->audioInference_) impl_->audioInference_->stepInline();
@@ -317,10 +317,10 @@ void Engine::advanceTime(double ms) {
         }
 
         const double tFlush = util::currentTimeMs();
-        impl_->frameTrace_->current().tickMs = tFlush - tTick;
+        impl_->trace_.frameTrace->current().tickMs = tFlush - tTick;
         flush();
         {
-            FrameRecord& rec = impl_->frameTrace_->current();
+            FrameRecord& rec = impl_->trace_.frameTrace->current();
             const double inline_ = rec.styleMs + rec.layoutPassMs;
             rec.layoutWaitMs = inline_;
             rec.recordMs = std::max(0.0, util::currentTimeMs() - tFlush - inline_);
@@ -440,8 +440,8 @@ std::vector<uint8_t> Engine::Impl::capturePixelsImpl(uint64_t* held) {
     // two pools alternating as the raster thread's do. Off, it records and
     // rasters everything into a pool of its own and leaves those as they were.
     const bool incremental = layout::DrawTraversal::paintCacheEnabled();
-    render::CommandBuffer& appCmds = incremental ? captureCommands_ : scratchCmds;
-    if (incremental) std::swap(captureCommands_, capturePrevCommands_);
+    render::CommandBuffer& appCmds = incremental ? raster_.captureCommands : scratchCmds;
+    if (incremental) std::swap(raster_.captureCommands, raster_.capturePrevCommands);
 
     // A window's frame lays out a dirty document before it paints; so does
     // the capture. Without it, a screenshot taken right after a mutation
@@ -454,30 +454,30 @@ std::vector<uint8_t> Engine::Impl::capturePixelsImpl(uint64_t* held) {
     skia->beginFrame(w, h);
     recordAppLayers(appCmds, w, h,
                     insetTop, engine_.contentRight(), engine_.contentBottom(), scrollY_, nullptr, false,
-                    incremental ? &captureScrollLayers_ : nullptr);
+                    incremental ? &raster_.captureScrollLayers : nullptr);
     if (incremental) {
-        ++captureGeneration_;
-        captureDamage_.push(captureGeneration_, recordDamage(capturePrevCommands_, captureCommands_));
+        ++raster_.captureGeneration;
+        raster_.captureDamage.push(raster_.captureGeneration, recordDamage(raster_.capturePrevCommands, raster_.captureCommands));
     }
     recordSystemPanelLayers(sysCmds, w, h);
     recordIframeLayers();
     if (terminalLayers_) terminalLayers_->record(deviceScale_.render);
     skia->setDeviceScale(deviceScale_.render);
     if (incremental) {
-        const int k = captureNext_;
-        captureNext_ ^= 1;
-        replayAppLayers(skia, appCmds, capturePool_[k], capturePoolW_[k], capturePoolH_[k],
+        const int k = raster_.captureNext;
+        raster_.captureNext ^= 1;
+        replayAppLayers(skia, appCmds, raster_.capturePool[k], raster_.capturePoolW[k], raster_.capturePoolH[k],
                         deviceScale_.toDevice(cw), deviceScale_.toDevice(ch), appLayers, nullptr,
-                        &capturePoolState_[k], captureGeneration_, deviceScale_.render, &captureDamage_);
-        captureScrollLayers_.replay(skia);
+                        &raster_.capturePoolState[k], raster_.captureGeneration, deviceScale_.render, &raster_.captureDamage);
+        raster_.captureScrollLayers.replay(skia);
     } else {
         replayAppLayers(skia, appCmds,
-                        screenshotHtmlPool_, screenshotHtmlPoolW_, screenshotHtmlPoolH_,
+                        raster_.screenshotHtmlPool, raster_.screenshotHtmlPoolW, raster_.screenshotHtmlPoolH,
                         deviceScale_.toDevice(cw), deviceScale_.toDevice(ch), appLayers);
     }
     replaySystemPanelLayers(skia, sysCmds,
-                            screenshotSystemPool_, screenshotSystemPoolW_,
-                            screenshotSystemPoolH_,
+                            raster_.screenshotSystemPool, raster_.screenshotSystemPoolW,
+                            raster_.screenshotSystemPoolH,
                             fw, fh, systemLayers);
     replayIframeLayers(skia);
     if (terminalLayers_) terminalLayers_->replay(skia);

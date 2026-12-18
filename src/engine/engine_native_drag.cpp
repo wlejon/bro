@@ -128,7 +128,7 @@ void renderDragIcon(const std::string& text, platform::DragSource& out) {
 }  // namespace
 
 void Engine::beginNativeDrag() {
-    impl_->nativeDrag_ = false;
+    impl_->input_.nativeDrag = false;
     // A shell host (DRM, or its headless stand-in) is the window system:
     // its compositor carries the drag to the client windows.
     const bool toClients = !shellCompositorSocket().empty();
@@ -159,25 +159,25 @@ void Engine::beginNativeDrag() {
     for (const auto& fmt : rest) drag.data.emplace_back(fmt, store.data.at(fmt));
 
     renderDragIcon(dragLabel(store), drag);
-    impl_->nativeDrag_ = toClients ? impl_->startShellDrag(drag) : (impl_->window_ ? impl_->window_->startDrag(drag) : false);
+    impl_->input_.nativeDrag = toClients ? impl_->startShellDrag(drag) : (impl_->window_ ? impl_->window_->startDrag(drag) : false);
 }
 
 void Engine::handleOwnDragMotion(float x, float y) {
-    if (!impl_->nativeDrag_ || !impl_->document_) return;
-    impl_->lastMouseX_ = x;
-    impl_->lastMouseY_ = y;
+    if (!impl_->input_.nativeDrag || !impl_->document_) return;
+    impl_->input_.lastMouseX = x;
+    impl_->input_.lastMouseY = y;
     const float docX = x, docY = y - static_cast<float>(contentTop()) + impl_->scrollY_;
     dom::Element* target = hitTest(docX, docY);
-    impl_->dragDrop_.update(target, x, y, impl_->pressedButtons_ | 1);
+    impl_->input_.dragDrop.update(target, x, y, impl_->input_.pressedButtons | 1);
 }
 
 void Engine::handleOwnDragLeave() {
-    if (!impl_->nativeDrag_) return;
-    impl_->dragDrop_.leaveWindow(impl_->lastMouseX_, impl_->lastMouseY_);
+    if (!impl_->input_.nativeDrag) return;
+    impl_->input_.dragDrop.leaveWindow(impl_->input_.lastMouseX, impl_->input_.lastMouseY);
 }
 
 void Engine::handleOwnDragDrop(float x, float y) {
-    if (!impl_->nativeDrag_) return;
+    if (!impl_->input_.nativeDrag) return;
     handleOwnDragMotion(x, y);
     // The button came up over the page: the page's own drop, then dragend,
     // as for a drag that never left (handleMouseUp ends the page's drag).
@@ -185,13 +185,13 @@ void Engine::handleOwnDragDrop(float x, float y) {
 }
 
 void Engine::handleOwnDragEnd(const std::string& action) {
-    if (!impl_->nativeDrag_) return;
-    impl_->nativeDrag_ = false;
-    if (!impl_->dragDrop_.dragging()) return;  // dropped on this window: already over
+    if (!impl_->input_.nativeDrag) return;
+    impl_->input_.nativeDrag = false;
+    if (!impl_->input_.dragDrop.dragging()) return;  // dropped on this window: already over
     // Over somewhere else: dragend says what that application did with it.
-    impl_->dragDrop_.leaveWindow(impl_->lastMouseX_, impl_->lastMouseY_);
+    impl_->input_.dragDrop.leaveWindow(impl_->input_.lastMouseX, impl_->input_.lastMouseY);
     dom::dragDataStore().dropEffect = action;
-    handleMouseUp(impl_->lastMouseX_, impl_->lastMouseY_, 1);
+    handleMouseUp(impl_->input_.lastMouseX, impl_->input_.lastMouseY, 1);
 }
 
 }  // namespace bro::engine

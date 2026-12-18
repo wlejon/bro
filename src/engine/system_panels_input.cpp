@@ -53,7 +53,7 @@ dom::Element* Engine::Impl::systemHitTest(SystemDocument& doc, float x, float y)
 bool Engine::Impl::systemHandleMouseDown(float x, float y, int button) {
     if (!systemPanels_->anyVisible()) return false;
 
-    systemMouseConsumed_ = false;
+    input_.systemMouseConsumed = false;
     for (auto& doc : systemPanels_->docs()) {
         if (!systemPanels_->visible(doc) || !doc.document) continue;
         ControlContext cctx{doc.document.get(),
@@ -63,7 +63,7 @@ bool Engine::Impl::systemHandleMouseDown(float x, float y, int button) {
         auto* prevActive = doc.document->activeElement();
         auto disp = unfocusPreviousControl(cctx, prevActive);
         if (disp == ClickDisposition::Consumed) {
-            systemMouseConsumed_ = true;
+            input_.systemMouseConsumed = true;
             systemPanels_->markDirty();
             return true;
         }
@@ -80,8 +80,8 @@ bool Engine::Impl::systemHandleMouseDown(float x, float y, int button) {
         const float along = em.horizontal ? x : y;
         if (elementScrollbar_.thumbHitTest(x, y, em)) {
             elementScrollbar_.beginDrag(along, em);
-            scrollbarDragTarget_.assign(doc.document.get(), hitElem);
-            scrollbarDragSystemDoc_ = &doc;
+            input_.scrollbarDragTarget.assign(doc.document.get(), hitElem);
+            input_.scrollbarDragSystemDoc = &doc;
         } else if (pageElementScrollbar(hitElem, elementScrollbar_, em, along)) {
             systemPanels_->markDirty();
             doc.document->markDirty();
@@ -110,19 +110,19 @@ bool Engine::Impl::systemHandleMouseDown(float x, float y, int button) {
             PressIntent intent;
             intent.ordinal = pressOrdinal(doc.mouseState, target, x, y,
                                           util::currentTimeMs(),
-                                          inputConfig_.doubleClickThresholdMs,
-                                          inputConfig_.doubleClickDistancePx);
+                                          input_.config.doubleClickThresholdMs,
+                                          input_.config.doubleClickDistancePx);
             intent.extend = (engine_.currentModState() & platform::kmod::Shift) != 0;
 
-            controlDragElement_.reset();
+            input_.controlDragElement.reset();
             if (button == 0 &&
                 (getElTextarea(target) ||
                  (getElInput(target) && getElInput(target)->isTextType(target)))) {
-                controlDragElement_.assign(doc.document.get(), target);
-                controlDragIsPanel_ = true;
+                input_.controlDragElement.assign(doc.document.get(), target);
+                input_.controlDragIsPanel = true;
             }
 
-            GestureScope gesture(panelGesture_);
+            GestureScope gesture(input_.panelGesture);
             dispatchDocMousePress(cctx, doc.mouseState, target, evt, x, y, intent);
             return true;
         }
@@ -133,8 +133,8 @@ bool Engine::Impl::systemHandleMouseDown(float x, float y, int button) {
 bool Engine::Impl::systemHandleMouseUp(float x, float y, int button) {
     if (!systemPanels_->anyVisible()) return false;
 
-    if (systemMouseConsumed_) {
-        systemMouseConsumed_ = false;
+    if (input_.systemMouseConsumed) {
+        input_.systemMouseConsumed = false;
         return true;
     }
 
@@ -156,12 +156,12 @@ bool Engine::Impl::systemHandleMouseUp(float x, float y, int button) {
             upEvt.setIsTrusted(true);
             applyMouseOffset(upEvt, target);
 
-            GestureScope gesture(panelGesture_);
+            GestureScope gesture(input_.panelGesture);
             dispatchDocMouseRelease(cctx, doc.mouseState, target, upEvt,
                                     x, y, button, 0, 0, 0, 0, x, y,
                                     util::currentTimeMs(),
-                                    inputConfig_.doubleClickThresholdMs,
-                                    inputConfig_.doubleClickDistancePx);
+                                    input_.config.doubleClickThresholdMs,
+                                    input_.config.doubleClickDistancePx);
 
             if (doc.document) {
                 auto* activeEl = doc.document->activeElement();
@@ -192,9 +192,9 @@ dom::Element* Engine::Impl::systemHoverHit(float x, float y, SystemDocument*& do
 }
 
 void Engine::Impl::systemSetHover(dom::Element* newTarget, SystemDocument* newDoc, float x, float y) {
-    dom::Element* prevSysHover = systemHoverTarget_.get();
+    dom::Element* prevSysHover = input_.systemHoverTarget.get();
     if (newTarget == prevSysHover) return;
-    if (prevSysHover && systemHoverDoc_) {
+    if (prevSysHover && input_.systemHoverDoc) {
         dom::MouseEvent leaveEvt("mouseleave");
         leaveEvt.setClientX(static_cast<double>(x));
         leaveEvt.setClientY(static_cast<double>(y));
@@ -206,8 +206,8 @@ void Engine::Impl::systemSetHover(dom::Element* newTarget, SystemDocument* newDo
         enterEvt.setClientY(static_cast<double>(y));
         dom::dispatchDomEvent(newTarget, enterEvt);
     }
-    systemHoverTarget_.assign(newDoc ? newDoc->document.get() : nullptr, newTarget);
-    systemHoverDoc_ = newDoc;
+    input_.systemHoverTarget.assign(newDoc ? newDoc->document.get() : nullptr, newTarget);
+    input_.systemHoverDoc = newDoc;
     systemPanels_->markDirty();
 }
 
@@ -307,7 +307,7 @@ bool Engine::Impl::systemHandleKeyDown(int keycode, int scancode, int mod, bool 
         evt.setMetaKey((mod & platform::kmod::Gui) != 0);
         evt.setRepeat(repeat);
         evt.setIsTrusted(true);
-        GestureScope gesture(panelGesture_);
+        GestureScope gesture(input_.panelGesture);
         dom::dispatchDomEvent(body, evt);
         if (evt.defaultPrevented()) prevented = true;
     }
@@ -346,7 +346,7 @@ bool Engine::Impl::systemHandleWheel(float x, float y, float dx, float dy) {
         // still take it, as in the app document.
         if (dx != 0.0f) {
             bool movedX = false;
-            const float pxX = platform::wheelDeltaToPixels(dx, inputConfig_.scrollSpeed);
+            const float pxX = platform::wheelDeltaToPixels(dx, input_.config.scrollSpeed);
             if (wheelScrollChain(target, true, pxX, movedX)) {
                 if (movedX) {
                     systemPanels_->markDirty();
@@ -363,7 +363,7 @@ bool Engine::Impl::systemHandleWheel(float x, float y, float dx, float dy) {
                 float maxST = dom::maxScrollTopOf(el);
                 if (maxST > 0) {
                     float scrollPx = -platform::wheelDeltaToPixels(
-                        platform::verticalWheelDelta(dx, dy), inputConfig_.scrollSpeed);
+                        platform::verticalWheelDelta(dx, dy), input_.config.scrollSpeed);
                     float prev = el->scrollTopValue();
                     float next = std::clamp(prev + scrollPx, 0.0f, maxST);
                     if (next != prev) {
@@ -398,7 +398,7 @@ bool Engine::Impl::systemHandleKeyUp(int keycode, int scancode, int mod, bool re
         evt.setMetaKey((mod & platform::kmod::Gui) != 0);
         evt.setRepeat(repeat);
         evt.setIsTrusted(true);
-        GestureScope gesture(panelGesture_);
+        GestureScope gesture(input_.panelGesture);
         dom::dispatchDomEvent(body, evt);
         if (evt.defaultPrevented()) prevented = true;
     }

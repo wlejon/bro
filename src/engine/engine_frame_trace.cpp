@@ -38,87 +38,87 @@
 namespace bro::engine {
 
 void Engine::Impl::traceFrameBegin(double frameStart) {
-    ++frameNumber_;
-    frameTrace_->begin(frameNumber_, frameStart);
+    ++trace_.frameNumber;
+    trace_.frameTrace->begin(trace_.frameNumber, frameStart);
     // A window system that reports when frames reached the screen (Wayland
     // presentation-time) fills in their vblanks after the fact, and is told
     // which frame the coming present belongs to.
     if (displayMode_ == DisplayMode::Windowed && window_) {
         for (const platform::PresentedFrame& p : window_->takePresentedFrames()) {
             if (p.presented) {
-                frameTrace_->notePresentation(p.tag, p.presentedMs, p.sequence, p.refreshMs);
+                trace_.frameTrace->notePresentation(p.tag, p.presentedMs, p.sequence, p.refreshMs);
                 if (audioTimeline_) audioTimeline_->notePresentation(p.tag, p.presentedMs);
             }
         }
         if (vulkanSwapchain_) {
             for (const auto& cp : vulkanSwapchain_->takeCompletedPresents()) {
-                frameTrace_->notePresentation(cp.tag, cp.completedMs, cp.presentId, 0.0);
+                trace_.frameTrace->notePresentation(cp.tag, cp.completedMs, cp.presentId, 0.0);
                 if (audioTimeline_) audioTimeline_->notePresentation(cp.tag, cp.completedMs);
             }
-            vulkanSwapchain_->setPresentTag(frameNumber_);
+            vulkanSwapchain_->setPresentTag(trace_.frameNumber);
         }
     }
 #ifdef __linux__
     if (auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr) {
-        flipCountAtFrameStart_ = kms->lastFlip().count;
-        if (frameTrace_->refreshPeriodMs() <= 0.0) frameTrace_->setRefreshPeriodMs(kms->refreshPeriodMs());
+        trace_.flipCountAtFrameStart = kms->lastFlip().count;
+        if (trace_.frameTrace->refreshPeriodMs() <= 0.0) trace_.frameTrace->setRefreshPeriodMs(kms->refreshPeriodMs());
     }
 #endif
 }
 
 void Engine::Impl::traceLayoutSignalled() {
-    FrameRecord& r = frameTrace_->current();
+    FrameRecord& r = trace_.frameTrace->current();
     r.layoutRan = true;
-    layoutSignalTimeMs_ = clock_.now();
+    trace_.layoutSignalTimeMs = clock_.now();
 }
 
 void Engine::Impl::traceLayoutClaimed() {
-    FrameRecord& r = frameTrace_->current();
-    r.styleMs = layoutPassTimes_.styleMs;
-    r.layoutPassMs = layoutPassTimes_.layoutMs;
-    r.animTickMs = layoutPassTimes_.animTickMs;
+    FrameRecord& r = trace_.frameTrace->current();
+    r.styleMs = raster_.layoutPassTimes.styleMs;
+    r.layoutPassMs = raster_.layoutPassTimes.layoutMs;
+    r.animTickMs = raster_.layoutPassTimes.animTickMs;
     r.layoutWaitMs = r.styleMs + r.animTickMs + r.layoutPassMs;
-    r.activeAnimations = layoutPassTimes_.activeAnimations;
-    r.promotedElements = layoutPassTimes_.promoted;
-    r.layoutPerformed = layoutPassTimes_.layoutPerformed;
+    r.activeAnimations = raster_.layoutPassTimes.activeAnimations;
+    r.promotedElements = raster_.layoutPassTimes.promoted;
+    r.layoutPerformed = raster_.layoutPassTimes.layoutPerformed;
 }
 
 void Engine::Impl::traceRasterSignalled() {
-    frameTrace_->current().rasterSignalled = true;
-    contentGenSignalled_ = frameNumber_;
-    contentTimeSignalled_ = layoutSignalTimeMs_;
+    trace_.frameTrace->current().rasterSignalled = true;
+    trace_.contentGenSignalled = trace_.frameNumber;
+    trace_.contentTimeSignalled = trace_.layoutSignalTimeMs;
 }
 
 void Engine::Impl::traceRasterConsumed() {
-    FrameRecord& r = frameTrace_->current();
+    FrameRecord& r = trace_.frameTrace->current();
     r.rasterConsumed = true;
-    r.rasterMs = rasterPassTimes_.rasterMs;
-    contentGenShown_ = contentGenSignalled_;
-    contentTimeShown_ = contentTimeSignalled_;
+    r.rasterMs = raster_.rasterPassTimes.rasterMs;
+    trace_.contentGenShown = trace_.contentGenSignalled;
+    trace_.contentTimeShown = trace_.contentTimeSignalled;
 }
 
 void Engine::Impl::traceKeyPress() {
-    FrameRecord& r = frameTrace_->current();
+    FrameRecord& r = trace_.frameTrace->current();
     if (r.keyAtMs == 0.0) r.keyAtMs = util::currentTimeMs();
 }
 
 void Engine::Impl::traceFrameEnd() {
-    FrameRecord& r = frameTrace_->current();
+    FrameRecord& r = trace_.frameTrace->current();
     r.endMs = util::currentTimeMs();
     // Terminals: input written to a program this frame, and output newer
     // than any shown before taken for this frame's paint.
-    double newestOutput = ptyOutputTraced_;
+    double newestOutput = trace_.ptyOutputTraced;
     layout::ElTerminal::forEach([&](layout::ElTerminal& t) {
         const double in = t.lastInputMs();
         if (in >= r.startMs && (r.ptyWriteAtMs == 0.0 || in < r.ptyWriteAtMs)) r.ptyWriteAtMs = in;
         newestOutput = std::max(newestOutput, t.shownOutputMs());
     });
-    if (newestOutput > ptyOutputTraced_) {
+    if (newestOutput > trace_.ptyOutputTraced) {
         r.ptyOutputAtMs = newestOutput;
-        ptyOutputTraced_ = newestOutput;
+        trace_.ptyOutputTraced = newestOutput;
     }
-    r.contentGen = contentGenShown_;
-    r.contentTimeMs = contentTimeShown_;
+    r.contentGen = trace_.contentGenShown;
+    r.contentTimeMs = trace_.contentTimeShown;
     // Headless's advanceTime has no layout pipeline; its step set the flag as it ticked.
     if (layoutPipeline_) r.animating = layoutPipeline_->animationsActive() || layoutPipeline_->promotedActive();
     // A KMS frame's flip fills in its vblank when it lands (drmFlipLanded),
@@ -134,7 +134,7 @@ void Engine::Impl::traceFrameEnd() {
                       r.layoutWaitMs, r.recordMs, r.compositeMs, r.presentMs, r.pacingWaitMs, r.gcMs);
         util::bootMark("long frame", buf);
     }
-    frameTrace_->commit();
+    trace_.frameTrace->commit();
 }
 
 void Engine::startControl() {

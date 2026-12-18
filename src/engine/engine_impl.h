@@ -4,6 +4,7 @@
 // never from engine.h or external modules (bronze_host, eye, runtime).
 
 #include "engine/engine.h"
+#include "engine/engine_state.h"
 #include "engine/host_runtime_bridge.h"
 #include "engine/engine_drm.h"
 #include "engine/frame_presenter.h"
@@ -69,40 +70,7 @@ struct Engine::Impl {
         return hostBridge_ ? *hostBridge_ : hostRuntimeBridge();
     }
     GraphicsConfig graphicsConfig_;
-    InputConfig inputConfig_;
     std::shared_ptr<TerminalLayers> terminalLayers_;  // (terminal_layers.h)
-    dom::ElementHandle terminalCapture_;               // the terminal a press is captured by
-    RemoteViewHost* remoteViewHost_ = nullptr;
-    uint64_t remotePointerGrab_ = 0;   // the view a held button went to
-    uint32_t remotePointerButtons_ = 0;
-    uint64_t remoteKeyboardView_ = 0;  // the captured view (keyboard grab on)
-    uint64_t remoteLockedView_ = 0;    // the view holding relative mode
-    std::vector<uint64_t> frameRemoteViews_;  // views composited this frame
-    bool datalistPicking_ = false;  // a pick's own `input` must not reopen the list
-    bool clickThrough_ = false;
-    std::vector<platform::WindowRect> inputRegion_;
-    bool inputRegionStale_ = false;    // a change not yet in the region (its budget)
-    double inputRegionAtMs_ = 0.0;     // when, and how long, the last one took
-    double inputRegionCostMs_ = 0.0;
-    struct HtmlPoolState {
-        uint64_t baseGen = 0;
-        float scale = 0.0f;
-        int htmlLayerIdx = 0;
-        std::vector<UILayer> layers;
-        // A partial pass's scratch surfaces, one per HTML surface it redraws.
-        std::vector<render::LayerSurface> scratch;
-        // Each promoted element the compositor places, by node id: a surface
-        // the size of what it paints, where that is (device px), the
-        // recording it holds and at what scale.
-        struct Placed {
-            render::LayerSurface surface;
-            SkIRect bounds = SkIRect::MakeEmpty();
-            render::CommandBuffer commands;
-            float scale = 0.0f;
-            bool seen = false;
-        };
-        std::unordered_map<uint64_t, Placed> placed;
-    };
     enum : uint8_t { kScriptInline = 0, kScriptFetched = 1, kScriptFailed = 2 };
     mutable std::vector<uint8_t> classicScriptFetch_;
     std::vector<std::string> failedSheets_;
@@ -125,21 +93,6 @@ struct Engine::Impl {
     dom::TransitionManager transitionManager_;
     dom::AnimationManager animationManager_;
     dom::WebAnimationManager webAnimationManager_;
-    std::unordered_set<dom::Element*> promotedElements_;
-    render::CommandBuffer baseCommands_;
-    uint64_t baseGeneration_ = 1;
-    render::CommandBuffer prevBaseCommands_;
-    render::DamageHistory baseDamage_;
-    render::CommandBuffer captureCommands_, capturePrevCommands_;
-    uint64_t captureGeneration_ = 1;
-    render::DamageHistory captureDamage_;
-    int captureNext_ = 0;
-    std::unordered_set<dom::Element*> basePromotedSet_;
-    bool baseValid_ = false;
-    bool appBaseDirty_ = false;
-    float baseScrollY_ = 0.0f;
-    int baseInsetTop_ = -1, baseInsetRight_ = -1, baseInsetBottom_ = -1;
-    int lastLayoutContentW_ = -1, lastLayoutContentH_ = -1;
     std::vector<LoadedFont> loadedFonts_;
     mutable std::mutex loadedFontsMu_;
     std::atomic<uint64_t> loadedFontsEpoch_{0};
@@ -147,14 +100,12 @@ struct Engine::Impl {
     std::unique_ptr<layout::DrawTraversal> drawTraversal_;
     std::unique_ptr<layout::SkiaTextMetrics> textMetrics_;
     std::unique_ptr<platform::EventLoop> eventLoop_;
-    SelectionSnapshot selectionSnapshot_;
     bool running_ = false;
     bool appReloading_ = false;
     bool shutdownDone_ = false;
     int viewportWidth_;
     int viewportHeight_;
     DeviceScale deviceScale_;
-    std::string resolvedCursor_ = "default";
     AppManifest manifest_;
     bool manifestFresh_ = false;
     std::string appDir_;
@@ -171,13 +122,6 @@ struct Engine::Impl {
     bool hdrOutput_ = false;   // setHdrOutput
     std::unique_ptr<FramePresenter> framePresenter_;
     std::unique_ptr<LayoutPipeline>  layoutPipeline_;
-    std::atomic<bool> rasterReady_{false};
-    std::thread       rasterThread_;
-    std::vector<render::LayerSurface> htmlSurfacePool_[2];
-    int htmlSurfacePoolW_[2] = {0, 0}, htmlSurfacePoolH_[2] = {0, 0};
-    HtmlPoolState htmlPoolState_[2];
-    ScrollLayerSet baseScrollLayers_{0};
-    ScrollLayerSet captureScrollLayers_{1};
     struct LayerScrollAbsorber final : dom::ScrollAbsorber {
         Engine* engine;
         explicit LayerScrollAbsorber(Engine* e) : engine(e) {}
@@ -186,16 +130,6 @@ struct Engine::Impl {
         }
     };
     LayerScrollAbsorber layerScrollAbsorber_;
-    bool pipelinePresentedLast_ = false;
-    std::vector<render::LayerSurface> systemSurfacePool_[2];
-    int systemSurfacePoolW_[2] = {0, 0}, systemSurfacePoolH_[2] = {0, 0};
-    std::vector<render::LayerSurface> screenshotHtmlPool_;
-    int screenshotHtmlPoolW_ = 0, screenshotHtmlPoolH_ = 0;
-    std::vector<render::LayerSurface> capturePool_[2];
-    int capturePoolW_[2] = {0, 0}, capturePoolH_[2] = {0, 0};
-    HtmlPoolState capturePoolState_[2];
-    std::vector<render::LayerSurface> screenshotSystemPool_;
-    int screenshotSystemPoolW_ = 0, screenshotSystemPoolH_ = 0;
     MenuBar menuBar_;
     std::unique_ptr<Inspector> inspector_;
     SettingsObserver settingsObserver_;
@@ -237,91 +171,21 @@ struct Engine::Impl {
     bool watchSources_ = true;
     std::unique_ptr<SourceWatcher> sourceWatcher_;  // the edit loop's (source_watcher.h)
     std::string appHtmlOverride_;
-    std::vector<render::LayerSurface> layerSurfaceFrees_;
     std::string pageUrl_ = "bro://app/";
-    std::string serverScript_;
     std::unique_ptr<SplashStatus> splash_;   // the splash and status panels (splash_status.h)
     std::string aotDir_;
     bool aotRequired_ = false;
     std::string aotBuildDir_;
     std::vector<uint64_t> appModuleHandles_;
-    bool systemMouseConsumed_ = false;
-    int panelGesture_ = 0;
-    platform::PowerInfo power_;
-    bool powerOverridden_ = false;
-    bool powerSaver_ = false;
-    double powerSaverFps_ = 0.0;
-    double lastPowerPollMs_ = -1e9;
     bool appAlwaysOnTop_ = false;           // the manifest's own
-    dom::ElementHandle systemHoverTarget_;
-    SystemDocument* systemHoverDoc_ = nullptr;
-    double lastUserActivityMs_ = -1.0;   // activityClockMs() of the last input; -1: none yet
     double audioFrameCarry_ = 0.0;
-    double serverTickRate_ = 60.0;
-    bool serverTickRateExplicit_ = false;
-    double serverStartTime_ = 0.0;
-    bool serverStopRequested_ = false;
-    FrameStats frameStats_;
-    std::unique_ptr<FrameTrace> frameTrace_;
     std::unique_ptr<ControlServer> control_;
-    uint64_t frameNumber_ = 0;
-    double lastTrimMs_ = -1.0;
-    bool drawnSinceTrim_ = true;
-    struct PassTimes {
-        double styleMs = 0, layoutMs = 0, animTickMs = 0, rasterMs = 0;
-        uint32_t activeAnimations = 0, promoted = 0;
-        bool layoutPerformed = false;
-    };
-    PassTimes layoutPassTimes_, rasterPassTimes_;
-    std::atomic<uint64_t> rasterPasses_{0}, rasterUs_{0};
-    std::atomic<uint64_t> pagePartialMismatch_{0}, pagePartialRasters_{0};
-    std::atomic<uint64_t> pageWholeHistory_{0}, pageWholeCover_{0}, pageWholeArea_{0};
-    std::atomic<uint64_t> placedLayers_{0}, placedRasters_{0};
-    uint64_t flipCountAtFrameStart_ = 0;
-    double ptyOutputTraced_ = 0.0;  // the terminal output stamp the trace last reported
-    uint64_t contentGenSignalled_ = 0, contentGenShown_ = 0;
-    double contentTimeSignalled_ = 0.0, contentTimeShown_ = 0.0, layoutSignalTimeMs_ = 0.0;
     bool uiDirty_ = true;
-    bool dropTextAfterKeyDown_ = false;
-    dom::ElementHandle spaceActivation_;
     bool hasRenderedOnce_ = false;
     bool mediaEventsArmed_ = false;
     bool mediaHeldForStep_ = false;
-    dom::ElementHandle hoveredElement_;
-    bool pointerInWindow_ = false;
-    bool hoverRecheckPending_ = false;
-    uint64_t hoverScrollGen_ = 0;
-    scene::HtmlNode*   hoveredHtmlNode_ = nullptr;
-    dom::ElementHandle hoveredHtmlElement_;
-    scene::HtmlNode*   htmlNodeMouseDownNode_ = nullptr;
-    dom::ElementHandle htmlNodeMouseDownElement_;
-    DragDrop dragDrop_;
-    bool nativeDrag_ = false;  // the window system carries the page's drag (beginNativeDrag)
-    float lastMouseX_ = 0.0f;
-    float lastMouseY_ = 0.0f;
-    bool cursorVisible_ = false;
-    int deviceInputMods_ = 0;  // injectDeviceInput's modifier state, off DRM
-    dom::ElementHandle lockedElement_;
-    float lockedMouseX_ = 0.0f;
-    float lockedMouseY_ = 0.0f;
-    std::unordered_map<int, dom::ElementHandle> pointerCaptures_;
     std::unique_ptr<TouchInput> touch_;
-    MouseDispatchState appMouseState_;
-    int pressedButtons_ = 0;
     std::unique_ptr<GameInput> gameInput_;
-    int heldModifierMask_ = 0;
-    InputAssistConfig inputAssist_;
-    std::unique_ptr<KeyboardAssist> keyAssist_;
-    bool assistDelivering_ = false;
-    bool selectionDragging_ = false;
-    dom::TextNodeHandle selectionAnchorNode_;
-    int selectionAnchorOffset_ = 0;
-    float selectionPressX_ = 0.0f;
-    float selectionPressY_ = 0.0f;
-    bool  selectionPastThreshold_ = false;
-    dom::ElementHandle controlDragElement_;
-    bool controlDragIsPanel_ = false;
-    EditableComposition editComp_;
     std::unique_ptr<DomUndoHistories> editUndo_;
     float scrollY_ = 0.0f;
     float documentHeight_ = 0.0f;
@@ -329,10 +193,6 @@ struct Engine::Impl {
     TopLayerCloseRequestFn topLayerCloseRequest_;
     Scrollbar viewportScrollbar_;
     Scrollbar elementScrollbar_;
-    bool draggingViewportScrollbar_ = false;
-    dom::ElementHandle scrollbarDragTarget_;
-    dom::ElementHandle scrollbarHoveredElement_;
-    SystemDocument* scrollbarDragSystemDoc_ = nullptr;
     double uiFrameIntervalMs_ = 8.0, lastUIRenderMs_ = 0.0, frameCapIntervalMs_ = 0.0;
     bool windowFocused_ = true, pageVisible_ = true;
     double unfocusedFps_ = 30.0;   // graphics.backgroundFps (0: not held back)
@@ -351,16 +211,19 @@ struct Engine::Impl {
     bool pollingEvents_ = false;    // the frame is in eventLoop_->pollEvents()
     bool inModalFrame_ = false;
     bool modalFramesRan_ = false;   // during this frame's pollEvents()
-    bool headlessPipeline_ = false;         // inside runPipelineFrames
-    bool headlessPipelineStarted_ = false;  // its threads are up
-    double headlessRealtimeAudioLatencyMs_ = -1.0;
-    double pipelineStepMs_ = 0.0;           // > 0: stepped clock
-    double pipelineVblankMs_ = 0.0;         // the last emulated vblank
-    double pipelineRefreshMs_ = 1000.0 / 60.0;  // its period; 0: presents not paced
-    uint64_t pipelineVblankSeq_ = 0;
-    PipelineRun pipelineRun_;
-    bool idleHeld_ = false;       // this frame was held by windowIdle
     static constexpr double kIdlePollMs = 16.0;
+
+    // Domain state structs (engine/engine_state.h)
+    using HtmlPoolState = EngineRasterState::HtmlPoolState;
+    using PassTimes = EngineRasterState::PassTimes;
+    EngineRemoteViewState remote_;
+    EngineClickThroughState clickThrough_;
+    EnginePowerState power_;
+    EngineServerState server_;
+    EngineHeadlessState headless_;
+    EngineTraceState trace_;
+    EngineRasterState raster_;
+    EngineInputState input_;
 
     // --- Private Engine implementation methods ---
     void construct(const EngineConfig& config);
@@ -369,11 +232,11 @@ struct Engine::Impl {
     void queueLayerSurfaceFree(render::LayerSurface&& surf);
     FramePresenter::Snapshot buildRasterSnapshot() const;
     bool transparentFrames() const { return graphicsConfig_.transparent && (displayMode_ == DisplayMode::Windowed || displayMode_ == DisplayMode::Headless); }
-    const ScrollLayerSet* scrollLayerSet(uint32_t pass) const { return pass == 0 ? &baseScrollLayers_ : &captureScrollLayers_; }
-    void noteHoverRecheck() { hoverRecheckPending_ = true; }
-    void markAppBaseDirty() { appBaseDirty_ = true; uiDirty_ = true; ++frameStats_.baseInvalidations; }
-    bool assistTakesKeys() const { return !assistDelivering_ && keyAssist_ && inputAssist_.keyboardActive(); }
-    bool windowedPipeline() const { return displayMode_ == DisplayMode::Windowed || headlessPipeline_; }
+    const ScrollLayerSet* scrollLayerSet(uint32_t pass) const { return pass == 0 ? &raster_.baseScrollLayers : &raster_.captureScrollLayers; }
+    void noteHoverRecheck() { input_.hoverRecheckPending = true; }
+    void markAppBaseDirty() { raster_.appBaseDirty = true; uiDirty_ = true; ++trace_.frameStats.baseInvalidations; }
+    bool assistTakesKeys() const { return !input_.assistDelivering && input_.keyAssist && input_.inputAssist.keyboardActive(); }
+    bool windowedPipeline() const { return displayMode_ == DisplayMode::Windowed || headless_.pipeline; }
     void updateCursorFromHover(dom::Element* target);
     scene::SceneGraph* findSceneGraphAt(float x, float y,
                                         float& outLocalX, float& outLocalY) const;

@@ -54,7 +54,7 @@ bool Engine::Impl::drmPlaceHardwareCursor() {
     // A client's own picture, scaled to device pixels: on the plane when it
     // fits there, else drawn into the frame (drawClientCursorIntoFrame).
     compositor::WaylandCompositor::CursorPixels cur;
-    if (cursorVisible_ && !lockedElement_.get() && clientCursor(drmCtx_.get(), engine_.isShellApp(), cur)) {
+    if (input_.cursorVisible && !input_.lockedElement.get() && clientCursor(drmCtx_.get(), engine_.isShellApp(), cur)) {
         const float scale = deviceScale_.render > 0.0f ? deviceScale_.render : 1.0f;
         char key[96];
         std::snprintf(key, sizeof(key), "client:%llx@%.3f", static_cast<unsigned long long>(cur.key), scale);
@@ -93,11 +93,11 @@ bool Engine::Impl::drmPlaceHardwareCursor() {
         // The hotspot moves without a new picture (wl_surface.offset).
         const float sx = composite_->scaleX(viewportWidth_);
         const float sy = composite_->scaleY(viewportHeight_);
-        kms->setCursor(true, static_cast<int32_t>(std::lround((lastMouseX_ - cur.hotX) * sx)),
-                       static_cast<int32_t>(std::lround((lastMouseY_ - cur.hotY) * sy)));
+        kms->setCursor(true, static_cast<int32_t>(std::lround((input_.lastMouseX - cur.hotX) * sx)),
+                       static_cast<int32_t>(std::lround((input_.lastMouseY - cur.hotY) * sy)));
         return true;
     }
-    const std::string shape = cursorVisible_ && !lockedElement_.get() ? engine_.screenCursorShape() : std::string("none");
+    const std::string shape = input_.cursorVisible && !input_.lockedElement.get() ? engine_.screenCursorShape() : std::string("none");
     if (shape == "none" || shape.empty()) {
         kms->setCursor(false, 0, 0);
         return true;  // nothing to draw either way
@@ -150,8 +150,8 @@ bool Engine::Impl::drmPlaceHardwareCursor() {
     }
     const float sx = composite_->scaleX(viewportWidth_);
     const float sy = composite_->scaleY(viewportHeight_);
-    kms->setCursor(true, static_cast<int32_t>(std::lround(lastMouseX_ * sx)) - drmCtx_->hwCursorHotX,
-                   static_cast<int32_t>(std::lround(lastMouseY_ * sy)) - drmCtx_->hwCursorHotY);
+    kms->setCursor(true, static_cast<int32_t>(std::lround(input_.lastMouseX * sx)) - drmCtx_->hwCursorHotX,
+                   static_cast<int32_t>(std::lround(input_.lastMouseY * sy)) - drmCtx_->hwCursorHotY);
     return true;
 #else
     return false;
@@ -176,8 +176,8 @@ void Engine::Impl::compositeDragIcon() {
         sk_sp<SkImage> image = SkImages::RasterFromPixmapCopy(
             SkPixmap(info, ctx.shellDragIcon.data(), static_cast<size_t>(ctx.shellDragIconW) * 4));
         if (!image) return;
-        const float x = lastMouseX_ - static_cast<float>(ctx.shellDragHotX);
-        const float y = lastMouseY_ - static_cast<float>(ctx.shellDragHotY);
+        const float x = input_.lastMouseX - static_cast<float>(ctx.shellDragHotX);
+        const float y = input_.lastMouseY - static_cast<float>(ctx.shellDragHotY);
         composite_->addKey(0x5d4au ^ ctx.shellDrag);
         composite_->addKey(static_cast<uint64_t>(std::lround(x)) << 32 ^ static_cast<uint32_t>(std::lround(y)));
         canvas->drawImageRect(image,
@@ -189,9 +189,9 @@ void Engine::Impl::compositeDragIcon() {
     std::vector<engine::UILayer> layers;
     std::vector<compositor::LeasedSurfaceFrame> leased;
     compositor::WaylandCompositor::DragIconPixels icon;
-    if (!drmCtx_->compositor->acquireDragIcon(lastMouseX_, lastMouseY_, layers, leased, icon)) return;
+    if (!drmCtx_->compositor->acquireDragIcon(input_.lastMouseX, input_.lastMouseY, layers, leased, icon)) return;
     composite_->addKey(0xd4a6u);
-    composite_->addKey(static_cast<uint64_t>(std::lround(lastMouseX_)) << 32 ^ static_cast<uint32_t>(std::lround(lastMouseY_)));
+    composite_->addKey(static_cast<uint64_t>(std::lround(input_.lastMouseX)) << 32 ^ static_cast<uint32_t>(std::lround(input_.lastMouseY)));
     if (!layers.empty()) {
         for (const auto& lf : leased) {
             composite_->addKey(lf.surfaceId);
@@ -223,7 +223,7 @@ void Engine::Impl::compositeDragIcon() {
 // headless shell host (no plane), where a screenshot shows it. Part of the
 // frame's key (picture, hotspot, place).
 bool Engine::Impl::drawClientCursorIntoFrame() {
-    if (!cursorVisible_ || lockedElement_.get()) return false;
+    if (!input_.cursorVisible || input_.lockedElement.get()) return false;
     compositor::WaylandCompositor::CursorPixels cur;
     if (!clientCursor(drmCtx_.get(), engine_.isShellApp(), cur)) return false;
     SkCanvas* canvas = composite_->segmentCanvas();
@@ -234,7 +234,7 @@ bool Engine::Impl::drawClientCursorIntoFrame() {
     if (!image) return false;
     const float sx = composite_->scaleX(viewportWidth_);
     const float sy = composite_->scaleY(viewportHeight_);
-    const float x = lastMouseX_ - cur.hotX, y = lastMouseY_ - cur.hotY;
+    const float x = input_.lastMouseX - cur.hotX, y = input_.lastMouseY - cur.hotY;
     composite_->addKey(0xc0c5u ^ cur.key);
     composite_->addKey(static_cast<uint64_t>(std::lround(x * 16.0f)) << 32 ^ static_cast<uint32_t>(std::lround(y * 16.0f)));
     canvas->drawImageRect(image, SkRect::MakeXYWH(x * sx, y * sy, cur.w * sx, cur.h * sy),

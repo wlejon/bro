@@ -134,7 +134,7 @@ void Engine::Impl::initAppRealm() {
     loadCustomFonts();
     if (document_) {
         ensureReplacedElements(document_->documentElement());
-        layout::ElementRefAdapter::setHoveredElement(hoveredElement_.get());
+        layout::ElementRefAdapter::setHoveredElement(input_.hoveredElement.get());
         document_->setTransitionManager(&transitionManager_, clock_.now());
         animationManager_.setKeyframes(&document_->cascade().keyframes());
         document_->setAnimationManager(&animationManager_);

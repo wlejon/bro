@@ -165,8 +165,8 @@ std::vector<platform::WindowRect> Engine::computeInputRegion() {
 }
 
 void Engine::Impl::updateInputRegion() {
-    inputRegionStale_ = false;
-    if (!clickThrough_ || !window_) return;
+    clickThrough_.inputRegionStale = false;
+    if (!clickThrough_.enabled || !window_) return;
     // A window that follows the pointer asks about one point: where it is.
     if (!window_->wantsInputRegion()) {
         window_->refreshInputTest();
@@ -181,28 +181,28 @@ void Engine::Impl::updateInputRegion() {
     constexpr double kRegionBudgetMs = 2.0;
     constexpr double kRegionSpacing = 8.0;
     const double now = util::currentTimeMs();
-    if (inputRegionCostMs_ > kRegionBudgetMs && now - inputRegionAtMs_ < inputRegionCostMs_ * kRegionSpacing) {
-        inputRegionStale_ = true;
+    if (clickThrough_.inputRegionCostMs > kRegionBudgetMs && now - clickThrough_.inputRegionAtMs < clickThrough_.inputRegionCostMs * kRegionSpacing) {
+        clickThrough_.inputRegionStale = true;
         return;
     }
     auto rects = engine_.computeInputRegion();
-    inputRegionAtMs_ = util::currentTimeMs();
-    inputRegionCostMs_ = inputRegionAtMs_ - now;
-    if (rects == inputRegion_) return;
-    inputRegion_ = std::move(rects);
-    window_->setInputRegion(inputRegion_);
+    clickThrough_.inputRegionAtMs = util::currentTimeMs();
+    clickThrough_.inputRegionCostMs = clickThrough_.inputRegionAtMs - now;
+    if (rects == clickThrough_.inputRegion) return;
+    clickThrough_.inputRegion = std::move(rects);
+    window_->setInputRegion(clickThrough_.inputRegion);
 }
 
 bool Engine::setClickThrough(bool on) {
     if (!impl_->window_ || (impl_->displayMode_ != DisplayMode::Windowed && impl_->displayMode_ != DisplayMode::Headless)) return false;
-    if (on == impl_->clickThrough_) return true;
+    if (on == impl_->clickThrough_.enabled) return true;
     if (on) impl_->window_->setInputTest([this](float x, float y) { return takesPointerAt(x, y); });
     if (!impl_->window_->setClickThrough(on)) return false;
-    impl_->clickThrough_ = on;
-    impl_->inputRegion_.clear();
+    impl_->clickThrough_.enabled = on;
+    impl_->clickThrough_.inputRegion.clear();
     if (on && impl_->window_->wantsInputRegion()) {
-        impl_->inputRegion_ = computeInputRegion();
-        impl_->window_->setInputRegion(impl_->inputRegion_);
+        impl_->clickThrough_.inputRegion = computeInputRegion();
+        impl_->window_->setInputRegion(impl_->clickThrough_.inputRegion);
     }
     return true;
 }

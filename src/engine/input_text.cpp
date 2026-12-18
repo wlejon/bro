@@ -72,24 +72,24 @@ bool Engine::Impl::compositionActive() {
     auto* el = document_ ? document_->activeElement() : nullptr;
     if (auto* input = getElInput(el); input && input->isComposing()) return true;
     if (auto* ta = getElTextarea(el); ta && ta->isComposing()) return true;
-    if (editComp_.active) return true;
+    if (input_.editComp.active) return true;
     return false;
 }
 
 dom::TextNode* Engine::Impl::editableCompositionTarget() {
-    if (!editComp_.active) return nullptr;
-    auto* tn = editComp_.node.get();
+    if (!input_.editComp.active) return nullptr;
+    auto* tn = input_.editComp.node.get();
     if (!document_ || !tn || !document_->ownsNode(tn)) {
-        editComp_ = {};
+        input_.editComp = {};
         return nullptr;
     }
     const std::string& data = tn->data();
-    if (editComp_.start < 0 || editComp_.length < 0 ||
-        static_cast<size_t>(editComp_.start) + static_cast<size_t>(editComp_.length) > data.size() ||
-        data.compare(static_cast<size_t>(editComp_.start),
-                     static_cast<size_t>(editComp_.length),
-                     editComp_.preedit) != 0) {
-        editComp_ = {};
+    if (input_.editComp.start < 0 || input_.editComp.length < 0 ||
+        static_cast<size_t>(input_.editComp.start) + static_cast<size_t>(input_.editComp.length) > data.size() ||
+        data.compare(static_cast<size_t>(input_.editComp.start),
+                     static_cast<size_t>(input_.editComp.length),
+                     input_.editComp.preedit) != 0) {
+        input_.editComp = {};
         return nullptr;
     }
     return tn;
@@ -99,26 +99,26 @@ bool Engine::Impl::editableCompositionUpdate(const std::string& text, int cursor
                                        bool& wasComposing,
                                        std::string& replacedSel,
                                        dom::Element*& hostOut) {
-    wasComposing = editComp_.active;
+    wasComposing = input_.editComp.active;
     replacedSel.clear();
     hostOut = nullptr;
     if (!document_) return false;
     auto* sel = document_->selection();
     if (!sel) return false;
 
-    if (editComp_.active) {
+    if (input_.editComp.active) {
         auto* tn = editableCompositionTarget();
         if (!tn) {
             wasComposing = false;
             return false;
         }
-        tn->replaceData(static_cast<size_t>(editComp_.start),
-                        static_cast<size_t>(editComp_.length), text);
-        editComp_.length = static_cast<int>(text.size());
-        editComp_.preedit = text;
-        sel->collapse(tn, editComp_.start +
+        tn->replaceData(static_cast<size_t>(input_.editComp.start),
+                        static_cast<size_t>(input_.editComp.length), text);
+        input_.editComp.length = static_cast<int>(text.size());
+        input_.editComp.preedit = text;
+        sel->collapse(tn, input_.editComp.start +
                               layout::utf8ByteForCodepoint(text, cursorCp));
-        hostOut = editComp_.host.get();
+        hostOut = input_.editComp.host.get();
         document_->markDirty();
         return true;
     }
@@ -137,17 +137,17 @@ bool Engine::Impl::editableCompositionUpdate(const std::string& text, int cursor
     auto* tn = selectionCaretTextPosition(document_.get(), off, created);
     if (!tn) return false;
 
-    editComp_.hostBefore = hostBefore;
-    editComp_.selBefore = compSelBefore;
-    editComp_.replacedSelection = !replacedSel.empty();
-    editComp_.active = true;
-    editComp_.node.assign(document_.get(), tn);
-    editComp_.host.assign(document_.get(), host);
-    editComp_.createdNode = created;
-    editComp_.start = off;
+    input_.editComp.hostBefore = hostBefore;
+    input_.editComp.selBefore = compSelBefore;
+    input_.editComp.replacedSelection = !replacedSel.empty();
+    input_.editComp.active = true;
+    input_.editComp.node.assign(document_.get(), tn);
+    input_.editComp.host.assign(document_.get(), host);
+    input_.editComp.createdNode = created;
+    input_.editComp.start = off;
     tn->insertData(static_cast<size_t>(off), text);
-    editComp_.length = static_cast<int>(text.size());
-    editComp_.preedit = text;
+    input_.editComp.length = static_cast<int>(text.size());
+    input_.editComp.preedit = text;
     sel->collapse(tn, off + layout::utf8ByteForCodepoint(text, cursorCp));
     hostOut = host;
     document_->markDirty();
@@ -157,17 +157,17 @@ bool Engine::Impl::editableCompositionUpdate(const std::string& text, int cursor
 bool Engine::Impl::editableCompositionCommit(const std::string& text,
                                        dom::Element*& hostOut, bool cancel) {
     hostOut = nullptr;
-    if (!editComp_.active) return false;
-    auto* host = editComp_.host.get();
+    if (!input_.editComp.active) return false;
+    auto* host = input_.editComp.host.get();
     auto* tn = editableCompositionTarget();
     if (!tn) return false;
-    const int start = editComp_.start;
-    const int length = editComp_.length;
-    const bool createdNode = editComp_.createdNode;
-    const std::string hostBefore = editComp_.hostBefore;
-    const auto selBefore = editComp_.selBefore;
-    const bool replacedSelection = editComp_.replacedSelection;
-    editComp_ = {};
+    const int start = input_.editComp.start;
+    const int length = input_.editComp.length;
+    const bool createdNode = input_.editComp.createdNode;
+    const std::string hostBefore = input_.editComp.hostBefore;
+    const auto selBefore = input_.editComp.selBefore;
+    const bool replacedSelection = input_.editComp.replacedSelection;
+    input_.editComp = {};
 
     if (cancel && replacedSelection && host) {
         host->setInnerHTML(hostBefore);
@@ -284,7 +284,7 @@ void Engine::handleTextEditing(const std::string& text, int start,
     const bool taOk = !inputOk && ta && ta->isFocused();
     if (!inputOk && !taOk) {
         if (text.empty()) {
-            if (!impl_->editComp_.active) return;
+            if (!impl_->input_.editComp.active) return;
             dom::Element* host = nullptr;
             if (!impl_->editableCompositionCancel(host)) return;
             impl_->dispatchCompositionEvent(host, "compositionupdate", "");
@@ -353,8 +353,8 @@ void Engine::Impl::commitActiveComposition() {
                ta && ta->isFocused() && ta->isComposing()) {
         data = ta->compositionText();
         r = ta->compositionCommit(activeEl, data);
-    } else if (editComp_.active) {
-        data = editComp_.preedit;
+    } else if (input_.editComp.active) {
+        data = input_.editComp.preedit;
         dom::Element* host = nullptr;
         if (!editableCompositionCommit(data, host)) return;
         dispatchCompositionEvent(host, "compositionupdate", data);
@@ -380,12 +380,12 @@ void Engine::handleTextInput(const std::string& text) {
     noteUserActivity();
     // The text goes with its key through the viewer's keyboard settings.
     if (impl_->assistTakesKeys()) {
-        impl_->keyAssist_->text(text);
+        impl_->input_.keyAssist->text(text);
         return;
     }
     // The text of a keydown the page cancelled: dropped (engine.h).
-    if (impl_->dropTextAfterKeyDown_) {
-        impl_->dropTextAfterKeyDown_ = false;
+    if (impl_->input_.dropTextAfterKeyDown) {
+        impl_->input_.dropTextAfterKeyDown = false;
         return;
     }
     if (isControlChar(text)) return;
@@ -421,7 +421,7 @@ void Engine::handleTextInput(const std::string& text) {
             impl_->updateTextInputArea();
             return;
         }
-        if (impl_->editComp_.active) {
+        if (impl_->input_.editComp.active) {
             dom::Element* host = nullptr;
             if (impl_->editableCompositionCommit(text, host)) {
                 impl_->dispatchCompositionEvent(host, "compositionupdate", text);

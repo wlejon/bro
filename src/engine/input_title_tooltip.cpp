@@ -26,12 +26,12 @@ void Engine::Impl::tickTitleTooltip() {
     dom::Element* owner = nullptr;
     // Over the page, at rest on it: not held down, not locked, not under a
     // menu or picker the page's input goes to.
-    if (pointerInWindow_ && pressedButtons_ == 0 && !lockedElement_.get() && !overlayMgr_->hasModal())
-        owner = titleOwner(hoveredElement_.get());
+    if (input_.pointerInWindow && input_.pressedButtons == 0 && !input_.lockedElement.get() && !overlayMgr_->hasModal())
+        owner = titleOwner(input_.hoveredElement.get());
     static const std::string kNone;
     const std::string& title = owner ? owner->getAttribute("title") : kNone;
-    const float y = lastMouseY_ - static_cast<float>(engine_.contentTop());
-    if (titleTooltip_->update(title, owner ? owner->nodeId() : 0, lastMouseX_, y, clock_.now()))
+    const float y = input_.lastMouseY - static_cast<float>(engine_.contentTop());
+    if (titleTooltip_->update(title, owner ? owner->nodeId() : 0, input_.lastMouseX, y, clock_.now()))
         markAppBaseDirty();
 }
 

@@ -112,7 +112,7 @@ void Engine::shutdown() {
     hostBridge().stopBackgroundCompiles();
 
     if (impl_->framePresenter_) impl_->framePresenter_->postShutdown();
-    if (impl_->rasterThread_.joinable()) impl_->rasterThread_.join();
+    if (impl_->raster_.thread.joinable()) impl_->raster_.thread.join();
 
     if (impl_->gameInput_) impl_->gameInput_->closeAllGamepads();
     if (impl_->windowHosts_) impl_->windowHosts_->destroyAll();
@@ -124,7 +124,6 @@ Engine::Impl::Impl(Engine& engine, const EngineConfig& config)
     : engine_(engine)
     , hostBridge_(config.hostBridge)
     , graphicsConfig_(config.graphics)
-    , inputConfig_(config.input)
     , displayMode_(config.displayMode)
     , desktopShell_(config.desktopShell)
     , viewportWidth_(config.graphics.width)
@@ -132,7 +131,9 @@ Engine::Impl::Impl(Engine& engine, const EngineConfig& config)
     , layerScrollAbsorber_(&engine)
     , viewportScrollbar_(config.viewportScrollbar)
     , elementScrollbar_(config.elementScrollbar)
-    , uiFrameIntervalMs_(config.graphics.maxFrameIntervalMs) {}
+    , uiFrameIntervalMs_(config.graphics.maxFrameIntervalMs) {
+    input_.config = config.input;
+}
 
 Engine::Impl::~Impl() = default;
 
@@ -187,11 +188,11 @@ void Engine::Impl::teardown() {
 
     brotensor::shutdown();
 
-    screenshotHtmlPool_.clear();
-    screenshotSystemPool_.clear();
+    raster_.screenshotHtmlPool.clear();
+    raster_.screenshotSystemPool.clear();
     for (int i = 0; i < 2; ++i) {
-        capturePool_[i].clear();
-        capturePoolState_[i] = {};
+        raster_.capturePool[i].clear();
+        raster_.capturePoolState[i] = {};
     }
     if (iframes_) {
         for (auto& d : iframes_->docs()) {
@@ -222,12 +223,12 @@ void Engine::Impl::teardown() {
     layout::ElementRefAdapter::clearCache();
 
     for (int i = 0; i < 2; ++i) {
-        htmlSurfacePool_[i].clear();
-        htmlPoolState_[i] = {};
-        systemSurfacePool_[i].clear();
+        raster_.htmlSurfacePool[i].clear();
+        raster_.htmlPoolState[i] = {};
+        raster_.systemSurfacePool[i].clear();
     }
-    baseScrollLayers_.clear();
-    captureScrollLayers_.clear();
+    raster_.baseScrollLayers.clear();
+    raster_.captureScrollLayers.clear();
     drawTraversal_.reset();
 
     if (gizmo_) gizmo_->clearCallbacks();
@@ -291,7 +292,7 @@ void Engine::handleResize(int w, int h) {
         if (impl_->document_->isStructureDirty())
             impl_->ensureReplacedElements(impl_->document_->documentElement());
         impl_->document_->setMediaViewport(static_cast<float>(cw), static_cast<float>(ch));
-        layout::ElementRefAdapter::setHoveredElement(impl_->hoveredElement_.get());
+        layout::ElementRefAdapter::setHoveredElement(impl_->input_.hoveredElement.get());
         impl_->document_->resolveStyles();
         impl_->document_->performLayout(static_cast<float>(cw), static_cast<float>(ch), *impl_->textMetrics_);
         impl_->updateDocumentHeight();
@@ -406,10 +407,10 @@ void Engine::applyVideoSettings() {
         for (auto& host : impl_->windowHosts_->all())
             if (host && host->presenter) host->presenter->setPicture(picture);
     scene::QualityOverride quality = buildQualityOverride(*impl_->settings_, impl_->videoOutputPolicy_);
-    if (impl_->powerSaver_) quality = applyPowerSaver(*impl_->settings_, quality);
+    if (impl_->power_.saver) quality = applyPowerSaver(*impl_->settings_, quality);
     scene::setQualityOverride(quality);
     impl_->unfocusedFps_ = backgroundFps(*impl_->settings_);
-    impl_->powerSaverFps_ = impl_->powerSaver_ ? powerSaverFps(*impl_->settings_) : 0.0;
+    impl_->power_.saverFps = impl_->power_.saver ? powerSaverFps(*impl_->settings_) : 0.0;
     // Reduced motion is part of what every document is told.
     applyViewerPrefs();
 }
@@ -460,21 +461,21 @@ void Engine::applyAttention() {
 void Engine::updatePowerSaver(bool force) {
     if (!impl_->settings_) return;
     const double now = util::currentTimeMs();
-    if (!force && now - impl_->lastPowerPollMs_ < 5000.0) return;
-    impl_->lastPowerPollMs_ = now;
-    if (!impl_->powerOverridden_) impl_->power_ = platform::systemInfo().power();
-    const bool active = powerSaverActive(*impl_->settings_, impl_->power_);
-    if (active != impl_->powerSaver_ || force) {
-        const bool changed = active != impl_->powerSaver_;
-        impl_->powerSaver_ = active;
+    if (!force && now - impl_->power_.lastPollMs < 5000.0) return;
+    impl_->power_.lastPollMs = now;
+    if (!impl_->power_.overridden) impl_->power_.info = platform::systemInfo().power();
+    const bool active = powerSaverActive(*impl_->settings_, impl_->power_.info);
+    if (active != impl_->power_.saver || force) {
+        const bool changed = active != impl_->power_.saver;
+        impl_->power_.saver = active;
         applyVideoSettings();
         if (changed && impl_->systemPanels_) impl_->systemPanels_->markDirty();
     }
 }
 
 void Engine::setPowerOverride(const platform::PowerInfo* power) {
-    impl_->powerOverridden_ = power != nullptr;
-    if (power) impl_->power_ = *power;
+    impl_->power_.overridden = power != nullptr;
+    if (power) impl_->power_.info = *power;
     updatePowerSaver(true);
 }
 

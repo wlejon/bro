@@ -239,7 +239,7 @@ void Engine::Impl::construct(const EngineConfig& config) {
 
     // The frame flight recorder and the agent control commands exist in
     // every mode; the socket is served from startControl().
-    frameTrace_ = std::make_unique<FrameTrace>();
+    trace_.frameTrace = std::make_unique<FrameTrace>();
     control_ = std::make_unique<ControlServer>(engine_);
     registerEngineControlCommands(*control_);
     registerControlInputCommands(*control_);
@@ -258,7 +258,7 @@ void Engine::Impl::construct(const EngineConfig& config) {
     aotDir_ = config.aotDir;
     aotRequired_ = config.aotRequired;
     aotBuildDir_ = config.aotBuildDir;
-    serverScript_ = config.serverScript;
+    server_.script = config.serverScript;
     appDir_ = config.appDir;
     util::setAppUrlRoot(appDir_);
     titleOverride_ = config.title;
@@ -334,9 +334,9 @@ void Engine::Impl::construct(const EngineConfig& config) {
     viewportWidth_ = gfx.width;
     viewportHeight_ = gfx.height;
     frameCapIntervalMs_ = gfx.maxFps > 0.0 ? 1000.0 / gfx.maxFps : 0.0;
-    inputConfig_.scrollSpeed = inp.scrollSpeed;
-    inputConfig_.doubleClickThresholdMs = inp.doubleClickThresholdMs;
-    inputConfig_.doubleClickDistancePx = inp.doubleClickDistancePx;
+    input_.config.scrollSpeed = inp.scrollSpeed;
+    input_.config.doubleClickThresholdMs = inp.doubleClickThresholdMs;
+    input_.config.doubleClickDistancePx = inp.doubleClickDistancePx;
 
     clock_.startAt(displayMode_ == DisplayMode::Headless ? clock_.virtualNow() : util::currentTimeMs());
 
@@ -371,7 +371,7 @@ void Engine::Impl::construct(const EngineConfig& config) {
     audioStartup_.appId = config.appId;
     audioStartup_.appName = config.manifest.name.empty() ? config.appId : config.manifest.name;
     audioStartup_.realAudio = config.realAudio;
-    serverStartTime_ = util::currentTimeMs();
+    server_.startTime = util::currentTimeMs();
 
     // Frames skip what is still building, a window's and headless's alike:
     // headless runs the frames a window shows. Its reads (capturePixels) and
@@ -670,9 +670,9 @@ void Engine::Impl::construct(const EngineConfig& config) {
         if (category == "*" || category.rfind("audio", 0) == 0) engine_.applyAudioSettings();
         if (category == "input" || category == "*") {
             auto& inpSettings = settings_->input();
-            inputConfig_.scrollSpeed = inpSettings.scrollSpeed;
-            inputConfig_.doubleClickThresholdMs = inpSettings.doubleClickThresholdMs;
-            inputConfig_.doubleClickDistancePx = inpSettings.doubleClickDistancePx;
+            input_.config.scrollSpeed = inpSettings.scrollSpeed;
+            input_.config.doubleClickThresholdMs = inpSettings.doubleClickThresholdMs;
+            input_.config.doubleClickDistancePx = inpSettings.doubleClickDistancePx;
         }
         if (category == "*" || category.rfind("input", 0) == 0) applyInputAssist();
         if (category == "appearance" || category == "*") {

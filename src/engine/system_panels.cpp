@@ -540,8 +540,8 @@ void Engine::Impl::renderSplashImmediate(bool advanceFrame) {
     skia->setDeviceScale(deviceScale_.render);
     std::vector<UILayer> systemLayers;
     replaySystemPanelLayers(skia, sysCmds,
-                            screenshotSystemPool_, screenshotSystemPoolW_,
-                            screenshotSystemPoolH_,
+                            raster_.screenshotSystemPool, raster_.screenshotSystemPoolW,
+                            raster_.screenshotSystemPoolH,
                             deviceScale_.toDevice(viewportWidth_),
                             deviceScale_.toDevice(viewportHeight_),
                             systemLayers);

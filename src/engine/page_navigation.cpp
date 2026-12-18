@@ -86,7 +86,7 @@ std::string Engine::Impl::pageSource() const {
 
 AppManifest Engine::Impl::loadPageManifest() const {
     AppManifest manifest = AppLoader::loadApp(pageSource(), &assetMounts_);
-    if (displayMode_ != DisplayMode::Server || serverScript_.empty()) return manifest;
+    if (displayMode_ != DisplayMode::Server || server_.script.empty()) return manifest;
     // bro-server runs its server script, not the page: index.html's scripts
     // are written for a renderer the server does not have. The script is the
     // app's one unit, a module as a script entry is (AppLoader::loadApp), so
@@ -95,7 +95,7 @@ AppManifest Engine::Impl::loadPageManifest() const {
     manifest.stylePaths.clear();
     manifest.importMap.clear();
     manifest.scripts.clear();
-    manifest.scripts.push_back({serverScript_, {}, /*isModule=*/true});
+    manifest.scripts.push_back({server_.script, {}, /*isModule=*/true});
     return manifest;
 }
 

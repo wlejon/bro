@@ -68,14 +68,14 @@ void Engine::Impl::terminalMouseDown(dom::Element* target, float docX, float doc
     dom::ElementHandle handle(document_.get(), target);
     const layout::ElTerminal::MouseResult r = t->mouseDown(docX, docY, button, mod, clicks);
     if (!handle.get()) return;  // a linkactivate listener removed it
-    if (r.capture) terminalCapture_.assign(document_.get(), target);
+    if (r.capture) input_.terminalCapture.assign(document_.get(), target);
     if (r.pasteText) terminalPaste(*r.pasteText);
     if (r.handled) uiDirty_ = true;
 }
 
 void Engine::Impl::terminalMouseMove(dom::Element* target, dom::Element* prevHover, float docX, float docY) {
     const int mod = engine_.currentModState();
-    if (dom::Element* cap = terminalCapture_.get()) {
+    if (dom::Element* cap = input_.terminalCapture.get()) {
         if (auto* t = cap->terminalControl()) t->mouseMove(docX, docY, mod);
         return;
     }
@@ -85,11 +85,11 @@ void Engine::Impl::terminalMouseMove(dom::Element* target, dom::Element* prevHov
 }
 
 void Engine::Impl::terminalMouseUp(float docX, float docY, int button) {
-    dom::Element* cap = terminalCapture_.get();
+    dom::Element* cap = input_.terminalCapture.get();
     if (!cap) return;
     if (auto* t = cap->terminalControl()) t->mouseUp(docX, docY, button, engine_.currentModState());
     // Captured until every button the press holds is up.
-    if (pressedButtons_ == 0) terminalCapture_.reset();
+    if (input_.pressedButtons == 0) input_.terminalCapture.reset();
     uiDirty_ = true;
 }
 
