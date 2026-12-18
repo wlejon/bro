@@ -168,7 +168,7 @@ void GaussianSplatNode::resort(const float* view16, const float eye[3],
             }
             if (degree >= 3) {
                 float xx = dx * dx, yy = dy * dy, zz = dz * dz;
-                float xy = dx * dy, yz = dy * dz, xz = dx * dz;
+                float xy = dx * dy;
                 r += C3[0] * dy * (3.0f * xx - yy) * sh[9 * 3 + c] +
                      C3[1] * xy * dz * sh[10 * 3 + c] +
                      C3[2] * dy * (4.0f * zz - xx - yy) * sh[11 * 3 + c] +

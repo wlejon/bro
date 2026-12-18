@@ -310,8 +310,8 @@ bool stampWindowsResources(const std::string& exePath, const AppDescriptor& mani
 
 std::string startMenuShortcutPath(const std::string& name, bool system) {
     fs::path p;
-    // The user's Programs folder is %APPDATA%\Microsoft\Windows\Start Menu\
-    // Programs; reading it through APPDATA lets a test (or a portable setup)
+    // The user's Programs folder is %APPDATA%/Microsoft/Windows/Start Menu/Programs;
+    // reading it through APPDATA lets a test (or a portable setup)
     // point it elsewhere, the way the install root follows LOCALAPPDATA.
     // A scratch profile's shortcuts stay in it (app_manifest.h scratchProfileHome).
     const std::string scratch = scratchProfileHome();

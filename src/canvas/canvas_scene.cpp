@@ -153,7 +153,6 @@ void CanvasScene::ensureSurface(int w, int h, bool forceRaster, bool checkOrphan
     if (surface_ && surfWidth_ == w && surfHeight_ == h) return;
 
     auto lock = lockGpu();
-    bool isResize = (surface_.surface != nullptr);
     snapshotValid_ = false;
     snapshotPremulValid_ = false;
     snapshotImageValid_ = false;

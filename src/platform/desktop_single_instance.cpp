@@ -407,6 +407,7 @@ bool requestSingleInstance(
 
 void shutdownSingleInstance() {
     const bool wasRunning = s_running.exchange(false, std::memory_order_relaxed);
+    (void)wasRunning;
 
 #ifdef _WIN32
     if (wasRunning && !s_boundPipeName.empty()) {

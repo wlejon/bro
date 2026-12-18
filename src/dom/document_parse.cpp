@@ -242,7 +242,8 @@ void Document::buildTreeFromGumbo(::GumboNode* node, Element* parentElem) {
                     case GUMBO_ATTR_NAMESPACE_XML:
                         attrName = "xml:" + attrName; break;
                     case GUMBO_ATTR_NAMESPACE_XMLNS:
-                        if (attrName != "xmlns") attrName = "xmlns:" + attrName; break;
+                        if (attrName != "xmlns") attrName = "xmlns:" + attrName;
+                        break;
                     default: break;
                 }
                 childElem->setAttribute(attrName, attr->value ? attr->value : "");

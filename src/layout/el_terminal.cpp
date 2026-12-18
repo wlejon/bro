@@ -400,7 +400,6 @@ bool ElTerminal::pump(double nowMs, bool focused, float scale) {
     }
     refreshTheme();
     fitToBox();
-    const terminal::CellMetrics metrics = m.cellMetrics();
     if (m.session->cols() != m.lastCols || m.session->rows() != m.lastRows) {
         const bool first = m.lastCols == 0;
         m.lastCols = m.session->cols();

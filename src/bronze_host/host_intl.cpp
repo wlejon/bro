@@ -69,21 +69,6 @@ std::string languageOf(const std::string& tag) {
     return l;
 }
 
-std::string regionOf(const std::string& tag) {
-    size_t dash = tag.find('-');
-    while (dash != std::string::npos) {
-        size_t next = tag.find('-', dash + 1);
-        size_t len = (next == std::string::npos) ? tag.size() - (dash + 1) : next - (dash + 1);
-        if (len == 2) {
-            std::string r = tag.substr(dash + 1, 2);
-            for (char& c : r) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-            return r;
-        }
-        dash = next;
-    }
-    return "";
-}
-
 // The viewer's locale (engine/locale_prefs.h): a formatter given none formats
 // in it, and in it the viewer's own clock and date order hold.
 std::string defaultLocale() { return engine::viewerLocale()->tag; }

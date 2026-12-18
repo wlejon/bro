@@ -70,6 +70,8 @@ constexpr std::array<size_t, sizeof...(Ts)> argOffsets() {
     std::array<size_t, sizeof...(Ts)> out{};
     size_t at = sizeof(CmdHeader), i = 0;
     ((out[i++] = at, at += sizeof(Ts)), ...);
+    (void)at;
+    (void)i;
     return out;
 }
 

@@ -74,12 +74,6 @@ const WeakRefRealmCache* ensureWeakRefCache(ev::Realm* realm) {
     return &inserted->second;
 }
 
-bool isNumericList(Value v) {
-    if (ev::typedArrayInfo(v).data) return true;
-    if (!ev::isObject(v)) return false;
-    return ev::isNumber(ev::getProperty(v, "length"));
-}
-
 void applyNodeRotation(scene::SceneNode* node, Value rotV) {
     if (ev::isNumber(rotV)) {
         auto e = node->rotationEuler();
@@ -124,13 +118,6 @@ bool readOptFloat(Value opts, const char* k, float& dst) {
     double d = ev::toDouble(v);
     if (std::isfinite(d)) dst = static_cast<float>(d);
     return true;
-}
-
-void readOptClamped(Value opts, const char* k, float& dst, float lo, float hi) {
-    Value v = ev::getProperty(opts, k);
-    if (ev::isUndefined(v) || ev::isNull(v)) return;
-    double d = ev::toDouble(v);
-    if (std::isfinite(d)) dst = std::clamp(static_cast<float>(d), lo, hi);
 }
 
 void applyCommonNodeOpts(scene::SceneNode* node, Value optsIn, scene::SceneGraph* g = nullptr) {

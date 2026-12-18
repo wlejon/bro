@@ -500,7 +500,6 @@ EyeAuditResult auditDocument(engine::Engine& engine, const EyeAuditOptions& opts
             const double opacity = parentOpacity * parseOpacity(styleProp(el, "opacity"));
             if (opacity <= 0.02) return;
 
-            const auto& box = el->layoutBox();
             const dom::AbsoluteRect absB = dom::absoluteBorderBox(el);
             const dom::AbsoluteRect absC = dom::absoluteContentBox(el);
 

@@ -133,7 +133,7 @@ bool SceneAtmosphere::setup(SceneGpu& gpu) {
     li.setLayoutCount = 1;
     li.pSetLayouts = &setLayout_;
     if (vkCreatePipelineLayout(dev, &li, nullptr, &layout_) != VK_SUCCESS) return false;
-    for (int j = 0; j < kJobs; ++j) {
+    for (int j = 0; j < static_cast<int>(kJobs); ++j) {
         VkShaderModule mod =
             createKernelStageModule(dev, "lighting/atmosphere_tables.bk", kBkAtmosphereTablesSrc, kEntries[j]);
         pipelines_[j] = createComputePipeline(dev, mod, layout_, kNames[j], kEntries[j]);

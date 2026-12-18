@@ -132,7 +132,6 @@ void SceneAudioSync::shutdown() {
 void SceneAudioSync::sync(float dtSec) {
     if (!s_engine) return;
 
-    scene::SceneGraph* activeGraph = nullptr;
     bromath::Vec3 activeEye{};
     bool hasActiveListener = false;
 
@@ -169,7 +168,6 @@ void SceneAudioSync::sync(float dtSec) {
             s_worldAudio->setListenerPose(ep, fp, upv, vel);
         }
         if (!hasActiveListener) {
-            activeGraph = g;
             activeEye = eye;
             hasActiveListener = true;
         }

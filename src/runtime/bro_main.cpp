@@ -545,8 +545,8 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
     // bro.exe is a GUI-subsystem app, so without this a Debug assertion
     // blocks invisible behind the game window instead of exiting. Unlike
     // bro-headless we deliberately do NOT call SetErrorMode(SEM_NOGPFAULT-
-    // ERRORBOX): that would bypass WER and lose the %LOCALAPPDATA%\
-    // CrashDumps minidumps used for post-mortem debugging.
+    // ERRORBOX): that would bypass WER and lose the %LOCALAPPDATA%/CrashDumps
+    // minidumps used for post-mortem debugging.
     _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
     _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);

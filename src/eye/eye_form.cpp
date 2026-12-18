@@ -177,7 +177,7 @@ EyeFormResult analyzeMeshForm(const bromesh::MeshData& mesh, const EyeFormOption
         const Vec3d& p0 = wPos[i0];
         const Vec3d& p1 = wPos[i1];
         const Vec3d& p2 = wPos[i2];
-        const Vec3d e10 = p1 - p0, e20 = p2 - p0, e21 = p2 - p1;
+        const Vec3d e10 = p1 - p0, e20 = p2 - p0;
         const Vec3d cr = cross(e10, e20);
         const double dblA = len(cr);
         if (dblA < 1e-12) continue;
