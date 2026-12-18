@@ -399,6 +399,7 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, MeshNode& node, MeshDraw& out) 
     if (vegetation) out.vegetation = gm->vegetation.buffer;
     out.nodeId = node.id();
     out.vertices = gm->vertices.buffer;
+    out.geometry = gm->generation;
     out.indices = gm->indices.buffer;
     out.indexCount = gm->indexCount;
     out.vertexCount = gm->vertexCount;
@@ -519,6 +520,7 @@ bool SceneMeshDrawer::prepareProcedural(SceneFrame& frame, InstancedMeshNode& no
                                    node.hasVegetation() ? &node.vegetation() : nullptr);
         out.kind = MeshKind::Scatter;
         out.vertices = gm->vertices.buffer;
+        out.geometry = gm->generation;
         out.indices = gm->indices.buffer;
         out.indexCount = gm->indexCount;
         out.instanceCount = static_cast<uint32_t>((leaves + copies - 1) / copies);
@@ -633,6 +635,7 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDr
     }
     out.nodeId = node.id();
     out.vertices = gm->vertices.buffer;
+    out.geometry = gm->generation;
     out.indices = gm->indices.buffer;
     out.indexCount = gm->indexCount;
     out.vertexCount = gm->vertexCount;

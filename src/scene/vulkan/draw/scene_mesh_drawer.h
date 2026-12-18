@@ -161,6 +161,7 @@ struct MeshDraw {
 
     VkBuffer vertices = VK_NULL_HANDLE;
     VkBuffer indices = VK_NULL_HANDLE;
+    uint64_t geometry = 0;     // which mesh those two hold (GpuMesh::generation): a freed buffer's handle comes round again
     uint32_t indexCount = 0;   // Tube: the vertex count of the unindexed draw
     uint32_t vertexCount = 0;  // Instanced: the mesh's, and how many of it its buffers hold (InstancedCommands)
     uint32_t copies = 1;

@@ -142,6 +142,7 @@ private:
         VkAccelerationStructureKHR as = VK_NULL_HANDLE;
         SceneVkBuffer storage;
         VkDeviceAddress deviceAddress = 0;
+        uint64_t geometry = 0;   // MeshDraw::geometry it was built of
         uint32_t vertexCount = 0;
         uint32_t indexCount = 0;
         uint32_t triOffset = 0;

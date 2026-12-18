@@ -335,7 +335,8 @@ SceneRayWorld::StaticBlas* SceneRayWorld::ensureStaticBlas(SceneGpu& gpu, VkComm
                          (reinterpret_cast<uint64_t>(draw.indices) * 1099511628211ull);
     auto it = staticBlas_.find(key);
     if (it != staticBlas_.end() && it->second.as != VK_NULL_HANDLE &&
-        it->second.vertexCount == draw.vertexCount && it->second.indexCount == draw.indexCount) {
+        it->second.geometry == draw.geometry && it->second.vertexCount == draw.vertexCount &&
+        it->second.indexCount == draw.indexCount) {
         it->second.lastUsedFrame = frameIndex;
         return &it->second;
     }
@@ -423,6 +424,7 @@ SceneRayWorld::StaticBlas* SceneRayWorld::ensureStaticBlas(SceneGpu& gpu, VkComm
     addrInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
     addrInfo.accelerationStructure = entry.as;
     entry.deviceAddress = rt.getAccelerationStructureDeviceAddress(dev, &addrInfo);
+    entry.geometry = draw.geometry;
     entry.vertexCount = draw.vertexCount;
     entry.indexCount = draw.indexCount;
     entry.triOffset = triOffset;

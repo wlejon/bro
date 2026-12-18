@@ -87,6 +87,7 @@ void SceneMeshDrawer::prepareLods(SceneFrame& frame, InstancedMeshNode& node, st
         draw.kind = MeshKind::Instanced;
         draw.nodeId = node.id();
         draw.vertices = gm->vertices.buffer;
+        draw.geometry = gm->generation;
         draw.indices = gm->indices.buffer;
         draw.indexCount = gm->indexCount;
         draw.vertexCount = gm->vertexCount;

@@ -274,6 +274,7 @@ void PassOverlay::record(SceneFrame& frame) {
             draw.kind = MeshKind::Static;
             draw.nodeId = gizmo->id();
             draw.vertices = gm->vertices.buffer;
+            draw.geometry = gm->generation;
             draw.indices = gm->indices.buffer;
             draw.indexCount = gm->indexCount;
             draw.translucent = true;
