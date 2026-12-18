@@ -44,6 +44,7 @@ enum class HostSlot : uint8_t {
     AppView,         // host_appview.cpp
     Gizmo,           // native_scene_gizmo.cpp
     HeadlessHooks,   // host_headless_test_hooks.cpp
+    HtmlInterfaces,  // host_html_interfaces.cpp
     Count,
 };
 

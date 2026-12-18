@@ -1,4 +1,5 @@
 #include "bronze_host/host_html_interfaces.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_dom_lists.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_canvas2d.h"
@@ -28,6 +29,7 @@
 #include <utility>
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace bro::bronze_host {
 
@@ -37,13 +39,20 @@ Value constructCustomElementBase(Value newObject);
 
 namespace {
 
-void (*g_remoteViewProtoDecorator)(ObjectBuilder&) = nullptr;
-thread_local bool g_remoteViewProtoDecorated = false;
+struct HtmlInterfaceState {
+    void (*remoteViewProtoDecorator)(ObjectBuilder&) = nullptr;
+    std::unordered_set<ev::Realm*> remoteViewDecoratedRealms;
+};
+
+HtmlInterfaceState& htmlInterfaceState() {
+    return hostContext().slot<HtmlInterfaceState>(HostSlot::HtmlInterfaces);
+}
 
 void applyRemoteViewDecorator(ObjectBuilder& b) {
-    if (g_remoteViewProtoDecorator) {
-        g_remoteViewProtoDecorator(b);
-        g_remoteViewProtoDecorated = true;
+    auto& st = htmlInterfaceState();
+    if (st.remoteViewProtoDecorator) {
+        st.remoteViewProtoDecorator(b);
+        st.remoteViewDecoratedRealms.insert(ev::currentRealm());
     }
 }
 
@@ -576,13 +585,15 @@ Value elementInterfaceProto(const dom::Element* el) {
 }
 
 void setRemoteViewProtoDecorator(void (*decorator)(ObjectBuilder&)) {
-    g_remoteViewProtoDecorator = decorator;
-    if (!decorator || g_remoteViewProtoDecorated) return;
+    auto& st = htmlInterfaceState();
+    st.remoteViewProtoDecorator = decorator;
+    ev::Realm* realm = ev::currentRealm();
+    if (!decorator || st.remoteViewDecoratedRealms.count(realm)) return;
     Value proto = g_htmlRemoteViewElementClass.prototype();
     if (ev::isObject(proto)) {
         ObjectBuilder b(proto);
         decorator(b);
-        g_remoteViewProtoDecorated = true;
+        st.remoteViewDecoratedRealms.insert(realm);
     }
 }
 

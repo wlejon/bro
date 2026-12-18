@@ -6,6 +6,7 @@
 #include "bronze_host/native_window_internal.h"
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_runtime.h"
 #include "embed/embed_bind.h"
 #include "embed/embed_object_builder.h"
@@ -39,16 +40,26 @@ namespace bro::bronze_host {
 
 namespace {
 
-ev::Persistent* g_broWinObj = nullptr;
-ev::Persistent* g_onFocusHandler = nullptr;
-ev::Persistent* g_onBlurHandler = nullptr;
-std::vector<ev::Persistent*> g_focusListeners;
-std::vector<ev::Persistent*> g_blurListeners;
+struct WindowDesktopState {
+    std::unique_ptr<ev::Persistent> broWinObj;
+    std::unique_ptr<ev::Persistent> onFocusHandler;
+    std::unique_ptr<ev::Persistent> onBlurHandler;
+    std::vector<std::unique_ptr<ev::Persistent>> focusListeners;
+    std::vector<std::unique_ptr<ev::Persistent>> blurListeners;
 
-std::map<std::string, ev::Persistent*> g_trayItemCallbacks;
-std::map<uint32_t, ev::Persistent*> g_hotkeyCallbacks;
-ev::Persistent* g_singleInstanceCallback = nullptr;
-bool g_simulatedHookMasked = false;
+    std::map<std::string, std::unique_ptr<ev::Persistent>> trayItemCallbacks;
+    std::map<uint32_t, std::unique_ptr<ev::Persistent>> hotkeyCallbacks;
+    std::unique_ptr<ev::Persistent> singleInstanceCallback;
+    bool simulatedHookMasked = false;
+};
+
+WindowDesktopState& desktopState() {
+    return hostContext().slot<WindowDesktopState>(HostSlot::WindowDesktop);
+}
+
+WindowDesktopState* desktopStateIfPresent() {
+    return hostContext().slotIfPresent<WindowDesktopState>(HostSlot::WindowDesktop);
+}
 
 PerCompartment& captureDesktopSlot() {
     static PerCompartment s_slot;
@@ -118,67 +129,68 @@ ev::Value rejectWithError(const std::string& msg, const char* code) {
     ev::throwValue(errP.get());
 }
 
-void addListenerTo(std::vector<ev::Persistent*>& list, ev::Value fn) {
+void addListenerTo(std::vector<std::unique_ptr<ev::Persistent>>& list, ev::Value fn) {
     const uint64_t bits = ev::toBits(fn);
-    for (ev::Persistent* p : list) {
+    for (const auto& p : list) {
         if (p && ev::toBits(p->get()) == bits) return;
     }
-    list.push_back(new ev::Persistent(fn));
+    list.push_back(std::make_unique<ev::Persistent>(fn));
 }
 
-void removeListenerFrom(std::vector<ev::Persistent*>& list, ev::Value fn) {
+void removeListenerFrom(std::vector<std::unique_ptr<ev::Persistent>>& list, ev::Value fn) {
     const uint64_t bits = ev::toBits(fn);
     for (size_t i = 0; i < list.size(); ++i) {
         if (list[i] && ev::toBits(list[i]->get()) == bits) {
-            delete list[i];
             list.erase(list.begin() + static_cast<ptrdiff_t>(i));
             return;
         }
     }
 }
 
-void clearMapCallbacks(std::map<std::string, ev::Persistent*>& m) {
-    for (auto& [k, p] : m) delete p;
-    m.clear();
-}
-
 // ---- focus & blur ----------------------------------------------------------
 
 ev::Value onFocusGet() {
-    return (g_onFocusHandler && ev::isFunction(g_onFocusHandler->get()))
-        ? g_onFocusHandler->get() : ev::null();
+    auto* st = desktopStateIfPresent();
+    return (st && st->onFocusHandler && ev::isFunction(st->onFocusHandler->get()))
+        ? st->onFocusHandler->get() : ev::null();
 }
 
 void onFocusSet(ev::Value cb) {
-    if (!g_onFocusHandler) g_onFocusHandler = new ev::Persistent();
-    g_onFocusHandler->set(ev::isFunction(cb) ? cb : ev::null());
+    auto& st = desktopState();
+    if (!st.onFocusHandler) st.onFocusHandler = std::make_unique<ev::Persistent>();
+    st.onFocusHandler->set(ev::isFunction(cb) ? cb : ev::null());
 }
 
 ev::Value onBlurGet() {
-    return (g_onBlurHandler && ev::isFunction(g_onBlurHandler->get()))
-        ? g_onBlurHandler->get() : ev::null();
+    auto* st = desktopStateIfPresent();
+    return (st && st->onBlurHandler && ev::isFunction(st->onBlurHandler->get()))
+        ? st->onBlurHandler->get() : ev::null();
 }
 
 void onBlurSet(ev::Value cb) {
-    if (!g_onBlurHandler) g_onBlurHandler = new ev::Persistent();
-    g_onBlurHandler->set(ev::isFunction(cb) ? cb : ev::null());
+    auto& st = desktopState();
+    if (!st.onBlurHandler) st.onBlurHandler = std::make_unique<ev::Persistent>();
+    st.onBlurHandler->set(ev::isFunction(cb) ? cb : ev::null());
 }
 
 ev::Value winAddEventListenerFn(ev::Value /*self*/, std::span<const ev::Value> args) {
     if (args.size() < 2 || !ev::isFunction(args[1])) return ev::undefined();
     ev::Persistent fnP(args[1]);
     const std::string type = ev::toUtf8(args[0]);
-    if (type == "focus") addListenerTo(g_focusListeners, fnP.get());
-    else if (type == "blur") addListenerTo(g_blurListeners, fnP.get());
+    auto& st = desktopState();
+    if (type == "focus") addListenerTo(st.focusListeners, fnP.get());
+    else if (type == "blur") addListenerTo(st.blurListeners, fnP.get());
     return ev::undefined();
 }
 
 ev::Value winRemoveEventListenerFn(ev::Value /*self*/, std::span<const ev::Value> args) {
     if (args.size() < 2) return ev::undefined();
+    auto* st = desktopStateIfPresent();
+    if (!st) return ev::undefined();
     ev::Persistent fnP(args[1]);
     const std::string type = ev::toUtf8(args[0]);
-    if (type == "focus") removeListenerFrom(g_focusListeners, fnP.get());
-    else if (type == "blur") removeListenerFrom(g_blurListeners, fnP.get());
+    if (type == "focus") removeListenerFrom(st->focusListeners, fnP.get());
+    else if (type == "blur") removeListenerFrom(st->blurListeners, fnP.get());
     return ev::undefined();
 }
 
@@ -313,7 +325,8 @@ ev::Value setTrayFn(ev::Value /*self*/, std::span<const ev::Value> args) {
     ev::Value tipV = ev::getProperty(optsP.get(), "tooltip");
     if (ev::toBool(tipV)) config.tooltip = ev::toUtf8(tipV);
 
-    clearMapCallbacks(g_trayItemCallbacks);
+    auto& trayCallbacks = desktopState().trayItemCallbacks;
+    trayCallbacks.clear();
     ev::Value menuV = ev::getProperty(optsP.get(), "menu");
     if (!ev::isNull(menuV) && ev::isObject(menuV)) {
         ev::Persistent menuP(menuV);
@@ -328,7 +341,7 @@ ev::Value setTrayFn(ev::Value /*self*/, std::span<const ev::Value> args) {
                 const std::string id = ev::toBool(idV) ? ev::toUtf8(idV) : ("item_" + std::to_string(i));
                 ev::Value clickV = ev::getProperty(itemP.get(), "click");
                 if (ev::isFunction(clickV)) {
-                    g_trayItemCallbacks[id] = new ev::Persistent(clickV);
+                    trayCallbacks[id] = std::make_unique<ev::Persistent>(clickV);
                 }
             }
         }
@@ -339,7 +352,7 @@ ev::Value setTrayFn(ev::Value /*self*/, std::span<const ev::Value> args) {
 }
 
 bool removeTrayFn() {
-    clearMapCallbacks(g_trayItemCallbacks);
+    if (auto* st = desktopStateIfPresent()) st->trayItemCallbacks.clear();
     return platform::desktop::removeTray();
 }
 
@@ -402,8 +415,10 @@ ev::Value registerGlobalHotkeyFn(ev::Value /*self*/, std::span<const ev::Value> 
     opts.grab = grab;
     const uint32_t id = platform::desktop::registerGlobalHotkey(
         windowCurrentPlatform(), accel, [accel](uint32_t hid) {
-            auto it = g_hotkeyCallbacks.find(hid);
-            if (it == g_hotkeyCallbacks.end() || !it->second || !ev::isFunction(it->second->get())) return;
+            auto* st = desktopStateIfPresent();
+            if (!st) return;
+            auto it = st->hotkeyCallbacks.find(hid);
+            if (it == st->hotkeyCallbacks.end() || !it->second || !ev::isFunction(it->second->get())) return;
             ev::Persistent cbLocal(it->second->get());
             ev::ObjectBuilder evObj;
             evObj.set("id", static_cast<double>(hid));
@@ -414,24 +429,21 @@ ev::Value registerGlobalHotkeyFn(ev::Value /*self*/, std::span<const ev::Value> 
             if (r.thrown) reportBronzeError("bro.window.registerGlobalHotkey", r.value);
         }, opts);
     if (id > 0) {
-        delete g_hotkeyCallbacks[id];
-        g_hotkeyCallbacks[id] = new ev::Persistent(cbP.get());
+        desktopState().hotkeyCallbacks[id] = std::make_unique<ev::Persistent>(cbP.get());
     }
     return ev::fromDouble(static_cast<double>(id));
 }
 
 bool unregisterGlobalHotkeyFn(double idVal) {
     const uint32_t id = static_cast<uint32_t>(idVal);
-    if (auto it = g_hotkeyCallbacks.find(id); it != g_hotkeyCallbacks.end()) {
-        delete it->second;
-        g_hotkeyCallbacks.erase(it);
+    if (auto* st = desktopStateIfPresent()) {
+        st->hotkeyCallbacks.erase(id);
     }
     return platform::desktop::unregisterGlobalHotkey(id);
 }
 
 void unregisterAllGlobalHotkeysFn() {
-    for (auto& [k, p] : g_hotkeyCallbacks) delete p;
-    g_hotkeyCallbacks.clear();
+    if (auto* st = desktopStateIfPresent()) st->hotkeyCallbacks.clear();
     platform::desktop::unregisterAllGlobalHotkeys();
 }
 
@@ -446,8 +458,9 @@ ev::Value requestSingleInstanceFn(ev::Value /*self*/, std::span<const ev::Value>
     const std::string name = ev::toBool(nameV) ? ev::toUtf8(nameV) : "default";
 
     ev::Value onInstV = ev::getProperty(optsP.get(), "onInstance");
-    if (!g_singleInstanceCallback) g_singleInstanceCallback = new ev::Persistent();
-    g_singleInstanceCallback->set(ev::isFunction(onInstV) ? onInstV : ev::null());
+    auto& st = desktopState();
+    if (!st.singleInstanceCallback) st.singleInstanceCallback = std::make_unique<ev::Persistent>();
+    st.singleInstanceCallback->set(ev::isFunction(onInstV) ? onInstV : ev::null());
 
     std::string argsJson = "[";
     ev::Value argsV = ev::getProperty(optsP.get(), "args");
@@ -475,7 +488,9 @@ ev::Value requestSingleInstanceFn(ev::Value /*self*/, std::span<const ev::Value>
 }
 
 void shutdownSingleInstanceFn() {
-    if (g_singleInstanceCallback) g_singleInstanceCallback->set(ev::null());
+    if (auto* st = desktopStateIfPresent(); st && st->singleInstanceCallback) {
+        st->singleInstanceCallback->set(ev::null());
+    }
     platform::desktop::shutdownSingleInstance();
 }
 
@@ -507,9 +522,11 @@ std::string getLastNotificationBodyFn() {
 }
 
 void simulateTrayClickFn(std::string_view itemId) {
+    auto* st = desktopStateIfPresent();
+    if (!st) return;
     const std::string key(itemId);
-    auto it = g_trayItemCallbacks.find(key);
-    if (it == g_trayItemCallbacks.end() || !it->second || !ev::isFunction(it->second->get())) return;
+    auto it = st->trayItemCallbacks.find(key);
+    if (it == st->trayItemCallbacks.end() || !it->second || !ev::isFunction(it->second->get())) return;
     ev::Persistent cbP(it->second->get());
     ev::ObjectBuilder evObj;
     evObj.set("id", key);
@@ -541,28 +558,31 @@ int32_t simulateShellHookKeyFn(std::string_view key, std::string_view mods,
     auto k = pd::hotkeyKeyFromNames(std::string(key), std::string(mods),
                                     static_cast<uint32_t>(code), down, repeat);
     auto r = pd::routeHotkeyKey(k);
-    auto a = pd::shellHookAction(k, r, shellForeground, g_simulatedHookMasked);
-    if (a.mask) g_simulatedHookMasked = true;
-    if (!(k.mods & (pd::hotkey_mod::Alt | pd::hotkey_mod::Meta))) g_simulatedHookMasked = false;
+    auto& st = desktopState();
+    auto a = pd::shellHookAction(k, r, shellForeground, st.simulatedHookMasked);
+    if (a.mask) st.simulatedHookMasked = true;
+    if (!(k.mods & (pd::hotkey_mod::Alt | pd::hotkey_mod::Meta))) st.simulatedHookMasked = false;
     return (r.consumed ? 1 : 0) | (r.fired ? 2 : 0) | (r.grabbed ? 4 : 0) | (a.suppress ? 8 : 0) |
            (a.mask ? 16 : 0) | (a.replayRelease ? 32 : 0) | (a.forward ? 64 : 0);
 }
 
 void resetHotkeyKeysFn() {
     platform::desktop::resetHotkeyKeyState();
-    g_simulatedHookMasked = false;
+    if (auto* st = desktopStateIfPresent()) st->simulatedHookMasked = false;
 }
 
 }  // namespace
 
 void dispatchWindowFocus(bool gained) {
+    auto* st = desktopStateIfPresent();
+    if (!st) return;
     const char* type = gained ? "focus" : "blur";
     ev::ObjectBuilder evObj;
     evObj.set("type", type);
-    evObj.set("target", g_broWinObj ? g_broWinObj->get() : ev::undefined());
+    evObj.set("target", st->broWinObj ? st->broWinObj->get() : ev::undefined());
     ev::Persistent evP(evObj.build());
 
-    ev::Persistent* handler = gained ? g_onFocusHandler : g_onBlurHandler;
+    ev::Persistent* handler = gained ? st->onFocusHandler.get() : st->onBlurHandler.get();
     if (handler && ev::isFunction(handler->get())) {
         ev::Persistent cb(handler->get());
         ev::Value a = evP.get();
@@ -570,10 +590,10 @@ void dispatchWindowFocus(bool gained) {
         if (r.thrown) reportBronzeError("bro.window.focus", r.value);
     }
 
-    const auto& list = gained ? g_focusListeners : g_blurListeners;
+    const auto& list = gained ? st->focusListeners : st->blurListeners;
     std::vector<std::unique_ptr<ev::Persistent>> snap;
     snap.reserve(list.size());
-    for (ev::Persistent* p : list) {
+    for (const auto& p : list) {
         if (p && ev::isFunction(p->get())) snap.push_back(std::make_unique<ev::Persistent>(p->get()));
     }
     for (const auto& cb : snap) {
@@ -584,10 +604,11 @@ void dispatchWindowFocus(bool gained) {
 }
 
 bool dispatchWindowSingleInstance(const std::string& argsJson) {
-    if (!g_singleInstanceCallback || !ev::isFunction(g_singleInstanceCallback->get())) {
+    auto* st = desktopStateIfPresent();
+    if (!st || !st->singleInstanceCallback || !ev::isFunction(st->singleInstanceCallback->get())) {
         return false;
     }
-    ev::Persistent cbP(g_singleInstanceCallback->get());
+    ev::Persistent cbP(st->singleInstanceCallback->get());
     ev::CallResult parsed = ev::parseJson(argsJson.empty() ? std::string("[]") : argsJson);
     ev::Persistent argsP(!parsed.thrown ? parsed.value : ev::makeArray());
     ev::Value a = argsP.get();
@@ -599,8 +620,9 @@ bool dispatchWindowSingleInstance(const std::string& argsJson) {
 void installWindowDesktopApi(ev::Value winObj) {
     ev::Persistent winP(winObj);
 
-    if (!g_broWinObj) g_broWinObj = new ev::Persistent();
-    g_broWinObj->set(winP.get());
+    auto& st = desktopState();
+    if (!st.broWinObj) st.broWinObj = std::make_unique<ev::Persistent>();
+    st.broWinObj->set(winP.get());
 
     // Capture _captureDesktop installed by installBroWindowScreenCapture and hide the private hook.
     ev::Value capFn = ev::getProperty(winP.get(), "_captureDesktop");

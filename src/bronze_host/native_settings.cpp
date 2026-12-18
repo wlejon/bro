@@ -16,6 +16,7 @@
 
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_bro_namespaces.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_natives.h"
 #include "bronze_host/host_runtime.h"
 #include "embed/embed_bind.h"
@@ -485,17 +486,25 @@ ev::Value settingsGetDisplayModes() {
 
 // ---- the change callback ---------------------------------------------------
 
-// Heap-allocated and never freed, like every Persistent this layer keeps for
-// the life of the process: a static destructor would release the slot
-// against a runtime whose statics may already be gone.
-ev::Persistent* g_onChange = nullptr;
+struct HostSettingsState {
+    std::unique_ptr<ev::Persistent> onChange;
+};
+
+HostSettingsState& settingsState() {
+    return hostContext().slot<HostSettingsState>(HostSlot::Settings);
+}
+
+HostSettingsState* settingsStateIfPresent() {
+    return hostContext().slotIfPresent<HostSettingsState>(HostSlot::Settings);
+}
 
 ev::Value settingsOnChangeFn(ev::Value /*self*/, std::span<const ev::Value> args) {
     if (args.empty() || !ev::isFunction(args[0])) {
         ev::throwTypeError("bro.settings.onChange: listener must be a function");
     }
-    if (!g_onChange) g_onChange = new ev::Persistent();
-    g_onChange->set(args[0]);
+    auto& st = settingsState();
+    if (!st.onChange) st.onChange = std::make_unique<ev::Persistent>();
+    st.onChange->set(args[0]);
     return ev::undefined();
 }
 
@@ -538,15 +547,17 @@ void installSettingsApi(ev::Value broRoot) {
 // re-enters only at a point the host owns.
 void installSettingsObserver(engine::Engine& engine) {
     engine.setSettingsObserver([](const std::string& category, const std::string& key) {
-        if (!g_onChange) return;
+        auto* st = settingsStateIfPresent();
+        if (!st || !st->onChange) return;
         postHostTask([category, key]() {
-            if (!g_onChange || !ev::isFunction(g_onChange->get())) return;
+            auto* cur = settingsStateIfPresent();
+            if (!cur || !cur->onChange || !ev::isFunction(cur->onChange->get())) return;
             // Each argument in its own rooted slot before the call: fromUtf8
             // allocates, and the second allocation may move the first.
             ev::Persistent cat{ev::fromUtf8(category)};
             ev::Persistent k{ev::fromUtf8(key)};
             Value args[2] = {cat.get(), k.get()};
-            ev::CallResult r = ev::call(g_onChange->get(), ev::undefined(), args);
+            ev::CallResult r = ev::call(cur->onChange->get(), ev::undefined(), args);
             if (r.thrown) reportBronzeError("bro.settings.onChange", r.value);
         });
     });

@@ -21,6 +21,7 @@
 // its ahead-of-time module.
 
 #include "bronze_host/host_bro_namespaces.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/eval_jit.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_compartment.h"
@@ -316,35 +317,48 @@ struct HeldInstance {
     std::string cwd;
 };
 
-ev::Persistent* g_appObject = nullptr;
-ev::Persistent* g_onInstanceHandler = nullptr;
-std::vector<ev::Persistent*> g_instanceListeners;
-std::deque<HeldInstance> g_heldInstances;
+struct HostAppState {
+    std::unique_ptr<ev::Persistent> appObject;
+    std::unique_ptr<ev::Persistent> onInstanceHandler;
+    std::vector<std::unique_ptr<ev::Persistent>> instanceListeners;
+    std::deque<HeldInstance> heldInstances;
+};
+
+HostAppState& appState() {
+    return hostContext().slot<HostAppState>(HostSlot::App);
+}
+
+HostAppState* appStateIfPresent() {
+    return hostContext().slotIfPresent<HostAppState>(HostSlot::App);
+}
 
 bool instanceListening() {
-    return (g_onInstanceHandler && ev::isFunction(g_onInstanceHandler->get())) ||
-           !g_instanceListeners.empty();
+    HostAppState* st = appStateIfPresent();
+    if (!st) return false;
+    return (st->onInstanceHandler && ev::isFunction(st->onInstanceHandler->get())) ||
+           !st->instanceListeners.empty();
 }
 
 void deliverInstanceEvent(const HeldInstance& h) {
+    HostAppState& st = appState();
     ev::ObjectBuilder evObj;
     evObj.set("type", "instance");
-    evObj.set("target", g_appObject ? g_appObject->get() : ev::undefined());
+    evObj.set("target", st.appObject ? st.appObject->get() : ev::undefined());
     ev::Persistent argvP(strings(h.argv));
     evObj.set("argv", argvP.get());
     evObj.set("cwd", h.cwd);
     ev::Persistent evP(evObj.build());
 
-    if (g_onInstanceHandler && ev::isFunction(g_onInstanceHandler->get())) {
-        ev::Persistent cb(g_onInstanceHandler->get());
+    if (st.onInstanceHandler && ev::isFunction(st.onInstanceHandler->get())) {
+        ev::Persistent cb(st.onInstanceHandler->get());
         Value arg = evP.get();
         ev::CallResult r = ev::call(cb.get(), ev::undefined(), std::span<const Value>(&arg, 1));
         if (r.thrown) reportBronzeError("bro.app.oninstance", r.value);
     }
 
     std::vector<std::unique_ptr<ev::Persistent>> snap;
-    snap.reserve(g_instanceListeners.size());
-    for (ev::Persistent* p : g_instanceListeners) {
+    snap.reserve(st.instanceListeners.size());
+    for (const auto& p : st.instanceListeners) {
         if (p && ev::isFunction(p->get())) {
             snap.push_back(std::make_unique<ev::Persistent>(p->get()));
         }
@@ -357,21 +371,23 @@ void deliverInstanceEvent(const HeldInstance& h) {
 }
 
 void flushHeldInstances() {
-    if (g_heldInstances.empty() || !instanceListening()) return;
+    HostAppState* st = appStateIfPresent();
+    if (!st || st->heldInstances.empty() || !instanceListening()) return;
     auto qm = ev::globalValue("queueMicrotask");
     if (!qm.found || !ev::isFunction(qm.value)) {
-        while (!g_heldInstances.empty() && instanceListening()) {
-            HeldInstance next = std::move(g_heldInstances.front());
-            g_heldInstances.pop_front();
+        while (!st->heldInstances.empty() && instanceListening()) {
+            HeldInstance next = std::move(st->heldInstances.front());
+            st->heldInstances.pop_front();
             deliverInstanceEvent(next);
         }
         return;
     }
     ev::Persistent qmP(qm.value);
     ev::Persistent flushFn(ev::makeFunction([](Value, std::span<const Value>) -> Value {
-        while (!g_heldInstances.empty() && instanceListening()) {
-            HeldInstance next = std::move(g_heldInstances.front());
-            g_heldInstances.pop_front();
+        HostAppState* s = appStateIfPresent();
+        while (s && !s->heldInstances.empty() && instanceListening()) {
+            HeldInstance next = std::move(s->heldInstances.front());
+            s->heldInstances.pop_front();
             deliverInstanceEvent(next);
         }
         return ev::undefined();
@@ -385,7 +401,7 @@ void onInstance(const std::vector<std::string>& argv, const std::string& cwd) {
     if (instanceListening()) {
         deliverInstanceEvent(h);
     } else {
-        g_heldInstances.push_back(std::move(h));
+        appState().heldInstances.push_back(std::move(h));
     }
     // The older bro.window.requestSingleInstance({onInstance}) hears it too.
     std::string json = "[";
@@ -801,20 +817,23 @@ Value makeBroAppValue() {
     }, nullptr);
 
     if (!inChildCompartment()) {
-        if (!g_appObject) g_appObject = new ev::Persistent();
-        g_appObject->set(o.get());
+        HostAppState& st = appState();
+        if (!st.appObject) st.appObject = std::make_unique<ev::Persistent>();
+        st.appObject->set(o.get());
         engine::setAppInstanceHandler(onInstance);
     }
 
     o.accessor("oninstance",
         [](Value, std::span<const Value>) -> Value {
-            if (inChildCompartment() || !g_onInstanceHandler) return ev::null();
-            return ev::isFunction(g_onInstanceHandler->get()) ? g_onInstanceHandler->get() : ev::null();
+            HostAppState* st = appStateIfPresent();
+            if (inChildCompartment() || !st || !st->onInstanceHandler) return ev::null();
+            return ev::isFunction(st->onInstanceHandler->get()) ? st->onInstanceHandler->get() : ev::null();
         },
         [](Value, std::span<const Value> a) -> Value {
             if (inChildCompartment()) return ev::undefined();
-            if (!g_onInstanceHandler) g_onInstanceHandler = new ev::Persistent();
-            g_onInstanceHandler->set((hasArg(a, 0) && ev::isFunction(a[0])) ? a[0] : ev::null());
+            HostAppState& st = appState();
+            if (!st.onInstanceHandler) st.onInstanceHandler = std::make_unique<ev::Persistent>();
+            st.onInstanceHandler->set((hasArg(a, 0) && ev::isFunction(a[0])) ? a[0] : ev::null());
             flushHeldInstances();
             return ev::undefined();
         });
@@ -822,14 +841,15 @@ Value makeBroAppValue() {
     o.def("addEventListener", 2, [](Value, std::span<const Value> a) -> Value {
         if (inChildCompartment() || !hasArg(a, 0) || !hasArg(a, 1)) return ev::undefined();
         if (ev::toUtf8(a[0]) != "instance" || !ev::isFunction(a[1])) return ev::undefined();
+        HostAppState& st = appState();
         const uint64_t bits = ev::toBits(a[1]);
-        for (ev::Persistent* p : g_instanceListeners) {
+        for (const auto& p : st.instanceListeners) {
             if (p && ev::toBits(p->get()) == bits) {
                 flushHeldInstances();
                 return ev::undefined();
             }
         }
-        g_instanceListeners.push_back(new ev::Persistent(a[1]));
+        st.instanceListeners.push_back(std::make_unique<ev::Persistent>(a[1]));
         flushHeldInstances();
         return ev::undefined();
     });
@@ -837,11 +857,12 @@ Value makeBroAppValue() {
     o.def("removeEventListener", 2, [](Value, std::span<const Value> a) -> Value {
         if (inChildCompartment() || !hasArg(a, 0) || !hasArg(a, 1)) return ev::undefined();
         if (ev::toUtf8(a[0]) != "instance") return ev::undefined();
+        HostAppState* st = appStateIfPresent();
+        if (!st) return ev::undefined();
         const uint64_t bits = ev::toBits(a[1]);
-        for (size_t i = 0; i < g_instanceListeners.size(); ++i) {
-            if (g_instanceListeners[i] && ev::toBits(g_instanceListeners[i]->get()) == bits) {
-                delete g_instanceListeners[i];
-                g_instanceListeners.erase(g_instanceListeners.begin() + static_cast<ptrdiff_t>(i));
+        for (size_t i = 0; i < st->instanceListeners.size(); ++i) {
+            if (st->instanceListeners[i] && ev::toBits(st->instanceListeners[i]->get()) == bits) {
+                st->instanceListeners.erase(st->instanceListeners.begin() + static_cast<ptrdiff_t>(i));
                 break;
             }
         }
@@ -872,12 +893,11 @@ Value appOpenRecordsValue() {
 void clearAppOpenRecords() { appOpens().clear(); }
 
 void clearAppInstanceListeners() {
-    for (ev::Persistent* p : g_instanceListeners) delete p;
-    g_instanceListeners.clear();
-    delete g_onInstanceHandler;
-    g_onInstanceHandler = nullptr;
-    delete g_appObject;
-    g_appObject = nullptr;
+    HostAppState* st = appStateIfPresent();
+    if (!st) return;
+    st->instanceListeners.clear();
+    st->onInstanceHandler.reset();
+    st->appObject.reset();
 }
 
 }  // namespace bro::bronze_host

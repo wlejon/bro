@@ -8,6 +8,7 @@
 
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_runtime.h"
@@ -37,7 +38,10 @@ namespace {
 // ---------------------------------------------------------------------------
 HostClass g_animationTimelineClass;
 HostClass g_documentTimelineClass;
-ev::Persistent* g_documentTimeline = nullptr;
+
+struct WebAnimationsTimelineState {
+    std::unique_ptr<ev::Persistent> documentTimeline;
+};
 
 struct EffectState {
     uint64_t id = 0;
@@ -360,10 +364,11 @@ bool parseEffectTiming(Value objIn, dom::WebAnimation& a, uint32_t& setMask,
 }
 
 Value documentTimelineValue() {
-    if (!g_documentTimeline) {
-        g_documentTimeline = new ev::Persistent(g_documentTimelineClass.make(nullptr, [](void*) {}));
+    auto& st = hostContext().slot<WebAnimationsTimelineState>(HostSlot::WebAnimations);
+    if (!st.documentTimeline) {
+        st.documentTimeline = std::make_unique<ev::Persistent>(g_documentTimelineClass.make(nullptr, [](void*) {}));
     }
-    return g_documentTimeline->get();
+    return st.documentTimeline->get();
 }
 
 void installTimelineAndEffectClasses() {

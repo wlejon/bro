@@ -3,6 +3,7 @@
 // owns the JS weak-link mechanics and the public touch/promote/forget surface.
 
 #include "bronze_host/host_node_sweep_internal.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_document.h"
 
 #include "dom/document.h"
@@ -31,17 +32,17 @@ struct Intrinsics {
     ev::Persistent linkKey;
     ev::Persistent weakRefCtor;
     ev::Persistent deref;
+    bool initialized = false;
     bool ok = false;
 };
 
-Intrinsics* g_js = nullptr;
-
 Intrinsics* intrinsics() {
-    if (g_js) return g_js->ok ? g_js : nullptr;
-    g_js = new Intrinsics();
+    Intrinsics& js = hostContext().slot<Intrinsics>(HostSlot::NodeSweep);
+    if (js.initialized) return js.ok ? &js : nullptr;
+    js.initialized = true;
     ev::GlobalValue object = ev::globalValue("Object");
     if (!object.found || !ev::isObject(object.value)) return nullptr;
-    g_js->defineProperty.set(ev::getProperty(object.value, "defineProperty"));
+    js.defineProperty.set(ev::getProperty(object.value, "defineProperty"));
     ev::GlobalValue symbol = ev::globalValue("Symbol");
     if (!symbol.found || !ev::isFunction(symbol.value)) return nullptr;
     ev::Persistent symbolFn(symbol.value);
@@ -49,16 +50,16 @@ Intrinsics* intrinsics() {
     const Value descArg = desc.get();
     ev::CallResult sym = ev::call(symbolFn.get(), ev::undefined(), std::span<const Value>(&descArg, 1));
     if (sym.thrown) return nullptr;
-    g_js->linkKey.set(sym.value);
+    js.linkKey.set(sym.value);
     ev::GlobalValue weakRef = ev::globalValue("WeakRef");
     if (!weakRef.found || !ev::isFunction(weakRef.value)) return nullptr;
-    g_js->weakRefCtor.set(weakRef.value);
-    ev::Persistent proto(ev::getProperty(g_js->weakRefCtor.get(), "prototype"));
-    g_js->deref.set(ev::getProperty(proto.get(), "deref"));
-    if (!ev::isFunction(g_js->defineProperty.get()) || !ev::isFunction(g_js->deref.get()))
+    js.weakRefCtor.set(weakRef.value);
+    ev::Persistent proto(ev::getProperty(js.weakRefCtor.get(), "prototype"));
+    js.deref.set(ev::getProperty(proto.get(), "deref"));
+    if (!ev::isFunction(js.defineProperty.get()) || !ev::isFunction(js.deref.get()))
         return nullptr;
-    g_js->ok = true;
-    return g_js;
+    js.ok = true;
+    return &js;
 }
 
 bool defineLink(Value obj, Value desc) {

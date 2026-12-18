@@ -19,6 +19,7 @@
 // behaviour change, not a leak fix. The warning below is the diagnostic.
 
 #include "bronze_host/host_runtime.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_document.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_compartment.h"
@@ -59,30 +60,28 @@ struct TimerEntry {
     dom::Document* doc = nullptr;
 };
 
-// Process-lived and never freed, the same convention HostState follows
-// (dom_globals.cpp): these hold ev::Persistents, and a static destructor
-// running at process exit would release root slots against a runtime whose own
-// statics may already be gone.
-std::vector<TimerEntry>* g_timers = nullptr;
-std::deque<std::function<void()>>* g_tasks = nullptr;
-
-int32_t g_nextTimerId = 1;
-bool g_timerCountWarned = false;
+struct HostTimerState {
+    std::vector<TimerEntry> timers;
+    std::deque<std::function<void()>> tasks;
+    int32_t nextTimerId = 1;
+    bool timerCountWarned = false;
+};
 
 // High enough that no honest app reaches it and low enough to catch a runaway
 // while the log is still readable. Warned once: the point is to name the leak,
 // not to narrate it.
 constexpr size_t kTimerCountWarnAt = 1024;
 
-std::vector<TimerEntry>& timers() {
-    if (!g_timers) g_timers = new std::vector<TimerEntry>();
-    return *g_timers;
+HostTimerState& timerState() {
+    return hostContext().slot<HostTimerState>(HostSlot::Timers);
 }
 
-std::deque<std::function<void()>>& tasks() {
-    if (!g_tasks) g_tasks = new std::deque<std::function<void()>>();
-    return *g_tasks;
+HostTimerState* timerStateIfPresent() {
+    return hostContext().slotIfPresent<HostTimerState>(HostSlot::Timers);
 }
+
+std::vector<TimerEntry>& timers() { return timerState().timers; }
+std::deque<std::function<void()>>& tasks() { return timerState().tasks; }
 
 Value addTimer(std::span<const Value> a, bool repeating) {
     Value fn = argAt(a, 0);
@@ -94,8 +93,9 @@ Value addTimer(std::span<const Value> a, bool repeating) {
             "setTimeout/setInterval: the first argument must be a function");
     }
 
+    HostTimerState& ts = timerState();
     TimerEntry entry;
-    entry.id = g_nextTimerId++;
+    entry.id = ts.nextTimerId++;
     entry.fn = ev::Persistent(fn);
     for (size_t i = 2; i < a.size(); ++i) entry.args.emplace_back(a[i]);
 
@@ -108,10 +108,10 @@ Value addTimer(std::span<const Value> a, bool repeating) {
     entry.repeating = repeating;
     entry.doc = currentHostDocument();
 
-    auto& list = timers();
+    auto& list = ts.timers;
     list.push_back(std::move(entry));
-    if (!g_timerCountWarned && list.size() >= kTimerCountWarnAt) {
-        g_timerCountWarned = true;
+    if (!ts.timerCountWarned && list.size() >= kTimerCountWarnAt) {
+        ts.timerCountWarned = true;
         LOG_WARN("bronze_host: %zu live timers. Every one roots its callback and "
                  "everything the callback closes over until clearTimeout/"
                  "clearInterval removes it; nothing else reaps them.",
@@ -131,7 +131,7 @@ Value addIdleCallback(std::span<const Value> a) {
         return ev::throwTypeError("requestIdleCallback: the first argument must be a function");
     }
     TimerEntry entry;
-    entry.id = g_nextTimerId++;
+    entry.id = timerState().nextTimerId++;
     entry.fn = ev::Persistent(fn);
     entry.dueMs = hostClockMs();
     entry.idle = true;
@@ -181,7 +181,7 @@ void postHostTask(std::function<void()> task) {
 int32_t hostSetTimeout(std::function<void()> task, double delayMs) {
     if (!(delayMs > 0.0)) delayMs = 0.0;  // NaN and negatives clamp, as HTML's do
     TimerEntry entry;
-    entry.id = g_nextTimerId++;
+    entry.id = timerState().nextTimerId++;
     entry.native = std::move(task);
     entry.dueMs = hostClockMs() + delayMs;
     entry.intervalMs = delayMs;
@@ -203,10 +203,11 @@ void drainHostTasks() {
 }
 
 double nextHostTimerDueMs() {
-    if (g_tasks && !g_tasks->empty()) return -std::numeric_limits<double>::infinity();
+    HostTimerState* ts = timerStateIfPresent();
+    if (!ts) return std::numeric_limits<double>::infinity();
+    if (!ts->tasks.empty()) return -std::numeric_limits<double>::infinity();
     double due = std::numeric_limits<double>::infinity();
-    if (g_timers)
-        for (const TimerEntry& entry : *g_timers) due = std::min(due, entry.dueMs);
+    for (const TimerEntry& entry : ts->timers) due = std::min(due, entry.dueMs);
     return due;
 }
 
@@ -327,15 +328,18 @@ void installTimerGlobals() {
 }
 
 void clearHostTimers() {
-    if (g_timers) g_timers->clear();
-    if (g_tasks) g_tasks->clear();
+    if (HostTimerState* ts = timerStateIfPresent()) {
+        ts->timers.clear();
+        ts->tasks.clear();
+    }
 }
 
 void clearHostTimersForDocument(dom::Document* doc) {
-    if (!g_timers || !doc) return;
-    auto it = std::remove_if(g_timers->begin(), g_timers->end(),
+    HostTimerState* ts = timerStateIfPresent();
+    if (!ts || !doc) return;
+    auto it = std::remove_if(ts->timers.begin(), ts->timers.end(),
                              [doc](const TimerEntry& t) { return t.doc == doc; });
-    g_timers->erase(it, g_timers->end());
+    ts->timers.erase(it, ts->timers.end());
 }
 
 }  // namespace bro::bronze_host
