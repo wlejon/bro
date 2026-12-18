@@ -87,7 +87,7 @@ void CreatureRig::place(float x, float z, float yaw) {
         f.lifted = f.forced = f.hold = false;
         f.lift = f.fold = f.stretch = 0.0f;
     }
-    pitch_ = groundRoll_ = lean_ = 0.0f;
+    pitch_ = groundRoll_ = lean_ = bank_ = 0.0f;
     fitBody(0.0f);
     for (auto& s : springs_) s.live = false;
     posed_ = false;
@@ -166,7 +166,7 @@ Vec3 CreatureRig::trunkMiddle() const {
 }
 
 Quat CreatureRig::bodyTurn() const {
-    return qmul(about(kUp, yaw_), qmul(about(kLeft, pitch_ + lean_ + gaitPitch_ + tilt), about(kFore, groundRoll_ + roll)));
+    return qmul(about(kUp, yaw_), qmul(about(kLeft, pitch_ + lean_ + gaitPitch_ + tilt), about(kFore, groundRoll_ + bank_ + roll)));
 }
 
 void CreatureRig::step(float dt, const Vec3* eye) {

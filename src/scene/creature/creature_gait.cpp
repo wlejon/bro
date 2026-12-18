@@ -405,6 +405,12 @@ void CreatureRig::fitBody(float dt) {
     const float e = dt > 0.0f ? std::min(1.0f, def_.bodyEase * dt) : 1.0f;
     pitch_ += (pitchTo - pitch_) * e;
     groundRoll_ += (rollTo - groundRoll_) * e;
+    // Turning as it goes, it leans in, so its weight swinging out round the turn stays over its
+    // feet: atan(v w / g) for a body that leans whole, most of that for one on four legs that
+    // braces with its outer ones. (+ turn is to its left; + roll lifts its left side.) Eased over
+    // about a step, so a turn's start and end swing it, never snap it.
+    const float bankTo = -0.7f * std::atan(std::clamp(speed_ * turn / 9.81f, -1.0f, 1.0f));
+    bank_ += (bankTo - bank_) * (dt > 0.0f ? std::min(1.0f, 4.0f * dt) : 1.0f);
     // (Pitched, its upright legs must reach 1 / cos of their standing height down: it crouches by the difference.)
     const float crouch = standH_ * (1.0f / std::cos(std::min(1.2f, std::fabs(pitch_ + lean_))) - 1.0f);
     high_ += (h - def_.sink - crouch - high_) * e;

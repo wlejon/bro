@@ -167,6 +167,7 @@ private:
     float x_ = 0, z_ = 0, high_ = 0, yaw_ = 0, speed_ = 0;
     float pitch_ = 0, groundRoll_ = 0, bob_ = 0, gaitPitch_ = 0;
     float lean_ = 0;  // more pitch, toward the end whose standing feet were past reach
+    float bank_ = 0;  // roll into a turn, as its speed and turn swing it out
     float planeH_ = 0, planeF_ = 0, planeL_ = 0;  // the ground's plane under it: height, rise forward and to its left
     std::vector<float> footDrop_;                 // per leg, m below that plane a foot may be set down
     float standH_ = 0;                            // m its legs stand, hip over foot, on the mean
