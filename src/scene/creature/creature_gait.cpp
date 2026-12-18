@@ -109,10 +109,11 @@ void CreatureRig::stepFeet(float dt) {
                : (astray > 0.08f * a.stride[0] || anyLifted) ? std::max(0.6f, stillRate) : 0.0f;
     // A standing foot past reach (left behind as it slowed, or turned from): step sooner.
     // (Eased into and out of, so its cycle never lurches and its body's rise and fall and its
-    // pitch with it: walking, over an eighth of a second, soon enough for a foot left behind.
-    // Taken at once walking, a walk's feet a little short at the ends of their stances threw
-    // its cycle between 0.75 and 1.6 a second in pulses, its trunk tipping and snapping back.)
-    hurry_ += ((reachShort_ > 0.01f ? 1.0f : 0.0f) - hurry_) * std::min(1.0f, mix(8.0f, 25.0f, smooth(1.2f, 2.0f, speed_)) * dt);
+    // pitch with it: over some 40 ms, walking as running. Taken at once walking, a walk's feet a
+    // little short at the ends of their stances threw its cycle between 0.75 and 1.6 a second in
+    // pulses, its trunk tipping and snapping back; over an eighth of a second, too slow for a
+    // foot left behind, its feet stood on stretched and it walked crouched 6 to 12 cm.)
+    hurry_ += ((reachShort_ > 0.01f ? 1.0f : 0.0f) - hurry_) * std::min(1.0f, 25.0f * dt);
     rate = std::max(rate, mix(rate, 1.6f, hurry_));
     // Running past its gait's own speed, its stride lengthens and its stances shorten, as
     // the root of how much longer its stride is: each foot stands a little further than it
