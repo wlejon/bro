@@ -83,6 +83,10 @@
     {
       "file": "multi-repo-workflow.md",
       "desc": "Working across bro and its sibling repos"
+    },
+    {
+      "file": "acuity.md",
+      "desc": "Measured facts about what Claude (Opus 5.5) sees in an image opened with the"
     }
   ],
   "apiGroups": [

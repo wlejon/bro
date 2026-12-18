@@ -3,8 +3,12 @@
  * bro.chrono - Motion Over Time, Drawn to Be Judged
  * =============================================================================
  *
- * Two images of a motion over time, both drawn from what the rig did (bone
- * positions, foot contacts, the rig's own read-outs), not from rendered pixels.
+ * Images of a motion over time, drawn from what the rig did (bone positions,
+ * foot contacts, the rig's own read-outs), not from rendered pixels.
+ *
+ * `see` draws one question per small image, sized for an agent's eye
+ * (docs/acuity.md): a take's paths and footfall clock, or its back alone.
+ * Prefer it when the reader is an agent.
  *
  * `strobe` is the one to see a motion by. It shows the body itself at true
  * scale with no numbers: where it travelled beside a person, a film strip of
@@ -64,6 +68,7 @@
  * @property {string} name
  * @property {number} [standHeight] - m, the withers' height standing (a dashed line).
  * @property {number} [standHip] - m, the hip's height standing.
+ * @property {Array<string>} [spine] - the first chain's bones, hip first (the recorder writes it).
  * @property {Array<{t: number, segs: Array<Array<number>>, top?: {spine: Array<Array<number>>, feet: Array<Array<number>>}, back?: {spine: Array<Array<number>>, feet: Array<Array<number>>}}>} frames - a stick figure per sample: segments [x0, y0, x1, y1, far] (far 1: drawn faint); `top` (the recorder writes it) is the same moment seen from above, its first chain's bones and its feet as [along, across] (m: along the way it first faced, across it + to its left); `back` is the same moment from behind, as the side view follows it: [across, height] (m: across the way it faces then, + to its left, from its root).
  * @property {Object<string, Array<Array<number>>>} points - tracked points, [t, x, y] per sample; head, withers and hip have their own colours.
  * @property {Array<{name: string, track: Array<Array<number>>, stance: Array<Array<number>>}>} feet - each foot's [t, x, y] track and its stances [t0, t1] (first and last sample down). LF RF LM RM LH RH L R have their own colours.
@@ -169,6 +174,46 @@ bro.chrono.render = function(trace, opts) {};
  * @throws {TypeError} without runs; {RangeError} for a run with no hip or no frames.
  */
 bro.chrono.strobe = function(trace, opts) {};
+
+/**
+ * Draw one question about a motion as a small image for an agent's eye
+ * (docs/acuity.md): 1400 px wide, at most 4,784 patches of 28 px so it
+ * arrives unscaled, every take in the image at one uniform zoom (a vertical
+ * is never stretched; many takes shrink the zoom to fit). Writes a PNG when
+ * `opts.path` is given. Needs a document (a page, or bro-headless). Take
+ * names are drawn as given: name takes so they do not tell a reader which
+ * is which.
+ *
+ * Forms:
+ * - `trace` (default), a band per take: the head, withers and hip as bold
+ *   paths at true proportion, the hip dotted every 1/15 s (far apart =
+ *   fast); the body's outline once at the start; on the ground line, dark
+ *   where every foot is up, and under it a streak in a foot's colour where
+ *   it slid more than 3 cm while down. Under that, a clock of its own (time
+ *   across the width, not distance): a bar per foot while it is down, and an
+ *   AIR row. Read for bounce, speed changes, footfall order, flights,
+ *   slides and glitches.
+ * - `back`, a row per take: the back alone (the spine from the hip up to the
+ *   joint before the first bone named neck, head or skull) at 8 equal
+ *   moments of one stride, side by side, enlarged, each turned so its
+ *   hip-to-shoulder line lies level: what is left is the bend. Read for a
+ *   supple back against a stiff one.
+ *
+ * Feet are coloured front red, hind green (far side lighter). Each run needs
+ * `points.hip` and frames; `back` needs a spine of at least two bones
+ * (`run.spine`, as the recorder writes it).
+ *
+ * @param {ChronoTrace} trace
+ * @param {Object} [opts]
+ * @param {'trace'|'back'} [opts.form='trace']
+ * @param {string} [opts.path] - write the image here as a PNG.
+ * @param {string} [opts.title] - default the trace's title.
+ * @param {number} [opts.strides=2] - trace: strides shown, from the start of the take.
+ * @param {boolean} [opts.whole=false] - trace: the whole take (a start, a stop).
+ * @returns {{width: number, height: number, data: Uint8ClampedArray, patches: number}} the RGBA pixels and the patches they cost.
+ * @throws {TypeError} without runs; {RangeError} for an unknown form, a run with no hip or frames, or (back) no back, or more takes than fit the budget.
+ */
+bro.chrono.see = function(trace, opts) {};
 
 /**
  * What a trace's runs did: flights, stances and slides, each curve's range.

@@ -95,6 +95,20 @@ let threw = false;
 try { chrono.strobe({ runs: [] }); } catch (e) { threw = e instanceof TypeError; }
 assert(threw, 'a strobe needs runs');
 
+// see: small images for an agent's eye, within the patch budget; the trace
+// draws the paths and the clock, the back form the back alone.
+assert(good.spine.join() === 'pelvis,chest,head', `a run keeps its spine's bones: ${good.spine}`);
+const tr = chrono.see({ runs: [good, bad] });
+assert(tr.width === 1400 && tr.patches <= 4784 && tr.data.length === 4 * tr.width * tr.height, `a see trace within budget (${tr.width}x${tr.height}, ${tr.patches} patches)`);
+assert(darkOf(tr) > 3000, `the trace draws its paths and clock (${darkOf(tr)} dark pixels)`);
+const bk = chrono.see({ runs: [good] }, { form: 'back' });
+assert(bk.patches <= 4784 && bk.height < tr.height, `a back close-up (${bk.width}x${bk.height})`);
+const many = chrono.see({ runs: Array(12).fill(good) });
+assert(many.patches <= 4784, `many takes shrink to fit the budget (${many.patches} patches)`);
+threw = false;
+try { chrono.see({ runs: [good] }, { form: 'poses' }); } catch (e) { threw = e instanceof RangeError; }
+assert(threw, 'see names its forms');
+
 threw = false;
 try { chrono.recorder({}, {}); } catch (e) { threw = e instanceof TypeError; }
 assert(threw, 'a recorder needs a Creature');

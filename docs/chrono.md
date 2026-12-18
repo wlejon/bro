@@ -1,8 +1,38 @@
 # Reading a chrono image
 
-bro.chrono draws a motion over time two ways (docs/chrono-api.js).
+bro.chrono draws a motion over time three ways (docs/chrono-api.js).
 
-**To see a motion, use `bro.chrono.strobe`.** It draws the body itself at true
+**For an agent reader, use `bro.chrono.see`.** Each image answers one
+question, is 1400 px wide and stays within the 4,784-patch budget that an
+image is read at unscaled (docs/acuity.md), and draws every take it compares
+at one zoom. The `trace` form shows the head, withers and hip paths, the hip
+dotted at equal moments, flights and slides on the ground line, and a clock
+of when each foot is down. The `back` form shows the back alone, enlarged,
+turned level at eight moments of a stride.
+
+Read from these, fresh readers given only the image and asked to describe the
+motion:
+- ranked bounce across takes in plain words (×2 "bounding and springy",
+  ×0.5 "almost flat ... gliding", ×1 "in between"), and called three copies
+  of one take identical;
+- read speeding up, a hard stop ("dots bunch up and stop") and the flights
+  while braking;
+- gave footfall orders that match the recording, including the order
+  changing between the first stride of a start and the settled gallop, a
+  foot sliding while down, and a withers glitch (a 9 cm drop between two
+  samples) as "a glitch rather than motion";
+- found a walk whose trunk barely rises while its head nods ("gliding on
+  rails");
+- from the back form, one take alone with nothing to compare against: a
+  flexing back as "sags, then arches ... a clear hump", a stiff one as "a
+  rigid plank that never flexes".
+At body scale (the strobe's film strip, or poses side by side) a back bending
+19° each way read as "fairly flat, only bowing a little": a part's quality is
+read when that part is enlarged alone, not in the whole body. Readers name a
+footfall cycle's pattern less reliably than they read its order (a lateral
+walk's correct order was called "diagonal").
+
+**To see a motion on one sheet, use `bro.chrono.strobe`.** It draws the body itself at true
 scale with no numbers, and its own labels say how to read it. Hand a fresh
 reader the image alone and ask them to describe the motion in plain words, as
 if watching it. Then compare their description with what you meant the motion

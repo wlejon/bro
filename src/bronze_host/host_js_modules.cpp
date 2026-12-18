@@ -58,6 +58,7 @@ extern "C" void bro_vision_wildlife_bursts_main();
 extern "C" void bro_scene_impostor_main();
 extern "C" void bro_chrono_main();
 extern "C" void bro_chrono_strobe_main();
+extern "C" void bro_chrono_see_main();
 
 namespace bro::bronze_host {
 
@@ -194,10 +195,11 @@ void installImageGpuModule() {
 }
 
 // js/chrono.js reads document and bro.image only when called; js/chrono_strobe.js
-// adds `strobe` to what it made.
+// and js/chrono_see.js add `strobe` and `see` to what it made.
 void installChronoModule() {
     bronze::embed::runEntry(bro_chrono_main);
     bronze::embed::runEntry(bro_chrono_strobe_main);
+    bronze::embed::runEntry(bro_chrono_see_main);
     adoptGlobalProperty("__bro_chrono");
     ev::GlobalValue gt = ev::globalValue("globalThis");
     if (!gt.found || !ev::isObject(gt.value)) return;

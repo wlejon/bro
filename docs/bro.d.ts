@@ -97,6 +97,7 @@ declare namespace bro {
     measure: any;
     recorder: any;
     render: any;
+    see: any;
     strobe: any;
     [key: string]: any;
   };

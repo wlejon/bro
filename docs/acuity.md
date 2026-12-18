@@ -40,9 +40,9 @@ in pixels, right to about 1 px. An image that invites measuring gets measured.
 
 ## What costs sight
 Worst first:
-1. **Like on like.** Thick bodies piled on each other, as in a strobe, hide
-   a foot lifted 6-12 px almost completely. One thin stroke lying on top of
-   another hides a lift of 8 px that is seen at 2 px when they stand apart.
+1. **Like on like.** One thin stroke lying on top of another hides a lift
+   of 8 px that is seen at 2 px when they stand apart. In a first test, thick
+   bodies piled on each other, as in a strobe, hid feet lifted 6-12 px.
    Thin lines that merely cross cost nothing.
 2. **Separate images.** Heights in two separate images compare only to
    about 20% (in one image, 5%). A motion shown as 12 separate frames is
@@ -57,6 +57,18 @@ Worst first:
    10 degrees in hue, is not seen on a thin bar.
 6. **Clutter around text.** Dense shapes around 6 px labels lose some
    characters. Clutter around shapes costs nothing measurable.
+7. **A part's quality in the whole.** A quality of one part (a back that
+   flexes) is judged by comparison when the whole body is drawn, and is lost
+   when that body is alone: a back bending 19 degrees each way, in a whole
+   leopard at 150 px/m, read as "fairly flat, only bowing a little". The same
+   back drawn alone at twice the zoom, turned level, read alone as "sags,
+   then arches ... a clear hump", and a stiff one as "a rigid plank".
+8. **Two axes in one band.** Marks placed by distance drawn over a strip
+   placed by time are read as one: a reader built a false footfall order
+   from them. Give each axis its own band and say which it is.
+9. **A ruler invites counting.** Given a labelled scale bar, readers
+   measure it in pixels and report sizes, sometimes wrongly, instead of
+   describing the motion.
 
 ## Drawing for an agent
 - Keep the image within 4,784 patches.
@@ -65,7 +77,10 @@ Worst first:
   small parts their own marks (bars, footprints) instead of reading them off
   overlapping bodies.
 - Make the difference that matters at least 3-4 px where it shows (the moved
-  end, the gap, the bump). Enlarge the part, not the page.
+  end, the gap, the bump). Enlarge the part, not the page: draw the part
+  alone, enlarged, when its quality is the question. Zoom uniformly; never
+  stretch one axis.
+- Name takes so the names do not say which is which.
 - Use shape and position for fine differences. Use colour for categories,
   well apart (far more than 10 degrees of hue or 20 of 255 grey).
 - Labels are cheap: 7 px and up is safe even if the image is resampled.

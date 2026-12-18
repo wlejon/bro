@@ -4,6 +4,7 @@
 //
 // A trace is { title, runs: [run] }; a run is
 //   { name, standHeight, standHip,                       m (optional)
+//     spine: [bone, ...]                                   the first chain's bones
 //     frames: [{ t, segs: [[x0, y0, x1, y1, far], ...] }]  side-view stick figure
 //     points: { name: [[t, x, y], ...] }                   tracked points
 //     feet:   [{ name, track: [[t, x, y], ...], stance: [[t0, t1], ...] }]
@@ -257,7 +258,7 @@
         };
         const standBend = hasSpine ? bendNow() : 0;
         const run = {
-            name: o.name || 'take', standHeight: standWithers, standHip,
+            name: o.name || 'take', standHeight: standWithers, standHip, spine: (chains[0] || []).slice(),
             frames: [], points: {}, feet: legs.map((l) => ({ name: l.name, track: [], stance: [] })), curves: {},
         };
         for (const k of Object.keys(pts)) run.points[k] = [];
