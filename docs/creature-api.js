@@ -195,6 +195,7 @@
  * @property {boolean} lifted
  * @property {number} lift - m over the ground in its swing.
  * @property {number} grounded - 1 set on the ground, 0 taken by the poses.
+ * @property {number} stretch - m its leg is past its reach (after its root's slide; below 0, slack).
  */
 
 /**

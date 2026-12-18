@@ -281,7 +281,10 @@
                 run.frames.push({ t, segs, top, back });
                 for (const k of Object.keys(pts)) run.points[k].push([t, ...side(pts[k])]);
                 legs.forEach((l, k) => {
-                    run.feet[k].track.push([t, ...side(l.chain[l.chain.length - 1])]);
+                    // (At its toe, where the leg gives one, turning with its foot's bone.)
+                    const m = bone(l.chain[l.chain.length - 1]), o = l.toe || [0, 0, 0];
+                    const wx = m[12] + m[0] * o[0] + m[4] * o[1] + m[8] * o[2], wy = m[13] + m[1] * o[0] + m[5] * o[1] + m[9] * o[2], wz = m[14] + m[2] * o[0] + m[6] * o[1] + m[10] * o[2];
+                    run.feet[k].track.push([t, view.s + (wx - view.rx) * view.hx + (wz - view.rz) * view.hz, wy]);
                     const st = !creature.feet[l.foot].lifted;
                     if (st && down[k] === null) down[k] = t;
                     // A stance runs to the last sample its foot is down.

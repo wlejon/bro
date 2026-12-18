@@ -248,7 +248,7 @@ bro.chrono.describe = function(measure) {};
  * @param {{head?: string, withers?: string, hip?: string}} [opts.points] - bones; default head, chest, pelvis.
  * @param {?Array<string>} [opts.spine] - three bones, hip to middle to shoulders, whose bend at the middle is "back bend from standing, arched up" (deg); default pelvis, loin, chest, skipped when the creature lacks one; null for none.
  * @param {Array<Array<string>>} [opts.chains] - bone chains drawn in the figure (spine, tail).
- * @param {Array<{name: string, foot: number, chain: Array<string>, far?: boolean}>} [opts.legs] - each leg: its `creature.feet` index, its bones root to foot (the last is the foot), far legs faint.
+ * @param {Array<{name: string, foot: number, chain: Array<string>, far?: boolean, toe?: Array<number>}>} [opts.legs] - each leg: its `creature.feet` index, its bones root to foot (the last is the foot), far legs faint; `toe`, where its toe is from its foot's bone as built (m): its slides are measured there, turning with the foot, not at the bone itself.
  * @returns {ChronoRecorder}
  * @throws {TypeError} without a Creature; {RangeError} for a bone it has not.
  */
