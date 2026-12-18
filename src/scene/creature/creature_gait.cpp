@@ -276,8 +276,12 @@ void CreatureRig::stepFeet(float dt) {
             for (size_t m = 0; m < feet_.size(); ++m)
                 if (m != l && feet_[m].lifted && (def_.bones[def_.legs[m].bones.back()].rest.z > mid) == fore) partnerUp = true;
         }
+        // (Running in a gait with a flight, the last foot standing, past its reach, steps too: kept
+        // down while the rest were up, a leopard speeding up stood its hind on till 12 cm past all
+        // its reach, 81 cm behind it, and dragged it 10 cm.)
+        const bool flies = running && duty < 0.5f;
         const bool room = !partnerUp && (settling && legsN > 2 ? up == 0
-                        : (2 * (up + 1) <= legsN && (legsN > 2 || up == 0)) || (far && running && up + 1 < legsN));
+                        : (2 * (up + 1) <= legsN && (legsN > 2 || up == 0)) || (far && running && (up + 1 < legsN || flies)));
         if (!f.lifted && !f.forced && (!f.hold || far) && (f.stretch > 0.03f || stood || strayed || toeOff) && f.grounded > 0.5f && room) {
             f.forced = true;
             f.hold = false;
