@@ -19,6 +19,10 @@
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
 
 namespace bro::platform::screen {
 
@@ -176,55 +180,78 @@ bool gdiInto(const RECT& r, Grab& g, std::string& why) {
     return ok;
 }
 
-// DXGI: `r` (inside output `o`) into `g`. False (with `why`) when the output
-// cannot be duplicated; the caller reads it with GDI then.
-bool dxgiInto(const Output& o, const RECT& r, Grab& g, std::string& why) {
-    if (!o.output) {
-        why = "no IDXGIOutput1";
-        return false;
-    }
-    ComPtr<ID3D11Device> device;
+// One output's duplication, kept between grabs with its last desktop image. A
+// live source asks for the screen every frame; DXGI hands out a frame only when
+// something on the output changed, so a grab with nothing new reuses the last
+// image instead of making a device, duplicating the output and waiting for a
+// present (about half a second on a still desktop).
+struct Duplication {
+    std::wstring device;  // the output's device name
+    ComPtr<ID3D11Device> d3d;
     ComPtr<ID3D11DeviceContext> ctx;
+    ComPtr<IDXGIOutputDuplication> dup;
+    ComPtr<ID3D11Texture2D> staging;
+    std::vector<uint8_t> bgra;  // the last image, width * 4 bytes a row
+    int width = 0, height = 0;
+    bool have = false;
+};
+
+// Grabs come from the capture thread and the page thread (a screenshot); the
+// kept duplications are shared, behind a mutex (a cold control path).
+std::mutex g_dupMu;
+std::vector<std::unique_ptr<Duplication>> g_dups;
+
+std::wstring outputDevice(const Output& o) {
+    DXGI_OUTPUT_DESC d{};
+    if (!o.output || FAILED(o.output->GetDesc(&d))) return {};
+    return d.DeviceName;
+}
+
+// The kept duplication of `o`, made when there is none. Null (with `why`) when
+// the output cannot be duplicated.
+Duplication* duplicationOf(const Output& o, std::string& why) {
+    const std::wstring name = outputDevice(o);
+    for (auto& d : g_dups)
+        if (d->device == name && d->dup) return d.get();
+    auto d = std::make_unique<Duplication>();
+    d->device = name;
     HRESULT hr = D3D11CreateDevice(o.adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, nullptr, 0,
-                                   D3D11_SDK_VERSION, &device, nullptr, &ctx);
+                                   D3D11_SDK_VERSION, &d->d3d, nullptr, &d->ctx);
     if (FAILED(hr)) {
         why = "D3D11CreateDevice failed";
-        return false;
+        return nullptr;
     }
-    ComPtr<IDXGIOutputDuplication> dup;
-    hr = o.output->DuplicateOutput(device.Get(), &dup);
+    hr = o.output->DuplicateOutput(d->d3d.Get(), &d->dup);
     if (FAILED(hr)) {
-        why = hr == E_ACCESSDENIED ? "desktop duplication is not allowed on this desktop"
-                                   : "DuplicateOutput failed";
-        return false;
+        why = hr == E_ACCESSDENIED ? "desktop duplication is not allowed on this desktop" : "DuplicateOutput failed";
+        return nullptr;
     }
     DXGI_OUTDUPL_DESC dd{};
-    dup->GetDesc(&dd);
+    d->dup->GetDesc(&dd);
     // A rotated output's image comes unrotated; GDI reads it the right way up.
     if (dd.Rotation != DXGI_MODE_ROTATION_IDENTITY && dd.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED) {
         why = "the output is rotated";
-        return false;
+        return nullptr;
     }
-    // The first frame of a new duplication is the whole desktop image; one
-    // that comes without it (nothing presented yet) is waited for briefly.
-    ComPtr<IDXGIResource> res;
-    DXGI_OUTDUPL_FRAME_INFO fi{};
-    for (int attempt = 0; attempt < 4; ++attempt) {
-        res.Reset();
-        hr = dup->AcquireNextFrame(attempt == 0 ? 0 : 100, &fi, &res);
-        if (SUCCEEDED(hr) && fi.LastPresentTime.QuadPart != 0) break;
-        if (SUCCEEDED(hr)) dup->ReleaseFrame();
-        else if (hr != DXGI_ERROR_WAIT_TIMEOUT) break;
-    }
-    if (FAILED(hr) || !res) {
-        why = hr == DXGI_ERROR_WAIT_TIMEOUT ? "no desktop frame came" : "AcquireNextFrame failed";
-        return false;
-    }
-    bool ok = false;
+    std::erase_if(g_dups, [&name](const std::unique_ptr<Duplication>& x) { return x->device == name; });
+    g_dups.push_back(std::move(d));
+    return g_dups.back().get();
+}
+
+// The frame DXGI holds, copied into d.bgra.
+bool takeFrame(Duplication& d, IDXGIResource* res, std::string& why) {
     ComPtr<ID3D11Texture2D> tex;
-    if (SUCCEEDED(res.As(&tex))) {
-        D3D11_TEXTURE2D_DESC td{};
-        tex->GetDesc(&td);
+    if (FAILED(res->QueryInterface(IID_PPV_ARGS(&tex)))) {
+        why = "the desktop frame is not a texture";
+        return false;
+    }
+    D3D11_TEXTURE2D_DESC td{};
+    tex->GetDesc(&td);
+    if (td.Format != DXGI_FORMAT_B8G8R8A8_UNORM) {
+        why = "the desktop image is not 8-bit BGRA";
+        return false;
+    }
+    if (!d.staging || d.width != static_cast<int>(td.Width) || d.height != static_cast<int>(td.Height)) {
         D3D11_TEXTURE2D_DESC sd = td;
         sd.Usage = D3D11_USAGE_STAGING;
         sd.BindFlags = 0;
@@ -233,39 +260,91 @@ bool dxgiInto(const Output& o, const RECT& r, Grab& g, std::string& why) {
         sd.MipLevels = 1;
         sd.ArraySize = 1;
         sd.SampleDesc = {1, 0};
-        ComPtr<ID3D11Texture2D> staging;
-        if (td.Format == DXGI_FORMAT_B8G8R8A8_UNORM && SUCCEEDED(device->CreateTexture2D(&sd, nullptr, &staging))) {
-            ctx->CopyResource(staging.Get(), tex.Get());
-            D3D11_MAPPED_SUBRESOURCE m{};
-            if (SUCCEEDED(ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) {
-                const auto* base = static_cast<const uint8_t*>(m.pData);
-                const int tw = static_cast<int>(td.Width), th = static_cast<int>(td.Height);
-                for (int y = r.top; y < r.bottom; ++y) {
-                    uint8_t* dst = g.rgba.data() + (static_cast<size_t>(y - g.y) * g.width + (r.left - g.x)) * 4;
-                    const int ty = y - o.info.y;
-                    for (int x = r.left; x < r.right; ++x, dst += 4) {
-                        const int tx = x - o.info.x;
-                        if (tx < 0 || ty < 0 || tx >= tw || ty >= th) continue;
-                        const uint8_t* s = base + static_cast<size_t>(ty) * m.RowPitch + static_cast<size_t>(tx) * 4;
-                        dst[0] = s[2];
-                        dst[1] = s[1];
-                        dst[2] = s[0];
-                        dst[3] = 255;
-                    }
-                }
-                ctx->Unmap(staging.Get(), 0);
-                ok = true;
-            } else {
-                why = "mapping the desktop image failed";
-            }
-        } else {
-            why = "the desktop image is not 8-bit BGRA";
+        d.staging.Reset();
+        if (FAILED(d.d3d->CreateTexture2D(&sd, nullptr, &d.staging))) {
+            why = "could not make the staging image";
+            return false;
         }
-    } else {
-        why = "the desktop frame is not a texture";
+        d.width = static_cast<int>(td.Width);
+        d.height = static_cast<int>(td.Height);
     }
-    dup->ReleaseFrame();
-    return ok;
+    d.ctx->CopyResource(d.staging.Get(), tex.Get());
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(d.ctx->Map(d.staging.Get(), 0, D3D11_MAP_READ, 0, &m))) {
+        why = "mapping the desktop image failed";
+        return false;
+    }
+    const size_t row = static_cast<size_t>(d.width) * 4;
+    d.bgra.resize(row * d.height);
+    for (int y = 0; y < d.height; ++y)
+        std::memcpy(d.bgra.data() + row * y, static_cast<const uint8_t*>(m.pData) + static_cast<size_t>(y) * m.RowPitch, row);
+    d.ctx->Unmap(d.staging.Get(), 0);
+    d.have = true;
+    return true;
+}
+
+// DXGI: `r` (inside output `o`) into `g`. False (with `why`) when the output
+// cannot be duplicated; the caller reads it with GDI then.
+bool dxgiInto(const Output& o, const RECT& r, Grab& g, std::string& why) {
+    if (!o.output) {
+        why = "no IDXGIOutput1";
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(g_dupMu);
+    Duplication* d = nullptr;
+    // A duplication is lost when the desktop changes under it (a mode change,
+    // the secure desktop): it is made again once.
+    for (int tries = 0; tries < 2; ++tries) {
+        d = duplicationOf(o, why);
+        if (!d) return false;
+        // A new duplication's first frame is the whole desktop image; one that
+        // comes without it (nothing presented yet) is waited for briefly. A kept
+        // one with its image takes what changed, waiting for nothing.
+        HRESULT hr = S_OK;
+        const int attempts = d->have ? 1 : 4;
+        for (int attempt = 0; attempt < attempts; ++attempt) {
+            ComPtr<IDXGIResource> res;
+            DXGI_OUTDUPL_FRAME_INFO fi{};
+            hr = d->dup->AcquireNextFrame(attempt == 0 ? 0 : 100, &fi, &res);
+            if (FAILED(hr)) {
+                if (hr != DXGI_ERROR_WAIT_TIMEOUT) break;
+                continue;
+            }
+            const bool fresh = fi.LastPresentTime.QuadPart != 0 && res;
+            const bool ok = !fresh || takeFrame(*d, res.Get(), why);
+            d->dup->ReleaseFrame();
+            if (!ok) return false;
+            if (d->have) break;
+        }
+        if (hr == DXGI_ERROR_ACCESS_LOST) {
+            d->dup.Reset();
+            d->have = false;
+            continue;
+        }
+        if (FAILED(hr) && hr != DXGI_ERROR_WAIT_TIMEOUT) {
+            why = "AcquireNextFrame failed";
+            return false;
+        }
+        break;
+    }
+    if (!d || !d->have) {
+        why = "no desktop frame came";
+        return false;
+    }
+    for (int y = r.top; y < r.bottom; ++y) {
+        uint8_t* dst = g.rgba.data() + (static_cast<size_t>(y - g.y) * g.width + (r.left - g.x)) * 4;
+        const int ty = y - o.info.y;
+        for (int x = r.left; x < r.right; ++x, dst += 4) {
+            const int tx = x - o.info.x;
+            if (tx < 0 || ty < 0 || tx >= d->width || ty >= d->height) continue;
+            const uint8_t* s = d->bgra.data() + (static_cast<size_t>(ty) * d->width + tx) * 4;
+            dst[0] = s[2];
+            dst[1] = s[1];
+            dst[2] = s[0];
+            dst[3] = 255;
+        }
+    }
+    return true;
 }
 
 // The pointer, drawn into `g` where it overlaps: its pixels under the

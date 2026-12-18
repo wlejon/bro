@@ -237,6 +237,24 @@ void installBroWindowScreenCapture(Value broWinIn) {
             gh = y1 - y0;
         }
 
+        // The OS's desktop is read on the capture thread (it takes as long as a
+        // frame or longer); bro's own scanout under DRM is the presenter's, read here.
+#ifdef __linux__
+        const bool ownScanout = eng->displayMode() == engine::DisplayMode::Drm;
+#else
+        const bool ownScanout = false;
+#endif
+        if (!ownScanout) {
+            DesktopGrab area;
+            area.x = gx;
+            area.y = gy;
+            area.width = gw;
+            area.height = gh;
+            area.display = displayArg == "all" ? -1 : displayIndex;
+            area.cursor = cursor;
+            area.path = path;
+            return captureDesktopAsync(area, wantPixels);
+        }
         scr::Grab g;
         const scr::Status st = eng->grabDesktop(gx, gy, gw, gh, g, why, cursor);
         if (st != scr::Status::Ok) {

@@ -36,6 +36,14 @@ the largest scale. The capture is opaque, with the pointer drawn in only for
 `cursor: true` (not under DRM, where the pointer is a plane of its own). It shows what is
 on screen, a screenshot app's own window included: hide it first.
 
+The OS's desktop is read on a capture thread, one request after another, and
+the promise settles in the frame after its capture finishes; the page thread
+never waits on it. On Windows each output's duplication is kept between
+captures with its last image, so a capture when nothing on that output has
+changed is that image again (tens of milliseconds for a 2560x1440 display);
+only the first capture of an output waits for a frame. A live source can ask
+every frame.
+
 Headless captures the real desktop as well (bro-headless on a desktop
 machine); where there is none it is refused with `ENOTSUP` or `EPERM`.
 

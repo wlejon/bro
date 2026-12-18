@@ -82,9 +82,9 @@ let failure = null;
     assert(primary.width === p.width && primary.height === p.height, 'primary is the primary display');
 })().then(() => { done = true; }, (e) => { failure = e; done = true; });
 
-for (let i = 0; i < 200 && !done; ++i) advanceTime(16);
+// The captures are taken on a capture thread, in wall time.
+assert(waitUntil(() => done), 'the captures settled');
 if (failure) throw failure;
-assert(done, 'the captures settled');
 
 // The `screen` capability: an app that does not declare it is refused
 // before anything is read (a child run, granted nothing).
