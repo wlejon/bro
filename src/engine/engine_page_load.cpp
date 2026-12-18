@@ -169,9 +169,9 @@ void Engine::Impl::initAppRealm() {
         if (!aotBuildDir_.empty()) {
             // `bro-headless --aot-build`: this realm is the one the units are
             // compiled against, and none of them runs.
-            if (!hostRuntimeBridge().buildAppAot(engine_, units, aotBuildDir_)) engine_.setTestFailure(true);
+            if (!hostBridge().buildAppAot(engine_, units, aotBuildDir_)) engine_.setTestFailure(true);
         } else {
-            hostRuntimeBridge().beginAotUnitRuns();
+            hostBridge().beginAotUnitRuns();
             // The classic scripts run while the document is loading; parsing
             // is then over (readiness "interactive"), and the module scripts,
             // deferred on the web, run before DOMContentLoaded.
@@ -181,7 +181,7 @@ void Engine::Impl::initAppRealm() {
                     continue;
                 }
                 if (document_) dom::advanceDocumentReadiness(document_.get(), "interactive");
-                if (!hostRuntimeBridge().evalAppScript(engine_, unit.code, unit.name, unit.moduleFile,
+                if (!hostBridge().evalAppScript(engine_, unit.code, unit.name, unit.moduleFile,
                                                   ScriptGoal::Module)) {
                     engine_.setTestFailure(true);
                 }
@@ -190,7 +190,7 @@ void Engine::Impl::initAppRealm() {
     }
 
     // A compile begun at launch that no run took (nothing should be left).
-    hostRuntimeBridge().discardAppScriptCompile();
+    hostBridge().discardAppScriptCompile();
     fireLinkedSheetEvents();
 
     engine_.dispatchDocumentReadyEvents();
@@ -205,7 +205,7 @@ void Engine::Impl::beginPageCompile() {
     // The page's scripts are fetched here, before any realm installs the
     // access policy: install it now, so a script over http is asked of the
     // app's `net` like every later load rather than fetched unasked.
-    hostRuntimeBridge().installAccessPolicy();
+    hostBridge().installAccessPolicy();
     manifest_ = loadPageManifest();
     manifestFresh_ = true;
     util::setAssetPathContext(manifest_.basePath, &assetMounts_);
@@ -215,7 +215,7 @@ void Engine::Impl::beginPageCompile() {
     if (!aotBuildDir_.empty()) return;
     const std::vector<PageScriptUnit> units = engine_.pageScriptUnits();
     if (units.empty()) return;
-    hostRuntimeBridge().startAppScriptCompile(engine_, units[0].code, units[0].name, units[0].moduleFile,
+    hostBridge().startAppScriptCompile(engine_, units[0].code, units[0].name, units[0].moduleFile,
                                        pageUnitGoal(units[0].classicScripts));
 }
 

@@ -143,7 +143,7 @@ void Engine::flush() {
 
     impl_->iframes_->processPendingReloads();
     impl_->windowHosts_->processPending();
-    hostRuntimeBridge().drainHostWindowMessages();
+    hostBridge().drainHostWindowMessages();
 
     impl_->iframes_->syncIfNeeded();
 
@@ -332,7 +332,7 @@ void Engine::advanceTime(double ms) {
 }
 
 std::string Engine::eval(const std::string& code) {
-    bool ok = hostRuntimeBridge().evalScript(*this, code);
+    bool ok = hostBridge().evalScript(*this, code);
     flush();
     if (!ok) {
         setTestFailure(true);

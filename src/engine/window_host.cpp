@@ -155,7 +155,7 @@ void WindowHosts::processPending() {
         h->swapchain.reset();
         h->window.reset();
         hosts_.erase(hosts_.begin() + static_cast<ptrdiff_t>(i));
-        hostRuntimeBridge().windowHostNotifyClosed(id);
+        engine_.hostBridge().windowHostNotifyClosed(id);
     }
 
     platform::Window* mainWindow = engine_.window();
@@ -248,7 +248,7 @@ void WindowHosts::processPending() {
             if (hosts_[i]->id == id) {
                 release(*hosts_[i]);
                 hosts_.erase(hosts_.begin() + static_cast<ptrdiff_t>(i));
-                hostRuntimeBridge().windowHostNotifyClosed(id);
+                engine_.hostBridge().windowHostNotifyClosed(id);
                 break;
             }
         }
@@ -323,7 +323,7 @@ void WindowHosts::destroyAll() {
     for (auto& h : hosts_) {
         uint64_t id = h->id;
         release(*h);
-        hostRuntimeBridge().windowHostNotifyClosed(id);
+        engine_.hostBridge().windowHostNotifyClosed(id);
     }
     rasterHosts_.clear();
     hosts_.clear();  // destroys each host's presenter, swapchain, then SDL window
@@ -522,7 +522,7 @@ void WindowHosts::createDoc(WindowHost& h, SubDocSource& source) {
              static_cast<unsigned long long>(h.id));
 
     h.loadFired = true;
-    hostRuntimeBridge().windowHostNotifyLoaded(h.id);
+    engine_.hostBridge().windowHostNotifyLoaded(h.id);
 }
 
 void WindowHosts::teardownDoc(WindowHost& h) {
@@ -537,7 +537,7 @@ void WindowHosts::syncBox(WindowHost& h) {
     if (w == h.boxW && ht == h.boxH) return;
     h.boxW = w;
     h.boxH = ht;
-    hostRuntimeBridge().windowHostNotifyResized(h.id, w, ht);
+    engine_.hostBridge().windowHostNotifyResized(h.id, w, ht);
     if (h.document) {
         h.document->setMediaViewport(static_cast<float>(w), static_cast<float>(ht));
         h.document->markDirty();

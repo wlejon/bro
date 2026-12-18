@@ -100,19 +100,19 @@ void Engine::run() {
                 if (!impl_->clock_.paused()) {
                     const double scale = impl_->clock_.effectiveScale();
                     if (scale > 0.0) {
-                        const double timerWaitMs = hostRuntimeBridge().hostTimerDueInMs() / scale;
+                        const double timerWaitMs = hostBridge().hostTimerDueInMs() / scale;
                         waitMs = std::min(waitMs, timerWaitMs);
-                        if (timerWaitMs > 0.0 && hostRuntimeBridge().hostFrameDueInMs() <= 0.0) {
+                        if (timerWaitMs > 0.0 && hostBridge().hostFrameDueInMs() <= 0.0) {
                             const double rafWaitMs = std::max(0.0, (1000.0 / impl_->serverTickRate_) - elapsed);
                             waitMs = std::min(waitMs, rafWaitMs);
                         }
                     }
                 }
-                if (hostRuntimeBridge().brokitHasWorkInFlight()) {
+                if (hostBridge().brokitHasWorkInFlight()) {
                     waitMs = std::min(waitMs, 5.0);
                 }
                 if (waitMs > 0.0) {
-                    hostRuntimeBridge().waitHostServerEvents(waitMs);
+                    hostBridge().waitHostServerEvents(waitMs);
                 }
             }
         }
@@ -723,7 +723,7 @@ void Engine::dispatchWindowFocusChange(bool focused) {
         evt.setIsTrusted(true);
         impl_->dispatchEvent(impl_->document_->documentElement(), evt);
     }
-    hostRuntimeBridge().dispatchWindowFocus(focused);
+    hostBridge().dispatchWindowFocus(focused);
 }
 
 } // namespace bro::engine

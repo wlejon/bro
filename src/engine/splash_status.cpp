@@ -241,7 +241,7 @@ void SplashStatus::tickSplash(double nowMs) {
         // frame forever, and a pending frame callback keeps the window from
         // ever idling.
         if (splash && splash->document)
-            hostRuntimeBridge().clearHostAnimationFramesForDocument(splash->document.get());
+            engine_.hostBridge().clearHostAnimationFramesForDocument(splash->document.get());
         return;
     }
     const double elapsed = nowMs - startMs_;
@@ -265,7 +265,7 @@ void SplashStatus::tickSplash(double nowMs) {
             }
             // An app's own splash page may run its own fade, and dismiss
             // itself through __bro.splash.dismiss() when it is done.
-            hostRuntimeBridge().triggerSplashDismiss(splash->document.get());
+            engine_.hostBridge().triggerSplashDismiss(splash->document.get());
         }
     }
     if (dismissTriggered_ && nowMs - dismissStartMs_ >= kDismissFadeMs) dismissSplash();

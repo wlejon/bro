@@ -80,7 +80,7 @@ bool Engine::Impl::windowIdle() const {
     if (control_ && control_->hasTickers()) return false;  // input timelines, recordings
     // Script with work for the very next frame: a requestAnimationFrame
     // callback, promise jobs, a host task, a timer already due.
-    if (!clock_.paused() && hostRuntimeBridge().hostFrameDueInMs() <= 0.0) return false;
+    if (!clock_.paused() && hostBridge().hostFrameDueInMs() <= 0.0) return false;
     return true;
 }
 
@@ -101,8 +101,8 @@ void Engine::releaseHeapOnHeldFrame() {
     // The JS heap's young generation first (a minor collection empties its
     // eden, whose pages then go), the compiled functions' MIR bodies (their
     // bytecode or native code is what runs), then the C heap's free pages.
-    hostRuntimeBridge().releaseIdleJsHeap();
-    hostRuntimeBridge().releaseIdleCompiledBodies();
+    hostBridge().releaseIdleJsHeap();
+    hostBridge().releaseIdleCompiledBodies();
     releaseFreeHeapPages();
 }
 
@@ -111,7 +111,7 @@ void Engine::Impl::idleWait() {
     if (!clock_.paused()) {
         // Timer deadlines are on the scaled clock.
         const double scale = clock_.effectiveScale();
-        if (scale > 0.0) waitMs = std::min(waitMs, hostRuntimeBridge().hostFrameDueInMs() / scale);
+        if (scale > 0.0) waitMs = std::min(waitMs, hostBridge().hostFrameDueInMs() / scale);
     }
     const double now = util::currentTimeMs();
     layout::ElTerminal::forEach([&](layout::ElTerminal& t) { waitMs = std::min(waitMs, t.nextRepaintInMs(now)); });

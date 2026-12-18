@@ -55,19 +55,19 @@ std::string Engine::Impl::combineClassicScripts(const std::vector<std::string>& 
         return ordinal < classicScriptFetch_.size() ? classicScriptFetch_[ordinal] : kScriptInline;
     };
     auto loaded = [&](size_t ordinal) {
-        return fetch(ordinal) == kScriptFetched ? hostRuntimeBridge().classicScriptEventCall("load") : std::string();
+        return fetch(ordinal) == kScriptFetched ? hostBridge().classicScriptEventCall("load") : std::string();
     };
     std::string combined;
     for (size_t i = 0; i < texts.size(); ++i) {
         combined += i == 0 ? std::string() : "\n;" + loaded(first + i - 1);
-        combined += hostRuntimeBridge().classicScriptMarker(first + i);
+        combined += hostBridge().classicScriptMarker(first + i);
         if (i > 0) combined += "\n";
-        if (fetch(first + i) == kScriptFailed) combined += hostRuntimeBridge().classicScriptEventCall("error");
+        if (fetch(first + i) == kScriptFailed) combined += hostBridge().classicScriptEventCall("error");
         combined += texts[i];
     }
     if (!texts.empty()) {
         combined += "\n;" + loaded(first + texts.size() - 1) +
-                    hostRuntimeBridge().classicScriptMarker(first + texts.size()) + "\n";
+                    hostBridge().classicScriptMarker(first + texts.size()) + "\n";
     }
     return combined;
 }
@@ -79,14 +79,14 @@ std::string Engine::Impl::combineClassicScripts(const std::vector<std::string>& 
 // lost.
 void Engine::Impl::runClassicScripts(const std::vector<std::string>& texts, const std::string& code,
                                const std::string& name, size_t first) {
-    if (first == 0) hostRuntimeBridge().snapshotClassicScripts();
-    hostRuntimeBridge().clearClassicScriptMarker();
-    if (hostRuntimeBridge().evalAppScript(engine_, code, name, false, ScriptGoal::ClassicScripts)) {
-        hostRuntimeBridge().takeClassicScriptMarker();
+    if (first == 0) hostBridge().snapshotClassicScripts();
+    hostBridge().clearClassicScriptMarker();
+    if (hostBridge().evalAppScript(engine_, code, name, false, ScriptGoal::ClassicScripts)) {
+        hostBridge().takeClassicScriptMarker();
         return;
     }
     engine_.setTestFailure(true);
-    const int marked = hostRuntimeBridge().takeClassicScriptMarker();
+    const int marked = hostBridge().takeClassicScriptMarker();
     const int reached = marked < 0 ? -1 : marked - static_cast<int>(first);
     if (reached >= static_cast<int>(texts.size())) return;  // ran to its end
     if (reached < 0) {
@@ -102,7 +102,7 @@ void Engine::Impl::runClassicScripts(const std::vector<std::string>& texts, cons
     const size_t restFirst = first + static_cast<size_t>(reached) + 1;
     // Blank lines first, so the rest's scripts keep the lines they have in
     // this unit and an error names the same line either way.
-    const size_t marker = code.find(hostRuntimeBridge().classicScriptMarker(restFirst));
+    const size_t marker = code.find(hostBridge().classicScriptMarker(restFirst));
     const size_t lines = marker == std::string::npos
         ? 0 : static_cast<size_t>(std::count(code.begin(), code.begin() + static_cast<std::ptrdiff_t>(marker), '\n')) + 1;
     runClassicScripts(rest, std::string(lines, '\n') + combineClassicScripts(rest, restFirst), name, restFirst);

@@ -73,7 +73,7 @@
 namespace bro::engine {
 
 void Engine::stopBackgroundServices() {
-    hostRuntimeBridge().terminateAllWorkers();
+    hostBridge().terminateAllWorkers();
     auto hooks = std::move(impl_->backgroundStopHooks_);
     impl_->backgroundStopHooks_.clear();
     for (auto& hook : hooks) hook();
@@ -88,7 +88,7 @@ void Engine::shutdown() {
     if (impl_->displayMode_ != DisplayMode::Server) impl_->firePageHide();
     else impl_->writeAotHarvests();
     impl_->shutdownDone_ = true;
-    hostRuntimeBridge().flushHostStorage();
+    hostBridge().flushHostStorage();
     if (impl_->displayMode_ == DisplayMode::Windowed && impl_->window_ && !impl_->window_->isHidden()) {
         impl_->keepWindowPlacement();
         impl_->window_->hide();
@@ -109,7 +109,7 @@ void Engine::shutdown() {
 
     // No JS compile may still be running on bronze's compile pool while the
     // engine tears down: queued ones are dropped, running ones finish.
-    hostRuntimeBridge().stopBackgroundCompiles();
+    hostBridge().stopBackgroundCompiles();
 
     if (impl_->framePresenter_) impl_->framePresenter_->postShutdown();
     if (impl_->rasterThread_.joinable()) impl_->rasterThread_.join();
@@ -122,6 +122,7 @@ void Engine::shutdown() {
 
 Engine::Impl::Impl(Engine& engine, const EngineConfig& config)
     : engine_(engine)
+    , hostBridge_(config.hostBridge)
     , graphicsConfig_(config.graphics)
     , inputConfig_(config.input)
     , displayMode_(config.displayMode)
@@ -157,7 +158,7 @@ void Engine::Impl::teardown() {
     brocompositor::api::setPointerSource({});
     brocompositor::api::setActivationTokenSource({});
     brocompositor::api::setWindowIconSource({});
-    hostRuntimeBridge().stopScriptPumpWatchdog();
+    hostBridge().stopScriptPumpWatchdog();
     stopHangWatchdog();
     engine_.removePagePump();
     scene::SceneRenderer::waitForBuiltinShaders();
@@ -172,17 +173,17 @@ void Engine::Impl::teardown() {
     if (sourceWatcher_) sourceWatcher_->stop();
     // A launch that failed between starting the page's compile and running
     // it: the compile is waited out before anything it read goes away.
-    hostRuntimeBridge().discardAppScriptCompile();
+    hostBridge().discardAppScriptCompile();
 
     engine_.shutdown();
 
     // Join dedicated JS Workers, audio inference, and background pack services
     // BEFORE shutting down bro.tensor so no worker or neural-audio model uses
     // tensor/CUDA resources after teardown.
-    hostRuntimeBridge().terminateAllWorkers();
+    hostBridge().terminateAllWorkers();
     if (audioInference_) audioInference_->shutdown();
     engine_.stopBackgroundServices();
-    hostRuntimeBridge().releaseDynamicsWorlds();
+    hostBridge().releaseDynamicsWorlds();
 
     brotensor::shutdown();
 
@@ -235,7 +236,7 @@ void Engine::Impl::teardown() {
     audioInference_.reset();
     if (worldAudio_) worldAudio_->shutdown(audioEngine_.get());
     SceneAudioSync::shutdown();
-    hostRuntimeBridge().hostCollectGarbage();
+    hostBridge().hostCollectGarbage();
     if (a11yBridge_) a11yBridge_.reset();
     document_.reset();
     // A device opened at launch that nothing asked for: joined, then closed.
@@ -244,7 +245,7 @@ void Engine::Impl::teardown() {
     renderer_.reset();
 
     engine_.unloadAppModules();
-    hostRuntimeBridge().hostCollectGarbage();
+    hostBridge().hostCollectGarbage();
 
     // Skia's context goes once nothing draws with it or holds one of its
     // surface images (the layer lists in the frame presenter do), and before
@@ -539,7 +540,7 @@ void Engine::deliverMediaQueryChangesAllRealms() {
     for (auto& h : impl_->windowHosts_->all()) {
         if (h && h->document && h->document->mediaRestylePending()) h->document->resolveStyles();
     }
-    hostRuntimeBridge().deliverHostMediaQueryChanges();
+    hostBridge().deliverHostMediaQueryChanges();
 }
 
 } // namespace bro::engine

@@ -35,12 +35,10 @@ struct CompiledBodyStats {
     size_t liveBytes = 0;
 };
 
-// Abstraction seam keeping bro_engine free of bronze_host / bronze::embed links.
-// bronze_host registers a singleton implementation (registerHostRuntimeBridge);
-// tests or embedders without a JS host get safe no-ops by default.
-class HostRuntimeBridge {
+// Script compilation, evaluation, AOT, and realm/sub-document script lifecycle.
+class ScriptHostBridge {
 public:
-    virtual ~HostRuntimeBridge() = default;
+    virtual ~ScriptHostBridge() = default;
 
     // Script compilation & execution
     virtual bool buildAppAot(Engine&, const std::vector<PageScriptUnit>&, const std::string&) { return false; }
@@ -60,7 +58,7 @@ public:
     virtual void clearClassicScriptMarker() {}
     virtual int takeClassicScriptMarker() { return -1; }
 
-    // Globals, realm & policy
+    // Globals, realm, reload & sub-document script lifecycle
     virtual void installAccessPolicy() {}
     virtual bool isWebHostGlobalsInstalled() { return false; }
     virtual void installWebHostGlobals(Engine&) {}
@@ -74,6 +72,12 @@ public:
     virtual void clearHostElementsForDocument(dom::Document*) {}
     virtual void destroyCompartmentForDocument(const dom::Document*) {}
     virtual void clearHostAnimationFramesForDocument(dom::Document*) {}
+};
+
+// GC, memory accounting, timers/event-loop pacing, workers, storage & background work.
+class RuntimeHostBridge {
+public:
+    virtual ~RuntimeHostBridge() = default;
 
     // GC & memory reporting
     virtual void hostStartGcHelpers() {}
@@ -99,6 +103,12 @@ public:
     virtual void releaseDynamicsWorlds() {}
     virtual void deliverHostMediaQueryChanges() {}
     virtual void buildingWork(std::vector<std::string>&) {}
+};
+
+// DOM focus/navigation, secondary windows, system panel hooks, splash & headless test flags.
+class UiHostBridge {
+public:
+    virtual ~UiHostBridge() = default;
 
     // DOM / window / panel / splash notifications
     virtual void hostFocusElement(dom::Element*) {}
@@ -120,6 +130,17 @@ public:
     virtual void clearTestFailure() {}
     virtual void setTestFailure(bool) {}
     virtual bool wasTestSkipped() { return false; }
+};
+
+// Combined abstraction seam keeping bro_engine free of bronze_host / bronze::embed links.
+// bronze_host registers a default global implementation (registerHostRuntimeBridge);
+// individual Engine instances may override it via EngineConfig::hostBridge without
+// mutating the global registration.
+class HostRuntimeBridge : public ScriptHostBridge,
+                          public RuntimeHostBridge,
+                          public UiHostBridge {
+public:
+    ~HostRuntimeBridge() override = default;
 };
 
 HostRuntimeBridge& hostRuntimeBridge();

@@ -859,6 +859,10 @@ public:
     /// The Wayland socket the shell host's compositor serves ("": none).
     std::string shellCompositorSocket() const;
 
+    /// The JS/host runtime bridge bound to this Engine (EngineConfig::hostBridge
+    /// when provided, else the global hostRuntimeBridge()).
+    HostRuntimeBridge& hostBridge() const;
+
 private:
     friend class SystemPanels;
     friend class Iframes;

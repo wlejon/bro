@@ -200,7 +200,6 @@ Engine::Engine(const EngineConfig& config)
 }
 
 void Engine::Impl::construct(const EngineConfig& config) {
-    if (config.hostBridge) setHostRuntimeBridge(config.hostBridge);
     overlayMgr_ = std::make_unique<OverlayManager>();
     titleTooltip_ = std::make_unique<TitleTooltip>();
     editUndo_ = std::make_unique<DomUndoHistories>();
@@ -557,7 +556,7 @@ void Engine::Impl::construct(const EngineConfig& config) {
     util::startPumpWatch();
     util::bootMark("window");
     util::notePagePump();
-    if (displayMode_ != DisplayMode::Server) hostRuntimeBridge().startScriptPumpWatchdog();
+    if (displayMode_ != DisplayMode::Server) hostBridge().startScriptPumpWatchdog();
     // A window whose page thread stops for good is reported and ended.
     if (displayMode_ == DisplayMode::Windowed || displayMode_ == DisplayMode::Drm)
         startHangWatchdog([this] { return vulkanContext_.get(); });

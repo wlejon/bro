@@ -98,7 +98,7 @@ void SystemPanels::destroy() {
     for (auto& doc : docs_) {
         if (doc.animations) doc.animations->clear();  // their records name its elements
         // Its compartment (realm, grants' view, membrane entries) goes first.
-        if (doc.document) hostRuntimeBridge().destroyCompartmentForDocument(doc.document.get());
+        if (doc.document) engine_.hostBridge().destroyCompartmentForDocument(doc.document.get());
         doc.document.reset();
         doc.animations.reset();
     }
@@ -324,7 +324,7 @@ void SystemPanels::load(SystemDocument& liveDoc) {
     }
 
     if (!scripts.empty()) {
-        hostRuntimeBridge().runHostSubDocScripts(engine, liveDoc.document.get(),
+        engine.hostBridge().runHostSubDocScripts(engine, liveDoc.document.get(),
                                                scripts, dirPath, dirPath, false);
         ensureReplacedElements(liveDoc.document->documentElement(), engine.renderer(),
                                engine.audioEngineSource());
@@ -336,7 +336,7 @@ void SystemPanels::load(SystemDocument& liveDoc) {
 
     // Every panel is listed from startup, so a script that queries the
     // panel list (the preferences nav building its tabs) sees the full set.
-    hostRuntimeBridge().triggerPanelsReady(liveDoc.document.get());
+    engine.hostBridge().triggerPanelsReady(liveDoc.document.get());
 }
 
 // ---------------------------------------------------------------------------
@@ -487,7 +487,7 @@ void SystemPanels::notify(const std::string& who, const char* hook) {
     for (auto& doc : docs_) {
         if (!doc.document) continue;
         if (!who.empty() && doc.name != who && doc.group != who) continue;
-        hostRuntimeBridge().triggerPanelHook(doc.document.get(), hook);
+        engine_.hostBridge().triggerPanelHook(doc.document.get(), hook);
     }
     dirty_ = true;
 }

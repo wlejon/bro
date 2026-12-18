@@ -463,7 +463,7 @@ void cmdWaitIdle(ControlServer& s, const ControlCallPtr& call) {
         }
         if (settleMs > 0 && !e.clock().paused()) {
             const double scale = e.clock().effectiveScale();
-            const double dueIn = scale > 0 ? hostRuntimeBridge().hostTimerDueInMs() / scale : 0;
+            const double dueIn = scale > 0 ? e.hostBridge().hostTimerDueInMs() / scale : 0;
             if (elapsed + dueIn <= settleMs) *quiet = 0;  // script work still to come
         }
         if (*quiet >= quietFrames) {

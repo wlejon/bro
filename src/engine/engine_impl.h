@@ -4,6 +4,7 @@
 // never from engine.h or external modules (bronze_host, eye, runtime).
 
 #include "engine/engine.h"
+#include "engine/host_runtime_bridge.h"
 #include "engine/engine_drm.h"
 #include "engine/frame_presenter.h"
 #include "engine/scroll_layers.h"
@@ -63,6 +64,10 @@ struct Engine::Impl {
     ~Impl();
 
     Engine& engine_;
+    HostRuntimeBridge* hostBridge_ = nullptr;
+    HostRuntimeBridge& hostBridge() const {
+        return hostBridge_ ? *hostBridge_ : hostRuntimeBridge();
+    }
     GraphicsConfig graphicsConfig_;
     InputConfig inputConfig_;
     std::shared_ptr<TerminalLayers> terminalLayers_;  // (terminal_layers.h)

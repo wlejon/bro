@@ -209,7 +209,7 @@ void buildSubDocDocument(SubDocRef d, const SubDocSource& src, const std::string
 
 void runSubDocScripts(SubDocRef d, const SubDocSource& src, Engine* engine, bool isChild) {
     if (!engine || !d.document) return;
-    hostRuntimeBridge().runHostSubDocScripts(*engine, d.document.get(),
+    engine->hostBridge().runHostSubDocScripts(*engine, d.document.get(),
                                            src.manifest.scripts,
                                            src.appDir, src.manifest.basePath,
                                            isChild);

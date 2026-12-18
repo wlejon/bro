@@ -219,5 +219,6 @@ void Engine::setServerTickRate(double hz) {
 }
 
 layout::SkiaTextMetrics* Engine::textMetrics() const { return impl_->textMetrics_.get(); }
+HostRuntimeBridge& Engine::hostBridge() const { return impl_->hostBridge(); }
 
 } // namespace bro::engine

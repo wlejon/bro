@@ -76,7 +76,7 @@ int envSwitch(const char* name, const char* onValue, const char* offValue) {
 } // namespace
 
 void Engine::unloadAppModules() {
-    hostRuntimeBridge().unloadAppModules(impl_->appModuleHandles_);
+    hostBridge().unloadAppModules(impl_->appModuleHandles_);
 }
 
 void Engine::requestAppReload() {
@@ -182,7 +182,7 @@ void Engine::Impl::firePageHide() {
     dom::Event hide("pagehide", /*bubbles=*/false, /*cancelable=*/false);
     hide.setIsTrusted(true);
     dom::dispatchWindowEvent(document_.get(), hide);
-    hostRuntimeBridge().drainMicrotasksIfPending();
+    hostBridge().drainMicrotasksIfPending();
     writeAotHarvests();
 }
 
@@ -195,7 +195,7 @@ void Engine::Impl::writeAotHarvests() {
     // representation rows. No program armed: nothing is written. The
     // harvests of a long enough run then become the units' profiles, and
     // their modules are built on them.
-    hostRuntimeBridge().flushAotHarvests(engine_);
+    hostBridge().flushAotHarvests(engine_);
 }
 
 void Engine::Impl::performAppReload() {
@@ -215,7 +215,7 @@ void Engine::Impl::performAppReload() {
     // say: Images' full-resolution decode) left a reaction queued, and run
     // after the unload below that reaction read the old page's module state
     // freed. A browser runs the checkpoint before a navigation too.
-    hostRuntimeBridge().drainMicrotasksIfPending();
+    hostBridge().drainMicrotasksIfPending();
     pageHideFired_ = false;   // the next page gets its own
     sourceWatcher_->forgetChanges();
 
@@ -292,7 +292,7 @@ void Engine::Impl::performAppReload() {
         a11yBridge_.reset();
     }
     if (document_) {
-        hostRuntimeBridge().clearHostElementsForDocument(document_.get());
+        hostBridge().clearHostElementsForDocument(document_.get());
     }
     document_.reset();
     documentHeight_ = 0.0f;
@@ -301,7 +301,7 @@ void Engine::Impl::performAppReload() {
     selectionDragging_ = false;
     selectionPastThreshold_ = false;
 
-    hostRuntimeBridge().resetRealmForReload();
+    hostBridge().resetRealmForReload();
     if (onShutdownForReload_) onShutdownForReload_();
     // The compositor outlives the page (a shell host reloading its shell):
     // the old page's listeners and edge reservations go with it, or the new
@@ -312,10 +312,10 @@ void Engine::Impl::performAppReload() {
     // Kept, it would make the new page's compile bind every file the old one
     // imported as an external instance: edits to those modules would never
     // load, and a renamed export would read undefined.
-    hostRuntimeBridge().clearModuleRegistry();
+    hostBridge().clearModuleRegistry();
     if (!appModuleHandles_.empty()) {
         engine_.unloadAppModules();
-        hostRuntimeBridge().hostCollectGarbage();
+        hostBridge().hostCollectGarbage();
     }
 
     if (displayMode_ == DisplayMode::Windowed && splash_->splashEnabled()) {
@@ -329,9 +329,9 @@ void Engine::Impl::performAppReload() {
     // either is set, so one reload that threw (a syntax error mid-edit) left
     // every reload after it reporting a throw that nothing logged.
     const bool failedBefore = engine_.hasTestFailure();
-    const bool hostFailedBefore = hostRuntimeBridge().hasTestFailure();
+    const bool hostFailedBefore = hostBridge().hasTestFailure();
     engine_.clearTestFailure();
-    hostRuntimeBridge().clearTestFailure();
+    hostBridge().clearTestFailure();
     std::string failure;
     try {
         initAppRealm();
@@ -348,7 +348,7 @@ void Engine::Impl::performAppReload() {
     }
     if (!failure.empty()) showAppReloadFailure(failure);
     if (failedBefore) engine_.setTestFailure(true);
-    if (hostFailedBefore) hostRuntimeBridge().setTestFailure(true);
+    if (hostFailedBefore) hostBridge().setTestFailure(true);
 
     // The terminal sessions the old page parked in its pagehide wait for
     // this page's adopt() from now: their grace period counts from the boot

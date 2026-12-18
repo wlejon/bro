@@ -186,7 +186,7 @@ void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double w
 
             iframes_->processPendingReloads();
             windowHosts_->processPending();
-            hostRuntimeBridge().drainHostWindowMessages();
+            hostBridge().drainHostWindowMessages();
 
             iframes_->syncIfNeeded();
             recordIframeLayers();
@@ -327,7 +327,7 @@ void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double w
     // in the time left before the next frame, rather than inside one.
     {
         const double tGc = util::currentTimeMs();
-        rec.gcWork = static_cast<uint8_t>(hostRuntimeBridge().hostCollectBetweenFrames());
+        rec.gcWork = static_cast<uint8_t>(hostBridge().hostCollectBetweenFrames());
         rec.gcMs = util::currentTimeMs() - tGc;
     }
 

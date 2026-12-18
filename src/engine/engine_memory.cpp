@@ -361,11 +361,11 @@ std::string Engine::memoryReport(bool detail) {
     (void)detail;
 #endif
 
-    const JsMemoryStats js = hostRuntimeBridge().jsMemoryStats();
+    const JsMemoryStats js = hostBridge().jsMemoryStats();
     out += "js        heap used " + mb(static_cast<double>(js.heapUsed)) + "  committed " +
            mb(static_cast<double>(js.heapCommitted)) + "  reserved " + mb(static_cast<double>(js.heapReserved)) +
            "  collections " + std::to_string(js.collections) + "\n";
-    const CompiledBodyStats bodies = hostRuntimeBridge().compiledBodyStats();
+    const CompiledBodyStats bodies = hostBridge().compiledBodyStats();
     out += "mir       function bodies held " + mb(static_cast<double>(bodies.liveBytes)) + "  built " +
            std::to_string(bodies.built) + "  released " + std::to_string(bodies.released) + "\n";
 
@@ -396,8 +396,8 @@ std::string Engine::memoryReport(bool detail) {
     out += " scenes:" + std::to_string(impl_->sceneGraphs_.size());
     out += "\n";
     // The wrapper modules entered when a program first touches them.
-    const std::string loaded = hostRuntimeBridge().loadedModuleGroups();
-    const std::string deferred = hostRuntimeBridge().deferredModuleGroups();
+    const std::string loaded = hostBridge().loadedModuleGroups();
+    const std::string deferred = hostBridge().deferredModuleGroups();
     out += "modules   loaded: " + (loaded.empty() ? std::string("-") : loaded) +
            "  deferred: " + (deferred.empty() ? std::string("-") : deferred) + "\n";
     return out;
@@ -419,10 +419,10 @@ void Engine::configureHeap() {
 }
 
 std::string Engine::trimMemory() {
-    std::string js = "js heap released " + mb(static_cast<double>(hostRuntimeBridge().releaseIdleJsHeap())) +
+    std::string js = "js heap released " + mb(static_cast<double>(hostBridge().releaseIdleJsHeap())) +
                      " of young pages\n";
     js += "script function bodies released " +
-          mb(static_cast<double>(hostRuntimeBridge().releaseIdleCompiledBodies())) + "\n";
+          mb(static_cast<double>(hostBridge().releaseIdleCompiledBodies())) + "\n";
 #if defined(__linux__) && defined(__GLIBC__)
     auto before = readRollup()["Private_Dirty"];
     malloc_trim(0);
