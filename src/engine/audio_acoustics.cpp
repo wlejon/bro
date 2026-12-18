@@ -367,7 +367,7 @@ AcousticRayHit WorldAcoustics::raycast(const WorldAudio& worldAudio,
     AcousticRayHit best;
     best.distance = maxDist;
 
-    if (scene::SceneGraph* g = SceneAudioSync::activeSceneGraph()) {
+    if (scene::SceneGraph* g = sceneAudioSync_ ? sceneAudioSync_->activeSceneGraph() : nullptr) {
         if (g->root()) {
             raycastSceneNode(g->root(), {origin[0], origin[1], origin[2]}, {dir[0], dir[1], dir[2]}, best);
         }

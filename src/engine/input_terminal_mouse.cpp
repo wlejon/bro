@@ -18,35 +18,31 @@
 #include "platform/system_info.h"
 #include "util/log.h"
 
+#include <memory>
 #include <string>
 
 namespace bro::engine {
 
-namespace {
-
-// The clipboard is the one the page has (navigator.clipboard, execCommand,
-// the editing shortcuts): platform::setClipboardText / getClipboardText, in
-// headless as in a window, so a terminal's copy is the page's paste and the
-// other way round. The primary selection is the OS's only on X11/Wayland in
-// a window; everywhere else it is this process-local string.
-std::string g_primary;
-
-} // namespace
-
 void installTerminalHost(bool headless) {
+    // The clipboard is the one the page has (navigator.clipboard, execCommand,
+    // the editing shortcuts): platform::setClipboardText / getClipboardText, in
+    // headless as in a window, so a terminal's copy is the page's paste and the
+    // other way round. The primary selection is the OS's only on X11/Wayland in
+    // a window; everywhere else it falls back to this host-local string.
+    auto primarySelection = std::make_shared<std::string>();
     layout::ElTerminal::Host h;
-    h.writeClipboard = [headless](const std::string& text, bool primary) {
+    h.writeClipboard = [headless, primarySelection](const std::string& text, bool primary) {
         if (!primary) return platform::setClipboardText(text);
         if (!headless && platform::clipboard().setPrimaryText(text)) return true;
-        g_primary = text;
+        *primarySelection = text;
         return true;
     };
-    h.readClipboard = [headless](bool primary) -> std::string {
+    h.readClipboard = [headless, primarySelection](bool primary) -> std::string {
         if (!primary) return platform::getClipboardText();
         if (!headless) {
             if (auto t = platform::clipboard().getPrimaryText()) return *t;
         }
-        return g_primary;
+        return *primarySelection;
     };
     if (headless) {
         h.openLink = [](const std::string&, const std::string&) {};  // headless opens nothing

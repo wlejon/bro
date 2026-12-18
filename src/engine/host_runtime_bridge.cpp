@@ -21,8 +21,4 @@ void setHostRuntimeBridge(HostRuntimeBridge* bridge) {
     g_bridge.store(bridge, std::memory_order_release);
 }
 
-void wakeHostServerWaitTrampoline() {
-    hostRuntimeBridge().wakeHostServerWait();
-}
-
 } // namespace bro::engine

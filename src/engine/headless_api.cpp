@@ -310,7 +310,7 @@ void Engine::advanceTime(double ms) {
                 sg.graph->syncAgents(aiDt);
                 sg.graph->tickAnimations(aiDt);
             }
-            SceneAudioSync::sync(aiDt);
+            impl_->sceneAudioSync_.sync(aiDt);
             if (impl_->worldAudio_) {
                 impl_->worldAudio_->tick(audioEngine(), audioTimeline(), impl_->clock_.now() * 1e-3, aiDt);
             }

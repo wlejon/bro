@@ -46,7 +46,7 @@ enum class PumpReason : unsigned char {
                 // pipeline): as Interrupt, never a boot frame of the page
 };
 
-using PagePump = void (*)(PumpReason reason);
+using PagePump = void (*)(PumpReason reason, void* ctx);
 
 /// How long the page thread goes between pumps while it waits or runs script.
 constexpr int kPumpIntervalMs = 16;
@@ -86,7 +86,9 @@ void setPageThreadInOsPump(bool in);
 bool pageThreadInOsPump();
 
 /// The engine's pump; null to remove.
-void setPagePump(PagePump pump);
+void setPagePump(PagePump pump, void* ctx = nullptr);
+/// Remove the pump only if it belongs to `ctx`.
+void clearPagePump(void* ctx);
 /// Run the pump now, on the page thread (a no-op elsewhere, with none
 /// installed, or from inside a pump). Notes the pump.
 void pumpPageThread(PumpReason reason);

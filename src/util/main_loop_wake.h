@@ -16,7 +16,7 @@ namespace bro::util {
 /// installs a waker, and wherever the loop never waits (headless, DRM).
 void wakeMainLoop();
 
-/// The engine's waker (null to remove). Called by wakeMainLoop.
-void setMainLoopWaker(void (*waker)());
+/// The engine's waker (null to remove). Called by wakeMainLoop with `ctx`.
+void setMainLoopWaker(void (*waker)(void*), void* ctx = nullptr);
 
 }  // namespace bro::util

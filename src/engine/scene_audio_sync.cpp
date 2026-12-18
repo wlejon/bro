@@ -16,43 +16,6 @@ namespace bro::engine {
 
 namespace {
 
-struct EmitterEntry {
-    std::weak_ptr<scene::SceneGraph::LivenessToken> token;
-    uint32_t nodeId = 0;
-    int handle = -1;       // broaudio playback instance id or voice id
-    bool isVoice = false;
-    bool hasPrev = false;  // prevPos valid (velocity needs two samples)
-    bromath::Vec3 prevPos{};
-    float currentOcclusion = 0.0f;
-};
-
-struct ListenerEntry {
-    std::weak_ptr<scene::SceneGraph::LivenessToken> token;
-    bool hasPrev = false;
-    bromath::Vec3 prevEye{};
-};
-
-broaudio::Engine* s_engine = nullptr;
-WorldAudio* s_worldAudio = nullptr;
-std::vector<EmitterEntry> s_emitters;
-std::vector<ListenerEntry> s_listeners;
-std::weak_ptr<scene::SceneGraph::LivenessToken> s_acousticsScene;
-
-void pushPosition(const EmitterEntry& e, const bromath::Vec3& p) {
-    if (e.isVoice) s_engine->setVoiceSpatialPosition(e.handle, p.x, p.y, p.z);
-    else           s_engine->setPlaybackSpatialPosition(e.handle, p.x, p.y, p.z);
-}
-
-void pushVelocity(const EmitterEntry& e, const bromath::Vec3& v) {
-    if (e.isVoice) s_engine->setVoiceSpatialVelocity(e.handle, v.x, v.y, v.z);
-    else           s_engine->setPlaybackSpatialVelocity(e.handle, v.x, v.y, v.z);
-}
-
-void pushOcclusion(const EmitterEntry& e, float occ) {
-    if (e.isVoice) s_engine->setVoiceSpatialOcclusion(e.handle, occ);
-    else           s_engine->setPlaybackSpatialOcclusion(e.handle, occ);
-}
-
 bool isDescendantOf(const scene::SceneNode* node, uint32_t ancestorId) {
     for (const scene::SceneNode* cur = node ? node->parent() : nullptr; cur != nullptr; cur = cur->parent()) {
         if (cur->id() == ancestorId) return true;
@@ -99,56 +62,71 @@ bool raycastOcclusionNode(scene::SceneNode* node, uint32_t emitterNodeId,
     return false;
 }
 
-void removeEmitterForNode(uint32_t nodeId) {
-    for (size_t i = 0; i < s_emitters.size(); ++i) {
-        if (s_emitters[i].nodeId == nodeId) {
-            s_emitters.erase(s_emitters.begin() + i);
+} // namespace
+
+void SceneAudioSync::pushPosition(const EmitterEntry& e, const bromath::Vec3& p) {
+    if (e.isVoice) engine_->setVoiceSpatialPosition(e.handle, p.x, p.y, p.z);
+    else           engine_->setPlaybackSpatialPosition(e.handle, p.x, p.y, p.z);
+}
+
+void SceneAudioSync::pushVelocity(const EmitterEntry& e, const bromath::Vec3& v) {
+    if (e.isVoice) engine_->setVoiceSpatialVelocity(e.handle, v.x, v.y, v.z);
+    else           engine_->setPlaybackSpatialVelocity(e.handle, v.x, v.y, v.z);
+}
+
+void SceneAudioSync::pushOcclusion(const EmitterEntry& e, float occ) {
+    if (e.isVoice) engine_->setVoiceSpatialOcclusion(e.handle, occ);
+    else           engine_->setPlaybackSpatialOcclusion(e.handle, occ);
+}
+
+void SceneAudioSync::removeEmitterForNode(uint32_t nodeId) {
+    for (size_t i = 0; i < emitters_.size(); ++i) {
+        if (emitters_[i].nodeId == nodeId) {
+            emitters_.erase(emitters_.begin() + i);
             return;
         }
     }
 }
 
-} // namespace
-
 void SceneAudioSync::install(broaudio::Engine* engine) {
-    s_engine = engine;
-    s_emitters.clear();
-    s_listeners.clear();
-    s_acousticsScene.reset();
+    engine_ = engine;
+    emitters_.clear();
+    listeners_.clear();
+    acousticsScene_.reset();
 }
 
 void SceneAudioSync::setWorldAudio(WorldAudio* worldAudio) {
-    s_worldAudio = worldAudio;
+    worldAudio_ = worldAudio;
 }
 
 void SceneAudioSync::shutdown() {
-    s_engine = nullptr;
-    s_worldAudio = nullptr;
-    s_emitters.clear();
-    s_listeners.clear();
-    s_acousticsScene.reset();
+    engine_ = nullptr;
+    worldAudio_ = nullptr;
+    emitters_.clear();
+    listeners_.clear();
+    acousticsScene_.reset();
 }
 
 void SceneAudioSync::sync(float dtSec) {
-    if (!s_engine) return;
+    if (!engine_) return;
 
     bromath::Vec3 activeEye{};
     bool hasActiveListener = false;
 
-    for (size_t i = 0; i < s_listeners.size();) {
-        ListenerEntry& l = s_listeners[i];
+    for (size_t i = 0; i < listeners_.size();) {
+        ListenerEntry& l = listeners_[i];
         auto t = l.token.lock();
         scene::SceneGraph* g = t ? t->graph : nullptr;
         if (!g) {
-            s_listeners.erase(s_listeners.begin() + i);
+            listeners_.erase(listeners_.begin() + i);
             continue;
         }
         const bromath::Mat4& V = g->viewMatrix();
         bromath::Vec3 up { V.at(1, 0),  V.at(1, 1),  V.at(1, 2)};
         bromath::Vec3 fwd{-V.at(2, 0), -V.at(2, 1), -V.at(2, 2)};
         bromath::Vec3 eye = g->cameraEye();
-        s_engine->setListenerPosition(eye.x, eye.y, eye.z);
-        s_engine->setListenerOrientation(fwd.x, fwd.y, fwd.z, up.x, up.y, up.z);
+        engine_->setListenerPosition(eye.x, eye.y, eye.z);
+        engine_->setListenerOrientation(fwd.x, fwd.y, fwd.z, up.x, up.y, up.z);
         float vel[3] = {0, 0, 0};
         if (dtSec > 1e-6f) {
             if (l.hasPrev) {
@@ -156,16 +134,16 @@ void SceneAudioSync::sync(float dtSec) {
                 vel[0] = (eye.x - l.prevEye.x) * inv;
                 vel[1] = (eye.y - l.prevEye.y) * inv;
                 vel[2] = (eye.z - l.prevEye.z) * inv;
-                s_engine->setListenerVelocity(vel[0], vel[1], vel[2]);
+                engine_->setListenerVelocity(vel[0], vel[1], vel[2]);
             }
             l.prevEye = eye;
             l.hasPrev = true;
         }
-        if (s_worldAudio) {
+        if (worldAudio_) {
             const float ep[3] = {eye.x, eye.y, eye.z};
             const float fp[3] = {fwd.x, fwd.y, fwd.z};
             const float upv[3] = {up.x, up.y, up.z};
-            s_worldAudio->setListenerPose(ep, fp, upv, vel);
+            worldAudio_->setListenerPose(ep, fp, upv, vel);
         }
         if (!hasActiveListener) {
             activeEye = eye;
@@ -174,13 +152,13 @@ void SceneAudioSync::sync(float dtSec) {
         ++i;
     }
 
-    for (size_t i = 0; i < s_emitters.size();) {
-        EmitterEntry& e = s_emitters[i];
+    for (size_t i = 0; i < emitters_.size();) {
+        EmitterEntry& e = emitters_[i];
         auto t = e.token.lock();
         scene::SceneGraph* g = t ? t->graph : nullptr;
         scene::SceneNode* n = g ? g->resolveNode(e.nodeId) : nullptr;
         if (!n) {
-            s_emitters.erase(s_emitters.begin() + i);
+            emitters_.erase(emitters_.begin() + i);
             continue;
         }
         bromath::Vec3 wp = n->localToWorld({0.0f, 0.0f, 0.0f});
@@ -201,7 +179,7 @@ void SceneAudioSync::sync(float dtSec) {
         // dynamic room reverb from WorldAcoustics::tick(). Fall back to the single-ray
         // check only for raw voices or when WorldAcoustics is disabled.
         const bool handledByAcoustics =
-            !e.isVoice && s_worldAudio && s_worldAudio->acoustics().config().enabled;
+            !e.isVoice && worldAudio_ && worldAudio_->acoustics().config().enabled;
         if (!handledByAcoustics) {
             float targetOcclusion = 0.0f;
             if (hasActiveListener && g) {
@@ -225,12 +203,12 @@ void SceneAudioSync::sync(float dtSec) {
 
 void SceneAudioSync::attachAudioEmitter(std::weak_ptr<scene::SceneGraph::LivenessToken> token,
                                         scene::SceneNode* node, int handle, bool isVoice) {
-    if (!node || !s_engine || handle < 0) return;
+    if (!node || !engine_ || handle < 0) return;
 
     removeEmitterForNode(node->id());
 
-    if (isVoice) s_engine->setVoiceSpatialEnabled(handle, true);
-    else         s_engine->setPlaybackSpatialEnabled(handle, true);
+    if (isVoice) engine_->setVoiceSpatialEnabled(handle, true);
+    else         engine_->setPlaybackSpatialEnabled(handle, true);
 
     EmitterEntry e;
     e.token = token;
@@ -243,7 +221,7 @@ void SceneAudioSync::attachAudioEmitter(std::weak_ptr<scene::SceneGraph::Livenes
     pushOcclusion(e, 0.0f);
     e.prevPos = wp;
     e.hasPrev = true;
-    s_emitters.push_back(e);
+    emitters_.push_back(e);
 }
 
 void SceneAudioSync::detachAudioEmitter(uint32_t nodeId) {
@@ -252,40 +230,40 @@ void SceneAudioSync::detachAudioEmitter(uint32_t nodeId) {
 
 void SceneAudioSync::bindAudioListenerToCamera(std::weak_ptr<scene::SceneGraph::LivenessToken> token,
                                               scene::SceneGraph* graph, bool enable) {
-    if (!graph || !s_engine) return;
+    if (!graph || !engine_) return;
 
-    for (size_t i = 0; i < s_listeners.size(); ++i) {
-        auto t = s_listeners[i].token.lock();
+    for (size_t i = 0; i < listeners_.size(); ++i) {
+        auto t = listeners_[i].token.lock();
         if (t && t->graph == graph) {
-            if (!enable) s_listeners.erase(s_listeners.begin() + i);
+            if (!enable) listeners_.erase(listeners_.begin() + i);
             return;
         }
     }
     if (enable) {
         ListenerEntry l;
         l.token = token;
-        s_listeners.push_back(l);
+        listeners_.push_back(l);
     }
 }
 
 void SceneAudioSync::setAcousticsScene(std::weak_ptr<scene::SceneGraph::LivenessToken> token) {
-    s_acousticsScene = std::move(token);
+    acousticsScene_ = std::move(token);
 }
 
 void SceneAudioSync::clearAcousticsScene() {
-    s_acousticsScene.reset();
+    acousticsScene_.reset();
 }
 
-scene::SceneGraph* SceneAudioSync::activeSceneGraph() {
-    if (auto t = s_acousticsScene.lock(); t && t->graph) return t->graph;
-    for (const auto& l : s_listeners) {
+scene::SceneGraph* SceneAudioSync::activeSceneGraph() const {
+    if (auto t = acousticsScene_.lock(); t && t->graph) return t->graph;
+    for (const auto& l : listeners_) {
         if (auto t = l.token.lock(); t && t->graph) return t->graph;
     }
     return nullptr;
 }
 
-bool SceneAudioSync::isPlaybackAttached(int handle) {
-    for (const auto& e : s_emitters) {
+bool SceneAudioSync::isPlaybackAttached(int handle) const {
+    for (const auto& e : emitters_) {
         if (!e.isVoice && e.handle == handle) return true;
     }
     return false;

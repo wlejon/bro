@@ -47,6 +47,7 @@ namespace bro::layout { class ElRemoteView; class SkiaTextMetrics; }
 namespace bro::engine {
 
 class RemoteViewHost;
+class SceneAudioSync;  // engine/scene_audio_sync.h
 class GizmoManager;  // engine/gizmo.h
 class DomUndoHistories;  // engine/dom_undo.h
 class OverlayManager;  // engine/overlay.h
@@ -436,6 +437,7 @@ public:
     AudioTimeline& audioTimeline();
     const AudioTimeline* existingAudioTimeline() const;
     WorldAudio& worldAudio();
+    SceneAudioSync& sceneAudioSync();
     WorldAudio* existingWorldAudio() const;
     /// The app's captions and the viewer's sound indicators (captions.h).
     Captions& captions();
@@ -867,6 +869,7 @@ private:
     friend class SystemPanels;
     friend class Iframes;
     friend class WindowHosts;
+    friend struct ControlRecorder;
     struct Impl;
     std::unique_ptr<Impl> impl_;
     Impl& impl() { return *impl_; }

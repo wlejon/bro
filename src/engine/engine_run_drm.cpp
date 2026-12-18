@@ -370,7 +370,7 @@ double Engine::Impl::drmTickWorld(double scaledFrameDtMs) {
     }
     trace_.frameTrace->current().jsMs = util::currentTimeMs() - tJs;
 
-    SceneAudioSync::sync(worldFrameDt);
+    sceneAudioSync_.sync(worldFrameDt);
     if (worldAudio_) {
         worldAudio_->tick(engine_.audioEngine(), engine_.audioTimeline(), clock_.now() * 1e-3, worldFrameDt);
     }

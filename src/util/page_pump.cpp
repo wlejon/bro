@@ -29,6 +29,7 @@ std::atomic<std::thread::id> g_pageThread{};
 std::atomic<uint64_t> g_pageThreadNative{0};
 std::atomic<bool> g_inOsPump{false};
 std::atomic<PagePump> g_pump{nullptr};
+std::atomic<void*> g_pumpCtx{nullptr};
 thread_local bool t_inPump = false;
 
 double nowMs() {
@@ -69,7 +70,21 @@ bool pageThreadInOsPump() { return g_inOsPump.load(std::memory_order_relaxed); }
 
 bool onPageThread() { return g_pageThread.load(std::memory_order_relaxed) == std::this_thread::get_id(); }
 
-void setPagePump(PagePump pump) { g_pump.store(pump, std::memory_order_release); }
+void setPagePump(PagePump pump, void* ctx) {
+    if (pump) {
+        g_pumpCtx.store(ctx, std::memory_order_relaxed);
+        g_pump.store(pump, std::memory_order_release);
+    } else {
+        g_pump.store(nullptr, std::memory_order_release);
+        g_pumpCtx.store(nullptr, std::memory_order_relaxed);
+    }
+}
+
+void clearPagePump(void* ctx) {
+    if (g_pumpCtx.load(std::memory_order_acquire) != ctx) return;
+    g_pump.store(nullptr, std::memory_order_release);
+    g_pumpCtx.store(nullptr, std::memory_order_relaxed);
+}
 
 namespace {
 std::atomic<bool> g_eager{false};
@@ -91,12 +106,13 @@ void pumpPageThread(PumpReason reason) {
     if (t_inPump || !onPageThread()) return;
     PagePump pump = g_pump.load(std::memory_order_acquire);
     if (!pump) return;
+    void* ctx = g_pumpCtx.load(std::memory_order_relaxed);
     struct Guard {
         bool& f;
         ~Guard() { f = false; }
     } guard{t_inPump};
     t_inPump = true;
-    pump(reason);
+    pump(reason, ctx);
     notePagePump(reason == PumpReason::Wait      ? "wait"
                  : reason == PumpReason::GpuWait ? "gpu wait"
                  : reason == PumpReason::InFrame ? "in frame"

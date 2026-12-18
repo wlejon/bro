@@ -65,7 +65,11 @@ void Engine::run() {
 
     if (impl_->displayMode_ == DisplayMode::Server) {
         impl_->running_ = true;
-        util::setMainLoopWaker(&wakeHostServerWaitTrampoline);
+        util::setMainLoopWaker(
+            [](void* ctx) {
+                if (auto* b = static_cast<HostRuntimeBridge*>(ctx)) b->wakeHostServerWait();
+            },
+            &hostBridge());
         if (impl_->server_.tickRateExplicit) {
             LOG_INFO("[server] Running at %.0f ticks/sec", impl_->server_.tickRate);
         } else {
@@ -503,7 +507,7 @@ void Engine::Impl::windowedFrame(bool modal) {
         // Sync scene listener/emitters and harvest Box3D + GPU audio excitations
         // AFTER rAF (physics step) and framePumps_ (GPU readback poll), so contacts
         // rendered on Frame N are scheduled for Frame N's display vblank, not N+1.
-        SceneAudioSync::sync(worldFrameDt);
+        sceneAudioSync_.sync(worldFrameDt);
         if (worldAudio_) {
             worldAudio_->tick(engine_.audioEngine(), engine_.audioTimeline(), clock_.now() * 1e-3, worldFrameDt);
         }

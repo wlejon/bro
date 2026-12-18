@@ -172,7 +172,7 @@ private:
 void registerEngineControlCommands(ControlServer& server);
 void registerControlInputCommands(ControlServer& server);
 void registerControlRecordCommands(ControlServer& server);
-void clearActiveControlRecording();
+void clearActiveControlRecording(Engine& engine);
 /// Inline headless-pipeline AV recording hooks (for runFrames(..., { recordDir })).
 bool beginInlineAvRecording(Engine& engine, const std::string& dir, double scale, bool steppedHeadless);
 void captureInlineAvFrame(Engine& engine, double vblankMs);

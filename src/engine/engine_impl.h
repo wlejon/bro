@@ -20,6 +20,7 @@
 #include "engine/menu_bar.h"
 #include "engine/audio_timeline.h"
 #include "engine/audio_emitter_manager.h"
+#include "engine/scene_audio_sync.h"
 #include "engine/control.h"
 #include "engine/frame_trace.h"
 #include "engine/game_input.h"
@@ -140,6 +141,7 @@ struct Engine::Impl {
     std::unique_ptr<broaudio::Engine> audioEngine_;
     std::unique_ptr<AudioTimeline> audioTimeline_;
     std::unique_ptr<WorldAudio> worldAudio_;
+    SceneAudioSync sceneAudioSync_;
     Captions captions_;
     bool captionsShown_ = false;
     std::future<std::unique_ptr<broaudio::Engine>> audioWarm_;
@@ -222,6 +224,7 @@ struct Engine::Impl {
     EngineServerState server_;
     EngineHeadlessState headless_;
     EngineTraceState trace_;
+    EngineRecordState record_;
     EngineRasterState raster_;
     EngineInputState input_;
 

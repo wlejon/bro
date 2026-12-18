@@ -146,7 +146,4 @@ public:
 HostRuntimeBridge& hostRuntimeBridge();
 void setHostRuntimeBridge(HostRuntimeBridge* bridge);
 
-// Static callback adapter for util::setMainLoopWaker without exposing bronze_host.
-void wakeHostServerWaitTrampoline();
-
 } // namespace bro::engine

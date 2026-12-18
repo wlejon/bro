@@ -1,5 +1,6 @@
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
+#include "engine/audio_acoustics.h"
 #include "engine/audio_output.h"
 #include "engine/audio_timeline.h"
 #include "engine/audio_emitter_manager.h"
@@ -681,7 +682,7 @@ broaudio::Engine* Engine::audioEngine() {
                 impl_->audioEngine_->initHeadless();
             }
         }
-        SceneAudioSync::install(impl_->audioEngine_.get());
+        impl_->sceneAudioSync_.install(impl_->audioEngine_.get());
         applyAudioSettings();
         if (impl_->clock_.halted()) impl_->audioEngine_->setMasterPaused(true);
     }
@@ -722,9 +723,16 @@ AudioTimeline& Engine::audioTimeline() {
 }
 
 WorldAudio& Engine::worldAudio() {
-    if (!impl_->worldAudio_) impl_->worldAudio_ = std::make_unique<WorldAudio>();
-    SceneAudioSync::setWorldAudio(impl_->worldAudio_.get());
+    if (!impl_->worldAudio_) {
+        impl_->worldAudio_ = std::make_unique<WorldAudio>();
+        impl_->worldAudio_->acoustics().setSceneAudioSync(&impl_->sceneAudioSync_);
+    }
+    impl_->sceneAudioSync_.setWorldAudio(impl_->worldAudio_.get());
     return *impl_->worldAudio_;
+}
+
+SceneAudioSync& Engine::sceneAudioSync() {
+    return impl_->sceneAudioSync_;
 }
 
 void Engine::configureHeadlessRealtimeAudio(double simulatedLatencyMs) {
@@ -750,7 +758,7 @@ void Engine::configureHeadlessRealtimeAudio(double simulatedLatencyMs) {
     if (!impl_->audioEngine_->init(cfg)) {
         impl_->audioEngine_->initHeadless();
     }
-    SceneAudioSync::install(impl_->audioEngine_.get());
+    impl_->sceneAudioSync_.install(impl_->audioEngine_.get());
     applyAudioSettings();
     if (impl_->clock_.halted()) impl_->audioEngine_->setMasterPaused(true);
 }

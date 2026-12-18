@@ -33,10 +33,8 @@ namespace bro::engine {
 
 namespace {
 
-Engine* g_pumpEngine = nullptr;
-
-void enginePagePump(util::PumpReason reason) {
-    if (g_pumpEngine) g_pumpEngine->pumpWhileBusy(reason);
+void enginePagePump(util::PumpReason reason, void* ctx) {
+    if (auto* engine = static_cast<Engine*>(ctx)) engine->pumpWhileBusy(reason);
 }
 
 }  // namespace
@@ -83,10 +81,11 @@ void Engine::drawBootFrame() {
     // engine's clock goes on by the time since the last boot frame (a long
     // gap counts as one frame), and what the tick changed is painted below.
     // Their events stay pending for the first frame of the run loop.
-    static double s_lastBootFrameMs = 0.0;
     const double bootNow = util::currentTimeMs();
-    if (s_lastBootFrameMs > 0.0) impl_->clock_.startAt(impl_->clock_.now() + std::clamp(bootNow - s_lastBootFrameMs, 0.0, 50.0));
-    s_lastBootFrameMs = bootNow;
+    if (impl_->trace_.lastBootFrameMs > 0.0) {
+        impl_->clock_.startAt(impl_->clock_.now() + std::clamp(bootNow - impl_->trace_.lastBootFrameMs, 0.0, 50.0));
+    }
+    impl_->trace_.lastBootFrameMs = bootNow;
     impl_->document_->setTransitionManager(&impl_->transitionManager_, impl_->clock_.now());
     impl_->animationManager_.setKeyframes(&impl_->document_->cascade().keyframes());
     impl_->document_->setAnimationManager(&impl_->animationManager_);
@@ -193,23 +192,19 @@ void Engine::pumpWhileBusy(util::PumpReason reason) {
     // (InFrame: inside a frame's recording, where a boot frame's new slot
     // would recycle what the recording holds.)
     if (reason != util::PumpReason::Wait || impl_->running_) return;
-    static double s_lastDrawMs = 0.0;
     const double now = util::currentTimeMs();
-    if (now - s_lastDrawMs < 16.0) return;
-    s_lastDrawMs = now;
+    if (now - impl_->trace_.lastBusyDrawMs < 16.0) return;
+    impl_->trace_.lastBusyDrawMs = now;
     drawBootFrame();
 }
 
 void Engine::installPagePump() {
     util::setPageThread();
-    g_pumpEngine = this;
-    util::setPagePump(&enginePagePump);
+    util::setPagePump(&enginePagePump, this);
 }
 
 void Engine::removePagePump() {
-    if (g_pumpEngine != this) return;
-    util::setPagePump(nullptr);
-    g_pumpEngine = nullptr;
+    util::clearPagePump(this);
 }
 
 } // namespace bro::engine

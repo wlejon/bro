@@ -28,6 +28,7 @@
 #include "engine/control_helpers.h"
 #include "engine/control_record_audio.h"
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/frame_trace.h"
 #include "platform/window.h"
 #include "render/system_font_mgr.h"
@@ -101,8 +102,17 @@ struct Recording {
 #endif
 };
 
-std::shared_ptr<Recording> g_active;
-std::shared_ptr<Recording> g_inline;
+}  // namespace
+
+struct ControlRecorder {
+    static std::shared_ptr<void>& activeSlot(Engine& e) { return e.impl().record_.active; }
+    static std::shared_ptr<void>& inlineSlot(Engine& e) { return e.impl().record_.inlineRec; }
+    static std::shared_ptr<Recording> inlineRec(Engine& e) {
+        return std::static_pointer_cast<Recording>(inlineSlot(e));
+    }
+};
+
+namespace {
 
 void startAudioCapture(Engine& e, Recording& r, double maxSeconds) {
     if (r.audioStarted) return;
@@ -452,7 +462,7 @@ void finish(Engine& e, std::shared_ptr<Recording> r) {
     auto* kms = e.vulkanPresenter() ? e.vulkanPresenter()->kmsDirectPresenter() : nullptr;
     if (kms) kms->setFrameTap(nullptr);
     r->capture.reset();
-    g_active.reset();
+    ControlRecorder::activeSlot(e).reset();
     stopAudioCapture(e, *r);
     const double from = r->startMs, to = util::currentTimeMs();
     FrameTrace& tr = e.frameTrace();
@@ -507,7 +517,7 @@ void recordWindowed(ControlServer& s, Engine& e, const ControlCallPtr& call, dou
     r->startMs = util::currentTimeMs();
     r->steppedEpochWallMs = r->startMs;
     startAudioCapture(e, *r, secs);
-    g_active = r;
+    ControlRecorder::activeSlot(e) = r;
     s.addTicker([&e, r, captureWas, secs]() {
         startAudioCapture(e, *r, secs);
         render::VulkanPresenter* p = e.vulkanPresenter();
@@ -539,7 +549,7 @@ void recordWindowed(ControlServer& s, Engine& e, const ControlCallPtr& call, dou
             r->overflow = true;
         }
         if (util::currentTimeMs() - r->startMs < r->durationMs && !r->overflow) return false;
-        g_active.reset();
+        ControlRecorder::activeSlot(e).reset();
         if (p) p->setCapturePresents(captureWas);
         stopAudioCapture(e, *r);
         const double from = r->startMs, to = util::currentTimeMs();
@@ -553,7 +563,7 @@ void recordWindowed(ControlServer& s, Engine& e, const ControlCallPtr& call, dou
 
 void cmdRecord(ControlServer& s, const ControlCallPtr& call) {
     Engine& e = s.engine();
-    if (g_active) return call->fail("a recording is already running");
+    if (ControlRecorder::activeSlot(e)) return call->fail("a recording is already running");
     const double secs = std::clamp(std::atof(call->arg(0, "3").c_str()), 0.1, 60.0);
     std::string dir = call->arg(1);
     if (dir.empty()) dir = controlRuntimePath("record");
@@ -603,7 +613,7 @@ void cmdRecord(ControlServer& s, const ControlCallPtr& call) {
     r->steppedEpochWallMs = r->startMs;
     startAudioCapture(e, *r, secs);
     kms->setFrameTap(r->capture.get());
-    g_active = r;
+    ControlRecorder::activeSlot(e) = r;
     s.addTicker([&e, r, secs]() {
         startAudioCapture(e, *r, secs);
         if (util::currentTimeMs() - r->startMs < r->durationMs && !r->overflow) return false;
@@ -625,13 +635,13 @@ void registerControlRecordCommands(ControlServer& s) {
                       [&s](const ControlCallPtr& c) { cmdRecord(s, c); });
 }
 
-void clearActiveControlRecording() {
-    g_active.reset();
-    g_inline.reset();
+void clearActiveControlRecording(Engine& e) {
+    ControlRecorder::activeSlot(e).reset();
+    ControlRecorder::inlineSlot(e).reset();
 }
 
 bool beginInlineAvRecording(Engine& e, const std::string& dir, double scale, bool steppedHeadless) {
-    if (dir.empty() || g_inline) return false;
+    if (dir.empty() || ControlRecorder::inlineSlot(e)) return false;
     render::VulkanPresenter* presenter = e.vulkanPresenter();
     if (!presenter) return false;
 
@@ -649,12 +659,12 @@ bool beginInlineAvRecording(Engine& e, const std::string& dir, double scale, boo
     r->startMs = steppedHeadless ? e.clock().virtualNow() : util::currentTimeMs();
     r->steppedEpochWallMs = r->startMs;
     startAudioCapture(e, *r, 60.0);
-    g_inline = r;
+    ControlRecorder::inlineSlot(e) = r;
     return true;
 }
 
 void captureInlineAvFrame(Engine& e, double vblankMs) {
-    auto r = g_inline;
+    auto r = ControlRecorder::inlineRec(e);
     if (!r) return;
     startAudioCapture(e, *r, 60.0);
     render::VulkanPresenter* p = e.vulkanPresenter();
@@ -680,7 +690,8 @@ void captureInlineAvFrame(Engine& e, double vblankMs) {
 }
 
 bool finishInlineAvRecording(Engine& e, double refreshMs) {
-    auto r = std::move(g_inline);
+    auto r = ControlRecorder::inlineRec(e);
+    ControlRecorder::inlineSlot(e).reset();
     if (!r) return false;
     stopAudioCapture(e, *r);
     const double from = r->startMs, to = r->steppedHeadless ? e.clock().virtualNow() : util::currentTimeMs();

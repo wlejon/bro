@@ -86,6 +86,13 @@ struct EngineTraceState {
     double contentTimeSignalled = 0.0;
     double contentTimeShown = 0.0;
     double layoutSignalTimeMs = 0.0;
+    double lastBootFrameMs = 0.0;
+    double lastBusyDrawMs = 0.0;
+};
+
+struct EngineRecordState {
+    std::shared_ptr<void> active;
+    std::shared_ptr<void> inlineRec;
 };
 
 struct EngineRasterState {

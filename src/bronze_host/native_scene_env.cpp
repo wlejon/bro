@@ -26,28 +26,6 @@
 namespace bro::bronze_host {
 namespace {
 
-
-std::vector<std::string> ownObjectKeys(Value objIn) {
-    std::vector<std::string> keys;
-    ev::Persistent obj(objIn);
-    ev::Persistent objCtor(ev::globalValue("Object").value);
-    if (!ev::isObject(objCtor.get())) return keys;
-    ev::Persistent keysFn(ev::getProperty(objCtor.get(), "keys"));
-    if (!ev::isFunction(keysFn.get())) return keys;
-    Value arg = obj.get();
-    ev::CallResult r = ev::call(keysFn.get(), objCtor.get(), std::span<const Value>(&arg, 1));
-    if (r.thrown) return keys;
-    ev::Persistent arr(r.value);
-    Value lenVal = ev::getProperty(arr.get(), "length");
-    uint32_t len = 0;
-    if (!ev::isNumber(lenVal) || !lengthWithin(ev::toDouble(lenVal), kMaxHostListLength, len)) return keys;
-    keys.reserve(len);
-    for (uint32_t k = 0; k < len; ++k) {
-        keys.push_back(ev::toUtf8(ev::getElement(arr.get(), k)));
-    }
-    return keys;
-}
-
 // ---- 'ready' event listener watch -------------------------------------------
 
 struct ReadyWatch {
@@ -525,7 +503,9 @@ void installSceneEnvMethods(ev::ClassBinding<HostSceneGraphCell>& sg) {
 
     sg.rawMethod("bindAudioListenerToCamera", 1, [](Value self, std::span<const Value> a) -> Value {
         if (a.empty() || ev::isUndefined(a[0])) return ev::throwTypeError("bro.scene.SceneGraph.prototype.bindAudioListenerToCamera: bind is required");
-        if (auto* g = unwrapSceneGraph(self)) engine::SceneAudioSync::bindAudioListenerToCamera(g->livenessToken(), g, ev::toBool(a[0]));
+        if (auto* g = unwrapSceneGraph(self)) {
+            if (auto* eng = hostEngine()) eng->sceneAudioSync().bindAudioListenerToCamera(g->livenessToken(), g, ev::toBool(a[0]));
+        }
         return ev::undefined();
     });
     sg.rawMethod("asTexture", 0, [](Value self, std::span<const Value>) -> Value {

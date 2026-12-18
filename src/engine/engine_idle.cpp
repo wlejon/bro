@@ -33,31 +33,19 @@ namespace bro::engine {
 
 namespace {
 
-// The event loop util::wakeMainLoop wakes. Guarded: wakes come from decode,
-// parser and worker threads, and the loop goes away at shutdown.
-std::mutex g_wakeMu;
-platform::EventLoop* g_wakeLoop = nullptr;
-
-void wakeWindowLoop() {
-    std::lock_guard<std::mutex> lk(g_wakeMu);
-    if (g_wakeLoop) g_wakeLoop->wake();
+void wakeWindowLoop(void* ctx) {
+    if (auto* loop = static_cast<platform::EventLoop*>(ctx)) loop->wake();
 }
 
 }  // namespace
 
 void Engine::Impl::installMainLoopWaker() {
     if (!eventLoop_ || !eventLoop_->canWaitEvents()) return;
-    {
-        std::lock_guard<std::mutex> lk(g_wakeMu);
-        g_wakeLoop = eventLoop_.get();
-    }
-    util::setMainLoopWaker(&wakeWindowLoop);
+    util::setMainLoopWaker(&wakeWindowLoop, eventLoop_.get());
 }
 
 void Engine::Impl::removeMainLoopWaker() {
     util::setMainLoopWaker(nullptr);
-    std::lock_guard<std::mutex> lk(g_wakeMu);
-    g_wakeLoop = nullptr;
 }
 
 bool Engine::Impl::windowIdle() const {

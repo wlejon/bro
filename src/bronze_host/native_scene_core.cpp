@@ -699,13 +699,13 @@ void installSceneApi(Value broRoot) {
             if (!cell) return ev::undefined();
             auto* n = cell->node();
             if (!n) return ev::undefined();
-            bro::engine::SceneAudioSync::attachAudioEmitter(cell->token, n, handle, isVoice);
+            if (auto* eng = hostEngine()) eng->sceneAudioSync().attachAudioEmitter(cell->token, n, handle, isVoice);
             return ev::undefined();
         });
         snProto.def("detachAudioEmitter", 0, [](Value self_, std::span<const Value>) -> Value {
             auto* cell = unwrapSceneNodeCell(self_);
             if (!cell) return ev::undefined();
-            bro::engine::SceneAudioSync::detachAudioEmitter(cell->id);
+            if (auto* eng = hostEngine()) eng->sceneAudioSync().detachAudioEmitter(cell->id);
             return ev::undefined();
         });
     }

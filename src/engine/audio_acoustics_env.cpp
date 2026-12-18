@@ -168,7 +168,7 @@ EnvironmentProbeResult computeEnvFromHits(const AcousticRayHit hits[WorldAcousti
 
 uint64_t WorldAcoustics::computeSceneGeometryGen() const {
     uint64_t h = 0xcbf29ce484222325ULL;
-    if (scene::SceneGraph* g = SceneAudioSync::activeSceneGraph()) {
+    if (scene::SceneGraph* g = sceneAudioSync_ ? sceneAudioSync_->activeSceneGraph() : nullptr) {
         if (g->root()) hashSceneGeometry(g->root(), h);
     }
     if (grid_.valid()) {
@@ -198,7 +198,7 @@ EnvironmentProbeResult WorldAcoustics::probeEnvironmentAt(const WorldAudio& worl
 }
 
 void WorldAcoustics::pollGpuAcoustics() {
-    scene::SceneGraph* g = SceneAudioSync::activeSceneGraph();
+    scene::SceneGraph* g = sceneAudioSync_ ? sceneAudioSync_->activeSceneGraph() : nullptr;
     if (!g || !g->renderer().hasGpuRayWorld()) {
         gpuEnvReady_ = false;
         gpuTargetHits_.clear();
@@ -264,7 +264,7 @@ void WorldAcoustics::pollGpuAcoustics() {
 
 void WorldAcoustics::queueGpuAcoustics(const WorldAudio& worldAudio, broaudio::Engine* audio,
                                        const float lPos[3], float maxR, uint64_t geomGen) {
-    scene::SceneGraph* g = SceneAudioSync::activeSceneGraph();
+    scene::SceneGraph* g = sceneAudioSync_ ? sceneAudioSync_->activeSceneGraph() : nullptr;
     if (!g || !g->renderer().hasGpuRayWorld()) return;
 
     std::vector<scene::RtRayQueryDesc> rays;
@@ -509,7 +509,7 @@ void WorldAcoustics::tick(WorldAudio& worldAudio, broaudio::Engine* audio, float
     float bridgedOccSum = 0.0f;
     int bridgedDiffCount = 0;
     float bridgedDiffSum = 0.0f;
-    if (SceneAudioSync::activeSceneGraph() != nullptr) {
+    if (sceneAudioSync_ && sceneAudioSync_->activeSceneGraph() != nullptr) {
         const auto activePbs = audio->activeSpatialPlaybacks();
         std::unordered_set<int> liveIds;
         liveIds.reserve(activePbs.size() * 2 + 4);

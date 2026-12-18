@@ -153,7 +153,7 @@ void Engine::Impl::teardown() {
     }
     // No command may arrive for an engine on its way out.
     if (control_) control_->stop();
-    clearActiveControlRecording();
+    clearActiveControlRecording(engine_);
     brocompositor::api::setWindowManager(nullptr);
     brocompositor::api::setCommandSink({});
     brocompositor::api::setPointerSource({});
@@ -236,7 +236,7 @@ void Engine::Impl::teardown() {
 
     audioInference_.reset();
     if (worldAudio_) worldAudio_->shutdown(audioEngine_.get());
-    SceneAudioSync::shutdown();
+    sceneAudioSync_.shutdown();
     hostBridge().hostCollectGarbage();
     if (a11yBridge_) a11yBridge_.reset();
     document_.reset();

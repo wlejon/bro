@@ -361,14 +361,16 @@ void installWorldAudioAcousticsApi(ObjectBuilder& audioObj) {
     audioObj.def("bindScene", 1, [](Value, std::span<const Value> a) -> Value {
         if (a.empty()) return ev::fromBool(false);
         if (auto* g = unwrapSceneGraph(a[0])) {
-            engine::SceneAudioSync::setAcousticsScene(g->livenessToken());
-            return ev::fromBool(true);
+            if (auto* eng = hostEngine()) {
+                eng->sceneAudioSync().setAcousticsScene(g->livenessToken());
+                return ev::fromBool(true);
+            }
         }
         return ev::fromBool(false);
     });
 
     audioObj.def("unbindScene", 0, [](Value, std::span<const Value>) -> Value {
-        engine::SceneAudioSync::clearAcousticsScene();
+        if (auto* eng = hostEngine()) eng->sceneAudioSync().clearAcousticsScene();
         return ev::undefined();
     });
 

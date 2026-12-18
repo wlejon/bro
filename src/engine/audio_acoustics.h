@@ -14,6 +14,7 @@ namespace broaudio { class Engine; }
 
 namespace bro::engine {
 
+class SceneAudioSync;
 class WorldAudio;
 
 enum class AcousticEnvironment : uint8_t {
@@ -103,6 +104,7 @@ public:
     const AcousticsConfig& config() const noexcept { return cfg_; }
     const AcousticsStats& stats() const noexcept { return stats_; }
 
+    void setSceneAudioSync(SceneAudioSync* sync) noexcept { sceneAudioSync_ = sync; }
     void setOccupancyGrid(const AcousticOccupancyGrid& grid);
     void clearOccupancyGrid();
 
@@ -200,6 +202,7 @@ private:
     void updateEnvironment(const WorldAudio& worldAudio, broaudio::Engine* audio,
                            float dtSec, int& raysUsed);
 
+    SceneAudioSync* sceneAudioSync_ = nullptr;
     AcousticsConfig cfg_;
     AcousticsStats stats_;
     AcousticOccupancyGrid grid_;
