@@ -15,8 +15,8 @@
 #include "dom/event_dispatch.h"
 #include "dom/node_handle.h"
 #include "dom/css_transitions.h"
-#include "layout/element_ref_adapter.h"
-#include "layout/layout_node_adapter.h"
+#include "dom/element_ref_adapter.h"
+#include "dom/layout_node_adapter.h"
 #include "css/parser.h"
 #include "css/cascade.h"
 #include <algorithm>
@@ -220,11 +220,11 @@ void Document::queueElementEvent(Element* target, const char* type) {
     if (!target || !s_taskPoster) return;
     NodeHandle<Element> handle(this, target);
     std::string name = type;
-    ++target->queuedEventTasks_;
+    target->incrementQueuedEventTasks();
     s_taskPoster([handle, name] {
         Element* el = handle.get();
         if (!el) return;
-        if (el->queuedEventTasks_ > 0) --el->queuedEventTasks_;
+        el->decrementQueuedEventTasks();
         Event evt(name, /*bubbles=*/false, /*cancelable=*/false);
         evt.setIsTrusted(true);
         dispatchDomEvent(el, evt);
@@ -398,7 +398,7 @@ void Document::applyLayoutInvalidation() {
         htmlayout::layout::markSubtreeDirty(layoutRoot_.get());
         fullLayout_ = false;
     }
-    layout::LayoutNodeAdapter::RebuildContext ctx;
+    LayoutNodeAdapter::RebuildContext ctx;
     ctx.isLive = [this](const Node* n) { return ownsNode(n); };
     ctx.epoch = layoutEpoch_;
     perf_.treeRebuilds += layoutRoot_->markDirtyFromElements(ctx);
@@ -420,7 +420,7 @@ void Document::performLayout(float viewportWidth, float viewportHeight, htmlayou
 
     auto t0 = clk::now();
     if (!layoutRoot_ || rebuildLayoutTree_) {
-        layoutRoot_ = layout::LayoutNodeAdapter::buildTree(documentElement_);
+        layoutRoot_ = LayoutNodeAdapter::buildTree(documentElement_);
         rebuildLayoutTree_ = false;
         perf_.treeRebuilds++;
         fullLayout_ = true;   // a fresh tree has no cached geometry to reuse
@@ -484,13 +484,13 @@ void Document::settleContainerQueries(const std::function<void()>& relayout) {
     inContainerSettle_ = true;
     // Forced re-resolve: the elements aren't dirty (they were just resolved),
     // but @container matching depends on the layout boxes that only now exist.
-    layout::ElementRefAdapter::clearCache();
+    ElementRefAdapter::clearCache();
     styleDonors_.clear();
     resolveStylesRecursive(documentElement_, nullptr, /*force=*/true,
                            /*selectorForce=*/true);
     styleDonors_.clear();
     resolveGeneratedContent();
-    layout::ElementRefAdapter::clearCache();
+    ElementRefAdapter::clearCache();
     relayout();
     inContainerSettle_ = false;
 }

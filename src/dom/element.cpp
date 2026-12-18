@@ -1,14 +1,6 @@
 #include "dom/element.h"
 #include "dom/document.h"
 #include "dom/shadow_root.h"
-#include "layout/el_input.h"
-#include "layout/el_textarea.h"
-#include "layout/el_select.h"
-#include "layout/el_svg.h"
-#include "layout/el_video.h"
-#include "layout/el_terminal.h"
-#include "layout/el_remote_view.h"
-#include "layout/element_ref_adapter.h"
 #include "util/log.h"
 
 #include <cctype>
@@ -65,8 +57,8 @@ Element::~Element() {
     // finalizer — would dereference freed memory on the next frame's
     // prepareAndSignal()/checkElement(). The engine clears canvasScene_ when it
     // reclaims a scene first, so this never calls into a freed scene.
-    if (canvasScene_ && canvasSceneOnDestroy_) {
-        canvasSceneOnDestroy_(canvasScene_);
+    if (rare_ && rare_->canvasScene && rare_->canvasSceneOnDestroy) {
+        rare_->canvasSceneOnDestroy(rare_->canvasScene);
     }
     magic_ = 0xDEAD;
 #if BRO_DOM_FREED_ELEMENT_GUARD
@@ -122,14 +114,14 @@ std::string asciiUpper(std::string s) {
 
 void Element::setQualifiedName(const std::string& qualifiedName) {
     if (qualifiedName.empty() || qualifiedName == asciiLower(tag_)) {
-        qualifiedName_.reset();
+        if (rare_) rare_->qualifiedName.clear();
     } else {
-        qualifiedName_ = std::make_unique<std::string>(qualifiedName);
+        ensureRare().qualifiedName = qualifiedName;
     }
 }
 
 std::string Element::qualifiedName() const {
-    return qualifiedName_ ? *qualifiedName_ : asciiLower(tag_);
+    return (rare_ && !rare_->qualifiedName.empty()) ? rare_->qualifiedName : asciiLower(tag_);
 }
 
 std::string Element::localName() const {
@@ -139,16 +131,16 @@ std::string Element::localName() const {
 }
 
 std::string Element::prefix() const {
-    if (!qualifiedName_) return {};
-    const size_t colon = qualifiedName_->find(':');
-    return colon == std::string::npos ? std::string() : qualifiedName_->substr(0, colon);
+    if (!rare_ || rare_->qualifiedName.empty()) return {};
+    const size_t colon = rare_->qualifiedName.find(':');
+    return colon == std::string::npos ? std::string() : rare_->qualifiedName.substr(0, colon);
 }
 
 std::string Element::domTagName() const {
-    if (!qualifiedName_) {
+    if (!rare_ || rare_->qualifiedName.empty()) {
         return ns_ == Namespace::HTML ? tag_ : asciiLower(tag_);
     }
-    return ns_ == Namespace::HTML ? asciiUpper(*qualifiedName_) : *qualifiedName_;
+    return ns_ == Namespace::HTML ? asciiUpper(rare_->qualifiedName) : rare_->qualifiedName;
 }
 
 std::string Element::namespaceURI() const {
@@ -157,7 +149,7 @@ std::string Element::namespaceURI() const {
         case Namespace::SVG: return kSvgNamespace;
         case Namespace::MathML: return kMathMLNamespace;
         case Namespace::None: return {};
-        case Namespace::Other: return otherNs_ ? *otherNs_ : std::string();
+        case Namespace::Other: return rare_ ? rare_->otherNs : std::string();
     }
     return {};
 }
@@ -169,7 +161,7 @@ void Element::setNamespaceURI(const std::string& uri) {
     else if (uri.empty()) setNs(Namespace::None);
     else {
         ns_ = Namespace::Other;
-        otherNs_ = std::make_unique<std::string>(uri);
+        ensureRare().otherNs = uri;
     }
 }
 
@@ -342,7 +334,7 @@ void Element::setAttribute(const std::string& name, const std::string& val) {
         // engine::ensureReplacedElements reads it when it builds the control —
         // but once there IS a control, only telling it loads anything, and
         // without this the element kept showing the previous file.
-        if (videoControl_ && !val.empty()) videoControl_->load(val);
+        if (auto* ctrl = replacedControl(); ctrl && !val.empty()) ctrl->onSrcAttributeChanged(val);
         markStructureDirty();
     } else {
         markDirty();
@@ -384,35 +376,43 @@ void Element::removeAttribute(const std::string& name) {
 // ---------------------------------------------------------------------------
 
 void Element::addJsListener(const std::string& type) {
-    ++jsListenerCounts_[type];
+    auto& counts = ensureRare().jsListenerCounts;
+    for (auto& [k, v] : counts) {
+        if (k == type) { ++v; return; }
+    }
+    counts.emplace_back(type, 1u);
 }
 
 void Element::removeJsListener(const std::string& type) {
-    auto it = jsListenerCounts_.find(type);
-    if (it == jsListenerCounts_.end()) return;
-    // Saturating, not wrapping. The count is kept in step by two independent
-    // callers (the removeEventListener binding and dispatch's `once` reap), and
-    // a listener that removes another listener mid-dispatch can make them
-    // overlap; the gate erring towards "no listener of this type" the moment
-    // there are none left is the safe direction, and underflowing a uint32 to
-    // four billion would pin the slow dispatch path on forever.
-    if (--it->second == 0) jsListenerCounts_.erase(it);
+    if (!rare_) return;
+    auto& counts = rare_->jsListenerCounts;
+    for (auto it = counts.begin(); it != counts.end(); ++it) {
+        if (it->first == type) {
+            if (--it->second == 0) counts.erase(it);
+            return;
+        }
+    }
 }
 
 bool Element::hasJsListener(const std::string& type) const {
-    return jsListenerCounts_.find(type) != jsListenerCounts_.end();
+    if (!rare_) return false;
+    for (const auto& [k, v] : rare_->jsListenerCounts) {
+        if (k == type) return true;
+    }
+    return false;
 }
 
 ListenerHandle Element::addEventListener(const std::string& type, EventCallback cb,
                                          ListenerOptions opts) {
     if (!cb) return ListenerHandle{};
-    if (!nativeListeners_) nativeListeners_ = std::make_unique<NativeListenerList>();
-    return nativeListeners_->add(type, std::move(cb), opts);
+    auto& r = ensureRare();
+    if (!r.nativeListeners) r.nativeListeners = std::make_unique<NativeListenerList>();
+    return r.nativeListeners->add(type, std::move(cb), opts);
 }
 
 bool Element::removeEventListener(ListenerHandle handle) {
-    if (!nativeListeners_) return false;
-    return nativeListeners_->remove(handle);
+    if (!rare_ || !rare_->nativeListeners) return false;
+    return rare_->nativeListeners->remove(handle);
 }
 
 // ---------------------------------------------------------------------------
@@ -506,12 +506,13 @@ Element* Element::layoutParent() const {
 }
 
 ShadowRoot* Element::attachShadow(ShadowRoot::Mode mode) {
-    if (shadowRoot_) return nullptr;
+    if (shadowRoot()) return nullptr;
     if (!document_) return nullptr;
-    shadowRoot_ = document_->allocateShadowRoot(this, mode);
+    auto& r = ensureRare();
+    r.shadowRoot = document_->allocateShadowRoot(this, mode);
     markStructureDirty();
     markDirty();
-    return shadowRoot_;
+    return r.shadowRoot;
 }
 
 // ---------------------------------------------------------------------------
@@ -542,40 +543,19 @@ void Element::noteReplacedControlInstalled(bool rebuildChildren) {
     if (rebuildChildren) markStructureDirty();
 }
 
-void Element::setInputControl(std::unique_ptr<layout::ElInput> ctrl) {
-    inputControl_ = std::move(ctrl);
-    if (inputControl_) noteReplacedControlInstalled();
-}
-
-void Element::setTextareaControl(std::unique_ptr<layout::ElTextarea> ctrl) {
-    textareaControl_ = std::move(ctrl);
-    if (textareaControl_) noteReplacedControlInstalled();
-}
-
-void Element::setSelectControl(std::unique_ptr<layout::ElSelect> ctrl) {
-    selectControl_ = std::move(ctrl);
-    if (selectControl_) noteReplacedControlInstalled();
-}
-
-void Element::setSvgControl(std::unique_ptr<layout::ElSvg> ctrl) {
-    svgControl_ = std::move(ctrl);
-    if (svgControl_) noteReplacedControlInstalled(/*rebuildChildren=*/true);
-}
-
-void Element::setVideoControl(std::unique_ptr<layout::ElVideo> ctrl) {
-    videoControl_ = std::move(ctrl);
-    if (videoControl_) noteReplacedControlInstalled();
-    if (document_) document_->noteVideoElement(this, videoControl_ != nullptr);
-}
-
-void Element::setTerminalControl(std::unique_ptr<layout::ElTerminal> ctrl) {
-    terminalControl_ = std::move(ctrl);
-    if (terminalControl_) noteReplacedControlInstalled();
-}
-
-void Element::setRemoteViewControl(std::unique_ptr<layout::ElRemoteView> ctrl) {
-    remoteViewControl_ = std::move(ctrl);
-    if (remoteViewControl_) noteReplacedControlInstalled();
+void Element::setReplacedControl(std::unique_ptr<ReplacedControl> ctrl, ControlKind kind) {
+    const ControlKind prevKind = controlKind();
+    const ControlKind newKind = ctrl ? ctrl->kind() : ControlKind::None;
+    const ControlKind effectiveKind = (kind != ControlKind::None) ? kind : newKind;
+    if (ctrl) {
+        ensureRare().control = std::move(ctrl);
+        noteReplacedControlInstalled(effectiveKind == ControlKind::Svg);
+    } else if (rare_ && (kind == ControlKind::None || prevKind == kind)) {
+        rare_->control.reset();
+    }
+    if (effectiveKind == ControlKind::Video || prevKind == ControlKind::Video) {
+        if (document_) document_->noteVideoElement(this, controlKind() == ControlKind::Video);
+    }
 }
 
 }  // namespace bro::dom

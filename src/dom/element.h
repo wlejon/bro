@@ -5,6 +5,7 @@
 #include "dom/style_proxy.h"
 #include "dom/string_flat_map.h"
 #include "dom/style_share.h"
+#include "dom/replaced_control.h"
 #include "css/cascade.h"
 #include "layout/box.h"
 #include "dom/paint_geometry.h"
@@ -12,7 +13,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
-#include <unordered_map>
+#include <utility>
 #include <vector>
 #include <cstdint>
 
@@ -141,7 +142,7 @@ public:
     // (Document::queueElementEvent: an <img>'s load / error). While one is
     // due the element's listeners must stay reachable, as a browser keeps an
     // element with a pending event alive: the detached-tree sweep reads it.
-    uint32_t queuedEventTasks() const { return queuedEventTasks_; }
+    uint32_t queuedEventTasks() const { return rare_ ? rare_->queuedEventTasks : 0; }
 
     // Event listeners — C++ side. A host with no app JS registers here and the
     // callback is invoked by the same dispatch (js::dispatchDomEvent) the JS
@@ -160,7 +161,9 @@ public:
     /// True if the handle named a live listener on this element.
     bool removeEventListener(ListenerHandle handle);
     /// The C++ listener list, or nullptr if none was ever registered.
-    NativeListenerList* nativeListeners() const { return nativeListeners_.get(); }
+    NativeListenerList* nativeListeners() const {
+        return rare_ ? rare_->nativeListeners.get() : nullptr;
+    }
 
     // Tree traversal
     std::vector<Element*> children() const;
@@ -412,55 +415,51 @@ public:
     // empties when the block is absent, matching the old inline behaviour.
     const std::string& pseudoContent(const std::string& which) const {
         static const std::string empty;
-        if (!pseudo_) return empty;
-        if (which == "before") return pseudo_->beforeContent;
-        if (which == "after")  return pseudo_->afterContent;
+        if (!rare_ || !rare_->pseudo) return empty;
+        if (which == "before") return rare_->pseudo->beforeContent;
+        if (which == "after")  return rare_->pseudo->afterContent;
         return empty;
     }
-    // Whether a ::before/::after pseudo-element exists at all. A pseudo with
-    // `content: ""` (empty string) still generates a box that participates in
-    // layout (e.g. clearfix, block spacers), so box generation is gated on
-    // this flag rather than on the content text being non-empty.
     bool hasPseudo(const std::string& which) const {
-        if (!pseudo_) return false;
-        if (which == "before") return pseudo_->beforeActive;
-        if (which == "after")  return pseudo_->afterActive;
+        if (!rare_ || !rare_->pseudo) return false;
+        if (which == "before") return rare_->pseudo->beforeActive;
+        if (which == "after")  return rare_->pseudo->afterActive;
         return false;
     }
     const htmlayout::css::ComputedStyle& pseudoStyle(const std::string& which) const {
         static const htmlayout::css::ComputedStyle empty;
-        if (!pseudo_) return empty;
-        if (which == "before") return pseudo_->beforeStyle;
-        if (which == "after")  return pseudo_->afterStyle;
+        if (!rare_ || !rare_->pseudo) return empty;
+        if (which == "before") return rare_->pseudo->beforeStyle;
+        if (which == "after")  return rare_->pseudo->afterStyle;
         return empty;
     }
     const htmlayout::layout::LayoutBox& pseudoBox(const std::string& which) const {
         static const htmlayout::layout::LayoutBox empty;
-        if (!pseudo_) return empty;
-        if (which == "before") return pseudo_->beforeBox;
-        if (which == "after")  return pseudo_->afterBox;
+        if (!rare_ || !rare_->pseudo) return empty;
+        if (which == "before") return rare_->pseudo->beforeBox;
+        if (which == "after")  return rare_->pseudo->afterBox;
         return empty;
     }
     htmlayout::layout::LayoutBox& pseudoBoxMut(const std::string& which) {
         static htmlayout::layout::LayoutBox empty;
         if (which != "before" && which != "after") return empty;
-        ensurePseudo();
-        return (which == "before") ? pseudo_->beforeBox : pseudo_->afterBox;
+        auto& p = ensurePseudo();
+        return (which == "before") ? p.beforeBox : p.afterBox;
     }
     void setPseudo(const std::string& which,
                    std::string content,
                    htmlayout::css::ComputedStyle style) {
         if (which != "before" && which != "after") return;
-        ensurePseudo();
+        auto& p = ensurePseudo();
         notePaintChanged();
         if (which == "before") {
-            pseudo_->beforeContent = std::move(content);
-            pseudo_->beforeStyle = std::move(style);
-            pseudo_->beforeActive = true;
+            p.beforeContent = std::move(content);
+            p.beforeStyle = std::move(style);
+            p.beforeActive = true;
         } else {
-            pseudo_->afterContent = std::move(content);
-            pseudo_->afterStyle = std::move(style);
-            pseudo_->afterActive = true;
+            p.afterContent = std::move(content);
+            p.afterStyle = std::move(style);
+            p.afterActive = true;
         }
     }
     void clearPseudos() {
@@ -468,28 +467,29 @@ public:
         clearPseudo("after");
     }
     void clearPseudo(const std::string& which) {
-        if (!pseudo_) return;
+        if (!rare_ || !rare_->pseudo) return;
         notePaintChanged();
+        auto& p = *rare_->pseudo;
         if (which == "before") {
-            pseudo_->beforeContent.clear();
-            pseudo_->beforeStyle.clear();
-            pseudo_->beforeActive = false;
+            p.beforeContent.clear();
+            p.beforeStyle.clear();
+            p.beforeActive = false;
         } else if (which == "after") {
-            pseudo_->afterContent.clear();
-            pseudo_->afterStyle.clear();
-            pseudo_->afterActive = false;
+            p.afterContent.clear();
+            p.afterStyle.clear();
+            p.afterActive = false;
         }
         // Release the block once neither pseudo is live, so a transient pseudo
         // does not leave the heap footprint attached to the element forever.
-        if (!pseudo_->beforeActive && !pseudo_->afterActive)
-            pseudo_.reset();
+        if (!p.beforeActive && !p.afterActive)
+            rare_->pseudo.reset();
     }
 
     // Shadow DOM
     ShadowRoot* attachShadow(ShadowRoot::Mode mode);
-    ShadowRoot* shadowRoot() const { return shadowRoot_; }
-    void clearShadowRoot() { shadowRoot_ = nullptr; }
-    bool hasShadow() const { return shadowRoot_ != nullptr; }
+    ShadowRoot* shadowRoot() const { return rare_ ? rare_->shadowRoot : nullptr; }
+    void clearShadowRoot() { if (rare_) rare_->shadowRoot = nullptr; }
+    bool hasShadow() const { return shadowRoot() != nullptr; }
 
     // Returns the ShadowRoot this element is inside, or nullptr if not in shadow DOM
     ShadowRoot* containingShadowRoot() const;
@@ -504,9 +504,13 @@ public:
     // rather than as JS File objects because the picker runs in C++ and the
     // list has to survive between the pick and whenever script reads `.files`
     // (which may be a different turn, from a change handler).
-    const std::vector<std::string>& selectedFiles() const { return selectedFiles_; }
+    const std::vector<std::string>& selectedFiles() const {
+        static const std::vector<std::string> empty;
+        return rare_ ? rare_->selectedFiles : empty;
+    }
     void setSelectedFiles(std::vector<std::string> paths) {
-        selectedFiles_ = std::move(paths);
+        if (paths.empty() && !rare_) return;
+        ensureRare().selectedFiles = std::move(paths);
     }
 
     // Element-level scroll offset (for overflow:auto/scroll elements)
@@ -533,155 +537,191 @@ public:
     bool styleSheetAdded() const { return styleSheetAdded_; }
     void setStyleSheetAdded(bool v) { styleSheetAdded_ = v; }
 
-    // Replaced element controls
-    layout::ElInput* inputControl() const { return inputControl_.get(); }
-    layout::ElTextarea* textareaControl() const { return textareaControl_.get(); }
-    layout::ElSelect* selectControl() const { return selectControl_.get(); }
-    layout::ElSvg* svgControl() const { return svgControl_.get(); }
-    layout::ElVideo* videoControl() const { return videoControl_.get(); }
-    layout::ElTerminal* terminalControl() const { return terminalControl_.get(); }
-    layout::ElRemoteView* remoteViewControl() const { return remoteViewControl_.get(); }
+    // Replaced element controls — single polymorphic slot stored in ElementRareData.
+    ReplacedControl* replacedControl() const { return rare_ ? rare_->control.get() : nullptr; }
+    ControlKind controlKind() const {
+        return (rare_ && rare_->control) ? rare_->control->kind() : ControlKind::None;
+    }
+    void setReplacedControl(std::unique_ptr<ReplacedControl> ctrl, ControlKind kind = ControlKind::None);
 
-    // <img> intrinsic size — the decoded pixel dimensions of `src`.
-    //
-    // An <img> is a REPLACED element, and layout can only treat it as one if
-    // it can answer "how big is it?". Without an answer it degenerates to an
-    // empty inline box: zero-sized, and CSS width/height silently ignored
-    // (correctly — those don't apply to non-replaced inlines), so the image
-    // simply doesn't appear. Attributes and SVG data URLs used to be the only
-    // sources of an answer, which is why a plain <img src="photo.png"> was
-    // invisible.
-    //
-    // Filled in by engine::ensureReplacedElements, which resolves `src`
-    // against the document base path and reads just the file header. Cached
-    // against the src it was probed for so a src change re-probes, and a
-    // layout pass never does I/O.
-    int imageNaturalWidth() const { return imageNaturalWidth_; }
-    int imageNaturalHeight() const { return imageNaturalHeight_; }
+    template<typename T = layout::ElInput>
+    T* inputControl() const {
+        auto* c = replacedControl();
+        return (c && c->kind() == ControlKind::Input) ? static_cast<T*>(c) : nullptr;
+    }
+    template<typename T = layout::ElTextarea>
+    T* textareaControl() const {
+        auto* c = replacedControl();
+        return (c && c->kind() == ControlKind::Textarea) ? static_cast<T*>(c) : nullptr;
+    }
+    template<typename T = layout::ElSelect>
+    T* selectControl() const {
+        auto* c = replacedControl();
+        return (c && c->kind() == ControlKind::Select) ? static_cast<T*>(c) : nullptr;
+    }
+    template<typename T = layout::ElSvg>
+    T* svgControl() const {
+        auto* c = replacedControl();
+        return (c && c->kind() == ControlKind::Svg) ? static_cast<T*>(c) : nullptr;
+    }
+    template<typename T = layout::ElVideo>
+    T* videoControl() const {
+        auto* c = replacedControl();
+        return (c && c->kind() == ControlKind::Video) ? static_cast<T*>(c) : nullptr;
+    }
+    template<typename T = layout::ElTerminal>
+    T* terminalControl() const {
+        auto* c = replacedControl();
+        return (c && c->kind() == ControlKind::Terminal) ? static_cast<T*>(c) : nullptr;
+    }
+    template<typename T = layout::ElRemoteView>
+    T* remoteViewControl() const {
+        auto* c = replacedControl();
+        return (c && c->kind() == ControlKind::RemoteView) ? static_cast<T*>(c) : nullptr;
+    }
+
+    int imageNaturalWidth() const { return rare_ ? rare_->imageNaturalWidth : 0; }
+    int imageNaturalHeight() const { return rare_ ? rare_->imageNaturalHeight : 0; }
     /// The src these dimensions were probed for; empty until one is.
-    const std::string& imageProbedSrc() const { return imageProbedSrc_; }
+    const std::string& imageProbedSrc() const {
+        static const std::string empty;
+        return rare_ ? rare_->imageProbedSrc : empty;
+    }
     void setImageNaturalSize(const std::string& src, int w, int h) {
-        const bool sizeChanged = (w != imageNaturalWidth_ || h != imageNaturalHeight_);
-        imageProbedSrc_ = src;
-        imageNaturalWidth_ = w;
-        imageNaturalHeight_ = h;
+        auto& r = ensureRare();
+        const bool sizeChanged = (w != r.imageNaturalWidth || h != r.imageNaturalHeight);
+        r.imageProbedSrc = src;
+        r.imageNaturalWidth = w;
+        r.imageNaturalHeight = h;
         // Same contract as the controls below: this size IS the <img>'s
         // intrinsic size, so a box laid out before the probe ran is the wrong
         // box and has to be recomputed. See noteReplacedControlInstalled().
         if (sizeChanged) markDirty();
     }
 
-    // <img> load state, kept by layout/image_loading.cpp (which sets it; the
-    // DOM only holds it): the decode request for the current src — shared
-    // with every other image naming the same bytes, and with the painter —
-    // whether that load has settled (`complete`) and as what (`ok`), and the
-    // source's EXIF orientation (1..8), which the natural size above already
-    // reflects (image-orientation: from-image, the default).
-    const std::shared_ptr<render::ImageRequest>& imageRequest() const { return imageRequest_; }
-    bool imageComplete() const { return imageComplete_; }
-    // HTML's "already started" of a <script>: set for the parser's scripts
-    // (the page's, and innerHTML's, which never run), and once a script
-    // inserted by script ran (bronze_host/host_inserted_scripts.cpp).
+    const std::shared_ptr<render::ImageRequest>& imageRequest() const {
+        static const std::shared_ptr<render::ImageRequest> empty;
+        return rare_ ? rare_->imageRequest : empty;
+    }
+    bool imageComplete() const { return rare_ ? rare_->imageComplete : false; }
+    // HTML's "already started" of a <script>.
     bool scriptStarted() const { return scriptStarted_; }
     void setScriptStarted(bool v) { scriptStarted_ = v; }
-    bool imageOk() const { return imageOk_; }
-    int imageOrientation() const { return imageOrientation_; }
+    bool imageOk() const { return rare_ ? rare_->imageOk : false; }
+    int imageOrientation() const { return rare_ ? rare_->imageOrientation : 1; }
     void setImageLoadState(std::shared_ptr<render::ImageRequest> req, bool complete, bool ok,
                            int orientation) {
-        imageRequest_ = std::move(req);
-        imageComplete_ = complete;
-        imageOk_ = ok;
-        imageOrientation_ = orientation;
+        auto& r = ensureRare();
+        r.imageRequest = std::move(req);
+        r.imageComplete = complete;
+        r.imageOk = ok;
+        r.imageOrientation = orientation;
     }
 
-    // Pre-layout <select> selection. selectedIndex is a DOM property scripts
-    // read and write before any frame, but the ElSelect control that stores it
-    // is not created until the first layout pass. This carries a value set
-    // before then; ElSelect::initSelectedIndex() adopts it when the control is
-    // created. Without it, a selectedIndex assignment before layout is silently
-    // lost — the setter no-ops and the getter reads back -1.
-    bool hasPendingSelectedIndex() const { return pendingSelIndexSet_; }
-    int  pendingSelectedIndex() const { return pendingSelIndex_; }
-    void setPendingSelectedIndex(int i) { pendingSelIndex_ = i; pendingSelIndexSet_ = true; }
+    bool hasPendingSelectedIndex() const { return rare_ ? rare_->pendingSelIndexSet : false; }
+    int  pendingSelectedIndex() const { return rare_ ? rare_->pendingSelIndex : 0; }
+    void setPendingSelectedIndex(int i) {
+        auto& r = ensureRare();
+        r.pendingSelIndex = i;
+        r.pendingSelIndexSet = true;
+    }
 
-    // Layout-dirty this element because a replaced-element control (the thing
-    // that gives it an intrinsic size) has just been installed. See the
-    // definition in element.cpp.
     void noteReplacedControlInstalled(bool rebuildChildren = false);
 
-    void setInputControl(std::unique_ptr<layout::ElInput> ctrl);
-    void setTextareaControl(std::unique_ptr<layout::ElTextarea> ctrl);
-    void setSelectControl(std::unique_ptr<layout::ElSelect> ctrl);
-    void setSvgControl(std::unique_ptr<layout::ElSvg> ctrl);
-    void setVideoControl(std::unique_ptr<layout::ElVideo> ctrl);
-    void setTerminalControl(std::unique_ptr<layout::ElTerminal> ctrl);
-    void setRemoteViewControl(std::unique_ptr<layout::ElRemoteView> ctrl);
+    template<typename T = layout::ElInput>
+    void setInputControl(std::unique_ptr<T> ctrl) {
+        setReplacedControl(std::move(ctrl), ControlKind::Input);
+    }
+    template<typename T = layout::ElTextarea>
+    void setTextareaControl(std::unique_ptr<T> ctrl) {
+        setReplacedControl(std::move(ctrl), ControlKind::Textarea);
+    }
+    template<typename T = layout::ElSelect>
+    void setSelectControl(std::unique_ptr<T> ctrl) {
+        setReplacedControl(std::move(ctrl), ControlKind::Select);
+    }
+    template<typename T = layout::ElSvg>
+    void setSvgControl(std::unique_ptr<T> ctrl) {
+        setReplacedControl(std::move(ctrl), ControlKind::Svg);
+    }
+    template<typename T = layout::ElVideo>
+    void setVideoControl(std::unique_ptr<T> ctrl) {
+        setReplacedControl(std::move(ctrl), ControlKind::Video);
+    }
+    template<typename T = layout::ElTerminal>
+    void setTerminalControl(std::unique_ptr<T> ctrl) {
+        setReplacedControl(std::move(ctrl), ControlKind::Terminal);
+    }
+    template<typename T = layout::ElRemoteView>
+    void setRemoteViewControl(std::unique_ptr<T> ctrl) {
+        setReplacedControl(std::move(ctrl), ControlKind::RemoteView);
+    }
 
     // Canvas scene (opaque pointer — set by engine, read by draw traversal).
-    // The optional onDestroy hook is invoked from ~Element so the backing
-    // CanvasScene can drop its dangling pointer to this Element the instant it
-    // is freed — including the deferred-free path (drainPendingFrees), which
-    // destroys the Element without waiting for the JS wrapper to be GC'd.
     void setCanvasScene(void* scene, void (*onDestroy)(void*) = nullptr) {
-        canvasScene_ = scene;
-        canvasSceneOnDestroy_ = onDestroy;
+        if (!scene && !rare_) return;
+        auto& r = ensureRare();
+        r.canvasScene = scene;
+        r.canvasSceneOnDestroy = onDestroy;
     }
-    void* canvasScene() const { return canvasScene_; }
+    void* canvasScene() const { return rare_ ? rare_->canvasScene : nullptr; }
 
     // WebGL context (opaque pointer — set by engine, read by draw traversal)
-    void setWebglContext(void* ctx) { webglContext_ = ctx; }
-    void* webglContext() const { return webglContext_; }
+    void setWebglContext(void* ctx) {
+        if (!ctx && !rare_) return;
+        ensureRare().webglContext = ctx;
+    }
+    void* webglContext() const { return rare_ ? rare_->webglContext : nullptr; }
 
-    // A 'kernel' canvas's display (render::KernelCanvas; opaque pointer — set
-    // by engine, read by draw traversal). It lives as long as the canvas.
-    void setKernelCanvas(void* canvas) { kernelCanvas_ = canvas; }
-    void* kernelCanvas() const { return kernelCanvas_; }
+    // A 'kernel' canvas's display (render::KernelCanvas; opaque pointer).
+    void setKernelCanvas(void* canvas) {
+        if (!canvas && !rare_) return;
+        ensureRare().kernelCanvas = canvas;
+    }
+    void* kernelCanvas() const { return rare_ ? rare_->kernelCanvas : nullptr; }
 
-    // Scene graph (opaque pointer — set by engine, read by draw traversal for
-    // 3D layer compositing). Non-null means the element HAS a live scene graph,
-    // not merely that it once did: every engine path that reclaims a graph
-    // clears this (Engine::pruneDetachedSceneGraphs / clearSceneGraphs), the
-    // same contract canvasScene_ above keeps.
-    void setSceneGraph(void* graph) { sceneGraph_ = graph; }
-    void* sceneGraph() const { return sceneGraph_; }
+    // Scene graph (opaque pointer — separate from canvasScene so both can coexist).
+    void setSceneGraph(void* graph) {
+        if (!graph && !rare_) return;
+        ensureRare().sceneGraph = graph;
+    }
+    void* sceneGraph() const { return rare_ ? rare_->sceneGraph : nullptr; }
 
-    // Iframe sub-document (opaque pointer — set by engine, read by the draw
-    // traversal and input routing). Points at the engine's IframeDoc hosting
-    // this <iframe>'s isolated sub-document. Null for a plain element. `id` is
-    // the IframeDoc's never-recycled id, the handle its composited layer is
-    // recorded under.
+    // Iframe sub-document (opaque pointer — set by engine).
     void setIframeDoc(void* d, uint64_t id) {
-        // With a sub-document the box is replaced and its shadow tree is not
-        // laid out; without one a shadow root's content is (a stopped
-        // <appview>'s error card), so the box is rebuilt when that changes.
-        const bool changed = (iframeDoc_ != nullptr) != (d != nullptr);
-        iframeDoc_ = d;
-        iframeDocId_ = d ? id : 0;
+        const bool had = (rare_ && rare_->iframeDoc != nullptr);
+        const bool changed = had != (d != nullptr);
+        if (d || rare_) {
+            auto& r = ensureRare();
+            r.iframeDoc = d;
+            r.iframeDocId = d ? id : 0;
+        }
         if (changed && hasShadow()) {
             markStructureDirty();
             markDirty();
         }
     }
-    void* iframeDoc() const { return iframeDoc_; }
-    uint64_t iframeDocId() const { return iframeDocId_; }
-    // The elements that host a sub-document in their box: <iframe>, and
-    // <appview> (a folder app running inline as its own compartment).
+    void* iframeDoc() const { return rare_ ? rare_->iframeDoc : nullptr; }
+    uint64_t iframeDocId() const { return rare_ ? rare_->iframeDocId : 0; }
     static bool isFrameHostTag(std::string_view tag) {
         return tag == "iframe" || tag == "IFRAME" || tag == "appview" || tag == "APPVIEW";
     }
     bool isFrameHost() const { return isFrameHostTag(tagName()); }
 
-    // Whether the scene graph's last render produced a 3D layer to composite
-    // here (set after each scene render, read by the draw traversal). The
-    // image itself is resolved from the graph at composite time.
-    void setSceneLayerReady(bool ready) { sceneLayerReady_ = ready; }
-    bool sceneLayerReady() const { return sceneLayerReady_; }
+    void setSceneLayerReady(bool ready) {
+        if (!ready && !rare_) return;
+        ensureRare().sceneLayerReady = ready;
+    }
+    bool sceneLayerReady() const { return rare_ ? rare_->sceneLayerReady : false; }
 
-    // Custom validity message (HTMLInputElement.setCustomValidity). Empty
-    // string means no custom error — any other value is treated as a
-    // validation failure and returned by validationMessage.
-    const std::string& customValidity() const { return customValidity_; }
-    void setCustomValidity(const std::string& m) { customValidity_ = m; }
+    const std::string& customValidity() const {
+        static const std::string empty;
+        return rare_ ? rare_->customValidity : empty;
+    }
+    void setCustomValidity(const std::string& m) {
+        if (m.empty() && !rare_) return;
+        ensureRare().customValidity = m;
+    }
 
     // Cached JS wrapper (opaque JSObject*, set by the binding layer). The DOM
     // holds a plain pointer with no ownership: the binding's element→wrapper map
@@ -699,21 +739,21 @@ public:
     // object every time .content is read, so mutations to it stick. Null on
     // every element that is not a <template>, and on a <template> whose content
     // has not been materialized yet.
-    Element* templateContent() const { return templateContent_; }
+    Element* templateContent() const { return rare_ ? rare_->templateContent : nullptr; }
     void setTemplateContent(Element* frag) {
-        if (templateContent_ && templateContent_->templateHost_ == this)
-            templateContent_->templateHost_ = nullptr;
-        templateContent_ = frag;
+        if (Element* prev = templateContent()) {
+            if (prev->rare_ && prev->rare_->templateHost == this)
+                prev->rare_->templateHost = nullptr;
+        }
+        if (frag || rare_) {
+            ensureRare().templateContent = frag;
+        }
         if (frag) {
             frag->isTemplateContent_ = true;
-            frag->templateHost_ = this;
+            frag->ensureRare().templateHost = this;
         }
     }
-    // The <template> whose content this is, while it is. A clone of a
-    // template's content carries isTemplateContent (it reads as a fragment)
-    // but no host: nothing points at it, and it is an ordinary detached tree.
-    // Document::freeNode clears the link when the template goes.
-    Element* templateHost() const { return templateHost_; }
+    Element* templateHost() const { return rare_ ? rare_->templateHost : nullptr; }
 
     // True on the fragment side of the link above. The orphan sweep frees any
     // parentless, childless #DOCUMENT-FRAGMENT it finds a wrapper for; a
@@ -731,7 +771,7 @@ public:
     static constexpr const char* kSvgNamespace = "http://www.w3.org/2000/svg";
     static constexpr const char* kMathMLNamespace = "http://www.w3.org/1998/Math/MathML";
     Namespace ns() const { return ns_; }
-    void setNs(Namespace ns) { ns_ = ns; otherNs_.reset(); }
+    void setNs(Namespace ns) { ns_ = ns; if (rare_) rare_->otherNs.clear(); }
     // The URI, "" for the null namespace.
     std::string namespaceURI() const;
     // Sets from a URI: the three known ones map to their enum, "" to None.
@@ -747,31 +787,96 @@ public:
     bool isAlive() const { return magic_ == 0xB00E; }
 
 private:
+    friend class Document;  // queueElementEvent counts its tasks
+    void incrementQueuedEventTasks() { ++ensureRare().queuedEventTasks; }
+    void decrementQueuedEventTasks() {
+        if (rare_ && rare_->queuedEventTasks > 0) --rare_->queuedEventTasks;
+    }
+
+    // ::before / ::after generated content, lazily allocated inside ElementRareData.
+    struct PseudoData {
+        std::string beforeContent;
+        std::string afterContent;
+        htmlayout::css::ComputedStyle beforeStyle;
+        htmlayout::css::ComputedStyle afterStyle;
+        htmlayout::layout::LayoutBox beforeBox;
+        htmlayout::layout::LayoutBox afterBox;
+        bool beforeActive = false;
+        bool afterActive = false;
+    };
+
+    struct ElementRareData {
+        std::vector<std::pair<std::string, uint32_t>> jsListenerCounts;
+        uint32_t queuedEventTasks = 0;
+        std::unique_ptr<NativeListenerList> nativeListeners;
+        ShadowRoot* shadowRoot = nullptr;
+        Element* templateContent = nullptr;
+        Element* templateHost = nullptr;
+        std::string otherNs;
+        std::string qualifiedName;
+        std::vector<std::string> selectedFiles;
+        std::unique_ptr<PseudoData> pseudo;
+        std::unique_ptr<ReplacedControl> control;
+        int pendingSelIndex = 0;
+        bool pendingSelIndexSet = false;
+        std::string imageProbedSrc;
+        int imageNaturalWidth = 0;
+        int imageNaturalHeight = 0;
+        std::shared_ptr<render::ImageRequest> imageRequest;
+        int imageOrientation = 1;
+        bool imageComplete = false;
+        bool imageOk = false;
+        std::string customValidity;
+        void* canvasScene = nullptr;
+        void (*canvasSceneOnDestroy)(void*) = nullptr;
+        void* webglContext = nullptr;
+        void* kernelCanvas = nullptr;
+        void* sceneGraph = nullptr;
+        void* iframeDoc = nullptr;
+        uint64_t iframeDocId = 0;
+        bool sceneLayerReady = false;
+    };
+
+    ElementRareData& ensureRare() {
+        if (!rare_) rare_ = std::make_unique<ElementRareData>();
+        return *rare_;
+    }
+    PseudoData& ensurePseudo() {
+        auto& r = ensureRare();
+        if (!r.pseudo) r.pseudo = std::make_unique<PseudoData>();
+        return *r.pseudo;
+    }
+
+    // Stamps `from` and its ancestors (notePaintChanged).
+    static void stampPaint(Node* from);
+
+    // Hot inline fields
     std::string tag_;
     StringFlatMap attributes_;
     StyleProxy style_;
-    // "style" is never stored in attributes_ (its value lives in style_), so
-    // presence has to be tracked separately: a style attribute set to an
-    // empty/all-removed declaration block still exists (getAttribute returns
-    // "", not null) until removeAttribute("style") is called.
-    bool hasStyleAttr_ = false;
-    // Per-type count of live JS listeners; a type with none is erased, so
-    // emptiness of a bucket is never a state that has to be reasoned about.
-    std::unordered_map<std::string, uint32_t> jsListenerCounts_;
-    uint32_t queuedEventTasks_ = 0;
-    friend class Document;  // queueElementEvent counts its tasks
-    // Allocated on the first C++ addEventListener. Most elements never get
-    // one, and Element is instantiated in the millions by big documents.
-    std::unique_ptr<NativeListenerList> nativeListeners_;
-    ShadowRoot* shadowRoot_ = nullptr;
-    Element* templateContent_ = nullptr;
-    Element* templateHost_ = nullptr;
-    // Namespace::Other only; heap so the common element pays 8 bytes.
-    std::unique_ptr<std::string> otherNs_;
-    // Only when it differs from the lower-cased tag (a camelCase SVG name, a
-    // prefix, an upper-case createElementNS name): same 8-byte rule.
-    std::unique_ptr<std::string> qualifiedName_;
+    std::atomic<uint64_t> paintStamp_{0};
+    uint64_t stackScanEpoch_ = 0;
+    uint64_t scrollLayerScanEpoch_ = 0;
+    StyledPlace styledPlace_;
+    float scrollTop_ = 0.0f;
+    float scrollLeft_ = 0.0f;
+    uint32_t magic_ = 0xB00E;
+
+    // htmlayout integration
+    htmlayout::css::ComputedStyle computedStyle_;
+    std::shared_ptr<const StyleShareKey> styleShareKey_;
+    uint64_t inheritToken_ = 0;
+    htmlayout::layout::LayoutBox layoutBox_;
+    uint64_t layoutGen_ = 0;
+    std::unique_ptr<htmlayout::layout::LayoutNode> retainedLayout_;
+
+    void* jsWrapper_ = nullptr;
+    std::unique_ptr<ElementRareData> rare_;
+
+    // Packed flags (contiguous bytes, zero internal padding).
     Namespace ns_ = Namespace::HTML;
+    uint8_t scrollLayerScanVeto_ = 0;
+    bool hasStyleAttr_ = false;
     bool isTemplateContent_ = false;
     bool dirty_ = false;
     bool layoutDirty_ = false;
@@ -784,76 +889,11 @@ private:
     bool focusScopeDirty_ = false;
     bool styleDescDirty_ = false;
     bool layoutDescDirty_ = false;
-    std::atomic<uint64_t> paintStamp_{0};
     bool scrollAbsorbed_ = false;
-    // Stamps `from` and its ancestors (notePaintChanged).
-    static void stampPaint(Node* from);
-    uint64_t stackScanEpoch_ = 0;
     bool stackScanFoundAny_ = false;
-    uint64_t scrollLayerScanEpoch_ = 0;
-    uint8_t scrollLayerScanVeto_ = 0;
-    StyledPlace styledPlace_;
     bool scrollToBottom_ = false;
     bool styleSheetAdded_ = false;
-    float scrollTop_ = 0.0f;
-    float scrollLeft_ = 0.0f;
-    uint32_t magic_ = 0xB00E;
-    std::vector<std::string> selectedFiles_;   // <input type=file>
-
-    // htmlayout integration
-    htmlayout::css::ComputedStyle computedStyle_;
-    std::shared_ptr<const StyleShareKey> styleShareKey_;
-    uint64_t inheritToken_ = 0;
-    htmlayout::layout::LayoutBox layoutBox_;
-    uint64_t layoutGen_ = 0;
-    std::unique_ptr<htmlayout::layout::LayoutNode> retainedLayout_;
-
-    // ::before / ::after generated content, lazily allocated (see accessors).
-    // Null until an element actually has a pseudo-element resolved.
-    struct PseudoData {
-        std::string beforeContent;
-        std::string afterContent;
-        htmlayout::css::ComputedStyle beforeStyle;
-        htmlayout::css::ComputedStyle afterStyle;
-        htmlayout::layout::LayoutBox beforeBox;
-        htmlayout::layout::LayoutBox afterBox;
-        bool beforeActive = false;
-        bool afterActive = false;
-    };
-    std::unique_ptr<PseudoData> pseudo_;
-    void ensurePseudo() { if (!pseudo_) pseudo_ = std::make_unique<PseudoData>(); }
-
-    // Replaced element controllers
-    std::unique_ptr<layout::ElInput> inputControl_;
-    std::unique_ptr<layout::ElTextarea> textareaControl_;
-    std::unique_ptr<layout::ElSelect> selectControl_;
-    // selectedIndex set before the layout control exists — see the accessors.
-    int  pendingSelIndex_ = 0;
-    bool pendingSelIndexSet_ = false;
-    std::unique_ptr<layout::ElSvg> svgControl_;
-    // <img> probed intrinsic size — see imageNaturalWidth().
-    std::string imageProbedSrc_;
-    int imageNaturalWidth_ = 0;
-    int imageNaturalHeight_ = 0;
-    // <img> load state — see imageRequest().
-    std::shared_ptr<render::ImageRequest> imageRequest_;
-    int imageOrientation_ = 1;
-    bool imageComplete_ = false;
-    bool imageOk_ = false;
     bool scriptStarted_ = false;
-    std::unique_ptr<layout::ElVideo> videoControl_;
-    std::unique_ptr<layout::ElTerminal> terminalControl_;
-    std::unique_ptr<layout::ElRemoteView> remoteViewControl_;
-    std::string customValidity_;
-    void* canvasScene_ = nullptr;
-    void (*canvasSceneOnDestroy_)(void*) = nullptr;
-    void* webglContext_ = nullptr;
-    void* kernelCanvas_ = nullptr;
-    void* sceneGraph_ = nullptr;
-    void* iframeDoc_ = nullptr;
-    uint64_t iframeDocId_ = 0;
-    void* jsWrapper_ = nullptr;
-    bool sceneLayerReady_ = false;
 };
 
 // Template implementation — must be in header

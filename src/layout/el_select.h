@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dom/replaced_control.h"
 #include "layout/box.h"
 #include "css/cascade.h"
 #include "render/renderer.h"
@@ -11,9 +12,14 @@ namespace bro::dom { class Element; }
 namespace bro::layout {
 
 // Standalone select dropdown renderer.
-class ElSelect {
+class ElSelect : public dom::ReplacedControl {
 public:
     explicit ElSelect(render::Renderer* renderer);
+
+    dom::ControlKind kind() const override { return dom::ControlKind::Select; }
+    void intrinsicSize(float& w, float& h, float /*maxWidth*/) override {
+        getContentSize(w, h);
+    }
 
     struct Option {
         std::string value;

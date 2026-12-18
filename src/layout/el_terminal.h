@@ -21,6 +21,7 @@
 // which layout may call from its own thread (it only reads the font metrics,
 // under a lock), and the layer's replay (raster thread; see TermLayer).
 
+#include "dom/replaced_control.h"
 #include "layout/box.h"
 #include "render/renderer.h"
 
@@ -41,10 +42,15 @@ namespace bro::layout {
 
 struct TermLayer;
 
-class ElTerminal {
+class ElTerminal : public dom::ReplacedControl {
 public:
     explicit ElTerminal(render::Renderer* renderer);
-    ~ElTerminal();
+    ~ElTerminal() override;
+
+    dom::ControlKind kind() const override { return dom::ControlKind::Terminal; }
+    void intrinsicSize(float& w, float& h, float /*maxWidth*/) override {
+        getContentSize(w, h);
+    }
     ElTerminal(const ElTerminal&) = delete;
     ElTerminal& operator=(const ElTerminal&) = delete;
 

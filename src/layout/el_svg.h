@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dom/replaced_control.h"
 #include "layout/box.h"
 #include "css/cascade.h"
 #include "render/renderer.h"
@@ -10,9 +11,14 @@ namespace bro::dom { class Element; }
 namespace bro::layout {
 
 // Standalone SVG element renderer.
-class ElSvg {
+class ElSvg : public dom::ReplacedControl {
 public:
     explicit ElSvg(render::Renderer* renderer);
+
+    dom::ControlKind kind() const override { return dom::ControlKind::Svg; }
+    void intrinsicSize(float& w, float& h, float /*maxWidth*/) override {
+        getContentSize(w, h);
+    }
 
     void draw(render::Renderer* renderer,
               dom::Element* elem,

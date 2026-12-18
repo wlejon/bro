@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dom/replaced_control.h"
 #include "layout/box.h"
 #include "layout/control_text.h"
 #include "layout/key_handle_result.h"
@@ -15,9 +16,15 @@ namespace bro::layout {
 
 // Standalone input control renderer.
 // Reads attributes from bro::dom::Element, draws using Renderer.
-class ElInput {
+class ElInput : public dom::ReplacedControl {
 public:
     explicit ElInput(render::Renderer* renderer);
+
+    dom::ControlKind kind() const override { return dom::ControlKind::Input; }
+    void intrinsicSize(float& w, float& h, float maxWidth) override {
+        getContentSize(w, h, maxWidth);
+    }
+    bool hasCustomHorizontalScroll() const override { return true; }
 
     enum class InputType {
         Text, Password, Button, Submit, Reset,
@@ -163,8 +170,8 @@ public:
     }
 
     float scrollX() const { return scrollX_; }
-    void setScrollX(float x);
-    float contentScrollWidth() const;
+    void setScrollX(float x) override;
+    float contentScrollWidth() const override;
     void ensureCaretVisible();
 
     // Caret rectangle in the draw pass's surface space (content space for the

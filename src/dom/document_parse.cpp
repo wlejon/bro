@@ -12,7 +12,7 @@
 #include "dom/range.h"
 #include "dom/selection.h"
 #include "dom/css_transitions.h"
-#include "layout/layout_node_adapter.h"
+#include "dom/layout_node_adapter.h"
 #include "css/parser.h"
 #include <gumbo.h>
 #include <cctype>

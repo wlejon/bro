@@ -21,9 +21,8 @@
 #include <vector>
 #include <functional>
 
-namespace bro::layout { class LayoutNodeAdapter; }
 namespace bro::render { class Renderer; }
-namespace bro::dom { class TransitionManager; class AnimationManager; class WebAnimationManager; }
+namespace bro::dom { class LayoutNodeAdapter; class TransitionManager; class AnimationManager; class WebAnimationManager; }
 
 namespace bro::dom {
 
@@ -516,7 +515,7 @@ public:
     // Persistent layout-node tree. Rebuilt when structureDirty_ is set (DOM
     // mutations, shadow/slot changes, display toggles); reused across layouts
     // when only styles/sizes change. Hit testing walks this tree directly.
-    layout::LayoutNodeAdapter* layoutRoot() const { return layoutRoot_.get(); }
+    LayoutNodeAdapter* layoutRoot() const { return layoutRoot_.get(); }
 
     // ID map management (called by elements when id attribute changes).
     // Unregistering names the element as well as the id: ids are not unique in
@@ -832,7 +831,7 @@ private:
     std::unordered_set<Node*> pendingSet_;
 
     // Persistent layout tree (see layoutRoot()).
-    std::unique_ptr<layout::LayoutNodeAdapter> layoutRoot_;
+    std::unique_ptr<LayoutNodeAdapter> layoutRoot_;
     // Bumped whenever layout dirtied the whole tree for a document-wide input
     // (the viewport, the root font size). A layout subtree parked on a removed
     // element (LayoutNodeAdapter::RebuildContext) missed that, so one parked

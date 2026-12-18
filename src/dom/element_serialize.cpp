@@ -87,10 +87,10 @@ void Element::setInnerHTML(const std::string& html) {
     // markup is parsed into the inert fragment, never into the template's own
     // child list, so it neither renders nor answers a document query.
     if (document_ && (tag_ == "TEMPLATE") && !isTemplateContent_) {
-        if (!templateContent_) {
+        if (!templateContent()) {
             setTemplateContent(document_->createElement("#DOCUMENT-FRAGMENT"));
         }
-        Element* content = templateContent_;
+        Element* content = templateContent();
         document_->replaceAllChildren(content, [&] { document_->parseInnerHTML(content, html); });
         return;
     }

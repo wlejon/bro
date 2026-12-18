@@ -4,8 +4,6 @@
 #include "dom/element.h"
 #include "dom/event.h"
 #include "dom/event_dispatch.h"
-#include "layout/el_input.h"
-#include "layout/el_textarea.h"
 
 #include <algorithm>
 
@@ -49,8 +47,8 @@ float maxScrollTopOf(const Element* el) {
     if (!el) return 0.0f;
     const auto& box = el->layoutBox();
     float contentH = box.naturalHeight;
-    if (auto* ta = el->textareaControl()) {
-        contentH = std::max(contentH, ta->contentScrollHeight());
+    if (auto* ctrl = el->replacedControl()) {
+        contentH = std::max(contentH, ctrl->contentScrollHeight());
     }
     return scrollRange(contentH - box.contentRect.height);
 }
@@ -58,8 +56,8 @@ float maxScrollTopOf(const Element* el) {
 float maxScrollLeftOf(const Element* el) {
     if (!el) return 0.0f;
     const auto& box = el->layoutBox();
-    if (auto* inp = el->inputControl()) {
-        return std::max(0.0f, inp->contentScrollWidth() - box.contentRect.width + 1.0f);
+    if (auto* ctrl = el->replacedControl(); ctrl && ctrl->hasCustomHorizontalScroll()) {
+        return std::max(0.0f, ctrl->contentScrollWidth() - box.contentRect.width + 1.0f);
     }
     const float overflow = scrollRange(box.naturalWidth - box.contentRect.width);
     if (overflow <= 0.0f) return 0.0f;
@@ -102,7 +100,7 @@ void setElementScrollTop(Element* el, double v) {
     const float clamped = std::clamp(requested, 0.0f, maxScroll);
     const float prev = el->scrollTopValue();
     el->setScrollTopValue(clamped);
-    if (auto* ta = el->textareaControl()) ta->setScrollY(clamped);
+    if (auto* ctrl = el->replacedControl()) ctrl->setScrollY(clamped);
 
     if (Document* doc = el->document()) {
         // Layout is async: when script appends content and then writes the
@@ -141,7 +139,7 @@ void setElementScrollLeft(Element* el, double v) {
     const float clamped = std::clamp(requested, 0.0f, maxScrollLeftOf(el));
     const float prev = el->scrollLeftValue();
     el->setScrollLeftValue(clamped);
-    if (auto* inp = el->inputControl()) inp->setScrollX(clamped);
+    if (auto* ctrl = el->replacedControl()) ctrl->setScrollX(clamped);
 
     // Paint only, as for scrollTop above.
     if (clamped != prev && !el->scrollAbsorbed()) {

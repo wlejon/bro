@@ -9,7 +9,7 @@
 
 #include "dom/document.h"
 #include "dom/document_internal.h"
-#include "layout/element_ref_adapter.h"
+#include "dom/element_ref_adapter.h"
 #include "css/cascade.h"
 #include <algorithm>
 #include <cstdlib>
@@ -277,7 +277,7 @@ void Document::applyPseudo(Element* elem, const char* which, int depth, GenConte
     // Cheapest possible miss: a sheet with no ::after rule shouldn't cost an
     // adapter allocation per element just to be told nothing matched.
     if (!cascade_.hasPseudoElementRules(which)) { dropPseudo(); return; }
-    auto* adapter = layout::ElementRefAdapter::getOrCreate(elem);
+    auto* adapter = ElementRefAdapter::getOrCreate(elem);
     perf_.pseudoResolves++;
     auto pseudoStyle = cascade_.resolvePseudo(*adapter, which, elem->computedStyle());
     resolveColorSchemeValues(pseudoStyle);

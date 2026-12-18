@@ -11,7 +11,7 @@
 #include "dom/document_internal.h"
 #include "dom/css_transitions.h"
 #include "dom/web_animations.h"
-#include "layout/element_ref_adapter.h"
+#include "dom/element_ref_adapter.h"
 #include "css/parser.h"
 #include "css/color.h"
 #include <algorithm>
@@ -461,7 +461,7 @@ void Document::resolveStyles() {
     // inherit of a non-inherited property), the scoped restyle below can no
     // longer prove a clean subtree, for this document, for good.
     if (cascade_.usesForcedInherit()) forcedInherit_ = true;
-    layout::ElementRefAdapter::clearCache();
+    ElementRefAdapter::clearCache();
     restyled_.clear();
     pseudoRestyled_.clear();
     // A new sheet can change what matches anywhere, so it is a selector-level
@@ -480,7 +480,7 @@ void Document::resolveStyles() {
                               std::chrono::steady_clock::now() - genT0).count();
     restyled_.clear();
     pseudoRestyled_.clear();
-    layout::ElementRefAdapter::clearCache();
+    ElementRefAdapter::clearCache();
     perf_.styleMs += std::chrono::duration<double, std::milli>(
                          std::chrono::steady_clock::now() - styleT0).count();
 }
@@ -620,7 +620,7 @@ void Document::resolveStylesRecursive(Element* elem,
 
     if (needsResolve) {
         perf_.elementsStyled++;
-        auto* adapter = layout::ElementRefAdapter::getOrCreate(elem);
+        auto* adapter = ElementRefAdapter::getOrCreate(elem);
 
         // Inline style: StyleProxy is the sole source (Element::setAttribute
         // routes "style" attribute writes into it too, see element.cpp), so

@@ -4,7 +4,7 @@
 #include "dom/element.h"
 #include "dom/document.h"
 #include "dom/text_node.h"
-#include "layout/element_ref_adapter.h"
+#include "dom/element_ref_adapter.h"
 #include "css/selector.h"
 
 #include <cctype>
@@ -46,11 +46,11 @@ std::vector<Element*> Element::querySelectorAll(const std::string& selector) {
     const auto& parsed = cachedParseSelectorList(selector);
     if (!parsed.valid) return result;
     const auto& selectors = parsed.list;
-    layout::ElementRefAdapter::ScopingRootGuard scope(this, selector);  // :scope is this element
+    ElementRefAdapter::ScopingRootGuard scope(this, selector);  // :scope is this element
 
     std::function<void(Element*)> search = [&](Element* elem) {
         for (auto* child : elem->children()) {
-            auto* adapter = layout::ElementRefAdapter::getOrCreate(child);
+            auto* adapter = ElementRefAdapter::getOrCreate(child);
             for (auto& sel : selectors) {
                 if (sel.matches(*adapter)) {
                     result.push_back(child);
@@ -61,7 +61,7 @@ std::vector<Element*> Element::querySelectorAll(const std::string& selector) {
         }
     };
     search(this);
-    layout::ElementRefAdapter::clearCache();
+    ElementRefAdapter::clearCache();
     return result;
 }
 
@@ -69,14 +69,14 @@ Element* Element::querySelector(const std::string& selector) {
     const auto& parsed = cachedParseSelectorList(selector);
     if (!parsed.valid) return nullptr;
     const auto& selectors = parsed.list;
-    layout::ElementRefAdapter::ScopingRootGuard scope(this, selector);  // :scope is this element
+    ElementRefAdapter::ScopingRootGuard scope(this, selector);  // :scope is this element
 
     std::function<Element*(Element*)> search = [&](Element* elem) -> Element* {
         for (auto* child : elem->children()) {
-            auto* adapter = layout::ElementRefAdapter::getOrCreate(child);
+            auto* adapter = ElementRefAdapter::getOrCreate(child);
             for (auto& sel : selectors) {
                 if (sel.matches(*adapter)) {
-                    layout::ElementRefAdapter::clearCache();
+                    ElementRefAdapter::clearCache();
                     return child;
                 }
             }
@@ -86,7 +86,7 @@ Element* Element::querySelector(const std::string& selector) {
         return nullptr;
     };
     auto* result = search(this);
-    layout::ElementRefAdapter::clearCache();
+    ElementRefAdapter::clearCache();
     return result;
 }
 
@@ -97,13 +97,13 @@ void Element::querySelectorAllUnder(Node* root, const std::string& selector,
     if (!parsed.valid) return;
     const auto& selectors = parsed.list;
     // A shadow root or fragment is not an element, so no element is :scope.
-    layout::ElementRefAdapter::ScopingRootGuard scope(nullptr, selector);
+    ElementRefAdapter::ScopingRootGuard scope(nullptr, selector);
 
     std::function<bool(Node*)> search = [&](Node* parent) -> bool {
         for (auto* node : parent->childNodes()) {
             if (node->nodeType() != NodeType::Element) continue;
             auto* child = static_cast<Element*>(node);
-            auto* adapter = layout::ElementRefAdapter::getOrCreate(child);
+            auto* adapter = ElementRefAdapter::getOrCreate(child);
             for (auto& sel : selectors) {
                 if (sel.matches(*adapter)) {
                     out.push_back(child);
@@ -116,7 +116,7 @@ void Element::querySelectorAllUnder(Node* root, const std::string& selector,
         return false;
     };
     search(root);
-    layout::ElementRefAdapter::clearCache();
+    ElementRefAdapter::clearCache();
 }
 
 bool Element::matches(const std::string& selector) const {
@@ -127,8 +127,8 @@ bool Element::matchesScoped(const std::string& selector, const Element* scopingR
     const auto& parsed = cachedParseSelectorList(selector);
     if (!parsed.valid) return false;
     const auto& selectors = parsed.list;
-    layout::ElementRefAdapter::ScopingRootGuard scope(const_cast<Element*>(scopingRoot), selector);
-    auto* adapter = layout::ElementRefAdapter::getOrCreate(const_cast<Element*>(this));
+    ElementRefAdapter::ScopingRootGuard scope(const_cast<Element*>(scopingRoot), selector);
+    auto* adapter = ElementRefAdapter::getOrCreate(const_cast<Element*>(this));
     bool matched = false;
     for (auto& sel : selectors) {
         if (sel.matches(*adapter)) {
@@ -136,7 +136,7 @@ bool Element::matchesScoped(const std::string& selector, const Element* scopingR
             break;
         }
     }
-    layout::ElementRefAdapter::clearCache();
+    ElementRefAdapter::clearCache();
     return matched;
 }
 

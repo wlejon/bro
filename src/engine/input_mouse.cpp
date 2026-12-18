@@ -20,6 +20,8 @@
 #include "layout/el_input.h"
 #include "layout/el_textarea.h"
 #include "layout/el_select.h"
+#include "layout/el_terminal.h"
+#include "layout/el_remote_view.h"
 #include "layout/layout_node_adapter.h"
 #include "layout/selection_geometry.h"
 #include "layout/skia_text_metrics.h"

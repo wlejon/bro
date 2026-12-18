@@ -490,7 +490,8 @@ void focusNewControl(
         // windowed mode. IME preedit rendering inside contenteditable is
         // not wired (form controls only).
         safeStartTextInput(ctx.window);
-    } else if (target && clickFocusTarget(target) && clickFocusTarget(target)->terminalControl()) {
+    } else if (target && clickFocusTarget(target) &&
+               clickFocusTarget(target)->controlKind() == dom::ControlKind::Terminal) {
         // A press anywhere in a <terminal> focuses it, and it takes typing
         // and IME composition (engine/input_terminal.cpp).
         safeStartTextInput(ctx.window);

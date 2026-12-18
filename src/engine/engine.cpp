@@ -6,6 +6,7 @@
 #include "engine/inspector_highlight.h"
 #include "engine/key_mapping.h"
 #include "layout/box.h"
+#include "layout/el_video.h"
 #include "layout/layout_node_adapter.h"
 #include "layout/pseudo_style.h"
 #include "layout/top_layer_hit.h"

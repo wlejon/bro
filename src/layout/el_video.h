@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dom/replaced_control.h"
 #include "layout/box.h"
 #include "render/renderer.h"
 
@@ -16,10 +17,16 @@ namespace bro::layout {
 // renders its current decoded frame into the element's content box on
 // each draw. Attribute handling (src, autoplay, loop, muted, controls)
 // is triggered by the JS binding via load(), play(), pause(), seek().
-class ElVideo {
+class ElVideo : public dom::ReplacedControl {
 public:
     explicit ElVideo(render::Renderer* renderer);
-    ~ElVideo();
+    ~ElVideo() override;
+
+    dom::ControlKind kind() const override { return dom::ControlKind::Video; }
+    void intrinsicSize(float& w, float& h, float /*maxWidth*/) override {
+        getContentSize(w, h);
+    }
+    void onSrcAttributeChanged(const std::string& val) override { load(val); }
 
     /// `objectFit` is the CSS object-fit keyword: "fill" (default, stretch),
     /// "contain", "cover", "none" or "scale-down".

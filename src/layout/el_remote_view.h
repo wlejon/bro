@@ -11,6 +11,7 @@
 // thread), which reads two atomics.
 
 #include <atomic>
+#include "dom/replaced_control.h"
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -19,10 +20,15 @@ namespace bro::dom { class Element; }
 
 namespace bro::layout {
 
-class ElRemoteView {
+class ElRemoteView : public dom::ReplacedControl {
 public:
     ElRemoteView();
-    ~ElRemoteView();
+    ~ElRemoteView() override;
+
+    dom::ControlKind kind() const override { return dom::ControlKind::RemoteView; }
+    void intrinsicSize(float& w, float& h, float /*maxWidth*/) override {
+        getContentSize(w, h);
+    }
     ElRemoteView(const ElRemoteView&) = delete;
     ElRemoteView& operator=(const ElRemoteView&) = delete;
 

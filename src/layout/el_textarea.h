@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dom/replaced_control.h"
 #include "layout/box.h"
 #include "layout/control_text.h"
 #include "layout/key_handle_result.h"
@@ -14,9 +15,14 @@ namespace bro::dom { class Element; }
 namespace bro::layout {
 
 // Standalone textarea control renderer.
-class ElTextarea {
+class ElTextarea : public dom::ReplacedControl {
 public:
     explicit ElTextarea(render::Renderer* renderer);
+
+    dom::ControlKind kind() const override { return dom::ControlKind::Textarea; }
+    void intrinsicSize(float& w, float& h, float /*maxWidth*/) override {
+        getContentSize(w, h);
+    }
 
     // docOffsetX/Y: the draw pass's document→surface translation, used to land
     // lastDrawPos() in the pass's surface space — see ElInput::draw.
@@ -106,8 +112,8 @@ public:
     void shownScale_(const DrawPos& box, float& sx, float& sy) const;
 
     float scrollY() const { return scrollY_; }
-    void setScrollY(float y);
-    float contentScrollHeight() const;
+    void setScrollY(float y) override;
+    float contentScrollHeight() const override;
     void ensureCaretVisible();
 
     // Caret rectangle in the draw pass's surface space, computed live against

@@ -79,13 +79,21 @@ ScrollLayerVeto scanScrollLayerContent(dom::Element* root) {
             int z = 0;
             if (!getZIndex(s, z) && z < 0) { found = ScrollLayerVeto::Positioned; return; }
         }
+        const dom::ControlKind kind = e->controlKind();
         if (e->canvasScene() || e->webglContext() || e->kernelCanvas() || e->sceneGraph() || e->iframeDoc() ||
-            e->terminalControl() || e->remoteViewControl()) {
+            kind == dom::ControlKind::Terminal || kind == dom::ControlKind::RemoteView) {
             found = ScrollLayerVeto::LayerContent;
             return;
         }
-        if (e->inputControl() || e->textareaControl() || e->selectControl()) { found = ScrollLayerVeto::Control; return; }
-        if (e->videoControl()) { found = ScrollLayerVeto::Video; return; }
+        if (kind == dom::ControlKind::Input || kind == dom::ControlKind::Textarea ||
+            kind == dom::ControlKind::Select) {
+            found = ScrollLayerVeto::Control;
+            return;
+        }
+        if (kind == dom::ControlKind::Video) {
+            found = ScrollLayerVeto::Video;
+            return;
+        }
         e->forEachComposedChild([&](dom::Element* c) { visit(c); });
     };
     root->forEachComposedChild([&](dom::Element* c) { visit(c); });
