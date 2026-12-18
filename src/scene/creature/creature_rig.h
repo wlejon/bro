@@ -146,7 +146,7 @@ private:
     void stepFeet(float dt);
     /// How high (m) gait `g`, each foot down `duty` of its cycle, stepped `rate` times a second, carries its body now.
     // (`at`: where in its cycle that gait is, its own phase offset on the clock.)
-    float gaitBob(const GaitDef& g, float duty, float rate, float at, float* pitch = nullptr) const;
+    float gaitBob(const GaitDef& g, float duty, float rate, float at, float* pitch = nullptr, float* nod = nullptr) const;
     /// Its weight's middle, model space: over its feet as their shares of its weight have it, at the height of its hips and shoulders.
     Vec3 trunkMiddle() const;
     /// The share of its weight foot `leg` bears (CreatureDef::foreLoad); its feet's shares sum to 1.
@@ -176,7 +176,7 @@ private:
 
     // Where it is and how it goes.
     float x_ = 0, z_ = 0, high_ = 0, yaw_ = 0, speed_ = 0;
-    float pitch_ = 0, groundRoll_ = 0, bob_ = 0, gaitPitch_ = 0;
+    float pitch_ = 0, groundRoll_ = 0, bob_ = 0, gaitPitch_ = 0, gaitNod_ = 0;
     float lean_ = 0, leanRate_ = 0;  // more pitch, toward the end whose standing feet were past reach; how fast it leans
     float bank_ = 0;  // roll into a turn, as its speed and turn swing it out
     // Per gait, how far on the cycle its phases are shifted: set as its feet take up that gait's

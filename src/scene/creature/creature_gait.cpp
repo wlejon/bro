@@ -356,18 +356,20 @@ void CreatureRig::stepFeet(float dt) {
     // (Never slower than its feet's swings let its cycle go: a running gait's rise and fall grows as
     // its cycle slows, and one reckoned at a crawl's cycle dropped a slowing horse 13 cm.)
     const float paceRate = speed_ > 0.08f ? std::max(stillRate, speed_ / len) : rate;
-    float pa = 0.0f, pb = 0.0f;
-    const float ba = gaitBob(a, dutyA, paceRate, round_ + gaitOff_[gaitLo_], &pa);
-    const float bb = gaitBob(b, dutyB, paceRate, round_ + gaitOff_[gaitHi_], &pb);
+    float pa = 0.0f, pb = 0.0f, na = 0.0f, nb = 0.0f;
+    const float ba = gaitBob(a, dutyA, paceRate, round_ + gaitOff_[gaitLo_], &pa, &na);
+    const float bb = gaitBob(b, dutyB, paceRate, round_ + gaitOff_[gaitHi_], &pb, &nb);
     // (Taken from the nearer gait over the most of its blend, crossing over in its middle third:
     // a mix of two rises and falls is neither's fall, and floats it in its flights.)
     const float Kb = smooth(1.0f / 3.0f, 2.0f / 3.0f, K);
     bob_ = std::min(1.0f, speed_) * mix(ba, bb, Kb);
     gaitPitch_ = std::min(1.0f, speed_) * mix(pa, pb, Kb);
+    gaitNod_ = std::min(1.0f, speed_) * mix(na, nb, Kb);
 }
 
-float CreatureRig::gaitBob(const GaitDef& g, float duty, float rate, float at, float* pitch) const {
+float CreatureRig::gaitBob(const GaitDef& g, float duty, float rate, float at, float* pitch, float* nod) const {
     if (pitch) *pitch = 0.0f;
+    if (nod) *nod = 0.0f;
     const float cyc = at - std::floor(at);
     // Walking, it vaults over its legs, `bob` up and down twice a cycle.
     // Running (a foot down 50% of the time or less, wholly), its height is what
@@ -419,6 +421,9 @@ float CreatureRig::gaitBob(const GaitDef& g, float duty, float rate, float at, f
         walk = 0.5f * (hind + fore);
         // (Nose down is +: its hips up over its withers tips its nose down.)
         if (pitch && ends) *pitch = (1.0f - run) * (hind - fore) / (hi - lo);
+        // (Its head nods down as its withers sink, between its fores' strides, and up as they
+        // rise over a fore: 1 at the lowest, -1 at the highest.)
+        if (nod && ends && g.bob > 1e-5f) *nod = -(1.0f - run) * fore / g.bob;
     }
     if (run <= 0.0f || rate < 0.3f || g.phases.size() < feet_.size()) return walk;
     // Exactly, not sampled, so its fall is free right up to a foot's touching down: each foot's

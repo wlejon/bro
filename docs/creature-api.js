@@ -184,6 +184,7 @@
  * @property {number} [dip=0.05] - m at most its body is let down for standing feet past reach.
  * @property {number} [pitchGyration=0] - running, its trunk's radius of gyration as a share of the span of its feet: each foot's push pitches it about its middle by how far ahead or behind it stands (its fores lift its nose, its hinds its hips), turning on steadily in its flight. 0: its pushes do not pitch it.
  * @property {number} [headSteady=0] - how much of its gait's pitch (`gaitPitch`) its neck takes back, shared among its look's bones as its gaze is: its head carried level and steady over its withers as its trunk pitches.
+ * @property {number} [headNod=0] - walking, how far (radians) its neck nods down, shared among its look's bones, as its withers sink between its fores' strides, and as far up as they rise over a fore: twice a stride, fading out as it breaks into a run.
  * @property {number} [foreLoad=0.5] - the share of its weight its feet ahead of their middle bear between them (a horse's 0.58): running, they push the harder for it, and it pitches about its weight's middle, that much forward.
  * @property {number} [farDistance=90] - m from the camera past which, standing still, it is posed every `farEvery` steps.
  * @property {number} [farEvery=4]
