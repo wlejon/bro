@@ -4,6 +4,7 @@
 // seat and no KMS). Starting it, polling it each frame, and keeping the
 // shell's window frames (window_frames.h) on the windows it reports.
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/engine_drm.h"
 #include "platform/window.h"
 #include "compositor/wayland_compositor.h"
@@ -19,7 +20,7 @@
 
 namespace bro::engine {
 
-bool Engine::startShellCompositor(uint32_t width, uint32_t height, const std::string& socketName, bool xwayland) {
+bool Engine::Impl::startShellCompositor(uint32_t width, uint32_t height, const std::string& socketName, bool xwayland) {
     if (!drmCtx_) drmCtx_ = std::make_unique<DrmPlatformContext>();
     compositor::CompositorConfig cfg;
     cfg.headless = true;
@@ -80,14 +81,14 @@ bool Engine::startShellCompositor(uint32_t width, uint32_t height, const std::st
 }
 
 std::string Engine::shellCompositorSocket() const {
-    if (drmCtx_ && drmCtx_->compositor && drmCtx_->compositor->isRunning())
-        return drmCtx_->compositor->socketName();
+    if (impl_->drmCtx_ && impl_->drmCtx_->compositor && impl_->drmCtx_->compositor->isRunning())
+        return impl_->drmCtx_->compositor->socketName();
     return {};
 }
 
 // The compositor's client events, then the frames brought up to date with
 // the stack they left. True when anything happened.
-bool Engine::pollShellCompositor() {
+bool Engine::Impl::pollShellCompositor() {
     if (!drmCtx_ || !drmCtx_->compositor) return false;
     const bool events = drmCtx_->compositor->pollEvents();
     finishShellDrags();
@@ -99,7 +100,7 @@ bool Engine::pollShellCompositor() {
 // takes the pointer's drag from here, and routeShellDragPointer splits the
 // pointer between it (over a client) and the page's own drag (over the
 // shell) until it ends.
-bool Engine::startShellDrag(const platform::DragSource& drag) {
+bool Engine::Impl::startShellDrag(const platform::DragSource& drag) {
     if (!drmCtx_ || !drmCtx_->compositor || !drmCtx_->compositor->isRunning()) return false;
     const uint32_t actions = (drag.allowCopy ? 1u : 0u) | (drag.allowMove ? 2u : 0u);
     const uint64_t id = drmCtx_->compositor->startHostDrag(drag.data, actions ? actions : 1u);
@@ -118,7 +119,7 @@ bool Engine::startShellDrag(const platform::DragSource& drag) {
 // A shell drag the compositor reports over: dropped on a client, the page
 // hears dragend with what that client did; released over the shell, the
 // page's drop already ran (routeShellDragPointer).
-void Engine::finishShellDrags() {
+void Engine::Impl::finishShellDrags() {
     if (!drmCtx_ || !drmCtx_->compositor) return;
     auto& ctx = *drmCtx_;
     for (const auto& end : ctx.compositor->takeHostDragEnds()) {
@@ -127,14 +128,14 @@ void Engine::finishShellDrags() {
         ctx.shellDragOverClient = false;
         ctx.shellDragIcon.clear();
         uiDirty_ = true;  // the label goes
-        handleOwnDragEnd(end.action == 2 ? "move" : end.action == 1 ? "copy" : "none");
+        engine_.handleOwnDragEnd(end.action == 2 ? "move" : end.action == 1 ? "copy" : "none");
     }
 }
 
-void Engine::syncShellWindowFrames() {
+void Engine::Impl::syncShellWindowFrames() {
     if (!drmCtx_ || !drmCtx_->compositor) return;
     std::vector<FrameWindow> stack;
-    if (isShellApp()) {
+    if (engine_.isShellApp()) {
         for (const auto& w : drmCtx_->compositor->stack()) {
             FrameWindow f;
             f.id = w.id;
@@ -164,7 +165,7 @@ void Engine::syncShellWindowFrames() {
     // Window motion runs on the wall clock (the desktop's, not the app's
     // scalable one), virtual time in headless so tests can step it.
     const double nowMs = displayMode_ == DisplayMode::Headless ? clock_.virtualNow() : util::currentTimeMs();
-    drmCtx_->frames.sync(isShellApp() ? document_.get() : nullptr, std::move(stack), nowMs);
+    drmCtx_->frames.sync(engine_.isShellApp() ? document_.get() : nullptr, std::move(stack), nowMs);
     if (restacked) markAppBaseDirty();
 }
 
@@ -179,24 +180,24 @@ bool Engine::injectHostPointer(const std::string& type, float x, float y, int bu
     else return false;
     ev.x = x;
     ev.y = y;
-    ev.dx = x - lastMouseX_;
-    ev.dy = y - lastMouseY_;
+    ev.dx = x - impl_->lastMouseX_;
+    ev.dy = y - impl_->lastMouseY_;
     ev.button = button > 0 ? button : 1;
     ev.wheelDy = wheelDy;
     // Seen by the shell: whether routing left it for the document.
     noteUserActivity();
-    lastMouseX_ = x;
-    lastMouseY_ = y;
-    cursorVisible_ = true;  // the cursor is the composite's (its own frame key), not the UI's
-    if (routeDrmPointer(ev)) {
-        pollShellCompositor();
+    impl_->lastMouseX_ = x;
+    impl_->lastMouseY_ = y;
+    impl_->cursorVisible_ = true;  // the cursor is the composite's (its own frame key), not the UI's
+    if (impl_->routeDrmPointer(ev)) {
+        impl_->pollShellCompositor();
         return false;
     }
-    deliverDrmInputToShell(ev);
-    pollShellCompositor();
+    impl_->deliverDrmInputToShell(ev);
+    impl_->pollShellCompositor();
     return true;
 #else
-    if (type == "move") handleMouseMove(x, y, x - lastMouseX_, y - lastMouseY_);
+    if (type == "move") handleMouseMove(x, y, x - impl_->lastMouseX_, y - impl_->lastMouseY_);
     else if (type == "down") handleMouseDown(x, y, button > 0 ? button : 1);
     else if (type == "up") handleMouseUp(x, y, button > 0 ? button : 1);
     else if (type == "wheel") handleWheel(x, y, 0.0f, wheelDy);

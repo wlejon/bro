@@ -1,4 +1,7 @@
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
+#include "scene/scene_graph.h"
+#include "render/skia_gpu.h"
 #include "engine/audio_timeline.h"  // ~Engine destroys audioTimeline_
 #include "engine/audio_emitter_manager.h"  // ~Engine destroys worldAudio_
 #include "engine/control.h"
@@ -71,25 +74,25 @@ namespace bro::engine {
 
 void Engine::stopBackgroundServices() {
     hostRuntimeBridge().terminateAllWorkers();
-    auto hooks = std::move(backgroundStopHooks_);
-    backgroundStopHooks_.clear();
+    auto hooks = std::move(impl_->backgroundStopHooks_);
+    impl_->backgroundStopHooks_.clear();
     for (auto& hook : hooks) hook();
 }
 
 void Engine::shutdown() {
-    if (shutdownDone_) return;
+    if (impl_->shutdownDone_) return;
     // The page goes as a closed tab does: `pagehide` first, while everything
     // its handlers reach still runs (a recording saved, a session kept).
     // A server has no page to hide; its units' harvests are written all the
     // same, while its realm runs.
-    if (displayMode_ != DisplayMode::Server) firePageHide();
-    else writeAotHarvests();
-    shutdownDone_ = true;
+    if (impl_->displayMode_ != DisplayMode::Server) impl_->firePageHide();
+    else impl_->writeAotHarvests();
+    impl_->shutdownDone_ = true;
     hostRuntimeBridge().flushHostStorage();
-    if (displayMode_ == DisplayMode::Windowed && window_ && !window_->isHidden()) {
-        keepWindowPlacement();
-        window_->hide();
-        window_->sync();
+    if (impl_->displayMode_ == DisplayMode::Windowed && impl_->window_ && !impl_->window_->isHidden()) {
+        impl_->keepWindowPlacement();
+        impl_->window_->hide();
+        impl_->window_->sync();
     }
     // Terminal sessions parked for a next page that will not come (the
     // pagehide just fired may have parked some) end now, as their elements'
@@ -100,26 +103,46 @@ void Engine::shutdown() {
 
     // Sibling async registries first: they join work threads that may still
     // be driving brotensor and hold rooted JS callbacks.
-    for (auto& hook : shutdownHooks_) hook();
-    shutdownHooks_.clear();
-    framePumps_.clear();
+    for (auto& hook : impl_->shutdownHooks_) hook();
+    impl_->shutdownHooks_.clear();
+    impl_->framePumps_.clear();
 
     // No JS compile may still be running on bronze's compile pool while the
     // engine tears down: queued ones are dropped, running ones finish.
     hostRuntimeBridge().stopBackgroundCompiles();
 
-    if (framePresenter_) framePresenter_->postShutdown();
-    if (rasterThread_.joinable()) rasterThread_.join();
+    if (impl_->framePresenter_) impl_->framePresenter_->postShutdown();
+    if (impl_->rasterThread_.joinable()) impl_->rasterThread_.join();
 
-    if (gameInput_) gameInput_->closeAllGamepads();
-    if (windowHosts_) windowHosts_->destroyAll();
-    removeModalEventWatch();
-    if (a11yBridge_) a11yBridge_->shutdown();
+    if (impl_->gameInput_) impl_->gameInput_->closeAllGamepads();
+    if (impl_->windowHosts_) impl_->windowHosts_->destroyAll();
+    impl_->removeModalEventWatch();
+    if (impl_->a11yBridge_) impl_->a11yBridge_->shutdown();
 }
 
-Engine::~Engine() { teardown(); }
+Engine::Impl::Impl(Engine& engine, const EngineConfig& config)
+    : engine_(engine)
+    , graphicsConfig_(config.graphics)
+    , inputConfig_(config.input)
+    , displayMode_(config.displayMode)
+    , desktopShell_(config.desktopShell)
+    , viewportWidth_(config.graphics.width)
+    , viewportHeight_(config.graphics.height)
+    , layerScrollAbsorber_(&engine)
+    , viewportScrollbar_(config.viewportScrollbar)
+    , elementScrollbar_(config.elementScrollbar)
+    , uiFrameIntervalMs_(config.graphics.maxFrameIntervalMs) {}
 
-void Engine::teardown() {
+Engine::Impl::~Impl() = default;
+
+Engine::~Engine() {
+    if (impl_) {
+        impl_->teardown();
+        impl_.reset();
+    }
+}
+
+void Engine::Impl::teardown() {
     // Headless (and an engine embedded without run()) ends here: the page's
     // pagehide before anything it could reach is stopped.
     if (!shutdownDone_) {
@@ -136,7 +159,7 @@ void Engine::teardown() {
     brocompositor::api::setWindowIconSource({});
     hostRuntimeBridge().stopScriptPumpWatchdog();
     stopHangWatchdog();
-    removePagePump();
+    engine_.removePagePump();
     scene::SceneRenderer::waitForBuiltinShaders();
     render::waitForSystemFontMgr();
     render::flushKernelCache();
@@ -151,14 +174,14 @@ void Engine::teardown() {
     // it: the compile is waited out before anything it read goes away.
     hostRuntimeBridge().discardAppScriptCompile();
 
-    shutdown();
+    engine_.shutdown();
 
     // Join dedicated JS Workers, audio inference, and background pack services
     // BEFORE shutting down bro.tensor so no worker or neural-audio model uses
     // tensor/CUDA resources after teardown.
     hostRuntimeBridge().terminateAllWorkers();
     if (audioInference_) audioInference_->shutdown();
-    stopBackgroundServices();
+    engine_.stopBackgroundServices();
     hostRuntimeBridge().releaseDynamicsWorlds();
 
     brotensor::shutdown();
@@ -220,7 +243,7 @@ void Engine::teardown() {
     audioEngine_.reset();
     renderer_.reset();
 
-    unloadAppModules();
+    engine_.unloadAppModules();
     hostRuntimeBridge().hostCollectGarbage();
 
     // Skia's context goes once nothing draws with it or holds one of its
@@ -240,7 +263,7 @@ void Engine::teardown() {
     vulkanContext_.reset();
 }
 
-void Engine::tickAccessibility() {
+void Engine::Impl::tickAccessibility() {
     if (a11yBridge_) a11yBridge_->tick(util::currentTimeMs());
 }
 
@@ -252,30 +275,30 @@ void Engine::handleResize(int w, int h) {
     constexpr int kMaxViewportSide = 16384;
     w = std::clamp(w, 1, kMaxViewportSide);
     h = std::clamp(h, 1, kMaxViewportSide);
-    viewportWidth_ = w;
-    viewportHeight_ = h;
-    updateDeviceScale();
-    applyMediaResolution();
-    uiDirty_ = true;
-    hasRenderedOnce_ = false;
-    drawTraversal_->setViewport(contentWidth(), contentHeight(), 0);
-    systemPanels_->resize(w, h);
+    impl_->viewportWidth_ = w;
+    impl_->viewportHeight_ = h;
+    impl_->updateDeviceScale();
+    impl_->applyMediaResolution();
+    impl_->uiDirty_ = true;
+    impl_->hasRenderedOnce_ = false;
+    impl_->drawTraversal_->setViewport(contentWidth(), contentHeight(), 0);
+    impl_->systemPanels_->resize(w, h);
 
     int cw = contentWidth();
     int ch = contentHeight();
-    if (document_) {
-        if (document_->isStructureDirty())
-            ensureReplacedElements(document_->documentElement());
-        document_->setMediaViewport(static_cast<float>(cw), static_cast<float>(ch));
-        layout::ElementRefAdapter::setHoveredElement(hoveredElement_.get());
-        document_->resolveStyles();
-        document_->performLayout(static_cast<float>(cw), static_cast<float>(ch), *textMetrics_);
-        updateDocumentHeight();
-        if (a11yBridge_) a11yBridge_->markStale();
-        float maxScroll = std::max(0.0f, documentHeight_ - static_cast<float>(ch));
-        setViewportScrollY(std::clamp(scrollY_, 0.0f, maxScroll));
+    if (impl_->document_) {
+        if (impl_->document_->isStructureDirty())
+            impl_->ensureReplacedElements(impl_->document_->documentElement());
+        impl_->document_->setMediaViewport(static_cast<float>(cw), static_cast<float>(ch));
+        layout::ElementRefAdapter::setHoveredElement(impl_->hoveredElement_.get());
+        impl_->document_->resolveStyles();
+        impl_->document_->performLayout(static_cast<float>(cw), static_cast<float>(ch), *impl_->textMetrics_);
+        impl_->updateDocumentHeight();
+        if (impl_->a11yBridge_) impl_->a11yBridge_->markStale();
+        float maxScroll = std::max(0.0f, impl_->documentHeight_ - static_cast<float>(ch));
+        impl_->setViewportScrollY(std::clamp(impl_->scrollY_, 0.0f, maxScroll));
 
-        for (auto* el : document_->querySelectorAll("canvas")) {
+        for (auto* el : impl_->document_->querySelectorAll("canvas")) {
             if (!el) continue;
             if (el->hasAttribute("width") || el->hasAttribute("height"))
                 continue;
@@ -286,34 +309,34 @@ void Engine::handleResize(int w, int h) {
             cs->reset();
         }
 
-        for (auto& sg : sceneGraphs_) {
-            if (sg.graph) sg.graph->setDeviceScale(deviceScale_.render);
+        for (auto& sg : impl_->sceneGraphs_) {
+            if (sg.graph) sg.graph->setDeviceScale(impl_->deviceScale_.render);
         }
 
         dom::Event resizeEvt("resize", /*bubbles=*/false, /*cancelable=*/false);
         resizeEvt.setIsTrusted(true);
-        dom::dispatchWindowEvent(document_.get(), resizeEvt);
+        dom::dispatchWindowEvent(impl_->document_.get(), resizeEvt);
     }
 
     deliverMediaQueryChangesAllRealms();
 }
 
 void Engine::handleDisplayScaleChanged() {
-    if (displayMode_ != DisplayMode::Windowed || !window_) return;
-    const int oldW = deviceScale_.drawableW, oldH = deviceScale_.drawableH;
+    if (impl_->displayMode_ != DisplayMode::Windowed || !impl_->window_) return;
+    const int oldW = impl_->deviceScale_.drawableW, oldH = impl_->deviceScale_.drawableH;
     // A new scale re-rasterizes everything at it and tells the realms: the
     // resize path does both (resize event, matchMedia change listeners).
-    if (updateDeviceScale()) {
+    if (impl_->updateDeviceScale()) {
         LOG_INFO("Device scale now %.2f (devicePixelRatio %.2f), drawable %dx%d",
-                 deviceScale_.render, deviceScale_.ratio,
-                 deviceScale_.drawableW, deviceScale_.drawableH);
-        handleResize(viewportWidth_, viewportHeight_);
-    } else if (deviceScale_.drawableW != oldW || deviceScale_.drawableH != oldH) {
-        uiDirty_ = true;
+                 impl_->deviceScale_.render, impl_->deviceScale_.ratio,
+                 impl_->deviceScale_.drawableW, impl_->deviceScale_.drawableH);
+        handleResize(impl_->viewportWidth_, impl_->viewportHeight_);
+    } else if (impl_->deviceScale_.drawableW != oldW || impl_->deviceScale_.drawableH != oldH) {
+        impl_->uiDirty_ = true;
     }
 }
 
-bool Engine::updateDeviceScale() {
+bool Engine::Impl::updateDeviceScale() {
     const DeviceScale prev = deviceScale_;
     if (displayMode_ == DisplayMode::Windowed && window_) {
         deviceScale_.render = window_->getPixelDensity();
@@ -332,11 +355,11 @@ bool Engine::updateDeviceScale() {
 }
 
 void Engine::setDeviceScaleFactor(float scale) {
-    deviceScale_.configured = std::clamp(scale, 0.25f, 8.0f);
-    if (updateDeviceScale()) handleResize(viewportWidth_, viewportHeight_);
+    impl_->deviceScale_.configured = std::clamp(scale, 0.25f, 8.0f);
+    if (impl_->updateDeviceScale()) handleResize(impl_->viewportWidth_, impl_->viewportHeight_);
 }
 
-void Engine::applyMediaResolution() {
+void Engine::Impl::applyMediaResolution() {
     const float dppx = deviceScale_.ratio;
     if (document_) document_->setMediaResolution(dppx);
     for (auto& doc : iframes_->docs()) {
@@ -352,8 +375,8 @@ void Engine::applyMediaResolution() {
 }
 
 std::string Engine::effectiveColorScheme() const {
-    if (settings_) {
-        const std::string& pref = settings_->appearance().colorScheme;
+    if (impl_->settings_) {
+        const std::string& pref = impl_->settings_->appearance().colorScheme;
         if (pref == "light" || pref == "dark") return pref;
     }
     return platform::systemInfo().theme() == platform::SystemTheme::Dark ? "dark" : "light";
@@ -361,38 +384,38 @@ std::string Engine::effectiveColorScheme() const {
 
 void Engine::applyColorScheme() {
     const std::string scheme = effectiveColorScheme();
-    if (document_) document_->setMediaColorScheme(scheme);
-    for (auto& doc : iframes_->docs()) {
+    if (impl_->document_) impl_->document_->setMediaColorScheme(scheme);
+    for (auto& doc : impl_->iframes_->docs()) {
         if (doc && doc->document) doc->document->setMediaColorScheme(scheme);
     }
-    for (auto& doc : systemPanels_->docs()) {
+    for (auto& doc : impl_->systemPanels_->docs()) {
         if (doc.document) doc.document->setMediaColorScheme(scheme);
     }
-    for (auto& host : windowHosts_->all()) {
+    for (auto& host : impl_->windowHosts_->all()) {
         if (host && host->document) host->document->setMediaColorScheme(scheme);
     }
 }
 
 void Engine::applyVideoSettings() {
-    if (!settings_) return;
-    render::PictureAdjust picture = buildPicture(*settings_, videoOutputPolicy_);
-    picture.dotSize *= std::max(deviceScale_.ratio, 1.0f);   // CSS px onto the drawable
-    if (vulkanPresenter_) vulkanPresenter_->setPicture(picture);
-    if (windowHosts_)
-        for (auto& host : windowHosts_->all())
+    if (!impl_->settings_) return;
+    render::PictureAdjust picture = buildPicture(*impl_->settings_, impl_->videoOutputPolicy_);
+    picture.dotSize *= std::max(impl_->deviceScale_.ratio, 1.0f);   // CSS px onto the drawable
+    if (impl_->vulkanPresenter_) impl_->vulkanPresenter_->setPicture(picture);
+    if (impl_->windowHosts_)
+        for (auto& host : impl_->windowHosts_->all())
             if (host && host->presenter) host->presenter->setPicture(picture);
-    scene::QualityOverride quality = buildQualityOverride(*settings_, videoOutputPolicy_);
-    if (powerSaver_) quality = applyPowerSaver(*settings_, quality);
+    scene::QualityOverride quality = buildQualityOverride(*impl_->settings_, impl_->videoOutputPolicy_);
+    if (impl_->powerSaver_) quality = applyPowerSaver(*impl_->settings_, quality);
     scene::setQualityOverride(quality);
-    unfocusedFps_ = backgroundFps(*settings_);
-    powerSaverFps_ = powerSaver_ ? powerSaverFps(*settings_) : 0.0;
+    impl_->unfocusedFps_ = backgroundFps(*impl_->settings_);
+    impl_->powerSaverFps_ = impl_->powerSaver_ ? powerSaverFps(*impl_->settings_) : 0.0;
     // Reduced motion is part of what every document is told.
     applyViewerPrefs();
 }
 
 // The 3D camera's motion for the presenters' motion comfort (vignette and
 // centre mark, PictureAdjust), once per frame on the engine's clock.
-void Engine::updatePresentComfort() {
+void Engine::Impl::updatePresentComfort() {
     const double now = clock_.now();
     if (comfortLastMs_ >= 0.0 && now <= comfortLastMs_) return;   // the same frame
     // (All the time since the last present: a still spell eases it out fully.)
@@ -407,10 +430,10 @@ void Engine::updatePresentComfort() {
             if (host && host->presenter) host->presenter->setComfort(c.drawing, c.motion);
 }
 
-bool Engine::captionsShown() const { return captionsShown_; }
+bool Engine::captionsShown() const { return impl_->captionsShown_; }
 
 // The captions overlay shows while captions or sound indicators are on.
-void Engine::applyCaptionSettings() {
+void Engine::Impl::applyCaptionSettings() {
     const bool shown = settings_ && (settings_->getString("captions.show") == "true" ||
                                      settings_->getString("captions.indicators") == "true");
     if (shown != captionsShown_) {
@@ -423,10 +446,10 @@ void Engine::applyCaptionSettings() {
 // sound at the background volume, and its clock (and sound) stopped while
 // unfocused if they ask, for an app that follows the viewer.
 void Engine::applyAttention() {
-    if (!settings_) return;
-    const bool wasHalted = clock_.halted();
-    clock_.setViewerPaused(!windowFocused_ && pauseInBackground(*settings_));
-    if (clock_.halted() != wasHalted && audioEngine_) audioEngine_->setMasterPaused(clock_.halted());
+    if (!impl_->settings_) return;
+    const bool wasHalted = impl_->clock_.halted();
+    impl_->clock_.setViewerPaused(!impl_->windowFocused_ && pauseInBackground(*impl_->settings_));
+    if (impl_->clock_.halted() != wasHalted && impl_->audioEngine_) impl_->audioEngine_->setMasterPaused(impl_->clock_.halted());
     applyAudioSettings();
 }
 
@@ -434,31 +457,31 @@ void Engine::applyAttention() {
 // a charge moves slowly), the saver turned on or off as power.* says, and
 // the video settings applied again when it changes.
 void Engine::updatePowerSaver(bool force) {
-    if (!settings_) return;
+    if (!impl_->settings_) return;
     const double now = util::currentTimeMs();
-    if (!force && now - lastPowerPollMs_ < 5000.0) return;
-    lastPowerPollMs_ = now;
-    if (!powerOverridden_) power_ = platform::systemInfo().power();
-    const bool active = powerSaverActive(*settings_, power_);
-    if (active != powerSaver_ || force) {
-        const bool changed = active != powerSaver_;
-        powerSaver_ = active;
+    if (!force && now - impl_->lastPowerPollMs_ < 5000.0) return;
+    impl_->lastPowerPollMs_ = now;
+    if (!impl_->powerOverridden_) impl_->power_ = platform::systemInfo().power();
+    const bool active = powerSaverActive(*impl_->settings_, impl_->power_);
+    if (active != impl_->powerSaver_ || force) {
+        const bool changed = active != impl_->powerSaver_;
+        impl_->powerSaver_ = active;
         applyVideoSettings();
-        if (changed && systemPanels_) systemPanels_->markDirty();
+        if (changed && impl_->systemPanels_) impl_->systemPanels_->markDirty();
     }
 }
 
 void Engine::setPowerOverride(const platform::PowerInfo* power) {
-    powerOverridden_ = power != nullptr;
-    if (power) power_ = *power;
+    impl_->powerOverridden_ = power != nullptr;
+    if (power) impl_->power_ = *power;
     updatePowerSaver(true);
 }
 
 // The viewer's language and region (locale_prefs.h): what every page formats
 // in by default. A page hears of a change as window's languagechange.
 void Engine::applyLocale(bool announce) {
-    if (!settings_) return;
-    ViewerLocale next = readViewerLocale(*settings_);
+    if (!impl_->settings_) return;
+    ViewerLocale next = readViewerLocale(*impl_->settings_);
     auto cur = viewerLocale();
     const bool changed = next.tag != cur->tag || next.languages != cur->languages ||
                          next.overrides.hourCycle != cur->overrides.hourCycle ||
@@ -474,12 +497,12 @@ void Engine::applyLocale(bool announce) {
 }
 
 bool Engine::reducedMotion() const {
-    return settings_ && bro::engine::reducedMotion(*settings_, videoOutputPolicy_);
+    return impl_->settings_ && bro::engine::reducedMotion(*impl_->settings_, impl_->videoOutputPolicy_);
 }
 
 dom::ViewerPrefs Engine::viewerPrefs(bool overlay) const {
-    if (!settings_) return {};
-    dom::ViewerPrefs p = readViewerPrefs(*settings_, reducedMotion());
+    if (!impl_->settings_) return {};
+    dom::ViewerPrefs p = readViewerPrefs(*impl_->settings_, reducedMotion());
     p.userStyle.canvasRoot = !overlay;
     return p;
 }
@@ -488,32 +511,32 @@ dom::ViewerPrefs Engine::viewerPrefs(bool overlay) const {
 // the app's, its iframes', the system panels' and other windows'.
 void Engine::applyViewerPrefs() {
     const dom::ViewerPrefs prefs = viewerPrefs();
-    if (document_) document_->setViewerPrefs(prefs);
-    if (iframes_)
-        for (auto& doc : iframes_->docs())
+    if (impl_->document_) impl_->document_->setViewerPrefs(prefs);
+    if (impl_->iframes_)
+        for (auto& doc : impl_->iframes_->docs())
             if (doc && doc->document) doc->document->setViewerPrefs(prefs);
-    if (systemPanels_) {
+    if (impl_->systemPanels_) {
         const dom::ViewerPrefs over = viewerPrefs(true);
-        for (auto& doc : systemPanels_->docs())
+        for (auto& doc : impl_->systemPanels_->docs())
             if (doc.document) doc.document->setViewerPrefs(over);
     }
-    if (windowHosts_)
-        for (auto& host : windowHosts_->all())
+    if (impl_->windowHosts_)
+        for (auto& host : impl_->windowHosts_->all())
             if (host && host->document) host->document->setViewerPrefs(prefs);
-    uiDirty_ = true;
+    impl_->uiDirty_ = true;
 }
 
 void Engine::allowVideoOutput(const VideoOutputPolicy& policy) {
-    videoOutputPolicy_ = policy;
+    impl_->videoOutputPolicy_ = policy;
     applyVideoSettings();
 }
 
 void Engine::deliverMediaQueryChangesAllRealms() {
-    if (document_ && document_->mediaRestylePending()) document_->resolveStyles();
-    for (auto& d : iframes_->docs()) {
+    if (impl_->document_ && impl_->document_->mediaRestylePending()) impl_->document_->resolveStyles();
+    for (auto& d : impl_->iframes_->docs()) {
         if (d && d->document && d->document->mediaRestylePending()) d->document->resolveStyles();
     }
-    for (auto& h : windowHosts_->all()) {
+    for (auto& h : impl_->windowHosts_->all()) {
         if (h && h->document && h->document->mediaRestylePending()) h->document->resolveStyles();
     }
     hostRuntimeBridge().deliverHostMediaQueryChanges();

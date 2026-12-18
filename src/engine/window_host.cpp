@@ -22,6 +22,7 @@
 
 #include "engine/window_host.h"
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/config_loader.h"
 #include "engine/sub_document.h"
 #include "engine/host_runtime_bridge.h"
@@ -134,8 +135,8 @@ void WindowHosts::close(uint64_t id) {
 // surfaces into the owning context's free list. The window goes with the host.
 void WindowHosts::release(WindowHost& h) {
     teardownDoc(h);
-    engine_.queueLayerSurfaceFree(std::move(h.surface));
-    engine_.queueLayerSurfaceFree(std::move(h.spare));
+    engine_.impl().queueLayerSurfaceFree(std::move(h.surface));
+    engine_.impl().queueLayerSurfaceFree(std::move(h.spare));
     h.surfW = h.surfH = 0;
     h.published.clear();
 }
@@ -330,7 +331,7 @@ void WindowHosts::destroyAll() {
 }
 
 void Engine::handleWindowCloseRequested(uint32_t sdlWindowId) {
-    if (window_ && sdlWindowId == window_->windowId()) {
+    if (impl_->window_ && sdlWindowId == impl_->window_->windowId()) {
         // Main window. With ONLY the main window alive, SDL follows this
         // event with SDL_EVENT_QUIT and the event loop's quit path
         // (requestInterrupt + quit) handles it exactly as it always has —
@@ -338,33 +339,33 @@ void Engine::handleWindowCloseRequested(uint32_t sdlWindowId) {
         // call hard-exits the process. With secondary windows open SDL sends
         // no QUIT (the main window isn't the last one), so the close request
         // itself must run the quit path.
-        if (windowHosts_->anyLive()) {
+        if (impl_->windowHosts_->anyLive()) {
             if (!pageAllowsClose()) return;
             ::bro::util::requestInterrupt();
-            if (eventLoop_) eventLoop_->requestQuit();
-            running_ = false;
+            if (impl_->eventLoop_) impl_->eventLoop_->requestQuit();
+            impl_->running_ = false;
         }
         return;
     }
-    if (WindowHost* host = windowHosts_->bySdlId(sdlWindowId)) {
+    if (WindowHost* host = impl_->windowHosts_->bySdlId(sdlWindowId)) {
         // OS close button on a secondary window: same path as handle.close()
         // — the window destroys and the handle's 'close' event fires at the
         // next drain.
-        windowHosts_->close(host->id);
+        impl_->windowHosts_->close(host->id);
     }
 }
 
 bool Engine::pageAllowsClose() {
     // Already on the way out (bro.quit(), a signal, a close the page let
     // through): nothing is asked twice, so a second close still hard-exits.
-    if (::bro::util::interrupted() || !document_) return true;
+    if (::bro::util::interrupted() || !impl_->document_) return true;
     // Electron's rule rather than the browser's: a listener that cancels it
     // cancels the close, and nothing is shown — the app asks its own question
     // (save / don't save / cancel) and quits with bro.quit() when it is
     // answered. No listener, or none that cancels, closes as it always has.
     dom::Event evt("beforeunload", /*bubbles=*/false, /*cancelable=*/true);
     evt.setIsTrusted(true);
-    dom::dispatchWindowEvent(document_.get(), evt);
+    dom::dispatchWindowEvent(impl_->document_.get(), evt);
     if (!evt.defaultPrevented()) return true;
     LOG_INFO("Close refused by the page's beforeunload: it quits itself once its work is saved");
     requestPresent();  // the page probably put its question up
@@ -456,8 +457,8 @@ void WindowHosts::setVisibility(WindowHost& h, bool visible) {
 }
 
 bool Engine::documentPageVisible(const dom::Document* doc) const {
-    if (const WindowHost* h = windowHosts_->forDocument(doc)) return h->pageVisible;
-    return pageVisible_;
+    if (const WindowHost* h = impl_->windowHosts_->forDocument(doc)) return h->pageVisible;
+    return impl_->pageVisible_;
 }
 
 // ---------------------------------------------------------------------------

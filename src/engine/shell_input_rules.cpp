@@ -21,6 +21,7 @@
 // Headless exposes both (shellClaimsPointerAt / shellClaimsKeyboard) so the
 // rules are testable without a DRM session.
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 
 #include "dom/document.h"
 #include "dom/element.h"
@@ -88,9 +89,9 @@ bool isEditable(dom::Element* el) {
 }  // namespace
 
 bool Engine::shellClaimsPointerAt(float x, float y) {
-    if (!document_ || !document_->documentElement()) return false;
-    dom::Element* html = document_->documentElement();
-    dom::Element* body = document_->body();
+    if (!impl_->document_ || !impl_->document_->documentElement()) return false;
+    dom::Element* html = impl_->document_->documentElement();
+    dom::Element* body = impl_->document_->body();
     dom::Element* hit = hitTest(x, y);
     if (!hit || hit == html || hit == body) return false;
 
@@ -106,13 +107,13 @@ bool Engine::shellClaimsPointerAt(float x, float y) {
 }
 
 bool Engine::shellClaimsKeyboard() {
-    if (!document_ || !document_->documentElement()) return false;
+    if (!impl_->document_ || !impl_->document_->documentElement()) return false;
     // A key handler may have just shown an overlay (a class toggled): read
     // the style it will be drawn with, not last frame's.
-    flushLayoutForRead(document_.get());
+    flushLayoutForRead(impl_->document_.get());
 
-    dom::Element* active = document_->activeElement();
-    if (active && active != document_->body() && active != document_->documentElement() &&
+    dom::Element* active = impl_->document_->activeElement();
+    if (active && active != impl_->document_->body() && active != impl_->document_->documentElement() &&
         isEditable(active)) {
         // Only while it is rendered: focus left behind in a closed overlay
         // does not hold the keyboard.
@@ -121,7 +122,7 @@ bool Engine::shellClaimsKeyboard() {
             rendered = !prunesSubtree(cur);
         if (rendered) return true;
     }
-    return subtreeClaimsKeyboard(document_->documentElement());
+    return subtreeClaimsKeyboard(impl_->document_->documentElement());
 }
 
 }  // namespace bro::engine

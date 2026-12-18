@@ -10,6 +10,7 @@
 // it; a terminal at the end of its history lets the page scroll instead.
 
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "layout/el_terminal.h"
@@ -61,7 +62,7 @@ void installTerminalHost(bool headless) {
     layout::ElTerminal::setHost(std::move(h));
 }
 
-void Engine::terminalMouseDown(dom::Element* target, float docX, float docY, int button, int mod, int clicks) {
+void Engine::Impl::terminalMouseDown(dom::Element* target, float docX, float docY, int button, int mod, int clicks) {
     layout::ElTerminal* t = target ? target->terminalControl() : nullptr;
     if (!t) return;
     dom::ElementHandle handle(document_.get(), target);
@@ -72,8 +73,8 @@ void Engine::terminalMouseDown(dom::Element* target, float docX, float docY, int
     if (r.handled) uiDirty_ = true;
 }
 
-void Engine::terminalMouseMove(dom::Element* target, dom::Element* prevHover, float docX, float docY) {
-    const int mod = currentModState();
+void Engine::Impl::terminalMouseMove(dom::Element* target, dom::Element* prevHover, float docX, float docY) {
+    const int mod = engine_.currentModState();
     if (dom::Element* cap = terminalCapture_.get()) {
         if (auto* t = cap->terminalControl()) t->mouseMove(docX, docY, mod);
         return;
@@ -83,19 +84,19 @@ void Engine::terminalMouseMove(dom::Element* target, dom::Element* prevHover, fl
     if (auto* t = target ? target->terminalControl() : nullptr) t->mouseMove(docX, docY, mod);
 }
 
-void Engine::terminalMouseUp(float docX, float docY, int button) {
+void Engine::Impl::terminalMouseUp(float docX, float docY, int button) {
     dom::Element* cap = terminalCapture_.get();
     if (!cap) return;
-    if (auto* t = cap->terminalControl()) t->mouseUp(docX, docY, button, currentModState());
+    if (auto* t = cap->terminalControl()) t->mouseUp(docX, docY, button, engine_.currentModState());
     // Captured until every button the press holds is up.
     if (pressedButtons_ == 0) terminalCapture_.reset();
     uiDirty_ = true;
 }
 
-bool Engine::terminalWheel(dom::Element* target, float docX, float docY, float dy) {
+bool Engine::Impl::terminalWheel(dom::Element* target, float docX, float docY, float dy) {
     layout::ElTerminal* t = target ? target->terminalControl() : nullptr;
     if (!t || dy == 0.0f) return false;
-    return t->wheel(docX, docY, dy, currentModState());
+    return t->wheel(docX, docY, dy, engine_.currentModState());
 }
 
 } // namespace bro::engine

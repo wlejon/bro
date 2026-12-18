@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/app_runtime.h"
 #include "engine/default_styles.h"
 #include "engine/replaced_elements.h"
@@ -31,7 +32,7 @@
 
 namespace bro::engine {
 
-void Engine::initAppRealm() {
+void Engine::Impl::initAppRealm() {
     // Read again on every reload and navigation; at launch, construct's read.
     if (!manifestFresh_) manifest_ = loadPageManifest();
     manifestFresh_ = false;
@@ -53,7 +54,7 @@ void Engine::initAppRealm() {
     }
 
     drawTraversal_->setBasePath(manifest_.basePath);
-    drawTraversal_->setViewport(contentWidth(), contentHeight(), 0);
+    drawTraversal_->setViewport(engine_.contentWidth(), engine_.contentHeight(), 0);
 
     // Each linked sheet stays its own sheet, based at its own directory, so
     // its relative url()s resolve against it rather than the document.
@@ -82,10 +83,10 @@ void Engine::initAppRealm() {
     document_->setScrollAbsorber(&layerScrollAbsorber_);
     document_->setBasePath(manifest_.basePath);
     document_->setImportMap(manifest_.importMap);
-    document_->setMediaViewport(static_cast<float>(contentWidth()),
-                                static_cast<float>(contentHeight()));
-    document_->setMediaColorScheme(effectiveColorScheme());
-    document_->setViewerPrefs(viewerPrefs());
+    document_->setMediaViewport(static_cast<float>(engine_.contentWidth()),
+                                static_cast<float>(engine_.contentHeight()));
+    document_->setMediaColorScheme(engine_.effectiveColorScheme());
+    document_->setViewerPrefs(engine_.viewerPrefs());
     document_->setMediaResolution(deviceScale_.ratio);
     // A linked sheet's relative url()s name files beside the sheet: the
     // cascade rewrites them to the resolved path as it adds the sheet.
@@ -139,8 +140,8 @@ void Engine::initAppRealm() {
         document_->setAnimationManager(&animationManager_);
         document_->setWebAnimationManager(&webAnimationManager_);
         document_->resolveStyles();
-        document_->performLayout(static_cast<float>(contentWidth()),
-                                 static_cast<float>(contentHeight()), *textMetrics_);
+        document_->performLayout(static_cast<float>(engine_.contentWidth()),
+                                 static_cast<float>(engine_.contentHeight()), *textMetrics_);
         updateDocumentHeight();
         if (aotBuildDir_.empty()) iframes_->sync();
         util::bootMark("page laid out");
@@ -164,11 +165,11 @@ void Engine::initAppRealm() {
                  manifest_.scripts.size(), manifest_.htmlPath.c_str());
     }
     if (!manifest_.scripts.empty() && !serverSkipsPage) {
-        const std::vector<PageScriptUnit> units = pageScriptUnits();
+        const std::vector<PageScriptUnit> units = engine_.pageScriptUnits();
         if (!aotBuildDir_.empty()) {
             // `bro-headless --aot-build`: this realm is the one the units are
             // compiled against, and none of them runs.
-            if (!hostRuntimeBridge().buildAppAot(*this, units, aotBuildDir_)) setTestFailure(true);
+            if (!hostRuntimeBridge().buildAppAot(engine_, units, aotBuildDir_)) engine_.setTestFailure(true);
         } else {
             hostRuntimeBridge().beginAotUnitRuns();
             // The classic scripts run while the document is loading; parsing
@@ -180,9 +181,9 @@ void Engine::initAppRealm() {
                     continue;
                 }
                 if (document_) dom::advanceDocumentReadiness(document_.get(), "interactive");
-                if (!hostRuntimeBridge().evalAppScript(*this, unit.code, unit.name, unit.moduleFile,
+                if (!hostRuntimeBridge().evalAppScript(engine_, unit.code, unit.name, unit.moduleFile,
                                                   ScriptGoal::Module)) {
-                    setTestFailure(true);
+                    engine_.setTestFailure(true);
                 }
             }
         }
@@ -192,14 +193,14 @@ void Engine::initAppRealm() {
     hostRuntimeBridge().discardAppScriptCompile();
     fireLinkedSheetEvents();
 
-    dispatchDocumentReadyEvents();
+    engine_.dispatchDocumentReadyEvents();
 }
 
 // Only the FIRST unit compiles ahead: it is compiled against the realm as it
 // stands before any of the page's scripts ran, which is the realm its compile
 // at run time would see too. A later unit may import a module an earlier one
 // published, so its compile has to wait for that run.
-void Engine::beginPageCompile() {
+void Engine::Impl::beginPageCompile() {
     if (!appHtmlOverride_.empty()) return;
     // The page's scripts are fetched here, before any realm installs the
     // access policy: install it now, so a script over http is asked of the
@@ -212,9 +213,9 @@ void Engine::beginPageCompile() {
     // the page's first <video> asks for it as soon as the GPU is up.
     beginAudioWarmup();
     if (!aotBuildDir_.empty()) return;
-    const std::vector<PageScriptUnit> units = pageScriptUnits();
+    const std::vector<PageScriptUnit> units = engine_.pageScriptUnits();
     if (units.empty()) return;
-    hostRuntimeBridge().startAppScriptCompile(*this, units[0].code, units[0].name, units[0].moduleFile,
+    hostRuntimeBridge().startAppScriptCompile(engine_, units[0].code, units[0].name, units[0].moduleFile,
                                        pageUnitGoal(units[0].classicScripts));
 }
 
@@ -228,7 +229,7 @@ void Engine::beginPageCompile() {
 // events are up and the audio subsystem's init has nothing on this thread to
 // race. A page that makes its media from script opens the device when it
 // first asks, as before; a page with none never opens it.
-void Engine::beginAudioWarmup() {
+void Engine::Impl::beginAudioWarmup() {
     if (displayMode_ != DisplayMode::Windowed || audioEngine_ || audioWarm_.valid()) return;
     if (!appHtmlOverride_.empty() || manifest_.htmlPath.empty()) return;
     std::string html = AppLoader::loadFile(manifest_.htmlPath);
@@ -244,7 +245,7 @@ void Engine::beginAudioWarmup() {
 // Each <link rel=stylesheet> of the page fires `load`, or `error` when its
 // sheet could not be read or fetched (refused included), as HTML fires them
 // once the fetch is over; the page goes on without the sheet.
-void Engine::fireLinkedSheetEvents() {
+void Engine::Impl::fireLinkedSheetEvents() {
     if (!document_) return;
     std::vector<dom::ElementHandle> links;
     for (dom::Element* el : document_->querySelectorAll("link[href]")) {
@@ -264,21 +265,21 @@ void Engine::fireLinkedSheetEvents() {
         if (!linked) continue;
         dom::Event evt(failed ? "error" : "load", false, false);
         evt.setIsTrusted(true);
-        dispatchElementEvent(el, evt);
+        engine_.dispatchElementEvent(el, evt);
     }
 }
 
 const std::string& Engine::documentReadyState() const {
     static const std::string kLoading = "loading";
-    return document_ ? document_->readyState() : kLoading;
+    return impl_->document_ ? impl_->document_->readyState() : kLoading;
 }
 
 void Engine::dispatchDocumentReadyEvents() {
-    if (!document_ || document_->readyState() == "complete") return;
-    dom::completeDocumentLoad(document_.get());
+    if (!impl_->document_ || impl_->document_->readyState() == "complete") return;
+    dom::completeDocumentLoad(impl_->document_.get());
     noteDocumentLoaded();  // the next presented frame is the page's first
 
-    mediaEventsArmed_ = true;
+    impl_->mediaEventsArmed_ = true;
 }
 
 } // namespace bro::engine

@@ -5,6 +5,7 @@
 // An iframe's document navigates its frame alone.
 
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/app_loader.h"
 #include "platform/system_info.h"
 #include "util/asset_path.h"
@@ -45,7 +46,7 @@ bool isWithin(const fs::path& path, const fs::path& root) {
 }  // namespace
 
 std::string Engine::appUrlForPath(const std::string& path) const {
-    if (appDir_.empty() || path.empty()) return {};
+    if (impl_->appDir_.empty() || path.empty()) return {};
     // Resolved on disk, so both are spelled alike: `d:/x` and `D:\x` are one
     // folder on Windows, as is a symlink and its target.
     auto resolve = [](const std::string& s) {
@@ -54,7 +55,7 @@ std::string Engine::appUrlForPath(const std::string& path) const {
         return ec ? fs::absolute(s, ec).lexically_normal() : r;
     };
     std::error_code ec;
-    const fs::path root = resolve(appDir_);
+    const fs::path root = resolve(impl_->appDir_);
     fs::path p = resolve(path);
     if (p == root) return kAppUrlRoot;
     if (!isWithin(p, root)) return {};
@@ -74,16 +75,16 @@ std::string Engine::pathForAppUrl(const std::string& url) const {
 }
 
 const std::vector<std::pair<std::string, std::string>>& Engine::pageImportMap() const {
-    return manifest_.importMap;
+    return impl_->manifest_.importMap;
 }
 
-std::string Engine::pageSource() const {
+std::string Engine::Impl::pageSource() const {
     if (pageUrl_ == kAppUrlRoot) return appDir_;
-    const std::string path = pathForAppUrl(pageUrl_);
+    const std::string path = engine_.pathForAppUrl(pageUrl_);
     return path.empty() ? appDir_ : path;
 }
 
-AppManifest Engine::loadPageManifest() const {
+AppManifest Engine::Impl::loadPageManifest() const {
     AppManifest manifest = AppLoader::loadApp(pageSource(), &assetMounts_);
     if (displayMode_ != DisplayMode::Server || serverScript_.empty()) return manifest;
     // bro-server runs its server script, not the page: index.html's scripts
@@ -117,14 +118,14 @@ bool Engine::navigateDocument(dom::Document* doc, const std::string& url) {
         LOG_WARN("navigation to '%s': not a page of the app", url.c_str());
         return false;
     }
-    if (doc == document_.get()) {
-        pageUrl_ = url;
+    if (doc == impl_->document_.get()) {
+        impl_->pageUrl_ = url;
         requestAppReload();
         return true;
     }
-    if (IframeDoc* frame = iframes_->forDocument(doc)) {
+    if (IframeDoc* frame = impl_->iframes_->forDocument(doc)) {
         if (dom::Element* frameEl = frame->element.get()) {
-            iframes_->navigate(frameEl, path + url.substr(std::min(url.size(), url.find_first_of("?#"))));
+            impl_->iframes_->navigate(frameEl, path + url.substr(std::min(url.size(), url.find_first_of("?#"))));
             return true;
         }
     }

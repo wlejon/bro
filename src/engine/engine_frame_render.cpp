@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/frame_composite.h"
 #include "engine/frame_trace.h"
 #include "engine/frame_presenter.h"
@@ -33,7 +34,7 @@ namespace bro::engine {
 
 // The transitionend/animationend (and start/iteration/cancel) events the app
 // document's last layout pass queued, dispatched once the pass is claimed.
-void Engine::dispatchPendingCssEvents() {
+void Engine::Impl::dispatchPendingCssEvents() {
     for (auto& ev : transitionManager_.takePendingEvents()) {
         dom::TransitionEvent tevt(ev.type, true, false);
         tevt.setPropertyName(ev.name);
@@ -50,19 +51,19 @@ void Engine::dispatchPendingCssEvents() {
     }
 }
 
-FramePresenter::Snapshot Engine::buildRasterSnapshot() const {
+FramePresenter::Snapshot Engine::Impl::buildRasterSnapshot() const {
     FramePresenter::Snapshot s;
     s.vpWidth     = viewportWidth_;
     s.vpHeight    = viewportHeight_;
-    s.insetTop    = contentTop();
-    s.insetRight  = contentRight();
-    s.insetBottom = contentBottom();
+    s.insetTop    = engine_.contentTop();
+    s.insetRight  = engine_.contentRight();
+    s.insetBottom = engine_.contentBottom();
     s.scrollY     = scrollY_;
     s.scale       = deviceScale_.render;
     return s;
 }
 
-void Engine::renderAndPresentFrame(double frameStart, double now, double wallFrameDtMs,
+void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double wallFrameDtMs,
                                    bool layoutSignaled, bool baseWasDirty) {
     double tRaster = util::currentTimeMs();
 
@@ -101,7 +102,7 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
             dispatchPendingCssEvents();
 
             iframes_->syncAllBoxes();
-            deliverMediaQueryChangesAllRealms();
+            engine_.deliverMediaQueryChangesAllRealms();
 
             bool promotedSetChanged = (promotedElements_ != basePromotedSet_);
             // An animation the compositor cannot carry changed the base this
@@ -287,7 +288,7 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
             drawClientCursorIntoFrame();
         } else if (displayMode_ == DisplayMode::Drm && !drmPlaceHardwareCursor() && cursorVisible_ &&
                    !lockedElement_.get() && !drawClientCursorIntoFrame()) {
-            const std::string shape = screenCursorShape();
+            const std::string shape = engine_.screenCursorShape();
             if (shape != "none") {
                 if (SkCanvas* canvas = composite_->segmentCanvas()) {
                     const float sx = composite_->scaleX(viewportWidth_);
@@ -330,7 +331,7 @@ void Engine::renderAndPresentFrame(double frameStart, double now, double wallFra
         rec.gcMs = util::currentTimeMs() - tGc;
     }
 
-    updatePowerSaver(false);   // (reads the battery every few seconds)
+    engine_.updatePowerSaver(false);   // (reads the battery every few seconds)
     {
         double capMs = frameCapIntervalMs_;
         // Unfocused, a window slows down; one showing a remote screen does

@@ -1,5 +1,6 @@
 // Engine canvas/scene/font/GPU subsystem initialization (split from engine_init.cpp).
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/app_loader.h"
 #include "engine/gizmo.h"
 #include "dom/document.h"
@@ -29,7 +30,7 @@ canvas::CanvasScene* Engine::createCanvasContext(dom::Element* canvas) {
         return static_cast<canvas::CanvasScene*>(canvas->canvasScene());
     }
 
-    auto canvasScene = std::make_unique<canvas::CanvasScene>(renderer_.get());
+    auto canvasScene = std::make_unique<canvas::CanvasScene>(impl_->renderer_.get());
     // Seed the bitmap size only from width/height attributes that were
     // assigned before getContext() ran. A canvas WITHOUT them stays
     // layout-driven (intrinsic 0 → CanvasScene::queryLayoutWidth falls
@@ -74,19 +75,19 @@ canvas::CanvasScene* Engine::createCanvasContext(dom::Element* canvas) {
         auto parkInSubDoc = [&](std::vector<std::unique_ptr<canvas::CanvasScene>>& list) {
             list.push_back(std::move(canvasScene));
         };
-        for (auto& h : windowHosts_->all()) {
+        for (auto& h : impl_->windowHosts_->all()) {
             if (h && h->document.get() == doc) {
                 parkInSubDoc(h->canvasScenes);
                 return csPtr;
             }
         }
-        for (auto& d : iframes_->docs()) {
+        for (auto& d : impl_->iframes_->docs()) {
             if (d && d->document.get() == doc) {
                 parkInSubDoc(d->canvasScenes);
                 return csPtr;
             }
         }
-        for (auto& s : systemPanels_->docs()) {
+        for (auto& s : impl_->systemPanels_->docs()) {
             if (s.document.get() == doc) {
                 parkInSubDoc(s.canvasScenes);
                 return csPtr;
@@ -97,19 +98,19 @@ canvas::CanvasScene* Engine::createCanvasContext(dom::Element* canvas) {
     // The main document: the one path that registers a scene the compositor
     // rasterizes (CanvasScenes::add); the scene-context factory below goes
     // through it too.
-    canvasScenes_.add(std::move(canvasScene));
+    impl_->canvasScenes_.add(std::move(canvasScene));
     return csPtr;
 }
 
 static void severSceneGraphLink(dom::Element* el);
 
 scene::SceneGraph* Engine::createSceneContext(dom::Element* canvas) {
-    if (!vulkanContext_) return nullptr;
+    if (!impl_->vulkanContext_) return nullptr;
 
     // A CanvasScene for `canvas` — the 2D layer a graph's sprites and shapes
     // draw into — registered with the compositor and linked to the element.
     auto bindSceneCanvas = [this](dom::Element* canvas) -> canvas::CanvasScene* {
-        auto canvasScene = std::make_unique<canvas::CanvasScene>(renderer_.get());
+        auto canvasScene = std::make_unique<canvas::CanvasScene>(impl_->renderer_.get());
         canvasScene->setLayoutCallback([](void* ud, float& ox, float& oy, float& ow, float& oh) {
             auto* elem = static_cast<dom::Element*>(ud);
             if (!elem->parentNode()) {
@@ -130,31 +131,31 @@ scene::SceneGraph* Engine::createSceneContext(dom::Element* canvas) {
         }, canvas->document());
         auto* csPtr = canvasScene.get();
         canvas->setCanvasScene(csPtr, &canvas::CanvasScene::onBackingElementDestroyed);
-        canvasScenes_.add(std::move(canvasScene));
+        impl_->canvasScenes_.add(std::move(canvasScene));
         return csPtr;
     };
 
     if (canvas && canvas->sceneGraph()) {
-        if (auto* existing = sceneGraphForElement(canvas)) return existing;
+        if (auto* existing = impl_->sceneGraphForElement(canvas)) return existing;
     }
     if (!canvas) return nullptr;
 
     auto graph = std::make_unique<scene::SceneGraph>();
-    graph->setCanvasSize(viewportWidth_, viewportHeight_);
-    graph->setDeviceScale(deviceScale_.render);
+    graph->setCanvasSize(impl_->viewportWidth_, impl_->viewportHeight_);
+    graph->setDeviceScale(impl_->deviceScale_.render);
     auto* graphPtr = graph.get();
     graphPtr->setGizmoProvider([this](scene::SceneGraph* g) {
-        return gizmo_ ? gizmo_->meshesForRender(g)
+        return impl_->gizmo_ ? impl_->gizmo_->meshesForRender(g)
                       : std::vector<scene::MeshNode*>{};
     });
     // The one path that binds a graph to a canvas — at creation below, and
     // for SceneGraph.attachTo / detach / keepAlive afterwards.
     graphPtr->setCanvasRebinder([this, graphPtr, bindSceneCanvas](void* targetPtr) -> bool {
         auto* target = static_cast<dom::Element*>(targetPtr);
-        auto it = std::find_if(sceneGraphs_.begin(), sceneGraphs_.end(),
+        auto it = std::find_if(impl_->sceneGraphs_.begin(), impl_->sceneGraphs_.end(),
             [graphPtr](const SceneGraphEntry& e) { return e.graph.get() == graphPtr; });
-        if (it == sceneGraphs_.end()) return false;
-        dom::Element* old = liveElementOf(*it);
+        if (it == impl_->sceneGraphs_.end()) return false;
+        dom::Element* old = impl_->liveElementOf(*it);
         if (target && target == old && !graphPtr->parked()) return true;
         if (target && target->sceneGraph()) return false;  // another graph's canvas
 
@@ -191,18 +192,18 @@ scene::SceneGraph* Engine::createSceneContext(dom::Element* canvas) {
         graphPtr->setParked(false);
         return true;
     });
-    graph->renderer().setHdrOutput(hdrOutput_);
-    sceneGraphs_.push_back({std::move(graph), nullptr, nullptr, 0});
+    graph->renderer().setHdrOutput(impl_->hdrOutput_);
+    impl_->sceneGraphs_.push_back({std::move(graph), nullptr, nullptr, 0});
     graphPtr->setParked(true);
     graphPtr->rebindCanvas(canvas);
     return graphPtr;
 }
 
 size_t Engine::sceneContextCount() const {
-    return sceneGraphs_.size();
+    return impl_->sceneGraphs_.size();
 }
 
-dom::Element* Engine::liveElementOf(const SceneGraphEntry& entry) const {
+dom::Element* Engine::Impl::liveElementOf(const SceneGraphEntry& entry) const {
     if (!entry.element || !entry.document) return nullptr;
     if (!dom::Document::isLiveDocument(entry.document)) return nullptr;
     auto* node = entry.document->resolveNode(entry.element, entry.elementId);
@@ -215,7 +216,7 @@ static void severSceneGraphLink(dom::Element* el) {
     el->setSceneLayerReady(false);
 }
 
-void Engine::pruneDetachedSceneGraphs() {
+void Engine::Impl::pruneDetachedSceneGraphs() {
     // A keepAlive graph whose canvas left the DOM (or died) is parked, not
     // destroyed: its GPU state waits for SceneGraph.attachTo on a new canvas.
     // Parked entries have no element, which the sweep below skips.
@@ -247,7 +248,7 @@ void Engine::pruneDetachedSceneGraphs() {
         sceneGraphs_.end());
 }
 
-void Engine::clearSceneGraphs() {
+void Engine::Impl::clearSceneGraphs() {
     for (auto& sg : sceneGraphs_) severSceneGraphLink(liveElementOf(sg));
     sceneGraphs_.clear();
 }
@@ -255,16 +256,16 @@ void Engine::clearSceneGraphs() {
 dom::ListenerHandle Engine::addWindowEventListener(const std::string& type,
                                                    dom::EventCallback cb,
                                                    dom::ListenerOptions opts) {
-    if (!document_) return dom::ListenerHandle{};
-    return document_->windowListeners().add(type, std::move(cb), opts);
+    if (!impl_->document_) return dom::ListenerHandle{};
+    return impl_->document_->windowListeners().add(type, std::move(cb), opts);
 }
 
 bool Engine::removeWindowEventListener(dom::ListenerHandle handle) {
-    if (!document_) return false;
-    return document_->windowListeners().remove(handle);
+    if (!impl_->document_) return false;
+    return impl_->document_->windowListeners().remove(handle);
 }
 
-void Engine::resetMenuBarDefaults() {
+void Engine::Impl::resetMenuBarDefaults() {
     menuBar_.roots.clear();
 
     MenuBar::Item file;
@@ -296,7 +297,7 @@ void Engine::resetMenuBarDefaults() {
     menuBar_.dirty = true;
 }
 
-void Engine::loadCustomFonts() {
+void Engine::Impl::loadCustomFonts() {
     if (!document_ || !renderer_) return;
     auto& fontFaces = document_->cascade().fontFaces();
     std::string basePath = document_->basePath();
@@ -327,12 +328,12 @@ void Engine::loadCustomFonts() {
 }
 
 const std::vector<LoadedFont>& Engine::loadedFonts() const {
-    return loadedFonts_;
+    return impl_->loadedFonts_;
 }
 
 // One @font-face source: true when its file was read and the renderer
 // registered the face.
-bool Engine::loadFontFace(const htmlayout::css::FontFaceRule& ff, const std::string& path) {
+bool Engine::Impl::loadFontFace(const htmlayout::css::FontFaceRule& ff, const std::string& path) {
     // The sheet named the file or URL: the host's access gate decides
     // whether it may be read or fetched (util/subresource_access.h).
     if (const std::string refused = util::subresourceRefusal(path); !refused.empty()) {
@@ -385,7 +386,7 @@ namespace bro::engine {
 
 // Skia's GPU context on the engine's device. Null when Skia cannot run on the
 // device, which the caller makes fatal: every layer is drawn on the GPU.
-render::SkiaGpu* Engine::createSkiaGpu() {
+render::SkiaGpu* Engine::Impl::createSkiaGpu() {
     if (!vulkanContext_) return nullptr;
     auto gpu = std::make_unique<render::SkiaGpu>(*vulkanContext_);
     if (!gpu->init()) return nullptr;

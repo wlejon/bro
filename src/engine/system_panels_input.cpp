@@ -1,5 +1,6 @@
 // Engine system panel input & inspection methods (split from system_panels.cpp).
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/input_common.h"
 #include "engine/key_mapping.h"
 #include "engine/overflow.h"
@@ -35,7 +36,7 @@ struct GestureScope {
 // Mouse input
 // ---------------------------------------------------------------------------
 
-dom::Element* Engine::systemHitTest(SystemDocument& doc, float x, float y) {
+dom::Element* Engine::Impl::systemHitTest(SystemDocument& doc, float x, float y) {
     if (!doc.document || !doc.document->documentElement()) return nullptr;
     if (doc.group == "captions") return nullptr;   // shown over the app, never in its way
     auto* root = doc.document->layoutRoot();
@@ -49,7 +50,7 @@ dom::Element* Engine::systemHitTest(SystemDocument& doc, float x, float y) {
     return hit;
 }
 
-bool Engine::systemHandleMouseDown(float x, float y, int button) {
+bool Engine::Impl::systemHandleMouseDown(float x, float y, int button) {
     if (!systemPanels_->anyVisible()) return false;
 
     systemMouseConsumed_ = false;
@@ -111,7 +112,7 @@ bool Engine::systemHandleMouseDown(float x, float y, int button) {
                                           util::currentTimeMs(),
                                           inputConfig_.doubleClickThresholdMs,
                                           inputConfig_.doubleClickDistancePx);
-            intent.extend = (currentModState() & platform::kmod::Shift) != 0;
+            intent.extend = (engine_.currentModState() & platform::kmod::Shift) != 0;
 
             controlDragElement_.reset();
             if (button == 0 &&
@@ -129,7 +130,7 @@ bool Engine::systemHandleMouseDown(float x, float y, int button) {
     return false;
 }
 
-bool Engine::systemHandleMouseUp(float x, float y, int button) {
+bool Engine::Impl::systemHandleMouseUp(float x, float y, int button) {
     if (!systemPanels_->anyVisible()) return false;
 
     if (systemMouseConsumed_) {
@@ -177,7 +178,7 @@ bool Engine::systemHandleMouseUp(float x, float y, int button) {
     return false;
 }
 
-dom::Element* Engine::systemHoverHit(float x, float y, SystemDocument*& doc) {
+dom::Element* Engine::Impl::systemHoverHit(float x, float y, SystemDocument*& doc) {
     doc = nullptr;
     for (int i = static_cast<int>(systemPanels_->docs().size()) - 1; i >= 0; i--) {
         auto& d = systemPanels_->docs()[i];
@@ -190,7 +191,7 @@ dom::Element* Engine::systemHoverHit(float x, float y, SystemDocument*& doc) {
     return nullptr;
 }
 
-void Engine::systemSetHover(dom::Element* newTarget, SystemDocument* newDoc, float x, float y) {
+void Engine::Impl::systemSetHover(dom::Element* newTarget, SystemDocument* newDoc, float x, float y) {
     dom::Element* prevSysHover = systemHoverTarget_.get();
     if (newTarget == prevSysHover) return;
     if (prevSysHover && systemHoverDoc_) {
@@ -210,7 +211,7 @@ void Engine::systemSetHover(dom::Element* newTarget, SystemDocument* newDoc, flo
     systemPanels_->markDirty();
 }
 
-bool Engine::systemHandleMouseMove(float x, float y) {
+bool Engine::Impl::systemHandleMouseMove(float x, float y) {
     if (!systemPanels_->anyVisible()) return false;
 
     SystemDocument* newDoc = nullptr;
@@ -233,7 +234,7 @@ bool Engine::systemHandleMouseMove(float x, float y) {
 // ---------------------------------------------------------------------------
 
 // A shown Preferences document's focused text field, and its document.
-dom::Element* Engine::systemFocusedField(SystemDocument*& docOut) {
+dom::Element* Engine::Impl::systemFocusedField(SystemDocument*& docOut) {
     docOut = nullptr;
     if (!systemPanels_->settingsVisible()) return nullptr;
     for (auto& doc : systemPanels_->docs()) {
@@ -252,7 +253,7 @@ dom::Element* Engine::systemFocusedField(SystemDocument*& docOut) {
 
 // A key or text's edit of a panel's field: its input and change events in
 // that document, and a field that lets go of focus, blurred.
-void Engine::systemApplyFieldResult(SystemDocument& doc, dom::Element* el, const layout::KeyHandleResult& r) {
+void Engine::Impl::systemApplyFieldResult(SystemDocument& doc, dom::Element* el, const layout::KeyHandleResult& r) {
     if (r.dispatchInput) {
         dom::InputEvent evt("input");
         evt.setData(r.inputData);
@@ -276,7 +277,7 @@ void Engine::systemApplyFieldResult(SystemDocument& doc, dom::Element* el, const
     uiDirty_ = true;
 }
 
-bool Engine::systemHandleTextInput(const std::string& text) {
+bool Engine::Impl::systemHandleTextInput(const std::string& text) {
     SystemDocument* doc = nullptr;
     dom::Element* el = systemFocusedField(doc);
     if (!el) return systemPanels_->settingsVisible();   // the panels have the keys, not the page
@@ -287,7 +288,7 @@ bool Engine::systemHandleTextInput(const std::string& text) {
     return true;
 }
 
-bool Engine::systemHandleKeyDown(int keycode, int scancode, int mod, bool repeat) {
+bool Engine::Impl::systemHandleKeyDown(int keycode, int scancode, int mod, bool repeat) {
     if (!systemPanels_->settingsVisible()) return false;
     bool prevented = false;
     for (auto& doc : systemPanels_->docs()) {
@@ -332,9 +333,9 @@ bool Engine::systemHandleKeyDown(int keycode, int scancode, int mod, bool repeat
     return prevented;
 }
 
-bool Engine::systemHandleWheel(float x, float y, float dx, float dy) {
+bool Engine::Impl::systemHandleWheel(float x, float y, float dx, float dy) {
     if (!systemPanels_->anyVisible()) return false;
-    platform::shiftWheelToHorizontal(dx, dy, (currentModState() & platform::kmod::Shift) != 0);
+    platform::shiftWheelToHorizontal(dx, dy, (engine_.currentModState() & platform::kmod::Shift) != 0);
     for (int i = static_cast<int>(systemPanels_->docs().size()) - 1; i >= 0; i--) {
         auto& doc = systemPanels_->docs()[i];
         if (!systemPanels_->visible(doc) || !doc.document) continue;
@@ -380,7 +381,7 @@ bool Engine::systemHandleWheel(float x, float y, float dx, float dy) {
     return false;
 }
 
-bool Engine::systemHandleKeyUp(int keycode, int scancode, int mod, bool repeat) {
+bool Engine::Impl::systemHandleKeyUp(int keycode, int scancode, int mod, bool repeat) {
     if (!systemPanels_->settingsVisible()) return false;
     bool prevented = false;
     for (auto& doc : systemPanels_->docs()) {
@@ -411,9 +412,9 @@ bool Engine::systemHandleKeyUp(int keycode, int scancode, int mod, bool repeat) 
 
 dom::Element* Engine::overlayQuerySelector(const std::string& panelName,
                                            const std::string& selector) {
-    for (auto& doc : systemPanels_->docs()) {
+    for (auto& doc : impl_->systemPanels_->docs()) {
         if (doc.name != panelName) continue;
-        if (!doc.loaded) systemPanels_->load(doc);   // inspecting a panel builds it
+        if (!doc.loaded) impl_->systemPanels_->load(doc);   // inspecting a panel builds it
         return doc.document ? doc.document->querySelector(selector) : nullptr;
     }
     return nullptr;
@@ -421,7 +422,7 @@ dom::Element* Engine::overlayQuerySelector(const std::string& panelName,
 
 std::vector<std::string> Engine::overlayPanelNames() const {
     std::vector<std::string> names;
-    for (const auto& doc : systemPanels_->docs()) {
+    for (const auto& doc : impl_->systemPanels_->docs()) {
         names.push_back(doc.name);
     }
     return names;

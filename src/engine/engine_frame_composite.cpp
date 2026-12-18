@@ -5,6 +5,7 @@
 // pixels for a capture.
 
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/app_runtime.h"
 #include "engine/frame_composite.h"
 #include "engine/frame_presenter.h"
@@ -101,7 +102,7 @@ uint64_t clientFramesKey(const std::vector<compositor::LeasedSurfaceFrame>& leas
 
 // Start the next GPU frame: waits for the frame slot about to be reused (not
 // the device) and runs the destructors deferred until it finished.
-void Engine::beginGpuFrame() {
+void Engine::Impl::beginGpuFrame() {
     if (vulkanContext_) vulkanContext_->frames().beginFrame();
 #ifdef __linux__
     // Client buffers the compositor has retired: their imports go (deferred
@@ -116,7 +117,7 @@ void Engine::beginGpuFrame() {
 // Size this frame's composite; forget last frame's layers. The CPU segments
 // are made and cleared only once a CPU layer is drawn into them: a frame of
 // GPU layers alone (Skia on the GPU) has none.
-void Engine::beginFrameComposite() {
+void Engine::Impl::beginFrameComposite() {
     if (skiaGpu_) skiaGpu_->collect();
     const int fbW = deviceScale_.drawableW > 0 ? deviceScale_.drawableW : viewportWidth_;
     const int fbH = deviceScale_.drawableH > 0 ? deviceScale_.drawableH : viewportHeight_;
@@ -125,7 +126,7 @@ void Engine::beginFrameComposite() {
     if (framePresenter_) composite_->addKey(framePresenter_->generation());
 }
 
-void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
+void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
     FrameComposite& fc = *composite_;
     if (layers.empty() || fc.width() <= 0 || fc.height() <= 0) return;
 
@@ -379,7 +380,7 @@ void Engine::compositeLayers(const std::vector<UILayer>& layers, int offsetY) {
 
 // The client windows of a frame whose paint pass had no client-window break
 // (an app that is not a shell, a compile frame): all of them, on top.
-void Engine::compositeRemainingClientWindows() {
+void Engine::Impl::compositeRemainingClientWindows() {
     if (!drmCtx_ || !drmCtx_->compositor || drmCtx_->clientLayersComposited) return;
     drmCtx_->clientLayersComposited = true;
     std::vector<engine::UILayer> clientLayers;
@@ -391,7 +392,7 @@ void Engine::compositeRemainingClientWindows() {
 }
 
 // Leased client frames go back once the frame that sampled them is done.
-void Engine::releaseClientWindowFrames() {
+void Engine::Impl::releaseClientWindowFrames() {
     if (!drmCtx_ || !drmCtx_->compositor || drmCtx_->leasedFrames.empty()) return;
     // A present returns once its flip is committed; the flip landing is when
     // these client frames reach the screen, so they wait for it
@@ -419,7 +420,7 @@ void Engine::releaseClientWindowFrames() {
 // copy. Its framebuffer stays alive while it is on screen (the presenter
 // keeps it), and its lease until the next flip has replaced it
 // (drmFlipLanded). What is under it does not show.
-bool Engine::presentDirectScanout() {
+bool Engine::Impl::presentDirectScanout() {
 #ifdef __linux__
     const FrameComposite& fc = *composite_;
     if (displayMode_ != DisplayMode::Drm || !drmCtx_ || fc.directBlocker() < 0) return false;
@@ -439,7 +440,7 @@ bool Engine::presentDirectScanout() {
 #endif
 }
 
-bool Engine::holdUnchangedFrame() {
+bool Engine::Impl::holdUnchangedFrame() {
     if (!composite_->unchanged()) return false;
     // Flash reduction still letting the frame's light up: presented again,
     // it comes up to what was drawn (held, it would stay dimmed).
@@ -452,7 +453,7 @@ bool Engine::holdUnchangedFrame() {
         // plane alone, at the next vblank.
         if (kms->cursorChanged()) {
             if (!kms->presentCursorOnly()) return false;
-            drmFlipFrame_ = frameNumber_;
+            if (drmCtx_) drmCtx_->flipFrame = frameNumber_;
             frameTrace_->current().presented = 3;
         }
 #else
@@ -469,17 +470,17 @@ bool Engine::holdUnchangedFrame() {
         idleHeld_ = true;
     }
     composite_->drop();
-    releaseHeapOnHeldFrame();
+    engine_.releaseHeapOnHeldFrame();
     heldFrame_ = frameNumber_;
     if (headlessPipeline_) ++pipelineRun_.held;
     return true;
 }
 
 void Engine::presentNextFrame() {
-    composite_->invalidatePresented();
+    impl_->composite_->invalidatePresented();
 }
 
-bool Engine::presentCurrentFrame(bool mayHold) {
+bool Engine::Impl::presentCurrentFrame(bool mayHold) {
     if (mayHold && holdUnchangedFrame()) {
         util::bootPresent("held");  // the window shows the last frame, unchanged
         return false;
@@ -490,7 +491,7 @@ bool Engine::presentCurrentFrame(bool mayHold) {
     if (presentDirectScanout()) {
         fc.drop();
         noteFramePresented();
-        drmFlipFrame_ = frameNumber_;
+        if (drmCtx_) drmCtx_->flipFrame = frameNumber_;
         frameTrace_->current().presented = 2;  // scanned out directly; its flip fills in the vblank
         fc.notePresented(mayHold);
         return true;
@@ -504,7 +505,7 @@ bool Engine::presentCurrentFrame(bool mayHold) {
         } else {
             noteFramePresented();  // the first one logs the launch's time to it
             util::bootPresent(presentWhat_);
-            drmFlipFrame_ = frameNumber_;  // a KMS flip landing later belongs to this frame
+            if (drmCtx_) drmCtx_->flipFrame = frameNumber_;  // a KMS flip landing later belongs to this frame
             presented = true;
             if (remoteViewHost_ && !frameRemoteViews_.empty())
                 remoteViewHost_->presented(frameRemoteViews_.data(), frameRemoteViews_.size());
@@ -529,7 +530,7 @@ bool Engine::presentCurrentFrame(bool mayHold) {
 // Headless capture of the composited frame as RGBA8. A frame that is only the
 // CPU composite is read straight from it; one with GPU layers is composited by
 // the presenter and read back, in one submission and one wait.
-std::vector<uint8_t> Engine::readCompositedFrame(uint64_t* held) {
+std::vector<uint8_t> Engine::Impl::readCompositedFrame(uint64_t* held) {
     pipelinePresentedLast_ = false;  // the presenter's readback (or the CPU frame) is this capture now
     FrameComposite& fc = *composite_;
     const bool cpuOnly = !fc.hasImages();
@@ -565,7 +566,7 @@ std::vector<uint8_t> Engine::readCompositedFrame(uint64_t* held) {
 // A transparent window's frame is premultiplied, as the desktop composites
 // it; a capture (screenshot's PNG, frameImage's ImageData, getPixel) is
 // straight alpha, as those formats are.
-void Engine::unpremultiplyRgba(std::vector<uint8_t>& rgba) {
+void Engine::Impl::unpremultiplyRgba(std::vector<uint8_t>& rgba) {
     for (size_t i = 0; i + 3 < rgba.size(); i += 4) {
         const uint32_t a = rgba[i + 3];
         if (a == 255 || a == 0) continue;
@@ -583,19 +584,19 @@ bool Engine::capturePresentsRequested() {
 }
 
 std::vector<uint8_t> Engine::headlessPresentedPixels() {
-    if (displayMode_ != DisplayMode::Headless) return {};
+    if (impl_->displayMode_ != DisplayMode::Headless) return {};
     // A capture since (frameImage, a screenshot) composited a frame of its own.
-    if (!pipelinePresentedLast_) return {};
-    if (vulkanPresenter_ && vulkanPresenter_->isHeadless()) {
+    if (!impl_->pipelinePresentedLast_) return {};
+    if (impl_->vulkanPresenter_ && impl_->vulkanPresenter_->isHeadless()) {
         std::vector<uint8_t> pixels;
         uint32_t w = 0, h = 0;
-        if (!vulkanPresenter_->readbackPixels(pixels, w, h)) return {};
-        if (transparentFrames()) unpremultiplyRgba(pixels);
+        if (!impl_->vulkanPresenter_->readbackPixels(pixels, w, h)) return {};
+        if (impl_->transparentFrames()) impl_->unpremultiplyRgba(pixels);
         return pixels;
     }
     // Composited on the CPU: the frame is the bottom segment.
-    auto pixels = composite_->basePixels();
-    if (transparentFrames()) unpremultiplyRgba(pixels);
+    auto pixels = impl_->composite_->basePixels();
+    if (impl_->transparentFrames()) impl_->unpremultiplyRgba(pixels);
     return pixels;
 }
 
@@ -603,8 +604,8 @@ std::vector<uint8_t> Engine::presentedPixels(uint64_t hostId, int& outW, int& ou
     outW = outH = 0;
     render::VulkanPresenter* presenter = nullptr;
     if (hostId == 0) {
-        presenter = vulkanPresenter_.get();
-    } else if (WindowHost* h = windowHosts_->byId(hostId)) {
+        presenter = impl_->vulkanPresenter_.get();
+    } else if (WindowHost* h = impl_->windowHosts_->byId(hostId)) {
         presenter = h->presenter.get();
     }
     if (!presenter || presenter->isHeadless()) return {};

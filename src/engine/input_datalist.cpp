@@ -11,6 +11,7 @@
 // follows on blur like any other edit.
 
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/datalist_overlay.h"
 #include "engine/replaced_elements.h"
 #include "dom/document.h"
@@ -70,7 +71,7 @@ bool takesSuggestions(dom::Element* el, layout::ElInput* input) {
 
 }  // namespace
 
-void Engine::updateDatalist(dom::Element* el, bool explicitOpen) {
+void Engine::Impl::updateDatalist(dom::Element* el, bool explicitOpen) {
     if (datalistPicking_ || !document_ || !el) return;
     DatalistOverlay* open = activeDatalist(*overlayMgr_);
     if (open && open->dismissRequested()) return;
@@ -142,13 +143,13 @@ void Engine::updateDatalist(dom::Element* el, bool explicitOpen) {
     };
 
     auto overlay = std::make_unique<DatalistOverlay>(
-        el, std::move(anchor), static_cast<float>(contentHeight()), std::move(rows),
+        el, std::move(anchor), static_cast<float>(engine_.contentHeight()), std::move(rows),
         std::move(family), fontSize, std::move(onPick));
     overlayMgr_->open(std::move(overlay), OverlayContext::App, recordingRenderer_.get());
     markAppBaseDirty();
 }
 
-void Engine::syncDatalist() {
+void Engine::Impl::syncDatalist() {
     DatalistOverlay* open = activeDatalist(*overlayMgr_);
     if (!open) return;
     dom::Element* active = document_ ? document_->activeElement() : nullptr;

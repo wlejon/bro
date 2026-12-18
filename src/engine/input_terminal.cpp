@@ -13,6 +13,7 @@
 // the cursor (setPreedit) and its commit is typed into the child.
 
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/game_input.h"
 #include "engine/input_common.h"
 #include "engine/key_mapping.h"
@@ -31,7 +32,7 @@
 
 namespace bro::engine {
 
-layout::ElTerminal* Engine::focusedTerminal(dom::Element** elOut) {
+layout::ElTerminal* Engine::Impl::focusedTerminal(dom::Element** elOut) {
     if (!document_) return nullptr;
     dom::Element* el = document_->activeElement();
     layout::ElTerminal* t = el ? el->terminalControl() : nullptr;
@@ -61,7 +62,7 @@ bool isCopyChord(int keycode, int mod) {
 
 } // namespace
 
-bool Engine::terminalKeyDown(int keycode, int scancode, int mod, bool repeat) {
+bool Engine::Impl::terminalKeyDown(int keycode, int scancode, int mod, bool repeat) {
     dom::Element* el = nullptr;
     layout::ElTerminal* t = focusedTerminal(&el);
     if (!t) return false;
@@ -110,7 +111,7 @@ bool Engine::terminalKeyDown(int keycode, int scancode, int mod, bool repeat) {
     return true;
 }
 
-bool Engine::terminalKeyUp(int keycode, int scancode, int mod, bool repeat) {
+bool Engine::Impl::terminalKeyUp(int keycode, int scancode, int mod, bool repeat) {
     dom::Element* el = nullptr;
     layout::ElTerminal* t = focusedTerminal(&el);
     if (!t) return false;
@@ -123,7 +124,7 @@ bool Engine::terminalKeyUp(int keycode, int scancode, int mod, bool repeat) {
     return true;
 }
 
-bool Engine::terminalTextInput(const std::string& text) {
+bool Engine::Impl::terminalTextInput(const std::string& text) {
     dom::Element* el = nullptr;
     layout::ElTerminal* t = focusedTerminal(&el);
     if (!t) return false;
@@ -137,7 +138,7 @@ bool Engine::terminalTextInput(const std::string& text) {
     return true;
 }
 
-bool Engine::terminalTextEditing(const std::string& text) {
+bool Engine::Impl::terminalTextEditing(const std::string& text) {
     dom::Element* el = nullptr;
     layout::ElTerminal* t = focusedTerminal(&el);
     if (!t) return false;
@@ -152,7 +153,7 @@ bool Engine::terminalTextEditing(const std::string& text) {
     return true;
 }
 
-bool Engine::terminalPaste(const std::string& text) {
+bool Engine::Impl::terminalPaste(const std::string& text) {
     dom::Element* el = nullptr;
     layout::ElTerminal* t = focusedTerminal(&el);
     if (!t) return false;
@@ -171,7 +172,7 @@ bool Engine::terminalPaste(const std::string& text) {
 
 void installTerminalHost(bool headless);  // input_terminal_mouse.cpp
 
-void Engine::pumpTerminals() {
+void Engine::Impl::pumpTerminals() {
     static bool hostInstalled = false;
     if (!hostInstalled) {
         installTerminalHost(displayMode_ == DisplayMode::Headless);
@@ -195,7 +196,7 @@ void Engine::pumpTerminals() {
     if (repaint) uiDirty_ = true;
 }
 
-void Engine::awaitTerminalEcho(double frameStart) {
+void Engine::Impl::awaitTerminalEcho(double frameStart) {
     // The frame is otherwise recorded before the program has answered (its
     // echo is a process switch and a parse away, well under a millisecond
     // for a shell), and the echo waits a whole frame for the next pump.

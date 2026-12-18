@@ -1,3 +1,4 @@
+#include "engine/engine_impl.h"
 // Shared sub-document core — see sub_document.h for why this is a set of free
 // functions over a SubDocRef view rather than a common base struct.
 
@@ -45,13 +46,13 @@ namespace bro::engine {
 
 // Main thread, raster-idle only. An iframe's or window host's surface belongs
 // to the raster thread's GPU context; it is released there.
-void Engine::queueLayerSurfaceFree(render::LayerSurface&& surf) {
+void Engine::Impl::queueLayerSurfaceFree(render::LayerSurface&& surf) {
     if (!surf.surface) return;
     layerSurfaceFrees_.push_back(std::move(surf));
 }
 
 // Raster thread.
-void Engine::drainLayerSurfaceFrees(render::SkiaRenderer* renderer) {
+void Engine::Impl::drainLayerSurfaceFrees(render::SkiaRenderer* renderer) {
     if (layerSurfaceFrees_.empty()) return;
     if (renderer) {
         for (auto& s : layerSurfaceFrees_) renderer->releaseLayerSurface(s);
@@ -60,35 +61,35 @@ void Engine::drainLayerSurfaceFrees(render::SkiaRenderer* renderer) {
 }
 
 dom::WebAnimationManager& Engine::webAnimationManagerFor(const dom::Document* doc) {
-    if (doc && doc != document_.get()) {
-        for (auto& d : iframes_->docs())
+    if (doc && doc != impl_->document_.get()) {
+        for (auto& d : impl_->iframes_->docs())
             if (d && d->document.get() == doc) return d->animations.web;
-        for (auto& h : windowHosts_->all())
+        for (auto& h : impl_->windowHosts_->all())
             if (h && h->document.get() == doc) return h->animations.web;
-        for (auto& s : systemPanels_->docs())
+        for (auto& s : impl_->systemPanels_->docs())
             if (s.animations && s.document.get() == doc) return s.animations->web;
     }
-    return webAnimationManager_;
+    return impl_->webAnimationManager_;
 }
 
 dom::WebAnimationManager* Engine::webAnimationManagerOf(uint64_t id) {
-    if (webAnimationManager_.find(id)) return &webAnimationManager_;
-    for (auto& d : iframes_->docs())
+    if (impl_->webAnimationManager_.find(id)) return &impl_->webAnimationManager_;
+    for (auto& d : impl_->iframes_->docs())
         if (d && d->animations.web.find(id)) return &d->animations.web;
-    for (auto& h : windowHosts_->all())
+    for (auto& h : impl_->windowHosts_->all())
         if (h && h->animations.web.find(id)) return &h->animations.web;
-    for (auto& s : systemPanels_->docs())
+    for (auto& s : impl_->systemPanels_->docs())
         if (s.animations && s.animations->web.find(id)) return &s.animations->web;
     return nullptr;
 }
 
 void Engine::forEachWebAnimationManager(const std::function<void(dom::WebAnimationManager&)>& fn) {
-    fn(webAnimationManager_);
-    for (auto& d : iframes_->docs())
+    fn(impl_->webAnimationManager_);
+    for (auto& d : impl_->iframes_->docs())
         if (d) fn(d->animations.web);
-    for (auto& h : windowHosts_->all())
+    for (auto& h : impl_->windowHosts_->all())
         if (h) fn(h->animations.web);
-    for (auto& s : systemPanels_->docs())
+    for (auto& s : impl_->systemPanels_->docs())
         if (s.animations) fn(s.animations->web);
 }
 

@@ -4,6 +4,7 @@
 // repeats keys.
 
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/game_input.h"
 #include "engine/input_assist.h"
 #include "platform/keyboard.h"
@@ -36,7 +37,7 @@ std::string utf8(uint32_t cp)
 
 } // namespace
 
-void Engine::initInputAssist()
+void Engine::Impl::initInputAssist()
 {
     KeyboardAssist::Sink sink;
     auto deliver = [this](auto&& fn) {
@@ -45,9 +46,9 @@ void Engine::initInputAssist()
         fn();
         assistDelivering_ = was;
     };
-    sink.down = [this, deliver](int k, int s, int m, bool r) { deliver([&] { handleKeyDown(k, s, m, r); }); };
-    sink.up = [this, deliver](int k, int s, int m, bool r) { deliver([&] { handleKeyUp(k, s, m, r); }); };
-    sink.text = [this, deliver](const std::string& t) { deliver([&] { handleTextInput(t); }); };
+    sink.down = [this, deliver](int k, int s, int m, bool r) { deliver([&] { engine_.handleKeyDown(k, s, m, r); }); };
+    sink.up = [this, deliver](int k, int s, int m, bool r) { deliver([&] { engine_.handleKeyUp(k, s, m, r); }); };
+    sink.text = [this, deliver](const std::string& t) { deliver([&] { engine_.handleTextInput(t); }); };
     sink.typed = [](int scancode, int mod) -> std::string {
         const auto key = platform::keyboard().layoutKeycode(static_cast<platform::Scancode>(scancode),
                                                             static_cast<platform::KeyMods>(mod));
@@ -61,7 +62,7 @@ void Engine::initInputAssist()
     applyInputAssist();
 }
 
-void Engine::applyInputAssist()
+void Engine::Impl::applyInputAssist()
 {
     if (!settings_ || !keyAssist_) return;
     inputAssist_ = readInputAssist(*settings_);
@@ -69,15 +70,15 @@ void Engine::applyInputAssist()
     gameInput_->inputAssistChanged();
 }
 
-void Engine::tickInputAssist()
+void Engine::Impl::tickInputAssist()
 {
     if (keyAssist_ && inputAssist_.keyboardActive()) keyAssist_->tick(clock_.now());
 }
 
 std::pair<int, int> Engine::stickyModifiers() const
 {
-    if (!keyAssist_) return {0, 0};
-    return {keyAssist_->latchedMods(), keyAssist_->lockedMods()};
+    if (!impl_->keyAssist_) return {0, 0};
+    return {impl_->keyAssist_->latchedMods(), impl_->keyAssist_->lockedMods()};
 }
 
 } // namespace bro::engine

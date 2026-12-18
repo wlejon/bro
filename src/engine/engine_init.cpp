@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/config_loader.h"
 #include "engine/app_runtime.h"
 #include "engine/audio_output.h"
@@ -122,7 +123,7 @@ platform::WindowConfig primaryWindowConfig(const EngineConfig& config, const Gra
 // The window where it was when the app last closed (window_placement.h):
 // its kept size, and its position where a display still shows it (the window
 // system judges: platform::WindowConfig::onScreenOnly).
-bool Engine::applyKeptPlacement(platform::WindowConfig& wc) {
+bool Engine::Impl::applyKeptPlacement(platform::WindowConfig& wc) {
     if (!settings_) return false;
     const WindowPlacement p = readWindowPlacement(*settings_);
     if (!p.valid) return false;
@@ -136,7 +137,7 @@ bool Engine::applyKeptPlacement(platform::WindowConfig& wc) {
 }
 
 // window.onTop over the manifest's alwaysOnTop.
-void Engine::applyWindowOnTop() {
+void Engine::Impl::applyWindowOnTop() {
     if (!window_ || !settings_) return;
     const int v = windowOnTop(*settings_);
     const bool on = v < 0 ? appAlwaysOnTop_ : v > 0;
@@ -144,7 +145,7 @@ void Engine::applyWindowOnTop() {
 }
 
 // Where the window is as the app closes, kept for its next run.
-void Engine::keepWindowPlacement() {
+void Engine::Impl::keepWindowPlacement() {
     // Only an app with a settings layer of its own: an app with no id shares
     // the profile with every other, and one place would open them all.
     if (!window_ || !settings_ || !settings_->perApp() || settings_->getString("window.remember") != "true") return;
@@ -160,7 +161,7 @@ void Engine::keepWindowPlacement() {
 // and taskbar icon on Windows, _NET_WM_ICON on X11, xdg-toplevel-icon on a
 // Wayland compositor that has it (the others find the icon through the
 // app_id's desktop entry, which `bro --install` writes).
-void Engine::applyWindowIcon(const EngineConfig& config) {
+void Engine::Impl::applyWindowIcon(const EngineConfig& config) {
     if (!window_) return;
     std::string path = appIconPath(config.manifest, config.appDir);
     if (path.empty()) {
@@ -180,15 +181,7 @@ void Engine::applyWindowIcon(const EngineConfig& config) {
 }
 
 Engine::Engine(const EngineConfig& config)
-    : graphicsConfig_(config.graphics)
-    , inputConfig_(config.input)
-    , displayMode_(config.displayMode)
-    , desktopShell_(config.desktopShell)
-    , viewportWidth_(config.graphics.width)
-    , viewportHeight_(config.graphics.height)
-    , viewportScrollbar_(config.viewportScrollbar)
-    , elementScrollbar_(config.elementScrollbar)
-    , uiFrameIntervalMs_(config.graphics.maxFrameIntervalMs) {
+    : impl_(std::make_unique<Impl>(*this, config)) {
     try {
         // The app's directory spelled as on disk, once: "d:/x" given on the
         // command line reads D:\x, as the /app mount resolves it, so
@@ -199,33 +192,33 @@ Engine::Engine(const EngineConfig& config)
             const std::filesystem::path p = std::filesystem::weakly_canonical(std::filesystem::path(c.appDir), ec);
             if (!ec && !p.empty()) c.appDir = p.generic_string();
         }
-        construct(c);
+        impl_->construct(c);
     } catch (...) {
-        teardown();
+        impl_->teardown();
         throw;
     }
 }
 
-void Engine::construct(const EngineConfig& config) {
+void Engine::Impl::construct(const EngineConfig& config) {
     if (config.hostBridge) setHostRuntimeBridge(config.hostBridge);
     overlayMgr_ = std::make_unique<OverlayManager>();
     titleTooltip_ = std::make_unique<TitleTooltip>();
     editUndo_ = std::make_unique<DomUndoHistories>();
-    gameInput_ = std::make_unique<GameInput>(*this);
-    inspector_ = std::make_unique<Inspector>(*this);
+    gameInput_ = std::make_unique<GameInput>(engine_);
+    inspector_ = std::make_unique<Inspector>(engine_);
     sourceWatcher_ = std::make_unique<SourceWatcher>();
-    splash_ = std::make_unique<SplashStatus>(*this);
-    touch_ = std::make_unique<TouchInput>(*this);
+    splash_ = std::make_unique<SplashStatus>(engine_);
+    touch_ = std::make_unique<TouchInput>(engine_);
     composite_ = std::make_unique<FrameComposite>();
-    iframes_ = std::make_unique<Iframes>(*this);
-    windowHosts_ = std::make_unique<WindowHosts>(*this);
-    gpuCanvases_ = std::make_unique<GpuCanvases>(*this);
-    systemPanels_ = std::make_unique<SystemPanels>(*this);
+    iframes_ = std::make_unique<Iframes>(engine_);
+    windowHosts_ = std::make_unique<WindowHosts>(engine_);
+    gpuCanvases_ = std::make_unique<GpuCanvases>(engine_);
+    systemPanels_ = std::make_unique<SystemPanels>(engine_);
     // Before the engine's threads exist, so they share a few arenas.
     configureHeap();
     // This thread runs the page: natives that block on it pump it
     // (util/page_pump.h).
-    installPagePump();
+    engine_.installPagePump();
     // Kernel compiles load from disk when unchanged (docs/code-cache.md);
     // the engine's own scene stages start compiling now, on threads of their
     // own, for the first scene's setup to find built.
@@ -248,7 +241,7 @@ void Engine::construct(const EngineConfig& config) {
     // The frame flight recorder and the agent control commands exist in
     // every mode; the socket is served from startControl().
     frameTrace_ = std::make_unique<FrameTrace>();
-    control_ = std::make_unique<ControlServer>(*this);
+    control_ = std::make_unique<ControlServer>(engine_);
     registerEngineControlCommands(*control_);
     registerControlInputCommands(*control_);
     registerControlRecordCommands(*control_);
@@ -412,7 +405,7 @@ void Engine::construct(const EngineConfig& config) {
     // grab's keys reach its document while another app has the foreground.
     if (desktopShell_ && displayMode_ == DisplayMode::Windowed) {
         platform::desktop::setShellKeySink([this](uint32_t evdev, bool down, bool repeat, uint32_t mods) {
-            deliverShellGrabKey(evdev, down, repeat, mods);
+            engine_.deliverShellGrabKey(evdev, down, repeat, mods);
         });
         platform::desktop::setDesktopShellKeyboard(true);
     }
@@ -492,7 +485,7 @@ void Engine::construct(const EngineConfig& config) {
                 window_->setMinimumSize(wcfg.minWidth, wcfg.minHeight);
             if (wcfg.maxWidth > 0 || wcfg.maxHeight > 0)
                 window_->setMaximumSize(wcfg.maxWidth, wcfg.maxHeight);
-            if (wcfg.clickThrough) setClickThrough(true);
+            if (wcfg.clickThrough) engine_.setClickThrough(true);
         } catch (const std::exception& e) {
             LOG_INFO("Headless window creation skipped: %s", e.what());
             window_.reset();
@@ -545,7 +538,7 @@ void Engine::construct(const EngineConfig& config) {
             }
             // Everything passes through until the first frame has laid the
             // page out and given the window its input region.
-            if (wcfg.clickThrough && !setClickThrough(true))
+            if (wcfg.clickThrough && !engine_.setClickThrough(true))
                 LOG_WARN("bro.json clickThrough: this window system cannot pass input through a window");
         }
         gfxTiming.windowMs = util::currentTimeMs() - gfxStart;
@@ -554,7 +547,7 @@ void Engine::construct(const EngineConfig& config) {
         initDrm(config);
     } else {
         // bro-server: no page thread to keep answering.
-        removePagePump();
+        engine_.removePagePump();
         renderer_ = std::make_unique<render::RasterRenderer>();
     }
 
@@ -648,7 +641,7 @@ void Engine::construct(const EngineConfig& config) {
         // A shell under test can host real clients: the DRM shell host's
         // compositor, window manager and input router, with no seat or KMS.
         const char* hostComp = std::getenv("BRO_HEADLESS_COMPOSITOR");
-        if (hostComp && std::string(hostComp) == "1" && isShellApp())
+        if (hostComp && std::string(hostComp) == "1" && engine_.isShellApp())
             startShellCompositor(viewportWidth_, viewportHeight_, "", /*xwayland=*/false);
     }
 
@@ -658,7 +651,7 @@ void Engine::construct(const EngineConfig& config) {
             auto& g = settings_->graphics();
             if ((key == "fullscreen" || key == "*") && window_) {
                 window_->setFullscreen(g.fullscreen);
-                setFullscreenState(g.fullscreen);
+                engine_.setFullscreenState(g.fullscreen);
             }
             if ((key == "vsync" || key == "*") && window_) {
                 window_->setVSync(g.vsync);
@@ -673,9 +666,9 @@ void Engine::construct(const EngineConfig& config) {
                 frameCapIntervalMs_ = g.maxFps > 0.0 ? 1000.0 / g.maxFps : 0.0;
         }
         // ("graphics.picture" and the like: a reset of part of the category.)
-        if (category == "*" || category.rfind("graphics", 0) == 0) applyVideoSettings();
+        if (category == "*" || category.rfind("graphics", 0) == 0) engine_.applyVideoSettings();
         // ("audio.eq" and the like: a reset of part of the category.)
-        if (category == "*" || category.rfind("audio", 0) == 0) applyAudioSettings();
+        if (category == "*" || category.rfind("audio", 0) == 0) engine_.applyAudioSettings();
         if (category == "input" || category == "*") {
             auto& inpSettings = settings_->input();
             inputConfig_.scrollSpeed = inpSettings.scrollSpeed;
@@ -684,26 +677,26 @@ void Engine::construct(const EngineConfig& config) {
         }
         if (category == "*" || category.rfind("input", 0) == 0) applyInputAssist();
         if (category == "appearance" || category == "*") {
-            applyColorScheme();
+            engine_.applyColorScheme();
         }
         // ("text.scale" and the like, appearance.contrast and forced colours.)
         if (category == "*" || category.rfind("text", 0) == 0 || category.rfind("appearance", 0) == 0)
-            applyViewerPrefs();
+            engine_.applyViewerPrefs();
         if (category == "*" || category == "time") clock_.setViewerScale(viewerSpeed(*settings_));
         if (category == "*" || category == "captions") applyCaptionSettings();
-        if (category == "*" || category == "attention") applyAttention();
-        if (category == "*" || category == "locale") applyLocale(true);
-        if (category == "*" || category == "power") updatePowerSaver(true);
+        if (category == "*" || category == "attention") engine_.applyAttention();
+        if (category == "*" || category == "locale") engine_.applyLocale(true);
+        if (category == "*" || category == "power") engine_.updatePowerSaver(true);
         if (category == "*" || category == "window") applyWindowOnTop();
         // Last, so an observer reads the engine's post-change state.
         if (settingsObserver_) settingsObserver_(category, key);
     });
 
     // (The viewer's video settings as saved, from the first frame.)
-    applyVideoSettings();
+    engine_.applyVideoSettings();
     applyCaptionSettings();
-    applyLocale(false);
-    updatePowerSaver(true);
+    engine_.applyLocale(false);
+    engine_.updatePowerSaver(true);
 
     resetMenuBarDefaults();
 
@@ -756,7 +749,7 @@ void Engine::construct(const EngineConfig& config) {
     initAppWatcher();
 
     if (displayMode_ == DisplayMode::Headless) {
-        flush();
+        engine_.flush();
     }
 }
 } // namespace bro::engine

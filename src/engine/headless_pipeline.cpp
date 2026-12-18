@@ -9,6 +9,7 @@
 // loops on, presenting to the headless presenter's offscreen target.
 
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/audio_timeline.h"
 #include "engine/control.h"
 #include "engine/frame_composite.h"
@@ -44,7 +45,7 @@ Engine::PipelineRun Engine::runPipelineFrames(int frames, double stepMs) {
 
 Engine::PipelineRun Engine::runPipelineFrames(int frames, const PipelineRunOptions& opts) {
     PipelineRun run;
-    if (displayMode_ != DisplayMode::Headless || frames <= 0) return run;
+    if (impl_->displayMode_ != DisplayMode::Headless || frames <= 0) return run;
 
     if (opts.realAudio || opts.audioLatencyMs > 0.0) {
         configureHeadlessRealtimeAudio(opts.audioLatencyMs);
@@ -54,52 +55,52 @@ Engine::PipelineRun Engine::runPipelineFrames(int frames, const PipelineRunOptio
     }
     const double stepMs = opts.stepMs;
 
-    const bool startedHere = !headlessPipelineStarted_;
+    const bool startedHere = !impl_->headlessPipelineStarted_;
     if (startedHere) {
-        headlessPipelineStarted_ = true;
+        impl_->headlessPipelineStarted_ = true;
         // What a window brings up beside its frames: the event loop (over the
         // hidden window), the audio-inference worker, the source
         // watcher, the layout and raster threads, the main-loop waker.
-        if (!eventLoop_ && window_) {
-            eventLoop_ = platform::windowSystem().createEventLoop();
-            if (eventLoop_) installWindowEventHandlers();
+        if (!impl_->eventLoop_ && impl_->window_) {
+            impl_->eventLoop_ = platform::windowSystem().createEventLoop();
+            if (impl_->eventLoop_) impl_->installWindowEventHandlers();
         }
-        if (audioInference_) audioInference_->startThread();
-        initAppWatcher();
-        startFramePipeline();
+        if (impl_->audioInference_) impl_->audioInference_->startThread();
+        impl_->initAppWatcher();
+        impl_->startFramePipeline();
         startControl();  // BRO_CONTROL's socket, as a window opens it
-        installMainLoopWaker();
-        LOG_INFO("Headless: windowed frame pipeline started (event loop: %s)", eventLoop_ ? "yes" : "no");
+        impl_->installMainLoopWaker();
+        LOG_INFO("Headless: windowed frame pipeline started (event loop: %s)", impl_->eventLoop_ ? "yes" : "no");
     }
     struct WakerGuard {
         Engine* self;
         bool active;
-        ~WakerGuard() { if (active) self->removeMainLoopWaker(); }
+        ~WakerGuard() { if (active) self->impl_->removeMainLoopWaker(); }
     } wakerGuard{this, startedHere};
 
     // A clock that last moved under advanceTime (or an earlier run) starts
     // this run from now, not from then.
-    clock_.restartWall();
-    lastUIRenderMs_ = 0.0;
-    pipelineVblankMs_ = util::currentTimeMs();
-    pipelineStepMs_ = stepMs > 0.0 ? stepMs : 0.0;
-    pipelineRefreshMs_ = opts.refreshHz > 0.0 ? 1000.0 / opts.refreshHz : 0.0;
-    pipelineRun_ = PipelineRun{};
-    pipelineRun_.frameMs.reserve(static_cast<std::size_t>(frames));
-    headlessPipeline_ = true;
-    running_ = true;
+    impl_->clock_.restartWall();
+    impl_->lastUIRenderMs_ = 0.0;
+    impl_->pipelineVblankMs_ = util::currentTimeMs();
+    impl_->pipelineStepMs_ = stepMs > 0.0 ? stepMs : 0.0;
+    impl_->pipelineRefreshMs_ = opts.refreshHz > 0.0 ? 1000.0 / opts.refreshHz : 0.0;
+    impl_->pipelineRun_ = PipelineRun{};
+    impl_->pipelineRun_.frameMs.reserve(static_cast<std::size_t>(frames));
+    impl_->headlessPipeline_ = true;
+    impl_->running_ = true;
 
     const bool recordingInline =
         !opts.recordDir.empty() &&
-        beginInlineAvRecording(*this, opts.recordDir, opts.recordScale, pipelineStepMs_ > 0.0);
+        beginInlineAvRecording(*this, opts.recordDir, opts.recordScale, impl_->pipelineStepMs_ > 0.0);
 
     const double t0 = util::currentTimeMs();
     int n = 0;
-    while (n < frames && running_ && !bro::util::interrupted()) {
+    while (n < frames && impl_->running_ && !bro::util::interrupted()) {
         // (A frame's time is its start to the next's, as the screen sees it: its work,
         // its present and the wait for the vblank it is paced to.)
         const double frameStart = util::currentTimeMs();
-        windowedFrame();
+        impl_->windowedFrame();
         ++n;
         // Stepped, each frame's raster lands before the next frame, as on a
         // machine that keeps up with every frame. Otherwise what a run of
@@ -107,32 +108,32 @@ Engine::PipelineRun Engine::runPipelineFrames(int frames, const PipelineRunOptio
         // raster thread slower than the steps merged a change a frame into a
         // few passes); a real-time run keeps a window's own timing, races
         // and all. (The layout pass runs in the frame, on this thread.)
-        if (pipelineStepMs_ > 0.0 && framePresenter_) {
-            while (framePresenter_->isRasterBusyOrRequested()) framePresenter_->waitForRaster(100.0);
+        if (impl_->pipelineStepMs_ > 0.0 && impl_->framePresenter_) {
+            while (impl_->framePresenter_->isRasterBusyOrRequested()) impl_->framePresenter_->waitForRaster(100.0);
         }
-        pipelineRun_.frameMs.push_back(util::currentTimeMs() - frameStart);
+        impl_->pipelineRun_.frameMs.push_back(util::currentTimeMs() - frameStart);
     }
 
     // Leave the raster worker idle: what runs next (the script, advanceTime,
     // a capture) is on this thread, over the pools it reads.
-    if (framePresenter_) {
-        while (framePresenter_->isRasterBusyOrRequested()) framePresenter_->waitForRaster(100.0);
-        if (framePresenter_->consumeIfReady()) traceRasterConsumed();
+    if (impl_->framePresenter_) {
+        while (impl_->framePresenter_->isRasterBusyOrRequested()) impl_->framePresenter_->waitForRaster(100.0);
+        if (impl_->framePresenter_->consumeIfReady()) impl_->traceRasterConsumed();
     }
 
     if (recordingInline) {
-        finishInlineAvRecording(*this, pipelineStepMs_ > 0.0 ? pipelineStepMs_ : kHeadlessRefreshMs);
+        finishInlineAvRecording(*this, impl_->pipelineStepMs_ > 0.0 ? impl_->pipelineStepMs_ : kHeadlessRefreshMs);
     }
 
-    headlessPipeline_ = false;
-    running_ = false;
-    run = pipelineRun_;
+    impl_->headlessPipeline_ = false;
+    impl_->running_ = false;
+    run = impl_->pipelineRun_;
     run.frames = n;
     run.wallMs = util::currentTimeMs() - t0;
     return run;
 }
 
-bool Engine::presentHeadlessPipelineFrame(const render::PresentFrame& frame) {
+bool Engine::Impl::presentHeadlessPipelineFrame(const render::PresentFrame& frame) {
     bool presented = false;
     updatePresentComfort();
     if (vulkanPresenter_) {
@@ -166,9 +167,9 @@ bool Engine::presentHeadlessPipelineFrame(const render::PresentFrame& frame) {
         if (audioTimeline_) {
             audioTimeline_->notePresentation(frameNumber_, pipelineVblankMs_);
         }
-        if (presented) captureInlineAvFrame(*this, pipelineVblankMs_);
+        if (presented) captureInlineAvFrame(engine_, pipelineVblankMs_);
     } else if (presented) {
-        captureInlineAvFrame(*this, clock_.virtualNow());
+        captureInlineAvFrame(engine_, clock_.virtualNow());
     }
     return presented;
 }

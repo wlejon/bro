@@ -26,6 +26,7 @@
 // host document here never races the raster worker.
 
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/game_input.h"
 #include "engine/input_common.h"
 #include "engine/key_mapping.h"
@@ -65,7 +66,7 @@ const std::string kDefaultCursor = "default";
 // Small shared pieces
 // ---------------------------------------------------------------------------
 
-dom::Element* Engine::windowHostHitTest(WindowHost& h, float x, float y) {
+dom::Element* Engine::Impl::windowHostHitTest(WindowHost& h, float x, float y) {
     if (!h.document) return nullptr;
     auto* root = h.document->layoutRoot();
     if (!root) return nullptr;
@@ -79,19 +80,19 @@ dom::Element* Engine::windowHostHitTest(WindowHost& h, float x, float y) {
     return hit;
 }
 
-ControlContext Engine::windowHostControlContext(WindowHost& h) {
+ControlContext Engine::Impl::windowHostControlContext(WindowHost& h) {
     return ControlContext{h.document.get(), renderer_.get(),
                           h.window.get(), &uiDirty_, /*overlays=*/nullptr,
                           OverlayContext::App, h.boxW, h.boxH};
 }
 
-void Engine::windowHostDispatch(WindowHost& h, dom::Element* el, dom::Event& evt) {
+void Engine::Impl::windowHostDispatch(WindowHost& h, dom::Element* el, dom::Event& evt) {
     if (!el) return;
     (void)h;
     dom::dispatchDomEvent(el, evt);
 }
 
-void Engine::windowHostDispatchInput(WindowHost& h, dom::Element* el,
+void Engine::Impl::windowHostDispatchInput(WindowHost& h, dom::Element* el,
                                      const std::string& data,
                                      const std::string& inputType,
                                      bool isComposing) {
@@ -105,7 +106,7 @@ void Engine::windowHostDispatchInput(WindowHost& h, dom::Element* el,
     windowHostRepaint(h);
 }
 
-void Engine::windowHostDispatchComposition(WindowHost& h, dom::Element* el,
+void Engine::Impl::windowHostDispatchComposition(WindowHost& h, dom::Element* el,
                                            const char* type,
                                            const std::string& data) {
     if (!el) return;
@@ -115,7 +116,7 @@ void Engine::windowHostDispatchComposition(WindowHost& h, dom::Element* el,
     windowHostDispatch(h, el, evt);
 }
 
-void Engine::windowHostDispatchFocus(WindowHost& h, dom::Element* oldEl,
+void Engine::Impl::windowHostDispatchFocus(WindowHost& h, dom::Element* oldEl,
                                      dom::Element* newEl) {
     if (oldEl == newEl) return;
     // Same four-event order as the app document's dispatchFocusEvents:
@@ -150,12 +151,12 @@ void Engine::windowHostDispatchFocus(WindowHost& h, dom::Element* oldEl,
 // caret move or a focus ring change mutates no DOM at all. markDirty() here is
 // the host's equivalent of markAppBaseDirty(): it is what makes the new caret
 // actually appear on screen (and in the next capture()).
-void Engine::windowHostRepaint(WindowHost& h) {
+void Engine::Impl::windowHostRepaint(WindowHost& h) {
     if (h.document) h.document->markDirty();
     uiDirty_ = true;
 }
 
-void Engine::windowHostApplyKeyResult(WindowHost& h, dom::Element* el,
+void Engine::Impl::windowHostApplyKeyResult(WindowHost& h, dom::Element* el,
                                       const layout::KeyHandleResult& r) {
     if (r.dispatchChange) {
         dom::Event changeEvt("change");
@@ -181,12 +182,12 @@ void Engine::windowHostApplyKeyResult(WindowHost& h, dom::Element* el,
 }
 
 const std::string& Engine::resolvedCursor(uint64_t hostId) const {
-    if (hostId == 0) return resolvedCursor_;
-    if (const WindowHost* h = windowHosts_->byId(hostId)) return h->resolvedCursor;
+    if (hostId == 0) return impl_->resolvedCursor_;
+    if (const WindowHost* h = impl_->windowHosts_->byId(hostId)) return h->resolvedCursor;
     return kDefaultCursor;
 }
 
-void Engine::windowHostUpdateCursor(WindowHost& h, dom::Element* target) {
+void Engine::Impl::windowHostUpdateCursor(WindowHost& h, dom::Element* target) {
     std::string css;
     if (target) {
         const auto& cs = target->computedStyle();
@@ -208,7 +209,7 @@ void Engine::windowHostUpdateCursor(WindowHost& h, dom::Element* target) {
 // ---------------------------------------------------------------------------
 
 void Engine::hostMouseDown(uint64_t hostId, float x, float y, int sdlButton) {
-    WindowHost* hp = windowHosts_->byId(hostId);
+    WindowHost* hp = impl_->windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
 
@@ -220,9 +221,9 @@ void Engine::hostMouseDown(uint64_t hostId, float x, float y, int sdlButton) {
 
     // A press moves the caret or the focus; either way an in-progress
     // composition in THIS window commits first (browser behaviour).
-    windowHostCommitComposition(h);
+    impl_->windowHostCommitComposition(h);
 
-    dom::Element* target = windowHostHitTest(h, x, y);
+    dom::Element* target = impl_->windowHostHitTest(h, x, y);
     const int mod = currentModState();
 
     dom::MouseEvent evt("mousedown");
@@ -233,9 +234,9 @@ void Engine::hostMouseDown(uint64_t hostId, float x, float y, int sdlButton) {
 
     PressIntent intent;
     intent.ordinal = pressOrdinal(h.mouseState, target, x, y,
-                                  clickClockMs(),
-                                  inputConfig_.doubleClickThresholdMs,
-                                  inputConfig_.doubleClickDistancePx);
+                                  impl_->clickClockMs(),
+                                  impl_->inputConfig_.doubleClickThresholdMs,
+                                  impl_->inputConfig_.doubleClickDistancePx);
     intent.extend = (mod & platform::kmod::Shift) != 0;
 
     // Drag-selection inside this window's text controls. Per-window, so a drag
@@ -244,14 +245,14 @@ void Engine::hostMouseDown(uint64_t hostId, float x, float y, int sdlButton) {
     if (button == 0 && isCaretControl(target))
         h.controlDragElement.assign(h.document.get(), target);
 
-    ControlContext cctx = windowHostControlContext(h);
+    ControlContext cctx = impl_->windowHostControlContext(h);
     dispatchDocMousePress(cctx, h.mouseState, target, evt, x, y, intent);
-    windowHostUpdateTextInputArea(h);
-    windowHostRepaint(h);
+    impl_->windowHostUpdateTextInputArea(h);
+    impl_->windowHostRepaint(h);
 }
 
 void Engine::hostMouseUp(uint64_t hostId, float x, float y, int sdlButton) {
-    WindowHost* hp = windowHosts_->byId(hostId);
+    WindowHost* hp = impl_->windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
 
@@ -262,7 +263,7 @@ void Engine::hostMouseUp(uint64_t hostId, float x, float y, int sdlButton) {
     h.pressedButtons &= ~domButtonMask(button);
     if (button == 0) h.controlDragElement.reset();
 
-    dom::Element* target = windowHostHitTest(h, x, y);
+    dom::Element* target = impl_->windowHostHitTest(h, x, y);
     const int mod = currentModState();
 
     // A release over a range slider ends its drag (the app document does the
@@ -272,7 +273,7 @@ void Engine::hostMouseUp(uint64_t hostId, float x, float y, int sdlButton) {
         input->setDragging(false);
         dom::Event changeEvt("change");
         changeEvt.setIsTrusted(true);
-        windowHostDispatch(h, h.document->activeElement(), changeEvt);
+        impl_->windowHostDispatch(h, h.document->activeElement(), changeEvt);
     }
 
     dom::MouseEvent upEvt("mouseup");
@@ -281,22 +282,22 @@ void Engine::hostMouseUp(uint64_t hostId, float x, float y, int sdlButton) {
                        /*contentTop=*/0.0f);
     if (target) applyMouseOffset(upEvt, target);
 
-    ControlContext cctx = windowHostControlContext(h);
+    ControlContext cctx = impl_->windowHostControlContext(h);
     // Follows up with click / dblclick / contextmenu against this window's own
     // click streak.
     dispatchDocMouseRelease(cctx, h.mouseState, target, upEvt,
                             x, y, button, h.pressedButtons, mod,
                             x - prevX, y - prevY, x, y,
-                            clickClockMs(),
-                            inputConfig_.doubleClickThresholdMs,
-                            inputConfig_.doubleClickDistancePx);
-    windowHostRepaint(h);
+                            impl_->clickClockMs(),
+                            impl_->inputConfig_.doubleClickThresholdMs,
+                            impl_->inputConfig_.doubleClickDistancePx);
+    impl_->windowHostRepaint(h);
 }
 
-void Engine::hostSetHover(WindowHost& h, dom::Element* target, float x, float y, float xrel, float yrel) {
+void Engine::Impl::hostSetHover(WindowHost& h, dom::Element* target, float x, float y, float xrel, float yrel) {
     dom::Element* prevHover = h.hoveredElement.get();
     if (target == prevHover && (target || !h.hoveredElement.held())) return;
-    const int mod = currentModState();
+    const int mod = engine_.currentModState();
     auto fire = [&](const char* type, dom::Element* el, bool bubbles,
                     dom::Element* related) {
         if (!el) return;
@@ -324,7 +325,7 @@ void Engine::hostSetHover(WindowHost& h, dom::Element* target, float x, float y,
 
 void Engine::hostMouseMove(uint64_t hostId, float x, float y,
                            float xrel, float yrel) {
-    WindowHost* hp = windowHosts_->byId(hostId);
+    WindowHost* hp = impl_->windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
 
@@ -341,25 +342,25 @@ void Engine::hostMouseMove(uint64_t hostId, float x, float y,
         }
         h.lastMouseX = x;
         h.lastMouseY = y;
-        windowHostRepaint(h);
+        impl_->windowHostRepaint(h);
         return;
     }
 
-    dom::Element* target = windowHostHitTest(h, x, y);
+    dom::Element* target = impl_->windowHostHitTest(h, x, y);
     h.pointerIn = true;
-    hostSetHover(h, target, x, y, xrel, yrel);
+    impl_->hostSetHover(h, target, x, y, xrel, yrel);
 
     // Per-window CSS cursor. Re-resolved on every move, not just hover
     // changes: a restyle can change the computed cursor with the hit target
     // unchanged.
-    windowHostUpdateCursor(h, h.hoveredElement.get());
+    impl_->windowHostUpdateCursor(h, h.hoveredElement.get());
 
     if (target) {
         dom::MouseEvent moveEvt("mousemove", true, true);
         populateMouseEvent(moveEvt, x, y, -1, h.pressedButtons, xrel, yrel,
                            0.0f, mod, 0.0f);
         applyMouseOffset(moveEvt, target);
-        windowHostDispatch(h, target, moveEvt);
+        impl_->windowHostDispatch(h, target, moveEvt);
     }
 
     h.lastMouseX = x;
@@ -370,7 +371,7 @@ void Engine::hostMouseMove(uint64_t hostId, float x, float y,
 // Keyboard
 // ---------------------------------------------------------------------------
 
-void Engine::windowHostAdvanceFocus(WindowHost& h, bool reverse) {
+void Engine::Impl::windowHostAdvanceFocus(WindowHost& h, bool reverse) {
     if (!h.document) return;
     windowHostCommitComposition(h);
 
@@ -443,21 +444,21 @@ void Engine::windowHostAdvanceFocus(WindowHost& h, bool reverse) {
 
 void Engine::hostKeyDown(uint64_t hostId, int keycode, int scancode, int mod,
                          bool repeat) {
-    WindowHost* hp = windowHosts_->byId(hostId);
+    WindowHost* hp = impl_->windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
-    dropTextAfterKeyDown_ = false;
+    impl_->dropTextAfterKeyDown_ = false;
 
     // The physical keyboard is one device shared by every window: keep the
     // modifier/held-key bookkeeping that feeds simulated modifier state and
     // polled action queries current no matter which window has focus.
-    heldModifierMask_ |= modifierBitForKeycode(keycode);
-    gameInput_->noteKeyHeld(keycode, sdlKeycodeToWebKey(keycode, mod));
+    impl_->heldModifierMask_ |= modifierBitForKeycode(keycode);
+    impl_->gameInput_->noteKeyHeld(keycode, sdlKeycodeToWebKey(keycode, mod));
 
     // System hotkeys stay GLOBAL — F8 (or whatever the user bound) toggles the
     // perf/settings panels while a secondary window has focus, exactly as it
     // does from the main one. The panels themselves render on the main window.
-    if (handleGlobalHotkey(keycode, mod, repeat)) return;
+    if (impl_->handleGlobalHotkey(keycode, mod, repeat)) return;
 
     // A caret-moving or command key commits an in-progress composition first.
     namespace kc = platform::kc;
@@ -468,7 +469,7 @@ void Engine::hostKeyDown(uint64_t hostId, int keycode, int scancode, int mod,
         keycode == kc::Backspace || keycode == kc::Delete ||
         keycode == kc::Return || keycode == kc::KpEnter ||
         keycode == kc::Tab || keycode == kc::Escape) {
-        windowHostCommitComposition(h);
+        impl_->windowHostCommitComposition(h);
     }
 
     // Tab: dispatch first, advance focus within THIS document unless prevented.
@@ -476,20 +477,20 @@ void Engine::hostKeyDown(uint64_t hostId, int keycode, int scancode, int mod,
         auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
         dom::Element* target = h.document->activeElement();
         if (!target) target = h.document->body();
-        if (target) windowHostDispatch(h, target, evt);
-        if (!evt.defaultPrevented()) windowHostAdvanceFocus(h, (mod & platform::kmod::Shift) != 0);
+        if (target) impl_->windowHostDispatch(h, target, evt);
+        if (!evt.defaultPrevented()) impl_->windowHostAdvanceFocus(h, (mod & platform::kmod::Shift) != 0);
         return;
     }
 
     // The Preferences chord, unless this window's page takes it (input_keyboard.cpp).
-    if (isPreferencesChord(keycode, mod)) {
+    if (impl_->isPreferencesChord(keycode, mod)) {
         auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
         dom::Element* target = h.document->activeElement();
         if (!target) target = h.document->body();
-        if (target) windowHostDispatch(h, target, evt);
-        if (!evt.defaultPrevented() && !repeat && settings_) {
-            systemPanels_->toggleSettings();
-            uiDirty_ = true;
+        if (target) impl_->windowHostDispatch(h, target, evt);
+        if (!evt.defaultPrevented() && !repeat && impl_->settings_) {
+            impl_->systemPanels_->toggleSettings();
+            impl_->uiDirty_ = true;
         }
         return;
     }
@@ -499,7 +500,7 @@ void Engine::hostKeyDown(uint64_t hostId, int keycode, int scancode, int mod,
         auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
         dom::Element* target = h.document->activeElement();
         if (!target) target = h.document->body();
-        if (target) windowHostDispatch(h, target, evt);
+        if (target) impl_->windowHostDispatch(h, target, evt);
         if (!evt.defaultPrevented() && !repeat) requestTopLayerClose(h.document.get());
         return;
     }
@@ -513,28 +514,28 @@ void Engine::hostKeyDown(uint64_t hostId, int keycode, int scancode, int mod,
         result = ta->handleKeyDown(activeEl, keycode, mod);
     }
     if (result.handled) {
-        windowHostApplyKeyResult(h, activeEl, result);
+        impl_->windowHostApplyKeyResult(h, activeEl, result);
         auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
-        windowHostDispatch(h, activeEl, evt);
+        impl_->windowHostDispatch(h, activeEl, evt);
         return;
     }
 
     // Default: the focused element, else body. Cancelled, its text is dropped (engine.h).
     auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
     dom::Element* target = activeEl ? activeEl : h.document->body();
-    if (target) windowHostDispatch(h, target, evt);
-    if (evt.defaultPrevented()) dropTextAfterKeyDown_ = true;
+    if (target) impl_->windowHostDispatch(h, target, evt);
+    if (evt.defaultPrevented()) impl_->dropTextAfterKeyDown_ = true;
 }
 
 void Engine::hostKeyUp(uint64_t hostId, int keycode, int scancode, int mod,
                        bool repeat) {
-    WindowHost* hp = windowHosts_->byId(hostId);
+    WindowHost* hp = impl_->windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
-    dropTextAfterKeyDown_ = false;
+    impl_->dropTextAfterKeyDown_ = false;
 
-    heldModifierMask_ &= ~modifierBitForKeycode(keycode);
-    gameInput_->noteKeyReleased(keycode);
+    impl_->heldModifierMask_ &= ~modifierBitForKeycode(keycode);
+    impl_->gameInput_->noteKeyReleased(keycode);
 
     auto evt = makeKeyboardEvent("keyup", keycode, scancode, mod, repeat);
     auto* activeEl = h.document->activeElement();
@@ -543,15 +544,15 @@ void Engine::hostKeyUp(uint64_t hostId, int keycode, int scancode, int mod,
     if (auto* ta = getElTextarea(activeEl)) focusedControl = focusedControl || ta->isFocused();
     if (getElSelect(activeEl)) focusedControl = true;
     dom::Element* target = focusedControl ? activeEl : h.document->body();
-    if (target) windowHostDispatch(h, target, evt);
+    if (target) impl_->windowHostDispatch(h, target, evt);
 }
 
 void Engine::hostTextInput(uint64_t hostId, const std::string& text) {
-    WindowHost* hp = windowHosts_->byId(hostId);
+    WindowHost* hp = impl_->windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
-    if (dropTextAfterKeyDown_) {
-        dropTextAfterKeyDown_ = false;
+    if (impl_->dropTextAfterKeyDown_) {
+        impl_->dropTextAfterKeyDown_ = false;
         return;
     }
     if (isControlChar(text)) return;
@@ -571,11 +572,11 @@ void Engine::hostTextInput(uint64_t hostId, const std::string& text) {
             commit = input->compositionCommit(activeEl, text);
         }
         if (commit.handled) {
-            windowHostDispatchComposition(h, activeEl, "compositionupdate", text);
-            windowHostDispatchInput(h, activeEl, text, "insertCompositionText", true);
-            windowHostDispatchComposition(h, activeEl, "compositionend", text);
-            windowHostRepaint(h);
-            windowHostUpdateTextInputArea(h);
+            impl_->windowHostDispatchComposition(h, activeEl, "compositionupdate", text);
+            impl_->windowHostDispatchInput(h, activeEl, text, "insertCompositionText", true);
+            impl_->windowHostDispatchComposition(h, activeEl, "compositionend", text);
+            impl_->windowHostRepaint(h);
+            impl_->windowHostUpdateTextInputArea(h);
             return;
         }
     }
@@ -586,14 +587,14 @@ void Engine::hostTextInput(uint64_t hostId, const std::string& text) {
     } else if (auto* input = getElInput(activeEl); input && input->isFocused()) {
         result = input->handleTextInput(activeEl, text);
     }
-    if (result.handled) windowHostApplyKeyResult(h, activeEl, result);
+    if (result.handled) impl_->windowHostApplyKeyResult(h, activeEl, result);
 }
 
 // ---------------------------------------------------------------------------
 // IME
 // ---------------------------------------------------------------------------
 
-void Engine::windowHostCommitComposition(WindowHost& h) {
+void Engine::Impl::windowHostCommitComposition(WindowHost& h) {
     if (!h.document) return;
     auto* activeEl = h.document->activeElement();
     layout::KeyHandleResult r;
@@ -619,7 +620,7 @@ void Engine::windowHostCommitComposition(WindowHost& h) {
 
 void Engine::hostTextEditing(uint64_t hostId, const std::string& text,
                              int start, int /*length*/) {
-    WindowHost* hp = windowHosts_->byId(hostId);
+    WindowHost* hp = impl_->windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
 
@@ -638,11 +639,11 @@ void Engine::hostTextEditing(uint64_t hostId, const std::string& text,
         layout::KeyHandleResult r = inputOk ? input->compositionCancel(activeEl)
                                             : ta->compositionCancel(activeEl);
         if (!r.handled) return;
-        windowHostDispatchComposition(h, activeEl, "compositionupdate", "");
-        windowHostDispatchInput(h, activeEl, "", "insertCompositionText", true);
-        windowHostDispatchComposition(h, activeEl, "compositionend", "");
-        windowHostRepaint(h);
-        windowHostUpdateTextInputArea(h);
+        impl_->windowHostDispatchComposition(h, activeEl, "compositionupdate", "");
+        impl_->windowHostDispatchInput(h, activeEl, "", "insertCompositionText", true);
+        impl_->windowHostDispatchComposition(h, activeEl, "compositionend", "");
+        impl_->windowHostRepaint(h);
+        impl_->windowHostUpdateTextInputArea(h);
         return;
     }
 
@@ -657,14 +658,14 @@ void Engine::hostTextEditing(uint64_t hostId, const std::string& text,
     if (!r.handled) return;
 
     if (!wasComposing)
-        windowHostDispatchComposition(h, activeEl, "compositionstart", replacedSel);
-    windowHostDispatchComposition(h, activeEl, "compositionupdate", text);
-    windowHostDispatchInput(h, activeEl, text, "insertCompositionText", true);
-    windowHostRepaint(h);
-    windowHostUpdateTextInputArea(h);
+        impl_->windowHostDispatchComposition(h, activeEl, "compositionstart", replacedSel);
+    impl_->windowHostDispatchComposition(h, activeEl, "compositionupdate", text);
+    impl_->windowHostDispatchInput(h, activeEl, text, "insertCompositionText", true);
+    impl_->windowHostRepaint(h);
+    impl_->windowHostUpdateTextInputArea(h);
 }
 
-void Engine::windowHostUpdateTextInputArea(WindowHost& h) {
+void Engine::Impl::windowHostUpdateTextInputArea(WindowHost& h) {
     if (!h.window || !h.document) return;
     auto* activeEl = h.document->activeElement();
     float x = 0, y = 0, w = 0, ht = 0;
@@ -689,14 +690,14 @@ void Engine::windowHostUpdateTextInputArea(WindowHost& h) {
 // ---------------------------------------------------------------------------
 
 void Engine::hostWheel(uint64_t hostId, float x, float y, float dx, float dy) {
-    WindowHost* hp = windowHosts_->byId(hostId);
+    WindowHost* hp = impl_->windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
 
-    dom::Element* target = windowHostHitTest(h, x, y);
+    dom::Element* target = impl_->windowHostHitTest(h, x, y);
 
     platform::shiftWheelToHorizontal(dx, dy, (currentModState() & platform::kmod::Shift) != 0);
-    const float pxPerTick = inputConfig_.scrollSpeed;
+    const float pxPerTick = impl_->inputConfig_.scrollSpeed;
     const float pxX = platform::wheelDeltaToPixels(dx, pxPerTick);
     const float pxY = platform::wheelDeltaToPixels(dy, pxPerTick);
 
@@ -712,7 +713,7 @@ void Engine::hostWheel(uint64_t hostId, float x, float y, float dx, float dy) {
         wheelEvt.setDeltaZ(0.0);
         wheelEvt.setDeltaMode(dom::WheelEvent::DOM_DELTA_PIXEL);
         applyMouseOffset(wheelEvt, target);
-        windowHostDispatch(h, target, wheelEvt);
+        impl_->windowHostDispatch(h, target, wheelEvt);
         if (wheelEvt.defaultPrevented()) {
             return;
         }
@@ -725,7 +726,7 @@ void Engine::hostWheel(uint64_t hostId, float x, float y, float dx, float dy) {
         if (!el || !moved) return;
         dom::Event scrollEvt("scroll", false, false);
         scrollEvt.setIsTrusted(true);
-        windowHostDispatch(h, el, scrollEvt);
+        impl_->windowHostDispatch(h, el, scrollEvt);
     };
     bool movedX = false, movedY = false;
     dom::Element* scrolledX = wheelScrollChain(target, true, pxX, movedX);
@@ -736,14 +737,14 @@ void Engine::hostWheel(uint64_t hostId, float x, float y, float dx, float dy) {
         : platform::wheelDeltaToPixels(platform::verticalWheelDelta(dx, dy), pxPerTick);
     dom::Element* scrolledY = wheelScrollChain(target, false, -pxV, movedY);
     notify(scrolledY, movedY);
-    windowHostRepaint(h);
+    impl_->windowHostRepaint(h);
 }
 
 // ---------------------------------------------------------------------------
 // Drag & drop
 // ---------------------------------------------------------------------------
 
-void Engine::windowHostDispatchDrop(WindowHost& h, float x, float y,
+void Engine::Impl::windowHostDispatchDrop(WindowHost& h, float x, float y,
                                     const std::vector<std::string>* paths,
                                     const std::string* text) {
     dom::Element* target = windowHostHitTest(h, x, y);
@@ -761,20 +762,20 @@ void Engine::windowHostDispatchDrop(WindowHost& h, float x, float y,
 
 void Engine::hostDropFile(uint64_t hostId, const std::vector<std::string>& paths,
                           float x, float y) {
-    WindowHost* hp = windowHosts_->byId(hostId);
+    WindowHost* hp = impl_->windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     if (paths.empty()) return;
     // Dropped on one of the app's windows: the app's (app_permissions.h).
     appPermissions().grantPicked(paths);
-    windowHostDispatchDrop(*hp, (x >= 0) ? x : hp->lastMouseX,
+    impl_->windowHostDispatchDrop(*hp, (x >= 0) ? x : hp->lastMouseX,
                            (y >= 0) ? y : hp->lastMouseY, &paths, nullptr);
 }
 
 void Engine::hostDropText(uint64_t hostId, const std::string& text,
                           float x, float y) {
-    WindowHost* hp = windowHosts_->byId(hostId);
+    WindowHost* hp = impl_->windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
-    windowHostDispatchDrop(*hp, (x >= 0) ? x : hp->lastMouseX,
+    impl_->windowHostDispatchDrop(*hp, (x >= 0) ? x : hp->lastMouseX,
                            (y >= 0) ? y : hp->lastMouseY, nullptr, &text);
 }
 

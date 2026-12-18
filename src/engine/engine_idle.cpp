@@ -7,6 +7,7 @@
 // requestAnimationFrame loop, a playing video, a 3D scene or WebGL canvas)
 // keeps every frame presented, paced by the swapchain as before.
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/app_runtime.h"
 #include "engine/control.h"
 #include "engine/frame_presenter.h"
@@ -44,7 +45,7 @@ void wakeWindowLoop() {
 
 }  // namespace
 
-void Engine::installMainLoopWaker() {
+void Engine::Impl::installMainLoopWaker() {
     if (!eventLoop_ || !eventLoop_->canWaitEvents()) return;
     {
         std::lock_guard<std::mutex> lk(g_wakeMu);
@@ -53,13 +54,13 @@ void Engine::installMainLoopWaker() {
     util::setMainLoopWaker(&wakeWindowLoop);
 }
 
-void Engine::removeMainLoopWaker() {
+void Engine::Impl::removeMainLoopWaker() {
     util::setMainLoopWaker(nullptr);
     std::lock_guard<std::mutex> lk(g_wakeMu);
     g_wakeLoop = nullptr;
 }
 
-bool Engine::windowIdle() const {
+bool Engine::Impl::windowIdle() const {
     // Headless frames of the windowed pipeline wait on the event loop when
     // there is one, else they sleep (idleWait).
     if (!headlessPipeline_ && (!eventLoop_ || !eventLoop_->canWaitEvents())) return false;
@@ -89,14 +90,14 @@ void Engine::releaseHeapOnHeldFrame() {
     // layouts and rasters), so the first releases come soon after it (2 s,
     // then 10 s); later ones at most once a minute. Only after frames were
     // drawn since the last: an idle window frees nothing new.
-    if (heldFrame_ + 1 != frameNumber_) drawnSinceTrim_ = true;  // the frame before this one was drawn
-    if (!drawnSinceTrim_ || displayMode_ != DisplayMode::Windowed) return;
+    if (impl_->heldFrame_ + 1 != impl_->frameNumber_) impl_->drawnSinceTrim_ = true;  // the frame before this one was drawn
+    if (!impl_->drawnSinceTrim_ || impl_->displayMode_ != DisplayMode::Windowed) return;
     const double sinceStart = sinceStartMs();
     if (sinceStart < 2000.0) return;
-    const double gap = lastTrimMs_ < 10000.0 ? 8000.0 : 60000.0;
-    if (lastTrimMs_ >= 0.0 && sinceStart - lastTrimMs_ < gap) return;
-    lastTrimMs_ = sinceStart;
-    drawnSinceTrim_ = false;
+    const double gap = impl_->lastTrimMs_ < 10000.0 ? 8000.0 : 60000.0;
+    if (impl_->lastTrimMs_ >= 0.0 && sinceStart - impl_->lastTrimMs_ < gap) return;
+    impl_->lastTrimMs_ = sinceStart;
+    impl_->drawnSinceTrim_ = false;
     // The JS heap's young generation first (a minor collection empties its
     // eden, whose pages then go), the compiled functions' MIR bodies (their
     // bytecode or native code is what runs), then the C heap's free pages.
@@ -105,7 +106,7 @@ void Engine::releaseHeapOnHeldFrame() {
     releaseFreeHeapPages();
 }
 
-void Engine::idleWait() {
+void Engine::Impl::idleWait() {
     double waitMs = kIdlePollMs;
     if (!clock_.paused()) {
         // Timer deadlines are on the scaled clock.

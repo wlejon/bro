@@ -10,6 +10,7 @@
 // the event loop; a busy page's pump leaves the events queued).
 
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/layout_pipeline.h"
 #include "engine/splash_status.h"
 
@@ -41,8 +42,8 @@ void enginePagePump(util::PumpReason reason) {
 }  // namespace
 
 void Engine::setCompileProgress(bool compiling, double progress) {
-    splash_->setCompileProgress(compiling ? std::clamp(progress, 0.0, 1.0) : -1.0);  // the splash's work line
-    dom::Element* root = document_ ? document_->documentElement() : nullptr;
+    impl_->splash_->setCompileProgress(compiling ? std::clamp(progress, 0.0, 1.0) : -1.0);  // the splash's work line
+    dom::Element* root = impl_->document_ ? impl_->document_->documentElement() : nullptr;
     if (!root) return;
     if (!compiling) {
         if (root->hasAttribute("bro-compiling")) {
@@ -61,22 +62,22 @@ void Engine::setCompileProgress(bool compiling, double progress) {
 
 // The page's markup as it stands, laid out and presented: a boot frame.
 void Engine::drawBootFrame() {
-    if (!window_) return;
+    if (!impl_->window_) return;
     // A resize while booting: the run loop's handler is not installed yet,
     // so the window's size is read back directly.
     int winW = 0, winH = 0;
-    window_->getSize(winW, winH);
+    impl_->window_->getSize(winW, winH);
     if (winW > 0 && winH > 0 &&
-        (pageResizePending_ || winW != viewportWidth_ || winH != viewportHeight_)) {
-        pageResizePending_ = false;
+        (impl_->pageResizePending_ || winW != impl_->viewportWidth_ || winH != impl_->viewportHeight_)) {
+        impl_->pageResizePending_ = false;
         handleResize(winW, winH);
     }
 
     // Not between a layout pass and the frame's claim of it; at boot there
     // is no pipeline yet.
-    if (layoutPipeline_ && !layoutPipeline_->isIdle()) return;
-    auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get());
-    if (!skia || !document_ || !document_->documentElement()) return;
+    if (impl_->layoutPipeline_ && !impl_->layoutPipeline_->isIdle()) return;
+    auto* skia = dynamic_cast<render::SkiaRenderer*>(impl_->renderer_.get());
+    if (!skia || !impl_->document_ || !impl_->document_->documentElement()) return;
 
     // The markup's CSS animations and transitions run through the boot: the
     // engine's clock goes on by the time since the last boot frame (a long
@@ -84,73 +85,73 @@ void Engine::drawBootFrame() {
     // Their events stay pending for the first frame of the run loop.
     static double s_lastBootFrameMs = 0.0;
     const double bootNow = util::currentTimeMs();
-    if (s_lastBootFrameMs > 0.0) clock_.startAt(clock_.now() + std::clamp(bootNow - s_lastBootFrameMs, 0.0, 50.0));
+    if (s_lastBootFrameMs > 0.0) impl_->clock_.startAt(impl_->clock_.now() + std::clamp(bootNow - s_lastBootFrameMs, 0.0, 50.0));
     s_lastBootFrameMs = bootNow;
-    document_->setTransitionManager(&transitionManager_, clock_.now());
-    animationManager_.setKeyframes(&document_->cascade().keyframes());
-    document_->setAnimationManager(&animationManager_);
-    document_->setWebAnimationManager(&webAnimationManager_);
-    const bool animActive = transitionManager_.tick(clock_.now()) | animationManager_.tick(clock_.now()) |
-                            webAnimationManager_.tick(clock_.now());
-    if (animActive) document_->markPaintDirty();
+    impl_->document_->setTransitionManager(&impl_->transitionManager_, impl_->clock_.now());
+    impl_->animationManager_.setKeyframes(&impl_->document_->cascade().keyframes());
+    impl_->document_->setAnimationManager(&impl_->animationManager_);
+    impl_->document_->setWebAnimationManager(&impl_->webAnimationManager_);
+    const bool animActive = impl_->transitionManager_.tick(impl_->clock_.now()) | impl_->animationManager_.tick(impl_->clock_.now()) |
+                            impl_->webAnimationManager_.tick(impl_->clock_.now());
+    if (animActive) impl_->document_->markPaintDirty();
     // Laid out as a script's geometry read lays it out (mid-script too): the
     // paint half of the dirty flag stays armed for the first frame, and a
     // structure change leaves the frame its iframe sync.
-    if (document_->isDirty()) {
-        if (document_->isStructureDirty()) iframes_->markStructureChanged();
-        flushLayoutForRead(document_.get());
+    if (impl_->document_->isDirty()) {
+        if (impl_->document_->isStructureDirty()) impl_->iframes_->markStructureChanged();
+        flushLayoutForRead(impl_->document_.get());
     }
-    if (!document_->layoutRoot()) return;
+    if (!impl_->document_->layoutRoot()) return;
 
-    const int w = viewportWidth_;
-    const int h = viewportHeight_;
+    const int w = impl_->viewportWidth_;
+    const int h = impl_->viewportHeight_;
     const int insetTop = contentTop();
     const int cw = std::max(1, w - contentRight());
     const int ch = std::max(1, h - insetTop - contentBottom());
     std::vector<UILayer> appLayers, systemLayers;
     render::CommandBuffer appCmds, sysCmds;
-    recordAppLayers(appCmds, w, h, insetTop, contentRight(), contentBottom(), scrollY_);
-    recordSystemPanelLayers(sysCmds, w, h);
+    impl_->recordAppLayers(appCmds, w, h, insetTop, contentRight(), contentBottom(), impl_->scrollY_);
+    impl_->recordSystemPanelLayers(sysCmds, w, h);
 
-    beginGpuFrame();
+    impl_->beginGpuFrame();
     skia->beginFrame(w, h);
-    skia->setDeviceScale(deviceScale_.render);
-    replayAppLayers(skia, appCmds, screenshotHtmlPool_, screenshotHtmlPoolW_, screenshotHtmlPoolH_,
-                    deviceScale_.toDevice(cw), deviceScale_.toDevice(ch), appLayers);
-    replaySystemPanelLayers(skia, sysCmds, screenshotSystemPool_, screenshotSystemPoolW_, screenshotSystemPoolH_,
-                            deviceScale_.toDevice(w), deviceScale_.toDevice(h), systemLayers);
+    skia->setDeviceScale(impl_->deviceScale_.render);
+    impl_->replayAppLayers(skia, appCmds, impl_->screenshotHtmlPool_, impl_->screenshotHtmlPoolW_, impl_->screenshotHtmlPoolH_,
+                    impl_->deviceScale_.toDevice(cw), impl_->deviceScale_.toDevice(ch), appLayers);
+    impl_->replaySystemPanelLayers(skia, sysCmds, impl_->screenshotSystemPool_, impl_->screenshotSystemPoolW_, impl_->screenshotSystemPoolH_,
+                            impl_->deviceScale_.toDevice(w), impl_->deviceScale_.toDevice(h), systemLayers);
     skia->setDeviceScale(1.0f);
     skia->endFrame();
 
-    beginFrameComposite();
-    if (drmCtx_) drmCtx_->clientLayersComposited = false;
-    compositeLayers(appLayers, insetTop);
-    compositeRemainingClientWindows();
-    compositeLayers(systemLayers);
-    presentWhat_ = "boot";
-    presentCurrentFrame();
-    presentWhat_ = "frame";
-    releaseClientWindowFrames();
+    impl_->beginFrameComposite();
+    if (impl_->drmCtx_) impl_->drmCtx_->clientLayersComposited = false;
+    impl_->compositeLayers(appLayers, insetTop);
+    impl_->compositeRemainingClientWindows();
+    impl_->compositeLayers(systemLayers);
+    impl_->presentWhat_ = "boot";
+    impl_->presentCurrentFrame();
+    impl_->presentWhat_ = "frame";
+    impl_->releaseClientWindowFrames();
 }
 
 void Engine::pumpCompileFrame(double progress) {
     setCompileProgress(true, progress);
-    if (displayMode_ != DisplayMode::Windowed || !window_ || !renderer_) {
+    if (impl_->displayMode_ != DisplayMode::Windowed || !impl_->window_ || !impl_->renderer_) {
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
         util::notePagePump();
         return;
     }
-    if (eventLoop_) {
-        eventLoop_->pollEvents();
+    if (impl_->eventLoop_) {
+        impl_->eventLoop_->pollEvents();
     } else {
         platform::pumpEvents();
     }
     util::notePagePump("compile");
     const double frameStart = util::currentTimeMs();
-    if (splash_->splashVisible()) {
+    if (impl_->splash_->splashVisible()) {
         // The splash covers the window. A compile in the run loop is one a
         // frame's script asked for, inside that frame.
-        presentBusySplash(/*advanceFrame=*/!running_);
+        presentBusySplash(/*advanceFrame=*/!impl_->running_);
     } else {
         drawBootFrame();
     }
@@ -179,19 +180,19 @@ void Engine::pumpCompileFrame(double progress) {
 // turn; a script's (a kernel's dispatch or read) pumps as Interrupt
 // (util::ScriptGpuWait).
 void Engine::pumpWhileBusy(util::PumpReason reason) {
-    if (displayMode_ != DisplayMode::Windowed || !window_) return;
+    if (impl_->displayMode_ != DisplayMode::Windowed || !impl_->window_) return;
     platform::pumpEvents();
-    if (!renderer_) return;
-    if (splash_->splashVisible()) {
+    if (!impl_->renderer_) return;
+    if (impl_->splash_->splashVisible()) {
         if (reason != util::PumpReason::GpuWait) {
-            splash_->noteBusyInScript(reason == util::PumpReason::Interrupt);
+            impl_->splash_->noteBusyInScript(reason == util::PumpReason::Interrupt);
             presentBusySplash(/*advanceFrame=*/false);
         }
         return;
     }
     // (InFrame: inside a frame's recording, where a boot frame's new slot
     // would recycle what the recording holds.)
-    if (reason != util::PumpReason::Wait || running_) return;
+    if (reason != util::PumpReason::Wait || impl_->running_) return;
     static double s_lastDrawMs = 0.0;
     const double now = util::currentTimeMs();
     if (now - s_lastDrawMs < 16.0) return;

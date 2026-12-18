@@ -9,6 +9,7 @@
 // it goes to the handle* entry points, with a key's text derived as the DRM
 // path derives it.
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/engine_drm.h"
 #include "engine/key_mapping.h"
 #include "platform/desktop_hotkeys.h"
@@ -44,24 +45,24 @@ float toCss(float framePx, int cssExtent, int frameExtent) {
 
 void Engine::injectDeviceInput(const DeviceInput& in) {
     using Kind = DeviceInput::Kind;
-    const float cssX = toCss(in.x, viewportWidth_, framePixelWidth());
-    const float cssY = toCss(in.y, viewportHeight_, framePixelHeight());
+    const float cssX = toCss(in.x, impl_->viewportWidth_, framePixelWidth());
+    const float cssY = toCss(in.y, impl_->viewportHeight_, framePixelHeight());
 
 #ifdef __linux__
-    if (displayMode_ == DisplayMode::Drm && drmCtx_ && drmCtx_->input) {
+    if (impl_->displayMode_ == DisplayMode::Drm && impl_->drmCtx_ && impl_->drmCtx_->input) {
         // DrmInputPlatform's screen is the viewport (engine_init_drm.cpp).
-        platform::DrmInputPlatform& seat = *drmCtx_->input;
+        platform::DrmInputPlatform& seat = *impl_->drmCtx_->input;
         switch (in.kind) {
-            case Kind::Key: dispatchDrmInput(seat.keyEvent(in.code, in.pressed)); break;
-            case Kind::Motion: dispatchDrmInput(seat.pointerMotionAbsolute(cssX, cssY)); break;
+            case Kind::Key: impl_->dispatchDrmInput(seat.keyEvent(in.code, in.pressed)); break;
+            case Kind::Motion: impl_->dispatchDrmInput(seat.pointerMotionAbsolute(cssX, cssY)); break;
             case Kind::RelativeMotion:
-                dispatchDrmInput(seat.pointerMotion(toCss(in.x, viewportWidth_, framePixelWidth()),
-                                                    toCss(in.y, viewportHeight_, framePixelHeight())));
+                impl_->dispatchDrmInput(seat.pointerMotion(toCss(in.x, impl_->viewportWidth_, framePixelWidth()),
+                                                    toCss(in.y, impl_->viewportHeight_, framePixelHeight())));
                 break;
-            case Kind::Button: dispatchDrmInput(seat.buttonEvent(in.code, in.pressed)); break;
+            case Kind::Button: impl_->dispatchDrmInput(seat.buttonEvent(in.code, in.pressed)); break;
             case Kind::Wheel:
                 // libinput reports a wheel in degrees, 15 to a detent.
-                dispatchDrmInput(seat.wheelEvent(static_cast<float>(in.wheelX) * 15.0f / 120.0f,
+                impl_->dispatchDrmInput(seat.wheelEvent(static_cast<float>(in.wheelX) * 15.0f / 120.0f,
                                                  static_cast<float>(in.wheelY) * 15.0f / 120.0f));
                 break;
         }
@@ -73,10 +74,10 @@ void Engine::injectDeviceInput(const DeviceInput& in) {
     // The session's shell over DWM: into the OS's input stream, so global
     // hotkeys and other apps' windows see it as the DRM seat's input is seen.
     // Frame pixels are the window's client pixels.
-    if (desktopShell_) {
+    if (impl_->desktopShell_) {
         namespace pd = platform::desktop;
         int ox = 0, oy = 0, cw = 0, ch = 0;
-        pd::clientRectOnScreen(window_.get(), ox, oy, cw, ch);
+        pd::clientRectOnScreen(impl_->window_.get(), ox, oy, cw, ch);
         switch (in.kind) {
             case Kind::Key: pd::sendKey(in.code, in.pressed); break;
             case Kind::Motion:
@@ -99,8 +100,8 @@ void Engine::injectDeviceInput(const DeviceInput& in) {
             const platform::Scancode scancode = platform::evdevKeyToScancode(in.code);
             if (scancode == psc::Unknown) return;
             auto track = [&](platform::KeyMods bit) {
-                if (in.pressed) deviceInputMods_ |= bit;
-                else deviceInputMods_ &= ~bit;
+                if (in.pressed) impl_->deviceInputMods_ |= bit;
+                else impl_->deviceInputMods_ &= ~bit;
             };
             if (scancode == psc::LShift || scancode == psc::RShift) track(kmod::Shift);
             else if (scancode == psc::LCtrl || scancode == psc::RCtrl) track(kmod::Ctrl);
@@ -110,41 +111,41 @@ void Engine::injectDeviceInput(const DeviceInput& in) {
             break;
         }
         case Kind::Motion:
-            handleMouseMove(cssX, cssY, cssX - lastMouseX_, cssY - lastMouseY_);
+            handleMouseMove(cssX, cssY, cssX - impl_->lastMouseX_, cssY - impl_->lastMouseY_);
             break;
         case Kind::RelativeMotion:
             // The pointer stays put (a page holding pointer lock reads the
             // movement); unlocked, it moves by the delta.
-            if (lockedElement_.get()) {
-                handleMouseMove(lastMouseX_, lastMouseY_, cssX, cssY);
+            if (impl_->lockedElement_.get()) {
+                handleMouseMove(impl_->lastMouseX_, impl_->lastMouseY_, cssX, cssY);
             } else {
-                const float x = std::clamp(lastMouseX_ + cssX, 0.0f, float(std::max(0, viewportWidth_ - 1)));
-                const float y = std::clamp(lastMouseY_ + cssY, 0.0f, float(std::max(0, viewportHeight_ - 1)));
+                const float x = std::clamp(impl_->lastMouseX_ + cssX, 0.0f, float(std::max(0, impl_->viewportWidth_ - 1)));
+                const float y = std::clamp(impl_->lastMouseY_ + cssY, 0.0f, float(std::max(0, impl_->viewportHeight_ - 1)));
                 handleMouseMove(x, y, cssX, cssY);
             }
             break;
         case Kind::Button: {
             const int button = platform::evdevButtonToMouseButton(in.code);
-            if (in.pressed) handleMouseDown(lastMouseX_, lastMouseY_, button);
-            else handleMouseUp(lastMouseX_, lastMouseY_, button);
+            if (in.pressed) handleMouseDown(impl_->lastMouseX_, impl_->lastMouseY_, button);
+            else handleMouseUp(impl_->lastMouseX_, impl_->lastMouseY_, button);
             break;
         }
         case Kind::Wheel:
             // The sense handleWheel takes: detents, +y away from the user.
-            handleWheel(lastMouseX_, lastMouseY_, static_cast<float>(in.wheelX) / 120.0f,
+            handleWheel(impl_->lastMouseX_, impl_->lastMouseY_, static_cast<float>(in.wheelX) / 120.0f,
                         -static_cast<float>(in.wheelY) / 120.0f);
             break;
     }
 }
 
 std::string Engine::screenCursorShape() const {
-    std::string shape = resolvedCursor_;
+    std::string shape = impl_->resolvedCursor_;
 #if BRO_HAVE_WAYLAND_SERVER
     // The client's cursor while the pointer is on a client (or a window is
     // being dragged); over the shell, the shell's.
-    if (displayMode_ == DisplayMode::Drm && drmCtx_ && drmCtx_->compositor &&
-        (drmCtx_->pointerOnClient || drmCtx_->compositor->isDragActive() || !isShellApp())) {
-        auto c = drmCtx_->compositor->cursor();
+    if (impl_->displayMode_ == DisplayMode::Drm && impl_->drmCtx_ && impl_->drmCtx_->compositor &&
+        (impl_->drmCtx_->pointerOnClient || impl_->drmCtx_->compositor->isDragActive() || !isShellApp())) {
+        auto c = impl_->drmCtx_->compositor->cursor();
         if (c.hidden) shape = "none";
         else if (!c.shape.empty()) shape = c.shape;
     }
@@ -154,11 +155,11 @@ std::string Engine::screenCursorShape() const {
 
 bool Engine::screenPointerLocked() const {
 #if BRO_HAVE_WAYLAND_SERVER
-    if (displayMode_ == DisplayMode::Drm && drmCtx_ && drmCtx_->compositor && drmCtx_->pointerOnClient &&
-        drmCtx_->compositor->pointerConstraint() == compositor::WaylandCompositor::PointerConstraint::Locked)
+    if (impl_->displayMode_ == DisplayMode::Drm && impl_->drmCtx_ && impl_->drmCtx_->compositor && impl_->drmCtx_->pointerOnClient &&
+        impl_->drmCtx_->compositor->pointerConstraint() == compositor::WaylandCompositor::PointerConstraint::Locked)
         return true;
 #endif
-    return lockedElement_.get() != nullptr;
+    return impl_->lockedElement_.get() != nullptr;
 }
 
 // A key to the document with deviceInputMods_ held, its text derived as the
@@ -167,12 +168,12 @@ void Engine::deliverDocumentKey(int32_t scancode, bool pressed, bool repeat) {
     const platform::Keycode keycode = platform::keyboard().eventKeycode(scancode);
     const int code = static_cast<int>(keycode), sc = static_cast<int>(scancode);
     if (!pressed) {
-        handleKeyUp(code, sc, deviceInputMods_, false);
+        handleKeyUp(code, sc, impl_->deviceInputMods_, false);
         return;
     }
-    handleKeyDown(code, sc, deviceInputMods_, repeat);
-    if (!platform::hasPrimaryMod(deviceInputMods_)) {
-        const std::string webKey = sdlKeycodeToWebKey(code, deviceInputMods_);
+    handleKeyDown(code, sc, impl_->deviceInputMods_, repeat);
+    if (!platform::hasPrimaryMod(impl_->deviceInputMods_)) {
+        const std::string webKey = sdlKeycodeToWebKey(code, impl_->deviceInputMods_);
         if (webKey.size() == 1) handleTextInput(webKey);
     }
 }
@@ -183,7 +184,7 @@ void Engine::deliverShellGrabKey(uint32_t evdevCode, bool down, bool repeat, uin
     const platform::Scancode scancode = platform::evdevKeyToScancode(evdevCode);
     if (scancode == platform::sc::Unknown) return;
     noteUserActivity();
-    deviceInputMods_ = ((mods & hm::Ctrl) ? kmod::Ctrl : 0) | ((mods & hm::Alt) ? kmod::Alt : 0) |
+    impl_->deviceInputMods_ = ((mods & hm::Ctrl) ? kmod::Ctrl : 0) | ((mods & hm::Alt) ? kmod::Alt : 0) |
                        ((mods & hm::Shift) ? kmod::Shift : 0) | ((mods & hm::Meta) ? kmod::Gui : 0);
     deliverDocumentKey(scancode, down, repeat);
 }

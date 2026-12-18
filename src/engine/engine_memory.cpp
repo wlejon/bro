@@ -10,6 +10,7 @@
 
 #include "engine/host_runtime_bridge.h"
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "render/image_store.h"
 #include "render/skia_gpu.h"
 #include "util/exe_dir.h"
@@ -387,12 +388,12 @@ std::string Engine::memoryReport(bool detail) {
     // The subsystems an app pays for only once it uses them.
     auto on = [](bool b) { return b ? "on" : "off"; };
     out += "subsystems";
-    out += std::string(" audio:") + on(audioEngine_ != nullptr);
-    out += std::string(" audio-inference:") + on(audioInference_ != nullptr);
-    for (const auto& [name, active] : activePackSubsystems_) {
+    out += std::string(" audio:") + on(impl_->audioEngine_ != nullptr);
+    out += std::string(" audio-inference:") + on(impl_->audioInference_ != nullptr);
+    for (const auto& [name, active] : impl_->activePackSubsystems_) {
         out += " " + name + ":" + on(active);
     }
-    out += " scenes:" + std::to_string(sceneGraphs_.size());
+    out += " scenes:" + std::to_string(impl_->sceneGraphs_.size());
     out += "\n";
     // The wrapper modules entered when a program first touches them.
     const std::string loaded = hostRuntimeBridge().loadedModuleGroups();

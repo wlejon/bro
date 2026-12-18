@@ -3,6 +3,7 @@
 
 #include "engine/system_panels.h"
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/inspector.h"
 #include "engine/splash_status.h"
 #include "engine/host_runtime_bridge.h"
@@ -453,7 +454,7 @@ void SystemPanels::layout(layout::SkiaTextMetrics& metrics) {
     for (auto& doc : docs_) {
         if (!visible(doc) || !doc.document) continue;
         if (!doc.document->isDirty()) continue;
-        engine_.noteHoverRecheck();  // laid out again: what is under a still pointer
+        engine_.impl().noteHoverRecheck();  // laid out again: what is under a still pointer
         // Controls a script added since (a <select> a panel builds) get theirs.
         if (doc.document->isStructureDirty())
             ensureReplacedElements(doc.document->documentElement(), engine_.renderer(), engine_.audioEngineSource());
@@ -496,37 +497,37 @@ void SystemPanels::notify(const std::string& who, const char* hook) {
 // ---------------------------------------------------------------------------
 
 void Engine::triggerMenuAction(const std::string& id) {
-    if (id == "__system.preferences") { systemPanels_->toggleSettings(); return; }
-    if (id == "__system.quit") { running_ = false; return; }
-    if (id == "__system.inspector") { inspector_->toggle(); return; }
+    if (id == "__system.preferences") { impl_->systemPanels_->toggleSettings(); return; }
+    if (id == "__system.quit") { impl_->running_ = false; return; }
+    if (id == "__system.inspector") { impl_->inspector_->toggle(); return; }
     if (id == "__system.togglePerf") {
-        systemPanels_->togglePerf();
+        impl_->systemPanels_->togglePerf();
         // Debug → Perf HUD item shows a checkmark when the overlay is open.
-        if (auto* item = menuBar_.find("__system.togglePerf")) {
-            item->checked = systemPanels_->perfVisible();
-            menuBar_.dirty = true;
+        if (auto* item = impl_->menuBar_.find("__system.togglePerf")) {
+            item->checked = impl_->systemPanels_->perfVisible();
+            impl_->menuBar_.dirty = true;
             onMenuChanged();
         }
         return;
     }
-    menuBar_.triggerHandler(id);
+    impl_->menuBar_.triggerHandler(id);
 }
 
 void Engine::onMenuChanged() {
-    systemPanels_->markDirty();
+    impl_->systemPanels_->markDirty();
     // Visibility may have flipped — the app doc's usable height depends on
     // contentTop(). Re-run the resize path so innerHeight, layout, scroll
     // clamp, and the resize event all update in lockstep.
-    handleResize(viewportWidth_, viewportHeight_);
-    systemPanels_->notify("menu", "__onMenuChanged");
-    menuBar_.dirty = false;
+    handleResize(impl_->viewportWidth_, impl_->viewportHeight_);
+    impl_->systemPanels_->notify("menu", "__onMenuChanged");
+    impl_->menuBar_.dirty = false;
 }
 
 // ---------------------------------------------------------------------------
 // Engine: the splash's frame pump
 // ---------------------------------------------------------------------------
 
-void Engine::renderSplashImmediate(bool advanceFrame) {
+void Engine::Impl::renderSplashImmediate(bool advanceFrame) {
     if (!renderer_ || !window_) return;
     auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get());
     if (!skia) return;
@@ -557,14 +558,14 @@ void Engine::renderSplashImmediate(bool advanceFrame) {
     if (advanceFrame) platform::pumpEvents();
 }
 
-const std::string& Engine::appTitle() const { return titleOverride_.empty() ? fallbackTitle_ : titleOverride_; }
+const std::string& Engine::appTitle() const { return impl_->titleOverride_.empty() ? impl_->fallbackTitle_ : impl_->titleOverride_; }
 
-bool Engine::runLoopRunning() const { return running_; }
+bool Engine::runLoopRunning() const { return impl_->running_; }
 
 // The window was resized while the page thread is busy: the panels are laid
 // out at the new size now, and the page when it is next safe to (a boot
 // frame, or the run loop's next frame), since its resize runs its listeners.
-void Engine::syncBusyViewport() {
+void Engine::Impl::syncBusyViewport() {
     int w = 0, h = 0;
     window_->getSize(w, h);
     if (w <= 0 || h <= 0 || (w == viewportWidth_ && h == viewportHeight_)) return;
@@ -577,50 +578,50 @@ void Engine::syncBusyViewport() {
 }
 
 void Engine::presentBusySplash(bool advanceFrame) {
-    if (displayMode_ != DisplayMode::Windowed || !window_ || !renderer_ || !splash_->splashVisible()) return;
+    if (impl_->displayMode_ != DisplayMode::Windowed || !impl_->window_ || !impl_->renderer_ || !impl_->splash_->splashVisible()) return;
     // The page's layout pass may be on its worker, with the text metrics and
     // the recording renderer the panels lay out and record with.
-    if (layoutPipeline_ && !layoutPipeline_->isIdle()) return;
+    if (impl_->layoutPipeline_ && !impl_->layoutPipeline_->isIdle()) return;
     // Not from inside a call into the Skia context (it would be re-entered
     // mid-operation); nothing waits holding it, so this is a guard.
-    if (skiaGpu_ && skiaGpu_->heldByThisThread()) return;
+    if (impl_->skiaGpu_ && impl_->skiaGpu_->heldByThisThread()) return;
     const double now = util::currentTimeMs();
-    if (now - lastBusySplashMs_ < 15.0) return;
-    lastBusySplashMs_ = now;
+    if (now - impl_->lastBusySplashMs_ < 15.0) return;
+    impl_->lastBusySplashMs_ = now;
     // A frame needs a slot begun to draw within.
-    if (vulkanContext_ && vulkanContext_->frames().frameSerial() == 0) advanceFrame = true;
-    syncBusyViewport();
-    splash_->tickText(now);
-    renderSplashImmediate(advanceFrame);
+    if (impl_->vulkanContext_ && impl_->vulkanContext_->frames().frameSerial() == 0) advanceFrame = true;
+    impl_->syncBusyViewport();
+    impl_->splash_->tickText(now);
+    impl_->renderSplashImmediate(advanceFrame);
     // The frame this one interrupted records the panels again before it ends,
     // not the panels as it last recorded them.
-    systemPanels_->markDirty();
+    impl_->systemPanels_->markDirty();
 }
 
 void Engine::pumpSplashFrame(double dtMs) {
-    if (displayMode_ != DisplayMode::Windowed || !window_ || !renderer_) {
+    if (impl_->displayMode_ != DisplayMode::Windowed || !impl_->window_ || !impl_->renderer_) {
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
         return;
     }
     double now = util::currentTimeMs();
-    if (eventLoop_) {
-        eventLoop_->pollEvents();
+    if (impl_->eventLoop_) {
+        impl_->eventLoop_->pollEvents();
     } else {
         platform::pumpEvents();
     }
-    fireFrameCallbacks(dtMs > 0.0 ? dtMs : 16.67);
-    systemPanels_->tick(now);
-    systemPanels_->stageCanvases();
-    renderSplashImmediate();
+    impl_->fireFrameCallbacks(dtMs > 0.0 ? dtMs : 16.67);
+    impl_->systemPanels_->tick(now);
+    impl_->systemPanels_->stageCanvases();
+    impl_->renderSplashImmediate();
 }
 
 void Engine::pumpEventsOnly() {
-    if (displayMode_ != DisplayMode::Windowed || !window_) {
+    if (impl_->displayMode_ != DisplayMode::Windowed || !impl_->window_) {
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
         return;
     }
-    if (eventLoop_) {
-        eventLoop_->pollEvents();
+    if (impl_->eventLoop_) {
+        impl_->eventLoop_->pollEvents();
     } else {
         platform::pumpEvents();
     }
@@ -631,7 +632,7 @@ void Engine::pumpEventsOnly() {
 // Engine: drawing the panels
 // ---------------------------------------------------------------------------
 
-void Engine::drawSystemPanelDoc(render::Renderer* renderer,
+void Engine::Impl::drawSystemPanelDoc(render::Renderer* renderer,
                                 layout::DrawTraversal& traversal,
                                 SystemDocument& doc,
                                 int vpW, int vpH) {

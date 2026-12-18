@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <set>
+#include <string>
 #include <vector>
 
 namespace bro::platform {
@@ -67,6 +68,13 @@ struct DrmPlatformContext {
     std::vector<uint8_t> shellDragIcon;
     int shellDragIconW = 0, shellDragIconH = 0;
     int shellDragHotX = 0, shellDragHotY = 0;
+
+    // DRM pacing, flip tracking, and KMS hardware cursor plane state.
+    double workPeakMs = 0.0;
+    uint64_t flipFrame = 0;
+    std::string hwCursorKey;
+    bool hwCursorFits = false;
+    int32_t hwCursorHotX = 0, hwCursorHotY = 0;
 };
 
 } // namespace bro::engine

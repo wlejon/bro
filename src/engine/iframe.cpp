@@ -10,6 +10,7 @@
 
 #include "engine/iframe.h"
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/sub_document.h"
 #include "engine/app_loader.h"
 #include "util/log.h"
@@ -99,8 +100,8 @@ void Iframes::sync() {
         // Hand the GPU surface to its owning context before the IframeDoc
         // (and with it the surface) is destroyed on this thread: erasing it
         // here would free it off its thread (Engine::queueLayerSurfaceFree).
-        engine_.queueLayerSurfaceFree(std::move((*it)->surface));
-        engine_.queueLayerSurfaceFree(std::move((*it)->spare));
+        engine_.impl().queueLayerSurfaceFree(std::move((*it)->surface));
+        engine_.impl().queueLayerSurfaceFree(std::move((*it)->spare));
         teardown(it->get());
         it = docs_.erase(it);
     }
@@ -330,8 +331,8 @@ void Iframes::processPendingReloads() {
             nd->surfH = salvagedH;
             if (salvagedGpuFrame) nd->published.publish(std::move(salvagedGpuFrame));
         } else {
-            engine_.queueLayerSurfaceFree(std::move(salvaged));
-            engine_.queueLayerSurfaceFree(std::move(salvagedSpare));
+            engine_.impl().queueLayerSurfaceFree(std::move(salvaged));
+            engine_.impl().queueLayerSurfaceFree(std::move(salvagedSpare));
         }
     }
 }

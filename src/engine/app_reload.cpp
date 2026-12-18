@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/inspector.h"
 #include "engine/replaced_elements.h"
 #include "engine/source_preflight.h"
@@ -75,28 +76,28 @@ int envSwitch(const char* name, const char* onValue, const char* offValue) {
 } // namespace
 
 void Engine::unloadAppModules() {
-    hostRuntimeBridge().unloadAppModules(appModuleHandles_);
+    hostRuntimeBridge().unloadAppModules(impl_->appModuleHandles_);
 }
 
 void Engine::requestAppReload() {
-    if (displayMode_ == DisplayMode::Server) return;
-    pendingAppReload_ = true;
-    uiDirty_ = true;
+    if (impl_->displayMode_ == DisplayMode::Server) return;
+    impl_->pendingAppReload_ = true;
+    impl_->uiDirty_ = true;
 }
 
 bool Engine::processPendingAppReload() {
-    if (!pendingAppReload_) return false;
-    pendingAppReload_ = false;
-    performAppReload();
+    if (!impl_->pendingAppReload_) return false;
+    impl_->pendingAppReload_ = false;
+    impl_->performAppReload();
     return true;
 }
 
-void Engine::initDevLoopConfig(const EngineConfig& config) {
+void Engine::Impl::initDevLoopConfig(const EngineConfig& config) {
     watchSources_ = config.watchSources;
     if (const int pin = envSwitch("BRO_WATCH", "1", "0"); pin >= 0) watchSources_ = pin == 1;
 }
 
-void Engine::initAppWatcher() {
+void Engine::Impl::initAppWatcher() {
     // The watchers are the edit loop's, so they exist only where there is an
     // edit loop: a window, and scripts the engine itself compiles from the
     // dir. A headless run is a test, whose driver owns every reload.
@@ -111,7 +112,7 @@ void Engine::initAppWatcher() {
     sourceWatcher_->watch(appDir_, assetMounts_);
 }
 
-void Engine::pollAppWatcher(double nowMs) {
+void Engine::Impl::pollAppWatcher(double nowMs) {
     std::optional<SourceWatcher::Change> change = sourceWatcher_->poll(nowMs);
     if (!change) return;
     // The page may take the change itself: a `sourcechange` event on the
@@ -159,10 +160,10 @@ void Engine::pollAppWatcher(double nowMs) {
         return;
     }
     sourceWatcher_->clearDeferred();
-    requestAppReload();
+    engine_.requestAppReload();
 }
 
-void Engine::restyleInPlace() {
+void Engine::Impl::restyleInPlace() {
     std::vector<dom::Document::AuthorSheet> sheets;
     for (const auto& cssPath : manifest_.stylePaths) {
         std::string css = AppLoader::loadFile(cssPath);
@@ -175,7 +176,7 @@ void Engine::restyleInPlace() {
              sheets.size());
 }
 
-void Engine::firePageHide() {
+void Engine::Impl::firePageHide() {
     if (pageHideFired_ || !document_) return;
     pageHideFired_ = true;
     dom::Event hide("pagehide", /*bubbles=*/false, /*cancelable=*/false);
@@ -185,7 +186,7 @@ void Engine::firePageHide() {
     writeAotHarvests();
 }
 
-void Engine::writeAotHarvests() {
+void Engine::Impl::writeAotHarvests() {
     // Programs built to be harvested leave what their inline caches and
     // counters held: an app's units on their first run from an AOT directory
     // (bronze_host/app_aot.cpp, loadAotUnit). Here because the realm still
@@ -194,10 +195,10 @@ void Engine::writeAotHarvests() {
     // representation rows. No program armed: nothing is written. The
     // harvests of a long enough run then become the units' profiles, and
     // their modules are built on them.
-    hostRuntimeBridge().flushAotHarvests(*this);
+    hostRuntimeBridge().flushAotHarvests(engine_);
 }
 
-void Engine::performAppReload() {
+void Engine::Impl::performAppReload() {
     LOG_INFO("Reloading app '%s'", appDir_.c_str());
     struct ReloadGuard {
         bool& flag;
@@ -218,12 +219,12 @@ void Engine::performAppReload() {
     pageHideFired_ = false;   // the next page gets its own
     sourceWatcher_->forgetChanges();
 
-    exitPointerLock();
+    engine_.exitPointerLock();
     overlayMgr_->close();
 
     menuBar_.releaseHandlers();
     resetMenuBarDefaults();
-    onMenuChanged();
+    engine_.onMenuChanged();
 
     if (gizmo_) gizmo_->clearCallbacks();
     clearSceneGraphs();
@@ -313,13 +314,13 @@ void Engine::performAppReload() {
     // load, and a renamed export would read undefined.
     hostRuntimeBridge().clearModuleRegistry();
     if (!appModuleHandles_.empty()) {
-        unloadAppModules();
+        engine_.unloadAppModules();
         hostRuntimeBridge().hostCollectGarbage();
     }
 
     if (displayMode_ == DisplayMode::Windowed && splash_->splashEnabled()) {
         splash_->showSplash(util::currentTimeMs());
-        pumpSplashFrame(0.0);
+        engine_.pumpSplashFrame(0.0);
     }
 
     // The failure flag reports this reload's own scripts; a failure already
@@ -327,14 +328,14 @@ void Engine::performAppReload() {
     // script host keeps its own, and the page's scripts are judged failed when
     // either is set, so one reload that threw (a syntax error mid-edit) left
     // every reload after it reporting a throw that nothing logged.
-    const bool failedBefore = hasTestFailure();
+    const bool failedBefore = engine_.hasTestFailure();
     const bool hostFailedBefore = hostRuntimeBridge().hasTestFailure();
-    clearTestFailure();
+    engine_.clearTestFailure();
     hostRuntimeBridge().clearTestFailure();
     std::string failure;
     try {
         initAppRealm();
-        if (hasTestFailure())
+        if (engine_.hasTestFailure())
             failure = "A script of the reloaded page threw at its top level (the error is logged above).";
     } catch (const std::exception& e) {
         failure = e.what();
@@ -346,7 +347,7 @@ void Engine::performAppReload() {
         }
     }
     if (!failure.empty()) showAppReloadFailure(failure);
-    if (failedBefore) setTestFailure(true);
+    if (failedBefore) engine_.setTestFailure(true);
     if (hostFailedBefore) hostRuntimeBridge().setTestFailure(true);
 
     // The terminal sessions the old page parked in its pagehide wait for
@@ -358,10 +359,10 @@ void Engine::performAppReload() {
     systemPanels_->markDirty();
     hasRenderedOnce_ = false;
 
-    if (displayMode_ == DisplayMode::Headless) flush();
+    if (displayMode_ == DisplayMode::Headless) engine_.flush();
 }
 
-void Engine::showAppReloadFailure(const std::string& what) {
+void Engine::Impl::showAppReloadFailure(const std::string& what) {
     LOG_ERROR("App reload failed: %s", what.c_str());
     // The banner is the edit loop's: a headless test asserts on the page it
     // reloaded, not on an overlay the engine added to it.

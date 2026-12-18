@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/inspector.h"
 #include "engine/replaced_elements.h"
 #include "engine/frame_presenter.h"
@@ -42,7 +43,7 @@
 
 namespace bro::engine {
 
-void Engine::recordAppLayers(render::CommandBuffer& outBuffer,
+void Engine::Impl::recordAppLayers(render::CommandBuffer& outBuffer,
                              int vpW, int vpH,
                              int insetTop, int insetRight, int insetBottom,
                              float scrollY,
@@ -84,7 +85,7 @@ void Engine::recordAppLayers(render::CommandBuffer& outBuffer,
     drawTraversal_->setTerminalLayers(!promotedOnly);
     // A shell host's client windows go where its desktop level ends,
     // interleaved with the frames it draws for them (window_frames.h).
-    const bool hasCompositor = isShellApp() && drmCtx_ && drmCtx_->compositor;
+    const bool hasCompositor = engine_.isShellApp() && drmCtx_ && drmCtx_->compositor;
     const bool clientWindows = !promotedOnly && hasCompositor;
     drawTraversal_->setShellClientWindowsLayer(clientWindows);
     std::vector<layout::DrawTraversal::ClientWindowSlot> clientSlots;
@@ -164,7 +165,7 @@ void Engine::recordAppLayers(render::CommandBuffer& outBuffer,
     if (scrollLayers) scrollLayers->endPass();
 }
 
-bool Engine::absorbLayerScroll(dom::Element* e, float scrollLeft, float scrollTop) {
+bool Engine::Impl::absorbLayerScroll(dom::Element* e, float scrollLeft, float scrollTop) {
     if (!e || !document_ || e->document() != document_.get() || !baseValid_ ||
         !layout::DrawTraversal::paintCacheEnabled())
         return false;
@@ -192,7 +193,7 @@ UILayer htmlLayerOf(const render::LayerSurface& s) {
 
 } // namespace
 
-render::Damage Engine::recordDamage(const render::CommandBuffer& older,
+render::Damage Engine::Impl::recordDamage(const render::CommandBuffer& older,
                                     const render::CommandBuffer& newer) const {
     if (!layout::DrawTraversal::paintCacheEnabled()) {
         render::Damage all;
@@ -202,7 +203,7 @@ render::Damage Engine::recordDamage(const render::CommandBuffer& older,
     return render::diffDamage(older, newer);
 }
 
-void Engine::replayAppLayers(render::SkiaRenderer* renderer,
+void Engine::Impl::replayAppLayers(render::SkiaRenderer* renderer,
                              const render::CommandBuffer& buffer,
                              std::vector<render::SkiaRenderer::LayerSurface>& pool,
                              int& poolW, int& poolH,
@@ -432,7 +433,7 @@ void Engine::replayAppLayers(render::SkiaRenderer* renderer,
     }
 }
 
-void Engine::replayPlacedPromoted(render::SkiaRenderer* renderer, LayerBuffer& slot, HtmlPoolState& held,
+void Engine::Impl::replayPlacedPromoted(render::SkiaRenderer* renderer, LayerBuffer& slot, HtmlPoolState& held,
                                   int surfW, int surfH, float scale) {
     for (auto& [id, h] : held.placed) h.seen = false;
     uint64_t piece = 0;
@@ -492,7 +493,7 @@ void Engine::replayPlacedPromoted(render::SkiaRenderer* renderer, LayerBuffer& s
     std::erase_if(held.placed, [](const auto& kv) { return !kv.second.seen; });
 }
 
-void Engine::recordSystemPanelLayers(render::CommandBuffer& outBuffer,
+void Engine::Impl::recordSystemPanelLayers(render::CommandBuffer& outBuffer,
                                      int vpW, int vpH) {
     outBuffer.clear();
     systemPanels_->clearDirty();
@@ -522,7 +523,7 @@ void Engine::recordSystemPanelLayers(render::CommandBuffer& outBuffer,
     systemPanels_->clearDirty();
 }
 
-void Engine::replaySystemPanelLayers(render::SkiaRenderer* renderer,
+void Engine::Impl::replaySystemPanelLayers(render::SkiaRenderer* renderer,
                                      const render::CommandBuffer& buffer,
                                      std::vector<render::SkiaRenderer::LayerSurface>& pool,
                                      int& poolW, int& poolH,
@@ -586,7 +587,7 @@ void Engine::replaySystemPanelLayers(render::SkiaRenderer* renderer,
 // buffer. Its own <canvas>es blit inline into the iframe surface (they are not
 // app-level canvas layers). Called after recordAppLayers so the app's layer-
 // break callbacks are already cleared and won't fire on the sub-doc traversal.
-void Engine::recordIframeLayers() {
+void Engine::Impl::recordIframeLayers() {
     if (iframes_->empty() || !recordingRenderer_ || !drawTraversal_) return;
     for (auto& d : iframes_->docs()) {
         // Refresh the box from the host <iframe> element's current layout, so a
@@ -605,7 +606,7 @@ void Engine::recordIframeLayers() {
 // Raster thread: replay each iframe sub-document's command buffer into a box-
 // sized layer surface, and publish a snapshot of it on the IframeDoc for the
 // app compositor to draw at the <iframe> element's box.
-void Engine::replayIframeLayers(render::SkiaRenderer* renderer) {
+void Engine::Impl::replayIframeLayers(render::SkiaRenderer* renderer) {
     if (!renderer) return;
     // Whoever replays the sub-docs OWNS their surfaces — the raster thread
     // windowed, the main thread headless (screenshot() replays inline, there
@@ -620,7 +621,7 @@ void Engine::replayIframeLayers(render::SkiaRenderer* renderer) {
 // Main thread: record each secondary window host's document, exactly like an
 // iframe sub-document but sized to the OS window's client area rather than an
 // element box. Runs in the same raster-idle record block.
-void Engine::recordWindowHostLayers() {
+void Engine::Impl::recordWindowHostLayers() {
     windowHosts_->rebuildRasterHosts();
     if (windowHosts_->empty() || !recordingRenderer_ || !drawTraversal_) return;
     for (auto& h : windowHosts_->all()) {
@@ -642,7 +643,7 @@ void Engine::recordWindowHostLayers() {
 // WindowHost::published, which WindowHosts::present() presents on that host's
 // window. It walks the raster hosts, never all(), which script may be
 // appending to meanwhile.
-void Engine::replayWindowHostLayers(render::SkiaRenderer* renderer) {
+void Engine::Impl::replayWindowHostLayers(render::SkiaRenderer* renderer) {
     if (!renderer) return;
     const float appScale = renderer->deviceScale();
     for (WindowHost* h : windowHosts_->rasterHosts()) {
@@ -666,14 +667,14 @@ std::vector<uint8_t> Engine::captureIframe(dom::Element* el, int& outW, int& out
     outH = 0;
     if (!el) return {};
 
-    auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get());
-    if (!skia || !recordingRenderer_ || !drawTraversal_) return {};
+    auto* skia = dynamic_cast<render::SkiaRenderer*>(impl_->renderer_.get());
+    if (!skia || !impl_->recordingRenderer_ || !impl_->drawTraversal_) return {};
 
-    quiesceRasterForCapture();
-    iframes_->processPendingReloads();
-    recordIframeLayers();
+    impl_->quiesceRasterForCapture();
+    impl_->iframes_->processPendingReloads();
+    impl_->recordIframeLayers();
 
-    IframeDoc* d = iframes_->forElement(el);
+    IframeDoc* d = impl_->iframes_->forElement(el);
     if (!d) return {};
     return captureSubDoc(d->subDoc(), skia, outW, outH);
 }
@@ -685,16 +686,16 @@ std::vector<uint8_t> Engine::captureIframe(dom::Element* el, int& outW, int& out
 std::vector<uint8_t> Engine::captureWindowHost(uint64_t id, int& outW, int& outH) {
     outW = 0;
     outH = 0;
-    WindowHost* h = windowHosts_->byId(id);
+    WindowHost* h = impl_->windowHosts_->byId(id);
     if (!h || !h->document) return {};
 
-    auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get());
-    if (!skia || !recordingRenderer_ || !drawTraversal_) return {};
+    auto* skia = dynamic_cast<render::SkiaRenderer*>(impl_->renderer_.get());
+    if (!skia || !impl_->recordingRenderer_ || !impl_->drawTraversal_) return {};
 
-    quiesceRasterForCapture();
-    windowHosts_->syncBox(*h);
-    recordSubDoc(h->subDoc(), recordingRenderer_.get(),
-                 drawTraversal_.get(), *textMetrics_);
+    impl_->quiesceRasterForCapture();
+    impl_->windowHosts_->syncBox(*h);
+    recordSubDoc(h->subDoc(), impl_->recordingRenderer_.get(),
+                 impl_->drawTraversal_.get(), *impl_->textMetrics_);
     return captureSubDoc(h->subDoc(), skia, outW, outH);
 }
 
@@ -703,7 +704,7 @@ std::vector<uint8_t> Engine::captureWindowHost(uint64_t id, int& outW, int& outH
 // mutates them. We deliberately do NOT claim a ResultReady fence — that belongs
 // to the frame loop's consumeIfReady(); a finished-but-unclaimed worker has
 // already stopped touching our state, which is all we need.
-void Engine::quiesceRasterForCapture() {
+void Engine::Impl::quiesceRasterForCapture() {
     if (!framePresenter_) return;
     while (framePresenter_->isRasterBusyOrRequested())
         std::this_thread::yield();

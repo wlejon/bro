@@ -9,6 +9,7 @@
 #include "bronze_host/host_node_sweep.h"
 #include "engine/engine.h"
 #include "engine/capture_path.h"
+#include "engine/scroll_layers.h"
 #include "canvas/canvas_scene.h"
 #include "render/vulkan_compute.h"
 #include "render/vulkan_context.h"

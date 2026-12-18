@@ -1,61 +1,44 @@
 #pragma once
 
-#include "dom/css_transitions.h"
 #include "dom/document.h"
+#include "dom/event_target.h"
 #include "dom/web_animations.h"
 #include "engine/app_loader.h"
 #include "engine/app_permissions.h"
 #include "engine/captions.h"
 #include "engine/device_scale.h"
 #include "engine/engine_clock.h"
-#include "engine/scroll_layers.h"
 #include "engine/engine_config.h"
 #include "engine/engine_fwd.h"
-#include "engine/canvas_scenes.h"
 #include "engine/engine_types.h"
-#include "engine/frame_presenter.h"
 #include "engine/frame_stats.h"
 #include "engine/gpu_canvases.h"
 #include "engine/iframe.h"
 #include "engine/input_assist.h"
 #include "engine/menu_bar.h"
-#include "engine/mouse_dispatch_state.h"
 #include "engine/scrollbar.h"
 #include "engine/settings.h"
 #include "engine/system_panels.h"
-#include "engine/ui_layer.h"
 #include "engine/window_host.h"
-#include "engine/engine_drm.h"
-#include "platform/window.h"
+#include "layout/draw_traversal.h"
 #include "platform/screen_grab.h"
 #include "platform/system_info.h"
-#include "dom/event_target.h"
-#include "dom/node_handle.h"
-#include "dom/scroll_absorber.h"
-#include "engine/drag_drop.h"
-#include "layout/draw_traversal.h"
-#include "render/skia_backend.h"
-#include "render/damage.h"
+#include "platform/window.h"
 #include "util/asset_mounts.h"
 #include "util/page_pump.h"
 
-
-#include <atomic>
 #include <climits>
 #include <cstdint>
 #include <functional>
-#include <future>
 #include <limits>
 #include <memory>
 #include <string>
-#include <thread>
-#include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace bro::render {
 struct PresentFrame; struct PresentImage;
 class VulkanContext; class VulkanSwapchain; class VulkanPresenter;
+class SkiaGpu;
 enum class ReadbackFormat : uint8_t;
 }
 namespace bro::a11y { class AccessibilityBridge; }
@@ -92,21 +75,9 @@ class Engine {
 public:
     explicit Engine(const EngineConfig& config);
     ~Engine();
-private:
-    // The constructor's work. A throw from it (no index.html, Vulkan or the
-    // renderer failing to start) runs teardown() before the members go, in
-    // the order ~Engine keeps: left to member destruction, Skia's context
-    // would go before the renderer that draws with it.
-    void construct(const EngineConfig& config);
-    // ~Engine's body: what is torn down, in what order.
-    void teardown();
-public:
 
     void stopBackgroundServices();
     void shutdown();
-private:
-    void removeModalEventWatch();
-public:
     using ContentInsets = bro::engine::ContentInsets; using LoadedFont = bro::engine::LoadedFont;
     using SelectionSnapshot = bro::engine::SelectionSnapshot;
     using SceneGraphEntry = bro::engine::SceneGraphEntry;
@@ -116,17 +87,17 @@ public:
     void run();
     void handleResize(int w, int h);
     void handleDisplayScaleChanged();
-    float displayScale() const { return deviceScale_.ratio; }
+    float displayScale() const;
     /// Device px rasterized per CSS px, and the frame's size in device px
     /// (what capturePixels() returns). See DeviceScale.
-    float renderScale() const { return deviceScale_.render; }
-    int framePixelWidth() const { return deviceScale_.drawableW; }
-    int framePixelHeight() const { return deviceScale_.drawableH; }
+    float renderScale() const;
+    int framePixelWidth() const;
+    int framePixelHeight() const;
     /// Headless: render as a display with `scale` device px per CSS px.
     void setDeviceScaleFactor(float scale);
-    render::VulkanContext* vulkanContext() const { return vulkanContext_.get(); }
-    render::SkiaGpu* skiaGpu() const { return skiaGpu_.get(); }
-    render::VulkanPresenter* vulkanPresenter() const { return vulkanPresenter_.get(); }
+    render::VulkanContext* vulkanContext() const;
+    render::SkiaGpu* skiaGpu() const;
+    render::VulkanPresenter* vulkanPresenter() const;
     std::string effectiveColorScheme() const;
     /// The viewer asks for less motion (graphics.comfort.reduceMotion, as the
     /// app's policy lets it apply): @media (prefers-reduced-motion: reduce).
@@ -193,8 +164,8 @@ public:
     /// A key (platform Scancode) to the document with deviceInputMods_ held.
     void deliverDocumentKey(int32_t scancode, bool pressed, bool repeat);
     /// Where the pointer last was, CSS px.
-    float pointerX() const { return lastMouseX_; }
-    float pointerY() const { return lastMouseY_; }
+    float pointerX() const;
+    float pointerY() const;
     /// The pointer shape the screen shows (a CSS cursor name; "none" when
     /// hidden): the document's, or under DRM a client window's while the
     /// pointer is on one.
@@ -206,24 +177,24 @@ public:
 
     /// What drives <remoteview> elements (remote_view_host.h); null: none,
     /// and a view shows only its background.
-    void setRemoteViewHost(RemoteViewHost* host) { remoteViewHost_ = host; }
-    RemoteViewHost* remoteViewHost() const { return remoteViewHost_; }
+    void setRemoteViewHost(RemoteViewHost* host);
+    RemoteViewHost* remoteViewHost() const;
     /// The pointer shape over the hovered element, again (a remote view's
     /// screen changed its pointer).
     void refreshHoverCursor();
 
     // Controllers and action bindings (game_input.h).
-    GameInput& gameInput() { return *gameInput_; }
-    const GameInput& gameInput() const { return *gameInput_; }
+    GameInput& gameInput();
+    const GameInput& gameInput() const;
     /// The viewer's input settings as they apply now (input_assist.h).
-    const InputAssistConfig& inputAssist() const { return inputAssist_; }
+    const InputAssistConfig& inputAssist() const;
     /// Modifiers sticky keys holds for the next key or click: {latched, locked}.
     std::pair<int, int> stickyModifiers() const;
     // The DOM mouse buttons held now (bit 0 left, 1 right, 2 middle, ...).
-    int pressedMouseButtons() const { return pressedButtons_; }
+    int pressedMouseButtons() const;
 
     // Touch contacts and gestures on the app document (touch_input.h).
-    TouchInput& touch() { return *touch_; }
+    TouchInput& touch();
     // A touch tap as the mouse sees it: mousedown, mouseup and click at a
     // window-space point (input_mouse.cpp).
     void dispatchTapAsMouse(float x, float y);
@@ -231,8 +202,8 @@ public:
     int currentModState() const;
 
     // Secondary window hosts (window_host.h)
-    WindowHosts& windowHosts() { return *windowHosts_; }
-    const WindowHosts& windowHosts() const { return *windowHosts_; }
+    WindowHosts& windowHosts();
+    const WindowHosts& windowHosts() const;
     // A close request on the main window or a host's.
     void handleWindowCloseRequested(uint32_t sdlWindowId);
     // Ask the page whether the app may close: fires a cancelable
@@ -273,7 +244,7 @@ public:
     /// Draws and presents the page again at the next frame though nothing
     /// changed: for a reader that just turned on present readback
     /// (bro.remote), which otherwise waits for the page's next change.
-    void requestPresent() { uiDirty_ = true; }
+    void requestPresent();
 
     void handleProgrammaticFocus(dom::Document* doc, dom::Element* oldEl,
                                  dom::Element* newEl);
@@ -299,19 +270,19 @@ public:
     bool queryCommandState(const std::string& name) const;
     std::string queryCommandValue(const std::string& name) const;
 
-    float getLastMouseX() const { return lastMouseX_; }
-    float getLastMouseY() const { return lastMouseY_; }
-    const std::string& resolvedCursor() const { return resolvedCursor_; }
-    bool isCursorVisible() const { return cursorVisible_; }
-    void setCursorVisible(bool v) { cursorVisible_ = v; }
+    float getLastMouseX() const;
+    float getLastMouseY() const;
+    const std::string& resolvedCursor() const;
+    bool isCursorVisible() const;
+    void setCursorVisible(bool v);
 
     // Pointer lock
     bool requestPointerLock(dom::Element* target);
     void exitPointerLock();
     void setPointerLock(dom::Element* element) { requestPointerLock(element); }
-    bool hasPointerLock() const { return lockedElement_.get() != nullptr; }
-    dom::Element* pointerLockElement() const { return lockedElement_.get(); }
-    dom::Element* lockedElement() const { return lockedElement_.get(); }
+    bool hasPointerLock() const;
+    dom::Element* pointerLockElement() const;
+    dom::Element* lockedElement() const;
 
     // Pointer capture (Element.setPointerCapture)
     static constexpr int kMousePointerId = 1;
@@ -332,9 +303,9 @@ public:
 
     // Page visibility (document.hidden) and window focus tracking.
     void setPageVisibility(bool visible);
-    bool pageVisible() const { return pageVisible_; }
+    bool pageVisible() const;
     void setFullscreenState(bool fullscreen);
-    bool isWindowFocused() const { return windowFocused_; }
+    bool isWindowFocused() const;
     // The main window gained or lost focus: the page told (blur / focus,
     // document.hidden), and the viewer's attention.* applied.
     void setWindowFocused(bool focused);
@@ -346,9 +317,9 @@ public:
     void applyLocale(bool announce);
 
     // Headless & DOM API
-    dom::Document* document() const { return document_.get(); }
-    a11y::AccessibilityBridge* a11yBridge() const { return a11yBridge_.get(); }
-    render::Renderer* renderer() const { return renderer_.get(); }
+    dom::Document* document() const;
+    a11y::AccessibilityBridge* a11yBridge() const;
+    render::Renderer* renderer() const;
 
     dom::ListenerHandle addWindowEventListener(const std::string& type,
                                                dom::EventCallback cb,
@@ -362,9 +333,7 @@ public:
     // returning true when it took the request. requestTopLayerClose offers it
     // to the topmost entry, then the next, until one is taken.
     using TopLayerCloseRequestFn = std::function<bool(dom::Element*)>;
-    void setTopLayerCloseRequestHandler(TopLayerCloseRequestFn fn) {
-        topLayerCloseRequest_ = std::move(fn);
-    }
+    void setTopLayerCloseRequestHandler(TopLayerCloseRequestFn fn);
     void requestTopLayerClose(dom::Document* doc);
 
     scene::SceneGraph* createSceneContext(dom::Element* canvas);
@@ -374,19 +343,15 @@ public:
     /// the frame after it lays out).
     size_t pendingDocumentFrees() const;
     /// The WebGL contexts and 'kernel' canvas displays (gpu_canvases.h).
-    GpuCanvases& gpuCanvases() { return *gpuCanvases_; }
+    GpuCanvases& gpuCanvases();
     canvas::CanvasScene* createCanvasContext(dom::Element* canvas);
     void flushLayoutForRead(dom::Document* doc);
     /// The <iframe> and <appview> sub-documents (iframe.h).
-    Iframes& iframes() { return *iframes_; }
-    const Iframes& iframes() const { return *iframes_; }
-    /// A sub-document's layer surface, released on the raster thread that
-    /// drew it (sub_document.cpp): a Skia GPU surface freed off its thread
-    /// is freed on the wrong context.
-    void queueLayerSurfaceFree(render::SkiaRenderer::LayerSurface&& surf);
+    Iframes& iframes();
+    const Iframes& iframes() const;
     /// The app document's URL (its location.href): `bro://app/`, the page's
     /// path in the app folder, its query and fragment.
-    const std::string& pageUrl() const { return pageUrl_; }
+    const std::string& pageUrl() const;
     // The @font-face faces the page's renderer registered (document.fonts).
     const std::vector<LoadedFont>& loadedFonts() const;
     // The app page's import map, read with its manifest (before the document
@@ -411,26 +376,22 @@ public:
     /// leave a requested reload pending for the driver to take when the
     /// script returns, since the script's imports of the app's modules would
     /// be unloaded under it.
-    void setDriverScriptRunning(bool on) { driverScriptRunning_ = on; }
+    void setDriverScriptRunning(bool on);
     std::vector<uint8_t> captureIframe(dom::Element* el, int& outW, int& outH);
 
-    void onFrame(std::function<void(double dtMs)> cb) {
-        frameCallbacks_.push_back(std::move(cb));
-    }
+    void onFrame(std::function<void(double dtMs)> cb);
     /// A per-frame pump that runs on the engine thread every frame — windowed,
     /// server, and headless advanceTime() alike — and, unlike onFrame(), is
     /// NOT gated by bro.time pause: a sibling library's async-job registry
     /// (background loads / inferences delivering their JS callbacks) has to
     /// drain whether or not app time is running.
-    void addFramePump(std::function<void()> pump) {
-        framePumps_.push_back(std::move(pump));
-    }
+    void addFramePump(std::function<void()> pump);
     /// User activity, for idle detection (bro.seat.setIdleTimeout). Every
     /// input path stamps it — libinput under DRM, SDL in a window, injected
     /// input headless — on activityClockMs(): the wall clock, or the virtual
     /// one in headless so advanceTime() drives idleness deterministically.
-    void noteUserActivity() { lastUserActivityMs_ = activityClockMs(); }
-    double lastUserActivityMs() const { return lastUserActivityMs_; }
+    void noteUserActivity();
+    double lastUserActivityMs() const;
     double activityClockMs() const;
     /// Whether a client of the engine's own Wayland compositor holds an idle
     /// inhibitor on a visible surface (zwp_idle_inhibit_v1: a playing video).
@@ -438,33 +399,29 @@ public:
     /// Runs once at the top of shutdown(), before the runtime, brotensor and
     /// the audio engine go away: where a sibling cancels + joins its
     /// in-flight jobs and drops the JS values they root.
-    void addShutdownHook(std::function<void()> hook) {
-        shutdownHooks_.push_back(std::move(hook));
-    }
+    void addShutdownHook(std::function<void()> hook);
     /// Runs inside stopBackgroundServices(), before shutdown(), to stop pack-owned
     /// background services (such as networking and Steam callbacks).
-    void addBackgroundStopHook(std::function<void()> hook) {
-        backgroundStopHooks_.push_back(std::move(hook));
-    }
+    void addBackgroundStopHook(std::function<void()> hook);
     /// Record an optional pack subsystem's active state for `bro-ctl mem`.
     void setSubsystemActive(std::string name, bool active);
     /// Whether an optional runtime capability pack (e.g. "flora", "soundml", "lm")
     /// is enabled for this Engine. Returns true when no allowlist was configured.
     bool isPackEnabled(std::string_view pack) const;
     /// Snapshot of the pack allowlist (empty when all installed packs are enabled).
-    const std::vector<std::string>& enabledPacks() const { return enabledPacks_; }
-    bool packsRestricted() const { return packsRestricted_; }
+    const std::vector<std::string>& enabledPacks() const;
+    bool packsRestricted() const;
 
     // Optional subsystems are made on first use (engine.cpp): the non-const
     // accessors make one, the const ones and existing*() only report it.
     broaudio::Engine* audioEngine();
-    const broaudio::Engine* audioEngine() const { return audioEngine_.get(); }
-    broaudio::Engine* existingAudioEngine() const { return audioEngine_.get(); }
+    const broaudio::Engine* audioEngine() const;
+    broaudio::Engine* existingAudioEngine() const;
     /// The audio settings (volume, the output stage's keys) onto the audio
     /// engine, as far as the app's policy lets them apply.
     void applyAudioSettings();
     /// What of the listener's output the app lets apply (audio_output_policy.h).
-    const AudioOutputPolicy& audioOutputPolicy() const { return audioOutputPolicy_; }
+    const AudioOutputPolicy& audioOutputPolicy() const;
     void allowAudioOutput(const AudioOutputPolicy& policy);
     /// Hear one sound group alone (broaudio::SoundGroup's index), or all
     /// again (-1). The Audio panel's solo: it is never saved.
@@ -473,39 +430,39 @@ public:
     /// vision, the scenes' quality and comfort, the background frame rate)
     /// onto the presenters and scenes, as far as the app's policy lets them.
     void applyVideoSettings();
-    const VideoOutputPolicy& videoOutputPolicy() const { return videoOutputPolicy_; }
+    const VideoOutputPolicy& videoOutputPolicy() const;
     void allowVideoOutput(const VideoOutputPolicy& policy);
-    int soloedAudioGroup() const { return audioSoloGroup_; }
+    int soloedAudioGroup() const;
     AudioTimeline& audioTimeline();
-    const AudioTimeline* existingAudioTimeline() const { return audioTimeline_.get(); }
+    const AudioTimeline* existingAudioTimeline() const;
     WorldAudio& worldAudio();
-    WorldAudio* existingWorldAudio() const { return worldAudio_.get(); }
+    WorldAudio* existingWorldAudio() const;
     /// The app's captions and the viewer's sound indicators (captions.h).
-    Captions& captions() { return captions_; }
+    Captions& captions();
     /// Whether the viewer shows captions or sound indicators (captions.*).
     bool captionsShown() const;
     /// Whether the viewer's own input to a system panel is being dispatched
     /// now (a panel's click or key handler is running for it).
-    bool panelGesture() const { return panelGesture_ > 0; }
+    bool panelGesture() const;
     /// The battery as last read, and whether the viewer's battery saver is
     /// on (power_saver.h). `force` re-reads now; otherwise every few seconds.
-    const platform::PowerInfo& powerInfo() const { return power_; }
-    bool powerSaver() const { return powerSaver_; }
+    const platform::PowerInfo& powerInfo() const;
+    bool powerSaver() const;
     void updatePowerSaver(bool force);
     /// Headless: the battery as given instead of the machine's (null: the
     /// machine's again).
     void setPowerOverride(const platform::PowerInfo* power);
     /// The app's own always-on-top for its main window (bro.window.alwaysOnTop,
     /// the manifest's), which window.onTop "always"/"never" overrides.
-    void setAppAlwaysOnTop(bool on) { appAlwaysOnTop_ = on; applyWindowOnTop(); }
+    void setAppAlwaysOnTop(bool on);
     /// Switch or open headless audio on the Null realtime thread with simulated latency (ms)
     /// for real-paced AV-sync tests.
     void configureHeadlessRealtimeAudio(double simulatedLatencyMs);
     /// audioEngine() as a callable, for a consumer that may never need it.
     AudioEngineSource audioEngineSource();
     AudioInference* audioInference();
-    const AudioInference* audioInference() const { return audioInference_.get(); }
-    AudioInference* existingAudioInference() const { return audioInference_.get(); }
+    const AudioInference* audioInference() const;
+    AudioInference* existingAudioInference() const;
     /// What this process costs and who holds it (engine_memory.cpp, `bro-ctl
     /// mem`): private/shared memory by kind of mapping, threads by name, the C
     /// heap, GPU memory, the JS heap, Skia's caches, the subsystems running.
@@ -522,8 +479,8 @@ public:
     /// up to eight per core as threads contend, each holding its own free
     /// memory. Four arenas.
     static void configureHeap();
-    SplashStatus& splash() { return *splash_; }
-    const SplashStatus& splash() const { return *splash_; }
+    SplashStatus& splash();
+    const SplashStatus& splash() const;
     void pumpSplashFrame(double dtMs = 16.67);
     /// The splash alone, presented from inside a busy stretch of the page
     /// thread (a compile, a native's wait, script interrupted; system_panels.cpp):
@@ -550,10 +507,10 @@ public:
     void removePagePump();
     void drawBootFrame();
     /// The system panels (system_panels.h).
-    SystemPanels& systemPanels() { return *systemPanels_; }
-    const SystemPanels& systemPanels() const { return *systemPanels_; }
-    Settings* settings() const { return settings_.get(); }
-    OverlayManager& overlays() { return *overlayMgr_; }
+    SystemPanels& systemPanels();
+    const SystemPanels& systemPanels() const;
+    Settings* settings() const;
+    OverlayManager& overlays();
 
     void flush();
     /// Draw the 3D scenes a flush left to draw. An advanceTime step's flush
@@ -600,9 +557,9 @@ public:
     PipelineRun runPipelineFrames(int frames, double stepMs);
     PipelineRun runPipelineFrames(int frames, const PipelineRunOptions& opts);
     std::string eval(const std::string& code);
-    bool hasTestFailure() const { return testFailure_; }
-    void setTestFailure(bool f = true) { testFailure_ = f; }
-    void clearTestFailure() { testFailure_ = false; }
+    bool hasTestFailure() const;
+    void setTestFailure(bool f = true);
+    void clearTestFailure();
     bool screenshot(const std::string& path);
     /// What is on screen, as a PNG at `path` (docs/screen-capture.md). Under
     /// DRM: the last frame handed to KMS scanout, read back from the scanout
@@ -646,7 +603,7 @@ public:
     /// `hdr`) gets HDR10 frames. Readbacks other than the video one, and a
     /// window's swapchain, stay SDR. Off by default.
     void setHdrOutput(bool on);
-    bool hdrOutput() const { return hdrOutput_; }
+    bool hdrOutput() const;
     double gpuFrameMs(bool wait = true);
     /// The GPU milliseconds a frame's refinement (the background work held
     /// for the gap after it: render::VulkanCompute::beginBackground) may
@@ -695,31 +652,31 @@ public:
     std::vector<std::string> overlayPanelNames() const;
     void dispatchClickOn(dom::Element* target);
 
-    GizmoManager& gizmo() { return *gizmo_; }
-    const GizmoManager& gizmo() const { return *gizmo_; }
+    GizmoManager& gizmo();
+    const GizmoManager& gizmo() const;
     scene::CullStats sceneCullStats() const;
     std::vector<scene::SceneGraph*> activeSceneGraphs() const;
 
-    MenuBar& menuBar() { return menuBar_; }
-    const MenuBar& menuBar() const { return menuBar_; }
+    MenuBar& menuBar();
+    const MenuBar& menuBar() const;
     void triggerMenuAction(const std::string& id);
     void onMenuChanged();
 
-    DisplayMode displayMode() const { return displayMode_; }
+    DisplayMode displayMode() const;
     /// The session's desktop shell over a system compositor (EngineConfig::desktopShell).
-    bool isDesktopShell() const { return desktopShell_; }
+    bool isDesktopShell() const;
 
     /// The bronze module handles of the running app: the programs its
     /// `<script>` tags were compiled into. Each is a bracketed load (bronze
     /// embed.h), so a reload can retire their GC roots and let the old
     /// realm's heap die instead of leaking it per reload.
-    const std::vector<uint64_t>& appModuleHandles() const { return appModuleHandles_; }
-    void addAppModuleHandle(uint64_t handle) { if (handle) appModuleHandles_.push_back(handle); }
+    const std::vector<uint64_t>& appModuleHandles() const;
+    void addAppModuleHandle(uint64_t handle);
     void unloadAppModules();
 
     /// The platform window, or nullptr in Server mode (Headless still has one
     /// — a hidden SDL window, which is what keeps the GPU path real).
-    platform::Window* window() const { return window_.get(); }
+    platform::Window* window() const;
 
     // --- Transparent, click-through windows (click_through.cpp) ---
 
@@ -731,7 +688,7 @@ public:
     /// outside inputRegion() passes to whatever lies beneath the window.
     /// False where the window system cannot route input past a window.
     bool setClickThrough(bool on);
-    bool clickThrough() const { return clickThrough_; }
+    bool clickThrough() const;
     /// Whether the page takes a pointer event at window point (x, y): the
     /// hit test lands on an element other than <html> and <body> (or on the
     /// menu bar, an open dropdown, a system panel). Where it does not, a
@@ -741,16 +698,16 @@ public:
     /// current layout.
     std::vector<platform::WindowRect> computeInputRegion();
     /// The region last handed to the window.
-    const std::vector<platform::WindowRect>& inputRegion() const { return inputRegion_; }
+    const std::vector<platform::WindowRect>& inputRegion() const;
 
     /// The app directory this Engine was booted from, absolute. Exposed for
     /// the same reason as window() above: a host that has to act on the app's
     /// own files is handed the Engine, not the config that built it.
-    const std::string& appDir() const { return appDir_; }
+    const std::string& appDir() const;
     /// EngineConfig::aotDir / aotBuildDir (empty when not set).
-    const std::string& aotDir() const { return aotDir_; }
-    bool aotRequired() const { return aotRequired_; }
-    const std::string& aotBuildDir() const { return aotBuildDir_; }
+    const std::string& aotDir() const;
+    bool aotRequired() const;
+    const std::string& aotBuildDir() const;
     /// The page's script units, in the order the page runs them: every classic
     /// script as ONE unit named for the page (they share one global scope),
     /// then each module script — an external one named for its file, once per
@@ -763,26 +720,26 @@ public:
     bool isShellApp() const { return appPermissions().granted("shell"); }
     /// Whether the app holds `cap` (capabilities.h) now, without asking.
     bool hasCapability(std::string_view cap) const { return appPermissions().granted(cap); }
-    const std::function<void(Engine&)>& installHostBindings() const { return installHostBindings_; }
-    const std::function<void(Engine&)>& installHostRootApis() const { return installHostRootApis_; }
-    const std::function<void()>& installWorkerHostBindings() const { return installWorkerHostBindings_; }
-    const std::function<void(uint64_t)>& onDropCompartment() const { return onDropCompartment_; }
-    const std::function<void()>& onShutdownForReload() const { return onShutdownForReload_; }
+    const std::function<void(Engine&)>& installHostBindings() const;
+    const std::function<void(Engine&)>& installHostRootApis() const;
+    const std::function<void()>& installWorkerHostBindings() const;
+    const std::function<void(uint64_t)>& onDropCompartment() const;
+    const std::function<void()>& onShutdownForReload() const;
     /// Engine-supplied virtual path prefixes (`/app`, `/lib`, `/system`, ...),
     /// so a compile of the app's scripts resolves the same `import "/lib/x.js"`
     /// the asset loader does.
-    const util::AssetMounts& assetMounts() const { return assetMounts_; }
-    const AppManifest& manifest() const { return manifest_; }
+    const util::AssetMounts& assetMounts() const;
+    const AppManifest& manifest() const;
     // The app document's :hover target (null when none, or freed).
-    dom::Element* hoveredElement() const { return hoveredElement_.get(); }
+    dom::Element* hoveredElement() const;
 
-    int viewportWidth() const { return viewportWidth_; }
-    int viewportHeight() const { return viewportHeight_; }
+    int viewportWidth() const;
+    int viewportHeight() const;
 
     /// How far the app document is scrolled, in CSS px. Client coordinates
     /// (what an event's clientY carries, and what elementFromPoint takes) are
     /// this much above document coordinates, which is what hitTest() wants.
-    float viewportScrollY() const { return scrollY_; }
+    float viewportScrollY() const;
     /// Scroll the app document's root scroller (the viewport) to `y`, clamped
     /// to its scrollable range once layout is current: window.scrollTo and
     /// friends. Fires `scroll` on the document element when the offset moves.
@@ -793,62 +750,60 @@ public:
     int contentLeft() const { return contentInsets().left; }
     int contentRight() const { return contentInsets().right; }
     int contentBottom() const { return contentInsets().bottom; }
-    int contentWidth() const { auto i = contentInsets(); return viewportWidth_ - i.left - i.right; }
-    int contentHeight() const { auto i = contentInsets(); return viewportHeight_ - i.top - i.bottom; }
+    int contentWidth() const;
+    int contentHeight() const;
 
     // The DOM inspector panel (inspector.h).
-    Inspector& inspector() { return *inspector_; }
-    const Inspector& inspector() const { return *inspector_; }
+    Inspector& inspector();
+    const Inspector& inspector() const;
     // The system panels (menu, perf, settings, inspector) draw again.
 
     /// The 500 ms rolling frame statistics the perf HUD shows: frames per
     /// second, mean wall time per frame, and the mean per-phase times. Read
     /// by `__bro.perf`; the engine writes no panel DOM itself.
-    double perfFps() const { return frameStats_.statsFps; }
-    double perfFrameTimeMs() const { return frameStats_.statsFrameTimeMs; }
-    double perfJsMs() const { return frameStats_.phaseJsMs; }
-    double perfLayoutMs() const { return frameStats_.phaseLayoutMs; }
-    double perfRasterMs() const { return frameStats_.phaseRasterMs; }
-    double perfGpuMs() const { return frameStats_.phaseGpuMs; }
-    double perfDrawMs() const { return frameStats_.phaseDrawMs; }
-    const FrameStats& frameStats() const { return frameStats_; }
+    double perfFps() const;
+    double perfFrameTimeMs() const;
+    double perfJsMs() const;
+    double perfLayoutMs() const;
+    double perfRasterMs() const;
+    double perfGpuMs() const;
+    double perfDrawMs() const;
+    const FrameStats& frameStats() const;
     // Lifetime span-cache counters of the document traversal (paint_cache.h).
-    layout::PaintCacheStats paintCacheStats() const {
-        return drawTraversal_ ? drawTraversal_->paintCacheStats() : layout::PaintCacheStats{};
-    }
+    layout::PaintCacheStats paintCacheStats() const;
     // And its scroll layers: scrollers composited as layers, and why the
     // others were painted in place, pass by pass (layout/scroll_layer.h).
-    layout::DrawTraversal::ScrollLayerStats scrollLayerStats() const {
-        return drawTraversal_ ? drawTraversal_->scrollLayerStats() : layout::DrawTraversal::ScrollLayerStats{};
-    }
+    layout::DrawTraversal::ScrollLayerStats scrollLayerStats() const;
     // Scroll layer surfaces rastered (frame passes and captures), since startup.
-    uint64_t scrollLayerRasters() const { return baseScrollLayers_.rasters() + captureScrollLayers_.rasters(); }
+    uint64_t scrollLayerRasters() const;
     // The same of the page's own partial raster (replayAppLayers), checked
     // under ScrollLayerSet::setVerifyPartial too.
-    uint64_t pagePartialMismatch() const { return pagePartialMismatch_.load(std::memory_order_relaxed); }
+    uint64_t pagePartialMismatch() const;
     // Passes that drew only the page's damage (and what reaches it), since startup.
-    uint64_t pagePartialRasters() const { return pagePartialRasters_.load(std::memory_order_relaxed); }
+    uint64_t pagePartialRasters() const;
     // Passes with a promoted element the compositor placed (painted at rest,
     // its transform and opacity applied as it is composited), and those of
     // them that drew it, since startup: the others reused its surface.
-    uint64_t placedLayers() const { return placedLayers_.load(std::memory_order_relaxed); }
-    uint64_t placedRasters() const { return placedRasters_.load(std::memory_order_relaxed); }
+    uint64_t placedLayers() const;
+    uint64_t placedRasters() const;
     // Why a pass of a changed page was whole instead: its pool copy held no
     // recording the damage history reaches from (history), what reaches the
     // damage could not be bounded (cover: a path clip, a layer), or it
     // reached most of the surface (area).
-    uint64_t pageWholeHistory() const { return pageWholeHistory_.load(std::memory_order_relaxed); }
-    uint64_t pageWholeCover() const { return pageWholeCover_.load(std::memory_order_relaxed); }
-    uint64_t pageWholeArea() const { return pageWholeArea_.load(std::memory_order_relaxed); }
+    uint64_t pageWholeHistory() const;
+    uint64_t pageWholeCover() const;
+    uint64_t pageWholeArea() const;
+    uint64_t rasterPassCount() const;
+    double rasterPassMsTotal() const;
 
     /// The frame flight recorder (frame_trace.h) and the agent control
     /// channel (control.h, docs/agent-control.md). startControl serves the
     /// socket; it is on by default under DRM, and elsewhere with BRO_CONTROL.
-    FrameTrace& frameTrace() { return *frameTrace_; }
-    ControlServer& control() { return *control_; }
+    FrameTrace& frameTrace();
+    ControlServer& control();
     void startControl();
     /// Monotonic count of trips round the frame loop.
-    uint64_t frameNumber() const { return frameNumber_; }
+    uint64_t frameNumber() const;
 
 
     /// Observe settings changes AFTER the engine has applied them: called
@@ -857,15 +812,15 @@ public:
     /// One observer; a later call replaces the earlier one. bro.settings.
     /// onChange is the JS face of it.
     using SettingsObserver = std::function<void(const std::string& category, const std::string& key)>;
-    void setSettingsObserver(SettingsObserver observer) { settingsObserver_ = std::move(observer); }
+    void setSettingsObserver(SettingsObserver observer);
 
     // The scaled clock the page animates on, bro.time's pause and scale, and
     // headless virtual time (engine_clock.h).
-    EngineClock& clock() { return clock_; }
-    const EngineClock& clock() const { return clock_; }
+    EngineClock& clock();
+    const EngineClock& clock() const;
     // bro.time.paused: the clock and the audio transport stop together.
     void setTimePaused(bool paused);
-    dom::WebAnimationManager& webAnimationManager() { return webAnimationManager_; }
+    dom::WebAnimationManager& webAnimationManager();
     // The one that animates `doc`: an <iframe>'s or a secondary window's
     // own (engine/sub_doc_animations.h), else the app document's.
     dom::WebAnimationManager& webAnimationManagerFor(const dom::Document* doc);
@@ -874,21 +829,13 @@ public:
     // Each of them: the app document's, then every sub-document's.
     void forEachWebAnimationManager(const std::function<void(dom::WebAnimationManager&)>& fn);
 
-    void requestServerStop() { serverStopRequested_ = true; }
-    double serverTickRate() const { return serverTickRate_; }
-    bool hasExplicitServerTickRate() const { return serverTickRateExplicit_; }
-    void setServerTickRate(double hz) {
-        if (hz <= 0.0) {
-            serverTickRateExplicit_ = false;
-            serverTickRate_ = 60.0;
-        } else {
-            serverTickRateExplicit_ = true;
-            serverTickRate_ = hz;
-        }
-    }
+    void requestServerStop();
+    double serverTickRate() const;
+    bool hasExplicitServerTickRate() const;
+    void setServerTickRate(double hz);
     double serverUptime() const;
 
-    layout::SkiaTextMetrics* textMetrics() const { return textMetrics_.get(); }
+    layout::SkiaTextMetrics* textMetrics() const;
     float docContentOffsetY() const;
 
     /// Deepest element at a point in document space, or the document element
@@ -913,7 +860,13 @@ public:
     std::string shellCompositorSocket() const;
 
 private:
-    #include "engine/engine_private.h"
+    friend class SystemPanels;
+    friend class Iframes;
+    friend class WindowHosts;
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+    Impl& impl() { return *impl_; }
+    const Impl& impl() const { return *impl_; }
 };
 
 } // namespace bro::engine

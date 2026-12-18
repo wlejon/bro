@@ -3,6 +3,7 @@
 // resumes after a script that threw (Engine::runClassicScripts).
 
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/app_loader.h"
 #include "engine/host_runtime_bridge.h"
 
@@ -16,7 +17,7 @@ namespace bro::engine {
 // One text per classic script, an empty one included, so a script's index
 // here is its ordinal among the page's classic <script>s (the marker
 // document.currentScript reads).
-std::vector<std::string> Engine::classicScriptTexts() const {
+std::vector<std::string> Engine::Impl::classicScriptTexts() const {
     std::vector<std::string> texts;
     classicScriptFetch_.clear();
     for (const auto& script : manifest_.scripts) {
@@ -49,7 +50,7 @@ std::vector<std::string> Engine::classicScriptTexts() const {
 // the next marker, and one whose fetch failed (missing, refused, unreachable)
 // fires `error` in place of its text, the page going on with the next script
 // as after a network error on the web.
-std::string Engine::combineClassicScripts(const std::vector<std::string>& texts, size_t first) const {
+std::string Engine::Impl::combineClassicScripts(const std::vector<std::string>& texts, size_t first) const {
     auto fetch = [this](size_t ordinal) {
         return ordinal < classicScriptFetch_.size() ? classicScriptFetch_[ordinal] : kScriptInline;
     };
@@ -76,15 +77,15 @@ std::string Engine::combineClassicScripts(const std::vector<std::string>& texts,
 // after it run, as a unit of their own. A unit that did not compile runs its
 // scripts one by one, so the one with the syntax error is the one that is
 // lost.
-void Engine::runClassicScripts(const std::vector<std::string>& texts, const std::string& code,
+void Engine::Impl::runClassicScripts(const std::vector<std::string>& texts, const std::string& code,
                                const std::string& name, size_t first) {
     if (first == 0) hostRuntimeBridge().snapshotClassicScripts();
     hostRuntimeBridge().clearClassicScriptMarker();
-    if (hostRuntimeBridge().evalAppScript(*this, code, name, false, ScriptGoal::ClassicScripts)) {
+    if (hostRuntimeBridge().evalAppScript(engine_, code, name, false, ScriptGoal::ClassicScripts)) {
         hostRuntimeBridge().takeClassicScriptMarker();
         return;
     }
-    setTestFailure(true);
+    engine_.setTestFailure(true);
     const int marked = hostRuntimeBridge().takeClassicScriptMarker();
     const int reached = marked < 0 ? -1 : marked - static_cast<int>(first);
     if (reached >= static_cast<int>(texts.size())) return;  // ran to its end
@@ -118,17 +119,17 @@ void Engine::runClassicScripts(const std::vector<std::string>& texts, const std:
 // tags with one src are one module, evaluated once (HTML's module map).
 std::vector<Engine::PageScriptUnit> Engine::pageScriptUnits() const {
     std::vector<PageScriptUnit> units;
-    if (displayMode_ == DisplayMode::Server && !manifest_.htmlPath.empty()) return units;
-    std::vector<std::string> classic = classicScriptTexts();
+    if (impl_->displayMode_ == DisplayMode::Server && !impl_->manifest_.htmlPath.empty()) return units;
+    std::vector<std::string> classic = impl_->classicScriptTexts();
     if (!classic.empty()) {
-        std::string unitName = !manifest_.htmlPath.empty()
-            ? manifest_.htmlPath
-            : (!manifest_.scripts.empty() ? manifest_.scripts.front().path : appDir_);
-        std::string code = combineClassicScripts(classic);
+        std::string unitName = !impl_->manifest_.htmlPath.empty()
+            ? impl_->manifest_.htmlPath
+            : (!impl_->manifest_.scripts.empty() ? impl_->manifest_.scripts.front().path : impl_->appDir_);
+        std::string code = impl_->combineClassicScripts(classic);
         units.push_back({std::move(code), unitName, false, std::move(classic)});
     }
     std::vector<std::string> moduleFiles;
-    for (const auto& script : manifest_.scripts) {
+    for (const auto& script : impl_->manifest_.scripts) {
         if (!script.isModule) continue;
         if (!script.isInline()) {
             if (std::find(moduleFiles.begin(), moduleFiles.end(), script.path) != moduleFiles.end()) continue;
@@ -136,7 +137,7 @@ std::vector<Engine::PageScriptUnit> Engine::pageScriptUnits() const {
         }
         std::string code = script.isInline() ? script.code : AppLoader::loadFile(script.path);
         if (code.empty()) continue;
-        std::string unitName = script.isInline() ? manifest_.htmlPath : script.path;
+        std::string unitName = script.isInline() ? impl_->manifest_.htmlPath : script.path;
         units.push_back({std::move(code), std::move(unitName), !script.isInline()});
     }
     return units;

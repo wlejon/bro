@@ -25,6 +25,7 @@
 //             a drag (the policy's, a client's xdg move, or the shell's
 //             bro.compositor.beginMove) takes the moves until the release.
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/engine_drm.h"
 #include "engine/touch_input.h"
 #include "engine/key_mapping.h"
@@ -46,18 +47,18 @@
 namespace bro::engine {
 
 double Engine::activityClockMs() const {
-    return displayMode_ == DisplayMode::Headless ? clock_.virtualNow() : util::currentTimeMs();
+    return impl_->displayMode_ == DisplayMode::Headless ? impl_->clock_.virtualNow() : util::currentTimeMs();
 }
 
 bool Engine::hostIdleInhibited() const {
 #if defined(__linux__) && BRO_HAVE_WAYLAND_SERVER
-    if (drmCtx_ && drmCtx_->compositor && drmCtx_->compositor->backend())
-        return drmCtx_->compositor->backend()->idle_inhibited();
+    if (impl_->drmCtx_ && impl_->drmCtx_->compositor && impl_->drmCtx_->compositor->backend())
+        return impl_->drmCtx_->compositor->backend()->idle_inhibited();
 #endif
     return false;
 }
 
-void Engine::blurShellFocus() {
+void Engine::Impl::blurShellFocus() {
     if (!document_) return;
     dom::Element* active = document_->activeElement();
     if (!active || active == document_->body() || active == document_->documentElement()) return;
@@ -65,10 +66,10 @@ void Engine::blurShellFocus() {
     document_->setActiveElement(nullptr);
 }
 
-bool Engine::shellOwnsDrmPointerAt(float x, float y) {
+bool Engine::Impl::shellOwnsDrmPointerAt(float x, float y) {
     // A plain app run under DRM is the whole screen.
-    if (!isShellApp()) return true;
-    return shellClaimsPointerAt(x, y);
+    if (!engine_.isShellApp()) return true;
+    return engine_.shellClaimsPointerAt(x, y);
 }
 
 #ifdef __linux__
@@ -106,8 +107,8 @@ brocompositor::PressButton pressButton(uint32_t wlButton) {
 
 }  // namespace
 
-void Engine::dispatchDrmInput(const platform::DrmInputEvent& ev) {
-    noteUserActivity();
+void Engine::Impl::dispatchDrmInput(const platform::DrmInputEvent& ev) {
+    engine_.noteUserActivity();
     const bool pointer = ev.type == EvType::MouseMove || ev.type == EvType::MouseDown ||
                          ev.type == EvType::MouseUp;
     if (pointer) {
@@ -131,7 +132,7 @@ void Engine::dispatchDrmInput(const platform::DrmInputEvent& ev) {
 }
 
 // True when the event was consumed by a hotkey or went to a client only.
-bool Engine::routeDrmKey(const platform::DrmInputEvent& ev) {
+bool Engine::Impl::routeDrmKey(const platform::DrmInputEvent& ev) {
     const bool down = ev.type == EvType::KeyDown;
     auto hk = platform::desktop::hotkeyKeyFromKeyEvent(ev.keycode, ev.scancode, ev.modifiers, down, ev.repeat);
     auto routed = platform::desktop::routeHotkeyKey(hk);
@@ -151,7 +152,7 @@ bool Engine::routeDrmKey(const platform::DrmInputEvent& ev) {
     auto* comp = drmCtx_->compositor.get();
     clientFocused = comp && comp->isRunning() && comp->focusedWindow() != 0;
 #endif
-    const bool shellOwns = !isShellApp() || routed.grabbed || !clientFocused || shellClaimsKeyboard();
+    const bool shellOwns = !engine_.isShellApp() || routed.grabbed || !clientFocused || engine_.shellClaimsKeyboard();
 
     bool toClient = false, toShell = false;
     if (down && !ev.repeat) {
@@ -183,7 +184,7 @@ bool Engine::routeDrmKey(const platform::DrmInputEvent& ev) {
 // with pointer-events: none lets it through). A frame's data-window-overlay
 // parts are over its own client, so they are hit before it. The shell's overlays (z-index
 // >= 1000) are above every window, its desktop below them all.
-bool Engine::drmPointerOnClient(float x, float y, uint64_t* frameWindow) {
+bool Engine::Impl::drmPointerOnClient(float x, float y, uint64_t* frameWindow) {
     if (frameWindow) *frameWindow = 0;
 #if BRO_HAVE_WAYLAND_SERVER
     if (!drmCtx_ || !drmCtx_->compositor || !drmCtx_->compositor->isRunning()) return false;
@@ -196,7 +197,7 @@ bool Engine::drmPointerOnClient(float x, float y, uint64_t* frameWindow) {
     for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
         dom::Element* frame = drmCtx_->frames.frameOf(it->id);
         if (frame && !hitTested) {
-            hit = hitTest(x, y);
+            hit = engine_.hitTest(x, y);
             hitTested = true;
         }
         // The frame's overlays are drawn over its client: theirs first.
@@ -222,7 +223,7 @@ bool Engine::drmPointerOnClient(float x, float y, uint64_t* frameWindow) {
 
 // True when a client window took the event and the shell must not see it.
 // A press goes where the pointer is; its moves and its release follow it.
-bool Engine::routeDrmPointer(const platform::DrmInputEvent& ev) {
+bool Engine::Impl::routeDrmPointer(const platform::DrmInputEvent& ev) {
 #if BRO_HAVE_WAYLAND_SERVER
     if (!drmCtx_ || !drmCtx_->compositor || !drmCtx_->compositor->isRunning()) return false;
     auto* comp = drmCtx_->compositor.get();
@@ -283,7 +284,7 @@ bool Engine::routeDrmPointer(const platform::DrmInputEvent& ev) {
             if (!ctx.pointerOnClient) {
                 // Onto a client: the shell's hover leaves whatever was under it.
                 ctx.pointerOnClient = true;
-                handleMouseMove(-1.0f, -1.0f, 0.0f, 0.0f);
+                engine_.handleMouseMove(-1.0f, -1.0f, 0.0f, 0.0f);
                 lastMouseX_ = ev.x;
                 lastMouseY_ = ev.y;
             }
@@ -382,7 +383,7 @@ bool Engine::routeDrmPointer(const platform::DrmInputEvent& ev) {
 // there), as for a drag that left a window and came back. The left button's
 // release drops it where it is: on a client through the compositor, which
 // reports the end (finishShellDrags); on the shell as the page's drop.
-bool Engine::routeShellDragPointer(const platform::DrmInputEvent& ev) {
+bool Engine::Impl::routeShellDragPointer(const platform::DrmInputEvent& ev) {
 #if BRO_HAVE_WAYLAND_SERVER
     auto& ctx = *drmCtx_;
     auto* comp = ctx.compositor.get();
@@ -392,7 +393,7 @@ bool Engine::routeShellDragPointer(const platform::DrmInputEvent& ev) {
             if (drmPointerOnClient(ev.x, ev.y, nullptr)) {
                 if (!ctx.shellDragOverClient) {
                     ctx.shellDragOverClient = true;
-                    handleOwnDragLeave();
+                    engine_.handleOwnDragLeave();
                 }
                 comp->injectPointerWarp(ev.x, ev.y, ev.dx, ev.dy);
                 comp->routePointer(ev.x, ev.y);
@@ -402,7 +403,7 @@ bool Engine::routeShellDragPointer(const platform::DrmInputEvent& ev) {
                 ctx.shellDragOverClient = false;
                 comp->routePointer(-1.0, -1.0);  // the client's drag-leave
             }
-            handleOwnDragMotion(ev.x, ev.y);
+            engine_.handleOwnDragMotion(ev.x, ev.y);
             return true;
         }
         case EvType::MouseUp: {
@@ -410,7 +411,7 @@ bool Engine::routeShellDragPointer(const platform::DrmInputEvent& ev) {
             ctx.pressToShell = ctx.pressToClient = false;
             const bool onClient = ctx.shellDragOverClient;
             comp->injectPointerButton(BTN_LEFT, false);
-            if (!onClient) handleOwnDragDrop(ev.x, ev.y);
+            if (!onClient) engine_.handleOwnDragDrop(ev.x, ev.y);
             return true;
         }
         case EvType::MouseDown:
@@ -424,30 +425,30 @@ bool Engine::routeShellDragPointer(const platform::DrmInputEvent& ev) {
 #endif
 }
 
-void Engine::deliverDrmInputToShell(const platform::DrmInputEvent& ev) {
+void Engine::Impl::deliverDrmInputToShell(const platform::DrmInputEvent& ev) {
     switch (ev.type) {
         case EvType::KeyDown: {
-            handleKeyDown(ev.keycode, ev.scancode, ev.modifiers, ev.repeat);
+            engine_.handleKeyDown(ev.keycode, ev.scancode, ev.modifiers, ev.repeat);
             if (!platform::hasPrimaryMod(ev.modifiers)) {
                 std::string webKey = sdlKeycodeToWebKey(ev.keycode, ev.modifiers);
-                if (webKey.size() == 1) handleTextInput(webKey);
+                if (webKey.size() == 1) engine_.handleTextInput(webKey);
             }
             break;
         }
         case EvType::KeyUp:
-            handleKeyUp(ev.keycode, ev.scancode, ev.modifiers, ev.repeat);
+            engine_.handleKeyUp(ev.keycode, ev.scancode, ev.modifiers, ev.repeat);
             break;
         case EvType::MouseMove:
-            handleMouseMove(ev.x, ev.y, ev.dx, ev.dy);
+            engine_.handleMouseMove(ev.x, ev.y, ev.dx, ev.dy);
             break;
         case EvType::MouseDown:
-            handleMouseDown(ev.x, ev.y, ev.button);
+            engine_.handleMouseDown(ev.x, ev.y, ev.button);
             break;
         case EvType::MouseUp:
-            handleMouseUp(ev.x, ev.y, ev.button);
+            engine_.handleMouseUp(ev.x, ev.y, ev.button);
             break;
         case EvType::MouseWheel:
-            handleWheel(ev.x, ev.y, ev.wheelDx, ev.wheelDy);
+            engine_.handleWheel(ev.x, ev.y, ev.wheelDx, ev.wheelDy);
             break;
         case EvType::TouchDown:
             touch_->down(ev.touchId, ev.x, ev.y, ev.touchPressure);
@@ -465,15 +466,15 @@ void Engine::deliverDrmInputToShell(const platform::DrmInputEvent& ev) {
 
 #else
 
-void Engine::dispatchDrmInput(const platform::DrmInputEvent&) {}
-bool Engine::drmPointerOnClient(float, float, uint64_t* frameWindow) {
+void Engine::Impl::dispatchDrmInput(const platform::DrmInputEvent&) {}
+bool Engine::Impl::drmPointerOnClient(float, float, uint64_t* frameWindow) {
     if (frameWindow) *frameWindow = 0;
     return false;
 }
-bool Engine::routeDrmKey(const platform::DrmInputEvent&) { return false; }
-bool Engine::routeDrmPointer(const platform::DrmInputEvent&) { return false; }
-bool Engine::routeShellDragPointer(const platform::DrmInputEvent&) { return false; }
-void Engine::deliverDrmInputToShell(const platform::DrmInputEvent&) {}
+bool Engine::Impl::routeDrmKey(const platform::DrmInputEvent&) { return false; }
+bool Engine::Impl::routeDrmPointer(const platform::DrmInputEvent&) { return false; }
+bool Engine::Impl::routeShellDragPointer(const platform::DrmInputEvent&) { return false; }
+void Engine::Impl::deliverDrmInputToShell(const platform::DrmInputEvent&) {}
 
 #endif
 

@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/audio_timeline.h"
 #include "engine/audio_emitter_manager.h"
 #include "engine/frame_composite.h"
@@ -49,46 +50,46 @@
 namespace bro::engine {
 
 double Engine::serverUptime() const {
-    if (serverStartTime_ <= 0.0) return 0.0;
-    return (util::currentTimeMs() - serverStartTime_) / 1000.0;
+    if (impl_->serverStartTime_ <= 0.0) return 0.0;
+    return (util::currentTimeMs() - impl_->serverStartTime_) / 1000.0;
 }
 
 void Engine::run() {
-    if (displayMode_ == DisplayMode::Headless) {
-        clock_.setVirtual(util::currentTimeMs());
-        clock_.startAt(clock_.virtualNow());
-        splash_->restartSplashClock(clock_.virtualNow());
+    if (impl_->displayMode_ == DisplayMode::Headless) {
+        impl_->clock_.setVirtual(util::currentTimeMs());
+        impl_->clock_.startAt(impl_->clock_.virtualNow());
+        impl_->splash_->restartSplashClock(impl_->clock_.virtualNow());
         startControl();
         return;
     }
 
-    if (displayMode_ == DisplayMode::Server) {
-        running_ = true;
+    if (impl_->displayMode_ == DisplayMode::Server) {
+        impl_->running_ = true;
         util::setMainLoopWaker(&wakeHostServerWaitTrampoline);
-        if (serverTickRateExplicit_) {
-            LOG_INFO("[server] Running at %.0f ticks/sec", serverTickRate_);
+        if (impl_->serverTickRateExplicit_) {
+            LOG_INFO("[server] Running at %.0f ticks/sec", impl_->serverTickRate_);
         } else {
             LOG_INFO("[server] Running (event-driven)");
         }
 
-        while (running_ && !serverStopRequested_ && !bro::util::interrupted()) {
+        while (impl_->running_ && !impl_->serverStopRequested_ && !bro::util::interrupted()) {
             double tickStart = util::currentTimeMs();
 
-            const double scaledTickDtMs = clock_.step(clock_.wallSince(tickStart));
+            const double scaledTickDtMs = impl_->clock_.step(impl_->clock_.wallSince(tickStart));
 
-            if (!clock_.paused()) fireFrameCallbacks(scaledTickDtMs);
+            if (!impl_->clock_.paused()) impl_->fireFrameCallbacks(scaledTickDtMs);
 
-            if (audioEngine_) audioEngine_->update();
+            if (impl_->audioEngine_) impl_->audioEngine_->update();
 
-            auto pumps = framePumps_;
+            auto pumps = impl_->framePumps_;
             for (auto& pump : pumps) pump();
 
-            if (!running_ || serverStopRequested_ || bro::util::interrupted()) break;
+            if (!impl_->running_ || impl_->serverStopRequested_ || bro::util::interrupted()) break;
 
             double elapsed = util::currentTimeMs() - tickStart;
-            bool fixedTick = serverTickRateExplicit_;
+            bool fixedTick = impl_->serverTickRateExplicit_;
             if (fixedTick) {
-                double tickIntervalMs = 1000.0 / serverTickRate_;
+                double tickIntervalMs = 1000.0 / impl_->serverTickRate_;
                 double sleepMs = tickIntervalMs - elapsed;
                 if (sleepMs > 0.5) {
                     std::this_thread::sleep_for(
@@ -96,13 +97,13 @@ void Engine::run() {
                 }
             } else {
                 double waitMs = 60000.0;
-                if (!clock_.paused()) {
-                    const double scale = clock_.effectiveScale();
+                if (!impl_->clock_.paused()) {
+                    const double scale = impl_->clock_.effectiveScale();
                     if (scale > 0.0) {
                         const double timerWaitMs = hostRuntimeBridge().hostTimerDueInMs() / scale;
                         waitMs = std::min(waitMs, timerWaitMs);
                         if (timerWaitMs > 0.0 && hostRuntimeBridge().hostFrameDueInMs() <= 0.0) {
-                            const double rafWaitMs = std::max(0.0, (1000.0 / serverTickRate_) - elapsed);
+                            const double rafWaitMs = std::max(0.0, (1000.0 / impl_->serverTickRate_) - elapsed);
                             waitMs = std::min(waitMs, rafWaitMs);
                         }
                     }
@@ -121,40 +122,40 @@ void Engine::run() {
         return;
     }
 
-    if (displayMode_ == DisplayMode::Drm) {
-        runDrm();
+    if (impl_->displayMode_ == DisplayMode::Drm) {
+        impl_->runDrm();
         return;
     }
 
-    running_ = true;
-    splash_->restartSplashClock(util::currentTimeMs());
+    impl_->running_ = true;
+    impl_->splash_->restartSplashClock(util::currentTimeMs());
 
-    installWindowEventHandlers();
-    windowFocused_ = window_->isFocused();
+    impl_->installWindowEventHandlers();
+    impl_->windowFocused_ = impl_->window_->isFocused();
 
-    startFramePipeline();
+    impl_->startFramePipeline();
 
-    eventLoop_->setModalWindowEventHook([this]() { modalFrame(); });
+    impl_->eventLoop_->setModalWindowEventHook([this]() { impl_->modalFrame(); });
     startControl();
-    installMainLoopWaker();
+    impl_->installMainLoopWaker();
     struct WakerGuard {
         Engine* self;
-        ~WakerGuard() { self->removeMainLoopWaker(); }
+        ~WakerGuard() { self->impl_->removeMainLoopWaker(); }
     } wakerGuard{this};
 
-    while (running_) {
+    while (impl_->running_) {
         if (bro::util::interrupted()) {
-            running_ = false;
+            impl_->running_ = false;
             break;
         }
-        windowedFrame();
+        impl_->windowedFrame();
     }
 
     shutdown();
 }
 
 // The event loop's callbacks into the engine: input, window state, focus.
-void Engine::installWindowEventHandlers() {
+void Engine::Impl::installWindowEventHandlers() {
     const uint32_t mainWinId = window_ ? window_->windowId() : 0;
     auto mainWin = [mainWinId](uint32_t id) { return id == mainWinId || id == 0; };
     auto host = [this](uint32_t id) -> uint64_t {
@@ -162,77 +163,77 @@ void Engine::installWindowEventHandlers() {
         return h ? h->id : 0;
     };
     eventLoop_->onQuit = [this]() { running_ = false; };
-    eventLoop_->onQuitRequested = [this]() { return pageAllowsClose(); };
-    eventLoop_->onCloseRequested = [this](uint32_t id) { handleWindowCloseRequested(id); };
+    eventLoop_->onQuitRequested = [this]() { return engine_.pageAllowsClose(); };
+    eventLoop_->onCloseRequested = [this](uint32_t id) { engine_.handleWindowCloseRequested(id); };
     eventLoop_->onResize = [this, mainWin](uint32_t id, uint32_t w, uint32_t h) {
         if (appReloading_) return;
-        if (mainWin(id)) handleResize((int)w, (int)h);
+        if (mainWin(id)) engine_.handleResize((int)w, (int)h);
         else windowHosts_->resized(id, (int)w, (int)h);
     };
     eventLoop_->onMouseDown = [this, mainWin, host](uint32_t id, float x, float y, uint8_t b) {
         if (appReloading_) return;
-        if (mainWin(id)) handleMouseDown(x, y, (int)b);
-        else hostMouseDown(host(id), x, y, (int)b);
+        if (mainWin(id)) engine_.handleMouseDown(x, y, (int)b);
+        else engine_.hostMouseDown(host(id), x, y, (int)b);
     };
     eventLoop_->onMouseUp = [this, mainWin, host](uint32_t id, float x, float y, uint8_t b) {
         if (appReloading_) return;
-        if (mainWin(id)) handleMouseUp(x, y, (int)b);
-        else hostMouseUp(host(id), x, y, (int)b);
+        if (mainWin(id)) engine_.handleMouseUp(x, y, (int)b);
+        else engine_.hostMouseUp(host(id), x, y, (int)b);
     };
     eventLoop_->onMouseMove = [this, mainWin, host](uint32_t id, float x, float y, float xr, float yr) {
         if (appReloading_) return;
-        if (mainWin(id)) handleMouseMove(x, y, xr, yr);
-        else hostMouseMove(host(id), x, y, xr, yr);
+        if (mainWin(id)) engine_.handleMouseMove(x, y, xr, yr);
+        else engine_.hostMouseMove(host(id), x, y, xr, yr);
     };
     eventLoop_->onKeyDown = [this, mainWin, host](uint32_t id, int32_t k, int32_t s, uint16_t m, bool r) {
         if (appReloading_) return;
         if (!r) traceKeyPress();
-        if (mainWin(id)) handleKeyDown(k, s, (int)m, r);
-        else hostKeyDown(host(id), k, s, (int)m, r);
+        if (mainWin(id)) engine_.handleKeyDown(k, s, (int)m, r);
+        else engine_.hostKeyDown(host(id), k, s, (int)m, r);
     };
     eventLoop_->onKeyUp = [this, mainWin, host](uint32_t id, int32_t k, int32_t s, uint16_t m, bool r) {
         if (appReloading_) return;
-        if (mainWin(id)) handleKeyUp(k, s, (int)m, r);
-        else hostKeyUp(host(id), k, s, (int)m, r);
+        if (mainWin(id)) engine_.handleKeyUp(k, s, (int)m, r);
+        else engine_.hostKeyUp(host(id), k, s, (int)m, r);
     };
     eventLoop_->onTextInput = [this, mainWin, host](uint32_t id, const std::string& t) {
         if (appReloading_) return;
-        if (mainWin(id)) handleTextInput(t);
-        else hostTextInput(host(id), t);
+        if (mainWin(id)) engine_.handleTextInput(t);
+        else engine_.hostTextInput(host(id), t);
     };
     eventLoop_->onTextEditing = [this, mainWin, host](uint32_t id, const std::string& t, int32_t s, int32_t l) {
         if (appReloading_) return;
-        if (mainWin(id)) handleTextEditing(t, s, l);
-        else hostTextEditing(host(id), t, s, l);
+        if (mainWin(id)) engine_.handleTextEditing(t, s, l);
+        else engine_.hostTextEditing(host(id), t, s, l);
     };
     eventLoop_->onWheel = [this, mainWin, host](uint32_t id, float x, float y, float dx, float dy) {
         if (appReloading_) return;
-        if (mainWin(id)) handleWheel(x, y, dx, dy);
-        else hostWheel(host(id), x, y, dx, dy);
+        if (mainWin(id)) engine_.handleWheel(x, y, dx, dy);
+        else engine_.hostWheel(host(id), x, y, dx, dy);
     };
     eventLoop_->onDropFile = [this, mainWin, host](uint32_t id, const std::vector<std::string>& p, float x, float y) {
         if (appReloading_) return;
-        if (mainWin(id)) handleDropFile(p, x, y);
-        else hostDropFile(host(id), p, x, y);
+        if (mainWin(id)) engine_.handleDropFile(p, x, y);
+        else engine_.hostDropFile(host(id), p, x, y);
     };
     eventLoop_->onDropText = [this, mainWin, host](uint32_t id, const std::string& t, float x, float y) {
         if (appReloading_) return;
-        if (mainWin(id)) handleDropText(t, x, y);
-        else hostDropText(host(id), t, x, y);
+        if (mainWin(id)) engine_.handleDropText(t, x, y);
+        else engine_.hostDropText(host(id), t, x, y);
     };
     eventLoop_->onOwnDragMotion = [this, mainWin](uint32_t id, float x, float y) {
         if (appReloading_) return;
-        if (mainWin(id)) handleOwnDragMotion(x, y);
+        if (mainWin(id)) engine_.handleOwnDragMotion(x, y);
     };
     eventLoop_->onOwnDragLeave = [this, mainWin](uint32_t id) {
         if (appReloading_) return;
-        if (mainWin(id)) handleOwnDragLeave();
+        if (mainWin(id)) engine_.handleOwnDragLeave();
     };
     eventLoop_->onOwnDragDrop = [this, mainWin](uint32_t id, float x, float y) {
         if (appReloading_) return;
-        if (mainWin(id)) handleOwnDragDrop(x, y);
+        if (mainWin(id)) engine_.handleOwnDragDrop(x, y);
     };
-    eventLoop_->onOwnDragEnd = [this](const std::string& action) { if (!appReloading_) handleOwnDragEnd(action); };
+    eventLoop_->onOwnDragEnd = [this](const std::string& action) { if (!appReloading_) engine_.handleOwnDragEnd(action); };
     eventLoop_->onFingerDown = [this, mainWin](uint32_t wid, uint64_t id, float x, float y, float p) {
         if (!appReloading_ && mainWin(wid)) touch_->down(id, x, y, p);
     };
@@ -256,7 +257,7 @@ void Engine::installWindowEventHandlers() {
     eventLoop_->onFocusLost = [this, mainWin](uint32_t id) {
         if (appReloading_) return;
         if (mainWin(id)) {
-            setWindowFocused(false);
+            engine_.setWindowFocused(false);
         } else {
             windowHosts_->focusChanged(id, false);
         }
@@ -264,21 +265,21 @@ void Engine::installWindowEventHandlers() {
     eventLoop_->onFocusGained = [this, mainWin](uint32_t id) {
         if (appReloading_) return;
         if (mainWin(id)) {
-            setWindowFocused(true);
+            engine_.setWindowFocused(true);
         } else {
             windowHosts_->focusChanged(id, true);
         }
     };
     eventLoop_->onMinimized = [this, mainWin](uint32_t id) {
-        if (mainWin(id)) setPageVisibility(false);
+        if (mainWin(id)) engine_.setPageVisibility(false);
         else windowHosts_->minimizedChanged(id, true);
     };
     eventLoop_->onMaximized = [this, mainWin](uint32_t id) {
-        if (mainWin(id)) setPageVisibility(true);
+        if (mainWin(id)) engine_.setPageVisibility(true);
         else windowHosts_->minimizedChanged(id, false);
     };
     eventLoop_->onRestored = [this, mainWin](uint32_t id) {
-        if (mainWin(id)) setPageVisibility(true);
+        if (mainWin(id)) engine_.setPageVisibility(true);
         else windowHosts_->minimizedChanged(id, false);
     };
     eventLoop_->onOccluded = [this, mainWin](uint32_t id) { if (!mainWin(id)) windowHosts_->occludedChanged(id, true); };
@@ -288,23 +289,23 @@ void Engine::installWindowEventHandlers() {
         if (mainWin(id)) composite_->invalidatePresented();
         else windowHosts_->occludedChanged(id, false);
     };
-    eventLoop_->onSystemThemeChanged = [this]() { applyColorScheme(); };
+    eventLoop_->onSystemThemeChanged = [this]() { engine_.applyColorScheme(); };
     eventLoop_->onDisplayScaleChanged = [this, mainWin](uint32_t id) {
         if (appReloading_) return;
-        if (mainWin(id)) handleDisplayScaleChanged();
+        if (mainWin(id)) engine_.handleDisplayScaleChanged();
         else windowHosts_->displayScaleChanged(id);
     };
 }
 
 // The raster worker and the handoff between it and this thread, and the
 // layout pass's state (the pass itself runs on this thread).
-void Engine::startFramePipeline() {
+void Engine::Impl::startFramePipeline() {
     rasterReady_.store(false, std::memory_order_relaxed);
 
     framePresenter_ = std::make_unique<FramePresenter>();
     layoutPipeline_ = std::make_unique<LayoutPipeline>();
 
-    rasterThread_ = std::thread(&Engine::rasterThreadFunc, this);
+    rasterThread_ = std::thread(&Engine::Impl::rasterThreadFunc, this);
     rasterReady_.wait(false, std::memory_order_acquire);
 }
 
@@ -313,7 +314,7 @@ void Engine::startFramePipeline() {
 // A modal frame (modalFrame) runs from inside the poll of the frame that
 // started the modal loop: it neither waits for the window system nor polls,
 // and is never held idle.
-void Engine::windowedFrame(bool modal) {
+void Engine::Impl::windowedFrame(bool modal) {
     // Stepped headless frames: the clock moves a fixed step per frame and
     // nothing waits on the wall clock.
     const bool stepped = headlessPipeline_ && pipelineStepMs_ > 0.0;
@@ -332,7 +333,7 @@ void Engine::windowedFrame(bool modal) {
         // page is laid out at the size (and told) now, between frames.
         if (pageResizePending_ && !modal) {
             pageResizePending_ = false;
-            handleResize(viewportWidth_, viewportHeight_);
+            engine_.handleResize(viewportWidth_, viewportHeight_);
         }
 
         // Where the window system reports presentation (Wayland) and frames
@@ -403,7 +404,7 @@ void Engine::windowedFrame(bool modal) {
             // frame — the worker is back at work before this point comes
             // round again.
             framePresenter_->waitUntilIdle();
-            processPendingAppReload();
+            engine_.processPendingAppReload();
         }
 
         drainDocumentFrees();
@@ -476,7 +477,7 @@ void Engine::windowedFrame(bool modal) {
                 ? static_cast<float>(wallFrameDtMs / 1000.0)
                 : 1.0f / 60.0f;
             if (wheelDt > 0.1f) wheelDt = 0.1f;
-            drainWheelSmoothing(wheelDt);
+            engine_.drainWheelSmoothing(wheelDt);
             tickInputAssist();
         }
 
@@ -504,7 +505,7 @@ void Engine::windowedFrame(bool modal) {
         // rendered on Frame N are scheduled for Frame N's display vblank, not N+1.
         SceneAudioSync::sync(worldFrameDt);
         if (worldAudio_) {
-            worldAudio_->tick(audioEngine(), audioTimeline(), clock_.now() * 1e-3, worldFrameDt);
+            worldAudio_->tick(engine_.audioEngine(), engine_.audioTimeline(), clock_.now() * 1e-3, worldFrameDt);
         }
 
         materializeSceneHtml();
@@ -550,9 +551,9 @@ void Engine::windowedFrame(bool modal) {
             LayoutPipeline::Snapshot ls;
             ls.vpWidth          = viewportWidth_;
             ls.vpHeight         = viewportHeight_;
-            ls.insetTop         = contentTop();
-            ls.insetRight       = contentRight();
-            ls.insetBottom      = contentBottom();
+            ls.insetTop         = engine_.contentTop();
+            ls.insetRight       = engine_.contentRight();
+            ls.insetBottom      = engine_.contentBottom();
             ls.animationsActive = animActive;
             ls.hoveredElement   = hoveredElement_.get();
             ls.timeMs           = clock_.now();
@@ -585,7 +586,7 @@ void Engine::windowedFrame(bool modal) {
 // script, layout and paint, at the size the window has now. Only from that
 // poll, and one at a time: anything else that pumps the OS's messages is not
 // at a point between frames.
-void Engine::modalFrame() {
+void Engine::Impl::modalFrame() {
     // Not from a busy page's pump (util/page_pump.h): a native or a script
     // is mid-run below it.
     if (!pollingEvents_ || inModalFrame_ || !running_ || util::inPagePump()) return;
@@ -593,7 +594,7 @@ void Engine::modalFrame() {
         int w = 0, h = 0;
         window_->getSize(w, h);
         // The resize events wait in SDL's queue until the drag ends.
-        if (w > 0 && h > 0 && (w != viewportWidth_ || h != viewportHeight_)) handleResize(w, h);
+        if (w > 0 && h > 0 && (w != viewportWidth_ || h != viewportHeight_)) engine_.handleResize(w, h);
     }
     struct BoolReset { bool& f; ~BoolReset() { f = false; } };
     inModalFrame_ = true;
@@ -602,11 +603,11 @@ void Engine::modalFrame() {
     modalFramesRan_ = true;
 }
 
-void Engine::removeModalEventWatch() {
+void Engine::Impl::removeModalEventWatch() {
     if (eventLoop_) eventLoop_->setModalWindowEventHook(nullptr);
 }
 
-void Engine::drainDocumentFrees() {
+void Engine::Impl::drainDocumentFrees() {
     auto drain = [](dom::Document* doc) {
         if (doc && !doc->isStructureDirty()) doc->drainPendingFrees();
     };
@@ -619,38 +620,38 @@ void Engine::drainDocumentFrees() {
 }
 
 size_t Engine::pendingDocumentFrees() const {
-    size_t n = document_ ? document_->pendingFreeCount() : 0;
-    for (auto& d : iframes_->docs())
+    size_t n = impl_->document_ ? impl_->document_->pendingFreeCount() : 0;
+    for (auto& d : impl_->iframes_->docs())
         if (d && d->document) n += d->document->pendingFreeCount();
-    for (auto& h : windowHosts_->all())
+    for (auto& h : impl_->windowHosts_->all())
         if (h && h->document) n += h->document->pendingFreeCount();
-    for (auto& sys : systemPanels_->docs())
+    for (auto& sys : impl_->systemPanels_->docs())
         if (sys.document) n += sys.document->pendingFreeCount();
     return n;
 }
 
 void Engine::flushLayoutForRead(dom::Document* doc) {
-    if (!doc || !textMetrics_ || !doc->isDirty() || !doc->documentElement()) return;
+    if (!doc || !impl_->textMetrics_ || !doc->isDirty() || !doc->documentElement()) return;
     if (doc->layoutIsCurrent()) return;
-    if (doc == document_.get() && layoutPipeline_ && !layoutPipeline_->isIdle()) return;
+    if (doc == impl_->document_.get() && impl_->layoutPipeline_ && !impl_->layoutPipeline_->isIdle()) return;
 
     float width = 0.0f, height = 0.0f;
     dom::Element* hovered = nullptr;
-    if (doc == document_.get()) {
+    if (doc == impl_->document_.get()) {
         width  = static_cast<float>(contentWidth());
         height = static_cast<float>(contentHeight());
-        hovered = hoveredElement_.get();
+        hovered = impl_->hoveredElement_.get();
     } else {
         bool found = false;
-        for (auto& sys : systemPanels_->docs()) {
+        for (auto& sys : impl_->systemPanels_->docs()) {
             if (sys.document.get() != doc) continue;
-            if (!systemPanels_->visible(sys)) return;
-            width  = static_cast<float>(viewportWidth_);
-            height = static_cast<float>(viewportHeight_);
+            if (!impl_->systemPanels_->visible(sys)) return;
+            width  = static_cast<float>(impl_->viewportWidth_);
+            height = static_cast<float>(impl_->viewportHeight_);
             found = true;
             break;
         }
-        for (auto& frame : iframes_->docs()) {
+        for (auto& frame : impl_->iframes_->docs()) {
             if (!frame || frame->document.get() != doc) continue;
             width  = static_cast<float>(frame->boxW);
             height = static_cast<float>(frame->boxH);
@@ -658,7 +659,7 @@ void Engine::flushLayoutForRead(dom::Document* doc) {
             found = true;
             break;
         }
-        for (auto& host : windowHosts_->all()) {
+        for (auto& host : impl_->windowHosts_->all()) {
             if (!host || host->pendingClose || host->document.get() != doc) continue;
             width  = static_cast<float>(host->boxW);
             height = static_cast<float>(host->boxH);
@@ -670,9 +671,9 @@ void Engine::flushLayoutForRead(dom::Document* doc) {
     }
 
     const double tForced = util::currentTimeMs();
-    if (doc->isStructureDirty()) ensureReplacedElements(doc->documentElement());
+    if (doc->isStructureDirty()) impl_->ensureReplacedElements(doc->documentElement());
 
-    dom::Element* previousHover = hoveredElement_.get();
+    dom::Element* previousHover = impl_->hoveredElement_.get();
     layout::ElementRefAdapter::setHoveredElement(hovered);
     // A transition or animation this resolve starts starts now, on the
     // scaled clock, as one the frame's layout pass starts does (it hands the
@@ -680,10 +681,10 @@ void Engine::flushLayoutForRead(dom::Document* doc) {
     // page idle for a while (a tooltip's timer) started a 120 ms fade-in
     // hundreds of ms in the past, finished at its first tick, and left the
     // frame it was recorded in (opacity 0) on screen until the next input.
-    if (doc == document_.get()) doc->setTransitionManager(&transitionManager_, clock_.now());
+    if (doc == impl_->document_.get()) doc->setTransitionManager(&impl_->transitionManager_, impl_->clock_.now());
     doc->resolveStyles();
     if (doc->isLayoutDirty() || doc->isStructureDirty() || !doc->layoutRoot())
-        doc->performLayout(width, height, *textMetrics_);
+        doc->performLayout(width, height, *impl_->textMetrics_);
 
     doc->clearDirty();
     doc->markPaintDirty();
@@ -691,14 +692,14 @@ void Engine::flushLayoutForRead(dom::Document* doc) {
     if (hovered != previousHover)
         layout::ElementRefAdapter::setHoveredElement(previousHover);
 
-    if (doc == document_.get())
-        updateDocumentHeight();
+    if (doc == impl_->document_.get())
+        impl_->updateDocumentHeight();
 
     doc->noteLayoutCurrent();
 
     // Script-forced layout (a geometry read after a mutation), for the trace.
-    if (frameTrace_) {
-        FrameRecord& rec = frameTrace_->current();
+    if (impl_->frameTrace_) {
+        FrameRecord& rec = impl_->frameTrace_->current();
         ++rec.forcedLayouts;
         rec.forcedLayoutMs += util::currentTimeMs() - tForced;
     }
@@ -708,8 +709,8 @@ void Engine::flushLayoutForRead(dom::Document* doc) {
 // headless windowFocus()): the page told, and what the viewer asks of an app
 // in the background (attention.*) applied.
 void Engine::setWindowFocused(bool focused) {
-    if (windowFocused_ == focused) return;
-    windowFocused_ = focused;
+    if (impl_->windowFocused_ == focused) return;
+    impl_->windowFocused_ = focused;
     if (!focused) exitPointerLock();
     setPageVisibility(focused);
     dispatchWindowFocusChange(focused);
@@ -717,10 +718,10 @@ void Engine::setWindowFocused(bool focused) {
 }
 
 void Engine::dispatchWindowFocusChange(bool focused) {
-    if (document_ && document_->documentElement()) {
+    if (impl_->document_ && impl_->document_->documentElement()) {
         dom::Event evt(focused ? "focus" : "blur", false, false);
         evt.setIsTrusted(true);
-        dispatchEvent(document_->documentElement(), evt);
+        impl_->dispatchEvent(impl_->document_->documentElement(), evt);
     }
     hostRuntimeBridge().dispatchWindowFocus(focused);
 }

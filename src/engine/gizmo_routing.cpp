@@ -5,6 +5,7 @@
 // dragging or when a handle is hit.
 
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/gizmo.h"
 #include "scene/scene_graph.h"
 #include "dom/element.h"
@@ -53,7 +54,7 @@ static void absoluteToCanvas(const SceneGraph* g,
     if (ch > 0 && absH > 0) localY *= ch / absH;
 }
 
-SceneGraph* Engine::findSceneGraphAt(float x, float y,
+SceneGraph* Engine::Impl::findSceneGraphAt(float x, float y,
                                      float& outLocalX, float& outLocalY) const {
     for (auto& entry : sceneGraphs_) {
         if (!entry.graph || !entry.element) continue;
@@ -69,7 +70,7 @@ SceneGraph* Engine::findSceneGraphAt(float x, float y,
     return nullptr;
 }
 
-bool Engine::gizmoHandleMouseDown(float x, float y, int /*button*/) {
+bool Engine::Impl::gizmoHandleMouseDown(float x, float y, int /*button*/) {
     if (!gizmo_) return false;
 
     // If the gizmo is already dragging (edge case: missed mouseUp), flush.
@@ -92,7 +93,7 @@ bool Engine::gizmoHandleMouseDown(float x, float y, int /*button*/) {
     return true;
 }
 
-bool Engine::gizmoHandleMouseMove(float x, float y) {
+bool Engine::Impl::gizmoHandleMouseMove(float x, float y) {
     if (!gizmo_) return false;
 
     float lx, ly;
@@ -148,7 +149,7 @@ bool Engine::gizmoHandleMouseMove(float x, float y) {
     return true;
 }
 
-bool Engine::gizmoHandleMouseUp(float /*x*/, float /*y*/, int /*button*/) {
+bool Engine::Impl::gizmoHandleMouseUp(float /*x*/, float /*y*/, int /*button*/) {
     if (!gizmo_ || !gizmo_->isDragging()) return false;
     gizmo_->endDrag();
     uiDirty_ = true;

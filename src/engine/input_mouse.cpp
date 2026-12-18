@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/game_input.h"
 #include "engine/inspector.h"
 #include "engine/input_common.h"
@@ -39,16 +40,16 @@
 
 namespace bro::engine {
 
-double Engine::clickClockMs() const {
+double Engine::Impl::clickClockMs() const {
     return windowedPipeline() ? util::currentTimeMs() : clock_.virtualNow();
 }
 
-OverlayContext Engine::overlayContextNow() const {
+OverlayContext Engine::Impl::overlayContextNow() const {
     const Overlay* active = overlayMgr_->active();
     return active ? active->context() : OverlayContext::App;
 }
 
-void Engine::markOverlayLayerDirty(OverlayContext ctx) {
+void Engine::Impl::markOverlayLayerDirty(OverlayContext ctx) {
     if (ctx == OverlayContext::System) {
         systemPanels_->markDirty();
         uiDirty_ = true;
@@ -57,15 +58,15 @@ void Engine::markOverlayLayerDirty(OverlayContext ctx) {
     }
 }
 
-float Engine::overlayMouseY(float y) const {
+float Engine::Impl::overlayMouseY(float y) const {
     const Overlay* active = overlayMgr_->active();
     if (active && active->context() == OverlayContext::App) {
-        return y - static_cast<float>(contentTop());
+        return y - static_cast<float>(engine_.contentTop());
     }
     return y;
 }
 
-dom::Element* Engine::iframeHitTest(IframeDoc* dp, float lx, float ly) {
+dom::Element* Engine::Impl::iframeHitTest(IframeDoc* dp, float lx, float ly) {
     if (!dp || !dp->document) return nullptr;
     auto* root = dp->document->layoutRoot();
     if (!root) return nullptr;
@@ -77,7 +78,7 @@ dom::Element* Engine::iframeHitTest(IframeDoc* dp, float lx, float ly) {
     return hit;
 }
 
-bool Engine::iframeHandleMouseDown(dom::Element* frameEl, float docX, float docY,
+bool Engine::Impl::iframeHandleMouseDown(dom::Element* frameEl, float docX, float docY,
                                    int button, float movementX, float movementY, int mod) {
     if (!frameEl || !frameEl->iframeDoc()) return false;
     auto* dp = static_cast<IframeDoc*>(frameEl->iframeDoc());
@@ -97,7 +98,7 @@ bool Engine::iframeHandleMouseDown(dom::Element* frameEl, float docX, float docY
     return true;
 }
 
-bool Engine::iframeHandleMouseUp(dom::Element* frameEl, float docX, float docY,
+bool Engine::Impl::iframeHandleMouseUp(dom::Element* frameEl, float docX, float docY,
                                  int button, float movementX, float movementY, int mod) {
     if (!frameEl || !frameEl->iframeDoc()) return false;
     auto* dp = static_cast<IframeDoc*>(frameEl->iframeDoc());
@@ -124,111 +125,111 @@ bool Engine::iframeHandleMouseUp(dom::Element* frameEl, float docX, float docY,
 
 void Engine::handleMouseDown(float x, float y, int button) {
     noteUserActivity();
-    if (inputAssist_.swapButtons && (button == 1 || button == 3)) button = 4 - button;
-    dismissTitleTooltip();
+    if (impl_->inputAssist_.swapButtons && (button == 1 || button == 3)) button = 4 - button;
+    impl_->dismissTitleTooltip();
     dom::Document::noteInputModality(false);   // a click does not show :focus-visible
-    if (lockedElement_.held() && !lockedElement_.get()) exitPointerLock();
-    dom::Element* locked = lockedElement_.get();
-    const float prevMouseX = lastMouseX_, prevMouseY = lastMouseY_;
-    const float evtX = locked ? lockedMouseX_ : x;
-    const float evtY = locked ? lockedMouseY_ : y;
+    if (impl_->lockedElement_.held() && !impl_->lockedElement_.get()) exitPointerLock();
+    dom::Element* locked = impl_->lockedElement_.get();
+    const float prevMouseX = impl_->lastMouseX_, prevMouseY = impl_->lastMouseY_;
+    const float evtX = locked ? impl_->lockedMouseX_ : x;
+    const float evtY = locked ? impl_->lockedMouseY_ : y;
     const float movX = locked ? 0.0f : (x - prevMouseX);
     const float movY = locked ? 0.0f : (y - prevMouseY);
-    const float docX = evtX, docY = evtY - static_cast<float>(contentTop()) + scrollY_;
-    uiDirty_ = true;
+    const float docX = evtX, docY = evtY - static_cast<float>(contentTop()) + impl_->scrollY_;
+    impl_->uiDirty_ = true;
 
-    lastMouseX_ = evtX;
-    lastMouseY_ = evtY;
+    impl_->lastMouseX_ = evtX;
+    impl_->lastMouseY_ = evtY;
 
     // A press on a <remoteview> goes to its screen too, and captures it.
-    if (!locked) remotePointer(x, y, 0.0f, 0.0f, button, true);
+    if (!locked) impl_->remotePointer(x, y, 0.0f, 0.0f, button, true);
 
     button = sdlToDomButton(button);
 
-    syncDatalist();  // a field's suggestions go with its focus
-    if (const OverlayContext oc = overlayContextNow(); overlayMgr_->handleMouseDown(x, overlayMouseY(y), button)) {
-        pressedButtons_ |= domButtonMask(button);
-        markOverlayLayerDirty(oc);
+    impl_->syncDatalist();  // a field's suggestions go with its focus
+    if (const OverlayContext oc = impl_->overlayContextNow(); impl_->overlayMgr_->handleMouseDown(x, impl_->overlayMouseY(y), button)) {
+        impl_->pressedButtons_ |= domButtonMask(button);
+        impl_->markOverlayLayerDirty(oc);
         return;
     }
 
-    if (systemHandleMouseDown(x, y, button)) {
-        pressedButtons_ |= domButtonMask(button);
+    if (impl_->systemHandleMouseDown(x, y, button)) {
+        impl_->pressedButtons_ |= domButtonMask(button);
         return;
     }
 
-    if (inspector_->pickerMode() && inspector_->visible() && button == 0) {
-        dom::Element* hit = inspector_->pickerHover() ? inspector_->pickerHover() : hitTest(docX, docY);
-        if (hit) inspector_->pick(hit);
-        inspector_->setPickerMode(false);
-        systemPanels_->notify("inspector", "__onInspectorChanged");
-        pressedButtons_ |= domButtonMask(button);
+    if (impl_->inspector_->pickerMode() && impl_->inspector_->visible() && button == 0) {
+        dom::Element* hit = impl_->inspector_->pickerHover() ? impl_->inspector_->pickerHover() : hitTest(docX, docY);
+        if (hit) impl_->inspector_->pick(hit);
+        impl_->inspector_->setPickerMode(false);
+        impl_->systemPanels_->notify("inspector", "__onInspectorChanged");
+        impl_->pressedButtons_ |= domButtonMask(button);
         return;
     }
 
-    if (gizmoHandleMouseDown(docX, docY, button)) {
-        pressedButtons_ |= domButtonMask(button);
+    if (impl_->gizmoHandleMouseDown(docX, docY, button)) {
+        impl_->pressedButtons_ |= domButtonMask(button);
         return;
     }
 
-    pressedButtons_ |= domButtonMask(button);
-    gameInput_->dispatchMouseButtonAction(button, true);
+    impl_->pressedButtons_ |= domButtonMask(button);
+    impl_->gameInput_->dispatchMouseButtonAction(button, true);
 
     if (!locked) {
         float ct = static_cast<float>(contentTop());
         float vh = static_cast<float>(contentHeight());
-        auto& vs = viewportScrollbar_.style();
-        auto m = viewportScrollbar_.layout(
-            static_cast<float>(viewportWidth_) - vs.width - vs.margin,
-            ct, vh, userScrollHeight(), vh, scrollY_);
-        if (viewportScrollbar_.hitTest(x, y, m)) {
-            if (viewportScrollbar_.thumbHitTest(x, y, m)) {
-                viewportScrollbar_.beginDrag(y, m);
-                draggingViewportScrollbar_ = true;
+        auto& vs = impl_->viewportScrollbar_.style();
+        auto m = impl_->viewportScrollbar_.layout(
+            static_cast<float>(impl_->viewportWidth_) - vs.width - vs.margin,
+            ct, vh, impl_->userScrollHeight(), vh, impl_->scrollY_);
+        if (impl_->viewportScrollbar_.hitTest(x, y, m)) {
+            if (impl_->viewportScrollbar_.thumbHitTest(x, y, m)) {
+                impl_->viewportScrollbar_.beginDrag(y, m);
+                impl_->draggingViewportScrollbar_ = true;
             } else {
-                setViewportScrollY(viewportScrollbar_.scrollToPosition(y,
-                    documentHeight_, vh, m));
+                impl_->setViewportScrollY(impl_->viewportScrollbar_.scrollToPosition(y,
+                    impl_->documentHeight_, vh, m));
             }
-            uiDirty_ = true;
+            impl_->uiDirty_ = true;
             return;
         }
     }
 
-    if (!locked && document_ && document_->documentElement()) {
+    if (!locked && impl_->document_ && impl_->document_->documentElement()) {
         float cy = y - static_cast<float>(contentTop());
         ScrollbarMetrics em;
         dom::Element* hitElem = findElementScrollbarHit(
-            document_->documentElement(), x, cy,
-            0.0f, -scrollY_, elementScrollbar_, em);
+            impl_->document_->documentElement(), x, cy,
+            0.0f, -impl_->scrollY_, impl_->elementScrollbar_, em);
         if (hitElem) {
             const float along = em.horizontal ? x : cy;
-            if (elementScrollbar_.thumbHitTest(x, cy, em)) {
-                elementScrollbar_.beginDrag(along, em);
-                scrollbarDragTarget_.assign(document_.get(), hitElem);
-            } else if (pageElementScrollbar(hitElem, elementScrollbar_, em, along)) {
-                dispatchScrollEvent(hitElem);
+            if (impl_->elementScrollbar_.thumbHitTest(x, cy, em)) {
+                impl_->elementScrollbar_.beginDrag(along, em);
+                impl_->scrollbarDragTarget_.assign(impl_->document_.get(), hitElem);
+            } else if (pageElementScrollbar(hitElem, impl_->elementScrollbar_, em, along)) {
+                impl_->dispatchScrollEvent(hitElem);
             }
-            markAppBaseDirty();
+            impl_->markAppBaseDirty();
             return;
         }
     }
 
-    if (document_) {
-        commitActiveComposition();
+    if (impl_->document_) {
+        impl_->commitActiveComposition();
 
         dom::MouseEvent evt("mousedown");
         int mod = currentModState();
-        populateMouseEvent(evt, evtX, evtY, button, pressedButtons_,
-                           movX, movY, scrollY_, mod,
+        populateMouseEvent(evt, evtX, evtY, button, impl_->pressedButtons_,
+                           movX, movY, impl_->scrollY_, mod,
                            static_cast<float>(contentTop()));
 
         // A locked pointer has no place on the page: its buttons go to the
         // element that holds the lock, as its motion does.
         dom::Element* target = locked ? locked : hitTest(docX, docY);
         if (target && target->iframeDoc() &&
-            iframeHandleMouseDown(target, docX, docY, button,
+            impl_->iframeHandleMouseDown(target, docX, docY, button,
                                   movX, movY, mod)) {
-            markAppBaseDirty();
+            impl_->markAppBaseDirty();
             return;
         }
         if (target) applyMouseOffset(evt, target);
@@ -236,53 +237,53 @@ void Engine::handleMouseDown(float x, float y, int button) {
         scene::HtmlNode* hnHit = nullptr;
         dom::Element* hnEl = nullptr;
         float hnPxX = 0.0f, hnPxY = 0.0f;
-        if (target && pickHtmlNodeUnderMouse(target, docX, docY,
+        if (target && impl_->pickHtmlNodeUnderMouse(target, docX, docY,
                                               hnHit, hnEl, hnPxX, hnPxY)) {
-            htmlNodeMouseDownNode_ = hnHit;
-            htmlNodeMouseDownElement_.assign(hnHit->document(), hnEl);
-            dispatchHtmlNodeMouseEvent("mousedown", hnEl, hnPxX, hnPxY,
-                                        button, pressedButtons_, mod,
+            impl_->htmlNodeMouseDownNode_ = hnHit;
+            impl_->htmlNodeMouseDownElement_.assign(hnHit->document(), hnEl);
+            impl_->dispatchHtmlNodeMouseEvent("mousedown", hnEl, hnPxX, hnPxY,
+                                        button, impl_->pressedButtons_, mod,
                                         movX, movY,
                                         /*bubbles=*/true);
             return;
         }
-        htmlNodeMouseDownNode_ = nullptr;
-        htmlNodeMouseDownElement_.reset();
+        impl_->htmlNodeMouseDownNode_ = nullptr;
+        impl_->htmlNodeMouseDownElement_.reset();
 
-        if (button == 0) dragDrop_.arm(target, evtX, evtY);
+        if (button == 0) impl_->dragDrop_.arm(target, evtX, evtY);
 
-        ControlContext cctx{document_.get(), renderer_.get(), window_.get(),
-                            &uiDirty_, overlayMgr_.get(), OverlayContext::App,
+        ControlContext cctx{impl_->document_.get(), impl_->renderer_.get(), impl_->window_.get(),
+                            &impl_->uiDirty_, impl_->overlayMgr_.get(), OverlayContext::App,
                             contentWidth(), contentHeight()};
 
         const float focusX = evtX, focusY = evtY - static_cast<float>(contentTop());
         PressIntent intent;
-        intent.ordinal = pressOrdinal(appMouseState_, target, focusX, focusY,
-                                      clickClockMs(),
-                                      inputConfig_.doubleClickThresholdMs,
-                                      inputConfig_.doubleClickDistancePx);
+        intent.ordinal = pressOrdinal(impl_->appMouseState_, target, focusX, focusY,
+                                      impl_->clickClockMs(),
+                                      impl_->inputConfig_.doubleClickThresholdMs,
+                                      impl_->inputConfig_.doubleClickDistancePx);
         intent.extend = (mod & platform::kmod::Shift) != 0;
 
-        controlDragElement_.reset();
+        impl_->controlDragElement_.reset();
         if (button == 0 && isCaretControl(target)) {
-            controlDragElement_.assign(document_.get(), target);
-            controlDragIsPanel_ = false;
+            impl_->controlDragElement_.assign(impl_->document_.get(), target);
+            impl_->controlDragIsPanel_ = false;
         }
 
-        dom::ElementHandle pressed(document_.get(), target);
-        dispatchPointerAlias("pointerdown", target, evt);
-        dispatchDocMousePress(cctx, appMouseState_, target, evt,
+        dom::ElementHandle pressed(impl_->document_.get(), target);
+        impl_->dispatchPointerAlias("pointerdown", target, evt);
+        dispatchDocMousePress(cctx, impl_->appMouseState_, target, evt,
                               focusX, focusY, intent);
         // A cancelled press put no caret in a control, so it drags no selection there either.
-        if (evt.defaultPrevented()) controlDragElement_.reset();
+        if (evt.defaultPrevented()) impl_->controlDragElement_.reset();
         // A <terminal> acts on the press the page left alone.
         if (pressed.get() && !evt.defaultPrevented())
-            terminalMouseDown(pressed.get(), docX, docY, button, mod, intent.ordinal);
-        updateTextInputArea();
-        markAppBaseDirty();
+            impl_->terminalMouseDown(pressed.get(), docX, docY, button, mod, intent.ordinal);
+        impl_->updateTextInputArea();
+        impl_->markAppBaseDirty();
 
-        target = appMouseState_.mouseDownTarget.get();
-        if (target && document_ && !document_->isNodeLive(target)) {
+        target = impl_->appMouseState_.mouseDownTarget.get();
+        if (target && impl_->document_ && !impl_->document_->isNodeLive(target)) {
             target = nullptr;
         }
 
@@ -292,7 +293,7 @@ void Engine::handleMouseDown(float x, float y, int button) {
         // which keeps its own caret: a press on the <b> inside a toolbar
         // <button> leaves the document's selection where it was, exactly as
         // a press on the button itself does.
-        if (button == 0 && document_ && textMetrics_ && !evt.defaultPrevented()) {
+        if (button == 0 && impl_->document_ && impl_->textMetrics_ && !evt.defaultPrevented()) {
             bool isEditableControl = false;
             for (dom::Element* e = target; e; e = e->parentElement()) {
                 const std::string& tag = e->tagName();
@@ -313,10 +314,10 @@ void Engine::handleMouseDown(float x, float y, int button) {
             }
             bool suppressed = target && isSelectionSuppressed(target);
             if (replaced && !isEditableControl && !suppressed) {
-                document_->selection()->removeAllRanges();
-                selectionDragging_ = false;
-                selectionAnchorNode_.reset();
-                markAppBaseDirty();
+                impl_->document_->selection()->removeAllRanges();
+                impl_->selectionDragging_ = false;
+                impl_->selectionAnchorNode_.reset();
+                impl_->markAppBaseDirty();
             } else if (!isEditableControl && !suppressed) {
                 // The caret goes into the text of the element pressed, not
                 // the nearest text anywhere: a press on an empty block used to
@@ -324,17 +325,17 @@ void Engine::handleMouseDown(float x, float y, int button) {
                 // a contenteditable one). Editing hosts scope to the host.
                 auto* editHost = editableHostOf(target);
                 dom::Element* scope = editHost ? editHost : target;
-                auto hit = layout::hitTestText(document_.get(), docX, docY,
-                                               *textMetrics_, scope);
-                auto* sel = document_->selection();
-                if (hit.textNode && document_->ownsNode(hit.textNode)) {
+                auto hit = layout::hitTestText(impl_->document_.get(), docX, docY,
+                                               *impl_->textMetrics_, scope);
+                auto* sel = impl_->document_->selection();
+                if (hit.textNode && impl_->document_->ownsNode(hit.textNode)) {
                     int detail = intent.ordinal;
                     if (detail >= 3) {
                         sel->setRange(hit.textNode, 0,
                                       hit.textNode,
                                       static_cast<int>(hit.textNode->length()),
                                       dom::Selection::Forward);
-                        selectionDragging_ = false;
+                        impl_->selectionDragging_ = false;
                     } else if (detail == 2) {
                         const std::string& s = hit.textNode->data();
                         int off = std::max(0, std::min(hit.srcOffset,
@@ -350,36 +351,36 @@ void Engine::handleMouseDown(float x, float y, int button) {
                                isWordChar(static_cast<unsigned char>(s[hi]))) hi++;
                         sel->setRange(hit.textNode, lo, hit.textNode, hi,
                                       dom::Selection::Forward);
-                        selectionDragging_ = false;
+                        impl_->selectionDragging_ = false;
                     } else {
                         sel->collapse(hit.textNode, hit.srcOffset);
-                        selectionAnchorNode_.assign(document_.get(), hit.textNode);
-                        selectionAnchorOffset_ = hit.srcOffset;
-                        selectionDragging_ = true;
-                        selectionPressX_ = docX;
-                        selectionPressY_ = docY;
-                        selectionPastThreshold_ = false;
+                        impl_->selectionAnchorNode_.assign(impl_->document_.get(), hit.textNode);
+                        impl_->selectionAnchorOffset_ = hit.srcOffset;
+                        impl_->selectionDragging_ = true;
+                        impl_->selectionPressX_ = docX;
+                        impl_->selectionPressY_ = docY;
+                        impl_->selectionPastThreshold_ = false;
                     }
-                    markAppBaseDirty();
-                } else if (target && document_->ownsNode(target) &&
+                    impl_->markAppBaseDirty();
+                } else if (target && impl_->document_->ownsNode(target) &&
                            inEditableHost(target)) {
                     const int idx = static_cast<int>(target->childNodes().size());
                     sel->collapse(target, idx);
-                    selectionDragging_ = false;
-                    selectionAnchorNode_.reset();
-                    markAppBaseDirty();
-                } else if (target && document_->ownsNode(target)) {
+                    impl_->selectionDragging_ = false;
+                    impl_->selectionAnchorNode_.reset();
+                    impl_->markAppBaseDirty();
+                } else if (target && impl_->document_->ownsNode(target)) {
                     // A block with no text of its own: the caret goes into
                     // it (Chromium's answer), not into text elsewhere.
                     sel->collapse(target, 0);
-                    selectionDragging_ = false;
-                    selectionAnchorNode_.reset();
-                    markAppBaseDirty();
+                    impl_->selectionDragging_ = false;
+                    impl_->selectionAnchorNode_.reset();
+                    impl_->markAppBaseDirty();
                 } else {
                     sel->removeAllRanges();
-                    selectionDragging_ = false;
-                    selectionAnchorNode_.reset();
-                    markAppBaseDirty();
+                    impl_->selectionDragging_ = false;
+                    impl_->selectionAnchorNode_.reset();
+                    impl_->markAppBaseDirty();
                 }
             }
         }
@@ -388,153 +389,153 @@ void Engine::handleMouseDown(float x, float y, int button) {
 
 void Engine::handleMouseUp(float x, float y, int button) {
     noteUserActivity();
-    if (inputAssist_.swapButtons && (button == 1 || button == 3)) button = 4 - button;
+    if (impl_->inputAssist_.swapButtons && (button == 1 || button == 3)) button = 4 - button;
     // A click (down, up and its click event) used sticky keys' modifiers:
     // the one-shot ones let go once it is done.
     struct ClickDone {
         KeyboardAssist* k;
         ~ClickDone() { if (k) k->consumeLatch(); }
-    } clickDone{keyAssist_.get()};
-    if (lockedElement_.held() && !lockedElement_.get()) exitPointerLock();
-    dom::Element* lockedUp = lockedElement_.get();
-    const float prevMouseX = lastMouseX_, prevMouseY = lastMouseY_;
-    const float evtX = lockedUp ? lockedMouseX_ : x;
-    const float evtY = lockedUp ? lockedMouseY_ : y;
+    } clickDone{impl_->keyAssist_.get()};
+    if (impl_->lockedElement_.held() && !impl_->lockedElement_.get()) exitPointerLock();
+    dom::Element* lockedUp = impl_->lockedElement_.get();
+    const float prevMouseX = impl_->lastMouseX_, prevMouseY = impl_->lastMouseY_;
+    const float evtX = lockedUp ? impl_->lockedMouseX_ : x;
+    const float evtY = lockedUp ? impl_->lockedMouseY_ : y;
     const float movX = lockedUp ? 0.0f : (x - prevMouseX);
     const float movY = lockedUp ? 0.0f : (y - prevMouseY);
-    const float docX = evtX, docY = evtY - static_cast<float>(contentTop()) + scrollY_;
-    uiDirty_ = true;
+    const float docX = evtX, docY = evtY - static_cast<float>(contentTop()) + impl_->scrollY_;
+    impl_->uiDirty_ = true;
 
-    lastMouseX_ = evtX;
-    lastMouseY_ = evtY;
+    impl_->lastMouseX_ = evtX;
+    impl_->lastMouseY_ = evtY;
 
-    if (!lockedUp) remotePointer(x, y, 0.0f, 0.0f, button, false);
+    if (!lockedUp) impl_->remotePointer(x, y, 0.0f, 0.0f, button, false);
 
     button = sdlToDomButton(button);
-    pressedButtons_ &= ~domButtonMask(button);
-    gameInput_->dispatchMouseButtonAction(button, false);
+    impl_->pressedButtons_ &= ~domButtonMask(button);
+    impl_->gameInput_->dispatchMouseButtonAction(button, false);
 
-    if (const OverlayContext oc = overlayContextNow(); overlayMgr_->handleMouseUp(x, overlayMouseY(y), button)) {
-        markOverlayLayerDirty(oc);
+    if (const OverlayContext oc = impl_->overlayContextNow(); impl_->overlayMgr_->handleMouseUp(x, impl_->overlayMouseY(y), button)) {
+        impl_->markOverlayLayerDirty(oc);
         return;
     }
 
-    if (viewportScrollbar_.isDragging()) {
-        viewportScrollbar_.endDrag();
-        draggingViewportScrollbar_ = false;
-        uiDirty_ = true;
+    if (impl_->viewportScrollbar_.isDragging()) {
+        impl_->viewportScrollbar_.endDrag();
+        impl_->draggingViewportScrollbar_ = false;
+        impl_->uiDirty_ = true;
     }
-    if (elementScrollbar_.isDragging()) {
-        elementScrollbar_.endDrag();
-        scrollbarDragTarget_.reset();
-        if (scrollbarDragSystemDoc_) {
-            systemPanels_->markDirty();
-            scrollbarDragSystemDoc_ = nullptr;
+    if (impl_->elementScrollbar_.isDragging()) {
+        impl_->elementScrollbar_.endDrag();
+        impl_->scrollbarDragTarget_.reset();
+        if (impl_->scrollbarDragSystemDoc_) {
+            impl_->systemPanels_->markDirty();
+            impl_->scrollbarDragSystemDoc_ = nullptr;
         }
-        uiDirty_ = true;
+        impl_->uiDirty_ = true;
         return;
     }
 
-    if (systemHandleMouseUp(x, y, button)) {
+    if (impl_->systemHandleMouseUp(x, y, button)) {
         return;
     }
 
-    if (gizmoHandleMouseUp(docX, docY, button)) {
+    if (impl_->gizmoHandleMouseUp(docX, docY, button)) {
         return;
     }
 
-    if (document_) {
-        auto* activeEl = document_->activeElement();
+    if (impl_->document_) {
+        auto* activeEl = impl_->document_->activeElement();
         auto* input = getElInput(activeEl);
         if (input && input->isDragging()) {
             input->setDragging(false);
             dom::Event changeEvt("change");
-            dispatchEvent(activeEl, changeEvt);
-            uiDirty_ = true;
+            impl_->dispatchEvent(activeEl, changeEvt);
+            impl_->uiDirty_ = true;
         }
     }
 
     if (button == 0) {
-        selectionDragging_ = false;
-        controlDragElement_.reset();
+        impl_->selectionDragging_ = false;
+        impl_->controlDragElement_.reset();
     }
-    terminalMouseUp(docX, docY, button);
+    impl_->terminalMouseUp(docX, docY, button);
 
-    if (document_) {
+    if (impl_->document_) {
         dom::Element* target = lockedUp ? lockedUp : hitTest(docX, docY);
         int mod = currentModState();
         float ct = static_cast<float>(contentTop());
         float clientY = evtY - ct;
-        float pageY = clientY + scrollY_;
+        float pageY = clientY + impl_->scrollY_;
 
         if (target && target->iframeDoc() &&
-            iframeHandleMouseUp(target, docX, docY, button, movX, movY, mod)) {
-            markAppBaseDirty();
+            impl_->iframeHandleMouseUp(target, docX, docY, button, movX, movY, mod)) {
+            impl_->markAppBaseDirty();
             return;
         }
 
         scene::HtmlNode* hnHit = nullptr;
         dom::Element* hnEl = nullptr;
         float hnPxX = 0.0f, hnPxY = 0.0f;
-        bool hnReleaseHit = (target && pickHtmlNodeUnderMouse(target, docX, docY,
+        bool hnReleaseHit = (target && impl_->pickHtmlNodeUnderMouse(target, docX, docY,
                                                                 hnHit, hnEl, hnPxX, hnPxY));
-        if (htmlNodeMouseDownNode_) {
-            dom::Element* downEl = htmlNodeMouseDownElement_.get();
-            if (hnReleaseHit && hnHit == htmlNodeMouseDownNode_) {
-                dispatchHtmlNodeMouseEvent("mouseup", hnEl, hnPxX, hnPxY,
-                                            button, pressedButtons_, mod,
+        if (impl_->htmlNodeMouseDownNode_) {
+            dom::Element* downEl = impl_->htmlNodeMouseDownElement_.get();
+            if (hnReleaseHit && hnHit == impl_->htmlNodeMouseDownNode_) {
+                impl_->dispatchHtmlNodeMouseEvent("mouseup", hnEl, hnPxX, hnPxY,
+                                            button, impl_->pressedButtons_, mod,
                                             movX, movY, /*bubbles=*/true);
                 if (button == 0 && hnEl == downEl) {
-                    dispatchHtmlNodeMouseEvent("click", hnEl, hnPxX, hnPxY,
-                                                button, pressedButtons_, mod,
+                    impl_->dispatchHtmlNodeMouseEvent("click", hnEl, hnPxX, hnPxY,
+                                                button, impl_->pressedButtons_, mod,
                                                 movX, movY, /*bubbles=*/true);
                 }
             } else {
-                dispatchHtmlNodeMouseEvent("mouseup", downEl,
+                impl_->dispatchHtmlNodeMouseEvent("mouseup", downEl,
                                             hnPxX, hnPxY,
-                                            button, pressedButtons_, mod,
+                                            button, impl_->pressedButtons_, mod,
                                             movX, movY, /*bubbles=*/true);
             }
-            htmlNodeMouseDownNode_ = nullptr;
-            htmlNodeMouseDownElement_.reset();
+            impl_->htmlNodeMouseDownNode_ = nullptr;
+            impl_->htmlNodeMouseDownElement_.reset();
             return;
         }
 
         dom::MouseEvent upEvt("mouseup");
-        populateMouseEvent(upEvt, evtX, evtY, button, pressedButtons_,
-                           movX, movY, scrollY_, mod, ct);
+        populateMouseEvent(upEvt, evtX, evtY, button, impl_->pressedButtons_,
+                           movX, movY, impl_->scrollY_, mod, ct);
         if (target) applyMouseOffset(upEvt, target);
 
-        ControlContext cctx{document_.get(), renderer_.get(), window_.get(),
-                            &uiDirty_, overlayMgr_.get(), OverlayContext::App,
+        ControlContext cctx{impl_->document_.get(), impl_->renderer_.get(), impl_->window_.get(),
+                            &impl_->uiDirty_, impl_->overlayMgr_.get(), OverlayContext::App,
                             contentWidth(), contentHeight()};
 
-        if (dragDrop_.finish(target, evtX, evtY)) {
-            markAppBaseDirty();
+        if (impl_->dragDrop_.finish(target, evtX, evtY)) {
+            impl_->markAppBaseDirty();
             return;
         }
 
-        dispatchPointerAlias("pointerup", target, upEvt);
-        dispatchDocMouseRelease(cctx, appMouseState_, target, upEvt,
-                                evtX, clientY, button, pressedButtons_, mod,
+        impl_->dispatchPointerAlias("pointerup", target, upEvt);
+        dispatchDocMouseRelease(cctx, impl_->appMouseState_, target, upEvt,
+                                evtX, clientY, button, impl_->pressedButtons_, mod,
                                 movX, movY, evtX, pageY,
-                                clickClockMs(),
-                                inputConfig_.doubleClickThresholdMs,
-                                inputConfig_.doubleClickDistancePx,
+                                impl_->clickClockMs(),
+                                impl_->inputConfig_.doubleClickThresholdMs,
+                                impl_->inputConfig_.doubleClickDistancePx,
                                 [this, docX, docY]() {
-                                    flushLayoutForRead(document_.get());
-                                    if (dom::Element* held = lockedElement_.get()) return held;
+                                    flushLayoutForRead(impl_->document_.get());
+                                    if (dom::Element* held = impl_->lockedElement_.get()) return held;
                                     return hitTest(docX, docY);
                                 });
     }
 }
 
-void Engine::updateCursorFromHover(dom::Element* target) {
+void Engine::Impl::updateCursorFromHover(dom::Element* target) {
     std::string css;
     if (auto* term = target ? target->terminalControl() : nullptr) {
         // I-beam over text, pointer over a link, the program's own shape
         // (OSC 22), the arrow while the program has the mouse.
-        css = term->pointerCursor(currentModState());
+        css = term->pointerCursor(engine_.currentModState());
     } else if (auto* rv = target ? target->remoteViewControl() : nullptr; rv && !rv->cursorCss().empty()) {
         // The remote screen's own pointer shape.
         css = rv->cursorCss();
@@ -553,21 +554,21 @@ void Engine::updateCursorFromHover(dom::Element* target) {
 }
 
 bool Engine::requestPointerLock(dom::Element* target) {
-    if (!target || !document_ || !document_->isNodeLive(target)) return false;
-    if (lockedElement_.get() == target) return true;
+    if (!target || !impl_->document_ || !impl_->document_->isNodeLive(target)) return false;
+    if (impl_->lockedElement_.get() == target) return true;
 
-    lockedElement_.assign(document_.get(), target);
-    lockedMouseX_ = lastMouseX_;
-    lockedMouseY_ = lastMouseY_;
+    impl_->lockedElement_.assign(impl_->document_.get(), target);
+    impl_->lockedMouseX_ = impl_->lastMouseX_;
+    impl_->lockedMouseY_ = impl_->lastMouseY_;
 
-    if (window_) {
-        window_->cursor().setRelativeMode(true);
+    if (impl_->window_) {
+        impl_->window_->cursor().setRelativeMode(true);
     }
 
-    if (document_ && document_->documentElement()) {
+    if (impl_->document_ && impl_->document_->documentElement()) {
         dom::Event evt("pointerlockchange", true, false);
         evt.setIsTrusted(true);
-        dispatchEvent(document_->documentElement(), evt);
+        impl_->dispatchEvent(impl_->document_->documentElement(), evt);
     }
     return true;
 }
@@ -576,52 +577,52 @@ void Engine::setPageVisibility(bool visible) {
     // Edge-triggered, as the web's is: focus-lost and minimized both call
     // this with false, and a page must not see two visibilitychange events
     // for one transition.
-    if (pageVisible_ == visible) return;
-    pageVisible_ = visible;
-    if (document_ && document_->documentElement()) {
+    if (impl_->pageVisible_ == visible) return;
+    impl_->pageVisible_ = visible;
+    if (impl_->document_ && impl_->document_->documentElement()) {
         dom::Event evt("visibilitychange", true, false);
         evt.setIsTrusted(true);
-        dispatchEvent(document_->documentElement(), evt);
+        impl_->dispatchEvent(impl_->document_->documentElement(), evt);
     }
 }
 
 void Engine::setFullscreenState(bool fullscreen) {
-    if (document_ && document_->documentElement()) {
+    if (impl_->document_ && impl_->document_->documentElement()) {
         dom::Event evt("fullscreenchange", true, false);
         evt.setIsTrusted(true);
-        dispatchEvent(document_->documentElement(), evt);
+        impl_->dispatchEvent(impl_->document_->documentElement(), evt);
     }
 }
 
 void Engine::exitPointerLock() {
-    if (!lockedElement_.held()) return;
-    lockedElement_.reset();
-    lastMouseX_ = lockedMouseX_;
-    lastMouseY_ = lockedMouseY_;
+    if (!impl_->lockedElement_.held()) return;
+    impl_->lockedElement_.reset();
+    impl_->lastMouseX_ = impl_->lockedMouseX_;
+    impl_->lastMouseY_ = impl_->lockedMouseY_;
 
-    if (window_) {
-        window_->cursor().warp(lockedMouseX_, lockedMouseY_);
-        window_->cursor().setRelativeMode(false);
+    if (impl_->window_) {
+        impl_->window_->cursor().warp(impl_->lockedMouseX_, impl_->lockedMouseY_);
+        impl_->window_->cursor().setRelativeMode(false);
     }
 
-    if (document_ && document_->documentElement()) {
+    if (impl_->document_ && impl_->document_->documentElement()) {
         dom::Event evt("pointerlockchange", true, false);
         evt.setIsTrusted(true);
-        dispatchEvent(document_->documentElement(), evt);
+        impl_->dispatchEvent(impl_->document_->documentElement(), evt);
     }
 }
 
 void Engine::dispatchTapAsMouse(float x, float y) {
-    if (!document_) return;
+    if (!impl_->document_) return;
 
     const float clientY = y - static_cast<float>(contentTop());
-    dom::Element* target = hitTest(x, clientY + scrollY_);
+    dom::Element* target = hitTest(x, clientY + impl_->scrollY_);
     const int mod = currentModState();
-    const double nowMs = clickClockMs();
+    const double nowMs = impl_->clickClockMs();
 
-    ControlContext cctx{document_.get(),
-                        renderer_.get(), window_.get(), &uiDirty_,
-                        overlayMgr_.get(), OverlayContext::App,
+    ControlContext cctx{impl_->document_.get(),
+                        impl_->renderer_.get(), impl_->window_.get(), &impl_->uiDirty_,
+                        impl_->overlayMgr_.get(), OverlayContext::App,
                         contentWidth(), contentHeight()};
 
     auto populate = [&](dom::MouseEvent& evt, int buttons) {
@@ -631,7 +632,7 @@ void Engine::dispatchTapAsMouse(float x, float y) {
         evt.setScreenX(static_cast<double>(x));
         evt.setScreenY(static_cast<double>(y));
         evt.setPageX(static_cast<double>(x));
-        evt.setPageY(static_cast<double>(clientY + scrollY_));
+        evt.setPageY(static_cast<double>(clientY + impl_->scrollY_));
         evt.setButton(0);
         evt.setButtons(buttons);
         evt.setCtrlKey((mod & platform::kmod::Ctrl) != 0);
@@ -647,23 +648,23 @@ void Engine::dispatchTapAsMouse(float x, float y) {
     dom::MouseEvent downEvt("mousedown");
     populate(downEvt, /*buttons=*/1);
     PressIntent intent;
-    intent.ordinal = pressOrdinal(appMouseState_, target, x, clientY, nowMs,
-                                  inputConfig_.doubleClickThresholdMs,
-                                  inputConfig_.doubleClickDistancePx);
-    dispatchDocMousePress(cctx, appMouseState_, target, downEvt, x, clientY, intent);
+    intent.ordinal = pressOrdinal(impl_->appMouseState_, target, x, clientY, nowMs,
+                                  impl_->inputConfig_.doubleClickThresholdMs,
+                                  impl_->inputConfig_.doubleClickDistancePx);
+    dispatchDocMousePress(cctx, impl_->appMouseState_, target, downEvt, x, clientY, intent);
 
     // mouseup + click / dblclick via the shared release helper.
     dom::MouseEvent upEvt("mouseup");
     populate(upEvt, /*buttons=*/0);
-    dispatchDocMouseRelease(cctx, appMouseState_, target, upEvt,
+    dispatchDocMouseRelease(cctx, impl_->appMouseState_, target, upEvt,
                             x, clientY, /*button=*/0, /*buttons=*/0, mod,
                             /*movementX=*/0.0f, /*movementY=*/0.0f,
-                            x, clientY + scrollY_,
+                            x, clientY + impl_->scrollY_,
                             nowMs,
-                            inputConfig_.doubleClickThresholdMs,
-                            inputConfig_.doubleClickDistancePx);
+                            impl_->inputConfig_.doubleClickThresholdMs,
+                            impl_->inputConfig_.doubleClickDistancePx);
     // Focus/caret chrome lives in the cached base layer.
-    markAppBaseDirty();
+    impl_->markAppBaseDirty();
 }
 
 } // namespace bro::engine

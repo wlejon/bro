@@ -2,6 +2,7 @@
 // compositor clients run under. The frame loop is engine_run_drm.cpp, input
 // routing engine_drm_input.cpp.
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/frame_composite.h"
 #include "engine/engine_drm.h"
 #include "platform/drm_seat.h"
@@ -28,7 +29,7 @@ namespace bro::engine {
 DrmPlatformContext::DrmPlatformContext() = default;
 DrmPlatformContext::~DrmPlatformContext() = default;
 
-void Engine::initDrm(const EngineConfig& config) {
+void Engine::Impl::initDrm(const EngineConfig& config) {
 #ifdef __linux__
     drmCtx_ = std::make_unique<DrmPlatformContext>();
     drmCtx_->seat = std::make_unique<platform::DrmSeatPlatform>();

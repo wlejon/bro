@@ -3,6 +3,7 @@
 // thread's events, polls the seat / input / compositor, ticks the world,
 // signals layout and renders. Input routing lives in engine_drm_input.cpp.
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/app_runtime.h"
 #include "engine/audio_emitter_manager.h"
 #include "engine/audio_timeline.h"
@@ -45,7 +46,7 @@
 
 namespace bro::engine {
 
-void Engine::runDrm() {
+void Engine::Impl::runDrm() {
 #ifdef __linux__
     running_ = true;
     windowFocused_ = true;
@@ -55,9 +56,9 @@ void Engine::runDrm() {
     rasterReady_.store(false, std::memory_order_relaxed);
     framePresenter_ = std::make_unique<FramePresenter>();
     layoutPipeline_ = std::make_unique<LayoutPipeline>();
-    rasterThread_ = std::thread(&Engine::rasterThreadFunc, this);
+    rasterThread_ = std::thread(&Engine::Impl::rasterThreadFunc, this);
     rasterReady_.wait(false, std::memory_order_acquire);
-    startControl();
+    engine_.startControl();
 
     auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
     if (kms) {
@@ -85,11 +86,11 @@ void Engine::runDrm() {
         drmCtx_->flipLeases.clear();
     }
 
-    shutdown();
+    engine_.shutdown();
 #endif
 }
 
-void Engine::drmFrame() {
+void Engine::Impl::drmFrame() {
 #ifdef __linux__
     const double frameStart = util::currentTimeMs();
     // The clock advances to the vblank this frame will be shown at, not to
@@ -119,7 +120,7 @@ void Engine::drmFrame() {
     pollAppWatcher(util::currentTimeMs());
     if (pendingAppReload_) {
         framePresenter_->waitUntilIdle();
-        processPendingAppReload();
+        engine_.processPendingAppReload();
     }
     drainDocumentFrees();
 
@@ -148,7 +149,7 @@ void Engine::drmFrame() {
     const bool layoutSignaled = drmSignalLayout(baseWasDirty);
 
     renderAndPresentFrame(frameStart, now, wallFrameDtMs, layoutSignaled, baseWasDirty);
-    pollScreenCaptureTriggers();
+    engine_.pollScreenCaptureTriggers();
 
     drmPaceNextFrame(frameStart);
     traceFrameEnd();
@@ -158,7 +159,7 @@ void Engine::drmFrame() {
 // The vblank a frame starting at `frameStart` will flip on: the first one
 // after the last flip that is still ahead of now. Without a flip yet (or off
 // KMS), the start time itself.
-double Engine::drmPresentTargetMs(double frameStart) const {
+double Engine::Impl::drmPresentTargetMs(double frameStart) const {
 #ifdef __linux__
     auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
     if (!kms) return frameStart;
@@ -187,7 +188,7 @@ double Engine::drmPresentTargetMs(double frameStart) const {
 // once, and its answer is in time for the next frame. Input that changed the
 // shell document starts the next frame at once instead, so its handlers get
 // the whole period to make the next vblank rather than the budget.
-void Engine::drmPaceNextFrame(double frameStart) {
+void Engine::Impl::drmPaceNextFrame(double frameStart) {
 #ifdef __linux__
     auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
     if (!kms) return;
@@ -225,7 +226,7 @@ void Engine::drmPaceNextFrame(double frameStart) {
     };
 
     // This frame's flip.
-    const bool committed = drmFlipFrame_ == frameNumber_;
+    const bool committed = drmCtx_ && drmCtx_->flipFrame == frameNumber_;
     if (!waitHandlingInput(t0 + 50.0, true)) {
         rec.pacingWaitMs += util::currentTimeMs() - t0;
         return;
@@ -248,11 +249,12 @@ void Engine::drmPaceNextFrame(double frameStart) {
     // Never less than ~10 ms at 60 Hz: an input frame's handlers are not in
     // the peak until they have run, and a clicked animation's first frame
     // that misses its vblank shows as a hitch.
-    if (committed) {
+    if (committed && drmCtx_) {
         const double work = std::max(0.0, t0 - frameStart - rec.flipWaitMs - rec.pacingWaitMs);
-        drmWorkPeakMs_ = std::max(work, drmWorkPeakMs_ * 0.97);
+        drmCtx_->workPeakMs = std::max(work, drmCtx_->workPeakMs * 0.97);
     }
-    const double budget = std::clamp(drmWorkPeakMs_ * 1.5 + 3.0, period * 0.6, period);
+    const double peak = drmCtx_ ? drmCtx_->workPeakMs : 0.0;
+    const double budget = std::clamp(peak * 1.5 + 3.0, period * 0.6, period);
     // A held frame (nothing changed, nothing committed) keeps the beat: the
     // next frame starts where it would have after a flip at the next vblank,
     // and the screen goes on showing what it shows.
@@ -268,7 +270,7 @@ void Engine::drmPaceNextFrame(double frameStart) {
 #endif
 }
 
-bool Engine::drmDispatchBetweenFrames() {
+bool Engine::Impl::drmDispatchBetweenFrames() {
 #ifdef __linux__
     const bool wasDirty = document_ && document_->isDirty();
     control_->pump();
@@ -279,13 +281,14 @@ bool Engine::drmDispatchBetweenFrames() {
 #endif
 }
 
-void Engine::drmFlipLanded(double vblankMs, uint32_t sequence) {
+void Engine::Impl::drmFlipLanded(double vblankMs, uint32_t sequence) {
 #ifdef __linux__
     auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
     const double period = kms ? kms->refreshPeriodMs() : 0.0;
-    frameTrace_->notePresentation(drmFlipFrame_, vblankMs, sequence, period);
+    const uint64_t flipFrame = drmCtx_ ? drmCtx_->flipFrame : 0;
+    frameTrace_->notePresentation(flipFrame, vblankMs, sequence, period);
     if (audioTimeline_) {
-        audioTimeline_->notePresentation(drmFlipFrame_, vblankMs);
+        audioTimeline_->notePresentation(flipFrame, vblankMs);
     }
     if (drmCtx_ && drmCtx_->compositor) {
         auto* comp = drmCtx_->compositor.get();
@@ -315,7 +318,7 @@ void Engine::drmFlipLanded(double vblankMs, uint32_t sequence) {
 }
 
 // Seat (VT switches), libinput, then the compositor's client events.
-void Engine::drmPollPlatform() {
+void Engine::Impl::drmPollPlatform() {
 #ifdef __linux__
     if (!drmCtx_) return;
     if (drmCtx_->seat) drmCtx_->seat->pollEvents();
@@ -331,7 +334,7 @@ void Engine::drmPollPlatform() {
 
 // Scenes, panels, iframes, frame callbacks: everything that advances
 // with the clock before layout is signalled.
-double Engine::drmTickWorld(double scaledFrameDtMs) {
+double Engine::Impl::drmTickWorld(double scaledFrameDtMs) {
     pruneDetachedSceneGraphs();
     gpuCanvases_->prune();
 
@@ -348,7 +351,7 @@ double Engine::drmTickWorld(double scaledFrameDtMs) {
             sg.graph->syncAgents(frameDt);
             sg.graph->tickAnimations(frameDt);
         }
-        drainWheelSmoothing(frameDt);
+        engine_.drainWheelSmoothing(frameDt);
         tickInputAssist();
     }
 
@@ -369,7 +372,7 @@ double Engine::drmTickWorld(double scaledFrameDtMs) {
 
     SceneAudioSync::sync(worldFrameDt);
     if (worldAudio_) {
-        worldAudio_->tick(audioEngine(), audioTimeline(), clock_.now() * 1e-3, worldFrameDt);
+        worldAudio_->tick(engine_.audioEngine(), engine_.audioTimeline(), clock_.now() * 1e-3, worldFrameDt);
     }
 
     awaitTerminalEcho(now);
@@ -394,7 +397,7 @@ double Engine::drmTickWorld(double scaledFrameDtMs) {
 
 // Runs the layout pass when the document (or an animation, or a scene's HTML
 // nodes) needs one and the raster thread is idle.
-bool Engine::drmSignalLayout(bool baseWasDirty) {
+bool Engine::Impl::drmSignalLayout(bool baseWasDirty) {
     const bool animActive = layoutPipeline_->animationsActive();
     bool sceneHtmlDirty = false;
     for (auto& sg : sceneGraphs_) {
@@ -413,9 +416,9 @@ bool Engine::drmSignalLayout(bool baseWasDirty) {
     LayoutPipeline::Snapshot ls;
     ls.vpWidth = viewportWidth_;
     ls.vpHeight = viewportHeight_;
-    ls.insetTop = contentTop();
-    ls.insetRight = contentRight();
-    ls.insetBottom = contentBottom();
+    ls.insetTop = engine_.contentTop();
+    ls.insetRight = engine_.contentRight();
+    ls.insetBottom = engine_.contentBottom();
     ls.animationsActive = animActive;
     ls.hoveredElement = hoveredElement_.get();
     ls.timeMs = clock_.now();

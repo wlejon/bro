@@ -15,6 +15,7 @@
 // relative mode and only its movement goes.
 
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/remote_view_host.h"
 #include "dom/document.h"
 #include "dom/element.h"
@@ -30,20 +31,20 @@ layout::ElRemoteView* viewOf(dom::Element* el) { return el ? el->remoteViewContr
 
 }  // namespace
 
-layout::ElRemoteView* Engine::capturedRemoteView() {
+layout::ElRemoteView* Engine::Impl::capturedRemoteView() {
     if (!remoteViewHost_ || !document_) return nullptr;
     layout::ElRemoteView* v = viewOf(document_->activeElement());
     return v && v->captured() ? v : nullptr;
 }
 
-bool Engine::remoteKey(int scancode, int mod, bool pressed, bool repeat) {
+bool Engine::Impl::remoteKey(int scancode, int mod, bool pressed, bool repeat) {
     layout::ElRemoteView* v = capturedRemoteView();
     if (!v) return false;
     remoteViewHost_->key(*v, scancode, mod, pressed, repeat);
     return true;
 }
 
-void Engine::remotePointer(float x, float y, float xrel, float yrel, int button, bool pressed) {
+void Engine::Impl::remotePointer(float x, float y, float xrel, float yrel, int button, bool pressed) {
     if (!remoteViewHost_ || !document_) return;
     layout::ElRemoteView* v = nullptr;
     if (remoteLockedView_) {
@@ -51,8 +52,8 @@ void Engine::remotePointer(float x, float y, float xrel, float yrel, int button,
     } else if (remotePointerGrab_) {
         v = layout::ElRemoteView::byId(remotePointerGrab_);
     } else {
-        const float docX = x, docY = y - static_cast<float>(contentTop()) + scrollY_;
-        v = viewOf(hitTest(docX, docY));
+        const float docX = x, docY = y - static_cast<float>(engine_.contentTop()) + scrollY_;
+        v = viewOf(engine_.hitTest(docX, docY));
     }
     if (!v || !v->element()) return;
     if (button != 0) {
@@ -67,23 +68,23 @@ void Engine::remotePointer(float x, float y, float xrel, float yrel, int button,
         }
     }
     const auto box = dom::absoluteContentBox(v->element());
-    const float docX = x, docY = y - static_cast<float>(contentTop()) + scrollY_;
+    const float docX = x, docY = y - static_cast<float>(engine_.contentTop()) + scrollY_;
     remoteViewHost_->pointer(*v, docX - box.x, docY - box.y, box.width, box.height, xrel, yrel, button, pressed);
 }
 
-bool Engine::remoteWheel(float x, float y, float dx, float dy) {
+bool Engine::Impl::remoteWheel(float x, float y, float dx, float dy) {
     if (!remoteViewHost_ || !document_) return false;
     layout::ElRemoteView* v = nullptr;
     if (remoteLockedView_) v = layout::ElRemoteView::byId(remoteLockedView_);
     else if (remotePointerGrab_) v = layout::ElRemoteView::byId(remotePointerGrab_);
-    else v = viewOf(hitTest(x, y - static_cast<float>(contentTop()) + scrollY_));
+    else v = viewOf(engine_.hitTest(x, y - static_cast<float>(engine_.contentTop()) + scrollY_));
     if (!v) return false;
     remotePointer(x, y, 0.0f, 0.0f, 0, false);  // the wheel turns where the pointer is
     remoteViewHost_->wheel(*v, dx, dy);
     return true;
 }
 
-void Engine::pumpRemoteViews() {
+void Engine::Impl::pumpRemoteViews() {
     if (!remoteViewHost_) return;
     layout::ElRemoteView* active = document_ ? viewOf(document_->activeElement()) : nullptr;
 
@@ -118,6 +119,6 @@ void Engine::pumpRemoteViews() {
     }
 }
 
-void Engine::refreshHoverCursor() { updateCursorFromHover(hoveredElement_.get()); }
+void Engine::refreshHoverCursor() { impl_->updateCursorFromHover(impl_->hoveredElement_.get()); }
 
 }  // namespace bro::engine

@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/input_common.h"
 #include "engine/input_editable.h"
 #include "platform/clipboard.h"
@@ -388,7 +389,7 @@ bool dispatchBeforeInput(dom::Element* el, const std::string& inputType,
 
 } // namespace
 
-bool Engine::editDeleteAtCaret(bool backward) {
+bool Engine::Impl::editDeleteAtCaret(bool backward) {
     if (const auto tc = activeTextControlOf(document_.get())) {
         if (!tc.editable) return false;
         const std::string inputType =
@@ -458,7 +459,7 @@ bool Engine::editDeleteAtCaret(bool backward) {
     return true;
 }
 
-bool Engine::editInsertLineBreak() {
+bool Engine::Impl::editInsertLineBreak() {
     if (const auto tc = activeTextControlOf(document_.get())) {
         if (!tc.editable || !tc.textarea) return false;
         if (!dispatchBeforeInput(tc.el, "insertLineBreak", "\n")) return true;
@@ -499,7 +500,7 @@ bool Engine::editInsertLineBreak() {
     return true;
 }
 
-bool Engine::editInsertTextAtSelection(const std::string& text) {
+bool Engine::Impl::editInsertTextAtSelection(const std::string& text) {
     if (const auto tc = activeTextControlOf(document_.get())) {
         if (!tc.editable) return false;
         if (!dispatchBeforeInput(tc.el, "insertText", text)) return true;
@@ -538,7 +539,7 @@ bool Engine::editInsertTextAtSelection(const std::string& text) {
     return true;
 }
 
-bool Engine::editHistoryStep(bool redo) {
+bool Engine::Impl::editHistoryStep(bool redo) {
     // A focused <input>/<textarea> keeps its own history (typing and
     // setRangeText both record into it); execCommand('undo'/'redo') steps
     // that one, as primary+Z / primary+Y do.
@@ -572,7 +573,7 @@ bool Engine::editHistoryStep(bool redo) {
     return true;
 }
 
-bool Engine::editSelectAll() {
+bool Engine::Impl::editSelectAll() {
     if (!document_) return false;
     if (const auto tc = activeTextControlOf(document_.get())) {
         if (tc.input) tc.input->selectAll();
@@ -609,7 +610,7 @@ bool Engine::queryCommandSupported(const std::string& name) const {
 bool Engine::queryCommandEnabled(const std::string& name) {
     if (!queryCommandSupported(name)) return false;
     const std::string cmd = normalizeCommand(name);
-    if (const auto tc = activeTextControlOf(document_.get())) {
+    if (const auto tc = activeTextControlOf(impl_->document_.get())) {
         if (cmd == "selectall") return true;
         if (cmd == "copy") return tc.input ? tc.input->hasSelection() : tc.textarea->hasSelection();
         if (!tc.editable) return false;
@@ -619,11 +620,11 @@ bool Engine::queryCommandEnabled(const std::string& name) {
         if (cmd == "insertlinebreak" || cmd == "insertparagraph") return tc.textarea != nullptr;
         return true;
     }
-    if (cmd == "selectall") return document_ && document_->body() != nullptr;
-    const EditCaret c = editCaretOf(document_.get());
+    if (cmd == "selectall") return impl_->document_ && impl_->document_->body() != nullptr;
+    const EditCaret c = editCaretOf(impl_->document_.get());
     if (!c) return false;
     if (cmd == "undo" || cmd == "redo") {
-        auto* stack = editUndo_->find(c.host);
+        auto* stack = impl_->editUndo_->find(c.host);
         if (!stack) return false;
         return (cmd == "redo") ? stack->canRedo() : stack->canUndo();
     }
@@ -641,28 +642,28 @@ std::string Engine::queryCommandValue(const std::string& /*name*/) const {
 
 bool Engine::execCommand(const std::string& name, bool /*showUI*/,
                          const std::string& value) {
-    if (!document_) return false;
+    if (!impl_->document_) return false;
     const std::string cmd = normalizeCommand(name);
 
     if (cmd == "inserttext") {
         if (value.empty()) {
-            if (const auto tc = activeTextControlOf(document_.get())) {
+            if (const auto tc = activeTextControlOf(impl_->document_.get())) {
                 if (!tc.editable) return false;
                 if (tc.input ? tc.input->hasSelection() : tc.textarea->hasSelection())
-                    return editDeleteAtCaret(/*backward=*/true);
+                    return impl_->editDeleteAtCaret(/*backward=*/true);
                 return true;
             }
-            return editCaretOf(document_.get()) ? true : false;
+            return editCaretOf(impl_->document_.get()) ? true : false;
         }
-        return editInsertTextAtSelection(value);
+        return impl_->editInsertTextAtSelection(value);
     }
     if (cmd == "insertlinebreak" || cmd == "insertparagraph")
-        return editInsertLineBreak();
-    if (cmd == "delete") return editDeleteAtCaret(/*backward=*/true);
-    if (cmd == "forwarddelete") return editDeleteAtCaret(/*backward=*/false);
-    if (cmd == "undo") return editHistoryStep(/*redo=*/false);
-    if (cmd == "redo") return editHistoryStep(/*redo=*/true);
-    if (cmd == "selectall") return editSelectAll();
+        return impl_->editInsertLineBreak();
+    if (cmd == "delete") return impl_->editDeleteAtCaret(/*backward=*/true);
+    if (cmd == "forwarddelete") return impl_->editDeleteAtCaret(/*backward=*/false);
+    if (cmd == "undo") return impl_->editHistoryStep(/*redo=*/false);
+    if (cmd == "redo") return impl_->editHistoryStep(/*redo=*/true);
+    if (cmd == "selectall") return impl_->editSelectAll();
     if (cmd == "copy") {
         const std::string text = simulateCopy();
         if (text.empty()) return false;
@@ -679,12 +680,12 @@ bool Engine::execCommand(const std::string& name, bool /*showUI*/,
     if (cmd == "paste") {
         const std::string text = platform::getClipboardText();
         if (text.empty()) return false;
-        if (const auto tc = activeTextControlOf(document_.get())) {
+        if (const auto tc = activeTextControlOf(impl_->document_.get())) {
             if (!tc.editable) return false;
             simulatePaste(text);
             return true;
         }
-        if (!editCaretOf(document_.get())) return false;
+        if (!editCaretOf(impl_->document_.get())) return false;
         simulatePaste(text);
         return true;
     }

@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/replaced_elements.h"
 #include "engine/input_common.h"
 #include "engine/overflow.h"
@@ -18,20 +19,20 @@
 
 namespace bro::engine {
 
-void Engine::dispatchScrollEvent(dom::Element* el) {
+void Engine::Impl::dispatchScrollEvent(dom::Element* el) {
     if (!el) return;
     dom::Event evt("scroll", false, false);
     evt.setIsTrusted(true);
     dispatchEvent(el, evt);
 }
 
-void Engine::setViewportScrollY(float y) {
+void Engine::Impl::setViewportScrollY(float y) {
     if (document_ && y != scrollY_) document_->noteScrolled();
     scrollY_ = y;
     if (document_) document_->setViewportScroll(0.0f, y);
 }
 
-void Engine::updateDocumentHeight() {
+void Engine::Impl::updateDocumentHeight() {
     if (!document_ || !document_->documentElement()) return;
     const auto& box = document_->documentElement()->layoutBox();
     float h = box.marginBox().height;
@@ -43,7 +44,7 @@ void Engine::updateDocumentHeight() {
     documentHeight_ = h;
 }
 
-float Engine::userScrollHeight() const {
+float Engine::Impl::userScrollHeight() const {
     if (!document_) return 0.0f;
     auto overflowY = [](const dom::Element* el) -> std::string {
         if (!el) return "visible";
@@ -58,56 +59,56 @@ float Engine::userScrollHeight() const {
 }
 
 void Engine::scrollViewportTo(float y) {
-    if (!document_) return;
-    flushLayoutForRead(document_.get());
+    if (!impl_->document_) return;
+    flushLayoutForRead(impl_->document_.get());
     if (!std::isfinite(y)) y = 0.0f;
     const float maxScroll =
-        std::max(0.0f, documentHeight_ - static_cast<float>(contentHeight()));
-    const float prev = scrollY_;
-    setViewportScrollY(std::clamp(y, 0.0f, maxScroll));
+        std::max(0.0f, impl_->documentHeight_ - static_cast<float>(contentHeight()));
+    const float prev = impl_->scrollY_;
+    impl_->setViewportScrollY(std::clamp(y, 0.0f, maxScroll));
     // A programmatic scroll replaces whatever a wheel gesture still had to go.
-    wheelResidualY_ = 0.0f;
-    if (scrollY_ != prev) {
-        uiDirty_ = true;
-        dispatchScrollEvent(document_->documentElement());
+    impl_->wheelResidualY_ = 0.0f;
+    if (impl_->scrollY_ != prev) {
+        impl_->uiDirty_ = true;
+        impl_->dispatchScrollEvent(impl_->document_->documentElement());
     }
 }
 
 void Engine::handleWheel(float x, float y, float dx, float dy) {
     noteUserActivity();
-    if (inputAssist_.invertScroll) {
+    if (impl_->inputAssist_.invertScroll) {
         dx = -dx;
         dy = -dy;
     }
-    dismissTitleTooltip();
-    if (!document_) return;
+    impl_->dismissTitleTooltip();
+    if (!impl_->document_) return;
 
     // Over a <remoteview> the wheel scrolls its screen, not the page.
-    if (remoteWheel(x, y, dx, dy)) return;
+    if (impl_->remoteWheel(x, y, dx, dy)) return;
 
-    if (const OverlayContext oc = overlayContextNow(); overlayMgr_->handleWheel(x, overlayMouseY(y), dx, dy)) {
-        markOverlayLayerDirty(oc);
+    if (const OverlayContext oc = impl_->overlayContextNow(); impl_->overlayMgr_->handleWheel(x, impl_->overlayMouseY(y), dx, dy)) {
+        impl_->markOverlayLayerDirty(oc);
         return;
     }
 
-    if (systemPanels_->anyVisible() && systemHandleWheel(x, y, dx, dy)) {
-        uiDirty_ = true;
+    if (impl_->systemPanels_->anyVisible() && impl_->systemHandleWheel(x, y, dx, dy)) {
+        impl_->uiDirty_ = true;
         return;
     }
 
-    float docX = x, docY = y - static_cast<float>(contentTop()) + scrollY_;
+    float docX = x, docY = y - static_cast<float>(contentTop()) + impl_->scrollY_;
     dom::Element* target = hitTest(docX, docY);
 
     platform::shiftWheelToHorizontal(dx, dy, (currentModState() & platform::kmod::Shift) != 0);
-    const float pxPerTick = inputConfig_.scrollSpeed;
+    const float pxPerTick = impl_->inputConfig_.scrollSpeed;
     const float pxX = platform::wheelDeltaToPixels(dx, pxPerTick);
     const float pxY = platform::wheelDeltaToPixels(dy, pxPerTick);
 
     if (target) {
         dom::WheelEvent wheelEvt("wheel", true, true);
         int mod = currentModState();
-        populateMouseEvent(wheelEvt, x, y, -1, pressedButtons_,
-                           x - lastMouseX_, y - lastMouseY_, scrollY_, mod,
+        populateMouseEvent(wheelEvt, x, y, -1, impl_->pressedButtons_,
+                           x - impl_->lastMouseX_, y - impl_->lastMouseY_, impl_->scrollY_, mod,
                            static_cast<float>(contentTop()));
         // +dy is "scroll up", the DOM's +deltaY "toward the bottom": negate.
         // +dx is already the DOM's "toward the right".
@@ -116,14 +117,14 @@ void Engine::handleWheel(float x, float y, float dx, float dy) {
         wheelEvt.setDeltaZ(0.0);
         wheelEvt.setDeltaMode(dom::WheelEvent::DOM_DELTA_PIXEL);
         applyMouseOffset(wheelEvt, target);
-        dispatchEvent(target, wheelEvt);
+        impl_->dispatchEvent(target, wheelEvt);
 
         if (wheelEvt.defaultPrevented()) {
             return;
         }
         // A <terminal> scrolls its history (or reports the wheel to the program).
-        if (terminalWheel(target, docX, docY, platform::verticalWheelDelta(dx, dy))) {
-            uiDirty_ = true;
+        if (impl_->terminalWheel(target, docX, docY, platform::verticalWheelDelta(dx, dy))) {
+            impl_->uiDirty_ = true;
             return;
         }
     }
@@ -136,9 +137,9 @@ void Engine::handleWheel(float x, float y, float dx, float dy) {
     if (pxX != 0.0f) {
         bool movedX = false;
         scrolledX = wheelScrollChain(target, true, pxX, movedX);
-        if (movedX) dispatchScrollEvent(scrolledX);
+        if (movedX) impl_->dispatchScrollEvent(scrolledX);
         // A scroll the compositor took (Element::scrollAbsorbed) records nothing.
-        if (scrolledX && !(movedX && scrolledX->scrollAbsorbed())) markAppBaseDirty();
+        if (scrolledX && !(movedX && scrolledX->scrollAbsorbed())) impl_->markAppBaseDirty();
     }
     // A horizontal delta nothing took may still be a vertical swipe in
     // disguise (platform::verticalWheelDelta); one that was taken is not.
@@ -146,13 +147,13 @@ void Engine::handleWheel(float x, float y, float dx, float dy) {
         : platform::wheelDeltaToPixels(platform::verticalWheelDelta(dx, dy), pxPerTick);
     if (scrolledX && pxV == 0.0f) return;
 
-    auto* activeEl = document_->activeElement();
+    auto* activeEl = impl_->document_->activeElement();
     auto* textarea = getElTextarea(activeEl);
     if (textarea && textarea->isFocused()) {
         float scroll = textarea->scrollY() - pxV;
         scroll = std::max(scroll, 0.0f);
         textarea->setScrollY(scroll);
-        markAppBaseDirty();
+        impl_->markAppBaseDirty();
         return;
     }
 
@@ -162,66 +163,66 @@ void Engine::handleWheel(float x, float y, float dx, float dy) {
         scroll = std::max(scroll, 0.0f);
         hoverTa->setScrollY(scroll);
         target->notePaintChanged();  // an unfocused textarea's paint is cached
-        markAppBaseDirty();
+        impl_->markAppBaseDirty();
         return;
     }
 
     {
         bool movedY = false;
         if (dom::Element* el = wheelScrollChain(target, false, -pxV, movedY)) {
-            if (movedY) dispatchScrollEvent(el);
-            if (!(movedY && el->scrollAbsorbed())) markAppBaseDirty();
+            if (movedY) impl_->dispatchScrollEvent(el);
+            if (!(movedY && el->scrollAbsorbed())) impl_->markAppBaseDirty();
             return;
         }
     }
 
-    wheelResidualY_ -= pxV;
-    uiDirty_ = true;
+    impl_->wheelResidualY_ -= pxV;
+    impl_->uiDirty_ = true;
 }
 
 void Engine::drainWheelSmoothing(float frameDtSec) {
-    if (wheelResidualY_ == 0.0f) return;
+    if (impl_->wheelResidualY_ == 0.0f) return;
 
     constexpr float kSmoothRate = 60.0f;
     float t = 1.0f - std::exp(-frameDtSec * kSmoothRate);
     if (t > 1.0f) t = 1.0f;
 
-    float apply = wheelResidualY_ * t;
-    if (std::abs(wheelResidualY_) < 0.5f) {
-        apply = wheelResidualY_;
-        wheelResidualY_ = 0.0f;
+    float apply = impl_->wheelResidualY_ * t;
+    if (std::abs(impl_->wheelResidualY_) < 0.5f) {
+        apply = impl_->wheelResidualY_;
+        impl_->wheelResidualY_ = 0.0f;
     } else {
-        wheelResidualY_ -= apply;
+        impl_->wheelResidualY_ -= apply;
     }
 
-    if (!document_) { wheelResidualY_ = 0.0f; return; }
+    if (!impl_->document_) { impl_->wheelResidualY_ = 0.0f; return; }
 
     // A viewport whose overflow is hidden does not scroll by wheel; it keeps
     // whatever offset script gave it.
-    if (userScrollHeight() <= 0.0f) { wheelResidualY_ = 0.0f; return; }
-    float maxScroll = std::max(0.0f, documentHeight_ - static_cast<float>(contentHeight()));
-    float prevScroll = scrollY_;
-    setViewportScrollY(std::clamp(scrollY_ + apply, 0.0f, maxScroll));
-    if (scrollY_ == 0.0f || scrollY_ == maxScroll) {
-        wheelResidualY_ = 0.0f;
+    if (impl_->userScrollHeight() <= 0.0f) { impl_->wheelResidualY_ = 0.0f; return; }
+    float maxScroll = std::max(0.0f, impl_->documentHeight_ - static_cast<float>(contentHeight()));
+    float prevScroll = impl_->scrollY_;
+    impl_->setViewportScrollY(std::clamp(impl_->scrollY_ + apply, 0.0f, maxScroll));
+    if (impl_->scrollY_ == 0.0f || impl_->scrollY_ == maxScroll) {
+        impl_->wheelResidualY_ = 0.0f;
     }
-    if (scrollY_ != prevScroll) {
-        if (document_->documentElement()) {
-            dispatchScrollEvent(document_->documentElement());
+    if (impl_->scrollY_ != prevScroll) {
+        if (impl_->document_->documentElement()) {
+            impl_->dispatchScrollEvent(impl_->document_->documentElement());
         }
-        uiDirty_ = true;
+        impl_->uiDirty_ = true;
     }
 }
 
 void Engine::handleDropFile(const std::vector<std::string>& paths, float x, float y) {
-    if (!document_) return;
+    if (!impl_->document_) return;
     if (paths.empty()) return;
 
-    float dropX = (x >= 0) ? x : lastMouseX_;
-    float dropY = (y >= 0) ? y : lastMouseY_;
-    float docX = dropX, docY = dropY - static_cast<float>(contentTop()) + scrollY_;
+    float dropX = (x >= 0) ? x : impl_->lastMouseX_;
+    float dropY = (y >= 0) ? y : impl_->lastMouseY_;
+    float docX = dropX, docY = dropY - static_cast<float>(contentTop()) + impl_->scrollY_;
     dom::Element* target = hitTest(docX, docY);
-    if (!target) target = document_->body();
+    if (!target) target = impl_->document_->body();
     if (!target) return;
 
     // The user handed these to the app: the powerbox (app_permissions.h).
@@ -230,34 +231,34 @@ void Engine::handleDropFile(const std::vector<std::string>& paths, float x, floa
         dom::DragEvent evt(type, true, true);
         for (const auto& p : paths) evt.addFile(p);
         evt.setIsTrusted(true);
-        dispatchEvent(target, evt);
+        impl_->dispatchEvent(target, evt);
     }
 }
 
 void Engine::handleDropText(const std::string& text, float x, float y) {
-    if (!document_) return;
+    if (!impl_->document_) return;
 
-    float dropX = (x >= 0) ? x : lastMouseX_;
-    float dropY = (y >= 0) ? y : lastMouseY_;
-    float docX = dropX, docY = dropY - static_cast<float>(contentTop()) + scrollY_;
+    float dropX = (x >= 0) ? x : impl_->lastMouseX_;
+    float dropY = (y >= 0) ? y : impl_->lastMouseY_;
+    float docX = dropX, docY = dropY - static_cast<float>(contentTop()) + impl_->scrollY_;
     dom::Element* target = hitTest(docX, docY);
-    if (!target) target = document_->body();
+    if (!target) target = impl_->document_->body();
     if (!target) return;
 
     dom::DragEvent enterEvt("dragenter", true, true);
     enterEvt.setDataText(text);
     enterEvt.setIsTrusted(true);
-    dispatchEvent(target, enterEvt);
+    impl_->dispatchEvent(target, enterEvt);
 
     dom::DragEvent overEvt("dragover", true, true);
     overEvt.setDataText(text);
     overEvt.setIsTrusted(true);
-    dispatchEvent(target, overEvt);
+    impl_->dispatchEvent(target, overEvt);
 
     dom::DragEvent dropEvt("drop", true, true);
     dropEvt.setDataText(text);
     dropEvt.setIsTrusted(true);
-    dispatchEvent(target, dropEvt);
+    impl_->dispatchEvent(target, dropEvt);
 }
 
 } // namespace bro::engine

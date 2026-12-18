@@ -1,6 +1,7 @@
 #include "engine/input_common.h"
 #include "engine/replaced_elements.h"
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/key_mapping.h"
 #include "dom/document.h"
 #include "dom/element.h"
@@ -233,8 +234,8 @@ void deleteRangeContents(dom::Document* doc,
 }
 
 int Engine::currentModState() const {
-    return (window_ ? static_cast<int>(platform::keyboard().modState()) : 0) | heldModifierMask_ |
-           (keyAssist_ ? keyAssist_->latchedMods() : 0);
+    return (impl_->window_ ? static_cast<int>(platform::keyboard().modState()) : 0) | impl_->heldModifierMask_ |
+           (impl_->keyAssist_ ? impl_->keyAssist_->latchedMods() : 0);
 }
 
 } // namespace bro::engine

@@ -7,6 +7,7 @@
 // recomputed after each frame that laid out or painted, so a still page
 // costs nothing.
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/hit_region.h"
 
 #include "dom/document.h"
@@ -99,42 +100,42 @@ struct EdgeWalk {
 }  // namespace
 
 bool Engine::windowTransparent() const {
-    if (!graphicsConfig_.transparent) return false;
-    if (displayMode_ == DisplayMode::Headless) return true;
-    if (displayMode_ != DisplayMode::Windowed || !window_ || !window_->isTransparent()) return false;
-    return vulkanSwapchain_ && vulkanSwapchain_->transparent();
+    if (!impl_->graphicsConfig_.transparent) return false;
+    if (impl_->displayMode_ == DisplayMode::Headless) return true;
+    if (impl_->displayMode_ != DisplayMode::Windowed || !impl_->window_ || !impl_->window_->isTransparent()) return false;
+    return impl_->vulkanSwapchain_ && impl_->vulkanSwapchain_->transparent();
 }
 
 bool Engine::takesPointerAt(float x, float y) {
-    if (!document_ || !document_->documentElement()) return false;
-    if (overlayMgr_->hasActive()) return true;  // an open dropdown closes on a click anywhere
+    if (!impl_->document_ || !impl_->document_->documentElement()) return false;
+    if (impl_->overlayMgr_->hasActive()) return true;  // an open dropdown closes on a click anywhere
     if (y < static_cast<float>(contentTop())) return true;  // the menu bar
-    if (systemPanels_->anyVisible()) {
+    if (impl_->systemPanels_->anyVisible()) {
         SystemDocument* doc = nullptr;
-        if (systemHoverHit(x, y, doc)) return true;
+        if (impl_->systemHoverHit(x, y, doc)) return true;
     }
-    const float docX = x, docY = y - static_cast<float>(contentTop()) + scrollY_;
+    const float docX = x, docY = y - static_cast<float>(contentTop()) + impl_->scrollY_;
     dom::Element* hit = hitTest(docX, docY);
-    return hit && hit != document_->documentElement() && hit != document_->body();
+    return hit && hit != impl_->document_->documentElement() && hit != impl_->document_->body();
 }
 
 std::vector<platform::WindowRect> Engine::computeInputRegion() {
     std::vector<platform::WindowRect> rects;
-    const int w = viewportWidth_, h = viewportHeight_;
-    if (!document_ || !document_->documentElement() || w <= 0 || h <= 0) return rects;
-    flushLayoutForRead(document_.get());
-    if (overlayMgr_->hasActive() || systemPanels_->anyVisible()) {
+    const int w = impl_->viewportWidth_, h = impl_->viewportHeight_;
+    if (!impl_->document_ || !impl_->document_->documentElement() || w <= 0 || h <= 0) return rects;
+    flushLayoutForRead(impl_->document_.get());
+    if (impl_->overlayMgr_->hasActive() || impl_->systemPanels_->anyVisible()) {
         rects.push_back({0, 0, w, h});
         return rects;
     }
-    auto* root = document_->layoutRoot();
+    auto* root = impl_->document_->layoutRoot();
     if (!root) return rects;
 
     EdgeWalk walk;
-    walk.html = document_->documentElement();
-    walk.body = document_->body();
-    walk.viewportScrollY = scrollY_;
-    walk.toWindowY = static_cast<float>(contentTop()) - scrollY_;
+    walk.html = impl_->document_->documentElement();
+    walk.body = impl_->document_->body();
+    walk.viewportScrollY = impl_->scrollY_;
+    walk.toWindowY = static_cast<float>(contentTop()) - impl_->scrollY_;
     walk.width = w;
     walk.height = h;
     walk.walk(root, 0.0f, 0.0f, false);
@@ -163,7 +164,7 @@ std::vector<platform::WindowRect> Engine::computeInputRegion() {
     return rects;
 }
 
-void Engine::updateInputRegion() {
+void Engine::Impl::updateInputRegion() {
     inputRegionStale_ = false;
     if (!clickThrough_ || !window_) return;
     // A window that follows the pointer asks about one point: where it is.
@@ -184,7 +185,7 @@ void Engine::updateInputRegion() {
         inputRegionStale_ = true;
         return;
     }
-    auto rects = computeInputRegion();
+    auto rects = engine_.computeInputRegion();
     inputRegionAtMs_ = util::currentTimeMs();
     inputRegionCostMs_ = inputRegionAtMs_ - now;
     if (rects == inputRegion_) return;
@@ -193,15 +194,15 @@ void Engine::updateInputRegion() {
 }
 
 bool Engine::setClickThrough(bool on) {
-    if (!window_ || (displayMode_ != DisplayMode::Windowed && displayMode_ != DisplayMode::Headless)) return false;
-    if (on == clickThrough_) return true;
-    if (on) window_->setInputTest([this](float x, float y) { return takesPointerAt(x, y); });
-    if (!window_->setClickThrough(on)) return false;
-    clickThrough_ = on;
-    inputRegion_.clear();
-    if (on && window_->wantsInputRegion()) {
-        inputRegion_ = computeInputRegion();
-        window_->setInputRegion(inputRegion_);
+    if (!impl_->window_ || (impl_->displayMode_ != DisplayMode::Windowed && impl_->displayMode_ != DisplayMode::Headless)) return false;
+    if (on == impl_->clickThrough_) return true;
+    if (on) impl_->window_->setInputTest([this](float x, float y) { return takesPointerAt(x, y); });
+    if (!impl_->window_->setClickThrough(on)) return false;
+    impl_->clickThrough_ = on;
+    impl_->inputRegion_.clear();
+    if (on && impl_->window_->wantsInputRegion()) {
+        impl_->inputRegion_ = computeInputRegion();
+        impl_->window_->setInputRegion(impl_->inputRegion_);
     }
     return true;
 }

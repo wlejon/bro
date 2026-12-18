@@ -17,6 +17,7 @@ add_library(bro_engine STATIC
     agent_view_json.cpp
     view_document.cpp
     engine.cpp
+    engine_accessors.cpp
     host_runtime_bridge.cpp
     audio_output.cpp
     video_output.cpp

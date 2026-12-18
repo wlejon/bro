@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "a11y/a11y_bridge.h"
 #include "render/skia_gpu.h"
 #include "engine/frame_presenter.h"
@@ -127,7 +128,7 @@ bool laterContentOverlaps(const dom::Element* elem, const std::unordered_set<dom
 // sub-document do.
 // ---------------------------------------------------------------------------
 
-void Engine::runLayoutPass(const LayoutPassSnapshot& snap) {
+void Engine::Impl::runLayoutPass(const LayoutPassSnapshot& snap) {
     if (!textMetrics_) return;
     {
         if (document_) {
@@ -261,7 +262,7 @@ void Engine::runLayoutPass(const LayoutPassSnapshot& snap) {
 // Signals the main thread via FramePresenter.
 // ---------------------------------------------------------------------------
 
-void Engine::rasterThreadFunc() {
+void Engine::Impl::rasterThreadFunc() {
     rasterReady_.store(true, std::memory_order_release);
     rasterReady_.notify_one();
 

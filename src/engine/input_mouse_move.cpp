@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/inspector.h"
 #include "engine/input_common.h"
 #include "engine/overflow.h"
@@ -52,7 +53,7 @@ bool paintsBackground(dom::Element* el) {
 }
 }  // namespace
 
-dom::Element* Engine::iframeSetHover(dom::Element* frameEl, float docX, float docY) {
+dom::Element* Engine::Impl::iframeSetHover(dom::Element* frameEl, float docX, float docY) {
     if (!frameEl || !frameEl->iframeDoc()) return nullptr;
     auto* dp = static_cast<IframeDoc*>(frameEl->iframeDoc());
     if (!dp->document) return nullptr;
@@ -68,7 +69,7 @@ dom::Element* Engine::iframeSetHover(dom::Element* frameEl, float docX, float do
     return sub;
 }
 
-bool Engine::iframeHandleMouseMove(dom::Element* frameEl, float docX, float docY,
+bool Engine::Impl::iframeHandleMouseMove(dom::Element* frameEl, float docX, float docY,
                                    float movementX, float movementY, int mod) {
     if (!frameEl || !frameEl->iframeDoc()) return false;
     auto* dp = static_cast<IframeDoc*>(frameEl->iframeDoc());
@@ -86,7 +87,7 @@ bool Engine::iframeHandleMouseMove(dom::Element* frameEl, float docX, float docY
     return true;
 }
 
-void Engine::setAppHover(dom::Element* target, float x, float y, float xrel, float yrel) {
+void Engine::Impl::setAppHover(dom::Element* target, float x, float y, float xrel, float yrel) {
     dom::Element* prevHover = hoveredElement_.get();
     if (target == prevHover) return;
     if (prevHover && prevHover->iframeDoc()) {
@@ -97,7 +98,7 @@ void Engine::setAppHover(dom::Element* target, float x, float y, float xrel, flo
             uiDirty_ = true;
         }
     }
-    int mod = currentModState();
+    int mod = engine_.currentModState();
     // The hover transition, as the UI Events and Pointer Events
     // specs order it: out on the element left, leave on it and each
     // ancestor the pointer is no longer inside (innermost first),
@@ -108,7 +109,7 @@ void Engine::setAppHover(dom::Element* target, float x, float y, float xrel, flo
                     dom::Element* related) {
         dom::MouseEvent evt(type, bubbles, bubbles);
         populateMouseEvent(evt, x, y, -1, pressedButtons_,
-                          xrel, yrel, scrollY_, mod, static_cast<float>(contentTop()));
+                          xrel, yrel, scrollY_, mod, static_cast<float>(engine_.contentTop()));
         evt.setRelatedTarget(related);
         applyMouseOffset(evt, el);
         dispatchEvent(el, evt);
@@ -149,7 +150,7 @@ void Engine::setAppHover(dom::Element* target, float x, float y, float xrel, flo
     layout::ElementRefAdapter::setHoveredElement(target);
 }
 
-bool Engine::hoverRecheckDue() const {
+bool Engine::Impl::hoverRecheckDue() const {
     return hoverRecheckPending_ || (document_ && document_->scrollGeneration() != hoverScrollGen_);
 }
 
@@ -162,7 +163,7 @@ bool Engine::hoverRecheckDue() const {
 // drag holds the pointer; the main document and an iframe under the pointer,
 // each bro.window.open() window by its own pointer, system panels over the
 // page.
-void Engine::recheckHover() {
+void Engine::Impl::recheckHover() {
     hoverRecheckPending_ = false;
     if (document_) hoverScrollGen_ = document_->scrollGeneration();
 
@@ -188,8 +189,8 @@ void Engine::recheckHover() {
         if (t) return;  // a panel over the page has the pointer, as a move gives it
     }
     if (!document_ || !document_->documentElement() || overlayMgr_->hasActive()) return;
-    const float docX = x, docY = y - static_cast<float>(contentTop()) + scrollY_;
-    dom::Element* target = hitTest(docX, docY);
+    const float docX = x, docY = y - static_cast<float>(engine_.contentTop()) + scrollY_;
+    dom::Element* target = engine_.hitTest(docX, docY);
     if (target && target->iframeDoc()) iframeSetHover(target, docX, docY);
     setAppHover(target, x, y, 0.0f, 0.0f);
     updateCursorFromHover(hoveredElement_.get());
@@ -199,201 +200,201 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
     noteUserActivity();
     // The viewer's sensitivity and inversion shape the motion (movementX/Y);
     // the pointer's position stays where the system put it.
-    xrel *= inputAssist_.sensitivity;
-    yrel *= inputAssist_.invertY ? -inputAssist_.sensitivity : inputAssist_.sensitivity;
-    pointerInWindow_ = true;
-    if (lockedElement_.held() && !lockedElement_.get()) exitPointerLock();
+    xrel *= impl_->inputAssist_.sensitivity;
+    yrel *= impl_->inputAssist_.invertY ? -impl_->inputAssist_.sensitivity : impl_->inputAssist_.sensitivity;
+    impl_->pointerInWindow_ = true;
+    if (impl_->lockedElement_.held() && !impl_->lockedElement_.get()) exitPointerLock();
 
     // Over a <remoteview> the motion goes to its screen too; while that
     // screen's pointer is locked, only there (input_remote.cpp).
-    if (!lockedElement_.get()) {
-        remotePointer(x, y, xrel, yrel, 0, false);
-        if (remoteLockedView_) return;
+    if (!impl_->lockedElement_.get()) {
+        impl_->remotePointer(x, y, xrel, yrel, 0, false);
+        if (impl_->remoteLockedView_) return;
     }
 
-    if (dom::Element* locked = lockedElement_.get()) {
-        if (document_) {
+    if (dom::Element* locked = impl_->lockedElement_.get()) {
+        if (impl_->document_) {
             int mod = currentModState();
             dom::MouseEvent moveEvt("mousemove", true, true);
-            populateMouseEvent(moveEvt, lockedMouseX_, lockedMouseY_, -1,
-                               pressedButtons_, xrel, yrel, scrollY_, mod,
+            populateMouseEvent(moveEvt, impl_->lockedMouseX_, impl_->lockedMouseY_, -1,
+                               impl_->pressedButtons_, xrel, yrel, impl_->scrollY_, mod,
                                static_cast<float>(contentTop()));
             applyMouseOffset(moveEvt, locked);
-            dispatchPointerAlias("pointermove", locked, moveEvt);
-            dispatchEvent(locked, moveEvt);
+            impl_->dispatchPointerAlias("pointermove", locked, moveEvt);
+            impl_->dispatchEvent(locked, moveEvt);
         }
-        lastMouseX_ = lockedMouseX_;
-        lastMouseY_ = lockedMouseY_;
+        impl_->lastMouseX_ = impl_->lockedMouseX_;
+        impl_->lastMouseY_ = impl_->lockedMouseY_;
         return;
     }
 
-    float docX = x, docY = y - static_cast<float>(contentTop()) + scrollY_;
+    float docX = x, docY = y - static_cast<float>(contentTop()) + impl_->scrollY_;
 
-    bool overlayActive = overlayMgr_->hasActive();
-    if (const OverlayContext oc = overlayContextNow(); overlayActive && overlayMgr_->handleMouseMove(x, overlayMouseY(y))) {
-        markOverlayLayerDirty(oc);
+    bool overlayActive = impl_->overlayMgr_->hasActive();
+    if (const OverlayContext oc = impl_->overlayContextNow(); overlayActive && impl_->overlayMgr_->handleMouseMove(x, impl_->overlayMouseY(y))) {
+        impl_->markOverlayLayerDirty(oc);
     }
     // A passive overlay (datalist suggestions) holds the pointer only over
     // itself; elsewhere the page keeps its hover.
-    if (overlayActive && !overlayMgr_->hasModal() && overlayMgr_->active() &&
-        !overlayMgr_->active()->pointInBounds(x, overlayMouseY(y))) {
+    if (overlayActive && !impl_->overlayMgr_->hasModal() && impl_->overlayMgr_->active() &&
+        !impl_->overlayMgr_->active()->pointInBounds(x, impl_->overlayMouseY(y))) {
         overlayActive = false;
     }
 
-    if (auto* dragEl = controlDragElement_.get()) {
+    if (auto* dragEl = impl_->controlDragElement_.get()) {
         float cx = x;
-        float cy = controlDragIsPanel_ ? y : y - static_cast<float>(contentTop());
+        float cy = impl_->controlDragIsPanel_ ? y : y - static_cast<float>(contentTop());
         if (auto* input = getElInput(dragEl)) {
             input->caretToPoint(cx, cy, /*extend=*/true);
         } else if (auto* ta = getElTextarea(dragEl)) {
             ta->caretToPoint(cx, cy, /*extend=*/true);
         }
-        if (controlDragIsPanel_) systemPanels_->markDirty();
-        else markAppBaseDirty();
+        if (impl_->controlDragIsPanel_) impl_->systemPanels_->markDirty();
+        else impl_->markAppBaseDirty();
 
-        if (!controlDragIsPanel_ && document_) {
+        if (!impl_->controlDragIsPanel_ && impl_->document_) {
             if (dom::Element* target = hitTest(docX, docY)) {
                 int mod = currentModState();
                 dom::MouseEvent moveEvt("mousemove", true, true);
-                populateMouseEvent(moveEvt, x, y, -1, pressedButtons_,
-                                   xrel, yrel, scrollY_, mod,
+                populateMouseEvent(moveEvt, x, y, -1, impl_->pressedButtons_,
+                                   xrel, yrel, impl_->scrollY_, mod,
                                    static_cast<float>(contentTop()));
                 applyMouseOffset(moveEvt, target);
-                dispatchPointerAlias("pointermove", target, moveEvt);
-                dispatchEvent(target, moveEvt);
+                impl_->dispatchPointerAlias("pointermove", target, moveEvt);
+                impl_->dispatchEvent(target, moveEvt);
             }
         }
-        lastMouseX_ = x;
-        lastMouseY_ = y;
+        impl_->lastMouseX_ = x;
+        impl_->lastMouseY_ = y;
         return;
     }
 
-    if (systemPanels_->anyVisible() && !elementScrollbar_.isDragging() &&
-        systemHandleMouseMove(x, y)) {
-        lastMouseX_ = x;
-        lastMouseY_ = y;
+    if (impl_->systemPanels_->anyVisible() && !impl_->elementScrollbar_.isDragging() &&
+        impl_->systemHandleMouseMove(x, y)) {
+        impl_->lastMouseX_ = x;
+        impl_->lastMouseY_ = y;
         return;
     }
 
-    if (inspector_->pickerMode() && inspector_->visible()) {
+    if (impl_->inspector_->pickerMode() && impl_->inspector_->visible()) {
         dom::Element* hit = hitTest(docX, docY);
-        if (hit != inspector_->pickerHover()) {
-            inspector_->setPickerHover(hit);
-            markAppBaseDirty();
+        if (hit != impl_->inspector_->pickerHover()) {
+            impl_->inspector_->setPickerHover(hit);
+            impl_->markAppBaseDirty();
         }
-        lastMouseX_ = x;
-        lastMouseY_ = y;
+        impl_->lastMouseX_ = x;
+        impl_->lastMouseY_ = y;
         return;
     }
 
-    if (gizmoHandleMouseMove(docX, docY)) {
-        lastMouseX_ = x;
-        lastMouseY_ = y;
+    if (impl_->gizmoHandleMouseMove(docX, docY)) {
+        impl_->lastMouseX_ = x;
+        impl_->lastMouseY_ = y;
         return;
     }
 
-    dom::TextNode* selAnchor = selectionAnchorNode_.get();
-    if (selectionDragging_ && document_ && textMetrics_ && selAnchor) {
-        if (!selectionPastThreshold_) {
+    dom::TextNode* selAnchor = impl_->selectionAnchorNode_.get();
+    if (impl_->selectionDragging_ && impl_->document_ && impl_->textMetrics_ && selAnchor) {
+        if (!impl_->selectionPastThreshold_) {
             const float kThreshold = 4.0f;
-            float dx = docX - selectionPressX_;
-            float dy = docY - selectionPressY_;
+            float dx = docX - impl_->selectionPressX_;
+            float dy = docY - impl_->selectionPressY_;
             if (dx*dx + dy*dy < kThreshold * kThreshold) {
             } else {
-                selectionPastThreshold_ = true;
+                impl_->selectionPastThreshold_ = true;
             }
         }
         auto* dragHost = editableHostOf(selAnchor);
-        auto hit = selectionPastThreshold_
-            ? layout::hitTestText(document_.get(), docX, docY, *textMetrics_,
+        auto hit = impl_->selectionPastThreshold_
+            ? layout::hitTestText(impl_->document_.get(), docX, docY, *impl_->textMetrics_,
                                   dragHost)
             : layout::TextHit{};
-        if (hit.textNode && document_->ownsNode(hit.textNode) &&
-            document_->ownsNode(selAnchor)) {
-            auto* sel = document_->selection();
+        if (hit.textNode && impl_->document_->ownsNode(hit.textNode) &&
+            impl_->document_->ownsNode(selAnchor)) {
+            auto* sel = impl_->document_->selection();
             dom::Range probe;
-            probe.setStart(selAnchor, selectionAnchorOffset_);
+            probe.setStart(selAnchor, impl_->selectionAnchorOffset_);
             bool backward = probe.comparePoint(hit.textNode, hit.srcOffset) < 0;
             if (backward) {
                 sel->setRange(hit.textNode, hit.srcOffset,
-                              selAnchor, selectionAnchorOffset_,
+                              selAnchor, impl_->selectionAnchorOffset_,
                               dom::Selection::Backward);
             } else {
-                sel->setRange(selAnchor, selectionAnchorOffset_,
+                sel->setRange(selAnchor, impl_->selectionAnchorOffset_,
                               hit.textNode, hit.srcOffset,
                               dom::Selection::Forward);
             }
-            markAppBaseDirty();
+            impl_->markAppBaseDirty();
         }
     }
 
-    if (viewportScrollbar_.isDragging()) {
+    if (impl_->viewportScrollbar_.isDragging()) {
         float ct = static_cast<float>(contentTop());
         float vh = static_cast<float>(contentHeight());
-        auto& vs = viewportScrollbar_.style();
-        auto m = viewportScrollbar_.layout(
-            static_cast<float>(viewportWidth_) - vs.width - vs.margin,
-            ct, vh, userScrollHeight(), vh, scrollY_);
-        float maxScroll = std::max(0.0f, documentHeight_ - vh);
-        setViewportScrollY(std::clamp(
-            viewportScrollbar_.updateDrag(y, documentHeight_, vh, m),
+        auto& vs = impl_->viewportScrollbar_.style();
+        auto m = impl_->viewportScrollbar_.layout(
+            static_cast<float>(impl_->viewportWidth_) - vs.width - vs.margin,
+            ct, vh, impl_->userScrollHeight(), vh, impl_->scrollY_);
+        float maxScroll = std::max(0.0f, impl_->documentHeight_ - vh);
+        impl_->setViewportScrollY(std::clamp(
+            impl_->viewportScrollbar_.updateDrag(y, impl_->documentHeight_, vh, m),
             0.0f, maxScroll));
-        uiDirty_ = true;
-        lastMouseX_ = x;
-        lastMouseY_ = y;
+        impl_->uiDirty_ = true;
+        impl_->lastMouseX_ = x;
+        impl_->lastMouseY_ = y;
         return;
     }
 
-    if (elementScrollbar_.isDragging() && scrollbarDragTarget_) {
-        auto* elem = scrollbarDragTarget_.get();
-        float dragY = scrollbarDragSystemDoc_
+    if (impl_->elementScrollbar_.isDragging() && impl_->scrollbarDragTarget_) {
+        auto* elem = impl_->scrollbarDragTarget_.get();
+        float dragY = impl_->scrollbarDragSystemDoc_
             ? y : y - static_cast<float>(contentTop());
-        const float along = elementScrollbar_.dragHorizontal() ? x : dragY;
-        if (dragElementScrollbar(elem, elementScrollbar_, along)) {
-            if (scrollbarDragSystemDoc_) {
-                if (scrollbarDragSystemDoc_->document)
-                    scrollbarDragSystemDoc_->document->markDirty();
-                systemPanels_->markDirty();
+        const float along = impl_->elementScrollbar_.dragHorizontal() ? x : dragY;
+        if (dragElementScrollbar(elem, impl_->elementScrollbar_, along)) {
+            if (impl_->scrollbarDragSystemDoc_) {
+                if (impl_->scrollbarDragSystemDoc_->document)
+                    impl_->scrollbarDragSystemDoc_->document->markDirty();
+                impl_->systemPanels_->markDirty();
             } else {
-                dispatchScrollEvent(elem);
-                markAppBaseDirty();
+                impl_->dispatchScrollEvent(elem);
+                impl_->markAppBaseDirty();
             }
         }
-        uiDirty_ = true;
-        lastMouseX_ = x;
-        lastMouseY_ = y;
+        impl_->uiDirty_ = true;
+        impl_->lastMouseX_ = x;
+        impl_->lastMouseY_ = y;
         return;
     }
 
     {
         float ct = static_cast<float>(contentTop());
         float vh = static_cast<float>(contentHeight());
-        auto& vs = viewportScrollbar_.style();
-        auto m = viewportScrollbar_.layout(
-            static_cast<float>(viewportWidth_) - vs.width - vs.margin,
-            ct, vh, userScrollHeight(), vh, scrollY_);
-        bool wasHovered = viewportScrollbar_.isHovered();
-        viewportScrollbar_.setHovered(viewportScrollbar_.thumbHitTest(x, y, m));
-        if (wasHovered != viewportScrollbar_.isHovered()) uiDirty_ = true;
+        auto& vs = impl_->viewportScrollbar_.style();
+        auto m = impl_->viewportScrollbar_.layout(
+            static_cast<float>(impl_->viewportWidth_) - vs.width - vs.margin,
+            ct, vh, impl_->userScrollHeight(), vh, impl_->scrollY_);
+        bool wasHovered = impl_->viewportScrollbar_.isHovered();
+        impl_->viewportScrollbar_.setHovered(impl_->viewportScrollbar_.thumbHitTest(x, y, m));
+        if (wasHovered != impl_->viewportScrollbar_.isHovered()) impl_->uiDirty_ = true;
     }
 
-    if (document_ && document_->documentElement()) {
+    if (impl_->document_ && impl_->document_->documentElement()) {
         float cyEl = y - static_cast<float>(contentTop());
         ScrollbarMetrics em;
         dom::Element* hitElem = findElementScrollbarHit(
-            document_->documentElement(), x, cyEl,
-            0.0f, -scrollY_, elementScrollbar_, em);
-        dom::Element* prevHovered = scrollbarHoveredElement_.get();
-        if (hitElem && elementScrollbar_.thumbHitTest(x, cyEl, em)) {
-            scrollbarHoveredElement_.assign(document_.get(), hitElem);
+            impl_->document_->documentElement(), x, cyEl,
+            0.0f, -impl_->scrollY_, impl_->elementScrollbar_, em);
+        dom::Element* prevHovered = impl_->scrollbarHoveredElement_.get();
+        if (hitElem && impl_->elementScrollbar_.thumbHitTest(x, cyEl, em)) {
+            impl_->scrollbarHoveredElement_.assign(impl_->document_.get(), hitElem);
         } else {
-            scrollbarHoveredElement_.reset();
+            impl_->scrollbarHoveredElement_.reset();
         }
-        if (prevHovered != scrollbarHoveredElement_.get()) uiDirty_ = true;
+        if (prevHovered != impl_->scrollbarHoveredElement_.get()) impl_->uiDirty_ = true;
     }
 
-    if (document_) {
-        auto* activeEl = document_->activeElement();
+    if (impl_->document_) {
+        auto* activeEl = impl_->document_->activeElement();
         auto* rangeInput = getElInput(activeEl);
         if (rangeInput && rangeInput->isDragging()) {
             auto dp = rangeInput->lastDrawPos();
@@ -412,26 +413,26 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
             char buf[64];
             snprintf(buf, sizeof(buf), "%g", static_cast<double>(val));
             activeEl->setAttribute("value", buf);
-            dispatchInputEvent(activeEl);
-            uiDirty_ = true;
+            impl_->dispatchInputEvent(activeEl);
+            impl_->uiDirty_ = true;
         }
     }
 
-    if (document_ && !overlayActive) {
+    if (impl_->document_ && !overlayActive) {
         dom::Element* target = hitTest(docX, docY);
 
         if (target && target->iframeDoc()) {
-            iframeHandleMouseMove(target, docX, docY, xrel, yrel,
+            impl_->iframeHandleMouseMove(target, docX, docY, xrel, yrel,
                                   currentModState());
         }
 
-        dom::Element* prevHover = hoveredElement_.get();
-        setAppHover(target, x, y, xrel, yrel);
+        dom::Element* prevHover = impl_->hoveredElement_.get();
+        impl_->setAppHover(target, x, y, xrel, yrel);
 
         // Selection drags, reports and link hover (before the cursor, which
         // follows the link under the pointer).
-        terminalMouseMove(target, prevHover, docX, docY);
-        updateCursorFromHover(hoveredElement_.get());
+        impl_->terminalMouseMove(target, prevHover, docX, docY);
+        impl_->updateCursorFromHover(impl_->hoveredElement_.get());
 
         scene::HtmlNode* hnNode = nullptr;
         dom::Element* hnEl = nullptr;
@@ -439,64 +440,64 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
         // A drag begun on the page (a press not on an HtmlNode) stays the
         // page's: crossing a node on the way neither hovers it nor takes the
         // moves from the element that has the press.
-        const bool pageDrag = pressedButtons_ != 0 && !htmlNodeMouseDownNode_;
-        bool hnHit = (target && !pageDrag && pickHtmlNodeUnderMouse(target, docX, docY,
+        const bool pageDrag = impl_->pressedButtons_ != 0 && !impl_->htmlNodeMouseDownNode_;
+        bool hnHit = (target && !pageDrag && impl_->pickHtmlNodeUnderMouse(target, docX, docY,
                                                                     hnNode, hnEl, hnPxX, hnPxY));
-        dom::Element* prevHnEl = hoveredHtmlElement_.get();
+        dom::Element* prevHnEl = impl_->hoveredHtmlElement_.get();
         if (hnEl != prevHnEl) {
             int mod = currentModState();
             if (prevHnEl) {
-                dispatchHtmlNodeMouseEvent("mouseout", prevHnEl,
-                                            hnPxX, hnPxY, -1, pressedButtons_,
+                impl_->dispatchHtmlNodeMouseEvent("mouseout", prevHnEl,
+                                            hnPxX, hnPxY, -1, impl_->pressedButtons_,
                                             mod, xrel, yrel, /*bubbles=*/true,
                                             hnEl);
-                dispatchHtmlNodeMouseEvent("mouseleave", prevHnEl,
-                                            hnPxX, hnPxY, -1, pressedButtons_,
+                impl_->dispatchHtmlNodeMouseEvent("mouseleave", prevHnEl,
+                                            hnPxX, hnPxY, -1, impl_->pressedButtons_,
                                             mod, xrel, yrel, /*bubbles=*/false,
                                             hnEl);
-                if (auto* ph = hoveredHtmlElement_.get()) ph->markDirty();
+                if (auto* ph = impl_->hoveredHtmlElement_.get()) ph->markDirty();
             }
             if (hnEl) {
-                dispatchHtmlNodeMouseEvent("mouseover", hnEl,
-                                            hnPxX, hnPxY, -1, pressedButtons_,
+                impl_->dispatchHtmlNodeMouseEvent("mouseover", hnEl,
+                                            hnPxX, hnPxY, -1, impl_->pressedButtons_,
                                             mod, xrel, yrel, /*bubbles=*/true,
                                             prevHnEl);
-                dispatchHtmlNodeMouseEvent("mouseenter", hnEl,
-                                            hnPxX, hnPxY, -1, pressedButtons_,
+                impl_->dispatchHtmlNodeMouseEvent("mouseenter", hnEl,
+                                            hnPxX, hnPxY, -1, impl_->pressedButtons_,
                                             mod, xrel, yrel, /*bubbles=*/false,
                                             prevHnEl);
                 hnEl->markDirty();
             }
-            hoveredHtmlElement_.assign(hnNode ? hnNode->document() : nullptr, hnEl);
-            hoveredHtmlNode_ = hnNode;
-            uiDirty_ = true;
+            impl_->hoveredHtmlElement_.assign(hnNode ? hnNode->document() : nullptr, hnEl);
+            impl_->hoveredHtmlNode_ = hnNode;
+            impl_->uiDirty_ = true;
         }
 
         if (hnHit) {
             int mod = currentModState();
-            dispatchHtmlNodeMouseEvent("mousemove", hnEl, hnPxX, hnPxY,
-                                        -1, pressedButtons_, mod,
+            impl_->dispatchHtmlNodeMouseEvent("mousemove", hnEl, hnPxX, hnPxY,
+                                        -1, impl_->pressedButtons_, mod,
                                         xrel, yrel, /*bubbles=*/true);
         } else if (target) {
             int mod = currentModState();
             dom::MouseEvent moveEvt("mousemove", true, true);
-            populateMouseEvent(moveEvt, x, y, -1, pressedButtons_,
-                              xrel, yrel, scrollY_, mod, static_cast<float>(contentTop()));
+            populateMouseEvent(moveEvt, x, y, -1, impl_->pressedButtons_,
+                              xrel, yrel, impl_->scrollY_, mod, static_cast<float>(contentTop()));
             applyMouseOffset(moveEvt, target);
-            dispatchPointerAlias("pointermove", target, moveEvt);
-            dispatchEvent(target, moveEvt);
+            impl_->dispatchPointerAlias("pointermove", target, moveEvt);
+            impl_->dispatchEvent(target, moveEvt);
         }
 
-        dragDrop_.update(target, x, y, pressedButtons_);
-        if (dragDrop_.takeStarted()) beginNativeDrag();
+        impl_->dragDrop_.update(target, x, y, impl_->pressedButtons_);
+        if (impl_->dragDrop_.takeStarted()) beginNativeDrag();
     }
 
-    lastMouseX_ = x;
-    lastMouseY_ = y;
-    if (displayMode_ == DisplayMode::Drm) cursorVisible_ = true;
+    impl_->lastMouseX_ = x;
+    impl_->lastMouseY_ = y;
+    if (impl_->displayMode_ == DisplayMode::Drm) impl_->cursorVisible_ = true;
 }
 
-scene::SceneGraph* Engine::sceneGraphForElement(const dom::Element* el) const {
+scene::SceneGraph* Engine::Impl::sceneGraphForElement(const dom::Element* el) const {
     if (!el) return nullptr;
     for (auto& sg : sceneGraphs_) {
         if (sg.element == el && sg.graph) return sg.graph.get();
@@ -504,7 +505,7 @@ scene::SceneGraph* Engine::sceneGraphForElement(const dom::Element* el) const {
     return nullptr;
 }
 
-bool Engine::elementAbsoluteOrigin(dom::Element* el, float& outX, float& outY) const {
+bool Engine::Impl::elementAbsoluteOrigin(dom::Element* el, float& outX, float& outY) const {
     if (!el) return false;
     dom::AbsolutePoint p = dom::absoluteContentOrigin(el);
     outX = p.x;
@@ -512,7 +513,7 @@ bool Engine::elementAbsoluteOrigin(dom::Element* el, float& outX, float& outY) c
     return true;
 }
 
-void Engine::materializeSceneHtml() {
+void Engine::Impl::materializeSceneHtml() {
     auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get());
     if (!skia || sceneGraphs_.empty()) return;
     // Their documents match :hover against the node element under the
@@ -523,7 +524,7 @@ void Engine::materializeSceneHtml() {
     layout::ElementRefAdapter::setHoveredElement(hoveredElement_.get());
 }
 
-bool Engine::pickHtmlNodeUnderMouse(dom::Element* canvasEl, float docX, float docY,
+bool Engine::Impl::pickHtmlNodeUnderMouse(dom::Element* canvasEl, float docX, float docY,
                                     scene::HtmlNode*& outNode, dom::Element*& outEl,
                                     float& outLocalPxX, float& outLocalPxY) {
     outNode = nullptr;
@@ -571,7 +572,7 @@ bool Engine::pickHtmlNodeUnderMouse(dom::Element* canvasEl, float docX, float do
     return false;
 }
 
-void Engine::dispatchHtmlNodeMouseEvent(const std::string& type,
+void Engine::Impl::dispatchHtmlNodeMouseEvent(const std::string& type,
                                         dom::Element* target,
                                         float localPxX, float localPxY,
                                         int button, int pressedButtons, int mods,

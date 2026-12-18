@@ -11,6 +11,7 @@
 // that presents, between frames; the PNG is encoded off it.
 
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/capture_path.h"
 #include "render/vulkan_presenter.h"
 #include "util/log.h"
@@ -77,8 +78,8 @@ bool Engine::captureScreen(const std::string& path, std::string* why) {
     };
     if (path.empty()) return fail("no path");
 #ifdef __linux__
-    if (displayMode_ == DisplayMode::Drm) {
-        auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
+    if (impl_->displayMode_ == DisplayMode::Drm) {
+        auto* kms = impl_->vulkanPresenter_ ? impl_->vulkanPresenter_->kmsDirectPresenter() : nullptr;
         if (!kms) return fail("no KMS presenter");
         std::vector<uint8_t> rgba;
         uint32_t w = 0, h = 0;
@@ -96,7 +97,7 @@ bool Engine::captureScreen(const std::string& path, std::string* why) {
 
 std::vector<platform::screen::Display> Engine::desktopDisplays(std::string* why) {
 #ifdef __linux__
-    if (displayMode_ == DisplayMode::Drm) {
+    if (impl_->displayMode_ == DisplayMode::Drm) {
         // The display bro scans out to, by the size of its last frame.
         platform::screen::Grab g;
         std::string err;
@@ -118,8 +119,8 @@ std::vector<platform::screen::Display> Engine::desktopDisplays(std::string* why)
 platform::screen::Status Engine::grabDesktop(int x, int y, int width, int height, platform::screen::Grab& out,
                                              std::string& why, bool cursor) {
 #ifdef __linux__
-    if (displayMode_ == DisplayMode::Drm) {
-        auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
+    if (impl_->displayMode_ == DisplayMode::Drm) {
+        auto* kms = impl_->vulkanPresenter_ ? impl_->vulkanPresenter_->kmsDirectPresenter() : nullptr;
         if (!kms) {
             why = "no KMS presenter";
             return platform::screen::Status::Failed;
@@ -181,8 +182,8 @@ void Engine::pollScreenCaptureTriggers() {
 #ifdef __linux__
     // The scanout readback happens here, between frames; the encode does not
     // hold the next frame up.
-    if (displayMode_ == DisplayMode::Drm) {
-        auto* kms = vulkanPresenter_ ? vulkanPresenter_->kmsDirectPresenter() : nullptr;
+    if (impl_->displayMode_ == DisplayMode::Drm) {
+        auto* kms = impl_->vulkanPresenter_ ? impl_->vulkanPresenter_->kmsDirectPresenter() : nullptr;
         std::vector<uint8_t> rgba;
         uint32_t w = 0, h = 0;
         std::string err = "no KMS presenter";

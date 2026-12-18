@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/game_input.h"
 #include "engine/inspector.h"
 #include "engine/replaced_elements.h"
@@ -30,7 +31,7 @@
 
 namespace bro::engine {
 
-void Engine::dispatchFocusEvents(dom::Element* oldTarget, dom::Element* newTarget) {
+void Engine::Impl::dispatchFocusEvents(dom::Element* oldTarget, dom::Element* newTarget) {
     if (oldTarget == newTarget) return;
 
     if (oldTarget) {
@@ -64,15 +65,15 @@ void Engine::dispatchFocusEvents(dom::Element* oldTarget, dom::Element* newTarge
 
 void Engine::handleProgrammaticFocus(dom::Document* doc, dom::Element* oldEl,
                                      dom::Element* newEl) {
-    if (!doc || !document_ || doc != document_.get()) return;
+    if (!doc || !impl_->document_ || doc != impl_->document_.get()) return;
 
-    commitActiveComposition();
+    impl_->commitActiveComposition();
 
     if (takeValueChange(oldEl)) {
-        dom::ElementHandle keepNew(document_.get(), newEl);
+        dom::ElementHandle keepNew(impl_->document_.get(), newEl);
         dom::Event changeEvt("change");
         changeEvt.setIsTrusted(true);
-        dispatchEvent(oldEl, changeEvt);
+        impl_->dispatchEvent(oldEl, changeEvt);
         newEl = keepNew.get();
     }
     armValueChange(newEl);
@@ -80,7 +81,7 @@ void Engine::handleProgrammaticFocus(dom::Document* doc, dom::Element* oldEl,
     if (auto* prevInput = getElInput(oldEl)) prevInput->setFocused(false);
     if (auto* prevTa = getElTextarea(oldEl)) prevTa->setFocused(false);
 
-    if (newEl) ensureReplacedElements(newEl);
+    if (newEl) impl_->ensureReplacedElements(newEl);
 
     auto* newInput = getElInput(newEl);
     auto* newTa = getElTextarea(newEl);
@@ -91,9 +92,9 @@ void Engine::handleProgrammaticFocus(dom::Document* doc, dom::Element* oldEl,
                 std::string v = newEl->getAttribute("value");
                 newInput->setCursorPos(static_cast<int>(v.size()));
             }
-            safeStartTextInput(window_.get());
+            safeStartTextInput(impl_->window_.get());
         } else {
-            safeStopTextInput(window_.get());
+            safeStopTextInput(impl_->window_.get());
         }
     } else if (newTa) {
         newTa->setFocused(true);
@@ -103,18 +104,18 @@ void Engine::handleProgrammaticFocus(dom::Document* doc, dom::Element* oldEl,
                                 : newEl->textContent();
             newTa->setCursorPos(static_cast<int>(v.size()));
         }
-        safeStartTextInput(window_.get());
+        safeStartTextInput(impl_->window_.get());
     } else if (newEl && (inEditableHost(newEl) || newEl->controlKind() == dom::ControlKind::Terminal)) {
-        safeStartTextInput(window_.get());
+        safeStartTextInput(impl_->window_.get());
     } else {
-        safeStopTextInput(window_.get());
+        safeStopTextInput(impl_->window_.get());
     }
 
-    updateTextInputArea();
-    markAppBaseDirty();
-    uiDirty_ = true;
-    if (a11yBridge_) {
-        a11yBridge_->onFocusChanged(newEl);
+    impl_->updateTextInputArea();
+    impl_->markAppBaseDirty();
+    impl_->uiDirty_ = true;
+    if (impl_->a11yBridge_) {
+        impl_->a11yBridge_->onFocusChanged(newEl);
     }
 }
 
@@ -123,7 +124,7 @@ void Engine::handleProgrammaticFocus(dom::Document* doc, dom::Element* oldEl,
 // lose to it (system_toggle_settings is an app's to bind besides). The page's
 // keydown sees it first: an app with its own settings on the chord (helm's
 // music, radio) cancels it and keeps it.
-bool Engine::isPreferencesChord(int keycode, int mod) {
+bool Engine::Impl::isPreferencesChord(int keycode, int mod) {
 #if defined(__APPLE__)
     const int want = platform::kmod::Gui;
 #else
@@ -133,7 +134,7 @@ bool Engine::isPreferencesChord(int keycode, int mod) {
     return keycode == platform::kc::Comma && (mod & want) && !(mod & others);
 }
 
-bool Engine::handleGlobalHotkey(int keycode, int mod, bool repeat) {
+bool Engine::Impl::handleGlobalHotkey(int keycode, int mod, bool repeat) {
     if (repeat || !settings_) return false;
     const std::string webKey = sdlKeycodeToWebKey(keycode, mod);
     const std::string action = settings_->getActionForKey(webKey);
@@ -148,7 +149,7 @@ bool Engine::handleGlobalHotkey(int keycode, int mod, bool repeat) {
         return true;
     }
     if (action == "system_reload_app") {
-        requestAppReload();
+        engine_.requestAppReload();
         return true;
     }
     return false;
@@ -200,44 +201,44 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
     noteUserActivity();
     // The viewer's keyboard settings hold back, drop or pass the key; what
     // passes comes back here (input_assist_engine.cpp).
-    if (assistTakesKeys()) {
-        keyAssist_->keyDown(keycode, scancode, mod, repeat, clock_.now());
+    if (impl_->assistTakesKeys()) {
+        impl_->keyAssist_->keyDown(keycode, scancode, mod, repeat, impl_->clock_.now());
         return;
     }
-    dismissTitleTooltip();
-    dropTextAfterKeyDown_ = false;
+    impl_->dismissTitleTooltip();
+    impl_->dropTextAfterKeyDown_ = false;
     if (!modifierBitForKeycode(keycode)) dom::Document::noteInputModality(true);
-    heldModifierMask_ |= modifierBitForKeycode(keycode);
-    gameInput_->noteKeyHeld(keycode, sdlKeycodeToWebKey(keycode, mod));
+    impl_->heldModifierMask_ |= modifierBitForKeycode(keycode);
+    impl_->gameInput_->noteKeyHeld(keycode, sdlKeycodeToWebKey(keycode, mod));
 
     // A captured <remoteview> takes every key, ahead of everything of bro's
     // own (input_remote.cpp).
-    if (remoteKey(scancode, mod, true, repeat)) return;
+    if (impl_->remoteKey(scancode, mod, true, repeat)) return;
 
-    syncDatalist();  // a field's suggestions go with its focus
-    if (const OverlayContext oc = overlayContextNow(); overlayMgr_->handleKeyDown(keycode, mod)) {
-        markOverlayLayerDirty(oc);
+    impl_->syncDatalist();  // a field's suggestions go with its focus
+    if (const OverlayContext oc = impl_->overlayContextNow(); impl_->overlayMgr_->handleKeyDown(keycode, mod)) {
+        impl_->markOverlayLayerDirty(oc);
         return;
     }
 
-    if (inspector_->pickerMode() && keycode == platform::kc::Escape && !repeat) {
-        inspector_->setPickerMode(false);
-        systemPanels_->notify("inspector", "__onInspectorChanged");
-        uiDirty_ = true;
+    if (impl_->inspector_->pickerMode() && keycode == platform::kc::Escape && !repeat) {
+        impl_->inspector_->setPickerMode(false);
+        impl_->systemPanels_->notify("inspector", "__onInspectorChanged");
+        impl_->uiDirty_ = true;
         return;
     }
 
-    if (systemPanels_->settingsVisible()) {
-        bool prevented = systemHandleKeyDown(keycode, scancode, mod, repeat);
+    if (impl_->systemPanels_->settingsVisible()) {
+        bool prevented = impl_->systemHandleKeyDown(keycode, scancode, mod, repeat);
         if (!prevented && !repeat) {
-            if (keycode == platform::kc::Escape || isPreferencesChord(keycode, mod)) {
-                systemPanels_->toggleSettings();
-                uiDirty_ = true;
-            } else if (settings_) {
+            if (keycode == platform::kc::Escape || impl_->isPreferencesChord(keycode, mod)) {
+                impl_->systemPanels_->toggleSettings();
+                impl_->uiDirty_ = true;
+            } else if (impl_->settings_) {
                 std::string webKey = sdlKeycodeToWebKey(keycode, mod);
-                if (settings_->getActionForKey(webKey) == "system_toggle_settings") {
-                    systemPanels_->toggleSettings();
-                    uiDirty_ = true;
+                if (impl_->settings_->getActionForKey(webKey) == "system_toggle_settings") {
+                    impl_->systemPanels_->toggleSettings();
+                    impl_->uiDirty_ = true;
                 }
             }
         }
@@ -246,14 +247,14 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
 
     // A focused <terminal> takes its keys before the page's own handling
     // and the engine's hotkeys (input_terminal.cpp).
-    if (terminalKeyDown(keycode, scancode, mod, repeat)) return;
+    if (impl_->terminalKeyDown(keycode, scancode, mod, repeat)) return;
 
-    if (handleGlobalHotkey(keycode, mod, repeat)) return;
+    if (impl_->handleGlobalHotkey(keycode, mod, repeat)) return;
 
-    if (!document_) {
-        if (!repeat && settings_ && isPreferencesChord(keycode, mod)) {
-            systemPanels_->toggleSettings();
-            uiDirty_ = true;
+    if (!impl_->document_) {
+        if (!repeat && impl_->settings_ && impl_->isPreferencesChord(keycode, mod)) {
+            impl_->systemPanels_->toggleSettings();
+            impl_->uiDirty_ = true;
         }
         return;
     }
@@ -261,32 +262,32 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
     // Ctrl+, (Cmd+, on macOS): let the page handle its own Preferences chord
     // first (e.g. helmapps/radio, helmapps/music); if the page does not call
     // preventDefault(), open bro's System Settings panel.
-    if (!repeat && settings_ && isPreferencesChord(keycode, mod)) {
-        dom::Element* kdTarget = document_->activeElement();
-        if (!kdTarget) kdTarget = document_->body();
+    if (!repeat && impl_->settings_ && impl_->isPreferencesChord(keycode, mod)) {
+        dom::Element* kdTarget = impl_->document_->activeElement();
+        if (!kdTarget) kdTarget = impl_->document_->body();
         bool prevented = false;
         if (kdTarget) {
             auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
-            evt.setIsComposing(compositionActive());
-            dispatchEvent(kdTarget, evt);
+            evt.setIsComposing(impl_->compositionActive());
+            impl_->dispatchEvent(kdTarget, evt);
             prevented = evt.defaultPrevented();
         }
         if (!prevented) {
-            systemPanels_->toggleSettings();
-            uiDirty_ = true;
+            impl_->systemPanels_->toggleSettings();
+            impl_->uiDirty_ = true;
         }
-        dropTextAfterKeyDown_ = true;
+        impl_->dropTextAfterKeyDown_ = true;
         return;
     }
 
-    if (isPreferencesChord(keycode, mod)) {
+    if (impl_->isPreferencesChord(keycode, mod)) {
         auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
-        dom::Element* target = document_->activeElement();
-        if (!target) target = document_->body();
-        if (target) dispatchEvent(target, evt);
-        if (!evt.defaultPrevented() && !repeat && settings_) {
-            systemPanels_->toggleSettings();
-            uiDirty_ = true;
+        dom::Element* target = impl_->document_->activeElement();
+        if (!target) target = impl_->document_->body();
+        if (target) impl_->dispatchEvent(target, evt);
+        if (!evt.defaultPrevented() && !repeat && impl_->settings_) {
+            impl_->systemPanels_->toggleSettings();
+            impl_->uiDirty_ = true;
         }
         return;
     }
@@ -301,18 +302,18 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
             keycode == platform::kc::Backspace || keycode == platform::kc::Delete ||
             keycode == platform::kc::Return || keycode == platform::kc::KpEnter ||
             keycode == platform::kc::Tab || keycode == platform::kc::Escape;
-        if (caretOrCommandKey) commitActiveComposition();
+        if (caretOrCommandKey) impl_->commitActiveComposition();
     }
 
     if (keycode == platform::kc::Tab) {
         auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
-        dom::Element* target = document_->activeElement();
-        if (!target) target = document_->body();
-        if (target) dispatchEvent(target, evt);
+        dom::Element* target = impl_->document_->activeElement();
+        if (!target) target = impl_->document_->body();
+        if (target) impl_->dispatchEvent(target, evt);
 
         if (!evt.defaultPrevented()) {
-            advanceFocus((mod & platform::kmod::Shift) != 0);
-            uiDirty_ = true;
+            impl_->advanceFocus((mod & platform::kmod::Shift) != 0);
+            impl_->uiDirty_ = true;
         }
         return;
     }
@@ -320,14 +321,14 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
     // Escape while the top layer holds something: the keydown goes to the
     // focused element first, and unless it is cancelled it is a close request
     // to the topmost entry (a modal dialog: `cancel`, then close).
-    if (keycode == platform::kc::Escape && !document_->topLayer().empty()) {
+    if (keycode == platform::kc::Escape && !impl_->document_->topLayer().empty()) {
         auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
-        dom::Element* target = document_->activeElement();
-        if (!target) target = document_->body();
-        if (target) dispatchEvent(target, evt);
+        dom::Element* target = impl_->document_->activeElement();
+        if (!target) target = impl_->document_->body();
+        if (target) impl_->dispatchEvent(target, evt);
         if (!evt.defaultPrevented() && !repeat) {
-            requestTopLayerClose(document_.get());
-            uiDirty_ = true;
+            requestTopLayerClose(impl_->document_.get());
+            impl_->uiDirty_ = true;
         }
         return;
     }
@@ -339,23 +340,23 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
         // cancels it stops the copy / cut / paste. Shift+C and Shift+X are
         // the page's own chords (only Shift+V still pastes, as plain text).
         {
-            dom::Element* kdTarget = document_->activeElement();
-            if (!kdTarget) kdTarget = document_->body();
+            dom::Element* kdTarget = impl_->document_->activeElement();
+            if (!kdTarget) kdTarget = impl_->document_->body();
             if (kdTarget) {
                 auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
-                evt.setIsComposing(compositionActive());
-                dispatchEvent(kdTarget, evt);
+                evt.setIsComposing(impl_->compositionActive());
+                impl_->dispatchEvent(kdTarget, evt);
                 if (evt.defaultPrevented()) {
-                    dropTextAfterKeyDown_ = true;
+                    impl_->dropTextAfterKeyDown_ = true;
                     return;
                 }
             }
-            if (!document_) return;
+            if (!impl_->document_) return;
             if ((mod & platform::kmod::Shift) && keycode != platform::kc::V) return;
         }
 
-        auto* activeEl = document_->activeElement();
-        dom::Element* target = activeEl ? activeEl : document_->body();
+        auto* activeEl = impl_->document_->activeElement();
+        dom::Element* target = activeEl ? activeEl : impl_->document_->body();
 
         if (keycode == platform::kc::V) {
             std::string text = platform::getClipboardText();
@@ -370,7 +371,7 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
             if (auto png = platform::getClipboardImagePng())
                 pasteEvt.addItem({"image/png", std::move(*png), ""});
             pasteEvt.setIsTrusted(true);
-            dispatchEvent(target, pasteEvt);
+            impl_->dispatchEvent(target, pasteEvt);
 
             if (!pasteEvt.defaultPrevented() && !text.empty()) {
                 bool handledByForm = false;
@@ -381,20 +382,20 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
                                     (ta && ta->isFocused());
                 }
                 if (!handledByForm) {
-                    auto* sel = document_->selection();
+                    auto* sel = impl_->document_->selection();
                     if (sel && sel->rangeCount() > 0) {
                         auto* fn = sel->focusNode();
                         if (fn && inEditableHost(fn)) {
                             auto* host = editableHostOf(fn);
-                            runEditableMutation(document_.get(), fn,
+                            runEditableMutation(impl_->document_.get(), fn,
                                 "insertFromPaste", text,
                                 [&] {
-                                    EditUndoScope undo(editUndo_.get(), document_.get(), host,
+                                    EditUndoScope undo(impl_->editUndo_.get(), impl_->document_.get(), host,
                                                        nullptr, DomUndoStack::Kind::Discrete);
-                                    selectionInsertText(document_.get(), text);
+                                    selectionInsertText(impl_->document_.get(), text);
                                     undo.commit();
                                 });
-                            uiDirty_ = true;
+                            impl_->uiDirty_ = true;
                         }
                     }
                 }
@@ -407,8 +408,8 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
                     r = textarea->pasteText(activeEl, text);
                 }
                 if (r.handled) {
-                    applyKeyResult(activeEl, r);
-                    uiDirty_ = true;
+                    impl_->applyKeyResult(activeEl, r);
+                    impl_->uiDirty_ = true;
                 }
             }
         } else {
@@ -424,7 +425,7 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
                 }
             }
             if (!fromFormField) {
-                if (auto* sel = document_->selection(); sel && !sel->isCollapsed()) {
+                if (auto* sel = impl_->document_->selection(); sel && !sel->isCollapsed()) {
                     text = sel->toString();
                 }
             }
@@ -433,7 +434,7 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
             dom::ClipboardEvent clipEvt(evtType, true, true);
             clipEvt.setClipboardText(text);
             clipEvt.setIsTrusted(true);
-            dispatchEvent(target, clipEvt);
+            impl_->dispatchEvent(target, clipEvt);
 
             if (!clipEvt.defaultPrevented() && !text.empty() &&
                 platform::setClipboardText(text)) {
@@ -448,29 +449,29 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
                         dom::InputEvent inputEvt("input", true, false);
                         inputEvt.setInputType("deleteByCut");
                         inputEvt.setIsTrusted(true);
-                        dispatchEvent(activeEl, inputEvt);
+                        impl_->dispatchEvent(activeEl, inputEvt);
                         if (activeEl->document()) activeEl->document()->markDirty();
-                        uiDirty_ = true;
+                        impl_->uiDirty_ = true;
                     }
                 } else if (keycode == platform::kc::X && !fromFormField) {
-                    auto* sel = document_->selection();
+                    auto* sel = impl_->document_->selection();
                     if (sel && sel->rangeCount() > 0 && !sel->isCollapsed()) {
                         auto* fn = sel->focusNode();
                         if (fn && inEditableHost(fn)) {
                             auto* host = editableHostOf(fn);
-                            runEditableMutation(document_.get(), fn,
+                            runEditableMutation(impl_->document_.get(), fn,
                                 "deleteByCut", "",
                                 [&] {
-                                    EditUndoScope undo(editUndo_.get(), document_.get(), host,
+                                    EditUndoScope undo(impl_->editUndo_.get(), impl_->document_.get(), host,
                                                        nullptr, DomUndoStack::Kind::Discrete);
                                     auto* range = sel->getRangeAt(0);
                                     if (!range) return;
                                     dom::Node* after = nullptr; int afterOff = 0;
-                                    deleteRangeContents(document_.get(), *range, after, afterOff);
+                                    deleteRangeContents(impl_->document_.get(), *range, after, afterOff);
                                     if (after) sel->collapse(after, afterOff);
                                     undo.commit();
                                 });
-                            uiDirty_ = true;
+                            impl_->uiDirty_ = true;
                         }
                     }
                 }
@@ -479,7 +480,7 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
         return;
     }
 
-    auto* activeEl = document_->activeElement();
+    auto* activeEl = impl_->document_->activeElement();
     layout::KeyHandleResult result;
 
     // A focused form control: keydown goes to the page FIRST, and the
@@ -495,10 +496,10 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
         switch (keyActivationFor(el, enter, keycode == platform::kc::Space)) {
             case KeyActivation::Now:
                 keyboardClick(el);
-                uiDirty_ = true;
+                impl_->uiDirty_ = true;
                 return true;
             case KeyActivation::OnKeyUp:
-                spaceActivation_.assign(document_.get(), el);
+                impl_->spaceActivation_.assign(impl_->document_.get(), el);
                 return true;
             case KeyActivation::None:
                 break;
@@ -511,23 +512,23 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
         return false;
     };
     if (activeEl && focusedControl(activeEl)) {
-        dom::ElementHandle handle(document_.get(), activeEl);
+        dom::ElementHandle handle(impl_->document_.get(), activeEl);
         auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
-        evt.setIsComposing(compositionActive());
-        dispatchEvent(activeEl, evt);
+        evt.setIsComposing(impl_->compositionActive());
+        impl_->dispatchEvent(activeEl, evt);
         keydownDispatched = true;
         if (evt.defaultPrevented()) {
-            dropTextAfterKeyDown_ = true;
+            impl_->dropTextAfterKeyDown_ = true;
             return;
         }
         // A listener may have moved focus or removed the control.
         activeEl = handle.get();
-        if (!activeEl || !document_ || activeEl != document_->activeElement()) return;
+        if (!activeEl || !impl_->document_ || activeEl != impl_->document_->activeElement()) return;
         // Down (or Alt+Down) in a field with a list opens its suggestions.
-        if (keycode == platform::kc::Down && !overlayMgr_->hasActive() &&
+        if (keycode == platform::kc::Down && !impl_->overlayMgr_->hasActive() &&
             !platform::hasPrimaryMod(mod) && layout::inputList(activeEl)) {
-            updateDatalist(activeEl, /*explicitOpen=*/true);
-            if (overlayMgr_->hasActive()) return;
+            impl_->updateDatalist(activeEl, /*explicitOpen=*/true);
+            if (impl_->overlayMgr_->hasActive()) return;
         }
         if (keyActivates(activeEl)) return;
         const bool isInput = getElInput(activeEl) != nullptr;
@@ -537,20 +538,20 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
             result = textarea->handleKeyDown(activeEl, keycode, mod);
         }
         if (result.handled) {
-            applyKeyResult(activeEl, result);
+            impl_->applyKeyResult(activeEl, result);
             // Enter in a form's field submits it (implicit submission),
             // after the field committed its change.
             if (isInput && (keycode == platform::kc::Return || keycode == platform::kc::KpEnter) &&
                 handle.get() == activeEl) {
                 implicitSubmission(activeEl);
-                uiDirty_ = true;
+                impl_->uiDirty_ = true;
             }
             return;
         }
     }
 
-    if (document_) {
-        auto* sel = document_->selection();
+    if (impl_->document_) {
+        auto* sel = impl_->document_->selection();
         if (sel && sel->rangeCount() > 0) {
             bool shift = (mod & platform::kmod::Shift) != 0;
             bool ctrl = platform::hasPrimaryMod(mod);
@@ -572,16 +573,16 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
             bool editable = focusN && inEditableHost(focusN);
 
             if (editable && ctrl && (keycode == platform::kc::Z || keycode == platform::kc::Y)) {
-                editHistoryStep(/*redo=*/(keycode == platform::kc::Y) || shift);
+                impl_->editHistoryStep(/*redo=*/(keycode == platform::kc::Y) || shift);
                 handled = true;
             } else if (editable && (keycode == platform::kc::Backspace || keycode == platform::kc::Delete)) {
-                editDeleteAtCaret(/*backward=*/keycode == platform::kc::Backspace);
+                impl_->editDeleteAtCaret(/*backward=*/keycode == platform::kc::Backspace);
                 handled = true;
             } else if (editable && keycode == platform::kc::Return) {
-                editInsertLineBreak();
+                impl_->editInsertLineBreak();
                 handled = true;
             } else if (ctrl && keycode == platform::kc::A) {
-                editSelectAll();
+                impl_->editSelectAll();
                 handled = true;
             } else if (focusText) {
                 const std::string& data = focusText->data();
@@ -606,11 +607,11 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
             }
 
             if (handled) {
-                markAppBaseDirty();
+                impl_->markAppBaseDirty();
                 if (!keydownDispatched) {
                     auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
-                    if (dom::Element* target = document_->activeElement())
-                        dispatchEvent(target, evt);
+                    if (dom::Element* target = impl_->document_->activeElement())
+                        impl_->dispatchEvent(target, evt);
                 }
                 return;
             }
@@ -619,69 +620,69 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
 
     if (!keydownDispatched) {
         auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);
-        evt.setIsComposing(compositionActive());
-        dom::Element* target = document_->activeElement();
+        evt.setIsComposing(impl_->compositionActive());
+        dom::Element* target = impl_->document_->activeElement();
         if (target) {
-            dispatchEvent(target, evt);
+            impl_->dispatchEvent(target, evt);
             if (evt.defaultPrevented()) {
-                dropTextAfterKeyDown_ = true;
-            } else if (target == document_->activeElement() &&
-                       (keyActivates(target) || (!overlayMgr_->hasActive() && stepClosedSelect(target, keycode)))) {
-                uiDirty_ = true;
-                markAppBaseDirty();
+                impl_->dropTextAfterKeyDown_ = true;
+            } else if (target == impl_->document_->activeElement() &&
+                       (keyActivates(target) || (!impl_->overlayMgr_->hasActive() && stepClosedSelect(target, keycode)))) {
+                impl_->uiDirty_ = true;
+                impl_->markAppBaseDirty();
                 return;
             }
         }
     }
 
-    gameInput_->dispatchActionEventForKey(sdlKeycodeToWebKey(keycode, mod), "down", 1.0f);
+    impl_->gameInput_->dispatchActionEventForKey(sdlKeycodeToWebKey(keycode, mod), "down", 1.0f);
 }
 
 void Engine::handleKeyUp(int keycode, int scancode, int mod, bool repeat) {
     noteUserActivity();
-    if (assistTakesKeys()) {
-        keyAssist_->keyUp(keycode, scancode, mod, clock_.now());
+    if (impl_->assistTakesKeys()) {
+        impl_->keyAssist_->keyUp(keycode, scancode, mod, impl_->clock_.now());
         return;
     }
-    dropTextAfterKeyDown_ = false;
-    heldModifierMask_ &= ~modifierBitForKeycode(keycode);
-    gameInput_->noteKeyReleased(keycode);
+    impl_->dropTextAfterKeyDown_ = false;
+    impl_->heldModifierMask_ &= ~modifierBitForKeycode(keycode);
+    impl_->gameInput_->noteKeyReleased(keycode);
 
-    if (remoteKey(scancode, mod, false, repeat)) return;
+    if (impl_->remoteKey(scancode, mod, false, repeat)) return;
 
-    if (systemPanels_->settingsVisible()) {
-        systemHandleKeyUp(keycode, scancode, mod, repeat);
+    if (impl_->systemPanels_->settingsVisible()) {
+        impl_->systemHandleKeyUp(keycode, scancode, mod, repeat);
         return;
     }
-    if (!document_) return;
+    if (!impl_->document_) return;
 
-    if (terminalKeyUp(keycode, scancode, mod, repeat)) {
-        gameInput_->dispatchActionEventForKey(sdlKeycodeToWebKey(keycode, mod), "up", 0.0f);
+    if (impl_->terminalKeyUp(keycode, scancode, mod, repeat)) {
+        impl_->gameInput_->dispatchActionEventForKey(sdlKeycodeToWebKey(keycode, mod), "up", 0.0f);
         return;
     }
 
     auto evt = makeKeyboardEvent("keyup", keycode, scancode, mod, repeat);
-    evt.setIsComposing(compositionActive());
+    evt.setIsComposing(impl_->compositionActive());
 
-    dom::Element* target = document_->activeElement();
+    dom::Element* target = impl_->document_->activeElement();
     if (target) {
-        dispatchEvent(target, evt);
+        impl_->dispatchEvent(target, evt);
     }
     // The Space keyup clicks what its keydown armed, if focus stayed on it
     // and the keyup was not cancelled.
     if (keycode == platform::kc::Space) {
-        dom::Element* armed = spaceActivation_.get();
-        spaceActivation_.reset();
-        if (armed && armed == target && armed == document_->activeElement() && !evt.defaultPrevented()) {
+        dom::Element* armed = impl_->spaceActivation_.get();
+        impl_->spaceActivation_.reset();
+        if (armed && armed == target && armed == impl_->document_->activeElement() && !evt.defaultPrevented()) {
             keyboardClick(armed);
-            uiDirty_ = true;
+            impl_->uiDirty_ = true;
         }
     }
 
-    gameInput_->dispatchActionEventForKey(sdlKeycodeToWebKey(keycode, mod), "up", 0.0f);
+    impl_->gameInput_->dispatchActionEventForKey(sdlKeycodeToWebKey(keycode, mod), "up", 0.0f);
 }
 
-void Engine::advanceFocus(bool reverse) {
+void Engine::Impl::advanceFocus(bool reverse) {
     if (!document_) return;
 
     commitActiveComposition();

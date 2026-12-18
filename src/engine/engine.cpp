@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "engine/engine_impl.h"
 #include "engine/audio_output.h"
 #include "engine/audio_timeline.h"
 #include "engine/audio_emitter_manager.h"
@@ -90,14 +91,14 @@ using bromath::cfromColor8;
 
 void Engine::setTimePaused(bool paused)
 {
-    if (clock_.paused() == paused) return;
-    clock_.setPaused(paused);
-    paused = clock_.halted();   // (or the viewer's pause holds it)
+    if (impl_->clock_.paused() == paused) return;
+    impl_->clock_.setPaused(paused);
+    paused = impl_->clock_.halted();   // (or the viewer's pause holds it)
     // Suspend/resume audio output with the clock. broaudio's master pause is
     // a transport freeze (silence out, engine clock stops), not a mute — so
     // scheduled notes/clips resume exactly in place. Timescale is deliberately
     // NOT forwarded: audio always renders at real rate (no pitch shift).
-    if (audioEngine_) audioEngine_->setMasterPaused(paused);
+    if (impl_->audioEngine_) impl_->audioEngine_->setMasterPaused(paused);
 }
 
 
@@ -112,21 +113,21 @@ void Engine::setTimePaused(bool paused)
 
 dom::Element* Engine::hitTest(float x, float y) {
     // x, y are already in document space (scroll-adjusted by callers)
-    if (!document_ || !document_->documentElement())
-        return document_ ? document_->body() : nullptr;
+    if (!impl_->document_ || !impl_->document_->documentElement())
+        return impl_->document_ ? impl_->document_->body() : nullptr;
 
-    auto* root = document_->layoutRoot();
-    if (!root) return document_->body();
+    auto* root = impl_->document_->layoutRoot();
+    if (!root) return impl_->document_->body();
     // The top layer first: a modal dialog, and everything outside it inert.
-    if (auto top = layout::hitTestTopLayer(document_.get(), root, x, y, scrollY_); top.handled)
+    if (auto top = layout::hitTestTopLayer(impl_->document_.get(), root, x, y, impl_->scrollY_); top.handled)
         return top.element;
     // A fixed box against the viewport is found where it paints, the
     // viewport scroll added back (x, y already carry it).
-    auto* node = htmlayout::layout::hitTest(root, x, y, 0.0f, scrollY_);
+    auto* node = htmlayout::layout::hitTest(root, x, y, 0.0f, impl_->scrollY_);
     auto* hit = layout::LayoutNodeAdapter::elementFor(node);
     // The <html> element fills the viewport — stray clicks outside any
     // laid-out content should still resolve to the document element.
-    if (!hit) return document_->documentElement();
+    if (!hit) return impl_->document_->documentElement();
     return hit;
 }
 
@@ -134,7 +135,7 @@ dom::Element* Engine::hitTest(float x, float y) {
 // Event dispatch
 // ---------------------------------------------------------------------------
 
-void Engine::dispatchEvent(dom::Element* target, dom::Event& event) {
+void Engine::Impl::dispatchEvent(dom::Element* target, dom::Event& event) {
     if (!target) return;
     dom::dispatchDomEvent(target, event);
 }
@@ -149,27 +150,27 @@ void Engine::dispatchElementEvent(dom::Element* target, dom::Event& event) {
 }
 
 void Engine::dispatchWindowEvent(dom::Event& event) {
-    if (!document_) return;
-    dom::dispatchWindowEvent(document_.get(), event);
+    if (!impl_->document_) return;
+    dom::dispatchWindowEvent(impl_->document_.get(), event);
 }
 
 void Engine::requestTopLayerClose(dom::Document* doc) {
-    if (!doc || !topLayerCloseRequest_) return;
+    if (!doc || !impl_->topLayerCloseRequest_) return;
     // A copy: the handler closes the entry (and runs page code) as it goes.
     std::vector<dom::Element*> order;
     for (const auto& e : doc->topLayer()) order.push_back(e.element);
     for (auto it = order.rbegin(); it != order.rend(); ++it) {
         if (!doc->isInTopLayer(*it)) continue;
-        if (topLayerCloseRequest_(*it)) return;
+        if (impl_->topLayerCloseRequest_(*it)) return;
     }
 }
 
 dom::Element* Engine::pointerCaptureFor(int pointerId) const {
-    auto it = pointerCaptures_.find(pointerId);
-    return it == pointerCaptures_.end() ? nullptr : it->second.get();
+    auto it = impl_->pointerCaptures_.find(pointerId);
+    return it == impl_->pointerCaptures_.end() ? nullptr : it->second.get();
 }
 
-void Engine::dispatchPointerAlias(const char* type, dom::Element* target,
+void Engine::Impl::dispatchPointerAlias(const char* type, dom::Element* target,
                                   const dom::MouseEvent& src) {
     // Pointer capture: pointermove/pointerup/pointercancel retarget to the
     // captured element — the web's drag idiom, so the element that captured
@@ -180,7 +181,7 @@ void Engine::dispatchPointerAlias(const char* type, dom::Element* target,
     // This is the MOUSE pointer's alias path (pointerId 1); touch contacts
     // route through TouchInput (touch_input.h) with their own ids.
     const bool isDown = std::strcmp(type, "pointerdown") == 0;
-    dom::Element* captured = isDown ? nullptr : pointerCaptureFor(kMousePointerId);
+    dom::Element* captured = isDown ? nullptr : engine_.pointerCaptureFor(kMousePointerId);
     if (captured && target && captured->document() != target->document()) {
         captured = nullptr;
     }
@@ -189,7 +190,7 @@ void Engine::dispatchPointerAlias(const char* type, dom::Element* target,
     // rather than dragging forever.
     if (captured && !isDown && src.buttons() == 0 &&
         std::strcmp(type, "pointermove") == 0) {
-        releasePointerCapture(captured, kMousePointerId);
+        engine_.releasePointerCapture(captured, kMousePointerId);
         captured = nullptr;
     }
     if (captured) target = captured;
@@ -220,39 +221,39 @@ void Engine::dispatchPointerAlias(const char* type, dom::Element* target,
     if (!isDown && capIt != pointerCaptures_.end() && capIt->second.held() &&
         (std::strcmp(type, "pointerup") == 0 ||
          std::strcmp(type, "pointercancel") == 0)) {
-        releasePointerCapture(capIt->second.get(), kMousePointerId);
+        engine_.releasePointerCapture(capIt->second.get(), kMousePointerId);
     }
 }
 
 bool Engine::setPointerCapture(dom::Element* target, int pointerId) {
     // Validate the JS-supplied element against the app document (same
     // soundness policy as requestPointerLock).
-    if (!target || !document_ || !document_->isNodeLive(target)) return false;
+    if (!target || !impl_->document_ || !impl_->document_->isNodeLive(target)) return false;
     // A touch pointerId must name a live contact; the mouse pointer (id 1)
     // is always live. Unknown ids are a silent no-op (the web throws
     // NotFoundError; bro's binding layer stays exception-free here).
-    if (pointerId != kMousePointerId && !touch_->hasPointer(pointerId)) return false;
-    auto& handle = pointerCaptures_[pointerId];
+    if (pointerId != kMousePointerId && !impl_->touch_->hasPointer(pointerId)) return false;
+    auto& handle = impl_->pointerCaptures_[pointerId];
     if (handle.get() == target) return true;
-    handle.assign(document_.get(), target);
+    handle.assign(impl_->document_.get(), target);
     dom::Event evt("gotpointercapture", /*bubbles=*/true, /*cancelable=*/false);
     evt.setIsTrusted(true);
-    dispatchEvent(target, evt);
+    impl_->dispatchEvent(target, evt);
     return true;
 }
 
 void Engine::releasePointerCapture(dom::Element* target, int pointerId) {
-    auto it = pointerCaptures_.find(pointerId);
-    if (it == pointerCaptures_.end() || !it->second.held()) return;
+    auto it = impl_->pointerCaptures_.find(pointerId);
+    if (it == impl_->pointerCaptures_.end() || !it->second.held()) return;
     dom::Element* cur = it->second.get();
     // Only the holder may release; a stale (freed) holder always releases.
     if (cur && target != cur) return;
-    pointerCaptures_.erase(it);
+    impl_->pointerCaptures_.erase(it);
     if (cur) {
         dom::Event evt("lostpointercapture", /*bubbles=*/true,
                        /*cancelable=*/false);
         evt.setIsTrusted(true);
-        dispatchEvent(cur, evt);
+        impl_->dispatchEvent(cur, evt);
     }
 }
 
@@ -296,7 +297,7 @@ static void pumpDocumentVideos(dom::Document* doc, bool& anyPlaying,
         if (v->isPlaying()) anyPlaying = true;
     }
 }
-void Engine::pumpVideoEvents() {
+void Engine::Impl::pumpVideoEvents() {
     // The engine's initial layout flush runs BEFORE user script, so
     // dispatching loadedmetadata / timeupdate there would drop events on
     // the floor (no listeners registered yet). Wait until the user code
@@ -363,7 +364,7 @@ static bool inContenteditableHost(bro::dom::Node* node) {
 }
 
 float Engine::docContentOffsetY() const {
-    return static_cast<float>(contentTop()) - scrollY_;
+    return static_cast<float>(contentTop()) - impl_->scrollY_;
 }
 
 Engine::ContentInsets Engine::contentInsets() const {
@@ -373,18 +374,18 @@ Engine::ContentInsets Engine::contentInsets() const {
     // inset in every display mode. Suppressing it headless made headless
     // rendering diverge from windowed and hid inset-dependent compositing
     // bugs from the entire headless test surface.
-    c.top = menuBar_.visible ? menuBar_.height : 0;
-    if (inspector_->visible()) {
-        if (inspector_->dock() == InspectorDock::Right) {
-            c.right = inspector_->width();
+    c.top = impl_->menuBar_.visible ? impl_->menuBar_.height : 0;
+    if (impl_->inspector_->visible()) {
+        if (impl_->inspector_->dock() == InspectorDock::Right) {
+            c.right = impl_->inspector_->width();
         } else {
-            c.bottom = inspector_->height();
+            c.bottom = impl_->inspector_->height();
         }
     }
     return c;
 }
 
-void Engine::updateSelectionSnapshot() {
+void Engine::Impl::updateSelectionSnapshot() {
     selectionSnapshot_.rects.clear();
     selectionSnapshot_.hasCaret = false;
     selectionSnapshot_.compUnderlines.clear();
@@ -503,7 +504,7 @@ void Engine::updateSelectionSnapshot() {
     selectionSnapshot_.caretHeight = pr.height;
 }
 
-void Engine::drawSelectionHighlight(render::Renderer* renderer, float docOffsetY) {
+void Engine::Impl::drawSelectionHighlight(render::Renderer* renderer, float docOffsetY) {
     if (!renderer) return;
     // Fill resolved in updateSelectionSnapshot (::selection background-color,
     // or the translucent accent default). NOTE: bromath::Color is float 0-1 —
@@ -526,7 +527,7 @@ void Engine::drawSelectionHighlight(render::Renderer* renderer, float docOffsetY
     }
 }
 
-void Engine::drawWithElementScrollbars(layout::DrawTraversal& traversal, render::Renderer* renderer,
+void Engine::Impl::drawWithElementScrollbars(layout::DrawTraversal& traversal, render::Renderer* renderer,
                                        dom::Element* root, float offsetX, float offsetY, float scale,
                                        ScrollLayerSet* layers, render::RecordingRenderer* recorder,
                                        const std::function<void()>& draw) {
@@ -655,8 +656,8 @@ void Engine::drawWithElementScrollbars(layout::DrawTraversal& traversal, render:
 // Replaced element control initialization
 // ---------------------------------------------------------------------------
 
-void Engine::ensureReplacedElements(dom::Element* elem) {
-    bro::engine::ensureReplacedElements(elem, renderer_.get(), audioEngineSource());
+void Engine::Impl::ensureReplacedElements(dom::Element* elem) {
+    bro::engine::ensureReplacedElements(elem, renderer_.get(), engine_.audioEngineSource());
 }
 
 // ---------------------------------------------------------------------------
@@ -666,95 +667,95 @@ void Engine::ensureReplacedElements(dom::Element* elem) {
 // ---------------------------------------------------------------------------
 
 broaudio::Engine* Engine::audioEngine() {
-    if (!audioEngine_ && !shutdownDone_) {
-        if (audioWarm_.valid()) {
+    if (!impl_->audioEngine_ && !impl_->shutdownDone_) {
+        if (impl_->audioWarm_.valid()) {
             // Opened on a thread while the GPU came up (beginAudioWarmup).
-            audioEngine_ = audioWarm_.get();
+            impl_->audioEngine_ = impl_->audioWarm_.get();
         } else {
-            audioEngine_ = std::make_unique<broaudio::Engine>();
-            if (displayMode_ == DisplayMode::Windowed || audioStartup_.realAudio) {
+            impl_->audioEngine_ = std::make_unique<broaudio::Engine>();
+            if (impl_->displayMode_ == DisplayMode::Windowed || impl_->audioStartup_.realAudio) {
                 // The app's identity names its streams in the system mixer (the
                 // PipeWire node, SDL's app name), as it names the window.
-                if (!audioEngine_->init(audioDeviceConfig())) audioEngine_->initHeadless();
+                if (!impl_->audioEngine_->init(impl_->audioDeviceConfig())) impl_->audioEngine_->initHeadless();
             } else {
-                audioEngine_->initHeadless();
+                impl_->audioEngine_->initHeadless();
             }
         }
-        SceneAudioSync::install(audioEngine_.get());
+        SceneAudioSync::install(impl_->audioEngine_.get());
         applyAudioSettings();
-        if (clock_.halted()) audioEngine_->setMasterPaused(true);
+        if (impl_->clock_.halted()) impl_->audioEngine_->setMasterPaused(true);
     }
-    return audioEngine_.get();
+    return impl_->audioEngine_.get();
 }
 
 void Engine::applyAudioSettings() {
-    if (!audioEngine_ || !settings_) return;
-    const auto& audio = settings_->audio();
+    if (!impl_->audioEngine_ || !impl_->settings_) return;
+    const auto& audio = impl_->settings_->audio();
     // In the background, at the viewer's background volume (attention.*).
-    const float away = windowFocused_ ? 1.0f : backgroundVolume(*settings_);
-    audioEngine_->setMasterGain(audio.muted ? 0.0f : audio.masterVolume * away);
-    audioEngine_->setOutputLatencyOffsetSeconds(audio.outputLatencyOffsetMs * 1e-3);
+    const float away = impl_->windowFocused_ ? 1.0f : backgroundVolume(*impl_->settings_);
+    impl_->audioEngine_->setMasterGain(audio.muted ? 0.0f : audio.masterVolume * away);
+    impl_->audioEngine_->setOutputLatencyOffsetSeconds(audio.outputLatencyOffsetMs * 1e-3);
     // The listener's settings over what is the app's (the limiter's on,
     // ceiling and release, set through the AudioContext).
-    audioEngine_->output().edit([&](broaudio::OutputConfig& c) {
-        c = buildOutputConfig(*settings_, audioOutputPolicy_, c);
+    impl_->audioEngine_->output().edit([&](broaudio::OutputConfig& c) {
+        c = buildOutputConfig(*impl_->settings_, impl_->audioOutputPolicy_, c);
         // A soloed group (the Audio panel's, never saved) mutes the others.
-        if (audioSoloGroup_ >= 0)
+        if (impl_->audioSoloGroup_ >= 0)
             for (int g = 0; g < broaudio::kSoundGroups; ++g)
-                if (g != audioSoloGroup_) c.groups[static_cast<size_t>(g)].muted = true;
+                if (g != impl_->audioSoloGroup_) c.groups[static_cast<size_t>(g)].muted = true;
     });
 }
 
 void Engine::soloAudioGroup(int group) {
-    audioSoloGroup_ = (group >= 0 && group < broaudio::kSoundGroups) ? group : -1;
+    impl_->audioSoloGroup_ = (group >= 0 && group < broaudio::kSoundGroups) ? group : -1;
     applyAudioSettings();
 }
 
 void Engine::allowAudioOutput(const AudioOutputPolicy& policy) {
-    audioOutputPolicy_ = policy;
+    impl_->audioOutputPolicy_ = policy;
     applyAudioSettings();
 }
 
 AudioTimeline& Engine::audioTimeline() {
-    if (!audioTimeline_) audioTimeline_ = std::make_unique<AudioTimeline>();
-    return *audioTimeline_;
+    if (!impl_->audioTimeline_) impl_->audioTimeline_ = std::make_unique<AudioTimeline>();
+    return *impl_->audioTimeline_;
 }
 
 WorldAudio& Engine::worldAudio() {
-    if (!worldAudio_) worldAudio_ = std::make_unique<WorldAudio>();
-    SceneAudioSync::setWorldAudio(worldAudio_.get());
-    return *worldAudio_;
+    if (!impl_->worldAudio_) impl_->worldAudio_ = std::make_unique<WorldAudio>();
+    SceneAudioSync::setWorldAudio(impl_->worldAudio_.get());
+    return *impl_->worldAudio_;
 }
 
 void Engine::configureHeadlessRealtimeAudio(double simulatedLatencyMs) {
-    if (displayMode_ != DisplayMode::Headless) return;
+    if (impl_->displayMode_ != DisplayMode::Headless) return;
     // Opened once and kept while the latency stays the same: a new engine
     // closes every stream the page opened and frees the buffers its analysers
     // read, so each runFrames({ realAudio }) reopening it cut the audio and
     // left an analyser reading freed memory.
     const double latencyMs = std::max(0.0, simulatedLatencyMs);
-    if (audioEngine_ && headlessRealtimeAudioLatencyMs_ == latencyMs) return;
-    headlessRealtimeAudioLatencyMs_ = latencyMs;
-    if (audioEngine_) {
-        audioEngine_->shutdown();
-        audioEngine_.reset();
+    if (impl_->audioEngine_ && impl_->headlessRealtimeAudioLatencyMs_ == latencyMs) return;
+    impl_->headlessRealtimeAudioLatencyMs_ = latencyMs;
+    if (impl_->audioEngine_) {
+        impl_->audioEngine_->shutdown();
+        impl_->audioEngine_.reset();
         // Its voices and buses went with it.
-        if (worldAudio_) worldAudio_->audioEngineReplaced();
+        if (impl_->worldAudio_) impl_->worldAudio_->audioEngineReplaced();
     }
-    audioEngine_ = std::make_unique<broaudio::Engine>();
-    broaudio::AudioDeviceConfig cfg = audioDeviceConfig();
+    impl_->audioEngine_ = std::make_unique<broaudio::Engine>();
+    broaudio::AudioDeviceConfig cfg = impl_->audioDeviceConfig();
     cfg.backend = broaudio::AudioBackendKind::Null;
     cfg.periodFrames = 128;
     cfg.simulatedLatencySeconds = simulatedLatencyMs > 0.0 ? simulatedLatencyMs * 1e-3 : 0.0;
-    if (!audioEngine_->init(cfg)) {
-        audioEngine_->initHeadless();
+    if (!impl_->audioEngine_->init(cfg)) {
+        impl_->audioEngine_->initHeadless();
     }
-    SceneAudioSync::install(audioEngine_.get());
+    SceneAudioSync::install(impl_->audioEngine_.get());
     applyAudioSettings();
-    if (clock_.halted()) audioEngine_->setMasterPaused(true);
+    if (impl_->clock_.halted()) impl_->audioEngine_->setMasterPaused(true);
 }
 
-broaudio::AudioDeviceConfig Engine::audioDeviceConfig() const {
+broaudio::AudioDeviceConfig Engine::Impl::audioDeviceConfig() const {
     broaudio::AudioDeviceConfig cfg;
     cfg.appId = audioStartup_.appId;
     cfg.appName = audioStartup_.appName;
@@ -766,35 +767,35 @@ AudioEngineSource Engine::audioEngineSource() {
 }
 
 AudioInference* Engine::audioInference() {
-    if (!audioInference_ && !shutdownDone_) {
-        audioInference_ = std::make_unique<AudioInference>();
+    if (!impl_->audioInference_ && !impl_->shutdownDone_) {
+        impl_->audioInference_ = std::make_unique<AudioInference>();
         // Headless runs it inline from advanceTime until the windowed
         // pipeline is running.
-        if (displayMode_ == DisplayMode::Windowed || headlessPipelineStarted_)
-            audioInference_->startThread();
+        if (impl_->displayMode_ == DisplayMode::Windowed || impl_->headlessPipelineStarted_)
+            impl_->audioInference_->startThread();
     }
-    return audioInference_.get();
+    return impl_->audioInference_.get();
 }
 
 void Engine::setSubsystemActive(std::string name, bool active) {
-    for (auto& [k, v] : activePackSubsystems_) {
+    for (auto& [k, v] : impl_->activePackSubsystems_) {
         if (k == name) {
             v = active;
             return;
         }
     }
-    activePackSubsystems_.emplace_back(std::move(name), active);
+    impl_->activePackSubsystems_.emplace_back(std::move(name), active);
 }
 
 bool Engine::isPackEnabled(std::string_view pack) const {
-    if (!packsRestricted_) return true;
-    for (const auto& p : enabledPacks_) {
+    if (!impl_->packsRestricted_) return true;
+    for (const auto& p : impl_->enabledPacks_) {
         if (p == pack) return true;
     }
     return false;
 }
 
-void Engine::fireFrameCallbacks(double dtMs) {
+void Engine::Impl::fireFrameCallbacks(double dtMs) {
     auto cbs = frameCallbacks_;
     for (auto& cb : cbs) cb(dtMs);
 }
