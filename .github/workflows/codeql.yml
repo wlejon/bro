@@ -13,8 +13,6 @@ name: CodeQL
 # Without a configure nothing is fetched, so only bro's own tree is scanned.
 
 on:
-  push:
-    branches: [main]
   pull_request:
   schedule:
     - cron: "0 6 * * 1"   # Monday 06:00 UTC

@@ -1,12 +1,11 @@
 name: CI
 
-# A push or PR builds Linux, Windows and macOS. The tests (tests/run_tests.sh on
-# Linux and macOS) run when a caller asks for them: the nightly, before it
-# publishes (nightly.yml), or "Run workflow" here, which publishes nothing.
+# Builds Linux, Windows and macOS on PRs, manual dispatch, and nightly
+# (called from nightly.yml). Pushes to main do not trigger CI; continuous
+# multi-OS building and testing happen locally on Linux/macOS/Windows agents,
+# and nightly.yml runs the full build + test + sanitizer suite every night.
 
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -20,8 +19,8 @@ on:
         type: boolean
         default: true
 
-# A push cancels the build of the one before it on the same ref. The event
-# name is in the group so a push does not cancel the nightly's tests.
+# A newer run cancels an earlier one on the same ref/event. The event
+# name is in the group so a manual run does not cancel the nightly's tests.
 concurrency:
   group: ci-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
