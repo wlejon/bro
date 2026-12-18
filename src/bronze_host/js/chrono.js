@@ -341,6 +341,7 @@
         // Each run's side view measured from where it starts, so takes recorded
         // apart (far along the ground from one another) still share the view.
         const runs = trace.runs.map((r) => {
+            if (!r.frames || !r.frames.length) throw new RangeError(`bro.chrono.render: run ${r.name} has no frames`);
             let x0 = Infinity;
             for (const s of r.frames[0].segs) x0 = Math.min(x0, s[0], s[2]);
             if (!Number.isFinite(x0)) x0 = 0;
