@@ -56,6 +56,7 @@ public:
         float raise = 0.0f;   // m the app holds it up by
         float stretch = 0.0f; // m past its leg's reach, as last solved
         float slid = 0.0f;    // m its leg's root has slid toward it (taken at once, given back over ~0.1 s)
+        float roll = 0.0f;    // radians its heel has rolled up over its toe (standing behind its root, past reach)
         float stanceU = 0.0f; // how far through its stance its gait has it, 0..1 (0 out of turn or stopped)
         float downFor = 0.0f; // s it has stood since it was last set down
         float stanceDur = 0.0f; // s its gait has it stand (0 stopped)
@@ -121,6 +122,14 @@ public:
     /// Move it by (dx, dz) at once, its feet staying where they stand.
     void shift(float dx, float dz) { x_ += dx; z_ += dz; }
     const std::vector<Foot>& feet() const { return feet_; }
+    /// How far (radians) a heel rolls up over its toe at most.
+    static constexpr float kMaxRoll = 0.9f;
+    /// Where a leg's toe is from its foot's bone, as built: as far below it as that is high, and
+    /// ahead of it by 0.45 of that. A heel rolls up over it; it is what stays on the ground.
+    Vec3 toeOf(int leg) const {
+        const float h = def_.bones[def_.legs[leg].bones.back()].rest.y;
+        return Vec3{0.0f, -h, 0.45f * h};
+    }
     std::vector<Footfall> takeFootfalls() { std::vector<Footfall> out; out.swap(footfalls_); return out; }
     /// World matrix (column-major, scaled) of a bone as last posed.
     bool boneWorld(int bone, float out[16]) const;
@@ -168,7 +177,7 @@ private:
     // Where it is and how it goes.
     float x_ = 0, z_ = 0, high_ = 0, yaw_ = 0, speed_ = 0;
     float pitch_ = 0, groundRoll_ = 0, bob_ = 0, gaitPitch_ = 0;
-    float lean_ = 0;  // more pitch, toward the end whose standing feet were past reach
+    float lean_ = 0, leanRate_ = 0;  // more pitch, toward the end whose standing feet were past reach; how fast it leans
     float bank_ = 0;  // roll into a turn, as its speed and turn swing it out
     // Per gait, how far on the cycle its phases are shifted: set as its feet take up that gait's
     // phases, so they change as little as can be; and which gait's phases the feet go by.

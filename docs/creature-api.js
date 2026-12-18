@@ -196,6 +196,7 @@
  * @property {number} lift - m over the ground in its swing.
  * @property {number} grounded - 1 set on the ground, 0 taken by the poses.
  * @property {number} stretch - m its leg is past its reach (after its root's slide; below 0, slack).
+ * @property {number} roll - radians its heel has rolled up over its toe: standing behind its leg's root and past reach, its ankle rises and comes forward about its toe, which stays; rolled near 0.9, as far as it goes, and still past reach, it steps.
  */
 
 /**

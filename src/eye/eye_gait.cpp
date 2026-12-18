@@ -53,8 +53,16 @@ void GaitWatch::sample(const cr::CreatureRig& rig) {
         const auto& bones = def.legs[l].bones;
         if (bones.empty() || !rig.boneWorld(bones.back(), m)) continue;
         const cr::CreatureRig::Foot& f = feet[l];
-        const float at[3] = {m[12], m[13], m[14]};
-        const float sole = at[1] - def.bones[bones.back()].rest.y;
+        // (At its toe, which stays on the ground as its heel rolls up over it: its foot's bone
+        // moves as it rolls.)
+        const cr::Vec3 o = rig.toeOf(static_cast<int>(l));
+        const float o3[3] = {o.x, o.y, o.z};
+        float at[3] = {m[12], m[13], m[14]};
+        for (int c = 0; c < 3; ++c) {
+            const float len = std::max(1e-6f, std::hypot(m[4 * c], m[4 * c + 1], m[4 * c + 2]));
+            for (int r = 0; r < 3; ++r) at[r] += m[4 * c + r] / len * o3[c];
+        }
+        const float sole = at[1];
         const float gap = sole - groundAt(at[0], at[2]);
         GaitLeg& g = legs_[l];
         LegState& s = state_[l];

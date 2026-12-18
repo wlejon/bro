@@ -45,14 +45,42 @@ void CreatureRig::solveLeg(int leg, float dt) {
     Vec3 T{f.at.x, f.at.y + rest[n - 1].y + f.lift + f.raise, f.at.z};
     if (drive == Drive::Free) T.y = high_ + rest[n - 1].y + f.raise;
 
-    Vec3 T2 = T;
-    if (n == 4) {
-        const Vec3 cannon = rest[3] - rest[2];
-        const float lean = angleAbout(bromath::qrotate(body, rest[3] - rest[0]), T - hip, left);
-        const Vec3 dir = bromath::qrotate(about(left, lean * L.lean + f.fold * L.fold), bromath::qrotate(body, cannon));
-        T2 = T - dir;
-    }
     const float l1 = bromath::vlen(rest[1] - rest[0]), l2 = bromath::vlen(rest[2] - rest[1]);
+    // Its ankle's place for a foot's joint at `at`: a hoofed leg's cannon leaned with the leg and
+    // folded as it lifts.
+    auto ankleFor = [&](Vec3 at) {
+        if (n != 4) return at;
+        const Vec3 cannon = rest[3] - rest[2];
+        const float lean = angleAbout(bromath::qrotate(body, rest[3] - rest[0]), at - hip, left);
+        return at - bromath::qrotate(about(left, lean * L.lean + f.fold * L.fold), bromath::qrotate(body, cannon));
+    };
+    // A standing foot behind its root and past reach rolls over its toe: its heel lifts, its
+    // ankle rising and coming forward about its toe, which stays where it stands, as a hoof
+    // breaks over or a paw's heel comes up; rolled as far as it goes and still past reach, its
+    // gait lifts it (creature_gait.cpp). (Without it, a trotting horse's legs reached the ends
+    // of their stances only as its body was let down for them: it trotted 8 cm crouched.)
+    // (As far as the leg as solved is past reach, its cannon leaned, not its bones laid
+    // straight. Lifted, it rolls back over some 80 ms of its swing: let go at once, its ankle
+    // dropped 9 cm in a step. Rising, a radian for each of its ankle's heights past reach, over
+    // 40 ms: twice that over 20 ms, a trotting hind's ankle jumped 4.5 cm in a 60th of a second.)
+    if (drive != Drive::Free && n >= 3) {
+        const float h = rest[n - 1].y;
+        // (Lifted, held through the first quarter of its swing, its heel up as its toe leaves the
+        // ground: let go as it lifted, a trotting fore's ankle fell back behind its swing, past
+        // reach, and its knee snapped 1 cm.)
+        float rollTo = f.lifted && f.swingS < 0.25f ? f.roll : 0.0f;
+        if (!f.lifted && h > 1e-3f && bromath::vdot(T - hip, bromath::qrotate(body, kFore)) < 0.0f)
+            rollTo = std::clamp((bromath::vlen(ankleFor(T) - hip) - (l1 + l2)) / h, 0.0f, kMaxRoll);
+        f.roll = dt <= 0.0f ? rollTo : f.roll + (rollTo - f.roll) * std::min(1.0f, dt / (rollTo > f.roll ? 0.04f : 0.15f));
+        if (f.roll > 1e-4f) {
+            // (Its toe as its foot is turned before it rolls, so its foot's bone, rolled, has it there.)
+            const Quat foot = qmul(about(left, -(pitch_ + lean_ + tilt) * L.footLevel + f.fold * L.footFold), body);
+            const Vec3 toe = T + bromath::qrotate(foot, toeOf(leg));
+            T = toe + bromath::qrotate(about(left, f.roll), T - toe);
+        }
+    }
+    const float roll = f.roll;
+    Vec3 T2 = ankleFor(T);
     Vec3 v = T2 - hip;
     float d0 = std::max(1e-5f, bromath::vlen(v));
     const Vec3 dir = v / d0;
@@ -67,7 +95,11 @@ void CreatureRig::solveLeg(int leg, float dt) {
         // body's let-down sprang back, a jolt of 2 g twice a stride.)
         const float endFrom = 1.0f - std::max(0.15f, f.stanceDur > 0.0f ? 0.025f / f.stanceDur : 0.15f);
         const float leaving = std::max(smooth(endFrom, 1.0f, f.stanceU), smooth(0.12f, 0.0f, f.stanceU) * (f.stanceU > 0.0f ? 1.0f : 0.0f));
-        if (!f.lifted) reachShort_ = std::max(reachShort_, over * f.grounded * (1.0f - leaving));
+        // (For what its root's slide does not reach, less 40% of that kept for the let-down's
+        // lag: let down for all of it, a fore stood upright under its shoulder pulled its body
+        // down every stride, a horse trotting crouched; for no more than the slide's reach, a
+        // foot set down stretched floated 2 cm as the body came down to it.)
+        if (!f.lifted) reachShort_ = std::max(reachShort_, std::max(0.0f, over - 0.6f * L.slide) * f.grounded * (1.0f - leaving));
     }
     // (Its root slides as far as it is stretched past reach, at once; it slides back over a tenth
     // of a second, not the moment the foot lifts: given back all at once, a walking horse's
@@ -103,7 +135,7 @@ void CreatureRig::solveLeg(int leg, float dt) {
     ik[1] = qmul(bromath::qfromTo(bromath::qrotate(body, rest[2] - rest[1]), T2 - knee), body);
     if (n == 4) ik[2] = qmul(bromath::qfromTo(bromath::qrotate(body, rest[3] - rest[2]), T - T2), body);
     // The foot: level with the ground more than with the body, and folding as it lifts.
-    ik[n - 1] = qmul(about(left, -(pitch_ + lean_ + tilt) * L.footLevel + f.fold * L.footFold), body);
+    ik[n - 1] = qmul(about(left, -(pitch_ + lean_ + tilt) * L.footLevel + f.fold * L.footFold + roll), body);
 
     const float g = f.grounded;
     for (size_t k = 0; k < n; ++k) {

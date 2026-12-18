@@ -52,7 +52,7 @@ void CreatureRig::move(float dt) {
             Foot& f = feet_[l];
             f.at = f.from = under(static_cast<int>(l), 0.0f, 0.0f);
             f.lifted = f.forced = f.hold = false;
-            f.lift = f.stretch = f.slid = 0.0f;
+            f.lift = f.stretch = f.slid = f.roll = 0.0f;
             footfalls_.push_back({static_cast<int>(l), 1, f.at, speed_});
         }
         lastDrive_ = Drive::Walk;
@@ -257,7 +257,11 @@ void CreatureRig::stepFeet(float dt) {
         const bool strayed = !running && f.stretch + dipped_ > 0.5f * def_.dip;
         // (A strayed foot steps only as its gait allows feet up, never on a stretch's licence for
         // one more: so allowed, three of a stopping horse's feet were up at once over the fourth.)
-        const bool far = stood || f.stretch > (running ? 0.03f : 0.06f);
+        // (A heel rolled up over its toe as far as it goes, and its leg still past reach, is
+        // a toe leaving the ground: it steps. Kept to its turn, a slowing fore left behind
+        // was dragged, stretched 2 cm past all its reach.)
+        const bool toeOff = f.roll > 0.85f * kMaxRoll && f.stretch > -0.01f;
+        const bool far = stood || toeOff || f.stretch > (running ? 0.03f : 0.06f);
         // (Stopped, one on more than two legs lifts one foot at a time, however stretched; walking,
         // no more than half its feet, however stretched: one more for a stretch, walking, put both
         // of a slowing horse's fores up together, then a hind with them, on the fourth alone.)
@@ -272,7 +276,7 @@ void CreatureRig::stepFeet(float dt) {
         }
         const bool room = !partnerUp && (settling && legsN > 2 ? up == 0
                         : (2 * (up + 1) <= legsN && (legsN > 2 || up == 0)) || (far && running && up + 1 < legsN));
-        if (!f.lifted && !f.forced && (!f.hold || far) && (f.stretch > 0.03f || stood || strayed) && f.grounded > 0.5f && room) {
+        if (!f.lifted && !f.forced && (!f.hold || far) && (f.stretch > 0.03f || stood || strayed || toeOff) && f.grounded > 0.5f && room) {
             f.forced = true;
             f.hold = false;
             f.lifted = true;
@@ -555,8 +559,15 @@ void CreatureRig::fitBody(float dt) {
         const float span = std::max(0.1f, zF / nF - zH / nH), eF = std::max(0.0f, needF), eH = std::max(0.0f, needH);
         // (Feeling for its footing is for walking: at a run its ends take turns to stand.)
         const float feel = smooth(2.0f, 1.0f, speed_);
-        if (feel > 0.0f && (eF > 0.0f || eH > 0.0f)) lean_ += feel * std::clamp((eF - eH) / span, -0.06f, 0.06f) * (dt > 0.0f ? std::min(1.0f, 30.0f * dt) : 1.0f);
-        else if (feel <= 0.0f || (needF < -0.03f && needH < -0.03f)) lean_ -= lean_ * std::min(1.0f, 1.5f * dt);
+        // (How fast it leans eased over some 30 ms: changed at once as a foot's stretch came or
+        // went, its pitch turned on a corner, 4 to 9 g at its withers.)
+        float rateTo = 0.0f;
+        if (feel > 0.0f && (eF > 0.0f || eH > 0.0f)) rateTo = feel * std::clamp((eF - eH) / span, -0.06f, 0.06f) * 30.0f;
+        else if (feel <= 0.0f || (needF < -0.03f && needH < -0.03f)) rateTo = -1.5f * lean_;
+        if (dt > 0.0f) {
+            leanRate_ += (rateTo - leanRate_) * std::min(1.0f, 30.0f * dt);
+            lean_ += leanRate_ * dt;
+        }
         lean_ = std::clamp(lean_, -0.6f, 0.6f);
     }
     // Let down as far as its standing feet were past reach, and up again as they are not.

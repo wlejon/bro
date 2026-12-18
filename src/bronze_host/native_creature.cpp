@@ -107,6 +107,7 @@ Value creatureFeet(Value self, std::span<const Value>) {
         ob.set("lift", ev::fromDouble(f.lift));
         ob.set("grounded", ev::fromDouble(f.grounded));
         ob.set("stretch", ev::fromDouble(f.stretch));
+        ob.set("roll", ev::fromDouble(f.roll));
         return ob.get();
     });
 }
