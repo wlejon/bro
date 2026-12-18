@@ -1,61 +1,26 @@
 #include "render/skia_backend.h"
 #include "render/skia_gpu.h"
-#include "render/filter_chain.h"
-#include "render/font_generation.h"
-#include "render/shadow_ninepatch.h"
 #include "render/shared_pixels_image.h"
-#include "render/system_font_mgr.h"
 #include "util/log.h"
 
-#include <cstring>
-#include <cmath>
-
-#include <include/core/SkBitmap.h>
-#include <include/core/SkM44.h>
-#include <include/core/SkPaint.h>
-#include <include/core/SkRect.h>
-#include <include/core/SkRRect.h>
-#include <include/core/SkData.h>
 #include <include/core/SkImage.h>
 #include <include/core/SkImageInfo.h>
-#include <include/core/SkFontMgr.h>
-#include <include/core/SkFontMetrics.h>
-#include <include/codec/SkCodec.h>
-#include <include/core/SkPath.h>
-#include <include/core/SkPathBuilder.h>
-#include <include/utils/SkParsePath.h>
-#include <include/core/SkImageFilter.h>
-#include <include/core/SkMaskFilter.h>
-#include <include/core/SkBlurTypes.h>
+#include <include/gpu/ganesh/GrRecordingContext.h>
+#include <include/gpu/ganesh/SkImageGanesh.h>
+#include <include/private/chromium/GrDeferredDisplayList.h>
 #include <include/private/chromium/GrDeferredDisplayListRecorder.h>
-#ifdef _WIN32
-#include <include/ports/SkTypeface_win.h>
-#elif defined(__APPLE__)
-#include <include/ports/SkFontMgr_mac_ct.h>
-#else
-#include <include/ports/SkFontMgr_fontconfig.h>
-#include <include/ports/SkFontScanner_FreeType.h>
-#endif
+#include <include/private/chromium/GrSurfaceCharacterization.h>
+
+#include <algorithm>
+#include <cmath>
 
 namespace bro::render {
-
-using bromath::Color;
-
-// ===========================================================================
-// SkiaRenderer — Skia raster rendering
-// ===========================================================================
-//
-// Drawing primitives, text, clips and layers live here. The frame and layer
-// surfaces and pixel readback are in skia_backend_surfaces.cpp; gradient fills and
-// SVG paint servers are in skia_backend_gradient.cpp.
 
 SkiaRenderer::SkiaRenderer() = default;
 
 SkiaRenderer::~SkiaRenderer() {
-    // Shaped runs hold SkFonts derived from fonts_ — drop them first.
-    shaper_.clear();
-    fonts_.clear();
-    // GPU objects go under the context lock.
+    // GPU objects go under the context lock before ~SkiaCanvasRenderer tears
+    // down shaper_/fonts_/surface_.
     evictGpuImages(/*all=*/true);
     if (gpu_) {
         SkiaGpu::Lock lock = gpu_->lock();
@@ -70,611 +35,15 @@ SkiaRenderer::~SkiaRenderer() {
     surface_.reset();
 }
 
-SkColor SkiaRenderer::toSkColor(Color c) const {
-    // Skia consumes sRGB-packed ARGB; convert from linear-float at the boundary.
-    bromath::Color8 p = bromath::ctoColor8(c);
-    return SkColorSetARGB(p.a, p.r, p.g, p.b);
-}
-
-void SkiaRenderer::clear(Color color) {
-    if (canvas_) canvas_->clear(toSkColor(color));
-}
-
-void SkiaRenderer::drawRect(float x, float y, float w, float h, Color color) {
-    if (!canvas_) return;
-    SkPaint paint;
-    paint.setColor(toSkColor(color));
-    paint.setStyle(SkPaint::kStroke_Style);
-    canvas_->drawRect(SkRect::MakeXYWH(x, y, w, h), paint);
-}
-
-void SkiaRenderer::drawRoundRect(float x, float y, float w, float h, float rx, float ry, Color color) {
-    if (!canvas_) return;
-    SkPaint paint;
-    paint.setColor(toSkColor(color));
-    paint.setStyle(SkPaint::kStroke_Style);
-    canvas_->drawRRect(SkRRect::MakeRectXY(SkRect::MakeXYWH(x, y, w, h), rx, ry), paint);
-}
-
-void SkiaRenderer::fillRect(float x, float y, float w, float h, Color color) {
-    if (!canvas_) return;
-    SkPaint paint;
-    paint.setColor(toSkColor(color));
-    paint.setStyle(SkPaint::kFill_Style);
-    canvas_->drawRect(SkRect::MakeXYWH(x, y, w, h), paint);
-}
-
-const ShapedRun* SkiaRenderer::shapeText(std::string_view text, FontRef font,
-                                   bool disableLigatures, TextDirection direction) {
-    const FontEntry* fe = getOrCreateFont(font);
-    if (!fe) return nullptr;
-    return shaper_.shape(text, *fe->font, font.family, fe->style,
-                         ensureFontMgr(), fallbackCache_,
-                         direction, TextShapingEngine::ligaturesFor(disableLigatures, font.ligatures),
-                         font.features);
-}
-
-void SkiaRenderer::drawText(std::string_view text, float x, float y, FontRef font, Color color,
-                            TextDirection direction) {
-    drawTextEx(text, x, y, font, color, 0.0f, 0.0f, 0.0f, direction);
-}
-
-void SkiaRenderer::drawTextEx(std::string_view text, float x, float y,
-                              FontRef font, Color color,
-                              float letterSpacing, float blur,
-                              float wordSpacing, TextDirection direction) {
-    if (!canvas_ || text.empty()) return;
-    const ShapedRun* run = shapeText(text, font, letterSpacing != 0.0f, direction);
-    if (!run) return;
-    sk_sp<SkTextBlob> blob = run->makeBlob(Spacing{letterSpacing, wordSpacing});
-    if (!blob) return;
-
-    SkPaint paint;
-    paint.setColor(toSkColor(color));
-    if (blur > 0) {
-        // Skia sigma matches CSS blur radius / 2 (the same convention used
-        // by drawBoxShadow). MakeBlur draws a Gaussian falloff over the
-        // glyph mask, producing the text-shadow halo.
-        paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, blur / 2.0f));
-    }
-    canvas_->drawTextBlob(blob, x, y, paint);
-}
-
-bool SkiaRenderer::drawTextBlob(const SkTextBlob* blob, float x, float y,
-                                Color color, float blur) {
-    if (!canvas_ || !blob) return true;  // nothing to draw, but handled
-    SkPaint paint;
-    paint.setColor(toSkColor(color));
-    if (blur > 0) {
-        paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, blur / 2.0f));
-    }
-    canvas_->drawTextBlob(blob, x, y, paint);
-    return true;
-}
-
-TextMetrics SkiaRenderer::measureText(std::string_view text, FontRef font,
-                                      TextDirection direction) {
-    const FontEntry* fePtr = getOrCreateFont(font);
-    if (!fePtr) return {};
-    SkFontMetrics fm;
-    fePtr->font->getMetrics(&fm);
-    if (text.empty()) {
-        return { 0.0f, 0.0f, -fm.fAscent, fm.fDescent, fm.fLeading, fm.fXHeight };
-    }
-    const ShapedRun* run = shapeText(text, font, false, direction);
-    if (!run) return { 0.0f, 0.0f, -fm.fAscent, fm.fDescent, fm.fLeading, fm.fXHeight };
-    return { run->width(), run->bounds().height(),
-             -fm.fAscent, fm.fDescent, fm.fLeading, fm.fXHeight };
-}
-
-SkFontMgr* SkiaRenderer::ensureFontMgr() {
-    if (fontMgr_) return fontMgr_.get();
-    fontMgr_ = sk_ref_sp(systemFontMgr());
-    return fontMgr_.get();
-}
-
-const SkiaRenderer::FontEntry* SkiaRenderer::getOrCreateFont(FontRef ref) {
-    FontKey key{std::string(ref.family), ref.size, ref.weight, ref.italic, ref.geometric};
-    auto it = fonts_.find(key);
-    if (it != fonts_.end()) return &it->second;
-    if (fonts_.size() >= 1024) {
-        shaper_.clear();
-        fonts_.clear();
-    }
-
-    SkFontStyle style(ref.weight,
-                      SkFontStyle::kNormal_Width,
-                      ref.italic ? SkFontStyle::kItalic_Slant : SkFontStyle::kUpright_Slant);
-
-    // Reuse the renderer-wide SkFontMgr so per-glyph fallback (matchFamily-
-    // StyleCharacter in font_fallback.cpp) shares the same system manager.
-    SkFontMgr* font_mgr = ensureFontMgr();
-
-    // The one family resolution every renderer shares (font_family.cpp):
-    // @font-face faces, generic names, the platform's matches and aliases.
-    CustomFontMatch custom;
-    sk_sp<SkTypeface> typeface = resolveFontFamilyList(ref.family, style, font_mgr, customFonts_, &custom);
-    auto sk_font = std::make_unique<SkFont>(typeface, ref.size);
-    sk_font->setEdging(SkFont::Edging::kAntiAlias);
-    // Subpixel advances. HarfBuzz asks the SkFont for glyph widths and rounds
-    // each one to a whole pixel unless the font says it wants subpixel
-    // positioning (SkShaper_harfbuzz.cpp's skhb_glyph_h_advance), which
-    // quantizes every advance and drifts a run's width away from what the
-    // font actually specifies. Browsers position text subpixel; so do we.
-    sk_font->setSubpixel(true);
-#if !defined(_WIN32) && !defined(__APPLE__)
-    // FreeType's default kNormal executes horizontal TrueType bytecode hinting,
-    // snapping glyph advances to integers even with setSubpixel(true). System
-    // fonts on Linux follow Fontconfig's slight-hinting default, while custom
-    // @font-face web fonts keep Skia's default kNormal to match Blink/Chromium.
-    if (!custom.face) {
-        sk_font->setHinting(SkFontHinting::kSlight);
-    }
-#endif
-    if (ref.geometric) applyGeometricOutlines(*sk_font);
-    applyFontSynthesis(*sk_font, custom);
-
-    auto [ins, _] = fonts_.emplace(std::move(key),
-        FontEntry{std::move(typeface), std::move(sk_font), style});
-    return &ins->second;
-}
-
-void SkiaRenderer::drawLine(float x1, float y1, float x2, float y2, Color color, float thickness) {
-    if (!canvas_) return;
-    SkPaint paint;
-    paint.setColor(toSkColor(color));
-    paint.setStrokeWidth(thickness);
-    paint.setStyle(SkPaint::kStroke_Style);
-    canvas_->drawLine(x1, y1, x2, y2, paint);
-}
-
-void SkiaRenderer::fillRoundRect(float x, float y, float w, float h, float rx, float ry, Color color) {
-    if (!canvas_) return;
-    SkPaint paint;
-    paint.setColor(toSkColor(color));
-    paint.setStyle(SkPaint::kFill_Style);
-    canvas_->drawRRect(SkRRect::MakeRectXY(SkRect::MakeXYWH(x, y, w, h), rx, ry), paint);
-}
-
-// Build an SkRRect with per-corner radii. Order in Radii: TL, TR, BR, BL —
-// matches SkRRect::Corner enum.
-static SkRRect makeRRect(float x, float y, float w, float h, const Radii& r) {
-    SkVector radii[4] = {
-        {r.x[0], r.y[0]}, {r.x[1], r.y[1]},
-        {r.x[2], r.y[2]}, {r.x[3], r.y[3]}
-    };
-    SkRRect rr;
-    rr.setRectRadii(SkRect::MakeXYWH(x, y, w, h), radii);
-    return rr;
-}
-
-void SkiaRenderer::fillRoundRectRadii(float x, float y, float w, float h,
-                                      const Radii& r, Color color) {
-    if (!canvas_) return;
-    SkPaint paint;
-    paint.setColor(toSkColor(color));
-    paint.setStyle(SkPaint::kFill_Style);
-    paint.setAntiAlias(true);
-    canvas_->drawRRect(makeRRect(x, y, w, h, r), paint);
-}
-
-void SkiaRenderer::drawRoundRectRadii(float x, float y, float w, float h,
-                                      const Radii& r, float strokeWidth, Color color) {
-    if (!canvas_) return;
-    SkPaint paint;
-    paint.setColor(toSkColor(color));
-    paint.setStyle(SkPaint::kStroke_Style);
-    paint.setStrokeWidth(strokeWidth);
-    paint.setAntiAlias(true);
-    canvas_->drawRRect(makeRRect(x, y, w, h, r), paint);
-}
-
-void SkiaRenderer::setClipRRect(float x, float y, float w, float h, const Radii& r) {
-    if (!canvas_) return;
-    canvas_->clipRRect(makeRRect(x, y, w, h, r), true /*antialias*/);
-}
-
-void SkiaRenderer::drawBoxShadowRadii(float x, float y, float w, float h,
-                                      const Radii& r,
-                                      float offsetX, float offsetY,
-                                      float blur, float spread,
-                                      Color color, bool inset) {
-    if (!canvas_) return;
-    if (r.isZero()) {
-        drawBoxShadow(x, y, w, h, 0, 0, offsetX, offsetY, blur, spread, color, inset);
-        return;
-    }
-    if (inset) {
-        canvas_->save();
-        canvas_->clipRRect(makeRRect(x, y, w, h, r), true);
-
-        float ix = x + offsetX + spread;
-        float iy = y + offsetY + spread;
-        float iw = w - spread * 2;
-        float ih = h - spread * 2;
-        Radii ir = r;
-        for (int i = 0; i < 4; ++i) {
-            ir.x[i] = std::max(0.0f, r.x[i] - spread);
-            ir.y[i] = std::max(0.0f, r.y[i] - spread);
-        }
-
-        float pad = blur * 2 + 100;
-        SkRect outerRect = SkRect::MakeXYWH(x - pad, y - pad, w + pad * 2, h + pad * 2);
-
-        SkPathBuilder pb;
-        pb.addRect(outerRect);
-        pb.addRRect(makeRRect(ix, iy, iw, ih, ir));
-        pb.setFillType(SkPathFillType::kEvenOdd);
-        SkPath path = pb.detach();
-
-        SkPaint paint;
-        paint.setAntiAlias(true);
-        paint.setColor(toSkColor(color));
-        if (blur > 0)
-            paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, blur / 2.0f));
-        canvas_->drawPath(path, paint);
-        canvas_->restore();
-        return;
-    }
-    // Outer shadow: shift, expand by spread, expand corner radii similarly.
-    float sx = x + offsetX - spread;
-    float sy = y + offsetY - spread;
-    float sw = w + spread * 2;
-    float sh = h + spread * 2;
-    Radii sr = r;
-    for (int i = 0; i < 4; ++i) {
-        sr.x[i] = std::max(0.0f, r.x[i] + spread);
-        sr.y[i] = std::max(0.0f, r.y[i] + spread);
-    }
-    SkPaint paint;
-    paint.setAntiAlias(true);
-    paint.setColor(toSkColor(color));
-    if (blur > 0)
-        paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, blur / 2.0f));
-    // Knock the border box out (see drawBoxShadow) so the shadow stays outside
-    // the element and doesn't show through a transparent background.
-    canvas_->save();
-    canvas_->clipRRect(makeRRect(x, y, w, h, r), SkClipOp::kDifference, true);
-    const SkRRect shadow = makeRRect(sx, sy, sw, sh, sr);
-    // A shape the GPU cannot blur analytically goes through the cached
-    // nine-patch instead of a CPU blur per draw (shadow_ninepatch.h).
-    if (!(blur > 0 && shadowNeedsNinePatch(shadow) &&
-          drawBlurredRRectNinePatch(canvas_, shadow, blur / 2.0f, toSkColor(color))))
-        canvas_->drawRRect(shadow, paint);
-    canvas_->restore();
-}
-
-void SkiaRenderer::drawCircle(float cx, float cy, float r,
-                               Color fill, Color stroke, float strokeWidth) {
-    if (!canvas_) return;
-    if (fill.a > 0) {
-        SkPaint paint;
-        paint.setColor(toSkColor(fill));
-        paint.setStyle(SkPaint::kFill_Style);
-        paint.setAntiAlias(true);
-        canvas_->drawCircle(cx, cy, r, paint);
-    }
-    if (stroke.a > 0 && strokeWidth > 0) {
-        SkPaint paint;
-        paint.setColor(toSkColor(stroke));
-        paint.setStyle(SkPaint::kStroke_Style);
-        paint.setStrokeWidth(strokeWidth);
-        paint.setAntiAlias(true);
-        canvas_->drawCircle(cx, cy, r, paint);
-    }
-}
-
-void SkiaRenderer::drawEllipse(float cx, float cy, float rx, float ry,
-                                Color fill, Color stroke, float strokeWidth) {
-    if (!canvas_) return;
-    SkRect oval = SkRect::MakeXYWH(cx - rx, cy - ry, rx * 2, ry * 2);
-    if (fill.a > 0) {
-        SkPaint paint;
-        paint.setColor(toSkColor(fill));
-        paint.setStyle(SkPaint::kFill_Style);
-        paint.setAntiAlias(true);
-        canvas_->drawOval(oval, paint);
-    }
-    if (stroke.a > 0 && strokeWidth > 0) {
-        SkPaint paint;
-        paint.setColor(toSkColor(stroke));
-        paint.setStyle(SkPaint::kStroke_Style);
-        paint.setStrokeWidth(strokeWidth);
-        paint.setAntiAlias(true);
-        canvas_->drawOval(oval, paint);
-    }
-}
-
-void SkiaRenderer::drawPath(std::string_view svgPathData,
-                             Color fill, Color stroke, float strokeWidth) {
-    if (!canvas_ || svgPathData.empty()) return;
-    auto pathOpt = SkParsePath::FromSVGString(std::string(svgPathData).c_str());
-    if (!pathOpt) return;
-    const SkPath& path = *pathOpt;
-    if (fill.a > 0) {
-        SkPaint paint;
-        paint.setColor(toSkColor(fill));
-        paint.setStyle(SkPaint::kFill_Style);
-        paint.setAntiAlias(true);
-        canvas_->drawPath(path, paint);
-    }
-    if (stroke.a > 0 && strokeWidth > 0) {
-        SkPaint paint;
-        paint.setColor(toSkColor(stroke));
-        paint.setStyle(SkPaint::kStroke_Style);
-        paint.setStrokeWidth(strokeWidth);
-        paint.setAntiAlias(true);
-        canvas_->drawPath(path, paint);
-    }
-}
-
-void SkiaRenderer::drawPolygon(std::span<const PointF> points,
-                                Color fill, Color stroke, float strokeWidth) {
-    if (!canvas_ || points.size() < 2) return;
-    SkPathBuilder builder;
-    builder.moveTo(points[0].x, points[0].y);
-    for (size_t i = 1; i < points.size(); i++)
-        builder.lineTo(points[i].x, points[i].y);
-    builder.close();
-    SkPath path = builder.detach();
-    if (fill.a > 0) {
-        SkPaint paint;
-        paint.setColor(toSkColor(fill));
-        paint.setStyle(SkPaint::kFill_Style);
-        paint.setAntiAlias(true);
-        canvas_->drawPath(path, paint);
-    }
-    if (stroke.a > 0 && strokeWidth > 0) {
-        SkPaint paint;
-        paint.setColor(toSkColor(stroke));
-        paint.setStyle(SkPaint::kStroke_Style);
-        paint.setStrokeWidth(strokeWidth);
-        paint.setAntiAlias(true);
-        canvas_->drawPath(path, paint);
-    }
-}
-
-void SkiaRenderer::drawPolyline(std::span<const PointF> points,
-                                 Color stroke, float strokeWidth) {
-    if (!canvas_ || points.size() < 2) return;
-    SkPathBuilder builder;
-    builder.moveTo(points[0].x, points[0].y);
-    for (size_t i = 1; i < points.size(); i++)
-        builder.lineTo(points[i].x, points[i].y);
-    SkPath path = builder.detach();
-    if (stroke.a > 0 && strokeWidth > 0) {
-        SkPaint paint;
-        paint.setColor(toSkColor(stroke));
-        paint.setStyle(SkPaint::kStroke_Style);
-        paint.setStrokeWidth(strokeWidth);
-        paint.setAntiAlias(true);
-        canvas_->drawPath(path, paint);
-    }
-}
-
-void SkiaRenderer::drawBoxShadow(float x, float y, float w, float h,
-                                 float rx, float ry,
-                                 float offsetX, float offsetY,
-                                 float blur, float spread,
-                                 Color color, bool inset) {
-    if (!canvas_) return;
-
-    if (inset) {
-        // Inset shadow: clip to element bounds, then draw a large rect with a
-        // hole cut out (the hole is the element rect shrunk by spread and offset).
-        canvas_->save();
-        SkRect clipRect = SkRect::MakeXYWH(x, y, w, h);
-        if (rx > 0 || ry > 0)
-            canvas_->clipRRect(SkRRect::MakeRectXY(clipRect, rx, ry));
-        else
-            canvas_->clipRect(clipRect);
-
-        // Inner hole: offset inward, shrunk by spread
-        float ix = x + offsetX + spread;
-        float iy = y + offsetY + spread;
-        float iw = w - spread * 2;
-        float ih = h - spread * 2;
-        float irx = std::max(0.0f, rx - spread);
-        float iry = std::max(0.0f, ry - spread);
-
-        // Outer rect (large enough to cover blur extent outside clip)
-        float pad = blur * 2 + 100;
-        SkRect outerRect = SkRect::MakeXYWH(x - pad, y - pad, w + pad * 2, h + pad * 2);
-
-        SkPathBuilder pb;
-        pb.addRect(outerRect);
-        if (irx > 0 || iry > 0)
-            pb.addRRect(SkRRect::MakeRectXY(SkRect::MakeXYWH(ix, iy, iw, ih), irx, iry));
-        else
-            pb.addRect(SkRect::MakeXYWH(ix, iy, iw, ih));
-        pb.setFillType(SkPathFillType::kEvenOdd);
-        SkPath path = pb.detach();
-
-        SkPaint paint;
-        paint.setAntiAlias(true);
-        paint.setColor(toSkColor(color));
-        if (blur > 0)
-            paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, blur / 2.0f));
-        canvas_->drawPath(path, paint);
-        canvas_->restore();
-        return;
-    }
-
-    // Outer shadow
-    float sx = x + offsetX - spread;
-    float sy = y + offsetY - spread;
-    float sw = w + spread * 2;
-    float sh = h + spread * 2;
-
-    SkPaint paint;
-    paint.setAntiAlias(true);
-    paint.setColor(toSkColor(color));
-    if (blur > 0) {
-        paint.setMaskFilter(SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, blur / 2.0f));
-    }
-
-    // Knock the border box out of the shadow: CSS paints an outer box-shadow
-    // only outside the border box, so it never shows through a transparent
-    // element background.
-    canvas_->save();
-    SkRect borderBox = SkRect::MakeXYWH(x, y, w, h);
-    if (rx > 0 || ry > 0)
-        canvas_->clipRRect(SkRRect::MakeRectXY(borderBox, rx, ry), SkClipOp::kDifference, true);
-    else
-        canvas_->clipRect(borderBox, SkClipOp::kDifference, true);
-
-    if (rx > 0 || ry > 0) {
-        const float orx = std::max(0.0f, rx + spread);
-        const float ory = std::max(0.0f, ry + spread);
-        canvas_->drawRRect(SkRRect::MakeRectXY(SkRect::MakeXYWH(sx, sy, sw, sh), orx, ory), paint);
-    } else {
-        canvas_->drawRect(SkRect::MakeXYWH(sx, sy, sw, sh), paint);
-    }
-    canvas_->restore();
-}
-
-void SkiaRenderer::save() {
-    if (canvas_) canvas_->save();
-}
-
-void SkiaRenderer::restore() {
-    // Never below the level a partial raster's damage clip is held at
-    // (enterCanvas): drawing past it would blend over pixels kept as they were.
-    if (canvas_ && canvas_->getSaveCount() > minSaveCount_) canvas_->restore();
-}
-
-void SkiaRenderer::saveLayerAlpha(uint8_t alpha) {
-    if (!canvas_) return;
-    SkPaint paint;
-    paint.setAlphaf(alpha / 255.0f);
-    canvas_->saveLayer(nullptr, &paint);
-}
-
-void SkiaRenderer::translate(float dx, float dy) {
-    if (canvas_) canvas_->translate(dx, dy);
-}
-
-void SkiaRenderer::scale(float sx, float sy) {
-    if (canvas_) canvas_->scale(sx, sy);
-}
-
-void SkiaRenderer::rotate(float degrees) {
-    if (canvas_) canvas_->rotate(degrees);
-}
-
-bool SkiaRenderer::registerCustomFont(const std::string& family, const FontBytes& bytes,
-                                       int weight, bool italic) {
-    auto typeface = makeTypefaceFromBytes(bytes.keep, bytes.data, bytes.size);
-    if (!typeface) return false;
-    customFonts_.push_back({family, weight, italic, typeface});
-    // The same descriptor can now resolve to a different face, so every run
-    // shaped against the old one is stale — and so is every cached SkFont
-    // (runs hold SkFonts derived from fonts_, so they go first).
-    shaper_.clear();
-    fonts_.clear();
-    fallbackCache_.clear();
-    noteFontRegistered();
-    return true;
-}
-
-void SkiaRenderer::saveLayerWithFilter(std::span<const CssFilterParams> filters,
-                                       float x, float y, float w, float h) {
-    if (!canvas_) return;
-    SkPaint paint;
-    auto imgFilter = BuildSkImageFilterChain(filters);
-    paint.setImageFilter(imgFilter);
-    // Expand the layer bounds to the filter's output extent so effects that
-    // paint outside the element box — a drop-shadow offset, a blur's spread —
-    // aren't clipped away. computeFastBounds accounts for offset + blur.
-    SkRect bounds = SkRect::MakeXYWH(x, y, w, h);
-    if (imgFilter) bounds = imgFilter->computeFastBounds(bounds);
-    canvas_->saveLayer(SkCanvas::SaveLayerRec(&bounds, &paint));
-}
-
-void SkiaRenderer::drawBackdropFilter(std::span<const CssFilterParams> filters,
-                                      float x, float y, float w, float h, const Radii& r,
-                                      float opacity) {
-    if (!canvas_) return;
-    DrawSkBackdropFilter(canvas_, filters, makeRRect(x, y, w, h, r), opacity);
-}
-
-void SkiaRenderer::saveLayerWithBlend(BlendMode mode) {
-    if (!canvas_) return;
-    SkPaint paint;
-    paint.setBlendMode(toSkBlendMode(mode));
-    canvas_->saveLayer(nullptr, &paint);
-}
-
-void SkiaRenderer::concat4x4(const float m[16]) {
-    if (!canvas_) return;
-    SkM44 mat(m[0], m[4], m[ 8], m[12],
-              m[1], m[5], m[ 9], m[13],
-              m[2], m[6], m[10], m[14],
-              m[3], m[7], m[11], m[15]);
-    canvas_->concat(mat);
-}
-
-void SkiaRenderer::concat(float a, float b, float c, float d, float e, float f) {
-    if (!canvas_) return;
-    // CSS matrix(a,b,c,d,e,f) maps to SkMatrix:
-    //   [a c e]     SkMatrix uses row-major: [scaleX skewX transX]
-    //   [b d f]                               [skewY scaleY transY]
-    //   [0 0 1]                               [persp0 persp1 persp2]
-    SkMatrix m = SkMatrix::MakeAll(a, c, e,
-                                   b, d, f,
-                                   0, 0, 1);
-    canvas_->concat(m);
-}
-
 void SkiaRenderer::drawImage(const void* data, size_t len, float x, float y, float w, float h,
                              uint64_t imageId) {
     if (!canvas_) return;
-    // Decoding happens once per image id; subsequent frames reuse the SkImage.
     sk_sp<SkImage> image = imageCache_.resolve(imageId, data, len);
     if (!image) return;
     if (recorder_ && imageId != 0) image = gpuImage(imageId, image);
-    // Smoothed (gpuImage's textures carry mips); a texture made without them
-    // (an uncached id) is sampled bilinear.
     const bool mips = !recorder_ || imageId != 0;
     canvas_->drawImageRect(image, SkRect::MakeXYWH(x, y, w, h),
                            imageSamplingOptions(ImageSampling::Smooth, mips));
-}
-
-void SkiaRenderer::drawPixelsRGBA(const uint8_t* rgba, int srcW, int srcH, int stride,
-                                  float x, float y, float w, float h) {
-    if (!canvas_ || !rgba || srcW <= 0 || srcH <= 0) return;
-    size_t rowBytes = static_cast<size_t>(stride);
-    if (stride <= 0) {
-        if (static_cast<size_t>(srcW) > SIZE_MAX / 4) return;
-        rowBytes = static_cast<size_t>(srcW) * 4;
-    }
-
-    SkImageInfo info = SkImageInfo::Make(srcW, srcH, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
-    SkBitmap bmp;
-    if (!bmp.installPixels(info, const_cast<uint8_t*>(rgba), rowBytes)) return;
-    auto image = bmp.asImage();
-    if (!image) return;
-    canvas_->drawImageRect(image, SkRect::MakeXYWH(x, y, w, h),
-                           imageSamplingOptions(ImageSampling::Smooth, /*mipmaps=*/false));
-}
-
-void SkiaRenderer::saveLayerMask(MaskMode mode) {
-    if (!canvas_) return;
-    SkPaint paint;
-    SetMaskLayerPaint(mode, paint);
-    canvas_->saveLayer(nullptr, &paint);
-}
-
-void SkiaRenderer::saveLayerWithSvgFilter(std::span<const SvgFilterPrimitive> prims,
-                                          std::span<const float> data,
-                                          float x, float y, float w, float h) {
-    if (!canvas_) return;
-    // The layer bounds are the filter region: the source graphic is clipped
-    // to it, and the graph crops its output to it.
-    const SkRect region = SkRect::MakeXYWH(x, y, w, h);
-    SkPaint paint;
-    paint.setImageFilter(BuildSvgFilterGraph(prims, data, region));
-    canvas_->saveLayer(SkCanvas::SaveLayerRec(&region, &paint));
 }
 
 void SkiaRenderer::setClip(float x, float y, float w, float h) {
@@ -684,10 +53,7 @@ void SkiaRenderer::setClip(float x, float y, float w, float h) {
     // put there) cuts the same pixels antialiased or not; antialiased, Ganesh
     // merges it with a rounded clip inside it into one rounded element, as a
     // scroll layer's surface has that rounded clip alone (its scroller's clip
-    // is the compositor's). Two elements and one, it treats a solid fill
-    // under the rounded clip otherwise (analytic coverage, or the clip drawn
-    // as the fill's geometry) and the edge comes out a level apart. Off the
-    // grid (under a transform) it stays a hard edge.
+    // is the compositor's). Off the grid (under a transform) it stays hard.
     const SkMatrix& m = canvas_->getTotalMatrix();
     bool onGrid = false;
     if (m.rectStaysRect()) {
@@ -698,21 +64,207 @@ void SkiaRenderer::setClip(float x, float y, float w, float h) {
     canvas_->clipRect(r, onGrid);
 }
 
-void SkiaRenderer::resetClip() {
+void SkiaRenderer::beginFrame(int width, int height) {
+    // Every layer is drawn into a GPU surface of its own (switchSurface) and
+    // the presenter samples those: the frame's own surface is only the canvas
+    // between them and is never read, so it is one pixel rather than a
+    // window-sized bitmap cleared every frame.
+    (void)width;
+    (void)height;
+    if (!surface_) surface_ = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(1, 1));
+
+    canvas_ = surface_ ? surface_->getCanvas() : nullptr;
+    if (canvas_) enterCanvas();
+
+    imageCache_.beginFrame();
+    ++imageFrame_;
+    evictGpuImages(/*all=*/false);
+    inFrame_ = true;
+}
+
+void SkiaRenderer::endFrame() {
+    if (canvas_) canvas_->restore();
+    endRecording();
+    canvas_ = nullptr;
+    inFrame_ = false;
+
+    if (!touched_.empty()) {
+        SkiaGpu::Lock lock = gpu_->lock();
+        std::vector<SkSurface*> surfaces;
+        surfaces.reserve(touched_.size());
+        for (auto& s : touched_) surfaces.push_back(s.get());
+        gpu_->finish(surfaces);
+        touched_.clear();
+    }
+    auto callbacks = std::move(afterSubmit_);
+    afterSubmit_.clear();
+    for (auto& fn : callbacks) fn();
+}
+
+void SkiaRenderer::afterSubmit(std::function<void()> fn) {
+    afterSubmit_.push_back(std::move(fn));
+}
+
+sk_sp<SkSurface> SkiaRenderer::switchSurface(sk_sp<SkSurface> newSurface, const SkIRect* damage,
+                                             SkIPoint origin) {
+    if (canvas_) canvas_->restore();
+    endRecording();
+
+    auto prev = std::move(surface_);
+    surface_ = std::move(newSurface);
+    canvas_ = nullptr;
+    if (surface_ && surface_->recordingContext()) {
+        GrSurfaceCharacterization characterization;
+        bool characterized = false;
+        {
+            SkiaGpu::Lock lock = gpu_->lock();
+            characterized = surface_->characterize(&characterization);
+        }
+        if (characterized) {
+            recorder_ = std::make_unique<GrDeferredDisplayListRecorder>(characterization);
+            canvas_ = recorder_->getCanvas();
+        }
+        if (!canvas_) LOG_ERROR("SkiaRenderer: cannot record for a GPU surface; its layer stays blank");
+        if (inFrame_ && std::find(touched_.begin(), touched_.end(), surface_) == touched_.end())
+            touched_.push_back(surface_);
+    } else if (surface_) {
+        canvas_ = surface_->getCanvas();
+    }
+    if (canvas_) enterCanvas(damage, origin);
+
+    return prev;
+}
+
+void SkiaRenderer::endRecording() {
+    if (!recorder_) return;
+    sk_sp<GrDeferredDisplayList> ddl = recorder_->detach();
+    SkiaGpu::Lock lock = gpu_->lock();
+    recorder_.reset();
+    if (ddl && !skgpu::ganesh::DrawDDL(surface_.get(), ddl))
+        LOG_ERROR("SkiaRenderer: a recorded layer does not match its surface");
+    ddl.reset();
+    if (!inFrame_) gpu_->finish(surface_.get());
+}
+
+sk_sp<SkImage> SkiaRenderer::gpuImage(uint64_t id, const sk_sp<SkImage>& source) {
+    auto it = gpuImages_.find(id);
+    if (it != gpuImages_.end() && it->second.source == source) {
+        it->second.lastFrame = imageFrame_;
+        return it->second.texture;
+    }
+    SkiaGpu::Lock lock = gpu_->lock();
+    sk_sp<SkImage> texture = SkImages::TextureFromImage(gpu_->context(), source, skgpu::Mipmapped::kYes,
+                                                        skgpu::Budgeted::kYes);
+    if (!texture) return source;
+    gpuImages_[id] = GpuImage{source, texture, imageFrame_};
+    return texture;
+}
+
+void SkiaRenderer::drawSharedPixels(const SharedPixels& px, float sx, float sy, float sw, float sh,
+                                    float x, float y, float w, float h, ImageSampling sampling) {
+    if (!canvas_ || !px.rgba || px.id == 0) return;
+    SharedImage& e = sharedImages_[px.id];
+    if (e.rgba != px.rgba || !e.raster) {
+        e = SharedImage{};
+        e.raster = makeSharedPixelsImage(px);
+        e.rgba = px.rgba;
+    }
+    e.lastFrame = imageFrame_;
+    if (!e.raster) return;
+    sk_sp<SkImage> image = e.raster;
+    const bool wantMips = sampling == ImageSampling::Smooth;
+    if (recorder_) {
+        if (!e.texture && !e.upload) {
+            if ((e.upload = gpu_->findUpload(px.id, /*claim=*/true)) && e.upload->ensureSubmitted()) {
+                SkiaGpu::Lock lock = gpu_->lock();
+                if (sk_sp<SkImage> tex = e.upload->image(*gpu_)) {
+                    e.texture = std::move(tex);
+                    e.mipmapped = true;
+                }
+            }
+        }
+        if (!e.texture || (wantMips && !e.mipmapped)) {
+            SkiaGpu::Lock lock = gpu_->lock();
+            sk_sp<SkImage> tex = SkImages::TextureFromImage(
+                gpu_->context(), e.raster, wantMips ? skgpu::Mipmapped::kYes : skgpu::Mipmapped::kNo,
+                skgpu::Budgeted::kYes);
+            if (tex) {
+                e.texture = std::move(tex);
+                e.mipmapped = wantMips;
+            }
+        }
+        if (e.texture) image = e.texture;
+    }
+    drawSharedPixelsImage(canvas_, image, sx, sy, sw, sh, x, y, w, h, sampling,
+                          /*mipmaps=*/wantMips && (!recorder_ || e.mipmapped));
+}
+
+void SkiaRenderer::evictGpuImages(bool all) {
+    constexpr uint64_t kEvictAfterFrames = 60;
+    if (gpuImages_.empty() && sharedImages_.empty()) return;
+    SkiaGpu::Lock lock = gpu_->lock();
+    for (auto it = gpuImages_.begin(); it != gpuImages_.end();) {
+        if (all || it->second.lastFrame + kEvictAfterFrames < imageFrame_) it = gpuImages_.erase(it);
+        else ++it;
+    }
+    for (auto it = sharedImages_.begin(); it != sharedImages_.end();) {
+        if (all || it->second.lastFrame + kEvictAfterFrames < imageFrame_) it = sharedImages_.erase(it);
+        else ++it;
+    }
+}
+
+void SkiaRenderer::putSurfaceRect(const sk_sp<SkSurface>& src, SkIPoint srcOrigin, const sk_sp<SkSurface>& dst,
+                                  const SkIRect& rect) {
+    if (!src || !dst) return;
+    if (surface_ == src) {
+        if (canvas_) canvas_->restore();
+        endRecording();
+        canvas_ = nullptr;
+        surface_ = nullptr;
+    }
+    SkiaGpu::Lock lock = gpu_->lock();
+    sk_sp<SkImage> picture = src->makeImageSnapshot();
+    SkCanvas* c = dst->getCanvas();
+    if (!picture || !c) return;
+    c->restoreToCount(1);
+    c->save();
+    c->resetMatrix();
+    c->clipIRect(rect);
+    SkPaint put;
+    put.setBlendMode(SkBlendMode::kSrc);
+    c->drawImage(picture, static_cast<float>(srcOrigin.fX), static_cast<float>(srcOrigin.fY), SkSamplingOptions(),
+                 &put);
+    c->restore();
+    if (inFrame_ && std::find(touched_.begin(), touched_.end(), dst) == touched_.end())
+        touched_.push_back(dst);
+}
+
+void SkiaRenderer::enterCanvas(const SkIRect* damage, SkIPoint origin) {
     if (!canvas_) return;
-    if (canvas_->getSaveCount() > minSaveCount_) canvas_->restore();
+    canvas_->restoreToCount(1);
+    canvas_->resetMatrix();
+    if (origin.fX || origin.fY)
+        canvas_->translate(static_cast<float>(-origin.fX), static_cast<float>(-origin.fY));
+    minSaveCount_ = 1;
+    // Clear the whole surface before any clip: a scissored clear on
+    // Ganesh-Vulkan left stale blocks in place on partial passes.
+    canvas_->clear(SK_ColorTRANSPARENT);
+    if (damage) {
+        canvas_->save();
+        canvas_->clipIRect(*damage);
+        minSaveCount_ = 2;
+    }
+    if (deviceScale_ != 1.0f) canvas_->scale(deviceScale_, deviceScale_);
     canvas_->save();
 }
 
-void SkiaRenderer::setClipPolygon(std::span<const render::PointF> points) {
-    if (!canvas_ || points.empty()) return;
-    SkPathBuilder pb;
-    pb.moveTo(points[0].x, points[0].y);
-    for (size_t i = 1; i < points.size(); ++i) {
-        pb.lineTo(points[i].x, points[i].y);
-    }
-    pb.close();
-    canvas_->clipPath(pb.detach(), SkClipOp::kIntersect, /*doAntiAlias=*/true);
+SkiaRenderer::LayerSurface SkiaRenderer::createLayerSurface(int width, int height) {
+    return gpu_->makeSurface(width, height);
+}
+
+void SkiaRenderer::fitLayerSurface(LayerSurface& surf, int width, int height) {
+    if (surf.surface && surf.surface->width() == width && surf.surface->height() == height) return;
+    surf = createLayerSurface(width, height);
 }
 
 } // namespace bro::render

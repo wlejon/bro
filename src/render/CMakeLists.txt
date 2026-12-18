@@ -38,11 +38,10 @@ endforeach()
 find_package(Vulkan REQUIRED)
 
 add_library(bro_render STATIC
+    skia_canvas_renderer.cpp
     skia_backend.cpp
-    skia_backend_surfaces.cpp
     shared_pixels_image.cpp
     skia_paint_helpers.cpp
-    skia_backend_gradient.cpp
     shadow_ninepatch.cpp
     skia_gpu.cpp
     skia_gpu_upload.cpp
