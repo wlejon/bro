@@ -30,7 +30,7 @@ float angleAbout(Vec3 a, Vec3 b, Vec3 axis) {
 
 }  // namespace
 
-void CreatureRig::solveLeg(int leg) {
+void CreatureRig::solveLeg(int leg, float dt) {
     const LegDef& L = def_.legs[leg];
     const auto& B = L.bones;
     const size_t n = B.size();
@@ -60,16 +60,24 @@ void CreatureRig::solveLeg(int leg) {
     f.stretch = over - L.slide;  // (less than 0: slack)
     if (over > 0.0f) {
         // Past its reach: the body is let down for it next step, and its root slides toward it now.
-        // (Running, a foot at the end of its stance, about to lift, does not pull its body down
-        // to it: legs only push, and it is gone a moment later. Its last 15% or 25 ms, whichever
-        // is longer: a short stance's 15% is too little time for the dip to keep out of.)
+        // (A foot at the end of its stance, about to lift, does not pull its body down to it:
+        // legs only push, and it is gone a moment later; nor one just set down. Its last 15% or
+        // 25 ms, whichever is longer: a short stance's 15% is too little time for the dip to keep
+        // out of. Walking as running: a walking foot's pull let go the moment it lifted, its
+        // body's let-down sprang back, a jolt of 2 g twice a stride.)
         const float endFrom = 1.0f - std::max(0.15f, f.stanceDur > 0.0f ? 0.025f / f.stanceDur : 0.15f);
-        const float leaving = smooth(2.0f, 3.0f, speed_) * std::max(smooth(endFrom, 1.0f, f.stanceU), smooth(0.12f, 0.0f, f.stanceU) * (f.stanceU > 0.0f ? 1.0f : 0.0f));
+        const float leaving = std::max(smooth(endFrom, 1.0f, f.stanceU), smooth(0.12f, 0.0f, f.stanceU) * (f.stanceU > 0.0f ? 1.0f : 0.0f));
         if (!f.lifted) reachShort_ = std::max(reachShort_, over * f.grounded * (1.0f - leaving));
-        const float slide = std::min(L.slide, over);
-        hip = hip + dir * slide;
+    }
+    // (Its root slides as far as it is stretched past reach, at once; it slides back over a tenth
+    // of a second, not the moment the foot lifts: given back all at once, a walking horse's
+    // withers dropped 2 mm in a frame as each fore lifted, a notch twice a stride.)
+    const float want = over > 0.0f ? std::min(L.slide, over) : 0.0f;
+    f.slid = want >= f.slid || dt <= 0.0f ? want : f.slid + (want - f.slid) * std::min(1.0f, dt / 0.1f);
+    if (f.slid > 0.0f) {
+        hip = hip + dir * f.slid;
         at_[B[0]] = hip;
-        d0 -= slide;
+        d0 -= f.slid;
     }
     // (The last of its reach comes softly: near straight, the knee's place
     // swings far for a little more reach, so the reach eases toward full

@@ -85,7 +85,7 @@ void CreatureRig::place(float x, float z, float yaw) {
         f.at = under(static_cast<int>(l), 0.0f, 0.0f);
         f.from = f.at;
         f.lifted = f.forced = f.hold = false;
-        f.lift = f.fold = f.stretch = 0.0f;
+        f.lift = f.fold = f.stretch = f.slid = 0.0f;
     }
     pitch_ = groundRoll_ = lean_ = bank_ = 0.0f;
     phaseSet_ = -1;
@@ -206,7 +206,7 @@ void CreatureRig::step(float dt, const Vec3* eye) {
     layerLocals();
     forward(false, 0.0f);
     reachShort_ = 0.0f;
-    for (size_t l = 0; l < def_.legs.size(); ++l) solveLeg(static_cast<int>(l));
+    for (size_t l = 0; l < def_.legs.size(); ++l) solveLeg(static_cast<int>(l), dt);
     forward(true, dt);
     composePalette();
     node_.setPosition(nodeAt_);

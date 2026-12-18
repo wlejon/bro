@@ -55,6 +55,7 @@ public:
         float grounded = 1.0f, groundedTo = 1.0f;   // 1: set on the ground; 0: posed
         float raise = 0.0f;   // m the app holds it up by
         float stretch = 0.0f; // m past its leg's reach, as last solved
+        float slid = 0.0f;    // m its leg's root has slid toward it (taken at once, given back over ~0.1 s)
         float stanceU = 0.0f; // how far through its stance its gait has it, 0..1 (0 out of turn or stopped)
         float downFor = 0.0f; // s it has stood since it was last set down
         float stanceDur = 0.0f; // s its gait has it stand (0 stopped)
@@ -153,7 +154,7 @@ private:
     float twitchAt(const TwitchDef& t) const;
 
     // creature_legs.cpp
-    void solveLeg(int leg);
+    void solveLeg(int leg, float dt);
 
     // creature_rig.cpp
     void forward(bool legsPinned, float dt);
@@ -176,7 +177,7 @@ private:
     float planeH_ = 0, planeF_ = 0, planeL_ = 0;  // the ground's plane under it: height, rise forward and to its left
     std::vector<float> footDrop_;                 // per leg, m below that plane a foot may be set down
     float standH_ = 0;                            // m its legs stand, hip over foot, on the mean
-    float reachShort_ = 0, dipped_ = 0, dipV_ = 0, hurry_ = 0;   // how far its standing feet were past reach; how far it is let down
+    float reachShort_ = 0, dipped_ = 0, dipV_ = 0, dipPull_ = 0, hurry_ = 0;   // how far its standing feet were past reach; how far it is let down
     bool wasStill_ = true;
     Drive lastDrive_ = Drive::Walk;
     float round_ = 0, gaitK_ = 0, t_ = 0;

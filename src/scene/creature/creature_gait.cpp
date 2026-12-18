@@ -52,7 +52,7 @@ void CreatureRig::move(float dt) {
             Foot& f = feet_[l];
             f.at = f.from = under(static_cast<int>(l), 0.0f, 0.0f);
             f.lifted = f.forced = f.hold = false;
-            f.lift = f.stretch = 0.0f;
+            f.lift = f.stretch = f.slid = 0.0f;
             footfalls_.push_back({static_cast<int>(l), 1, f.at, speed_});
         }
         lastDrive_ = Drive::Walk;
@@ -108,9 +108,11 @@ void CreatureRig::stepFeet(float dt) {
     float rate = speed_ > 0.08f ? std::max(0.5f, speed_ / len)
                : (astray > 0.08f * a.stride[0] || anyLifted) ? std::max(0.6f, stillRate) : 0.0f;
     // A standing foot past reach (left behind as it slowed, or turned from): step sooner.
-    // (Running, eased into and out of, so its cycle never lurches and its body's rise and fall
-    // with it; walking, at once, as a foot left behind must be.)
-    hurry_ += ((reachShort_ > 0.01f ? 1.0f : 0.0f) - hurry_) * mix(1.0f, std::min(1.0f, 25.0f * dt), smooth(1.2f, 2.0f, speed_));
+    // (Eased into and out of, so its cycle never lurches and its body's rise and fall and its
+    // pitch with it: walking, over an eighth of a second, soon enough for a foot left behind.
+    // Taken at once walking, a walk's feet a little short at the ends of their stances threw
+    // its cycle between 0.75 and 1.6 a second in pulses, its trunk tipping and snapping back.)
+    hurry_ += ((reachShort_ > 0.01f ? 1.0f : 0.0f) - hurry_) * std::min(1.0f, mix(8.0f, 25.0f, smooth(1.2f, 2.0f, speed_)) * dt);
     rate = std::max(rate, mix(rate, 1.6f, hurry_));
     // Running past its gait's own speed, its stride lengthens and its stances shorten, as
     // the root of how much longer its stride is: each foot stands a little further than it
@@ -248,9 +250,13 @@ void CreatureRig::stepFeet(float dt) {
         const bool running = duty < 0.6f;
         f.downFor = f.lifted ? 0.0f : f.downFor + dt;
         const bool stood = running && rate > 0.5f && f.downFor > 1.25f * duty / rate;
-        const bool far = stood || f.stretch > (running ? 0.03f : 0.06f);
+        // (Walking, one its body has let down for, past its reach by more than half as much as it
+        // may let down if it stood up, steps: slowing, its cycle slowed with it, and a hind stood
+        // on till 67 cm behind its place, the horse crouched 12 cm over it, braced, not standing.)
+        const bool strayed = !running && f.stretch + dipped_ > 0.5f * def_.dip;
+        const bool far = stood || strayed || f.stretch > (running ? 0.03f : 0.06f);
         const bool room = (2 * (up + 1) <= legsN && (legsN > 2 || up == 0)) || (far && up + 1 < legsN);
-        if (!f.lifted && !f.forced && (!f.hold || far) && (f.stretch > 0.03f || stood) && f.grounded > 0.5f && room) {
+        if (!f.lifted && !f.forced && (!f.hold || far) && (f.stretch > 0.03f || stood || strayed) && f.grounded > 0.5f && room) {
             f.forced = true;
             f.hold = false;
             f.lifted = true;
@@ -333,8 +339,11 @@ float CreatureRig::gaitBob(const GaitDef& g, float duty, float rate, float at, f
     // (Each end of it vaults over its own legs: its hips highest as a hind stands straight under
     // them, mid-stance, its withers as a fore does, a quarter cycle apart walking, so its trunk
     // rocks nose to tail as it goes, its head nodding against it, rather than gliding level.
-    // Each end's rise is an arc over whichever of its feet is down, its highest the higher's,
-    // `bob` up and down from its middle; its body rides their mean, pitched by their difference.)
+    // Each end's rise is an arc over whichever of its feet is down; of that, only when it is
+    // highest is kept, its wave twice a stride, a cosine `bob` up and down through it, smooth
+    // through every footfall: the arcs themselves, however blended where two feet stand, made
+    // its trough a point, a jolt of 3 g twice a stride. Its body rides their mean, pitched by
+    // their difference.)
     if (run < 1.0f && g.phases.size() >= feet_.size() && feet_.size() >= 2) {
         const float mid = trunkMiddle().z, d = std::clamp(duty, 0.05f, 0.98f);
         float lo = 1e9f, hi = -1e9f;
@@ -342,33 +351,29 @@ float CreatureRig::gaitBob(const GaitDef& g, float duty, float rate, float at, f
             const float z = def_.bones[def_.legs[l].bones.back()].rest.z;
             lo = std::min(lo, z); hi = std::max(hi, z);
         }
-        // (On two legs, one end: both its feet under its hips. Where two of an end's feet are down it
-        // rides mostly on the one nearer the middle of its stance, each weighed by its arc's fourth
-        // power, so its rise turns smoothly as one hands its weight to the next: the higher of the
-        // two arcs alone turned on a corner there, a notch twice a stride.)
+        // (On two legs, one end: both its feet under its hips.)
         const bool ends = feet_.size() > 2 && hi - lo > 1e-3f;
         auto end = [&](float u, bool fore) {
-            float hw = 0.0f, ww = 0.0f;
+            float h = 0.0f;
             for (size_t l = 0; l < feet_.size(); ++l) {
                 if (ends && (def_.bones[def_.legs[l].bones.back()].rest.z > mid) != fore) continue;
                 const float w = u + g.phases[l] - std::floor(u + g.phases[l]);
-                if (w < d) {
-                    const float s = 2.0f * w / d - 1.0f, a = 1.0f - s * s, a2 = a * a, wt = a2 * a2 + 1e-6f;
-                    hw += a * wt; ww += wt;
-                }
+                if (w < d) { const float s = 2.0f * w / d - 1.0f; h = std::max(h, 1.0f - s * s); }
             }
-            return ww > 0.0f ? hw / ww : 0.0f;
+            return h;
         };
         constexpr int M = 48;
-        float lo2[2] = {1e9f, 1e9f}, hi2[2] = {-1e9f, -1e9f};
-        for (int i = 0; i < M; ++i)
+        float cs[2] = {0, 0}, sn[2] = {0, 0};
+        for (int i = 0; i < M; ++i) {
+            const float u = static_cast<float>(i) / M;
             for (int e = 0; e < 2; ++e) {
-                const float h = end(static_cast<float>(i) / M, e == 1);
-                lo2[e] = std::min(lo2[e], h); hi2[e] = std::max(hi2[e], h);
+                const float h = end(u, e == 1);
+                cs[e] += h * std::cos(4.0f * kPi * u); sn[e] += h * std::sin(4.0f * kPi * u);
             }
+        }
         auto norm = [&](int e) {
-            const float span = hi2[e] - lo2[e];
-            return span < 1e-4f ? 0.0f : g.bob * (2.0f * (end(cyc, e == 1) - lo2[e]) / span - 1.0f);
+            if (cs[e] * cs[e] + sn[e] * sn[e] < 1e-8f) return 0.0f;
+            return g.bob * std::cos(4.0f * kPi * cyc - std::atan2(sn[e], cs[e]));
         };
         const float hind = norm(0), fore = ends ? norm(1) : hind;
         walk = 0.5f * (hind + fore);
@@ -521,7 +526,9 @@ void CreatureRig::fitBody(float dt) {
         const Foot& f = feet_[l];
         if (f.lifted || f.grounded < 0.5f || lastDrive_ != Drive::Walk) continue;
         float& need = rz > 0.0f ? needF : needH;
-        need = std::max(need, f.stretch);
+        // (A foot about to lift has less and less say over the last fifth of its stance: dropped
+        // out the moment it lifted, a stretched hind jolted its trunk's pitch, 4 g at its withers.)
+        need = std::max(need, f.stretch * (f.stanceU > 0.0f ? 1.0f - smooth(0.8f, 1.0f, f.stanceU) : 1.0f));
     }
     if (nF > 0 && nH > 0) {
         const float span = std::max(0.1f, zF / nF - zH / nH), eF = std::max(0.0f, needF), eH = std::max(0.0f, needH);
@@ -543,11 +550,14 @@ void CreatureRig::fitBody(float dt) {
     const float dipTo = !standing ? dipped_
                       : reachShort_ > 0.0f ? std::min(def_.dip, dipped_ + reachShort_) : std::max(0.0f, dipped_ - upRate / 10.0f);
     // (Sprung, critically damped, so a foot lifting, which changes where it is let down to,
-    // changes how fast it goes there smoothly, never all at once.)
+    // changes how fast it goes there smoothly, never all at once; and what pulls it, eased over
+    // some 30 ms, so a foot's pull coming or going never jolts it: taken as it was, each
+    // change of it was a jump in the body's acceleration, 1.5 g in a walk.)
     if (dt > 0.0f) {
         // (In the air it coasts as it was going: nothing pushes it, so nothing slows its fall.)
         constexpr float w = 20.0f;
-        if (standing) dipV_ += (w * w * (dipTo - dipped_) - 2.0f * w * dipV_) * dt;
+        dipPull_ += ((dipTo - dipped_) - dipPull_) * std::min(1.0f, 30.0f * dt);
+        if (standing) dipV_ += (w * w * dipPull_ - 2.0f * w * dipV_) * dt;
         dipped_ = std::clamp(dipped_ + dipV_ * dt, 0.0f, def_.dip);
         if (dipped_ <= 0.0f && dipV_ < 0.0f) dipV_ = 0.0f;
     } else {
