@@ -342,16 +342,22 @@ float CreatureRig::gaitBob(const GaitDef& g, float duty, float rate, float at, f
             const float z = def_.bones[def_.legs[l].bones.back()].rest.z;
             lo = std::min(lo, z); hi = std::max(hi, z);
         }
-        // (On two legs, one end: both its feet under its hips.)
+        // (On two legs, one end: both its feet under its hips. Where two of an end's feet are down it
+        // rides mostly on the one nearer the middle of its stance, each weighed by its arc's fourth
+        // power, so its rise turns smoothly as one hands its weight to the next: the higher of the
+        // two arcs alone turned on a corner there, a notch twice a stride.)
         const bool ends = feet_.size() > 2 && hi - lo > 1e-3f;
         auto end = [&](float u, bool fore) {
-            float h = 0.0f;
+            float hw = 0.0f, ww = 0.0f;
             for (size_t l = 0; l < feet_.size(); ++l) {
                 if (ends && (def_.bones[def_.legs[l].bones.back()].rest.z > mid) != fore) continue;
                 const float w = u + g.phases[l] - std::floor(u + g.phases[l]);
-                if (w < d) { const float s = 2.0f * w / d - 1.0f; h = std::max(h, 1.0f - s * s); }
+                if (w < d) {
+                    const float s = 2.0f * w / d - 1.0f, a = 1.0f - s * s, a2 = a * a, wt = a2 * a2 + 1e-6f;
+                    hw += a * wt; ww += wt;
+                }
             }
-            return h;
+            return ww > 0.0f ? hw / ww : 0.0f;
         };
         constexpr int M = 48;
         float lo2[2] = {1e9f, 1e9f}, hi2[2] = {-1e9f, -1e9f};
