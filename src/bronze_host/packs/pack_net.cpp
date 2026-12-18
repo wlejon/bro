@@ -14,9 +14,16 @@
 #include <mutex>
 #include <unordered_map>
 
+extern "C" void bro_net_sync_main();
+
 namespace bro::bronze_host {
 
 namespace {
+
+void installNetSyncModule() {
+    bronze::embed::runEntry(bro_net_sync_main);
+    adoptGlobalProperty("__bro_net_sync");
+}
 
 struct EngineNetServices {
     std::unique_ptr<net::NetService> net;

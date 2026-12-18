@@ -262,12 +262,6 @@ set(BRO_BRONZE_HOST_SOURCES
 )
 
 add_library(bro_bronze_host STATIC ${BRO_BRONZE_HOST_SOURCES})
-if("net" IN_LIST BRO_ENABLED_PACKS)
-    target_compile_definitions(bro_bronze_host PRIVATE BRO_PACK_NET_ENABLED=1)
-endif()
-if("vision" IN_LIST BRO_ENABLED_PACKS)
-    target_compile_definitions(bro_bronze_host PRIVATE BRO_PACK_VISION_ENABLED=1)
-endif()
 target_include_directories(bro_bronze_host PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/..
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -386,6 +380,105 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 bro_pch(bro_bronze_host <embed/embed_bind.h>)
 
+# --- bro's own JavaScript, compiled by bronze at build time: bro_bronze_js ---
+# Defined before packs/packs.cmake so static pack targets (bro_ext_net,
+# bro_ext_vision) can link their per-pack compiled JS archives directly.
+if(NOT BRASS_HOST_BACKEND)
+    message(STATUS "bro: bronze_host built with no-op JS entries (brass has no code generator for this target)")
+    add_library(bro_bronze_js STATIC js_entry_stubs.cpp)
+    if("net" IN_LIST BRO_ENABLED_PACKS)
+        add_library(bro_bronze_js_net STATIC packs/js_entry_stubs_net.cpp)
+    endif()
+    if("vision" IN_LIST BRO_ENABLED_PACKS)
+        add_library(bro_bronze_js_vision STATIC packs/js_entry_stubs_vision.cpp)
+    endif()
+else()
+    set(BRO_JS_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    file(MAKE_DIRECTORY "${BRO_JS_GEN_DIR}")
+    set(BRO_JS_MODULE_GLOBALS "${CMAKE_CURRENT_SOURCE_DIR}/js/module.globals")
+    set(BRO_COMPILED_JS_OBJECTS "")
+
+    # bro_compile_js(<name> <entry_symbol> [out_var]):
+    # js/<name>.js -> generated/<name>.o, entered through <entry_symbol>.
+    set(BRO_JS_HARVEST_DIR "" CACHE PATH "Optional directory to harvest .tfb profiles from bro_bronze_js")
+    set(BRO_JS_PROFILE_DIR "" CACHE PATH "Optional directory of <module>.tfb harvest profiles for bro_bronze_js")
+    set(_bro_effective_profile_dir "${BRO_JS_PROFILE_DIR}")
+    if(NOT BRO_JS_HARVEST_DIR AND NOT _bro_effective_profile_dir AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/js/profiles")
+        file(GLOB _bro_checked_in_tfbs "${CMAKE_CURRENT_SOURCE_DIR}/js/profiles/*.tfb")
+        if(_bro_checked_in_tfbs)
+            set(_bro_effective_profile_dir "${CMAKE_CURRENT_SOURCE_DIR}/js/profiles")
+            message(STATUS "bro: using checked-in PGO profiles for bro_bronze_js from ${_bro_effective_profile_dir}")
+        endif()
+    endif()
+    if(BRO_JS_HARVEST_DIR)
+        file(MAKE_DIRECTORY "${BRO_JS_HARVEST_DIR}")
+    endif()
+    function(bro_compile_js JS_FILE ENTRY_SYMBOL)
+        if(ARGC GREATER 2)
+            set(_out_var "${ARGV2}")
+        else()
+            set(_out_var "BRO_COMPILED_JS_OBJECTS")
+        endif()
+        set(INPUT  "${CMAKE_CURRENT_SOURCE_DIR}/js/${JS_FILE}.js")
+        set(OUTPUT "${BRO_JS_GEN_DIR}/${JS_FILE}.o")
+        set(EXTRA_ARGS "")
+        set(EXTRA_DEPS "")
+        if(BRO_JS_HARVEST_DIR)
+            list(APPEND EXTRA_ARGS --harvest-out "${BRO_JS_HARVEST_DIR}/${JS_FILE}.tfb")
+        elseif(_bro_effective_profile_dir AND EXISTS "${_bro_effective_profile_dir}/${JS_FILE}.tfb")
+            list(APPEND EXTRA_ARGS --feedback-in "${_bro_effective_profile_dir}/${JS_FILE}.tfb")
+            list(APPEND EXTRA_DEPS "${_bro_effective_profile_dir}/${JS_FILE}.tfb")
+        endif()
+        add_custom_command(
+            OUTPUT  "${OUTPUT}"
+            COMMAND $<TARGET_FILE:bronze> build "${INPUT}" --emit-obj
+                    --host-globals "${BRO_JS_MODULE_GLOBALS}"
+                    ${EXTRA_ARGS}
+                    --entry-symbol=${ENTRY_SYMBOL} -o "${OUTPUT}"
+            DEPENDS bronze "${INPUT}" "${BRO_JS_MODULE_GLOBALS}" ${EXTRA_DEPS}
+            COMMENT "bronze compile js/${JS_FILE}.js -> ${JS_FILE}.o (${ENTRY_SYMBOL})"
+            VERBATIM
+        )
+        set_source_files_properties("${OUTPUT}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+        list(APPEND ${_out_var} "${OUTPUT}")
+        set(${_out_var} "${${_out_var}}" PARENT_SCOPE)
+    endfunction()
+
+    bro_compile_js(observers  bro_observers_main)
+    bro_compile_js(cssom      bro_cssom_main)
+    bro_compile_js(attr       bro_attr_main)
+    bro_compile_js(geometry   bro_geometry_main)
+    bro_compile_js(geometry_svg bro_geometry_svg_main)
+    bro_compile_js(intl_locale bro_intl_locale_main)
+    bro_compile_js(interface_tags bro_interface_tags_main)
+    bro_compile_js(events     bro_events_main)
+    bro_compile_js(clipboard  bro_clipboard_main)
+    bro_compile_js(notification bro_notification_main)
+    bro_compile_js(image_gpu  bro_image_gpu_main)
+    bro_compile_js(scene_impostor bro_scene_impostor_main)
+
+    add_library(bro_bronze_js STATIC ${BRO_COMPILED_JS_OBJECTS})
+    # Nothing in it is C++; the archiver still has to be told which one to be.
+    set_target_properties(bro_bronze_js PROPERTIES LINKER_LANGUAGE CXX)
+    target_link_libraries(bro_bronze_js INTERFACE bronze::runtime_shared)
+
+    if("net" IN_LIST BRO_ENABLED_PACKS)
+        set(BRO_NET_JS_OBJECTS "")
+        bro_compile_js(net_sync bro_net_sync_main BRO_NET_JS_OBJECTS)
+        add_library(bro_bronze_js_net STATIC ${BRO_NET_JS_OBJECTS})
+        set_target_properties(bro_bronze_js_net PROPERTIES LINKER_LANGUAGE CXX)
+        target_link_libraries(bro_bronze_js_net INTERFACE bronze::runtime_shared)
+    endif()
+    if("vision" IN_LIST BRO_ENABLED_PACKS)
+        set(BRO_VISION_JS_OBJECTS "")
+        bro_compile_js(vision_wildlife        bro_vision_wildlife_main        BRO_VISION_JS_OBJECTS)
+        bro_compile_js(vision_wildlife_bursts bro_vision_wildlife_bursts_main BRO_VISION_JS_OBJECTS)
+        add_library(bro_bronze_js_vision STATIC ${BRO_VISION_JS_OBJECTS})
+        set_target_properties(bro_bronze_js_vision PROPERTIES LINKER_LANGUAGE CXX)
+        target_link_libraries(bro_bronze_js_vision INTERFACE bronze::runtime_shared)
+    endif()
+endif()
+
 # In static pack mode (Windows, or embedders linking bro_bronze_host directly),
 # build the enabled bro_ext_<pack> targets as STATIC libraries and link them
 # into bro_bronze_host here. In shared pack mode (Linux/macOS shared libbro),
@@ -429,103 +522,6 @@ if(BRO_BUILD_TESTS)
     target_link_libraries(bro_bind_test PRIVATE bronze::runtime_shared)
     target_compile_features(bro_bind_test PRIVATE cxx_std_20)
     add_test(NAME bro_bind_test COMMAND bro_bind_test)
-endif()
-
-# --- bro's own JavaScript, compiled by bronze at build time: bro_bronze_js ---
-# Each js/<name>.js is compiled to an object with its own entry symbol, the
-# way brokit ships its polyfills (../brokit/src/api/CMakeLists.txt);
-# host_js_modules.cpp enters each one through bronze::embed::runEntry while
-# the host globals are installed. The objects make up bro_bronze_js, a
-# static library every executable links AFTER bro_bronze_host, so the
-# library itself never waits on the bronze compiler.
-#
-# THE HOST-GLOBALS MANIFEST is js/module.globals, a checked-in list of the
-# bare identifiers these modules are allowed to read (globalThis, console,
-# and the host objects C++ registers for them). It is NOT the app manifest:
-# an app compiles against the registry of the binary that runs it
-# (registeredHostGlobals), and no such list exists while that binary is being
-# built. So bro's modules read everything
-# else off `globalThis` at the point of use, and the manifest stays tiny.
-#
-# On a target brass has no code generator for (BRASS_HOST_BACKEND is OFF,
-# decided in brass's CMakeLists; ON for x86_64 and AArch64) there are no
-# compiled objects to link, and the native no-op entry points stand in.
-if(NOT BRASS_HOST_BACKEND)
-    message(STATUS "bro: bronze_host built with no-op JS entries (brass has no code generator for this target)")
-    add_library(bro_bronze_js STATIC js_entry_stubs.cpp)
-else()
-    set(BRO_JS_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
-    file(MAKE_DIRECTORY "${BRO_JS_GEN_DIR}")
-    set(BRO_JS_MODULE_GLOBALS "${CMAKE_CURRENT_SOURCE_DIR}/js/module.globals")
-    set(BRO_COMPILED_JS_OBJECTS "")
-
-    # bro_compile_js(<name> <entry_symbol>):
-    # js/<name>.js -> generated/<name>.o, entered through <entry_symbol>. The
-    # object depends on the compiler, the source, js/module.globals and its
-    # PGO profile, so a change to any of them recompiles it.
-    set(BRO_JS_HARVEST_DIR "" CACHE PATH "Optional directory to harvest .tfb profiles from bro_bronze_js")
-    set(BRO_JS_PROFILE_DIR "" CACHE PATH "Optional directory of <module>.tfb harvest profiles for bro_bronze_js")
-    set(_bro_effective_profile_dir "${BRO_JS_PROFILE_DIR}")
-    if(NOT BRO_JS_HARVEST_DIR AND NOT _bro_effective_profile_dir AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/js/profiles")
-        file(GLOB _bro_checked_in_tfbs "${CMAKE_CURRENT_SOURCE_DIR}/js/profiles/*.tfb")
-        if(_bro_checked_in_tfbs)
-            set(_bro_effective_profile_dir "${CMAKE_CURRENT_SOURCE_DIR}/js/profiles")
-            message(STATUS "bro: using checked-in PGO profiles for bro_bronze_js from ${_bro_effective_profile_dir}")
-        endif()
-    endif()
-    if(BRO_JS_HARVEST_DIR)
-        file(MAKE_DIRECTORY "${BRO_JS_HARVEST_DIR}")
-    endif()
-    function(bro_compile_js JS_FILE ENTRY_SYMBOL)
-        set(INPUT  "${CMAKE_CURRENT_SOURCE_DIR}/js/${JS_FILE}.js")
-        set(OUTPUT "${BRO_JS_GEN_DIR}/${JS_FILE}.o")
-        set(EXTRA_ARGS "")
-        set(EXTRA_DEPS "")
-        if(BRO_JS_HARVEST_DIR)
-            list(APPEND EXTRA_ARGS --harvest-out "${BRO_JS_HARVEST_DIR}/${JS_FILE}.tfb")
-        elseif(_bro_effective_profile_dir AND EXISTS "${_bro_effective_profile_dir}/${JS_FILE}.tfb")
-            list(APPEND EXTRA_ARGS --feedback-in "${_bro_effective_profile_dir}/${JS_FILE}.tfb")
-            list(APPEND EXTRA_DEPS "${_bro_effective_profile_dir}/${JS_FILE}.tfb")
-        endif()
-        add_custom_command(
-            OUTPUT  "${OUTPUT}"
-            COMMAND $<TARGET_FILE:bronze> build "${INPUT}" --emit-obj
-                    --host-globals "${BRO_JS_MODULE_GLOBALS}"
-                    ${EXTRA_ARGS}
-                    --entry-symbol=${ENTRY_SYMBOL} -o "${OUTPUT}"
-            DEPENDS bronze "${INPUT}" "${BRO_JS_MODULE_GLOBALS}" ${EXTRA_DEPS}
-            COMMENT "bronze compile js/${JS_FILE}.js -> ${JS_FILE}.o (${ENTRY_SYMBOL})"
-            VERBATIM
-        )
-        set_source_files_properties("${OUTPUT}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
-        list(APPEND BRO_COMPILED_JS_OBJECTS "${OUTPUT}")
-        set(BRO_COMPILED_JS_OBJECTS "${BRO_COMPILED_JS_OBJECTS}" PARENT_SCOPE)
-    endfunction()
-
-    bro_compile_js(observers  bro_observers_main)
-    bro_compile_js(cssom      bro_cssom_main)
-    bro_compile_js(attr       bro_attr_main)
-    bro_compile_js(geometry   bro_geometry_main)
-    bro_compile_js(geometry_svg bro_geometry_svg_main)
-    bro_compile_js(intl_locale bro_intl_locale_main)
-    bro_compile_js(interface_tags bro_interface_tags_main)
-    bro_compile_js(events     bro_events_main)
-    bro_compile_js(clipboard  bro_clipboard_main)
-    bro_compile_js(notification bro_notification_main)
-    if("net" IN_LIST BRO_ENABLED_PACKS)
-        bro_compile_js(net_sync   bro_net_sync_main)
-    endif()
-    bro_compile_js(image_gpu  bro_image_gpu_main)
-    if("vision" IN_LIST BRO_ENABLED_PACKS)
-        bro_compile_js(vision_wildlife bro_vision_wildlife_main)
-        bro_compile_js(vision_wildlife_bursts bro_vision_wildlife_bursts_main)
-    endif()
-    bro_compile_js(scene_impostor bro_scene_impostor_main)
-
-    add_library(bro_bronze_js STATIC ${BRO_COMPILED_JS_OBJECTS})
-    # Nothing in it is C++; the archiver still has to be told which one to be.
-    set_target_properties(bro_bronze_js PROPERTIES LINKER_LANGUAGE CXX)
-    target_link_libraries(bro_bronze_js INTERFACE bronze::runtime_shared)
 endif()
 
 # --- No app targets here, deliberately ---

@@ -130,7 +130,7 @@ bro_define_pack(vision
         "${_bro_pack_root}/host_vision_sam2.cpp"
         "${_bro_pack_root}/host_vision_generative.cpp"
         "${_bro_pack_root}/host_vision_annotators.cpp"
-    LIBS brovisionml brovisionml_api
+    LIBS brovisionml brovisionml_api bro_bronze_js_vision
 )
 
 bro_define_pack(diffusion
@@ -148,7 +148,7 @@ bro_define_pack(net
         "${_bro_pack_root}/packs/pack_net.cpp"
         "${_bro_pack_root}/native_net.cpp"
         "${_bro_pack_root}/host_steam.cpp"
-    LIBS bro_net bro_steam
+    LIBS bro_net bro_steam bro_bronze_js_net
     EXCLUDE_LIBS
         libGameNetworkingSockets_s.a libprotobuf.a libprotobuf-lite.a
         libutf8_validity.a libssl.a libcrypto.a

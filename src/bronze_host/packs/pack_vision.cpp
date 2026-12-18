@@ -21,9 +21,23 @@
 #include <thread>
 #include <vector>
 
+extern "C" {
+void bro_vision_wildlife_main();
+void bro_vision_wildlife_bursts_main();
+}
+
 namespace bro::bronze_host {
 
 namespace {
+
+void installVisionWildlife() {
+    bronze::embed::runEntry(bro_vision_wildlife_main);
+    bronze::embed::runEntry(bro_vision_wildlife_bursts_main);
+    adoptGlobalProperty("__bro_vision_wildlife");
+    mountOnNamespace("vision", "wildlife", "__bro_vision_wildlife");
+}
+
+void installVisionWildlifeRealm(engine::Engine*) { installVisionWildlife(); }
 
 namespace ev = bronze::embed;
 using bronze::Value;
@@ -163,7 +177,7 @@ void installVisionWorker() {
     setVisionProbeHook(&visionProbePackImpl);
     brovisionml::api::installVision();
     installVisionHostOps(nullptr);
-    installVisionWildlifeModule();
+    installVisionWildlife();
 }
 
 void tickVisionWorker() { tickVisionJobs(); }
@@ -175,7 +189,7 @@ const PackExtension* visionExtension() {
         .name = "vision",
         .onEngineAttach = &attachVisionEngine,
         .installRealm = &installVisionRealm,
-        .installSecondary = nullptr,
+        .installSecondary = &installVisionWildlifeRealm,
         .installWorker = &installVisionWorker,
         .tickWorker = &tickVisionWorker,
         .shutdownWorker = &shutdownVisionWorker,

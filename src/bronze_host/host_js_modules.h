@@ -41,6 +41,7 @@ void dropObserverState(uint64_t compartmentId);
 // bare name answers with the same object. A no-op for a name globalThis
 // lacks. `kind` is what a page's write to it does (host_global_kinds.h).
 void adoptGlobalProperty(const char* name, ev::GlobalKind kind = ev::GlobalKind::Replaceable);
+void mountOnNamespace(const char* ns, const char* member, const char* global);
 
 // `process.browser = true` on brokit's global `process`: a page or Worker is a
 // browser that happens to carry a Node-style process object, and libraries
@@ -66,12 +67,7 @@ void installNotificationModule();
 // global object has no prototype and String(window) throws. "Window" for the
 // page realm, "DedicatedWorkerGlobalScope" for a Worker's.
 void installGlobalPrototype(const char* ctorName);
-void installNetSyncModule();
 void installImageGpuModule();
-// js/vision_wildlife.js: `__bro_vision_wildlife` mounted as
-// bro.vision.wildlife. Main realm and Worker realms, after the sibling APIs
-// built `bro.vision`.
-void installVisionWildlifeModule();
 // The 3D family (terrain, tile_world, lighting,
 // gizmo, animation, scene):
 // each enters its module after installBroRoots and lifts the classes it defined.
