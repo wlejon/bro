@@ -16,6 +16,7 @@
 
 #include "bronze_host/host_control.h"
 #include "bronze_host/host_bro_namespaces.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/eval_jit.h"
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_compartment.h"
@@ -92,12 +93,11 @@ constexpr const char* kSettleSource = R"JS((function (id, v, thrown, reply) {
 struct EvalState {
     engine::Engine* ownerEngine = nullptr;
     ev::Realm* ownerRealm = nullptr;
-    ev::Persistent* settle = nullptr;  // never freed: lives as long as the realm
-    ev::Persistent* reply = nullptr;
+    std::unique_ptr<ev::Persistent> settle;
+    std::unique_ptr<ev::Persistent> reply;
     uint64_t nextId = 1;
     std::map<uint64_t, engine::ControlCallPtr> pending;
 };
-EvalState g_eval;
 
 // For controlCommand / controlResult.
 struct LocalResult {
@@ -105,29 +105,66 @@ struct LocalResult {
     bool ok = false;
     std::string payload;
 };
-std::map<uint64_t, std::shared_ptr<LocalResult>> g_local;
-uint64_t g_localNext = 1;
+
+struct ClientDone {
+    uint64_t id = 0;
+    bool ok = false;
+    std::string payload;
+    std::string file;
+};
+struct ClientCallback {
+    ev::Realm* realm = nullptr;
+    std::unique_ptr<ev::Persistent> fn;
+};
+struct ControlClientQueue {
+    std::mutex mu;
+    std::vector<ClientDone> done;
+};
+
+struct HostControlState {
+    EvalState eval;
+    std::map<uint64_t, std::shared_ptr<LocalResult>> local;
+    uint64_t localNext = 1;
+    std::shared_ptr<ControlClientQueue> clientQueue = std::make_shared<ControlClientQueue>();
+    std::map<uint64_t, ClientCallback> clientCb;  // engine thread
+    uint64_t clientNext = 1;
+    std::unique_ptr<ev::Persistent> inboxNs;      // the compiled namespace, once read
+    engine::Engine* inboxOwnerEngine = nullptr;
+    ev::Realm* inboxOwnerRealm = nullptr;
+    engine::Engine* pumpingEngine = nullptr;
+};
+
+HostControlState& controlState() {
+    return hostContext().slot<HostControlState>(HostSlot::Control);
+}
+
+HostControlState* controlStateIfPresent() {
+    return hostContext().slotIfPresent<HostControlState>(HostSlot::Control);
+}
 
 bool ensureSettle(engine::Engine& engine, std::string* why) {
-    if (g_eval.settle && g_eval.ownerEngine == &engine && g_eval.ownerRealm == ev::currentRealm()) return true;
+    auto& evSt = controlState().eval;
+    if (evSt.settle && evSt.ownerEngine == &engine && evSt.ownerRealm == ev::currentRealm()) return true;
     auto res = evalScriptJitResult(engine, kSettleSource, "<bro-ctl>", nullptr, false, ScriptGoal::Module);
     if (res.thrown || !ev::isFunction(res.value)) {
         if (why) *why = "could not compile the eval helper";
         return false;
     }
-    g_eval.ownerEngine = &engine;
-    g_eval.ownerRealm = ev::currentRealm();
-    g_eval.settle = new ev::Persistent(res.value);
-    g_eval.reply = new ev::Persistent(ev::makeFunction(
+    evSt.ownerEngine = &engine;
+    evSt.ownerRealm = ev::currentRealm();
+    evSt.settle = std::make_unique<ev::Persistent>(res.value);
+    evSt.reply = std::make_unique<ev::Persistent>(ev::makeFunction(
         [](Value, std::span<const Value> a) -> Value {
             if (a.size() < 3) return ev::undefined();
+            auto* st = controlStateIfPresent();
+            if (!st) return ev::undefined();
             const uint64_t id = static_cast<uint64_t>(ev::toDouble(a[0]));
             const bool ok = ev::toBool(a[1]);
             std::string text = ev::toUtf8(a[2]);
-            auto it = g_eval.pending.find(id);
-            if (it == g_eval.pending.end()) return ev::undefined();
+            auto it = st->eval.pending.find(id);
+            if (it == st->eval.pending.end()) return ev::undefined();
             engine::ControlCallPtr call = it->second;
-            g_eval.pending.erase(it);
+            st->eval.pending.erase(it);
             if (ok) call->ok(std::move(text));
             else call->fail(std::move(text));
             return ev::undefined();
@@ -144,8 +181,9 @@ void cmdEval(engine::ControlServer& server, const engine::ControlCallPtr& call) 
     std::string why;
     if (!ensureSettle(engine, &why)) return call->fail(why);
 
-    const uint64_t id = g_eval.nextId++;
-    g_eval.pending[id] = call;
+    auto& evSt = controlState().eval;
+    const uint64_t id = evSt.nextId++;
+    evSt.pending[id] = call;
     // A unit of its own, not a classic script: its declarations are its own
     // bindings while it runs, so a script that reloads the page
     // (`location.reload()`, then more statements) still has them after the
@@ -154,10 +192,10 @@ void cmdEval(engine::ControlServer& server, const engine::ControlCallPtr& call) 
     ev::Persistent value(res.value);
     ev::Persistent idv(ev::fromDouble(static_cast<double>(id)));
     ev::Persistent thrown(ev::fromBool(res.thrown));
-    Value args[4] = {idv.get(), value.get(), thrown.get(), g_eval.reply->get()};
-    auto r = ev::call(g_eval.settle->get(), ev::undefined(), std::span<const Value>(args, 4));
+    Value args[4] = {idv.get(), value.get(), thrown.get(), evSt.reply->get()};
+    auto r = ev::call(evSt.settle->get(), ev::undefined(), std::span<const Value>(args, 4));
     if (r.thrown && !call->done()) {
-        g_eval.pending.erase(id);
+        evSt.pending.erase(id);
         call->fail("formatting the result threw: " + ev::toUtf8(r.value));
         return;
     }
@@ -169,7 +207,7 @@ void cmdEval(engine::ControlServer& server, const engine::ControlCallPtr& call) 
     server.addTicker([s, call, id, deadline]() {
         if (call->done()) return true;
         if (s->clockMs() < deadline) return false;
-        g_eval.pending.erase(id);
+        if (auto* st = controlStateIfPresent()) st->eval.pending.erase(id);
         call->fail("the promise did not settle in time (--timeout=ms)");
         return true;
     });
@@ -275,47 +313,33 @@ void cmdCompartments(engine::ControlServer&, const engine::ControlCallPtr& call)
 // to their callbacks by a frame pump, never inside the call that asked.
 // ---------------------------------------------------------------------------
 
-struct ClientDone {
-    uint64_t id = 0;
-    bool ok = false;
-    std::string payload;
-    std::string file;
-};
-struct ClientCallback {
-    ev::Realm* realm = nullptr;
-    ev::Persistent* fn = nullptr;
-};
-std::mutex g_clientMu;
-std::vector<ClientDone> g_clientDone;          // under g_clientMu
-std::map<uint64_t, ClientCallback> g_clientCb;  // engine thread
-uint64_t g_clientNext = 1;
-ev::Persistent* g_inboxNs = nullptr;  // the compiled namespace, once read
-engine::Engine* g_inboxOwnerEngine = nullptr;
-ev::Realm* g_inboxOwnerRealm = nullptr;
-
 void clearEvalState(const char* why) {
-    for (auto& [id, call] : g_eval.pending) {
+    auto* st = controlStateIfPresent();
+    if (!st) return;
+    for (auto& [id, call] : st->eval.pending) {
         if (call && !call->done()) call->fail(why);
     }
-    g_eval.pending.clear();
-    g_eval.settle = nullptr;
-    g_eval.reply = nullptr;
-    g_eval.ownerEngine = nullptr;
-    g_eval.ownerRealm = nullptr;
+    st->eval.pending.clear();
+    st->eval.settle.reset();
+    st->eval.reply.reset();
+    st->eval.ownerEngine = nullptr;
+    st->eval.ownerRealm = nullptr;
 }
 
 void clearInboxState() {
-    for (auto& [id, cb] : g_clientCb) delete cb.fn;
-    g_clientCb.clear();
-    g_inboxNs = nullptr;
-    g_inboxOwnerEngine = nullptr;
-    g_inboxOwnerRealm = nullptr;
+    auto* st = controlStateIfPresent();
+    if (!st) return;
+    st->clientCb.clear();
+    st->inboxNs.reset();
+    st->inboxOwnerEngine = nullptr;
+    st->inboxOwnerRealm = nullptr;
 }
 
-void clientFinished(uint64_t id, bool ok, std::string payload, std::string file) {
+void clientFinished(const std::shared_ptr<ControlClientQueue>& q, uint64_t id, bool ok,
+                    std::string payload, std::string file) {
     {
-        std::lock_guard<std::mutex> lk(g_clientMu);
-        g_clientDone.push_back({id, ok, std::move(payload), std::move(file)});
+        std::lock_guard<std::mutex> lk(q->mu);
+        q->done.push_back({id, ok, std::move(payload), std::move(file)});
     }
     util::wakeMainLoop();
 }
@@ -338,14 +362,15 @@ std::string clientAddress(engine::Engine& engine, const std::string& endpoint) {
 
 // One request on a connection of its own, on a thread of its own (a held
 // poll can take its time without holding anything else up).
-void clientSend(uint64_t id, std::string address, std::vector<std::string> argv, uint64_t outArg) {
-    std::thread([id, address = std::move(address), argv = std::move(argv), outArg] {
+void clientSend(std::shared_ptr<ControlClientQueue> q, uint64_t id, std::string address,
+                std::vector<std::string> argv, uint64_t outArg) {
+    std::thread([q = std::move(q), id, address = std::move(address), argv = std::move(argv), outArg] {
         namespace control = platform::control;
         std::string err;
         auto stream = brolink::connect_local(address, &err);
-        if (!stream) return clientFinished(id, false, "cannot reach the inbox at " + address + ": " + err, {});
+        if (!stream) return clientFinished(q, id, false, "cannot reach the inbox at " + address + ": " + err, {});
         if (!stream->write(control::encodeRequest(1, argv, outArg)))
-            return clientFinished(id, false, "the inbox connection failed", {});
+            return clientFinished(q, id, false, "the inbox connection failed", {});
         brolink::wire::MessageSplitter split(control::kMaxMessage);
         brolink::wire::MessageSplitter::Message m;
         char buf[65536];
@@ -355,11 +380,11 @@ void clientSend(uint64_t id, std::string address, std::vector<std::string> argv,
                 bool ok = false;
                 std::string payload, file;
                 if (m.type != control::kReply || !control::decodeReply(m.payload, rid, ok, payload, file))
-                    return clientFinished(id, false, "a malformed reply from the inbox", {});
-                return clientFinished(id, ok, std::move(payload), std::move(file));
+                    return clientFinished(q, id, false, "a malformed reply from the inbox", {});
+                return clientFinished(q, id, ok, std::move(payload), std::move(file));
             }
             const size_t n = stream->read(buf, sizeof buf);
-            if (n == 0) return clientFinished(id, false, "the inbox closed the connection", {});
+            if (n == 0) return clientFinished(q, id, false, "the inbox closed the connection", {});
             split.feed(buf, n);
         }
     }).detach();
@@ -437,34 +462,38 @@ Value nativeControlCall(engine::Engine& engine, std::span<const Value> a) {
         if (const std::string out = controlOutputPath(argv); !out.empty()) requirePathAccess(out, true);
         if (!argv.empty() && argv[0] == "launch") requireSpawnAccess(argv.size() > 1 ? argv[1] : std::string());
     }
-    const uint64_t id = g_clientNext++;
-    g_clientCb[id] = ClientCallback{ev::currentRealm(), new ev::Persistent(cb.get())};
+    auto& st = controlState();
+    const uint64_t id = st.clientNext++;
+    st.clientCb[id] = ClientCallback{ev::currentRealm(), std::make_unique<ev::Persistent>(cb.get())};
     if (address.empty()) {
+        auto q = st.clientQueue;
         engine.control().dispatchWithFile(
             std::move(argv), static_cast<size_t>(outArg),
-            [id](bool ok, std::string payload, std::string file) {
-                clientFinished(id, ok, std::move(payload), std::move(file));
+            [q, id](bool ok, std::string payload, std::string file) {
+                clientFinished(q, id, ok, std::move(payload), std::move(file));
             },
             engine::ControlServer::inProcess());
     } else {
-        clientSend(id, address, std::move(argv), outArg);
+        clientSend(st.clientQueue, id, address, std::move(argv), outArg);
     }
     return ev::fromDouble(static_cast<double>(id));
 }
 
 // The frame pump: each finished request's callback, on the engine thread.
 void pumpControlClient() {
+    auto* st = controlStateIfPresent();
+    if (!st) return;
     std::vector<ClientDone> done;
     {
-        std::lock_guard<std::mutex> lk(g_clientMu);
-        if (g_clientDone.empty()) return;
-        done.swap(g_clientDone);
+        std::lock_guard<std::mutex> lk(st->clientQueue->mu);
+        if (st->clientQueue->done.empty()) return;
+        done.swap(st->clientQueue->done);
     }
     for (ClientDone& d : done) {
-        auto it = g_clientCb.find(d.id);
-        if (it == g_clientCb.end()) continue;
-        ClientCallback cb = it->second;
-        g_clientCb.erase(it);
+        auto it = st->clientCb.find(d.id);
+        if (it == st->clientCb.end()) continue;
+        ClientCallback cb = std::move(it->second);
+        st->clientCb.erase(it);
         if (!cb.fn) continue;
         ev::RealmScope realmScope(cb.realm);
         std::vector<platform::inbox::File> files;
@@ -486,7 +515,6 @@ void pumpControlClient() {
         Value args[3] = {okv.get(), payload.get(), list.get()};
         auto r = ev::call(cb.fn->get(), ev::undefined(), std::span<const Value>(args, 3));
         if (r.thrown) LOG_WARN("bro.inbox: a callback threw: %s", ev::toUtf8(r.value).c_str());
-        delete cb.fn;
     }
 }
 
@@ -649,31 +677,34 @@ void installInboxNamespace(engine::Engine& engine) {
         realmHookInstalled = true;
         ev::addRealmDestroyHook([](ev::Realm* r) {
             if (!onPageRealmThread()) return;  // the inbox and its callbacks are the page's
-            if (g_eval.ownerRealm == r) clearEvalState("realm destroyed");
-            if (g_inboxOwnerRealm == r) clearInboxState();
-            for (auto it = g_clientCb.begin(); it != g_clientCb.end();) {
+            auto* st = controlStateIfPresent();
+            if (!st) return;
+            if (st->eval.ownerRealm == r) clearEvalState("realm destroyed");
+            if (st->inboxOwnerRealm == r) clearInboxState();
+            for (auto it = st->clientCb.begin(); it != st->clientCb.end();) {
                 if (it->second.realm == r) {
-                    delete it->second.fn;
-                    it = g_clientCb.erase(it);
+                    it = st->clientCb.erase(it);
                 } else {
                     ++it;
                 }
             }
         });
     }
-    if (!g_inboxOwnerEngine || g_inboxOwnerEngine == &engine || g_inboxOwnerRealm == ev::currentRealm()) {
+    auto& st = controlState();
+    if (!st.inboxOwnerEngine || st.inboxOwnerEngine == &engine || st.inboxOwnerRealm == ev::currentRealm()) {
         clearInboxState();
-        g_inboxOwnerEngine = &engine;
-        g_inboxOwnerRealm = ev::currentRealm();
+        st.inboxOwnerEngine = &engine;
+        st.inboxOwnerRealm = ev::currentRealm();
     }
-    static engine::Engine* pumpingEngine = nullptr;
-    if (pumpingEngine != &engine) {
-        pumpingEngine = &engine;
+    if (st.pumpingEngine != &engine) {
+        st.pumpingEngine = &engine;
         engine.addFramePump(pumpControlClient);
         engine.addShutdownHook([&engine] {
-            if (pumpingEngine == &engine) pumpingEngine = nullptr;
-            if (g_eval.ownerEngine == &engine) clearEvalState("engine shut down");
-            if (g_inboxOwnerEngine == &engine) clearInboxState();
+            auto* cur = controlStateIfPresent();
+            if (!cur) return;
+            if (cur->pumpingEngine == &engine) cur->pumpingEngine = nullptr;
+            if (cur->eval.ownerEngine == &engine) clearEvalState("engine shut down");
+            if (cur->inboxOwnerEngine == &engine) clearInboxState();
         });
     }
     ev::GlobalValue broG = ev::globalValue("bro");
@@ -681,8 +712,9 @@ void installInboxNamespace(engine::Engine& engine) {
     ev::Persistent bro(broG.value);
     ev::Persistent getter(ev::makeFunction(
         [&engine](Value, std::span<const Value>) -> Value {
-            if (g_inboxNs && g_inboxOwnerEngine == &engine && g_inboxOwnerRealm == ev::currentRealm())
-                return g_inboxNs->get();
+            auto& cur = controlState();
+            if (cur.inboxNs && cur.inboxOwnerEngine == &engine && cur.inboxOwnerRealm == ev::currentRealm())
+                return cur.inboxNs->get();
             auto res = evalScriptJitResult(engine, kInboxSource, "<bro.inbox>", nullptr, false, ScriptGoal::Module);
             if (res.thrown || !ev::isFunction(res.value)) {
                 LOG_ERROR("bro.inbox: could not compile the namespace");
@@ -700,14 +732,12 @@ void installInboxNamespace(engine::Engine& engine) {
                 LOG_ERROR("bro.inbox: %s", ev::toUtf8(ns.value).c_str());
                 return ev::undefined();
             }
-            if (!g_inboxOwnerEngine || (g_inboxOwnerEngine == &engine && g_inboxOwnerRealm == ev::currentRealm())) {
-                g_inboxNs = new ev::Persistent(ns.value);
-                g_inboxOwnerEngine = &engine;
-                g_inboxOwnerRealm = ev::currentRealm();
+            if (!cur.inboxOwnerEngine || (cur.inboxOwnerEngine == &engine && cur.inboxOwnerRealm == ev::currentRealm())) {
+                cur.inboxNs = std::make_unique<ev::Persistent>(ns.value);
+                cur.inboxOwnerEngine = &engine;
+                cur.inboxOwnerRealm = ev::currentRealm();
             }
             return ns.value;
-
-
         },
         0, "get inbox"));
     ev::defineAccessor(bro.get(), "inbox", getter.get(), ev::undefined());
@@ -737,10 +767,11 @@ std::string controlOutputPath(const std::vector<std::string>& argv) {
 }  // namespace
 
 void installControlCommands(engine::Engine& engine) {
-    if (!g_eval.ownerEngine || g_eval.ownerEngine == &engine || g_eval.ownerRealm == ev::currentRealm()) {
+    auto& st = controlState();
+    if (!st.eval.ownerEngine || st.eval.ownerEngine == &engine || st.eval.ownerRealm == ev::currentRealm()) {
         clearEvalState("realm reloaded");
-        g_eval.ownerEngine = &engine;
-        g_eval.ownerRealm = ev::currentRealm();
+        st.eval.ownerEngine = &engine;
+        st.eval.ownerRealm = ev::currentRealm();
     }
     engine::ControlServer& s = engine.control();
     s.registerCommand("eval",
@@ -772,9 +803,10 @@ void installControlCommands(engine::Engine& engine) {
                 requireHarnessPathAccess(engine, out, true);
             if (!argv.empty() && argv[0] == "launch")
                 requireHarnessSpawnAccess(engine, argv.size() > 1 ? argv[1] : std::string());
-            const uint64_t id = g_localNext++;
+            auto& st = controlState();
+            const uint64_t id = st.localNext++;
             auto res = std::make_shared<LocalResult>();
-            g_local[id] = res;
+            st.local[id] = res;
             engine.control().dispatch(std::move(argv), [res](bool ok, std::string payload) {
                 res->ok = ok;
                 res->payload = std::move(payload);
@@ -787,10 +819,12 @@ void installControlCommands(engine::Engine& engine) {
     ev::registerGlobal("controlResult", ev::makeFunction(
         [](Value, std::span<const Value> a) -> Value {
             if (a.empty()) return ev::null();
-            auto it = g_local.find(static_cast<uint64_t>(ev::toDouble(a[0])));
-            if (it == g_local.end() || !it->second->done.load(std::memory_order_acquire)) return ev::null();
+            auto* st = controlStateIfPresent();
+            if (!st) return ev::null();
+            auto it = st->local.find(static_cast<uint64_t>(ev::toDouble(a[0])));
+            if (it == st->local.end() || !it->second->done.load(std::memory_order_acquire)) return ev::null();
             auto res = it->second;
-            g_local.erase(it);
+            st->local.erase(it);
             ev::Persistent obj(ev::createObject());
             ev::Persistent okv(ev::fromBool(res->ok));
             obj.set(ev::setProperty(obj.get(), "ok", okv.get()));

@@ -5,6 +5,7 @@
 #include "bronze_host/host_kernel_es_loader.h"
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_gc.h"
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_headless.h"
@@ -169,7 +170,37 @@ struct PendingModule {
     bronze::embed::Realm* realm;
     std::string key;
 };
-std::vector<PendingModule> s_pagePendingModules;
+
+struct AheadCompile {
+    std::string code;  // exactly what is compiled (the async-IIFE form when wrapped)
+    std::string filename;
+    bool moduleFile = false;
+    bronze::eval::EvalOptions opts;  // the options it compiles with, inputs captured
+    std::shared_ptr<std::atomic<double>> progress;
+    std::shared_ptr<std::atomic<double>> endMs;
+    double startMs = -1.0;
+    std::future<std::unique_ptr<bronze::eval::CompiledScript>> future;
+};
+
+struct ReloadedModuleHandle {
+    bronze::embed::Realm* realm = nullptr;
+    std::string key;
+    bronze::embed::ModuleHandle handle = 0;
+};
+
+struct HostEvalJitState {
+    std::vector<PendingModule> pagePendingModules;
+    std::unique_ptr<AheadCompile> ahead;
+    std::vector<ReloadedModuleHandle> reloadedModules;
+};
+
+HostEvalJitState& evalJitState() {
+    return hostContext().slot<HostEvalJitState>(HostSlot::EvalJit);
+}
+
+HostEvalJitState* evalJitStateIfPresent() {
+    return hostContext().slotIfPresent<HostEvalJitState>(HostSlot::EvalJit);
+}
 
 std::string registryKey(const std::string& filename) {
     std::error_code ec;
@@ -180,18 +211,22 @@ std::string registryKey(const std::string& filename) {
 // This realm's page modules all published (others' are not this realm's
 // imports, and a destroyed realm's are dropped with it).
 bool pageModulesSettled() {
+    auto* st = evalJitStateIfPresent();
+    if (!st || st->pagePendingModules.empty()) return true;
     bronze::embed::Realm* realm = bronze::embed::currentRealm();
-    std::erase_if(s_pagePendingModules, [realm](const PendingModule& m) {
+    std::erase_if(st->pagePendingModules, [realm](const PendingModule& m) {
         Value ns;
         return m.realm == realm && bronze::embed::lookupModuleRegistryEntry(m.key, ns);
     });
-    return std::none_of(s_pagePendingModules.begin(), s_pagePendingModules.end(),
+    return std::none_of(st->pagePendingModules.begin(), st->pagePendingModules.end(),
                         [realm](const PendingModule& m) { return m.realm == realm; });
 }
 
 void dropRealmPendingModules(bronze::embed::Realm* realm) {
     if (!onPageRealmThread()) return;  // the page's modules only
-    std::erase_if(s_pagePendingModules, [realm](const PendingModule& m) { return m.realm == realm; });
+    if (auto* st = evalJitStateIfPresent()) {
+        std::erase_if(st->pagePendingModules, [realm](const PendingModule& m) { return m.realm == realm; });
+    }
 }
 
 // A driver binds the page's module instances through the registry; one
@@ -207,9 +242,10 @@ bool awaitPageModules(engine::Engine& engine, const std::string& filename) {
     const double limitMs = scriptSettleLimitMs();
     const double virtualMs = pumpFramesUntil(engine, limitMs, [] { return pageModulesSettled(); });
     if (!pageModulesSettled() && !hasTestFailure() && !engine.hasTestFailure()) {
+        auto& pending = evalJitState().pagePendingModules;
         LOG_ERROR("evalScriptFileJit: the page's module %s never finished its top-level await "
                   "(%.0f ms, %.0f ms of frames); %s did not run",
-                  s_pagePendingModules.front().key.c_str(), limitMs, virtualMs, filename.c_str());
+                  pending.front().key.c_str(), limitMs, virtualMs, filename.c_str());
         setTestFailure(true);
         engine.setTestFailure(true);
         return false;
@@ -250,18 +286,6 @@ const char* cacheStatusName(bronze::eval::CodeCacheStatus s) {
 // The page's first script, compiling ahead on its own thread
 // (startAppScriptCompile) while the engine brings the GPU up. Only the page
 // thread touches it.
-struct AheadCompile {
-    std::string code;  // exactly what is compiled (the async-IIFE form when wrapped)
-    std::string filename;
-    bool moduleFile = false;
-    bronze::eval::EvalOptions opts;  // the options it compiles with, inputs captured
-    std::shared_ptr<std::atomic<double>> progress;
-    std::shared_ptr<std::atomic<double>> endMs;
-    double startMs = -1.0;
-    std::future<std::unique_ptr<bronze::eval::CompiledScript>> future;
-};
-std::unique_ptr<AheadCompile> s_ahead;
-
 // Waits for `future`, keeping a window alive while it does (see below).
 std::unique_ptr<bronze::eval::CompiledScript> awaitCompile(
     engine::Engine& engine, std::future<std::unique_ptr<bronze::eval::CompiledScript>>& future,
@@ -283,14 +307,16 @@ std::unique_ptr<bronze::eval::CompiledScript> awaitCompile(
 // (and its captured inputs copied into `opts`, which the run then binds
 // against) or null.
 std::unique_ptr<AheadCompile> takeAheadCompile(const bronze::eval::EvalOptions& opts, const std::string& code) {
-    if (!s_ahead) return nullptr;
-    if (s_ahead->filename != opts.filename || s_ahead->moduleFile != opts.publishEntry ||
-        s_ahead->opts.classicScript != opts.classicScript ||
-        s_ahead->opts.classicScriptMarker != opts.classicScriptMarker ||
-        s_ahead->opts.publishTopLevel != opts.publishTopLevel || s_ahead->code != code) {
+    auto* st = evalJitStateIfPresent();
+    if (!st || !st->ahead) return nullptr;
+    auto& ahead = st->ahead;
+    if (ahead->filename != opts.filename || ahead->moduleFile != opts.publishEntry ||
+        ahead->opts.classicScript != opts.classicScript ||
+        ahead->opts.classicScriptMarker != opts.classicScriptMarker ||
+        ahead->opts.publishTopLevel != opts.publishTopLevel || ahead->code != code) {
         return nullptr;
     }
-    return std::move(s_ahead);
+    return std::move(ahead);
 }
 
 std::unique_ptr<bronze::eval::CompiledScript> compileWithPumping(engine::Engine& engine,
@@ -385,7 +411,8 @@ std::string scriptExecCode(const std::string& code, const std::string& filename)
 
 bool startAppScriptCompile(engine::Engine& engine, const std::string& code, const std::string& filename,
                            bool moduleFile, ScriptGoal goal) {
-    if (s_ahead || code.empty()) return false;
+    auto& st = evalJitState();
+    if (st.ahead || code.empty()) return false;
     {
         HostEvalScope evalScope;
         if (!isWebHostGlobalsInstalled()) {
@@ -425,15 +452,16 @@ bool startAppScriptCompile(engine::Engine& engine, const std::string& code, cons
         endMs->store(engine::sinceStartMs(), std::memory_order_relaxed);
         return compiled;
     });
-    s_ahead = std::move(ahead);
+    st.ahead = std::move(ahead);
     return true;
 }
 
 void discardAppScriptCompile() {
     discardAheadAotUnit();
-    if (!s_ahead) return;
-    if (s_ahead->future.valid()) s_ahead->future.wait();
-    s_ahead.reset();
+    auto* st = evalJitStateIfPresent();
+    if (!st || !st->ahead) return;
+    if (st->ahead->future.valid()) st->ahead->future.wait();
+    st->ahead.reset();
 }
 
 void applyCodeCacheOptions(bronze::eval::EvalOptions& opts) {
@@ -528,7 +556,7 @@ bronze::embed::CallResult evalScriptJitResult(engine::Engine& engine, const std:
                 return true;
             }();
             (void)hooked;
-            s_pagePendingModules.push_back(std::move(m));
+            evalJitState().pagePendingModules.push_back(std::move(m));
         }
     }
 
@@ -665,13 +693,6 @@ bool evalScriptFileJit(engine::Engine& engine, const std::string& filePath) {
 
 namespace {
 
-struct ReloadedModuleHandle {
-    bronze::embed::Realm* realm = nullptr;
-    std::string key;
-    bronze::embed::ModuleHandle handle = 0;
-};
-std::vector<ReloadedModuleHandle> s_reloadedModules;
-
 std::filesystem::path resolveReloadModulePath(engine::Engine& engine, const std::string& rawPath) {
     namespace fs = std::filesystem;
     Compartment* comp = currentCompartment();
@@ -711,11 +732,12 @@ std::filesystem::path resolveReloadModulePath(engine::Engine& engine, const std:
 }  // namespace
 
 void clearReloadedModulesForRealm(bronze::embed::Realm* realm) {
-    if (!realm) return;
-    for (auto it = s_reloadedModules.begin(); it != s_reloadedModules.end();) {
+    auto* st = evalJitStateIfPresent();
+    if (!st || !realm) return;
+    for (auto it = st->reloadedModules.begin(); it != st->reloadedModules.end();) {
         if (it->realm == realm) {
             if (it->handle != 0) bronze::embed::unloadModule(it->handle);
-            it = s_reloadedModules.erase(it);
+            it = st->reloadedModules.erase(it);
         } else {
             ++it;
         }
@@ -723,10 +745,12 @@ void clearReloadedModulesForRealm(bronze::embed::Realm* realm) {
 }
 
 void clearAllReloadedModules() {
-    for (const auto& entry : s_reloadedModules) {
+    auto* st = evalJitStateIfPresent();
+    if (!st) return;
+    for (const auto& entry : st->reloadedModules) {
         if (entry.handle != 0) bronze::embed::unloadModule(entry.handle);
     }
-    s_reloadedModules.clear();
+    st->reloadedModules.clear();
 }
 
 bronze::Value reloadModuleInPlace(engine::Engine& engine, const std::string& rawPath) {
@@ -760,8 +784,9 @@ bronze::Value reloadModuleInPlace(engine::Engine& engine, const std::string& raw
     }
 
     if (newHandle != 0) {
+        auto& reloaded = evalJitState().reloadedModules;
         bool replaced = false;
-        for (auto& entry : s_reloadedModules) {
+        for (auto& entry : reloaded) {
             if (entry.realm == realm && entry.key == key) {
                 if (entry.handle != 0) bronze::embed::unloadModule(entry.handle);
                 entry.handle = newHandle;
@@ -769,7 +794,7 @@ bronze::Value reloadModuleInPlace(engine::Engine& engine, const std::string& raw
                 break;
             }
         }
-        if (!replaced) s_reloadedModules.push_back({realm, key, newHandle});
+        if (!replaced) reloaded.push_back({realm, key, newHandle});
     }
 
     Value ns = ev::undefined();

@@ -1,6 +1,7 @@
 // localStorage / Storage implementation and proxy.
 
 #include "bronze_host/bronze_host.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_storage.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_class.h"
@@ -37,9 +38,20 @@ struct StorageState {
     bool saveScheduled = false;
 };
 
-static std::map<std::string, StorageState> g_storages;
+struct HostStorageTables {
+    std::map<std::string, StorageState> storages;
+    std::map<std::string, StorageState> sessionStorages;
+};
+
+HostStorageTables& storageTables() {
+    return hostContext().slot<HostStorageTables>(HostSlot::Storage);
+}
+
+HostStorageTables* storageTablesIfPresent() {
+    return hostContext().slotIfPresent<HostStorageTables>(HostSlot::Storage);
+}
+
 static void scheduleSaveStorage(StorageState& st);
-static std::map<std::string, StorageState> g_sessionStorages;
 
 static std::string normalizePath(std::string p) {
     for (char& c : p) {
@@ -118,7 +130,7 @@ static std::string storageFilePathFor(const std::string& rawBasePath) {
 
 static StorageState& currentStorage() {
     std::string path = storageFilePathFor(currentStorageBasePath());
-    auto& st = g_storages[path];
+    auto& st = storageTables().storages[path];
     if (!st.loaded) {
         st.path = path;
         st.loaded = true;
@@ -141,7 +153,7 @@ static StorageState& currentStorage() {
 
 static StorageState& currentSessionStorage() {
     std::string basePath = currentStorageBasePath();
-    return g_sessionStorages[basePath];
+    return storageTables().sessionStorages[basePath];
 }
 
 static void saveStorage(StorageState& st) {
@@ -159,8 +171,10 @@ static void scheduleSaveStorage(StorageState& st) {
     st.saveScheduled = true;
     std::string path = st.path;
     postHostTask([path]() {
-        auto it = g_storages.find(path);
-        if (it != g_storages.end()) {
+        auto* tbl = storageTablesIfPresent();
+        if (!tbl) return;
+        auto it = tbl->storages.find(path);
+        if (it != tbl->storages.end()) {
             it->second.saveScheduled = false;
             if (it->second.dirty) {
                 it->second.dirty = false;
@@ -173,7 +187,9 @@ static void scheduleSaveStorage(StorageState& st) {
 }  // namespace
 
 void flushHostStorage() {
-    for (auto& [path, st] : g_storages) {
+    auto* tbl = storageTablesIfPresent();
+    if (!tbl) return;
+    for (auto& [path, st] : tbl->storages) {
         if (st.dirty) {
             st.dirty = false;
             st.saveScheduled = false;
@@ -184,7 +200,7 @@ void flushHostStorage() {
 
 void reloadHostStorage(const std::string& basePath) {
     std::string path = storageFilePathFor(basePath);
-    auto& st = g_storages[path];
+    auto& st = storageTables().storages[path];
     if (st.dirty) {
         st.dirty = false;
         st.saveScheduled = false;

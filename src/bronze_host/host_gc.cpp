@@ -1,6 +1,7 @@
 #include "bronze_host/host_gc.h"
 
 #include "bronze_host/bronze_host.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_brokit.h"
 
@@ -135,27 +136,6 @@ constexpr double kBodyReleaseFirstMs = 20000.0;
 constexpr double kBodyReleasePeriodMs = 30000.0;
 constexpr uint64_t kBodyReleaseMinBytes = 32ull << 20;
 constexpr size_t kBodyReleaseSliceBytes = 1u << 20;
-double s_bodyReleaseWaitMs = kBodyReleaseFirstMs;
-bool s_bodyReleaseUnderWay = false;
-
-double s_idleAccumulatorMs = 0.0;
-double s_timeSinceLastGcMs = 0.0;
-double s_timeSinceSampleMs = 0.0;
-double s_pressureWaitedMs = 0.0;
-uint64_t s_bytesAfterLastGc = 0;
-bool s_collectedForCurrentIdle = false;
-bool s_pressurePending = false;
-// A collection the frame's policy decided on, run between frames.
-const char* s_requested = nullptr;
-// The page's boot data is still young: the first frames' slot collects it
-// with a marking cycle (s_bootCycle), started once a sweep left by the boot
-// is done, so it is promoted once rather than aged through two minor
-// collections mid-animation, and not in a stop-the-world full, which for a
-// page that built a large heap in its boot turn is that heap's whole marking
-// in one pause (94 ms at 1 GB), in the first frame.
-bool s_bootCollected = false;
-bool s_bootCycle = false;
-std::atomic<int> s_evalDepth{0};
 
 // The marking cycle this file opened (hostCollectBetweenFrames). The heap may
 // finish it itself (old-generation growth at an allocation, collectGarbage),
@@ -180,15 +160,52 @@ struct Cycle {
     double estimateMs = 0.0;  // the marking it was expected to take
     uint64_t threshold = 0;   // the threshold at its start, for the next estimate
 };
-Cycle s_cycle;
-uint64_t s_cycles = 0;
-uint64_t s_cyclesFinished = 0;
-uint32_t s_lastCycleFrames = 0;
-// The pacing's measures: old growth a frame (a running average), the growth
-// last seen, and the marking a cycle took per MB of its threshold.
-double s_promotionPerFrame = 0.0;
-uint64_t s_lastOldGrowth = 0;
-double s_markMsPerMB = kDefaultMarkMsPerMB;
+
+struct HostGcState {
+    double bodyReleaseWaitMs = kBodyReleaseFirstMs;
+    bool bodyReleaseUnderWay = false;
+    size_t bodyReleaseBytes = 0;
+    size_t bodyReleaseSlices = 0;
+    double bodyReleaseTotalMs = 0.0;
+    double bodyReleaseLongestMs = 0.0;
+
+    double idleAccumulatorMs = 0.0;
+    double timeSinceLastGcMs = 0.0;
+    double timeSinceSampleMs = 0.0;
+    double pressureWaitedMs = 0.0;
+    uint64_t bytesAfterLastGc = 0;
+    bool collectedForCurrentIdle = false;
+    bool pressurePending = false;
+    // A collection the frame's policy decided on, run between frames.
+    const char* requested = nullptr;
+    // The page's boot data is still young: the first frames' slot collects it
+    // with a marking cycle (bootCycle), started once a sweep left by the boot
+    // is done, so it is promoted once rather than aged through two minor
+    // collections mid-animation, and not in a stop-the-world full, which for a
+    // page that built a large heap in its boot turn is that heap's whole marking
+    // in one pause (94 ms at 1 GB), in the first frame.
+    bool bootCollected = false;
+    bool bootCycle = false;
+    std::atomic<int> evalDepth{0};
+
+    Cycle cycle;
+    uint64_t cycles = 0;
+    uint64_t cyclesFinished = 0;
+    uint32_t lastCycleFrames = 0;
+    // The pacing's measures: old growth a frame (a running average), the growth
+    // last seen, and the marking a cycle took per MB of its threshold.
+    double promotionPerFrame = 0.0;
+    uint64_t lastOldGrowth = 0;
+    double markMsPerMB = kDefaultMarkMsPerMB;
+};
+
+HostGcState& gcState() {
+    return hostContext().slot<HostGcState>(HostSlot::Gc);
+}
+
+HostGcState* gcStateIfPresent() {
+    return hostContext().slotIfPresent<HostGcState>(HostSlot::Gc);
+}
 
 // BRO_GC_LOG=1 logs every collection this file starts, with why and how long
 // it took.
@@ -205,61 +222,66 @@ void collectFor(const char* why);
 // Collections the frame's policy decides on run after the frame is
 // presented, not in the frame (hostCollectBetweenFrames).
 void requestFor(const char* why) {
-    if (s_requested) return;
-    s_requested = why;
+    auto& st = gcState();
+    if (st.requested) return;
+    st.requested = why;
 }
 
 bool underMemoryPressure() {
-    if (s_timeSinceLastGcMs < kPressureMinIntervalMs) return false;
-    if (s_timeSinceSampleMs < kPressureSampleIntervalMs) return false;
-    s_timeSinceSampleMs = 0.0;
+    auto& st = gcState();
+    if (st.timeSinceLastGcMs < kPressureMinIntervalMs) return false;
+    if (st.timeSinceSampleMs < kPressureSampleIntervalMs) return false;
+    st.timeSinceSampleMs = 0.0;
     const uint64_t now = hostProcessPrivateBytes();
     if (now == 0) return false;
-    if (s_bytesAfterLastGc == 0) {
-        s_bytesAfterLastGc = now;
+    if (st.bytesAfterLastGc == 0) {
+        st.bytesAfterLastGc = now;
         return false;
     }
-    const uint64_t growth = std::max(kPressureMinGrowthBytes, s_bytesAfterLastGc / kPressureGrowthDivisor);
-    return now > s_bytesAfterLastGc + growth;
+    const uint64_t growth = std::max(kPressureMinGrowthBytes, st.bytesAfterLastGc / kPressureGrowthDivisor);
+    return now > st.bytesAfterLastGc + growth;
 }
 
 // Compiled JS frames on the stack do not block a collection (their Values are
 // stack-map roots the collector walks to); a host eval in progress does.
 bool isExecutionStackActive() {
-    return s_evalDepth.load(std::memory_order_relaxed) > 0;
+    auto* st = gcStateIfPresent();
+    return st && st->evalDepth.load(std::memory_order_relaxed) > 0;
 }
 
 }  // namespace
 
 void hostEnterEval() {
-    s_evalDepth.fetch_add(1, std::memory_order_relaxed);
+    gcState().evalDepth.fetch_add(1, std::memory_order_relaxed);
 }
 
 void hostLeaveEval() {
-    s_evalDepth.fetch_sub(1, std::memory_order_relaxed);
+    gcState().evalDepth.fetch_sub(1, std::memory_order_relaxed);
 }
 
-HostEvalSuspend::HostEvalSuspend() : depth_(s_evalDepth.exchange(0, std::memory_order_relaxed)) {}
+HostEvalSuspend::HostEvalSuspend() : depth_(gcState().evalDepth.exchange(0, std::memory_order_relaxed)) {}
 
 HostEvalSuspend::~HostEvalSuspend() {
-    s_evalDepth.fetch_add(depth_, std::memory_order_relaxed);
+    gcState().evalDepth.fetch_add(depth_, std::memory_order_relaxed);
 }
 
 bool isHostEvaluating() {
-    return s_evalDepth.load(std::memory_order_relaxed) > 0;
+    auto* st = gcStateIfPresent();
+    return st && st->evalDepth.load(std::memory_order_relaxed) > 0;
 }
 
 namespace {
 // After a full collection, or a cycle's finish: the memory-pressure and idle
 // clocks start over from what is left.
 void noteFullCollected() {
-    s_requested = nullptr;
-    s_bootCollected = true;
-    s_bootCycle = false;
-    s_pressurePending = false;
-    s_timeSinceLastGcMs = 0.0;
-    s_timeSinceSampleMs = 0.0;
-    s_bytesAfterLastGc = hostProcessPrivateBytes();
+    auto& st = gcState();
+    st.requested = nullptr;
+    st.bootCollected = true;
+    st.bootCycle = false;
+    st.pressurePending = false;
+    st.timeSinceLastGcMs = 0.0;
+    st.timeSinceSampleMs = 0.0;
+    st.bytesAfterLastGc = hostProcessPrivateBytes();
 }
 }  // namespace
 
@@ -270,12 +292,13 @@ void hostCollectGarbage() {
     // A cycle open now is finished by this collection (and a whole one run
     // after it), and a sweep left is completed: its bookkeeping goes with it.
     bronze::embed::collectGarbage();
-    if ((s_cycle.open || s_cycle.sweeping) && gcLogEnabled())
+    auto& st = gcState();
+    if ((st.cycle.open || st.cycle.sweeping) && gcLogEnabled())
         LOG_INFO("gc: cycle %llu ended by a full collection after %u frames",
-                 static_cast<unsigned long long>(s_cycle.index), s_cycle.frames);
-    s_cycle = Cycle{};
+                 static_cast<unsigned long long>(st.cycle.index), st.cycle.frames);
+    st.cycle = Cycle{};
     noteFullCollected();
-    s_collectedForCurrentIdle = true;
+    st.collectedForCurrentIdle = true;
 }
 
 bool hostGcLogEnabled() {
@@ -327,38 +350,41 @@ uint64_t hostProcessPrivateBytes() {
 }
 
 void hostResetIdleGCTimer() {
-    s_idleAccumulatorMs = 0.0;
-    s_timeSinceLastGcMs = 0.0;
-    s_timeSinceSampleMs = 0.0;
-    s_bytesAfterLastGc = 0;
-    s_collectedForCurrentIdle = false;
-    s_requested = nullptr;
-    s_bootCollected = false;
-    s_bootCycle = false;
+    auto& st = gcState();
+    st.idleAccumulatorMs = 0.0;
+    st.timeSinceLastGcMs = 0.0;
+    st.timeSinceSampleMs = 0.0;
+    st.bytesAfterLastGc = 0;
+    st.collectedForCurrentIdle = false;
+    st.requested = nullptr;
+    st.bootCollected = false;
+    st.bootCycle = false;
 }
 
 namespace {
 void releaseCompiledBodiesOnFrame(double delta) {
-    if (!s_bodyReleaseUnderWay) {
-        s_bodyReleaseWaitMs -= delta;
-        if (s_bodyReleaseWaitMs > 0.0) return;
-        s_bodyReleaseWaitMs = kBodyReleasePeriodMs;
+    auto& st = gcState();
+    if (!st.bodyReleaseUnderWay) {
+        st.bodyReleaseWaitMs -= delta;
+        if (st.bodyReleaseWaitMs > 0.0) return;
+        st.bodyReleaseWaitMs = kBodyReleasePeriodMs;
         if (compiledBodyStats().liveBytes < kBodyReleaseMinBytes) return;
+        st.bodyReleaseBytes = 0;
+        st.bodyReleaseSlices = 0;
+        st.bodyReleaseTotalMs = 0.0;
+        st.bodyReleaseLongestMs = 0.0;
     }
-    static size_t bytes = 0, slices = 0;
-    static double totalMs = 0.0, longestMs = 0.0;
-    if (!s_bodyReleaseUnderWay) bytes = slices = 0, totalMs = longestMs = 0.0;
     bool finished = true;
     const auto t0 = std::chrono::steady_clock::now();
-    bytes += bronze::embed::releaseIdleCompiledBodies(kBodyReleaseSliceBytes, &finished);
+    st.bodyReleaseBytes += bronze::embed::releaseIdleCompiledBodies(kBodyReleaseSliceBytes, &finished);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    ++slices;
-    totalMs += ms;
-    longestMs = std::max(longestMs, ms);
-    s_bodyReleaseUnderWay = !finished;
-    if (finished && bytes > 0)
+    ++st.bodyReleaseSlices;
+    st.bodyReleaseTotalMs += ms;
+    st.bodyReleaseLongestMs = std::max(st.bodyReleaseLongestMs, ms);
+    st.bodyReleaseUnderWay = !finished;
+    if (finished && st.bodyReleaseBytes > 0)
         LOG_INFO("js: released %.1f MB of compiled function bodies over %zu frames, %.1f ms (longest %.2f ms)",
-                 bytes / 1048576.0, slices, totalMs, longestMs);
+                 st.bodyReleaseBytes / 1048576.0, st.bodyReleaseSlices, st.bodyReleaseTotalMs, st.bodyReleaseLongestMs);
 }
 }  // namespace
 
@@ -366,10 +392,11 @@ void hostNotifyIdleFrame(double dtMs) {
     if (!isWebHostGlobalsInstalled()) return;
     if (isExecutionStackActive()) return;
 
+    auto& st = gcState();
     const double delta = (dtMs > 0.0) ? dtMs : 16.67;
     releaseCompiledBodiesOnFrame(delta);
-    s_timeSinceLastGcMs += delta;
-    s_timeSinceSampleMs += delta;
+    st.timeSinceLastGcMs += delta;
+    st.timeSinceSampleMs += delta;
 
     const bool microtasks = bronze::embed::microtasksPending();
     const bool rafs = hasPendingAnimationFrames();
@@ -377,26 +404,26 @@ void hostNotifyIdleFrame(double dtMs) {
     const bool isQuiescent = (!microtasks && !rafs && !brokit);
 
     if (isQuiescent) {
-        s_idleAccumulatorMs += delta;
-        if (!s_collectedForCurrentIdle && s_idleAccumulatorMs >= kIdleQuiescentThresholdMs)
+        st.idleAccumulatorMs += delta;
+        if (!st.collectedForCurrentIdle && st.idleAccumulatorMs >= kIdleQuiescentThresholdMs)
             requestFor("idle");
-        else if (s_timeSinceLastGcMs >= kIdlePeriodicIntervalMs)
+        else if (st.timeSinceLastGcMs >= kIdlePeriodicIntervalMs)
             requestFor("periodic");
-        else if (s_pressurePending && s_idleAccumulatorMs >= kPressureQuietMs)
+        else if (st.pressurePending && st.idleAccumulatorMs >= kPressureQuietMs)
             requestFor("pressure (quiet)");
     } else {
-        s_idleAccumulatorMs = 0.0;
-        s_collectedForCurrentIdle = false;
+        st.idleAccumulatorMs = 0.0;
+        st.collectedForCurrentIdle = false;
         // Under pressure a busy page is collected at its next quiescent
         // frame, or, if it never has one, once the pressure has waited
         // kPressureMaxWaitMs: not in the frame that made it (a big bitmap
         // arriving is a frame the page is busy showing it).
-        if (!s_pressurePending && underMemoryPressure()) {
-            s_pressurePending = true;
-            s_pressureWaitedMs = 0.0;
-        } else if (s_pressurePending) {
-            s_pressureWaitedMs += delta;
-            if (s_pressureWaitedMs >= kPressureMaxWaitMs) {
+        if (!st.pressurePending && underMemoryPressure()) {
+            st.pressurePending = true;
+            st.pressureWaitedMs = 0.0;
+        } else if (st.pressurePending) {
+            st.pressureWaitedMs += delta;
+            if (st.pressureWaitedMs >= kPressureMaxWaitMs) {
                 requestFor("pressure (busy)");
             }
         }
@@ -458,11 +485,12 @@ double fillOf(const bronze::embed::HeapPressure& p) {
 // The old generation's growth since the last frame, into the promotion rate.
 // A finish or full collection starts the growth over: that frame is skipped.
 void notePromotion(const bronze::embed::HeapPressure& p) {
-    if (p.oldGrowth >= s_lastOldGrowth) {
-        const double delta = static_cast<double>(p.oldGrowth - s_lastOldGrowth);
-        s_promotionPerFrame += kPromotionRateWeight * (delta - s_promotionPerFrame);
+    auto& st = gcState();
+    if (p.oldGrowth >= st.lastOldGrowth) {
+        const double delta = static_cast<double>(p.oldGrowth - st.lastOldGrowth);
+        st.promotionPerFrame += kPromotionRateWeight * (delta - st.promotionPerFrame);
     }
-    s_lastOldGrowth = p.oldGrowth;
+    st.lastOldGrowth = p.oldGrowth;
 }
 
 // Frames until the old generation grows to `fill` of its threshold at the
@@ -470,15 +498,16 @@ void notePromotion(const bronze::embed::HeapPressure& p) {
 double framesUntil(const bronze::embed::HeapPressure& p, double fill) {
     const double room = fill * static_cast<double>(p.fullThreshold) - static_cast<double>(p.oldGrowth);
     if (room <= 0.0) return 0.0;
-    if (s_promotionPerFrame <= 1.0) return 1e12;
-    return room / s_promotionPerFrame;
+    const double rate = gcState().promotionPerFrame;
+    if (rate <= 1.0) return 1e12;
+    return room / rate;
 }
 
 // The marking a cycle started now is expected to take, in ms: the last
 // cycle's rate for its threshold (about the old generation's live bytes
 // after the last collection, growth_factor 1) at this one.
 double markEstimateMs(const bronze::embed::HeapPressure& p) {
-    return s_markMsPerMB * static_cast<double>(p.fullThreshold) / 1048576.0;
+    return gcState().markMsPerMB * static_cast<double>(p.fullThreshold) / 1048576.0;
 }
 
 // Whether a cycle starts this frame: once the growth left to
@@ -499,21 +528,23 @@ bool cycleDue(const bronze::embed::HeapPressure& p, double fill) {
 // a cycle that marks what was estimated; past the estimate, a quarter of it
 // is taken to be left.
 double markBudgetMs(const bronze::embed::HeapPressure& p) {
+    const auto& c = gcState().cycle;
     const double budget = kFrameBudgetMs;
-    const double left = std::max(s_cycle.estimateMs - s_cycle.markMs, 0.25 * s_cycle.estimateMs);
+    const double left = std::max(c.estimateMs - c.markMs, 0.25 * c.estimateMs);
     const double frames = std::max(1.0, framesUntil(p, kCycleTargetFill) - kCycleFinishFrames);
     return std::clamp(left / frames, budget, kCyclePaceMaxFactor * budget);
 }
 
 void openCycle(double startMs, const bronze::embed::HeapPressure& p) {
-    s_cycle = Cycle{};
-    s_cycle.open = true;
-    s_cycle.frames = 1;
-    s_cycle.startMs = startMs;
-    s_cycle.index = ++s_cycles;
-    s_cycle.startFill = fillOf(p);
-    s_cycle.estimateMs = markEstimateMs(p);
-    s_cycle.threshold = p.fullThreshold;
+    auto& st = gcState();
+    st.cycle = Cycle{};
+    st.cycle.open = true;
+    st.cycle.frames = 1;
+    st.cycle.startMs = startMs;
+    st.cycle.index = ++st.cycles;
+    st.cycle.startFill = fillOf(p);
+    st.cycle.estimateMs = markEstimateMs(p);
+    st.cycle.threshold = p.fullThreshold;
 }
 
 bool tryOpenCycle(const bronze::embed::HeapPressure& p, FrameGc& f, bool due) {
@@ -522,8 +553,9 @@ bool tryOpenCycle(const bronze::embed::HeapPressure& p, FrameGc& f, bool due) {
     f.startMs = msSince(t0);
     f.work |= kGcWorkStart;
     openCycle(f.startMs, p);
-    if (s_bootCycle && !due) f.note = "boot";
-    s_bootCycle = false;
+    auto& st = gcState();
+    if (st.bootCycle && !due) f.note = "boot";
+    st.bootCycle = false;
     return true;
 }
 
@@ -533,39 +565,41 @@ void finishCycle(FrameGc& f, double fill, const char* why) {
     f.finishMs = msSince(t0);
     f.work |= kGcWorkFinish;
     if (why) f.note = why;
-    s_cycle.finishMs = f.finishMs;
-    s_cycle.finishFill = fill;
+    auto& st = gcState();
+    st.cycle.finishMs = f.finishMs;
+    st.cycle.finishFill = fill;
     // The marking it took, for the next one's estimate. Cycles opened on an
     // almost-empty old generation (boot, memory pressure) mark far less than a
     // full threshold and must not pull the rate down; an early fallback finish
     // may still push an underestimate upward using its mark + finish pause.
-    if (s_cycle.threshold > 0) {
-        const double thresholdMB = static_cast<double>(s_cycle.threshold) / 1048576.0;
-        if (s_cycle.markDone && s_cycle.startFill >= kCycleStartMin) {
-            s_markMsPerMB = s_cycle.markMs / thresholdMB;
-        } else if (!s_cycle.markDone) {
-            s_markMsPerMB = std::max(s_markMsPerMB, (s_cycle.markMs + s_cycle.finishMs) / thresholdMB);
+    if (st.cycle.threshold > 0) {
+        const double thresholdMB = static_cast<double>(st.cycle.threshold) / 1048576.0;
+        if (st.cycle.markDone && st.cycle.startFill >= kCycleStartMin) {
+            st.markMsPerMB = st.cycle.markMs / thresholdMB;
+        } else if (!st.cycle.markDone) {
+            st.markMsPerMB = std::max(st.markMsPerMB, (st.cycle.markMs + st.cycle.finishMs) / thresholdMB);
         }
     }
-    ++s_cyclesFinished;
-    s_lastCycleFrames = s_cycle.frames;
-    s_cycle.open = false;
-    s_cycle.markDone = false;
-    s_cycle.sweeping = true;
-    s_lastOldGrowth = 0;
+    ++st.cyclesFinished;
+    st.lastCycleFrames = st.cycle.frames;
+    st.cycle.open = false;
+    st.cycle.markDone = false;
+    st.cycle.sweeping = true;
+    st.lastOldGrowth = 0;
     noteFullCollected();
 }
 
 // The cycle's summary, once its sweep is done (or the heap took it over).
 void logCycleEnd(const char* how) {
     if (!gcLogEnabled()) return;
-    const Cycle& c = s_cycle;
+    const auto& st = gcState();
+    const Cycle& c = st.cycle;
     LOG_INFO("gc: cycle %llu %s: %u frames from %.0f%% to %.0f%% of the threshold, start %.3f ms, %u mark slices "
              "%.3f ms (estimated %.3f, longest %.3f), finish %.3f ms, %u sweep slices %.3f ms%s; promotion %.1f KB "
              "a frame, marking %.3f ms a MB",
              static_cast<unsigned long long>(c.index), how, c.frames, c.startFill * 100.0, c.finishFill * 100.0,
              c.startMs, c.slices, c.markMs, c.estimateMs, c.sliceMaxMs, c.finishMs, c.sweepSlices, c.sweepMs,
-             c.behind ? ", slices paced up" : "", s_promotionPerFrame / 1024.0, s_markMsPerMB);
+             c.behind ? ", slices paced up" : "", st.promotionPerFrame / 1024.0, st.markMsPerMB);
 }
 
 // The incremental half of the between-frames policy: a cycle started when
@@ -574,16 +608,17 @@ void logCycleEnd(const char* how) {
 // drained the grey work, then sweep slices.
 void cycleStep(bronze::embed::HeapPressure p, FrameGc& f) {
     using clock = std::chrono::steady_clock;
+    auto& st = gcState();
     double fill = fillOf(p);
     notePromotion(p);
-    if (s_cycle.open && !p.marking) {
+    if (st.cycle.open && !p.marking) {
         // Finished by the heap's own trigger or a full collection: the pause
         // happened where the heap wanted it.
         logCycleEnd("finished by the heap");
-        s_cycle = Cycle{};
+        st.cycle = Cycle{};
     }
-    if (p.marking && s_cycle.open) {
-        ++s_cycle.frames;
+    if (p.marking && st.cycle.open) {
+        ++st.cycle.frames;
         const bool minorDue = !(f.work & kGcWorkMinor) && minorIsDue(p);
         const double postMinorFill =
             p.fullThreshold > 0
@@ -591,24 +626,24 @@ void cycleStep(bronze::embed::HeapPressure p, FrameGc& f) {
                       static_cast<double>(p.fullThreshold)
                 : 0.0;
         if (fill >= kCycleFallbackFill || postMinorFill >= kCycleFallbackFill) {
-            s_cycle.behind = true;
+            st.cycle.behind = true;
             finishCycle(f, fill, "fallback: the old generation reached 90% of its threshold while marking");
             return;
         }
-        if (s_cycle.markDone) {
+        if (st.cycle.markDone) {
             const double preFinishFill =
                 p.fullThreshold > 0
                     ? (static_cast<double>(p.oldGrowth) + static_cast<double>(p.edenUsed)) /
                           static_cast<double>(p.fullThreshold)
                     : 0.0;
-            if (!s_cycle.preFinishMinor && p.edenCapacity > 0 &&
+            if (!st.cycle.preFinishMinor && p.edenCapacity > 0 &&
                 static_cast<double>(p.edenUsed) >= kPreFinishEdenFill * static_cast<double>(p.edenCapacity) &&
                 preFinishFill < kCycleFallbackFill) {
-                s_cycle.preFinishMinor = true;
+                st.cycle.preFinishMinor = true;
                 // What it promotes is grey: a slice in this slot drains it
                 // (more slices after, if it does not), so the finish has
                 // one frame's allocation young rather than two.
-                s_cycle.markDone = false;
+                st.cycle.markDone = false;
                 runMinor(f);
                 f.note = "before the finish";
             } else {
@@ -626,27 +661,27 @@ void cycleStep(bronze::embed::HeapPressure p, FrameGc& f) {
             // escalation to a full collection finished the cycle: no slice
             // is left to mark (brass stops the process on one).
             logCycleEnd("finished by the heap after a minor");
-            s_cycle = Cycle{};
+            st.cycle = Cycle{};
             return;
         }
         const double paced = markBudgetMs(p);
         if (paced > kFrameBudgetMs) {
-            s_cycle.behind = true;
+            st.cycle.behind = true;
             f.note = "paced: a larger slice to finish in time";
         }
         const double budget = std::max(kMinMarkSliceMs, paced - f.total());
         const auto t0 = clock::now();
-        s_cycle.markDone = bronze::embed::gcMarkSlice(static_cast<uint64_t>(budget * 1e6));
+        st.cycle.markDone = bronze::embed::gcMarkSlice(static_cast<uint64_t>(budget * 1e6));
         f.markMs = msSince(t0);
         f.work |= kGcWorkMark;
-        ++s_cycle.slices;
-        s_cycle.markMs += f.markMs;
-        s_cycle.sliceMaxMs = std::max(s_cycle.sliceMaxMs, f.markMs);
+        ++st.cycle.slices;
+        st.cycle.markMs += f.markMs;
+        st.cycle.sliceMaxMs = std::max(st.cycle.sliceMaxMs, f.markMs);
         return;
     }
     if (p.marking) {
         // A cycle someone else opened: theirs to drive, and the boot's.
-        s_bootCycle = false;
+        st.bootCycle = false;
         return;
     }
     const bool minorDue = minorIsDue(p);
@@ -655,11 +690,11 @@ void cycleStep(bronze::embed::HeapPressure p, FrameGc& f) {
         (minorDue && p.fullThreshold > 0 &&
          (static_cast<double>(p.oldGrowth) + static_cast<double>(p.edenUsed)) >=
              kBetweenFramesOldFill * static_cast<double>(p.fullThreshold));
-    if (!p.sweeping && (dueNow || s_bootCycle)) {
-        if (s_cycle.sweeping) {
+    if (!p.sweeping && (dueNow || st.bootCycle)) {
+        if (st.cycle.sweeping) {
             // Swept by the allocator, or by a full collection.
             logCycleEnd("swept by the heap");
-            s_cycle = Cycle{};
+            st.cycle = Cycle{};
         }
         tryOpenCycle(p, f, dueNow);
         return;
@@ -669,7 +704,7 @@ void cycleStep(bronze::embed::HeapPressure p, FrameGc& f) {
         p = bronze::embed::heapPressure();
         fill = fillOf(p);
         if (p.marking) {
-            s_bootCycle = false;
+            st.bootCycle = false;
             return;
         }
     }
@@ -677,7 +712,7 @@ void cycleStep(bronze::embed::HeapPressure p, FrameGc& f) {
     // The boot's cycle waits for the sweep like a paced one (it is not due:
     // its start would finish the sweep in its own pause).
     const bool due = cycleDue(p, fill);
-    const bool wanted = due || s_bootCycle;
+    const bool wanted = due || st.bootCycle;
     if (p.sweeping) {
         if (budget < kMinSweepSliceMs && !due) return;
         const auto t0 = clock::now();
@@ -685,21 +720,21 @@ void cycleStep(bronze::embed::HeapPressure p, FrameGc& f) {
             bronze::embed::gcSweepSlice(static_cast<uint64_t>(std::max(budget, kMinSweepSliceMs) * 1e6));
         f.sweepMs = msSince(t0);
         f.work |= kGcWorkSweep;
-        if (s_cycle.sweeping) {
-            s_cycle.sweepMs += f.sweepMs;
-            ++s_cycle.sweepSlices;
+        if (st.cycle.sweeping) {
+            st.cycle.sweepMs += f.sweepMs;
+            ++st.cycle.sweepSlices;
             if (swept) {
                 logCycleEnd("swept");
-                s_cycle = Cycle{};
+                st.cycle = Cycle{};
             }
         }
         // A cycle starts only once the last one is swept (its start would
         // finish the sweep in its own pause), unless it is due.
         if (!swept && !due) return;
-    } else if (s_cycle.sweeping) {
+    } else if (st.cycle.sweeping) {
         // Swept by the allocator, or by a full collection.
         logCycleEnd("swept by the heap");
-        s_cycle = Cycle{};
+        st.cycle = Cycle{};
     }
     if (!wanted) return;
     tryOpenCycle(p, f, due);
@@ -708,11 +743,13 @@ void cycleStep(bronze::embed::HeapPressure p, FrameGc& f) {
 }  // namespace
 
 HostGcCycleStats hostGcCycleStats() {
-    HostGcCycleStats st;
-    st.finished = s_cyclesFinished;
-    st.lastFrames = s_lastCycleFrames;
-    st.open = s_cycle.open;
-    return st;
+    HostGcCycleStats out;
+    if (auto* st = gcStateIfPresent()) {
+        out.finished = st->cyclesFinished;
+        out.lastFrames = st->lastCycleFrames;
+        out.open = st->cycle.open;
+    }
+    return out;
 }
 
 void hostStartGcHelpers() {
@@ -730,10 +767,11 @@ uint32_t hostCollectBetweenFrames() {
     // The first slot after a frame is presented: the helpers start here
     // rather than in the first collection that wants them.
     hostStartGcHelpers();
+    auto& st = gcState();
     FrameGc f;
-    if (!s_bootCollected) {
-        s_bootCollected = true;
-        s_bootCycle = true;
+    if (!st.bootCollected) {
+        st.bootCollected = true;
+        st.bootCycle = true;
         // External memory's ask for a full collection (ArrayBuffers a
         // Worker transfers in: a mesh, a decoded image) comes here instead
         // of stopping the world at the page's next allocation.
@@ -744,11 +782,11 @@ uint32_t hostCollectBetweenFrames() {
     // memory comes back at the finish, a few frames on) rather than in one
     // pause in the middle of what keeps it busy.
     const bool external = bronze::embed::takeExternalPressure();
-    const bool busy = s_requested && std::strcmp(s_requested, "pressure (busy)") == 0;
+    const bool busy = st.requested && std::strcmp(st.requested, "pressure (busy)") == 0;
     if (external || busy) {
-        if (busy) s_requested = nullptr;
-        s_pressurePending = false;
-        s_timeSinceLastGcMs = 0.0;
+        if (busy) st.requested = nullptr;
+        st.pressurePending = false;
+        st.timeSinceLastGcMs = 0.0;
         const bronze::embed::HeapPressure p = bronze::embed::heapPressure();
         if (!p.marking) {
             const auto t0 = std::chrono::steady_clock::now();
@@ -767,9 +805,9 @@ uint32_t hostCollectBetweenFrames() {
     // pending, nothing in flight), whose next frame is not waiting on this
     // one, and which wants its memory back now rather than a cycle's frames
     // on.
-    if (s_requested) {
+    if (st.requested) {
         const auto t0 = std::chrono::steady_clock::now();
-        collectFor(s_requested);
+        collectFor(st.requested);
         f.fullMs = msSince(t0);
         f.work |= kGcWorkFull;
         f.log();

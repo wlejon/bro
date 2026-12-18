@@ -7,6 +7,7 @@
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_iframe.h"
@@ -45,17 +46,35 @@ struct Exposed {
     uint64_t owner = 0;
     std::unique_ptr<ev::Persistent> fn;
 };
-std::unordered_map<const dom::Element*, std::vector<Exposed>> s_exposed;
-// Documents whose freed nodes clear s_exposed, so a later element at a freed
-// one's address never inherits what was exposed to it.
-std::unordered_set<const dom::Document*> s_exposedDocs;
-// The views showing an error card, so a new run of the app clears only a
-// card bro put there.
-std::unordered_set<const dom::Element*> s_cardViews;
+struct ViewEvent {
+    uint64_t page = 0;  // host page's compartment id
+    std::unique_ptr<ev::Persistent> element;
+    std::string type;
+    std::string app;
+    std::string text;  // terminated: the reason; apperror: the error
+    std::string site;
+};
+
+struct HostAppViewState {
+    std::unordered_map<const dom::Element*, std::vector<Exposed>> exposed;
+    std::unordered_set<const dom::Document*> exposedDocs;
+    std::unordered_set<const dom::Element*> cardViews;
+    std::vector<ViewEvent> viewEvents;
+};
+
+HostAppViewState& appViewState() {
+    return hostContext().slot<HostAppViewState>(HostSlot::AppView);
+}
+
+HostAppViewState* appViewStateIfPresent() {
+    return hostContext().slotIfPresent<HostAppViewState>(HostSlot::AppView);
+}
 
 void onExposedNodeFreed(dom::Document*, dom::Node* node) {
-    s_exposed.erase(static_cast<const dom::Element*>(node));
-    s_cardViews.erase(static_cast<const dom::Element*>(node));
+    if (auto* st = appViewStateIfPresent()) {
+        st->exposed.erase(static_cast<const dom::Element*>(node));
+        st->cardViews.erase(static_cast<const dom::Element*>(node));
+    }
 }
 
 Compartment* viewCompartment(dom::Element* el) {
@@ -140,24 +159,12 @@ AskAnswer askHostPage(uint64_t id, std::string_view capIn, const std::string& qu
     return ev::isBool(prevented) && ev::toBool(prevented) ? AskAnswer::Pending : AskAnswer::Unhandled;
 }
 
-// What the runtime tells a page about its app, at the next frame seam: the
-// note may come from deep in the host's own stack, or from inside the app.
-struct ViewEvent {
-    uint64_t page = 0;
-    std::unique_ptr<ev::Persistent> element;
-    std::string type;  // terminated, apperror, unresponsive, responsive
-    std::string app;
-    std::string text;  // terminated: the reason; apperror: the error
-    std::string site;
-};
-std::vector<ViewEvent> s_viewEvents;
-
 void queueViewEvent(Compartment& c, const char* type, std::string text, std::string site) {
     if (c.kind != CompartmentKind::AppView || !c.parent || !c.hostElement) return;
     CompartmentScope scope(c.parent);
     if (!scope.entered()) return;
-    s_viewEvents.push_back({c.parent->id, std::make_unique<ev::Persistent>(hostElementValue(c.hostElement)), type,
-                            c.name, std::move(text), std::move(site)});
+    appViewState().viewEvents.push_back({c.parent->id, std::make_unique<ev::Persistent>(hostElementValue(c.hostElement)), type,
+                                         c.name, std::move(text), std::move(site)});
 }
 
 const char* const kCardCss =
@@ -182,7 +189,7 @@ void showErrorCard(dom::Element* el, const ViewEvent& t) {
     if (!root) {
         root = el->attachShadow(dom::ShadowRoot::Mode::Closed);
         if (!root) return;
-    } else if (!s_cardViews.count(el)) {
+    } else if (!appViewState().cardViews.count(el)) {
         return;  // the page's own shadow root: not bro's to fill
     }
     removeChildren(root);
@@ -198,13 +205,15 @@ void showErrorCard(dom::Element* el, const ViewEvent& t) {
     add(card, "div", "title", (t.app.empty() ? std::string("The app") : t.app) + " was stopped");
     add(card, "div", "reason", t.text);
     if (!t.site.empty()) add(card, "div", "site", t.site);
-    s_cardViews.insert(el);
-    if (s_exposedDocs.insert(doc).second) doc->addNodeFreedObserver(&onExposedNodeFreed);
+    auto& st = appViewState();
+    st.cardViews.insert(el);
+    if (st.exposedDocs.insert(doc).second) doc->addNodeFreedObserver(&onExposedNodeFreed);
     doc->markDirty();
 }
 
 void clearErrorCard(dom::Element* el) {
-    if (!el || !s_cardViews.erase(el)) return;
+    auto* st = appViewStateIfPresent();
+    if (!el || !st || !st->cardViews.erase(el)) return;
     if (dom::ShadowRoot* root = el->shadowRoot()) removeChildren(root);
     if (dom::Document* doc = el->document()) doc->markDirty();
 }
@@ -227,9 +236,10 @@ void noteAppViewResponding(Compartment& c, bool responding) {
 }
 
 void dispatchAppViewEvents() {
-    if (s_viewEvents.empty()) return;
-    std::vector<ViewEvent> list = std::move(s_viewEvents);
-    s_viewEvents.clear();
+    auto* st = appViewStateIfPresent();
+    if (!st || st->viewEvents.empty()) return;
+    std::vector<ViewEvent> list = std::move(st->viewEvents);
+    st->viewEvents.clear();
     for (ViewEvent& t : list) {
         Compartment* page = compartmentById(t.page);
         if (!page) continue;
@@ -346,10 +356,12 @@ void attachAppViewCompartment(Compartment& c) {
         ev::Persistent app(ev::isObject(bro.get()) ? ev::getProperty(bro.get(), "app") : ev::undefined());
         installHostCapabilities(c, app.get());
     }
-    if (auto it = s_exposed.find(c.hostElement); it != s_exposed.end())
-        for (Exposed& e : it->second)
-            if (Compartment* owner = compartmentById(e.owner))
-                exposeCapability(owner, &c, e.name, e.fn->get());
+    if (auto* st = appViewStateIfPresent()) {
+        if (auto it = st->exposed.find(c.hostElement); it != st->exposed.end())
+            for (Exposed& e : it->second)
+                if (Compartment* owner = compartmentById(e.owner))
+                    exposeCapability(owner, &c, e.name, e.fn->get());
+    }
     if (c.permissions) {
         const uint64_t id = c.id;
         c.permissions->setAsker([id](std::string_view cap, const std::string& question, const std::string& what) {
@@ -460,9 +472,10 @@ void decorateAppViewProto(ObjectBuilder& b) {
         ev::Persistent fn(argAt(a, 1));
         const std::string name = ev::toUtf8(argAt(a, 0));
         Compartment* owner = currentCompartment();
-        if (dom::Document* doc = el->document(); doc && s_exposedDocs.insert(doc).second)
+        auto& st = appViewState();
+        if (dom::Document* doc = el->document(); doc && st.exposedDocs.insert(doc).second)
             doc->addNodeFreedObserver(&onExposedNodeFreed);
-        auto& list = s_exposed[el];
+        auto& list = st.exposed[el];
         bool replaced = false;
         for (Exposed& e : list)
             if (e.name == name) {

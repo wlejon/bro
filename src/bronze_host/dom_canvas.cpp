@@ -1,4 +1,5 @@
 #include "bronze_host/bronze_host.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/webgl_internal.h"
 #include "bronze_host/host_canvas2d.h"
 #include "bronze_host/host_globals_internal.h"
@@ -80,7 +81,17 @@ void resizeBacking(CanvasState* cs, int w, int h, bool widthChanged) {
     }
 }
 
-std::unordered_map<dom::Element*, std::unique_ptr<CanvasState>> s_canvases;
+struct HostCanvasesState {
+    std::unordered_map<dom::Element*, std::unique_ptr<CanvasState>> canvases;
+};
+
+auto& hostCanvases() {
+    return hostContext().slot<HostCanvasesState>(HostSlot::Canvases).canvases;
+}
+
+HostCanvasesState* hostCanvasesIfPresent() {
+    return hostContext().slotIfPresent<HostCanvasesState>(HostSlot::Canvases);
+}
 
 // getContext('webgl2', attributes): the WebGLContextAttributes dictionary,
 // each member its IDL default when absent. A value read from the dictionary
@@ -116,8 +127,10 @@ bool contextAttributesOf(Value options, webgl::ContextAttributes& out) {
 
 CanvasState* canvasStateFor(dom::Element* el) {
     if (!el) return nullptr;
-    auto it = s_canvases.find(el);
-    return it != s_canvases.end() ? it->second.get() : nullptr;
+    auto* st = hostCanvasesIfPresent();
+    if (!st) return nullptr;
+    auto it = st->canvases.find(el);
+    return it != st->canvases.end() ? it->second.get() : nullptr;
 }
 
 int attributeOr(dom::Element* el, const char* name, int fallback) {
@@ -355,7 +368,7 @@ Value makeKernelCanvasContextValue(const ev::Persistent& canvasRoot, dom::Elemen
 
 void cleanupCanvasForElement(dom::Element* el) {
     if (!el) return;
-    s_canvases.erase(el);
+    if (auto* st = hostCanvasesIfPresent()) st->canvases.erase(el);
 }
 
 canvas::CanvasScene* liveCanvasSceneFor(dom::Element* el) {
@@ -369,7 +382,7 @@ dom::Element* liveCanvasElementFor(dom::Element* el) {
 }
 
 void clearHostCanvases() {
-    s_canvases.clear();
+    if (auto* st = hostCanvasesIfPresent()) st->canvases.clear();
 }
 
 namespace {
@@ -377,7 +390,7 @@ namespace {
 // A canvas element's object: an element born on HTMLCanvasElement.prototype
 // (decorateCanvasProto), with the drawing-buffer state its members read.
 Value makeCanvasValue(dom::Element* el) {
-    auto& slot = s_canvases[el];
+    auto& slot = hostCanvases()[el];
     if (!slot) {
         slot = std::make_unique<CanvasState>();
         slot->el = el;

@@ -1,6 +1,7 @@
 // `bro.gizmo` (docs/gizmo-api.js) — directly bound over bronze::embed::bindNamespace.
 
 #include "bronze_host/host_bro_namespaces.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/native_scene_internal.h"
 #include "engine/engine.h"
@@ -40,10 +41,12 @@ struct GizmoCallbacks {
     }
 };
 
-static GizmoCallbacks s_cbs;
+static GizmoCallbacks& gizmoCbs() {
+    return hostContext().slot<GizmoCallbacks>(HostSlot::Gizmo);
+}
 
 static bromath::Vec3 callPositionHandler() {
-    Value fn = s_cbs.cbPosition.get();
+    Value fn = gizmoCbs().cbPosition.get();
     if (ev::isFunction(fn)) {
         auto r = ev::call(fn, ev::undefined(), {});
         if (!r.thrown && ev::isObject(r.value)) {
@@ -62,7 +65,7 @@ static bromath::Vec3 callPositionHandler() {
 }
 
 static bromath::Quat callOrientationHandler() {
-    Value fn = s_cbs.cbOrientation.get();
+    Value fn = gizmoCbs().cbOrientation.get();
     if (ev::isFunction(fn)) {
         auto r = ev::call(fn, ev::undefined(), {});
         if (!r.thrown && ev::isObject(r.value)) {
@@ -209,34 +212,35 @@ Value gizmoAttach(Value, std::span<const Value> args) {
 
     ev::Persistent hObj(args[0]);
     e->gizmo().clearCallbacks();
-    s_cbs.clear();
+    auto& cbs = gizmoCbs();
+    cbs.clear();
 
     Value pos = ev::getProperty(hObj.get(), "position");
     if (ev::isFunction(pos)) {
-        s_cbs.cbPosition.set(pos);
+        cbs.cbPosition.set(pos);
         e->gizmo().onGetPosition = &callPositionHandler;
     }
 
     Value orient = ev::getProperty(hObj.get(), "orientation");
     if (ev::isFunction(orient)) {
-        s_cbs.cbOrientation.set(orient);
+        cbs.cbOrientation.set(orient);
         e->gizmo().onGetOrientation = &callOrientationHandler;
     }
 
     Value bDrag = ev::getProperty(hObj.get(), "beginDrag");
     if (ev::isFunction(bDrag)) {
-        s_cbs.cbBeginDrag.set(bDrag);
+        cbs.cbBeginDrag.set(bDrag);
         e->gizmo().onBeginDrag = []() {
-            Value fn = s_cbs.cbBeginDrag.get();
+            Value fn = gizmoCbs().cbBeginDrag.get();
             if (ev::isFunction(fn)) ev::call(fn, ev::undefined(), {});
         };
     }
 
     Value trans = ev::getProperty(hObj.get(), "translate");
     if (ev::isFunction(trans)) {
-        s_cbs.cbTranslate.set(trans);
+        cbs.cbTranslate.set(trans);
         e->gizmo().onTranslate = [](const bromath::Vec3& d) {
-            Value fn = s_cbs.cbTranslate.get();
+            Value fn = gizmoCbs().cbTranslate.get();
             if (ev::isFunction(fn)) {
                 Value cbArgs[3] = {ev::fromDouble(d.x), ev::fromDouble(d.y), ev::fromDouble(d.z)};
                 ev::call(fn, ev::undefined(), cbArgs);
@@ -246,9 +250,9 @@ Value gizmoAttach(Value, std::span<const Value> args) {
 
     Value rot = ev::getProperty(hObj.get(), "rotate");
     if (ev::isFunction(rot)) {
-        s_cbs.cbRotate.set(rot);
+        cbs.cbRotate.set(rot);
         e->gizmo().onRotate = [](const bromath::Quat& q) {
-            Value fn = s_cbs.cbRotate.get();
+            Value fn = gizmoCbs().cbRotate.get();
             if (ev::isFunction(fn)) {
                 Value cbArgs[4] = {ev::fromDouble(q.x), ev::fromDouble(q.y),
                                    ev::fromDouble(q.z), ev::fromDouble(q.w)};
@@ -259,9 +263,9 @@ Value gizmoAttach(Value, std::span<const Value> args) {
 
     Value sc = ev::getProperty(hObj.get(), "scale");
     if (ev::isFunction(sc)) {
-        s_cbs.cbScale.set(sc);
+        cbs.cbScale.set(sc);
         e->gizmo().onScale = [](const bromath::Vec3& s) {
-            Value fn = s_cbs.cbScale.get();
+            Value fn = gizmoCbs().cbScale.get();
             if (ev::isFunction(fn)) {
                 Value cbArgs[3] = {ev::fromDouble(s.x), ev::fromDouble(s.y), ev::fromDouble(s.z)};
                 ev::call(fn, ev::undefined(), cbArgs);
@@ -271,9 +275,9 @@ Value gizmoAttach(Value, std::span<const Value> args) {
 
     Value eDrag = ev::getProperty(hObj.get(), "endDrag");
     if (ev::isFunction(eDrag)) {
-        s_cbs.cbEndDrag.set(eDrag);
+        cbs.cbEndDrag.set(eDrag);
         e->gizmo().onEndDrag = [](bool committed) {
-            Value fn = s_cbs.cbEndDrag.get();
+            Value fn = gizmoCbs().cbEndDrag.get();
             if (ev::isFunction(fn)) {
                 Value arg = ev::fromBool(committed);
                 ev::call(fn, ev::undefined(), std::span<const Value>(&arg, 1));
@@ -283,9 +287,9 @@ Value gizmoAttach(Value, std::span<const Value> args) {
 
     Value hChg = ev::getProperty(hObj.get(), "hoverChange");
     if (ev::isFunction(hChg)) {
-        s_cbs.cbHoverChange.set(hChg);
+        cbs.cbHoverChange.set(hChg);
         e->gizmo().onHoverChange = []() {
-            Value fn = s_cbs.cbHoverChange.get();
+            Value fn = gizmoCbs().cbHoverChange.get();
             if (ev::isFunction(fn)) ev::call(fn, ev::undefined(), {});
         };
     }
@@ -299,7 +303,7 @@ void gizmoDetach() {
         e->gizmo().clearCallbacks();
         e->gizmo().hide();
     }
-    s_cbs.clear();
+    if (auto* cbs = hostContext().slotIfPresent<GizmoCallbacks>(HostSlot::Gizmo)) cbs->clear();
 }
 
 }  // namespace

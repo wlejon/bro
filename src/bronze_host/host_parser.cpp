@@ -2,6 +2,7 @@
 
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_document.h"
 #include "bronze_host/host_node.h"
@@ -30,11 +31,23 @@ struct ParsedDocEntry {
     bool newlyCreated = true;
 };
 
-std::vector<ParsedDocEntry> s_parsedDocs;
+struct HostParserState {
+    std::vector<ParsedDocEntry> parsedDocs;
+};
+
+std::vector<ParsedDocEntry>& parsedDocs() {
+    return hostContext().slot<HostParserState>(HostSlot::Parser).parsedDocs;
+}
+
+HostParserState* parsedDocsIfPresent() {
+    return hostContext().slotIfPresent<HostParserState>(HostSlot::Parser);
+}
 
 ParsedDocEntry* findParsedDoc(const dom::Document* doc) {
     if (!doc) return nullptr;
-    for (auto& e : s_parsedDocs) {
+    auto* st = parsedDocsIfPresent();
+    if (!st) return nullptr;
+    for (auto& e : st->parsedDocs) {
         if (e.doc.get() == doc) return &e;
     }
     return nullptr;
@@ -56,7 +69,7 @@ dom::Document* parseIntoNewDocument(const std::string& html) {
     doc->parse(html);
     // The parsing compartment's: its code alone may wrap and walk it.
     noteDocumentOwner(ptr, currentCompartment());
-    s_parsedDocs.push_back(ParsedDocEntry{std::move(doc), currentCompartmentId()});
+    parsedDocs().push_back(ParsedDocEntry{std::move(doc), currentCompartmentId()});
     return ptr;
 }
 
@@ -64,7 +77,7 @@ dom::Document* newEmptyDocument() {
     auto doc = std::make_unique<dom::Document>();
     dom::Document* ptr = doc.get();
     noteDocumentOwner(ptr, currentCompartment());
-    s_parsedDocs.push_back(ParsedDocEntry{std::move(doc), currentCompartmentId()});
+    parsedDocs().push_back(ParsedDocEntry{std::move(doc), currentCompartmentId()});
     return ptr;
 }
 
@@ -76,7 +89,7 @@ dom::Document* parseXmlIntoNewDocument(const std::string& xml) {
     dom::Document* ptr = doc.get();
     doc->parseXml(xml);
     noteDocumentOwner(ptr, currentCompartment());
-    s_parsedDocs.push_back(ParsedDocEntry{std::move(doc), currentCompartmentId()});
+    parsedDocs().push_back(ParsedDocEntry{std::move(doc), currentCompartmentId()});
     return ptr;
 }
 }  // namespace
@@ -87,7 +100,9 @@ bool isParsedDocument(const dom::Document* doc) {
 
 void takeNewParsedDocuments(std::vector<dom::Document*>& out) {
     out.clear();
-    for (auto& e : s_parsedDocs) {
+    auto* st = parsedDocsIfPresent();
+    if (!st) return;
+    for (auto& e : st->parsedDocs) {
         if (e.doc && e.newlyCreated) {
             e.newlyCreated = false;
             out.push_back(e.doc.get());
@@ -97,7 +112,9 @@ void takeNewParsedDocuments(std::vector<dom::Document*>& out) {
 
 void collectAllParsedDocuments(std::vector<dom::Document*>& out) {
     out.clear();
-    for (auto& e : s_parsedDocs) {
+    auto* st = parsedDocsIfPresent();
+    if (!st) return;
+    for (auto& e : st->parsedDocs) {
         if (e.doc) {
             e.newlyCreated = false;
             out.push_back(e.doc.get());
@@ -124,28 +141,33 @@ void setParsedDocumentSweepAlone(dom::Document* doc, bool alone) {
 }
 
 void destroyParsedDocument(dom::Document* doc) {
-    if (!doc) return;
-    for (auto it = s_parsedDocs.begin(); it != s_parsedDocs.end(); ++it) {
+    auto* st = parsedDocsIfPresent();
+    if (!st || !doc) return;
+    for (auto it = st->parsedDocs.begin(); it != st->parsedDocs.end(); ++it) {
         if (it->doc.get() == doc) {
             teardownParsedDoc(doc);
-            s_parsedDocs.erase(it);
+            st->parsedDocs.erase(it);
             return;
         }
     }
 }
 
 void clearParsedDocuments() {
-    for (auto& entry : s_parsedDocs) {
+    auto* st = parsedDocsIfPresent();
+    if (!st) return;
+    for (auto& entry : st->parsedDocs) {
         if (entry.doc) teardownParsedDoc(entry.doc.get());
     }
-    s_parsedDocs.clear();
+    st->parsedDocs.clear();
 }
 
 void clearParsedDocumentsForCompartment(uint64_t compartmentId) {
-    for (auto it = s_parsedDocs.begin(); it != s_parsedDocs.end(); ) {
+    auto* st = parsedDocsIfPresent();
+    if (!st) return;
+    for (auto it = st->parsedDocs.begin(); it != st->parsedDocs.end(); ) {
         if (it->compartmentId == compartmentId) {
             if (it->doc) teardownParsedDoc(it->doc.get());
-            it = s_parsedDocs.erase(it);
+            it = st->parsedDocs.erase(it);
         } else {
             ++it;
         }

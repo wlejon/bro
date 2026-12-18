@@ -1,5 +1,6 @@
 #include "bronze_host/host_window_open.h"
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_window_message.h"
 #include "bronze_host/host_globals_internal.h"
@@ -50,23 +51,35 @@ struct WindowMessage {
     Message msg;
 };
 
-static std::unordered_map<uint64_t, std::shared_ptr<WindowHandleState>> s_handleStates;
-static std::unordered_map<uint64_t, ev::Persistent>& windowHandles() {
-    static auto* m = new std::unordered_map<uint64_t, ev::Persistent>();
-    return *m;
+struct HostWindowOpenState {
+    std::unordered_map<uint64_t, std::shared_ptr<WindowHandleState>> handleStates;
+    std::unordered_map<uint64_t, ev::Persistent> windowHandles;
+    // handle.postMessage → the opened window's own window (MessageEvent there).
+    std::unordered_map<uint64_t, std::vector<WindowMessage>> childInboxes;
+    // bro.window.parent.postMessage → the handle's 'message' listeners.
+    std::vector<ParentMessage> parentInbox;
+    // window.opener.postMessage → the main window (MessageEvent there).
+    std::vector<WindowMessage> openerInbox;
+    // Each secondary window's `window.opener`: the WindowProxy-shaped object that
+    // stands for the main window inside it, and the `source` of every message
+    // the main window posts to it.
+    std::unordered_map<uint64_t, ev::Persistent> openerProxies;
+};
+
+static HostWindowOpenState& winOpenState() {
+    return hostContext().slot<HostWindowOpenState>(HostSlot::WindowOpen);
 }
-// handle.postMessage → the opened window's own window (MessageEvent there).
-static std::unordered_map<uint64_t, std::vector<WindowMessage>> s_childInboxes;
-// bro.window.parent.postMessage → the handle's 'message' listeners.
-static std::vector<ParentMessage> s_parentInbox;
-// window.opener.postMessage → the main window (MessageEvent there).
-static std::vector<WindowMessage> s_openerInbox;
-// Each secondary window's `window.opener`: the WindowProxy-shaped object that
-// stands for the main window inside it, and the `source` of every message
-// the main window posts to it.
+static HostWindowOpenState* winOpenStateIfPresent() {
+    return hostContext().slotIfPresent<HostWindowOpenState>(HostSlot::WindowOpen);
+}
+static std::unordered_map<uint64_t, std::shared_ptr<WindowHandleState>>& handleStates() {
+    return winOpenState().handleStates;
+}
+static std::unordered_map<uint64_t, ev::Persistent>& windowHandles() {
+    return winOpenState().windowHandles;
+}
 static std::unordered_map<uint64_t, ev::Persistent>& openerProxies() {
-    static auto* m = new std::unordered_map<uint64_t, ev::Persistent>();
-    return *m;
+    return winOpenState().openerProxies;
 }
 
 // The secondary window whose realm is running, or 0.
@@ -95,7 +108,7 @@ static Value openerProxyFor(uint64_t hostId) {
         WindowMessage m;
         m.hostId = hostId;
         serializeForPost(message, target.transfer, m.msg);
-        if (target.deliver) s_openerInbox.push_back(std::move(m));
+        if (target.deliver) winOpenState().openerInbox.push_back(std::move(m));
         return ev::undefined();
     });
     // The main window outlives every secondary one.
@@ -116,8 +129,8 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
     b.set("id", ev::fromDouble(static_cast<double>(id)));
 
     b.accessor("closed", [id](Value, std::span<const Value>) -> Value {
-        auto it = s_handleStates.find(id);
-        if (it == s_handleStates.end() || it->second->closed) return ev::fromBool(true);
+        auto it = handleStates().find(id);
+        if (it == handleStates().end() || it->second->closed) return ev::fromBool(true);
         auto* eng = it->second->engine;
         if (!eng) return ev::fromBool(true);
         auto* host = eng->windowHosts().byId(id);
@@ -126,8 +139,8 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
     }, nullptr);
 
     b.accessor("focused", [id](Value, std::span<const Value>) -> Value {
-        auto it = s_handleStates.find(id);
-        if (it != s_handleStates.end() && it->second->engine) {
+        auto it = handleStates().find(id);
+        if (it != handleStates().end() && it->second->engine) {
             if (auto* host = it->second->engine->windowHosts().byId(id)) {
                 if (host->window) return ev::fromBool(host->window->isFocused());
                 return ev::fromBool(host->focused);
@@ -138,8 +151,8 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
 
     b.def("getSize", 0, [id](Value, std::span<const Value>) -> Value {
         int w = 800, h = 600;
-        auto it = s_handleStates.find(id);
-        if (it != s_handleStates.end()) {
+        auto it = handleStates().find(id);
+        if (it != handleStates().end()) {
             w = it->second->width;
             h = it->second->height;
             if (it->second->engine) {
@@ -159,8 +172,8 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
         if (a.size() < 2) return ev::undefined();
         int w = satCast<int>(ev::toDouble(a[0]));
         int h = satCast<int>(ev::toDouble(a[1]));
-        auto it = s_handleStates.find(id);
-        if (it != s_handleStates.end()) {
+        auto it = handleStates().find(id);
+        if (it != handleStates().end()) {
             it->second->width = w;
             it->second->height = h;
             if (it->second->engine) {
@@ -178,8 +191,8 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
 
     b.def("getPosition", 0, [id](Value, std::span<const Value>) -> Value {
         int x = 0, y = 0;
-        auto it = s_handleStates.find(id);
-        if (it != s_handleStates.end()) {
+        auto it = handleStates().find(id);
+        if (it != handleStates().end()) {
             x = it->second->x;
             y = it->second->y;
             if (it->second->engine) {
@@ -198,8 +211,8 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
         if (a.size() < 2) return ev::undefined();
         int x = satCast<int>(ev::toDouble(a[0]));
         int y = satCast<int>(ev::toDouble(a[1]));
-        auto it = s_handleStates.find(id);
-        if (it != s_handleStates.end()) {
+        auto it = handleStates().find(id);
+        if (it != handleStates().end()) {
             it->second->x = x;
             it->second->y = y;
             if (it->second->engine) {
@@ -216,8 +229,8 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
     b.def("setTitle", 1, [id](Value, std::span<const Value> a) -> Value {
         if (a.empty()) return ev::undefined();
         std::string t = ev::toUtf8(a[0]);
-        auto it = s_handleStates.find(id);
-        if (it != s_handleStates.end()) {
+        auto it = handleStates().find(id);
+        if (it != handleStates().end()) {
             it->second->title = t;
             if (it->second->engine) {
                 if (auto* host = it->second->engine->windowHosts().byId(id)) {
@@ -231,8 +244,8 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
 
     b.def("getTitle", 0, [id](Value, std::span<const Value>) -> Value {
         std::string t;
-        auto it = s_handleStates.find(id);
-        if (it != s_handleStates.end()) {
+        auto it = handleStates().find(id);
+        if (it != handleStates().end()) {
             t = it->second->title;
             if (it->second->engine) {
                 if (auto* host = it->second->engine->windowHosts().byId(id)) {
@@ -246,8 +259,8 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
 
     b.def("getOpacity", 0, [id](Value, std::span<const Value>) -> Value {
         float op = 1.0f;
-        auto it = s_handleStates.find(id);
-        if (it != s_handleStates.end() && it->second->engine) {
+        auto it = handleStates().find(id);
+        if (it != handleStates().end() && it->second->engine) {
             if (auto* host = it->second->engine->windowHosts().byId(id)) {
                 if (host->window) op = host->window->getOpacity();
             }
@@ -258,8 +271,8 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
     b.def("setOpacity", 1, [id](Value, std::span<const Value> a) -> Value {
         if (a.empty()) return ev::undefined();
         float op = static_cast<float>(ev::toDouble(a[0]));
-        auto it = s_handleStates.find(id);
-        if (it != s_handleStates.end() && it->second->engine) {
+        auto it = handleStates().find(id);
+        if (it != handleStates().end() && it->second->engine) {
             if (auto* host = it->second->engine->windowHosts().byId(id)) {
                 if (host->window) host->window->setOpacity(op);
             }
@@ -271,8 +284,8 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
     // flashing for attention (attention.flash); turning one off always goes.
     auto flash = [id](Value, std::span<const Value> a) -> Value {
         bool on = a.empty() || ev::toBool(a[0]);
-        auto it = s_handleStates.find(id);
-        if (it != s_handleStates.end() && it->second->engine) {
+        auto it = handleStates().find(id);
+        if (it != handleStates().end() && it->second->engine) {
             auto* st = it->second->engine->settings();
             if (on && st && !engine::attentionFlashAllowed(*st)) return ev::fromBool(false);
             if (auto* host = it->second->engine->windowHosts().byId(id)) {
@@ -285,8 +298,8 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
     b.def("requestAttention", 1, flash);
 
     b.def("focus", 0, [id](Value, std::span<const Value>) -> Value {
-        auto it = s_handleStates.find(id);
-        if (it != s_handleStates.end() && it->second->engine) {
+        auto it = handleStates().find(id);
+        if (it != handleStates().end() && it->second->engine) {
             if (auto* host = it->second->engine->windowHosts().byId(id)) {
                 if (host->window) host->window->raise();
             }
@@ -295,8 +308,8 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
     });
 
     b.def("close", 0, [id](Value, std::span<const Value>) -> Value {
-        auto it = s_handleStates.find(id);
-        if (it != s_handleStates.end()) {
+        auto it = handleStates().find(id);
+        if (it != handleStates().end()) {
             if (it->second->closed) return ev::undefined();
             if (it->second->engine) {
                 it->second->engine->windowHosts().close(id);
@@ -306,8 +319,8 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
     });
 
     b.def("capture", 0, [id](Value, std::span<const Value>) -> Value {
-        auto it = s_handleStates.find(id);
-        if (it == s_handleStates.end() || !it->second->engine) return ev::null();
+        auto it = handleStates().find(id);
+        if (it == handleStates().end() || !it->second->engine) return ev::null();
         int w = 0, h = 0;
         auto pixels = it->second->engine->captureWindowHost(id, w, h);
         if (pixels.empty() || w <= 0 || h <= 0) return ev::null();
@@ -317,8 +330,8 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
     b.def("addEventListener", 2, [id](Value, std::span<const Value> a) -> Value {
         if (a.size() < 2 || !ev::isFunction(a[1])) return ev::undefined();
         std::string type = ev::toUtf8(a[0]);
-        auto it = s_handleStates.find(id);
-        if (it != s_handleStates.end()) {
+        auto it = handleStates().find(id);
+        if (it != handleStates().end()) {
             if (type == "close") it->second->closeListeners.emplace_back(a[1]);
             else if (type == "load") it->second->loadListeners.emplace_back(a[1]);
             else if (type == "resize") it->second->resizeListeners.emplace_back(a[1]);
@@ -330,8 +343,8 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
     b.def("removeEventListener", 2, [id](Value, std::span<const Value> a) -> Value {
         if (a.size() < 2) return ev::undefined();
         std::string type = ev::toUtf8(a[0]);
-        auto it = s_handleStates.find(id);
-        if (it != s_handleStates.end()) {
+        auto it = handleStates().find(id);
+        if (it != handleStates().end()) {
             auto removeFn = [&](std::vector<ev::Persistent>& list) {
                 for (auto lit = list.begin(); lit != list.end(); ++lit) {
                     if (lit->get() == a[1]) {
@@ -366,11 +379,11 @@ static Value makeWindowHandle(std::shared_ptr<WindowHandleState> state) {
         m.hostId = id;
         serializeForPost(message, target.transfer, m.msg);
         if (!target.deliver) return ev::undefined();
-        auto it = s_handleStates.find(id);
-        if (it != s_handleStates.end() && !it->second->closed && it->second->engine) {
+        auto it = handleStates().find(id);
+        if (it != handleStates().end() && !it->second->closed && it->second->engine) {
             auto* host = it->second->engine->windowHosts().byId(id);
             if (host && !host->pendingClose) {
-                s_childInboxes[id].push_back(std::move(m));
+                winOpenState().childInboxes[id].push_back(std::move(m));
             }
         }
         return ev::undefined();
@@ -406,7 +419,7 @@ void installBroWindowParent(Value broWinIn) {
         if (!serializeMessage(payloadRoot.get(), transferVals, msg)) {
             return ev::throwTypeError("postMessage: value is not cloneable");
         }
-        s_parentInbox.push_back({currentWindowHostId(), std::move(msg)});
+        winOpenState().parentInbox.push_back({currentWindowHostId(), std::move(msg)});
         return ev::undefined();
     });
     ev::setProperty(broWin.get(), "parent", parent.get());
@@ -429,7 +442,7 @@ Value openWindowHandle(engine::Engine* eng, const engine::WindowHostOptions& opt
     state->x = opts.x;
     state->y = opts.y;
     state->title = opts.title;
-    s_handleStates[id] = state;
+    handleStates()[id] = state;
 
     ev::Persistent handle(makeWindowHandle(state));
     windowHandles().emplace(id, handle.get());
@@ -541,8 +554,8 @@ ev::Persistent makeHandleEvent(const char* type, const ev::Persistent& handle) {
 void windowHostNotifyLoaded(uint64_t id) {
     auto& handles = windowHandles();
     auto hIt = handles.find(id);
-    auto sIt = s_handleStates.find(id);
-    if (hIt == handles.end() || sIt == s_handleStates.end()) return;
+    auto sIt = handleStates().find(id);
+    if (hIt == handles.end() || sIt == handleStates().end()) return;
     ev::Persistent handle(hIt->second.get());
     ev::Persistent event = makeHandleEvent("load", handle);
     auto listeners = sIt->second->loadListeners;
@@ -552,8 +565,8 @@ void windowHostNotifyLoaded(uint64_t id) {
 void windowHostNotifyResized(uint64_t id, int width, int height) {
     auto& handles = windowHandles();
     auto hIt = handles.find(id);
-    auto sIt = s_handleStates.find(id);
-    if (hIt == handles.end() || sIt == s_handleStates.end()) return;
+    auto sIt = handleStates().find(id);
+    if (hIt == handles.end() || sIt == handleStates().end()) return;
     sIt->second->width = width;
     sIt->second->height = height;
     ev::Persistent handle(hIt->second.get());
@@ -569,15 +582,15 @@ void windowHostNotifyResized(uint64_t id, int width, int height) {
 void windowHostNotifyClosed(uint64_t id) {
     auto& handles = windowHandles();
     auto hIt = handles.find(id);
-    auto sIt = s_handleStates.find(id);
-    if (hIt == handles.end() || sIt == s_handleStates.end()) return;
+    auto sIt = handleStates().find(id);
+    if (hIt == handles.end() || sIt == handleStates().end()) return;
     sIt->second->closed = true;
     // Rooted here before the erase below drops the table's root.
     ev::Persistent handle(hIt->second.get());
     ev::Persistent event = makeHandleEvent("close", handle);
     auto listeners = sIt->second->closeListeners;
     handles.erase(hIt);
-    s_childInboxes.erase(id);
+    winOpenState().childInboxes.erase(id);
     openerProxies().erase(id);
     fireHandleListeners(listeners, handle, event);
 }
@@ -586,8 +599,8 @@ void windowHostNotifyMessage(uint64_t id, Value dataIn) {
     ev::Persistent data(dataIn);
     auto& handles = windowHandles();
     auto hIt = handles.find(id);
-    auto sIt = s_handleStates.find(id);
-    if (hIt == handles.end() || sIt == s_handleStates.end()) return;
+    auto sIt = handleStates().find(id);
+    if (hIt == handles.end() || sIt == handleStates().end()) return;
     ev::Persistent handle(hIt->second.get());
     ev::Persistent event = makeHandleEvent("message", handle);
     ObjectBuilder evObj(event.get());
@@ -599,13 +612,14 @@ void windowHostNotifyMessage(uint64_t id, Value dataIn) {
 
 void drainHostWindowMessages() {
     auto* eng = hostEngine();
-    if (!eng) return;
+    auto* st = winOpenStateIfPresent();
+    if (!eng || !st) return;
 
     // Phase 1: Children first — each a MessageEvent at the opened window,
     // with its `window.opener` as the source.
-    if (!s_childInboxes.empty()) {
-        auto inboxes = std::move(s_childInboxes);
-        s_childInboxes.clear();
+    if (!st->childInboxes.empty()) {
+        auto inboxes = std::move(st->childInboxes);
+        st->childInboxes.clear();
 
         for (auto& [hostId, batch] : inboxes) {
             for (auto& m : batch) {
@@ -622,9 +636,9 @@ void drainHostWindowMessages() {
     // Phase 2: the main window, in post order — window.opener.postMessage
     // from a secondary window, a MessageEvent whose source is that window's
     // handle; then bro.window.parent.postMessage to the handles.
-    if (!s_openerInbox.empty()) {
-        auto batch = std::move(s_openerInbox);
-        s_openerInbox.clear();
+    if (!st->openerInbox.empty()) {
+        auto batch = std::move(st->openerInbox);
+        st->openerInbox.clear();
         for (auto& m : batch) {
             const uint64_t id = m.hostId;
             deliverWindowMessage(nullptr, std::make_shared<Message>(std::move(m.msg)),
@@ -636,9 +650,9 @@ void drainHostWindowMessages() {
                                  kHostPageOrigin);
         }
     }
-    if (!s_parentInbox.empty()) {
-        auto batch = std::move(s_parentInbox);
-        s_parentInbox.clear();
+    if (!st->parentInbox.empty()) {
+        auto batch = std::move(st->parentInbox);
+        st->parentInbox.clear();
         // The handles and their listeners are the app's: read back in its realm.
         CompartmentScope app(&appCompartment());
 
@@ -655,12 +669,14 @@ void drainHostWindowMessages() {
 }
 
 void resetWindowHostOpenState() {
-    s_handleStates.clear();
-    windowHandles().clear();
-    s_childInboxes.clear();
-    s_parentInbox.clear();
-    s_openerInbox.clear();
-    openerProxies().clear();
+    if (auto* st = winOpenStateIfPresent()) {
+        st->handleStates.clear();
+        st->windowHandles.clear();
+        st->childInboxes.clear();
+        st->parentInbox.clear();
+        st->openerInbox.clear();
+        st->openerProxies.clear();
+    }
 }
 
 Value handleWindowOpen(std::span<const Value> a) {

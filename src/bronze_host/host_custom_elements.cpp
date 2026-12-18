@@ -1,5 +1,6 @@
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_class.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_node.h"
@@ -32,9 +33,18 @@ struct CustomElementDef {
 // constructor one frame registered is never run against another's elements.
 // Dropped with the compartment (clearCustomElementsForCompartment).
 using Registry = std::unordered_map<std::string, CustomElementDef>;
-static std::unordered_map<uint64_t, Registry> s_registries;
-static std::unordered_map<uint64_t, std::unordered_map<std::string, std::vector<ev::Persistent>>>
-    s_pendingWhenDefined;
+struct HostCustomElementsState {
+    std::unordered_map<uint64_t, Registry> registries;
+    std::unordered_map<uint64_t, std::unordered_map<std::string, std::vector<ev::Persistent>>> pendingWhenDefined;
+};
+
+HostCustomElementsState& ceState() {
+    return hostContext().slot<HostCustomElementsState>(HostSlot::CustomElements);
+}
+
+HostCustomElementsState* ceStateIfPresent() {
+    return hostContext().slotIfPresent<HostCustomElementsState>(HostSlot::CustomElements);
+}
 static thread_local dom::Element* s_activeConstructingElement = nullptr;
 // The constructor being run, by its definition's root: it is read again from
 // inside the construct call (constructCustomElementBase), after user code has
@@ -63,16 +73,17 @@ constexpr const char* kUpgradedMarker = "__bro_ce_upgraded__";
 constexpr const char* kTagMarker = "__bro_ce_tag__";
 
 // The registry of the realm the script now running belongs to.
-static Registry& currentRegistry() { return s_registries[currentCompartmentId()]; }
+static Registry& currentRegistry() { return ceState().registries[currentCompartmentId()]; }
 
 // The registry of the window `el` lives in, or null when it has none: an
 // element is upgraded by its own document's definitions, whichever realm's
 // script inserted it.
 static Registry* registryFor(dom::Element* el) {
-    if (s_registries.empty()) return nullptr;
+    auto* st = ceStateIfPresent();
+    if (!st || st->registries.empty()) return nullptr;
     dom::Document* doc = el->document();
-    auto it = s_registries.find(doc ? compartmentForDocument(doc)->id : currentCompartmentId());
-    return it == s_registries.end() ? nullptr : &it->second;
+    auto it = st->registries.find(doc ? compartmentForDocument(doc)->id : currentCompartmentId());
+    return it == st->registries.end() ? nullptr : &it->second;
 }
 
 static const CustomElementDef* findDefinition(dom::Element* el, const std::string& lowerTag) {
@@ -194,7 +205,8 @@ static void forEachElementInSubtree(dom::Node* root, bool includeRoot, Fn&& fn) 
 }
 
 static void upgradeAndConnect(dom::Node* root, bool includeRoot) {
-    if (s_registries.empty()) return;
+    auto* st = ceStateIfPresent();
+    if (!st || st->registries.empty()) return;
     const bool connected = isConnected(root);
     forEachElementInSubtree(root, includeRoot, [&](dom::Element* el) {
         const CustomElementDef* def = definitionFor(el);
@@ -212,7 +224,8 @@ void onCustomElementConnected(dom::Element* el) {
 }
 
 void onCustomElementDisconnected(dom::Element* el) {
-    if (!el || s_registries.empty()) return;
+    auto* st = ceStateIfPresent();
+    if (!el || !st || st->registries.empty()) return;
     forEachElementInSubtree(el, true, [](dom::Element* e) {
         if (definitionFor(e)) fireLifecycle(e, "disconnectedCallback");
     });
@@ -345,10 +358,11 @@ void installCustomElementsGlobals() {
             }
         }
         const uint64_t scope = currentCompartmentId();
-        s_registries[scope][name] = std::move(def);
+        auto& st = ceState();
+        st.registries[scope][name] = std::move(def);
 
         // Resolve any promises this realm has awaiting this element name.
-        auto& pending = s_pendingWhenDefined[scope];
+        auto& pending = st.pendingWhenDefined[scope];
         auto pendIt = pending.find(name);
         if (pendIt != pending.end()) {
             std::vector<ev::Persistent> waiting = std::move(pendIt->second);
@@ -370,7 +384,7 @@ void installCustomElementsGlobals() {
         // document order, and those in the document get connectedCallback:
         // markup routinely precedes the script that defines its components.
         if (dom::Document* doc = currentHostDocument()) {
-            const CustomElementDef& stored = s_registries[scope][name];
+            const CustomElementDef& stored = st.registries[scope][name];
             for (dom::Element* el : doc->querySelectorAll(name)) {
                 if (upgradeElement(el, stored) && isConnected(el)) fireLifecycle(el, "connectedCallback");
             }
@@ -405,7 +419,7 @@ void installCustomElementsGlobals() {
             return p.get();
         }
         Value p = ev::createPromise();
-        auto& waiting = s_pendingWhenDefined[currentCompartmentId()][name];
+        auto& waiting = ceState().pendingWhenDefined[currentCompartmentId()][name];
         waiting.emplace_back(p);
         return waiting.back().get();
     });
@@ -421,13 +435,17 @@ void installCustomElementsGlobals() {
 }
 
 void clearCustomElementsForCompartment(uint64_t compartmentId) {
-    s_registries.erase(compartmentId);
-    s_pendingWhenDefined.erase(compartmentId);
+    if (auto* st = ceStateIfPresent()) {
+        st->registries.erase(compartmentId);
+        st->pendingWhenDefined.erase(compartmentId);
+    }
 }
 
 void resetCustomElementsRegistry() {
-    s_registries.clear();
-    s_pendingWhenDefined.clear();
+    if (auto* st = ceStateIfPresent()) {
+        st->registries.clear();
+        st->pendingWhenDefined.clear();
+    }
     s_activeConstructingElement = nullptr;
     s_activeCtor = nullptr;
 }

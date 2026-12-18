@@ -47,6 +47,7 @@
 // convention the timer table and the host classes follow.
 
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_node.h"
@@ -105,13 +106,16 @@ struct HookState {
     ev::Persistent onReset;
 };
 
-// By compartment id. unique_ptr so a state keeps its address while the map
-// grows; the map itself is never destroyed (LIFETIME above).
-std::unordered_map<uint64_t, std::unique_ptr<HookState>>* g_states = nullptr;
+struct HostObserverHooksState {
+    std::unordered_map<uint64_t, std::unique_ptr<HookState>> states;
+};
 
 std::unordered_map<uint64_t, std::unique_ptr<HookState>>& states() {
-    if (!g_states) g_states = new std::unordered_map<uint64_t, std::unique_ptr<HookState>>();
-    return *g_states;
+    return hostContext().slot<HostObserverHooksState>(HostSlot::ObserverHooks).states;
+}
+
+HostObserverHooksState* observerHooksIfPresent() {
+    return hostContext().slotIfPresent<HostObserverHooksState>(HostSlot::ObserverHooks);
 }
 
 // The calling compartment's.
@@ -122,9 +126,10 @@ HookState& state() {
 }
 
 HookState* existingState() {
-    if (!g_states) return nullptr;
-    auto it = g_states->find(currentCompartmentId());
-    return it != g_states->end() ? it->second.get() : nullptr;
+    auto* st = observerHooksIfPresent();
+    if (!st) return nullptr;
+    auto it = st->states.find(currentCompartmentId());
+    return it != st->states.end() ? it->second.get() : nullptr;
 }
 
 bool isAncestorOf(dom::Node* maybeAncestor, dom::Node* node) {
@@ -141,10 +146,11 @@ bool isAncestorOf(dom::Node* maybeAncestor, dom::Node* node) {
 void noticeFor(HookState& s, const dom::Document::MutationNotice& notice);
 
 void onDomMutation(dom::Document*, const dom::Document::MutationNotice& notice) {
-    if (!g_states || !notice.target) return;
+    auto* st = observerHooksIfPresent();
+    if (!st || !notice.target) return;
     // Copied out first: a callback may make another compartment's state.
     std::vector<std::pair<uint64_t, HookState*>> watching;
-    for (auto& [id, s] : *g_states)
+    for (auto& [id, s] : st->states)
         if (s && !s->watches.empty()) watching.emplace_back(id, s.get());
     for (auto& [id, s] : watching) {
         Compartment* c = compartmentById(id);
@@ -348,12 +354,13 @@ void installObserverHooks() {
 }
 
 bool hostObserversHold(const HostNodeState* st) {
-    if (!g_states || !st) return false;
+    auto* hooks = observerHooksIfPresent();
+    if (!hooks || !st) return false;
     auto* key = const_cast<HostNodeState*>(st);
     auto names = [key](const std::vector<HostNodeState*>& v) {
         return std::find(v.begin(), v.end(), key) != v.end();
     };
-    for (auto& [id, s] : *g_states) {
+    for (auto& [id, s] : hooks->states) {
         if (!s) continue;
         if (s->watches.count(key)) return true;
         for (const RawRecord& rec : s->queue) {
@@ -365,11 +372,12 @@ bool hostObserversHold(const HostNodeState* st) {
 }
 
 void fireHostObserverFrame() {
-    if (!g_states) return;
+    auto* hooks = observerHooksIfPresent();
+    if (!hooks) return;
     // Each compartment's tick, in it; the list copied first, since a tick
     // may make another compartment's state or tear one down.
     std::vector<std::pair<uint64_t, ev::Persistent>> ticks;
-    for (auto& [id, s] : *g_states)
+    for (auto& [id, s] : hooks->states)
         if (s && ev::isFunction(s->onFrame.get())) ticks.emplace_back(id, ev::Persistent(s->onFrame.get()));
     for (auto& [id, fn] : ticks) {
         Compartment* c = compartmentById(id);
@@ -382,7 +390,7 @@ void fireHostObserverFrame() {
 }
 
 void dropObserverState(uint64_t compartmentId) {
-    if (g_states) g_states->erase(compartmentId);
+    if (auto* hooks = observerHooksIfPresent()) hooks->states.erase(compartmentId);
 }
 
 }  // namespace bro::bronze_host

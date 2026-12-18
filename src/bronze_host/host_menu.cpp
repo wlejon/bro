@@ -1,5 +1,6 @@
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_bro_namespaces.h"
@@ -69,7 +70,17 @@ static Value menuItemToJS(const engine::MenuBar::Item& item) {
     return b.get();
 }
 
-static std::unordered_map<std::string, ev::Persistent> s_menuHandlers;
+struct HostMenuState {
+    std::unordered_map<std::string, ev::Persistent> handlers;
+};
+
+HostMenuState& menuState() {
+    return hostContext().slot<HostMenuState>(HostSlot::Menu);
+}
+
+HostMenuState* menuStateIfPresent() {
+    return hostContext().slotIfPresent<HostMenuState>(HostSlot::Menu);
+}
 
 } // namespace
 
@@ -176,10 +187,12 @@ Value makeBroMenuValue() {
         auto* eng = hostEngine();
         if (!eng || a.size() < 2 || !ev::isFunction(a[1])) return ev::undefined();
         std::string id = ev::toUtf8(a[0]);
-        s_menuHandlers[id] = ev::Persistent(a[1]);
+        menuState().handlers[id] = ev::Persistent(a[1]);
         eng->menuBar().on(id, [id]() {
-            auto it = s_menuHandlers.find(id);
-            if (it != s_menuHandlers.end() && ev::isFunction(it->second.get())) {
+            auto* st = menuStateIfPresent();
+            if (!st) return;
+            auto it = st->handlers.find(id);
+            if (it != st->handlers.end() && ev::isFunction(it->second.get())) {
                 ev::call(it->second.get(), ev::undefined(), {});
             }
         });
@@ -199,7 +212,7 @@ Value makeBroMenuValue() {
 }
 
 void clearMenuHandlers() {
-    s_menuHandlers.clear();
+    if (auto* st = menuStateIfPresent()) st->handlers.clear();
 }
 
 } // namespace bro::bronze_host

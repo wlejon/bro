@@ -10,6 +10,7 @@
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_class.h"
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_runtime.h"
 
 #include "engine/app_permissions.h"
@@ -173,39 +174,48 @@ struct CtlAsyncQueue {
     std::atomic<bool> engineAlive{false};
 };
 
-CtlAsyncQueue& asyncQueue() {
-    static auto* q = new CtlAsyncQueue();
-    return *q;
+struct HostControlCtlState {
+    std::shared_ptr<CtlAsyncQueue> queue = std::make_shared<CtlAsyncQueue>();
+    std::map<uint64_t, AsyncCb> ctlCb;
+    uint64_t ctlNextId = 1;
+    std::unique_ptr<ev::Persistent> ctlNs;
+    engine::Engine* ctlOwnerEngine = nullptr;
+    ev::Realm* ctlOwnerRealm = nullptr;
+    engine::Engine* pumpEng = nullptr;
+};
+
+HostControlCtlState& ctlState() {
+    return hostContext().slot<HostControlCtlState>(HostSlot::ControlCtl);
 }
 
-std::map<uint64_t, AsyncCb> g_ctlCb;
-uint64_t g_ctlNextId = 1;
-ev::Persistent* g_ctlNs = nullptr;
-engine::Engine* g_ctlOwnerEngine = nullptr;
-ev::Realm* g_ctlOwnerRealm = nullptr;
+HostControlCtlState* ctlStateIfPresent() {
+    return hostContext().slotIfPresent<HostControlCtlState>(HostSlot::ControlCtl);
+}
 
 void clearCtlState() {
-    for (auto& [id, cb] : g_ctlCb) delete cb.fn;
-    g_ctlCb.clear();
-    delete g_ctlNs;
-    g_ctlNs = nullptr;
-    g_ctlOwnerEngine = nullptr;
-    g_ctlOwnerRealm = nullptr;
+    auto* st = ctlStateIfPresent();
+    if (!st) return;
+    for (auto& [id, cb] : st->ctlCb) delete cb.fn;
+    st->ctlCb.clear();
+    st->ctlNs.reset();
+    st->ctlOwnerEngine = nullptr;
+    st->ctlOwnerRealm = nullptr;
 }
 
-void finishCtlAsync(uint64_t id, bool ok, std::string payload) {
-    CtlAsyncQueue& q = asyncQueue();
-    if (!q.engineAlive.load(std::memory_order_acquire)) return;
+void finishCtlAsync(const std::shared_ptr<CtlAsyncQueue>& q, uint64_t id, bool ok, std::string payload) {
+    if (!q->engineAlive.load(std::memory_order_acquire)) return;
     {
-        std::lock_guard<std::mutex> lk(q.mu);
-        if (!q.engineAlive.load(std::memory_order_relaxed)) return;
-        q.done.push_back({id, ok, std::move(payload)});
+        std::lock_guard<std::mutex> lk(q->mu);
+        if (!q->engineAlive.load(std::memory_order_relaxed)) return;
+        q->done.push_back({id, ok, std::move(payload)});
     }
     util::wakeMainLoop();
 }
 
 void pumpCtlAsync() {
-    CtlAsyncQueue& q = asyncQueue();
+    auto* st = ctlStateIfPresent();
+    if (!st) return;
+    CtlAsyncQueue& q = *st->queue;
     std::vector<AsyncDone> done;
     {
         std::lock_guard<std::mutex> lk(q.mu);
@@ -213,10 +223,10 @@ void pumpCtlAsync() {
         done.swap(q.done);
     }
     for (AsyncDone& d : done) {
-        auto it = g_ctlCb.find(d.id);
-        if (it == g_ctlCb.end()) continue;
+        auto it = st->ctlCb.find(d.id);
+        if (it == st->ctlCb.end()) continue;
         AsyncCb cb = it->second;
-        g_ctlCb.erase(it);
+        st->ctlCb.erase(it);
         if (!cb.fn) continue;
         ev::RealmScope scope(cb.realm);
         ev::Persistent okv(ev::fromBool(d.ok));
@@ -228,13 +238,14 @@ void pumpCtlAsync() {
     }
 }
 
-void sendCtlAsync(uint64_t id, std::string address, std::vector<std::string> argv) {
-    std::thread([id, address = std::move(address), argv = std::move(argv)] {
+void sendCtlAsync(std::shared_ptr<CtlAsyncQueue> q, uint64_t id, std::string address,
+                  std::vector<std::string> argv) {
+    std::thread([q = std::move(q), id, address = std::move(address), argv = std::move(argv)] {
         std::string err;
         auto stream = brolink::connect_local(address, &err);
-        if (!stream) return finishCtlAsync(id, false, "cannot reach control endpoint " + address + ": " + err);
+        if (!stream) return finishCtlAsync(q, id, false, "cannot reach control endpoint " + address + ": " + err);
         if (!stream->write(ctlproto::encodeRequest(1, argv, 0)))
-            return finishCtlAsync(id, false, "control write failed");
+            return finishCtlAsync(q, id, false, "control write failed");
         brolink::wire::MessageSplitter split(ctlproto::kMaxMessage);
         brolink::wire::MessageSplitter::Message m;
         char buf[65536];
@@ -244,11 +255,11 @@ void sendCtlAsync(uint64_t id, std::string address, std::vector<std::string> arg
                 bool ok = false;
                 std::string payload, file;
                 if (m.type != ctlproto::kReply || !ctlproto::decodeReply(m.payload, rid, ok, payload, file))
-                    return finishCtlAsync(id, false, "malformed control reply");
-                return finishCtlAsync(id, ok, std::move(payload));
+                    return finishCtlAsync(q, id, false, "malformed control reply");
+                return finishCtlAsync(q, id, ok, std::move(payload));
             }
             const size_t n = stream->read(buf, sizeof buf);
-            if (n == 0) return finishCtlAsync(id, false, "control connection closed");
+            if (n == 0) return finishCtlAsync(q, id, false, "control connection closed");
             split.feed(buf, n);
         }
     }).detach();
@@ -369,36 +380,40 @@ void installCtlNamespace(engine::Engine& engine) {
         realmHook = true;
         ev::addRealmDestroyHook([](ev::Realm* r) {
             if (!onPageRealmThread()) return;  // bro.ctl and its callbacks are the page's
-            if (g_ctlOwnerRealm == r) clearCtlState();
-            for (auto it = g_ctlCb.begin(); it != g_ctlCb.end();) {
+            auto* st = ctlStateIfPresent();
+            if (!st) return;
+            if (st->ctlOwnerRealm == r) clearCtlState();
+            for (auto it = st->ctlCb.begin(); it != st->ctlCb.end();) {
                 if (it->second.realm == r) {
                     delete it->second.fn;
-                    it = g_ctlCb.erase(it);
+                    it = st->ctlCb.erase(it);
                 } else {
                     ++it;
                 }
             }
         });
     }
-    if (!g_ctlOwnerEngine || g_ctlOwnerEngine == &engine || g_ctlOwnerRealm == ev::currentRealm()) {
+    auto& st = ctlState();
+    if (!st.ctlOwnerEngine || st.ctlOwnerEngine == &engine || st.ctlOwnerRealm == ev::currentRealm()) {
         clearCtlState();
-        g_ctlOwnerEngine = &engine;
-        g_ctlOwnerRealm = ev::currentRealm();
+        st.ctlOwnerEngine = &engine;
+        st.ctlOwnerRealm = ev::currentRealm();
     }
-    static engine::Engine* pumpEng = nullptr;
-    asyncQueue().engineAlive.store(true, std::memory_order_release);
-    if (pumpEng != &engine) {
-        pumpEng = &engine;
+    st.queue->engineAlive.store(true, std::memory_order_release);
+    if (st.pumpEng != &engine) {
+        st.pumpEng = &engine;
         engine.addFramePump(pumpCtlAsync);
         engine.addShutdownHook([&engine] {
-            if (pumpEng == &engine) {
-                pumpEng = nullptr;
-                CtlAsyncQueue& q = asyncQueue();
+            auto* cur = ctlStateIfPresent();
+            if (!cur) return;
+            if (cur->pumpEng == &engine) {
+                cur->pumpEng = nullptr;
+                CtlAsyncQueue& q = *cur->queue;
                 std::lock_guard<std::mutex> lk(q.mu);
                 q.engineAlive.store(false, std::memory_order_release);
                 q.done.clear();
             }
-            if (g_ctlOwnerEngine == &engine) clearCtlState();
+            if (cur->ctlOwnerEngine == &engine) clearCtlState();
         });
     }
 
@@ -407,8 +422,9 @@ void installCtlNamespace(engine::Engine& engine) {
     ev::Persistent bro(broG.value);
     ev::Persistent getter(ev::makeFunction(
         [&engine](Value, std::span<const Value>) -> Value {
-            if (g_ctlNs && g_ctlOwnerEngine == &engine && g_ctlOwnerRealm == ev::currentRealm())
-                return g_ctlNs->get();
+            auto& cur = ctlState();
+            if (cur.ctlNs && cur.ctlOwnerEngine == &engine && cur.ctlOwnerRealm == ev::currentRealm())
+                return cur.ctlNs->get();
             auto res = evalScriptJitResult(engine, kCtlJsSource, "<bro.ctl>", nullptr, false, ScriptGoal::Module);
             if (res.thrown || !ev::isFunction(res.value)) {
                 LOG_ERROR("bro.ctl: could not compile namespace");
@@ -453,15 +469,17 @@ void installCtlNamespace(engine::Engine& engine) {
                 if (!addr.empty()) requireCtlAccess(engine, addr);
                 else if (!argv.empty() && argv[0] == "launch")
                     requireHarnessSpawnAccess(engine, argv.size() > 1 ? argv[1] : std::string());
-                const uint64_t id = g_ctlNextId++;
-                g_ctlCb[id] = AsyncCb{ev::currentRealm(), new ev::Persistent(a[2])};
+                auto& curCtl = ctlState();
+                const uint64_t id = curCtl.ctlNextId++;
+                curCtl.ctlCb[id] = AsyncCb{ev::currentRealm(), new ev::Persistent(a[2])};
                 if (addr.empty()) {
+                    auto q = curCtl.queue;
                     engine.control().dispatch(
                         std::move(argv),
-                        [id](bool ok, std::string payload) { finishCtlAsync(id, ok, std::move(payload)); },
+                        [q, id](bool ok, std::string payload) { finishCtlAsync(q, id, ok, std::move(payload)); },
                         engine::ControlServer::inProcess());
                 } else {
-                    sendCtlAsync(id, addr, std::move(argv));
+                    sendCtlAsync(curCtl.queue, id, addr, std::move(argv));
                 }
                 return ev::fromDouble(static_cast<double>(id));
             });
@@ -471,11 +489,10 @@ void installCtlNamespace(engine::Engine& engine) {
                 LOG_ERROR("bro.ctl: %s", ev::toUtf8(ns.value).c_str());
                 return ev::undefined();
             }
-            if (!g_ctlOwnerEngine || (g_ctlOwnerEngine == &engine && g_ctlOwnerRealm == ev::currentRealm())) {
-                delete g_ctlNs;
-                g_ctlNs = new ev::Persistent(ns.value);
-                g_ctlOwnerEngine = &engine;
-                g_ctlOwnerRealm = ev::currentRealm();
+            if (!cur.ctlOwnerEngine || (cur.ctlOwnerEngine == &engine && cur.ctlOwnerRealm == ev::currentRealm())) {
+                cur.ctlNs = std::make_unique<ev::Persistent>(ns.value);
+                cur.ctlOwnerEngine = &engine;
+                cur.ctlOwnerRealm = ev::currentRealm();
             }
             return ns.value;
         },

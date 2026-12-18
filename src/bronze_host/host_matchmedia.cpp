@@ -1,5 +1,6 @@
 #include "bronze_host/host_matchmedia.h"
 #include "bronze_host/bronze_host.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_runtime.h"
@@ -38,8 +39,18 @@ struct MqlState {
     ev::Persistent mqlObj;
 };
 
-static uint64_t s_nextMqlId = 1;
-static std::unordered_map<uint64_t, std::shared_ptr<MqlState>> s_mqlStates;
+struct HostMatchMediaState {
+    uint64_t nextMqlId = 1;
+    std::unordered_map<uint64_t, std::shared_ptr<MqlState>> states;
+};
+
+HostMatchMediaState& mqlState() {
+    return hostContext().slot<HostMatchMediaState>(HostSlot::MatchMedia);
+}
+
+HostMatchMediaState* mqlStateIfPresent() {
+    return hostContext().slotIfPresent<HostMatchMediaState>(HostSlot::MatchMedia);
+}
 
 // self.<method>('change', fn), a throw passed on to the caller.
 Value forwardChangeListener(Value self, const char* method, Value fn) {
@@ -57,14 +68,17 @@ Value forwardChangeListener(Value self, const char* method, Value fn) {
 } // namespace
 
 void removeHostMediaQueriesForDocument(dom::Document* doc) {
-    if (!doc) return;
-    for (auto it = s_mqlStates.begin(); it != s_mqlStates.end();) {
-        if (it->second->doc == doc) it = s_mqlStates.erase(it);
+    auto* ms = mqlStateIfPresent();
+    if (!ms || !doc) return;
+    for (auto it = ms->states.begin(); it != ms->states.end();) {
+        if (it->second->doc == doc) it = ms->states.erase(it);
         else ++it;
     }
 }
 
-void clearHostMediaQueries() { s_mqlStates.clear(); }
+void clearHostMediaQueries() {
+    if (auto* ms = mqlStateIfPresent()) ms->states.clear();
+}
 
 Value makeHostMatchMediaObject(const std::string& rawQuery) {
     std::string query = rawQuery;
@@ -101,17 +115,20 @@ Value makeHostMatchMediaObject(const std::string& rawQuery) {
     }
     ObjectBuilder m(made.value);
 
-    uint64_t id = s_nextMqlId++;
+    auto& ms = mqlState();
+    uint64_t id = ms.nextMqlId++;
     auto state = std::make_shared<MqlState>();
     state->id = id;
     state->doc = doc;
     state->media = mediaStr;
     state->lastMatches = matches;
-    s_mqlStates[id] = state;
+    ms.states[id] = state;
 
     m.accessor("matches", [id](Value, std::span<const Value>) -> Value {
-        auto it = s_mqlStates.find(id);
-        if (it != s_mqlStates.end() && it->second->doc) {
+        auto* cur = mqlStateIfPresent();
+        if (!cur) return ev::fromBool(false);
+        auto it = cur->states.find(id);
+        if (it != cur->states.end() && it->second->doc) {
             auto mctx = it->second->doc->mediaContext();
             bool live = htmlayout::css::evaluateMediaQuery(it->second->media, mctx);
             return ev::fromBool(live);
@@ -123,15 +140,19 @@ Value makeHostMatchMediaObject(const std::string& rawQuery) {
 
     m.accessor("onchange",
         [id](Value, std::span<const Value>) -> Value {
-            auto it = s_mqlStates.find(id);
-            if (it != s_mqlStates.end() && ev::isFunction(it->second->onchange.get())) {
+            auto* cur = mqlStateIfPresent();
+            if (!cur) return ev::null();
+            auto it = cur->states.find(id);
+            if (it != cur->states.end() && ev::isFunction(it->second->onchange.get())) {
                 return it->second->onchange.get();
             }
             return ev::null();
         },
         [id](Value self, std::span<const Value> a) -> Value {
-            auto it = s_mqlStates.find(id);
-            if (it == s_mqlStates.end()) return ev::undefined();
+            auto* cur = mqlStateIfPresent();
+            if (!cur) return ev::undefined();
+            auto it = cur->states.find(id);
+            if (it == cur->states.end()) return ev::undefined();
             std::shared_ptr<MqlState> st = it->second;
             st->onchange.set(!a.empty() && ev::isFunction(a[0]) ? a[0] : ev::null());
             if (st->onchangeRegistered || !ev::isFunction(st->onchange.get())) return ev::undefined();
@@ -140,8 +161,10 @@ Value makeHostMatchMediaObject(const std::string& rawQuery) {
             st->onchangeRegistered = true;
             ev::Persistent selfP(self);
             ev::Persistent listener(ev::makeFunction([id](Value, std::span<const Value> args) -> Value {
-                auto sit = s_mqlStates.find(id);
-                if (sit == s_mqlStates.end() || !ev::isFunction(sit->second->onchange.get())) {
+                auto* live = mqlStateIfPresent();
+                if (!live) return ev::undefined();
+                auto sit = live->states.find(id);
+                if (sit == live->states.end() || !ev::isFunction(sit->second->onchange.get())) {
                     return ev::undefined();
                 }
                 ev::Persistent handler(sit->second->onchange.get());
@@ -169,19 +192,20 @@ Value makeHostMatchMediaObject(const std::string& rawQuery) {
 }
 
 void deliverHostMediaQueryChanges() {
-    if (s_mqlStates.empty()) return;
+    auto* ms = mqlStateIfPresent();
+    if (!ms || ms->states.empty()) return;
 
-    for (auto it = s_mqlStates.begin(); it != s_mqlStates.end();) {
+    for (auto it = ms->states.begin(); it != ms->states.end();) {
         if (!it->second || !it->second->doc || !dom::Document::isLiveDocument(it->second->doc)) {
-            it = s_mqlStates.erase(it);
+            it = ms->states.erase(it);
         } else {
             ++it;
         }
     }
 
     std::vector<std::shared_ptr<MqlState>> states;
-    states.reserve(s_mqlStates.size());
-    for (auto& [id, st] : s_mqlStates) {
+    states.reserve(ms->states.size());
+    for (auto& [id, st] : ms->states) {
         if (st && st->doc && dom::Document::isLiveDocument(st->doc)) states.push_back(st);
     }
 
