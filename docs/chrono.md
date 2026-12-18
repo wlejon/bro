@@ -30,7 +30,13 @@ At body scale (the strobe's film strip, or poses side by side) a back bending
 19° each way read as "fairly flat, only bowing a little": a part's quality is
 read when that part is enlarged alone, not in the whole body. Readers name a
 footfall cycle's pattern less reliably than they read its order (a lateral
-walk's correct order was called "diagonal").
+walk's correct order was called "diagonal"), and can swap two feet that land
+close together.
+
+Takes in separate bands compare coarsely: ×2 against ×0.5 against ×1 bounce
+reads at once, ×1.25 against ×1 (6 px more rise in 25 px) was called
+identical. On the clock, one hind foot landing 0.1 s later each stride was
+found and named, with the body unchanged around it.
 
 **To see a motion on one sheet, use `bro.chrono.strobe`.** It draws the body itself at true
 scale with no numbers, and its own labels say how to read it. Hand a fresh
