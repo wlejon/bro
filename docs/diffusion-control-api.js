@@ -1443,17 +1443,21 @@ class Pipeline {
 
   // ── the prompt memo ────────────────────────────────────────────────────────
   //
-  // The pipeline keeps a small memo of the last 8 encoded prompts (prompt
-  // string -> rows), filled by qwenImage21EncodePrompt() and by every
-  // prime/generate that encoded, so a memoized prompt primes with the encoder
-  // gone. A prompt that is NOT memoized throws an error naming it.
+  // The pipeline keeps a small memo of the last 16 encoded prompts (prompt
+  // string -> rows), filled by qwenImage21EncodePrompt(),
+  // qwenImage21EncodePromptImages() and every prime/generate that encoded, so
+  // a memoized prompt primes with the encoder gone. A prompt that is NOT
+  // memoized throws an error naming it. One encoded with condition images is
+  // memoized with them, by their content, and primes only with the same
+  // images at the same outputResolution.
   //
   // The recipe, on a 24 GB card: encode (or generate) every prompt you will
   // need, release the encoder, then prime freely with the 8.5 GiB back.
   //
-  //   for (const p of prompts) pipe.qwenImage21EncodePrompt(p);   // <= 8
+  //   for (const j of jobs) pipe.qwenImage21EncodePromptImages(j.prompt, j.images);   // <= 16
   //   pipe.qwenImage21ReleaseTextEncoder();
-  //   const st = pipe.prime(prompts[0], { steps: 8 });            // fine
+  //   for (const j of jobs)                                       // fine
+  //     save(pipe.generate(j.prompt, { conditionImages: j.images, steps: 8 }));
 
   /**
    * The prompts currently in the memo, most recently encoded first.
