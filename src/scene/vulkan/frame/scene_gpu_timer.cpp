@@ -31,8 +31,24 @@ void SceneGpuTimer::timePasses() { g_timePasses.store(true, std::memory_order_re
 
 SceneGpuTimer::~SceneGpuTimer() {
     VkDevice device = context_.device();
-    for (VkQueryPool pool : {pool_, computePool_})
-        if (pool != VK_NULL_HANDLE) context_.frames().defer([device, pool] { vkDestroyQueryPool(device, pool, nullptr); });
+    if (device == VK_NULL_HANDLE) return;
+    render::VulkanContext* ctx = &context_;
+    if (pool_ != VK_NULL_HANDLE) {
+        VkQueryPool pool = pool_;
+        context_.frames().defer([ctx, device, pool] {
+            if (!ctx->isCleaningUp()) ctx->queue().waitCompletionHandlers();
+            vkDestroyQueryPool(device, pool, nullptr);
+        });
+    }
+    if (computePool_ != VK_NULL_HANDLE) {
+        VkQueryPool pool = computePool_;
+        context_.frames().defer([ctx, device, pool] {
+            if (!ctx->isCleaningUp()) {
+                if (auto* q = ctx->asyncComputeQueue()) q->waitCompletionHandlers();
+            }
+            vkDestroyQueryPool(device, pool, nullptr);
+        });
+    }
 }
 
 bool SceneGpuTimer::init() {

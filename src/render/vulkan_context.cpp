@@ -228,6 +228,7 @@ bool VulkanContext::init(platform::Window* presentTarget) {
 }
 
 void VulkanContext::cleanup() {
+    cleaningUp_ = true;
     if (device_ != VK_NULL_HANDLE) {
         // The driver's completion handlers done before anything they read
         // goes (the query pools: VulkanQueue::waitCompletionHandlers). Small

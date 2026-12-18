@@ -93,6 +93,7 @@ public:
     VkInstance instance() const { return instance_; }
     VkPhysicalDevice physicalDevice() const { return physicalDevice_; }
     VkDevice device() const { return device_; }
+    bool isCleaningUp() const { return cleaningUp_; }
 
     VkQueue graphicsQueue() const { return graphicsQueue_; }
     VkQueue presentQueue() const { return presentQueue_; }
@@ -346,6 +347,7 @@ private:
     bool hasUploadQueue_ = false;
     mutable VulkanQueue asyncCompute_;   // a compute family's without graphics
     bool hasAsyncCompute_ = false;
+    bool cleaningUp_ = false;
     bool bufferMarkers_ = false;   // VK_AMD_buffer_marker (gpu_breadcrumbs.h)
     uint32_t computeQueueIndex_ = 0;     // in its family (1 when it shares the transfer family)
     VulkanFrames frames_;

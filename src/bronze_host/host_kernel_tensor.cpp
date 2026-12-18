@@ -1,6 +1,7 @@
 #include "bronze_host/host_kernel_tensor.h"
 #include "bronze_host/host_kernel_gpu.h"
 #include "bronze_host/host_js_modules.h"
+#include "bronze_host/host_runtime.h"
 #include "bronze_host/host_shared_tensor.h"
 #include "bronze_host/host_tensor_gpu_bridge.h"
 
@@ -73,7 +74,7 @@ void unregisterTensorVkAddress(uint64_t addr, TensorKernelBuffer* owner) {
 class TensorKernelBuffer final : public brokernel::api::GpuBuffer {
 public:
     TensorKernelBuffer(Value jsTensorVal, brotensor::Tensor* t, const brotensor::interop::TensorBufferView& v)
-        : jsTensor_(jsTensorVal),
+        : jsTensor_(makeDeferredPersistent(jsTensorVal)),
           bytes_(v.bytes),
           isVulkan_(v.is_vulkan() && v.device_address != 0),
           address_(isVulkan_ ? v.device_address : 0),
@@ -104,7 +105,7 @@ public:
     }
 
     brotensor::Tensor* tensorPtr() const {
-        return brotensor::api::getTensorFromHandle(jsTensor_.get());
+        return jsTensor_ ? brotensor::api::getTensorFromHandle(jsTensor_->get()) : nullptr;
     }
 
     bool write(size_t offset, const void* data, size_t n, std::string* err) override {
@@ -167,7 +168,7 @@ private:
         return !v.is_gpu() ? v.host_ptr : v.uma_host_ptr;
     }
 
-    ev::Persistent jsTensor_;
+    std::shared_ptr<ev::Persistent> jsTensor_;
     size_t bytes_ = 0;
     bool isVulkan_ = false;
     uint64_t address_ = 0;
@@ -236,7 +237,8 @@ bool parseTensorDevice(const std::string& s, brotensor::Device& out) {
 
 Value js_kernelFromTensor(Value, std::span<const Value> args) {
     if (args.empty()) return ev::throwTypeError("bro.kernel.fromTensor: expects (tensor, options?)");
-    brotensor::Tensor* t = requireTensor(args[0], "bro.kernel.fromTensor");
+    ev::Persistent tensorRoot(args[0]);
+    brotensor::Tensor* t = requireTensor(tensorRoot.get(), "bro.kernel.fromTensor");
     const auto view = brotensor::interop::view(*t);
 
     bool forceCopy = false;
@@ -265,7 +267,7 @@ Value js_kernelFromTensor(Value, std::span<const Value> args) {
     const bool canZeroCopy = (view.is_vulkan() && view.device_address != 0) ||
                              (!view.is_gpu() && view.host_ptr != nullptr);
     if (!forceCopy && !hasExplicitResidency && canZeroCopy) {
-        auto tkb = std::make_shared<TensorKernelBuffer>(args[0], t, view);
+        auto tkb = std::make_shared<TensorKernelBuffer>(tensorRoot.get(), t, view);
         return brokernel::api::bufferValue(std::move(tkb));
     }
 

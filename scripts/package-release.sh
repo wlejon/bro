@@ -367,7 +367,8 @@ if [[ "$NO_WORKSHOP" == "0" ]]; then
             cp -a "$WORKSHOP_DIR/." "$OUT_DIR/workshop/"
             rm -rf "$OUT_DIR/workshop/.git"
         fi
-        rm -rf "$OUT_DIR/workshop/tests" "$OUT_DIR/workshop/lib-tests" "$OUT_DIR/workshop/.gitignore"    else
+        rm -rf "$OUT_DIR/workshop/tests" "$OUT_DIR/workshop/lib-tests" "$OUT_DIR/workshop/.gitignore"
+    else
         echo "note: broworkshop not found; packaging without workshop/ (pass --workshop <dir> to bundle)" >&2
     fi
 fi

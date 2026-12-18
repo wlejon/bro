@@ -67,7 +67,7 @@ private:
     struct LegState {
         bool standing = false;
         float startX = 0, startZ = 0, slid = 0;
-        float lastX = 0, lastZ = 0;
+        float lastAt[3] = {0, 0, 0};
         float slipSum = 0;
         int stretched = 0;
     };

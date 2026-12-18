@@ -80,6 +80,7 @@ void GaitWatch::sample(const cr::CreatureRig& rig) {
             } else {
                 s.slid = std::max(s.slid, std::hypot(at[0] - s.startX, at[2] - s.startZ));
             }
+            std::copy(at, at + 3, s.lastAt);
             if (gap > 0.0f) {
                 g.floatMax = std::max(g.floatMax, gap);
                 if (gap > opts_.floatTol) note("float", static_cast<int>(l), -1, gap, at);
@@ -157,17 +158,44 @@ GaitReport GaitWatch::report() const {
     GaitReport r;
     r.steps = steps_;
     r.legs = legs_;
+    r.issues = issues_;
+    auto noteInto = [&](const std::string& kind, int leg, int bone, float value, const float at[3]) {
+        for (GaitIssue& i : r.issues) {
+            if (i.kind == kind && i.leg == leg && i.bone == bone) {
+                if (std::abs(value) > std::abs(i.value)) {
+                    i.step = steps_;
+                    i.value = value;
+                    std::copy(at, at + 3, i.at);
+                }
+                return;
+            }
+        }
+        GaitIssue i;
+        i.kind = kind;
+        i.leg = leg;
+        i.bone = bone;
+        i.step = steps_;
+        i.value = value;
+        std::copy(at, at + 3, i.at);
+        r.issues.push_back(std::move(i));
+    };
     for (size_t l = 0; l < r.legs.size(); ++l) {
         GaitLeg& g = r.legs[l];
         const LegState& s = state_[l];
-        g.slipMean = g.stances > 0 ? s.slipSum / static_cast<float>(g.stances) : 0.0f;
+        float slipSum = s.slipSum;
+        if (s.standing) {
+            ++g.stances;
+            slipSum += s.slid;
+            g.slipMax = std::max(g.slipMax, s.slid);
+            if (s.slid > opts_.slipTol) noteInto("slip", static_cast<int>(l), -1, s.slid, s.lastAt);
+        }
+        g.slipMean = g.stances > 0 ? slipSum / static_cast<float>(g.stances) : 0.0f;
         g.stretchedFrac = steps_ > 0 ? static_cast<float>(s.stretched) / static_cast<float>(steps_) : 0.0f;
         if (g.scuffMin > 1e8f) g.scuffMin = 0.0f;
     }
     r.popCount = popCount_;
     r.worstBone = worstBone_;
     r.worstPop = worstPop_;
-    r.issues = issues_;
     std::sort(r.issues.begin(), r.issues.end(), [](const GaitIssue& a, const GaitIssue& b) { return a.kind != b.kind ? a.kind < b.kind : a.value > b.value; });
     // Stretched legs are worth knowing, not a fault of the pose.
     r.ok = std::none_of(r.issues.begin(), r.issues.end(), [](const GaitIssue& i) { return i.kind != "stretch"; });

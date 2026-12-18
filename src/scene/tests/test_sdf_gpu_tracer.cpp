@@ -374,6 +374,26 @@ void testVulkanGpuComputeExecution() {
     const auto spvA = SdfGpuTracer::compileRaymarchSpirv(g, cfg, root);
     const auto spvB = SdfGpuTracer::compileRaymarchSpirv(g, cfg, root);
     check(!spvA.empty() && spvA == spvB, "compileRaymarchSpirv hits cache deterministically");
+
+    // 5. Custom SDF expression GPU lowering: sin, cos, and signed negative division
+    bromesh::SdfGraph exprGraph;
+    const int exprRoot = exprGraph.customExpr("sin(x) + cos(y) + z / -2.0");
+    exprGraph.setRoot(exprRoot);
+    const auto exprSpv = SdfGpuTracer::compileGridSpirv(exprGraph, exprRoot);
+    check(exprSpv.size() > 32, "customExpr sin/cos/div SPIR-V compiles");
+    const auto exprAudit = SdfGpuTracer::auditSpirvBinary(exprSpv);
+    check(exprAudit.ok, "customExpr sin/cos/div SPIR-V passes formal audit");
+
+    const bromath::AABB3 exprBounds{{-2.0f, -2.0f, -2.0f}, {2.0f, 2.0f, 2.0f}};
+    std::vector<float> exprGpuGrid;
+    const bool exprGpuOk = SdfGpuTracer::evaluateGrid(exprGraph, 8, 8, 8, exprBounds, exprGpuGrid, exprRoot);
+    check(exprGpuOk && exprGpuGrid.size() == 8 * 8 * 8, "customExpr evaluateGrid executes on Vulkan GPU");
+    const auto exprCpuVol = bromesh::JitSdfCompiler::instance().evaluateVolume(exprGraph, 8, 8, 8, exprBounds, exprRoot, false);
+    float exprMaxDiff = 0.0f;
+    for (size_t i = 0; i < exprGpuGrid.size() && i < exprCpuVol.field.size(); ++i) {
+        exprMaxDiff = std::max(exprMaxDiff, std::fabs(exprGpuGrid[i] - exprCpuVol.field[i]));
+    }
+    check(exprMaxDiff < 1e-3f, "customExpr GPU grid matches CPU sin(x) + cos(y) + z / -2.0 (maxDiff=" + std::to_string(exprMaxDiff) + ")");
 }
 
 } // namespace

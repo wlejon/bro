@@ -270,6 +270,7 @@ private:
     int cursorBuf_ = -1;  // the buffer holding the newest image (-1: none yet)
     brodmabuf::KmsCursor cursorWant_;
     brodmabuf::KmsCursor cursorShown_;
+    VulkanContext* vkCtx_ = nullptr;
     VkDevice vkDevice_ = VK_NULL_HANDLE;
 #endif
 };

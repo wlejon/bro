@@ -99,6 +99,7 @@ bool KmsDirectPresenter::initScanoutBuffers(VulkanContext& ctx, uint32_t count) 
     if (width_ == 0 || height_ == 0) return false;
     if (count == 0) count = 2;
 
+    vkCtx_ = &ctx;
     vkDevice_ = ctx.device();
     auto gbmRes = brodmabuf::GbmDevice::wrap_fd(brodmabuf::UniqueFd(::dup(drmFd_)));
     if (!gbmRes) {
@@ -775,7 +776,11 @@ void KmsDirectPresenter::close() {
         if (!waitForSlotRelease(i))
             LOG_WARN("KmsDirectPresenter: closing with scanout slot %zu still held", i);
     }
-    if (vkDevice_ != VK_NULL_HANDLE) vkDeviceWaitIdle(vkDevice_);
+    if (vkCtx_) {
+        vkCtx_->queue().waitIdle();
+        if (auto* q = vkCtx_->uploadQueue()) q->waitIdle();
+        if (auto* q = vkCtx_->asyncComputeQueue()) q->waitIdle();
+    }
     damageDiff_.reset();
     damagePrevSlot_ = SIZE_MAX;
     directFbs_.clear();
@@ -798,6 +803,7 @@ void KmsDirectPresenter::close() {
     gbmDevice_.reset();
     presenter_.reset();
     device_.reset();
+    vkCtx_ = nullptr;
     vkDevice_ = VK_NULL_HANDLE;
 #endif
     active_ = false;

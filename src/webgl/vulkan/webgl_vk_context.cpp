@@ -60,8 +60,14 @@ void WebGLVkContext::cleanupVulkanResources() {
 
     // Everything below is either never referenced by a recorded command
     // (shader modules) or shared by all of them, so the context waits for its
-    // own work before destroying it.
-    context_.queue().wait(stream_.lastTicket());
+    // own work before destroying it. On MoltenVK, query pools are still read
+    // by completion handlers (MVKCommandEncoder::finishQueries) after timeline
+    // completion, so settle those handlers before vkDestroyQueryPool.
+    if (!occlusionSlots_.pools.empty() || !timestampSlots_.pools.empty()) {
+        context_.queue().waitCompletionHandlers();
+    } else {
+        context_.queue().wait(stream_.lastTicket());
+    }
 
     if (readback_.buffer != VK_NULL_HANDLE) context_.destroyBuffer(readback_.buffer, readback_.allocId);
     readback_ = Readback{};

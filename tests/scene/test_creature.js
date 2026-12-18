@@ -147,6 +147,10 @@ if (!scene) {
     assert(lifted.legs[0].floatMax === 0 && lifted.ok, `gait: a foot the app holds up is not counted as standing (${lifted.legs[0].floatMax})`);
     const jumpy = bro.eye.gait(c, { steps: 30, dt, step: (k, h) => { c.shift(k === 15 ? 0.3 : 0, 0); c.step(h); } });
     assert(!jumpy.ok && jumpy.popCount > 0, `gait: a jump is seen (${jumpy.popCount} pops, worst ${jumpy.worstBone})`);
+    // Sliding while still standing at the end of the watch must also be caught.
+    const sliding = bro.eye.gait(c, { steps: 20, dt, step: (k, h) => { c.place(c.x + 0.002, c.z, c.yaw); c.step(h); } });
+    assert(!sliding.ok && sliding.legs.some((l) => l.slipMax > 0.01) && sliding.issues.some((i) => i.kind === 'slip'),
+        `gait: active-stance slip is reported without needing a liftoff (${JSON.stringify(sliding.issues)})`);
 
     // ── turn: it goes round ──────────────────────────────────────────────
     c.going = 1; c.turn = 0.8;

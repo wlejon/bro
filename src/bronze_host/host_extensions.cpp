@@ -237,13 +237,13 @@ bool isPackPresentLocked(PackRegistry& r, std::string_view pack) {
 #endif
 }
 
-const PackExtension* loadPackLocked(PackRegistry& r, std::string_view pack) {
+const PackExtension* loadPackLocked(PackRegistry& r, std::unique_lock<std::mutex>& lock, std::string_view pack) {
     ensureStaticPacksRegisteredLocked(r);
     const PackMeta* meta = findPackMeta(pack);
     if (!meta || !meta->platformSupported) return nullptr;
 
     for (const char* prereq : meta->prereqs) {
-        if (!loadPackLocked(r, prereq)) return nullptr;
+        if (!loadPackLocked(r, lock, prereq)) return nullptr;
     }
 
     const std::string key(pack);
@@ -256,17 +256,36 @@ const PackExtension* loadPackLocked(PackRegistry& r, std::string_view pack) {
     if (path.empty()) return nullptr;
 
     // Release mutex across dlopen so the sidecar's constructor can safely call
-    // registerPackExtension() without deadlocking.
-    r.mu.unlock();
-    void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
-    const char* dlErr = handle ? nullptr : dlerror();
-    using EntryFn = const PackExtension* (*)();
-    EntryFn entry = handle ? reinterpret_cast<EntryFn>(dlsym(handle, "bro_pack_extension_v1")) : nullptr;
-    const PackExtension* ext = entry ? entry() : nullptr;
-    r.mu.lock();
+    // registerPackExtension() without deadlocking; RAII guard ensures relock
+    // even if entry() throws.
+    void* handle = nullptr;
+    std::string dlErr;
+    const PackExtension* ext = nullptr;
+    {
+        struct ScopedUnlock {
+            std::unique_lock<std::mutex>& lk;
+            explicit ScopedUnlock(std::unique_lock<std::mutex>& l) : lk(l) { lk.unlock(); }
+            ~ScopedUnlock() { lk.lock(); }
+        } unlockGuard(lock);
+
+        // dlerror() uses a non-thread-safe static buffer on POSIX; serialize
+        // dlopen + dlerror across main/worker threads without holding r.mu.
+        static std::mutex dlMu;
+        {
+            std::lock_guard<std::mutex> dlLock(dlMu);
+            handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+            if (!handle) {
+                const char* err = dlerror();
+                if (err) dlErr = err;
+            }
+        }
+        using EntryFn = const PackExtension* (*)();
+        EntryFn entry = handle ? reinterpret_cast<EntryFn>(dlsym(handle, "bro_pack_extension_v1")) : nullptr;
+        ext = entry ? entry() : nullptr;
+    }
 
     if (!handle) {
-        LOG_WARN("packs: failed to load %s (%s)", path.c_str(), dlErr ? dlErr : "unknown error");
+        LOG_WARN("packs: failed to load %s (%s)", path.c_str(), dlErr.empty() ? "unknown error" : dlErr.c_str());
         r.missingSidecars.insert(key);
         return nullptr;
     }
@@ -322,9 +341,9 @@ const PackExtension* ensurePackLoaded(std::string_view pack, bool attachEngine) 
     bool needAttach = false;
     {
         PackRegistry& r = registry();
-        std::lock_guard<std::mutex> lock(r.mu);
+        std::unique_lock<std::mutex> lock(r.mu);
         if (!attachEngine && !workerAllowsPackLocked(r, pack)) return nullptr;
-        ext = loadPackLocked(r, pack);
+        ext = loadPackLocked(r, lock, pack);
         if (ext && eng && ext->onEngineAttach) {
             auto& attached = r.attachedByEngine[eng];
             if (!attached.count(ext->name)) {

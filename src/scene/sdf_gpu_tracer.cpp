@@ -253,14 +253,28 @@ Value* lowerCustomExprSpirv(
             case SdfExprOp::Sub: regs[i] = kb.sub(reg(ins.a), reg(ins.b)); break;
             case SdfExprOp::Mul: regs[i] = kb.mul(reg(ins.a), reg(ins.b)); break;
             case SdfExprOp::Div: {
-                Value* den = kb.add(kb.max_f32(kb.abs_f32(reg(ins.b)), kb.const_f32(1e-6f)), kb.const_f32(1e-7f));
-                regs[i] = kb.div(reg(ins.a), den);
+                Value* bVal = reg(ins.b);
+                Value* absB = kb.abs_f32(bVal);
+                Value* zero = kb.const_f32(0.0f);
+                Value* eps = kb.const_f32(1e-6f);
+                Value* negEps = kb.const_f32(-1e-6f);
+                Value* signedEps = kb.builder().build_select(kb.builder().build_slt(bVal, zero), negEps, eps);
+                Value* safeDen = kb.builder().build_select(kb.builder().build_sgt(absB, eps), bVal, signedEps);
+                regs[i] = kb.div(reg(ins.a), safeDen);
                 break;
             }
-            case SdfExprOp::Sin:
+            case SdfExprOp::Sin: {
+                if (auto* mod = kb.builder().current_module(); mod && !mod->has_external_symbol("sinf")) {
+                    mod->add_external_symbol("sinf");
+                }
+                regs[i] = kb.builder().build_call("sinf", brass::Type::f32(), {reg(ins.a)});
+                break;
+            }
             case SdfExprOp::Cos: {
-                // Not lowered yet: the argument passes through unchanged.
-                regs[i] = reg(ins.a);
+                if (auto* mod = kb.builder().current_module(); mod && !mod->has_external_symbol("cosf")) {
+                    mod->add_external_symbol("cosf");
+                }
+                regs[i] = kb.builder().build_call("cosf", brass::Type::f32(), {reg(ins.a)});
                 break;
             }
             case SdfExprOp::Abs: regs[i] = kb.abs_f32(reg(ins.a)); break;

@@ -139,7 +139,6 @@ void CreatureRig::stepFeet(float dt) {
     if (gaitOff_.size() != G.size()) gaitOff_.assign(G.size(), 0.0f);
     const int set = settling ? 0 : K > 0.5f ? gaitHi_ : gaitLo_;
     if (phaseSet_ >= 0 && phaseSet_ < static_cast<int>(G.size()) && set != phaseSet_) {
-        const float d0 = std::clamp(duty, 0.05f, 0.95f);
         float best = 0.0f, bestCost = 1e9f;
         for (int k = 0; k < 64; ++k) {
             const float shift = static_cast<float>(k) / 64.0f;
@@ -148,9 +147,7 @@ void CreatureRig::stepFeet(float dt) {
                 const float was = G[phaseSet_].phases[l] + gaitOff_[phaseSet_];
                 float du = G[set].phases[l] + shift - was;
                 du -= std::round(du);
-                const float u = std::fmod(std::fmod(round_ + was, 1.0f) + 1.0f, 1.0f);
-                const bool down = !feet_[l].lifted && u < d0;
-                cost += du * du * (du >= 0.0f ? 1.0f : down ? 6.0f : 6.0f);
+                cost += du * du * (du >= 0.0f ? 1.0f : 6.0f);
             }
             if (cost < bestCost) { bestCost = cost; best = shift; }
         }
