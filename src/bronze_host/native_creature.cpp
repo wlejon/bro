@@ -103,6 +103,7 @@ Value creatureFeet(Value self, std::span<const Value>) {
         const auto& f = feet[i];
         ev::ObjectBuilder ob;
         ob.set("at", vec3Value(f.at));
+        ob.set("to", vec3Value(f.to));
         ob.set("lifted", ev::fromBool(f.lifted));
         ob.set("lift", ev::fromDouble(f.lift));
         ob.set("grounded", ev::fromDouble(f.grounded));

@@ -192,6 +192,7 @@
 /**
  * @typedef {Object} CreatureFoot
  * @property {Array<number>} at - [x, y, z] where it stands (on the ground), or is in its swing.
+ * @property {Array<number>} to - [x, y, z] where, in its swing, it is to be set down (where it last was, standing).
  * @property {boolean} lifted
  * @property {number} lift - m over the ground in its swing.
  * @property {number} grounded - 1 set on the ground, 0 taken by the poses.
