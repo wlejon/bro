@@ -254,8 +254,23 @@ void CreatureRig::stepFeet(float dt) {
         // may let down if it stood up, steps: slowing, its cycle slowed with it, and a hind stood
         // on till 67 cm behind its place, the horse crouched 12 cm over it, braced, not standing.)
         const bool strayed = !running && f.stretch + dipped_ > 0.5f * def_.dip;
-        const bool far = stood || strayed || f.stretch > (running ? 0.03f : 0.06f);
-        const bool room = (2 * (up + 1) <= legsN && (legsN > 2 || up == 0)) || (far && up + 1 < legsN);
+        // (A strayed foot steps only as its gait allows feet up, never on a stretch's licence for
+        // one more: so allowed, three of a stopping horse's feet were up at once over the fourth.)
+        const bool far = stood || f.stretch > (running ? 0.03f : 0.06f);
+        // (Stopped, one on more than two legs lifts one foot at a time, however stretched; walking,
+        // no more than half its feet, however stretched: one more for a stretch, walking, put both
+        // of a slowing horse's fores up together, then a hind with them, on the fourth alone.)
+        // (Walking on four, it lifts no foot, in turn or out of it, while the other of its end is up:
+        // its gait's phases shifted under it, from a trot's, had a slowing horse's fores up together.)
+        bool partnerUp = false;
+        if (!running && legsN == 4) {
+            const float mid = trunkMiddle().z;
+            const bool fore = def_.bones[def_.legs[l].bones.back()].rest.z > mid;
+            for (size_t m = 0; m < feet_.size(); ++m)
+                if (m != l && feet_[m].lifted && (def_.bones[def_.legs[m].bones.back()].rest.z > mid) == fore) partnerUp = true;
+        }
+        const bool room = !partnerUp && (settling && legsN > 2 ? up == 0
+                        : (2 * (up + 1) <= legsN && (legsN > 2 || up == 0)) || (far && running && up + 1 < legsN));
         if (!f.lifted && !f.forced && (!f.hold || far) && (f.stretch > 0.03f || stood || strayed) && f.grounded > 0.5f && room) {
             f.forced = true;
             f.hold = false;
@@ -263,7 +278,12 @@ void CreatureRig::stepFeet(float dt) {
             f.from = f.at;
             f.swingT = 0.0f;
             f.swingS = f.swingV = 0.0f;
-            f.swingDur = std::clamp((1.0f - duty) / std::max(rate, 0.8f), 0.15f, 0.45f);
+            // (Its swing lasts till its gait next has it down, as near as a swing may be long or
+            // short: one swinging its own length landed out of turn and was held, stood too long
+            // so, was thrown up again, and so on every stride, a leopard's hind a third of a
+            // cycle out of its gait for good.)
+            f.swingDur = rate > 0.0f ? std::clamp((1.0f - u) / rate, 0.15f, 0.45f)
+                                     : std::clamp((1.0f - duty) / std::max(rate, 0.8f), 0.15f, 0.45f);
             footfalls_.push_back({li, 0, f.at, speed_});
         }
         if (f.forced) {
@@ -292,7 +312,7 @@ void CreatureRig::stepFeet(float dt) {
         float t = (u - duty) / (1.0f - duty);
         // (Settling its feet under it, stopped, it lifts one at a time: two together, a side's pair,
         // stood it on its other two.)
-        if (!f.lifted && settling && legsN > 2 && up > 0) { f.fold *= std::max(0.0f, 1.0f - 14.0f * dt); continue; }
+        if (!f.lifted && ((settling && legsN > 2 && up > 0) || partnerUp)) { f.fold *= std::max(0.0f, 1.0f - 14.0f * dt); continue; }
         if (!f.lifted) {
             f.lifted = true;
             f.from = f.at;
