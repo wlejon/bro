@@ -328,8 +328,47 @@ float CreatureRig::gaitBob(const GaitDef& g, float duty, float rate, float at, f
     // its legs' pushes make of it: each foot pushes as a half sine over its
     // stance, the pushes together as strong over a cycle as its weight, and
     // between them it falls at g, highest in its flight.
-    const float walk = g.bob * std::cos(4.0f * kPi * cyc);
+    float walk = g.bob * std::cos(4.0f * kPi * cyc);
     const float run = std::clamp((0.6f - g.duty) / 0.1f, 0.0f, 1.0f);
+    // (Each end of it vaults over its own legs: its hips highest as a hind stands straight under
+    // them, mid-stance, its withers as a fore does, a quarter cycle apart walking, so its trunk
+    // rocks nose to tail as it goes, its head nodding against it, rather than gliding level.
+    // Each end's rise is an arc over whichever of its feet is down, its highest the higher's,
+    // `bob` up and down from its middle; its body rides their mean, pitched by their difference.)
+    if (run < 1.0f && g.phases.size() >= feet_.size() && feet_.size() >= 2) {
+        const float mid = trunkMiddle().z, d = std::clamp(duty, 0.05f, 0.98f);
+        float lo = 1e9f, hi = -1e9f;
+        for (size_t l = 0; l < feet_.size(); ++l) {
+            const float z = def_.bones[def_.legs[l].bones.back()].rest.z;
+            lo = std::min(lo, z); hi = std::max(hi, z);
+        }
+        // (On two legs, one end: both its feet under its hips.)
+        const bool ends = feet_.size() > 2 && hi - lo > 1e-3f;
+        auto end = [&](float u, bool fore) {
+            float h = 0.0f;
+            for (size_t l = 0; l < feet_.size(); ++l) {
+                if (ends && (def_.bones[def_.legs[l].bones.back()].rest.z > mid) != fore) continue;
+                const float w = u + g.phases[l] - std::floor(u + g.phases[l]);
+                if (w < d) { const float s = 2.0f * w / d - 1.0f; h = std::max(h, 1.0f - s * s); }
+            }
+            return h;
+        };
+        constexpr int M = 48;
+        float lo2[2] = {1e9f, 1e9f}, hi2[2] = {-1e9f, -1e9f};
+        for (int i = 0; i < M; ++i)
+            for (int e = 0; e < 2; ++e) {
+                const float h = end(static_cast<float>(i) / M, e == 1);
+                lo2[e] = std::min(lo2[e], h); hi2[e] = std::max(hi2[e], h);
+            }
+        auto norm = [&](int e) {
+            const float span = hi2[e] - lo2[e];
+            return span < 1e-4f ? 0.0f : g.bob * (2.0f * (end(cyc, e == 1) - lo2[e]) / span - 1.0f);
+        };
+        const float hind = norm(0), fore = ends ? norm(1) : hind;
+        walk = 0.5f * (hind + fore);
+        // (Nose down is +: its hips up over its withers tips its nose down.)
+        if (pitch && ends) *pitch = (1.0f - run) * (hind - fore) / (hi - lo);
+    }
     if (run <= 0.0f || rate < 0.3f || g.phases.size() < feet_.size()) return walk;
     // Exactly, not sampled, so its fall is free right up to a foot's touching down: each foot's
     // share of its height over a cycle w (0 at touchdown) is the periodic double integral of its
@@ -407,7 +446,7 @@ float CreatureRig::gaitBob(const GaitDef& g, float duty, float rate, float at, f
             float mean = 0.0f;
             for (int i = 0; i < N; ++i) mean += P(static_cast<float>(i) / N) / N;
             // (Nose down is +: a push ahead of its middle lifts its nose.)
-            *pitch = -run * scale * (P(cyc) - mean) / (k * k);
+            *pitch += -run * scale * (P(cyc) - mean) / (k * k);
         }
     }
     return mix(walk, scale * (H(cyc) - hm) + g.bob, run);
