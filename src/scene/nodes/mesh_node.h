@@ -388,12 +388,14 @@ public:
     /// at its finest level of detail, the mesh is drawn again `shells` times,
     /// each a little farther out (to `length` m), cut to the hairs (`density`
     /// a metre each way, over its uv in metres) that reach it (mesh.bk's
-    /// coats). The shells cast no shadow and are not in the ray world.
+    /// coats), gathered, where it is long, into locks `clump` m across (0:
+    /// none). The shells cast no shadow and are not in the ray world.
     struct Coat {
         float length = 0.0f;
         int shells = 0;
         float density = 300.0f;
         float maxDist = 12.0f;
+        float clump = 0.0f;
     };
     void setCoat(const Coat& c) { coat_ = c; }
     const Coat& coat() const { return coat_; }

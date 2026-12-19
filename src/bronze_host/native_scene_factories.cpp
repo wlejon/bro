@@ -437,7 +437,7 @@ Value createSkinnedMesh(Value self, std::span<const Value> args) {
         node->setSkin(*sd);
     }
 
-    // { coat: { length, shells, density, maxDist } }: shells of hair (MeshNode::Coat).
+    // { coat: { length, shells, density, maxDist, clump } }: shells of hair (MeshNode::Coat).
     if (const Rooted coatVal(ev::getProperty(opts, "coat")); ev::isObject(coatVal)) {
         scene::MeshNode::Coat c;
         auto num = [&](const char* k, float def) {
@@ -449,6 +449,7 @@ Value createSkinnedMesh(Value self, std::span<const Value> args) {
         c.shells = static_cast<int>(std::clamp(num("shells", 12.0f), 1.0f, 63.0f));
         c.density = std::clamp(num("density", 300.0f), 10.0f, 2550.0f);
         c.maxDist = std::max(0.0f, num("maxDist", 12.0f));
+        c.clump = std::clamp(num("clump", 0.0f), 0.0f, 0.255f);
         node->setCoat(c);
     }
     if (Value skelProp = ev::getProperty(opts, "skeleton"); ev::isObject(skelProp)) {

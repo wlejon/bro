@@ -161,7 +161,7 @@
  * @property {SkinData} [skin] - its bone indices are `bones` order.
  * @property {SceneGeometry} [geometry] - skinned geometry (SkinnedMeshNodeOptions.geometry).
  * @property {Array<{geometry: SceneGeometry, maxDist?: number}>} [lods] - levels of it (SkinnedMeshNodeOptions.lods).
- * @property {{length?: number, shells?: number, density?: number, maxDist?: number}} [coat] - its hair, drawn
+ * @property {{length?: number, shells?: number, density?: number, maxDist?: number, clump?: number}} [coat] - its hair, drawn
  *   as shells near the camera (SkinnedMeshNodeOptions.coat), over the mesh's uv in metres.
  * @property {Array<CreatureBone|Array>} bones
  * @property {string|number} [root=0]

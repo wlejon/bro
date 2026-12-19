@@ -92,6 +92,8 @@ pub struct Vertex {
     normal: vec3<f32>,
     uv: vec2<f32>,
     color: vec4<f32>,
+    // Its uv's first axis (w the bitangent's sign). A vertex hook that moves
+    // the vertex may turn it: a normal map and a coat's hair lie along it.
     tangent: vec4<f32>,
     bitangent: vec3<f32>,
     world_pos: vec3<f32>,
@@ -460,7 +462,8 @@ pub fn emit_shadow_cutout(push: ShadowPush, uv: vec2<f32>, vertex_alpha: f32, ce
 
 // The base colour uv: an instance's cell of the atlas grid, else the mesh uv.
 pub fn albedo_uv(push: Push, uv: vec2<f32>, inst_alpha: f32) -> vec2<f32> {
-    let grid = push.extra.w;
+    // (Over a coat's locks, shell draws alone: coat_of.)
+    let grid = push.extra.w - floor(push.extra.w / 65536.0) * 65536.0;
     let cols = max((grid - floor(grid / 256.0) * 256.0) as i32, 1);
     let rows = max((grid / 256.0) as i32, 1);
     if (cols == 1 && rows == 1) {
@@ -567,21 +570,26 @@ pub fn hook_cut(push: Push, s: Surface) -> bool {
 // (metres, as a flesh body's are), one a cell at a place in it of its own,
 // each as long as its own share of the coat and tapering to its tip. Where a
 // vertex colour says so (its w, under a vertex colour mode) it is bare.
+// Long hair gathers into locks, `clump` across: toward its tip a hair leans to
+// its lock's middle, so that the locks stand apart and taper, and each is lit
+// as a round strand. Hair shorter than a lock is wide hardly gathers.
 // ---------------------------------------------------------------------------
 
 pub struct Coat {
     length: f32,     // m, the longest hair
     shells: f32,
     density: f32,    // hairs a metre, each way
+    clump: f32,      // m, how wide a lock is (0: none)
 }
 
-// extra.x = ((density / 10) * 64 + shells) * 1000 + length in mm.
+// extra.x = ((density / 10) * 64 + shells) * 1000 + length in mm;
+// extra.w = its atlas grid + 65536 * clump in mm.
 pub fn coat_of(push: Push) -> Coat {
     let p = push.extra.x;
     let rest = floor(p / 1000.0);
     let mm = p - rest * 1000.0;
     let n = rest - floor(rest / 64.0) * 64.0;
-    return Coat { length: mm * 0.001, shells: max(n, 1.0), density: floor(rest / 64.0) * 10.0 };
+    return Coat { length: mm * 0.001, shells: max(n, 1.0), density: floor(rest / 64.0) * 10.0, clump: floor(push.extra.w / 65536.0) * 0.001 };
 }
 
 pub fn is_shell(push: Push) -> bool { return (flags(push) & SHELL) != 0u; }
@@ -610,11 +618,51 @@ fn hair_hash(p: vec2<f32>) -> f32 {
     return fract((r.x + r.y) * r.z);
 }
 
+// The lock of hair a place in a coat is in.
+struct Lock {
+    root: vec2<f32>,   // the uv the hair here grows from
+    out: vec2<f32>,    // how far it is from its lock's middle, and which way (1 its edge)
+    id: f32,           // its lock's own number, 0 to 1
+    gathered: f32,     // how much its hair has gathered, 0 to 1
+    up: f32,           // how far along its hair it is, 0 to 1
+}
+
+fn lock_at(c: Coat, uv: vec2<f32>, hair: f32, h: f32) -> Lock {
+    let up = clamp(h / max(hair, 1e-3), 0.0, 1.0);
+    let much = smoothstep(0.4, 4.0, c.length * hair / c.clump);
+    // (The locks lie long down the coat's lay, and wander as they go out.)
+    let way = vec2<f32>(sin(uv.y * 3.1 / c.clump * 0.37 + uv.x * 9.0), sin(uv.x * 2.3 / c.clump * 0.31 + uv.y * 7.0));
+    let at = uv + way * (c.clump * 0.45 * much * up * up);
+    let p = at * vec2<f32>(0.55, 1.0) / c.clump;
+    let base = floor(p - vec2<f32>(0.5, 0.5));
+    var best: f32 = 1e9;
+    var mid: vec2<f32> = p;
+    var id: f32 = 0.0;
+    for (var j = 0; j < 4; j += 1) {
+        let cell = base + vec2<f32>((j % 2) as f32, (j / 2) as f32);
+        let r = hair_hash(cell + vec2<f32>(7.7, 41.3));
+        let m = cell + vec2<f32>(0.5 + 0.5 * (r - 0.5), 0.5 + 0.5 * (hair_hash(cell + vec2<f32>(23.1, 3.9)) - 0.5));
+        let d = dot(p - m, p - m);
+        if (d < best) { best = d; mid = m; id = r; }
+    }
+    // Narrower toward its tip; what is past its side is the gap between it and the next.
+    let narrow = 1.0 - 0.78 * much * up * sqrt(up);
+    let off = (p - mid) / narrow;
+    return Lock { root: (mid + off) * vec2<f32>(1.0 / 0.55, 1.0) * c.clump, out: off / 0.62, id: id, gathered: much, up: up };
+}
+
 // Whether shell height h (inst_color.w) has no hair at uv.
-pub fn shell_cut(push: Push, uv: vec2<f32>, color: vec4<f32>, inst_color: vec4<f32>) -> bool {
+pub fn shell_cut(push: Push, uv_in: vec2<f32>, color: vec4<f32>, inst_color: vec4<f32>) -> bool {
     if (!is_shell(push)) { return false; }
     let c = coat_of(push);
     let h = inst_color.w;
+    var uv: vec2<f32> = uv_in;
+    if (c.clump > 0.0) {
+        let k = lock_at(c, uv_in, hair_of(push, color), h);
+        // (No two locks as long as each other.)
+        if (dot(k.out, k.out) > 1.45 || k.up > 1.0 - 0.35 * k.gathered * k.id) { return true; }
+        uv = k.root;
+    }
     let p = uv * c.density;
     let cell = floor(p);
     let r1 = hair_hash(cell);
@@ -628,11 +676,18 @@ pub fn shell_cut(push: Push, uv: vec2<f32>, color: vec4<f32>, inst_color: vec4<f
 
 // A hair's light at shell height h: darker toward its root, where the coat
 // shades it, and soft.
-pub fn shell_shade(push: Push, s: Surface, inst_color: vec4<f32>) -> Surface {
+pub fn shell_shade(push: Push, s: Surface, inst_color: vec4<f32>, uv: vec2<f32>, color: vec4<f32>, t: vec3<f32>, b: vec3<f32>) -> Surface {
     if (!is_shell(push)) { return s; }
     var o = s;
     let h = inst_color.w;
     o.base_color = s.base_color * mix(0.74, 1.06, h);
+    let c = coat_of(push);
+    if (c.clump > 0.0) {
+        // A lock: round across, so it is lit on one side; deep between it and the next; its own shade.
+        let k = lock_at(c, uv, hair_of(push, color), h);
+        o.base_color = s.base_color * mix(mix(0.74, 1.06, h), mix(0.3, 1.12, sqrt(k.up)) * mix(0.82, 1.16, k.id), k.gathered);
+        o.normal = normalize(s.normal + (t * (k.out.x * 0.35) + b * k.out.y) * (0.75 * k.gathered * k.up));
+    }
     o.roughness = max(s.roughness, 0.72);
     o.specular = s.specular * 0.6;
     // (Hair carries little of the light round the way flesh under it does.)
@@ -798,7 +853,7 @@ pub fn shade_veg_surface(push: Push, world_pos: vec3<f32>, in_normal: vec3<f32>,
 pub fn gbuffer_builtin(push: Push, world_pos: vec3<f32>, in_normal: vec3<f32>, in_uv: vec2<f32>,
                        in_color: vec4<f32>, in_tangent: vec3<f32>, in_bitangent: vec3<f32>,
                        in_inst_color: vec4<f32>, front_facing: bool) -> gbuffer::Out {
-    let s = shell_shade(push, prepare_surface(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, front_facing), in_inst_color);
+    let s = shell_shade(push, prepare_surface(push, world_pos, in_normal, in_uv, in_color, in_tangent, in_bitangent, in_inst_color, front_facing), in_inst_color, in_uv, in_color, in_tangent, in_bitangent);
     return gbuffer_surface(push, world_pos, normalize(in_normal), in_uv, s, false, 1.0);
 }
 

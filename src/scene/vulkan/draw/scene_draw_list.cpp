@@ -38,6 +38,7 @@ void addShells(const SceneFrame& frame, const MeshNode& node, const MeshDraw& ba
     shell.probed = false;
     shell.instanceCount = static_cast<uint32_t>(shells);
     shell.push.extra[0] = (tens * 64.0f + shells) * 1000.0f + mm;
+    shell.push.extra[3] += 65536.0f * std::clamp(std::round(c.clump * 1000.0f), 0.0f, 255.0f);
     shell.push.pbrParams[3] = static_cast<float>(static_cast<uint32_t>(base.push.pbrParams[3]) | mesh_flags::kShell);
     const auto index = static_cast<uint32_t>(lists.meshes.size());
     lists.meshes.push_back(shell);
