@@ -221,9 +221,10 @@
  *   down to this many pixels
  * @property {number} [keepPrefix=0] - LMModel from loadHf: how many leading
  *   prompt ids later prompts will begin with too (a system prompt, say). The
- *   model keeps its state there, and at the end of the prompt, and a later
- *   prompt that begins with the same ids and images reads on from the longest
- *   of them.
+ *   model keeps its state there, at the end of the prompt and at the end of
+ *   the reply, and a later prompt that begins with the same ids and images
+ *   reads on from the longest of them. Three such places are kept: the first
+ *   one asked for and the latest two.
  * @property {number} [draftStep] - LMModel with an attached speculative draft
  *   model (`model.hasDraft`): override speculative lookahead steps K for this
  *   call (0 disables speculative drafting; 1..8 sets K).
