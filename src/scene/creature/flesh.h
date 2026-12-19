@@ -26,11 +26,13 @@ struct FleshPart {
     bromath::Vec3 a{0, 0, 0}, b{0, 0, 0};
     float ra = 0.0f, rb = 0.0f;
     float flat = 1.0f;   // how wide it is for its height (1: round)
+    float flatb = 0.0f;  // the same at b, running evenly from one to the other (0: as `flat`)
     float mid = -1.0f;   // its radius halfway (m), swelling to it (< 0: a straight taper)
     float up = 1.0f;     // how far its section reaches above its axis, for its radius
     float down = 1.0f;   // and below it
     float square = 0.0f; // its section from round (0) to a box with rounded corners (1): a head's flat sides, a cannon, a hoof
     float melt = 0.0f;   // how softly it runs into the rest (m; 0: the body's melt)
+    int run = 0;         // parts of one run (not 0) end to end are one volume: joined with no swelling where they meet
     bool cut = false;    // carved out of the rest, not added to it
     int bone = 0;
 };

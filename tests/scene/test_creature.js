@@ -48,6 +48,24 @@ if (!scene) {
     try { bro.creature.flesh(parts, { cell: 0.0005 }); } catch (e) { threw = e instanceof RangeError; }
     assert(threw, 'flesh: a grid too fine for the parts is refused');
 
+    {
+        // Two parts end to end, 0.2 m high all along, 0.2 wide at one end and 0.6 at the other: how wide the body is at z.
+        const at = (z, flats) => {
+            const [p, q, r] = flats, m = bro.creature.flesh([{ bone: 0, a: [0, 0, 0], b: [0, 0, 0.5], ra: 0.1, rb: 0.1, flat: p, flatb: q }, { bone: 0, a: [0, 0, 0.5], b: [0, 0, 1], ra: 0.1, rb: 0.1, flat: q, flatb: r }], { cell: 0.02, melt: 0.002, share: 0.03 });
+            let most = 0; for (let i = 0; i < m.positions.length; i += 3) if (Math.abs(m.positions[i + 2] - z) < 0.02) most = Math.max(most, m.positions[i]);
+            return most;
+        };
+        for (const [z, wide] of [[0.1, 0.12], [0.25, 0.15], [0.5, 0.2], [0.75, 0.25], [0.9, 0.28]]) assert(Math.abs(at(z, [1, 2, 3]) - wide) < 0.012, `flesh: flatb widens it evenly (${at(z, [1, 2, 3]).toFixed(3)} for ${wide} at ${z})`);
+        // Ten parts end to end, all 0.1 m round: how much thicker the body is at its thickest than at its thinnest, along its middle.
+        const uneven = (run) => {
+            const m = bro.creature.flesh(Array.from({ length: 10 }, (_, i) => ({ bone: 0, run, a: [0, 0, 0.1 * i], b: [0, 0, 0.1 * (i + 1)], ra: 0.1, rb: 0.1 })), { cell: 0.01, melt: 0.02, share: 0.03 });
+            let lo = 9, hi = 0; for (let i = 0; i < m.positions.length; i += 3) if (Math.abs(m.positions[i + 2] - 0.5) < 0.2) { const r = Math.hypot(m.positions[i], m.positions[i + 1]); lo = Math.min(lo, r); hi = Math.max(hi, r); }
+            return hi - lo;
+        };
+        assert(uneven(1) < 0.0015 && uneven(1) < 0.5 * uneven(0), `flesh: a run does not swell where its parts meet (${uneven(1).toFixed(4)}, apart ${uneven(0).toFixed(4)})`);
+        assert(Math.abs(at(0.25, [2, undefined, 2]) - 0.2) < 0.012, 'flesh: without flatb it is as wide all along');
+    }
+
     const inverse = new Float32Array(16 * bones.length);
     bones.forEach(([, at], i) => { for (const d of [0, 5, 10, 15]) inverse[16 * i + d] = 1; for (const j of [0, 1, 2]) inverse[16 * i + 12 + j] = -at[j]; });
     const mesh = new Mesh({ positions: body.positions, normals: body.normals, indices: body.indices });
