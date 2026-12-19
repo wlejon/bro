@@ -610,7 +610,9 @@ fn hook_instance_moved(push: mesh::Push, v_in: mesh::Vertex, v: mesh::Vertex, in
     let t = normalize(scene::mul3(m3, v.tangent.xyz));
     let b = cross(n, t) * v.tangent.w;
     let sh = mesh::shell_height(push, instance_index());
-    let shell_pos = vec4<f32>(world_pos.xyz + mesh::shell_offset(push, n, t, mesh::hair_of(push, in_color), sh), 1.0);
+    // (A hook may shorten its tangent: its coat is swept back that much less.)
+    let swept = min(length(v.tangent.xyz), 1.0);
+    let shell_pos = vec4<f32>(world_pos.xyz + mesh::shell_offset(push, n, t * swept, mesh::hair_of(push, in_color), sh), 1.0);
     mesh::emit_standard(shell_pos, n, t, b, v.uv, v.color, vec4<f32>(1.0, 1.0, 1.0, sh),
                         scene::mul3(m3, hook_moved(v_in, v)) + mesh::skin_moved(wp0, in_pos, in_joints, in_weights));
     mesh::emit_custom(v);

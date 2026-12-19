@@ -840,6 +840,9 @@ class SceneNode {
    * on a plain mesh) after skinning and wind (for an InstancedMesh, in
    * mesh-local space before the per-instance transform) so lighting, fog and
    * shadows follow the displacement; the shadow pass runs `vertex` too.
+   * On a skinned mesh with a `coat`, a hook that shortens `v.tangent` (to 0..1
+   * of its length, not quite 0) has its coat swept back that much less: long
+   * hair on a limb that bends toward its sweep would go in under the skin.
    * `v.rest` is where the vertex is on its mesh as made, before its skin and
    * the wind move it: passed on in `v.v0`..`v.v5`, a fragment hook paints by it
    * finer than the mesh's vertices (a beast's eye ring, a blaze, socks), the
