@@ -279,6 +279,34 @@ jobs:
           done
           ./build/bro-headless.exe --no-gpu tests/test_app -e "assert(document.body !== null); console.log('win-no-gpu-ok');"
 
+      # Exercise Bronze IL/MIR/LIR verifiers and moving-GC stress/poison/heap
+      # checks across Linux x64, Windows x64, and macOS ARM64 (--no-gpu runs
+      # on GPU-less runners too).
+      - name: Verify (Bronze IL/MIR/LIR + GC stress/heap verify)
+        shell: bash
+        run: |
+          if [ -x build/bro-headless.exe ]; then BH=build/bro-headless.exe; EXE=.exe;
+          elif [ -x build/bro-headless ]; then BH=build/bro-headless; EXE=;
+          elif [ -x build/Release/bro-headless.exe ]; then BH=build/Release/bro-headless.exe; EXE=.exe;
+          else echo "bro-headless not found" >&2; exit 1; fi
+          for t in bro_bind_test bro_host_class_realm_test bro_host_context_test; do
+            if [ -x "./build/$t$EXE" ]; then
+              echo "=== verify+gc-stress: $t ==="
+              BRONZE_VERIFY=1 BRASS_VERIFY_LIR=1 BRONZE_GC_STRESS=1 BRONZE_GC_POISON=1 BRONZE_HEAP_VERIFY=1 \
+                "./build/$t$EXE"
+            fi
+          done
+          for js in tests/timers/test_promises.js tests/brokit/test_structured_clone.js tests/table/test_table.js; do
+            echo "=== verify+heap-verify: $js ==="
+            BRONZE_VERIFY=1 BRASS_VERIFY_LIR=1 BRONZE_HEAP_VERIFY=1 \
+              "$BH" --no-gpu tests/test_app "$js"
+          done
+          for js in tests/timers/test_promises.js tests/brokit/test_structured_clone.js; do
+            echo "=== gc-stress+poison: $js ==="
+            BRONZE_GC_STRESS=1 BRONZE_GC_POISON=1 \
+              "$BH" --no-gpu tests/test_app "$js"
+          done
+
       - name: Checkout broworkshop for nightly bundle
         shell: bash
         run: |
@@ -633,6 +661,11 @@ jobs:
                    bro_software_cursor_test bro_webgl_ring_test; do
             echo "=== $t ==="
             "./build-asan/$t"
+          done
+          for t in bro_bind_test bro_host_class_realm_test; do
+            echo "=== $t (Bronze verify + GC stress/poison/heap-verify under ASan) ==="
+            BRONZE_VERIFY=1 BRASS_VERIFY_LIR=1 BRONZE_GC_STRESS=1 BRONZE_GC_POISON=1 BRONZE_HEAP_VERIFY=1 \
+              "./build-asan/$t"
           done
           # A new mutation seed each night (the date, so a failure reproduces
           # locally with the --seed printed here), on top of every corpus seed

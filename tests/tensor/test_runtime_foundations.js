@@ -93,9 +93,12 @@ function near(a, b, tol, msg) {
     assert(threw, 'postMessage without transferList must throw TypeError for GpuTensor');
     tmp.dispose();
 
+    const GC_STRESS = !!(process.env.BRONZE_GC_STRESS && process.env.BRONZE_GC_STRESS !== '0');
+    const WORKER_WAIT_MS = GC_STRESS ? 60000 : 5000;
+
     const W = 16, H = 16;
     w.postMessage({ cmd: 'generate', width: W, height: H });
-    assert(waitUntil(() => workerErr !== null || (receivedTensor !== null && senderDisposed), 5000),
+    assert(waitUntil(() => workerErr !== null || (receivedTensor !== null && senderDisposed), WORKER_WAIT_MS),
            'timed out waiting for Worker GpuTensor transfer');
     assert(workerErr === null, 'worker error: ' + workerErr);
     assert(senderDisposed === true, 'sender GpuTensor must be marked disposed after transfer');
@@ -135,7 +138,7 @@ function near(a, b, tol, msg) {
     ping.upload([7, 8, 9, 10]);
     w.postMessage({ cmd: 'echo', tensor: ping }, [ping]);
     assert(ping.disposed === true, 'main sender GpuTensor must be disposed after transfer');
-    assert(waitUntil(() => workerErr !== null || echoedVal !== null, 5000),
+    assert(waitUntil(() => workerErr !== null || echoedVal !== null, WORKER_WAIT_MS),
            'timed out waiting for Worker echo');
     assert(workerErr === null, 'worker echo error: ' + workerErr);
     near(echoedVal, 14.0, 1e-4, 'round-trip transferred tensor value');
