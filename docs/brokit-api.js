@@ -726,8 +726,10 @@ const restored = gzipped.pipeThrough(new DecompressionStream('gzip'));
 
 const ws = new WebSocket(url, protocols?);
 ws.readyState;           // WebSocket.CONNECTING (0), OPEN (1), CLOSING (2), CLOSED (3)
-ws.send(data);           // string, ArrayBuffer, or Uint8Array
-ws.close(code?, reason?);
+ws.send(data);           // string, ArrayBuffer, or Uint8Array, of any size; never waits:
+                         // what the network does not take at once goes as it can, in order
+ws.bufferedAmount;       // bytes sent that the network has not taken yet
+ws.close(code?, reason?); // after all that was sent before it
 ws.onopen = fn;
 ws.onclose = fn;         // event: { code, reason, wasClean }
 ws.onmessage = fn;       // event: { data }
