@@ -134,7 +134,8 @@
 
 /**
  * Per-vertex bone influences plus the inverse-bind matrices. Exactly four
- * influences per vertex, always - `maxWeights` is a constant 4.
+ * influences per vertex, always - `maxWeights` is a constant 4. Each read of an
+ * array property copies the whole array: read it once, outside a loop over it.
  */
 class SkinData {
 

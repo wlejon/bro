@@ -245,12 +245,15 @@ private:
                              VkBuffer dstVb, const VkDescriptorBufferInfo& paletteUbo, uint32_t vertexCount);
     StaticBlas* ensureStaticBlas(SceneGpu& gpu, VkCommandBuffer cmd, const MeshDraw& draw,
                                  uint64_t frameIndex);
-    // Skinned meshes (scene_rt_skinned.cpp): each one's vertices posed now,
-    // and its BLAS refit with every other's in one build after them all.
+    // Skinned meshes (scene_rt_skinned.cpp): each one is readied
+    // as it is met, then all are posed and their BLASes built together.
     DynamicBlas* prepareSkinnedBlas(SceneGpu& gpu, VkCommandBuffer cmd, const MeshDraw& draw,
                                     const float* bonePalette, size_t boneFloats, uint64_t frameIndex);
     void flushSkinnedBlas(SceneGpu& gpu, VkCommandBuffer cmd);
     struct SkinnedBuild {
+        VkBuffer vertices = VK_NULL_HANDLE, skin = VK_NULL_HANDLE, posed = VK_NULL_HANDLE;
+        VkDescriptorBufferInfo palette{};
+        uint32_t vertexCount = 0;
         VkAccelerationStructureGeometryKHR geom{};
         VkAccelerationStructureKHR as = VK_NULL_HANDLE;
         uint32_t triCount = 0;

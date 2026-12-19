@@ -4,6 +4,8 @@
 // each in its own part of the scratch buffer, between a single barrier
 // before and one after. Refit one at a time, each behind barriers on the
 // shared scratch, a herd's BLASes ran serially and cost 20 us apiece.
+// The bakes wait for the plain meshes' builds too: one dispatched between two
+// builds, with nothing ordering it against the next, loses the device.
 
 #include "scene/vulkan/rt/scene_ray_world.h"
 
@@ -61,13 +63,17 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::prepareSkinnedBlas(SceneGpu& gpu, VkC
     const VkDescriptorBufferInfo ubo = gpu.device.frameUniform(
         bonePalette, std::min<VkDeviceSize>(boneFloats * sizeof(float), kPaletteBytes), kPaletteBytes);
     if (!ubo.buffer) return nullptr;
-    dispatchBakeSkinned(gpu, cmd, draw.vertices, draw.skin, entry.bakedVerts.buffer, ubo, draw.vertexCount);
     queueTriBake(entry.bakedVerts.buffer, draw.indices, triCount, entry.triOffset);
 
     const auto& rt = gpu.device.context().rt();
     VkDevice dev = gpu.device.device();
 
     SkinnedBuild b;
+    b.vertices = draw.vertices;
+    b.skin = draw.skin;
+    b.posed = entry.bakedVerts.buffer;
+    b.palette = ubo;
+    b.vertexCount = draw.vertexCount;
     VkAccelerationStructureGeometryTrianglesDataKHR& tris = b.geom.geometry.triangles;
     tris.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
     tris.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
@@ -129,6 +135,17 @@ void SceneRayWorld::flushSkinnedBlas(SceneGpu& gpu, VkCommandBuffer cmd) {
     const VkDeviceSize align = std::max<VkDeviceSize>(256, rt.props.minAccelerationStructureScratchOffsetAlignment);
     VkDeviceSize total = 0;
     for (const SkinnedBuild& b : skinnedBuilds_) total += alignUp(b.scratch, align);
+
+    // The bakes, after the builds recorded so far (the plain meshes').
+    VkMemoryBarrier before{};
+    before.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    before.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_SHADER_WRITE_BIT;
+    before.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd,
+                         VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &before, 0, nullptr, 0, nullptr);
+    for (const SkinnedBuild& b : skinnedBuilds_)
+        dispatchBakeSkinned(gpu, cmd, b.vertices, b.skin, b.posed, b.palette, b.vertexCount);
 
     // Every bake's vertices written before any build reads them.
     VkMemoryBarrier baked{};
