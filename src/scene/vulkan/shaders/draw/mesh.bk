@@ -633,7 +633,7 @@ fn lock_at(c: Coat, uv: vec2<f32>, hair: f32, h: f32) -> Lock {
     // (The locks lie long down the coat's lay, and wander as they go out.)
     let way = vec2<f32>(sin(uv.y * 3.1 / c.clump * 0.37 + uv.x * 9.0), sin(uv.x * 2.3 / c.clump * 0.31 + uv.y * 7.0));
     let at = uv + way * (c.clump * 0.45 * much * up * up);
-    let p = at * vec2<f32>(0.55, 1.0) / c.clump;
+    let p = at * vec2<f32>(0.3, 1.0) / c.clump;
     let base = floor(p - vec2<f32>(0.5, 0.5));
     var best: f32 = 1e9;
     var mid: vec2<f32> = p;
@@ -645,10 +645,10 @@ fn lock_at(c: Coat, uv: vec2<f32>, hair: f32, h: f32) -> Lock {
         let d = dot(p - m, p - m);
         if (d < best) { best = d; mid = m; id = r; }
     }
-    // Narrower toward its tip; what is past its side is the gap between it and the next.
-    let narrow = 1.0 - 0.78 * much * up * sqrt(up);
-    let off = (p - mid) / narrow;
-    return Lock { root: (mid + off) * vec2<f32>(1.0 / 0.55, 1.0) * c.clump, out: off / 0.62, id: id, gathered: much, up: up };
+    // Narrower toward its tip, to a point; what is past its side is the gap between it and the next.
+    let narrow = 1.0 - 0.95 * much * smoothstep(0.1, 1.25, up);
+    let off = (p - mid) / vec2<f32>(mix(1.0, narrow, 0.5), narrow);
+    return Lock { root: (mid + off) * vec2<f32>(1.0 / 0.3, 1.0) * c.clump, out: off / 0.62, id: id, gathered: much, up: up };
 }
 
 // Whether shell height h (inst_color.w) has no hair at uv.
@@ -660,7 +660,7 @@ pub fn shell_cut(push: Push, uv_in: vec2<f32>, color: vec4<f32>, inst_color: vec
     if (c.clump > 0.0) {
         let k = lock_at(c, uv_in, hair_of(push, color), h);
         // (No two locks as long as each other.)
-        if (dot(k.out, k.out) > 1.45 || k.up > 1.0 - 0.35 * k.gathered * k.id) { return true; }
+        if (dot(k.out, k.out) > 1.45 || k.up > 1.0 - 0.55 * k.gathered * k.id) { return true; }
         uv = k.root;
     }
     let p = uv * c.density;
