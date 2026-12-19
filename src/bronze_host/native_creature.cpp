@@ -369,7 +369,11 @@ void installCreatureApi(Value broRoot) {
             .install()
             .constructor());
     ns.set(ev::setProperty(ns.get(), "Ground", ground.get()));
+    installCreatureFlesh(broRoot);
+}
 
+void installCreatureFlesh(Value broRoot) {
+    ev::Persistent ns(ensureBroSubNamespace(broRoot, "creature"));
     const Rooted fleshV(ev::makeFunction(fleshFn, 2));
     ns.set(ev::setProperty(ns.get(), "flesh", fleshV.get()));
 }

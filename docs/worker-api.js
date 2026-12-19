@@ -47,8 +47,8 @@
  * player's, a model's). Such a worker has the language, `postMessage` and
  * `close`, timers, `console`, `URL`, text encoding, base64, random bytes,
  * `AbortController`, `structuredClone`, events, `MessageChannel`, the geometry
- * classes, `ImageBitmap`, and of `bro` only `math`, `mesh`, `rigging`, `ai`
- * and `dynamics`. There is no `fetch`, `require`, `process`, file, socket,
+ * classes, `ImageBitmap`, and of `bro` only `math`, `mesh`, `rigging`, `ai`,
+ * `dynamics` and `creature.flesh`. There is no `fetch`, `require`, `process`, file, socket,
  * database or model in it to find, under any name. What takes a path
  * (`import`, `importScripts`, `Mesh.load`) reads only under the app's folder
  * and its asset mounts, links followed, and nothing is written, whatever

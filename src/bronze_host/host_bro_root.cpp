@@ -19,6 +19,7 @@
 #include "bronze_host/host_extensions.h"
 #include "bronze_host/host_eye.h"
 #include "bronze_host/host_media.h"
+#include "bronze_host/native_creature.h"
 #include "bronze_host/native_locale.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_natives.h"
@@ -291,6 +292,7 @@ void installWorkerBroRoot() {
     installServerApi(bro->get());
     installCasApi(bro->get());
     installDynamicsApi(bro->get());
+    installCreatureFlesh(bro->get());
     setUnavailable("verify", "requires main-realm DOM and Engine access");
     mountUnavailableWorkerPackNamespaces(bro->get());
     static constexpr const char* kDesktopExtWorker[] = {
@@ -303,8 +305,8 @@ void installWorkerBroRoot() {
     markAvailableNamespaces();
 }
 
-// What a confined Worker computes with: maths, meshes and rigs, the game AI,
-// and physics worlds of its own.
+// What a confined Worker computes with: maths, meshes and rigs, a creature's
+// flesh, the game AI, and physics worlds of its own.
 void installConfinedBroRoot() {
     ev::Persistent bro(makeRoot({"dynamics"}));
     publish("bro", bro);
@@ -314,6 +316,7 @@ void installConfinedBroRoot() {
         ev::setProperty(bro.get(), "math", math.get());
     }
     installDynamicsApi(bro.get());
+    installCreatureFlesh(bro.get());
     markAvailableNamespaces();
 }
 

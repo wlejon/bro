@@ -46,6 +46,9 @@ Value createCreatureValue(Value self, std::span<const Value> args);
 /// Mount `bro.creature` (Creature, Ground, flesh) on the bro root.
 void installCreatureApi(Value broRoot);
 
+/// Mount `bro.creature.flesh` alone, which needs no scene: a Worker's.
+void installCreatureFlesh(Value broRoot);
+
 }  // namespace bro::bronze_host
 
 BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::HostCreatureCell, bro::bronze_host::g_creatureClass, "Creature");

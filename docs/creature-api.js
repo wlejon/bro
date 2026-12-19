@@ -426,7 +426,8 @@ class Ground {
  * is drawn thinner than 0.6 `cell` in radius (a coarser grid could not hold it
  * whole), so a coarse level of detail's legs are a little thicker, not broken
  * into beads. Throws a RangeError when the grid would be too fine for the
- * parts' extent.
+ * parts' extent. It needs no scene: a Worker has it too, a confined one
+ * included (and of `bro.creature` nothing else).
  *
  * @param {Array<FleshPart>} parts
  * @param {{cell?: number, melt?: number, share?: number}} [opts] - defaults 0.0125, 0.011, 0.026.

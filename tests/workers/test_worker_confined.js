@@ -64,7 +64,7 @@ try {
         const classes = r.globals.filter((n) => /Socket|Request$|Worker$|Storage|IDB|Encoder$|Model|Tensor|Capture|Recorder/.test(n) &&
             !['AIGridGenericRecorder', 'AIRecorder', 'Request', 'TextEncoder', 'AIDeepSetsEncoder'].includes(n));
         assert(classes.length === 0, 'classes that reach out: ' + classes);
-        assert(r.bro.join() === 'ai,dynamics,math,mesh,rigging', 'its bro: ' + r.bro);
+        assert(r.bro.join() === 'ai,creature,dynamics,math,mesh,rigging', 'its bro: ' + r.bro);
         assert(r.modules.join() === 'url', 'its modules: ' + r.modules);
         for (const t of ['meshInside', 'importScriptsInside']) assert(r.tries[t].ok && r.tries[t].value !== 'null', `${t} is allowed: ${r.tries[t].error}`);
         for (const [t, got] of Object.entries(r.tries)) {
