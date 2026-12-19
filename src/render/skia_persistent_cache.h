@@ -10,8 +10,9 @@
 namespace bro::render {
 
 /// Skia's persistent cache, kept in one file beside the device's
-/// VkPipelineCache (VulkanPipelineCache::path() with a `.skia` suffix): the
-/// SPIR-V of every shader Ganesh compiled and Ganesh's own VkPipelineCache
+/// VkPipelineCache (VulkanPipelineCache::path() with `.skia-push` or
+/// `.skia-buffer` before its extension, by where the shaders' uniforms are:
+/// a shader made for one draws nothing with the other): the SPIR-V of every shader Ganesh compiled and Ganesh's own VkPipelineCache
 /// blob, so a warm launch skips both the SkSL compile and the driver's
 /// pipeline build for the UI. Read whole at construction; written back by
 /// save() when something new was stored. Skia validates its pipeline-cache

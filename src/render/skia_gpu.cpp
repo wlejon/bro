@@ -322,9 +322,15 @@ bool SkiaGpu::init() {
         return false;
     }
 
-    // Ganesh's shaders and pipeline cache persist beside the device's own.
+    // Ganesh's shaders and pipeline cache persist beside the device's own,
+    // in a file for each place their uniforms can be. Skia's keys do not say
+    // which, and a shader that reads them from a buffer, loaded where Skia
+    // pushes them, reads a set nothing bound: it draws nothing.
+    VkPhysicalDeviceProperties skiaProps{};
+    skiaPhysicalDeviceProperties(vulkan_.physicalDevice(), &skiaProps);
+    const char* uniformsIn = skiaProps.limits.maxPushConstantsSize > 0 ? ".skia-push" : ".skia-buffer";
     std::string cachePath = vulkan_.persistentPipelineCache().path();
-    if (cachePath.size() > 4 && cachePath.ends_with(".bin")) cachePath.insert(cachePath.size() - 4, ".skia");
+    if (cachePath.size() > 4 && cachePath.ends_with(".bin")) cachePath.insert(cachePath.size() - 4, uniformsIn);
     persistentCache_ = std::make_unique<SkiaPersistentCache>(cachePath);
 
     GrContextOptions options;
