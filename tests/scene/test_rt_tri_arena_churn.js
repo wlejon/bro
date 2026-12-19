@@ -15,9 +15,18 @@ document.body.appendChild(canvas);
 flush();
 
 const scene = canvas.getContext('scene');
+
+// `rayQuery` says a ray world is built, which the first frame with a mesh in it does.
+function hasRays() {
+    const seed = scene.createMesh({ mesh: Mesh.sphere(0.5, 8, 6) });
+    const ok = waitUntil(() => { advanceTime(16); flush(); return scene.rayQuery; });
+    seed.destroy();
+    return ok;
+}
+
 if (!scene) {
     missingGpuContext('scene');
-} else if (!scene.rayQuery) {
+} else if (!hasRays()) {
     // Hook-displaced meshes reach the ray world only through hardware ray
     // queries (none on MoltenVK, off under BRO_RAY_QUERY=0): the arena is unused.
     skipTest('test_rt_tri_arena_churn: no hardware ray queries');
