@@ -115,6 +115,7 @@ bool SceneRayWorld::ensureHookBakeLayout(SceneGpu& gpu) {
     SceneVkDescriptorLayoutBuilder b;
     b.addBinding(6, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     b.addBinding(7, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    b.addBinding(8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     bakeHookSet3Layout_ = b.build(dev);
     if (!bakeHookSet3Layout_) { hookLayoutFailed_ = true; return false; }
 
@@ -241,23 +242,10 @@ void SceneRayWorld::dispatchEmitGpuInstances(SceneGpu& gpu, VkCommandBuffer cmd,
     vkCmdDispatch(cmd, (batch.slotCount + 63u) / 64u, 1, 1);
 }
 
-SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& frame, VkCommandBuffer cmd,
-                                                                const MeshDraw& draw, const MeshNode& node,
-                                                                uint64_t frameIndex, HookBakeFlags& outFlags) {
-    outFlags = {};
-    if (!draw.custom || !draw.customSet || !ensureHookBakeLayout(frame.gpu)) return nullptr;
-    if (!draw.vertices || !draw.indices || draw.vertexCount == 0 || draw.indexCount < 3) return nullptr;
-    // (No cap a game's gathered meshes meet: one left unbaked is traced with
-    // its raw vertex colour as its base colour, and a hook's vertex colour is
-    // often codes, not a colour: a room's brass came back magenta in its
-    // reflections.)
-    if (draw.vertexCount > (1u << 22)) return nullptr;
-
-    SceneGpu& gpu = frame.gpu;
+SceneRayWorld::HookBakePipeline* SceneRayWorld::hookBakePipeline(SceneGpu& gpu, const MeshDraw& draw) {
+    if (!draw.custom || !draw.customSet || !ensureHookBakeLayout(gpu)) return nullptr;
     const CustomShaderState& cs = *draw.custom;
-    const std::string key = hookBakeKey(cs);
-
-    auto& hp = hookBakePipes_[key];
+    auto& hp = hookBakePipes_[hookBakeKey(cs)];
     if (hp.failed) return nullptr;
     if (!hp.pipeline.started()) {
         KernelRtBakeHook baked;
@@ -278,11 +266,58 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
         hp.hasFragmentDiscard = baked.hasFragmentDiscard;
         hp.usesVoxelCarve = baked.usesVoxelCarve;
     }
-    const VkPipeline bakePipe = hp.pipeline.get();
-    if (!bakePipe) {
+    if (!hp.pipeline.get()) {
         if (!hp.pipeline.usable()) hp.failed = true;
         return nullptr;
     }
+    return &hp;
+}
+
+bool SceneRayWorld::dispatchHookBake(SceneFrame& frame, VkCommandBuffer cmd, HookBakePipeline& hp,
+                                     const MeshDraw& draw, VkBuffer src, VkBuffer dst) {
+    SceneGpu& gpu = frame.gpu;
+    VkDescriptorSet set3 = gpu.device.frameSet(bakeHookSet3Layout_);
+    if (!set3) return false;
+    const VkDeviceSize vbBytes = static_cast<VkDeviceSize>(draw.vertexCount) * SceneGpuResources::kVertexStride;
+    SceneVkDescriptorWriter w;
+    w.writeBuffer(6, src, vbBytes, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(7, dst, vbBytes, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(8, draw.vertices, vbBytes, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.updateSet(gpu.device.device(), set3);
+
+    const VkDescriptorSet sets[5] = {
+        frame.cameraSet,
+        draw.lightingSet ? draw.lightingSet : frame.lightingSet,
+        draw.materialSet ? draw.materialSet : gpu.defaults.defaultMaterialSet,
+        set3,
+        draw.customSet,
+    };
+    if (!sets[0] || !sets[1] || !sets[2] || !sets[4]) return false;
+
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, hp.pipeline.get());
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bakeHookPipeLayout_, 0, 5, sets, 0, nullptr);
+    vkCmdPushConstants(cmd, bakeHookPipeLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(MeshPushConstants),
+                       &draw.push);
+    vkCmdDispatch(cmd, (draw.vertexCount + 63u) / 64u, 1, 1);
+    return true;
+}
+
+SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& frame, VkCommandBuffer cmd,
+                                                                const MeshDraw& draw, const MeshNode& node,
+                                                                uint64_t frameIndex, HookBakeFlags& outFlags) {
+    outFlags = {};
+    if (!draw.vertices || !draw.indices || draw.vertexCount == 0 || draw.indexCount < 3) return nullptr;
+    // (No cap a game's gathered meshes meet: one left unbaked is traced with
+    // its raw vertex colour as its base colour, and a hook's vertex colour is
+    // often codes, not a colour: a room's brass came back magenta in its
+    // reflections.)
+    if (draw.vertexCount > (1u << 22)) return nullptr;
+
+    SceneGpu& gpu = frame.gpu;
+    HookBakePipeline* pipe = hookBakePipeline(gpu, draw);
+    if (!pipe) return nullptr;
+    HookBakePipeline& hp = *pipe;
+    const CustomShaderState& cs = *draw.custom;
 
     const uint32_t triCount = draw.indexCount / 3u;
     DynamicBlas& entry = dynamicBlas_[draw.nodeId];
@@ -337,28 +372,7 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
         entry.indexCount = draw.indexCount;
     }
 
-    // Bind Sets 0..4 and dispatch `rt_bake_hook_main`
-    VkDescriptorSet set3 = gpu.device.frameSet(bakeHookSet3Layout_);
-    if (!set3) return nullptr;
-    SceneVkDescriptorWriter w;
-    w.writeBuffer(6, draw.vertices, vbBytes, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-    w.writeBuffer(7, entry.bakedVerts.buffer, vbBytes, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-    w.updateSet(gpu.device.device(), set3);
-
-    const VkDescriptorSet sets[5] = {
-        frame.cameraSet,
-        draw.lightingSet ? draw.lightingSet : frame.lightingSet,
-        draw.materialSet ? draw.materialSet : gpu.defaults.defaultMaterialSet,
-        set3,
-        draw.customSet,
-    };
-    if (!sets[0] || !sets[1] || !sets[2] || !sets[4]) return nullptr;
-
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bakePipe);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, bakeHookPipeLayout_, 0, 5, sets, 0, nullptr);
-    vkCmdPushConstants(cmd, bakeHookPipeLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(MeshPushConstants),
-                       &draw.push);
-    vkCmdDispatch(cmd, (draw.vertexCount + 63u) / 64u, 1, 1);
+    if (!dispatchHookBake(frame, cmd, hp, draw, draw.vertices, entry.bakedVerts.buffer)) return nullptr;
     barrierComputeToComputeAndAs(cmd);
 
     // Pack RtTri records from the hook-baked PackedVertex buffer

@@ -671,6 +671,7 @@ import hook;
 
 @binding(3, 6) var rt_src_verts: read_buffer<vec4<f32>>;
 @binding(3, 7) var rt_dst_verts: buffer<vec4<f32>>;
+@binding(3, 8) var rt_rest_verts: read_buffer<vec4<f32>>;   // the mesh as made (a skinned one's source is as posed)
 
 @kernel @workgroup_size(64, 1, 1)
 fn rt_bake_hook_main(push: mesh::Push) {
@@ -697,6 +698,7 @@ fn rt_bake_hook_main(push: mesh::Push) {
 
     let v_in = mesh::Vertex {
         pos: pos0,
+        rest: rt_rest_verts[vb].xyz,
         normal: in_normal,
         uv: in_uv,
         color: in_color,
@@ -736,6 +738,7 @@ fn rt_bake_hook_main(push: mesh::Push) {
     let wb_out = cross(wn_out, wt_out) * in_tangent.w;
     let v_frag = mesh::Vertex {
         pos: out_pos,
+        rest: wp_out,
         normal: wn_out,
         uv: v.uv,
         color: v.color,

@@ -340,7 +340,7 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
             const auto* skinned = static_cast<const SkinnedMeshNode*>(node);
             if (skinned->skinReady() && !skinned->skinPalette().empty()) {
                 DynamicBlas* db = prepareSkinnedBlas(frame.gpu, cmd, draw, skinned->skinPalette().data(),
-                                                    skinned->skinPalette().size(), frameSerial_);
+                                                    skinned->skinPalette().size(), frameSerial_, hookFlags);
                 if (db) {
                     blasAddr = db->deviceAddress;
                     triOffset = db->triOffset;
@@ -539,7 +539,7 @@ void SceneRayWorld::buildFrame(SceneFrame& frame, PassVoxelDag& voxelDag) {
 
     // The skinned meshes' BLASes, all in one build; then the triangles'
     // attributes, now every BLAS this frame builds is recorded.
-    flushSkinnedBlas(frame.gpu, cmd);
+    flushSkinnedBlas(frame, cmd);
     flushTriBakes(frame.gpu, cmd);
 
     const uint32_t cpuCount = static_cast<uint32_t>(instances.size());

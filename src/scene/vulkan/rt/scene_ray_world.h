@@ -246,11 +246,15 @@ private:
     StaticBlas* ensureStaticBlas(SceneGpu& gpu, VkCommandBuffer cmd, const MeshDraw& draw,
                                  uint64_t frameIndex);
     // Skinned meshes (scene_rt_skinned.cpp): each one is readied
-    // as it is met, then all are posed and their BLASes built together.
+    // as it is met, then all are posed, moved by their vertex hooks, and
+    // their BLASes built together. `draw` is read again by the flush.
     DynamicBlas* prepareSkinnedBlas(SceneGpu& gpu, VkCommandBuffer cmd, const MeshDraw& draw,
-                                    const float* bonePalette, size_t boneFloats, uint64_t frameIndex);
-    void flushSkinnedBlas(SceneGpu& gpu, VkCommandBuffer cmd);
+                                    const float* bonePalette, size_t boneFloats, uint64_t frameIndex,
+                                    HookBakeFlags& outFlags);
+    void flushSkinnedBlas(SceneFrame& frame, VkCommandBuffer cmd);
     struct SkinnedBuild {
+        HookBakePipeline* hook = nullptr;   // its vertex hook's bake, when it has one
+        const MeshDraw* draw = nullptr;
         VkBuffer vertices = VK_NULL_HANDLE, skin = VK_NULL_HANDLE, posed = VK_NULL_HANDLE;
         VkDescriptorBufferInfo palette{};
         uint32_t vertexCount = 0;
@@ -274,6 +278,13 @@ private:
     void cleanupHookAndInstancePipelines(SceneGpu& gpu);
     bool ensureGpuTlasBuffers(SceneGpu& gpu, uint32_t totalInstances);
     void dispatchEmitGpuInstances(SceneGpu& gpu, VkCommandBuffer cmd, const GpuInstanceBatch& batch);
+    /// The draw's hook's bake, compiled the first time it is asked for; null
+    /// while it is being built, and when it cannot be.
+    HookBakePipeline* hookBakePipeline(SceneGpu& gpu, const MeshDraw& draw);
+    /// Run it over the draw's vertices from `src` into `dst` (they may be one
+    /// buffer: each vertex is read before it is written).
+    bool dispatchHookBake(SceneFrame& frame, VkCommandBuffer cmd, HookBakePipeline& hp, const MeshDraw& draw,
+                          VkBuffer src, VkBuffer dst);
     DynamicBlas* updateCustomHookBlas(SceneFrame& frame, VkCommandBuffer cmd, const MeshDraw& draw,
                                       const MeshNode& node, uint64_t frameIndex, HookBakeFlags& outFlags);
 

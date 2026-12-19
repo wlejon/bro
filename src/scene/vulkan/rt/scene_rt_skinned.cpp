@@ -1,5 +1,6 @@
 // Skinned meshes in the ray world: each frame every skinned draw's vertices
-// are posed by a compute bake into a buffer of its own, and then all their
+// are posed by a compute bake into a buffer of its own (and moved on by its
+// vertex hook's bake, when it has one that moves them), and then all their
 // BLASes are refit (or first built) in one vkCmdBuildAccelerationStructures,
 // each in its own part of the scratch buffer, between a single barrier
 // before and one after. Refit one at a time, each behind barriers on the
@@ -30,10 +31,24 @@ VkDeviceSize alignUp(VkDeviceSize v, VkDeviceSize align) { return (v + align - 1
 
 SceneRayWorld::DynamicBlas* SceneRayWorld::prepareSkinnedBlas(SceneGpu& gpu, VkCommandBuffer cmd,
                                                               const MeshDraw& draw, const float* bonePalette,
-                                                              size_t boneFloats, uint64_t frameIndex) {
+                                                              size_t boneFloats, uint64_t frameIndex,
+                                                              HookBakeFlags& outFlags) {
+    outFlags = {};
     if (draw.vertices == VK_NULL_HANDLE || draw.indices == VK_NULL_HANDLE || draw.skin == VK_NULL_HANDLE ||
         draw.vertexCount == 0 || draw.indexCount < 3 || !bonePalette || boneFloats < 16) {
         return nullptr;
+    }
+    // A hook that moves its vertices is run over them once they are posed, as
+    // the vertex stage runs it. Without it the mesh would be shadowed, and
+    // seen in reflections, where its bones alone have it: left out until its
+    // bake is in.
+    HookBakePipeline* hook = nullptr;
+    if (draw.custom && draw.custom->hasVertexPos) {
+        hook = hookBakePipeline(gpu, draw);
+        if (!hook) return nullptr;
+        outFlags.bakedFragColor = hook->bakesFragmentColor;
+        outFlags.hookCutout = hook->hasFragmentDiscard;
+        outFlags.voxelCarve = hook->usesVoxelCarve;
     }
 
     const uint32_t triCount = draw.indexCount / 3u;
@@ -63,12 +78,14 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::prepareSkinnedBlas(SceneGpu& gpu, VkC
     const VkDescriptorBufferInfo ubo = gpu.device.frameUniform(
         bonePalette, std::min<VkDeviceSize>(boneFloats * sizeof(float), kPaletteBytes), kPaletteBytes);
     if (!ubo.buffer) return nullptr;
-    queueTriBake(entry.bakedVerts.buffer, draw.indices, triCount, entry.triOffset);
+    queueTriBake(entry.bakedVerts.buffer, draw.indices, triCount, entry.triOffset, outFlags.bakedFragColor);
 
     const auto& rt = gpu.device.context().rt();
     VkDevice dev = gpu.device.device();
 
     SkinnedBuild b;
+    b.hook = hook;
+    b.draw = &draw;
     b.vertices = draw.vertices;
     b.skin = draw.skin;
     b.posed = entry.bakedVerts.buffer;
@@ -84,7 +101,7 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::prepareSkinnedBlas(SceneGpu& gpu, VkC
     tris.indexData.deviceAddress = bufferAddress(draw.indices);
     b.geom.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
     b.geom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
-    b.geom.flags = (draw.push.pbrParams[2] > 0.0f) ? 0u : VK_GEOMETRY_OPAQUE_BIT_KHR;
+    b.geom.flags = (draw.push.pbrParams[2] > 0.0f || outFlags.hookCutout) ? 0u : VK_GEOMETRY_OPAQUE_BIT_KHR;
 
     VkAccelerationStructureBuildGeometryInfoKHR info{};
     info.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
@@ -129,8 +146,9 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::prepareSkinnedBlas(SceneGpu& gpu, VkC
     return &entry;
 }
 
-void SceneRayWorld::flushSkinnedBlas(SceneGpu& gpu, VkCommandBuffer cmd) {
+void SceneRayWorld::flushSkinnedBlas(SceneFrame& frame, VkCommandBuffer cmd) {
     if (skinnedBuilds_.empty()) return;
+    SceneGpu& gpu = frame.gpu;
     const auto& rt = gpu.device.context().rt();
     const VkDeviceSize align = std::max<VkDeviceSize>(256, rt.props.minAccelerationStructureScratchOffsetAlignment);
     VkDeviceSize total = 0;
@@ -146,6 +164,18 @@ void SceneRayWorld::flushSkinnedBlas(SceneGpu& gpu, VkCommandBuffer cmd) {
                          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &before, 0, nullptr, 0, nullptr);
     for (const SkinnedBuild& b : skinnedBuilds_)
         dispatchBakeSkinned(gpu, cmd, b.vertices, b.skin, b.posed, b.palette, b.vertexCount);
+
+    // Their vertex hooks, over the vertices as posed.
+    if (std::any_of(skinnedBuilds_.begin(), skinnedBuilds_.end(), [](const SkinnedBuild& b) { return b.hook; })) {
+        VkMemoryBarrier posed{};
+        posed.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        posed.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        posed.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1,
+                             &posed, 0, nullptr, 0, nullptr);
+        for (const SkinnedBuild& b : skinnedBuilds_)
+            if (b.hook) dispatchHookBake(frame, cmd, *b.hook, *b.draw, b.posed, b.posed);
+    }
 
     // Every bake's vertices written before any build reads them.
     VkMemoryBarrier baked{};
