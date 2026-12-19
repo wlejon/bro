@@ -303,4 +303,18 @@ void installWorkerBroRoot() {
     markAvailableNamespaces();
 }
 
+// What a confined Worker computes with: maths, meshes and rigs, the game AI,
+// and physics worlds of its own.
+void installConfinedBroRoot() {
+    ev::Persistent bro(makeRoot({"dynamics"}));
+    publish("bro", bro);
+    installWorkerCoreWorldApis();  // mesh, rigging, ai
+    {
+        ev::Persistent math(makeBroMathValue());
+        ev::setProperty(bro.get(), "math", math.get());
+    }
+    installDynamicsApi(bro.get());
+    markAvailableNamespaces();
+}
+
 }  // namespace bro::bronze_host

@@ -211,8 +211,19 @@
  *   field values mid-generation as each `"<field>":` is entered.
  * @property {string} [validatorContext] - Optional JSON object of pre-bound
  *   context fields passed alongside `opts.validator`.
- * @property {(Object|Array<Object>)} [images] - Qwen35Model / Qwen3VLModel:
- *   `{ data, width, height }` RGBA images
+ * @property {(Object|Array<Object>)} [images] - Qwen35Model / Qwen3VLModel, and
+ *   an LMModel that sees (`model.hasVision`): `{ data, width, height }` RGBA
+ *   images. For an LMModel each stands at one image placeholder token of the
+ *   prompt, in order, and may carry `next`, a second `{ data, width, height }`
+ *   of the same size: the two are then consecutive frames of a video and stand
+ *   at a video placeholder.
+ * @property {number} [maxPixels=1048576] - LMModel: a larger image is scaled
+ *   down to this many pixels
+ * @property {number} [keepPrefix=0] - LMModel from loadHf: how many leading
+ *   prompt ids later prompts will begin with too (a system prompt, say). The
+ *   model keeps its state there, and at the end of the prompt, and a later
+ *   prompt that begins with the same ids and images reads on from the longest
+ *   of them.
  * @property {number} [draftStep] - LMModel with an attached speculative draft
  *   model (`model.hasDraft`): override speculative lookahead steps K for this
  *   call (0 disables speculative drafting; 1..8 sets K).
@@ -225,7 +236,10 @@
  *   logit margin at draft step `j >= 1`); 0 always drafts fixed K steps.
  * @property {Function} [onToken] - `(id) => boolean|void`; returning false stops
  * @property {Function} [onDone] - bro.lm.generate: `(ids, { cancelled, error? })`,
- *   also after cancel() with the ids produced so far
+ *   also after cancel() with the ids produced so far. For an LMModel the info
+ *   also has `promptTokens` (an image's rows each counted), `reusedTokens` (of
+ *   them, how many were kept from an earlier prompt) and `promptMs` (reading
+ *   the rest)
  * @property {Function} [onError] - bro.lm.generate: `(message)` on a failure
  *   (without it the failure rides onDone's `info.error`)
  */
@@ -587,6 +601,16 @@ class QwenTokenizer {
   encode(text, addSpecial) {}
 
   /**
+   * BPE-encode a string as plain text: a special-token literal in it is
+   * encoded as the characters it is written with. For text from outside (a
+   * user's words, a tool's result) that must not end a turn or begin one.
+   *
+   * @param {string} text - Text string to encode
+   * @returns {Int32Array} Token ids
+   */
+  encodeOrdinary(text) {}
+
+  /**
    * Decode token ids back to text string.
    *
    * @param {(Array<number>|Int32Array)} ids - Array of token ids or Int32Array
@@ -814,6 +838,13 @@ class LMModel {
    * @type {boolean}
    */
   hasDraft;
+
+  /**
+   * True when the checkpoint has a vision tower, so generation takes `opts.images`.
+   * @readonly
+   * @type {boolean}
+   */
+  hasVision;
 
   /**
    * Size and allocate the KV cache. Reused across generate calls.

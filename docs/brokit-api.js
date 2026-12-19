@@ -929,7 +929,8 @@ process.browser;         // true in a bro page or Worker (browserify's conventio
                          //   a library that finds a global `process` reads it before
                          //   taking the host for Node)
 process.cwd();          // → string, current working directory
-process.exit(code?);     // terminates the process; default code 0
+process.exit(code?);     // terminates the process; default code 0. In a Worker
+                         // it ends that Worker, and the app goes on
 process.kill(pid, signal?); // → true; signal is a name ('SIGTERM', the default) or a
                          //   number. Signal 0 only asks whether pid exists. Windows
                          //   ends the process for SIGINT/SIGQUIT/SIGTERM/SIGKILL

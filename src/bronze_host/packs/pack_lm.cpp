@@ -52,6 +52,7 @@ void installSymbolicJsLoweringOnce() {
 void attachLmEngine(engine::Engine& engine) {
     setPathResolverOnce<&brolm::api::setPathResolver, &resolveHostAssetPath>();
     installSymbolicJsLoweringOnce();
+    brolm::api::setWake(threadLoopWake());
     engine.addFramePump([] {
         brolm::api::tickLMAsync();
         if (ev::microtasksPending()) ev::drainMicrotasks();
@@ -70,6 +71,7 @@ void installLmRealm(engine::Engine*) {
 void installLmWorker() {
     setPathResolverOnce<&brolm::api::setPathResolver, &resolveHostAssetPath>();
     installSymbolicJsLoweringOnce();
+    brolm::api::setWake(threadLoopWake());
     brolm::api::installLM();
     for (const char* name : kLmGlobals) adoptGlobalProperty(name);
 }

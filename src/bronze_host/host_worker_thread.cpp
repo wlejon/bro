@@ -6,6 +6,7 @@
 #include "bronze_host/eval.h"
 #include "bronze_host/eval_jit.h"
 #include "bronze_host/host_bro_namespaces.h"
+#include "bronze_host/host_confine.h"
 #include "bronze_host/host_headless.h"
 #include "bronze_host/host_global_kinds.h"
 #include "bronze_host/host_js_modules.h"
@@ -18,6 +19,7 @@
 #include "engine/engine.h"
 #include "eval/eval.h"
 #include "util/log.h"
+#include "util/main_loop_wake.h"
 #include "util/object_url.h"
 #include <api/api.h>
 #include "embed/embed_access.h"
@@ -38,6 +40,97 @@
 #include <vector>
 
 namespace bro::bronze_host {
+
+namespace {
+
+// The calling worker's loop, for threads that may outlive it: `wake` is
+// cleared as the thread ends.
+struct LoopWake {
+    std::mutex mu;
+    std::function<void()> wake;
+};
+thread_local std::shared_ptr<LoopWake> t_loopWake;
+
+// brokit's web and Node APIs, on a worker's thread.
+void installWorkerWebApis() {
+    namespace bk = brokit::api;
+    bk::installModuleRegistry();
+    bk::installConsole();
+    installScriptLogSink();
+    bk::installTimers();
+    bk::installURL();
+    bk::installCrypto();
+    bk::installSubtleCrypto();
+    bk::installEncoding();
+    bk::installTreeWalker();
+    bk::installAbortController();
+    bk::installStructuredClone();
+    bk::installBlob();
+    bk::installURLObject();
+    bk::installProcess();
+    markProcessBrowser();
+    bk::installOS();
+    bk::installPath();
+    bk::installIndexedDB();
+    bk::installIndexedDBJS();
+    bk::installReadableStream();
+    bk::installFetch();
+    bk::installWritableStream();
+    bk::installFS();
+    bk::installFSWatch();
+    bk::installChildProcess();
+    bk::installWebSocket();
+    bk::installWebSocketJS();
+    bk::installEventSource();
+    bk::installFormData();
+    bk::installFetchClasses();
+    {
+        ev::GlobalValue gt = ev::globalValue("globalThis");
+        if (gt.found && ev::isObject(gt.value)) {
+            Value f = ev::getProperty(gt.value, "fetch");
+            if (!ev::isUndefined(f)) ev::registerGlobal("fetch", f);
+        }
+    }
+    bk::installXMLHttpRequest();
+    bk::installCompression();
+    bk::installBase64();
+    bk::installEventTarget();
+    bk::installMessageChannel();
+    bk::installEvents();
+    bk::installUtil();
+    bk::installBuffer();
+    {
+        ev::GlobalValue gtv = ev::globalValue("globalThis");
+        if (gtv.found && ev::isObject(gtv.value)) {
+            ev::Persistent gt(gtv.value);
+            Value buf = ev::getProperty(gt.get(), "Buffer");
+            if (!ev::isUndefined(buf)) ev::registerGlobal("Buffer", buf);
+            Value sc = ev::getProperty(gt.get(), "structuredClone");
+            if (!ev::isUndefined(sc)) ev::registerGlobal("structuredClone", sc);
+        }
+    }
+    bk::installNet();
+    bk::installNetJS();
+    bk::installWebSocketServerJS();
+    bk::installHttp();
+    bk::installHttpJS();
+    bk::installSqlite();
+    bk::installSqliteJS();
+    bk::installCryptoHash();
+    bk::installDownload();
+    bk::installRequire();
+    bk::setRequireEvaluator(evalRequireModule);  // in process, through the code cache
+}
+
+}  // namespace
+
+std::function<void()> threadLoopWake() {
+    if (!t_loopWake) return [] { util::wakeMainLoop(); };
+    return [w = t_loopWake] {
+        std::lock_guard<std::mutex> lock(w->mu);
+        if (w->wake) w->wake();
+    };
+}
 
 void WorkerInstance::wakeFromAtomics(void* arg) {
     auto* self = static_cast<WorkerInstance*>(arg);
@@ -63,7 +156,9 @@ void WorkerInstance::threadFunc() {
     installMathGlobals();
     // VideoEncoder / GifEncoder over typed arrays: a worker renders frames and
     // encodes them without handing every frame to the page (host_video.cpp).
-    installVideoGlobals();
+    if (!confined_) installVideoGlobals();
+    t_loopWake = std::make_shared<LoopWake>();
+    t_loopWake->wake = [this] { wakeFromAtomics(this); };
 
     // bro.server on this thread names THIS loop (native_server.cpp): stop()
     // ends it the way close() does, and the tick rate is the cadence the
@@ -190,73 +285,11 @@ void WorkerInstance::threadFunc() {
     ev::setGlobalFunction("removeEventListener", 2, jsRemoveEventListener);
 
     bootMarks[0] = BootClock::now();
-    namespace bk = brokit::api;
-    bk::installModuleRegistry();
-    bk::installConsole();
-    installScriptLogSink();
-    bk::installTimers();
-    bk::installURL();
-    bk::installCrypto();
-    bk::installSubtleCrypto();
-    bk::installEncoding();
-    bk::installTreeWalker();
-    bk::installAbortController();
-    bk::installStructuredClone();
-    bk::installBlob();
-    bk::installURLObject();
-    bk::installProcess();
-    markProcessBrowser();
-    bk::installOS();
-    bk::installPath();
-    bk::installIndexedDB();
-    bk::installIndexedDBJS();
-    bk::installReadableStream();
-    bk::installFetch();
-    bk::installWritableStream();
-    bk::installFS();
-    bk::installFSWatch();
-    bk::installChildProcess();
-    bk::installWebSocket();
-    bk::installWebSocketJS();
-    bk::installEventSource();
-    bk::installFormData();
-    bk::installFetchClasses();
-    {
-        ev::GlobalValue gt = ev::globalValue("globalThis");
-        if (gt.found && ev::isObject(gt.value)) {
-            Value f = ev::getProperty(gt.value, "fetch");
-            if (!ev::isUndefined(f)) ev::registerGlobal("fetch", f);
-        }
+    if (!confined_) {
+        installWorkerWebApis();
+        // process.exit() ends this worker, as a Node worker's does, not the app.
+        brokit::api::setProcessExitHook([this](int) { terminate(); });
     }
-    bk::installXMLHttpRequest();
-    bk::installCompression();
-    bk::installBase64();
-    bk::installEventTarget();
-    bk::installMessageChannel();
-    bk::installEvents();
-    bk::installUtil();
-    bk::installBuffer();
-    {
-        ev::GlobalValue gtv = ev::globalValue("globalThis");
-        if (gtv.found && ev::isObject(gtv.value)) {
-            ev::Persistent gt(gtv.value);
-            Value buf = ev::getProperty(gt.get(), "Buffer");
-            if (!ev::isUndefined(buf)) ev::registerGlobal("Buffer", buf);
-            Value sc = ev::getProperty(gt.get(), "structuredClone");
-            if (!ev::isUndefined(sc)) ev::registerGlobal("structuredClone", sc);
-        }
-    }
-    bk::installNet();
-    bk::installNetJS();
-    bk::installWebSocketServerJS();
-    bk::installHttp();
-    bk::installHttpJS();
-    bk::installSqlite();
-    bk::installSqliteJS();
-    bk::installCryptoHash();
-    bk::installDownload();
-    bk::installRequire();
-    bk::setRequireEvaluator(evalRequireModule);  // in process, through the code cache
     auto* eng = hostEngine();
     if (mounts_) {
         for (const auto& [prefix, target] : mounts_->mounts()) {
@@ -283,9 +316,13 @@ void WorkerInstance::threadFunc() {
     // sibling compute APIs over this thread's own classes, bro.server over
     // the control above (host_bro_root.cpp); the loop below polls them.
     bootMarks[1] = BootClock::now();
-    installWorkerBroRoot();
-    if (auto* host = hostEngine(); host && host->installWorkerHostBindings()) {
-        host->installWorkerHostBindings()();
+    if (confined_) {
+        installConfinedRealm();  // host_confine.h
+    } else {
+        installWorkerBroRoot();
+        if (auto* host = hostEngine(); host && host->installWorkerHostBindings()) {
+            host->installWorkerHostBindings()();
+        }
     }
     // The worker global's prototype chain, as the window's (host_global_proto.cpp):
     // String(self) is "[object DedicatedWorkerGlobalScope]".
@@ -396,6 +433,15 @@ void WorkerInstance::threadFunc() {
         if (ifs.is_open()) {
             scriptCode.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
         }
+    }
+
+    // Before any of its script is resolved, and so before any of it runs.
+    if (confined_) {
+        std::vector<std::string> roots{appDir_.empty() ? workerBase : appDir_};
+        if (mounts_) {
+            for (const auto& [prefix, target] : mounts_->mounts()) roots.push_back(target);
+        }
+        confineThread(roots);
     }
 
     bronze::eval::EvalOptions opts;
@@ -735,6 +781,11 @@ void WorkerInstance::threadFunc() {
     uninstallRejectionTracking();
     releaseDynamicsWorlds();
     releaseNetState();
+    brokit::api::setProcessExitHook(nullptr);
+    {
+        std::lock_guard<std::mutex> lock(t_loopWake->mu);
+        t_loopWake->wake = nullptr;
+    }
     setWorkerServerControl(nullptr);
     alive_.store(false, std::memory_order_release);
 }

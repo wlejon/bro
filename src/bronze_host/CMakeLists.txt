@@ -143,6 +143,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_notification.cpp
     host_bro_root.cpp
     host_permissions.cpp
+    host_confine.cpp
     host_permission_prompts.cpp
     host_extensions.cpp
     packs/core_media.cpp

@@ -128,6 +128,10 @@ void mountUnavailableWorkerPackNamespaces(bronze::Value broRoot);
 // A worker's packs install on its first touch of one of their names
 // (deferWorkerPacks); the tick and shutdown reach those it installed.
 void installWorkerCoreAndPackApis();
+// Ends the idle wait of the calling thread's loop, the main one's or a
+// Worker's: for a job's own thread to call once it has something for that
+// loop's tick. Callable from any thread, also after the loop has ended.
+std::function<void()> threadLoopWake();
 void tickWorkerCoreAndPackApis();
 void shutdownWorkerCoreAndPackApis();
 // The packs a worker may install, in catalog order; a pack's prerequisites

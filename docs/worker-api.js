@@ -41,6 +41,21 @@
  * `Atomics.wait` promptly, and any runtime fault terminates only the Worker
  * (delivering an `error` event to the host page).
  *
+ * `process.exit()` in a worker ends that worker, not the app.
+ *
+ * Confined workers: `{ confined: true }` is for code the app did not write (a
+ * player's, a model's). Such a worker has the language, `postMessage` and
+ * `close`, timers, `console`, `URL`, text encoding, base64, random bytes,
+ * `AbortController`, `structuredClone`, events, `MessageChannel`, the geometry
+ * classes, `ImageBitmap`, and of `bro` only `math`, `mesh`, `rigging`, `ai`
+ * and `dynamics`. There is no `fetch`, `require`, `process`, file, socket,
+ * database or model in it to find, under any name. What takes a path
+ * (`import`, `importScripts`, `Mesh.load`) reads only under the app's folder
+ * and its asset mounts, links followed, and nothing is written, whatever
+ * permissions the app itself was granted: a refusal is an Error with code
+ * 'EACCES'. It holds no limit on time or memory: `terminate()` stops one that
+ * runs on, tight loops included.
+ *
  * Zero-copy SharedArrayBuffer pipelines: TypedArray views over a
  * `SharedArrayBuffer` pass their backing pointer directly to `WebGL`,
  * `bro.kernel`, `bro.tensor`, `bro.mesh`, and `bro.audio` without copying.
@@ -70,6 +85,9 @@ class Worker {
    *   carrying the script itself, whose imports resolve from the page's
    *   folder. A revoked object URL and other schemes throw a TypeError.
    * @param {Object} [options]
+   * @param {'classic'|'module'} [options.type='classic']
+   * @param {boolean} [options.confined=false]  nothing in it reaches outside
+   *   the worker but reading the app's own folder (above)
    */
   constructor(url, options) {}
 

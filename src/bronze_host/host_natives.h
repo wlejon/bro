@@ -76,6 +76,8 @@ void installBroRoots(engine::Engine& engine);
 // WorkerInstance's thread after brokit is installed and before the worker
 // script runs.
 void installWorkerBroRoot();
+// A confined Worker's, from a list of its own (host_confine.h).
+void installConfinedBroRoot();
 
 // `available: true` on every compiled-in feature namespace under `bro`, after all wrapper modules have mounted; the compiled-out
 // stubs already answer false. Called last from installWebHostGlobals and

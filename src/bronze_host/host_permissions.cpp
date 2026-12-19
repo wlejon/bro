@@ -25,6 +25,7 @@
 #include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_confine.h"
 #include "bronze_host/host_permission_prompts.h"
 #include "bronze_host/host_permissions.h"
 #include "bronze_host/host_extensions.h"
@@ -474,6 +475,8 @@ void installAccessPolicy() {
     // fs, child_process, sockets and process.env, and every sibling's paths,
     // launches, captures and desktop configuration.
     bronze::embed::setAccessGate([](const bronze::embed::AccessRequest& r) -> std::string {
+        // Whatever the app was granted is not a confined Worker's (host_confine.h).
+        if (threadConfined()) return confinedAccess(r);
         const std::string subject(r.subject);
         const bool mayAsk = !r.held;
         switch (r.kind) {
@@ -498,12 +501,18 @@ void installAccessPolicy() {
         }
         return "unknown access";
     });
-    terminal::setSpawnGate([](const std::string& what) { return appPermissions().use("spawn", what); });
+    terminal::setSpawnGate([](const std::string& what) {
+        if (threadConfined()) return confinedAccess({AccessKind::Spawn, what});
+        return appPermissions().use("spawn", what);
+    });
     // broaudio's capture paths below the embedding API (the engine's
     // microphone, its taps, loopback) ask this one gate too, so the
     // microphone is gated in the native rather than in each script-facing
     // name for it.
-    broaudio::setCaptureGate([](const std::string& what) { return appPermissions().use("mic", what); });
+    broaudio::setCaptureGate([](const std::string& what) {
+        if (threadConfined()) return confinedAccess({AccessKind::Capture, what});
+        return appPermissions().use("mic", what);
+    });
     // And a capture that started is held in the gate's ledger, so taking
     // `mic` back while it runs stops it (revalidateHeldAccess asks Capture).
     broaudio::setCaptureHolder(

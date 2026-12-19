@@ -270,10 +270,11 @@ void installWorkerGlobals(engine::Engine& engine) {
             // An inline script is named as a file of the page's folder (it
             // has no path of its own), which is where its imports resolve.
             if (inlineUrl) script = "blob-worker-" + std::to_string(wid) + ".js";
-            bool moduleScript = false;
+            bool moduleScript = false, confined = false;
             if (a.size() > 1 && ev::isObject(a[1])) {
                 Value type = ev::getProperty(a[1], "type");
                 moduleScript = ev::isString(type) && ev::toUtf8(type) == "module";
+                confined = ev::toBool(ev::getProperty(a[1], "confined"));
             }
             const std::string workerAotDir = comp && !comp->aotDir.empty() ? comp->aotDir : engine.aotDir();
             const std::string workerAppDir =
@@ -282,6 +283,7 @@ void installWorkerGlobals(engine::Engine& engine) {
                     : engine.appDir();
             auto* w = new WorkerInstance(script, base, &engine.assetMounts(), wid, std::move(inlineSource),
                                          moduleScript, workerAotDir, workerAppDir);
+            w->setConfined(confined);
             {
                 std::lock_guard<std::mutex> lock(s_workersMutex);
                 s_activeWorkers.push_back(w);

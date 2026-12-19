@@ -96,6 +96,8 @@ public:
     // Build mode (WorkerAotBuild): set before start(); the thread builds and
     // ends by itself, and waitForExit() joins it.
     void setAotBuild(WorkerAotBuild* build) { aotBuild_ = build; }
+    // {confined: true} (host_confine.h): set before start().
+    void setConfined(bool confined) { confined_ = confined; }
     void waitForExit() {
         if (workerThread_.joinable()) workerThread_.join();
     }
@@ -196,6 +198,7 @@ private:
     uint64_t workerId_ = 0;
     std::string aotDir_;
     std::string appDir_;
+    bool confined_ = false;
     WorkerAotBuild* aotBuild_ = nullptr;
     WorkerAotRun workerAot_;
 

@@ -2918,6 +2918,7 @@ declare class QwenTokenizer {
   applyChatTemplate(...args: any[]): any;
   decode(...args: any[]): any;
   encode(...args: any[]): any;
+  encodeOrdinary(...args: any[]): any;
   [key: string]: any;
 }
 declare class QwenTtsModel {
