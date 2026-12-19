@@ -521,6 +521,16 @@ if(BRO_BUILD_TESTS)
     target_compile_features(bro_host_class_realm_test PRIVATE cxx_std_20)
     add_test(NAME bro_host_class_realm_test COMMAND bro_host_class_realm_test)
 
+    add_executable(bro_host_context_test
+        ${bro_SOURCE_DIR}/tests/test_host_context.cpp
+        host_context.cpp
+    )
+    target_include_directories(bro_host_context_test PRIVATE
+        ${bro_SOURCE_DIR}/src
+    )
+    target_compile_features(bro_host_context_test PRIVATE cxx_std_20)
+    add_test(NAME bro_host_context_test COMMAND bro_host_context_test)
+
     add_executable(bro_bind_test
         ${bro_SOURCE_DIR}/tests/test_embed_bind.cpp
     )

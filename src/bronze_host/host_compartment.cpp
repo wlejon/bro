@@ -6,6 +6,7 @@
 // the Worker's grants are the ones it was started under (host_worker.cpp).
 
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_context.h"
 
 #include "bronze_host/app_aot.h"
 #include "bronze_host/bronze_host.h"
@@ -37,27 +38,28 @@ namespace {
 std::thread::id g_mainThread = std::this_thread::get_id();
 bool g_mainThreadSet = false;
 
-Compartment& appSlot() {
-    static Compartment* app = [] {
-        auto* c = new Compartment();
-        c->id = 0;
-        c->kind = CompartmentKind::App;
-        c->permissions = &engine::processPermissions();
-        return c;
-    }();
-    return *app;
+struct HostCompartmentState {
+    Compartment app;
+    std::vector<std::unique_ptr<Compartment>> live;
+    std::vector<std::unique_ptr<Compartment>> dead;
+    std::unordered_map<const dom::Document*, Compartment*> byDocument;
+    std::unordered_map<const ev::Realm*, Compartment*> byRealm;
+    std::unordered_set<const dom::Document*> deadDocuments;
+    uint64_t nextId = 1;
+    std::vector<ev::Realm*> entered;
+
+    HostCompartmentState() {
+        app.id = 0;
+        app.kind = CompartmentKind::App;
+        app.permissions = &engine::processPermissions();
+    }
+};
+
+HostCompartmentState& compState() {
+    return hostContext().slot<HostCompartmentState>(HostSlot::Compartments);
 }
 
-// Never freed while live; a destroyed one is moved to s_dead until its realm
-// goes, then deleted.
-std::vector<std::unique_ptr<Compartment>> s_live;
-std::vector<std::unique_ptr<Compartment>> s_dead;
-std::unordered_map<const dom::Document*, Compartment*> s_byDocument;
-std::unordered_map<const ev::Realm*, Compartment*> s_byRealm;
-// Documents whose compartment was torn down while the engine still holds
-// them (an app the runtime stopped, until its page's seam stops the view):
-// they answer the dead slot, which nothing enters, never the app's.
-std::unordered_set<const dom::Document*> s_deadDocuments;
+Compartment& appSlot() { return compState().app; }
 
 Compartment& deadSlot() {
     static Compartment* dead = [] {
@@ -71,14 +73,8 @@ Compartment& deadSlot() {
     }();
     return *dead;
 }
-uint64_t s_nextId = 1;
 
 bool onMainThread() { return !g_mainThreadSet || std::this_thread::get_id() == g_mainThread; }
-
-// The realms this thread has entered through a CompartmentScope, innermost
-// last: a dying compartment's realm is destroyed only once it is off this
-// stack and off the realm stack.
-std::vector<ev::Realm*> s_entered;
 
 // firstInRealm's record: per realm, the keys asked so far. Reached through a
 // plain pointer, null once its owner has gone: bronze destroys a thread's
@@ -115,7 +111,8 @@ std::vector<PerCompartment*>& perCompartmentSlots();  // below
 bool compartmentInUse(const Compartment* c) {
     if (c->fiberDepth > 0) return true;
     if (ev::currentRealm() == c->realm) return true;
-    return std::find(s_entered.begin(), s_entered.end(), c->realm) != s_entered.end();
+    const auto& entered = compState().entered;
+    return std::find(entered.begin(), entered.end(), c->realm) != entered.end();
 }
 
 // The permissions resolver (engine/app_permissions.h): the current
@@ -137,7 +134,7 @@ void finishDestroy(std::unique_ptr<Compartment> owned) {
     }
     if (c->realm) {
         ev::Realm* deadRealm = c->realm;
-        s_byRealm.erase(c->realm);
+        compState().byRealm.erase(c->realm);
         forgetRealmKeys(c->realm);
         ev::destroyRealm(c->realm);
         c->realm = nullptr;
@@ -165,14 +162,15 @@ const char* compartmentKindName(CompartmentKind kind) {
 void initAppCompartment(engine::Engine& engine) {
     g_mainThread = std::this_thread::get_id();
     g_mainThreadSet = true;
-    Compartment& app = appSlot();
+    auto& st = compState();
+    Compartment& app = st.app;
     app.realm = ev::currentRealm();
     app.document = nullptr;
     app.permissions = &engine::processPermissions();
     app.name = app.permissions->appName();
     app.appDir = engine.appDir();
     app.basePath = engine.appDir();
-    s_byRealm[app.realm] = &app;
+    st.byRealm[app.realm] = &app;
     engine::setPermissionsResolver(&resolvePermissions);
     ev::addRealmDestroyHook(&forgetRealmKeys);
 }
@@ -181,8 +179,9 @@ Compartment& appCompartment() { return appSlot(); }
 
 Compartment* currentCompartment() {
     if (!onMainThread()) return &appSlot();
-    auto it = s_byRealm.find(ev::currentRealm());
-    return it != s_byRealm.end() ? it->second : &appSlot();
+    auto& st = compState();
+    auto it = st.byRealm.find(ev::currentRealm());
+    return it != st.byRealm.end() ? it->second : &st.app;
 }
 
 bool inChildCompartment() { return currentCompartment()->kind != CompartmentKind::App; }
@@ -195,26 +194,29 @@ const engine::AppRuntimeInfo& compartmentApp() {
 uint64_t currentCompartmentId() { return currentCompartment()->id; }
 
 Compartment* compartmentForDocument(const dom::Document* doc) {
-    if (!doc) return &appSlot();
-    auto it = s_byDocument.find(doc);
-    if (it != s_byDocument.end()) return it->second;
-    if (s_deadDocuments.count(doc)) return &deadSlot();
-    return &appSlot();
+    auto& st = compState();
+    if (!doc) return &st.app;
+    auto it = st.byDocument.find(doc);
+    if (it != st.byDocument.end()) return it->second;
+    if (st.deadDocuments.count(doc)) return &deadSlot();
+    return &st.app;
 }
 
 void noteDocumentOwner(const dom::Document* doc, Compartment* owner) {
     if (!doc || !owner || owner->kind == CompartmentKind::App) return;
-    s_byDocument[doc] = owner;
+    compState().byDocument[doc] = owner;
 }
 
 void forgetDocumentOwner(const dom::Document* doc) {
-    auto it = s_byDocument.find(doc);
-    if (it != s_byDocument.end() && it->second->document != doc) s_byDocument.erase(it);
+    auto& byDoc = compState().byDocument;
+    auto it = byDoc.find(doc);
+    if (it != byDoc.end() && it->second->document != doc) byDoc.erase(it);
 }
 
 Compartment* compartmentById(uint64_t id) {
-    if (id == 0) return &appSlot();
-    for (auto& c : s_live)
+    auto& st = compState();
+    if (id == 0) return &st.app;
+    for (auto& c : st.live)
         if (c->id == id) return c.get();
     return nullptr;
 }
@@ -229,7 +231,7 @@ dom::Document* compartmentDocument(uint64_t id) {
 
 Compartment* compartmentForWindowHost(uint64_t windowHostId) {
     if (windowHostId == 0) return nullptr;
-    for (auto& c : s_live)
+    for (auto& c : compState().live)
         if (c->windowHostId == windowHostId) return c.get();
     return nullptr;
 }
@@ -241,21 +243,24 @@ bool sameApp(const Compartment* a, const Compartment* b) {
 }
 
 Compartment* compartmentForRealm(const ev::Realm* realm) {
-    auto it = s_byRealm.find(realm);
-    return it != s_byRealm.end() ? it->second : nullptr;
+    auto& byRealm = compState().byRealm;
+    auto it = byRealm.find(realm);
+    return it != byRealm.end() ? it->second : nullptr;
 }
 
 std::vector<Compartment*> allCompartments() {
+    auto& st = compState();
     std::vector<Compartment*> out;
-    out.push_back(&appSlot());
-    for (auto& c : s_live) out.push_back(c.get());
+    out.push_back(&st.app);
+    for (auto& c : st.live) out.push_back(c.get());
     return out;
 }
 
 Compartment* createCompartment(engine::Engine& engine, CompartmentSetup setup) {
+    auto& st = compState();
     auto owned = std::make_unique<Compartment>();
     Compartment* c = owned.get();
-    c->id = s_nextId++;
+    c->id = st.nextId++;
     c->kind = setup.kind;
     c->document = setup.document;
     c->parent = setup.parent;
@@ -291,9 +296,9 @@ Compartment* createCompartment(engine::Engine& engine, CompartmentSetup setup) {
         c->fiber = ev::createCompartment(c->realm, opts);
         if (!c->fiber) LOG_WARN("appview '%s': no fiber; it runs on the page's stack", c->name.c_str());
     }
-    s_live.push_back(std::move(owned));
-    if (c->document) s_byDocument[c->document] = c;
-    s_byRealm[c->realm] = c;
+    st.live.push_back(std::move(owned));
+    if (c->document) st.byDocument[c->document] = c;
+    st.byRealm[c->realm] = c;
     {
         CompartmentScope scope(c);
         installRealmHostGlobals(engine, *c);
@@ -305,8 +310,9 @@ Compartment* createCompartment(engine::Engine& engine, CompartmentSetup setup) {
 
 void destroyCompartment(Compartment* c, const std::string& why) {
     if (!c || c->kind == CompartmentKind::App || c->dying) return;
-    auto it = std::find_if(s_live.begin(), s_live.end(), [c](const auto& p) { return p.get() == c; });
-    if (it == s_live.end()) return;
+    auto& st = compState();
+    auto it = std::find_if(st.live.begin(), st.live.end(), [c](const auto& p) { return p.get() == c; });
+    if (it == st.live.end()) return;
     {
         // Inside the realm, as its own code would: each closes a resource the
         // compartment's code opened and reports it there.
@@ -335,50 +341,52 @@ void destroyCompartment(Compartment* c, const std::string& why) {
     }
     dropModuleGroups(c->id);
     for (PerCompartment* slot : perCompartmentSlots()) slot->drop(c->id);
-    for (auto d = s_byDocument.begin(); d != s_byDocument.end();)
-        d = d->second == c ? s_byDocument.erase(d) : std::next(d);
-    if (c->document) s_deadDocuments.insert(c->document);
+    for (auto d = st.byDocument.begin(); d != st.byDocument.end();)
+        d = d->second == c ? st.byDocument.erase(d) : std::next(d);
+    if (c->document) st.deadDocuments.insert(c->document);
     c->document = nullptr;
     c->hostElement = nullptr;
     // Its children (a frame inside an appview) go with it.
     std::vector<Compartment*> children;
-    for (auto& other : s_live)
+    for (auto& other : st.live)
         if (other->parent == c && !other->dying) children.push_back(other.get());
     std::unique_ptr<Compartment> owned = std::move(*it);
-    s_live.erase(it);
+    st.live.erase(it);
     for (Compartment* child : children) {
         child->parent = nullptr;
         destroyCompartment(child, why);
     }
     if (compartmentInUse(c)) {
-        s_dead.push_back(std::move(owned));
+        st.dead.push_back(std::move(owned));
         return;
     }
     finishDestroy(std::move(owned));
 }
 
 void destroyCompartmentForDocument(const dom::Document* doc) {
-    auto it = s_byDocument.find(doc);
-    if (it != s_byDocument.end()) destroyCompartment(it->second);
+    auto& st = compState();
+    auto it = st.byDocument.find(doc);
+    if (it != st.byDocument.end()) destroyCompartment(it->second);
     // The document itself goes now: a later one at its address is new.
-    s_deadDocuments.erase(doc);
+    st.deadDocuments.erase(doc);
 }
 
 void destroyChildCompartments(const std::string& why) {
     std::vector<Compartment*> all;
-    for (auto& c : s_live) all.push_back(c.get());
+    for (auto& c : compState().live) all.push_back(c.get());
     for (Compartment* c : all) destroyCompartment(c, why);
     reapDeadCompartments();
 }
 
 void reapDeadCompartments() {
-    for (auto it = s_dead.begin(); it != s_dead.end();) {
+    auto& dead = compState().dead;
+    for (auto it = dead.begin(); it != dead.end();) {
         if (compartmentInUse(it->get())) {
             ++it;
             continue;
         }
         std::unique_ptr<Compartment> owned = std::move(*it);
-        it = s_dead.erase(it);
+        it = dead.erase(it);
         finishDestroy(std::move(owned));
     }
 }
@@ -389,7 +397,7 @@ CompartmentScope::CompartmentScope(Compartment* c) {
     ok_ = true;
     if (ev::currentRealm() == c->realm) return;
     ev::enterRealm(c->realm);
-    s_entered.push_back(c->realm);
+    compState().entered.push_back(c->realm);
     pushed_ = true;
     // Entering another compartment from an app's fiber (a capability call
     // into the page, a clone): nothing suspends until the host is back out,
@@ -403,7 +411,7 @@ CompartmentScope::CompartmentScope(Compartment* c) {
 CompartmentScope::~CompartmentScope() {
     if (!pushed_) return;
     if (noYield_) ev::endNoYield();
-    s_entered.pop_back();
+    compState().entered.pop_back();
     ev::exitRealm();
 }
 
@@ -533,7 +541,7 @@ bool runEntry(const dom::Document* doc, EntryKind kind, std::function<void()> bo
 
 void serviceCompartmentFibers() {
     std::vector<uint64_t> ids;
-    for (auto& c : s_live)
+    for (auto& c : compState().live)
         if (c->fiber && !c->dying) ids.push_back(c->id);
     for (uint64_t id : ids) {
         // Each step may tear any compartment down: looked up again.
@@ -550,9 +558,10 @@ void serviceCompartmentFibers() {
 }
 
 std::vector<CompartmentDiagnostics> compartmentDiagnostics() {
+    const auto& live = compState().live;
     std::vector<CompartmentDiagnostics> out;
-    out.reserve(s_live.size());
-    for (const auto& c : s_live) {
+    out.reserve(live.size());
+    for (const auto& c : live) {
         if (!c || c->dying) continue;
         CompartmentDiagnostics d;
         d.id = c->id;
@@ -644,7 +653,7 @@ void enterJobContext(uint64_t context) {
         // it is, and bronze refuses its dead realm's functions.
         if (c && !c->dying && c->realm && ev::currentRealm() != c->realm) {
             ev::enterRealm(c->realm);
-            s_entered.push_back(c->realm);
+            compState().entered.push_back(c->realm);
             pushed = true;
         }
     }
@@ -656,7 +665,7 @@ void leaveJobContext(uint64_t) {
     const bool pushed = s_jobEntered.back();
     s_jobEntered.pop_back();
     if (pushed) {
-        s_entered.pop_back();
+        compState().entered.pop_back();
         ev::exitRealm();
     }
 }

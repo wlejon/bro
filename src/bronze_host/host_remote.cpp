@@ -37,6 +37,7 @@
 //
 // With no server the pump is one branch, and no presenter state is touched.
 #include "bronze_host/host_remote.h"
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_remote_view.h"
 
 #include "engine/control.h"
@@ -113,9 +114,13 @@ struct RemoteHostState {
 #ifdef __linux__
     render::KmsDirectPresenter* kms = nullptr;  // the presenter whose listener is ours
 #endif
+    engine::Engine* hookedEngine = nullptr;
 };
 using RemoteHost = RemoteHostState;
-RemoteHostState g_host;
+
+RemoteHostState& remoteHostState() {
+    return hostContext().slot<RemoteHostState>(HostSlot::Remote);
+}
 
 // Stream pixels and CSS px, for the pointer the viewer is told about.
 float cssToFrame(float css, int cssExtent, int frameExtent) {
@@ -127,8 +132,8 @@ float cssToFrame(float css, int cssExtent, int frameExtent) {
 // one before it: brovideo codes a small damage finer, so a line rewritten
 // lands sharp at once rather than as soft as the encoder leaves a big change.
 void setDamage(broremote::Frame& frame, bool known, const std::vector<render::DamageRect>& damage) {
-    frame.damage_known = known && !g_host.damageGap;
-    g_host.damageGap = false;
+    frame.damage_known = known && !remoteHostState().damageGap;
+    remoteHostState().damageGap = false;
     if (!frame.damage_known) return;
     frame.damage.reserve(damage.size());
     for (const render::DamageRect& r : damage) frame.damage.push_back({r.x, r.y, r.width, r.height});
@@ -136,10 +141,10 @@ void setDamage(broremote::Frame& frame, bool known, const std::vector<render::Da
 
 #ifdef __linux__
 void onScanout(const render::KmsScanoutFrame& f) {
-    broremote::Server* server = g_host.server;
-    render::KmsDirectPresenter* kms = g_host.kms;
+    broremote::Server* server = remoteHostState().server;
+    render::KmsDirectPresenter* kms = remoteHostState().kms;
     if (!server || !kms || !server->wants_frames() || f.planeCount == 0) {
-        g_host.damageGap = true;
+        remoteHostState().damageGap = true;
         return;
     }
     broremote::Frame frame;
@@ -163,16 +168,16 @@ void onScanout(const render::KmsScanoutFrame& f) {
 
 // Starts or stops feeding the server frames (a viewer came or the last went).
 void setFeeding(bool on) {
-    if (on == g_host.feeding) return;
-    g_host.feeding = on;
-    g_host.damageGap = true;
-    g_host.lastCpuPixels.reset();
+    if (on == remoteHostState().feeding) return;
+    remoteHostState().feeding = on;
+    remoteHostState().damageGap = true;
+    remoteHostState().lastCpuPixels.reset();
 #if defined(_WIN32)
-    g_host.d3dSlotValid[0] = g_host.d3dSlotValid[1] = false;
+    remoteHostState().d3dSlotValid[0] = remoteHostState().d3dSlotValid[1] = false;
 #endif
-    engine::Engine& e = *g_host.engine;
+    engine::Engine& e = *remoteHostState().engine;
     render::VulkanPresenter* presenter = e.vulkanPresenter();
-    g_host.lastCpuFrameMs = -std::numeric_limits<double>::infinity();
+    remoteHostState().lastCpuFrameMs = -std::numeric_limits<double>::infinity();
     switch (e.displayMode()) {
         case DisplayMode::Drm: {
 #ifdef __linux__
@@ -182,13 +187,13 @@ void setFeeding(bool on) {
                     LOG_WARN("bro.remote: no KMS presenter; the stream gets no frames");
                     return;
                 }
-                g_host.kms = kms;
+                remoteHostState().kms = kms;
                 kms->setDirectScanoutInhibited(true);
                 kms->setScanoutListener(&onScanout);
-            } else if (g_host.kms) {
-                g_host.kms->setScanoutListener(nullptr);
-                g_host.kms->setDirectScanoutInhibited(false);
-                g_host.kms = nullptr;
+            } else if (remoteHostState().kms) {
+                remoteHostState().kms->setScanoutListener(nullptr);
+                remoteHostState().kms->setDirectScanoutInhibited(false);
+                remoteHostState().kms = nullptr;
             }
 #endif
             break;
@@ -196,17 +201,17 @@ void setFeeding(bool on) {
         case DisplayMode::Windowed:
             if (!presenter || presenter->isHeadless()) break;
             if (on) {
-                g_host.captureWas = presenter->capturePresents();
-                g_host.captureSet = true;
+                remoteHostState().captureWas = presenter->capturePresents();
+                remoteHostState().captureSet = true;
                 presenter->setCapturePresents(true);
                 // Only a present is read back, and a still page has already
                 // presented its last frame (usually before the viewer
                 // came): present it again, or the viewer sees nothing until
                 // the page next changes.
                 e.requestPresent();
-            } else if (g_host.captureSet) {
-                presenter->setCapturePresents(g_host.captureWas);
-                g_host.captureSet = false;
+            } else if (remoteHostState().captureSet) {
+                presenter->setCapturePresents(remoteHostState().captureWas);
+                remoteHostState().captureSet = false;
             }
             break;
         case DisplayMode::Headless:
@@ -219,14 +224,14 @@ void setFeeding(bool on) {
 // `fps` a second on the engine's activity clock (virtual in headless).
 #if defined(_WIN32)
 bool wantsD3D11Frame() {
-    if (!g_host.server || g_host.d3dDeviceFailed) return false;
+    if (!remoteHostState().server || remoteHostState().d3dDeviceFailed) return false;
     const char* env = std::getenv("BRO_REMOTE_D3D11");
     if (env && env[0] != '\0' && std::strcmp(env, "0") == 0) return false;
-    if (auto st = g_host.server->stream()) {
+    if (auto st = remoteHostState().server->stream()) {
         const auto* cap = brovideo::best(st->codec, brovideo::Direction::Encode);
         return cap && cap->hardware && cap->backend == brovideo::Backend::MediaFoundation;
     }
-    for (broremote::Codec c : g_host.config.codecs) {
+    for (broremote::Codec c : remoteHostState().config.codecs) {
         if (const auto* cap = brovideo::best(c, brovideo::Direction::Encode)) {
             return cap->hardware && cap->backend == brovideo::Backend::MediaFoundation;
         }
@@ -237,34 +242,34 @@ bool wantsD3D11Frame() {
 Microsoft::WRL::ComPtr<ID3D11Texture2D> uploadD3D11Frame(const uint8_t* rgba, uint32_t w, uint32_t h,
                                                          const broremote::Frame& frame) {
     if (!wantsD3D11Frame()) return nullptr;
-    if (!g_host.d3dDevice || !g_host.d3dContext) {
+    if (!remoteHostState().d3dDevice || !remoteHostState().d3dContext) {
         static const D3D_FEATURE_LEVEL kLevels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0,
                                                     D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
         UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
         HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, kLevels,
-                                       static_cast<UINT>(std::size(kLevels)), D3D11_SDK_VERSION, &g_host.d3dDevice,
-                                       nullptr, &g_host.d3dContext);
+                                       static_cast<UINT>(std::size(kLevels)), D3D11_SDK_VERSION, &remoteHostState().d3dDevice,
+                                       nullptr, &remoteHostState().d3dContext);
         if (FAILED(hr)) {
             hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                                    kLevels, static_cast<UINT>(std::size(kLevels)), D3D11_SDK_VERSION,
-                                   &g_host.d3dDevice, nullptr, &g_host.d3dContext);
+                                   &remoteHostState().d3dDevice, nullptr, &remoteHostState().d3dContext);
         }
-        if (FAILED(hr) || !g_host.d3dDevice || !g_host.d3dContext) {
-            g_host.d3dDeviceFailed = true;
-            g_host.d3dDevice.Reset();
-            g_host.d3dContext.Reset();
+        if (FAILED(hr) || !remoteHostState().d3dDevice || !remoteHostState().d3dContext) {
+            remoteHostState().d3dDeviceFailed = true;
+            remoteHostState().d3dDevice.Reset();
+            remoteHostState().d3dContext.Reset();
             return nullptr;
         }
         Microsoft::WRL::ComPtr<ID3D11Multithread> mt;
-        if (SUCCEEDED(g_host.d3dDevice.As(&mt)) && mt) mt->SetMultithreadProtected(TRUE);
+        if (SUCCEEDED(remoteHostState().d3dDevice.As(&mt)) && mt) mt->SetMultithreadProtected(TRUE);
     }
-    if (g_host.d3dWidth != w || g_host.d3dHeight != h || !g_host.d3dTextures[0] || !g_host.d3dTextures[1]) {
-        g_host.d3dTextures[0].Reset();
-        g_host.d3dTextures[1].Reset();
-        g_host.d3dSlotValid[0] = g_host.d3dSlotValid[1] = false;
-        g_host.d3dSlot = 0;
-        g_host.d3dPrevBandY0 = 0;
-        g_host.d3dPrevBandY1 = h;
+    if (remoteHostState().d3dWidth != w || remoteHostState().d3dHeight != h || !remoteHostState().d3dTextures[0] || !remoteHostState().d3dTextures[1]) {
+        remoteHostState().d3dTextures[0].Reset();
+        remoteHostState().d3dTextures[1].Reset();
+        remoteHostState().d3dSlotValid[0] = remoteHostState().d3dSlotValid[1] = false;
+        remoteHostState().d3dSlot = 0;
+        remoteHostState().d3dPrevBandY0 = 0;
+        remoteHostState().d3dPrevBandY1 = h;
         D3D11_TEXTURE2D_DESC td{};
         td.Width = w;
         td.Height = h;
@@ -275,18 +280,18 @@ Microsoft::WRL::ComPtr<ID3D11Texture2D> uploadD3D11Frame(const uint8_t* rgba, ui
         td.Usage = D3D11_USAGE_DEFAULT;
         td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
         for (int i = 0; i < 2; ++i) {
-            if (FAILED(g_host.d3dDevice->CreateTexture2D(&td, nullptr, &g_host.d3dTextures[i]))) {
-                g_host.d3dTextures[0].Reset();
-                g_host.d3dTextures[1].Reset();
+            if (FAILED(remoteHostState().d3dDevice->CreateTexture2D(&td, nullptr, &remoteHostState().d3dTextures[i]))) {
+                remoteHostState().d3dTextures[0].Reset();
+                remoteHostState().d3dTextures[1].Reset();
                 return nullptr;
             }
         }
-        g_host.d3dWidth = w;
-        g_host.d3dHeight = h;
+        remoteHostState().d3dWidth = w;
+        remoteHostState().d3dHeight = h;
     }
-    const uint32_t slot = g_host.d3dSlot & 1u;
-    g_host.d3dSlot = slot ^ 1u;
-    Microsoft::WRL::ComPtr<ID3D11Texture2D> tex = g_host.d3dTextures[slot];
+    const uint32_t slot = remoteHostState().d3dSlot & 1u;
+    remoteHostState().d3dSlot = slot ^ 1u;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> tex = remoteHostState().d3dTextures[slot];
     const uint32_t rowPitch = w * 4;
     if (frame.damage_known) {
         uint32_t curY0 = h, curY1 = 0;
@@ -294,37 +299,37 @@ Microsoft::WRL::ComPtr<ID3D11Texture2D> uploadD3D11Frame(const uint8_t* rgba, ui
             curY0 = std::min(curY0, r.y);
             curY1 = std::max(curY1, std::min(h, r.y + r.height));
         }
-        if (g_host.d3dSlotValid[slot]) {
-            const uint32_t y0 = std::min(curY0, g_host.d3dPrevBandY0);
-            const uint32_t y1 = std::max(curY1, g_host.d3dPrevBandY1);
+        if (remoteHostState().d3dSlotValid[slot]) {
+            const uint32_t y0 = std::min(curY0, remoteHostState().d3dPrevBandY0);
+            const uint32_t y1 = std::max(curY1, remoteHostState().d3dPrevBandY1);
             if (y1 > y0) {
                 D3D11_BOX box{0, y0, 0, w, y1, 1};
                 const uint8_t* src = rgba + static_cast<size_t>(y0) * rowPitch;
-                g_host.d3dContext->UpdateSubresource(tex.Get(), 0, &box, src, rowPitch, 0);
+                remoteHostState().d3dContext->UpdateSubresource(tex.Get(), 0, &box, src, rowPitch, 0);
             }
         } else {
-            g_host.d3dContext->UpdateSubresource(tex.Get(), 0, nullptr, rgba, rowPitch, 0);
-            g_host.d3dSlotValid[slot] = true;
+            remoteHostState().d3dContext->UpdateSubresource(tex.Get(), 0, nullptr, rgba, rowPitch, 0);
+            remoteHostState().d3dSlotValid[slot] = true;
         }
-        g_host.d3dPrevBandY0 = curY0;
-        g_host.d3dPrevBandY1 = curY1;
+        remoteHostState().d3dPrevBandY0 = curY0;
+        remoteHostState().d3dPrevBandY1 = curY1;
     } else {
-        g_host.d3dContext->UpdateSubresource(tex.Get(), 0, nullptr, rgba, rowPitch, 0);
-        g_host.d3dSlotValid[slot] = true;
-        g_host.d3dPrevBandY0 = 0;
-        g_host.d3dPrevBandY1 = h;
+        remoteHostState().d3dContext->UpdateSubresource(tex.Get(), 0, nullptr, rgba, rowPitch, 0);
+        remoteHostState().d3dSlotValid[slot] = true;
+        remoteHostState().d3dPrevBandY0 = 0;
+        remoteHostState().d3dPrevBandY1 = h;
     }
     return tex;
 }
 #endif
 
 void submitCpuFrame() {
-    engine::Engine& e = *g_host.engine;
+    engine::Engine& e = *remoteHostState().engine;
     const DisplayMode mode = e.displayMode();
     if (mode != DisplayMode::Windowed && mode != DisplayMode::Headless) return;
     const double now = e.activityClockMs();
-    const double interval = 1000.0 / static_cast<double>(std::max<uint32_t>(1, g_host.config.fps));
-    if (now - g_host.lastCpuFrameMs < interval) return;
+    const double interval = 1000.0 / static_cast<double>(std::max<uint32_t>(1, remoteHostState().config.fps));
+    if (now - remoteHostState().lastCpuFrameMs < interval) return;
 
     auto pixels = std::make_shared<std::vector<uint8_t>>();
     int w = 0, h = 0;
@@ -338,19 +343,19 @@ void submitCpuFrame() {
         *pixels = e.presentedPixels(0, w, h);
     }
     if (w <= 0 || h <= 0 || pixels->size() != static_cast<size_t>(w) * static_cast<size_t>(h) * 4) {
-        if (!g_host.loggedNoFrames) {
-            g_host.loggedNoFrames = true;
+        if (!remoteHostState().loggedNoFrames) {
+            remoteHostState().loggedNoFrames = true;
             LOG_WARN("bro.remote: no frame to send (nothing presented yet, or no GPU presenter)");
         }
         return;
     }
-    g_host.lastCpuFrameMs = now;
+    remoteHostState().lastCpuFrameMs = now;
     broremote::Frame frame;
     frame.width = static_cast<uint32_t>(w);
     frame.height = static_cast<uint32_t>(h);
     frame.cpu = pixels->data();
-    const auto& last = g_host.lastCpuPixels;
-    if (last && g_host.lastCpuW == w && g_host.lastCpuH == h) {
+    const auto& last = remoteHostState().lastCpuPixels;
+    if (last && remoteHostState().lastCpuW == w && remoteHostState().lastCpuH == h) {
         std::vector<render::DamageRect> damage;
         render::diffFrames(last->data(), pixels->data(), static_cast<uint32_t>(w), static_cast<uint32_t>(h),
                            static_cast<size_t>(w) * 4, damage);
@@ -359,17 +364,17 @@ void submitCpuFrame() {
         setDamage(frame, false, {});
     }
     // The server only reads it, so the next frame can be diffed against it.
-    g_host.lastCpuPixels = pixels;
-    g_host.lastCpuW = w;
-    g_host.lastCpuH = h;
+    remoteHostState().lastCpuPixels = pixels;
+    remoteHostState().lastCpuW = w;
+    remoteHostState().lastCpuH = h;
     // The buffer lives until the server is done with it.
 #if defined(_WIN32)
     Microsoft::WRL::ComPtr<ID3D11Texture2D> d3dTex =
         uploadD3D11Frame(pixels->data(), static_cast<uint32_t>(w), static_cast<uint32_t>(h), frame);
     frame.d3d11 = d3dTex.Get();
-    g_host.server->submit(frame, [pixels, d3dTex] {});
+    remoteHostState().server->submit(frame, [pixels, d3dTex] {});
 #else
-    g_host.server->submit(frame, [pixels] {});
+    remoteHostState().server->submit(frame, [pixels] {});
 #endif
 }
 
@@ -403,15 +408,15 @@ engine::Engine::DeviceInput toDeviceInput(const broremote::InputEvent& in) {
 void pump() {
     broremote::api::tickRemote();
     if (ev::microtasksPending()) ev::drainMicrotasks();
-    if (!g_host.server) return;
-    engine::Engine& e = *g_host.engine;
+    if (!remoteHostState().server) return;
+    engine::Engine& e = *remoteHostState().engine;
 
     // A handler may stop hosting (bro.remote.stop()) partway through.
-    g_host.input.clear();
-    g_host.server->drain_input(g_host.input);
-    for (const auto& in : g_host.input) {
+    remoteHostState().input.clear();
+    remoteHostState().server->drain_input(remoteHostState().input);
+    for (const auto& in : remoteHostState().input) {
         e.injectDeviceInput(toDeviceInput(in));
-        if (!g_host.server) return;
+        if (!remoteHostState().server) return;
     }
 
     broremote::CursorState cursor;
@@ -422,22 +427,22 @@ void pump() {
         std::lround(cssToFrame(e.getLastMouseX(), e.viewportWidth(), e.framePixelWidth())));
     cursor.y = static_cast<int32_t>(
         std::lround(cssToFrame(e.getLastMouseY(), e.viewportHeight(), e.framePixelHeight())));
-    g_host.server->set_cursor(cursor);
+    remoteHostState().server->set_cursor(cursor);
 
-    setFeeding(g_host.server->wants_frames());
-    if (g_host.feeding) submitCpuFrame();
+    setFeeding(remoteHostState().server->wants_frames());
+    if (remoteHostState().feeding) submitCpuFrame();
 }
 
 void serverChanged(broremote::Server* server, const broremote::ServerConfig& config) {
     if (server) {
-        g_host.server = server;
-        g_host.config = config;
-        g_host.loggedNoFrames = false;
+        remoteHostState().server = server;
+        remoteHostState().config = config;
+        remoteHostState().loggedNoFrames = false;
         // The text lane: each request is an agent control command line, run
         // by the same dispatcher a local bro-ctl reaches (the display's,
         // under DRM), so every command works remotely with no code of its
         // own. The reply goes back from whatever thread finishes it.
-        engine::ControlServer* control = &g_host.engine->control();
+        engine::ControlServer* control = &remoteHostState().engine->control();
         server->set_text_handler([control](broremote::TextRequest req) {
             // Who sent it, for the agent inbox to stamp and log.
             engine::ControlOrigin origin;
@@ -457,35 +462,37 @@ void serverChanged(broremote::Server* server, const broremote::ServerConfig& con
         return;
     }
     // The server is about to go: nothing may reach it after this returns.
-    if (g_host.server) g_host.server->set_text_handler({});
+    if (remoteHostState().server) remoteHostState().server->set_text_handler({});
     setFeeding(false);
-    g_host.server = nullptr;
+    remoteHostState().server = nullptr;
     LOG_INFO("bro.remote: stopped hosting");
 }
 
 }  // namespace
 
 void attachRemoteHost(engine::Engine& engine) {
-    static engine::Engine* s_hookedEngine = nullptr;
-    g_host.engine = &engine;
-    if (s_hookedEngine != &engine) {
-        s_hookedEngine = &engine;
+    auto& h = remoteHostState();
+    h.engine = &engine;
+    if (h.hookedEngine != &engine) {
+        h.hookedEngine = &engine;
         broremote::api::HostHooks hooks;
         hooks.serverChanged = &serverChanged;
         broremote::api::setHostHooks(std::move(hooks));
         engine.addFramePump(&pump);
         engine.addShutdownHook([eng = &engine] {
             broremote::api::shutdownRemote();
-            if (s_hookedEngine == eng) s_hookedEngine = nullptr;
-            if (g_host.engine == eng) {
-                g_host.engine = nullptr;
+            auto* cur = hostContext().slotIfPresent<RemoteHostState>(HostSlot::Remote);
+            if (!cur) return;
+            if (cur->hookedEngine == eng) cur->hookedEngine = nullptr;
+            if (cur->engine == eng) {
+                cur->engine = nullptr;
 #if defined(_WIN32)
-                g_host.d3dTextures[0].Reset();
-                g_host.d3dTextures[1].Reset();
-                g_host.d3dContext.Reset();
-                g_host.d3dDevice.Reset();
-                g_host.d3dWidth = g_host.d3dHeight = 0;
-                g_host.d3dSlotValid[0] = g_host.d3dSlotValid[1] = false;
+                cur->d3dTextures[0].Reset();
+                cur->d3dTextures[1].Reset();
+                cur->d3dContext.Reset();
+                cur->d3dDevice.Reset();
+                cur->d3dWidth = cur->d3dHeight = 0;
+                cur->d3dSlotValid[0] = cur->d3dSlotValid[1] = false;
 #endif
             }
         });

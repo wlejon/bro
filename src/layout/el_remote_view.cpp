@@ -1,5 +1,6 @@
 #include "layout/el_remote_view.h"
 
+#include <atomic>
 #include <unordered_map>
 #include <vector>
 
@@ -12,11 +13,13 @@ std::unordered_map<uint64_t, ElRemoteView*>& registry() {
     static std::unordered_map<uint64_t, ElRemoteView*> views;
     return views;
 }
-uint64_t g_nextViewId = 1;
+std::atomic<uint64_t> g_nextViewId{1};
 
 }  // namespace
 
-ElRemoteView::ElRemoteView() : viewId_(g_nextViewId++) { registry()[viewId_] = this; }
+ElRemoteView::ElRemoteView() : viewId_(g_nextViewId.fetch_add(1, std::memory_order_relaxed)) {
+    registry()[viewId_] = this;
+}
 
 ElRemoteView::~ElRemoteView() { registry().erase(viewId_); }
 

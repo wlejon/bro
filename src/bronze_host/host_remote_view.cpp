@@ -18,6 +18,7 @@
 
 #include "bronze_host/host_remote_view.h"
 
+#include "bronze_host/host_context.h"
 #include "bronze_host/host_events.h"
 #include "bronze_host/host_node.h"
 #include "bronze_host/host_runtime.h"
@@ -149,17 +150,20 @@ struct State {
     bool bridgeTried = false;
     std::string bridgeError;
 };
-State g;
+
+State& rvState() {
+    return hostContext().slot<State>(HostSlot::RemoteView);
+}
 
 // Let go of a bridged picture once the GPU frames that may sample it are done.
 void releaseLater(std::shared_ptr<const render::BridgedPicture> pic) {
     if (!pic) return;
-    render::VulkanContext* ctx = g.engine ? g.engine->vulkanContext() : nullptr;
+    render::VulkanContext* ctx = rvState().engine ? rvState().engine->vulkanContext() : nullptr;
     if (ctx && ctx->isValid()) ctx->frames().defer([pic = std::move(pic)]() mutable { pic.reset(); });
 }
 
 View& viewFor(uint64_t id) {
-    auto& slot = g.views[id];
+    auto& slot = rvState().views[id];
     if (!slot) {
         slot = std::make_unique<View>();
         slot->id = id;
@@ -169,8 +173,8 @@ View& viewFor(uint64_t id) {
 }
 
 View* findView(uint64_t id) {
-    auto it = g.views.find(id);
-    return it == g.views.end() ? nullptr : it->second.get();
+    auto it = rvState().views.find(id);
+    return it == rvState().views.end() ? nullptr : it->second.get();
 }
 
 void fireEvent(layout::ElRemoteView& rv, const char* type) {
@@ -209,27 +213,27 @@ void unbind(View& v) {
 }
 
 void ensureBridge() {
-    if (g.bridgeTried) return;
-    g.bridgeTried = true;
+    if (rvState().bridgeTried) return;
+    rvState().bridgeTried = true;
 #if defined(_WIN32)
-    render::VulkanContext* ctx = g.engine ? g.engine->vulkanContext() : nullptr;
+    render::VulkanContext* ctx = rvState().engine ? rvState().engine->vulkanContext() : nullptr;
     if (!ctx || !ctx->isValid()) {
-        g.bridgeError = "no Vulkan device";
+        rvState().bridgeError = "no Vulkan device";
         return;
     }
-    g.bridge = render::D3D11PictureBridge::create(*ctx, &g.bridgeError);
-    if (g.bridge) LOG_INFO("remoteview: decoded pictures go to the compositor on the GPU (D3D11 -> Vulkan)");
-    else LOG_INFO("remoteview: pictures are uploaded from the CPU (%s)", g.bridgeError.c_str());
+    rvState().bridge = render::D3D11PictureBridge::create(*ctx, &rvState().bridgeError);
+    if (rvState().bridge) LOG_INFO("remoteview: decoded pictures go to the compositor on the GPU (D3D11 -> Vulkan)");
+    else LOG_INFO("remoteview: pictures are uploaded from the CPU (%s)", rvState().bridgeError.c_str());
 #else
 #ifdef __linux__
-    render::VulkanContext* ctx = g.engine ? g.engine->vulkanContext() : nullptr;
+    render::VulkanContext* ctx = rvState().engine ? rvState().engine->vulkanContext() : nullptr;
     if (ctx && ctx->isValid()) {
-        g.dmabufBridge = render::DmabufPictureBridge::create(*ctx, &g.bridgeError);
+        rvState().dmabufBridge = render::DmabufPictureBridge::create(*ctx, &rvState().bridgeError);
     } else {
-        g.bridgeError = "no Vulkan device";
+        rvState().bridgeError = "no Vulkan device";
     }
-    if (g.dmabufBridge) LOG_INFO("remoteview: DMA-BUF -> Vulkan bridge ready (with CPU fallback for multi-plane NV12)");
-    else LOG_INFO("remoteview: decoded pictures (VA-API NV12 / Raw RGBA) are uploaded to Vulkan (%s)", g.bridgeError.c_str());
+    if (rvState().dmabufBridge) LOG_INFO("remoteview: DMA-BUF -> Vulkan bridge ready (with CPU fallback for multi-plane NV12)");
+    else LOG_INFO("remoteview: decoded pictures (VA-API NV12 / Raw RGBA) are uploaded to Vulkan (%s)", rvState().bridgeError.c_str());
 #else
     LOG_INFO("remoteview: decoded pictures (VA-API NV12 / Raw RGBA) are uploaded to Vulkan");
 #endif
@@ -240,11 +244,11 @@ void ensureBridge() {
 
 void sessionStarting(broremote::ViewerSession*, broremote::ViewerOptions& options) {
     ensureBridge();
-    if (!g.bridge) {
+    if (!rvState().bridge) {
         options.output = brovideo::PictureMemory::Cpu;
         return;
     }
-    std::weak_ptr<render::D3D11PictureBridge> weak = g.bridge;
+    std::weak_ptr<render::D3D11PictureBridge> weak = rvState().bridge;
     options.output = brovideo::PictureMemory::D3D11;
     options.prepare = [weak, failures = uint64_t(0)](broremote::DecodedFrame& pic) mutable {
         if (pic.memory != brovideo::PictureMemory::D3D11 || !pic.gpu.texture) return;
@@ -277,7 +281,7 @@ void sessionStarting(broremote::ViewerSession*, broremote::ViewerOptions& option
 }
 
 void sessionGone(broremote::ViewerSession* session) {
-    for (auto& [id, v] : g.views) {
+    for (auto& [id, v] : rvState().views) {
         if (v->session == session) unbind(*v);
     }
 }
@@ -289,8 +293,8 @@ void takePicture(View& v, layout::ElRemoteView& rv) {
     ++v.pictures;
     broremote::DecodedFrame& f = v.frame;
     if (f.memory == brovideo::PictureMemory::Dmabuf) {
-        if (!g.dmabufBridge || f.gpu.plane_count == 0) {
-            g.dmabufFallbackCpu = true;
+        if (!rvState().dmabufBridge || f.gpu.plane_count == 0) {
+            rvState().dmabufFallbackCpu = true;
             ++v.unshown;
             f.gpu = {};
             return;
@@ -302,12 +306,12 @@ void takePicture(View& v, layout::ElRemoteView& rv) {
             planes[i].pitch = f.gpu.planes[i].pitch;
         }
         std::string err;
-        auto pic = g.dmabufBridge->importPicture(
+        auto pic = rvState().dmabufBridge->importPicture(
             f.gpu.drm_format, f.gpu.modifier, f.width, f.height,
             f.gpu.plane_count, planes, std::move(f.gpu.keepalive), &err);
         f.gpu = {};
         if (!pic) {
-            g.dmabufFallbackCpu = true;
+            rvState().dmabufFallbackCpu = true;
             v.unshownWhy = err;
             ++v.unshown;
             return;
@@ -330,7 +334,7 @@ void takePicture(View& v, layout::ElRemoteView& rv) {
         ++v.bridged;
     } else {
         f.gpu = {};
-        render::VulkanContext* ctx = g.engine->vulkanContext();
+        render::VulkanContext* ctx = rvState().engine->vulkanContext();
         if (!ctx || !ctx->isValid() || f.data.empty()) {
             ++v.unshown;
             return;
@@ -353,10 +357,10 @@ void takePicture(View& v, layout::ElRemoteView& rv) {
 }
 
 void pump() {
-    if (g.bridge) g.bridge->importPending();
+    if (rvState().bridge) rvState().bridge->importPending();
     std::vector<uint64_t> gone;
     std::vector<std::pair<uint64_t, const char*>> events;  // fired after the walk (listeners may bind views)
-    for (auto& [id, vp] : g.views) {
+    for (auto& [id, vp] : rvState().views) {
         View& v = *vp;
         layout::ElRemoteView* rv = layout::ElRemoteView::byId(id);
         if (!rv) {
@@ -383,13 +387,13 @@ void pump() {
             v.cursorChanges = changes;
             v.cursor = c;
             rv->setCursorCss(!c.visible || c.locked ? "none" : (c.shape.empty() ? "default" : c.shape));
-            g.engine->refreshHoverCursor();
+            rvState().engine->refreshHoverCursor();
         }
     }
     for (uint64_t id : gone) {
         if (View* v = findView(id)) {
             unbind(*v);
-            g.views.erase(id);
+            rvState().views.erase(id);
         }
     }
     for (const auto& [id, type] : events) {
@@ -405,8 +409,8 @@ public:
         View* v = findView(viewId);
         if (!v) return {};
         serial = v->serial;
-        if (v->shown && g.bridge) return g.bridge->image(*v->shown);
-        if (v->shown && g.dmabufBridge) return g.dmabufBridge->image(*v->shown);
+        if (v->shown && rvState().bridge) return rvState().bridge->image(*v->shown);
+        if (v->shown && rvState().dmabufBridge) return rvState().dmabufBridge->image(*v->shown);
         if (v->showUploaded && v->uploader) return v->uploader->image();
         return {};
     }
@@ -531,10 +535,10 @@ Value statsValue(View* v, layout::ElRemoteView& rv) {
     o.set("presented", ev::fromDouble(v ? double(v->presented) : 0.0));
     o.set("streamWidth", ev::fromDouble(double(rv.streamWidth())));
     o.set("streamHeight", ev::fromDouble(double(rv.streamHeight())));
-    o.set("bridge", ev::fromBool(g.bridge != nullptr || (g.dmabufBridge != nullptr && !g.dmabufFallbackCpu)));
-    o.set("bridgeImports", ev::fromDouble(g.bridge ? double(g.bridge->imports()) : (g.dmabufBridge ? double(g.dmabufBridge->imports()) : 0.0)));
-    o.set("bridgeConversions", ev::fromDouble(g.bridge ? double(g.bridge->conversions()) : 0.0));
-    if (!g.bridge && g.bridgeTried && !g.bridgeError.empty()) o.set("bridgeError", ev::fromUtf8(g.bridgeError));
+    o.set("bridge", ev::fromBool(rvState().bridge != nullptr || (rvState().dmabufBridge != nullptr && !rvState().dmabufFallbackCpu)));
+    o.set("bridgeImports", ev::fromDouble(rvState().bridge ? double(rvState().bridge->imports()) : (rvState().dmabufBridge ? double(rvState().dmabufBridge->imports()) : 0.0)));
+    o.set("bridgeConversions", ev::fromDouble(rvState().bridge ? double(rvState().bridge->conversions()) : 0.0));
+    if (!rvState().bridge && rvState().bridgeTried && !rvState().bridgeError.empty()) o.set("bridgeError", ev::fromUtf8(rvState().bridgeError));
     return o.get();
 }
 
@@ -562,7 +566,7 @@ void decorateRemoteViewProto(ObjectBuilder& b) {
             if (!s) return ev::throwTypeError("remoteview.session: a bro.remote.connect() session, or null");
             if (v.session == s) return ev::undefined();
             // A session shows in one view: taken from any other.
-            for (auto& [id, other] : g.views) {
+            for (auto& [id, other] : rvState().views) {
                 if (other.get() != &v && other->session == s) unbind(*other);
             }
             unbind(v);
@@ -623,7 +627,7 @@ void decorateRemoteViewProto(ObjectBuilder& b) {
 }
 
 void installRemoteViewHost(engine::Engine& engine) {
-    g.engine = &engine;
+    rvState().engine = &engine;
     broremote::api::ViewerHooks hooks;
     hooks.sessionStarting = &sessionStarting;
     hooks.sessionGone = &sessionGone;
@@ -634,11 +638,11 @@ void installRemoteViewHost(engine::Engine& engine) {
     engine.setRemoteViewHost(&g_hostImpl);
     engine.addFramePump(&pump);
     engine.addShutdownHook([] {
-        for (auto& [id, v] : g.views) unbind(*v);
-        g.views.clear();
-        if (g.engine) g.engine->setRemoteViewHost(nullptr);
-        g.bridge.reset();
-        g.dmabufBridge.reset();
+        for (auto& [id, v] : rvState().views) unbind(*v);
+        rvState().views.clear();
+        if (rvState().engine) rvState().engine->setRemoteViewHost(nullptr);
+        rvState().bridge.reset();
+        rvState().dmabufBridge.reset();
     });
 }
 
