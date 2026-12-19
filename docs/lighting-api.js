@@ -365,7 +365,7 @@
  * @typedef {Object} DepthOfFieldConfig
  * @property {number} [focusDistance]
  * @property {number} [focalLength]  The depth range around focusDistance that stays sharp (default 5).
- * @property {number} [maxBlur]
+ * @property {number} [maxBlur]  How blurred what is far out of focus is: its disc's radius is 6 pixels for each 1 (default 1).
  */
 
 /**

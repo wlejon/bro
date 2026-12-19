@@ -1,10 +1,11 @@
 #pragma once
 
-// Depth of field on the HDR image, before bloom and tonemapping: the HDR
-// colour is downsampled to half resolution and Gaussian-blurred separably
-// (radius = max blur), then composited with the sharp image by each pixel's
-// distance from the focus plane (from the depth snapshot) into dofHdr, which
-// the post chain reads instead of hdr.
+// Depth of field on the HDR image, before bloom and tonemapping: at half
+// resolution each pixel keeps how far out of focus it is (from the depth
+// snapshot), then the lens's disc is gathered about each, nothing sharp
+// spreading and the far blur stopping at what is sharp before it. That is
+// composited with the sharp image into dofHdr, which the post chain reads
+// instead of hdr.
 
 #include "scene/vulkan/frame/scene_pass.h"
 
@@ -26,13 +27,14 @@ public:
 private:
     SceneVkDevice* device_ = nullptr;
     VkSampler sampler_ = VK_NULL_HANDLE;   // linear, clamp
-    VkDescriptorSetLayout blurSetLayout_ = VK_NULL_HANDLE;
-    VkPipelineLayout blurLayout_ = VK_NULL_HANDLE;
-    VkPipeline blurPipeline_ = VK_NULL_HANDLE;
-    VkDescriptorSetLayout compositeSetLayout_ = VK_NULL_HANDLE;
-    VkPipelineLayout compositeLayout_ = VK_NULL_HANDLE;
-    VkPipeline compositePipeline_ = VK_NULL_HANDLE;
-    SceneVkImage blur_[2];   // half-res ping-pong
+    struct Stage {
+        VkDescriptorSetLayout set = VK_NULL_HANDLE;
+        VkPipelineLayout layout = VK_NULL_HANDLE;
+        VkPipeline pipeline = VK_NULL_HANDLE;
+    };
+    Stage halve_, gather_, composite_;
+    SceneVkImage half_;    // half-res: colour, and how far out of focus (-1 near .. 1 far)
+    SceneVkImage blur_;    // half-res: the disc's, and how far the near blur covers
 };
 
 }  // namespace bro::scene::vk
