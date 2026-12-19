@@ -23,8 +23,9 @@
 //
 // What moves is in no page: the sun's moving maps, SP_MOVING_MAPS squares of
 // one atlas drawn every frame, each a rect of a clipmap level's window
-// snapped in whole texels about the eye. The first holds what sways, the
-// rest (cascades, finest first) what moves.
+// snapped in whole texels. The first holds what sways and the second what
+// moves most in view, fitted to it; the rest (cascades, finest first) what
+// moves about the eye.
 
 #ifndef BRO_SCENE_SHADOW_PAGES_LAYOUT_H
 #define BRO_SCENE_SHADOW_PAGES_LAYOUT_H
@@ -41,7 +42,9 @@
 #define SP_MAX_MAPS             32                      // the lighting block's maps: the sun's levels, local faces
 #define SP_MARK_MAPS            (SP_MAX_MAPS + SP_MAX_LEVELS)   // the marking pass's: those, the next clipmap's levels
 #define SP_MAX_VIEWS            32                      // a frame's drawn rects of pages
-#define SP_MOVING_MAPS          4                       // the sun's moving maps: the swaying one, then three cascades
+#define SP_MOVING_MAPS          5                       // the sun's moving maps: the swaying one, the fitted one, then three cascades
+#define SP_MOVING_COLUMNS       2                       // their atlas, maps a side
+#define SP_MOVING_ROWS          3
 
 // A pixel marks its page at the level its footprint wants and at
 // SP_GUARD_LEVELS coarser: the guard, a page that covers the eye's moves for

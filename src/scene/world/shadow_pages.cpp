@@ -740,6 +740,64 @@ void ShadowPages::markDynamic() {
         }
 }
 
+int ShadowPages::fitMoving(const ShadowPlan& plan, double& a, double& b) {
+    struct Mover {
+        double rect[4];
+        double away;    // from the eye, m
+        double shown;   // its size over how far it is
+    };
+    std::vector<Mover> movers;
+    const auto add = [&](const bromath::AABB3& box) {
+        if (bromath::aisEmpty(box) || bromath::aisEmpty(seen_) || box.min.x > seen_.max.x || box.max.x < seen_.min.x ||
+            box.min.y > seen_.max.y || box.max.y < seen_.min.y || box.min.z > seen_.max.z || box.max.z < seen_.min.z)
+            return;
+        const bromath::Vec3 closest{std::clamp(eye_.x, box.min.x, box.max.x),
+                                    std::clamp(eye_.y, box.min.y, box.max.y),
+                                    std::clamp(eye_.z, box.min.z, box.max.z)};
+        Mover m;
+        planeRect(sun_, box, m.rect);
+        m.away = std::max(static_cast<double>(bromath::vlen(closest - eye_)), 0.01);
+        m.shown = std::max(m.rect[1] - m.rect[0], m.rect[3] - m.rect[2]) / m.away;
+        movers.push_back(m);
+    };
+    for (const ShadowWorldBox& box : dynamic_)
+        if (!box.empty) add(toSceneBox(box));
+    for (const auto& [id, box] : settling_) add(box);
+    // The finest level whose map holds the rect inside the edge it fades
+    // over (lighting_helpers.bk make_moving_tap), no finer than a pixel there.
+    const auto levelOf = [&](const double rect[4], double away) {
+        const double span = std::max(rect[1] - rect[0], rect[3] - rect[2]);
+        const double pixel = plan.pixelAngle > 0.0f ? plan.pixelAngle * away : static_cast<double>(plan.orthoPixel);
+        const double texel = std::max(span / (0.7 * config_.movingSize), 0.5 * pixel);
+        return std::max(static_cast<int>(std::ceil(std::log2(texel / config_.finestTexel))), 0);
+    };
+    const int s = swayLevel();
+    const Mover* best = nullptr;
+    for (const Mover& m : movers)
+        if (levelOf(m.rect, m.away) < s && (!best || m.shown > best->shown)) best = &m;
+    if (!best) return fitted_ = -1;
+    // With it whatever else moves beside it (a creature is many meshes), while
+    // the whole stays within twice its size.
+    double rect[4] = {best->rect[0], best->rect[1], best->rect[2], best->rect[3]};
+    const double most = 2.0 * std::max(rect[1] - rect[0], rect[3] - rect[2]);
+    for (const Mover& m : movers) {
+        const double u[4] = {std::min(rect[0], m.rect[0]), std::max(rect[1], m.rect[1]), std::min(rect[2], m.rect[2]),
+                             std::max(rect[3], m.rect[3])};
+        if (std::max(u[1] - u[0], u[3] - u[2]) <= most) std::copy(u, u + 4, rect);
+    }
+    a = 0.5 * (rect[0] + rect[1]);
+    b = 0.5 * (rect[2] + rect[3]);
+    // (A level finer only once it fits well inside it: at the edge between
+    // two a wingbeat would change the shadow's grain each beat.)
+    int level = levelOf(rect, best->away);
+    if (fitted_ == level + 1) {
+        const double pad = 0.15 * std::max(rect[1] - rect[0], rect[3] - rect[2]);
+        const double wide[4] = {rect[0] - pad, rect[1] + pad, rect[2] - pad, rect[3] + pad};
+        level = levelOf(wide, 1.3 * best->away);
+    }
+    return fitted_ = level < s ? level : -1;
+}
+
 void ShadowPages::planMoving(ShadowPlan& out) {
     out.movingSize = 0;
     for (ShadowMovingMap& mm : out.moving) mm = {};
@@ -752,25 +810,29 @@ void ShadowPages::planMoving(ShadowPlan& out) {
     sunPlane(sun_, eye, ea, eb, ec);
     const int s = swayLevel();
     out.movingSize = n;
+    double fa = 0.0, fb = 0.0;
+    const int fit = fitMoving(out, fa, fb);
     for (int k = 0; k < SP_MOVING_MAPS; ++k) {
-        // [0] what sways, at the sway level; then the cascades from it.
-        const int level = std::min(k == 0 ? s : s + (k - 1) * config_.movingStep, config_.levels - 1);
+        // [0] what sways, at the sway level; [1] the fitted one; then the
+        // cascades from the sway level.
+        const int level = std::min(k == 0 ? s : k == 1 ? fit : s + (k - 2) * config_.movingStep, config_.levels - 1);
+        if (level < 0) continue;
         const Map* m = nullptr;
         for (const Map& c : maps_)
             if (c.kind == SP_KIND_CLIPMAP && !c.next && c.level == level) m = &c;
         if (!m || out.viewCount >= SP_MAX_VIEWS + SP_MOVING_MAPS) continue;
-        // The eye's texel in the level, the square about it in whole texels,
+        // The eye's texel in the level (or the fitted middle's), the square about it in whole texels,
         // in the window's texels.
         const double texel = static_cast<double>(levelTexel(level));
-        const int64_t x0 = static_cast<int64_t>(std::floor(ea / texel)) - n / 2 - sun_.ox[level] * SP_PAGE;
-        const int64_t y0 = static_cast<int64_t>(std::floor(eb / texel)) - n / 2 - sun_.oy[level] * SP_PAGE;
+        const int64_t x0 = static_cast<int64_t>(std::floor((k == 1 ? fa : ea) / texel)) - n / 2 - sun_.ox[level] * SP_PAGE;
+        const int64_t y0 = static_cast<int64_t>(std::floor((k == 1 ? fb : eb) / texel)) - n / 2 - sun_.oy[level] * SP_PAGE;
         ShadowMovingMap& mm = out.moving[k];
         mm.level = level;
         mm.view = out.viewCount;
         mm.originX = static_cast<int>(x0);
         mm.originY = static_cast<int>(y0);
-        mm.atlasX = (k & 1) * n;
-        mm.atlasY = (k >> 1) * n;
+        mm.atlasX = (k % SP_MOVING_COLUMNS) * n;
+        mm.atlasY = (k / SP_MOVING_COLUMNS) * n;
         ShadowViewPlan& v = out.views[out.viewCount++];
         v = ShadowViewPlan{};
         v.map = static_cast<int>(m - maps_.data());

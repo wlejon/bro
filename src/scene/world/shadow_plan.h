@@ -185,9 +185,10 @@ struct ShadowPlan {
     int poolColumns = 0, poolRows = 0;
     int scratchSize = 0;         // the scratch target's side, texels
 
-    // The sun's moving maps: [0] what sways, then the cascades of what
+    // The sun's moving maps: [0] what sways, [1] fitted to what moves
+    // most in view (level -1: nothing to fit), then the cascades of what
     // moves, finest first; each movingSize texels a side in an atlas of
-    // 2 x 2 of them (0: none this frame).
+    // SP_MOVING_COLUMNS x SP_MOVING_ROWS of them (0: none this frame).
     int movingSize = 0;
     ShadowMovingMap moving[SP_MOVING_MAPS];
 

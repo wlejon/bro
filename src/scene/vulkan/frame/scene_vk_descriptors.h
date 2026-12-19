@@ -122,10 +122,11 @@ struct alignas(16) SceneLightingUniforms {
     alignas(16) float params[4];        // light count, PCF taps, 1 / the shadow pool's side (texels), pool columns
     alignas(16) float shadowView[4];    // x = metres a pixel a metre (perspective), y = metres a pixel (ortho), z = finest texel, w = the sway level (-1: no moving maps this frame)
     alignas(16) float shadowSoft[4];    // x = the sun's angular diameter (radians): its penumbra's width a metre along the light, z = the sway level while something sways (ShadowPlan::swaying; -1: nothing does)
-    // The sun's moving maps (ShadowPlan::moving): [0] what sways, then the
-    // cascades of what moves; each its level (-1: none), its first texel in
-    // the level's window (x, y) and its side (texels). Map k is square
-    // (k & 1, k >> 1) of the 2 x 2 atlas.
+    // The sun's moving maps (ShadowPlan::moving): [0] what sways, [1] the
+    // one fitted to what moves largest in view, then the cascades of what
+    // moves; each its level (-1: none), its first texel in the level's window
+    // (x, y) and its side (texels). Map k is square (k % SP_MOVING_COLUMNS,
+    // k / SP_MOVING_COLUMNS) of the atlas.
     alignas(16) float shadowMoving[SP_MOVING_MAPS][4];
     SceneLightUniform lights[kSceneMaxLights];
     SceneShadowMapUniform shadowMaps[kSceneMaxShadowMaps];

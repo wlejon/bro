@@ -69,7 +69,10 @@
 // a clipmap level's window snapped in whole texels about the eye, so they
 // cover all about it whatever moves and wherever: three cascades of what
 // moves (from the sway level, movingStep levels apart), multiplied into the
-// cached shadow, and one of what sways at the sway level (swayLevel(), its
+// cached shadow, one more fitted about what moves largest in view at the
+// finest level that holds it and its pixels can show (fitMoving: at the sway
+// level's texel a walking bird's feathers shadowed each other in blocks that
+// crawled over it, and sprang fine as it came to rest), and one of what sways at the sway level (swayLevel(), its
 // texel about swayTexel). What sways is out of the cached depth of the sway
 // level and every finer one, and the lookups of those levels multiply in
 // the swaying map (they are taken no finer than a level past the sway level
@@ -393,7 +396,10 @@ private:
     void markDynamic();
     /// The settling casters whose pages are still stale: into unsettled_.
     void markSettling();
-    /// The sun's moving maps about the eye, and their views (appended).
+    /// The level and the middle (the sun's plane) of the map fitted to what
+    /// moves largest in view: -1, nothing finer than the cascades to gain.
+    int fitMoving(const ShadowPlan& plan, double& a, double& b);
+    /// The sun's moving maps, and their views (appended).
     void planMoving(ShadowPlan& out);
     /// Flag the frame's base pages (setSeen).
     void markBase();
@@ -430,6 +436,7 @@ private:
     std::vector<ShadowWorldBox> dynamic_;   // this frame's moving bounds (addDynamic)
     std::vector<ShadowWorldBox> dynamicWas_;   // and last frame's: the pages it left
     std::vector<std::pair<uint32_t, bromath::AABB3>> settling_;   // this frame's (addSettling)
+    int fitted_ = -1;                 // the level fitMoving last chose, kept while it does
     std::vector<uint32_t> unsettled_;   // those the last plan found pages still stale for
     std::vector<int32_t> touched_;    // entries flagged fresh since beginFrame
     std::vector<ShadowWorldBox> invalid_;   // invalidate()s met before endLights(), applied there

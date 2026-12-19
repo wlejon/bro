@@ -7,8 +7,8 @@
 //   scratch   the depth target the frame's views of pages are drawn into,
 //             each redrawn page then copied into the pool (pass_shadow_copy.h;
 //             the still depth of one only what moves is drawn into, in first).
-//   moving    the sun's moving maps (ShadowPlan::moving), 2 x 2 of them in
-//             one D32 image, cleared and drawn every frame and sampled
+//   moving    the sun's moving maps (ShadowPlan::moving), SP_MOVING_COLUMNS x
+//             SP_MOVING_ROWS of them in one D32 image, cleared and drawn every frame and sampled
 //             through the lighting set's binding 15.
 //   table     the frame's page table (ShadowPlan::table) in the frame's
 //             upload memory, the lighting set's binding 14.
@@ -104,7 +104,11 @@ private:
         bool recorded = false;   // copied into by a frame not yet submitted
         bool pending = false;    // submitted, not read
     };
-    bool ensureImage(SceneGpu& gpu, SceneVkImage& image, uint32_t side, VkImageUsageFlags usage, const char* what);
+    bool ensureImage(SceneGpu& gpu, SceneVkImage& image, uint32_t width, uint32_t height, VkImageUsageFlags usage,
+                     const char* what);
+    bool ensureImage(SceneGpu& gpu, SceneVkImage& image, uint32_t side, VkImageUsageFlags usage, const char* what) {
+        return ensureImage(gpu, image, side, side, usage, what);
+    }
     bool ensureRequests(SceneGpu& gpu, VkDeviceSize bytes);
 
     SceneVkAllocator* allocator_ = nullptr;

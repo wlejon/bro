@@ -35,13 +35,13 @@ void SceneShadowPages::cleanup(SceneGpu& gpu) {
     for (Readback& r : ring_) gpu.allocator.destroyBuffer(r.buffer);
 }
 
-bool SceneShadowPages::ensureImage(SceneGpu& gpu, SceneVkImage& image, uint32_t side, VkImageUsageFlags usage,
-                                   const char* what) {
-    if (image.isValid() && image.width == side) return true;
+bool SceneShadowPages::ensureImage(SceneGpu& gpu, SceneVkImage& image, uint32_t width, uint32_t height,
+                                   VkImageUsageFlags usage, const char* what) {
+    if (image.isValid() && image.width == width && image.height == height) return true;
     gpu.allocator.destroyImage(image);
-    if (!gpu.allocator.createImage(side, side, SceneTargets::kDepthFormat, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+    if (!gpu.allocator.createImage(width, height, SceneTargets::kDepthFormat, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                                    image, 1, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_DEPTH_BIT)) {
-        LOG_ERROR("SceneShadowPages: failed creating the %ux%u shadow %s", side, side, what);
+        LOG_ERROR("SceneShadowPages: failed creating the %ux%u shadow %s", width, height, what);
         return false;
     }
     return true;
@@ -95,10 +95,12 @@ bool SceneShadowPages::beginFrame(SceneGpu& gpu, SceneRenderer& renderer) {
     const bool poolOk = pool.isValid() && pool.width == poolSide;
     // (A request bit an entry. The moving atlas keeps its size while the
     // sun is away.)
-    const uint32_t movingSide = plan.movingSize > 0 ? static_cast<uint32_t>(2 * plan.movingSize) : moving.width;
+    const bool moves = plan.movingSize > 0;
+    const uint32_t movingWidth = moves ? static_cast<uint32_t>(SP_MOVING_COLUMNS * plan.movingSize) : moving.width;
+    const uint32_t movingHeight = moves ? static_cast<uint32_t>(SP_MOVING_ROWS * plan.movingSize) : moving.height;
     if (!ensureImage(gpu, pool, poolSide, kPoolUsage, "page pool") ||
         !ensureImage(gpu, scratch, static_cast<uint32_t>(plan.scratchSize), kScratchUsage, "scratch target") ||
-        !ensureImage(gpu, moving, movingSide, kMovingUsage, "moving atlas") ||
+        !ensureImage(gpu, moving, movingWidth, movingHeight, kMovingUsage, "moving atlas") ||
         !ensureRequests(gpu, static_cast<VkDeviceSize>((plan.entryCount + 31) / 32) * 4u)) {
         gpu.allocator.destroyImage(pool);
         gpu.allocator.destroyImage(scratch);

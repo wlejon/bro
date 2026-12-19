@@ -481,12 +481,14 @@ void testMovingMaps() {
     check(s == 4, "the sway level is the one whose texel is about 16 mm");
     const int n = p.config().movingSize;
     check(plan.movingSize == n, "a sun has moving maps");
-    // [0] what sways at the sway level, then the cascades from it.
-    const int levels[SP_MOVING_MAPS] = {s, s, s + 2, s + 4};
+    // [0] what sways at the sway level, [1] none with nothing moving, then
+    // the cascades from it.
+    const int levels[SP_MOVING_MAPS] = {s, -1, s, s + 2, s + 4};
     for (int k = 0; k < SP_MOVING_MAPS; ++k) {
         const ShadowMovingMap& mm = plan.moving[k];
         check(mm.level == levels[k], "each moving map at its level");
-        check(mm.atlasX == (k & 1) * n && mm.atlasY == (k >> 1) * n, "a square of the atlas each");
+        if (levels[k] < 0) continue;
+        check(mm.atlasX == (k % SP_MOVING_COLUMNS) * n && mm.atlasY == (k / SP_MOVING_COLUMNS) * n, "a square of the atlas each");
         const ShadowViewPlan& v = plan.views[mm.view];
         check(v.kind == (k == 0 ? ShadowViewKind::Sway : ShadowViewKind::Moving) && v.sun && v.texelsW == n &&
                   v.texelsH == n && v.scratchX == mm.atlasX && v.scratchY == mm.atlasY,
@@ -507,7 +509,7 @@ void testMovingMaps() {
     const auto absX = [&] {
         int64_t wx, wy;
         p.window(s, wx, wy);
-        return plan.moving[1].originX + wx * SP_PAGE;
+        return plan.moving[2].originX + wx * SP_PAGE;
     };
     const int64_t x0 = absX();
     const float t1 = static_cast<float>(p.pageSize(s) / SP_PAGE);
@@ -518,7 +520,7 @@ void testMovingMaps() {
     check(std::llabs(x1 - x0) <= 1 && std::llabs(x2 - x1) == 1, "a map moves in whole texels, a texel a texel's move");
     // What each view takes.
     {
-        const ShadowViewPlan& mv = plan.views[plan.moving[1].view];
+        const ShadowViewPlan& mv = plan.views[plan.moving[2].view];
         const ShadowViewPlan& sw = plan.views[plan.moving[0].view];
         ShadowViewPlan page;
         page.sun = true;
@@ -549,7 +551,45 @@ void testMovingMaps() {
     p.request(p.serial(), bitsOf(p, {l0, l6}));
     p.plan(plan);
     check(!p.entry(l0).dirty && !p.entry(l6).dirty && plan.staticPages == 0, "what moves leaves the sun's pages alone");
-    check(plan.viewCount == SP_MOVING_MAPS, "the frame draws its moving maps");
+    check(plan.viewCount == SP_MOVING_MAPS - 1 && plan.moving[1].level < 0,
+          "the frame draws its moving maps, none fitted to what no finer one holds");
+    // A bird in two meshes nine metres off, seen: a map of its own about
+    // both, far finer than the cascades, in whole texels wherever it goes.
+    {
+        const auto bird = [&](float x, float size) {
+            p.beginFrame(eye);
+            p.setSun(downSun());
+            p.endLights();
+            p.setSeen({{-20.0f, 0.0f, -20.0f}, {20.0f, 5.0f, 20.0f}});
+            p.addDynamic({{x, 0.0f, 9.0f}, {x + 0.4f * size, 1.0f, 9.0f + size}});
+            p.addDynamic({{x + 0.2f * size, 0.5f, 9.0f}, {x + 0.6f * size, 1.0f, 9.0f + 0.5f * size}});
+            p.plan(plan);
+            return plan.moving[1];
+        };
+        const ShadowMovingMap m = bird(0.0f, 1.2f);
+        check(m.level >= 0 && m.level <= 1, "what moves in view has a map about as fine as the cached pages");
+        double a, b, c;
+        p.sunCoordinates({0.36f, 0.5f, 9.6f}, a, b, c);
+        int64_t ox, oy;
+        p.window(m.level, ox, oy);
+        const double texel = p.pageSize(m.level) / SP_PAGE;
+        check(std::fabs(a / texel - static_cast<double>(ox * SP_PAGE + m.originX + n / 2)) < 0.1 * n &&
+                  std::fabs(b / texel - static_cast<double>(oy * SP_PAGE + m.originY + n / 2)) < 0.1 * n,
+              "about all of it");
+        // At the edge between two levels, growing and shrinking a little
+        // each frame, it holds one.
+        float edge = 1.2f;
+        while (bird(0.0f, edge).level == m.level && edge < 8.0f) edge *= 1.02f;
+        int changes = 0;
+        for (int i = 0, was = plan.moving[1].level; i < 12; ++i) {
+            const int now = bird(0.0f, edge * (i & 1 ? 1.01f : 0.99f)).level;
+            changes += now != was;
+            was = now;
+        }
+        check(edge < 8.0f && changes <= 1, "its level holds while what it is fitted to swells and shrinks");
+        check(bird(500.0f, 1.2f).level < 0, "none for what is out of view");
+        p.setSeen(bromath::aempty3());
+    }
     // No sun: no moving maps.
     p.beginFrame(eye);
     p.endLights();

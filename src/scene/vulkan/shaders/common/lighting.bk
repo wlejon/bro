@@ -35,7 +35,7 @@ pub struct Lighting {
     params: vec4<f32>,         // x the light count, y the PCF grid's side, z 1 / the pool's side, w the pool's columns
     shadow_view: vec4<f32>,
     shadow_soft: vec4<f32>,    // x the sun's angular diameter (radians; 0: a point, no penumbra search), z the sway level while something sways (-1: nothing does)
-    shadow_moving: array<vec4<f32>, 4>,   // the sun's moving maps: level (-1 none), first texel in its window, side
+    shadow_moving: array<vec4<f32>, 5>,   // the sun's moving maps: level (-1 none), first texel in its window, side
     lights: array<Light, 32>,
     shadow_maps: array<ShadowMap, 32>,
     probe_world_to_local: mat4f,
@@ -251,7 +251,7 @@ pub const SP_LOCAL: i32 = 8;
 pub const SP_LOCAL_MIPS: i32 = 4;
 pub const SP_RESIDENT: u32 = 0x80000000u;
 pub const SP_PHYSICAL_MASK: u32 = 0xFFFFu;
-const SP_MOVING_MAPS: i32 = 4;
+const SP_MOVING_MAPS: i32 = 5;
 const SP_GUARD_LEVELS: i32 = 5;   // shadow_pages_layout.h
 const SUN_MOVING_REACH: f32 = 8.0;   // texels: how far a moving map's penumbra search and disc reach
 pub const SP_KIND_CLIPMAP: i32 = 0;
@@ -572,12 +572,16 @@ fn sun_light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, n: vec3<f32>, n
     }
     // What moves: the finest cascade at or past the level the footprint
     // wants that holds the point, fading into the next over the top of
-    // its band and across its edge.
+    // its band and across its edge. The first is fitted to what moves
+    // largest in view: it is read wherever it holds the point, till the
+    // next, the finest about the eye, is as fine as the footprint.
     var mv: f32 = 1.0;
     var mv_level: i32 = -1;
     if sway >= 0 && s > 0.0 {
         var c: i32 = 1;
-        while c < SP_MOVING_MAPS - 1 && lighting.shadow_moving[c].x >= 0.0 && lighting.shadow_moving[c].x < floor(lf) {
+        let next = lighting.shadow_moving[2].x;
+        if next >= 0.0 && next < floor(lf) { c = 2; }
+        while c > 1 && c < SP_MOVING_MAPS - 1 && lighting.shadow_moving[c].x >= 0.0 && lighting.shadow_moving[c].x < floor(lf) {
             c += 1;
         }
         while c < SP_MOVING_MAPS && sun_moving_tap(first, c, sp).inside < 0.0 {
@@ -598,6 +602,7 @@ fn sun_light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, n: vec3<f32>, n
                 c += 1;
             }
             let lv = lighting.shadow_moving[c].x;
+            let top = select(c == 1, next - 1.0, lv);
             mv_level = lv as i32;
             let last = c + 1 >= SP_MOVING_MAPS || lighting.shadow_moving[c + 1].x < 0.0;
             var w: f32 = 0.0;
@@ -606,7 +611,7 @@ fn sun_light_shadow_trace(i: i32, pos: vec3<f32>, cam_dist: f32, n: vec3<f32>, n
                 let h = sun_moving_at(first, c + step, sp, spread, r_world);
                 if step == 0 {
                     mv = h.x;
-                    w = max(select(last, 0.0, smoothstep(lv + 0.5, lv + 1.0, lf)), 1.0 - h.y);
+                    w = max(select(last, 0.0, smoothstep(top + 0.5, top + 1.0, lf)), 1.0 - h.y);
                 } else {
                     mv = mix(mv, select(h.y >= 0.0, h.x, 1.0), w);
                 }
