@@ -18,6 +18,7 @@
 #include "engine/splash_status.h"
 #include "util/asset_mounts.h"
 #include "util/boot_trace.h"
+#include "util/interrupt.h"
 #include "util/log.h"
 #include "util/page_pump.h"
 #include "util/user_dirs.h"
@@ -127,7 +128,7 @@ double pumpFramesUntil(engine::Engine& engine, double limitMs, Done done) {
     constexpr double kFrameMs = 1000.0 / 60.0;
     const auto start = std::chrono::steady_clock::now();
     double virtualMs = 0.0;
-    while (!done() && !hasTestFailure() && !engine.hasTestFailure()) {
+    while (!done() && !hasTestFailure() && !engine.hasTestFailure() && !bro::util::interrupted()) {
         const double wallMs = std::chrono::duration<double, std::milli>(
                                   std::chrono::steady_clock::now() - start).count();
         if (wallMs >= limitMs) break;
@@ -153,9 +154,13 @@ void awaitScriptCompletion(engine::Engine& engine, const std::string& filename) 
     const double limitMs = scriptSettleLimitMs();
     const double virtualMs = pumpFramesUntil(engine, limitMs, [] { return scriptDone(); });
     if (!scriptDone() && !hasTestFailure() && !engine.hasTestFailure()) {
-        LOG_ERROR("evalScriptFileJit: the script's top-level await never settled "
-                  "(%.0f ms, %.0f ms of frames) — the rest of %s did not run",
-                  limitMs, virtualMs, filename.c_str());
+        if (bro::util::interrupted())
+            LOG_ERROR("evalScriptFileJit: interrupted at a top-level await — the rest of %s did not run",
+                      filename.c_str());
+        else
+            LOG_ERROR("evalScriptFileJit: the script's top-level await never settled "
+                      "(%.0f ms, %.0f ms of frames) — the rest of %s did not run",
+                      limitMs, virtualMs, filename.c_str());
         setTestFailure(true);
         engine.setTestFailure(true);
     }
