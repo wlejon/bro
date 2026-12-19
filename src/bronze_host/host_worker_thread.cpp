@@ -457,6 +457,8 @@ void WorkerInstance::threadFunc() {
     opts.retainSource = true;
     opts.shareAcrossThreads = true;
     opts.classicScript = !moduleScript_;
+    // (A blob's script may be one made up for this Worker alone.)
+    opts.nativeOnceReused = !inlineSource_.empty();
     applyCodeCacheOptions(opts);
 
     ev::Compartment* comp = nullptr;

@@ -1,6 +1,6 @@
 # Code cache
 
-Every script bro compiles in-process (page scripts, headless driver scripts, workers) goes through bronze's on-disk code cache. A launch of an unchanged app loads the compiled IL (`<key>.bzc`), and for persistent page/worker units the companion native shared module (`<key>.mod.{so,dylib,dll}`) compiled in the background on the prior run, skipping parsing, type inference, lowering, and JIT compilation.
+Every script bro compiles in-process (page scripts, headless driver scripts, workers) goes through bronze's on-disk code cache. A launch of an unchanged app loads the compiled IL (`<key>.bzc`), and for persistent page/worker units the companion native shared module (`<key>.mod.{so,dylib,dll}`) compiled in the background on the prior run, skipping parsing, type inference, lowering, and JIT compilation. A Worker made from a blob has its native module built once the same script has come a second time, since such a script is often written for one Worker and never seen again.
 
 ## When an entry misses
 
