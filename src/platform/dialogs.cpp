@@ -4,6 +4,7 @@
 #include "platform/dialogs.h"
 #include "platform/window_system.h"
 #include "util/log.h"
+#include "util/page_pump.h"
 
 #include <atomic>
 #include <cctype>
@@ -124,10 +125,18 @@ struct Blocked {
     explicit Blocked(const char* kind) {
         s_cancelBlocking.store(false, std::memory_order_release);
         s_blockedOn.store(kind, std::memory_order_release);
+        // The OS's own modal loop, for as long as the user takes to answer:
+        // the hang watchdog ended a process whose permission question had
+        // been up for 20 s.
+        util::setPageThreadInOsPump(true);
     }
-    ~Blocked() { s_blockedOn.store(nullptr, std::memory_order_release); }
+    ~Blocked() {
+        util::setPageThreadInOsPump(inPump);
+        s_blockedOn.store(nullptr, std::memory_order_release);
+    }
     Blocked(const Blocked&) = delete;
     Blocked& operator=(const Blocked&) = delete;
+    const bool inPump = util::pageThreadInOsPump();
 };
 
 std::optional<bool> blockingMessageBox(const std::string& message, bool withCancel) {
