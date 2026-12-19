@@ -20,6 +20,7 @@ struct Shape {
     float flat, flatTo;             // how wide for its height at a, and how much more at b
     float pn;                       // its section's norm: 2 round, to 8 a rounded box
     float melt;
+    float lean;                     // how far along it, for how far from it, its nearest ball lies on
     int bone;
     int run;
     bool cut;
@@ -56,6 +57,9 @@ Shape shapeOf(const FleshPart& p, float melt) {
     h.bone = p.bone;
     h.cut = p.cut;
     h.run = p.cut ? 0 : p.run;
+    // A part of a run is the skin drawn over the balls along it, not a cone with a ball at each end: that skin leaves
+    // each ball square to it, so where one part ends and the next goes on there is no crease.
+    if (const float k = len > 1e-6f ? (p.rb - p.ra) / len : 0.0f; h.run != 0 && std::fabs(k) < 0.95f) h.lean = k / std::sqrt(1.0f - k * k);
     return h;
 }
 
@@ -63,7 +67,12 @@ Shape shapeOf(const FleshPart& p, float melt) {
 inline float partOff(const Shape& h, float x, float y, float z) {
     const float px = x - h.a[0], py = y - h.a[1], pz = z - h.a[2];
     const float along = px * h.d[0] + py * h.d[1] + pz * h.d[2];
-    const float t = h.len > 0.0f ? std::clamp(along / h.len, 0.0f, 1.0f) : 0.0f;
+    float at = along;
+    if (h.lean != 0.0f) {
+        const float u = (px * h.s[0] + py * h.s[1] + pz * h.s[2]) * h.iflat, w = px * h.v[0] + py * h.v[1] + pz * h.v[2];
+        at += h.lean * std::sqrt(u * u + w * w);
+    }
+    const float t = h.len > 0.0f ? std::clamp(at / h.len, 0.0f, 1.0f) : 0.0f;
     const float ed = along - t * h.len;
     const float es = (px * h.s[0] + py * h.s[1] + pz * h.s[2]) * (h.flatTo != 0.0f ? 1.0f / (h.flat + h.flatTo * t) : h.iflat);
     const float ev = px * h.v[0] + py * h.v[1] + pz * h.v[2];

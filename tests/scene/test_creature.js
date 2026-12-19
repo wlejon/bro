@@ -63,6 +63,14 @@ if (!scene) {
             return hi - lo;
         };
         assert(uneven(1) < 0.0015 && uneven(1) < 0.5 * uneven(0), `flesh: a run does not swell where its parts meet (${uneven(1).toFixed(4)}, apart ${uneven(0).toFixed(4)})`);
+        // A horn curved a quarter round in ten parts, thinning: how far its skin's facing turns from that of a smooth one's, at most, along its outer side.
+        const crease = (run) => {
+            const R = 0.6, at = (k) => [0, R * Math.sin(k * Math.PI / 20), R * Math.cos(k * Math.PI / 20)], thick = (k) => 0.2 - 0.016 * k;
+            const m = bro.creature.flesh(Array.from({ length: 10 }, (_, i) => ({ bone: 0, run, a: at(i), b: at(i + 1), ra: thick(i), rb: thick(i + 1) })), { cell: 0.01, melt: 0.01, share: 0.03 });
+            const lean = []; for (let i = 0; i < m.positions.length; i += 3) { const [x, y, z] = m.positions.subarray(i, i + 3), a = Math.atan2(y, z), r = Math.hypot(y, z); if (Math.abs(x) < 0.02 && r > R && a > 0.3 && a < 1.25) lean.push((Math.atan2(m.normals[i + 1], m.normals[i + 2]) - a) * 180 / Math.PI); }
+            return Math.max(...lean) - Math.min(...lean);
+        };
+        assert(crease(1) < 0.6 * crease(0), `flesh: a run that curves and thins has no crease at its joins (its facing varies ${crease(1).toFixed(1)} degrees, apart ${crease(0).toFixed(1)})`);
         assert(Math.abs(at(0.25, [2, undefined, 2]) - 0.2) < 0.012, 'flesh: without flatb it is as wide all along');
     }
 
