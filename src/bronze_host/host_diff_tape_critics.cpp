@@ -2,14 +2,54 @@
 // Reference-free Differentiable `bro.ear` Acoustic Critic (`tape.earCriticLoss`),
 // and Closed-Loop Gradient Optimizer (`tape.fitGrad` / `bro.eye.fitGrad`).
 #include "bronze_host/host_diff_tape_internal.h"
+#include "bronze_host/host_diff_tape_critics_kernels.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <memory>
+#include <mutex>
 #include <vector>
 
 namespace bro::bronze_host::diff_tape_detail {
 
 namespace {
+
+struct EyeCriticKernelSet {
+    std::shared_ptr<const brokernel::CompileResult> mod;
+    const brokernel::CompiledKernel* statsPass = nullptr;
+    const brokernel::CompiledKernel* varTvPass = nullptr;
+    const brokernel::CompiledKernel* gradPass = nullptr;
+};
+
+const EyeCriticKernelSet* getEyeCriticKernels(std::string* err) {
+    static std::mutex s_mu;
+    static EyeCriticKernelSet s_ks;
+    static bool s_ready = false;
+    std::lock_guard<std::mutex> lock(s_mu);
+    if (s_ready) return &s_ks;
+
+    brokernel::Compiler compiler;
+    brokernel::CompileOptions copts;
+    copts.compile_cpu = true;
+    copts.compile_all_functions = true;
+    auto m = std::make_shared<brokernel::CompileResult>(
+        compiler.compile_source(kEyeCriticBkSrc, "diff_tape_eye_critic.bk", copts));
+    if (!m->ok) {
+        if (err) *err = "eye_critic compile failed: " + m->diagnostics.format_all();
+        return nullptr;
+    }
+    s_ks.statsPass = m->find_kernel("eye_stats_pass");
+    s_ks.varTvPass = m->find_kernel("eye_var_tv_pass");
+    s_ks.gradPass = m->find_kernel("eye_grad_pass");
+    if (!s_ks.statsPass || !s_ks.varTvPass || !s_ks.gradPass) {
+        if (err) *err = "missing compiled eye_critic kernel";
+        return nullptr;
+    }
+    s_ks.mod = std::move(m);
+    s_ready = true;
+    return &s_ks;
+}
 
 // ---- 1. Differentiable bro.eye Lookdev / Composition / Silhouette Critic ----
 struct EyeCriticOpts {
@@ -23,123 +63,91 @@ struct EyeCriticOpts {
     float wTv = 0.0f;
 };
 
-float evalEyeCritic(const std::vector<float>& img, int cols, const EyeCriticOpts& o,
-                    std::vector<float>& dImg) {
-    const int W = o.width, H = o.height, N = W * H;
+bool evalEyeCriticGpu(brotensor::Tensor* img, const EyeCriticOpts& o,
+                      float& lossOut, brotensor::Tensor* dImgOut, std::string* err) {
+    const EyeCriticKernelSet* ks = getEyeCriticKernels(err);
+    if (!ks) return false;
+    const int W = o.width, H = o.height, N = W * H, cols = img->cols;
     const float invN = 1.0f / static_cast<float>(std::max(N, 1));
-    dImg.assign(img.size(), 0.0f);
+    const brotensor::Device dev = img->device;
+    const brokernel::GridShape grid(static_cast<uint32_t>(N));
 
-    std::vector<float> luma(N), mass(N);
-    double sumL = 0.0, sumM = 0.0, sumMx = 0.0, sumMy = 0.0;
-    double sumR = 0.0, sumG = 0.0, sumB = 0.0;
+    auto tItem = [](brotensor::Tensor* t) { KernelDispatchItem it; it.tensor = t; return it; };
+    auto iItem = [](int32_t v) { KernelDispatchItem it; it.scalarArg = brokernel::KernelArg(v); return it; };
+    auto fItem = [](float v) { KernelDispatchItem it; it.scalarArg = brokernel::KernelArg(v); return it; };
 
-    for (int y = 0; y < H; ++y) {
-        float ny = (static_cast<float>(y) + 0.5f) / static_cast<float>(H);
-        for (int x = 0; x < W; ++x) {
-            float nx = (static_cast<float>(x) + 0.5f) / static_cast<float>(W);
-            int i = y * W + x;
-            float r = img[i * cols + 0];
-            float g = img[i * cols + 1];
-            float b = img[i * cols + 2];
-            float L = 0.2126f * r + 0.7152f * g + 0.0722f * b;
-            luma[i] = L;
-            float m = (cols >= 4) ? img[i * cols + 3] : L;
-            mass[i] = m;
-            sumL += L;
-            sumM += m;
-            sumMx += m * nx;
-            sumMy += m * ny;
-            sumR += r; sumG += g; sumB += b;
-        }
-    }
+    brotensor::Tensor stats = brotensor::Tensor::zeros_on(dev, 9, 1, brotensor::Dtype::FP32);
+    const std::array<KernelDispatchItem, 5> p1 = { tItem(img), tItem(&stats), iItem(W), iItem(H), iItem(cols) };
+    if (!dispatchCompiledKernelOnTensors(*ks->statsPass, grid, p1, false, err)) return false;
 
-    float meanL = static_cast<float>(sumL * invN);
-    double varAcc = 0.0;
-    for (int i = 0; i < N; ++i) {
-        float dl = luma[i] - meanL;
-        varAcc += static_cast<double>(dl * dl);
-    }
-    float stdL = std::sqrt(static_cast<float>(varAcc * invN) + 1e-8f);
-    float totalM = static_cast<float>(sumM) + 1e-6f;
-    float comX = static_cast<float>(sumMx) / totalM;
-    float comY = static_cast<float>(sumMy) / totalM;
-    float meanCov = static_cast<float>(sumM * invN);
-    float meanR = static_cast<float>(sumR * invN);
-    float meanG = static_cast<float>(sumG * invN);
-    float meanB = static_cast<float>(sumB * invN);
+    float sHost[9] = {};
+    stats.copy_to_host_raw(sHost, sizeof(sHost));
+    const float meanL = sHost[0] * invN;
+    const float totalM = sHost[1] + 1e-6f;
+    const float comX = sHost[2] / totalM;
+    const float comY = sHost[3] / totalM;
+    const float meanCov = sHost[1] * invN;
+    const float meanR = sHost[4] * invN;
+    const float meanG = sHost[5] * invN;
+    const float meanB = sHost[6] * invN;
+
+    const std::array<KernelDispatchItem, 7> p2 = {
+        tItem(img), tItem(&stats), iItem(W), iItem(H), iItem(cols), fItem(meanL), fItem(o.wTv),
+    };
+    if (!dispatchCompiledKernelOnTensors(*ks->varTvPass, grid, p2, false, err)) return false;
+    stats.copy_to_host_raw(sHost, sizeof(sHost));
+    const float stdL = std::sqrt(sHost[7] * invN + 1e-8f);
+    const float sumTv = sHost[8];
 
     float loss = 0.0f;
-    std::vector<float> dLuma(N, 0.0f), dMass(N, 0.0f);
+    float gLumaConst = 0.0f, gContrastCoeff = 0.0f;
+    float gCx = 0.0f, gCy = 0.0f, gCovConst = 0.0f;
+    float gColR = 0.0f, gColG = 0.0f, gColB = 0.0f;
+    float tvScale = (o.wTv > 0.0f && W > 1 && H > 1) ? (o.wTv * invN) : 0.0f;
 
     if (o.hasLuma) {
-        float err = meanL - o.targetLuma;
-        loss += o.wLuma * err * err;
-        float g = 2.0f * o.wLuma * err * invN;
-        for (int i = 0; i < N; ++i) dLuma[i] += g;
+        const float e = meanL - o.targetLuma;
+        loss += o.wLuma * e * e;
+        gLumaConst = 2.0f * o.wLuma * e * invN;
     }
     if (o.hasContrast) {
-        float err = stdL - o.targetContrast;
-        loss += o.wContrast * err * err;
-        float coeff = (2.0f * o.wContrast * err * invN) / stdL;
-        for (int i = 0; i < N; ++i) dLuma[i] += coeff * (luma[i] - meanL);
+        const float e = stdL - o.targetContrast;
+        loss += o.wContrast * e * e;
+        gContrastCoeff = (2.0f * o.wContrast * e * invN) / stdL;
     }
     if (o.hasCentroid) {
-        float ex = comX - o.cx, ey = comY - o.cy;
+        const float ex = comX - o.cx, ey = comY - o.cy;
         loss += o.wCentroid * (ex * ex + ey * ey);
-        float gx = 2.0f * o.wCentroid * ex / totalM;
-        float gy = 2.0f * o.wCentroid * ey / totalM;
-        for (int y = 0; y < H; ++y) {
-            float ny = (static_cast<float>(y) + 0.5f) / static_cast<float>(H);
-            for (int x = 0; x < W; ++x) {
-                float nx = (static_cast<float>(x) + 0.5f) / static_cast<float>(W);
-                int i = y * W + x;
-                dMass[i] += gx * (nx - comX) + gy * (ny - comY);
-            }
-        }
+        gCx = 2.0f * o.wCentroid * ex / totalM;
+        gCy = 2.0f * o.wCentroid * ey / totalM;
     }
     if (o.hasCoverage) {
-        float err = meanCov - o.targetCov;
-        loss += o.wCoverage * err * err;
-        float g = 2.0f * o.wCoverage * err * invN;
-        for (int i = 0; i < N; ++i) dMass[i] += g;
+        const float e = meanCov - o.targetCov;
+        loss += o.wCoverage * e * e;
+        gCovConst = 2.0f * o.wCoverage * e * invN;
     }
     if (o.hasColor) {
-        float er = meanR - o.cr, eg = meanG - o.cg, eb = meanB - o.cb;
+        const float er = meanR - o.cr, eg = meanG - o.cg, eb = meanB - o.cb;
         loss += o.wColor * (er * er + eg * eg + eb * eb);
-        float gr = 2.0f * o.wColor * er * invN;
-        float gg = 2.0f * o.wColor * eg * invN;
-        float gb = 2.0f * o.wColor * eb * invN;
-        for (int i = 0; i < N; ++i) {
-            dImg[i * cols + 0] += gr;
-            dImg[i * cols + 1] += gg;
-            dImg[i * cols + 2] += gb;
-        }
+        gColR = 2.0f * o.wColor * er * invN;
+        gColG = 2.0f * o.wColor * eg * invN;
+        gColB = 2.0f * o.wColor * eb * invN;
     }
-    if (o.wTv > 0.0f && W > 1 && H > 1) {
-        const float tvScale = o.wTv * invN;
-        for (int y = 0; y < H - 1; ++y) {
-            for (int x = 0; x < W - 1; ++x) {
-                int i = y * W + x, ix = i + 1, iy = i + W;
-                float dx = luma[ix] - luma[i];
-                float dy = luma[iy] - luma[i];
-                float mag = std::sqrt(dx * dx + dy * dy + 1e-6f);
-                loss += tvScale * mag;
-                float c = tvScale / mag;
-                dLuma[ix] += c * dx;
-                dLuma[iy] += c * dy;
-                dLuma[i] -= c * (dx + dy);
-            }
-        }
-    }
+    if (tvScale > 0.0f) loss += tvScale * sumTv;
 
-    for (int i = 0; i < N; ++i) {
-        float dl = dLuma[i] + ((cols < 4) ? dMass[i] : 0.0f);
-        dImg[i * cols + 0] += 0.2126f * dl;
-        dImg[i * cols + 1] += 0.7152f * dl;
-        dImg[i * cols + 2] += 0.0722f * dl;
-        if (cols >= 4) dImg[i * cols + 3] += dMass[i];
+    lossOut = loss;
+    if (dImgOut) {
+        *dImgOut = brotensor::Tensor::zeros_on(dev, img->rows, img->cols, brotensor::Dtype::FP32);
+        const std::array<KernelDispatchItem, 17> p3 = {
+            tItem(img), tItem(dImgOut), iItem(W), iItem(H), iItem(cols),
+            fItem(meanL), fItem(comX), fItem(comY),
+            fItem(gLumaConst), fItem(gContrastCoeff),
+            fItem(gCx), fItem(gCy), fItem(gCovConst),
+            fItem(gColR), fItem(gColG), fItem(gColB), fItem(tvScale),
+        };
+        if (!dispatchCompiledKernelOnTensors(*ks->gradPass, grid, p3, false, err)) return false;
     }
-    return loss;
+    return true;
 }
 
 Value js_tapeEyeCriticLoss(Value self, std::span<const Value> args) {
@@ -192,13 +200,18 @@ Value js_tapeEyeCriticLoss(Value self, std::span<const Value> args) {
 
     try {
         const int slot = st->ensureSlot(args[0], img);
-        std::vector<float> dImgH;
-        const float loss = evalEyeCritic(img->to_host_vector(), img->cols, o, dImgH);
-        if (st->recording && st->slots[slot].requiresGrad) {
+        const bool needGrad = st->recording && st->slots[slot].requiresGrad;
+        float loss = 0.0f;
+        brotensor::Tensor dImg;
+        std::string gerr;
+        if (!evalEyeCriticGpu(img, o, loss, needGrad ? &dImg : nullptr, &gerr)) {
+            return ev::throwError("DiffTape.eyeCriticLoss: " + gerr);
+        }
+        if (needGrad) {
             TapeOp op;
             op.kind = OpKind::CachedGradLoss;
             op.in0 = slot;
-            op.cachedGrad = brotensor::Tensor::from_host_on(img->device, dImgH.data(), img->rows, img->cols);
+            op.cachedGrad = std::move(dImg);
             st->ops.push_back(std::move(op));
         }
         return ev::fromDouble(static_cast<double>(loss));

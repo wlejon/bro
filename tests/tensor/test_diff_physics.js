@@ -6,7 +6,8 @@
 
 const T = bro.tensor;
 T.init();
-const dev = (T.deviceName && T.deviceName().indexOf('vulkan') === 0) ? 'vulkan' : 'cpu';
+const initDev = T.defaultDevice();
+const dev = (initDev && initDev.indexOf('vulkan') === 0) ? 'vulkan' : 'cpu';
 T.setDefaultDevice(dev);
 
 function makeT(arr, rows, cols) {
@@ -96,6 +97,26 @@ checkGradFd('physicsRollout.obstacles', obs0, 1, 4, null, (tape, o) => {
     }
     assert(lEnd < l0 * 0.01, `inverse physics control failed to converge: ${l0} -> ${lEnd}`);
     console.log(`  [PASS] 25-step inverse XPBD+contact control (${dev}): loss ${l0.toFixed(4)} -> ${lEnd.toFixed(6)}`);
+}
+
+// 3. Long 120-substep GPU strided/Revolve checkpointed 6-node elastic chain grad check!
+{
+    const N = 6;
+    const pArr = [], vArr = [], imArr = [], fArr = [], cArr = [];
+    for (let i = 0; i < N; i++) {
+        pArr.push(i * 0.3, 1.0, 0.0);
+        vArr.push(0.2, -0.3, 0.05 * i);
+        imArr.push(i === 0 ? 0.0 : 1.0);
+        fArr.push(0.1, 0.0, 0.0);
+    }
+    for (let i = 0; i < N - 1; i++) cArr.push(i, i + 1, 0.3, 0.02);
+    const wP = makeT(Array.from({ length: N * 3 }, (_, k) => 0.3 + 0.1 * (k % 5)), N, 3);
+    const longOpts = { steps: 60, substeps: 2, xpbdIters: 2, dt: 0.015, groundY: 0.0, contactBeta: 20.0, friction: 0.15 };
+    checkGradFd('physicsRollout.120substep_GPU_checkpointed_chain', fArr, N, 3, null, (tape, f) => {
+        const out = tape.physicsRollout(makeT(pArr, N, 3), makeT(vArr, N, 3), makeT(imArr, N, 1), f, makeT(cArr, N - 1, 4), null, longOpts);
+        assert(out.checkpoints <= 15, `expected O(sqrt(120)) checkpoints, got ${out.checkpoints}`);
+        return tape.sumLoss(tape.mul(out.pos, wP));
+    }, 4e-2, 2e-3);
 }
 
 console.log('test_diff_physics OK');

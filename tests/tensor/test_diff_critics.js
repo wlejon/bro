@@ -9,7 +9,8 @@
 
 const T = bro.tensor;
 T.init();
-const dev = (T.deviceName && T.deviceName().indexOf('vulkan') === 0) ? 'vulkan' : 'cpu';
+const initDev = T.defaultDevice();
+const dev = (initDev && initDev.indexOf('vulkan') === 0) ? 'vulkan' : 'cpu';
 T.setDefaultDevice(dev);
 
 function makeT(arr, rows, cols) {
