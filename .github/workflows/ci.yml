@@ -50,19 +50,25 @@ env:
 jobs:
   build:
     name: ${{ matrix.name }}
-    if: ${{ !(matrix.name == 'windows' && inputs.skip_windows) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # test: run tests after the build when asked. Windows runners lack a
-          # Vulkan GPU driver, so Windows runs non-Vulkan native unit tests and
-          # --no-gpu headless smoke checks rather than the Vulkan suite.
-          - { name: linux,   os: ubuntu-24.04, triplet: x64-linux,   test: true,  timeout: 60 }
-          - { name: windows, os: windows-2022, triplet: x64-windows, test: true,  timeout: 90 }
-          - { name: macos,   os: macos-15,     triplet: arm64-osx,   test: true,  timeout: 60 }
+        # test: run tests after the build when asked. Windows runners lack a
+        # Vulkan GPU driver, so Windows runs non-Vulkan native unit tests and
+        # --no-gpu headless smoke checks rather than the Vulkan suite.
+        # skip_windows leaves Windows out here, in the list: a job's `if`
+        # cannot read its matrix, and a workflow that tries does not parse.
+        include: >-
+          ${{ fromJSON(inputs.skip_windows && '[
+            {"name":"linux","os":"ubuntu-24.04","triplet":"x64-linux","test":true,"timeout":60},
+            {"name":"macos","os":"macos-15","triplet":"arm64-osx","test":true,"timeout":60}
+          ]' || '[
+            {"name":"linux","os":"ubuntu-24.04","triplet":"x64-linux","test":true,"timeout":60},
+            {"name":"windows","os":"windows-2022","triplet":"x64-windows","test":true,"timeout":90},
+            {"name":"macos","os":"macos-15","triplet":"arm64-osx","test":true,"timeout":60}
+          ]') }}
     steps:
       # A plain clone: every dependency is fetched at configure into
       # build/_deps. bronze, brass and the bro-* siblings come from the head of
