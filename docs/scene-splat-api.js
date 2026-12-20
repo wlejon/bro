@@ -34,9 +34,13 @@ class GaussianSplatNodeGpuExtensions {
    * the first are not used. The nearest splat takes each pixel: nothing is
    * sorted, and splats and meshes hide one another. A cloud's splats far under
    * a pixel are thinned, the rest enlarged to keep the surface closed; a bound
-   * buffer's are all drawn. Shadows on other things, and ray tracing, come from
-   * `setRaytraceProxy`'s mesh. On a GPU without 64-bit buffer atomics the node
-   * stays a blended cloud.
+   * buffer's are all drawn. Each splat has one colour and one normal, so a
+   * surface seen so near that its splats are many pixels wide shows them as
+   * flat discs where a mesh of the same points is smooth, and costs more than
+   * it; at a pixel or two each the two look alike and the splats cost less.
+   * Space them so each reaches past its neighbours, or gaps show. Shadows on
+   * other things, and ray tracing, come from `setRaytraceProxy`'s mesh. On a
+   * GPU without 64-bit buffer atomics the node stays a blended cloud.
    *
    * @type {boolean|{roughness?: number, metallic?: number, oriented?: boolean}}
    */

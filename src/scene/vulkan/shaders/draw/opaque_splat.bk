@@ -51,7 +51,6 @@ fn shade(i: u32, z: f32) {
         shade: 1.0,
         flags: flags,
     }, pos, n, 1.0)), motion);
-    set_frag_depth(z);
 }
 
 @vertex fn opaque_splat_vert() {
@@ -66,7 +65,9 @@ fn shade(i: u32, z: f32) {
     if (word == 0u64 || i >= u.size.z) {
         discard_fragment();
     }
-    shade(i, bitcast<f32>(u32(word >> 32u64)));
+    let z = bitcast<f32>(u32(word >> 32u64));
+    shade(i, z);
+    set_frag_depth(z);
 }
 
 fn disc_of(i: u32) -> splats::Disc {
@@ -76,22 +77,56 @@ fn disc_of(i: u32) -> splats::Disc {
                            u.a.w != 0u, s0.xyz, splats_in[at + 1].xyz, splats_in[at + 2], splats::solid_sigmas(s0.w));
 }
 
+// The quad stands at the nearest the splat comes, and a pixel's depth is
+// written as no nearer, so what is hidden is dropped before it is shaded.
 @vertex fn opaque_splat_wide_vert() {
     let v = vertex_index();
     let i = wide[instance_index()];
     let disc = disc_of(i);
     let corner = vec2<f32>((v & 1) != 0 ? 1.0 : -1.0, (v & 2) != 0 ? 1.0 : -1.0);
     let p = (disc.at + corner * disc.reach) / vec2<f32>(u.size.x as f32, u.size.y as f32);
+    // What the pixels ask of it, worked out once: a Disc's or a Close's.
     set_vertex_output(0, i);
-    set_vertex_position(vec4<f32>(p * 2.0 - vec2<f32>(1.0, 1.0), clamp(disc.z, 0.0, 1.0), 1.0));
+    if (disc.close) {
+        let at = (i * 4u) as i32;
+        let s0 = splats_in[at];
+        let c = splats::close_of(u.model, u.view, s0.xyz, splats_in[at + 1].xyz, splats_in[at + 2],
+                                 splats::solid_sigmas(s0.w));
+        set_vertex_output(1, vec4<f32>(c.within[0], c.eye.x));
+        set_vertex_output(2, vec4<f32>(c.within[1], c.eye.y));
+        set_vertex_output(3, vec4<f32>(c.within[2], c.eye.z));
+        set_vertex_output(4, c.dome);
+    } else {
+        set_vertex_output(1, disc.cov);
+        set_vertex_output(2, vec4<f32>(disc.at, disc.slope));
+        set_vertex_output(3, vec4<f32>(disc.z, disc.z_low, disc.z_high, disc.dome));
+        set_vertex_output(4, -1.0);
+    }
+    set_vertex_position(vec4<f32>(p * 2.0 - vec2<f32>(1.0, 1.0), clamp(disc.z_high, 0.0, 1.0), 1.0));
 }
 
-@fragment fn opaque_splat_wide_frag(@location(0) @flat i: u32) {
-    let disc = disc_of(i);
-    let off = frag_coord().xy - disc.at;
-    let out = splats::out_of(disc, off);
+@fragment fn opaque_splat_wide_frag(@location(0) @flat i: u32, @location(1) @flat a: vec4<f32>,
+                                    @location(2) @flat b: vec4<f32>, @location(3) @flat c: vec4<f32>,
+                                    @location(4) @flat dome: f32) {
+    var out = 0.0;
+    var z = 0.0;
+    if (dome >= 0.0) {
+        let near = splats::Close { within: mat3f(a.xyz, b.xyz, c.xyz), eye: vec3<f32>(a.w, b.w, c.w), dome: dome };
+        let hit = splats::close_at(near, u.proj, vec2<f32>(u.size.x as f32, u.size.y as f32), frag_coord().xy);
+        out = hit.x;
+        z = hit.y;
+    } else {
+        let disc = splats::Disc {
+            shown: true, at: b.xy, reach: vec2<f32>(0.0, 0.0), cov: a, z: c.x, slope: b.zw, z_low: c.y, z_high: c.z,
+            dome: c.w, close: false,
+        };
+        let off = frag_coord().xy - disc.at;
+        out = splats::out_of(disc, off);
+        z = splats::depth_at(disc, off, out);
+    }
     if (out > 1.0) {
         discard_fragment();
     }
-    shade(i, splats::depth_at(disc, off, out));
+    shade(i, z);
+    set_frag_depth_less(min(z, frag_coord().z));
 }

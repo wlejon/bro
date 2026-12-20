@@ -95,6 +95,32 @@ if (!scene) {
     const c = compare(held, shot());
     assert(c.holes === 0 && c.mean < 1, 'a bound buffer draws as the cloud does, got ' + JSON.stringify(c));
 
+    // A disc the eye is nearly on keeps its outline: each pixel's ray against it.
+    {
+        const R = 1, sigma = R / Math.sqrt(2 * Math.log(2));
+        const disc = scene.createGaussianSplat({ opaque: true, cloud: {
+            positions: new Float32Array(3), scales: new Float32Array([sigma, sigma, sigma * 0.001]),
+            rotations: new Float32Array([0, 0, 0, 1]), opacities: new Float32Array([1]), sh: new Float32Array(3), shDegree: 0 } });
+        ball.visible = splats.visible = false;
+        const eye = [0, 0.9, 0.5], to = [0, -0.6, 0], half = Math.tan(45 * Math.PI / 180);
+        scene.setCamera({ fov: 90, near: 0.05, far: 50, position: eye, target: to, up: [0, 1, 0] });
+        const image = shot();
+        const l = Math.hypot(to[1] - eye[1], to[2] - eye[2]), f = [0, (to[1] - eye[1]) / l, (to[2] - eye[2]) / l];
+        const up = [0, -f[2], f[1]];
+        let wrong = 0, inside = 0;
+        for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+            const a = (2 * (x + 0.5) / S - 1) * half, b = (1 - 2 * (y + 0.5) / S) * half;
+            const ray = [a, f[1] + up[1] * b, f[2] + up[2] * b], t = -eye[2] / ray[2];
+            const r = t > 0.02 ? Math.hypot(ray[0] * t, eye[1] + ray[1] * t) : Infinity;
+            if (r < R) inside++;
+            if (Math.abs(r - R) > 0.03 && (r < R) !== (image[(y * S + x) * 4 + 3] > 127)) wrong++;
+        }
+        assert(inside > 1000 && wrong < 40, 'a splat at the eye is the disc it is, got ' + wrong + ' wrong of ' + inside);
+        disc.destroy();
+        splats.visible = true;
+        look(5);
+    }
+
     splats.opaque = false;
     assert(splats.opaque === false, 'opaque reads false');
     px = shot();

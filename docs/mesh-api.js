@@ -602,7 +602,7 @@ class Mesh {
 
   // --- Subdivision, smoothing, remeshing ------------------------------------
 
-  /** Loop subdivision (smooths). Each subdivide* takes 0 (no-op) to 8 levels. @param {number} [iterations=1] @returns {Mesh} this */
+  /** Loop subdivision (smooths). Each subdivide* takes 0 (no-op) to 8 levels, and stops before one that would pass about 2M triangles. @param {number} [iterations=1] @returns {Mesh} this */
   subdivideLoop(iterations) {}
 
   /** Catmull-Clark subdivision (smooths). @param {number} [iterations=1] - 0 to 8. @returns {Mesh} this */

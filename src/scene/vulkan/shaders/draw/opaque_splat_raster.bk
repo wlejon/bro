@@ -86,7 +86,7 @@ fn opaque_splat_raster() {
     let disc = splats::disc_of(u.model, u.view, u.proj, size, u.a.y != 0u, u.a.w != 0u, s0.xyz,
                                splats_in[at + 1].xyz, splats_in[at + 2], sigmas);
     if (!disc.shown) { return; }
-    if (max(disc.reach.x, disc.reach.y) > WIDE) {
+    if (disc.close || max(disc.reach.x, disc.reach.y) > WIDE) {
         wide[wide_args.atomic_add(1, 1u) as i32] = i;
         return;
     }
