@@ -511,7 +511,7 @@ Value syncSnapshotToGaussianSplat(const TableSnapshot& snap, Value nodeArg, Valu
                     bounds.max.x = std::max(bounds.max.x, r[0]);
                     bounds.max.y = std::max(bounds.max.y, r[1]);
                     bounds.max.z = std::max(bounds.max.z, r[2]);
-                    maxSigma = std::max({maxSigma, std::abs(r[8]), std::abs(r[9]), std::abs(r[10])});
+                    maxSigma = std::max({maxSigma, std::abs(r[4]), std::abs(r[5]), std::abs(r[6])});
                 }
                 return;
             }
@@ -544,11 +544,11 @@ Value syncSnapshotToGaussianSplat(const TableSnapshot& snap, Value nodeArg, Valu
                     const float sz = std::max(1e-4f, cSz ? readChunkColF32(*cSz, r, sx) : (cSx ? sx : defScale));
                     dst[0] = px; dst[1] = py; dst[2] = pz;
                     dst[3] = cOp ? std::clamp(readChunkColF32(*cOp, r, defOpacity), 0.0f, 1.0f) : defOpacity;
-                    dst[4] = cQx ? readChunkColF32(*cQx, r, 0.0f) : 0.0f;
-                    dst[5] = cQy ? readChunkColF32(*cQy, r, 0.0f) : 0.0f;
-                    dst[6] = cQz ? readChunkColF32(*cQz, r, 0.0f) : 0.0f;
-                    dst[7] = cQw ? readChunkColF32(*cQw, r, 1.0f) : 1.0f;
-                    dst[8] = sx; dst[9] = sy; dst[10] = sz; dst[11] = 0.0f;
+                    dst[4] = sx; dst[5] = sy; dst[6] = sz; dst[7] = 0.0f;
+                    dst[8] = cQx ? readChunkColF32(*cQx, r, 0.0f) : 0.0f;
+                    dst[9] = cQy ? readChunkColF32(*cQy, r, 0.0f) : 0.0f;
+                    dst[10] = cQz ? readChunkColF32(*cQz, r, 0.0f) : 0.0f;
+                    dst[11] = cQw ? readChunkColF32(*cQw, r, 1.0f) : 1.0f;
                     dst[12] = cR ? readChunkColF32(*cR, r, defColor[0]) : defColor[0];
                     dst[13] = cG ? readChunkColF32(*cG, r, defColor[1]) : defColor[1];
                     dst[14] = cB ? readChunkColF32(*cB, r, defColor[2]) : defColor[2];
