@@ -4,7 +4,7 @@
 #include "render/vulkan_util.h"
 #include "scene/nodes/instance_blocks.h"
 #include "scene/scene_renderer.h"
-#include "scene/vulkan/draw/scene_vk_kernel_hook.h"
+#include "scene/vulkan/draw/kernel_pipeline.h"
 #include "scene/vulkan/frame/scene_frame.h"
 #include "scene/vulkan/frame/scene_shader_sets.h"
 #include "scene/vulkan/frame/scene_targets.h"
@@ -14,7 +14,6 @@
 #include "scene/world/shadow_plan.h"
 #include "util/log.h"
 
-#include "depth_pyramid.bk.src.h"
 #include "draw_counts.bk.src.h"
 #include "instance_cull.bk.src.h"
 
@@ -47,54 +46,10 @@ struct CullUniforms {
 };
 static_assert(sizeof(CullUniforms) == 304);
 
-// depth_pyramid.bk's PyramidUBO.
-struct PyramidUniforms {
-    uint32_t a[4];   // the source's width and height, the level's
-    uint32_t b[4];   // the source level's first word, the level's
-};
-
 constexpr uint32_t kNone = 0xffffffffu;
 constexpr VkDeviceSize kCommandBytes = sizeof(InstancedCommands);
 constexpr uint32_t kCommandWords = kCommandBytes / 4;
 constexpr uint32_t kTallyWord = offsetof(InstancedCommands, instances) / 4;
-
-VkPipeline computeStage(VkDevice dev, VkPipelineLayout layout, const char* file, const char* src,
-                        const char* entry) {
-    KernelHookStage stage;
-    std::string err;
-    if (!compileKernelStage(file, src, entry, stage, err)) {
-        LOG_ERROR("PassDrawCounts: %s failed: %s", file, err.c_str());
-        return VK_NULL_HANDLE;
-    }
-    VkShaderModule mod = SceneVkShaderModule::create(dev, stage.spirv);
-    VkPipeline p = createComputePipeline(dev, mod, layout, entry, stage.entry.c_str());
-    SceneVkShaderModule::destroy(dev, mod);
-    return p;
-}
-
-VkPipelineLayout pipelineLayout(VkDevice dev, VkDescriptorSetLayout set) {
-    VkPipelineLayoutCreateInfo li{};
-    li.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    li.setLayoutCount = 1;
-    li.pSetLayouts = &set;
-    VkPipelineLayout layout = VK_NULL_HANDLE;
-    return vkCreatePipelineLayout(dev, &li, nullptr, &layout) == VK_SUCCESS ? layout : VK_NULL_HANDLE;
-}
-
-// The pyramid of a w x h target: its first level's size, and its words.
-struct PyramidShape {
-    uint32_t w, h, levels;
-    VkDeviceSize words;
-};
-PyramidShape pyramidShape(uint32_t width, uint32_t height) {
-    PyramidShape s{(width + 1) / 2, (height + 1) / 2, 0, 0};
-    for (uint32_t w = s.w, h = s.h;; w = (w + 1) / 2, h = (h + 1) / 2) {
-        s.words += VkDeviceSize(w) * h;
-        ++s.levels;
-        if (w <= 1 && h <= 1) break;
-    }
-    return s;
-}
 
 }  // namespace
 
@@ -106,11 +61,11 @@ bool PassDrawCounts::setup(SceneGpu& gpu) {
     b.addBinding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     setLayout_ = b.build(dev);
     if (!setLayout_) return false;
-    layout_ = pipelineLayout(dev, setLayout_);
+    layout_ = kernelPipelineLayout(dev, {setLayout_});
     if (!layout_) return false;
-    pipeline_ = computeStage(dev, layout_, "draw/draw_counts.bk", kBkDrawCountsSrc, "draw_counts");
+    pipeline_ = kernelComputePipeline(dev, layout_, "draw/draw_counts.bk", kBkDrawCountsSrc, "draw_counts");
     if (!pipeline_) return false;
-    batchPipeline_ = computeStage(dev, layout_, "draw/draw_counts.bk", kBkDrawCountsSrc, "batch_draws");
+    batchPipeline_ = kernelComputePipeline(dev, layout_, "draw/draw_counts.bk", kBkDrawCountsSrc, "batch_draws");
     if (!batchPipeline_) return false;
     if (!gpu.allocator.createBuffer(kMaxDraws * kCommandBytes,
                                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
@@ -123,32 +78,15 @@ bool PassDrawCounts::setup(SceneGpu& gpu) {
     for (uint32_t i = 1; i <= 8; ++i) c.addBinding(i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     cullSetLayout_ = c.build(dev);
     if (!cullSetLayout_) return false;
-    cullLayout_ = pipelineLayout(dev, cullSetLayout_);
+    cullLayout_ = kernelPipelineLayout(dev, {cullSetLayout_});
     if (!cullLayout_) return false;
-    cullPipeline_ = computeStage(dev, cullLayout_, "draw/instance_cull.bk", kBkInstanceCullSrc, "instance_cull");
+    const auto cull = [&](const char* entry) {
+        return kernelComputePipeline(dev, cullLayout_, "draw/instance_cull.bk", kBkInstanceCullSrc, entry);
+    };
+    cullPipeline_ = cull("instance_cull");
     if (!cullPipeline_) return false;
-    latePipeline_ = computeStage(dev, cullLayout_, "draw/instance_cull.bk", kBkInstanceCullSrc, "instance_cull_late");
-    if (!latePipeline_) return false;
-
-    VkSamplerCreateInfo si{};
-    si.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-    si.magFilter = si.minFilter = VK_FILTER_NEAREST;
-    si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-    si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    si.maxAnisotropy = 1.0f;
-    depthSampler_ = gpu.device.sampler(si);
-    if (!depthSampler_) return false;
-    SceneVkDescriptorLayoutBuilder p;
-    p.addBinding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
-    p.addBinding(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
-    p.addBinding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
-    pyramidSetLayout_ = p.build(dev);
-    if (!pyramidSetLayout_) return false;
-    pyramidLayout_ = pipelineLayout(dev, pyramidSetLayout_);
-    if (!pyramidLayout_) return false;
-    pyramidFirst_ = computeStage(dev, pyramidLayout_, "draw/depth_pyramid.bk", kBkDepthPyramidSrc, "pyramid_first");
-    pyramidNext_ = computeStage(dev, pyramidLayout_, "draw/depth_pyramid.bk", kBkDepthPyramidSrc, "pyramid_next");
-    if (!pyramidFirst_ || !pyramidNext_) return false;
+    latePipeline_ = cull("instance_cull_late");
+    if (!latePipeline_ || !pyramid_.setup(gpu)) return false;
 
     views_.reserve(kMaxRegions);
     return gpu.allocator.createBuffer(kMaxRegions * kCommandBytes,
@@ -159,21 +97,20 @@ bool PassDrawCounts::setup(SceneGpu& gpu) {
 
 void PassDrawCounts::cleanup(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
-    for (VkPipeline p : {pipeline_, batchPipeline_, cullPipeline_, latePipeline_, pyramidFirst_, pyramidNext_})
+    for (VkPipeline p : {pipeline_, batchPipeline_, cullPipeline_, latePipeline_})
         if (p) gpu.device.defer([dev, p] { destroyScenePipeline(dev, p, nullptr); });
-    for (VkPipelineLayout l : {layout_, cullLayout_, pyramidLayout_})
+    for (VkPipelineLayout l : {layout_, cullLayout_})
         if (l) vkDestroyPipelineLayout(dev, l, nullptr);
-    for (VkDescriptorSetLayout l : {setLayout_, cullSetLayout_, pyramidSetLayout_})
+    for (VkDescriptorSetLayout l : {setLayout_, cullSetLayout_})
         if (l) vkDestroyDescriptorSetLayout(dev, l, nullptr);
     gpu.allocator.destroyBuffer(commands_);
     gpu.allocator.destroyBuffer(cullCommands_);
     gpu.allocator.destroyBuffer(cullOut_);
     gpu.allocator.destroyBuffer(seen_);
-    gpu.allocator.destroyBuffer(pyramid_);
-    pipeline_ = batchPipeline_ = cullPipeline_ = latePipeline_ = pyramidFirst_ = pyramidNext_ = VK_NULL_HANDLE;
-    layout_ = cullLayout_ = pyramidLayout_ = VK_NULL_HANDLE;
-    setLayout_ = cullSetLayout_ = pyramidSetLayout_ = VK_NULL_HANDLE;
-    depthSampler_ = VK_NULL_HANDLE;
+    pyramid_.cleanup(gpu);
+    pipeline_ = batchPipeline_ = cullPipeline_ = latePipeline_ = VK_NULL_HANDLE;
+    layout_ = cullLayout_ = VK_NULL_HANDLE;
+    setLayout_ = cullSetLayout_ = VK_NULL_HANDLE;
 }
 
 bool PassDrawCounts::active(const SceneFrame& frame) const {
@@ -262,13 +199,8 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
             opaque[i] = 1;
             seenWords += d.instanceCount;
         }
-        const PyramidShape shape = pyramidShape(gpu.targets.width(), gpu.targets.height());
-        if (seenWords != 0 && (pyramid_.size < shape.words * 4 || !pyramid_.buffer)) {
-            gpu.allocator.destroyBuffer(pyramid_);
-            occlude = gpu.allocator.createBuffer(shape.words * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                                                 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, pyramid_);
-        }
-        if (occlude && seenWords != 0 && seen_.size < seenWords * 4) {
+        occlude = seenWords != 0 && pyramid_.reserve(gpu);
+        if (occlude && seen_.size < seenWords * 4) {
             gpu.allocator.destroyBuffer(seen_);
             occlude = gpu.allocator.createBuffer(std::max<VkDeviceSize>(seenWords * 6, 1 << 12),
                                                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -276,10 +208,6 @@ void PassDrawCounts::recordCulls(SceneFrame& frame) {
             // None seen yet: this frame's late cull draws what is in sight.
             if (occlude) vkCmdFillBuffer(cmd, seen_.buffer, 0, VK_WHOLE_SIZE, 0u);
         }
-        occlude = occlude && seenWords != 0;
-        pyramidW_ = shape.w;
-        pyramidH_ = shape.h;
-        pyramidLevels_ = shape.levels;
     }
 
     uint64_t words = 0;
@@ -519,9 +447,9 @@ bool PassDrawCounts::dispatchCull(SceneFrame& frame, const Region& rg, size_t in
     u.b[0] = rg.idsWord;
     u.b[1] = static_cast<uint32_t>(index * kCommandWords) + kTallyWord;
     u.b[2] = rg.seenWord;
-    u.c[0] = pyramidW_;
-    u.c[1] = pyramidH_;
-    u.c[2] = pyramidLevels_;
+    u.c[0] = pyramid_.width();
+    u.c[1] = pyramid_.height();
+    u.c[2] = pyramid_.levels();
     uint32_t tested = rows;
     if (d.blocks) {
         u.d[0] = d.blocks->per();
@@ -546,7 +474,7 @@ bool PassDrawCounts::dispatchCull(SceneFrame& frame, const Region& rg, size_t in
     // (A view that keeps all it holds reads neither.)
     if (seen) {
         w.writeBuffer(6, seen_.buffer, VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-        w.writeBuffer(7, pyramid_.buffer, VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+        w.writeBuffer(7, pyramid_.buffer(), VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     } else {
         w.writeBuffer(6, spheresBuf, spheresSize, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         w.writeBuffer(7, spheresBuf, spheresSize, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
@@ -561,57 +489,12 @@ bool PassDrawCounts::dispatchCull(SceneFrame& frame, const Region& rg, size_t in
     return true;
 }
 
-bool PassDrawCounts::buildPyramid(SceneFrame& frame) {
-    SceneGpu& gpu = frame.gpu;
-    VkCommandBuffer cmd = frame.cmd;
-    const VkDeviceSize bytes = pyramid_.size;
-    uint32_t sw = gpu.targets.width(), sh = gpu.targets.height();
-    uint32_t w = pyramidW_, h = pyramidH_;
-    uint32_t src = 0, dst = 0;
-    for (uint32_t level = 0; level < pyramidLevels_; ++level) {
-        PyramidUniforms u{};
-        u.a[0] = sw;
-        u.a[1] = sh;
-        u.a[2] = w;
-        u.a[3] = h;
-        u.b[0] = src;
-        u.b[1] = dst;
-        const VkDescriptorBufferInfo ubo = gpu.device.frameUniform(&u, sizeof(u));
-        VkDescriptorSet set = gpu.device.frameSet(pyramidSetLayout_);
-        if (!ubo.buffer || !set) return false;
-        SceneVkDescriptorWriter wr;
-        wr.writeBuffer(0, ubo.buffer, ubo.range, ubo.offset);
-        wr.writeImage(1, gpu.targets.depth.view, depthSampler_);
-        wr.writeBuffer(2, pyramid_.buffer, bytes, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-        wr.updateSet(gpu.device.device(), set);
-        // Each level reads the one before it (the first, last frame's cull's
-        // reads done).
-        render::cmdBufferBarrier(cmd, pyramid_.buffer, 0, bytes, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                 VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
-                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                 VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-        bindScenePipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, level == 0 ? pyramidFirst_ : pyramidNext_);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pyramidLayout_, 0, 1, &set, 0, nullptr);
-        vkCmdDispatch(cmd, (w + 7) / 8, (h + 7) / 8, 1);
-        src = dst;
-        dst += w * h;
-        sw = w;
-        sh = h;
-        w = (w + 1) / 2;
-        h = (h + 1) / 2;
-    }
-    render::cmdBufferBarrier(cmd, pyramid_.buffer, 0, bytes, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                             VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                             VK_ACCESS_SHADER_READ_BIT);
-    return true;
-}
-
 void PassDrawCounts::recordLate(SceneFrame& frame) {
     if (late_.empty()) return;
     VkCommandBuffer cmd = frame.cmd;
     // (A pyramid that could not be built leaves the second regions empty for
     // a frame: frame arenas that are out are out for every pass.)
-    if (!buildPyramid(frame)) return;
+    if (!pyramid_.build(frame)) return;
     // The opaque pass drew from the regions and the commands; the late cull
     // writes its own, and what it saw.
     render::cmdBufferBarrier(cmd, cullCommands_.buffer, 0, cmdBytes_, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,

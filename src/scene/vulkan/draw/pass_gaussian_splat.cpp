@@ -3,8 +3,10 @@
 
 #include "render/vulkan_util.h"
 #include "scene/scene_graph.h"
+#include "scene/vulkan/draw/kernel_pipeline.h"
 #include "scene/vulkan/draw/splat_pass_util.h"
 #include "scene/vulkan/frame/scene_frame.h"
+#include "scene/vulkan/frame/scene_targets.h"
 #include "scene/vulkan/frame/scene_vk_depth.h"
 #include "scene/vulkan/frame/scene_vk_descriptors.h"
 #include "util/log.h"
@@ -22,7 +24,7 @@ namespace bro::scene::vk {
 namespace {
 constexpr VkDeviceSize kRecordBytes = 48;          // gaussian_splat_project.bk's record
 constexpr uint32_t kMaxSplats = 65535u * 256u;     // one dispatch of the projection
-constexpr uint32_t kThinFrom = 1u << 16;           // a smaller cloud is drawn whole
+constexpr uint32_t kLarge = 1u << 16;              // a smaller cloud is not thinned, nor asks what hides it
 // gaussian_splat_sort.bk's.
 constexpr uint32_t kBlock = 1024;
 constexpr uint32_t kChunk = 1024;
@@ -58,35 +60,35 @@ bool PassGaussianSplat::setup(SceneGpu& gpu) {
     draw.addBinding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT);
     setLayout_ = draw.build(dev);
     if (!setLayout_) return false;
-    layout_ = splatPipelineLayout(dev, {setLayout_});
+    layout_ = kernelPipelineLayout(dev, {setLayout_});
     vs_ = createKernelStageModule(dev, "draw/gaussian_splat.bk", kBkGaussianSplatSrc, "gaussian_splat_vert");
     fs_ = createKernelStageModule(dev, "draw/gaussian_splat.bk", kBkGaussianSplatSrc, "gaussian_splat_frag");
     if (!layout_ || !vs_ || !fs_) return false;
 
     SceneVkDescriptorLayoutBuilder project;
     project.addBinding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
-    for (uint32_t i = 1; i <= 4; ++i)
+    for (uint32_t i = 1; i <= 5; ++i)
         project.addBinding(i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     projectSetLayout_ = project.build(dev);
     if (!projectSetLayout_) return false;
-    projectLayout_ = splatPipelineLayout(dev, {projectSetLayout_});
+    projectLayout_ = kernelPipelineLayout(dev, {projectSetLayout_});
     if (!projectLayout_) return false;
-    projectPipe_ = splatComputeStage(dev, projectLayout_, "draw/gaussian_splat_project.bk",
-                                     kBkGaussianSplatProjectSrc, "splat_project");
-    if (!projectPipe_) return false;
+    projectPipe_ = kernelComputePipeline(dev, projectLayout_, "draw/gaussian_splat_project.bk",
+                                         kBkGaussianSplatProjectSrc, "splat_project");
+    if (!projectPipe_ || !pyramid_.setup(gpu)) return false;
 
     SceneVkDescriptorLayoutBuilder sorting;
     for (uint32_t i = 0; i <= 6; ++i)
         sorting.addBinding(i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     sortSetLayout_ = sorting.build(dev);
     if (!sortSetLayout_) return false;
-    sortLayout_ = splatPipelineLayout(dev, {sortSetLayout_}, sizeof(SortPush));
+    sortLayout_ = kernelPipelineLayout(dev, {sortSetLayout_}, sizeof(SortPush));
     if (!sortLayout_) return false;
     static const char* const kStages[5] = {"splat_sort_count", "splat_sort_reduce", "splat_sort_sums",
                                            "splat_sort_scan", "splat_sort_scatter"};
     for (int i = 0; i < 5; ++i) {
-        sortPipes_[i] = splatComputeStage(dev, sortLayout_, "draw/gaussian_splat_sort.bk", kBkGaussianSplatSortSrc,
-                                          kStages[i]);
+        sortPipes_[i] = kernelComputePipeline(dev, sortLayout_, "draw/gaussian_splat_sort.bk",
+                                              kBkGaussianSplatSortSrc, kStages[i]);
         if (!sortPipes_[i]) return false;
     }
     return true;
@@ -104,6 +106,7 @@ void PassGaussianSplat::cleanup(SceneGpu& gpu) {
     pipelines_.destroy(gpu.device);
     for (auto& [id, s] : splats_) destroy(s);
     splats_.clear();
+    pyramid_.cleanup(gpu);
     const auto drop = [&](VkPipeline& p) {
         if (VkPipeline old = p) gpu.device.defer([dev, old] { destroyScenePipeline(dev, old, nullptr); });
         p = VK_NULL_HANDLE;
@@ -136,6 +139,14 @@ bool PassGaussianSplat::active(const SceneFrame& frame) const {
     for (SceneNode* n : frame.lists.nodes) {
         const GaussianSplatNode* node = blended(frame.gpu.device, n);
         if (node && node->splatCount() > 0) return true;
+    }
+    return false;
+}
+
+bool PassGaussianSplat::asksDepth(const SceneFrame& frame) const {
+    for (SceneNode* n : frame.lists.nodes) {
+        const GaussianSplatNode* node = blended(frame.gpu.device, n);
+        if (node && node->splatCount() >= kLarge) return true;
     }
     return false;
 }
@@ -192,6 +203,7 @@ bool PassGaussianSplat::uploadCloud(Splats& s, const GaussianSplatNode& node) {
 void PassGaussianSplat::prepare(SceneFrame& frame) {
     if (!projectPipe_ || !sortPipes_[4] || frame.view.width == 0 || frame.view.height == 0) return;
     const SceneView view = frame.view.steady();
+    pyramidBuilt_ = false;
     for (SceneNode* node : frame.lists.nodes) {
         const GaussianSplatNode* splat = blended(*device_, node);
         if (splat && !frame.renderer.cameraCulled(node)) prepareNode(frame, view, *splat);
@@ -239,14 +251,28 @@ void PassGaussianSplat::prepareNode(SceneFrame& frame, const SceneView& view, co
     p.a[1] = node.harmonicCoefficients();
     p.a[2] = node.harmonicWords();
     p.a[3] = view.perspective ? 1 : 0;
-    p.b[0] = count >= kThinFrom ? 1 : 0;
+    p.b[0] = count >= kLarge ? 1 : 0;
 
     const bool sameSource = s.source == node.sourceGeneration();
     if (!bound) s.watch = nullptr;
     else if (!sameSource || !s.watch) s.watch = device_->context().compute().watchWrites(*bound);
     const bool seen = !bound || s.watch;   // every write to the splats shows
     const uint64_t writes = s.watch ? s.watch->count() : 0;
-    if (s.ready && seen && sameSource && s.writes == writes && std::memcmp(&s.projection, &p, sizeof(p)) == 0) return;
+    const bool same = s.ready && seen && sameSource && s.writes == writes &&
+                      std::memcmp(&s.projection, &p, sizeof(p)) == 0;
+    if (same && s.whole) return;
+    s.projection = p;   // (what hides them is not of it)
+    s.whole = false;
+
+    bool hides = !same && count >= kLarge && frame.gpu.targets.width() == view.width &&
+                 frame.gpu.targets.height() == view.height;
+    if (hides && !pyramidBuilt_) pyramidBuilt_ = pyramid_.reserve(frame.gpu) && pyramid_.build(frame);
+    hides = hides && pyramidBuilt_;
+    if (hides) {
+        p.b[1] = pyramid_.width();
+        p.b[2] = pyramid_.height();
+        p.b[3] = pyramid_.levels();
+    }
 
     const VkBuffer rows = bound ? bound->buffer() : s.rows.buffer;
     const SceneVkBuffer& harmonics = s.harmonics.buffer ? s.harmonics : s.sums;   // (any: none are read)
@@ -259,6 +285,7 @@ void PassGaussianSplat::prepareNode(SceneFrame& frame, const SceneView& view, co
     w.writeBuffer(2, harmonics.buffer, harmonics.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.writeBuffer(3, s.records.buffer, s.records.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.writeBuffer(4, s.keys[0].buffer, s.keys[0].size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(5, hides ? pyramid_.buffer() : s.sums.buffer, VK_WHOLE_SIZE, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.updateSet(device_->device(), set);
 
     // After the last draw of them, and whatever wrote a bound buffer.
@@ -278,7 +305,7 @@ void PassGaussianSplat::prepareNode(SceneFrame& frame, const SceneView& view, co
                              VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
                              VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
 
-    s.projection = p;
+    s.whole = !hides;
     s.source = node.sourceGeneration();
     s.writes = writes;
     s.ready = true;
@@ -317,6 +344,10 @@ void PassGaussianSplat::sort(VkCommandBuffer cmd, Splats& s, uint32_t count) {
 }
 
 bool PassGaussianSplatSort::active(const SceneFrame& frame) const { return splats_.active(frame); }
+
+void PassGaussianSplatSort::declare(const SceneFrame& frame, PassIO& io) const {
+    if (splats_.asksDepth(frame)) io.sample(frame.gpu.targets.depth);
+}
 
 void PassGaussianSplatSort::record(SceneFrame& frame) {
     if (!splats_.isSetupDone()) {

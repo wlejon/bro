@@ -2,6 +2,7 @@
 
 #include "render/vulkan_util.h"
 #include "scene/scene_graph.h"
+#include "scene/vulkan/draw/kernel_pipeline.h"
 #include "scene/vulkan/draw/splat_pass_util.h"
 #include "scene/vulkan/frame/scene_defaults.h"
 #include "scene/vulkan/frame/scene_frame.h"
@@ -36,10 +37,10 @@ bool PassOpaqueSplat::setup(SceneGpu& gpu) {
         raster.addBinding(i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     rasterSetLayout_ = raster.build(dev);
     if (!rasterSetLayout_) return false;
-    rasterLayout_ = splatPipelineLayout(dev, {rasterSetLayout_});
+    rasterLayout_ = kernelPipelineLayout(dev, {rasterSetLayout_});
     if (!rasterLayout_) return false;
-    rasterPipe_ = splatComputeStage(dev, rasterLayout_, "draw/opaque_splat_raster.bk", kBkOpaqueSplatRasterSrc,
-                                    "opaque_splat_raster");
+    rasterPipe_ = kernelComputePipeline(dev, rasterLayout_, "draw/opaque_splat_raster.bk", kBkOpaqueSplatRasterSrc,
+                                        "opaque_splat_raster");
     if (!rasterPipe_) return false;
 
     const VkShaderStageFlags both = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
@@ -48,7 +49,7 @@ bool PassOpaqueSplat::setup(SceneGpu& gpu) {
     for (uint32_t i = 1; i <= 3; ++i) draw.addBinding(i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, both);
     setLayout_ = draw.build(dev);
     if (!setLayout_) return false;
-    layout_ = splatPipelineLayout(dev, {gpu.defaults.cameraLayout, gpu.defaults.lightingLayout, setLayout_});
+    layout_ = kernelPipelineLayout(dev, {gpu.defaults.cameraLayout, gpu.defaults.lightingLayout, setLayout_});
     const auto stage = [&](const char* entry) {
         return createKernelStageModule(dev, "draw/opaque_splat.bk", kBkOpaqueSplatSrc, entry);
     };

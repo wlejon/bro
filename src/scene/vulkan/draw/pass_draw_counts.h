@@ -44,6 +44,7 @@
 // they stay well inside the 2 GiB a shader can read the length of
 // (render/vulkan_descriptor_check.h).
 
+#include "scene/vulkan/draw/depth_pyramid.h"
 #include "scene/vulkan/draw/scene_mesh_drawer.h"
 #include "scene/vulkan/frame/scene_pass.h"
 
@@ -89,7 +90,6 @@ private:
                       VkDeviceSize cmdBytes);
     /// The regions' commands, written from what the cull just counted.
     void finishCulls(SceneFrame& frame);
-    bool buildPyramid(SceneFrame& frame);
 
     VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
@@ -108,14 +108,8 @@ private:
     bool roomWarned_ = false;
 
     VkPipeline latePipeline_ = VK_NULL_HANDLE;
-    VkDescriptorSetLayout pyramidSetLayout_ = VK_NULL_HANDLE;
-    VkPipelineLayout pyramidLayout_ = VK_NULL_HANDLE;
-    VkPipeline pyramidFirst_ = VK_NULL_HANDLE;
-    VkPipeline pyramidNext_ = VK_NULL_HANDLE;
-    VkSampler depthSampler_ = VK_NULL_HANDLE;
+    DepthPyramid pyramid_;
     SceneVkBuffer seen_;      // a word an instance of the frame's opaque culled draws, in their order
-    SceneVkBuffer pyramid_;   // the levels, one after another
-    uint32_t pyramidW_ = 0, pyramidH_ = 0, pyramidLevels_ = 0;
     std::vector<Late> late_;  // this frame's second regions
     VkDeviceSize outBytes_ = 0, cmdBytes_ = 0;   // this frame's regions
     VkBuffer blockList_ = VK_NULL_HANDLE;        // this frame's regions' blocks (upload memory), null: none has any

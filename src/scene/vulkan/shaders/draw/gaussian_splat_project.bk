@@ -8,6 +8,7 @@
 // cloud that has any: per splat a scale word, then the coefficients above
 // the first as bytes of it (128 is none), three to a coefficient.
 
+import pyramid;
 import scene;
 import splats;
 
@@ -19,7 +20,7 @@ struct ProjectUBO {
     focal: vec2<f32>,    // pixels; y signed, as Vulkan's clip y points down
     viewport: vec2<f32>,
     a: vec4<u32>,        // splats, harmonic coefficients, words of them a splat, 1 a perspective view
-    b: vec4<u32>,        // 1 thins the splats far below a pixel
+    b: vec4<u32>,        // 1 thins the splats far below a pixel; `farthest`'s first level's width and height, its levels (0: not asked)
 }
 
 @binding(0, 0) var u: uniform<ProjectUBO>;
@@ -27,6 +28,7 @@ struct ProjectUBO {
 @binding(0, 2) var harmonics: read_buffer<u32>;
 @binding(0, 3) var records: buffer<vec4<f32>>;
 @binding(0, 4) var keys: buffer<u32>;
+@binding(0, 5) var farthest: read_buffer<f32>;   // depth_pyramid.bk's, of the surfaces drawn
 
 const K_SIGMA: f32 = 3.0;
 const FILTER_VARIANCE: f32 = 0.3;   // the pixel filter's, pixels squared
@@ -148,6 +150,16 @@ fn splat_project() {
     let ex = K_SIGMA * sqrt(a) * 2.0 / u.viewport.x;
     let ey = K_SIGMA * sqrt(d) * 2.0 / u.viewport.y;
     if (abs(ndc.x) - ex > 1.0 || abs(ndc.y) - ey > 1.0) { return; }
+
+    // Behind the surfaces everywhere it reaches, a pixel to spare: its quad
+    // is drawn at its centre's depth.
+    if (u.b.w != 0u) {
+        let t = pyramid::texels_of(vec4<f32>(((ndc.x - ex) * 0.5 + 0.5) * u.viewport.x - 1.0,
+                                             ((ndc.y - ey) * 0.5 + 0.5) * u.viewport.y - 1.0,
+                                             ((ndc.x + ex) * 0.5 + 0.5) * u.viewport.x + 1.0,
+                                             ((ndc.y + ey) * 0.5 + 0.5) * u.viewport.y + 1.0), u.b.yzw);
+        if (t.found && ndc.z < min(min(farthest[t.a], farthest[t.b]), min(farthest[t.c], farthest[t.d]))) { return; }
+    }
 
     // Splats that fill under a quarter of the pixel filter are thinned: a
     // share 4 `fill` of them stays, the last quarter of that share fading in

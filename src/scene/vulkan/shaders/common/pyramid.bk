@@ -1,0 +1,41 @@
+// Asking a pyramid of farthest depths (draw/depth_pyramid.bk) about a
+// rectangle of the screen: the texels of the one level at which it is two a
+// side at most. What is behind the farthest of them all shows nowhere.
+module pyramid;
+
+pub struct Texels {
+    found: bool,   // false: no level has it so few
+    a: i32,        // words of the pyramid
+    b: i32,
+    c: i32,
+    d: i32,
+}
+
+// `rect` in pixels, its low corner and its high; `first` the first level's
+// width and height, and the levels.
+pub fn texels_of(rect: vec4<f32>, first: vec3<u32>) -> Texels {
+    var w = first.x as i32;
+    var h = first.y as i32;
+    let levels = first.z as i32;
+    // The first level's texels are 2 pixels a side.
+    var x0 = clamp(floor(rect.x * 0.5) as i32, 0, w - 1);
+    var y0 = clamp(floor(rect.y * 0.5) as i32, 0, h - 1);
+    var x1 = clamp(floor(rect.z * 0.5) as i32, 0, w - 1);
+    var y1 = clamp(floor(rect.w * 0.5) as i32, 0, h - 1);
+    var off = 0;
+    var level = 0;
+    while ((x1 - x0 > 1 || y1 - y0 > 1) && level + 1 < levels) {
+        off += w * h;
+        w = (w + 1) / 2;
+        h = (h + 1) / 2;
+        x0 = x0 / 2;
+        x1 = x1 / 2;
+        y0 = y0 / 2;
+        y1 = y1 / 2;
+        level += 1;
+    }
+    return Texels {
+        found: x1 - x0 <= 1 && y1 - y0 <= 1,
+        a: off + y0 * w + x0, b: off + y0 * w + x1, c: off + y1 * w + x0, d: off + y1 * w + x1,
+    };
+}

@@ -42,6 +42,7 @@ embed_vk_shader(common/sun_shaft.bk             kBkSunShaftSrc)
 embed_vk_shader(common/gbuffer.bk              kBkGBufferSrc)
 embed_vk_shader(common/layers.bk                kBkLayersSrc)
 embed_vk_shader(common/splats.bk                kBkSplatsSrc)
+embed_vk_shader(common/pyramid.bk               kBkPyramidSrc)
 embed_vk_shader(common/custom.bk                kBkCustomSrc)
 embed_vk_shader(common/impostor.bk              kBkImpostorSrc)
 embed_vk_shader(common/vegetation.bk            kBkVegetationSrc)
@@ -182,6 +183,7 @@ add_library(bro_scene STATIC
     vulkan/draw/scene_draw_stats.cpp
     vulkan/draw/pass_mesh.cpp
     vulkan/draw/node_motion.cpp
+    vulkan/draw/depth_pyramid.cpp
     vulkan/draw/pass_draw_counts.cpp
     vulkan/draw/pass_decal.cpp
     vulkan/draw/pass_volume.cpp

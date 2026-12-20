@@ -11,7 +11,13 @@
 // antialiasing's jitter is put on at the draw, so a still view sorts once.
 // A bound buffer whose writes cannot be seen (shared with another API) is
 // taken to change every render.
+//
+// Of a large cloud, the splats the surfaces hide are left out before the
+// sort (depth_pyramid.h). Such a sort is good for its own render only, as
+// what hides them may move: if the next has nothing new it sorts the whole
+// cloud once, and keeps that.
 
+#include "scene/vulkan/draw/depth_pyramid.h"
 #include "scene/vulkan/frame/scene_pass.h"
 #include "scene/vulkan/frame/scene_vk_allocator.h"
 #include "scene/vulkan/frame/scene_vk_target_format.h"
@@ -48,6 +54,8 @@ public:
     /// PassGaussianSplatSort's, outside the raster scope: the projections and
     /// sorts this render needs.
     void prepare(SceneFrame& frame);
+    /// Whether any cloud is large enough to ask the depth what hides it.
+    bool asksDepth(const SceneFrame& frame) const;
 
 private:
     /// gaussian_splat_project.bk's ProjectUBO.
@@ -59,7 +67,7 @@ private:
         float focal[2];
         float viewport[2];
         uint32_t a[4];   // splats, harmonic coefficients, words of them a splat, 1 a perspective view
-        uint32_t b[4];   // 1 thins the splats far below a pixel
+        uint32_t b[4];   // 1 thins the splats far below a pixel; the pyramid's width, height and levels (0: not asked)
     };
     struct SortPush {
         uint32_t count = 0;
@@ -79,6 +87,7 @@ private:
         uint64_t uploaded = 0;     // the node's sourceGeneration in `rows`
         // What the records and the order are of.
         bool ready = false;
+        bool whole = false;        // none left out as hidden
         uint64_t source = 0;
         uint64_t writes = 0;
         std::shared_ptr<const render::ComputeWriteWatch> watch;
@@ -105,6 +114,8 @@ private:
     VkPipelineLayout sortLayout_ = VK_NULL_HANDLE;
     VkPipeline sortPipes_[5] = {};   // count, reduce, sums, scan, scatter
     std::unordered_map<uint32_t, Splats> splats_;
+    DepthPyramid pyramid_;
+    bool pyramidBuilt_ = false;      // this render's
     bool warned_ = false;
 };
 
@@ -118,7 +129,7 @@ public:
     bool lazySetup() const override { return true; }
     bool setup(SceneGpu&) override { return true; }
     bool active(const SceneFrame& frame) const override;
-    void declare(const SceneFrame&, PassIO&) const override {}
+    void declare(const SceneFrame& frame, PassIO& io) const override;
     void record(SceneFrame& frame) override;
     void releaseNodes(SceneGpu&, std::span<const uint32_t>) override {}
     void cleanup(SceneGpu&) override {}
