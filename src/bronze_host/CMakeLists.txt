@@ -269,6 +269,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_diff_tape_critics.cpp
     host_diff_tape_vector_layout.cpp
     host_diff_tape_scene.cpp
+    host_diff_tape_dynamics.cpp
     native_ad.cpp
     native_prob.cpp
     host_diff_tape_losses.cpp

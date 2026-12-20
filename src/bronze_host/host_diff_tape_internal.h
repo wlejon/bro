@@ -180,6 +180,14 @@ struct ScenePropBinding {
     brotensor::Tensor* paramTensor = nullptr;
 };
 
+struct DynamicsPropBinding {
+    int32_t worldId = -1;
+    uint32_t bodyId = 0;
+    std::string prop;
+    ev::Persistent paramJs;
+    brotensor::Tensor* paramTensor = nullptr;
+};
+
 struct DiffTapeState {
     std::vector<ParamEntry> params;
     std::unordered_map<const brotensor::Tensor*, int> paramIndexByPtr;
@@ -193,6 +201,7 @@ struct DiffTapeState {
     std::vector<PendingKnobGrad> pendingKnobGrads;
     std::vector<LiveBinding> liveBindings;
     std::vector<ScenePropBinding> sceneBindings;
+    std::vector<DynamicsPropBinding> dynamicsBindings;
 
     std::vector<ev::Persistent> arena;
     size_t arenaCursor = 0;
@@ -288,6 +297,7 @@ void registerDiffTapePhysicsMethods(ev::ObjectBuilder& b);
 void registerDiffTapeCriticMethods(ev::ObjectBuilder& b);
 void registerDiffTapeVectorLayoutMethods(ev::ObjectBuilder& b);
 void registerDiffTapeSceneMethods(ev::ObjectBuilder& b);
+void registerDiffTapeDynamicsMethods(ev::ObjectBuilder& b);
 Value js_eyeFitGradBridge(Value self, std::span<const Value> args);
 
 } // namespace bro::bronze_host::diff_tape_detail

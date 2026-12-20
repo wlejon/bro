@@ -564,6 +564,28 @@ public:
 
     Counts counts() const;
 
+    // Active-set implicit KKT/LCP differentiable step over real Box3D bodies/contacts/joints.
+    struct DiffStepRecord;
+    struct DiffStepRecordDeleter { void operator()(DiffStepRecord* p) const; };
+    using DiffStepPtr = std::unique_ptr<DiffStepRecord, DiffStepRecordDeleter>;
+
+    struct DiffBodyGrad {
+        float dPos[3] = {0, 0, 0};
+        float dQuat[4] = {0, 0, 0, 0};
+        float dLinVel[3] = {0, 0, 0};
+        float dAngVel[3] = {0, 0, 0};
+    };
+
+    DiffStepPtr diffCaptureStep(const std::uint32_t* bodies, std::size_t bodyCount,
+                                float dt, int substeps,
+                                const float* forcesOpt, const float* torquesOpt,
+                                float* outPos, float* outQuat, float* outLinVel, float* outAngVel,
+                                int* outActiveContacts = nullptr, int* outActiveJoints = nullptr);
+
+    static void diffBackwardStep(const DiffStepRecord& rec, float reg,
+                                 DiffBodyGrad* gradsInOut,
+                                 float* dForcesOut, float* dTorquesOut);
+
 private:
     void stepNow(float dt, int substeps);
 

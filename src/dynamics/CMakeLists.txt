@@ -1,5 +1,6 @@
 add_library(bro_dynamics STATIC
     world.cpp
+    world_diff.cpp
     world_queries.cpp
     world_snapshot.cpp
     world_fields.cpp
