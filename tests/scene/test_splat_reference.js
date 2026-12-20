@@ -60,13 +60,13 @@ if (!scene) {
     assert(perf.settle() !== false, 'the scene settles');
 
     // Of 255. Whole to a distance of 3, then ever fewer of the splats.
-    for (const [d, mean, rms, bias] of [[1.2, 0.5, 1, 0.3], [3, 0.8, 1, 0.3], [8, 4.5, 7, 1.5], [16, 7.5, 11, 2.5],
-        [40, 8.5, 12, 2.5]]) {
+    // (Darker by more than brighter: some GPUs, Apple's and AMD's, round every
+    // blend in half floats down, which over many faint layers adds up.)
+    for (const [d, mean, rms, bias, darker] of [[1.2, 0.5, 1, 0.3, 0.5], [3, 0.8, 1, 0.3, 0.9], [8, 4.5, 7, 1.5, 2.9],
+        [16, 7.5, 11, 2.5, 3.4], [40, 8.5, 12, 2.5, 3]]) {
         const e = error(d), got = [e.mean, e.rms, e.bias].map((x) => (255 * x).toFixed(2));
         console.log('at ' + d + ': mean ' + got[0] + ', rms ' + got[1] + ', bias ' + got[2] + ' of 255, ' + e.seen + ' pixels');
-        // (Darker by more than brighter: some GPUs, Apple's and AMD's, round
-        // every blend in half floats down.)
-        assert(255 * e.mean < mean && 255 * e.rms < rms && 255 * e.bias < bias && 255 * e.bias > -bias - 1.25,
+        assert(255 * e.mean < mean && 255 * e.rms < rms && 255 * e.bias < bias && 255 * e.bias > -darker,
             'at ' + d + ' the scene draws the splats as they are, off by ' + got.join(', '));
     }
     for (const from of [6, 12]) {
