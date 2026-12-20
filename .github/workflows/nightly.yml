@@ -687,9 +687,123 @@ jobs:
           fuzz bro_fuzz_audio_video 2000
           fuzz bro_fuzz_table_box3d 2000
 
+  tsan:
+    name: Sanitizers (Linux TSan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Linux build dependencies
+        run: |
+          { grep -l packages.microsoft.com /etc/apt/sources.list.d/* 2>/dev/null || true; } | xargs -r sudo rm -f
+          for attempt in 1 2 3 4 5; do
+            sudo apt-get update -o Acquire::Retries=5 && sudo apt-get install -y -o Acquire::Retries=5 --no-install-recommends \
+              ninja-build nasm libvulkan-dev mesa-vulkan-drivers \
+              libgl1-mesa-dev libegl1-mesa-dev \
+              libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
+              libxi-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev \
+              libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev \
+              libfreetype-dev libfontconfig1-dev fonts-liberation libpng-dev libjpeg-dev libwebp-dev \
+              libsystemd-dev libseat-dev libxcb-randr0-dev libxau-dev libinput-dev \
+              libdrm-dev libgbm-dev && break
+            sudo dpkg --configure -a || true
+            [ "$attempt" -lt 5 ] && sleep 15 || exit 1
+          done
+
+      - name: Seed sccache tool cache
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ARCH="x64"; ASSET="sccache-v0.19.0-x86_64-unknown-linux-musl.tar.gz"
+          DEST="$RUNNER_TOOL_CACHE/sccache/0.19.0/$ARCH"
+          mkdir -p "$DEST"
+          if (cd "$DEST" && gh release download v0.19.0 -R mozilla/sccache -p "$ASSET" -O "$ASSET" && tar -xzf "$ASSET" --strip-components=1 && rm -f "$ASSET"); then
+            touch "${DEST}.complete"
+          fi
+
+      - name: sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: "v0.19.0"
+
+      - name: vcpkg binary cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/vcpkg-bincache
+          key: vcpkg-bin-x64-linux-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/vcpkg-ports/**') }}
+          restore-keys: |
+            vcpkg-bin-x64-linux-
+
+      - name: vcpkg (pinned)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3; do
+            rm -rf "$RUNNER_TEMP/vcpkg"
+            git clone --reference-if-able "${VCPKG_INSTALLATION_ROOT:-}" https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg" && break
+            [ "$attempt" -eq 3 ] && exit 1
+            sleep 10
+          done
+          git -C "$RUNNER_TEMP/vcpkg" checkout "$VCPKG_COMMIT"
+          sed -i.bak 's|\${github_host}/\${org_name}/\${repo_name}/archive/\${ref_to_use}\.tar\.gz|https://codeload.github.com/${org_name}/${repo_name}/tar.gz/${ref_to_use}|g' "$RUNNER_TEMP/vcpkg/scripts/cmake/vcpkg_from_github.cmake"
+          . "$RUNNER_TEMP/vcpkg/scripts/vcpkg-tool-metadata.txt"
+          (gh release download "$VCPKG_TOOL_RELEASE_TAG" -R microsoft/vcpkg-tool -p "vcpkg-glibc" -O "$RUNNER_TEMP/vcpkg/vcpkg" && chmod +x "$RUNNER_TEMP/vcpkg/vcpkg") || "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+          touch "$RUNNER_TEMP/vcpkg/vcpkg.disable-metrics"
+          mkdir -p "$RUNNER_TEMP/vcpkg-bincache"
+          echo "VCPKG_ROOT=$RUNNER_TEMP/vcpkg" >> "$GITHUB_ENV"
+          echo "VCPKG_DEFAULT_BINARY_CACHE=$RUNNER_TEMP/vcpkg-bincache" >> "$GITHUB_ENV"
+
+      - name: Configure & build (TSan)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cmake -B build-tsan -G Ninja \
+            -DVCPKG_TARGET_TRIPLET=x64-linux \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
+            -DBRO_SANITIZE=TSAN \
+            -DBRO_PACKS=NONE \
+            -DBRO_SHARED_PACKS=OFF \
+            -DBRO_COMPILE_JOBS=4 \
+            -DBRO_LINK_JOBS=2
+          cmake --build build-tsan --target \
+            bro-headless \
+            bro_host_class_realm_test \
+            bro_host_context_test \
+            bro_webgl_ring_test \
+            bro_mediaclocktest
+
+      - name: Run TSan native & multi-threaded headless tests
+        shell: bash
+        env:
+          TSAN_OPTIONS: "halt_on_error=1:second_deadlock_stack=1"
+        run: |
+          for t in bro_host_class_realm_test bro_host_context_test bro_webgl_ring_test bro_mediaclocktest; do
+            echo "=== TSan: $t ==="
+            "./build-tsan/$t"
+          done
+          for js in \
+            tests/workers/test_basic.js \
+            tests/workers/test_shared_array_buffer.js \
+            tests/workers/test_worker_confined.js \
+            tests/workers/test_worker_preempt_and_wake.js \
+            tests/security/test_confined_worker_isolation.js \
+            tests/security/test_compartment_churn.js \
+            tests/brokit/test_websocket_server.js \
+            tests/kernel/test_kernel_async.js \
+            tests/audio/test_offline_context.js; do
+            echo "=== TSan: $js ==="
+            ./build-tsan/bro-headless --no-gpu --grant files,net,spawn,env tests/test_app "$js"
+          done
+
   publish:
     name: Publish rolling nightly
-    needs: [build, tests, sanitizers]
+    needs: [build, tests, sanitizers, tsan]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

@@ -5,6 +5,7 @@
 
 #include <include/core/SkImage.h>
 #include <include/core/SkImageInfo.h>
+#include <include/core/SkSurface.h>
 #include <include/gpu/ganesh/GrRecordingContext.h>
 #include <include/gpu/ganesh/SkImageGanesh.h>
 #include <include/private/chromium/GrDeferredDisplayList.h>
@@ -89,11 +90,13 @@ void SkiaRenderer::endFrame() {
     inFrame_ = false;
 
     if (!touched_.empty()) {
-        SkiaGpu::Lock lock = gpu_->lock();
-        std::vector<SkSurface*> surfaces;
-        surfaces.reserve(touched_.size());
-        for (auto& s : touched_) surfaces.push_back(s.get());
-        gpu_->finish(surfaces);
+        if (gpu_) {
+            SkiaGpu::Lock lock = gpu_->lock();
+            std::vector<SkSurface*> surfaces;
+            surfaces.reserve(touched_.size());
+            for (auto& s : touched_) surfaces.push_back(s.get());
+            gpu_->finish(surfaces);
+        }
         touched_.clear();
     }
     auto callbacks = std::move(afterSubmit_);
@@ -222,7 +225,8 @@ void SkiaRenderer::putSurfaceRect(const sk_sp<SkSurface>& src, SkIPoint srcOrigi
         canvas_ = nullptr;
         surface_ = nullptr;
     }
-    SkiaGpu::Lock lock = gpu_->lock();
+    std::optional<SkiaGpu::Lock> lock;
+    if (gpu_) lock.emplace(gpu_->lock());
     sk_sp<SkImage> picture = src->makeImageSnapshot();
     SkCanvas* c = dst->getCanvas();
     if (!picture || !c) return;
@@ -235,7 +239,7 @@ void SkiaRenderer::putSurfaceRect(const sk_sp<SkSurface>& src, SkIPoint srcOrigi
     c->drawImage(picture, static_cast<float>(srcOrigin.fX), static_cast<float>(srcOrigin.fY), SkSamplingOptions(),
                  &put);
     c->restore();
-    if (inFrame_ && std::find(touched_.begin(), touched_.end(), dst) == touched_.end())
+    if (gpu_ && inFrame_ && std::find(touched_.begin(), touched_.end(), dst) == touched_.end())
         touched_.push_back(dst);
 }
 
@@ -259,6 +263,10 @@ void SkiaRenderer::enterCanvas(const SkIRect* damage, SkIPoint origin) {
 }
 
 SkiaRenderer::LayerSurface SkiaRenderer::createLayerSurface(int width, int height) {
+    if (!gpu_) {
+        if (width <= 0 || height <= 0) return {};
+        return LayerSurface(SkSurfaces::Raster(SkImageInfo::MakeN32Premul(width, height)), nullptr);
+    }
     return gpu_->makeSurface(width, height);
 }
 
