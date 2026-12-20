@@ -8,7 +8,8 @@
 
 const T = bro.tensor;
 T.init();
-const dev = (T.deviceName && T.deviceName().indexOf('vulkan') === 0) ? 'vulkan' : 'cpu';
+const initDev = T.defaultDevice();
+const dev = (initDev && initDev.indexOf('vulkan') === 0) ? 'vulkan' : 'cpu';
 T.setDefaultDevice(dev);
 
 function makeT(arr, rows, cols) {
@@ -100,6 +101,30 @@ function checkGradFd(name, initArr, rows, cols, buildLoss, tol = 4e-2, eps = 2e-
     }
     assert(lEnd < l0 * 0.1, `inverse rasterization failed to converge: ${l0} -> ${lEnd}`);
     console.log(`  [PASS] inverse mesh+PBR rendering (${dev}): loss ${l0.toFixed(5)} -> ${lEnd.toFixed(6)}`);
+
+    // GPU bilinear UV-texture + multi-light (L=2) grad check!
+    const uvs0 = [0.1, 0.1, 0.9, 0.15, 0.5, 0.9];
+    const tex0 = [
+        0.9, 0.3, 0.2,  0.2, 0.8, 0.3,
+        0.3, 0.4, 0.9,  0.8, 0.8, 0.2,
+    ];
+    const lights2 = [
+        0.4, 0.8, 1.0,  1.0, 0.9, 0.8, 0.10,
+        -0.6, 0.3, 0.8, 0.4, 0.6, 1.0, 0.05,
+    ];
+    checkGradFd('rasterizeMesh.texture(GPU bilinear)', tex0, 4, 3, (tape, tx) => {
+        const img = tape.rasterizeMesh(makeT(verts0, 3, 3), faces, makeT(attrs0, 3, 6),
+                                       makeT(lights2, 2, 7), makeT(cam0, 1, 10),
+                                       { ...opts, uvs: makeT(uvs0, 3, 2), texture: tx, texWidth: 2, texHeight: 2 });
+        return tape.sumLoss(tape.mul(img, wMask));
+    }, 2e-2, 5e-4);
+
+    checkGradFd('rasterizeMesh.uvs(GPU bilinear)', uvs0, 3, 2, (tape, uv) => {
+        const img = tape.rasterizeMesh(makeT(verts0, 3, 3), faces, makeT(attrs0, 3, 6),
+                                       makeT(lights2, 2, 7), makeT(cam0, 1, 10),
+                                       { ...opts, uvs: uv, texture: makeT(tex0, 4, 3), texWidth: 2, texHeight: 2 });
+        return tape.sumLoss(tape.mul(img, wMask));
+    }, 4e-2, 5e-4);
 }
 
 // 2. Differentiable Multi-Bounce Path Tracer (Path-Replay Backprop) grad checks + inverse relighting
