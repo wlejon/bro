@@ -301,6 +301,50 @@ void DiffTapeState::flushKnobGrads() {
     pendingKnobGrads.clear();
 }
 
+Value DiffTapeState::registerLiveParam(const std::string& label, brotensor::Tensor&& initVal,
+                                       std::function<void()> pullFn, std::function<void()> pushFn,
+                                       brotensor::Tensor*& outPtr) {
+    Value pVal = brotensor::api::createGpuTensorValue(std::move(initVal));
+    brotensor::Tensor* t = brotensor::api::getTensorFromHandle(pVal);
+    outPtr = t;
+    if (paramIndexByPtr.find(t) == paramIndexByPtr.end()) {
+        ParamEntry entry;
+        entry.tensorJs.set(pVal);
+        entry.tensor = t;
+        Value gVal = brotensor::api::createGpuTensorValue(
+            brotensor::Tensor::zeros_on(t->device, t->rows, t->cols, t->dtype));
+        entry.gradJs.set(gVal);
+        entry.grad = brotensor::api::getTensorFromHandle(gVal);
+        entry.m = brotensor::Tensor::zeros_on(t->device, t->rows, t->cols, t->dtype);
+        entry.v = brotensor::Tensor::zeros_on(t->device, t->rows, t->cols, t->dtype);
+        entry.velocity = brotensor::Tensor::zeros_on(t->device, t->rows, t->cols, t->dtype);
+        const int idx = static_cast<int>(params.size());
+        params.push_back(std::move(entry));
+        paramIndexByPtr.emplace(t, idx);
+        lastDevice = t->device;
+    }
+    LiveBinding lb;
+    lb.label = label;
+    lb.paramJs.set(pVal);
+    lb.paramTensor = t;
+    lb.pullFromLive = std::move(pullFn);
+    lb.pushToLive = std::move(pushFn);
+    liveBindings.push_back(std::move(lb));
+    return pVal;
+}
+
+void DiffTapeState::pullLiveBindings() {
+    for (auto& lb : liveBindings) {
+        if (lb.pullFromLive) lb.pullFromLive();
+    }
+}
+
+void DiffTapeState::pushLiveBindings() {
+    for (auto& lb : liveBindings) {
+        if (lb.pushToLive) lb.pushToLive();
+    }
+}
+
 double readOptDouble(Value opts, const char* key, double fallback) {
     if (!ev::isObject(opts)) return fallback;
     const Value v = ev::getProperty(opts, key);
@@ -686,6 +730,7 @@ Value js_tapeAdamStep(Value self, std::span<const Value> args) {
                 }
             }
         }
+        st->pushLiveBindings();
         return self;
     } catch (const std::exception& ex) {
         return ev::throwError(std::string("DiffTape.adamStep: ") + ex.what());
@@ -728,6 +773,7 @@ Value js_tapeSgdStep(Value self, std::span<const Value> args) {
                 }
             }
         }
+        st->pushLiveBindings();
         return self;
     } catch (const std::exception& ex) {
         return ev::throwError(std::string("DiffTape.sgdStep: ") + ex.what());
@@ -766,6 +812,14 @@ void decorateDiffTapeClass(ev::ObjectBuilder& b) {
     b.def("backward", 0, js_tapeBackward);
     b.def("adamStep", 1, js_tapeAdamStep);
     b.def("sgdStep", 1, js_tapeSgdStep);
+    b.def("syncLive", 0, [](Value self, std::span<const Value>) -> Value {
+        if (auto* st = tapeOf(self, "DiffTape.syncLive")) st->pullLiveBindings();
+        return self;
+    });
+    b.def("pushLive", 0, [](Value self, std::span<const Value>) -> Value {
+        if (auto* st = tapeOf(self, "DiffTape.pushLive")) st->pushLiveBindings();
+        return self;
+    });
     registerDiffTapeNnMethods(b);
     registerDiffTapeOpsMethods(b);
     registerDiffTapeAdvancedMethods(b);
@@ -774,6 +828,7 @@ void decorateDiffTapeClass(ev::ObjectBuilder& b) {
     registerDiffTapePhysicsMethods(b);
     registerDiffTapeCriticMethods(b);
     registerDiffTapeVectorLayoutMethods(b);
+    registerDiffTapeSceneMethods(b);
 }
 
 Value js_createTape(Value, std::span<const Value>) {

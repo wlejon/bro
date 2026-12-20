@@ -165,6 +165,21 @@ struct PendingKnobGrad {
     brotensor::Tensor buf;
 };
 
+struct LiveBinding {
+    std::string label;
+    ev::Persistent paramJs;
+    brotensor::Tensor* paramTensor = nullptr;
+    std::function<void()> pullFromLive;
+    std::function<void()> pushToLive;
+};
+
+struct ScenePropBinding {
+    uint32_t nodeId = 0;
+    std::string prop;
+    ev::Persistent paramJs;
+    brotensor::Tensor* paramTensor = nullptr;
+};
+
 struct DiffTapeState {
     std::vector<ParamEntry> params;
     std::unordered_map<const brotensor::Tensor*, int> paramIndexByPtr;
@@ -176,6 +191,8 @@ struct DiffTapeState {
     std::unordered_map<const brotensor::Tensor*, int> slotByPtr;
     std::vector<TapeOp> ops;
     std::vector<PendingKnobGrad> pendingKnobGrads;
+    std::vector<LiveBinding> liveBindings;
+    std::vector<ScenePropBinding> sceneBindings;
 
     std::vector<ev::Persistent> arena;
     size_t arenaCursor = 0;
@@ -202,6 +219,11 @@ struct DiffTapeState {
     bool runBackwardRange(int fromOpInclusive, int toOpInclusive, std::string* err);
     void flushKnobGrads();
     void syncParamGradsFromSlots();
+    Value registerLiveParam(const std::string& label, brotensor::Tensor&& initVal,
+                            std::function<void()> pullFn, std::function<void()> pushFn,
+                            brotensor::Tensor*& outPtr);
+    void pullLiveBindings();
+    void pushLiveBindings();
 };
 
 brotensor::Tensor* requireTapeTensor(Value v, const char* fnName);
@@ -265,6 +287,7 @@ Value executeGpuPathTrace(
 void registerDiffTapePhysicsMethods(ev::ObjectBuilder& b);
 void registerDiffTapeCriticMethods(ev::ObjectBuilder& b);
 void registerDiffTapeVectorLayoutMethods(ev::ObjectBuilder& b);
+void registerDiffTapeSceneMethods(ev::ObjectBuilder& b);
 Value js_eyeFitGradBridge(Value self, std::span<const Value> args);
 
 } // namespace bro::bronze_host::diff_tape_detail
