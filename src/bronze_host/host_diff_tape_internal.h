@@ -238,5 +238,7 @@ Value js_tapeAudioPerceptualLoss(Value self, std::span<const Value> args);
 void registerDiffTapeNnMethods(ev::ObjectBuilder& b);
 void registerDiffTapeOpsMethods(ev::ObjectBuilder& b);
 void registerDiffTapeAdvancedMethods(ev::ObjectBuilder& b);
+void registerDiffTapeRasterMethods(ev::ObjectBuilder& b);
+void registerDiffTapePathTraceMethods(ev::ObjectBuilder& b);
 
 } // namespace bro::bronze_host::diff_tape_detail
