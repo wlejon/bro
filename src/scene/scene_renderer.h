@@ -141,6 +141,9 @@ public:
     /// GPU milliseconds of the newest finished render, waiting for nothing
     /// and taking nothing from takeGpuMs; -1 before any.
     double latestGpuMs();
+    /// Whether a render finished lately had more blended surface than there
+    /// was room for, so that it has holes; the next has the room.
+    bool blendedOverflowed() const;
     /// Every scene renderer's renders from now on time their passes
     /// (perf.gpuPasses(); nothing is stamped before the first call).
     static void timeGpuPasses();
@@ -148,9 +151,9 @@ public:
     /// The settle state: what the scene still has to stream or converge for
     /// the current view, one reason a kind of work (empty once settled).
     /// The pipelines still building (or whose draws the newest frame
-    /// skipped), the world service's queue (where what it left is over a
-    /// pixel off) and the exposure's distance from its meter, as of the
-    /// newest frame rendered.
+    /// skipped), room for its blended surfaces, the world service's queue
+    /// (where what it left is over a pixel off) and the exposure's distance
+    /// from its meter, as of the newest frame rendered.
     void pendingWork(std::vector<std::string>& out) const;
     /// What the page still produces for this scene, by kind (a field it
     /// streams over frames, say): pendingWork adds "kind: count" while count

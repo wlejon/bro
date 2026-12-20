@@ -327,6 +327,8 @@ double SceneRenderer::latestGpuMs() {
     return vkBridge_ ? vkBridge_->latestGpuMs() : -1.0;
 }
 
+bool SceneRenderer::blendedOverflowed() const { return vkBridge_ && vkBridge_->layersOverflowed(); }
+
 void SceneRenderer::timeGpuPasses() { vk::SceneGpuTimer::timePasses(); }
 
 void SceneRenderer::countDraws() { vk::SceneDrawStats::enable(); }
@@ -345,6 +347,7 @@ void SceneRenderer::pendingWork(std::vector<std::string>& out) const {
     // frame that waits for nothing ends it.)
     else if (cullStats_.pipelineSkips > 0)
         out.push_back("pipelines: " + std::to_string(cullStats_.pipelineSkips) + " draws skipped last frame");
+    if (blendedOverflowed()) out.push_back("blended surfaces: more than there was room for");
     const CullStats& s = cullStats_;
     // (The world service and the shadow pages run under budgets that may
     // leave work queued for good; their queues count only where what waits

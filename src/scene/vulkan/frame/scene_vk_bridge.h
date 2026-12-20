@@ -127,6 +127,8 @@ public:
     double takeGpuMs(bool wait = true) { return timer_.takeMs(wait); }
     /// GPU milliseconds of the newest finished render (SceneGpuTimer::latestMs).
     double latestGpuMs() { return timer_.latestMs(); }
+    /// SceneLayers::overflowed, of the renders finished.
+    bool layersOverflowed() const { return layers_.overflowed(); }
     /// The last timed render's passes (SceneGpuTimer::lastPasses).
     bool gpuPasses(SceneGpuTimer::Passes& passes, SceneGpuTimer::Passes& compute, bool& computed) {
         return timer_.lastPasses(passes, compute, computed);

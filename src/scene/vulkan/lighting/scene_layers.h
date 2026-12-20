@@ -69,6 +69,9 @@ public:
     /// Records the pool holds, and the most any of the last uses asked for.
     uint32_t capacity() const { return capacity_; }
     uint32_t mostTaken() const;
+    /// Whether one of them dropped records that the next, its pool larger,
+    /// will hold.
+    bool overflowed() const;
 
 private:
     static constexpr uint32_t kRecordWords = 13;   // layers::RECORD_WORDS

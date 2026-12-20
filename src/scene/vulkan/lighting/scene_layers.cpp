@@ -20,6 +20,10 @@ namespace {
 // this), and the most it grows to, in records a pixel.
 constexpr uint32_t kMinRecords = 1u << 16;
 constexpr uint32_t kMaxRecordsPerPixel = 8;
+uint32_t mostRecords(uint32_t width, uint32_t height) {
+    const uint64_t pixels = static_cast<uint64_t>(width) * height;
+    return std::max(kMinRecords, static_cast<uint32_t>(std::min<uint64_t>(pixels * kMaxRecordsPerPixel, 1u << 26)));
+}
 }  // namespace
 
 void SceneLayers::prefetch() {
@@ -80,6 +84,10 @@ uint32_t SceneLayers::mostTaken() const {
     return *std::max_element(n, n + kUses);
 }
 
+bool SceneLayers::overflowed() const {
+    return capacity_ > 0 && mostTaken() > capacity_ && capacity_ < mostRecords(width_, height_);
+}
+
 bool SceneLayers::ensure(uint32_t width, uint32_t height, uint32_t records) {
     const uint64_t pixels = static_cast<uint64_t>(width) * height;
     width_ = width;
@@ -114,12 +122,12 @@ bool SceneLayers::ensure(uint32_t width, uint32_t height, uint32_t records) {
 bool SceneLayers::begin(VkCommandBuffer cmd, uint32_t width, uint32_t height) {
     if (!layout_ || width == 0 || height == 0) return false;
     const uint64_t pixels = static_cast<uint64_t>(width) * height;
-    const auto most = static_cast<uint32_t>(std::min<uint64_t>(pixels * kMaxRecordsPerPixel, 1u << 26));
+    const uint32_t most = mostRecords(width, height);
     uint32_t want = std::max(capacity_, std::max(kMinRecords, static_cast<uint32_t>(pixels / 4)));
     // Grown past what an earlier use took (its overflow dropped records).
     const uint32_t taken = mostTaken();
     while (want < taken && want < most) want *= 2;
-    want = std::min(want, std::max(most, kMinRecords));
+    want = std::min(want, most);
     if (!ensure(width, height, want)) return false;
 
     // (Whatever read the lists last is done with them.)
