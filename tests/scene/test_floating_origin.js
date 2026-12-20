@@ -110,6 +110,8 @@ if (!scene) {
     assert(st0.shadowMoving.length === 0, `anchored casters settle as static (moving=${st0.shadowMoving.length})`);
     assert(st0.shadowPagesDrawn === 0, `shadow pages finish drawing (drawn=${st0.shadowPagesDrawn})`);
 
+    // (The bounce light gathers over frames, which perf.settle does not report: its own run of them.)
+    for (let i = 0; i < 120; i++) { advanceTime(16); flush(); }
     const imgBefore = scene.captureFrame();
 
     // Shift cameraOrigin while keeping the SAME absolute eye & target in world space!

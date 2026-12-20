@@ -18,7 +18,7 @@ if (!scene) {
     scene.setToneMap({ mode: 'linear', gamma: 1.0 });
     scene.setCamera({ fov: 55, near: 0.1, far: 300, position: [6, 3, 9], target: [0, 1.5, 0], up: [0, 1, 0] });
     const sun = scene.createLight({ type: 'directional', direction: [-0.8, -0.5, -0.3], intensity: 3, castShadow: true });
-    scene.setAmbient({ intensity: 0.15 });
+    scene.setAmbient({ color: [0.03, 0.03, 0.03] });
     scene.createMesh({ mesh: 'box', color: [0.8, 0.8, 0.8, 1], scale: [30, 0.1, 30], y: -0.05 });
     scene.createMesh({ mesh: 'box', color: [0.85, 0.1, 0.08, 1], scale: [0.2, 4, 6], x: -3, y: 2 });
     scene.createMesh({ mesh: 'box', color: [0.9, 0.9, 0.9, 1], scale: [6, 4, 0.2], y: 2, z: -3 });
@@ -56,6 +56,24 @@ if (!scene) {
     assert(grey > 2000, `the scene shows grey surfaces (${grey} px)`);
     assert(reddened > grey * 0.05, `the red wall's light reddens the grey surfaces near it (${reddened} of ${grey} px)`);
     assert(nonFinite === 0, `no pixel turns black or white with the bounce (${nonFinite} px)`);
+
+    // Lit in lux and exposed for it, the same scene is the same picture: what a
+    // surface sends is not held to what is bright in display units.
+    const LUX = 20000;
+    sun.intensity = 3 * LUX;
+    scene.setAmbient({ color: [0.03 * LUX, 0.03 * LUX, 0.03 * LUX] });
+    scene.setExposure({ mode: 'fixed', ev: Math.log2(LUX / 1.2) });
+    settle();
+    const lux = scene.captureFrame();
+    let off_by = 0;
+    for (let i = 0; i < on.data.length; i++) off_by += Math.abs(on.data[i] - lux.data[i]);
+    off_by /= on.data.length * 0.75;
+    console.log(`in lux, off by ${off_by.toFixed(2)} of 255 on average`);
+    assert(off_by < 1.5, `the bounce is the same in lux as in display units (off by ${off_by.toFixed(2)})`);
+    sun.intensity = 3;
+    scene.setAmbient({ color: [0.03, 0.03, 0.03] });
+    scene.setExposure({ mode: 'fixed', ev: Math.log2(1 / 1.2) });
+    settle();
 
     // Settled, a still view holds still: the voxels keep running means and
     // the probes cast the same rays every update, so nothing shimmers.

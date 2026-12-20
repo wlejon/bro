@@ -493,7 +493,9 @@ pub fn cache_read<BCache>(cache: BCache, pos: vec3<f32>, n: vec3<f32>, anchor: C
     return none;
 }
 
-// `rad`: what one ray met's light (none for the sky); `sky`: whether it met the sky.
+// `rad`: what one ray met's light (none for the sky), white as 1 (the sums are
+// whole numbers; rt_gi_cache_resolve keeps it in the scene's units again);
+// `sky`: whether it met the sky.
 pub fn cache_accumulate<BCache>(cache: BCache, pos: vec3<f32>, n: vec3<f32>, rad: vec3<f32>, sky: bool,
                                 anchor: CacheAnchor) {
     let key = make_cache_key(pos, n, anchor);

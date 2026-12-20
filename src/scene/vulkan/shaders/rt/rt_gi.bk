@@ -18,7 +18,7 @@ struct RtGiParams {
     eye_cell: vec4<i32>,     // xyz = floor(absEye / 0.25), w = frame_index
     eye_frac: vec4<f32>,     // xyz = frac offset, w = catch_up (1 on sun/sky jump)
     dims: vec4<f32>,         // x = full_w, y = full_h, z = half_w, w = half_h
-    extra: vec4<f32>,        // x = bounce_intensity, y = max_ray_dist, z = bounce_levels, w = gi_frame_seed
+    extra: vec4<f32>,        // x = how bright white is in the scene's units (SceneRenderer::whiteLevel), y = max_ray_dist, z = bounce_levels, w = gi_frame_seed
 }
 
 // Set 2: PassRtGi bindings
@@ -108,7 +108,7 @@ fn shade_secondary_hit(h: rt_common::RtHit, anchor: rt_common::CacheAnchor) -> v
     } else if !lighting::atmosphere_on() && lighting::lighting.ibl_params.x <= 0.5 {
         rad += h.albedo * max(lighting::lighting.ambient_color.xyz, vec3<f32>(0.0)) * (1.0 - h.metallic);
     }
-    return min(rad, vec3<f32>(32.0));
+    return min(rad, vec3<f32>(min(32.0 * gi_params.extra.x, scene::HDR_MAX)));
 }
 
 @kernel @workgroup_size(8, 8, 1)
@@ -176,7 +176,7 @@ fn rt_gi_trace() {
     }
 
     // Feed world-space spatial-hash radiance cache at this surface (lock-free atomic_add).
-    rt_common::cache_accumulate(rt_cache, pos, n, sample_rad, sky_hit > 0.5, anchor);
+    rt_common::cache_accumulate(rt_cache, pos, n, sample_rad / gi_params.extra.x, sky_hit > 0.5, anchor);
 
     // Blend current stochastic sample progressively with converged world-space cache for low variance.
     // The cache is read from a point up to half a cell off in the surface's
@@ -225,7 +225,8 @@ fn rt_gi_cache_resolve() {
     }
 
     if n_new > 0u {
-        let inv = 1.0 / (rt_common::RT_CACHE_SCALE * (n_new as f32));
+        let white = gi_params.extra.x;
+        let inv = white / (rt_common::RT_CACHE_SCALE * (n_new as f32));
         let new_rad = vec3<f32>(
             (rt_cache[base + 1] as f32) * inv,
             (rt_cache[base + 2] as f32) * inv,
@@ -234,7 +235,7 @@ fn rt_gi_cache_resolve() {
         // Luminance-jump clamp: if direct radiance changes drastically, drop stale M immediately.
         let lum_old = old_rad.x * 0.2126 + old_rad.y * 0.7152 + old_rad.z * 0.0722;
         let lum_new = new_rad.x * 0.2126 + new_rad.y * 0.7152 + new_rad.z * 0.0722;
-        let ratio = (lum_new + 0.005) / (lum_old + 0.005);
+        let ratio = (lum_new + 0.005 * white) / (lum_old + 0.005 * white);
         if ratio > 3.0 || ratio < 0.33 {
             old_m = min(old_m, 1.5);
         }

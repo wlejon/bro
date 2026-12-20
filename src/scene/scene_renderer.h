@@ -296,6 +296,16 @@ public:
     /// frame's luminance with eye adaptation.
     void setExposure(const ExposureSettings& e) { exposure_ = e; }
     const ExposureSettings& exposureSettings() const { return exposure_; }
+    /// How bright white is, in the scene's own units: 1 in one authored in
+    /// display units, thousands in one lit in lux. What is kept in bounds as
+    /// "so many times white" is measured by it. Metered: as of the newest
+    /// frame the GPU finished. Never under 1.
+    float whiteLevel() const {
+        const float scale = exposure_.mode == ExposureSettings::Mode::Fixed
+                                ? exposure::scaleForEv(static_cast<double>(exposure_.ev100) - exposure_.compensation)
+                                : cullStats_.exposureScale;
+        return std::max(1.0f, 1.0f / std::max(scale, 1e-9f));
+    }
     /// Scene time passed (the scene's tick): the eye adapts over it.
     void advanceExposureTime(float dt) { pendingExposureDt_ += std::max(dt, 0.0f); }
     /// The scene time this render adapts over: what passed since the last render.

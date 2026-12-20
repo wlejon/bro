@@ -30,6 +30,7 @@ struct alignas(16) RtReflParamsGpu {
     int32_t eyeCell[4] = {};
     float eyeFrac[4] = {};
     float dims[4] = {};
+    float light[4] = {};
 };
 
 void computeBarrier(VkCommandBuffer cmd, VkPipelineStageFlags dstStage) {
@@ -212,6 +213,7 @@ void PassRtReflections::record(SceneFrame& frame) {
     u.dims[1] = static_cast<float>(h);
     u.dims[2] = std::max(frame.renderer.ssrMaxDistance(), 120.0f);
     u.dims[3] = frame.renderer.ssrIntensity();
+    u.light[0] = frame.renderer.whiteLevel();
 
     const VkDescriptorBufferInfo ubo = device_->frameUniform(&u, sizeof(u));
     VkDescriptorSet set2 = device_->frameSet(setLayout_);

@@ -257,7 +257,7 @@ void PassRtGi::record(SceneFrame& frame) {
     u.dims[1] = static_cast<float>(fh);
     u.dims[2] = static_cast<float>(hw);
     u.dims[3] = static_cast<float>(hh);
-    u.extra[0] = std::max(frame.renderer.bounceIntensity(), 1.0f);
+    u.extra[0] = frame.renderer.whiteLevel();
     u.extra[1] = 80.0f;
     u.extra[2] = static_cast<float>(SceneBounce::kLevels);
     u.extra[3] = static_cast<float>(seedFrame & 255u);
