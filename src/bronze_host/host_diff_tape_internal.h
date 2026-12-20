@@ -30,6 +30,8 @@
 #include <unordered_map>
 #include <vector>
 
+namespace bro::dom { class Element; }
+
 namespace bro::bronze_host::diff_tape_detail {
 
 namespace ev = bronze::embed;
@@ -188,6 +190,13 @@ struct DynamicsPropBinding {
     brotensor::Tensor* paramTensor = nullptr;
 };
 
+struct DomPropBinding {
+    const bro::dom::Element* el = nullptr;
+    std::string kebabProp;
+    ev::Persistent paramJs;
+    brotensor::Tensor* paramTensor = nullptr;
+};
+
 struct DiffTapeState {
     std::vector<ParamEntry> params;
     std::unordered_map<const brotensor::Tensor*, int> paramIndexByPtr;
@@ -202,6 +211,7 @@ struct DiffTapeState {
     std::vector<LiveBinding> liveBindings;
     std::vector<ScenePropBinding> sceneBindings;
     std::vector<DynamicsPropBinding> dynamicsBindings;
+    std::vector<DomPropBinding> domBindings;
 
     std::vector<ev::Persistent> arena;
     size_t arenaCursor = 0;
@@ -298,6 +308,7 @@ void registerDiffTapeCriticMethods(ev::ObjectBuilder& b);
 void registerDiffTapeVectorLayoutMethods(ev::ObjectBuilder& b);
 void registerDiffTapeSceneMethods(ev::ObjectBuilder& b);
 void registerDiffTapeDynamicsMethods(ev::ObjectBuilder& b);
+void registerDiffTapeDomMethods(ev::ObjectBuilder& b);
 Value js_eyeFitGradBridge(Value self, std::span<const Value> args);
 
 } // namespace bro::bronze_host::diff_tape_detail

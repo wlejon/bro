@@ -8,7 +8,8 @@
 
 const T = bro.tensor;
 T.init();
-const dev = (T.deviceName && T.deviceName().indexOf('vulkan') === 0) ? 'vulkan' : 'cpu';
+const initDev = T.defaultDevice ? T.defaultDevice() : 'cpu';
+const dev = (initDev && initDev.indexOf('vulkan') === 0) ? 'vulkan' : 'cpu';
 T.setDefaultDevice(dev);
 
 function makeT(arr, rows, cols) {
@@ -157,6 +158,62 @@ function checkGradFd(name, initArr, rows, cols, mask, buildLoss, tol = 2e-2, eps
     assert(tuned.budgetSatisfied === true, `autoTune budget exceeded: ${tuned.costMs}ms`);
     assert(tuned.quality > 1.5, `autoTune quality too low: ${tuned.quality}`);
     console.log(`  [PASS] bro.prob.autoTune: knobs=[${tuned.knobs[0].toFixed(3)}, ${tuned.knobs[1].toFixed(3)}], quality=${tuned.quality.toFixed(3)}, cost=${tuned.costMs.toFixed(2)}ms <= 8.0ms`);
+}
+
+// 6. Live DOM Differentiable Flex + CSS Grid Layout (`tape.bindDomStyle` + `tape.solveDomLayout`)
+{
+    // 6a. Live DOM Flexbox optimization: mutates live DOM element inline styles in place!
+    const flexBox = document.createElement('div');
+    flexBox.style.display = 'flex';
+    flexBox.style.width = '400px';
+    flexBox.style.height = '100px';
+    flexBox.style.padding = '10px';
+    flexBox.style.gap = '10px';
+    const c0 = document.createElement('div');
+    c0.style.flexBasis = '60px'; c0.style.flexGrow = '1'; c0.style.height = '80px';
+    const c1 = document.createElement('div');
+    c1.style.flexBasis = '60px'; c1.style.flexGrow = '1'; c1.style.height = '80px';
+    flexBox.appendChild(c0); flexBox.appendChild(c1);
+    document.body.appendChild(flexBox);
+
+    const tgtBoxes = makeT([10, 10, 120, 80,  140, 10, 250, 80], 2, 4);
+    const tape = T.createTape();
+    tape.bindDomStyle(c0, ['flexGrow']);
+    tape.bindDomStyle(c1, ['flexGrow']);
+    const fit = tape.fitGrad((t) => {
+        const res = t.solveDomLayout(flexBox);
+        return t.mseLoss(res.boxes, tgtBoxes);
+    }, { steps: 60, lr: 0.12 });
+    assert(fit.finalLoss < fit.initialLoss * 0.02, `live DOM flex opt failed: ${fit.initialLoss} -> ${fit.finalLoss}`);
+    const g0 = parseFloat(c0.style.flexGrow), g1 = parseFloat(c1.style.flexGrow);
+    assert(g1 > g0 * 1.8, `live DOM inline styles not updated: grow0=${g0}, grow1=${g1}`);
+    console.log(`  [PASS] live DOM Flexbox opt: loss ${fit.initialLoss.toFixed(2)} -> ${fit.finalLoss.toFixed(4)}, live grow=[${g0.toFixed(2)}, ${g1.toFixed(2)}]`);
+
+    // 6b. Live DOM CSS Grid layout optimization (fr tracks + gap)!
+    const grid = document.createElement('div');
+    grid.style.display = 'grid';
+    grid.style.width = '320px';
+    grid.style.height = '100px';
+    grid.style.padding = '10px';
+    grid.style.gap = '20px';
+    grid.style.gridTemplateColumns = '1fr 1fr';
+    const gA = document.createElement('div'); gA.style.flexGrow = '1';
+    const gB = document.createElement('div'); gB.style.flexGrow = '1';
+    grid.appendChild(gA); grid.appendChild(gB);
+    document.body.appendChild(grid);
+
+    // Target: col0 = 70px, col1 = 210px (1:3 ratio), gap = 20px, padding = 10px
+    const tgtGrid = makeT([10, 10, 70, 80,  100, 10, 210, 80], 2, 4);
+    const gTape = T.createTape();
+    gTape.bindDomStyle(gA, ['flexGrow']);
+    gTape.bindDomStyle(gB, ['flexGrow']);
+    const gFit = gTape.fitGrad((t) => {
+        const res = t.solveDomLayout(grid);
+        assert(res.mode === 'grid', 'expected grid mode');
+        return t.mseLoss(res.boxes, tgtGrid);
+    }, { steps: 60, lr: 0.15 });
+    assert(gFit.finalLoss < gFit.initialLoss * 0.01, `live DOM grid opt failed: ${gFit.initialLoss} -> ${gFit.finalLoss}`);
+    console.log(`  [PASS] live DOM CSS Grid opt: loss ${gFit.initialLoss.toFixed(2)} -> ${gFit.finalLoss.toFixed(4)}`);
 }
 
 console.log('test_diff_layout_prob OK');
