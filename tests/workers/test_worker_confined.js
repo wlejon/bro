@@ -3,11 +3,15 @@
 // only under the app's folder. The same script in a plain Worker is the
 // control: there the probes do find these things.
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 
 const app = path.dirname(fs.realpathSync('index.html'));
-const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bro_confined_')));
+// Beside the app and not in the system's temporary folder, which on Windows may
+// be on another drive: an import is written relative to its script, and no
+// relative path leads from one drive to another.
+const beside = path.join(app, '..', 'tmp');
+fs.mkdirSync(beside, { recursive: true });
+const outside = fs.realpathSync(fs.mkdtempSync(path.join(beside, 'confined_')));
 const inside = fs.mkdtempSync(path.join(app, '.confined_'));
 for (const d of [outside, inside]) {
     fs.writeFileSync(path.join(d, 'box.obj'), 'v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n');
