@@ -26,13 +26,14 @@ SceneNode::~SceneNode() {
     }
 }
 
-void SceneNode::setPosition(float x, float y, float z) {
-    position_ = {x, y, z};
-    localDirty_ = true;
-    markDirty();
-}
+// A node put where it already is, as an app that writes every node's place each
+// frame does, has not moved: marked dirty it would be a caster that moves each
+// frame, out of the shadow cache, and all that hangs on its matrix worked out
+// anew.
+void SceneNode::setPosition(float x, float y, float z) { setPosition(Vec3{x, y, z}); }
 
 void SceneNode::setPosition(const Vec3& pos) {
+    if (pos.x == position_.x && pos.y == position_.y && pos.z == position_.z) return;
     position_ = pos;
     localDirty_ = true;
     markDirty();
@@ -156,8 +157,9 @@ void SceneNode::worldTransformD(const std::array<double, 3>& sceneOrigin,
 }
 
 void SceneNode::setRotation(const Quat& q) {
-    rotation_ = q;
     eulerValid_ = false;
+    if (q.x == rotation_.x && q.y == rotation_.y && q.z == rotation_.z && q.w == rotation_.w) return;
+    rotation_ = q;
     localDirty_ = true;
     markDirty();
 }
@@ -186,13 +188,10 @@ const Vec3& SceneNode::rotationEuler() const {
     return euler_;
 }
 
-void SceneNode::setScale(float sx, float sy, float sz) {
-    scale_ = {sx, sy, sz};
-    localDirty_ = true;
-    markDirty();
-}
+void SceneNode::setScale(float sx, float sy, float sz) { setScale(Vec3{sx, sy, sz}); }
 
 void SceneNode::setScale(const Vec3& s) {
+    if (s.x == scale_.x && s.y == scale_.y && s.z == scale_.z) return;
     scale_ = s;
     localDirty_ = true;
     markDirty();

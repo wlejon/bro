@@ -328,11 +328,12 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
     // while what the node is holds: the bake is in the node's own frame and
     // the TLAS instance moves it, so a node that only moved is not baked
     // again (its baked colour keeps the facing it was baked at).
-    const bool stillReuse = !geomChanged && node.hookStill() && !cs.mentions("camera") &&
-                            !cs.mentions("world_pos") && entry.bakedChangeGen == node.contentGeneration() &&
+    const bool stillHolds = !geomChanged && node.hookStill() && entry.bakedChangeGen == node.contentGeneration() &&
                             entry.bakedEditGen == node.editGeneration();
-    // A hook that leaves its vertices where they are, baked again only for
-    // its colour, shares a budget of vertices a frame with the others: a
+    const bool stillReuse = stillHolds && !cs.mentions("camera") && !cs.mentions("world_pos");
+    // A hook that leaves its vertices where they are (it writes no position,
+    // or the node says it holds still and nothing of it changed), baked again
+    // only for its colour, shares a budget of vertices a frame with the others: a
     // room's gathered meshes, hundreds of thousands of vertices, take turns,
     // their rays seeing a colour a few frames old (never more than 16), not
     // all of them baked every frame.
@@ -340,7 +341,7 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
         rebakeFrame_ = frameIndex;
         rebakeCredit_ = std::min<int64_t>(rebakeCredit_ + kRebakeVertsPerFrame, 4 * kRebakeVertsPerFrame);
     }
-    const bool colourOnly = !geomChanged && !cs.hasVertexPos;
+    const bool colourOnly = stillHolds || (!geomChanged && !cs.hasVertexPos);
     const bool waits = colourOnly && !stillReuse && rebakeCredit_ < static_cast<int64_t>(draw.vertexCount) &&
                        frameIndex - entry.bakedFrame < 16u;
     if (colourOnly && !stillReuse && !waits) rebakeCredit_ -= draw.vertexCount;
@@ -377,6 +378,22 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
 
     // Pack RtTri records from the hook-baked PackedVertex buffer
     queueTriBake(entry.bakedVerts.buffer, draw.indices, triCount, entry.triOffset, hp.bakesFragmentColor);
+
+    const auto baked = [&]() -> DynamicBlas* {
+        entry.lastUsedFrame = frameIndex;
+        entry.bakedFrame = frameIndex;
+        entry.bakedChangeGen = node.contentGeneration();
+        entry.bakedEditGen = node.editGeneration();
+        entry.bakedFragColor = hp.bakesFragmentColor;
+        entry.bakedHookCutout = hp.hasFragmentDiscard;
+        entry.bakedVoxelCarve = hp.usesVoxelCarve;
+        outFlags.bakedFragColor = hp.bakesFragmentColor;
+        outFlags.hookCutout = hp.hasFragmentDiscard;
+        outFlags.voxelCarve = hp.usesVoxelCarve;
+        return &entry;
+    };
+    // Its vertices are where its BLAS has them.
+    if (colourOnly) return baked();
 
     // Build or refit BLAS in-place
     const auto& rt = gpu.device.context().rt();
@@ -449,17 +466,7 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
     rt.cmdBuildAccelerationStructures(cmd, 1, &buildInfo, &pRange);
     barrierAsScratch(cmd);
 
-    entry.lastUsedFrame = frameIndex;
-    entry.bakedFrame = frameIndex;
-    entry.bakedChangeGen = node.contentGeneration();
-    entry.bakedEditGen = node.editGeneration();
-    entry.bakedFragColor = hp.bakesFragmentColor;
-    entry.bakedHookCutout = hp.hasFragmentDiscard;
-    entry.bakedVoxelCarve = hp.usesVoxelCarve;
-    outFlags.bakedFragColor = hp.bakesFragmentColor;
-    outFlags.hookCutout = hp.hasFragmentDiscard;
-    outFlags.voxelCarve = hp.usesVoxelCarve;
-    return &entry;
+    return baked();
 }
 
 }  // namespace bro::scene::vk
