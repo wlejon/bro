@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <set>
@@ -215,7 +217,34 @@ void noteBound(uint64_t handle, VkDeviceSize offset, VkDeviceSize size, const st
     }
 }
 
+void noteBuffer(VkDeviceAddress at, VkDeviceSize size, uint64_t handle, bool given) {
+    if (!trackAddresses()) return;
+    std::lock_guard<std::mutex> lock(gBoundMutex);
+    gBound.push_back({at, size, VK_OBJECT_TYPE_BUFFER, handle, {}, given, nowMs()});
+}
+
 namespace {
+// Every report so far, in a file; returns what to say of it.
+std::string writeBound() {
+    std::error_code ec;
+    const auto path = std::filesystem::temp_directory_path(ec) /
+                      ("bro-vk-addresses-" + std::to_string(static_cast<long long>(std::time(nullptr))) + "-" +
+                       std::to_string(reinterpret_cast<uintptr_t>(&gBound) >> 12 & 0xffff) + ".txt");
+    std::ofstream out(path);
+    if (ec || !out) return {};
+    std::lock_guard<std::mutex> lock(gBoundMutex);
+    const double now = nowMs();
+    char buf[200];
+    for (const Bound& b : gBound) {
+        std::snprintf(buf, sizeof buf, "%llu %llu %s %.1f ms ago, object type %d 0x%llx %s\n",
+                      static_cast<unsigned long long>(b.at), static_cast<unsigned long long>(b.size),
+                      b.given ? "given" : "taken back", now - b.ms, static_cast<int>(b.type),
+                      static_cast<unsigned long long>(b.handle), b.name.c_str());
+        out << buf;
+    }
+    return "; who held which address is in " + path.string();
+}
+
 // Who held `address`: the last reports that cover it, newest first, and the
 // nearest thing below and above it.
 std::string whoseAddress(VkDeviceAddress address) {
@@ -252,7 +281,7 @@ std::string deviceFault(VkDevice device) {
     // (Null where the extension is not enabled.)
     const auto get = reinterpret_cast<PFN_vkGetDeviceFaultInfoEXT>(
         vkGetDeviceProcAddr(device, "vkGetDeviceFaultInfoEXT"));
-    if (!get) return {};
+    if (!get) return trackAddresses() ? writeBound() : std::string();
     VkDeviceFaultCountsEXT counts{};
     counts.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT;
     if (get(device, &counts, nullptr) != VK_SUCCESS) return {};

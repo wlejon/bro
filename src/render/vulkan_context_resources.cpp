@@ -153,6 +153,10 @@ bool VulkanContext::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
         outMappedData = nullptr;
         return false;
     }
+#if defined(__APPLE__)
+    if (trackAddresses() && (usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT))
+        noteBuffer(bufferAddress(buffer), memRequirements.size, reinterpret_cast<uint64_t>(buffer), true);
+#endif
 
     return true;
 }
@@ -169,6 +173,9 @@ void VulkanContext::destroyBuffer(VkBuffer buffer, uint64_t allocId) {
     std::lock_guard<std::mutex> lock(resourceMutex_);
     if (buffer != VK_NULL_HANDLE) {
         descriptorCheckForgetBuffer(buffer);
+#if defined(__APPLE__)
+        if (trackAddresses()) noteBuffer(0, 0, reinterpret_cast<uint64_t>(buffer), false);
+#endif
         vkDestroyBuffer(device_, buffer, nullptr);
     }
     if (allocId != 0) {

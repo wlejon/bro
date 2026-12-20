@@ -46,6 +46,11 @@ bool trackAddresses();
 /// While addresses are tracked: what `handle`, just bound, is, and which part
 /// of its memory is its own (the driver reports the whole of the memory).
 void noteBound(uint64_t handle, VkDeviceSize offset, VkDeviceSize size, const std::string& what);
+/// The same of a buffer, noted by whoever binds and destroys it where the
+/// driver reports nothing (MoltenVK). There the address that faulted is in the
+/// system's report alone (bif0_fault in gpuEvent-*.ips), so when the device is
+/// lost every note is written to a file in the temporary folder, to look it up in.
+void noteBuffer(VkDeviceAddress at, VkDeviceSize size, uint64_t handle, bool given);
 
 /// What the driver says of why `device` was lost (VK_EXT_device_fault): its
 /// own words and the addresses that faulted, how each was touched, as ": ..."
