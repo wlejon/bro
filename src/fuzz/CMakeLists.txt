@@ -67,6 +67,16 @@ bro_add_fuzzer(bro_fuzz_bronze_search fuzz_bronze_search.cpp
     brosearch
 )
 
+bro_add_fuzzer(bro_fuzz_bronze_json_lower fuzz_bronze_json_lower.cpp
+    bronze_lower
+    bronze_il
+    bronze_parse
+    bronze_lex
+    bronze_json
+    bronze_regex
+    bronze_support
+)
+
 bro_add_fuzzer(bro_fuzz_audio_video fuzz_audio_video.cpp
     broaudio
     bro_video

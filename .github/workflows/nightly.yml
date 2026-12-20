@@ -644,6 +644,7 @@ jobs:
             bro_fuzz_brolink_wire \
             bro_fuzz_webgl_tile \
             bro_fuzz_bronze_search \
+            bro_fuzz_bronze_json_lower \
             bro_fuzz_audio_video \
             bro_fuzz_table_box3d
 
@@ -682,6 +683,7 @@ jobs:
           fuzz bro_fuzz_brolink_wire 5000
           fuzz bro_fuzz_webgl_tile 2000
           fuzz bro_fuzz_bronze_search 2000
+          fuzz bro_fuzz_bronze_json_lower 2000
           fuzz bro_fuzz_audio_video 2000
           fuzz bro_fuzz_table_box3d 2000
 
