@@ -10,9 +10,26 @@ canvas.setAttribute('height', String(S));
 document.body.appendChild(canvas);
 flush();
 
+// They are drawn so with 64-bit atomics in buffers (Metal, through MoltenVK,
+// has none): without, the node stays a blended cloud.
+const atomics64 = () => {
+    try {
+        bro.kernel.compile(`
+            @kernel @grid(1)
+            fn k_most(g: grid<1>, words: rw_store<u64, 1>) { words.atomic_max(0, 1u64); }
+        `).kernel('k_most').dispatch(1, bro.kernel.createBuffer(8));
+        return true;
+    } catch (e) {
+        if (!/atomic/i.test(e.message)) throw e;
+        return false;
+    }
+};
+
 const scene = canvas.getContext('scene');
 if (!scene) {
     missingGpuContext('scene');
+} else if (!atomics64()) {
+    skipTest('test_opaque_splat: no 64-bit buffer atomics');
 } else {
     scene.setToneMap({ mode: 'linear', gamma: 1.0 });
     scene.createLight({ type: 'directional', direction: [-0.5, -1, -0.6], intensity: 2, castsShadow: false });

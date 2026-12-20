@@ -271,7 +271,9 @@ if (!scene) {
     }
 
     // Many faint splats add up: 400 at one point, each of a tenth of a
-    // percent, cover a third of the pixel there.
+    // percent, cover a third of the pixel there. (Less a little on a GPU that
+    // rounds each blend into the half-float target down, as Apple's do: half
+    // a unit of 2^-12 a layer past a quarter, 0.04 in all at the most.)
     {
         const M = 400;
         const faint = scene.createGaussianSplat({ cloud: {
@@ -283,7 +285,8 @@ if (!scene) {
             shDegree: 0,
         } });
         const a = patchMaxAlpha(scene.captureFrame(), 64, 64, 1) / 255;
-        assert(Math.abs(a - (1 - Math.pow(0.999, M))) < 0.03, `faint splats add up (${a.toFixed(3)})`);
+        const off = a - (1 - Math.pow(0.999, M));
+        assert(off < 0.03 && off > -0.04, `faint splats add up (${a.toFixed(3)})`);
         faint.destroy();
     }
 

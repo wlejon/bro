@@ -211,7 +211,8 @@ if (!scn) {
         assert(st.meshDrawn === 1 && st.meshCulled === 1,
             `forward pass culls the off-screen caster (${st.meshDrawn}/${st.meshCulled})`);
         assert(st.shadowDrawn >= 1, `shadow pass keeps the off-screen caster (${st.shadowDrawn})`);
-        scn.captureFrame();
+        // (However many frames its finer pages take to come.)
+        assert(perf.settle() !== false, 'the shadow settles');
         const withCull = scn.captureFrame();
 
         scn.setFrustumCulling(false);

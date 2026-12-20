@@ -375,7 +375,9 @@ pub fn splat_tile_order(
     for (var i: i32 = 0; i < n; i += 1) { tile_splats[base + i] = sort_idx[tile_splats[base + i]]; }
 }
 
-@kernel @grid(1)
+// (Groups of 256: of 64, a picture of 2048 x 2048 is one more than the 65535
+// groups a dispatch may be.)
+@kernel @grid(1) @workgroup_size(256, 1, 1)
 pub fn splat_raster_fwd(
     g: grid<1>,
     proj: read_store<f32, 1>,
@@ -443,7 +445,7 @@ pub fn splat_raster_fwd(
     out_T[pix] = T;
 }
 
-@kernel @grid(1)
+@kernel @grid(1) @workgroup_size(256, 1, 1)
 pub fn splat_raster_bwd(
     g: grid<1>,
     proj: read_store<f32, 1>,
