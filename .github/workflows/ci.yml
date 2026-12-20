@@ -382,6 +382,15 @@ jobs:
             fi
           done
           ./build/bro-headless.exe --no-gpu tests/test_app -e "assert(document.body !== null); console.log('win-no-gpu-ok');"
+          # How a thread ends is the system's own (on Windows its destructors
+          # run under the loader lock), so the Workers run here too. The last
+          # one twice: the second run ends them while the functions the first
+          # used are compiled ahead.
+          for t in test_blob_worker test_worker_frees_buffers test_worker_confined \
+                   test_worker_unreferenced test_worker_ends_at_once test_worker_ends_at_once; do
+            echo "=== workers/$t ==="
+            timeout -k 10 180 ./build/bro-headless.exe --no-gpu --grant files,net,spawn tests/test_app "tests/workers/$t.js"
+          done
 
       # Saved whatever the tests' outcome: a failed run's compiles are as good.
       - name: Save the shader caches
