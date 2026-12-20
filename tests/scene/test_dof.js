@@ -107,6 +107,30 @@ if (!scene) {
     assert(maxDelta === 0,
         `DoF off is pixel-identical to never-enabled (maxDelta=${maxDelta})`);
 
+    // A bright tile in focus before something soft: its light stays its own.
+    // And a thin bright line far off blurs into one soft band, not into a row
+    // of copies of itself.
+    scene.setCamera({
+        fov: 60, near: 0.1, far: 200,
+        position: [300, 0, 10], target: [300, 0, 0], up: [0, 1, 0],
+    });
+    scene.createMesh({ mesh: Mesh.box(80, 60, 0.05), color: [0, 0.2, 0, 1], emissive: 1, x: 300, z: -41 });
+    scene.createMesh({ mesh: Mesh.box(1.5, 1.5, 0.05), color: [1, 0, 0, 1], emissive: 40, x: 297 });
+    scene.createMesh({ mesh: Mesh.box(0.3, 30, 0.05), color: [0, 0, 1, 1], emissive: 12, x: 312, z: -40 });
+    scene.setDepthOfField({ enabled: true, focusDistance: 10, focusRange: 5, maxBlur: 7 });
+    const img = scene.captureFrame();
+    const row = (c) => Array.from({ length: 200 }, (_, x) => img.data[(100 * 200 + x) * 4 + c]);
+    const red = row(0), edge = red.lastIndexOf(Math.max(...red));
+    assert(red[10 + edge - 10] > 200 && red[edge + 2] < 12,
+        `a bright tile in focus leaves no fringe on what is blurred behind it (${red.slice(edge - 1, edge + 8)})`);
+    const blue = row(2), top = blue.indexOf(Math.max(...blue));
+    let turns = 0;
+    for (let x = top - 12; x < top + 12; x++) {
+        const rise = blue[x + 1] - blue[x];
+        if ((x < top ? -rise : rise) > 6) turns++;
+    }
+    assert(blue[top] > 20 && turns === 0, `a thin line blurs into one band (${blue.slice(top - 12, top + 13)})`);
+
     flush();
 }
 

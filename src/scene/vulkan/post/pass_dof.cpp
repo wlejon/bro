@@ -41,9 +41,9 @@ bool PassDoF::setup(SceneGpu& gpu) {
             fullscreen::pipeline(dev, stage.layout, vs, fs, SceneTargets::kHdrFormat, label, "postfx_vert", entry);
         SceneVkShaderModule::destroy(dev, fs);
     };
-    make(halve_, 2, 5 * sizeof(float), "dof_half_frag", "dof half");
+    make(halve_, 2, 6 * sizeof(float), "dof_half_frag", "dof half");
     make(gather_, 1, 4 * sizeof(float), "dof_gather_frag", "dof gather");
-    make(composite_, 3, 5 * sizeof(float), "dof_frag", "dof");
+    make(composite_, 3, 6 * sizeof(float), "dof_frag", "dof");
     SceneVkShaderModule::destroy(dev, vs);
     return halve_.pipeline && gather_.pipeline && composite_.pipeline;
 }
@@ -90,8 +90,11 @@ void PassDoF::record(SceneFrame& frame) {
     VkCommandBuffer cmd = frame.cmd;
     SceneTargets& t = frame.gpu.targets;
     SceneVkImage& hdr = *frame.hdrResult;
-    const float focus[5] = {frame.renderer.depthOfFieldFocusDistance(), frame.renderer.depthOfFieldFocusRange(),
-                            frame.view.nearZ, frame.view.farZ, frame.view.perspective ? 1.0f : 0.0f};
+    // (As wide on the output, however small the render is.)
+    const float scale = static_cast<float>(t.width()) / static_cast<float>(std::max(1u, t.outputWidth()));
+    const float radius = std::max(1.0f, kDiscRadius * scale * frame.renderer.depthOfFieldMaxBlur());
+    const float focus[6] = {frame.renderer.depthOfFieldFocusDistance(), frame.renderer.depthOfFieldFocusRange(),
+                            frame.view.nearZ, frame.view.farZ, frame.view.perspective ? 1.0f : 0.0f, radius};
 
     // hdr, and how far out of focus it is -> half_.
     {
@@ -107,10 +110,8 @@ void PassDoF::record(SceneFrame& frame) {
 
     // The lens's disc -> blur_.
     {
-        // (As wide on the output, however small the render is.)
-        const float scale = static_cast<float>(t.width()) / static_cast<float>(std::max(1u, t.outputWidth()));
-        const float reach[4] = {1.0f / static_cast<float>(half_.width), 1.0f / static_cast<float>(half_.height),
-                                std::max(1.0f, kDiscRadius * scale * frame.renderer.depthOfFieldMaxBlur()), 0.0f};
+        const float reach[4] = {1.0f / static_cast<float>(half_.width), 1.0f / static_cast<float>(half_.height), radius,
+                                0.0f};
         VkDescriptorSet set = device_->frameSet(gather_.set);
         SceneVkDescriptorWriter writer;
         writer.writeImage(0, half_.view, sampler_);

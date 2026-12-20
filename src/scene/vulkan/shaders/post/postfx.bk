@@ -42,6 +42,7 @@ struct DofPush {
     near_z: f32,
     far_z: f32,
     perspective: f32,
+    radius: f32,        // the largest disc's, in half-resolution pixels
 }
 
 struct SsaoUBO {
@@ -518,14 +519,26 @@ fn dof_coc(d: f32, u: DofPush) -> f32 {
     let radius = reach.z;
     let own_far = max(own.w, 0.0) * radius;
     let own_size = max(abs(own.w) * radius, 0.75);
-    var sum: vec4<f32> = vec4<f32>(own.xyz, 1.0) / (own_size * own_size);
+    // (A sharp pixel is kept as it is by dof_frag. Here it holds what is
+    // blurred behind it, or the mean over a block at its edge takes it in: a
+    // bright wing had a ragged fringe of itself on the soft grass behind.)
+    let sharp = 1.0 - smoothstep(0.0, 0.1, abs(own.w));
+    var sum: vec4<f32> = vec4<f32>(own.xyz, 1.0) * (max(1.0 - sharp, 1e-4) / (own_size * own_size));
     var near: f32 = own.w < 0.0 ? 1.0 / (own_size * own_size) : 0.0;
+    // Sixty-four ways to lay the taps, a pixel of each block of 8 x 8 its own,
+    // and dof_frag means over a block: laid alike for all, a blade of grass far
+    // off came out as a row of thin copies of itself.
+    let px = vec2<i32>(in_uv / reach.xy);
+    let mx = px.x ^ px.y;
+    let lay = ((mx & 1) * 32 + (px.y & 1) * 16 + ((mx >> 1) & 1) * 8 + ((px.y >> 1) & 1) * 4 + ((mx >> 2) & 1) * 2 + ((px.y >> 2) & 1)) as f32;
     let taps = 72;
     for (var i: i32 = 0; i < taps; i += 1) {
-        let r = sqrt((i as f32 + 0.5) / taps as f32) * radius;
-        let a = i as f32 * 2.39996323;
-        let t = u_half.sample(in_uv + reach.xy * r * vec2<f32>(cos(a), sin(a)));
-        let size = t.w < 0.0 ? -t.w * radius : min(t.w * radius, max(own_far, own.w < 0.0 ? t.w * radius : 0.0));
+        let r = sqrt((i as f32 + (lay + 0.5) / 64.0) / taps as f32) * radius;
+        let a = i as f32 * 2.39996323 + fract(lay * 0.61803399) * 6.2831853;
+        // (One pixel, whole: between two is the colour of the sharp one with
+        // half the blur of the other.)
+        let t = u_half.sample((floor(in_uv / reach.xy + r * vec2<f32>(cos(a), sin(a))) + 0.5) * reach.xy);
+        let size = t.w < 0.0 ? -t.w * radius : min(t.w * radius, max(own_far, own.w < 0.0 ? t.w * radius : sharp * t.w * radius));
         // (A tap stands for its share of the disc's area.)
         let w = smoothstep(r - 1.5, r + 1.5, size) * step(0.75, size) * radius * radius / (taps as f32 * max(size * size, 0.5625));
         sum += vec4<f32>(t.xyz, 1.0) * w;
@@ -542,12 +555,16 @@ fn dof_coc(d: f32, u: DofPush) -> f32 {
     u: DofPush
 ) {
     let sharp = u_sharp.sample(in_uv);
-    // (Four taps a pixel apart smooth what the disc's taps left.)
-    let sz = u_blur.size(0);
-    let q = vec2<f32>(0.75 / max(sz.x as f32, 1.0), 0.75 / max(sz.y as f32, 1.0));
-    let blur = 0.25 * (u_blur.sample(in_uv + q) + u_blur.sample(in_uv - q) +
-                       u_blur.sample(in_uv + vec2<f32>(q.x, -q.y)) + u_blur.sample(in_uv + vec2<f32>(-q.x, q.y)));
     let coc = dof_coc(u_depth_tex.sample(in_uv).x, u);
+    // Sixteen taps, each between four pixels: the mean over the 8 x 8 whose taps
+    // are laid apart. Over less of it where the disc is small, which it would blur.
+    let sz = u_blur.size(0);
+    let s = clamp(u.radius * max(abs(coc), u_blur.sample(in_uv).w) / 9.0, 0.3, 1.0);
+    let q = vec2<f32>(s / max(sz.x as f32, 1.0), s / max(sz.y as f32, 1.0));
+    var blur = vec4<f32>(0.0);
+    for (var i: i32 = 0; i < 16; i += 1) {
+        blur += u_blur.sample(in_uv + q * vec2<f32>(2.0 * (i & 3) as f32 - 3.0, 2.0 * (i >> 2) as f32 - 3.0)) * 0.0625;
+    }
     let blurred = max(smoothstep(0.0, 0.2, abs(coc)), blur.w);
     set_frag_output(0, vec4<f32>(mix(sharp.xyz, blur.xyz, blurred), sharp.w));
 }
