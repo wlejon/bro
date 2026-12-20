@@ -789,6 +789,7 @@ void WorkerInstance::threadFunc() {
         t_loopWake->wake = nullptr;
     }
     setWorkerServerControl(nullptr);
+    bronze::eval::endThreadPrograms();
     alive_.store(false, std::memory_order_release);
 }
 

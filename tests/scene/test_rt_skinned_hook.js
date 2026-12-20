@@ -11,8 +11,20 @@ document.body.appendChild(canvas);
 flush();
 
 const scene = canvas.getContext('scene');
+
+// `rayQuery` says a ray world is built, which the first frame with a mesh in it does.
+function hasRays() {
+    const seed = scene.createMesh({ mesh: Mesh.sphere(0.5, 8, 6) });
+    const ok = waitUntil(() => { advanceTime(16); flush(); return scene.rayQuery; });
+    seed.destroy();
+    return ok;
+}
+
 if (!scene) {
     missingGpuContext('scene');
+} else if (!hasRays()) {
+    // The CPU ray world (no ray queries on MoltenVK, off under BRO_RAY_QUERY=0) knows no hook.
+    skipTest('test_rt_skinned_hook: no hardware ray queries');
 } else {
     scene.setCamera({ fov: 55, near: 0.1, far: 80, position: [0, 2, 12], target: [0, 2, 0], up: [0, 1, 0] });
     scene.createLight({ type: 'directional', direction: [-0.3, -0.8, -0.4], color: [1, 1, 1], intensity: 2.5 });
@@ -36,8 +48,6 @@ if (!scene) {
     const hit = (d) => d > 7 && d < 8;
     const settle = (want) => waitUntil(() => { advanceTime(16); flush(); return want(); }, 20000);
 
-    advanceTime(16); flush();
-    if (!scene.rayQuery) { console.log('skipped: no hardware ray queries here (the CPU scene knows no hook)'); return; }
     assert(settle(() => hit(look([[0, 2]])[0])), 'without a hook, it is where its bone has it');
 
     // The hook takes it 3 m to the right, its upper half (as made) a metre further.
