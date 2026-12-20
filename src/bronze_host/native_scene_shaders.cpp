@@ -800,8 +800,10 @@ Value nodeSetVertexBuffer(Value self, std::span<const Value> args) {
         return ev::throwTypeError("setVertexBuffer: first argument must be a KernelBuffer or null");
     }
     std::optional<bromath::AABB3> bounds;
+    bool anew = false;
     if (args.size() > 1 && ev::isObject(args[1])) {
         Rooted bObj(args[1]);
+        anew = ev::toBool(ev::getProperty(bObj.get(), "anew"));
         Value inner = ev::getProperty(bObj.get(), "bounds");
         Rooted target(ev::isObject(inner) ? inner : bObj.get());
         std::vector<double> bmin, bmax;
@@ -817,7 +819,7 @@ Value nodeSetVertexBuffer(Value self, std::span<const Value> args) {
                  static_cast<float>(std::max(bmin[2], bmax[2]))}};
         }
     }
-    mn->setExternalVertexBuffer(std::move(buffer), bounds);
+    mn->setExternalVertexBuffer(std::move(buffer), bounds, anew);
     return self;
 }
 

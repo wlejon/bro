@@ -442,8 +442,9 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, MeshNode& node, MeshDraw& out) 
         out.vertexSet = boneSet(frame, *skinned);
         if (!out.skin || !out.vertexSet) return false;
     } else if (frame.temporal && out.kind == MeshKind::Static) {
-        out.vertexSet = movedSet(frame, node, out.dynamicVertices ? out.vertices : VK_NULL_HANDLE,
-                                 out.dynamicVertices ? out.vertexCount : 0u, vertexMoved);
+        const bool sameVertices = out.dynamicVertices && !node.externalVerticesAnew();
+        out.vertexSet = movedSet(frame, node, sameVertices ? out.vertices : VK_NULL_HANDLE,
+                                 sameVertices ? out.vertexCount : 0u, vertexMoved);
     }
 
     uint32_t flags = mesh_flags::vertexColor(node.vertexColorMode());

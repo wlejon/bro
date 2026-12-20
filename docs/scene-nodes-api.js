@@ -772,8 +772,16 @@ class SceneNode {
    * procedural deformations directly on the GPU. Pass `null` to revert to the
    * static `Mesh` vertex buffer.
    *
+   * Temporal antialiasing finds a vertex where the buffer had it last frame,
+   * by its index. Where a kernel makes the surface over again each frame (a
+   * liquid's skin polygonised from a field), vertex `i` is another place each
+   * time: pass `anew: true`, or its edges flicker. Its motion is then the
+   * node's, and what its `vertex` hook says: in the hook's second run
+   * (`v.before`, see `setShader`) give the place it was at, such as `v.pos`
+   * less a step the kernel wrote into the vertex's `uv` or `color`.
+   *
    * @param {KernelBuffer|null} buffer
-   * @param {{min?: Array<number>, max?: Array<number>, bounds?: {min: Array<number>, max: Array<number>}}} [bounds]
+   * @param {{min?: Array<number>, max?: Array<number>, bounds?: {min: Array<number>, max: Array<number>}, anew?: boolean}} [bounds]
    * @returns {SceneNode}
    */
   setVertexBuffer(buffer, bounds) {}

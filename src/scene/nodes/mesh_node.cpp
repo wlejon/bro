@@ -63,9 +63,10 @@ void MeshNode::setMesh(bromesh::MeshData&& mesh) {
 }
 
 void MeshNode::setExternalVertexBuffer(std::shared_ptr<render::ComputeBuffer> buffer,
-                                       std::optional<bromath::AABB3> bounds) {
+                                       std::optional<bromath::AABB3> bounds, bool anew) {
     externalVertices_ = std::move(buffer);
     externalBounds_ = externalVertices_ ? bounds : std::nullopt;
+    externalAnew_ = externalVertices_ && anew;
     bumpChangeGeneration();
 }
 

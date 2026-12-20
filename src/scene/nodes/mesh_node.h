@@ -82,8 +82,13 @@ public:
     /// ([pos.xyz, normal.xyz, uv.xy, color.rgba, tangent.xyzw], 16 floats/vertex)
     /// directly as the node's live vertex buffer (zero CPU readback / upload).
     /// Pass nullptr to revert to the static MeshData vertex buffer.
+    /// `anew`: the surface is made over again each frame (polygonised from a
+    /// field), so vertex i is not the one it was last frame: temporal
+    /// antialiasing then takes its motion from the node and its vertex hook
+    /// alone, not from the buffer as it was.
     void setExternalVertexBuffer(std::shared_ptr<render::ComputeBuffer> buffer,
-                                 std::optional<bromath::AABB3> bounds = std::nullopt);
+                                 std::optional<bromath::AABB3> bounds = std::nullopt, bool anew = false);
+    bool externalVerticesAnew() const { return externalAnew_; }
     const std::shared_ptr<render::ComputeBuffer>& externalVertexBuffer() const { return externalVertices_; }
 
     /// Lazily-built, cached BVH over the current mesh. Built on first call
@@ -818,6 +823,7 @@ private:
     ShadeMapProvider shadeMap_;
     std::shared_ptr<render::ComputeBuffer> externalVertices_;
     std::optional<bromath::AABB3> externalBounds_;
+    bool externalAnew_ = false;
 };
 
 } // namespace bro::scene
