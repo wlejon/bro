@@ -773,6 +773,7 @@ void decorateDiffTapeClass(ev::ObjectBuilder& b) {
     registerDiffTapePathTraceMethods(b);
     registerDiffTapePhysicsMethods(b);
     registerDiffTapeCriticMethods(b);
+    registerDiffTapeVectorLayoutMethods(b);
 }
 
 Value js_createTape(Value, std::span<const Value>) {

@@ -117,6 +117,10 @@ void installBroRoots(engine::Engine& engine) {
         ev::setProperty(bro->get(), "ad", ad.get());
     }
     {
+        ev::Persistent prob(makeBroProbValue());
+        ev::setProperty(bro->get(), "prob", prob.get());
+    }
+    {
         // The SDF tracer's cached pipelines go before the engine's device.
         // Once per engine.
         static engine::Engine* s_engine = nullptr;
@@ -282,6 +286,10 @@ void installWorkerBroRoot() {
     {
         ev::Persistent ad(makeBroAdValue());
         ev::setProperty(bro->get(), "ad", ad.get());
+    }
+    {
+        ev::Persistent prob(makeBroProbValue());
+        ev::setProperty(bro->get(), "prob", prob.get());
     }
     {
         ev::Persistent media(makeBroMediaValue());
