@@ -1,0 +1,101 @@
+// Differentiable XPBD + Smooth SDF-Contact Physics Verification:
+//   1. Finite-difference grad checks on pos0, vel0, external forces, XPBD constraint
+//      restLen & compliance, and spherical SDF obstacles across multi-step contact rollouts.
+//   2. End-to-end inverse physics control: optimize launch velocity + actuator force so a
+//      2-node elastic tether bounces off the ground + obstacle and hits a 3D target!
+
+const T = bro.tensor;
+T.init();
+const dev = (T.deviceName && T.deviceName().indexOf('vulkan') === 0) ? 'vulkan' : 'cpu';
+T.setDefaultDevice(dev);
+
+function makeT(arr, rows, cols) {
+    const t = T.createTensor(rows, cols);
+    t.upload(new Float32Array(arr));
+    return t;
+}
+
+function checkGradFd(name, initArr, rows, cols, activeMask, buildLoss, tol = 2e-2, eps = 1e-3) {
+    const tape = T.createTape();
+    const p = tape.param(makeT(initArr, rows, cols));
+    tape.begin();
+    buildLoss(tape, p);
+    tape.backward();
+    const g = Array.from(tape.gradOf(p).download());
+
+    let maxRel = 0;
+    for (let i = 0; i < initArr.length; ++i) {
+        if (activeMask && !activeMask[i]) continue;
+        const up = initArr.slice(); up[i] += eps;
+        const um = initArr.slice(); um[i] -= eps;
+        const tp = T.createTape(); tp.begin();
+        const lp = buildLoss(tp, makeT(up, rows, cols));
+        const tm = T.createTape(); tm.begin();
+        const lm = buildLoss(tm, makeT(um, rows, cols));
+        const fd = (lp - lm) / (2 * eps);
+        const rel = Math.abs(g[i] - fd) / (1 + Math.max(Math.abs(g[i]), Math.abs(fd)));
+        if (rel > maxRel) maxRel = rel;
+        assert(rel <= tol, `${name}[${i}] grad=${g[i].toFixed(5)} fd=${fd.toFixed(5)} rel=${rel.toFixed(4)}`);
+    }
+    console.log(`  [PASS] ${name} (${dev}): maxRelErr=${maxRel.toExponential(2)}`);
+}
+
+const pos0 = [0.0, 0.35, 0.0,  0.55, 0.45, 0.0];
+const vel0 = [0.6, -1.2, 0.2,  0.4, -0.9, -0.1];
+const invMass = [1.0, 1.0];
+const forces0 = [0.3, 0.5, -0.2,  -0.1, 0.2, 0.4];
+const cons0 = [0, 1, 0.55, 0.02];
+const obs0 = [0.35, 0.2, 0.0, 0.22];
+const opts = { steps: 8, substeps: 2, xpbdIters: 3, dt: 0.025, groundY: 0.0, contactBeta: 25.0, friction: 0.25 };
+const wPos = makeT([1.0, 0.7, -0.4, 0.5, 1.2, 0.3], 2, 3);
+const wVel = makeT([0.2, -0.3, 0.1, -0.2, 0.4, 0.2], 2, 3);
+
+checkGradFd('physicsRollout.pos0', pos0, 2, 3, null, (tape, p) => {
+    const out = tape.physicsRollout(p, makeT(vel0, 2, 3), makeT(invMass, 2, 1), makeT(forces0, 2, 3), makeT(cons0, 1, 4), makeT(obs0, 1, 4), opts);
+    return tape.sumLoss(tape.add(tape.mul(out.pos, wPos), tape.mul(out.vel, wVel)));
+});
+
+checkGradFd('physicsRollout.vel0', vel0, 2, 3, null, (tape, v) => {
+    const out = tape.physicsRollout(makeT(pos0, 2, 3), v, makeT(invMass, 2, 1), makeT(forces0, 2, 3), makeT(cons0, 1, 4), makeT(obs0, 1, 4), opts);
+    return tape.sumLoss(tape.add(tape.mul(out.pos, wPos), tape.mul(out.vel, wVel)));
+});
+
+checkGradFd('physicsRollout.forces', forces0, 2, 3, null, (tape, f) => {
+    const out = tape.physicsRollout(makeT(pos0, 2, 3), makeT(vel0, 2, 3), makeT(invMass, 2, 1), f, makeT(cons0, 1, 4), makeT(obs0, 1, 4), opts);
+    return tape.sumLoss(tape.add(tape.mul(out.pos, wPos), tape.mul(out.vel, wVel)));
+});
+
+checkGradFd('physicsRollout.constraints', cons0, 1, 4, [false, false, true, true], (tape, c) => {
+    const out = tape.physicsRollout(makeT(pos0, 2, 3), makeT(vel0, 2, 3), makeT(invMass, 2, 1), makeT(forces0, 2, 3), c, makeT(obs0, 1, 4), opts);
+    return tape.sumLoss(tape.add(tape.mul(out.pos, wPos), tape.mul(out.vel, wVel)));
+});
+
+checkGradFd('physicsRollout.obstacles', obs0, 1, 4, null, (tape, o) => {
+    const out = tape.physicsRollout(makeT(pos0, 2, 3), makeT(vel0, 2, 3), makeT(invMass, 2, 1), makeT(forces0, 2, 3), makeT(cons0, 1, 4), o, opts);
+    return tape.sumLoss(tape.add(tape.mul(out.pos, wPos), tape.mul(out.vel, wVel)));
+});
+
+// End-to-end inverse physics control: bounce a 2-node elastic tether off ground+obstacle onto a target!
+{
+    const targetPos = makeT([1.4, 0.25, 0.0,  1.9, 0.35, 0.0], 2, 3);
+    const tape = T.createTape();
+    const launchV = tape.param(makeT([0.5, 1.5, 0.0,  0.5, 1.5, 0.0], 2, 3));
+    const ctrlF = tape.param(makeT([0.0, 0.0, 0.0,  0.0, 0.0, 0.0], 2, 3));
+    const simOpts = { steps: 25, substeps: 2, xpbdIters: 3, dt: 0.025, groundY: 0.0, contactBeta: 30.0, friction: 0.2 };
+    let l0 = 0, lEnd = 0;
+    for (let it = 0; it < 50; ++it) {
+        tape.begin();
+        const out = tape.physicsRollout(makeT([0.0, 0.5, 0.0, 0.5, 0.6, 0.0], 2, 3),
+                                        launchV, makeT([1.0, 1.0], 2, 1), ctrlF,
+                                        makeT([0, 1, 0.52, 0.01], 1, 4), makeT([0.8, 0.15, 0.0, 0.2], 1, 4), simOpts);
+        const loss = tape.mseLoss(out.pos, targetPos);
+        if (it === 0) l0 = loss;
+        lEnd = loss;
+        tape.backward();
+        tape.adamStep({ lr: 0.2 });
+    }
+    assert(lEnd < l0 * 0.01, `inverse physics control failed to converge: ${l0} -> ${lEnd}`);
+    console.log(`  [PASS] 25-step inverse XPBD+contact control (${dev}): loss ${l0.toFixed(4)} -> ${lEnd.toFixed(6)}`);
+}
+
+console.log('test_diff_physics OK');

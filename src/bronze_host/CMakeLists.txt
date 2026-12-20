@@ -265,6 +265,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_diff_tape_advanced.cpp
     host_diff_tape_raster.cpp
     host_diff_tape_pathtrace.cpp
+    host_diff_tape_physics.cpp
     native_ad.cpp
     host_diff_tape_losses.cpp
     host_diff_tape_splat.cpp
