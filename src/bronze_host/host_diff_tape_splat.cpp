@@ -263,18 +263,130 @@ pub fn splat_sort_step(
     }
 }
 
+// The tiles a splat's square reaches along one axis, first and last, a pixel
+// to spare; first past last when it is off the image.
+fn tiles_along(at: f32, rad: f32, pixels: i32, tile: i32) -> vec2<i32> {
+    let lo: f32 = at - rad - 1.0;
+    let hi: f32 = at + rad + 1.0;
+    if (hi < 0.0 || lo > (pixels as f32)) { return vec2<i32>(1, 0); }
+    let last: f32 = (pixels - 1) as f32;
+    return vec2<i32>((clamp(lo, 0.0, last) as i32) / tile, (clamp(hi, 0.0, last) as i32) / tile);
+}
+
+@kernel @grid(1)
+pub fn splat_tile_count(
+    g: grid<1>,
+    proj: read_store<f32, 1>,
+    sort_idx: read_store<i32, 1>,
+    counts: rw_store<i32, 1>,
+    n_splats: i32,
+    width: i32,
+    height: i32,
+    tile: i32
+) {
+    let k: i32 = g.x();
+    if (k >= n_splats) { return; }
+    let idx: i32 = sort_idx[k];
+    if (idx < 0) { return; }
+    let across: i32 = (width + tile - 1) / tile;
+    let xs: vec2<i32> = tiles_along(proj[idx * 12 + 1], proj[idx * 12 + 3], width, tile);
+    let ys: vec2<i32> = tiles_along(proj[idx * 12 + 2], proj[idx * 12 + 3], height, tile);
+    for (var y: i32 = ys.x; y <= ys.y; y += 1) {
+        for (var x: i32 = xs.x; x <= xs.y; x += 1) { counts.atomic_add(y * across + x, 1); }
+    }
+}
+
+// Each splat's place in the depth order, into the tiles it reaches; `cursor`
+// holds where each tile's next one goes.
+@kernel @grid(1)
+pub fn splat_tile_fill(
+    g: grid<1>,
+    proj: read_store<f32, 1>,
+    sort_idx: read_store<i32, 1>,
+    cursor: rw_store<i32, 1>,
+    tile_splats: rw_store<i32, 1>,
+    n_splats: i32,
+    width: i32,
+    height: i32,
+    tile: i32
+) {
+    let k: i32 = g.x();
+    if (k >= n_splats) { return; }
+    let idx: i32 = sort_idx[k];
+    if (idx < 0) { return; }
+    let across: i32 = (width + tile - 1) / tile;
+    let xs: vec2<i32> = tiles_along(proj[idx * 12 + 1], proj[idx * 12 + 3], width, tile);
+    let ys: vec2<i32> = tiles_along(proj[idx * 12 + 2], proj[idx * 12 + 3], height, tile);
+    for (var y: i32 = ys.x; y <= ys.y; y += 1) {
+        for (var x: i32 = xs.x; x <= xs.y; x += 1) {
+            let at: i32 = cursor.atomic_add(y * across + x, 1);
+            tile_splats[at] = k;
+        }
+    }
+}
+
+// A tile's places put in order (a heap sort: the fill leaves them in any),
+// then each turned into the splat that has it.
+@kernel @grid(1)
+pub fn splat_tile_order(
+    g: grid<1>,
+    tile_starts: read_store<i32, 1>,
+    sort_idx: read_store<i32, 1>,
+    tile_splats: rw_store<i32, 1>,
+    n_tiles: i32
+) {
+    let t: i32 = g.x();
+    if (t >= n_tiles) { return; }
+    let base: i32 = tile_starts[t];
+    let n: i32 = tile_starts[t + 1] - base;
+    var start: i32 = n / 2;
+    var end: i32 = n;
+    while (end > 1) {
+        var v: i32 = 0;
+        if (start > 0) {
+            start -= 1;
+            v = tile_splats[base + start];
+        } else {
+            end -= 1;
+            v = tile_splats[base + end];
+            tile_splats[base + end] = tile_splats[base];
+            if (end == 1) {
+                tile_splats[base] = v;
+                break;
+            }
+        }
+        var hole: i32 = start;
+        while (hole * 2 + 1 < end) {
+            var child: i32 = hole * 2 + 1;
+            var c: i32 = tile_splats[base + child];
+            if (child + 1 < end) {
+                let other: i32 = tile_splats[base + child + 1];
+                if (other > c) {
+                    child += 1;
+                    c = other;
+                }
+            }
+            if (c <= v) { break; }
+            tile_splats[base + hole] = c;
+            hole = child;
+        }
+        tile_splats[base + hole] = v;
+    }
+    for (var i: i32 = 0; i < n; i += 1) { tile_splats[base + i] = sort_idx[tile_splats[base + i]]; }
+}
+
 @kernel @grid(1)
 pub fn splat_raster_fwd(
     g: grid<1>,
     proj: read_store<f32, 1>,
-    sort_keys: read_store<f32, 1>,
-    sort_idx: read_store<i32, 1>,
+    tile_starts: read_store<i32, 1>,
+    tile_splats: read_store<i32, 1>,
     cam: read_store<f32, 1>,
     out_img: write_store<f32, 1>,
     out_T: write_store<f32, 1>,
     width: i32,
     height: i32,
-    n_splats: i32
+    tile: i32
 ) {
     let pix: i32 = g.x();
     let total: i32 = width * height;
@@ -288,11 +400,10 @@ pub fn splat_raster_fwd(
     var acc_b: f32 = 0.0;
     var T: f32 = 1.0;
 
-    for (var k: i32 = 0; k < n_splats; k += 1) {
-        if (sort_keys[k] >= 1.0e29) { break; }
-        let idx: i32 = sort_idx[k];
-        if (idx < 0) { continue; }
-        let pb: i32 = idx * 12;
+    let t_at: i32 = (pix / width) / tile * ((width + tile - 1) / tile) + (pix % width) / tile;
+    let last: i32 = tile_starts[t_at + 1];
+    for (var k: i32 = tile_starts[t_at]; k < last; k += 1) {
+        let pb: i32 = tile_splats[k] * 12;
         let mx: f32 = proj[pb + 1];
         let my: f32 = proj[pb + 2];
         let rad: f32 = proj[pb + 3];
@@ -336,8 +447,8 @@ pub fn splat_raster_fwd(
 pub fn splat_raster_bwd(
     g: grid<1>,
     proj: read_store<f32, 1>,
-    sort_keys: read_store<f32, 1>,
-    sort_idx: read_store<i32, 1>,
+    tile_starts: read_store<i32, 1>,
+    tile_splats: read_store<i32, 1>,
     cam: read_store<f32, 1>,
     out_img: read_store<f32, 1>,
     out_T: read_store<f32, 1>,
@@ -345,7 +456,7 @@ pub fn splat_raster_bwd(
     d_proj: rw_store<f32, 1>,
     width: i32,
     height: i32,
-    n_splats: i32
+    tile: i32
 ) {
     let pix: i32 = g.x();
     let total: i32 = width * height;
@@ -372,11 +483,10 @@ pub fn splat_raster_bwd(
     var pref_b: f32 = 0.0;
     var T: f32 = 1.0;
 
-    for (var k: i32 = 0; k < n_splats; k += 1) {
-        if (sort_keys[k] >= 1.0e29) { break; }
-        let idx: i32 = sort_idx[k];
-        if (idx < 0) { continue; }
-        let pb: i32 = idx * 12;
+    let t_at: i32 = (pix / width) / tile * ((width + tile - 1) / tile) + (pix % width) / tile;
+    let last: i32 = tile_starts[t_at + 1];
+    for (var k: i32 = tile_starts[t_at]; k < last; k += 1) {
+        let pb: i32 = tile_splats[k] * 12;
         let mx: f32 = proj[pb + 1];
         let my: f32 = proj[pb + 2];
         let rad: f32 = proj[pb + 3];
@@ -443,6 +553,9 @@ struct SplatKernelSet {
     const brokernel::CompiledKernel* projVjp = nullptr;
     const brokernel::CompiledKernel* sortInit = nullptr;
     const brokernel::CompiledKernel* sortStep = nullptr;
+    const brokernel::CompiledKernel* tileCount = nullptr;
+    const brokernel::CompiledKernel* tileFill = nullptr;
+    const brokernel::CompiledKernel* tileOrder = nullptr;
     const brokernel::CompiledKernel* rasterFwd = nullptr;
     const brokernel::CompiledKernel* rasterBwd = nullptr;
 };
@@ -486,10 +599,13 @@ const SplatKernelSet* getSplatKernels(std::string* err) {
     if (!s_set.projVjp && !pvm->kernels.empty()) s_set.projVjp = &pvm->kernels.front();
     s_set.sortInit = rm->find_kernel("splat_sort_init");
     s_set.sortStep = rm->find_kernel("splat_sort_step");
+    s_set.tileCount = rm->find_kernel("splat_tile_count");
+    s_set.tileFill = rm->find_kernel("splat_tile_fill");
+    s_set.tileOrder = rm->find_kernel("splat_tile_order");
     s_set.rasterFwd = rm->find_kernel("splat_raster_fwd");
     s_set.rasterBwd = rm->find_kernel("splat_raster_bwd");
     if (!s_set.projFwd || !s_set.projVjp || !s_set.sortInit || !s_set.sortStep ||
-        !s_set.rasterFwd || !s_set.rasterBwd) {
+        !s_set.tileCount || !s_set.tileFill || !s_set.tileOrder || !s_set.rasterFwd || !s_set.rasterBwd) {
         if (err) *err = "missing compiled splat kernel entry point";
         return nullptr;
     }
@@ -504,6 +620,54 @@ uint32_t nextPow2AtLeast2(uint32_t n) {
     uint32_t p = 2u;
     while (p < n && p < (1u << 24u)) p <<= 1u;
     return p;
+}
+
+// Which splats reach each tile of the image, nearest first, so a pixel asks
+// only those. Tiles grow until the lists fit: wide splats reach every tile.
+bool listSplatsByTile(const SplatKernelSet& ks, SplatRenderOpData& data, brotensor::Device dev, std::string* err) {
+    constexpr int kTile = 16;
+    constexpr int64_t kMaxListed = int64_t(1) << 26;
+    auto tItem = [](brotensor::Tensor* t) { KernelDispatchItem it; it.tensor = t; return it; };
+    auto iItem = [](int32_t v) { KernelDispatchItem it; it.scalarArg = brokernel::KernelArg(v); return it; };
+    const brokernel::GridShape bySplat(static_cast<uint32_t>(data.splatCount));
+
+    for (int tile = kTile;; tile *= 2) {
+        const int tiles = ((data.width + tile - 1) / tile) * ((data.height + tile - 1) / tile);
+        brotensor::Tensor counts = brotensor::Tensor::zeros_on(dev, tiles, 1, brotensor::Dtype::INT32);
+        const std::array<KernelDispatchItem, 7> countItems = {
+            tItem(&data.projBuf), tItem(&data.sortIdx), tItem(&counts), iItem(data.splatCount),
+            iItem(data.width), iItem(data.height), iItem(tile),
+        };
+        if (!dispatchCompiledKernelOnTensors(*ks.tileCount, bySplat, countItems, false, err)) return false;
+        std::vector<int32_t> starts(static_cast<size_t>(tiles) + 1);
+        counts.copy_to_host_raw(starts.data(), static_cast<size_t>(tiles) * sizeof(int32_t));
+        int64_t listed = 0;
+        for (int t = 0; t < tiles; ++t) {
+            const int32_t here = starts[t];
+            starts[t] = static_cast<int32_t>(std::min<int64_t>(listed, INT32_MAX));
+            listed += here;
+        }
+        if (listed > kMaxListed && tiles > 1) continue;
+        starts[tiles] = static_cast<int32_t>(listed);
+
+        data.tileSize = tile;
+        data.tileStarts = brotensor::Tensor::from_raw_bytes_on(
+            dev, starts.data(), tiles + 1, 1, brotensor::Dtype::INT32, starts.size() * sizeof(int32_t));
+        brotensor::Tensor cursor = brotensor::Tensor::from_raw_bytes_on(
+            dev, starts.data(), tiles + 1, 1, brotensor::Dtype::INT32, starts.size() * sizeof(int32_t));
+        data.tileSplats = brotensor::Tensor::empty_on(
+            dev, static_cast<int>(std::max<int64_t>(listed, 1)), 1, brotensor::Dtype::INT32);
+        const std::array<KernelDispatchItem, 8> fillItems = {
+            tItem(&data.projBuf), tItem(&data.sortIdx), tItem(&cursor), tItem(&data.tileSplats),
+            iItem(data.splatCount), iItem(data.width), iItem(data.height), iItem(tile),
+        };
+        if (!dispatchCompiledKernelOnTensors(*ks.tileFill, bySplat, fillItems, false, err)) return false;
+        const std::array<KernelDispatchItem, 4> orderItems = {
+            tItem(&data.tileStarts), tItem(&data.sortIdx), tItem(&data.tileSplats), iItem(tiles),
+        };
+        return dispatchCompiledKernelOnTensors(*ks.tileOrder, brokernel::GridShape(static_cast<uint32_t>(tiles)),
+                                               orderItems, false, err);
+    }
 }
 
 bool readVec3Opt(Value obj, const char* key, bromath::Vec3& out) {
@@ -662,10 +826,13 @@ Value js_tapeSplatRender(Value self, std::span<const Value> args) {
             }
         }
 
-        // 3. Front-to-back EWA rasterization
+        // 3. Front-to-back EWA rasterization, each pixel over its tile's splats
+        if (!listSplatsByTile(*ks, *data, dev, &err)) {
+            return ev::throwError("DiffTape.splatRender: tiling failed: " + err);
+        }
         const std::array<KernelDispatchItem, 9> rastItems = {
-            tItem(&data->projBuf), tItem(&data->sortKeys), tItem(&data->sortIdx), tItem(&data->camParams),
-            tItem(outPtr), tItem(&data->outT), iItem(width), iItem(height), iItem(nSplats),
+            tItem(&data->projBuf), tItem(&data->tileStarts), tItem(&data->tileSplats), tItem(&data->camParams),
+            tItem(outPtr), tItem(&data->outT), iItem(width), iItem(height), iItem(data->tileSize),
         };
         if (!dispatchCompiledKernelOnTensors(*ks->rasterFwd, brokernel::GridShape(static_cast<uint32_t>(totalPixels)), rastItems, false, &err)) {
             return ev::throwError("DiffTape.splatRender: rasterFwd failed: " + err);
@@ -708,9 +875,9 @@ bool backwardSplatRenderOp(DiffTapeState& st, const TapeOp& op, std::string* err
 
     // 1. Exact O(1)-register front-to-back transmittance VJP -> dProj
     const std::array<KernelDispatchItem, 11> bwdRastItems = {
-        tItem(&data.projBuf), tItem(&data.sortKeys), tItem(&data.sortIdx), tItem(&data.camParams),
+        tItem(&data.projBuf), tItem(&data.tileStarts), tItem(&data.tileSplats), tItem(&data.camParams),
         tItem(outImg), tItem(&data.outT), tItem(&dOutImg), tItem(&dProj),
-        iItem(data.width), iItem(data.height), iItem(nSplats),
+        iItem(data.width), iItem(data.height), iItem(data.tileSize),
     };
     if (!dispatchCompiledKernelOnTensors(*ks->rasterBwd, brokernel::GridShape(static_cast<uint32_t>(totalPixels)), bwdRastItems, false, err)) {
         return false;

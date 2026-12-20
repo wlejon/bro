@@ -92,6 +92,9 @@ struct SplatRenderOpData {
     brotensor::Tensor projBuf;
     brotensor::Tensor sortKeys;
     brotensor::Tensor sortIdx;
+    int tileSize = 0;                // pixels along a tile's side
+    brotensor::Tensor tileStarts;    // where each tile's splats begin in tileSplats, and the end
+    brotensor::Tensor tileSplats;    // the splats that reach each tile, nearest first
     brotensor::Tensor outT;
 };
 
