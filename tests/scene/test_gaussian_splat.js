@@ -287,6 +287,62 @@ if (!scene) {
         faint.destroy();
     }
 
+    // Order: 3000 opaque discs in a stack, given shuffled, show the nearest's
+    // colour from the front and the farthest's from behind.
+    const setEye = (z) => scene.setCamera({ fov: 60, near: 0.1, far: 100, position: [0, 0, z], target: [0, 0, 0], up: [0, 1, 0] });
+    const stackRows = (M) => {
+        const rows = new Float32Array(M * 16);
+        for (let i = 0; i < M; i++) {
+            const k = (i * 1237) % M, o = i * 16;   // k: its place in the stack
+            rows.set([0, 0, (k / (M - 1) - 0.5) * 2, 1, 0.5, 0.5, 0.0001, 0, 0, 0, 0, 1,
+                      k === M - 1 ? 1 : 0, k === 0 ? 1 : 0, 0, 0], o);
+        }
+        return rows;
+    };
+    const centre = () => { const img = scene.captureFrame(); return Array.from(img.data.slice(centerIdx, centerIdx + 3)); };
+    {
+        const M = 3000;
+        const buf = bro.kernel.createBuffer(stackRows(M));
+        const node = scene.createGaussianSplat({ name: 'stack' });
+        node.setSplatBuffer(buf, M, { min: [-1, -1, -1], max: [1, 1, 1], maxSigma: 0.5 });
+        const front = centre();
+        assert(front[0] > 200 && front[1] < 20, `the nearest of the stack shows from the front (${front})`);
+        setEye(-5);
+        const back = centre();
+        assert(back[1] > 200 && back[0] < 20, `the other end shows from behind (${back})`);
+        setEye(5);
+
+        // A kernel's write to the bound buffer shows with nothing else moved.
+        centre();
+        const paint = bro.kernel.compile(`
+            @kernel @grid(1) pub fn paint(g: grid<1>, rows: rw_store<f32, 1>) {
+                let o = g.x() * 16;
+                rows[o + 12] = 0.0; rows[o + 13] = 0.0; rows[o + 14] = 1.0;
+            }`);
+        paint.kernel('paint').dispatch([M], buf);
+        const blue = centre();
+        assert(blue[2] > 200 && blue[0] < 20, `a kernel's write to the splats shows (${blue})`);
+        node.destroy();
+    }
+
+    // View-dependent colour: a degree-1 cloud whose red follows z in the
+    // direction of sight (1 looking down +z, 0 looking down -z).
+    {
+        const cloud = oneSplat(0, 0, 0);
+        cloud.scales = new Float32Array(3).fill(0.5);
+        cloud.shDegree = 1;
+        cloud.sh = new Float32Array(12);
+        cloud.sh[6] = 0.5 / 0.4886025119029199;
+        const node = scene.createGaussianSplat({ cloud });
+        const towardMinus = centre();
+        setEye(-5);
+        const towardPlus = centre();
+        setEye(5);
+        assert(towardMinus[0] < 12 && towardPlus[0] > 240 && Math.abs(towardPlus[1] - towardMinus[1]) < 4,
+            `colour follows the direction of sight (${towardMinus} and ${towardPlus})`);
+        node.destroy();
+    }
+
     // Table rows through syncToGaussianSplat: a row's scale and rotation are
     // the splat's own (the same tilted splat as above).
     {

@@ -249,6 +249,20 @@ private:
     mutable double ms_ = -1.0;
 };
 
+/// Counts the writes recorded over a buffer from when it was made
+/// (VulkanCompute::watchWrites): a consumer that keeps something made from
+/// the buffer makes it again when the count has moved.
+class ComputeWriteWatch {
+public:
+    uint64_t count() const { return count_; }
+
+private:
+    friend class VulkanCompute;
+    uint64_t begin_ = 0;
+    uint64_t end_ = 0;
+    uint64_t count_ = 1;
+};
+
 class VulkanCompute {
 public:
     VulkanCompute() = default;
@@ -282,6 +296,11 @@ public:
     /// (it reads only the device), then adopted here, on the page thread.
     ComputePipelineBuild buildPipeline(const ComputePipelineDesc& desc) const;
     std::shared_ptr<ComputePipeline> adoptPipeline(ComputePipelineBuild&& build, std::string* error = nullptr);
+
+    /// Count the writes to `buffer` recorded here from now on, for as long as
+    /// the watch is held. Null for a buffer others write too, unseen here (the
+    /// CPU through mapped(), another API through its exported memory).
+    std::shared_ptr<const ComputeWriteWatch> watchWrites(const ComputeBuffer& buffer);
 
     /// Copy `size` bytes from `data` (now) to `buffer` at `offset`.
     bool write(ComputeBuffer& buffer, VkDeviceSize offset, const void* data, VkDeviceSize size);
@@ -419,6 +438,8 @@ private:
     // whatever recorded before `access` conflicts with; `access` is then
     // what the operation recorded next touches.
     VkCommandBuffer commands(std::span<const ComputeAccess> access = kAnyAccess);
+    void noteWrites(std::span<const ComputeAccess> access);
+    std::vector<std::weak_ptr<ComputeWriteWatch>> watches_;
     bool dispatch(const ComputePipeline& pipeline, std::span<const uint8_t> push, const uint32_t groups[3],
                   const ComputeBuffer* counts, VkDeviceSize countsOffset, std::span<const ComputeAccess> access);
     void barrier(Stream& s);

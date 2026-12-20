@@ -18,17 +18,6 @@ class VulkanCompute;
 
 namespace bro::scene {
 
-/// Renders a 3D Gaussian Splat cloud (bromesh::GaussianSplatCloud) with EWA
-/// splatting: each splat's 3D covariance is projected to a screen-space 2D
-/// conic in the vertex shader and evaluated as an anisotropic Gaussian in the
-/// fragment shader. One instanced quad per splat.
-///
-/// Transparency is order-dependent, so splats are depth-sorted back-to-front
-/// on the CPU each time the camera moves enough, and view-dependent color is
-/// evaluated from the spherical-harmonic coefficients on the same pass. It
-/// draws with its own pipeline (distinct from the mesh/instanced ones) in a
-/// dedicated splat pass (pass_gaussian_splat) with depth-test on,
-/// depth-write off, and premultiplied-over blending.
 struct SplatProxyOptions {
     int resolution = 64;
     float isoLevel = 0.20f;
@@ -37,6 +26,10 @@ struct SplatProxyOptions {
     float paddingCells = 2.0f;
 };
 
+/// A 3D Gaussian splat cloud: one held here (bromesh::GaussianSplatCloud, as
+/// a trained .ply gives it) or rows in a GPU buffer. Drawn by
+/// vulkan/draw/pass_gaussian_splat, which projects, colours and sorts the
+/// splats on the GPU; the node hands it the cloud as rows and harmonics.
 class GaussianSplatNode : public SceneNode {
 public:
     explicit GaussianSplatNode(const std::string& name = "");
@@ -60,7 +53,6 @@ public:
     ///   [4..7]: scale.xyz, 0
     ///   [8..11]: quat.xyzw
     ///   [12..15]: color.rgb, 0
-    /// Sorted back-to-front on the GPU in PassGaussianSplatSort (zero CPU resort).
     void setExternalSplatBuffer(std::shared_ptr<render::ComputeBuffer> buffer, size_t count,
                                 std::optional<bromath::AABB3> bounds = std::nullopt,
                                 float maxSigma = 1.0f);
@@ -71,7 +63,7 @@ public:
     /// Largest per-axis std-dev across all splats (node-local units — splat
     /// centers/scales live in cloud space and are taken through the node's
     /// world matrix by the splat pipeline). Culling pads the center bounds by
-    /// a multiple of this to cover the 3-sigma quads the vertex shader emits;
+    /// a multiple of this to cover the 3-sigma quads the splat pass draws;
     /// transforming the padded box by the world matrix scales the pad along
     /// with the sigmas.
     float maxSigma() const { return maxSigma_; }
@@ -95,12 +87,21 @@ public:
     void setCastsShadow(bool enabled) { castsShadow_ = enabled; }
     bool castsShadow() const { return castsShadow_; }
 
-
-    const std::vector<float>& instanceData() const { return instanceData_; }
-    bool needsResort(const float* view16, const float eye[3],
-                     const bromath::Mat4& model) const;
-    void resort(const float* view16, const float eye[3],
-                const bromath::Mat4& model);
+    // --- What the splat pass uploads ---
+    static constexpr size_t kRowFloats = 16;
+    /// Moves when the splats drawn are others: a cloud set, a buffer bound or
+    /// let go. (Not when a bound buffer is written.)
+    uint64_t sourceGeneration() const { return sourceGeneration_; }
+    /// The held cloud in the buffer layout above, kRowFloats a splat, its
+    /// colour the one that does not change with the view.
+    void writeRows(float* out) const;
+    /// The colour that does (draw/gaussian_splat_project.bk): how many
+    /// spherical-harmonic coefficients past the first (0: none, and none for a
+    /// bound buffer), and harmonicWords() words a splat, the largest of its
+    /// values and each as a byte of it.
+    uint32_t harmonicCoefficients() const;
+    uint32_t harmonicWords() const;
+    void writeHarmonics(uint32_t* out) const;
 
 private:
     void refreshBounds();
@@ -110,21 +111,7 @@ private:
     size_t externalSplatCount_ = 0;
     bromath::AABB3 bounds_{};
     float maxSigma_ = 0.0f;
-    bool cloudDirty_ = false;
-
-    // Per-splat instance record uploaded in sorted order:
-    //   center.xyz (3) | scale.xyz (3) | quat.xyzw (4) | rgba (4) = 14 floats.
-    static constexpr int kInstFloats = 14;
-    std::vector<float> instanceData_;
-    std::vector<uint32_t> order_;   // splat indices, back-to-front
-    std::vector<float> depthKey_;   // scratch: view-space depth per splat
-
-    // Camera + node-transform state at last sort, to skip re-sorting when the
-    // view and the node are static.
-    float lastEye_[3] = {0, 0, 0};
-    float lastFwd_[3] = {0, 0, 0};
-    float lastModel_[16] = {0};
-    bool sorted_ = false;
+    uint64_t sourceGeneration_ = 1;
 
     // Cached solid proxy mesh + BVH for RT / shadows / CPU raycast / physics / NavMesh.
     bromesh::MeshData proxyMesh_;

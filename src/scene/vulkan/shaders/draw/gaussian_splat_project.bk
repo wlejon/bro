@@ -1,0 +1,202 @@
+// 3D Gaussian Splatting, first stage (vulkan/draw/pass_gaussian_splat.h):
+// every splat of a node projected to its ellipse on screen (EWA: Zwicker et
+// al. 2001, Kerbl et al. 2023), coloured for the eye, and given the key it is
+// sorted by. A splat that shows nowhere gets the key CULLED and no record.
+//
+// A source row is 16 floats: centre and opacity, scale and 0, rotation
+// (xyzw), colour and 0. `harmonics` holds the view-dependent colour of a
+// cloud that has any: per splat a scale word, then the coefficients above
+// the first as bytes of it (128 is none), three to a coefficient.
+
+import scene;
+
+struct ProjectUBO {
+    model: mat4f,        // relative to the eye
+    view: mat4f,
+    proj: mat4f,         // without the jitter
+    eye: vec4<f32>,      // xyz: in the node's space
+    focal: vec2<f32>,    // pixels; y signed, as Vulkan's clip y points down
+    viewport: vec2<f32>,
+    a: vec4<u32>,        // splats, harmonic coefficients, words of them a splat, 1 a perspective view
+    b: vec4<u32>,        // 1 thins the splats far below a pixel
+}
+
+@binding(0, 0) var u: uniform<ProjectUBO>;
+@binding(0, 1) var splats: read_buffer<vec4<f32>>;
+@binding(0, 2) var harmonics: read_buffer<u32>;
+@binding(0, 3) var records: buffer<vec4<f32>>;
+@binding(0, 4) var keys: buffer<u32>;
+
+const K_SIGMA: f32 = 3.0;
+const FILTER_VARIANCE: f32 = 0.3;   // the pixel filter's, pixels squared
+const CULLED: u32 = 0xFFFFFFFFu;
+
+const C1: f32 = 0.4886025119029199;
+
+fn quat_to_mat3(q: vec4<f32>) -> mat3f {
+    let xx = q.x * q.x;
+    let yy = q.y * q.y;
+    let zz = q.z * q.z;
+    let xy = q.x * q.y;
+    let xz = q.x * q.z;
+    let yz = q.y * q.z;
+    let wx = q.w * q.x;
+    let wy = q.w * q.y;
+    let wz = q.w * q.z;
+    return mat3f(
+        vec3<f32>(1.0 - 2.0 * (yy + zz), 2.0 * (xy + wz),       2.0 * (xz - wy)),
+        vec3<f32>(2.0 * (xy - wz),       1.0 - 2.0 * (xx + zz), 2.0 * (yz + wx)),
+        vec3<f32>(2.0 * (xz + wy),       2.0 * (yz - wx),       1.0 - 2.0 * (xx + yy))
+    );
+}
+
+// The real spherical harmonic of coefficient `k` (from 1) along `d`, with
+// the signs the trained clouds use.
+fn harmonic(k: i32, d: vec3<f32>) -> f32 {
+    let x = d.x;
+    let y = d.y;
+    let z = d.z;
+    let xx = x * x;
+    let yy = y * y;
+    let zz = z * z;
+    if (k <= 3) {
+        if (k == 1) { return -C1 * y; }
+        if (k == 2) { return C1 * z; }
+        return -C1 * x;
+    }
+    if (k <= 8) {
+        if (k == 4) { return 1.0925484305920792 * x * y; }
+        if (k == 5) { return -1.0925484305920792 * y * z; }
+        if (k == 6) { return 0.31539156525252005 * (2.0 * zz - xx - yy); }
+        if (k == 7) { return -1.0925484305920792 * x * z; }
+        return 0.5462742152960396 * (xx - yy);
+    }
+    if (k == 9) { return -0.5900435899266435 * y * (3.0 * xx - yy); }
+    if (k == 10) { return 2.890611442640554 * x * y * z; }
+    if (k == 11) { return -0.4570457994644658 * y * (4.0 * zz - xx - yy); }
+    if (k == 12) { return 0.3731763325901154 * z * (2.0 * zz - 3.0 * xx - 3.0 * yy); }
+    if (k == 13) { return -0.4570457994644658 * x * (4.0 * zz - xx - yy); }
+    if (k == 14) { return 1.445305721320277 * z * (xx - yy); }
+    return -0.5900435899266435 * x * (xx - 3.0 * yy);
+}
+
+fn byte_of(base: i32, i: i32) -> f32 {
+    let w = harmonics[base + (i >> 2)];
+    return (((w >> (((i & 3) * 8) as u32)) & 255u) as f32) - 128.0;
+}
+
+fn view_colour(i: u32, d: vec3<f32>) -> vec3<f32> {
+    let n = u.a.y as i32;
+    if (n == 0) { return vec3<f32>(0.0, 0.0, 0.0); }
+    let at = (i * u.a.z) as i32;
+    let scale = bitcast<f32>(harmonics[at]) / 127.0;
+    if (scale == 0.0) { return vec3<f32>(0.0, 0.0, 0.0); }
+    var c = vec3<f32>(0.0, 0.0, 0.0);
+    for (var k: i32 = 0; k < n; k += 1) {
+        let b = k * 3;
+        c += harmonic(k + 1, d) * vec3<f32>(byte_of(at + 1, b), byte_of(at + 1, b + 1), byte_of(at + 1, b + 2));
+    }
+    return c * scale;
+}
+
+// A splat's place in the order it is thinned in: its own, whatever the view.
+fn rank_of(i: u32) -> f32 {
+    var h = i * 0x9E3779B1u;
+    h = (h ^ (h >> 15u)) * 0x85EBCA77u;
+    h = (h ^ (h >> 13u)) * 0xC2B2AE3Du;
+    return (((h ^ (h >> 16u)) >> 8u) as f32) / 16777216.0;
+}
+
+// The far first: 24 bits of the depth's own float, from 2^-10 to 2^22.
+fn sort_key(depth: f32) -> u32 {
+    let bits = bitcast<u32>(clamp(depth, 0.0009765625, 4194303.0)) - 0x3A800000u;
+    return 0xFFFFFFu - min(bits >> 4u, 0xFFFFFFu);
+}
+
+@compute @workgroup_size(256, 1, 1)
+fn splat_project() {
+    let i = global_id_x() as u32;
+    if (i >= u.a.x) { return; }
+    keys[i as i32] = CULLED;
+
+    let at = (i * 4u) as i32;
+    let s0 = splats[at];
+    let opacity = clamp(s0.w, 0.0, 1.0);
+    if (opacity <= 0.0) { return; }
+    let cam = scene::mul4(u.view, scene::mul4(u.model, vec4<f32>(s0.xyz, 1.0)));
+    let clip = scene::mul4(u.proj, cam);
+    if (cam.z > -0.01 || clip.w <= 0.0) { return; }
+    let ndc = clip.xyz / clip.w;
+    if (ndc.z < 0.0 || ndc.z > 1.0) { return; }
+
+    let s1 = splats[at + 1];
+    let s2 = splats[at + 2];
+    let q = s2 / sqrt(dot(s2, s2) + 1.0e-12);
+    let rot = quat_to_mat3(q);
+    let shape = mat3f(rot[0] * s1.x, rot[1] * s1.y, rot[2] * s1.z);
+    let m = scene::mul_mat3(scene::mat3_from4(u.view), scene::mul_mat3(scene::mat3_from4(u.model), shape));
+
+    // The splat's axes on screen (pixels): its covariance there is p p^T, of
+    // determinant |px x py|^2.
+    let mx = vec3<f32>(m[0].x, m[1].x, m[2].x);
+    let my = vec3<f32>(m[0].y, m[1].y, m[2].y);
+    let mz = vec3<f32>(m[0].z, m[1].z, m[2].z);
+    var px = mx * -u.focal.x;
+    var py = my * -u.focal.y;
+    if (u.a.w != 0u) {
+        px = (mx - mz * (cam.x / cam.z)) * (u.focal.x / cam.z);
+        py = (my - mz * (cam.y / cam.z)) * (u.focal.y / cam.z);
+    }
+    let area = length(cross(px, py));
+
+    // Widened by the pixel's own filter, and as much fainter as it is wider:
+    // a splat under a pixel covers its own area of it, no more.
+    let a0 = dot(px, px);
+    let d0 = dot(py, py);
+    let a = a0 + FILTER_VARIANCE;
+    let b = dot(px, py);
+    let d = d0 + FILTER_VARIANCE;
+    let det = area * area + FILTER_VARIANCE * (a0 + d0 + FILTER_VARIANCE);
+    let fill = min(area / sqrt(det), 1.0);
+    var alpha = opacity * fill;
+
+    // Off the screen, to three sigma each way.
+    let ex = K_SIGMA * sqrt(a) * 2.0 / u.viewport.x;
+    let ey = K_SIGMA * sqrt(d) * 2.0 / u.viewport.y;
+    if (abs(ndc.x) - ex > 1.0 || abs(ndc.y) - ey > 1.0) { return; }
+
+    // Splats that fill under a quarter of the pixel filter are thinned: a
+    // share 4 `fill` of them stays, the last quarter of that share fading in
+    // by its rank, and each that stays stops as much light as those it
+    // stands for did.
+    if (u.b.x != 0u) {
+        let share = 4.0 * fill;
+        if (share < 1.3333334) {
+            let fade = clamp((share - rank_of(i)) / (0.25 * share), 0.0, 1.0);
+            if (fade <= 0.0) { return; }
+            let full = 1.0 - 0.75 * share;
+            let kept = share < 1.0 ? 0.875 * share : 1.0 - full * full / (0.5 * share);
+            alpha = 1.0 - pow(max(1.0 - alpha, 0.0), fade / kept);
+        }
+    }
+    if (alpha < 1.0e-4) { return; }
+
+    let mid = 0.5 * (a + d);
+    let disc = sqrt(max(0.0, mid * mid - det));
+    let l1 = mid + disc;
+    let l2 = det / l1;
+    let ev = abs(l1 - a) >= abs(l1 - d) ? vec2<f32>(b, l1 - a) : vec2<f32>(l1 - d, b);
+    let e1 = dot(ev, ev) > 0.0 ? normalize(ev)
+                               : (a >= d ? vec2<f32>(1.0, 0.0) : vec2<f32>(0.0, 1.0));
+    let major = e1 * (K_SIGMA * sqrt(l1)) * 2.0 / u.viewport;
+    let minor = vec2<f32>(-e1.y, e1.x) * (K_SIGMA * sqrt(l2)) * 2.0 / u.viewport;
+
+    let to = s0.xyz - u.eye.xyz;
+    let colour = max(splats[at + 3].xyz + view_colour(i, to / sqrt(dot(to, to) + 1.0e-16)), vec3<f32>(0.0, 0.0, 0.0));
+
+    let r = (i * 3u) as i32;
+    records[r] = vec4<f32>(ndc, alpha);
+    records[r + 1] = vec4<f32>(major, minor);
+    records[r + 2] = vec4<f32>(colour, 0.0);
+    keys[i as i32] = sort_key(-cam.z);
+}

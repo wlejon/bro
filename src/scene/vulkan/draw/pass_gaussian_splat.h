@@ -1,10 +1,16 @@
 #pragma once
 
-// Gaussian splats: every visible splat node, its splats re-sorted back to
-// front when the camera has moved enough, drawn as screen-space ellipses
-// (premultiplied, depth-tested, no depth write) into the HDR scope. A node's
-// sorted instance data lives in a device-local buffer rewritten only on a
-// re-sort, keyed by node id and dropped when the node is destroyed.
+// Gaussian splats, all of it on the GPU: every visible splat node's splats
+// projected to their ellipses on screen, coloured for the eye and culled
+// (gaussian_splat_project.bk), those left sorted far to near by a radix sort
+// (gaussian_splat_sort.bk), and drawn as quads (gaussian_splat.bk):
+// premultiplied, depth-tested, no depth write, into the HDR scope.
+//
+// The projection and the sort are kept from render to render and done again
+// only when the view, the node or its splats have changed; the temporal
+// antialiasing's jitter is put on at the draw, so a still view sorts once.
+// A bound buffer whose writes cannot be seen (shared with another API) is
+// taken to change every render.
 
 #include "scene/vulkan/frame/scene_pass.h"
 #include "scene/vulkan/frame/scene_vk_allocator.h"
@@ -13,13 +19,20 @@
 #include <vulkan/vulkan.h>
 
 #include <cstdint>
+#include <memory>
 #include <unordered_map>
+
+namespace bro::render {
+class ComputeWriteWatch;
+}
 
 namespace bro::scene {
 class GaussianSplatNode;
 }
 
 namespace bro::scene::vk {
+
+struct SceneView;
 
 class PassGaussianSplat final : public ScenePass {
 public:
@@ -32,35 +45,51 @@ public:
     void releaseNodes(SceneGpu& gpu, std::span<const uint32_t> ids) override;
     void cleanup(SceneGpu& gpu) override;
 
-    /// Called by PassGaussianSplatSort (outside dynamic rendering) to GPU-sort
-    /// external splat buffers into per-node 14-float vertex-input instance buffers.
-    void recordGpuSorts(SceneFrame& frame);
+    /// PassGaussianSplatSort's, outside the raster scope: the projections and
+    /// sorts this render needs.
+    void prepare(SceneFrame& frame);
 
 private:
-    /// draw/gaussian_splat.bk's SplatUBO.
-    struct Uniforms {
+    /// gaussian_splat_project.bk's ProjectUBO.
+    struct Projection {
         float model[16];
         float view[16];
         float proj[16];
+        float eye[4];
         float focal[2];
         float viewport[2];
+        uint32_t a[4];   // splats, harmonic coefficients, words of them a splat, 1 a perspective view
+        uint32_t b[4];   // 1 thins the splats far below a pixel
     };
     struct SortPush {
         uint32_t count = 0;
-        uint32_t paddedCount = 0;
-        uint32_t j = 0;
-        uint32_t k = 0;
-        float axis[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        uint32_t shift = 0;
     };
-    struct Instances {
-        SceneVkBuffer buffer;
-        size_t capacity = 0;
-        SceneVkBuffer keyBuf;
-        SceneVkBuffer idxBuf;
-        uint32_t sortCap = 0;
+    /// A node's splats on the GPU and, sorted, as they were last projected.
+    struct Splats {
+        SceneVkBuffer rows;        // a held cloud's (a bound buffer is read where it is)
+        SceneVkBuffer harmonics;
+        SceneVkBuffer records;     // a splat's ellipse and colour, at its own place
+        SceneVkBuffer keys[2];     // the sort's, back and forth
+        SceneVkBuffer values[2];   // ... the splats' places; in values[0] when done
+        SceneVkBuffer counts;
+        SceneVkBuffer sums;
+        SceneVkBuffer args;        // the sort's dispatches and the draw
+        uint32_t capacity = 0;
+        uint64_t uploaded = 0;     // the node's sourceGeneration in `rows`
+        // What the records and the order are of.
+        bool ready = false;
+        uint64_t source = 0;
+        uint64_t writes = 0;
+        std::shared_ptr<const render::ComputeWriteWatch> watch;
+        Projection projection{};
     };
 
-    void drawNode(SceneFrame& frame, VkPipeline pipeline, GaussianSplatNode& node);
+    bool reserve(Splats& s, uint32_t count);
+    bool uploadCloud(Splats& s, const GaussianSplatNode& node);
+    void prepareNode(SceneFrame& frame, const SceneView& view, const GaussianSplatNode& node);
+    void sort(VkCommandBuffer cmd, Splats& s, uint32_t count);
+    void destroy(Splats& s);
 
     SceneVkDevice* device_ = nullptr;
     SceneVkAllocator* allocator_ = nullptr;
@@ -69,18 +98,18 @@ private:
     VkShaderModule vs_ = VK_NULL_HANDLE;
     VkShaderModule fs_ = VK_NULL_HANDLE;
     PipelineVariants pipelines_;
-    SceneVkBuffer quad_;
-    // GPU compute sort & scatter pipelines (draw/gaussian_splat_sort.bk)
+    VkDescriptorSetLayout projectSetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout projectLayout_ = VK_NULL_HANDLE;
+    VkPipeline projectPipe_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout sortSetLayout_ = VK_NULL_HANDLE;
-    VkPipelineLayout sortPipeLayout_ = VK_NULL_HANDLE;
-    VkPipeline sortInitPipe_ = VK_NULL_HANDLE;
-    VkPipeline sortStepPipe_ = VK_NULL_HANDLE;
-    VkPipeline sortScatterPipe_ = VK_NULL_HANDLE;
-    std::unordered_map<uint32_t, Instances> instances_;
+    VkPipelineLayout sortLayout_ = VK_NULL_HANDLE;
+    VkPipeline sortPipes_[5] = {};   // count, reduce, sums, scan, scatter
+    std::unordered_map<uint32_t, Splats> splats_;
+    bool warned_ = false;
 };
 
-/// Compute pre-pass running immediately before PassGaussianSplat (outside HDR
-/// dynamic rendering) when any visible GaussianSplatNode uses an external GPU buffer.
+/// The compute half, run right before PassGaussianSplat and outside its
+/// raster scope.
 class PassGaussianSplatSort final : public ScenePass {
 public:
     explicit PassGaussianSplatSort(PassGaussianSplat& splats) : splats_(splats) {}

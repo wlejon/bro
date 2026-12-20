@@ -1,6 +1,16 @@
 /**
  * GPU-resident zero-copy GaussianSplatNode extensions.
  * Companion to `docs/scene-api.js`.
+ *
+ * Every splat node is projected, culled and sorted on the GPU, whether its
+ * splats are a cloud (`setCloud`, a .ply) or rows in a buffer
+ * (`setSplatBuffer`); a cloud's view-dependent colour (spherical harmonics to
+ * degree 3, kept as bytes of each splat's largest) is evaluated there too.
+ * The order is kept while the view, the node and its splats stay as they were,
+ * so a still view costs the draw alone. A splat smaller than a pixel is drawn
+ * as faint as the share of the pixel it covers. In clouds of 65536 splats and
+ * more, those filling under a quarter of the pixel are thinned, always the
+ * same ones first and fading as they go, the rest made up to stop as much light.
  */
 
 /**
@@ -9,9 +19,9 @@
 class GaussianSplatNodeGpuExtensions {
   /**
    * Bind an external GPU buffer storing `count` 3D Gaussian splats in canonical
-   * 16-float (`64`-byte) `(N, 16)` row layout so `PassGaussianSplatSort` sorts
-   * and scatters them directly on the GPU every frame with zero CPU resort or
-   * host staging:
+   * 16-float (`64`-byte) `(N, 16)` row layout, drawn from where they are with
+   * no copy through the CPU. Writes to it by `bro.kernel` or an upload show in
+   * the next frame; a buffer shared with a tensor is taken to change every frame:
    *
    * - `[0..3]`:  `center.x, center.y, center.z, opacity`
    * - `[4..7]`:  `scale.x, scale.y, scale.z, 0`
@@ -29,7 +39,7 @@ class GaussianSplatNodeGpuExtensions {
   setSplatBuffer(bufferOrTensor, count, bounds) {}
 
   /**
-   * Unbind any external GPU splat buffer and revert to the node's CPU `cloud`.
+   * Unbind any external GPU splat buffer and go back to the node's own `cloud`.
    * @returns {this}
    */
   clearSplatBuffer() {}

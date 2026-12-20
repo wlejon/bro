@@ -3,7 +3,6 @@
 
 #include "scene/nodes/gaussian_splat_node.h"
 #include "render/vulkan_compute.h"
-#include "render/vulkan_pipeline_cache.h"
 #include "render/vulkan_util.h"
 #include "scene/scene_graph.h"
 #include "scene/vulkan/frame/scene_frame.h"
@@ -12,7 +11,9 @@
 #include "scene/vulkan/draw/scene_vk_kernel_hook.h"
 #include "scene/vulkan/frame/scene_vk_device.h"
 #include "scene/vulkan/frame/scene_vk_pipeline.h"
+#include "util/log.h"
 #include "gaussian_splat.bk.src.h"
+#include "gaussian_splat_project.bk.src.h"
 #include "gaussian_splat_sort.bk.src.h"
 
 #include <algorithm>
@@ -23,122 +24,137 @@
 namespace bro::scene::vk {
 
 namespace {
-constexpr uint32_t kInstanceFloats = 14;   // centre 3, scale 3, quaternion 4, colour 4
-constexpr uint32_t kExternalFloats = 16;   // (N, 16) shared GPU splat tensor row
+constexpr VkDeviceSize kRowBytes = GaussianSplatNode::kRowFloats * sizeof(float);
+constexpr VkDeviceSize kRecordBytes = 48;          // gaussian_splat_project.bk's record
+constexpr uint32_t kMaxSplats = 65535u * 256u;     // one dispatch of the projection
+constexpr uint32_t kThinFrom = 1u << 16;           // a smaller cloud is drawn whole
+// gaussian_splat_sort.bk's.
+constexpr uint32_t kBlock = 1024;
+constexpr uint32_t kChunk = 1024;
+constexpr uint32_t kDigits = 64;
+constexpr uint32_t kDigitBits = 6;
+constexpr uint32_t kPasses = 4;
+static_assert(kPasses % 2 == 0);   // the order ends in the buffers it began in
+constexpr VkDeviceSize kBlocksArgs = 0, kChunksArgs = 12, kDrawArgs = 24, kArgsBytes = 44;
 
-uint32_t nextPow2AtLeast2(uint32_t n) {
-    uint32_t p = 2u;
-    while (p < n && p < (1u << 26u)) p <<= 1u;
-    return p;
-}
-
-void deferSplatBuf(SceneVkDevice& dev, SceneVkAllocator& alloc, SceneVkBuffer& buf) {
-    if (!buf.isValid()) return;
-    SceneVkBuffer old = buf;
-    buf = {};
-    SceneVkAllocator* a = &alloc;
-    dev.defer([a, old]() mutable { a->destroyBuffer(old); });
-}
-
-VkPipeline makeSortComputePipe(VkDevice dev, VkPipelineLayout pipeLayout, const char* entry) {
-    VkShaderModule mod = createKernelStageModule(dev, "draw/gaussian_splat_sort.bk", kBkGaussianSplatSortSrc, entry);
+VkPipeline computeStage(VkDevice dev, VkPipelineLayout layout, const char* file, const char* src, const char* entry) {
+    VkShaderModule mod = createKernelStageModule(dev, file, src, entry);
     if (!mod) return VK_NULL_HANDLE;
-    VkPipelineShaderStageCreateInfo stage{};
-    stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    stage.module = mod;
-    stage.pName = entry;
-    VkComputePipelineCreateInfo ci{};
-    ci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-    ci.stage = stage;
-    ci.layout = pipeLayout;
-    VkPipeline pipe = VK_NULL_HANDLE;
-    vkCreateComputePipelines(dev, render::VulkanPipelineCache::forDevice(dev), 1, &ci, nullptr, &pipe);
+    VkPipeline pipe = createComputePipeline(dev, mod, layout, entry, entry);
     SceneVkShaderModule::destroy(dev, mod);
     return pipe;
 }
+
+VkPipelineLayout pipelineLayout(VkDevice dev, VkDescriptorSetLayout set, uint32_t pushBytes) {
+    const VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, pushBytes};
+    VkPipelineLayoutCreateInfo info{};
+    info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    info.setLayoutCount = 1;
+    info.pSetLayouts = &set;
+    info.pushConstantRangeCount = pushBytes ? 1 : 0;
+    info.pPushConstantRanges = pushBytes ? &push : nullptr;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    return vkCreatePipelineLayout(dev, &info, nullptr, &layout) == VK_SUCCESS ? layout : VK_NULL_HANDLE;
 }
+
+// The splats drawn of a node: what its buffer holds, to kMaxSplats.
+uint32_t drawnCount(const GaussianSplatNode& node) {
+    size_t n = node.splatCount();
+    if (const auto& bound = node.externalSplatBuffer())
+        n = bound->buffer() ? std::min<size_t>(n, static_cast<size_t>(bound->size() / kRowBytes)) : 0;
+    return static_cast<uint32_t>(std::min<size_t>(n, kMaxSplats));
+}
+
+void computeBarrier(VkCommandBuffer cmd) {
+    render::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
+                             VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+                                 VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
+}
+}  // namespace
 
 bool PassGaussianSplat::setup(SceneGpu& gpu) {
     device_ = &gpu.device;
     allocator_ = &gpu.allocator;
     VkDevice dev = gpu.device.device();
 
-    static const float quad[8] = {-1.0f, -1.0f, 1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f};
-    if (!gpu.allocator.createVertexBuffer(sizeof(quad), quad, quad_)) return false;
-
-    SceneVkDescriptorLayoutBuilder sets;
-    sets.addBinding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT);
-    setLayout_ = sets.build(dev);
+    SceneVkDescriptorLayoutBuilder draw;
+    draw.addBinding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT);
+    draw.addBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT);
+    draw.addBinding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT);
+    setLayout_ = draw.build(dev);
     if (!setLayout_) return false;
-    VkPipelineLayoutCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    info.setLayoutCount = 1;
-    info.pSetLayouts = &setLayout_;
-    if (vkCreatePipelineLayout(dev, &info, nullptr, &layout_) != VK_SUCCESS) return false;
-
+    layout_ = pipelineLayout(dev, setLayout_, 0);
     vs_ = createKernelStageModule(dev, "draw/gaussian_splat.bk", kBkGaussianSplatSrc, "gaussian_splat_vert");
     fs_ = createKernelStageModule(dev, "draw/gaussian_splat.bk", kBkGaussianSplatSrc, "gaussian_splat_frag");
-    if (!vs_ || !fs_) return false;
+    if (!layout_ || !vs_ || !fs_) return false;
 
-    SceneVkDescriptorLayoutBuilder sb;
-    sb.addBinding(0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);  // src_splats
-    sb.addBinding(1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);  // sort_keys
-    sb.addBinding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);  // sort_indices
-    sb.addBinding(3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);  // dst_instances
-    sortSetLayout_ = sb.build(dev);
+    SceneVkDescriptorLayoutBuilder project;
+    project.addBinding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    for (uint32_t i = 1; i <= 4; ++i)
+        project.addBinding(i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    projectSetLayout_ = project.build(dev);
+    if (!projectSetLayout_) return false;
+    projectLayout_ = pipelineLayout(dev, projectSetLayout_, 0);
+    if (!projectLayout_) return false;
+    projectPipe_ = computeStage(dev, projectLayout_, "draw/gaussian_splat_project.bk", kBkGaussianSplatProjectSrc,
+                                "splat_project");
+    if (!projectPipe_) return false;
+
+    SceneVkDescriptorLayoutBuilder sorting;
+    for (uint32_t i = 0; i <= 6; ++i)
+        sorting.addBinding(i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+    sortSetLayout_ = sorting.build(dev);
     if (!sortSetLayout_) return false;
+    sortLayout_ = pipelineLayout(dev, sortSetLayout_, sizeof(SortPush));
+    if (!sortLayout_) return false;
+    static const char* const kStages[5] = {"splat_sort_count", "splat_sort_reduce", "splat_sort_sums",
+                                           "splat_sort_scan", "splat_sort_scatter"};
+    for (int i = 0; i < 5; ++i) {
+        sortPipes_[i] = computeStage(dev, sortLayout_, "draw/gaussian_splat_sort.bk", kBkGaussianSplatSortSrc,
+                                     kStages[i]);
+        if (!sortPipes_[i]) return false;
+    }
+    return true;
+}
 
-    VkPushConstantRange spush{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(SortPush)};
-    VkPipelineLayoutCreateInfo sli{};
-    sli.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    sli.setLayoutCount = 1;
-    sli.pSetLayouts = &sortSetLayout_;
-    sli.pushConstantRangeCount = 1;
-    sli.pPushConstantRanges = &spush;
-    if (vkCreatePipelineLayout(dev, &sli, nullptr, &sortPipeLayout_) != VK_SUCCESS) return false;
-
-    sortInitPipe_ = makeSortComputePipe(dev, sortPipeLayout_, "splat_init_keys");
-    sortStepPipe_ = makeSortComputePipe(dev, sortPipeLayout_, "splat_bitonic_step");
-    sortScatterPipe_ = makeSortComputePipe(dev, sortPipeLayout_, "splat_scatter_sorted");
-    return sortInitPipe_ && sortStepPipe_ && sortScatterPipe_;
+void PassGaussianSplat::destroy(Splats& s) {
+    for (SceneVkBuffer* b : {&s.rows, &s.harmonics, &s.records, &s.keys[0], &s.keys[1], &s.values[0], &s.values[1],
+                             &s.counts, &s.sums, &s.args})
+        allocator_->destroyBuffer(*b);
+    s = {};
 }
 
 void PassGaussianSplat::cleanup(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
     pipelines_.destroy(gpu.device);
-    for (auto& [id, inst] : instances_) {
-        gpu.allocator.destroyBuffer(inst.buffer);
-        gpu.allocator.destroyBuffer(inst.keyBuf);
-        gpu.allocator.destroyBuffer(inst.idxBuf);
+    for (auto& [id, s] : splats_) destroy(s);
+    splats_.clear();
+    const auto drop = [&](VkPipeline& p) {
+        if (VkPipeline old = p) gpu.device.defer([dev, old] { destroyScenePipeline(dev, old, nullptr); });
+        p = VK_NULL_HANDLE;
+    };
+    drop(projectPipe_);
+    for (VkPipeline& p : sortPipes_) drop(p);
+    for (VkPipelineLayout* l : {&layout_, &projectLayout_, &sortLayout_}) {
+        if (*l) vkDestroyPipelineLayout(dev, *l, nullptr);
+        *l = VK_NULL_HANDLE;
     }
-    instances_.clear();
-    gpu.allocator.destroyBuffer(quad_);
-    if (sortInitPipe_) vkDestroyPipeline(dev, sortInitPipe_, nullptr);
-    if (sortStepPipe_) vkDestroyPipeline(dev, sortStepPipe_, nullptr);
-    if (sortScatterPipe_) vkDestroyPipeline(dev, sortScatterPipe_, nullptr);
-    sortInitPipe_ = sortStepPipe_ = sortScatterPipe_ = VK_NULL_HANDLE;
-    if (sortPipeLayout_) vkDestroyPipelineLayout(dev, sortPipeLayout_, nullptr);
-    if (sortSetLayout_) vkDestroyDescriptorSetLayout(dev, sortSetLayout_, nullptr);
-    sortPipeLayout_ = VK_NULL_HANDLE;
-    sortSetLayout_ = VK_NULL_HANDLE;
+    for (VkDescriptorSetLayout* l : {&setLayout_, &projectSetLayout_, &sortSetLayout_}) {
+        if (*l) vkDestroyDescriptorSetLayout(dev, *l, nullptr);
+        *l = VK_NULL_HANDLE;
+    }
     SceneVkShaderModule::destroy(dev, vs_);
     SceneVkShaderModule::destroy(dev, fs_);
     vs_ = fs_ = VK_NULL_HANDLE;
-    if (layout_) vkDestroyPipelineLayout(dev, layout_, nullptr);
-    if (setLayout_) vkDestroyDescriptorSetLayout(dev, setLayout_, nullptr);
-    layout_ = VK_NULL_HANDLE;
-    setLayout_ = VK_NULL_HANDLE;
 }
 
-void PassGaussianSplat::releaseNodes(SceneGpu& gpu, std::span<const uint32_t> ids) {
+void PassGaussianSplat::releaseNodes(SceneGpu&, std::span<const uint32_t> ids) {
     for (uint32_t id : ids) {
-        auto it = instances_.find(id);
-        if (it == instances_.end()) continue;
-        gpu.allocator.destroyBuffer(it->second.buffer);
-        gpu.allocator.destroyBuffer(it->second.keyBuf);
-        gpu.allocator.destroyBuffer(it->second.idxBuf);
-        instances_.erase(it);
+        auto it = splats_.find(id);
+        if (it == splats_.end()) continue;
+        destroy(it->second);
+        splats_.erase(it);
     }
 }
 
@@ -156,8 +172,191 @@ void PassGaussianSplat::declare(const SceneFrame&, PassIO& io) const {
     io.hdr();
 }
 
+bool PassGaussianSplat::reserve(Splats& s, uint32_t count) {
+    if (s.capacity >= count) return true;
+    for (SceneVkBuffer* b : {&s.records, &s.keys[0], &s.keys[1], &s.values[0], &s.values[1], &s.counts, &s.sums,
+                             &s.args})
+        allocator_->destroyBuffer(*b);
+    s.capacity = 0;
+    s.ready = false;
+    const VkDeviceSize n = count;
+    const VkDeviceSize entries = (n + kBlock - 1) / kBlock * kDigits;
+    const auto make = [&](SceneVkBuffer& b, VkDeviceSize bytes, VkBufferUsageFlags more = 0) {
+        return allocator_->createBuffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | more,
+                                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, b);
+    };
+    if (!make(s.records, n * kRecordBytes) || !make(s.keys[0], n * 4) || !make(s.keys[1], n * 4) ||
+        !make(s.values[0], n * 4) || !make(s.values[1], n * 4) || !make(s.counts, entries * 4) ||
+        !make(s.sums, (entries + kChunk - 1) / kChunk * 4) ||
+        !make(s.args, kArgsBytes, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT))
+        return false;
+    s.capacity = count;
+    return true;
+}
+
+// A held cloud's rows and harmonics, when the node's splats are others.
+bool PassGaussianSplat::uploadCloud(Splats& s, const GaussianSplatNode& node) {
+    if (s.uploaded == node.sourceGeneration()) return true;
+    allocator_->destroyBuffer(s.rows);
+    allocator_->destroyBuffer(s.harmonics);
+    s.uploaded = 0;
+    const VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    const VkDeviceSize rows = node.cloud().count() * kRowBytes;
+    if (!allocator_->createBuffer(rows, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, s.rows) ||
+        !allocator_->stageAndUploadBuffer(s.rows.buffer, rows, 0,
+                                          [&](uint8_t* to) { node.writeRows(reinterpret_cast<float*>(to)); }))
+        return false;
+    if (const VkDeviceSize bytes = node.cloud().count() * node.harmonicWords() * sizeof(uint32_t)) {
+        if (!allocator_->createBuffer(bytes, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, s.harmonics) ||
+            !allocator_->stageAndUploadBuffer(s.harmonics.buffer, bytes, 0, [&](uint8_t* to) {
+                node.writeHarmonics(reinterpret_cast<uint32_t*>(to));
+            }))
+            return false;
+    }
+    s.uploaded = node.sourceGeneration();
+    return true;
+}
+
+void PassGaussianSplat::prepare(SceneFrame& frame) {
+    if (!projectPipe_ || !sortPipes_[4] || frame.view.width == 0 || frame.view.height == 0) return;
+    const SceneView view = frame.view.steady();
+    for (SceneNode* node : frame.lists.nodes) {
+        if (node->type() != SceneNode::Type::GaussianSplat || frame.renderer.cameraCulled(node)) continue;
+        prepareNode(frame, view, static_cast<const GaussianSplatNode&>(*node));
+    }
+}
+
+void PassGaussianSplat::prepareNode(SceneFrame& frame, const SceneView& view, const GaussianSplatNode& node) {
+    const uint32_t count = drawnCount(node);
+    if (count == 0) return;
+    if (count < node.splatCount() && !warned_) {
+        LOG_WARN("PassGaussianSplat: '%s' draws %u of its %zu splats (its buffer's, %u at most)", node.name().c_str(),
+                 count, node.splatCount(), kMaxSplats);
+        warned_ = true;
+    }
+    Splats& s = splats_[node.id()];
+    const auto& bound = node.externalSplatBuffer();
+    if (bound) {
+        allocator_->destroyBuffer(s.rows);
+        allocator_->destroyBuffer(s.harmonics);
+        s.uploaded = 0;
+    } else if (!uploadCloud(s, node)) {
+        s.ready = false;
+        return;
+    }
+    if (!reserve(s, count)) return;
+
+    const bromath::Mat4& model = node.worldMatrix();
+    Projection p{};
+    // Camera-relative: the eye comes off the model, so the view is rotation only.
+    std::memcpy(p.model, view.relative(model).data, sizeof(p.model));
+    std::memcpy(p.view, view.relView.data, sizeof(p.view));
+    std::memcpy(p.proj, view.proj.data, sizeof(p.proj));
+    const bromath::Vec3 eye = bromath::mtransformPoint(bromath::minverse(model), view.eye);
+    p.eye[0] = eye.x;
+    p.eye[1] = eye.y;
+    p.eye[2] = eye.z;
+    p.focal[0] = 0.5f * static_cast<float>(view.width) * std::fabs(view.proj.data[0]);
+    // Signed: Vulkan's clip y points down (proj[5] < 0), so the footprint's
+    // pixel offsets, projected through the same focal lengths, must too, or
+    // every tilted splat draws mirrored about its row.
+    p.focal[1] = 0.5f * static_cast<float>(view.height) * view.proj.data[5];
+    p.viewport[0] = static_cast<float>(view.width);
+    p.viewport[1] = static_cast<float>(view.height);
+    p.a[0] = count;
+    p.a[1] = node.harmonicCoefficients();
+    p.a[2] = node.harmonicWords();
+    p.a[3] = view.perspective ? 1 : 0;
+    p.b[0] = count >= kThinFrom ? 1 : 0;
+
+    const bool sameSource = s.source == node.sourceGeneration();
+    if (!bound) s.watch = nullptr;
+    else if (!sameSource || !s.watch) s.watch = device_->context().compute().watchWrites(*bound);
+    const bool seen = !bound || s.watch;   // every write to the splats shows
+    const uint64_t writes = s.watch ? s.watch->count() : 0;
+    if (s.ready && seen && sameSource && s.writes == writes && std::memcmp(&s.projection, &p, sizeof(p)) == 0) return;
+
+    const VkBuffer rows = bound ? bound->buffer() : s.rows.buffer;
+    const SceneVkBuffer& harmonics = s.harmonics.buffer ? s.harmonics : s.sums;   // (any: none are read)
+    const VkDescriptorBufferInfo ubo = device_->frameUniform(&p, sizeof(p));
+    VkDescriptorSet set = device_->frameSet(projectSetLayout_);
+    if (!ubo.buffer || !set) return;
+    SceneVkDescriptorWriter w;
+    w.writeBuffer(0, ubo.buffer, ubo.range, ubo.offset);
+    w.writeBuffer(1, rows, count * kRowBytes, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(2, harmonics.buffer, harmonics.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(3, s.records.buffer, s.records.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(4, s.keys[0].buffer, s.keys[0].size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.updateSet(device_->device(), set);
+
+    // After the last draw of them, and whatever wrote a bound buffer.
+    VkCommandBuffer cmd = frame.cmd;
+    render::cmdMemoryBarrier(cmd,
+                             VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT |
+                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+    bindScenePipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, projectPipe_);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, projectLayout_, 0, 1, &set, 0, nullptr);
+    vkCmdDispatch(cmd, (count + 255) / 256, 1, 1);
+    computeBarrier(cmd);
+    sort(cmd, s, count);
+    render::cmdMemoryBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                             VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
+                             VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
+
+    s.projection = p;
+    s.source = node.sourceGeneration();
+    s.writes = writes;
+    s.ready = true;
+}
+
+// keys[0] into values[0] (kPasses is even), the far first: the places of the splats whose key
+// is not CULLED, and in args the draw of them.
+void PassGaussianSplat::sort(VkCommandBuffer cmd, Splats& s, uint32_t count) {
+    const uint32_t blocks = (count + kBlock - 1) / kBlock;
+    const uint32_t chunks = (blocks * kDigits + kChunk - 1) / kChunk;
+    for (uint32_t pass = 0; pass < kPasses; ++pass) {
+        const uint32_t from = pass & 1, to = from ^ 1;
+        VkDescriptorSet set = device_->frameSet(sortSetLayout_);
+        if (!set) return;
+        SceneVkDescriptorWriter w;
+        const SceneVkBuffer* const bound[7] = {&s.keys[from], &s.values[from], &s.keys[to], &s.values[to],
+                                               &s.counts, &s.sums, &s.args};
+        for (uint32_t i = 0; i < 7; ++i)
+            w.writeBuffer(i, bound[i]->buffer, bound[i]->size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+        w.updateSet(device_->device(), set);
+        const SortPush push{pass == 0 ? count : 0, pass * kDigitBits};
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sortLayout_, 0, 1, &set, 0, nullptr);
+        vkCmdPushConstants(cmd, sortLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+        const auto run = [&](int stage, uint32_t groups, VkDeviceSize args) {
+            bindScenePipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sortPipes_[stage]);
+            if (pass == 0 || args == kArgsBytes) vkCmdDispatch(cmd, groups, 1, 1);
+            else vkCmdDispatchIndirect(cmd, s.args.buffer, args);
+            computeBarrier(cmd);
+        };
+        run(0, blocks, kBlocksArgs);
+        run(1, chunks, kChunksArgs);
+        run(2, 1, kArgsBytes);
+        run(3, chunks, kChunksArgs);
+        run(4, blocks, kBlocksArgs);
+    }
+}
+
+bool PassGaussianSplatSort::active(const SceneFrame& frame) const { return splats_.active(frame); }
+
+void PassGaussianSplatSort::record(SceneFrame& frame) {
+    if (!splats_.isSetupDone()) {
+        if (!splats_.setup(frame.gpu)) return;
+        splats_.markSetupDone(true);
+    }
+    splats_.prepare(frame);
+}
+
 void PassGaussianSplat::record(SceneFrame& frame) {
     VkPipeline pipeline = VK_NULL_HANDLE;
+    VkDescriptorBufferInfo ubo{};
     for (SceneNode* node : frame.lists.nodes) {
         if (node->type() != SceneNode::Type::GaussianSplat) continue;
         if (frame.renderer.cameraCulled(node)) {
@@ -165,21 +364,12 @@ void PassGaussianSplat::record(SceneFrame& frame) {
             continue;
         }
         frame.stats.splatDrawn++;
-        auto& splat = static_cast<GaussianSplatNode&>(*node);
-        if (splat.splatCount() == 0) continue;
+        const auto it = splats_.find(node->id());
+        if (it == splats_.end() || !it->second.ready || drawnCount(static_cast<GaussianSplatNode&>(*node)) == 0)
+            continue;
+        const Splats& s = it->second;
         if (!pipeline) {
             pipeline = pipelines_.get(0, frame.hdrTarget, [&] {
-                const std::vector<VkVertexInputBindingDescription> bindings = {
-                    {0, sizeof(float) * 2, VK_VERTEX_INPUT_RATE_VERTEX},
-                    {1, sizeof(float) * kInstanceFloats, VK_VERTEX_INPUT_RATE_INSTANCE},
-                };
-                const std::vector<VkVertexInputAttributeDescription> attributes = {
-                    {0, 0, VK_FORMAT_R32G32_SFLOAT, 0},
-                    {1, 1, VK_FORMAT_R32G32B32_SFLOAT, 0},
-                    {2, 1, VK_FORMAT_R32G32B32_SFLOAT, sizeof(float) * 3},
-                    {3, 1, VK_FORMAT_R32G32B32A32_SFLOAT, sizeof(float) * 6},
-                    {4, 1, VK_FORMAT_R32G32B32A32_SFLOAT, sizeof(float) * 10},
-                };
                 VkPipelineColorBlendAttachmentState blend{};
                 blend.blendEnable = VK_TRUE;
                 blend.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -193,7 +383,6 @@ void PassGaussianSplat::record(SceneFrame& frame) {
                 SceneVkPipelineBuilder b;
                 b.setLabel("gaussian splat")
                  .setShaderStages(vs_, fs_, "gaussian_splat_vert", "gaussian_splat_frag")
-                 .setVertexInput(bindings, attributes)
                  .setInputTopology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP)
                  .setPolygonMode(VK_POLYGON_MODE_FILL)
                  .setCullMode(VK_CULL_MODE_NONE)
@@ -203,197 +392,24 @@ void PassGaussianSplat::record(SceneFrame& frame) {
                 return b.build(device_->device(), layout_);
             });
             if (!pipeline) return;
+            // The jitter moves the picture by the same share of it at any depth.
+            const float jitter[4] = {2.0f * frame.view.jitter[0] / static_cast<float>(frame.view.width),
+                                     2.0f * frame.view.jitter[1] / static_cast<float>(frame.view.height), 0.0f, 0.0f};
+            ubo = device_->frameUniform(jitter, sizeof(jitter));
+            if (!ubo.buffer) return;
+            bindScenePipeline(frame.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
         }
-        drawNode(frame, pipeline, splat);
+        VkDescriptorSet set = device_->frameSet(setLayout_);
+        if (!set) return;
+        SceneVkDescriptorWriter w;
+        w.writeBuffer(0, ubo.buffer, ubo.range, ubo.offset);
+        w.writeBuffer(1, s.records.buffer, s.records.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+        w.writeBuffer(2, s.values[0].buffer, s.values[0].size,0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+        w.updateSet(device_->device(), set);
+        vkCmdBindDescriptorSets(frame.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set, 0, nullptr);
+        vkCmdDrawIndirect(frame.cmd, s.args.buffer, kDrawArgs, 1, 0);
+        frame.drewContent = true;
     }
-}
-
-void PassGaussianSplat::recordGpuSorts(SceneFrame& frame) {
-    if (!sortInitPipe_ || !sortStepPipe_ || !sortScatterPipe_) return;
-    const SceneView& view = frame.view;
-    if (view.width == 0 || view.height == 0) return;
-
-    VkCommandBuffer cmd = frame.cmd;
-    for (SceneNode* node : frame.lists.nodes) {
-        if (node->type() != SceneNode::Type::GaussianSplat) continue;
-        if (frame.renderer.cameraCulled(node)) continue;
-        auto& splat = static_cast<GaussianSplatNode&>(*node);
-        const auto& extBuf = splat.externalSplatBuffer();
-        const uint32_t count = static_cast<uint32_t>(splat.externalSplatCount());
-        if (!extBuf || extBuf->buffer() == VK_NULL_HANDLE || count == 0u) continue;
-        if (extBuf->size() < static_cast<VkDeviceSize>(count) * kExternalFloats * sizeof(float)) continue;
-
-        const uint32_t padded = nextPow2AtLeast2(count);
-        const size_t instBytes = static_cast<size_t>(count) * kInstanceFloats * sizeof(float);
-        Instances& inst = instances_[splat.id()];
-        if (!inst.buffer.buffer || inst.capacity < instBytes) {
-            deferSplatBuf(*device_, *allocator_, inst.buffer);
-            inst.capacity = std::max<size_t>(instBytes * 2u, 256u);
-            if (!allocator_->createBuffer(
-                    inst.capacity,
-                    VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                        VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, inst.buffer)) {
-                inst.capacity = 0;
-                continue;
-            }
-        }
-        if (!inst.keyBuf.buffer || !inst.idxBuf.buffer || inst.sortCap < padded) {
-            deferSplatBuf(*device_, *allocator_, inst.keyBuf);
-            deferSplatBuf(*device_, *allocator_, inst.idxBuf);
-            inst.sortCap = padded;
-            const VkDeviceSize sBytes = static_cast<VkDeviceSize>(padded) * sizeof(uint32_t);
-            if (!allocator_->createBuffer(sBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                                          VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, inst.keyBuf) ||
-                !allocator_->createBuffer(sBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                                          VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, inst.idxBuf)) {
-                deferSplatBuf(*device_, *allocator_, inst.keyBuf);
-                deferSplatBuf(*device_, *allocator_, inst.idxBuf);
-                inst.sortCap = 0;
-                continue;
-            }
-        }
-
-        // Make preceding bro.kernel / brotensor writes to the external buffer visible.
-        render::cmdBufferBarrier(cmd, extBuf->buffer(), 0, extBuf->size(),
-                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                 VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
-                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
-
-        VkDescriptorSet set = device_->frameSet(sortSetLayout_);
-        if (set == VK_NULL_HANDLE) continue;
-        SceneVkDescriptorWriter writer;
-        writer.writeBuffer(0, extBuf->buffer(), extBuf->size(), 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-        writer.writeBuffer(1, inst.keyBuf.buffer, inst.keyBuf.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-        writer.writeBuffer(2, inst.idxBuf.buffer, inst.idxBuf.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-        writer.writeBuffer(3, inst.buffer.buffer, inst.buffer.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-        writer.updateSet(device_->device(), set);
-
-        const bromath::Mat4& model = splat.worldMatrix();
-        const float* view16 = view.view.data;
-        const float vz[3] = {view16[2], view16[6], view16[10]};
-        SortPush push{};
-        push.count = count;
-        push.paddedCount = padded;
-        for (int j = 0; j < 3; ++j) {
-            push.axis[j] = model.at(0, j) * vz[0] + model.at(1, j) * vz[1] + model.at(2, j) * vz[2];
-        }
-        push.axis[3] = view16[14] + (vz[0] * model.at(0, 3) + vz[1] * model.at(1, 3) + vz[2] * model.at(2, 3));
-
-        const uint32_t padGroups = (padded + 255u) / 256u;
-        const uint32_t cntGroups = (count + 255u) / 256u;
-        auto computeBarrier = [&]() {
-            render::cmdMemoryBarrier(cmd,
-                                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
-                                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                                     VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-        };
-
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sortPipeLayout_, 0, 1, &set, 0, nullptr);
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sortInitPipe_);
-        vkCmdPushConstants(cmd, sortPipeLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
-        vkCmdDispatch(cmd, padGroups, 1, 1);
-        computeBarrier();
-
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sortStepPipe_);
-        for (uint32_t k = 2u; k <= padded; k <<= 1u) {
-            for (uint32_t j = k >> 1u; j > 0u; j >>= 1u) {
-                push.j = j;
-                push.k = k;
-                vkCmdPushConstants(cmd, sortPipeLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
-                vkCmdDispatch(cmd, padGroups, 1, 1);
-                computeBarrier();
-            }
-        }
-
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sortScatterPipe_);
-        vkCmdPushConstants(cmd, sortPipeLayout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
-        vkCmdDispatch(cmd, cntGroups, 1, 1);
-
-        render::cmdBufferBarrier(cmd, inst.buffer.buffer, 0, instBytes,
-                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
-                                 VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT);
-    }
-}
-
-bool PassGaussianSplatSort::active(const SceneFrame& frame) const {
-    for (SceneNode* n : frame.lists.nodes) {
-        if (n->type() == SceneNode::Type::GaussianSplat && !frame.renderer.cameraCulled(n)) {
-            const auto* gs = static_cast<const GaussianSplatNode*>(n);
-            if (gs->externalSplatBuffer() && gs->externalSplatCount() > 0) return true;
-        }
-    }
-    return false;
-}
-
-void PassGaussianSplatSort::record(SceneFrame& frame) {
-    if (!splats_.isSetupDone()) {
-        if (!splats_.setup(frame.gpu)) return;
-        splats_.markSetupDone(true);
-    }
-    splats_.recordGpuSorts(frame);
-}
-
-void PassGaussianSplat::drawNode(SceneFrame& frame, VkPipeline pipeline, GaussianSplatNode& node) {
-    const SceneView& view = frame.view;
-    if (view.width == 0 || view.height == 0) return;
-    const bromath::Mat4& model = node.worldMatrix();
-    Instances& inst = instances_[node.id()];
-
-    if (node.externalSplatBuffer()) {
-        if (!inst.buffer.buffer || node.externalSplatCount() == 0) return;
-    } else {
-        const float eye[3] = {view.eye.x, view.eye.y, view.eye.z};
-        const bool resorted = node.needsResort(view.view.data, eye, model);
-        if (resorted) node.resort(view.view.data, eye, model);
-        const auto& data = node.instanceData();
-        if (data.empty()) return;
-
-        const size_t bytes = data.size() * sizeof(float);
-        bool upload = resorted;
-        if (!inst.buffer.buffer || inst.capacity < bytes) {
-            deferSplatBuf(*device_, *allocator_, inst.buffer);
-            inst.capacity = bytes * 2;
-            if (!allocator_->createBuffer(
-                    inst.capacity,
-                    VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                        VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, inst.buffer)) {
-                inst.capacity = 0;
-                return;
-            }
-            upload = true;
-        }
-        if (upload) allocator_->stageAndUploadBuffer(inst.buffer.buffer, data.data(), bytes);
-    }
-
-    Uniforms u{};
-    // Camera-relative: the eye comes off the model, so the view is rotation only.
-    std::memcpy(u.model, view.relative(model).data, sizeof(u.model));
-    std::memcpy(u.view, view.relView.data, sizeof(u.view));
-    std::memcpy(u.proj, view.proj.data, sizeof(u.proj));
-    u.focal[0] = 0.5f * static_cast<float>(view.width) * std::fabs(view.proj.data[0]);
-    // Signed: Vulkan's clip y points down (proj[5] < 0), so the footprint's
-    // pixel offsets, projected through the same focal lengths, must too, or
-    // every tilted splat draws mirrored about its row.
-    u.focal[1] = 0.5f * static_cast<float>(view.height) * view.proj.data[5];
-    u.viewport[0] = static_cast<float>(view.width);
-    u.viewport[1] = static_cast<float>(view.height);
-    const VkDescriptorBufferInfo ubo = device_->frameUniform(&u, sizeof(u));
-    VkDescriptorSet set = device_->frameSet(setLayout_);
-    if (ubo.buffer == VK_NULL_HANDLE || set == VK_NULL_HANDLE) return;
-    SceneVkDescriptorWriter writer;
-    writer.writeBuffer(0, ubo.buffer, ubo.range, ubo.offset);
-    writer.updateSet(device_->device(), set);
-
-    VkCommandBuffer cmd = frame.cmd;
-    bindScenePipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set, 0, nullptr);
-    const VkBuffer buffers[2] = {quad_.buffer, inst.buffer.buffer};
-    const VkDeviceSize offsets[2] = {0, 0};
-    vkCmdBindVertexBuffers(cmd, 0, 2, buffers, offsets);
-    vkCmdDraw(cmd, 4, static_cast<uint32_t>(node.splatCount()), 0, 0);
-    frame.drewContent = true;
 }
 
 }  // namespace bro::scene::vk

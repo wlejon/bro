@@ -520,7 +520,32 @@ ComputePipelineBuild VulkanCompute::buildPipeline(const ComputePipelineDesc& des
     return b;
 }
 
+std::shared_ptr<const ComputeWriteWatch> VulkanCompute::watchWrites(const ComputeBuffer& buffer) {
+    if (buffer.buffer_ == VK_NULL_HANDLE || buffer.mapped_ || buffer.exported_) return nullptr;
+    auto w = std::make_shared<ComputeWriteWatch>();
+    w->begin_ = buffer.address_;
+    w->end_ = buffer.address_ + buffer.capacity_;
+    std::erase_if(watches_, [](const std::weak_ptr<ComputeWriteWatch>& held) { return held.expired(); });
+    watches_.push_back(w);
+    return w;
+}
+
+void VulkanCompute::noteWrites(std::span<const ComputeAccess> access) {
+    for (const auto& held : watches_) {
+        const auto w = held.lock();
+        if (!w) continue;
+        for (const ComputeAccess& a : access) {
+            if (!a.write || a.bytes == 0 || a.address >= w->end_) continue;
+            if (a.bytes > w->begin_ || a.address > w->begin_ - a.bytes) {
+                ++w->count_;
+                break;
+            }
+        }
+    }
+}
+
 VkCommandBuffer VulkanCompute::commands(std::span<const ComputeAccess> access) {
+    if (!watches_.empty()) noteWrites(access);
     Stream& s = current();
     if (s.open == VK_NULL_HANDLE) {
         context_->frames().ensureFrame();

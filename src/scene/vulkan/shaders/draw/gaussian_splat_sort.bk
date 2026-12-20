@@ -1,91 +1,199 @@
-// GPU depth-key, bitonic sort, and instance scatter for GPU-resident GaussianSplatNode.
-// Reads canonical 16-float (64-byte) `(N, 16)` splats directly from VRAM and
-// writes back-to-front sorted 14-float vertex-input instances for PassGaussianSplat.
+// A stable radix sort of 24-bit keys and a value each, six bits a pass
+// (vulkan/draw/pass_gaussian_splat.h): four passes of count, scan (three
+// stages) and scatter. The first pass reads every key and leaves out those
+// marked CULLED, its values the keys' own places, and so packs the rest
+// together; it writes the dispatches of the passes after it, and the draw,
+// for as many as are left. Equal keys keep their order, so the result is
+// the same every time.
+//
+// A block is 1024 keys, one workgroup's. `counts` holds how many of each
+// digit each block has, digit by digit, then where each one's first key
+// goes; CHUNK of them are scanned by a workgroup, and `sums` holds the
+// chunks' own.
 
 struct SortPush {
-    count: u32,
-    padded_count: u32,
-    j: u32,
-    k: u32,
-    axis_x: f32,
-    axis_y: f32,
-    axis_z: f32,
-    axis_w: f32,
+    count: u32,   // the keys of the first pass; 0 in those after (args[COUNT])
+    shift: u32,
 }
 
-@binding(0, 0) var src_splats: read_buffer<vec4<f32>>;
-@binding(0, 1) var sort_keys: buffer<f32>;
-@binding(0, 2) var sort_indices: buffer<u32>;
-@binding(0, 3) var dst_instances: buffer<f32>;
+@binding(0, 0) var keys_in: read_buffer<u32>;
+@binding(0, 1) var values_in: read_buffer<u32>;
+@binding(0, 2) var keys_out: buffer<u32>;
+@binding(0, 3) var values_out: buffer<u32>;
+@binding(0, 4) var counts: buffer<u32>;
+@binding(0, 5) var sums: buffer<u32>;
+@binding(0, 6) var args: buffer<u32>;
+
+const CULLED: u32 = 0xFFFFFFFFu;
+const BLOCK: u32 = 1024u;
+const CHUNK: u32 = 1024u;
+const DIGITS: u32 = 64u;
+// args: the blocks' dispatch (3), the chunks' (3), the draw's (4), the count.
+const COUNT: i32 = 10;
+
+shared var bins: array<u32, 64>;
+shared var part: array<u32, 256>;
+shared var marks: array<u32, 2048>;    // by digit, 32 words: a bit a key of the block
+shared var before: array<u32, 2048>;   // ... the keys of the digit in the words before
+
+fn key_count(push: SortPush) -> u32 {
+    return push.count != 0u ? push.count : args[COUNT];
+}
+
+fn bits_of(v: u32) -> u32 {
+    var x = v - ((v >> 1u) & 0x55555555u);
+    x = (x & 0x33333333u) + ((x >> 2u) & 0x33333333u);
+    x = (x + (x >> 4u)) & 0x0F0F0F0Fu;
+    return (x * 0x01010101u) >> 24u;
+}
 
 @kernel @workgroup_size(256, 1, 1)
-fn splat_init_keys(push: SortPush) {
-    let tid = global_id_x() as u32;
-    if tid >= push.padded_count { return; }
-    if tid < push.count {
-        let c = src_splats[(tid * 4u) as i32].xyz;
-        sort_keys[tid as i32] = c.x * push.axis_x + c.y * push.axis_y + c.z * push.axis_z + push.axis_w;
-        sort_indices[tid as i32] = tid;
-    } else {
-        sort_keys[tid as i32] = 1.0e30;
-        sort_indices[tid as i32] = 0xFFFFFFFFu;
+fn splat_sort_count(push: SortPush) {
+    let li = local_index();
+    if (li < 64) { bins[li] = 0u; }
+    barrier();
+    let n = key_count(push);
+    let group = workgroup_id_x() as u32;
+    let first = group * BLOCK + (li as u32) * 4u;
+    for (var j: u32 = 0u; j < 4u; j += 1u) {
+        if (first + j < n) {
+            let key = keys_in[(first + j) as i32];
+            if (key != CULLED) { bins.atomic_add(((key >> push.shift) & 63u) as i32, 1u); }
+        }
+    }
+    barrier();
+    if (li < 64) {
+        let blocks = (n + BLOCK - 1u) / BLOCK;
+        counts[((li as u32) * blocks + group) as i32] = bins[li];
     }
 }
 
 @kernel @workgroup_size(256, 1, 1)
-fn splat_bitonic_step(push: SortPush) {
-    let tid = global_id_x() as u32;
-    if tid >= push.padded_count { return; }
-    let ixj = tid ^ push.j;
-    if ixj <= tid || ixj >= push.padded_count { return; }
+fn splat_sort_reduce(push: SortPush) {
+    let li = local_index();
+    if (li == 0) { part[0] = 0u; }
+    barrier();
+    let entries = (key_count(push) + BLOCK - 1u) / BLOCK * DIGITS;
+    let group = workgroup_id_x() as u32;
+    let first = group * CHUNK + (li as u32) * 4u;
+    var s: u32 = 0u;
+    for (var j: u32 = 0u; j < 4u; j += 1u) {
+        if (first + j < entries) { s += counts[(first + j) as i32]; }
+    }
+    part.atomic_add(0, s);
+    barrier();
+    if (li == 0) { sums[group as i32] = part[0]; }
+}
 
-    let a = tid as i32;
-    let b = ixj as i32;
-    let ka = sort_keys[a];
-    let kb = sort_keys[b];
-    let asc = (tid & push.k) == 0u;
-    if (asc && ka > kb) || (!asc && ka < kb) {
-        let ia = sort_indices[a];
-        let ib = sort_indices[b];
-        sort_keys[a] = kb;
-        sort_keys[b] = ka;
-        sort_indices[a] = ib;
-        sort_indices[b] = ia;
+// `part` summed up to and with each element.
+fn scan_part(li: i32) {
+    for (var s: i32 = 0; s < 8; s += 1) {
+        barrier();
+        if (((li >> s) & 1) != 0) { part[li] = part[li] + part[((li >> s) << s) - 1]; }
+    }
+    barrier();
+}
+
+@kernel @workgroup_size(256, 1, 1)
+fn splat_sort_sums(push: SortPush) {
+    let li = local_index();
+    let entries = (key_count(push) + BLOCK - 1u) / BLOCK * DIGITS;
+    let chunks = (entries + CHUNK - 1u) / CHUNK;
+    let first = (li as u32) * 4u;
+    var own: u32 = 0u;
+    for (var j: u32 = 0u; j < 4u; j += 1u) {
+        if (first + j < chunks) { own += sums[(first + j) as i32]; }
+    }
+    part[li] = own;
+    scan_part(li);
+    var at = part[li] - own;
+    for (var j: u32 = 0u; j < 4u; j += 1u) {
+        if (first + j < chunks) {
+            let v = sums[(first + j) as i32];
+            sums[(first + j) as i32] = at;
+            at += v;
+        }
+    }
+    if (li == 255 && push.count != 0u) {
+        let blocks = (at + BLOCK - 1u) / BLOCK;
+        args[0] = blocks;
+        args[1] = 1u;
+        args[2] = 1u;
+        args[3] = (blocks * DIGITS + CHUNK - 1u) / CHUNK;
+        args[4] = 1u;
+        args[5] = 1u;
+        args[6] = 4u;
+        args[7] = at;
+        args[8] = 0u;
+        args[9] = 0u;
+        args[COUNT] = at;
     }
 }
 
 @kernel @workgroup_size(256, 1, 1)
-fn splat_scatter_sorted(push: SortPush) {
-    let tid = global_id_x() as u32;
-    if tid >= push.count { return; }
-    let idx = sort_indices[tid as i32];
-    if idx >= push.count { return; }
+fn splat_sort_scan(push: SortPush) {
+    let li = local_index();
+    let entries = (key_count(push) + BLOCK - 1u) / BLOCK * DIGITS;
+    let group = workgroup_id_x() as u32;
+    let first = group * CHUNK + (li as u32) * 4u;
+    var own: u32 = 0u;
+    for (var j: u32 = 0u; j < 4u; j += 1u) {
+        if (first + j < entries) { own += counts[(first + j) as i32]; }
+    }
+    part[li] = own;
+    scan_part(li);
+    var at = sums[group as i32] + part[li] - own;
+    for (var j: u32 = 0u; j < 4u; j += 1u) {
+        if (first + j < entries) {
+            let v = counts[(first + j) as i32];
+            counts[(first + j) as i32] = at;
+            at += v;
+        }
+    }
+}
 
-    let sb = (idx * 4u) as i32;
-    let s0 = src_splats[sb + 0];  // center.xyz, opacity
-    let s1 = src_splats[sb + 1];  // scale.xyz, 0
-    let s2 = src_splats[sb + 2];  // quat.xyzw
-    let s3 = src_splats[sb + 3];  // color.rgb, 0
-
-    let q_len = sqrt(s2.x * s2.x + s2.y * s2.y + s2.z * s2.z + s2.w * s2.w + 1.0e-12);
-    let q = s2 * (1.0 / q_len);
-    let scl = max(s1.xyz, vec3<f32>(1.0e-4));
-    let col = max(s3.xyz, vec3<f32>(0.0));
-    let op = clamp(s0.w, 0.0, 1.0);
-
-    let db = (tid * 14u) as i32;
-    dst_instances[db + 0] = s0.x;
-    dst_instances[db + 1] = s0.y;
-    dst_instances[db + 2] = s0.z;
-    dst_instances[db + 3] = scl.x;
-    dst_instances[db + 4] = scl.y;
-    dst_instances[db + 5] = scl.z;
-    dst_instances[db + 6] = q.x;
-    dst_instances[db + 7] = q.y;
-    dst_instances[db + 8] = q.z;
-    dst_instances[db + 9] = q.w;
-    dst_instances[db + 10] = col.x;
-    dst_instances[db + 11] = col.y;
-    dst_instances[db + 12] = col.z;
-    dst_instances[db + 13] = op;
+@kernel @workgroup_size(256, 1, 1)
+fn splat_sort_scatter(push: SortPush) {
+    let li = local_index();
+    for (var j: i32 = 0; j < 8; j += 1) { marks[li * 8 + j] = 0u; }
+    barrier();
+    let n = key_count(push);
+    let group = workgroup_id_x() as u32;
+    let first = group * BLOCK + (li as u32) * 4u;
+    var key = vec4<u32>(CULLED, CULLED, CULLED, CULLED);
+    for (var j: i32 = 0; j < 4; j += 1) {
+        let i = first + (j as u32);
+        if (i < n) {
+            let k = keys_in[i as i32];
+            key[j] = k;
+            if (k != CULLED) {
+                let e = li * 4 + j;
+                let digit = ((k >> push.shift) & 63u) as i32;
+                marks.atomic_or(digit * 32 + (e >> 5), 1u << ((e & 31) as u32));
+            }
+        }
+    }
+    barrier();
+    if (li < 64) {
+        var run: u32 = 0u;
+        for (var w: i32 = 0; w < 32; w += 1) {
+            before[li * 32 + w] = run;
+            run += bits_of(marks[li * 32 + w]);
+        }
+    }
+    barrier();
+    let blocks = (n + BLOCK - 1u) / BLOCK;
+    for (var j: i32 = 0; j < 4; j += 1) {
+        let k = key[j];
+        if (k != CULLED) {
+            let e = li * 4 + j;
+            let digit = (k >> push.shift) & 63u;
+            let w = (digit as i32) * 32 + (e >> 5);
+            let rank = before[w] + bits_of(marks[w] & ((1u << ((e & 31) as u32)) - 1u));
+            let to = (counts[(digit * blocks + group) as i32] + rank) as i32;
+            let i = first + (j as u32);
+            keys_out[to] = k;
+            values_out[to] = push.count != 0u ? i : values_in[i as i32];
+        }
+    }
 }
