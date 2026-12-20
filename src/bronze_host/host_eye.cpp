@@ -26,6 +26,8 @@
 #include <string>
 #include <vector>
 
+#include "bronze_host/host_diff_tape_internal.h"
+
 namespace bro::bronze_host {
 
 namespace eye_detail {
@@ -518,6 +520,7 @@ Value makeBroEyeValue(bool hasEngine) {
     eyeObj.def("motion", 2, eye_detail::jsEyeMotion);
     eyeObj.def("visualize", 2, jsEyeVisualize);
     eyeObj.def("fit", 2, jsEyeFit);
+    eyeObj.def("fitGrad", 2, diff_tape_detail::js_eyeFitGradBridge);
     eyeObj.def("marks", 2, eye_detail::jsEyeMarks);
     if (hasEngine) {
         eyeObj.def("audit", 1, jsEyeAudit);
