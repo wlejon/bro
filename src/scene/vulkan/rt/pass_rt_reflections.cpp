@@ -25,6 +25,7 @@ namespace {
 // Matches rt/rt_reflections.bk RtReflParams (std140).
 struct alignas(16) RtReflParamsGpu {
     float prevViewProj[16] = {};
+    float prevInvViewProj[16] = {};
     float eyeDelta[4] = {};
     int32_t eyeCell[4] = {};
     float eyeFrac[4] = {};
@@ -193,6 +194,8 @@ void PassRtReflections::record(SceneFrame& frame) {
     const uint32_t seedFrame = hasGiHistory ? frame.view.frameIndex : 0u;
     RtReflParamsGpu u{};
     std::memcpy(u.prevViewProj, gi_.prevViewProj().data, sizeof(u.prevViewProj));
+    const bromath::Mat4 prevInv = bromath::minverse(gi_.prevViewProj());
+    std::memcpy(u.prevInvViewProj, prevInv.data, sizeof(u.prevInvViewProj));
     u.eyeDelta[0] = hasGiHistory ? gi_.eyeDelta()[0] : 0.0f;
     u.eyeDelta[1] = hasGiHistory ? gi_.eyeDelta()[1] : 0.0f;
     u.eyeDelta[2] = hasGiHistory ? gi_.eyeDelta()[2] : 0.0f;
