@@ -374,7 +374,15 @@
         },
         {
           "file": "tensor-tape-api.js",
-          "desc": "bro.tensor.createTape: unified reverse-mode autodiff tape and zero-copy tensor/engine buffers"
+          "desc": "bro.tensor.createTape: unified reverse-mode autodiff tape, diff render/physics/critics/layout, and zero-copy tensor/engine buffers"
+        },
+        {
+          "file": "ad-api.js",
+          "desc": "bro.ad: native JIT-compiled differentiable JavaScript via Brass MIR AD (grad, jvp, vjp, hvp, SMT verify)"
+        },
+        {
+          "file": "prob-api.js",
+          "desc": "bro.prob: differentiable probabilistic inference (HMC, VI), iLQR optimal control, and constrained runtime auto-tuning"
         },
         {
           "file": "lm-api.js",

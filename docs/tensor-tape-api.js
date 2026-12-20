@@ -314,6 +314,109 @@ class DiffTape {
      */
     audioPerceptualLoss(predWave, targetWave, opts) {}
 
+    /**
+     * Differentiable triangle + Cook-Torrance GGX PBR mesh rasterizer (SoftRas-class
+     * analytic smooth coverage + soft-z depth compositing).
+     *
+     * @param {GpuTensor} verts - `(V, 3)` FP32 world-space vertex positions
+     * @param {GpuTensor|Int32Array|number[]} indices - `(F, 3)` triangle indices
+     * @param {GpuTensor} pbrAttrs - `(V, 6)` FP32 `[albedo.rgb, roughness, metallic, emissive]`
+     * @param {GpuTensor} light - `(1, 7)` FP32 `[dir.xyz, color.rgb, ambient]`
+     * @param {GpuTensor} camera - `(1, 10)` FP32 `[eye.xyz, target.xyz, up.xyz, fovYDeg]`
+     * @param {{width: number, height: number, sigma?: number, gamma?: number, background?: number[]}} opts
+     * @returns {GpuTensor} `(height * width, 4)` FP32 linear RGBA image tensor
+     */
+    rasterizeMesh(verts, indices, pbrAttrs, light, camera, opts) {}
+
+    /**
+     * Differentiable $O(1)$-memory Path-Replay Backpropagation (PRB) multi-bounce
+     * path tracer over spheres (`(S, 4)` `[cx, cy, cz, r]`) and PBR materials
+     * (`(S, 6)` `[albedo.rgb, roughness, metallic, emissive]`).
+     *
+     * @param {GpuTensor} spheres - `(S, 4)` FP32 sphere geometry
+     * @param {GpuTensor} materials - `(S, 6)` FP32 material attributes
+     * @param {GpuTensor} light - `(1, 7)` FP32 `[dir.xyz, color.rgb, ambient]`
+     * @param {GpuTensor} camera - `(1, 10)` FP32 `[eye.xyz, target.xyz, up.xyz, fovYDeg]`
+     * @param {{width: number, height: number, spp?: number, maxBounces?: number, seed?: number, background?: number[]}} opts
+     * @returns {GpuTensor} `(height * width, 4)` FP32 linear RGBA image tensor
+     */
+    traceRays(spheres, materials, light, camera, opts) {}
+
+    /**
+     * Differentiable multi-step XPBD soft/rigid/cloth + smooth SDF-contact physics
+     * rollout with exact per-step checkpointed reverse-mode VJP through `pos0`,
+     * `vel0`, `forces`, `constraints` (`(C, 4)` `[i, j, restLen, compliance]`),
+     * and `obstacles` (`(O, 6)` `[type, p0, p1, p2, radius, stiffness]`).
+     *
+     * @param {GpuTensor} pos0 - `(N, 3)` FP32 initial positions
+     * @param {GpuTensor} vel0 - `(N, 3)` FP32 initial velocities
+     * @param {GpuTensor} invMass - `(N, 1)` FP32 inverse masses (0 = pinned)
+     * @param {GpuTensor|null} forces - `(N, 3)` or `(steps*N, 3)` FP32 external forces
+     * @param {GpuTensor|null} constraints - `(C, 4)` FP32 distance constraints
+     * @param {GpuTensor|null} obstacles - `(O, 6)` FP32 plane/sphere SDF obstacles
+     * @param {{steps?: number, dt?: number, substeps?: number, damping?: number, gravity?: number[], contactSoftness?: number, friction?: number}} [opts]
+     * @returns {{pos: GpuTensor, vel: GpuTensor}} final `(N, 3)` position and velocity tensors
+     */
+    physicsRollout(pos0, vel0, invMass, forces, constraints, obstacles, opts) {}
+
+    /**
+     * Reference-free differentiable `bro.eye` visual critic loss evaluating
+     * exposure balance, contrast, chroma saturation, figure-ground margin, and
+     * rule-of-thirds composition balance directly on a `(H*W, 3|4)` FP32 image tensor.
+     *
+     * @param {GpuTensor} img - `(H*W, 3|4)` FP32 image tensor
+     * @param {{width: number, height: number, targetLuma?: number, targetContrast?: number, targetChroma?: number, targetCoverage?: number, targetBalanceX?: number, targetBalanceY?: number, exposureWeight?: number, contrastWeight?: number, chromaWeight?: number, coverageWeight?: number, balanceWeight?: number}} opts
+     * @returns {number}
+     */
+    eyeCriticLoss(img, opts) {}
+
+    /**
+     * Reference-free differentiable `bro.ear` acoustic critic loss evaluating
+     * target RMS loudness, spectral centroid, spectral flatness, and log-RMS
+     * temporal decay slope directly on a mono `(N, 1)` FP32 waveform tensor.
+     *
+     * @param {GpuTensor} wave - `(N, 1)` or `(1, N)` FP32 mono waveform tensor
+     * @param {{sampleRate?: number, targetRms?: number, targetCentroidHz?: number, targetFlatness?: number, targetDecaySlope?: number, rmsWeight?: number, centroidWeight?: number, flatnessWeight?: number, decayWeight?: number}} [opts]
+     * @returns {number}
+     */
+    earCriticLoss(wave, opts) {}
+
+    /**
+     * Closed-loop gradient-based optimizer (`Adam` or `SGD` with cosine LR decay
+     * and gradient clipping) driving `stepFn(tape)` to minimize any differentiable
+     * loss built on this tape (`eyeCriticLoss`, `earCriticLoss`, `perceptualLoss`, etc.).
+     *
+     * @param {function(DiffTape): number} stepFn
+     * @param {{steps?: number, lr?: number, minLr?: number, clipGradNorm?: number, optimizer?: 'adam'|'sgd', targetLoss?: number}} [opts]
+     * @returns {{ok: boolean, steps: number, initialLoss: number, finalLoss: number, bestLoss: number, history: number[]}}
+     */
+    fitGrad(stepFn, opts) {}
+
+    /**
+     * Differentiable 2D vector shape rasterizer with analytic rounded-box,
+     * circle, and quadratic-Bezier stroke SDF coverage and alpha compositing.
+     * `shapes` is `(S, 8)` FP32 `[type(0=rrect,1=circle,2=qbez), p0..p5, strokeOrRadius]`;
+     * `colors` is `(S, 4)` FP32 `[r, g, b, a]`.
+     *
+     * @param {GpuTensor} shapes - `(S, 8)` FP32 vector primitives
+     * @param {GpuTensor} colors - `(S, 4)` FP32 RGBA colors
+     * @param {{width: number, height: number, aaWidth?: number, background?: number[]}} opts
+     * @returns {GpuTensor} `(height * width, 4)` FP32 RGBA image tensor
+     */
+    rasterizeVector(shapes, colors, opts) {}
+
+    /**
+     * Differentiable smooth CSS Flexbox layout solver.
+     * `items` is `(N, 5)` FP32 `[basis, grow, shrink, crossSize, margin]`;
+     * `container` is `(1, 4)` FP32 `[width, height, padding, gap]`.
+     *
+     * @param {GpuTensor} items - `(N, 5)` FP32 flex item styles
+     * @param {GpuTensor} container - `(1, 4)` FP32 container geometry
+     * @param {{direction?: 'row'|'column', smoothBeta?: number}} [opts]
+     * @returns {GpuTensor} `(N, 4)` FP32 resolved `[x, y, w, h]` layout boxes
+     */
+    layoutSolve(items, container, opts) {}
+
     /** Mean squared error loss `mean((pred - target)^2)`. @returns {number} */
     mseLoss(pred, target) {}
 

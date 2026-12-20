@@ -284,6 +284,18 @@ bro.eye.visualize = function(frameOrFrames, opts) {};
 bro.eye.fit = function(renderFn, opts) {};
 
 /**
+ * Gradient-based closed-loop visual optimization using `DiffTape` + `eyeCriticLoss`
+ * / `perceptualLoss` (first-order Adam/SGD instead of derivative-free CMA-ES).
+ * `stepFn(tape)` renders using differentiable ops (`rasterizeMesh`, `traceRays`,
+ * `splatRender`, `rasterizeVector`, etc.) and returns the scalar loss recorded on `tape`.
+ * @param {DiffTape} tape
+ * @param {(tape: DiffTape) => number} stepFn
+ * @param {{steps?: number, lr?: number, minLr?: number, clipGradNorm?: number, optimizer?: 'adam'|'sgd', targetLoss?: number}} [opts]
+ * @returns {{ok: boolean, steps: number, initialLoss: number, finalLoss: number, bestLoss: number, history: number[]}}
+ */
+bro.eye.fitGrad = function(tape, stepFn, opts) {};
+
+/**
  * @typedef {Object} EyeMark
  * @property {string} [id] - Defaults to the mark's index
  * @property {'mark'|'label'} [kind='mark'] - A mark is found by its colour; a label by

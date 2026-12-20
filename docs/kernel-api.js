@@ -546,6 +546,15 @@ if (bro.kernel.gpu) {
 //   const vjpStep = mod.vjp('stepPde', { stores: ['u_in'], knobs: ['DIFF'], gridDim: 1 });
 //   // Store-to-store (`write_store` outputs replaced by `_d_out: read_store` cotangents):
 //   vjpStep.dispatch(N, bufU0, N, bufDU1, bufDU0, bufGradKnobs);
+//
+// Formal AD verification, second-order MIR HVP, and cross-boundary fusion:
+//   const cert = mod.verifyAd('fnName', { domainMin: -10, domainMax: 10, emitSmt2: true });
+//   // { ok, adjointDualityProven, nanSafeProven, raceFreeProven, smt2, diagnostic }
+//   const hvpMod = mod.mirHvp('fnName', { gridDim: 1 });
+//   const fusedMod = mod.fuse('fnName', {
+//     prologue: [{ op: 'silu' }],
+//     epilogue: [{ op: 'mul', scalar: 2.0 }, { op: 'add', scalar: 0.5 }],
+//   });
 
 // ============================================================================
 // 11. Formal SPIR-V Verification & Multi-Target Emission (MSL / PTX)
