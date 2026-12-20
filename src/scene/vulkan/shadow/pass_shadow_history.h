@@ -3,16 +3,17 @@
 // What each pixel's surfaces had of the sun's still shadow last render, so
 // that a change in it fades in rather than pops.
 //
-// The still shadow is the cached pages' (shadow_pages.h) times the contact
-// march's: what does not move. It changes only as pages are drawn (a finer
-// page taking over from the coarser one read in its place), as the sun's
-// next clipmap is shown in the last one's stead, and by the march's dither,
-// none of which a shadow in the world does: so the deferred light
-// (lighting/deferred.bk) eases each surface from what it had to what is
-// looked up now, over kFade seconds of scene time, and a surface come into
-// view takes what is looked up, as every surface does in another render of
-// the same moment (scene time standing still). What moves is multiplied in after, as it is
-// this render, never held.
+// The still shadow is the cached pages' (shadow_pages.h): what does not move.
+// It changes only as pages are drawn (a finer page taking over from the
+// coarser one read in its place) and as the sun's next clipmap is shown in
+// the last one's stead, neither of which a shadow in the world does: so the
+// deferred light (lighting/deferred.bk) eases each surface from what it had
+// to what is looked up now, over kFade seconds of scene time, and a surface
+// come into view takes what is looked up, as every surface does in another
+// render of the same moment (scene time standing still). What moves, and the
+// contact march (which sees what moves and what does not alike), is
+// multiplied in after, as it is this render, never held: held, the shadow
+// under a wing or a foot trails behind it.
 //
 // A pixel keeps two surfaces (the two it may be lit as), each its shadow and
 // its distance from the eye: 16-bit float, rgba (shadow, distance, shadow,
@@ -55,7 +56,7 @@ private:
     struct Uniforms {
         float prevViewProj[16];   // last render's camera-relative clip
         float eyeDelta[4];        // xyz: this render's eye - last render's; w: 1 with a history
-        float blend[4];           // x: this render's share; y: the contact march's dither, moved
+        float blend[4];           // x: this render's share
     };
 
     mutable SceneVkImage images_[2];

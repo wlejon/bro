@@ -54,8 +54,8 @@ fn contact_shadow_rt(fc: vec2<f32>, pos: vec3<f32>, n: vec3<f32>, len_px: f32) -
     let ang = clamp(lighting::lighting.shadow_soft.x * 0.5, 0.0, 0.025);
     var ray_dir = l;
     if ang > 0.0001 {
-        let j1 = fract(scene::band_dither(fc) + history.blend.y);
-        let j2 = fract(scene::band_dither(fc + vec2<f32>(17.0, 31.0)) + history.blend.y * 1.618);
+        let j1 = scene::band_dither(fc);
+        let j2 = scene::band_dither(fc + vec2<f32>(17.0, 31.0));
         let up = select(abs(l.y) < 0.99, vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0));
         let t = normalize(cross(up, l));
         let b = cross(l, t);
@@ -110,15 +110,17 @@ fn sun_shadow_rt(s: gbuffer::Surface, fc: vec2<f32>, pos: vec3<f32>, len_px: f32
     let leaf = (s.flags & gbuffer::LEAF) != 0u;
     let t = lighting::surface_sun_shadow(pos, length(pos), s.normal, leaf);
     var still = t.still;
-    if !leaf && still > 0.0 {
-        still *= contact_shadow_rt(fc, pos, s.normal, len_px);
-    }
     let before = shadow_before(pos, s.normal);
     if before >= 0.0 {
         still = mix(before, still, history.blend.x);
     }
     let moving = select(t.still > 0.0, t.s / max(t.still, 1e-4), 1.0);
-    return SunShadow { sun: still * clamp(moving, 0.0, 1.0), still: still };
+    // (The contact rays are cast anew each render, so they are never late: see deferred.bk.)
+    var now = clamp(moving, 0.0, 1.0);
+    if !leaf && still > 0.0 {
+        now *= contact_shadow_rt(fc, pos, s.normal, len_px);
+    }
+    return SunShadow { sun: still * now, still: still };
 }
 
 fn occlusion_at(in_uv: vec2<f32>, push: DeferredPush) -> f32 {

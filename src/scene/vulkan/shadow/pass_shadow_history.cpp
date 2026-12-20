@@ -61,8 +61,6 @@ void PassShadowHistory::record(SceneFrame& frame) {
     // eases, and the same view gives the same pixels.
     const bool runs = dt > 1e-6;
     u.blend[0] = runs ? 1.0f - std::exp(static_cast<float>(-dt) / kFade) : 1.0f;
-    // (The golden ratio's multiples: any few renders in a row spread evenly.)
-    u.blend[1] = runs ? static_cast<float>(std::fmod(static_cast<double>(view.frameIndex & 0xFFFFu) * 0.6180339887498949, 1.0)) : 0.0f;
     block_ = frame.gpu.device.frameUniform(&u, sizeof(u));
 
     have_ = true;

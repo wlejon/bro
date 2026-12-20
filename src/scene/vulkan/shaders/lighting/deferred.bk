@@ -36,7 +36,7 @@ import lighting;
 struct ShadowHistory {
     prev_view_proj: mat4f,
     eye_delta: vec4<f32>,   // xyz: this render's eye - last render's; w: 1 with a history
-    blend: vec4<f32>,       // x: this render's share; y: the contact march's dither, moved
+    blend: vec4<f32>,       // x: this render's share
 }
 
 // ao: x the SSAO's intensity, y 1 while there is an AO image, z the probe
@@ -90,7 +90,7 @@ fn contact_shadow(fc: vec2<f32>, pos: vec3<f32>, n: vec3<f32>, len_px: f32) -> f
     // normal offset, with a margin (at most six times it, at a grazing sun).
     let reach = max(len_px * pix, 1.5 * offset / max(nl, 0.25));
     let eps = 0.5 * pix;
-    let jitter = fract(scene::band_dither(fc) + history.blend.y);
+    let jitter = scene::band_dither(fc);
     // (A line projects to a line: its clip coordinates are linear along it.)
     let c0 = scene::mul4(scene::camera.proj, vec4<f32>(o, 1.0));
     let dc = scene::mul4(scene::camera.proj, vec4<f32>(lv * reach, 0.0));
@@ -179,9 +179,9 @@ fn shadow_before(pos: vec3<f32>, n: vec3<f32>) -> f32 {
 }
 
 // The sun's shadow on surface `s`: what does not move of it (the cached
-// pages', and the contact march's on all but a leaf, whose light comes
-// through its neighbours) eased from what it was last render, times what
-// does, as it is now. `sun` is for gbuffer::light_voxel, `still` to store.
+// pages') eased from what it was last render, times what is worked out anew each
+// render: what moves, and the contact march's on all but a leaf, whose light
+// comes through its neighbours. `sun` is for gbuffer::light_voxel, `still` to store.
 struct SunShadow {
     sun: f32,
     still: f32,
@@ -194,15 +194,18 @@ fn sun_shadow(s: gbuffer::Surface, fc: vec2<f32>, pos: vec3<f32>, len_px: f32) -
     let leaf = (s.flags & gbuffer::LEAF) != 0u;
     let t = lighting::surface_sun_shadow(pos, length(pos), s.normal, leaf);
     var still = t.still;
-    if (!leaf && still > 0.0) {
-        still *= contact_shadow(fc, pos, s.normal, len_px);
-    }
     let before = shadow_before(pos, s.normal);
     if (before >= 0.0) {
         still = mix(before, still, history.blend.x);
     }
     let moving = select(t.still > 0.0, t.s / max(t.still, 1e-4), 1.0);
-    return SunShadow { sun: still * clamp(moving, 0.0, 1.0), still: still };
+    // (The contact march is worked out anew each render, so it is never late: eased too, the
+    // shadow at the edge of what moves, a wing or a foot, trailed behind it.)
+    var now = clamp(moving, 0.0, 1.0);
+    if (!leaf && still > 0.0) {
+        now *= contact_shadow(fc, pos, s.normal, len_px);
+    }
+    return SunShadow { sun: still * now, still: still };
 }
 
 fn occlusion_at(in_uv: vec2<f32>, push: DeferredPush) -> f32 {
