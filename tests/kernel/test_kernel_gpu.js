@@ -129,8 +129,11 @@ if (!bro.kernel.available) {
     while (!job.done && Date.now() - jobT0 < 5000) { advanceTime(16); frames++; }
     assert(job.done, `a background job is done within frames (${frames})`);
     agree(bgTwice.read(new Float32Array(W * H)), cpuTwice, 1e-6, 'a background blur of the blur');
-    const bgTimes = perf.kernelTimes();
-    assert(bgTimes['k_blur (background)']?.dispatches === 2, `its dispatches are timed as background work (${Object.keys(bgTimes)})`);
+    // (Its times can come a little after it is done: MoltenVK writes them once the driver has heard of it. Each
+    // call tells of those that came since the last.)
+    let bgTimed = 0;
+    const timesCame = waitUntil(() => { bgTimed += perf.kernelTimes()['k_blur (background)']?.dispatches ?? 0; return bgTimed >= 2; });
+    assert(timesCame && bgTimed === 2, `its dispatches are timed as background work (${bgTimed})`);
     let inner = null;
     try { bro.kernel.background(() => { bro.kernel.background(() => {}); }); } catch (e) { inner = e; }
     assert(inner instanceof TypeError, 'a background job inside one is refused');

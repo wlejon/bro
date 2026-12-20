@@ -1,6 +1,7 @@
 #include "render/gpu_breadcrumbs.h"
 
 #include "render/vulkan_context.h"
+#include "render/vulkan_debug.h"
 #include "util/log.h"
 
 #include <atomic>
@@ -75,6 +76,7 @@ void gpuBreadcrumbsShutdown(VulkanContext& ctx) {
 }
 
 uint32_t gpuCrumbBegin(VkCommandBuffer cmd, const char* name, uint64_t frame) {
+    beginGpuLabel(cmd, name);
     if (!g_live.load(std::memory_order_acquire)) return 0;
     State& s = state();
     uint32_t seq = s.next.fetch_add(1, std::memory_order_relaxed);
@@ -88,6 +90,7 @@ uint32_t gpuCrumbBegin(VkCommandBuffer cmd, const char* name, uint64_t frame) {
 }
 
 void gpuCrumbEnd(VkCommandBuffer cmd, uint32_t crumb) {
+    endGpuLabel(cmd);
     if (crumb == 0 || !g_live.load(std::memory_order_acquire)) return;
     State& s = state();
     s.write(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, s.buffer, 4, crumb);

@@ -154,8 +154,11 @@ bool VulkanContext::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage,
         return false;
     }
 #if defined(__APPLE__)
-    if (trackAddresses() && (usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT))
-        noteBuffer(bufferAddress(buffer), memRequirements.size, reinterpret_cast<uint64_t>(buffer), true);
+    // (Only one reached by address says where it is. The others are not made so to be asked: MoltenVK binds every
+    // buffer that is into every compute dispatch, and one freed under a dispatch in flight then loses the device.)
+    if (trackAddresses())
+        noteBuffer(usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT ? bufferAddress(buffer) : 0, memRequirements.size,
+                   reinterpret_cast<uint64_t>(buffer), true);
 #endif
 
     return true;

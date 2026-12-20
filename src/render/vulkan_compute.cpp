@@ -1,6 +1,7 @@
 #include "render/vulkan_compute.h"
 
 #include "render/vulkan_context.h"
+#include "render/vulkan_debug.h"
 #include "render/vulkan_pipeline_cache.h"
 #include "render/vulkan_util.h"
 #include "util/log.h"
@@ -750,11 +751,13 @@ bool VulkanCompute::dispatch(const ComputePipeline& pipeline, std::span<const ui
         vkCmdResetQueryPool(cmd, timePool_, query, 2);
         vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timePool_, query);
     }
+    beginGpuLabel(cmd, pipeline.label_ ? pipeline.label_->c_str() : "a kernel");
     if (counts) {
         vkCmdDispatchIndirect(cmd, counts->buffer(), countsOffset);
     } else {
         vkCmdDispatch(cmd, groups[0], groups[1], groups[2]);
     }
+    endGpuLabel(cmd);
     if (timed) {
         vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timePool_, query + 1);
         timed_.push_back({pipeline.label_, query, 0, recordingBackground()});

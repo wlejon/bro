@@ -1,4 +1,5 @@
 #include "render/vulkan_memory_pool.h"
+#include "render/vulkan_debug.h"
 #include "util/log.h"
 
 #include <algorithm>
@@ -245,6 +246,7 @@ void VulkanMemoryPool::free(VkDevice device, uint64_t allocId) {
         if (record.mappedData) {
             vkUnmapMemory(device, record.memory);
         }
+        noteMemoryFreed(record.memory, record.size);
         vkFreeMemory(device, record.memory, nullptr);
         allocations_.erase(it);
         return;
@@ -290,6 +292,7 @@ void VulkanMemoryPool::free(VkDevice device, uint64_t allocId) {
                                 vkUnmapMemory(device, block->memory);
                                 block->mappedBase = nullptr;
                             }
+                            noteMemoryFreed(block->memory, block->size);
                             vkFreeMemory(device, block->memory, nullptr);
                             vec.erase(bIt);
                             break;

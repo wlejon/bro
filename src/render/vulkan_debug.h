@@ -51,6 +51,15 @@ void noteBound(uint64_t handle, VkDeviceSize offset, VkDeviceSize size, const st
 /// system's report alone (bif0_fault in gpuEvent-*.ips), so when the device is
 /// lost every note is written to a file in the temporary folder, to look it up in.
 void noteBuffer(VkDeviceAddress at, VkDeviceSize size, uint64_t handle, bool given);
+/// The same of memory given back to the driver: a buffer taken back leaves its
+/// pages as they were, and these are gone.
+void noteMemoryFreed(VkDeviceMemory memory, VkDeviceSize size);
+
+/// While addresses are tracked: what is recorded in `cmd` until endGpuLabel is
+/// `name`'s (VK_EXT_debug_utils), for a driver or a capture that tells of work
+/// by its labels.
+void beginGpuLabel(VkCommandBuffer cmd, const char* name);
+void endGpuLabel(VkCommandBuffer cmd);
 
 /// What the driver says of why `device` was lost (VK_EXT_device_fault): its
 /// own words and the addresses that faulted, how each was touched, as ": ..."

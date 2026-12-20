@@ -37,6 +37,9 @@ struct Bound {
 };
 std::mutex gBoundMutex;
 std::vector<Bound> gBound;
+// Null but while addresses are tracked.
+std::atomic<PFN_vkCmdBeginDebugUtilsLabelEXT> gBeginLabel{nullptr};
+std::atomic<PFN_vkCmdEndDebugUtilsLabelEXT> gEndLabel{nullptr};
 double nowMs() {
     using namespace std::chrono;
     return duration<double, std::milli>(steady_clock::now().time_since_epoch()).count();
@@ -223,6 +226,28 @@ void noteBuffer(VkDeviceAddress at, VkDeviceSize size, uint64_t handle, bool giv
     gBound.push_back({at, size, VK_OBJECT_TYPE_BUFFER, handle, {}, given, nowMs()});
 }
 
+void noteMemoryFreed(VkDeviceMemory memory, VkDeviceSize size) {
+    if (!trackAddresses()) return;
+    uint64_t handle = 0;
+    static_assert(sizeof(memory) <= sizeof(handle));
+    std::memcpy(&handle, &memory, sizeof(memory));
+    std::lock_guard<std::mutex> lock(gBoundMutex);
+    gBound.push_back({0, size, VK_OBJECT_TYPE_DEVICE_MEMORY, handle, "memory freed", false, nowMs()});
+}
+
+void beginGpuLabel(VkCommandBuffer cmd, const char* name) {
+    const auto begin = gBeginLabel.load(std::memory_order_relaxed);
+    if (!begin || !name) return;
+    VkDebugUtilsLabelEXT label{};
+    label.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT;
+    label.pLabelName = name;
+    begin(cmd, &label);
+}
+
+void endGpuLabel(VkCommandBuffer cmd) {
+    if (const auto end = gEndLabel.load(std::memory_order_relaxed)) end(cmd);
+}
+
 namespace {
 // Every report so far, in a file; returns what to say of it.
 std::string writeBound() {
@@ -330,6 +355,16 @@ VkResult createDebugUtilsMessenger(VkInstance instance,
 {
     auto func = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(
         vkGetInstanceProcAddr(instance, "vkCreateDebugUtilsMessengerEXT"));
+    if (trackAddresses()) {
+        const auto begin = reinterpret_cast<PFN_vkCmdBeginDebugUtilsLabelEXT>(
+            vkGetInstanceProcAddr(instance, "vkCmdBeginDebugUtilsLabelEXT"));
+        const auto end = reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(
+            vkGetInstanceProcAddr(instance, "vkCmdEndDebugUtilsLabelEXT"));
+        if (begin && end) {
+            gBeginLabel = begin;
+            gEndLabel = end;
+        }
+    }
     if (func != nullptr) {
         return func(instance, pCreateInfo, pAllocator, pDebugMessenger);
     }

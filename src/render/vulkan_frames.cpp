@@ -1,8 +1,10 @@
 #include "render/vulkan_frames.h"
 #include "render/vulkan_context.h"
+#include "render/vulkan_debug.h"
 #include "util/log.h"
 
 #include <algorithm>
+#include <cstring>
 
 namespace bro::render {
 
@@ -166,7 +168,11 @@ void VulkanFrames::recycle(Slot& slot) {
         slot.uploads.clear();
         addUploadChunk(slot, std::min(total, kUploadChunkSize * 4));
     }
-    for (auto& chunk : slot.uploads) chunk.used = 0;
+    for (auto& chunk : slot.uploads) {
+        // (An address or an index that a frame read here and never wrote is then told by the look of it.)
+        if (trackAddresses() && chunk.mapped) std::memset(chunk.mapped, 0xDB, static_cast<size_t>(chunk.used));
+        chunk.used = 0;
+    }
 
     for (VkDescriptorPool pool : slot.descriptorPools) vkResetDescriptorPool(device, pool, 0);
     slot.activeDescriptorPool = 0;
