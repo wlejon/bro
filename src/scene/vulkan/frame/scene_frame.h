@@ -126,8 +126,9 @@ struct SceneFrame {
     bool temporal = false;   // the view is jittered and PassTemporal gathers the renders
     bool rtActive = false;   // hardware VK_KHR_ray_query RT GI / reflections / contact shadows active
 
-    /// The lit HDR frame the post chain reads: targets.hdr, or with temporal
-    /// antialiasing the gathered one, of the output's size.
+    /// The lit HDR frame the post chain reads: targets.hdr, with depth of
+    /// field targets.dofHdr, or with temporal antialiasing the gathered one,
+    /// of the output's size.
     SceneVkImage* hdrResult = nullptr;
 
     /// The LDR image holding the frame so far: written by the tonemap, drawn

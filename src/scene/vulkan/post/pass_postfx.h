@@ -6,8 +6,7 @@
 //                  separable Gaussian whose reach is the bloom strength),
 //                  the exposure (fixed or metered: scene_exposure.h), then
 //                  tonemapping (exposure, operator, gamma) with the 3D
-//                  colour-grading LUT folded in. Reads dofHdr when depth of
-//                  field ran, else hdr.
+//                  colour-grading LUT folded in. Reads SceneFrame::hdrResult.
 //   (PassOverlay   the unlit meshes and gizmos, drawn over the tonemapped
 //                  image — pass_mesh.h)
 //   PassTiltShift  the miniature look: a half-resolution blur of the LDR

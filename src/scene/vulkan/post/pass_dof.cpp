@@ -107,8 +107,10 @@ void PassDoF::record(SceneFrame& frame) {
 
     // The lens's disc -> blur_.
     {
+        // (As wide on the output, however small the render is.)
+        const float scale = static_cast<float>(t.width()) / static_cast<float>(std::max(1u, t.outputWidth()));
         const float reach[4] = {1.0f / static_cast<float>(half_.width), 1.0f / static_cast<float>(half_.height),
-                                std::max(1.0f, kDiscRadius * frame.renderer.depthOfFieldMaxBlur()), 0.0f};
+                                std::max(1.0f, kDiscRadius * scale * frame.renderer.depthOfFieldMaxBlur()), 0.0f};
         VkDescriptorSet set = device_->frameSet(gather_.set);
         SceneVkDescriptorWriter writer;
         writer.writeImage(0, half_.view, sampler_);
@@ -126,6 +128,7 @@ void PassDoF::record(SceneFrame& frame) {
     writer.writeImage(2, t.depthSnapshot.view, t.depthSnapshot.sampler);
     writer.updateSet(device_->device(), set);
     fullscreen::draw(*device_, cmd, t.dofHdr, composite_.pipeline, composite_.layout, set, focus, sizeof(focus));
+    frame.hdrResult = &t.dofHdr;
 }
 
 }  // namespace bro::scene::vk

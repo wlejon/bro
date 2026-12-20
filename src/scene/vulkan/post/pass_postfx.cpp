@@ -152,9 +152,7 @@ void PassPostFx::cleanup(SceneGpu& gpu) {
                    {&singleSetLayout_, &tonemapSetLayout_});
 }
 
-SceneVkImage& PassPostFx::source(const SceneFrame& frame) {
-    return frame.dof ? frame.gpu.targets.dofHdr : *frame.hdrResult;
-}
+SceneVkImage& PassPostFx::source(const SceneFrame& frame) { return *frame.hdrResult; }
 
 SceneVkImage& PassPostFx::output(const SceneFrame& frame) {
     return frame.tilt || frame.fxaa ? frame.gpu.targets.postLdr : frame.gpu.targets.ldr;

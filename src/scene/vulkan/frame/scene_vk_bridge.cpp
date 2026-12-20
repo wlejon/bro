@@ -113,10 +113,12 @@ SceneVkBridge::SceneVkBridge(render::VulkanContext& context)
     graph_.add(std::move(splatsPass));
     graph_.add(std::make_unique<PassParticles>());
     graph_.add(std::make_unique<PassBillboard>());
+    // (Before the renders are gathered: a render's depth is its own, moved by
+    // its jitter, and what it says is out of focus flickers until gathered.)
+    graph_.add(std::make_unique<PassDoF>());
     auto& temporal = static_cast<PassTemporal&>(graph_.add(std::make_unique<PassTemporal>()));
     graph_.add(std::make_unique<PassFleeting>());
     graph_.add(std::make_unique<PassParticles>(true));   // under temporal AA: over the gathered frame
-    graph_.add(std::make_unique<PassDoF>());
     temporal.readExposure(static_cast<PassPostFx&>(graph_.add(std::make_unique<PassPostFx>())));
     graph_.add(std::make_unique<PassOverlay>());
     graph_.add(std::make_unique<PassTiltShift>());

@@ -4,8 +4,10 @@
 // resolution each pixel keeps how far out of focus it is (from the depth
 // snapshot), then the lens's disc is gathered about each, nothing sharp
 // spreading and the far blur stopping at what is sharp before it. That is
-// composited with the sharp image into dofHdr, which the post chain reads
-// instead of hdr.
+// composited with the sharp image into dofHdr, the frame's hdrResult from
+// there on. It runs on each render before PassTemporal gathers them, on the
+// depth that render was drawn with; what is drawn over the gathered frame
+// (PassFleeting, the particles) is not blurred.
 
 #include "scene/vulkan/frame/scene_pass.h"
 

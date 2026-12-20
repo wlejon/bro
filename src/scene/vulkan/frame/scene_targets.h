@@ -20,7 +20,8 @@
 //                            soft particles, SSAO, SSR, depth of field).
 //   colorSnapshot            sampleable copy of the lit opaque colour, which
 //                            SSR reflects.
-//   dofHdr, postLdr, ldr     the post chain; ldr is the frame's output.
+//   dofHdr                   hdr seen through a lens (PassDoF).
+//   postLdr, ldr             the post chain; ldr is the frame's output.
 //
 // The shadow pages' pool and scratch target are not frame-sized: they are
 // SceneShadowPages' (vulkan/shadow/scene_shadow_pages.h).
@@ -78,7 +79,7 @@ public:
     bool valid() const { return hdr.isValid() && depth.isValid() && ldr.isValid(); }
     uint32_t width() const { return width_; }
     uint32_t height() const { return height_; }
-    /// The post chain's size (dofHdr, postLdr, ldr).
+    /// The post chain's size (postLdr, ldr).
     uint32_t outputWidth() const { return outputWidth_; }
     uint32_t outputHeight() const { return outputHeight_; }
     VkSampleCountFlagBits samples() const { return samples_; }

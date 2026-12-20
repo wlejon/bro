@@ -92,7 +92,7 @@ bool PassTemporal::active(const SceneFrame& frame) const { return frame.temporal
 
 void PassTemporal::declare(const SceneFrame& frame, PassIO& io) const {
     SceneTargets& t = frame.gpu.targets;
-    io.sample(t.hdr);
+    io.sample(*frame.hdrResult);
     io.sample(t.depthSnapshot);
     io.sample(t.gbuffer[SceneTargets::kGBufferMotion]);
 }
@@ -174,7 +174,7 @@ void PassTemporal::record(SceneFrame& frame) {
     SceneFrameGraph::transition(cmd, color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     SceneFrameGraph::transition(cmd, held, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     SceneVkDescriptorWriter w;
-    w.writeImage(0, t.hdr.view, sampler_);
+    w.writeImage(0, frame.hdrResult->view, sampler_);
     w.writeImage(1, t.depthSnapshot.view, t.depthSnapshot.sampler);
     w.writeImage(2, color_[prev].view, sampler_);
     w.writeImage(3, held_[prev].view, sampler_);

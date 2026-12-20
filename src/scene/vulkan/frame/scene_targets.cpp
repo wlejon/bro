@@ -110,7 +110,7 @@ bool SceneTargets::ensure(SceneVkAllocator& allocator, uint32_t width, uint32_t 
                                VK_SAMPLE_COUNT_1_BIT) &&
               createSampled(allocator, depthSnapshot, kDepthFormat, VK_IMAGE_USAGE_TRANSFER_DST_BIT, true) &&
               createSampled(allocator, colorSnapshot, kHdrFormat, VK_IMAGE_USAGE_TRANSFER_DST_BIT, false) &&
-              createSampled(allocator, dofHdr, kHdrFormat, kColor, false, true) &&
+              createSampled(allocator, dofHdr, kHdrFormat, kColor, false) &&
               createSampled(allocator, postLdr, ldrFormat(), kColor, false, true) &&
               createSampled(allocator, ldr, ldrFormat(), kColor | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, false, true);
     if (ok) depth.sampler = depthSnapshot.sampler;
