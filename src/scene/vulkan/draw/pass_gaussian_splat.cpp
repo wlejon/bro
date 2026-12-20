@@ -1,16 +1,12 @@
 #include "scene/vulkan/draw/pass_gaussian_splat.h"
 #include "scene/vulkan/frame/scene_shader_sets.h"
 
-#include "scene/nodes/gaussian_splat_node.h"
-#include "render/vulkan_compute.h"
 #include "render/vulkan_util.h"
 #include "scene/scene_graph.h"
+#include "scene/vulkan/draw/splat_pass_util.h"
 #include "scene/vulkan/frame/scene_frame.h"
 #include "scene/vulkan/frame/scene_vk_depth.h"
 #include "scene/vulkan/frame/scene_vk_descriptors.h"
-#include "scene/vulkan/draw/scene_vk_kernel_hook.h"
-#include "scene/vulkan/frame/scene_vk_device.h"
-#include "scene/vulkan/frame/scene_vk_pipeline.h"
 #include "util/log.h"
 #include "gaussian_splat.bk.src.h"
 #include "gaussian_splat_project.bk.src.h"
@@ -24,7 +20,6 @@
 namespace bro::scene::vk {
 
 namespace {
-constexpr VkDeviceSize kRowBytes = GaussianSplatNode::kRowFloats * sizeof(float);
 constexpr VkDeviceSize kRecordBytes = 48;          // gaussian_splat_project.bk's record
 constexpr uint32_t kMaxSplats = 65535u * 256u;     // one dispatch of the projection
 constexpr uint32_t kThinFrom = 1u << 16;           // a smaller cloud is drawn whole
@@ -37,32 +32,11 @@ constexpr uint32_t kPasses = 4;
 static_assert(kPasses % 2 == 0);   // the order ends in the buffers it began in
 constexpr VkDeviceSize kBlocksArgs = 0, kChunksArgs = 12, kDrawArgs = 24, kArgsBytes = 44;
 
-VkPipeline computeStage(VkDevice dev, VkPipelineLayout layout, const char* file, const char* src, const char* entry) {
-    VkShaderModule mod = createKernelStageModule(dev, file, src, entry);
-    if (!mod) return VK_NULL_HANDLE;
-    VkPipeline pipe = createComputePipeline(dev, mod, layout, entry, entry);
-    SceneVkShaderModule::destroy(dev, mod);
-    return pipe;
-}
-
-VkPipelineLayout pipelineLayout(VkDevice dev, VkDescriptorSetLayout set, uint32_t pushBytes) {
-    const VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0, pushBytes};
-    VkPipelineLayoutCreateInfo info{};
-    info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    info.setLayoutCount = 1;
-    info.pSetLayouts = &set;
-    info.pushConstantRangeCount = pushBytes ? 1 : 0;
-    info.pPushConstantRanges = pushBytes ? &push : nullptr;
-    VkPipelineLayout layout = VK_NULL_HANDLE;
-    return vkCreatePipelineLayout(dev, &info, nullptr, &layout) == VK_SUCCESS ? layout : VK_NULL_HANDLE;
-}
-
-// The splats drawn of a node: what its buffer holds, to kMaxSplats.
-uint32_t drawnCount(const GaussianSplatNode& node) {
-    size_t n = node.splatCount();
-    if (const auto& bound = node.externalSplatBuffer())
-        n = bound->buffer() ? std::min<size_t>(n, static_cast<size_t>(bound->size() / kRowBytes)) : 0;
-    return static_cast<uint32_t>(std::min<size_t>(n, kMaxSplats));
+// The node as this pass draws it, or none: one drawn as a surface is PassOpaqueSplat's.
+const GaussianSplatNode* blended(const SceneVkDevice& device, const SceneNode* node) {
+    if (node->type() != SceneNode::Type::GaussianSplat) return nullptr;
+    const auto* splat = static_cast<const GaussianSplatNode*>(node);
+    return drawnOpaque(device, *splat) ? nullptr : splat;
 }
 
 void computeBarrier(VkCommandBuffer cmd) {
@@ -84,7 +58,7 @@ bool PassGaussianSplat::setup(SceneGpu& gpu) {
     draw.addBinding(2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT);
     setLayout_ = draw.build(dev);
     if (!setLayout_) return false;
-    layout_ = pipelineLayout(dev, setLayout_, 0);
+    layout_ = splatPipelineLayout(dev, {setLayout_});
     vs_ = createKernelStageModule(dev, "draw/gaussian_splat.bk", kBkGaussianSplatSrc, "gaussian_splat_vert");
     fs_ = createKernelStageModule(dev, "draw/gaussian_splat.bk", kBkGaussianSplatSrc, "gaussian_splat_frag");
     if (!layout_ || !vs_ || !fs_) return false;
@@ -95,10 +69,10 @@ bool PassGaussianSplat::setup(SceneGpu& gpu) {
         project.addBinding(i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     projectSetLayout_ = project.build(dev);
     if (!projectSetLayout_) return false;
-    projectLayout_ = pipelineLayout(dev, projectSetLayout_, 0);
+    projectLayout_ = splatPipelineLayout(dev, {projectSetLayout_});
     if (!projectLayout_) return false;
-    projectPipe_ = computeStage(dev, projectLayout_, "draw/gaussian_splat_project.bk", kBkGaussianSplatProjectSrc,
-                                "splat_project");
+    projectPipe_ = splatComputeStage(dev, projectLayout_, "draw/gaussian_splat_project.bk",
+                                     kBkGaussianSplatProjectSrc, "splat_project");
     if (!projectPipe_) return false;
 
     SceneVkDescriptorLayoutBuilder sorting;
@@ -106,13 +80,13 @@ bool PassGaussianSplat::setup(SceneGpu& gpu) {
         sorting.addBinding(i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     sortSetLayout_ = sorting.build(dev);
     if (!sortSetLayout_) return false;
-    sortLayout_ = pipelineLayout(dev, sortSetLayout_, sizeof(SortPush));
+    sortLayout_ = splatPipelineLayout(dev, {sortSetLayout_}, sizeof(SortPush));
     if (!sortLayout_) return false;
     static const char* const kStages[5] = {"splat_sort_count", "splat_sort_reduce", "splat_sort_sums",
                                            "splat_sort_scan", "splat_sort_scatter"};
     for (int i = 0; i < 5; ++i) {
-        sortPipes_[i] = computeStage(dev, sortLayout_, "draw/gaussian_splat_sort.bk", kBkGaussianSplatSortSrc,
-                                     kStages[i]);
+        sortPipes_[i] = splatComputeStage(dev, sortLayout_, "draw/gaussian_splat_sort.bk", kBkGaussianSplatSortSrc,
+                                          kStages[i]);
         if (!sortPipes_[i]) return false;
     }
     return true;
@@ -160,10 +134,8 @@ void PassGaussianSplat::releaseNodes(SceneGpu&, std::span<const uint32_t> ids) {
 
 bool PassGaussianSplat::active(const SceneFrame& frame) const {
     for (SceneNode* n : frame.lists.nodes) {
-        if (n->type() == SceneNode::Type::GaussianSplat &&
-            static_cast<const GaussianSplatNode*>(n)->splatCount() > 0) {
-            return true;
-        }
+        const GaussianSplatNode* node = blended(frame.gpu.device, n);
+        if (node && node->splatCount() > 0) return true;
     }
     return false;
 }
@@ -201,7 +173,7 @@ bool PassGaussianSplat::uploadCloud(Splats& s, const GaussianSplatNode& node) {
     allocator_->destroyBuffer(s.harmonics);
     s.uploaded = 0;
     const VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    const VkDeviceSize rows = node.cloud().count() * kRowBytes;
+    const VkDeviceSize rows = node.cloud().count() * kSplatRowBytes;
     if (!allocator_->createBuffer(rows, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, s.rows) ||
         !allocator_->stageAndUploadBuffer(s.rows.buffer, rows, 0,
                                           [&](uint8_t* to) { node.writeRows(reinterpret_cast<float*>(to)); }))
@@ -221,13 +193,13 @@ void PassGaussianSplat::prepare(SceneFrame& frame) {
     if (!projectPipe_ || !sortPipes_[4] || frame.view.width == 0 || frame.view.height == 0) return;
     const SceneView view = frame.view.steady();
     for (SceneNode* node : frame.lists.nodes) {
-        if (node->type() != SceneNode::Type::GaussianSplat || frame.renderer.cameraCulled(node)) continue;
-        prepareNode(frame, view, static_cast<const GaussianSplatNode&>(*node));
+        const GaussianSplatNode* splat = blended(*device_, node);
+        if (splat && !frame.renderer.cameraCulled(node)) prepareNode(frame, view, *splat);
     }
 }
 
 void PassGaussianSplat::prepareNode(SceneFrame& frame, const SceneView& view, const GaussianSplatNode& node) {
-    const uint32_t count = drawnCount(node);
+    const uint32_t count = drawnSplats(node, kMaxSplats);
     if (count == 0) return;
     if (count < node.splatCount() && !warned_) {
         LOG_WARN("PassGaussianSplat: '%s' draws %u of its %zu splats (its buffer's, %u at most)", node.name().c_str(),
@@ -283,7 +255,7 @@ void PassGaussianSplat::prepareNode(SceneFrame& frame, const SceneView& view, co
     if (!ubo.buffer || !set) return;
     SceneVkDescriptorWriter w;
     w.writeBuffer(0, ubo.buffer, ubo.range, ubo.offset);
-    w.writeBuffer(1, rows, count * kRowBytes, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+    w.writeBuffer(1, rows, count * kSplatRowBytes, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.writeBuffer(2, harmonics.buffer, harmonics.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.writeBuffer(3, s.records.buffer, s.records.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
     w.writeBuffer(4, s.keys[0].buffer, s.keys[0].size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
@@ -358,15 +330,15 @@ void PassGaussianSplat::record(SceneFrame& frame) {
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkDescriptorBufferInfo ubo{};
     for (SceneNode* node : frame.lists.nodes) {
-        if (node->type() != SceneNode::Type::GaussianSplat) continue;
+        const GaussianSplatNode* splat = blended(*device_, node);
+        if (!splat) continue;
         if (frame.renderer.cameraCulled(node)) {
             frame.stats.splatCulled++;
             continue;
         }
         frame.stats.splatDrawn++;
         const auto it = splats_.find(node->id());
-        if (it == splats_.end() || !it->second.ready || drawnCount(static_cast<GaussianSplatNode&>(*node)) == 0)
-            continue;
+        if (it == splats_.end() || !it->second.ready || drawnSplats(*splat, kMaxSplats) == 0) continue;
         const Splats& s = it->second;
         if (!pipeline) {
             pipeline = pipelines_.get(0, frame.hdrTarget, [&] {

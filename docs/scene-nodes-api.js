@@ -187,6 +187,7 @@
  * @typedef {Object} GaussianSplatNodeOptions
  * @property {string} [path]
  * @property {Object} [cloud]
+ * @property {boolean|{roughness?: number, metallic?: number, oriented?: boolean}} [opaque=false] - drawn as a lit surface (docs/scene-splat-api.js)
  * @property {Array<number>} [position]
  * @property {Array<number>} [rotation]
  * @property {Array<number>} [scale]

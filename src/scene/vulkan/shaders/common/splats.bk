@@ -1,0 +1,153 @@
+// What every splat shader takes a splat's row for: its turn, and, drawn as a
+// surface (vulkan/draw/pass_opaque_splat.h), the solid disc it is on screen.
+module splats;
+
+import scene;
+
+pub fn turn_of(q: vec4<f32>) -> mat3f {
+    let xx = q.x * q.x;
+    let yy = q.y * q.y;
+    let zz = q.z * q.z;
+    let xy = q.x * q.y;
+    let xz = q.x * q.z;
+    let yz = q.y * q.z;
+    let wx = q.w * q.x;
+    let wy = q.w * q.y;
+    let wz = q.w * q.z;
+    return mat3f(
+        vec3<f32>(1.0 - 2.0 * (yy + zz), 2.0 * (xy + wz),       2.0 * (xz - wy)),
+        vec3<f32>(2.0 * (xy - wz),       1.0 - 2.0 * (xx + zz), 2.0 * (yz + wx)),
+        vec3<f32>(2.0 * (xz + wy),       2.0 * (yz - wx),       1.0 - 2.0 * (xx + yy))
+    );
+}
+
+// A node whose splats are drawn as a surface (PassOpaqueSplat::Drawn).
+pub struct Drawn {
+    model: mat4f,        // relative to the eye
+    view: mat4f,
+    proj: mat4f,
+    then: mat4f,         // from where a point of it is to where it was the last render, both eye-relative
+    size: vec4<u32>,     // the target's; splats; this node's first number, less one
+    a: vec4<u32>,        // 1 in chunks; 1 a perspective view; a dispatch's row, in groups; 1 oriented: thin axes point out of the solid
+    b: vec4<f32>,        // roughness, metallic, the model's scale, 1 the reflections' mask is wanted
+}
+
+// How many of its sigmas out a splat is solid: to where it would stop half
+// the light. 0: nowhere.
+pub fn solid_sigmas(opacity: f32) -> f32 {
+    return opacity > 0.5 ? sqrt(2.0 * log(2.0 * min(opacity, 1.0))) : 0.0;
+}
+
+// The way the splat faces, in the model's target space: along its thinnest
+// axis, the way that axis points (a model that mirrors included).
+pub fn facing(model: mat4f, scale: vec3<f32>, rot: vec4<f32>) -> vec3<f32> {
+    let m = scene::mul_mat3(scene::mat3_from4(model), turn_of(rot * (1.0 / sqrt(dot(rot, rot) + 1.0e-12))));
+    let s = abs(scale);
+    var n = cross(m[0], m[1]);
+    if (s.x < s.y && s.x < s.z) {
+        n = cross(m[1], m[2]);
+    } else if (s.y < s.z) {
+        n = cross(m[2], m[0]);
+    }
+    let way = dot(cross(m[0], m[1]), m[2]) < 0.0 ? -1.0 : 1.0;
+    return n * (way / sqrt(dot(n, n) + 1.0e-30));
+}
+
+// A solid splat on screen: an ellipse of pixels, and its depth over them.
+pub struct Disc {
+    shown: bool,
+    at: vec2<f32>,       // pixels
+    reach: vec2<f32>,    // half its bounds
+    cov: vec4<f32>,      // the ellipse's a, b, d and ad - b^2
+    z: f32,              // NDC, at its centre
+    slope: vec2<f32>,    // NDC a pixel, along its own plane
+    z_low: f32,
+    z_high: f32,
+    dome: f32,           // how much further back its rim is taken
+}
+
+// A pixel's half, squared: no ellipse is thinner.
+const LEAST: f32 = 0.25;
+// The rim's set-back, in radii: where discs overlap, the one whose centre is
+// nearer wins the pixel, so they meet halfway and none lies whole on another.
+const DOME: f32 = 0.15;
+
+// `sigmas` out, with `model` relative to the eye and `size` the target's.
+pub fn disc_of(model: mat4f, view: mat4f, proj: mat4f, size: vec2<f32>, perspective: bool, oriented: bool,
+               centre: vec3<f32>, scale: vec3<f32>, rot: vec4<f32>, sigmas: f32) -> Disc {
+    var out = Disc {
+        shown: false,
+        at: vec2<f32>(0.0, 0.0),
+        reach: vec2<f32>(0.0, 0.0),
+        cov: vec4<f32>(0.0, 0.0, 0.0, 0.0),
+        z: 0.0,
+        slope: vec2<f32>(0.0, 0.0),
+        z_low: 0.0,
+        z_high: 0.0,
+        dome: 0.0,
+    };
+    let cam = scene::mul4(view, scene::mul4(model, vec4<f32>(centre, 1.0))).xyz;
+    let clip = scene::mul4(proj, vec4<f32>(cam, 1.0));
+    if (cam.z > -0.01 || clip.w <= 0.0) { return out; }
+    let ndc = clip.xyz / clip.w;
+    if (ndc.z <= 0.0 || ndc.z > 1.0) { return out; }
+
+    let n = scene::mul3(scene::mat3_from4(view), facing(model, scale, rot));
+    let to = perspective ? cam : vec3<f32>(0.0, 0.0, -1.0);
+    let away = dot(n, to);
+    // (Those just past the rim stay, or it would show gaps.)
+    if (oriented && away > 0.2 * length(to)) { return out; }
+
+    let turn = turn_of(rot * (1.0 / sqrt(dot(rot, rot) + 1.0e-12)));
+    let k = scale * sigmas;
+    let m = scene::mul_mat3(scene::mat3_from4(view), scene::mul_mat3(scene::mat3_from4(model),
+                            mat3f(turn[0] * k.x, turn[1] * k.y, turn[2] * k.z)));
+    let mx = vec3<f32>(m[0].x, m[1].x, m[2].x);
+    let my = vec3<f32>(m[0].y, m[1].y, m[2].y);
+    let mz = vec3<f32>(m[0].z, m[1].z, m[2].z);
+    let focal = vec2<f32>(0.5 * size.x * proj[0].x, 0.5 * size.y * proj[1].y);
+    var px = mx * focal.x;
+    var py = my * focal.y;
+    if (perspective) {
+        px = (mx - mz * (cam.x / cam.z)) * (focal.x / -cam.z);
+        py = (my - mz * (cam.y / cam.z)) * (focal.y / -cam.z);
+    }
+    let a = dot(px, px) + LEAST;
+    let b = dot(px, py);
+    let d = dot(py, py) + LEAST;
+    out.at = (ndc.xy * 0.5 + vec2<f32>(0.5, 0.5)) * size;
+    out.reach = vec2<f32>(sqrt(a), sqrt(d));
+    if (out.at.x + out.reach.x < 0.0 || out.at.y + out.reach.y < 0.0 ||
+        out.at.x - out.reach.x > size.x || out.at.y - out.reach.y > size.y) { return out; }
+    out.cov = vec4<f32>(a, b, d, max(a * d - b * b, 1.0e-6));
+    out.z = ndc.z;
+
+    // Its plane's depth is linear over the screen; held to within its own
+    // radius of its centre, for one seen edge on.
+    let radius = sqrt(max(dot(m[0], m[0]), max(dot(m[1], m[1]), dot(m[2], m[2]))));
+    let flat = (away < 0.0 ? -1.0 : 1.0) * max(abs(away), 1.0e-6 * length(to));
+    if (perspective) {
+        let t = -cam.z;
+        out.slope = vec2<f32>(n.x / focal.x, n.y / focal.y) * (proj[3].z / flat);
+        out.z_low = proj[3].z / (t + radius) - proj[2].z;
+        out.z_high = proj[3].z / max(t - radius, 0.5 * t) - proj[2].z;
+        out.dome = proj[3].z / (t * t) * (DOME * radius);
+    } else {
+        out.slope = vec2<f32>(n.x / focal.x, n.y / focal.y) * (proj[2].z / flat);
+        out.z_low = ndc.z - radius * abs(proj[2].z);
+        out.z_high = ndc.z + radius * abs(proj[2].z);
+        out.dome = abs(proj[2].z) * (DOME * radius);
+    }
+    out.shown = true;
+    return out;
+}
+
+// `off` pixels from its centre, how far out that is: in its ellipse to 1.
+pub fn out_of(disc: Disc, off: vec2<f32>) -> f32 {
+    return (disc.cov.z * off.x * off.x - 2.0 * disc.cov.y * off.x * off.y + disc.cov.x * off.y * off.y) / disc.cov.w;
+}
+
+pub fn depth_at(disc: Disc, off: vec2<f32>, out: f32) -> f32 {
+    let z = clamp(disc.z + dot(disc.slope, off), disc.z_low, disc.z_high) - disc.dome * out;
+    return clamp(z, 1.0e-9, 1.0);
+}

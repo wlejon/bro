@@ -68,6 +68,18 @@ public:
     /// with the sigmas.
     float maxSigma() const { return maxSigma_; }
 
+    // --- Drawn as a surface ---
+    /// Its splats drawn solid, into the G-buffer, and lit with the meshes
+    /// (vulkan/draw/pass_opaque_splat), in place of blended in their own
+    /// light. (Where the device has no 64-bit atomics they stay blended.)
+    struct Surface {
+        float roughness = 0.8f;
+        float metallic = 0.0f;
+        bool oriented = false;   // each splat's thinnest axis points out of a solid: its back is not drawn
+    };
+    void setOpaque(const std::optional<Surface>& surface) { opaque_ = surface; bumpChangeGeneration(); }
+    const std::optional<Surface>& opaque() const { return opaque_; }
+
     // --- Solid watertight proxy mesh (for hardware RT, shadows, Box3D, acoustics, NavMesh) ---
     using SplatProxyOptions = bro::scene::SplatProxyOptions;
 
@@ -102,9 +114,23 @@ public:
     uint32_t harmonicCoefficients() const;
     uint32_t harmonicWords() const;
     void writeHarmonics(uint32_t* out) const;
+    /// The held cloud's splats that stop more than half the light (the rest
+    /// are not drawn solid), in chunks of kChunkSplats neighbours, the last
+    /// with what is left, in an order whose every beginning is spread over
+    /// the whole chunk; and kChunkFloats a chunk: its splats' centres'
+    /// sphere with their reach, then how large a splat of it is.
+    static constexpr size_t kChunkSplats = 256;
+    static constexpr size_t kChunkFloats = 8;
+    struct Solid {
+        std::vector<float> rows;     // in the buffer layout above
+        std::vector<float> chunks;
+        size_t count() const { return rows.size() / kRowFloats; }
+    };
+    Solid solid() const;
 
 private:
     void refreshBounds();
+    void writeRow(size_t splat, float* out) const;
 
     bromesh::GaussianSplatCloud cloud_;
     std::shared_ptr<render::ComputeBuffer> externalSplatBuffer_;
@@ -112,6 +138,7 @@ private:
     bromath::AABB3 bounds_{};
     float maxSigma_ = 0.0f;
     uint64_t sourceGeneration_ = 1;
+    std::optional<Surface> opaque_;
 
     // Cached solid proxy mesh + BVH for RT / shadows / CPU raycast / physics / NavMesh.
     bromesh::MeshData proxyMesh_;

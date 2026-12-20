@@ -1,0 +1,120 @@
+// Splats drawn as a surface, first stage (vulkan/draw/pass_opaque_splat.h):
+// every node's splats rasterised here, no triangles, into one 64-bit word a
+// pixel: the depth's bits (reversed Z: nearer is more) over the splat's
+// number, of which an atomic max keeps the nearest. Nothing is sorted. What
+// shows is shaded afterwards, once a pixel (draw/opaque_splat.bk).
+//
+// A held cloud's splats lie in chunks of 256 neighbours, a workgroup each, in
+// an order whose every beginning is spread over the whole chunk
+// (GaussianSplatNode::writeChunks): a chunk off the screen is left at once,
+// and one whose splats are under a pixel draws as many of the first ones as
+// the pixels need, each as much larger as there are fewer.
+
+import scene;
+import splats;
+
+@binding(0, 0) var u: uniform<splats::Drawn>;
+@binding(0, 1) var splats_in: read_buffer<vec4<f32>>;
+@binding(0, 2) var chunks: read_buffer<vec4<f32>>;   // two a chunk: centre and radius, a splat's radius
+@binding(0, 3) var seen: buffer<u64>;
+@binding(0, 4) var wide: buffer<u32>;
+@binding(0, 5) var wide_args: buffer<u32>;           // the draw of them
+
+const CHUNK: u32 = 256u;
+// A splat is kept from shrinking under this radius, in pixels, by drawing
+// fewer, larger ones.
+const KEEP: f32 = 0.75;
+// Wider than this it is drawn as a quad: the rasteriser's, not a loop's.
+const WIDE: f32 = 12.0;
+
+struct Share {
+    drawn: f32,    // of the chunk's splats
+    grown: f32,
+}
+
+// How many of a chunk's `held` splats are drawn, and how much larger.
+fn share_of(k: u32, held: f32) -> Share {
+    let c = chunks[(k * 2u) as i32];
+    let s = chunks[(k * 2u + 1u) as i32];
+    let cam = scene::mul4(u.view, scene::mul4(u.model, vec4<f32>(c.xyz, 1.0))).xyz;
+    let r = c.w * u.b.z;
+    let none = Share { drawn: 0.0, grown: 1.0 };
+    let fx = abs(u.proj[0].x);
+    let fy = abs(u.proj[1].y);
+    if (cam.z - r > 0.0) { return none; }
+    var px = s.x * u.b.z * 0.5 * (u.size.y as f32) * fy;
+    if (u.a.y != 0u) {
+        // Off a side of the view (a pixel's jitter is inside the slack).
+        if (abs(cam.x) * fx > -cam.z * 1.01 + r * sqrt(1.0 + fx * fx) ||
+            abs(cam.y) * fy > -cam.z * 1.01 + r * sqrt(1.0 + fy * fy)) { return none; }
+        px = px / max(-cam.z - r, 0.01);
+    } else if ((abs(cam.x) - r) * fx > 1.01 + abs(u.proj[3].x) || (abs(cam.y) - r) * fy > 1.01 + abs(u.proj[3].y)) {
+        return none;
+    }
+    let need = min(px * px * (1.0 / (KEEP * KEEP)), 1.0);
+    let drawn = max(held * need, min(held, 2.0));
+    // Fewer lie less evenly: a little more than makes up for their number.
+    let uneven = 1.0 + 0.35 * clamp(4.0 * (1.0 - drawn / held), 0.0, 1.0);
+    return Share { drawn: drawn, grown: sqrt(held / drawn) * uneven };
+}
+
+@compute @workgroup_size(256, 1, 1)
+fn opaque_splat_raster() {
+    let k = (workgroup_id_y() as u32) * u.a.z +(workgroup_id_x() as u32);
+    let j = local_id_x() as u32;
+    let i = k * CHUNK + j;
+    if (i >= u.size.z) { return; }
+    var grown = 1.0;
+    if (u.a.x != 0u) {
+        let held = min(u.size.z - k * CHUNK, CHUNK) as f32;
+        let share = share_of(k, held);
+        if ((j as f32) >= share.drawn) { return; }
+        grown = share.grown;
+        // The last of them come in from nothing as the chunk nears.
+        let part = share.drawn / held;
+        let coming = 0.3 * share.drawn * clamp(4.0 * (1.0 - part), 0.0, 1.0);
+        if (coming > 0.0) {
+            grown *= sqrt(clamp((share.drawn - (j as f32)) / coming, 0.0, 1.0));
+        }
+    }
+
+    let at = (i * 4u) as i32;
+    let s0 = splats_in[at];
+    let sigmas = splats::solid_sigmas(s0.w) * grown;
+    if (sigmas <= 0.0) { return; }
+    let size = vec2<f32>(u.size.x as f32, u.size.y as f32);
+    let disc = splats::disc_of(u.model, u.view, u.proj, size, u.a.y != 0u, u.a.w != 0u, s0.xyz,
+                               splats_in[at + 1].xyz, splats_in[at + 2], sigmas);
+    if (!disc.shown) { return; }
+    if (max(disc.reach.x, disc.reach.y) > WIDE) {
+        wide[wide_args.atomic_add(1, 1u) as i32] = i;
+        return;
+    }
+
+    let id = u64(u.size.w + i + 1u);
+    let w = u.size.x as i32;
+    let h = u.size.y as i32;
+    // About a pixel: the one its centre is in.
+    if (max(disc.reach.x, disc.reach.y) <= 0.6) {
+        let x = floor(disc.at.x) as i32;
+        let y = floor(disc.at.y) as i32;
+        if (x < 0 || y < 0 || x >= w || y >= h) { return; }
+        seen.atomic_max(y * w + x, (u64(bitcast<u32>(clamp(disc.z, 1.0e-9, 1.0))) << 32u64) | id);
+        return;
+    }
+    let y0 = max(ceil(disc.at.y - disc.reach.y - 0.5) as i32, 0);
+    let y1 = min(floor(disc.at.y + disc.reach.y - 0.5) as i32, h - 1);
+    for (var y: i32 = y0; y <= y1; y += 1) {
+        // The row's span of the ellipse.
+        let dy = (y as f32) + 0.5 - disc.at.y;
+        let half = sqrt(max(disc.cov.w * (disc.cov.z - dy * dy), 0.0)) / disc.cov.z;
+        let mid = disc.at.x + disc.cov.y * dy / disc.cov.z - 0.5;
+        let x0 = max(ceil(mid - half) as i32, 0);
+        let x1 = min(floor(mid + half) as i32, w - 1);
+        for (var x: i32 = x0; x <= x1; x += 1) {
+            let off = vec2<f32>((x as f32) + 0.5 - disc.at.x, dy);
+            let z = splats::depth_at(disc, off, splats::out_of(disc, off));
+            seen.atomic_max(y * w + x, (u64(bitcast<u32>(z)) << 32u64) | id);
+        }
+    }
+}

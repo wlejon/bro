@@ -15,6 +15,7 @@
 #include "scene/vulkan/lighting/pass_environment.h"
 #include "scene/vulkan/lighting/pass_light_cull.h"
 #include "scene/vulkan/draw/pass_gaussian_splat.h"
+#include "scene/vulkan/draw/pass_opaque_splat.h"
 #include "scene/vulkan/draw/pass_mesh.h"
 #include "scene/vulkan/draw/pass_draw_counts.h"
 #include "scene/vulkan/draw/pass_particles.h"
@@ -74,7 +75,10 @@ SceneVkBridge::SceneVkBridge(render::VulkanContext& context)
     graph_.add(std::make_unique<PassAtmosphere>());
     graph_.add(std::make_unique<PassReflectionProbe>());
     graph_.add(std::make_unique<PassEnvironment>());
+    auto opaqueSplats = std::make_unique<PassOpaqueSplat>();
+    graph_.add(std::make_unique<PassOpaqueSplatRaster>(*opaqueSplats));
     graph_.add(std::make_unique<PassOpaque>());
+    graph_.add(std::move(opaqueSplats));
     graph_.add(std::make_unique<PassVoxelDagPreDepth>());
     graph_.add(std::move(voxelDag));
     // The opaque culled draws' instances that this depth shows and the

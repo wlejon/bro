@@ -568,6 +568,8 @@ void installSceneNodeAnimMethods(ev::ClassBinding<HostSceneNodeCell>& sn);
 void installSceneNodeLightMethods(ev::ClassBinding<HostSceneNodeCell>& sn);
 void installSceneExtraMethods(ev::ClassBinding<HostSceneNodeCell>& sn);
 Value applySceneNodeExtras(Value nodeVal, Value opts);
+/// A splat node's `opaque`: false or nothing, true, or { roughness, metallic }.
+void setSplatOpaque(scene::GaussianSplatNode& node, Value v);
 Value applyInstancedLodMeshes(Value self, Value lodsVal, bool* outFailed = nullptr);
 void installSceneShaderMethods(ev::ClassBinding<HostSceneNodeCell>& sn);
 

@@ -41,6 +41,7 @@ embed_vk_shader(common/ambient.bk               kBkAmbientSrc)
 embed_vk_shader(common/sun_shaft.bk             kBkSunShaftSrc)
 embed_vk_shader(common/gbuffer.bk              kBkGBufferSrc)
 embed_vk_shader(common/layers.bk                kBkLayersSrc)
+embed_vk_shader(common/splats.bk                kBkSplatsSrc)
 embed_vk_shader(common/custom.bk                kBkCustomSrc)
 embed_vk_shader(common/impostor.bk              kBkImpostorSrc)
 embed_vk_shader(common/vegetation.bk            kBkVegetationSrc)
@@ -78,6 +79,8 @@ embed_vk_shader(draw/gaussian_splat.bk          kBkGaussianSplatSrc)
 embed_vk_shader(draw/gaussian_splat_project.bk  kBkGaussianSplatProjectSrc)
 embed_vk_shader(draw/gaussian_splat_sort.bk    kBkGaussianSplatSortSrc)
 embed_vk_shader(draw/gaussian_splat_density.bk  kBkGaussianSplatDensitySrc)
+embed_vk_shader(draw/opaque_splat.bk            kBkOpaqueSplatSrc)
+embed_vk_shader(draw/opaque_splat_raster.bk     kBkOpaqueSplatRasterSrc)
 embed_vk_shader(draw/particles.bk               kBkParticlesSrc)
 embed_vk_shader(draw/volume.bk                  kBkVolumeSrc)
 embed_vk_shader(draw/volume_main.bk             kBkVolumeMainSrc)
@@ -185,6 +188,7 @@ add_library(bro_scene STATIC
     vulkan/draw/pass_particles.cpp
     vulkan/draw/pass_billboard.cpp
     vulkan/draw/pass_gaussian_splat.cpp
+    vulkan/draw/pass_opaque_splat.cpp
     vulkan/draw/pass_voxel_dag.cpp
     vulkan/lighting/scene_lighting.cpp
     vulkan/lighting/pass_light_cull.cpp

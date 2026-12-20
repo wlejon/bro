@@ -29,6 +29,7 @@
 #include "sun_shaft.bk.src.h"
 #include "gbuffer.bk.src.h"
 #include "layers.bk.src.h"
+#include "splats.bk.src.h"
 #include "custom.bk.src.h"
 #include "impostor.bk.src.h"
 #include "vegetation.bk.src.h"
@@ -144,6 +145,7 @@ void registerCommonModules(brokernel::Compiler& compiler, const KernelHookModule
     compiler.register_module("sun_shaft", engineSource("common/sun_shaft.bk", kBkSunShaftSrc));
     compiler.register_module("gbuffer", engineSource("common/gbuffer.bk", kBkGBufferSrc));
     compiler.register_module("layers", engineSource("common/layers.bk", kBkLayersSrc));
+    compiler.register_module("splats", engineSource("common/splats.bk", kBkSplatsSrc));
     compiler.register_module("custom", engineSource("common/custom.bk", kBkCustomSrc));
     compiler.register_module("impostor", engineSource("common/impostor.bk", kBkImpostorSrc));
     compiler.register_module("rt_common", engineSource("rt/rt_common.bk", kBkRtCommonSrc));

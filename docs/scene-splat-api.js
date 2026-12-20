@@ -11,12 +11,37 @@
  * as faint as the share of the pixel it covers. In clouds of 65536 splats and
  * more, those filling under a quarter of the pixel are thinned, always the
  * same ones first and fading as they go, the rest made up to stop as much light.
+ *
+ * A node made `opaque` is drawn as a surface instead: see `opaque` below.
  */
 
 /**
  * GPU-resident splat buffer binding extensions on `GaussianSplatNode`.
  */
 class GaussianSplatNodeGpuExtensions {
+  /**
+   * Whether the splats are drawn as a surface: solid discs lit by the scene's
+   * lights with the meshes, where the default is a cloud blended in its own
+   * colours. `true`, or the surface's `roughness` (0.8) and `metallic` (0);
+   * also an option of `createGaussianSplat`. Reads as `false` or all of them.
+   * `oriented` says every splat's thinnest axis points out of a closed solid:
+   * its back is then not drawn, which is faster and keeps the outline clean.
+   *
+   * A splat is solid out to where its Gaussian stops half the light (1.18
+   * sigma at opacity 1), and one of opacity 0.5 or less is not drawn. It faces
+   * along its thinnest axis, towards the eye, so flat splats laid on a surface
+   * shade as it does. Its colour is the base colour; spherical harmonics past
+   * the first are not used. The nearest splat takes each pixel: nothing is
+   * sorted, and splats and meshes hide one another. A cloud's splats far under
+   * a pixel are thinned, the rest enlarged to keep the surface closed; a bound
+   * buffer's are all drawn. Shadows on other things, and ray tracing, come from
+   * `setRaytraceProxy`'s mesh. On a GPU without 64-bit buffer atomics the node
+   * stays a blended cloud.
+   *
+   * @type {boolean|{roughness?: number, metallic?: number, oriented?: boolean}}
+   */
+  opaque;
+
   /**
    * Bind an external GPU buffer storing `count` 3D Gaussian splats in canonical
    * 16-float (`64`-byte) `(N, 16)` row layout, drawn from where they are with

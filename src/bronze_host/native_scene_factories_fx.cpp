@@ -351,6 +351,7 @@ Value createGaussianSplat(Value self, std::span<const Value> args) {
             }
             node->setExternalSplatBuffer(std::move(cb), count, bounds, maxSigma);
         }
+        setSplatOpaque(*node, ev::getProperty(opts, "opaque"));
         applyNodeOpts(node, opts, g);
     }
     return wrapSceneNodeValue(node, g);

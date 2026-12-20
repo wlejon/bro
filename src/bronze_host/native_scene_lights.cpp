@@ -546,6 +546,25 @@ Value nodeSetEmissionTexture(Value self, std::span<const Value> args) {
 
 }  // namespace
 
+void setSplatOpaque(scene::GaussianSplatNode& node, Value v) {
+    if (!ev::toBool(v)) {
+        node.setOpaque(std::nullopt);
+        return;
+    }
+    scene::GaussianSplatNode::Surface surface;
+    if (ev::isObject(v)) {
+        const ev::Persistent opts(v);
+        const auto num = [&](const char* key, float& out) {
+            if (Value n = ev::getProperty(opts.get(), key); ev::isNumber(n))
+                out = std::clamp(static_cast<float>(ev::toDouble(n)), 0.0f, 1.0f);
+        };
+        num("roughness", surface.roughness);
+        num("metallic", surface.metallic);
+        surface.oriented = ev::toBool(ev::getProperty(opts.get(), "oriented"));
+    }
+    node.setOpaque(surface);
+}
+
 void installSceneNodeLightMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
     sn.rawProp("kind", [](Value self, std::span<const Value>) -> Value {
         auto* n = unwrapSceneNode(self);
@@ -806,6 +825,24 @@ void installSceneNodeLightMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
         return ev::fromDouble((n && n->type() == scene::SceneNode::Type::GaussianSplat)
                                   ? static_cast<int32_t>(static_cast<scene::GaussianSplatNode*>(n)->splatCount()) : 0);
     });
+    sn.rawProp("opaque",
+        [](Value self, std::span<const Value>) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (!n || n->type() != scene::SceneNode::Type::GaussianSplat) return ev::undefined();
+            const auto& surface = static_cast<scene::GaussianSplatNode*>(n)->opaque();
+            if (!surface) return ev::fromBool(false);
+            ev::ObjectBuilder o;
+            o.set("roughness", static_cast<double>(surface->roughness));
+            o.set("metallic", static_cast<double>(surface->metallic));
+            o.set("oriented", ev::fromBool(surface->oriented));
+            return o.get();
+        },
+        [](Value self, std::span<const Value> args) -> Value {
+            auto* n = unwrapSceneNode(self);
+            if (n && n->type() == scene::SceneNode::Type::GaussianSplat)
+                setSplatOpaque(*static_cast<scene::GaussianSplatNode*>(n), args.empty() ? ev::undefined() : args[0]);
+            return ev::undefined();
+        });
     sn.rawMethod("savePly", 1, nodeSavePly);
     sn.rawMethod("setCloud", 1, nodeSetCloud);
     sn.rawMethod("setSplatBuffer", 3, nodeSetSplatBuffer);
