@@ -52,8 +52,9 @@ public:
     void cleanup(SceneGpu& gpu) override;
 
     /// PassGaussianSplatSort's, outside the raster scope: the projections and
-    /// sorts this render needs.
+    /// sorts this render needs, plus FP32 offscreen accumulation when supported.
     void prepare(SceneFrame& frame);
+    void accumulate(SceneFrame& frame);
     /// Whether any cloud is large enough to ask the depth what hides it.
     bool asksDepth(const SceneFrame& frame) const;
 
@@ -95,6 +96,8 @@ private:
     };
 
     bool reserve(Splats& s, uint32_t count);
+    bool ensureAccum(uint32_t width, uint32_t height);
+    void drawSplats(SceneFrame& frame, const TargetFormat& target);
     bool uploadCloud(Splats& s, const GaussianSplatNode& node);
     void prepareNode(SceneFrame& frame, const SceneView& view, const GaussianSplatNode& node);
     void sort(VkCommandBuffer cmd, Splats& s, uint32_t count);
@@ -106,7 +109,14 @@ private:
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkShaderModule vs_ = VK_NULL_HANDLE;
     VkShaderModule fs_ = VK_NULL_HANDLE;
+    VkDescriptorSetLayout compSetLayout_ = VK_NULL_HANDLE;
+    VkPipelineLayout compLayout_ = VK_NULL_HANDLE;
+    VkShaderModule compVs_ = VK_NULL_HANDLE;
+    VkShaderModule compFs_ = VK_NULL_HANDLE;
     PipelineVariants pipelines_;
+    SceneVkImage accum_;
+    bool accumSupported_ = false;
+    bool accumReady_ = false;
     VkDescriptorSetLayout projectSetLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout projectLayout_ = VK_NULL_HANDLE;
     VkPipeline projectPipe_ = VK_NULL_HANDLE;

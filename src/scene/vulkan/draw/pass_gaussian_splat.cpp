@@ -5,6 +5,7 @@
 #include "scene/scene_graph.h"
 #include "scene/vulkan/draw/kernel_pipeline.h"
 #include "scene/vulkan/draw/splat_pass_util.h"
+#include "scene/vulkan/frame/scene_defaults.h"
 #include "scene/vulkan/frame/scene_frame.h"
 #include "scene/vulkan/frame/scene_targets.h"
 #include "scene/vulkan/frame/scene_vk_depth.h"
@@ -65,6 +66,25 @@ bool PassGaussianSplat::setup(SceneGpu& gpu) {
     fs_ = createKernelStageModule(dev, "draw/gaussian_splat.bk", kBkGaussianSplatSrc, "gaussian_splat_frag");
     if (!layout_ || !vs_ || !fs_) return false;
 
+    // Accumulate blended splats in FP32 when the device supports blending into
+    // R32G32B32A32_SFLOAT, avoiding systematic FP16 round-toward-zero darkening
+    // across hundreds of overlapping splats on AMD RDNA and software rasterizers.
+    VkFormatProperties fp32Props{};
+    vkGetPhysicalDeviceFormatProperties(gpu.device.physicalDevice(), VK_FORMAT_R32G32B32A32_SFLOAT, &fp32Props);
+    const VkFormatFeatureFlags need =
+        VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+    if ((fp32Props.optimalTilingFeatures & need) == need) {
+        SceneVkDescriptorLayoutBuilder comp;
+        comp.addBinding(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT);
+        compSetLayout_ = comp.build(dev);
+        compLayout_ = compSetLayout_ ? kernelPipelineLayout(dev, {compSetLayout_}) : VK_NULL_HANDLE;
+        compVs_ = createKernelStageModule(dev, "draw/gaussian_splat.bk", kBkGaussianSplatSrc,
+                                          "gaussian_splat_comp_vert");
+        compFs_ = createKernelStageModule(dev, "draw/gaussian_splat.bk", kBkGaussianSplatSrc,
+                                          "gaussian_splat_comp_frag");
+        accumSupported_ = (compSetLayout_ && compLayout_ && compVs_ && compFs_);
+    }
+
     SceneVkDescriptorLayoutBuilder project;
     project.addBinding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
     for (uint32_t i = 1; i <= 5; ++i)
@@ -104,6 +124,9 @@ void PassGaussianSplat::destroy(Splats& s) {
 void PassGaussianSplat::cleanup(SceneGpu& gpu) {
     VkDevice dev = gpu.device.device();
     pipelines_.destroy(gpu.device);
+    if (accum_.isValid()) gpu.allocator.destroyImage(accum_);
+    accumSupported_ = false;
+    accumReady_ = false;
     for (auto& [id, s] : splats_) destroy(s);
     splats_.clear();
     pyramid_.cleanup(gpu);
@@ -113,17 +136,19 @@ void PassGaussianSplat::cleanup(SceneGpu& gpu) {
     };
     drop(projectPipe_);
     for (VkPipeline& p : sortPipes_) drop(p);
-    for (VkPipelineLayout* l : {&layout_, &projectLayout_, &sortLayout_}) {
+    for (VkPipelineLayout* l : {&layout_, &compLayout_, &projectLayout_, &sortLayout_}) {
         if (*l) vkDestroyPipelineLayout(dev, *l, nullptr);
         *l = VK_NULL_HANDLE;
     }
-    for (VkDescriptorSetLayout* l : {&setLayout_, &projectSetLayout_, &sortSetLayout_}) {
+    for (VkDescriptorSetLayout* l : {&setLayout_, &compSetLayout_, &projectSetLayout_, &sortSetLayout_}) {
         if (*l) vkDestroyDescriptorSetLayout(dev, *l, nullptr);
         *l = VK_NULL_HANDLE;
     }
     SceneVkShaderModule::destroy(dev, vs_);
     SceneVkShaderModule::destroy(dev, fs_);
-    vs_ = fs_ = VK_NULL_HANDLE;
+    SceneVkShaderModule::destroy(dev, compVs_);
+    SceneVkShaderModule::destroy(dev, compFs_);
+    vs_ = fs_ = compVs_ = compFs_ = VK_NULL_HANDLE;
 }
 
 void PassGaussianSplat::releaseNodes(SceneGpu&, std::span<const uint32_t> ids) {
@@ -343,21 +368,16 @@ void PassGaussianSplat::sort(VkCommandBuffer cmd, Splats& s, uint32_t count) {
     }
 }
 
-bool PassGaussianSplatSort::active(const SceneFrame& frame) const { return splats_.active(frame); }
-
-void PassGaussianSplatSort::declare(const SceneFrame& frame, PassIO& io) const {
-    if (splats_.asksDepth(frame)) io.sample(frame.gpu.targets.depth);
+bool PassGaussianSplat::ensureAccum(uint32_t width, uint32_t height) {
+    if (!accumSupported_ || width == 0 || height == 0) return false;
+    if (accum_.isValid() && accum_.width == width && accum_.height == height) return true;
+    if (accum_.isValid()) allocator_->destroyImage(accum_);
+    const VkImageUsageFlags usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    return allocator_->createImage(width, height, VK_FORMAT_R32G32B32A32_SFLOAT, usage,
+                                   VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, accum_, VK_SAMPLE_COUNT_1_BIT);
 }
 
-void PassGaussianSplatSort::record(SceneFrame& frame) {
-    if (!splats_.isSetupDone()) {
-        if (!splats_.setup(frame.gpu)) return;
-        splats_.markSetupDone(true);
-    }
-    splats_.prepare(frame);
-}
-
-void PassGaussianSplat::record(SceneFrame& frame) {
+void PassGaussianSplat::drawSplats(SceneFrame& frame, const TargetFormat& target) {
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkDescriptorBufferInfo ubo{};
     for (SceneNode* node : frame.lists.nodes) {
@@ -372,7 +392,7 @@ void PassGaussianSplat::record(SceneFrame& frame) {
         if (it == splats_.end() || !it->second.ready || drawnSplats(*splat, kMaxSplats) == 0) continue;
         const Splats& s = it->second;
         if (!pipeline) {
-            pipeline = pipelines_.get(0, frame.hdrTarget, [&] {
+            pipeline = pipelines_.get(0, target, [&] {
                 VkPipelineColorBlendAttachmentState blend{};
                 blend.blendEnable = VK_TRUE;
                 blend.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -389,7 +409,7 @@ void PassGaussianSplat::record(SceneFrame& frame) {
                  .setInputTopology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP)
                  .setPolygonMode(VK_POLYGON_MODE_FILL)
                  .setCullMode(VK_CULL_MODE_NONE)
-                 .setTarget(frame.hdrTarget)
+                 .setTarget(target)
                  .setColorBlendAttachment(0, blend)
                  .enableDepthTest(/*depthWrite=*/false, depth::compareCloser());
                 return b.build(device_->device(), layout_);
@@ -407,12 +427,170 @@ void PassGaussianSplat::record(SceneFrame& frame) {
         SceneVkDescriptorWriter w;
         w.writeBuffer(0, ubo.buffer, ubo.range, ubo.offset);
         w.writeBuffer(1, s.records.buffer, s.records.size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
-        w.writeBuffer(2, s.values[0].buffer, s.values[0].size,0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+        w.writeBuffer(2, s.values[0].buffer, s.values[0].size, 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         w.updateSet(device_->device(), set);
         vkCmdBindDescriptorSets(frame.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout_, 0, 1, &set, 0, nullptr);
         vkCmdDrawIndirect(frame.cmd, s.args.buffer, kDrawArgs, 1, 0);
         frame.drewContent = true;
     }
+}
+
+void PassGaussianSplat::accumulate(SceneFrame& frame) {
+    accumReady_ = false;
+    const uint32_t w = frame.view.width;
+    const uint32_t h = frame.view.height;
+    if (!ensureAccum(w, h)) return;
+
+    SceneVkImage& depthImg = frame.gpu.targets.depth;
+    if (depthImg.currentLayout != VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL) {
+        VkImageMemoryBarrier2 db{};
+        db.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+        db.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+        db.srcAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+        db.dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+        db.dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+        db.oldLayout = depthImg.currentLayout;
+        db.newLayout = VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL;
+        db.image = depthImg.image;
+        db.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+        VkDependencyInfo dep{};
+        dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        dep.imageMemoryBarrierCount = 1;
+        dep.pImageMemoryBarriers = &db;
+        vkCmdPipelineBarrier2(frame.cmd, &dep);
+        depthImg.currentLayout = VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL;
+    }
+    {
+        VkImageMemoryBarrier2 cb{};
+        cb.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+        cb.srcStageMask = (accum_.currentLayout == VK_IMAGE_LAYOUT_UNDEFINED)
+                              ? VK_PIPELINE_STAGE_2_NONE
+                              : VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+        cb.srcAccessMask = (accum_.currentLayout == VK_IMAGE_LAYOUT_UNDEFINED)
+                               ? VK_ACCESS_2_NONE
+                               : VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+        cb.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        cb.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT;
+        cb.oldLayout = accum_.currentLayout;
+        cb.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        cb.image = accum_.image;
+        cb.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        VkDependencyInfo dep{};
+        dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        dep.imageMemoryBarrierCount = 1;
+        dep.pImageMemoryBarriers = &cb;
+        vkCmdPipelineBarrier2(frame.cmd, &dep);
+        accum_.currentLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    }
+
+    VkRenderingAttachmentInfo colorAtt{};
+    colorAtt.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    colorAtt.imageView = accum_.view;
+    colorAtt.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    colorAtt.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    colorAtt.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    colorAtt.clearValue.color = {{0.0f, 0.0f, 0.0f, 0.0f}};
+
+    VkRenderingAttachmentInfo depthAtt{};
+    depthAtt.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    depthAtt.imageView = depthImg.view;
+    depthAtt.imageLayout = VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL;
+    depthAtt.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    depthAtt.storeOp = VK_ATTACHMENT_STORE_OP_NONE;
+
+    VkRenderingInfo ri{};
+    ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    ri.renderArea = {{0, 0}, {w, h}};
+    ri.layerCount = 1;
+    ri.colorAttachmentCount = 1;
+    ri.pColorAttachments = &colorAtt;
+    ri.pDepthAttachment = &depthAtt;
+
+    vkCmdBeginRendering(frame.cmd, &ri);
+    VkViewport vp{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h), 0.0f, 1.0f};
+    VkRect2D sc{{0, 0}, {w, h}};
+    vkCmdSetViewport(frame.cmd, 0, 1, &vp);
+    vkCmdSetScissor(frame.cmd, 0, 1, &sc);
+
+    TargetFormat accumFmt = TargetFormat::colorOnly(VK_FORMAT_R32G32B32A32_SFLOAT, VK_SAMPLE_COUNT_1_BIT);
+    accumFmt.depth = depthImg.format;
+    drawSplats(frame, accumFmt);
+    vkCmdEndRendering(frame.cmd);
+
+    VkImageMemoryBarrier2 done{};
+    done.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+    done.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    done.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+    done.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+    done.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+    done.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    done.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    done.image = accum_.image;
+    done.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkDependencyInfo dep{};
+    dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    dep.imageMemoryBarrierCount = 1;
+    dep.pImageMemoryBarriers = &done;
+    vkCmdPipelineBarrier2(frame.cmd, &dep);
+    accum_.currentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    accumReady_ = true;
+}
+
+bool PassGaussianSplatSort::active(const SceneFrame& frame) const { return splats_.active(frame); }
+
+void PassGaussianSplatSort::declare(const SceneFrame& frame, PassIO& io) const {
+    // Always synchronize depth before PassGaussianSplatSort: both the optional
+    // depth pyramid and the FP32 splat accumulation pass read targets.depth.
+    io.sample(frame.gpu.targets.depth);
+}
+
+void PassGaussianSplatSort::record(SceneFrame& frame) {
+    if (!splats_.isSetupDone()) {
+        if (!splats_.setup(frame.gpu)) return;
+        splats_.markSetupDone(true);
+    }
+    splats_.prepare(frame);
+    splats_.accumulate(frame);
+}
+
+void PassGaussianSplat::record(SceneFrame& frame) {
+    if (!accumReady_) {
+        drawSplats(frame, frame.hdrTarget);
+        return;
+    }
+    VkPipeline pipeline = pipelines_.get(1, frame.hdrTarget, [&] {
+        VkPipelineColorBlendAttachmentState blend{};
+        blend.blendEnable = VK_TRUE;
+        blend.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        blend.colorBlendOp = VK_BLEND_OP_ADD;
+        blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        blend.alphaBlendOp = VK_BLEND_OP_ADD;
+        blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                               VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        SceneVkPipelineBuilder b;
+        b.setLabel("gaussian splat composite")
+         .setShaderStages(compVs_, compFs_, "gaussian_splat_comp_vert", "gaussian_splat_comp_frag")
+         .setInputTopology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
+         .setPolygonMode(VK_POLYGON_MODE_FILL)
+         .setCullMode(VK_CULL_MODE_NONE)
+         .setTarget(frame.hdrTarget)
+         .disableBlending(frame.hdrTarget.colorCount)
+         .setColorBlendAttachment(0, blend)
+         .disableDepthTest();
+        return b.build(device_->device(), compLayout_);
+    });
+    if (!pipeline) return;
+    VkDescriptorSet set = device_->frameSet(compSetLayout_);
+    if (!set) return;
+    SceneVkDescriptorWriter w;
+    w.writeImage(0, accum_.view, frame.gpu.defaults.nearestSampler);
+    w.updateSet(device_->device(), set);
+    bindScenePipeline(frame.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    vkCmdBindDescriptorSets(frame.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, compLayout_, 0, 1, &set, 0, nullptr);
+    vkCmdDraw(frame.cmd, 3, 1, 0, 0);
+    frame.drewContent = true;
 }
 
 }  // namespace bro::scene::vk
