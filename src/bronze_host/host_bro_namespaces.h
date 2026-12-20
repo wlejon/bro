@@ -26,6 +26,9 @@ Value makeBroTextValue();
 // bro.gpu (host_gpu.cpp): the runtime backend probe over brotensor/CPU fallback.
 Value makeBroGpuValue();
 
+// bro.ad (native_ad.cpp): native differentiable JS compiled via Bronze AST -> Brass MIR AD -> KernelJit.
+Value makeBroAdValue();
+
 // bro.table's tensor members (host_table_tensor.cpp), added to brotable's api
 // before installTable.
 void addTableTensorExtension();
