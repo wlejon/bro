@@ -315,23 +315,25 @@ class DiffTape {
     audioPerceptualLoss(predWave, targetWave, opts) {}
 
     /**
-     * Differentiable triangle + Cook-Torrance GGX PBR mesh rasterizer (SoftRas-class
-     * analytic smooth coverage + soft-z depth compositing).
+     * Differentiable GPU-resident tiled triangle + Cook-Torrance GGX PBR mesh
+     * rasterizer (SoftRas-class analytic smooth coverage, 16x16 tile binning,
+     * bilinear UV texture sampling, and multi-light PBR shading via `.bk` BDA
+     * kernels with compiler-synthesized vertex projection VJP).
      *
      * @param {GpuTensor} verts - `(V, 3)` FP32 world-space vertex positions
      * @param {GpuTensor|Int32Array|number[]} indices - `(F, 3)` triangle indices
      * @param {GpuTensor} pbrAttrs - `(V, 6)` FP32 `[albedo.rgb, roughness, metallic, emissive]`
-     * @param {GpuTensor} light - `(1, 7)` FP32 `[dir.xyz, color.rgb, ambient]`
+     * @param {GpuTensor} light - `(L, 7)` FP32 `[dir.xyz, color.rgb, ambient]` (1 or more lights)
      * @param {GpuTensor} camera - `(1, 10)` FP32 `[eye.xyz, target.xyz, up.xyz, fovYDeg]`
-     * @param {{width: number, height: number, sigma?: number, gamma?: number, background?: number[]}} opts
+     * @param {{width: number, height: number, sigma?: number, gamma?: number, background?: number[], uvs?: GpuTensor, texture?: GpuTensor, texWidth?: number, texHeight?: number}} opts
      * @returns {GpuTensor} `(height * width, 4)` FP32 linear RGBA image tensor
      */
     rasterizeMesh(verts, indices, pbrAttrs, light, camera, opts) {}
 
     /**
-     * Differentiable $O(1)$-memory Path-Replay Backpropagation (PRB) multi-bounce
-     * path tracer over spheres (`(S, 4)` `[cx, cy, cz, r]`) and PBR materials
-     * (`(S, 6)` `[albedo.rgb, roughness, metallic, emissive]`).
+     * Differentiable GPU-resident $O(1)$-memory Path-Replay Backpropagation (PRB)
+     * multi-bounce path tracer over spheres (`(S, 4)` `[cx, cy, cz, r]`) and PBR
+     * materials (`(S, 6)` `[albedo.rgb, roughness, metallic, emissive]`).
      *
      * @param {GpuTensor} spheres - `(S, 4)` FP32 sphere geometry
      * @param {GpuTensor} materials - `(S, 6)` FP32 material attributes
@@ -343,10 +345,27 @@ class DiffTape {
     traceRays(spheres, materials, light, camera, opts) {}
 
     /**
-     * Differentiable multi-step XPBD soft/rigid/cloth + smooth SDF-contact physics
-     * rollout with exact per-step checkpointed reverse-mode VJP through `pos0`,
-     * `vel0`, `forces`, `constraints` (`(C, 4)` `[i, j, restLen, compliance]`),
-     * and `obstacles` (`(O, 6)` `[type, p0, p1, p2, radius, stiffness]`).
+     * Differentiable GPU-resident flat-BVH triangle-mesh $O(1)$-memory Path-Replay
+     * Backpropagation (PRB) multi-bounce path tracer supporting full arbitrary
+     * triangle meshes with per-triangle PBR materials and multi-bounce diffuse/GGX
+     * indirect lighting.
+     *
+     * @param {GpuTensor} verts - `(V, 3)` FP32 world-space vertex positions
+     * @param {GpuTensor|Int32Array|number[]} indices - `(F, 3)` triangle indices
+     * @param {GpuTensor} materials - `(F, 6)` or `(V, 6)` FP32 `[albedo.rgb, roughness, metallic, emissive]`
+     * @param {GpuTensor} light - `(1, 7)` FP32 `[dir.xyz, color.rgb, ambient]`
+     * @param {GpuTensor} camera - `(1, 10)` FP32 `[eye.xyz, target.xyz, up.xyz, fovYDeg]`
+     * @param {{width: number, height: number, spp?: number, maxBounces?: number, seed?: number, background?: number[]}} opts
+     * @returns {GpuTensor} `(height * width, 4)` FP32 linear RGBA image tensor
+     */
+    traceMeshRays(verts, indices, materials, light, camera, opts) {}
+
+    /**
+     * Differentiable GPU-resident multi-step parallel Jacobi XPBD soft/cloth/particle
+     * physics + smooth SDF-contact/friction rollout with $O(\sqrt{T})$ GPU strided
+     * checkpointing and exact reverse-mode VJP through `pos0`, `vel0`, `forces`,
+     * `constraints` (`(C, 4)` `[i, j, restLen, compliance]`), and `obstacles`
+     * (`(O, 6)` `[type, p0, p1, p2, radius, stiffness]`).
      *
      * @param {GpuTensor} pos0 - `(N, 3)` FP32 initial positions
      * @param {GpuTensor} vel0 - `(N, 3)` FP32 initial velocities
@@ -354,8 +373,8 @@ class DiffTape {
      * @param {GpuTensor|null} forces - `(N, 3)` or `(steps*N, 3)` FP32 external forces
      * @param {GpuTensor|null} constraints - `(C, 4)` FP32 distance constraints
      * @param {GpuTensor|null} obstacles - `(O, 6)` FP32 plane/sphere SDF obstacles
-     * @param {{steps?: number, dt?: number, substeps?: number, damping?: number, gravity?: number[], contactSoftness?: number, friction?: number}} [opts]
-     * @returns {{pos: GpuTensor, vel: GpuTensor}} final `(N, 3)` position and velocity tensors
+     * @param {{steps?: number, dt?: number, substeps?: number, damping?: number, gravity?: number[], contactSoftness?: number, friction?: number, checkpointStride?: number}} [opts]
+     * @returns {{pos: GpuTensor, vel: GpuTensor, numCheckpoints: number}} final `(N, 3)` position & velocity tensors
      */
     physicsRollout(pos0, vel0, invMass, forces, constraints, obstacles, opts) {}
 
@@ -416,6 +435,85 @@ class DiffTape {
      * @returns {GpuTensor} `(N, 4)` FP32 resolved `[x, y, w, h]` layout boxes
      */
     layoutSolve(items, container, opts) {}
+
+    // ---- Live Engine Differentiation (`LiveBinding`: SceneGraph, Box3D, DOM) ----
+
+    /** Pull all live-bound engine properties (`SceneNode`, `DynamicsWorld`, DOM) into their tape parameter tensors. */
+    syncLive() {}
+
+    /** Push all live-bound parameter tensors back into their live engine objects (also called automatically by `adamStep`/`sgdStep`). */
+    pushLive() {}
+
+    /**
+     * Bind a live `SceneNode` (`MeshNode`, `GroupNode`, `LightNode`, `CameraNode`)
+     * property (`'position'|'rotation'|'scale'|'albedo'|'roughness'|'metallic'|'emissive'|'color'|'intensity'|'direction'|'fov'`)
+     * as a trainable `GpuTensor` parameter on this tape. Optimizer steps mutate the live node in place.
+     *
+     * @param {Object} node
+     * @param {string} prop
+     * @returns {GpuTensor}
+     */
+    bindSceneNode(node, prop) {}
+
+    /**
+     * Differentiably render a live `bro::scene::SceneGraph` (respecting full parent-child
+     * transform hierarchies, bound node/material/light/camera parameters) through either
+     * the GPU tiled SoftRas+PBR rasterizer (`mode: 'raster'`) or GPU flat-BVH PRB path tracer
+     * (`mode: 'pathtrace'`).
+     *
+     * @param {Object} scene - live `SceneGraph`
+     * @param {{width: number, height: number, mode?: 'raster'|'pathtrace', sigma?: number, gamma?: number, spp?: number, maxBounces?: number, seed?: number, background?: number[]}} opts
+     * @returns {GpuTensor} `(height * width, 4)` FP32 linear RGBA image tensor
+     */
+    renderScene(scene, opts) {}
+
+    /**
+     * Bind a live `bro.dynamics` Box3D rigid body property (`'position'|'rotation'|'velocity'|'angularVelocity'`)
+     * as a trainable `GpuTensor` parameter on this tape.
+     *
+     * @param {Object} world - live `DynamicsWorld`
+     * @param {number} bodyHandle - rigid body handle
+     * @param {string} prop
+     * @returns {GpuTensor}
+     */
+    bindDynamicsBody(world, bodyHandle, prop) {}
+
+    /**
+     * Step a live `bro.dynamics` Box3D world for `steps` timesteps with real active-set
+     * implicit KKT/LCP contact + bilateral joint adjoint backpropagation through
+     * initial poses, velocities, applied forces, and applied torques.
+     *
+     * @param {Object} world - live `DynamicsWorld`
+     * @param {number[]} bodyHandles - array of dynamic body handles
+     * @param {{steps?: number, dt?: number, substeps?: number, forces?: GpuTensor, torques?: GpuTensor, restoreBeforeStep?: boolean}} [opts]
+     * @returns {{positions: GpuTensor, rotations: GpuTensor, velocities: GpuTensor, angularVelocities: GpuTensor, activeContacts: number, activeJoints: number}}
+     */
+    stepDynamics(world, bodyHandles, opts) {}
+
+    /**
+     * Bind a live DOM `Element` numeric CSS inline style property (e.g. `'flexGrow'`,
+     * `'flexShrink'`, `'flexBasis'`, `'width'`, `'height'`, `'gap'`, `'padding'`,
+     * `'margin'`, `'columnGap'`, `'rowGap'`, `'gridTemplateColumns'`, `'gridTemplateRows'`)
+     * as a trainable `GpuTensor` parameter on this tape. Optimizer steps write updated
+     * CSS styles back to the live DOM element automatically.
+     *
+     * @param {Element} element
+     * @param {string} prop
+     * @param {{unit?: string, min?: number, max?: number}} [opts]
+     * @returns {GpuTensor}
+     */
+    bindDomStyle(element, prop, opts) {}
+
+    /**
+     * Differentiably solve live DOM Flexbox (`display: flex`) or CSS Grid (`display: grid`
+     * with `fr` tracks) layout for `containerEl` and its child elements, returning a
+     * `(N, 4)` FP32 `[x, y, w, h]` layout box tensor tracked back to all bound DOM styles.
+     *
+     * @param {Element} containerEl
+     * @param {{width?: number, height?: number, smoothBeta?: number}} [opts]
+     * @returns {GpuTensor} `(N, 4)` FP32 child layout boxes
+     */
+    solveDomLayout(containerEl, opts) {}
 
     /** Mean squared error loss `mean((pred - target)^2)`. @returns {number} */
     mseLoss(pred, target) {}

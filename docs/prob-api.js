@@ -1,61 +1,119 @@
 /**
  * @file docs/prob-api.js
- * @summary `bro.prob`: Differentiable Probabilistic Programming, Optimal Control (iLQR) & Auto-Tuning
+ * @summary `bro.prob`: Compiler-Accelerated Probabilistic Programming, Box-iLQR/MPC & Auto-Tuning
  *
- * Built directly over `bro.ad` native JIT gradients and exact trajectory
- * linearizations for Bayesian inference (HMC, ADVI), model predictive control
- * (iLQR), and constrained real-time quality-per-millisecond runtime auto-tuning.
+ * Built directly over `bro.ad` native JIT machine-code gradients, Jacobians,
+ * Hessians, and batched particle evaluation (`evalBatchF64Array`) for Bayesian
+ * inference (HMC, Stan-grade NUTS, SVGD, diagonal & full-rank Cholesky ADVI),
+ * box-constrained optimal control (Box-iLQR and warm-started receding-horizon MPC),
+ * and constrained quality-per-millisecond runtime auto-tuning.
  */
 
 /** Always true. @type {boolean} */
 bro.prob.available;
 
 /**
- * Hamiltonian Monte Carlo (HMC) with leapfrog integration and Metropolis-Hastings
- * accept/reject. `logProbFn` may be a plain JS numeric function (auto-JIT compiled
- * through `bro.ad.valueAndGrad`) or a callback returning `{ value, grad }`.
- *
- * @param {Function} logProbFn
- * @param {number[]|Float64Array} init
- * @param {{samples?: number, warmup?: number, stepSize?: number, leapfrogSteps?: number, seed?: number, useAd?: boolean}} [opts]
- * @returns {{samples: Float64Array[], mean: Float64Array, std: Float64Array, acceptRate: number}}
+ * @typedef {Object} MpcHandle
+ * @property {number} horizon - Planning horizon length `T`
+ * @property {number} stateDim - State vector dimension
+ * @property {number} controlDim - Control vector dimension
+ * @property {boolean} usedJitAd - True when dynamics & cost functions compiled natively via `bro.ad`
+ * @property {(xCur: number[]|Float64Array, opts?: {maxIters?: number, uMin?: number[], uMax?: number[]}) => {action: Float64Array, states: Float64Array[], controls: Float64Array[], initialCost: number, finalCost: number, iterations: number, usedJitAd: boolean}} solve - Solve receding-horizon Box-iLQR from `xCur` and advance warm-start buffer
+ * @property {(uInit?: Array<number[]|Float64Array>) => void} reset - Reset internal warm-start control sequence
  */
-bro.prob.hmc = function(logProbFn, init, opts) {};
 
 /**
- * Automatic Differentiation Variational Inference (mean-field Gaussian ADVI)
- * maximizing the ELBO via the reparameterization trick and Adam.
+ * Hamiltonian Monte Carlo (HMC) with symplectic leapfrog integration and
+ * Metropolis-Hastings accept/reject. Accepts either a pure numeric JS
+ * `logProb(q) -> number` function (auto-compiled natively via `bro.ad` with zero
+ * JS marshaling) or a callback returning `{ value, grad }`.
  *
  * @param {Function} logProbFn
- * @param {number[]|Float64Array} initMean
- * @param {{steps?: number, lr?: number, mcSamples?: number, initLogStd?: number, seed?: number, useAd?: boolean}} [opts]
- * @returns {{mean: Float64Array, std: Float64Array, logStd: Float64Array, elboHistory: number[]}}
+ * @param {number[]|Float64Array} q0
+ * @param {{numSamples?: number, warmup?: number, stepSize?: number, numLeapfrog?: number, seed?: number}} [opts]
+ * @returns {{samples: Float64Array[], mean: Float64Array, std: Float64Array, acceptRate: number, stepSize: number, usedJitAd: boolean}}
  */
-bro.prob.vi = function(logProbFn, initMean, opts) {};
+bro.prob.hmc = function(logProbFn, q0, opts) {};
 
 /**
- * Iterative Linear Quadratic Regulator (iLQR) / Model Predictive Control over
- * nonlinear discrete-time dynamics `stepFn(x, u) -> xNext`, stage cost
- * `stageCostFn(x, u, t) -> number`, and terminal cost `termCostFn(xT) -> number`.
+ * Stan-grade No-U-Turn Sampler (NUTS) with recursive binary leapfrog tree
+ * doubling, U-turn stopping, Hoffman-Gelman dual-averaging step-size adaptation,
+ * and Welford online diagonal mass-matrix warmup. Accepts a pure numeric JS
+ * `logProb(q)` function (auto-JIT compiled natively) or a `{ value, grad }` callback.
+ *
+ * @param {Function} logProbFn
+ * @param {number[]|Float64Array} q0
+ * @param {{numSamples?: number, warmup?: number, maxTreeDepth?: number, stepSize?: number, targetAccept?: number, adaptMassMatrix?: boolean, seed?: number}} [opts]
+ * @returns {{samples: Float64Array[], mean: Float64Array, std: Float64Array, invMass: Float64Array, stepSize: number, acceptRate: number, meanTreeDepth: number, divergences: number, usedJitAd: boolean}}
+ */
+bro.prob.nuts = function(logProbFn, q0, opts) {};
+
+/**
+ * Stein Variational Gradient Descent (SVGD) over interacting particles using an
+ * RBF kernel with median-heuristic bandwidth and Adam updates. Automatically uses
+ * zero-marshaling batched native JIT gradients (`evalBatchF64Array`) when given a
+ * pure numeric JS `logProb(q)` function.
+ *
+ * @param {Function} logProbFn
+ * @param {number} dim
+ * @param {{numParticles?: number, steps?: number, lr?: number, bandwidth?: number, initStd?: number, initMean?: number[]|Float64Array, initParticles?: Array<number[]|Float64Array>, seed?: number}} [opts]
+ * @returns {{particles: Float64Array[], mean: Float64Array, std: Float64Array, covariance: Float64Array, bandwidth: number, usedJitAd: boolean}}
+ */
+bro.prob.svgd = function(logProbFn, dim, opts) {};
+
+/**
+ * Automatic Differentiation Variational Inference (ADVI) maximizing the ELBO via
+ * the reparameterization trick and Adam. Supports both mean-field diagonal
+ * (`covariance: 'diag'`, default) and full-rank Cholesky (`covariance: 'full'`)
+ * Gaussian variational families. Auto-compiles pure numeric `logProb(q)` natively.
+ *
+ * @param {Function} logProbFn
+ * @param {number} dim
+ * @param {{steps?: number, lr?: number, mcSamples?: number, initMean?: number[]|Float64Array, covariance?: 'diag'|'full', seed?: number}} [opts]
+ * @returns {{mean: Float64Array, std: Float64Array, covariance?: Float64Array, choleskyL?: Float64Array, finalElbo: number, elboHistory: Float64Array, usedJitAd: boolean}}
+ */
+bro.prob.vi = function(logProbFn, dim, opts) {};
+
+/**
+ * Compiler-accelerated Box-constrained Iterative Linear Quadratic Regulator
+ * (Box-iLQR) over nonlinear discrete-time dynamics `stepFn(x, u) -> xNext`,
+ * stage cost `stageCostFn(x, u, t) -> number`, and terminal cost
+ * `termCostFn(xT) -> number`. Automatically compiles pure numeric JS functions
+ * via `bro.ad` for exact native JIT Jacobians and Hessians (falling back cleanly
+ * to central finite differences for opaque closures).
  *
  * @param {(x: Float64Array, u: Float64Array) => number[]|Float64Array} stepFn
  * @param {(x: Float64Array, u: Float64Array, t: number) => number} stageCostFn
  * @param {(xT: Float64Array) => number} termCostFn
  * @param {number[]|Float64Array} x0
  * @param {Array<number[]|Float64Array>} uInit
- * @param {{maxIters?: number, fdEps?: number}} [opts]
- * @returns {{states: Float64Array[], controls: Float64Array[], initialCost: number, finalCost: number, iterations: number}}
+ * @param {{maxIters?: number, eps?: number, uMin?: number[]|Float64Array, uMax?: number[]|Float64Array}} [opts]
+ * @returns {{states: Float64Array[], controls: Float64Array[], initialCost: number, finalCost: number, iterations: number, usedJitAd: boolean}}
  */
 bro.prob.ilqr = function(stepFn, stageCostFn, termCostFn, x0, uInit, opts) {};
 
 /**
+ * Create a pre-compiled, warm-started receding-horizon Box-iLQR Model Predictive
+ * Control (MPC) handle for closed-loop real-time control.
+ *
+ * @param {(x: Float64Array, u: Float64Array) => number[]|Float64Array} stepFn
+ * @param {(x: Float64Array, u: Float64Array, t: number) => number} stageCostFn
+ * @param {(xT: Float64Array) => number} termCostFn
+ * @param {{horizon?: number, stateDim?: number, controlDim?: number, maxIters?: number, uMin?: number[]|Float64Array, uMax?: number[]|Float64Array}} opts
+ * @returns {MpcHandle}
+ */
+bro.prob.createMpc = function(stepFn, stageCostFn, termCostFn, opts) {};
+
+/**
  * Differentiable runtime auto-tuner maximizing `quality(knobs)` subject to
  * `costMs(knobs) <= budgetMs` and box bounds `[min, max]` via augmented-Lagrangian
- * projected Adam.
+ * projected Adam. Accepts either a callback returning `{ quality, costMs,
+ * gradQuality, gradCostMs }` or `{ qualityFn, costFn }` pure numeric JS functions
+ * (auto-JIT compiled via `bro.ad`), with an optional `onUpdate(knobs)` live hook.
  *
- * @param {(knobs: Float64Array) => {quality: number, costMs: number, gradQuality: number[]|Float64Array, gradCostMs: number[]|Float64Array}} evalFn
+ * @param {Function|{qualityFn: Function, costFn: Function}} evalFnOrSpec
  * @param {number[]|Float64Array} knobs0
- * @param {{budgetMs?: number, min?: number[], max?: number[], steps?: number, lr?: number, penalty?: number}} [opts]
- * @returns {{knobs: Float64Array, quality: number, costMs: number, budgetSatisfied: boolean}}
+ * @param {{budgetMs?: number, min?: number[], max?: number[], steps?: number, lr?: number, penalty?: number, onUpdate?: (knobs: Float64Array) => void}} [opts]
+ * @returns {{knobs: Float64Array, quality: number, costMs: number, budgetSatisfied: boolean, usedJitAd: boolean}}
  */
-bro.prob.autoTune = function(evalFn, knobs0, opts) {};
+bro.prob.autoTune = function(evalFnOrSpec, knobs0, opts) {};

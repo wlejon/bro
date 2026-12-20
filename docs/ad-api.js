@@ -2,9 +2,10 @@
  * @file docs/ad-api.js
  * @summary `bro.ad`: Native JIT-compiled Differentiable JavaScript via Brass MIR AD
  *
- * Compiles numeric JavaScript functions (scalar `f64`, `Float64Array` buffers,
- * conditionals, loops with online Revolve binomial checkpointing, `Math.*`,
- * and nested interprocedural helper functions) directly from Bronze AST into
+ * Compiles numeric JavaScript functions (scalar `f64`, `Float64Array`/`Float32Array`
+ * buffers, vector-valued array-literal returns `[e0, e1, ...]`, explicit `'out:f64[]'`
+ * output buffers, conditionals, loops with online Revolve binomial checkpointing,
+ * `Math.*`, and nested interprocedural helper functions) directly from Bronze AST into
  * Brass MIR, applies forward/reverse/second-order MIR automatic differentiation
  * (`build_jvp`, `build_vjp`, `build_hvp`), compiles to native machine code via
  * `KernelJit`, and optionally issues formal SMT adjoint duality & NaN-safety
@@ -16,62 +17,125 @@ bro.ad.available;
 
 /**
  * @typedef {Object} AdCompileOptions
- * @property {Array<'f64'|'f64[]'|'i32'>} [paramKinds] - Explicit parameter types (defaults to all `'f64'`)
- * @property {number} [revolveSlots] - Binomial checkpoint buffer slots for long loops (0 = auto)
- * @property {number} [maxLoopIters] - Loop checkpoint hint
- * @property {Object<string, Function>} [helpers] - Helper JS functions in scope for interprocedural AD
+ * @property {Array<'f64'|'f64[]'|'f32[]'|'i32'|'out:f64[]'>} [paramKinds] - Explicit parameter types (inferred from call arguments when omitted)
+ * @property {number} [checkpointSlots] - Online Revolve binomial checkpoint buffer slots for dynamic loops (0 = flat tape)
+ * @property {number} [checkpointSegLen] - Local replay segment length for Revolve checkpointing
+ * @property {number} [maxLoopIters] - Maximum runtime loop iterations for flat VJP taping
+ * @property {boolean} [nanSafe] - Guard singular derivative denominators (`sqrt`, `pow`, `abs`, `log`, `asin`, `acos`)
+ * @property {boolean} [compileHvp] - Pre-compile second-order HVP/Hessian thunk
+ * @property {boolean} [exportSmt2] - Export SMT-LIB2 duality query when verifying
  */
 
 /**
- * Compile a JavaScript function to a native reverse-mode gradient function
- * returning the gradient (number for 1 scalar arg, Float64Array for 1 array
- * arg, or Array of gradients for multiple args).
- *
- * @param {Function|string} fn
- * @param {AdCompileOptions} [opts]
- * @returns {Function}
+ * @typedef {Object} CompiledAdHandle
+ * @property {(...args: any[]) => number|Float64Array} eval - Evaluate primal function natively
+ * @property {(...args: any[]) => { value: number, grad: number|Float64Array|Array }} valueAndGrad - Evaluate scalar primal and reverse-mode gradient
+ * @property {(...args: any[]) => { value: number|Float64Array, jacobian: Float64Array, rows: number, cols: number }} jacobian - Evaluate exact dense Jacobian (auto forward/reverse)
+ * @property {(...args: any[]) => { value: number, grad: Float64Array, hessian: Float64Array, dim: number }} hessian - Evaluate exact symmetric dense Hessian via forward-over-reverse HVP
+ * @property {(flatF64: Float64Array|number[], batchSize: number, dim: number) => { values: Float64Array, grads: Float64Array }} batchValueAndGrad - Tight zero-marshaling batched evaluation for single `f64[]` scalar functions
+ * @property {() => AdVerifyCertificate} verify - Run Brass formal SMT/algebraic AD verification
  */
-bro.ad.grad = function(fn, opts) {};
 
 /**
- * Compile a JavaScript function to a native function returning `{ value, grad }`.
- *
- * @param {Function|string} fn
- * @param {AdCompileOptions} [opts]
- * @returns {(...args: any[]) => { value: number, grad: number|Float64Array|Array }}
+ * @typedef {Object} AdVerifyCertificate
+ * @property {boolean} ok
+ * @property {boolean} dualityProven
+ * @property {boolean} nanSafe
+ * @property {boolean} raceFree
+ * @property {number} queriesProven
+ * @property {string} dualityMethod
+ * @property {string} nanMethod
+ * @property {string} smt2
+ * @property {string} diagnostic
  */
-bro.ad.valueAndGrad = function(fn, opts) {};
 
 /**
- * Compile a JavaScript function to a forward-mode Jacobian-vector product evaluator
- * `fn(primals, tangents) -> { value, tangent }`.
+ * Compile and evaluate a JavaScript function's reverse-mode gradient at the given arguments
+ * (returns number for 1 scalar arg, Float64Array for 1 array arg, or Array of gradients).
  *
  * @param {Function|string} fn
- * @param {AdCompileOptions} [opts]
- * @returns {(primals: Array, tangents: Array) => { value: number, tangent: number }}
+ * @param {...any} args
+ * @returns {number|Float64Array|Array}
  */
-bro.ad.jvp = function(fn, opts) {};
+bro.ad.grad = function(fn, ...args) {};
 
 /**
- * Compile a JavaScript function to a reverse-mode vector-Jacobian product evaluator
- * `fn(...primals) -> { value, pullback(cotangent) }`.
+ * Evaluate a scalar JavaScript function's primal value and exact reverse-mode gradient
+ * returning `{ value, grad }`.
  *
  * @param {Function|string} fn
- * @param {AdCompileOptions} [opts]
- * @returns {(...primals: any[]) => { value: number, pullback: (cotangent?: number) => any }}
+ * @param {...any} args
+ * @returns {{ value: number, grad: number|Float64Array|Array }}
  */
-bro.ad.vjp = function(fn, opts) {};
+bro.ad.valueAndGrad = function(fn, ...args) {};
 
 /**
- * Compile a JavaScript function to an exact second-order Hessian-vector product
- * evaluator `fn(primals, tangents) -> { value, grad, hvp }` (forward-over-reverse
- * MIR `build_hvp`).
+ * Forward-mode Jacobian-vector product evaluator supporting both scalar and vector-valued
+ * functions: `bro.ad.jvp(fn, primals, tangents, opts?) -> { value, tangent }`.
+ *
+ * @param {Function|string} fn
+ * @param {Array} primals
+ * @param {Array} tangents
+ * @param {AdCompileOptions} [opts]
+ * @returns {{ value: number|Float64Array, tangent: number|Float64Array }}
+ */
+bro.ad.jvp = function(fn, primals, tangents, opts) {};
+
+/**
+ * Reverse-mode vector-Jacobian product evaluator supporting both scalar and vector-valued
+ * functions: `bro.ad.vjp(fn, primals, cotangent?, opts?) -> { value, grad }`.
+ *
+ * @param {Function|string} fn
+ * @param {Array} primals
+ * @param {number|number[]|Float64Array} [cotangent]
+ * @param {AdCompileOptions} [opts]
+ * @returns {{ value: number|Float64Array, grad: number|Float64Array|Array }}
+ */
+bro.ad.vjp = function(fn, primals, cotangent, opts) {};
+
+/**
+ * Exact second-order Hessian-vector product evaluator (forward-over-reverse MIR `build_hvp`):
+ * `bro.ad.hvp(fn, primals, tangents, opts?) -> { value, grad, hvp }`.
+ *
+ * @param {Function|string} fn
+ * @param {Array} primals
+ * @param {Array} tangents
+ * @param {AdCompileOptions} [opts]
+ * @returns {{ value: number, grad: any, hvp: any }}
+ */
+bro.ad.hvp = function(fn, primals, tangents, opts) {};
+
+/**
+ * Compute exact dense row-major Jacobian for scalar or vector-valued JS functions
+ * (`return [e0, e1, ...]` or `'out:f64[]'`), automatically selecting forward-mode JVP
+ * when `cols <= rows` and reverse-mode VJP when `rows < cols`.
+ *
+ * @param {Function|string} fn
+ * @param {...any} args
+ * @returns {{ value: number|Float64Array, jacobian: Float64Array, rows: number, cols: number }}
+ */
+bro.ad.jacobian = function(fn, ...args) {};
+
+/**
+ * Compute exact scalar value, gradient, and symmetric dense `dim x dim` Hessian
+ * via compiled forward-over-reverse `build_hvp`.
+ *
+ * @param {Function|string} fn
+ * @param {...any} args
+ * @returns {{ value: number, grad: Float64Array, hessian: Float64Array, dim: number }}
+ */
+bro.ad.hessian = function(fn, ...args) {};
+
+/**
+ * Pre-compile a numeric JavaScript function into a reusable native JIT handle with
+ * zero-recompilation `.eval`, `.valueAndGrad`, `.jacobian`, `.hessian`,
+ * `.batchValueAndGrad`, and `.verify` methods.
  *
  * @param {Function|string} fn
  * @param {AdCompileOptions} [opts]
- * @returns {(primals: Array, tangents: Array) => { value: number, grad: any, hvp: any }}
+ * @returns {CompiledAdHandle}
  */
-bro.ad.hvp = function(fn, opts) {};
+bro.ad.compile = function(fn, opts) {};
 
 /**
  * Run Brass's formal SMT/algebraic AD verifier on a JavaScript function, checking
@@ -79,16 +143,7 @@ bro.ad.hvp = function(fn, opts) {};
  * and emitting an optional SMT-LIB2 certificate.
  *
  * @param {Function|string} fn
- * @param {AdCompileOptions & {domainMin?: number, domainMax?: number, emitSmt2?: boolean}} [opts]
- * @returns {{
- *   ok: boolean,
- *   adjointDualityProven: boolean,
- *   nanSafeProven: boolean,
- *   raceFreeProven: boolean,
- *   dualityStatus: string,
- *   nanStatus: string,
- *   smt2: string,
- *   diagnostic: string
- * }}
+ * @param {AdCompileOptions} [opts]
+ * @returns {AdVerifyCertificate}
  */
 bro.ad.verify = function(fn, opts) {};

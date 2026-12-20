@@ -17,8 +17,11 @@ declare namespace bro {
     [key: string]: any;
   };
   export const ad: {
+    compile: any;
     grad: any;
+    hessian: any;
     hvp: any;
+    jacobian: any;
     jvp: any;
     valueAndGrad: any;
     verify: any;
@@ -806,8 +809,11 @@ declare namespace bro {
   };
   export const prob: {
     autoTune: any;
+    createMpc: any;
     hmc: any;
     ilqr: any;
+    nuts: any;
+    svgd: any;
     vi: any;
     [key: string]: any;
   };
@@ -1914,6 +1920,9 @@ declare class DiffTape {
   backward(...args: any[]): any;
   batchNorm(...args: any[]): any;
   begin(...args: any[]): any;
+  bindDomStyle(...args: any[]): any;
+  bindDynamicsBody(...args: any[]): any;
+  bindSceneNode(...args: any[]): any;
   captureStep(...args: any[]): any;
   charbonnierLoss(...args: any[]): any;
   checkpoint(...args: any[]): any;
@@ -1971,10 +1980,12 @@ declare class DiffTape {
   physicsRollout(...args: any[]): any;
   pixelNorm(...args: any[]): any;
   pow(...args: any[]): any;
+  pushLive(...args: any[]): any;
   quickGelu(...args: any[]): any;
   rasterizeMesh(...args: any[]): any;
   rasterizeVector(...args: any[]): any;
   relu(...args: any[]): any;
+  renderScene(...args: any[]): any;
   resblock(...args: any[]): any;
   reset(...args: any[]): any;
   rfft(...args: any[]): any;
@@ -1992,14 +2003,18 @@ declare class DiffTape {
   snake(...args: any[]): any;
   softmax(...args: any[]): any;
   softmaxXentLoss(...args: any[]): any;
+  solveDomLayout(...args: any[]): any;
   splatRender(...args: any[]): any;
   sqrt(...args: any[]): any;
+  stepDynamics(...args: any[]): any;
   stft(...args: any[]): any;
   sub(...args: any[]): any;
   sumLoss(...args: any[]): any;
   swiglu(...args: any[]): any;
+  syncLive(...args: any[]): any;
   tanh(...args: any[]): any;
   trace(...args: any[]): any;
+  traceMeshRays(...args: any[]): any;
   traceRays(...args: any[]): any;
   unscaleGrads(...args: any[]): any;
   vmap(...args: any[]): any;
