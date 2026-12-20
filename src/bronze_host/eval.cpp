@@ -375,7 +375,13 @@ Value dynamicImport(Value specifierValue, const std::string& referrerUrl) {
 
     const std::string code =
         "import * as __broDynamicImport from " + util::jsonQuote(specifier) + ";\n__broDynamicImport\n";
-    auto res = evalScriptJitResult(*activeEngine, code, referrer, nullptr, false, ScriptGoal::Module);
+    // The stand-in entry is named beside the referrer, never AS it: relative
+    // specifiers resolve from the same folder, but a module it loads that
+    // imports the referrer back (a registry that loads its members, each of
+    // which imports the registry) reaches the referrer's published instance,
+    // not this entry, which has the referrer's path and no exports.
+    const std::string standIn = referrer.empty() ? referrer : referrer + " import()";
+    auto res = evalScriptJitResult(*activeEngine, code, standIn, nullptr, false, ScriptGoal::Module);
     ev::Persistent value(res.value);
     if (res.thrown) {
         ev::rejectPromise(promise.get(), value.get());
