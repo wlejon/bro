@@ -9,8 +9,10 @@
  * The order is kept while the view, the node and its splats stay as they were,
  * so a still view costs the draw alone. A splat smaller than a pixel is drawn
  * as faint as the share of the pixel it covers. In clouds of 65536 splats and
- * more, those filling under a quarter of the pixel are thinned, always the
- * same ones first and fading as they go, the rest made up to stop as much light.
+ * more, those filling under an eighth of the pixel are thinned, always the
+ * same ones first and fading as they go, the rest made up to stop as much
+ * light; and those hidden behind opaque surfaces (not `unlit` ones, which are
+ * blended) are not sorted or drawn.
  *
  * A node made `opaque` is drawn as a surface instead: see `opaque` below.
  */
@@ -38,7 +40,8 @@ class GaussianSplatNodeGpuExtensions {
    * surface seen so near that its splats are many pixels wide shows them as
    * flat discs where a mesh of the same points is smooth, and costs more than
    * it; at a pixel or two each the two look alike and the splats cost less.
-   * Space them so each reaches past its neighbours, or gaps show. Shadows on
+   * Space them so each reaches past its neighbours, or gaps show. Their edges
+   * flicker as the eye moves unless temporal antialiasing is on. Shadows on
    * other things, and ray tracing, come from `setRaytraceProxy`'s mesh. On a
    * GPU without 64-bit buffer atomics the node stays a blended cloud.
    *

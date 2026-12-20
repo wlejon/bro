@@ -161,12 +161,12 @@ fn splat_project() {
         if (t.found && ndc.z < min(min(farthest[t.a], farthest[t.b]), min(farthest[t.c], farthest[t.d]))) { return; }
     }
 
-    // Splats that fill under a quarter of the pixel filter are thinned: a
-    // share 4 `fill` of them stays, the last quarter of that share fading in
+    // Splats that fill under an eighth of the pixel filter are thinned: a
+    // share 8 `fill` of them stays, the last quarter of that share fading in
     // by its rank, and each that stays stops as much light as those it
     // stands for did.
     if (u.b.x != 0u) {
-        let share = 4.0 * fill;
+        let share = 8.0 * fill;
         if (share < 1.3333334) {
             let fade = clamp((share - rank_of(i)) / (0.25 * share), 0.0, 1.0);
             if (fade <= 0.0) { return; }
