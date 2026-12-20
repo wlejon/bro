@@ -400,10 +400,17 @@ void WorkerInstance::threadFunc() {
                 if (!full.is_absolute()) full = importBase / full;
                 const std::u8string u = full.u8string();
                 name.assign(u.begin(), u.end());
-                requirePathAccess(name, false);
-                std::ifstream ifs(full, std::ios::binary);
+                if (name.find('\0') != std::string::npos)
+                    return ev::throwValue(hostMakeDomError("NetworkError", "importScripts: path contains NUL byte"));
+                const ev::ResolvedAccessPath resolved = ev::resolveAccessPath(name);
+                if (resolved.loop)
+                    return ev::throwValue(hostMakeDomError("NetworkError", "importScripts: too many levels of symbolic links"));
+                requirePathAccess(resolved.path, false);
+                const std::filesystem::path openPath(std::u8string(resolved.path.begin(), resolved.path.end()));
+                std::ifstream ifs(openPath, std::ios::binary);
                 if (!ifs.is_open())
                     return ev::throwValue(hostMakeDomError("NetworkError", "importScripts: cannot load " + url));
+                name = resolved.path;
                 code.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
             }
             scripts.emplace_back(std::move(name), std::move(code));

@@ -41,6 +41,10 @@ std::string accessPath(const std::string& path) {
 }
 
 std::string pathRefusal(const std::string& path, bool write, std::string* asked) {
+    if (path.find('\0') != std::string::npos) {
+        if (asked) *asked = path;
+        return "path contains an embedded NUL byte";
+    }
     if (!ev::accessGateActive()) return {};
     std::string abs = accessPath(path);
     std::string refused = ev::checkAccess(write ? ev::AccessKind::Write : ev::AccessKind::Read, abs);

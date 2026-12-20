@@ -28,7 +28,14 @@ bool threadConfined() { return t_confined; }
 
 std::string confinedAccess(const ev::AccessRequest& r) {
     if (r.kind == ev::AccessKind::Read) {
-        const std::string path = engine::canonicalPath(std::string(r.subject));
+        if (r.subject.empty() || r.subject.find('\0') != std::string_view::npos) {
+            return "a confined Worker may not read a path containing an empty or NUL byte";
+        }
+        const ev::ResolvedAccessPath resolved = ev::resolveAccessPath(std::string(r.subject));
+        if (resolved.loop) {
+            return "a confined Worker may not read " + resolved.path + ": too many levels of symbolic links";
+        }
+        const std::string path = engine::canonicalPath(resolved.path);
         for (const std::string& root : t_roots)
             if (engine::pathWithin(path, root)) return {};
     }

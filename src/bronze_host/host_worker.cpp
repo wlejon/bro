@@ -94,12 +94,20 @@ bool workerScriptPath(const std::string& url, std::string& path, std::string& er
             err = "unsupported URL scheme '" + url.substr(0, colon) + ":'";
             return false;
         }
+        if (url.find('\0') != std::string::npos) {
+            err = "path contains NUL byte";
+            return false;
+        }
         path = url;
         return true;
     }
     const size_t cut = rest.find_first_of("?#");
     if (cut != std::string::npos) rest.erase(cut);
     path = percentDecode(rest);
+    if (path.find('\0') != std::string::npos) {
+        err = "path contains NUL byte";
+        return false;
+    }
     return true;
 }
 
