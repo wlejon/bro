@@ -176,6 +176,37 @@ function checkGradFd(name, initArr, rows, cols, buildLoss, tol = 4e-2, eps = 2e-
     }
     assert(plEnd < pl0 * 0.05, `inverse path tracing failed to converge: ${pl0} -> ${plEnd}`);
     console.log(`  [PASS] inverse 2-bounce path tracing (${dev}): loss ${pl0.toFixed(5)} -> ${plEnd.toFixed(6)}`);
+
+    // 3. GPU Flat-BVH Triangle Mesh 2-bounce PRB Path Tracing (Cornell-style wall + floor)!
+    const meshVerts = [
+        // Back wall (z = -0.8, mat 0)
+        -1.2, -1.0, -0.8,   1.2, -1.0, -0.8,   1.2,  1.2, -0.8,  -1.2,  1.2, -0.8,
+        // Floor (y = -0.6, mat 1)
+        -1.2, -0.6, -0.8,   1.2, -0.6, -0.8,   1.2, -0.6,  1.2,  -1.2, -0.6,  1.2,
+    ];
+    const meshFaces = [
+        0, 1, 2,  0, 2, 3,
+        4, 6, 5,  4, 7, 6,
+    ];
+    const meshTriMats = [0, 0, 1, 1];
+    const meshMats = [
+        0.8, 0.25, 0.2,  0.02, 0.01, 0.01,
+        0.3, 0.75, 0.35, 0.01, 0.02, 0.01,
+    ];
+    const meshLight = [0.2, 0.9, 0.6, 3.0, 2.8, 2.6];
+    const meshCam = [0.0, 0.2, 2.2, 0.0, -0.1, -0.2, 0.0, 1.0, 0.0, 0.95];
+    const meshPtOpts = { width: 14, height: 14, spp: 4, maxBounces: 2, seed: 77, triMaterials: meshTriMats };
+    const meshMask = makeT(Array.from({ length: 14 * 14 * 3 }, (_, i) => 0.15 + 0.004 * (i % 19)), 14 * 14, 3);
+
+    checkGradFd('traceMeshRays.materials(GPU BVH 2-bounce)', meshMats, 2, 6, (tape, m) => {
+        const img = tape.traceMeshRays(makeT(meshVerts, 8, 3), meshFaces, m, makeT(meshLight, 1, 6), makeT(meshCam, 1, 10), meshPtOpts);
+        return tape.sumLoss(tape.mul(img, meshMask));
+    }, 3e-2, 2e-3);
+
+    checkGradFd('traceMeshRays.light(GPU BVH 2-bounce)', meshLight, 1, 6, (tape, l) => {
+        const img = tape.traceMeshRays(makeT(meshVerts, 8, 3), meshFaces, makeT(meshMats, 2, 6), l, makeT(meshCam, 1, 10), meshPtOpts);
+        return tape.sumLoss(tape.mul(img, meshMask));
+    }, 4e-2, 2e-3);
 }
 
 console.log('test_diff_render OK');

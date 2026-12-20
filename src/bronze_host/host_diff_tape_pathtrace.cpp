@@ -1,504 +1,398 @@
-// Differentiable Multi-Bounce Path Tracer (`DiffTape.traceRays`) using
-// O(1)-memory Path-Replay Backpropagation (Vicini et al., SIGGRAPH 2021).
-// Differentiates through primary hits, soft shadow occlusion, multi-bounce
-// diffuse/glossy GI reflections, object geometry (sphere center & radius),
-// PBR materials (albedo, roughness, emission), point light, and camera pose.
+// GPU-resident O(1)-memory Path-Replay Backpropagation (PRB) Multi-Bounce Path Tracer
+// (`DiffTape.traceRays` & `DiffTape.traceMeshRays`) over flat-BVH triangle meshes + spheres.
 #include "bronze_host/host_diff_tape_internal.h"
+#include "bronze_host/host_diff_tape_pathtrace_kernels.h"
+
+#include "embed/embed_typed_array.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <numeric>
+#include <string>
 #include <vector>
 
 namespace bro::bronze_host::diff_tape_detail {
 
 namespace {
 
-struct P3 {
-    float x = 0.0f, y = 0.0f, z = 0.0f;
-    P3 operator+(const P3& o) const { return {x + o.x, y + o.y, z + o.z}; }
-    P3 operator-(const P3& o) const { return {x - o.x, y - o.y, z - o.z}; }
-    P3 operator*(float s) const { return {x * s, y * s, z * s}; }
-    P3 operator*(const P3& o) const { return {x * o.x, y * o.y, z * o.z}; }
-    P3& operator+=(const P3& o) { x += o.x; y += o.y; z += o.z; return *this; }
+struct PathTraceKernelSet {
+    std::shared_ptr<const brokernel::CompileResult> mod;
+    const brokernel::CompiledKernel* primalFwd = nullptr;
+    const brokernel::CompiledKernel* replayBwd = nullptr;
 };
 
-inline float dotP(const P3& a, const P3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-inline P3 crossP(const P3& a, const P3& b) {
-    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
-}
-inline P3 normP(const P3& v, float& invLen) {
-    invLen = 1.0f / std::sqrt(dotP(v, v) + 1e-12f);
-    return v * invLen;
-}
-inline P3 normP_bwd(const P3& n, float invLen, const P3& dn) {
-    return (dn - n * dotP(n, dn)) * invLen;
-}
+const PathTraceKernelSet* getPathTraceKernels(std::string* err) {
+    static std::mutex s_mu;
+    static PathTraceKernelSet s_ks;
+    static bool s_ready = false;
+    std::lock_guard<std::mutex> lock(s_mu);
+    if (s_ready) return &s_ks;
 
-// Deterministic PCG32 PRNG for exact Path-Replay Backpropagation (zero path tape memory!).
-struct PcgRng {
-    uint64_t state;
-    explicit PcgRng(uint64_t seed) : state(seed * 6364136223846793005ULL + 1442695040888963407ULL) {}
-    uint32_t nextU32() {
-        uint64_t old = state;
-        state = old * 6364136223846793005ULL + 1442695040888963407ULL;
-        uint32_t xsh = static_cast<uint32_t>(((old >> 18u) ^ old) >> 27u);
-        uint32_t rot = static_cast<uint32_t>(old >> 59u);
-        return (xsh >> rot) | (xsh << ((-rot) & 31u));
+    brokernel::Compiler compiler;
+    brokernel::CompileOptions copts;
+    copts.compile_cpu = true;
+    copts.compile_all_functions = true;
+
+    auto m = std::make_shared<brokernel::CompileResult>(
+        compiler.compile_source(kPathTraceBkSrc, "diff_tape_pathtrace.bk", copts));
+    if (!m->ok) {
+        if (err) *err = "pathtrace compile failed: " + m->diagnostics.format_all();
+        return nullptr;
     }
-    float nextF() { return static_cast<float>(nextU32() >> 8) * (1.0f / 16777216.0f); }
-};
-
-P3 sampleCosineHemisphere(const P3& N, PcgRng& rng) {
-    constexpr float kTwoPi = 6.28318530718f;
-    float u1 = rng.nextF(), u2 = rng.nextF();
-    float r = std::sqrt(std::max(u1, 1e-7f));
-    float phi = kTwoPi * u2;
-    float lx = r * std::cos(phi);
-    float ly = r * std::sin(phi);
-    float lz = std::sqrt(std::max(1.0f - u1, 1e-7f));
-    P3 up = (std::abs(N.y) < 0.95f) ? P3{0.0f, 1.0f, 0.0f} : P3{1.0f, 0.0f, 0.0f};
-    float tInv = 1.0f;
-    P3 T = normP(crossP(up, N), tInv);
-    P3 B = crossP(N, T);
-    float dInv = 1.0f;
-    return normP(T * lx + B * ly + N * lz, dInv);
+    s_ks.primalFwd = m->find_kernel("pt_primal_fwd");
+    s_ks.replayBwd = m->find_kernel("pt_replay_bwd");
+    if (!s_ks.primalFwd || !s_ks.replayBwd) {
+        if (err) *err = "missing compiled pathtrace kernel entry point";
+        return nullptr;
+    }
+    s_ks.mod = std::move(m);
+    s_ready = true;
+    return &s_ks;
 }
 
-struct HitInfo {
-    int obj = -1;
-    float t = 1e9f;
-    P3 pos;
-    P3 N;
-    float nInv = 1.0f;
-    float discSqrt = 0.0f;
+struct FlatBvhData {
+    std::vector<float> nodes;     // 8 floats per node
+    std::vector<int32_t> triIdx;  // 3 ints per reordered triangle
+    std::vector<int32_t> triMat;  // 1 material id per reordered triangle
 };
 
-HitInfo intersectScene(const P3& ro, const P3& rd, const std::vector<float>& spheres, int N) {
-    HitInfo best;
-    for (int i = 0; i < N; ++i) {
-        P3 c = {spheres[i * 4 + 0], spheres[i * 4 + 1], spheres[i * 4 + 2]};
-        float r = spheres[i * 4 + 3];
-        P3 oc = ro - c;
-        float b = dotP(oc, rd);
-        float cTerm = dotP(oc, oc) - r * r;
-        float disc = b * b - cTerm;
-        if (disc <= 1e-8f) continue;
-        float sDisc = std::sqrt(disc);
-        float t = -b - sDisc;
-        if (t > 1e-4f && t < best.t) {
-            best.obj = i;
-            best.t = t;
-            best.discSqrt = sDisc;
-            best.pos = ro + rd * t;
-            best.N = normP(best.pos - c, best.nInv);
+struct TriBuildItem {
+    int32_t i0, i1, i2, mat;
+    float bmin[3], bmax[3], cen[3];
+};
+
+int buildBvhRec(std::vector<TriBuildItem>& items, int start, int end, std::vector<float>& nodes) {
+    const int nodeIdx = static_cast<int>(nodes.size() / 8);
+    nodes.resize(nodes.size() + 8, 0.0f);
+
+    float bmin[3] = {1e30f, 1e30f, 1e30f};
+    float bmax[3] = {-1e30f, -1e30f, -1e30f};
+    float cmin[3] = {1e30f, 1e30f, 1e30f};
+    float cmax[3] = {-1e30f, -1e30f, -1e30f};
+    for (int i = start; i < end; ++i) {
+        for (int a = 0; a < 3; ++a) {
+            bmin[a] = std::min(bmin[a], items[i].bmin[a]);
+            bmax[a] = std::max(bmax[a], items[i].bmax[a]);
+            cmin[a] = std::min(cmin[a], items[i].cen[a]);
+            cmax[a] = std::max(cmax[a], items[i].cen[a]);
         }
     }
-    return best;
-}
-
-// Smooth differentiable soft-shadow visibility from `p` to `lightPos` against all spheres `j != ignoreObj`.
-float evalSoftShadow(const P3& p, const P3& lightPos, float softness,
-                     const std::vector<float>& spheres, int N, int ignoreObj) {
-    P3 toL = lightPos - p;
-    float distL = std::sqrt(dotP(toL, toL) + 1e-12f);
-    P3 dir = toL * (1.0f / distL);
-    float vis = 1.0f;
-    for (int j = 0; j < N; ++j) {
-        if (j == ignoreObj) continue;
-        P3 c = {spheres[j * 4 + 0], spheres[j * 4 + 1], spheres[j * 4 + 2]};
-        float r = spheres[j * 4 + 3];
-        P3 oc = c - p;
-        float proj = dotP(oc, dir);
-        if (proj <= 0.0f || proj >= distL) continue;
-        P3 closest = p + dir * proj;
-        P3 diff = closest - c;
-        float d = std::sqrt(dotP(diff, diff) + 1e-8f);
-        // Smooth step visibility across [r - softness, r + softness]
-        float z = std::clamp((d - r) / softness, -20.0f, 20.0f);
-        vis *= 1.0f / (1.0f + std::exp(-z));
+    for (int a = 0; a < 3; ++a) {
+        nodes[nodeIdx * 8 + a] = bmin[a] - 1e-4f;
+        nodes[nodeIdx * 8 + 4 + a] = bmax[a] + 1e-4f;
     }
-    return vis;
-}
 
-void evalSoftShadowBwd(const P3& p, const P3& lightPos, float softness,
-                       const std::vector<float>& spheres, int N, int ignoreObj,
-                       float dVisOut, P3& dP, P3& dLightPos, std::vector<float>& dSpheres) {
-    P3 toL = lightPos - p;
-    float distL = std::sqrt(dotP(toL, toL) + 1e-12f);
-    float invDistL = 1.0f / distL;
-    P3 dir = toL * invDistL;
-    float totalVis = evalSoftShadow(p, lightPos, softness, spheres, N, ignoreObj);
-    if (totalVis < 1e-8f) return;
-
-    P3 dDir = {};
-    for (int j = 0; j < N; ++j) {
-        if (j == ignoreObj) continue;
-        P3 c = {spheres[j * 4 + 0], spheres[j * 4 + 1], spheres[j * 4 + 2]};
-        float r = spheres[j * 4 + 3];
-        P3 oc = c - p;
-        float proj = dotP(oc, dir);
-        if (proj <= 0.0f || proj >= distL) continue;
-        P3 closest = p + dir * proj;
-        P3 diff = closest - c;
-        float d = std::sqrt(dotP(diff, diff) + 1e-8f);
-        float z = std::clamp((d - r) / softness, -20.0f, 20.0f);
-        float sj = 1.0f / (1.0f + std::exp(-z));
-        if (sj < 1e-8f) continue;
-
-        float dSj = dVisOut * (totalVis / sj);
-        float dZ = dSj * sj * (1.0f - sj);
-        float dD = dZ / softness;
-        dSpheres[j * 4 + 3] += -dZ / softness;
-
-        P3 dDiff = diff * (dD / d);
-        P3 dClosest = dDiff;
-        P3 dC = dDiff * (-1.0f);
-
-        // closest = p + dir * proj; proj = dot(c - p, dir)
-        dP += dClosest;
-        dDir += dClosest * proj;
-        float dProj = dotP(dClosest, dir);
-        dC += dir * dProj;
-        dP += dir * (-dProj);
-        dDir += oc * dProj;
-
-        dSpheres[j * 4 + 0] += dC.x;
-        dSpheres[j * 4 + 1] += dC.y;
-        dSpheres[j * 4 + 2] += dC.z;
+    const int count = end - start;
+    if (count <= 4) {
+        nodes[nodeIdx * 8 + 3] = static_cast<float>(start);
+        nodes[nodeIdx * 8 + 7] = -static_cast<float>(count);
+        return nodeIdx;
     }
-    P3 dToL = normP_bwd(dir, invDistL, dDir);
-    dLightPos += dToL;
-    dP += dToL * (-1.0f);
+
+    int axis = 0;
+    float ext0 = cmax[0] - cmin[0], ext1 = cmax[1] - cmin[1], ext2 = cmax[2] - cmin[2];
+    if (ext1 > ext0) { axis = 1; ext0 = ext1; }
+    if (ext2 > ext0) axis = 2;
+
+    const int mid = start + count / 2;
+    std::nth_element(items.begin() + start, items.begin() + mid, items.begin() + end,
+                     [axis](const TriBuildItem& a, const TriBuildItem& b) { return a.cen[axis] < b.cen[axis]; });
+    const int left = buildBvhRec(items, start, mid, nodes);
+    const int right = buildBvhRec(items, mid, end, nodes);
+    nodes[nodeIdx * 8 + 3] = static_cast<float>(left);
+    nodes[nodeIdx * 8 + 7] = static_cast<float>(right);
+    return nodeIdx;
 }
 
-struct PathTraceOpData {
-    int width = 32;
-    int height = 32;
-    int spp = 8;
-    int maxBounces = 2;
-    uint32_t seed = 42;
-    float shadowSoftness = 0.08f;
-    P3 skyColor = {0.05f, 0.06f, 0.09f};
-    int spheresSlot = -1;
-    int matsSlot = -1;
-    int lightSlot = -1;
-    int camSlot = -1;
-    std::vector<float> savedRadiance; // [W*H*spp*3] total sample radiance for O(1)-bounce Path-Replay Backprop
+FlatBvhData buildFlatBvh(const std::vector<float>& vertsHost,
+                         const std::vector<int32_t>& idxHost,
+                         const std::vector<int32_t>& triMatHost) {
+    FlatBvhData out;
+    const size_t F = idxHost.size() / 3;
+    if (F == 0) return out;
+    std::vector<TriBuildItem> items;
+    items.reserve(F);
+    const int nVerts = static_cast<int>(vertsHost.size() / 3);
+    for (size_t f = 0; f < F; ++f) {
+        TriBuildItem it{};
+        it.i0 = std::clamp(idxHost[f * 3 + 0], 0, std::max(0, nVerts - 1));
+        it.i1 = std::clamp(idxHost[f * 3 + 1], 0, std::max(0, nVerts - 1));
+        it.i2 = std::clamp(idxHost[f * 3 + 2], 0, std::max(0, nVerts - 1));
+        it.mat = (f < triMatHost.size()) ? triMatHost[f] : 0;
+        for (int a = 0; a < 3; ++a) {
+            float p0 = vertsHost[it.i0 * 3 + a];
+            float p1 = vertsHost[it.i1 * 3 + a];
+            float p2 = vertsHost[it.i2 * 3 + a];
+            it.bmin[a] = std::min({p0, p1, p2});
+            it.bmax[a] = std::max({p0, p1, p2});
+            it.cen[a] = (p0 + p1 + p2) * (1.0f / 3.0f);
+        }
+        items.push_back(it);
+    }
+    out.nodes.reserve(F * 16);
+    buildBvhRec(items, 0, static_cast<int>(items.size()), out.nodes);
+    out.triIdx.reserve(F * 3);
+    out.triMat.reserve(F);
+    for (const auto& it : items) {
+        out.triIdx.push_back(it.i0);
+        out.triIdx.push_back(it.i1);
+        out.triIdx.push_back(it.i2);
+        out.triMat.push_back(it.mat);
+    }
+    return out;
+}
+
+bool readI32VecPt(Value v, std::vector<int32_t>& out) {
+    if (brotensor::Tensor* t = brotensor::api::getTensorFromHandle(v)) {
+        const size_t n = static_cast<size_t>(t->rows * t->cols);
+        if (t->dtype == brotensor::Dtype::INT32) {
+            out.resize(n);
+            t->copy_to_host_raw(out.data(), n * sizeof(int32_t));
+            return true;
+        }
+        std::vector<float> tmp(n);
+        t->copy_to_host_raw(tmp.data(), n * sizeof(float));
+        out.resize(n);
+        for (size_t i = 0; i < n; ++i) out[i] = static_cast<int32_t>(tmp[i]);
+        return true;
+    }
+    if (auto ta = ev::typedArrayInfo(v)) {
+        out.resize(ta.elementCount);
+        if (ta.elementKind == ev::elements::Int32 || ta.elementKind == ev::elements::Uint32) {
+            std::memcpy(out.data(), ta.data, ta.elementCount * sizeof(int32_t));
+            return true;
+        }
+    }
+    if (ev::isObject(v)) {
+        ev::Persistent arr(v);
+        Value lv = ev::getProperty(arr.get(), "length");
+        if (ev::isNumber(lv)) {
+            uint32_t n = static_cast<uint32_t>(ev::toDouble(lv));
+            out.resize(n);
+            for (uint32_t i = 0; i < n; ++i) out[i] = static_cast<int32_t>(ev::toDouble(ev::getElement(arr.get(), i)));
+            return true;
+        }
+    }
+    return false;
+}
+
+struct SavedGpuPtState {
+    brotensor::Device dev = brotensor::Device::CPU;
+    int W = 16, H = 16, spp = 4, maxBounces = 2, seed = 42;
+    int nSpheres = 0, nBvhNodes = 0;
+    float shadowSoft = 0.12f;
+    int sSpheres = -1, sVerts = -1, sMats = -1, sLight = -1, sCam = -1;
+    brotensor::Tensor dummySpheres;
+    brotensor::Tensor dummyVerts;
+    brotensor::Tensor triIdx;
+    brotensor::Tensor triMat;
+    brotensor::Tensor bvhNodes;
 };
 
-struct RayCam {
-    P3 pos, fwd, right, up;
-    float halfH = 0.5f, halfW = 0.5f;
-};
+}  // namespace
 
-RayCam buildRayCam(const std::vector<float>& cam, int w, int h) {
-    RayCam c;
-    c.pos = {cam[0], cam[1], cam[2]};
-    P3 look = {cam[3], cam[4], cam[5]};
-    P3 worldUp = {cam[6], cam[7], cam[8]};
-    float fov = std::clamp(cam[9], 0.1f, 3.0f);
-    float fI, rI, uI;
-    c.fwd = normP(look - c.pos, fI);
-    c.right = normP(crossP(c.fwd, worldUp), rI);
-    c.up = normP(crossP(c.right, c.fwd), uI);
-    c.halfH = std::tan(0.5f * fov);
-    c.halfW = c.halfH * (static_cast<float>(w) / static_cast<float>(std::max(h, 1)));
-    return c;
-}
+Value executeGpuPathTrace(
+    DiffTapeState& st,
+    Value spheresJs, brotensor::Tensor* spheresT,
+    Value vertsJs, brotensor::Tensor* vertsT,
+    const std::vector<int32_t>& idxHost,
+    const std::vector<int32_t>& triMatHost,
+    Value matsJs, brotensor::Tensor* matsT,
+    Value lightJs, brotensor::Tensor* lightT,
+    Value camJs, brotensor::Tensor* camT,
+    int W, int H, int spp, int maxBounces, int seed, float shadowSoft) {
+    std::string kerr;
+    const PathTraceKernelSet* ks = getPathTraceKernels(&kerr);
+    if (!ks) return ev::throwError("DiffTape.traceRays: " + kerr);
 
-void traceForwardCpu(PathTraceOpData& d,
-                     const std::vector<float>& spheres,
-                     const std::vector<float>& mats,
-                     const std::vector<float>& light,
-                     const std::vector<float>& camH,
-                     std::vector<float>& outRGB) {
-    const int N = static_cast<int>(spheres.size() / 4);
-    const RayCam cam = buildRayCam(camH, d.width, d.height);
-    const P3 lightPos = {light[0], light[1], light[2]};
-    const P3 lightCol = {light[3], light[4], light[5]};
-    const float invSpp = 1.0f / static_cast<float>(d.spp);
+    const brotensor::Device dev = matsT->device;
+    auto saved = std::make_shared<SavedGpuPtState>();
+    saved->dev = dev;
+    saved->W = W; saved->H = H; saved->spp = spp;
+    saved->maxBounces = maxBounces; saved->seed = seed; saved->shadowSoft = shadowSoft;
+    saved->nSpheres = spheresT ? spheresT->rows : 0;
 
-    outRGB.assign(static_cast<size_t>(d.width * d.height) * 3, 0.0f);
-    d.savedRadiance.assign(static_cast<size_t>(d.width * d.height * d.spp) * 3, 0.0f);
+    if (!spheresT) saved->dummySpheres = brotensor::Tensor::zeros_on(dev, 1, 4, brotensor::Dtype::FP32);
+    if (!vertsT) saved->dummyVerts = brotensor::Tensor::zeros_on(dev, 1, 3, brotensor::Dtype::FP32);
 
-    for (int y = 0; y < d.height; ++y) {
-        float v = 1.0f - 2.0f * (static_cast<float>(y) + 0.5f) / static_cast<float>(d.height);
-        for (int x = 0; x < d.width; ++x) {
-            float u = 2.0f * (static_cast<float>(x) + 0.5f) / static_cast<float>(d.width) - 1.0f;
-            P3 pixAcc = {};
-            for (int s = 0; s < d.spp; ++s) {
-                PcgRng rng((static_cast<uint64_t>(d.seed) << 32) ^
-                           (static_cast<uint64_t>(y * d.width + x) * 19937ULL + static_cast<uint64_t>(s) * 7919ULL));
-                float ju = (d.spp > 1) ? ((rng.nextF() - 0.5f) * (2.0f / static_cast<float>(d.width))) : 0.0f;
-                float jv = (d.spp > 1) ? ((rng.nextF() - 0.5f) * (2.0f / static_cast<float>(d.height))) : 0.0f;
-                float rdInv = 1.0f;
-                P3 ro = cam.pos;
-                P3 rd = normP(cam.fwd + cam.right * ((u + ju) * cam.halfW) + cam.up * ((v + jv) * cam.halfH), rdInv);
+    if (vertsT && !idxHost.empty()) {
+        std::vector<float> vHost(static_cast<size_t>(vertsT->rows * 3), 0.0f);
+        vertsT->copy_to_host_raw(vHost.data(), vHost.size() * sizeof(float));
+        FlatBvhData bvh = buildFlatBvh(vHost, idxHost, triMatHost);
+        saved->nBvhNodes = static_cast<int>(bvh.nodes.size() / 8);
+        saved->bvhNodes = brotensor::Tensor::zeros_on(dev, std::max(1, saved->nBvhNodes), 8, brotensor::Dtype::FP32);
+        if (!bvh.nodes.empty()) saved->bvhNodes.copy_from_host_raw(bvh.nodes.data(), bvh.nodes.size() * sizeof(float));
+        saved->triIdx = brotensor::Tensor::zeros_on(dev, std::max<int>(1, static_cast<int>(bvh.triIdx.size())), 1, brotensor::Dtype::INT32);
+        if (!bvh.triIdx.empty()) saved->triIdx.copy_from_host_raw(bvh.triIdx.data(), bvh.triIdx.size() * sizeof(int32_t));
+        saved->triMat = brotensor::Tensor::zeros_on(dev, std::max<int>(1, static_cast<int>(bvh.triMat.size())), 1, brotensor::Dtype::INT32);
+        if (!bvh.triMat.empty()) saved->triMat.copy_from_host_raw(bvh.triMat.data(), bvh.triMat.size() * sizeof(int32_t));
+    } else {
+        saved->nBvhNodes = 0;
+        saved->bvhNodes = brotensor::Tensor::zeros_on(dev, 1, 8, brotensor::Dtype::FP32);
+        saved->triIdx = brotensor::Tensor::zeros_on(dev, 3, 1, brotensor::Dtype::INT32);
+        saved->triMat = brotensor::Tensor::zeros_on(dev, 1, 1, brotensor::Dtype::INT32);
+    }
 
-                P3 throughput = {1.0f, 1.0f, 1.0f};
-                P3 L = {};
-                for (int bounce = 0; bounce < d.maxBounces; ++bounce) {
-                    HitInfo hit = intersectScene(ro, rd, spheres, N);
-                    if (hit.obj < 0) {
-                        L += throughput * d.skyColor;
-                        break;
-                    }
-                    const float* m = &mats[hit.obj * 6];
-                    P3 albedo = {m[0], m[1], m[2]};
-                    P3 emission = {m[3], m[4], m[5]};
-                    L += throughput * emission;
+    brotensor::Tensor* activeSpheres = spheresT ? spheresT : &saved->dummySpheres;
+    brotensor::Tensor* activeVerts = vertsT ? vertsT : &saved->dummyVerts;
 
-                    // Direct illumination (NEE) with differentiable soft shadow occlusion
-                    P3 toL = lightPos - hit.pos;
-                    float dist2 = dotP(toL, toL) + 0.25f;
-                    float dist = std::sqrt(dist2);
-                    P3 lDir = toL * (1.0f / dist);
-                    float ndl = std::max(dotP(hit.N, lDir), 0.0f);
-                    float vis = evalSoftShadow(hit.pos + hit.N * 1e-3f, lightPos, d.shadowSoftness, spheres, N, hit.obj);
-                    P3 direct = albedo * lightCol * (ndl * vis / dist2);
-                    L += throughput * direct;
+    brotensor::Tensor* outPtr = nullptr;
+    Value outJs = st.allocArenaOutput(dev, W * H, 3, brotensor::Dtype::FP32, outPtr);
 
-                    // Cosine-weighted diffuse bounce (BRDF * cos / pdf == albedo!)
-                    throughput = throughput * albedo;
-                    ro = hit.pos + hit.N * 1e-3f;
-                    rd = sampleCosineHemisphere(hit.N, rng);
-                }
+    auto tItem = [](brotensor::Tensor* t) { KernelDispatchItem it; it.tensor = t; return it; };
+    auto iItem = [](int32_t v) { KernelDispatchItem it; it.scalarArg = brokernel::KernelArg(v); return it; };
+    auto fItem = [](float v) { KernelDispatchItem it; it.scalarArg = brokernel::KernelArg(v); return it; };
 
-                const size_t srIdx = static_cast<size_t>((y * d.width + x) * d.spp + s) * 3;
-                d.savedRadiance[srIdx + 0] = L.x;
-                d.savedRadiance[srIdx + 1] = L.y;
-                d.savedRadiance[srIdx + 2] = L.z;
-                pixAcc += L * invSpp;
+    const std::array<KernelDispatchItem, 17> fwdItems = {
+        tItem(activeSpheres), tItem(activeVerts), tItem(&saved->triIdx), tItem(&saved->triMat),
+        tItem(&saved->bvhNodes), tItem(matsT), tItem(lightT), tItem(camT), tItem(outPtr),
+        iItem(saved->nSpheres), iItem(saved->nBvhNodes), iItem(W), iItem(H),
+        iItem(spp), iItem(maxBounces), iItem(seed), fItem(shadowSoft),
+    };
+    if (!dispatchCompiledKernelOnTensors(*ks->primalFwd, brokernel::GridShape(static_cast<uint32_t>(W * H)),
+                                         fwdItems, false, &kerr)) {
+        return ev::throwError("DiffTape.traceRays: forward failed: " + kerr);
+    }
+
+    if (spheresT) saved->sSpheres = st.ensureSlot(spheresJs, spheresT);
+    if (vertsT) saved->sVerts = st.ensureSlot(vertsJs, vertsT);
+    saved->sMats = st.ensureSlot(matsJs, matsT);
+    saved->sLight = st.ensureSlot(lightJs, lightT);
+    saved->sCam = st.ensureSlot(camJs, camT);
+
+    const bool req = (saved->sSpheres >= 0 && st.slots[saved->sSpheres].requiresGrad) ||
+                     (saved->sVerts >= 0 && st.slots[saved->sVerts].requiresGrad) ||
+                     st.slots[saved->sMats].requiresGrad ||
+                     st.slots[saved->sLight].requiresGrad ||
+                     st.slots[saved->sCam].requiresGrad;
+    const int sOut = st.ensureSlot(outJs, outPtr, req);
+    if (req && st.recording) {
+        TapeOp op;
+        op.kind = OpKind::CustomBackward;
+        op.outSlot = sOut;
+        op.customBackward = [saved, ks](DiffTapeState& tape, const TapeOp& o, std::string* err) -> bool {
+            if (!tape.slots[o.outSlot].hasGrad) return true;
+            const brotensor::Device d = saved->dev;
+            auto tItem = [](brotensor::Tensor* t) { KernelDispatchItem it; it.tensor = t; return it; };
+            auto iItem = [](int32_t v) { KernelDispatchItem it; it.scalarArg = brokernel::KernelArg(v); return it; };
+            auto fItem = [](float v) { KernelDispatchItem it; it.scalarArg = brokernel::KernelArg(v); return it; };
+
+            brotensor::Tensor* sphT = (saved->sSpheres >= 0) ? tape.slots[saved->sSpheres].value : &saved->dummySpheres;
+            brotensor::Tensor* vT = (saved->sVerts >= 0) ? tape.slots[saved->sVerts].value : &saved->dummyVerts;
+            brotensor::Tensor* mT = tape.slots[saved->sMats].value;
+            brotensor::Tensor* lT = tape.slots[saved->sLight].value;
+            brotensor::Tensor* cT = tape.slots[saved->sCam].value;
+
+            brotensor::Tensor dMats = brotensor::Tensor::zeros_on(d, mT->rows, mT->cols, brotensor::Dtype::FP32);
+            brotensor::Tensor dLight = brotensor::Tensor::zeros_on(d, lT->rows, lT->cols, brotensor::Dtype::FP32);
+            brotensor::Tensor dVerts = brotensor::Tensor::zeros_on(d, vT->rows, vT->cols, brotensor::Dtype::FP32);
+
+            const std::array<KernelDispatchItem, 20> bwdItems = {
+                tItem(sphT), tItem(vT), tItem(&saved->triIdx), tItem(&saved->triMat),
+                tItem(&saved->bvhNodes), tItem(mT), tItem(lT), tItem(cT),
+                tItem(&tape.slots[o.outSlot].grad), tItem(&dMats), tItem(&dLight), tItem(&dVerts),
+                iItem(saved->nSpheres), iItem(saved->nBvhNodes), iItem(saved->W), iItem(saved->H),
+                iItem(saved->spp), iItem(saved->maxBounces), iItem(saved->seed), fItem(saved->shadowSoft),
+            };
+            if (!dispatchCompiledKernelOnTensors(*ks->replayBwd,
+                                                 brokernel::GridShape(static_cast<uint32_t>(saved->W * saved->H)),
+                                                 bwdItems, false, err)) {
+                return false;
             }
-            const size_t pIdx = static_cast<size_t>(y * d.width + x) * 3;
-            outRGB[pIdx + 0] = pixAcc.x;
-            outRGB[pIdx + 1] = pixAcc.y;
-            outRGB[pIdx + 2] = pixAcc.z;
-        }
+            if (tape.slots[saved->sMats].requiresGrad) tape.accumulateGrad(saved->sMats, dMats);
+            if (tape.slots[saved->sLight].requiresGrad) tape.accumulateGrad(saved->sLight, dLight);
+            if (saved->sVerts >= 0 && tape.slots[saved->sVerts].requiresGrad) tape.accumulateGrad(saved->sVerts, dVerts);
+            return true;
+        };
+        st.ops.push_back(std::move(op));
     }
+    return outJs;
 }
 
-// Pass 2: True O(1)-bounce-memory Path-Replay Backpropagation!
-void traceBackwardCpu(const PathTraceOpData& d,
-                      const std::vector<float>& spheres,
-                      const std::vector<float>& mats,
-                      const std::vector<float>& light,
-                      const std::vector<float>& camH,
-                      const std::vector<float>& dOutRGB,
-                      std::vector<float>& dSpheres,
-                      std::vector<float>& dMats,
-                      std::vector<float>& dLight) {
-    const int N = static_cast<int>(spheres.size() / 4);
-    const RayCam cam = buildRayCam(camH, d.width, d.height);
-    const P3 lightPos = {light[0], light[1], light[2]};
-    const P3 lightCol = {light[3], light[4], light[5]};
-    const float invSpp = 1.0f / static_cast<float>(d.spp);
-
-    dSpheres.assign(spheres.size(), 0.0f);
-    dMats.assign(mats.size(), 0.0f);
-    dLight.assign(light.size(), 0.0f);
-
-    P3 dLightPos = {}, dLightCol = {};
-
-    for (int y = 0; y < d.height; ++y) {
-        float v = 1.0f - 2.0f * (static_cast<float>(y) + 0.5f) / static_cast<float>(d.height);
-        for (int x = 0; x < d.width; ++x) {
-            float u = 2.0f * (static_cast<float>(x) + 0.5f) / static_cast<float>(d.width) - 1.0f;
-            const size_t pIdx = static_cast<size_t>(y * d.width + x) * 3;
-            P3 dL = {dOutRGB[pIdx + 0] * invSpp, dOutRGB[pIdx + 1] * invSpp, dOutRGB[pIdx + 2] * invSpp};
-            if (std::abs(dL.x) + std::abs(dL.y) + std::abs(dL.z) < 1e-12f) continue;
-
-            for (int s = 0; s < d.spp; ++s) {
-                const size_t srIdx = static_cast<size_t>((y * d.width + x) * d.spp + s) * 3;
-                P3 Lrem = {d.savedRadiance[srIdx + 0], d.savedRadiance[srIdx + 1], d.savedRadiance[srIdx + 2]};
-
-                PcgRng rng((static_cast<uint64_t>(d.seed) << 32) ^
-                           (static_cast<uint64_t>(y * d.width + x) * 19937ULL + static_cast<uint64_t>(s) * 7919ULL));
-                float ju = (d.spp > 1) ? ((rng.nextF() - 0.5f) * (2.0f / static_cast<float>(d.width))) : 0.0f;
-                float jv = (d.spp > 1) ? ((rng.nextF() - 0.5f) * (2.0f / static_cast<float>(d.height))) : 0.0f;
-                float rdInv = 1.0f;
-                P3 ro = cam.pos;
-                P3 rd = normP(cam.fwd + cam.right * ((u + ju) * cam.halfW) + cam.up * ((v + jv) * cam.halfH), rdInv);
-
-                P3 throughput = {1.0f, 1.0f, 1.0f};
-                for (int bounce = 0; bounce < d.maxBounces; ++bounce) {
-                    HitInfo hit = intersectScene(ro, rd, spheres, N);
-                    if (hit.obj < 0) break;
-
-                    const float* m = &mats[hit.obj * 6];
-                    P3 albedo = {m[0], m[1], m[2]};
-                    P3 emission = {m[3], m[4], m[5]};
-
-                    // Subtract this bounce's emission + direct lighting from remaining radiance Lrem
-                    // to recover exact suffix indirect radiance `L_indirect` in O(1) memory!
-                    P3 toL = lightPos - hit.pos;
-                    float dist2 = dotP(toL, toL) + 0.25f;
-                    float dist = std::sqrt(dist2);
-                    P3 lDir = toL * (1.0f / dist);
-                    float ndlRaw = dotP(hit.N, lDir);
-                    float ndl = std::max(ndlRaw, 0.0f);
-                    float vis = evalSoftShadow(hit.pos + hit.N * 1e-3f, lightPos, d.shadowSoftness, spheres, N, hit.obj);
-                    P3 direct = albedo * lightCol * (ndl * vis / dist2);
-
-                    P3 Llocal = throughput * (emission + direct);
-                    Lrem = Lrem - Llocal;
-
-                    // 1. Emission adjoint: d(throughput * emission)
-                    P3 dEm = dL * throughput;
-                    dMats[hit.obj * 6 + 3] += dEm.x;
-                    dMats[hit.obj * 6 + 4] += dEm.y;
-                    dMats[hit.obj * 6 + 5] += dEm.z;
-
-                    // 2. Direct illumination adjoint: d(throughput * albedo * lightCol * ndl * vis / dist2)
-                    P3 dDirect = dL * throughput;
-                    float scale = ndl * vis / dist2;
-                    P3 dAlbDirect = dDirect * lightCol * scale;
-                    dLightCol += dDirect * albedo * scale;
-                    float dScale = dotP(dDirect, albedo * lightCol);
-                    float dNdl = dScale * (vis / dist2);
-                    float dVis = dScale * (ndl / dist2);
-                    float dDist2 = dScale * (-ndl * vis / (dist2 * dist2));
-
-                    // 3. Indirect bounce throughput adjoint via Path-Replay:
-                    //    Lrem = throughput * albedo * L_bounce_in => d/d(albedo_c) = dL_c * Lrem_c / albedo_c!
-                    P3 dAlbInd = {
-                        (std::abs(albedo.x) > 1e-6f) ? (dL.x * Lrem.x / albedo.x) : 0.0f,
-                        (std::abs(albedo.y) > 1e-6f) ? (dL.y * Lrem.y / albedo.y) : 0.0f,
-                        (std::abs(albedo.z) > 1e-6f) ? (dL.z * Lrem.z / albedo.z) : 0.0f,
-                    };
-                    dMats[hit.obj * 6 + 0] += dAlbDirect.x + dAlbInd.x;
-                    dMats[hit.obj * 6 + 1] += dAlbDirect.y + dAlbInd.y;
-                    dMats[hit.obj * 6 + 2] += dAlbDirect.z + dAlbInd.z;
-
-                    // 4. Geometry & shadow occlusion adjoints (sphere center/radius + light position)!
-                    P3 dHitPos = {}, dN = {}, dLdir = {};
-                    if (ndlRaw > 0.0f) { dN += lDir * dNdl; dLdir += hit.N * dNdl; }
-                    // lDir = toL / dist; dist2 = dot(toL, toL) + 0.25
-                    P3 dToL = (dLdir - lDir * dotP(lDir, dLdir)) * (1.0f / dist) + toL * (2.0f * dDist2);
-                    dLightPos += dToL;
-                    dHitPos += dToL * (-1.0f);
-
-                    // Soft shadow occlusion pullback -> shadow caster spheres & lightPos & hit.pos
-                    P3 dShadowOrigin = {};
-                    evalSoftShadowBwd(hit.pos + hit.N * 1e-3f, lightPos, d.shadowSoftness, spheres, N, hit.obj,
-                                      dVis, dShadowOrigin, dLightPos, dSpheres);
-                    dHitPos += dShadowOrigin;
-                    dN += dShadowOrigin * 1e-3f;
-
-                    // Ray-sphere intersection & surface normal pullback -> hit sphere center & radius!
-                    // hit.N = normalize(hit.pos - c), hit.pos = ro + rd * t
-                    // F(t, c, r) = ||ro + rd*t - c||^2 - r^2 = 0 => dt = (dot(pos - c, dc) + r*dr) / dot(pos - c, rd)
-                    P3 dPosMinusC = normP_bwd(hit.N, hit.nInv, dN);
-                    dHitPos += dPosMinusC;
-                    P3 dC = dPosMinusC * (-1.0f);
-
-                    float dT = dotP(dHitPos, rd);
-                    P3 sc = {spheres[hit.obj * 4 + 0], spheres[hit.obj * 4 + 1], spheres[hit.obj * 4 + 2]};
-                    float sr = spheres[hit.obj * 4 + 3];
-                    P3 pmc = hit.pos - sc;
-                    float denom = dotP(pmc, rd);
-                    if (std::abs(denom) > 1e-5f) {
-                        float coeff = dT / denom;
-                        dC += pmc * coeff;
-                        dSpheres[hit.obj * 4 + 3] += sr * coeff;
-                    }
-                    dSpheres[hit.obj * 4 + 0] += dC.x;
-                    dSpheres[hit.obj * 4 + 1] += dC.y;
-                    dSpheres[hit.obj * 4 + 2] += dC.z;
-
-                    // Advance exact same deterministic path to next bounce!
-                    throughput = throughput * albedo;
-                    ro = hit.pos + hit.N * 1e-3f;
-                    rd = sampleCosineHemisphere(hit.N, rng);
-                }
-            }
-        }
-    }
-
-    dLight[0] = dLightPos.x; dLight[1] = dLightPos.y; dLight[2] = dLightPos.z;
-    dLight[3] = dLightCol.x; dLight[4] = dLightCol.y; dLight[5] = dLightCol.z;
+static void parsePtOpts(Value optsVal, int& W, int& H, int& spp, int& maxBounces, int& seed, float& shadowSoft) {
+    if (!ev::isObject(optsVal)) return;
+    ev::Persistent oP(optsVal);
+    auto ri = [&](const char* k, int def, int lo, int hi) {
+        Value v = ev::getProperty(oP.get(), k);
+        return ev::isNumber(v) ? std::clamp(static_cast<int>(ev::toDouble(v)), lo, hi) : def;
+    };
+    W = ri("width", W, 1, 2048);
+    H = ri("height", H, 1, 2048);
+    spp = ri("spp", spp, 1, 128);
+    maxBounces = ri("maxBounces", maxBounces, 1, 8);
+    seed = ri("seed", seed, 0, 10000000);
+    Value ss = ev::getProperty(oP.get(), "shadowSoftness");
+    if (ev::isNumber(ss)) shadowSoft = std::max(1e-3f, static_cast<float>(ev::toDouble(ss)));
 }
 
 Value js_tapeTraceRays(Value self, std::span<const Value> args) {
     DiffTapeState* st = tapeOf(self, "DiffTape.traceRays");
-    if (args.size() < 5 || !ev::isObject(args[4])) {
-        return ev::throwTypeError("DiffTape.traceRays: expects (spheres, materials, light, camera, { width, height, spp?, maxBounces?, seed?, shadowSoftness? })");
+    if (!st) return ev::throwTypeError("DiffTape.traceRays: invalid tape");
+    if (args.size() < 4) {
+        return ev::throwTypeError("DiffTape.traceRays: expects (spheres, materials, light, camera, opts?)");
     }
-    brotensor::Tensor* spheres = requireTapeTensor(args[0], "DiffTape.traceRays");
-    brotensor::Tensor* mats = requireTapeTensor(args[1], "DiffTape.traceRays");
-    brotensor::Tensor* light = requireTapeTensor(args[2], "DiffTape.traceRays");
-    brotensor::Tensor* cam = requireTapeTensor(args[3], "DiffTape.traceRays");
-    if (spheres->cols != 4 || mats->cols != 6 || spheres->rows != mats->rows) {
-        return ev::throwRangeError("DiffTape.traceRays: spheres must be [N,4] and materials must be [N,6]");
+    brotensor::Tensor* spheresT = brotensor::api::getTensorFromHandle(args[0]);
+    brotensor::Tensor* matsT = brotensor::api::getTensorFromHandle(args[1]);
+    brotensor::Tensor* lightT = brotensor::api::getTensorFromHandle(args[2]);
+    brotensor::Tensor* camT = brotensor::api::getTensorFromHandle(args[3]);
+    if (!spheresT || !matsT || !lightT || !camT) {
+        return ev::throwTypeError("DiffTape.traceRays: invalid tensor arguments");
     }
-    if (light->size() < 6 || cam->size() < 10) {
-        return ev::throwRangeError("DiffTape.traceRays: light needs 6 floats and camera needs 10 floats");
+    if (spheresT->cols != 4 || matsT->cols != 6 || lightT->rows * lightT->cols < 6 || camT->rows * camT->cols < 10) {
+        return ev::throwRangeError("DiffTape.traceRays: expected spheres(S,4), mats(M,6), light(1,6), camera(1,10)");
     }
+    int W = 16, H = 16, spp = 4, maxBounces = 2, seed = 42;
+    float shadowSoft = 0.12f;
+    if (args.size() >= 5) parsePtOpts(args[4], W, H, spp, maxBounces, seed, shadowSoft);
 
-    auto data = std::make_shared<PathTraceOpData>();
-    data->width = std::max(1, readOptInt(args[4], "width", 32));
-    data->height = std::max(1, readOptInt(args[4], "height", 32));
-    data->spp = std::max(1, readOptInt(args[4], "spp", 8));
-    data->maxBounces = std::max(1, readOptInt(args[4], "maxBounces", 2));
-    data->seed = static_cast<uint32_t>(readOptInt(args[4], "seed", 42));
-    ev::Persistent optsP(args[4]);
-    Value ssV = ev::getProperty(optsP.get(), "shadowSoftness");
-    if (ev::isNumber(ssV)) data->shadowSoftness = std::max(1e-4f, static_cast<float>(ev::toDouble(ssV)));
-
-    try {
-        data->spheresSlot = st->ensureSlot(args[0], spheres);
-        data->matsSlot = st->ensureSlot(args[1], mats);
-        data->lightSlot = st->ensureSlot(args[2], light);
-        data->camSlot = st->ensureSlot(args[3], cam);
-        const bool reqGrad = st->slots[data->spheresSlot].requiresGrad || st->slots[data->matsSlot].requiresGrad ||
-                             st->slots[data->lightSlot].requiresGrad;
-
-        std::vector<float> outRGB;
-        traceForwardCpu(*data, spheres->to_host_vector(), mats->to_host_vector(),
-                        light->to_host_vector(), cam->to_host_vector(), outRGB);
-
-        brotensor::Tensor* outPtr = nullptr;
-        Value outVal = st->allocArenaOutput(spheres->device, data->width * data->height, 3, brotensor::Dtype::FP32, outPtr);
-        outPtr->copy_from_host_raw(outRGB.data(), outRGB.size() * sizeof(float));
-
-        const int outSlot = st->ensureSlot(outVal, outPtr, reqGrad);
-        if (st->recording && reqGrad) {
-            TapeOp op;
-            op.kind = OpKind::CustomBackward;
-            op.outSlot = outSlot;
-            op.customBackward = [data](DiffTapeState& s, const TapeOp& op2, std::string*) -> bool {
-                if (!s.slots[op2.outSlot].hasGrad) return true;
-                const auto& spT = *s.slots[data->spheresSlot].value;
-                const auto& mT = *s.slots[data->matsSlot].value;
-                const auto& lT = *s.slots[data->lightSlot].value;
-                const auto& cT = *s.slots[data->camSlot].value;
-                std::vector<float> dSp, dM, dL;
-                traceBackwardCpu(*data, spT.to_host_vector(), mT.to_host_vector(),
-                                 lT.to_host_vector(), cT.to_host_vector(),
-                                 s.slots[op2.outSlot].grad.to_host_vector(), dSp, dM, dL);
-                auto accum = [&](int slot, const brotensor::Tensor& ref, const std::vector<float>& gHost) {
-                    if (!s.slots[slot].requiresGrad) return;
-                    auto gT = brotensor::Tensor::from_host_on(ref.device, gHost.data(), ref.rows, ref.cols);
-                    s.accumulateGrad(slot, gT);
-                };
-                accum(data->spheresSlot, spT, dSp);
-                accum(data->matsSlot, mT, dM);
-                accum(data->lightSlot, lT, dL);
-                return true;
-            };
-            st->ops.push_back(std::move(op));
-        }
-        return outVal;
-    } catch (const std::exception& ex) {
-        return ev::throwError(std::string("DiffTape.traceRays: ") + ex.what());
-    }
+    return executeGpuPathTrace(*st, args[0], spheresT, ev::undefined(), nullptr, {}, {},
+                               args[1], matsT, args[2], lightT, args[3], camT,
+                               W, H, spp, maxBounces, seed, shadowSoft);
 }
 
-}  // namespace
+Value js_tapeTraceMeshRays(Value self, std::span<const Value> args) {
+    DiffTapeState* st = tapeOf(self, "DiffTape.traceMeshRays");
+    if (!st) return ev::throwTypeError("DiffTape.traceMeshRays: invalid tape");
+    if (args.size() < 5) {
+        return ev::throwTypeError("DiffTape.traceMeshRays: expects (verts, indices, materials, light, camera, opts?)");
+    }
+    brotensor::Tensor* vertsT = brotensor::api::getTensorFromHandle(args[0]);
+    brotensor::Tensor* matsT = brotensor::api::getTensorFromHandle(args[2]);
+    brotensor::Tensor* lightT = brotensor::api::getTensorFromHandle(args[3]);
+    brotensor::Tensor* camT = brotensor::api::getTensorFromHandle(args[4]);
+    std::vector<int32_t> idxHost;
+    if (!vertsT || !matsT || !lightT || !camT || !readI32VecPt(args[1], idxHost)) {
+        return ev::throwTypeError("DiffTape.traceMeshRays: invalid tensor/index arguments");
+    }
+    if (vertsT->cols != 3 || matsT->cols != 6 || lightT->rows * lightT->cols < 6 || camT->rows * camT->cols < 10 ||
+        idxHost.size() < 3 || (idxHost.size() % 3) != 0) {
+        return ev::throwRangeError("DiffTape.traceMeshRays: expected verts(V,3), indices(3F), mats(M,6), light(1,6), camera(1,10)");
+    }
+    int W = 16, H = 16, spp = 4, maxBounces = 2, seed = 42;
+    float shadowSoft = 0.12f;
+    std::vector<int32_t> triMatHost(idxHost.size() / 3, 0);
+    if (args.size() >= 6 && ev::isObject(args[5])) {
+        parsePtOpts(args[5], W, H, spp, maxBounces, seed, shadowSoft);
+        ev::Persistent oP(args[5]);
+        Value tmV = ev::getProperty(oP.get(), "triMaterials");
+        std::vector<int32_t> parsedTm;
+        if (ev::isObject(tmV) && readI32VecPt(tmV, parsedTm) && parsedTm.size() == triMatHost.size()) {
+            triMatHost = std::move(parsedTm);
+        }
+    }
+    return executeGpuPathTrace(*st, ev::undefined(), nullptr, args[0], vertsT, idxHost, triMatHost,
+                               args[2], matsT, args[3], lightT, args[4], camT,
+                               W, H, spp, maxBounces, seed, shadowSoft);
+}
 
 void registerDiffTapePathTraceMethods(ev::ObjectBuilder& b) {
-    b.def("traceRays", 5, js_tapeTraceRays);
+    b.def("traceRays", 4, js_tapeTraceRays);
+    b.def("traceMeshRays", 5, js_tapeTraceMeshRays);
 }
 
 }  // namespace bro::bronze_host::diff_tape_detail

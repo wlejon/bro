@@ -252,6 +252,16 @@ Value executeGpuMeshRasterize(
     int W, int H, float sigma, float gamma, float zRef,
     const std::array<float, 3>& bg);
 void registerDiffTapePathTraceMethods(ev::ObjectBuilder& b);
+Value executeGpuPathTrace(
+    DiffTapeState& st,
+    Value spheresJs, brotensor::Tensor* spheresT,
+    Value vertsJs, brotensor::Tensor* vertsT,
+    const std::vector<int32_t>& idxHost,
+    const std::vector<int32_t>& triMatHost,
+    Value matsJs, brotensor::Tensor* matsT,
+    Value lightJs, brotensor::Tensor* lightT,
+    Value camJs, brotensor::Tensor* camT,
+    int W, int H, int spp, int maxBounces, int seed, float shadowSoft);
 void registerDiffTapePhysicsMethods(ev::ObjectBuilder& b);
 void registerDiffTapeCriticMethods(ev::ObjectBuilder& b);
 void registerDiffTapeVectorLayoutMethods(ev::ObjectBuilder& b);
