@@ -58,6 +58,11 @@ public:
     VkBuffer noteInstanceBuffer(SceneFrame& frame, uint32_t nodeId,
                                 const std::shared_ptr<render::ComputeBuffer>& rows, size_t count);
 
+    /// Note a storage buffer a vertex hook places its vertices from (shared by
+    /// as many nodes as read it). Returns a snapshot of it as the last render
+    /// had it, or null where no hook read it then.
+    VkBuffer noteHookBuffer(SceneFrame& frame, VkBuffer buffer, VkDeviceSize bytes);
+
 private:
     struct Written {
         uint32_t render = 0;
@@ -70,7 +75,9 @@ private:
         VkDeviceSize bytes = 0;
         SceneVkBuffer snapshot;
         bool valid = false;
+        bool followed = false;   // it held the render before's as of `render`
     };
+    using GpuHistories = std::unordered_map<uint64_t, GpuHistory>;
     struct PendingCopy {
         VkBuffer src = VK_NULL_HANDLE;
         VkBuffer dst = VK_NULL_HANDLE;
@@ -84,14 +91,14 @@ private:
         std::vector<float> then;   // the same the render before, about the same origin
     };
     void prune(uint32_t render, SceneGpu* gpu = nullptr);
-    VkBuffer snapshotGpuBuffer(SceneFrame& frame, std::unordered_map<uint32_t, GpuHistory>& map,
-                               uint32_t nodeId, VkBuffer src, VkDeviceSize bytes);
+    VkBuffer snapshotGpuBuffer(SceneFrame& frame, GpuHistories& map, uint64_t key, VkBuffer src, VkDeviceSize bytes);
 
     std::unordered_map<uint32_t, Record> records_;       // by node id
     std::unordered_map<uint32_t, Record> rows_;          // instanced nodes' rows, the same
     std::unordered_map<uint32_t, Written> written_;      // and those in kernels' buffers
-    std::unordered_map<uint32_t, GpuHistory> gpuVerts_;  // previous-frame snapshots of external VBs
-    std::unordered_map<uint32_t, GpuHistory> gpuRows_;   // previous-frame snapshots of in-place instance rows
+    GpuHistories gpuVerts_;                              // previous-frame snapshots of external VBs, by node id
+    GpuHistories gpuRows_;                               // and of in-place instance rows
+    GpuHistories gpuHooks_;                              // and of vertex hooks' buffers, by buffer
     std::vector<PendingCopy> pendingCopies_;
     uint32_t pruned_ = 0;                                // the render they were last cleared of old nodes
 };

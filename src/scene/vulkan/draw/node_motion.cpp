@@ -29,10 +29,10 @@ void deferDestroyBuffer(SceneGpu& gpu, SceneVkBuffer& buf) {
 }  // namespace
 
 void NodeMotion::cleanup(SceneGpu& gpu) {
-    for (auto& [_, h] : gpuVerts_) gpu.allocator.destroyBuffer(h.snapshot);
-    for (auto& [_, h] : gpuRows_) gpu.allocator.destroyBuffer(h.snapshot);
-    gpuVerts_.clear();
-    gpuRows_.clear();
+    for (GpuHistories* held : {&gpuVerts_, &gpuRows_, &gpuHooks_}) {
+        for (auto& [_, h] : *held) gpu.allocator.destroyBuffer(h.snapshot);
+        held->clear();
+    }
     pendingCopies_.clear();
     records_.clear();
     rows_.clear();
@@ -59,7 +59,9 @@ void NodeMotion::recordCopies(VkCommandBuffer cmd) {
     post.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
     post.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     post.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+    // (Compute too: the next frame's kernels write what was just copied from.)
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                          0, 1, &post, 0, nullptr, 0, nullptr);
     pendingCopies_.clear();
 }
@@ -70,7 +72,7 @@ void NodeMotion::prune(uint32_t render, SceneGpu* gpu) {
         std::erase_if(*held, [&](const auto& r) { return render - r.second.render > 1; });
     std::erase_if(written_, [&](const auto& r) { return render - r.second.render > 1; });
     if (gpu) {
-        auto pruneGpu = [&](std::unordered_map<uint32_t, GpuHistory>& m) {
+        auto pruneGpu = [&](GpuHistories& m) {
             for (auto it = m.begin(); it != m.end();) {
                 if (render - it->second.render > 1) {
                     deferDestroyBuffer(*gpu, it->second.snapshot);
@@ -82,16 +84,17 @@ void NodeMotion::prune(uint32_t render, SceneGpu* gpu) {
         };
         pruneGpu(gpuVerts_);
         pruneGpu(gpuRows_);
+        pruneGpu(gpuHooks_);
     }
     pruned_ = render;
 }
 
-VkBuffer NodeMotion::snapshotGpuBuffer(SceneFrame& frame, std::unordered_map<uint32_t, GpuHistory>& map,
-                                       uint32_t nodeId, VkBuffer src, VkDeviceSize bytes) {
+VkBuffer NodeMotion::snapshotGpuBuffer(SceneFrame& frame, GpuHistories& map, uint64_t key, VkBuffer src,
+                                       VkDeviceSize bytes) {
     if (src == VK_NULL_HANDLE || bytes == 0) return VK_NULL_HANDLE;
     const uint32_t render = frame.view.frameIndex;
     prune(render, &frame.gpu);
-    GpuHistory& h = map[nodeId];
+    GpuHistory& h = map[key];
     if (!h.snapshot.isValid() || h.bytes != bytes) {
         deferDestroyBuffer(frame.gpu, h.snapshot);
         const VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
@@ -103,14 +106,22 @@ VkBuffer NodeMotion::snapshotGpuBuffer(SceneFrame& frame, std::unordered_map<uin
         h.bytes = bytes;
         h.valid = false;
     }
-    const bool hasPrev = h.valid && (render - h.render == 1);
-    if (h.queuedRender != render) {
+    // (Asked again in the same render, by another node or pass, it answers the same.)
+    if (!h.valid || h.queuedRender != render) {
+        h.followed = h.valid && (render - h.render == 1);
         pendingCopies_.push_back({src, h.snapshot.buffer, bytes});
         h.queuedRender = render;
         h.render = render;
         h.valid = true;
     }
-    return hasPrev ? h.snapshot.buffer : VK_NULL_HANDLE;
+    return h.followed ? h.snapshot.buffer : VK_NULL_HANDLE;
+}
+
+VkBuffer NodeMotion::noteHookBuffer(SceneFrame& frame, VkBuffer buffer, VkDeviceSize bytes) {
+    uint64_t key = 0;
+    static_assert(sizeof(buffer) <= sizeof(key));
+    std::memcpy(&key, &buffer, sizeof(buffer));
+    return snapshotGpuBuffer(frame, gpuHooks_, key, buffer, bytes);
 }
 
 VkBuffer NodeMotion::noteGpuVertices(SceneFrame& frame, uint32_t nodeId, VkBuffer currentVb, VkDeviceSize bytes,

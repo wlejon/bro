@@ -720,6 +720,7 @@ fn rt_bake_hook_main(push: mesh::Push) {
         v5: vec4<f32>(0.0),
         vi: vec4<i32>(0),
         time: scene::camera.wind_params.x,
+        before: false,
     };
 )";
         if (expanded->hasVertex) {
@@ -760,6 +761,7 @@ fn rt_bake_hook_main(push: mesh::Push) {
         v5: v.v5,
         vi: v.vi,
         time: scene::camera.wind_params.x,
+        before: false,
     };
     let s0 = mesh::Surface {
         base_color: push.base_color.xyz,

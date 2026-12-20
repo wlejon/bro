@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <string_view>
 
 namespace bro::scene::vk {
 
@@ -109,6 +110,21 @@ VkDescriptorSet SceneMeshDrawer::customSet(SceneFrame& frame, uint32_t nodeId, c
                 if (b.name != slot.name || !b.buffer || !b.buffer->buffer()) continue;
                 bound[i] = b.buffer->buffer();
                 boundSize[i] = b.buffer->size();
+                break;
+            }
+            // `x_then`, left unbound: what `x` held at the last render, for
+            // temporal antialiasing to follow what a kernel moves by it
+            // (mesh.bk's Vertex::before). Empty where there is no such render.
+            constexpr std::string_view kThen = "_then";
+            const std::string_view name = slot.name;
+            if (bound[i] != zero || !frame.temporal || !name.ends_with(kThen)) continue;
+            const std::string_view base = name.substr(0, name.size() - kThen.size());
+            for (const CustomShaderBuffer& b : buffers) {
+                if (b.name != base || !b.buffer || !b.buffer->buffer()) continue;
+                if (const VkBuffer then = motion_.noteHookBuffer(frame, b.buffer->buffer(), b.buffer->size())) {
+                    bound[i] = then;
+                    boundSize[i] = b.buffer->size();
+                }
                 break;
             }
         }

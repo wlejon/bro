@@ -484,6 +484,7 @@ fn hook_moved(v_in: mesh::Vertex, v: mesh::Vertex) -> vec3<f32> {
     }
     var then = v_in;
     then.time = v_in.time - scene::camera.frame.w;
+    then.before = true;
     let was = hook::vertex(then);
     return v.pos - was.pos;
 }
@@ -497,6 +498,7 @@ fn hook_instance_moved(push: mesh::Push, v_in: mesh::Vertex, v: mesh::Vertex, in
     let before = mesh::instance_then(inst);
     var then = v_in;
     then.time = v_in.time - max(scene::camera.frame.w, 0.0);
+    then.before = scene::camera.frame.w > 0.0;
     then.instance_color = before.color;
     let was = hook::vertex(then);
     return scene::mul3(scene::mat3_from4(push.model), scene::mul3(inst.rot, v.pos) + inst.at - scene::mul3(before.rot, was.pos) - before.at);

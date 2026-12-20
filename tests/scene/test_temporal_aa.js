@@ -191,6 +191,37 @@ pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {
     console.log(`moving lines: ${node} apart on a moved node, ${bone} on a moved bone`);
     assert(node > lost + 30 && bone > lost + 30, `what a node or its bones move is followed (${node}, ${bone} against ${lost})`);
 
+    // And one a hook places from a buffer that is written over each frame,
+    // read as it was through `x_then`; without it, it is not.
+    const streamed = (then) => {
+        const at = bro.kernel.createBuffer(new Float32Array(4));
+        const sheet = scene.createMesh({ mesh: Mesh.box(7, 7, 0.02), color: 'white', z: 1 });
+        const make = () => sheet, set = sheet.setShader.bind(sheet);
+        sheet.setShader = () => set({ module: `
+module hook;
+import mesh;
+@binding(4, 14) var place: read_buffer<vec4<f32>>;
+${then ? '@binding(4, 15) var place_then: read_buffer<vec4<f32>>;' : ''}
+pub fn vertex(v_in: mesh::Vertex) -> mesh::Vertex {
+    var v = v_in;
+    var by = place[0].xyz;
+    ${then ? 'if (v_in.before && place_then.len() > 0) { by = place_then[0].xyz; }' : ''}
+    v.pos += by;
+    return v;
+}
+pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface {
+    var out = s;
+    out.base_color = vec3<f32>(0.0);
+    out.emissive = vec3<f32>(0.5 + 0.45 * sin(v.uv.x * 7.0 * 6.2832 / 0.18));
+    return out;
+}`, file: 'temporal_streamed.bk' });
+        sheet.setShaderBuffer('place', at);
+        return contrast(still, make, (_, x) => at.write(new Float32Array([x, 0, 0, 0])), 10);
+    };
+    const carried = streamed(true), dropped = streamed(false);
+    console.log(`moving lines: ${carried} apart placed from a buffer written over, ${dropped} with nothing said of where it was`);
+    assert(carried > lost + 30 && carried > dropped + 20, `what a kernel's buffer moves is followed (${carried} against ${dropped})`);
+
     // And what it uncovers keeps nothing of it, however motley and near the
     // ground behind: a dark bar over a board of checks.
     const board = scene.createMesh({ mesh: Mesh.box(7, 7, 0.02), color: 'white', z: 1 });

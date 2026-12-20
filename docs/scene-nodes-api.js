@@ -858,6 +858,15 @@ class SceneNode {
    * `scene::camera.wind_params.x`) is followed by temporal antialiasing: the
    * engine runs it at the last render's time too, and finds each pixel where
    * the surface was then, so leaves and grass stay sharp in the wind.
+   * A `vertex` that places its vertex from a buffer a kernel rewrites (a body
+   * skinned on the GPU, a cloth) is followed the same way: in that second run
+   * `v.before` is true, and a `read_buffer` declared `x_then` and left unbound
+   * holds what the hook's buffer `x` held at the last render (its `.len()` is
+   * 0 where there was none, or with temporal antialiasing off). Without it
+   * such a surface goes soft as it moves.
+   *
+   *     var at = drawn[i].xyz;
+   *     if (v.before && drawn_then.len() > 0) { at = drawn_then[i].xyz; }
    *
    * `fragment` runs after every material input is gathered and before lighting:
    * `s.base_color`, `s.normal` (world space, renormalised after), `s.metallic`,
