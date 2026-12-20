@@ -143,16 +143,28 @@ fn rt_gi_trace() {
     // Bias ray origin tightly (<= 8 mm near surfaces) so rays NEVER jump through 4 cm thin walls!
     let view_dir = -pos * (1.0 / max(dist, 1e-5));
     let bias = clamp(0.002 + 0.0005 * dist, 0.002, 0.015);
-    let orig = pos + n * bias + view_dir * (0.25 * bias);
+    var orig = pos + n * bias + view_dir * (0.25 * bias);
 
     let xi = rt_common::pixel_hash(vec2<u32>(hx as u32, hy as u32), frame);
-    let dir = rt_common::sample_cosine_hemisphere(n, xi);
+    var dir = rt_common::sample_cosine_hemisphere(n, xi);
     let max_dist = max(gi_params.extra.y, 40.0);
 
-    let h = rt_common::trace_scene(
+    var h = rt_common::trace_scene(
         scene_tlas, rt_geoms, rt_tris, rt_atlas,
         v_regions, v_nodes, v_children, v_bricks, v_attrs, v_clips, v_frames,
         rt_common::RT_MASK_VISIBLE, orig, 0.003, dir, max_dist);
+    // A normal map tips the half of space the rays go into, and some go down
+    // into the very surface they left. It does not light itself: such a ray
+    // goes on as if thrown back by it.
+    if h.hit && dot(h.normal, dir) < 0.0 && dot(h.normal, n) > 0.0 &&
+       abs(dot(h.pos - pos, h.normal)) < 0.25 * bias {
+        dir = reflect(dir, h.normal);
+        orig = h.pos + h.normal * bias;
+        h = rt_common::trace_scene(
+            scene_tlas, rt_geoms, rt_tris, rt_atlas,
+            v_regions, v_nodes, v_children, v_bricks, v_attrs, v_clips, v_frames,
+            rt_common::RT_MASK_VISIBLE, orig, 0.003, dir, max_dist);
+    }
 
     var sample_rad = vec3<f32>(0.0);
     var sky_hit: f32 = 0.0;

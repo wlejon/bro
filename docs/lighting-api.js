@@ -17,26 +17,6 @@
  */
 
 /**
- * @typedef {Object} PBRMaterialConfig
- * @property {Array<number>} [albedo]
- * @property {string} [albedoTexture]
- * @property {number} [roughness]
- * @property {string} [roughnessTexture]
- * @property {number} [metallic]
- * @property {string} [metallicTexture]
- * @property {Array<number>} [emissive]
- * @property {string} [emissiveTexture]
- * @property {number} [emissiveIntensity]
- * @property {string} [normalTexture]
- * @property {number} [normalScale]
- * @property {string} [occlusionTexture]
- * @property {number} [occlusionStrength]
- * @property {string} [alphaMode]
- * @property {number} [alphaCutoff]
- * @property {boolean} [doubleSided]
- */
-
-/**
  * Image-based lighting from an HDR panorama, which also draws as the sky.
  * setEnvironment(null) clears it.
  * @typedef {Object} EnvironmentConfig

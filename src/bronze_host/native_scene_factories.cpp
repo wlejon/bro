@@ -147,6 +147,14 @@ namespace {
 using namespace scene_factory;
 inline constexpr int kMaxPrimitiveAxis = 4096;
 
+/** A light of its own written as elsewhere ({ emissive: colour, emissiveIntensity }) would be passed over, and it drawn dark. */
+bool misspeltEmissive(Value opts) {
+    if (!ev::isObject(opts)) return false;
+    const Value e = ev::getProperty(opts, "emissive");
+    return (!ev::isUndefined(e) && !ev::isNumber(e)) || !ev::isUndefined(ev::getProperty(opts, "emissiveIntensity"));
+}
+constexpr const char* kMisspeltEmissive = ": 'emissive' is a number, how bright; its colour is 'emissiveColor' (there is no 'emissiveIntensity')";
+
 template <typename NodeT>
 void applyCommonMeshOpts(NodeT* node, Value opts) {
     float cr = 1, cg = 1, cb = 1, ca = 1;
@@ -327,6 +335,7 @@ Value createMesh(Value self, std::span<const Value> args) {
         ob.set("mesh", opts.get());
         opts.set(ob.get());
     }
+    if (misspeltEmissive(opts)) return ev::throwTypeError(std::string("createMesh") + kMisspeltEmissive);
     auto* node = g->createMesh();
     if (!node) return ev::undefined();
     g->root()->addChild(node);
@@ -382,6 +391,7 @@ Value createSkinnedMesh(Value self, std::span<const Value> args) {
     if (!g || !g->root()) return ev::undefined();
     const Rooted opts(args.empty() ? ev::undefined() : args[0]);
     if (!ev::isObject(opts)) return ev::throwTypeError("createSkinnedMesh: options object with 'skin' is required");
+    if (misspeltEmissive(opts)) return ev::throwTypeError(std::string("createSkinnedMesh") + kMisspeltEmissive);
     // Skinned geometry (createGeometry(mesh, { skin })), shared with other nodes, and levels of it.
     auto geometryOf = [&](Value v) -> std::shared_ptr<const scene::SharedGeometry> {
         if (!ev::isObject(v)) return nullptr;
@@ -467,6 +477,7 @@ Value createInstancedMesh(Value self, std::span<const Value> args) {
     auto* g = unwrapSceneGraph(self);
     if (!g || !g->root()) return ev::undefined();
     const Rooted opts(args.empty() ? ev::undefined() : args[0]);
+    if (misspeltEmissive(opts)) return ev::throwTypeError(std::string("createInstancedMesh") + kMisspeltEmissive);
     auto* node = g->createInstancedMesh();
     g->root()->addChild(node);
     if (ev::isObject(opts)) {

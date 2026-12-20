@@ -202,6 +202,15 @@ if (!scn) {
         light.destroy();
     }
 
+    // ---- A glow spelt as elsewhere is refused, and not passed over ---------
+    for (const [make, more] of [['createMesh', { mesh: 'sphere' }], ['createInstancedMesh', { capacity: 1 }]]) {
+        for (const glow of [{ emissive: [1, 0, 0] }, { emissive: 1, emissiveIntensity: 3 }]) {
+            let said = '';
+            try { scn[make]({ ...more, ...glow }); } catch (e) { said = String(e); }
+            assert(said.includes('emissiveColor'), `${make} with ${JSON.stringify(glow)} says how it is spelt (${said})`);
+        }
+    }
+
     // ---- Wind: swaying meshes move over time; others stay put --------------
     {
         scn.setCamera({ fov: 40, near: 0.1, far: 30, position: [0, 1, 6], target: [0, 1, 0] });
