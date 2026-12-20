@@ -137,7 +137,7 @@ Value js_tapeMseLoss(Value self, std::span<const Value> args) {
         op.in0 = predSlot;
         op.targetJs.set(args[1]);
         op.targetPtr = target;
-        st->ops.push_back(std::move(op));
+        if (st->recording) st->ops.push_back(std::move(op));
         return ev::fromDouble(static_cast<double>(loss));
     } catch (const std::exception& ex) {
         return ev::throwError(std::string("DiffTape.mseLoss: ") + ex.what());
@@ -157,7 +157,7 @@ Value js_tapeSoftmaxXentLoss(Value self, std::span<const Value> args) {
         op.kind = OpKind::SoftmaxXentLoss;
         op.in0 = logitsSlot;
         op.cachedGrad = std::move(dLogits);
-        st->ops.push_back(std::move(op));
+        if (st->recording) st->ops.push_back(std::move(op));
         return ev::fromDouble(static_cast<double>(loss));
     } catch (const std::exception& ex) {
         return ev::throwError(std::string("DiffTape.softmaxXentLoss: ") + ex.what());
@@ -258,7 +258,7 @@ Value js_tapeMaskedMseLoss(Value self, std::span<const Value> args) {
         op.in0 = pSlot;
         op.in1 = tSlot;
         op.cachedGrad = std::move(dPred);
-        st->ops.push_back(std::move(op));
+        if (st->recording) st->ops.push_back(std::move(op));
         return ev::fromDouble(loss);
     } catch (const std::exception& ex) {
         return ev::throwError(std::string("DiffTape.maskedMseLoss: ") + ex.what());
@@ -350,7 +350,7 @@ Value js_tapeCharbonnierLoss(Value self, std::span<const Value> args) {
         op.in0 = pSlot;
         op.in1 = tSlot;
         op.cachedGrad = std::move(dPred);
-        st->ops.push_back(std::move(op));
+        if (st->recording) st->ops.push_back(std::move(op));
         return ev::fromDouble(loss);
     } catch (const std::exception& ex) {
         return ev::throwError(std::string("DiffTape.charbonnierLoss: ") + ex.what());

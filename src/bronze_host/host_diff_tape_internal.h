@@ -1,6 +1,14 @@
 #pragma once
-// Internal state shared between host_diff_tape.cpp (neural ops, backward, optimizers)
-// and host_diff_tape_kernel.cpp (zero-copy `.bk` kernel forward/loss/VJP steps).
+// Internal state shared across DiffTape modules:
+//   - host_diff_tape.cpp           (core tape, param/knob tracking, backward, optimizers)
+//   - host_diff_tape_kernel.cpp    (zero-copy `.bk` kernel forward/loss/VJP steps)
+//   - host_diff_tape_nn.cpp        (matmul, conv, norm, attention, resblock, rope, swiglu, gather)
+//   - host_diff_tape_ops.cpp       (elementwise math/activations, spatial/pooling, reductions, spectral)
+//   - host_diff_tape_advanced.cpp  (customVjp, checkpoint, fixedPoint, trace, hvp, vmap, AMP/clip, captureStep)
+//   - host_diff_tape_losses.cpp    (MSE, masked MSE, Charbonnier, softmax xent)
+//   - host_diff_tape_splat.cpp     (differentiable 3D EWA Gaussian splatting)
+//   - host_diff_tape_perceptual.cpp (bro.eye differentiable perceptual loss)
+//   - host_diff_tape_audio.cpp     (differentiable modal synth + bro.ear perceptual loss)
 
 #include "bronze_host/host_kernel_tensor.h"
 
@@ -10,10 +18,13 @@
 #include <brokernel/api.h>
 #include <brokernel/brokernel.h>
 #include <brotensor/api.h>
+#include <brotensor/cuda_graph.h>
 #include <brotensor/ops.h>
 #include <brotensor/runtime.h>
+#include <brotensor/trace_autodiff.h>
 
 #include <algorithm>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -75,6 +86,7 @@ enum class OpKind : uint8_t {
     AsymmetricGradLoss,
     SplatRender,
     ModalSynth,
+    CustomBackward,
 };
 
 struct ModalSynthOpData {
@@ -92,9 +104,9 @@ struct SplatRenderOpData {
     brotensor::Tensor projBuf;
     brotensor::Tensor sortKeys;
     brotensor::Tensor sortIdx;
-    int tileSize = 0;                // pixels along a tile's side
-    brotensor::Tensor tileStarts;    // where each tile's splats begin in tileSplats, and the end
-    brotensor::Tensor tileSplats;    // the splats that reach each tile, nearest first
+    int tileSize = 0;
+    brotensor::Tensor tileStarts;
+    brotensor::Tensor tileSplats;
     brotensor::Tensor outT;
 };
 
@@ -105,6 +117,11 @@ struct KernelArgSpec {
     std::string paramName;
     brokernel::KernelArg scalarArg{0};
 };
+
+struct DiffTapeState;
+struct TapeOp;
+
+using CustomBackwardFn = std::function<bool(DiffTapeState&, const TapeOp&, std::string*)>;
 
 struct TapeOp {
     OpKind kind = OpKind::Add;
@@ -136,6 +153,9 @@ struct TapeOp {
     // For SplatRender & ModalSynth
     std::shared_ptr<SplatRenderOpData> splatData;
     std::shared_ptr<ModalSynthOpData> modalData;
+
+    // For modular neural/spectral/spatial/advanced ops (OpKind::CustomBackward)
+    CustomBackwardFn customBackward;
 };
 
 struct PendingKnobGrad {
@@ -162,8 +182,13 @@ struct DiffTapeState {
 
     std::unordered_map<std::string, std::shared_ptr<const brokernel::CompileResult>> vjpCache;
     std::unordered_map<std::string, std::shared_ptr<const brokernel::CompileResult>> sumCache;
+    std::unordered_map<std::string, std::shared_ptr<brotensor::VerifiedBackwardTrace>> traceCache;
+    brotensor::BackwardTraceVerificationReport lastTraceReport;
+    bool hasLastTraceReport = false;
 
     int adamStepCount = 0;
+    float lossScale = 1.0f;
+    bool recording = true;
     brotensor::Device lastDevice = brotensor::Device::CPU;
 
     void resetForward();
@@ -174,11 +199,16 @@ struct DiffTapeState {
     void accumulateGrad(int slotId, const brotensor::Tensor& contrib);
     void accumulateScaledGrad(int slotId, const brotensor::Tensor& contrib, float alpha);
     int findKnobGroup(const brokernel::CompileResult* res) const;
+    bool runBackwardRange(int fromOpInclusive, int toOpInclusive, std::string* err);
+    void flushKnobGrads();
+    void syncParamGradsFromSlots();
 };
 
 brotensor::Tensor* requireTapeTensor(Value v, const char* fnName);
 bool readStringArray(Value v, std::vector<std::string>& out, const char* errPrefix);
 double readOptDouble(Value opts, const char* key, double fallback);
+int readOptInt(Value opts, const char* key, int fallback);
+bool readOptBool(Value opts, const char* key, bool fallback);
 DiffTapeState* tapeOf(Value self, const char* fnName);
 
 // `.bk` kernel forward, loss, and VJP backward (host_diff_tape_kernel.cpp).
@@ -203,5 +233,10 @@ Value js_tapePerceptualLoss(Value self, std::span<const Value> args);
 Value js_tapeModalSynth(Value self, std::span<const Value> args);
 bool backwardModalSynthOp(DiffTapeState& st, const TapeOp& op, std::string* err);
 Value js_tapeAudioPerceptualLoss(Value self, std::span<const Value> args);
+
+// Registration hooks for modular DiffTape op suites.
+void registerDiffTapeNnMethods(ev::ObjectBuilder& b);
+void registerDiffTapeOpsMethods(ev::ObjectBuilder& b);
+void registerDiffTapeAdvancedMethods(ev::ObjectBuilder& b);
 
 } // namespace bro::bronze_host::diff_tape_detail

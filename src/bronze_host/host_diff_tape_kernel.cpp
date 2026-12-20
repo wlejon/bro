@@ -7,8 +7,10 @@ namespace bro::bronze_host::diff_tape_detail {
 namespace {
 
 std::string buildVjpCacheKey(const brokernel::CompileResult* res, const std::string& fnName, uint32_t gdim,
-                             const std::vector<std::string>& stores, const std::vector<std::string>& knobs) {
-    std::string k = std::to_string(reinterpret_cast<uintptr_t>(res)) + "|" + fnName + "|" + std::to_string(gdim) + "|S:";
+                             const std::vector<std::string>& stores, const std::vector<std::string>& knobs,
+                             uint32_t maxLoopIters, bool subgroupReduceKnobs) {
+    std::string k = std::to_string(reinterpret_cast<uintptr_t>(res)) + "|" + fnName + "|" + std::to_string(gdim) +
+                    "|M:" + std::to_string(maxLoopIters) + "|SG:" + (subgroupReduceKnobs ? "1" : "0") + "|S:";
     for (const auto& s : stores) k += s + ",";
     k += "|K:";
     for (const auto& kn : knobs) k += kn + ",";
@@ -19,8 +21,9 @@ std::shared_ptr<const brokernel::CompileResult> getOrCompileVjp(
     DiffTapeState& st, Value modJs, const brokernel::CompileResult& modRes,
     const std::string& fnName, uint32_t gridDim,
     const std::vector<std::string>& diffStores, const std::vector<std::string>& diffKnobs,
-    std::string* err) {
-    const std::string key = buildVjpCacheKey(&modRes, fnName, gridDim, diffStores, diffKnobs);
+    uint32_t maxLoopIters, bool subgroupReduceKnobs, std::string* err) {
+    const std::string key = buildVjpCacheKey(&modRes, fnName, gridDim, diffStores, diffKnobs,
+                                             maxLoopIters, subgroupReduceKnobs);
     if (auto it = st.vjpCache.find(key); it != st.vjpCache.end()) {
         return it->second;
     }
@@ -28,6 +31,8 @@ std::shared_ptr<const brokernel::CompileResult> getOrCompileVjp(
     vopts.store_params = diffStores;
     vopts.knob_names = diffKnobs;
     vopts.grid_dim = gridDim;
+    vopts.max_loop_iters = maxLoopIters;
+    vopts.subgroup_reduce_knobs = subgroupReduceKnobs;
     auto compiled = std::make_shared<brokernel::CompileResult>(modRes.compile_vjp(fnName, vopts));
     if (!compiled->ok || compiled->kernels.empty()) {
         if (err) *err = compiled->error_message();
@@ -120,8 +125,12 @@ Value js_tapeKernel(Value self, std::span<const Value> args) {
     std::vector<std::string> diffKnobs;
     bool explicitStores = false;
     bool explicitKnobs = false;
+    uint32_t maxLoopIters = 256;
+    bool subgroupReduceKnobs = true;
     if (args.size() >= 5 && ev::isObject(args[4])) {
         ev::Persistent opts(args[4]);
+        maxLoopIters = static_cast<uint32_t>(std::clamp(readOptInt(opts.get(), "maxLoopIters", 256), 1, 65536));
+        subgroupReduceKnobs = readOptBool(opts.get(), "subgroupReduceKnobs", true);
         const Value sv = ev::getProperty(opts.get(), "stores");
         if (!ev::isUndefined(sv) && !ev::isNull(sv)) {
             explicitStores = true;
@@ -242,9 +251,10 @@ Value js_tapeKernel(Value self, std::span<const Value> args) {
         }
     }
 
-    if (!diffStores.empty() || !diffKnobs.empty()) {
+    if (st->recording && (!diffStores.empty() || !diffKnobs.empty())) {
         for (size_t wi : writeParamIndices) st->slots[specs[wi].slot].requiresGrad = true;
-        auto vjpRes = getOrCompileVjp(*st, args[0], *modRes, fnName, fwdKernel->grid_dim, diffStores, diffKnobs, &err);
+        auto vjpRes = getOrCompileVjp(*st, args[0], *modRes, fnName, fwdKernel->grid_dim, diffStores, diffKnobs,
+                                      maxLoopIters, subgroupReduceKnobs, &err);
         if (!vjpRes) {
             return ev::throwError("DiffTape.kernel: compile_vjp('" + fnName + "') failed: " + err);
         }
@@ -365,8 +375,16 @@ Value js_tapeKernelLoss(Value self, std::span<const Value> args) {
         }
     }
 
-    if (!diffStores.empty() || !diffKnobs.empty()) {
-        auto vjpRes = getOrCompileVjp(*st, args[0], *modRes, fnName, sumKernel.grid_dim, diffStores, diffKnobs, &err);
+    uint32_t maxLoopIters = 256;
+    bool subgroupReduceKnobs = true;
+    if (args.size() >= 5 && ev::isObject(args[4])) {
+        maxLoopIters = static_cast<uint32_t>(std::clamp(readOptInt(args[4], "maxLoopIters", 256), 1, 65536));
+        subgroupReduceKnobs = readOptBool(args[4], "subgroupReduceKnobs", true);
+    }
+
+    if (st->recording && (!diffStores.empty() || !diffKnobs.empty())) {
+        auto vjpRes = getOrCompileVjp(*st, args[0], *modRes, fnName, sumKernel.grid_dim, diffStores, diffKnobs,
+                                      maxLoopIters, subgroupReduceKnobs, &err);
         if (!vjpRes) {
             return ev::throwError("DiffTape.kernelLoss: compile_vjp('" + fnName + "') failed: " + err);
         }

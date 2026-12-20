@@ -149,10 +149,174 @@ int DiffTapeState::findKnobGroup(const brokernel::CompileResult* res) const {
     return it != knobGroupByMod.end() ? it->second : -1;
 }
 
+bool DiffTapeState::runBackwardRange(int fromOpInclusive, int toOpInclusive, std::string* err) {
+    for (int i = fromOpInclusive; i >= toOpInclusive; --i) {
+        // Copy out op reference safely: customBackward (e.g. checkpoint/fixedPoint) may push & pop ops beyond i.
+        const TapeOp op = ops[static_cast<size_t>(i)];
+        switch (op.kind) {
+            case OpKind::MseLoss: {
+                if (op.in0 < 0 || !slots[op.in0].requiresGrad) break;
+                const brotensor::Tensor& pred = *slots[op.in0].value;
+                brotensor::Tensor dPred = brotensor::Tensor::empty_on(pred.device, pred.rows, pred.cols, pred.dtype);
+                brotensor::mse_vec_backward(pred, *op.targetPtr, dPred);
+                if (lossScale != 1.0f) brotensor::scale_inplace(dPred, lossScale);
+                accumulateGrad(op.in0, dPred);
+                break;
+            }
+            case OpKind::SoftmaxXentLoss: {
+                if (op.in0 >= 0 && slots[op.in0].requiresGrad) accumulateScaledGrad(op.in0, op.cachedGrad, lossScale);
+                break;
+            }
+            case OpKind::CachedGradLoss: {
+                if (op.in0 >= 0 && slots[op.in0].requiresGrad) accumulateScaledGrad(op.in0, op.cachedGrad, lossScale);
+                if (op.in1 >= 0 && slots[op.in1].requiresGrad) accumulateScaledGrad(op.in1, op.cachedGrad, -lossScale);
+                break;
+            }
+            case OpKind::AsymmetricGradLoss: {
+                if (op.in0 >= 0 && slots[op.in0].requiresGrad) accumulateScaledGrad(op.in0, op.cachedGrad, lossScale);
+                if (op.in1 >= 0 && slots[op.in1].requiresGrad && op.hasCachedGrad1) {
+                    accumulateScaledGrad(op.in1, op.cachedGrad1, lossScale);
+                }
+                break;
+            }
+            case OpKind::Linear: {
+                if (op.outSlot < 0 || !slots[op.outSlot].hasGrad) break;
+                const brotensor::Tensor& dY = slots[op.outSlot].grad;
+                const brotensor::Tensor& W = *slots[op.in0].value;
+                const brotensor::Tensor& X = *slots[op.in2].value;
+                brotensor::Tensor dX = brotensor::Tensor::empty_on(X.device, X.rows, X.cols, X.dtype);
+                brotensor::Tensor dW = brotensor::Tensor::zeros_on(W.device, W.rows, W.cols, W.dtype);
+                brotensor::Tensor dB = brotensor::Tensor::zeros_on(W.device, W.rows, 1, X.dtype);
+                if (op.linearBatched) brotensor::linear_backward_batched(W, X, dY, dX, dW, dB);
+                else brotensor::linear_backward(W, X, dY, dX, dW, dB);
+                accumulateGrad(op.in0, dW);
+                if (op.hasBias && op.in1 >= 0) accumulateGrad(op.in1, dB);
+                accumulateGrad(op.in2, dX);
+                break;
+            }
+            case OpKind::Relu:
+            case OpKind::Tanh:
+            case OpKind::Sigmoid:
+            case OpKind::Silu:
+            case OpKind::Gelu: {
+                if (op.outSlot < 0 || !slots[op.outSlot].hasGrad) break;
+                const brotensor::Tensor& dY = slots[op.outSlot].grad;
+                const brotensor::Tensor& X = *slots[op.in0].value;
+                const brotensor::Tensor& Y = *slots[op.outSlot].value;
+                brotensor::Tensor dX = brotensor::Tensor::empty_on(X.device, X.rows, X.cols, X.dtype);
+                if (op.kind == OpKind::Relu) brotensor::relu_backward(X, dY, dX);
+                else if (op.kind == OpKind::Tanh) brotensor::tanh_backward(Y, dY, dX);
+                else if (op.kind == OpKind::Sigmoid) brotensor::sigmoid_backward(Y, dY, dX);
+                else if (op.kind == OpKind::Silu) brotensor::silu_backward(X, dY, dX);
+                else brotensor::gelu_backward(X, dY, dX);
+                accumulateGrad(op.in0, dX);
+                break;
+            }
+            case OpKind::Add: {
+                if (op.outSlot < 0 || !slots[op.outSlot].hasGrad) break;
+                const brotensor::Tensor& dY = slots[op.outSlot].grad;
+                accumulateGrad(op.in0, dY);
+                accumulateGrad(op.in1, dY);
+                break;
+            }
+            case OpKind::Sub: {
+                if (op.outSlot < 0 || !slots[op.outSlot].hasGrad) break;
+                const brotensor::Tensor& dY = slots[op.outSlot].grad;
+                accumulateGrad(op.in0, dY);
+                accumulateScaledGrad(op.in1, dY, -1.0f);
+                break;
+            }
+            case OpKind::Mul: {
+                if (op.outSlot < 0 || !slots[op.outSlot].hasGrad) break;
+                const brotensor::Tensor& dY = slots[op.outSlot].grad;
+                if (slots[op.in0].requiresGrad) {
+                    brotensor::Tensor dA = dY.clone();
+                    brotensor::mul_inplace(dA, *slots[op.in1].value);
+                    accumulateGrad(op.in0, dA);
+                }
+                if (slots[op.in1].requiresGrad) {
+                    brotensor::Tensor dB = dY.clone();
+                    brotensor::mul_inplace(dB, *slots[op.in0].value);
+                    accumulateGrad(op.in1, dB);
+                }
+                break;
+            }
+            case OpKind::Scale: {
+                if (op.outSlot < 0 || !slots[op.outSlot].hasGrad) break;
+                accumulateScaledGrad(op.in0, slots[op.outSlot].grad, op.scalar);
+                break;
+            }
+            case OpKind::KernelStep:
+            case OpKind::KernelLoss: {
+                if (!backwardKernelOp(*this, op, err)) return false;
+                break;
+            }
+            case OpKind::SplatRender: {
+                if (!backwardSplatRenderOp(*this, op, err)) return false;
+                break;
+            }
+            case OpKind::ModalSynth: {
+                if (!backwardModalSynthOp(*this, op, err)) return false;
+                break;
+            }
+            case OpKind::CustomBackward: {
+                if (op.customBackward && !op.customBackward(*this, op, err)) return false;
+                break;
+            }
+        }
+    }
+    return true;
+}
+
+void DiffTapeState::syncParamGradsFromSlots() {
+    for (auto& p : params) {
+        if (auto it = slotByPtr.find(p.tensor); it != slotByPtr.end()) {
+            const Slot& s = slots[it->second];
+            if (s.hasGrad && p.grad) *p.grad = s.grad.clone();
+        }
+    }
+}
+
+void DiffTapeState::flushKnobGrads() {
+    brotensor::sync(lastDevice);
+    for (const PendingKnobGrad& pkg : pendingKnobGrads) {
+        if (pkg.knobGroupIndex < 0 || pkg.knobGroupIndex >= static_cast<int>(knobGroups.size())) {
+            continue;
+        }
+        const std::vector<float> dk = pkg.buf.to_host_vector();
+        KnobGroup& kg = knobGroups[pkg.knobGroupIndex];
+        uint32_t cursor = 0;
+        for (size_t ki = 0; ki < pkg.localIndices.size(); ++ki) {
+            const uint32_t dim = (ki < pkg.dims.size() && pkg.dims[ki] >= 1u) ? pkg.dims[ki] : 1u;
+            const int localIdx = pkg.localIndices[ki];
+            if (localIdx >= 0 && localIdx < static_cast<int>(kg.offsets.size())) {
+                const uint32_t off = kg.offsets[localIdx];
+                for (uint32_t c = 0; c < dim && (cursor + c) < dk.size() && (off + c) < kg.grads.size(); ++c) {
+                    kg.grads[off + c] += dk[cursor + c];
+                }
+            }
+            cursor += dim;
+        }
+    }
+    pendingKnobGrads.clear();
+}
+
 double readOptDouble(Value opts, const char* key, double fallback) {
     if (!ev::isObject(opts)) return fallback;
     const Value v = ev::getProperty(opts, key);
     return ev::isNumber(v) ? ev::toDouble(v) : fallback;
+}
+
+int readOptInt(Value opts, const char* key, int fallback) {
+    if (!ev::isObject(opts)) return fallback;
+    const Value v = ev::getProperty(opts, key);
+    return ev::isNumber(v) ? static_cast<int>(ev::toDouble(v)) : fallback;
+}
+
+bool readOptBool(Value opts, const char* key, bool fallback) {
+    if (!ev::isObject(opts)) return fallback;
+    const Value v = ev::getProperty(opts, key);
+    return ev::isBool(v) ? ev::toBool(v) : fallback;
 }
 
 namespace {
@@ -343,15 +507,17 @@ Value js_tapeLinear(Value self, std::span<const Value> args) {
         else brotensor::linear_forward(*W, *biasRef, *X, *outPtr);
 
         const int outSlot = st->ensureSlot(outVal, outPtr, reqGrad);
-        TapeOp op;
-        op.kind = OpKind::Linear;
-        op.outSlot = outSlot;
-        op.in0 = wSlot;
-        op.in1 = bSlot;
-        op.in2 = xSlot;
-        op.linearBatched = isBatched;
-        op.hasBias = hasBias;
-        st->ops.push_back(std::move(op));
+        if (st->recording) {
+            TapeOp op;
+            op.kind = OpKind::Linear;
+            op.outSlot = outSlot;
+            op.in0 = wSlot;
+            op.in1 = bSlot;
+            op.in2 = xSlot;
+            op.linearBatched = isBatched;
+            op.hasBias = hasBias;
+            st->ops.push_back(std::move(op));
+        }
         return outVal;
     } catch (const std::exception& ex) {
         return ev::throwError(std::string("DiffTape.linear: ") + ex.what());
@@ -375,11 +541,13 @@ Value runUnaryAct(Value self, std::span<const Value> args, OpKind kind, const ch
             default: break;
         }
         const int outSlot = st->ensureSlot(outVal, outPtr, st->slots[xSlot].requiresGrad);
-        TapeOp op;
-        op.kind = kind;
-        op.outSlot = outSlot;
-        op.in0 = xSlot;
-        st->ops.push_back(std::move(op));
+        if (st->recording) {
+            TapeOp op;
+            op.kind = kind;
+            op.outSlot = outSlot;
+            op.in0 = xSlot;
+            st->ops.push_back(std::move(op));
+        }
         return outVal;
     } catch (const std::exception& ex) {
         return ev::throwError(std::string(fnName) + ": " + ex.what());
@@ -410,12 +578,14 @@ Value runBinaryOp(Value self, std::span<const Value> args, OpKind kind, const ch
         else if (kind == OpKind::Sub) brotensor::axpby_inplace(*outPtr, *B, 1.0f, -1.0f);
         else if (kind == OpKind::Mul) brotensor::mul_inplace(*outPtr, *B);
         const int outSlot = st->ensureSlot(outVal, outPtr, st->slots[aSlot].requiresGrad || st->slots[bSlot].requiresGrad);
-        TapeOp op;
-        op.kind = kind;
-        op.outSlot = outSlot;
-        op.in0 = aSlot;
-        op.in1 = bSlot;
-        st->ops.push_back(std::move(op));
+        if (st->recording) {
+            TapeOp op;
+            op.kind = kind;
+            op.outSlot = outSlot;
+            op.in0 = aSlot;
+            op.in1 = bSlot;
+            st->ops.push_back(std::move(op));
+        }
         return outVal;
     } catch (const std::exception& ex) {
         return ev::throwError(std::string(fnName) + ": " + ex.what());
@@ -440,12 +610,14 @@ Value js_tapeScale(Value self, std::span<const Value> args) {
         *outPtr = X->clone();
         brotensor::scale_inplace(*outPtr, alpha);
         const int outSlot = st->ensureSlot(outVal, outPtr, st->slots[xSlot].requiresGrad);
-        TapeOp op;
-        op.kind = OpKind::Scale;
-        op.outSlot = outSlot;
-        op.in0 = xSlot;
-        op.scalar = alpha;
-        st->ops.push_back(std::move(op));
+        if (st->recording) {
+            TapeOp op;
+            op.kind = OpKind::Scale;
+            op.outSlot = outSlot;
+            op.in0 = xSlot;
+            op.scalar = alpha;
+            st->ops.push_back(std::move(op));
+        }
         return outVal;
     } catch (const std::exception& ex) {
         return ev::throwError(std::string("DiffTape.scale: ") + ex.what());
@@ -457,153 +629,12 @@ Value js_tapeBackward(Value self, std::span<const Value>) {
     try {
         st->zeroGrads();
         for (auto& s : st->slots) s.hasGrad = false;
-
-        for (int i = static_cast<int>(st->ops.size()) - 1; i >= 0; --i) {
-            const TapeOp& op = st->ops[i];
-            switch (op.kind) {
-                case OpKind::MseLoss: {
-                    if (op.in0 < 0 || !st->slots[op.in0].requiresGrad) break;
-                    const brotensor::Tensor& pred = *st->slots[op.in0].value;
-                    brotensor::Tensor dPred = brotensor::Tensor::empty_on(pred.device, pred.rows, pred.cols, pred.dtype);
-                    brotensor::mse_vec_backward(pred, *op.targetPtr, dPred);
-                    st->accumulateGrad(op.in0, dPred);
-                    break;
-                }
-                case OpKind::SoftmaxXentLoss: {
-                    if (op.in0 >= 0 && st->slots[op.in0].requiresGrad) st->accumulateGrad(op.in0, op.cachedGrad);
-                    break;
-                }
-                case OpKind::CachedGradLoss: {
-                    if (op.in0 >= 0 && st->slots[op.in0].requiresGrad) st->accumulateGrad(op.in0, op.cachedGrad);
-                    if (op.in1 >= 0 && st->slots[op.in1].requiresGrad) st->accumulateScaledGrad(op.in1, op.cachedGrad, -1.0f);
-                    break;
-                }
-                case OpKind::AsymmetricGradLoss: {
-                    if (op.in0 >= 0 && st->slots[op.in0].requiresGrad) st->accumulateGrad(op.in0, op.cachedGrad);
-                    if (op.in1 >= 0 && st->slots[op.in1].requiresGrad && op.hasCachedGrad1) {
-                        st->accumulateGrad(op.in1, op.cachedGrad1);
-                    }
-                    break;
-                }
-                case OpKind::Linear: {
-                    if (op.outSlot < 0 || !st->slots[op.outSlot].hasGrad) break;
-                    const brotensor::Tensor& dY = st->slots[op.outSlot].grad;
-                    const brotensor::Tensor& W = *st->slots[op.in0].value;
-                    const brotensor::Tensor& X = *st->slots[op.in2].value;
-                    brotensor::Tensor dX = brotensor::Tensor::empty_on(X.device, X.rows, X.cols, X.dtype);
-                    brotensor::Tensor dW = brotensor::Tensor::zeros_on(W.device, W.rows, W.cols, W.dtype);
-                    brotensor::Tensor dB = brotensor::Tensor::zeros_on(W.device, W.rows, 1, X.dtype);
-                    if (op.linearBatched) brotensor::linear_backward_batched(W, X, dY, dX, dW, dB);
-                    else brotensor::linear_backward(W, X, dY, dX, dW, dB);
-                    st->accumulateGrad(op.in0, dW);
-                    if (op.hasBias && op.in1 >= 0) st->accumulateGrad(op.in1, dB);
-                    st->accumulateGrad(op.in2, dX);
-                    break;
-                }
-                case OpKind::Relu:
-                case OpKind::Tanh:
-                case OpKind::Sigmoid:
-                case OpKind::Silu:
-                case OpKind::Gelu: {
-                    if (op.outSlot < 0 || !st->slots[op.outSlot].hasGrad) break;
-                    const brotensor::Tensor& dY = st->slots[op.outSlot].grad;
-                    const brotensor::Tensor& X = *st->slots[op.in0].value;
-                    const brotensor::Tensor& Y = *st->slots[op.outSlot].value;
-                    brotensor::Tensor dX = brotensor::Tensor::empty_on(X.device, X.rows, X.cols, X.dtype);
-                    if (op.kind == OpKind::Relu) brotensor::relu_backward(X, dY, dX);
-                    else if (op.kind == OpKind::Tanh) brotensor::tanh_backward(Y, dY, dX);
-                    else if (op.kind == OpKind::Sigmoid) brotensor::sigmoid_backward(Y, dY, dX);
-                    else if (op.kind == OpKind::Silu) brotensor::silu_backward(X, dY, dX);
-                    else brotensor::gelu_backward(X, dY, dX);
-                    st->accumulateGrad(op.in0, dX);
-                    break;
-                }
-                case OpKind::Add: {
-                    if (op.outSlot < 0 || !st->slots[op.outSlot].hasGrad) break;
-                    const brotensor::Tensor& dY = st->slots[op.outSlot].grad;
-                    st->accumulateGrad(op.in0, dY);
-                    st->accumulateGrad(op.in1, dY);
-                    break;
-                }
-                case OpKind::Sub: {
-                    if (op.outSlot < 0 || !st->slots[op.outSlot].hasGrad) break;
-                    const brotensor::Tensor& dY = st->slots[op.outSlot].grad;
-                    st->accumulateGrad(op.in0, dY);
-                    st->accumulateScaledGrad(op.in1, dY, -1.0f);
-                    break;
-                }
-                case OpKind::Mul: {
-                    if (op.outSlot < 0 || !st->slots[op.outSlot].hasGrad) break;
-                    const brotensor::Tensor& dY = st->slots[op.outSlot].grad;
-                    if (st->slots[op.in0].requiresGrad) {
-                        brotensor::Tensor dA = dY.clone();
-                        brotensor::mul_inplace(dA, *st->slots[op.in1].value);
-                        st->accumulateGrad(op.in0, dA);
-                    }
-                    if (st->slots[op.in1].requiresGrad) {
-                        brotensor::Tensor dB = dY.clone();
-                        brotensor::mul_inplace(dB, *st->slots[op.in0].value);
-                        st->accumulateGrad(op.in1, dB);
-                    }
-                    break;
-                }
-                case OpKind::Scale: {
-                    if (op.outSlot < 0 || !st->slots[op.outSlot].hasGrad) break;
-                    st->accumulateScaledGrad(op.in0, st->slots[op.outSlot].grad, op.scalar);
-                    break;
-                }
-                case OpKind::KernelStep:
-                case OpKind::KernelLoss: {
-                    std::string err;
-                    if (!backwardKernelOp(*st, op, &err)) {
-                        return ev::throwError("DiffTape.backward: VJP dispatch failed: " + err);
-                    }
-                    break;
-                }
-                case OpKind::SplatRender: {
-                    std::string err;
-                    if (!backwardSplatRenderOp(*st, op, &err)) {
-                        return ev::throwError("DiffTape.backward: splatRender VJP failed: " + err);
-                    }
-                    break;
-                }
-                case OpKind::ModalSynth: {
-                    std::string err;
-                    if (!backwardModalSynthOp(*st, op, &err)) {
-                        return ev::throwError("DiffTape.backward: modalSynth VJP failed: " + err);
-                    }
-                    break;
-                }
-            }
+        std::string err;
+        if (!st->ops.empty() && !st->runBackwardRange(static_cast<int>(st->ops.size()) - 1, 0, &err)) {
+            return ev::throwError("DiffTape.backward: " + err);
         }
-
-        for (auto& p : st->params) {
-            if (auto it = st->slotByPtr.find(p.tensor); it != st->slotByPtr.end()) {
-                const Slot& s = st->slots[it->second];
-                if (s.hasGrad && p.grad) *p.grad = s.grad.clone();
-            }
-        }
-        brotensor::sync(st->lastDevice);
-        for (const PendingKnobGrad& pkg : st->pendingKnobGrads) {
-            if (pkg.knobGroupIndex < 0 || pkg.knobGroupIndex >= static_cast<int>(st->knobGroups.size())) {
-                continue;
-            }
-            const std::vector<float> dk = pkg.buf.to_host_vector();
-            KnobGroup& kg = st->knobGroups[pkg.knobGroupIndex];
-            uint32_t cursor = 0;
-            for (size_t ki = 0; ki < pkg.localIndices.size(); ++ki) {
-                const uint32_t dim = (ki < pkg.dims.size() && pkg.dims[ki] >= 1u) ? pkg.dims[ki] : 1u;
-                const int localIdx = pkg.localIndices[ki];
-                if (localIdx >= 0 && localIdx < static_cast<int>(kg.offsets.size())) {
-                    const uint32_t off = kg.offsets[localIdx];
-                    for (uint32_t c = 0; c < dim && (cursor + c) < dk.size() && (off + c) < kg.grads.size(); ++c) {
-                        kg.grads[off + c] += dk[cursor + c];
-                    }
-                }
-                cursor += dim;
-            }
-        }
-        st->pendingKnobGrads.clear();
+        st->syncParamGradsFromSlots();
+        st->flushKnobGrads();
         return self;
     } catch (const std::exception& ex) {
         return ev::throwError(std::string("DiffTape.backward: ") + ex.what());
@@ -735,6 +766,9 @@ void decorateDiffTapeClass(ev::ObjectBuilder& b) {
     b.def("backward", 0, js_tapeBackward);
     b.def("adamStep", 1, js_tapeAdamStep);
     b.def("sgdStep", 1, js_tapeSgdStep);
+    registerDiffTapeNnMethods(b);
+    registerDiffTapeOpsMethods(b);
+    registerDiffTapeAdvancedMethods(b);
 }
 
 Value js_createTape(Value, std::span<const Value>) {

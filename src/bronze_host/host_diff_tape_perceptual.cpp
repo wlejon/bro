@@ -462,7 +462,7 @@ Value js_tapePerceptualLoss(Value self, std::span<const Value> args) {
                     return ev::throwError("DiffTape.perceptualLoss: Oklab target VJP failed: " + err);
                 }
             }
-            st->ops.push_back(std::move(op));
+            if (st->recording) st->ops.push_back(std::move(op));
         }
 
         return ev::fromDouble(lossVal);

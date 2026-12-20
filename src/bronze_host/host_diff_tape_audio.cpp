@@ -473,7 +473,7 @@ Value js_tapeModalSynth(Value self, std::span<const Value> args) {
         op.in0 = inSlot;
         op.outSlot = outSlot;
         op.modalData = std::move(data);
-        st->ops.push_back(std::move(op));
+        if (st->recording) st->ops.push_back(std::move(op));
         return outVal;
     } catch (const std::exception& ex) {
         return ev::throwError(std::string("DiffTape.modalSynth: ") + ex.what());
@@ -682,7 +682,7 @@ Value js_tapeAudioPerceptualLoss(Value self, std::span<const Value> args) {
                 op.cachedGrad1 = std::move(dWaveT);
                 op.hasCachedGrad1 = true;
             }
-            st->ops.push_back(std::move(op));
+            if (st->recording) st->ops.push_back(std::move(op));
         }
 
         return ev::fromDouble(totalLoss);

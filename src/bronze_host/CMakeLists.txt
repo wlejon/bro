@@ -260,6 +260,9 @@ set(BRO_BRONZE_HOST_SOURCES
     host_shared_tensor.cpp
     host_diff_tape.cpp
     host_diff_tape_kernel.cpp
+    host_diff_tape_nn.cpp
+    host_diff_tape_ops.cpp
+    host_diff_tape_advanced.cpp
     host_diff_tape_losses.cpp
     host_diff_tape_splat.cpp
     host_diff_tape_perceptual.cpp

@@ -108,7 +108,9 @@ class DiffTape {
 
     /**
      * Dispatch a void `@kernel @grid(D)` `.bk` simulation step zero-copy over
-     * `GpuTensor` arguments and record its synthesized reverse-mode VJP.
+     * `GpuTensor` arguments and record its synthesized reverse-mode VJP
+     * (supporting dynamic `while`/`for` loops via per-iteration checkpointing
+     * and subgroup-reduced `@knob` atomics).
      * Omit a single trailing `write_store<f32, D>` argument to auto-allocate and
      * return an arena output tensor (use `opts.outShape: [rows, cols]` when the
      * output tensor shape differs from `[gridTotal, 1]`).
@@ -117,16 +119,141 @@ class DiffTape {
      * @param {string} fnName
      * @param {number|number[]} gridShape
      * @param {Array} args
-     * @param {{ stores?: string[], knobs?: string[], outShape?: [number, number] }} [opts]
+     * @param {{ stores?: string[], knobs?: string[], outShape?: [number, number], maxLoopIters?: number, subgroupReduceKnobs?: boolean }} [opts]
      */
     kernel(mod, fnName, gridShape, args, opts) {}
 
     /**
      * Evaluate and differentiate a scalar-returning `.bk` grid loss
      * `pub fn fnName(...) -> f32` summed across `gridShape`.
+     * @param {object} mod
+     * @param {string} fnName
+     * @param {number|number[]} gridShape
+     * @param {Array} args
+     * @param {{ maxLoopIters?: number, subgroupReduceKnobs?: boolean }} [opts]
      * @returns {number}
      */
-    kernelLoss(mod, fnName, gridShape, args) {}
+    kernelLoss(mod, fnName, gridShape, args, opts) {}
+
+    // ---- Neural, Vision, Sequence, Spatial & Spectral Differentiable Ops ----
+    matmul(A, B) {}
+    conv2d(X, W, biasOrNull, opts) {}
+    convTranspose2d(X, W, biasOrNull, opts) {}
+    convTranspose1d(X, W, biasOrNull, opts) {}
+    layernorm(X, gamma, beta, opts) {}
+    rmsnorm(X, gamma, opts) {}
+    groupNorm(X, gamma, beta, opts) {}
+    batchNorm(X, gamma, beta, runningMean, runningVar, opts) {}
+    softmax(logits) {}
+    flashAttention(Q, K, V, opts) {}
+    rope(X, opts) {}
+    swiglu(X) {}
+    geglu(X, opts) {}
+    gatherRows(table, idxTensor) {}
+    embedding(table, idxTensor) {}
+    l2Norm(X, opts) {}
+    resblock(X, paramsObj, opts) {}
+
+    exp(X) {}
+    log(X) {}
+    sin(X) {}
+    cos(X) {}
+    sqrt(X) {}
+    rsqrt(X) {}
+    neg(X) {}
+    abs(X) {}
+    div(A, B) {}
+    pow(X, exponent) {}
+    geluExact(X) {}
+    quickGelu(X) {}
+    leakyRelu(X, negativeSlope) {}
+    elu(X, alpha) {}
+    pixelNorm(X, eps) {}
+    snake(X, alpha, betaOrNull, opts) {}
+
+    pad2d(X, opts) {}
+    slice2d(X, opts) {}
+    interp2d(X, opts) {}
+    maxPool2d(X, opts) {}
+    adaptiveAvgPool2d(X, opts) {}
+    concatRows(tensors) {}
+    nchwToSequence(X, opts) {}
+    sequenceToNchw(X, opts) {}
+
+    rfft(X) {}
+    irfft(X, len) {}
+    stft(signal, window, opts) {}
+    complexAbs(Z) {}
+
+    /** Differentiable scalar sum `sum(X)` for custom losses. @returns {number} */
+    sumLoss(X) {}
+    /** Differentiable scalar mean `mean(X)` for custom losses. @returns {number} */
+    meanLoss(X) {}
+
+    // ---- Composability, Checkpointing, Implicit Diff, Verified Trace & Graph Capture ----
+
+    /**
+     * Record a custom forward+backward operation (`bwdFn(dOut, saved)` returns
+     * input gradient `GpuTensor` or `GpuTensor[]`).
+     */
+    customVjp(inputs, fwdFn, bwdFn) {}
+
+    /**
+     * Gradient checkpointing: runs `fn(...inputs)` without storing intermediate
+     * tensors on forward, then replays `fn` on backward to compute exact gradients.
+     */
+    checkpoint(inputs, fn) {}
+
+    /**
+     * Implicit differentiation (Implicit Function Theorem): iterates `stepFn(x)`
+     * without tape until fixed-point convergence `x* = f(x*, theta)`, then solves
+     * the linear adjoint fixed point on backward in constant memory.
+     * @param {GpuTensor} init
+     * @param {function(GpuTensor): GpuTensor} stepFn
+     * @param {{ maxIters?: number, tol?: number, bwdMaxIters?: number, bwdTol?: number }} [opts]
+     */
+    fixedPoint(init, stepFn, opts) {}
+
+    /**
+     * Compile, cache, and execute a formally verified fused forward+backward
+     * `TraceDAG` kernel (`mirEquivProven`, `spirvPtxEquivProven`, `nanSafeProven`).
+     * Each entry in `ops` is `[opName, ...nodeIndicesOrScalars]`.
+     */
+    trace(inputs, ops) {}
+
+    /**
+     * Formal verification certificate from the most recent `tape.trace(...)` call.
+     * @returns {{ mirEquivProven: boolean, spirvPtxEquivProven: boolean, nanSafeProven: boolean, allProven: boolean, forwardNodeCount: number, rawBackwardNodeCount: number, loweredBackwardNodeCount: number, spirvWordCount: number, ptxByteCount: number, diagnostic: string } | null}
+     */
+    lastTraceVerification() {}
+
+    /**
+     * Compute second-order Hessian-vector product `H * v` for `params` along `tangents`.
+     * @returns {GpuTensor[]}
+     */
+    hvp(params, lossFn, tangents, opts) {}
+
+    /** Auto-batch `fn` across rows of `batchedInputs` while preserving gradients. */
+    vmap(fn, batchedInputs) {}
+
+    /** Set AMP loss scaling factor (default `1.0`). */
+    setLossScale(scale) {}
+
+    /** Divide registered param and `@knob` grads by `lossScale` and check finiteness. */
+    unscaleGrads() {}
+
+    /** Global L2 gradient norm across all registered params and `@knob`s. @returns {number} */
+    gradNorm() {}
+
+    /** Clip global L2 gradient norm in place across all params and `@knob`s. Returns pre-clip norm. */
+    clipGradNorm(maxNorm) {}
+
+    /**
+     * Capture a fixed-shape training step into a replayable Vulkan/CUDA GPU graph
+     * (falls back to eager replay on CPU or when host syncs are present).
+     * @returns {{ launch(): void, reset(): void, isCaptured: boolean, device: string }}
+     */
+    captureStep(stepFn) {}
 
     /**
      * Differentiable GPU-resident 3D EWA Gaussian splat renderer returning a
