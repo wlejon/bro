@@ -14,6 +14,7 @@ struct SplatUBO {
 @binding(0, 0) var ubo: uniform<SplatUBO>;
 
 const K_SIGMA: f32 = 3.0;
+const FILTER_VARIANCE: f32 = 0.3;   // the pixel filter's, pixels squared
 
 fn quat_to_mat3(q: vec4<f32>) -> mat3f {
     let x = q.x;
@@ -59,7 +60,6 @@ fn quat_to_mat3(q: vec4<f32>) -> mat3f {
         vec3<f32>(0.0, 0.0, a_scale.z)
     );
     let m = scene::mul_mat3(scene::mat3_from4(ubo.u_model), scene::mul_mat3(r, s));
-    let sigma = scene::mul_mat3(m, scene::transpose3(m));
 
     let zz = cam.z * cam.z;
     let j = mat3f(
@@ -69,19 +69,22 @@ fn quat_to_mat3(q: vec4<f32>) -> mat3f {
     );
 
     let w = scene::mat3_from4(ubo.u_view);
-    let t = scene::mul_mat3(j, w);
-    let cov = scene::mul_mat3(scene::mul_mat3(t, sigma), scene::transpose3(t));
+    // The splat's axes on screen (pixels): its covariance there is p p^T, of
+    // determinant |px x py|^2.
+    let p = scene::mul_mat3(scene::mul_mat3(j, w), m);
+    let px = vec3<f32>(p[0].x, p[1].x, p[2].x);
+    let py = vec3<f32>(p[0].y, p[1].y, p[2].y);
+    let area = length(cross(px, py));
 
-    let a = cov[0].x + 0.3;
-    let b = cov[1].x;
-    let d = cov[1].y + 0.3;
-    let det = a * d - b * b;
-    if (det <= 0.0) {
-        set_vertex_output(0, vec2<f32>(0.0, 0.0));
-        set_vertex_output(1, vec4<f32>(0.0, 0.0, 0.0, 0.0));
-        set_vertex_position(vec4<f32>(2.0, 2.0, 2.0, 1.0));
-        return;
-    }
+    // Widened by the pixel's own filter, and as much fainter as it is wider:
+    // a splat under a pixel covers its own area of it, no more.
+    let a0 = dot(px, px);
+    let d0 = dot(py, py);
+    let a = a0 + FILTER_VARIANCE;
+    let b = dot(px, py);
+    let d = d0 + FILTER_VARIANCE;
+    let det = area * area + FILTER_VARIANCE * (a0 + d0 + FILTER_VARIANCE);
+    let opacity = a_color.w * area / sqrt(det);
 
     let mid = 0.5 * (a + d);
     let disc = sqrt(max(0.0, mid * mid - det));
@@ -100,7 +103,7 @@ fn quat_to_mat3(q: vec4<f32>) -> mat3f {
 
     let ndc = clip.xyz / clip.w;
     set_vertex_output(0, a_corner * K_SIGMA);
-    set_vertex_output(1, a_color);
+    set_vertex_output(1, vec4<f32>(a_color.xyz, opacity));
     set_vertex_position(vec4<f32>(ndc.xy + offset_ndc, ndc.z, 1.0));
 }
 
@@ -108,10 +111,11 @@ fn quat_to_mat3(q: vec4<f32>) -> mat3f {
     @location(0) v_pos: vec2<f32>,
     @location(1) v_color: vec4<f32>
 ) {
-    let power = -0.5 * dot(v_pos, v_pos);
-    let alpha = exp(power) * v_color.w;
-    if (alpha < (1.0 / 255.0)) {
+    // Cut by the falloff, not by the alpha: many faint splats add up.
+    let falloff = exp(-0.5 * dot(v_pos, v_pos));
+    if (falloff < (1.0 / 255.0)) {
         discard_fragment();
     }
+    let alpha = falloff * v_color.w;
     set_frag_output(0, vec4<f32>(v_color.xyz * alpha, alpha));
 }

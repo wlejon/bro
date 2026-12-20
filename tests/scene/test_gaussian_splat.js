@@ -250,6 +250,59 @@ if (!scene) {
         'opaque mesh in front of splat depth-occludes it');
     occluder.destroy();
     depthSplat.destroy();
+
+    // A splat covers its own area however small it is on screen: the alpha it
+    // leaves, summed over the pixels, is 2 pi sigma^2 px^2 above and below a
+    // pixel alike (64 / tan 30 deg / 5 = 22.17 px a unit here).
+    const sumAlpha = () => {
+        const img = scene.captureFrame();
+        let sum = 0;
+        for (let i = 3; i < img.data.length; i += 4) sum += img.data[i];
+        return sum / 255;
+    };
+    for (const sigmaPx of [4, 1, 0.4]) {
+        const small = oneSplat(0, 0, 0);
+        small.scales = new Float32Array(3).fill(sigmaPx / 22.17);
+        const node = scene.createGaussianSplat({ cloud: small });
+        const got = sumAlpha(), want = 2 * Math.PI * sigmaPx * sigmaPx;
+        assert(Math.abs(got - want) < 0.12 * want,
+            `a splat of sigma ${sigmaPx} px covers ${got.toFixed(2)} px of ${want.toFixed(2)}`);
+        node.destroy();
+    }
+
+    // Many faint splats add up: 400 at one point, each of a tenth of a
+    // percent, cover a third of the pixel there.
+    {
+        const M = 400;
+        const faint = scene.createGaussianSplat({ cloud: {
+            positions: new Float32Array(M * 3),
+            scales: new Float32Array(M * 3).fill(0.3),
+            rotations: new Float32Array(M * 4).map((_, i) => (i % 4 === 3 ? 1 : 0)),
+            opacities: new Float32Array(M).fill(0.001),
+            sh: new Float32Array(M * 3).fill(0.5 / C0),
+            shDegree: 0,
+        } });
+        const a = patchMaxAlpha(scene.captureFrame(), 64, 64, 1) / 255;
+        assert(Math.abs(a - (1 - Math.pow(0.999, M))) < 0.03, `faint splats add up (${a.toFixed(3)})`);
+        faint.destroy();
+    }
+
+    // Table rows through syncToGaussianSplat: a row's scale and rotation are
+    // the splat's own (the same tilted splat as above).
+    {
+        const tbl = bro.table.create({ px: 'f32', py: 'f32', pz: 'f32', qx: 'f32', qy: 'f32', qz: 'f32', qw: 'f32',
+                                       sx: 'f32', sy: 'f32', sz: 'f32' });
+        tbl.insert({ px: 0, py: 0, pz: 0, qx: 0, qy: 0, qz: Math.sin(Math.PI / 8), qw: Math.cos(Math.PI / 8),
+                     sx: 0.6, sy: 0.04, sz: 0.04 });
+        const node = scene.createGaussianSplat({ name: 'from_table' });
+        const res = tbl.syncToGaussianSplat(node);
+        assert(res.count === 1, 'syncToGaussianSplat count');
+        const img = scene.captureFrame();
+        const at = (x, y) => img.data[(y * img.width + x) * 4 + 3];
+        const on = Math.min(at(72, 56), at(56, 72)), off = Math.max(at(56, 56), at(72, 72));
+        assert(on > 100 && off < on / 4, `a table row's scale and rotation are the splat's (along ${on}, across ${off})`);
+        node.destroy();
+    }
     flush();
 }
 

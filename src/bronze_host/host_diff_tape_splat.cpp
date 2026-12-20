@@ -148,7 +148,20 @@ pub fn splat_project_fwd(
         let b: f32 = t01 * j11 + t02 * j12;
         let d: f32 = t11 * j11 + t12 * j12 + 0.3;
 
+        // The splat's area on screen before the 0.3 px^2 pixel filter widened
+        // it, |ax x ay| of its screen axes: it is as much fainter as it is wider.
+        let ax0: f32 = j00 * m00 + j02 * m20;
+        let ax1: f32 = j00 * m01 + j02 * m21;
+        let ax2: f32 = j00 * m02 + j02 * m22;
+        let ay0: f32 = j11 * m10 + j12 * m20;
+        let ay1: f32 = j11 * m11 + j12 * m21;
+        let ay2: f32 = j11 * m12 + j12 * m22;
+        let n0: f32 = ax1 * ay2 - ax2 * ay1;
+        let n1: f32 = ax2 * ay0 - ax0 * ay2;
+        let n2: f32 = ax0 * ay1 - ax1 * ay0;
+
         let det: f32 = max(a * d - b * b, 1.0e-12);
+        let keep: f32 = min(sqrt((n0 * n0 + n1 * n1 + n2 * n2 + 1.0e-12) / det), 1.0);
         let inv_det: f32 = 1.0 / det;
         let cx_i: f32 = d * inv_det;
         let cy_i: f32 = -b * inv_det;
@@ -161,7 +174,7 @@ pub fn splat_project_fwd(
         let disc: f32 = sqrt(max(mid * mid - det, 0.0));
         let rad: f32 = 3.0 * sqrt(max(mid + disc, 0.0));
 
-        let op: f32 = clamp(raw_op, 0.0, 1.0);
+        let op: f32 = clamp(raw_op, 0.0, 1.0) * keep;
         let cr: f32 = max(raw_cr, 0.0);
         let cg: f32 = max(raw_cg, 0.0);
         let cb: f32 = max(raw_cb, 0.0);
@@ -294,8 +307,9 @@ pub fn splat_raster_fwd(
         if (power > 0.0) { continue; }
 
         let op: f32 = proj[pb + 7];
-        let alpha_raw: f32 = op * exp(power);
-        if (alpha_raw < (1.0 / 255.0)) { continue; }
+        let g_val: f32 = exp(power);
+        if (g_val < (1.0 / 255.0)) { continue; }
+        let alpha_raw: f32 = op * g_val;
         let alpha: f32 = min(alpha_raw, 0.999);
 
         let w: f32 = T * alpha;
@@ -378,8 +392,8 @@ pub fn splat_raster_bwd(
 
         let op: f32 = proj[pb + 7];
         let g_val: f32 = exp(power);
+        if (g_val < (1.0 / 255.0)) { continue; }
         let alpha_raw: f32 = op * g_val;
-        if (alpha_raw < (1.0 / 255.0)) { continue; }
         let alpha: f32 = min(alpha_raw, 0.999);
         let one_minus_a: f32 = 1.0 - alpha;
 
