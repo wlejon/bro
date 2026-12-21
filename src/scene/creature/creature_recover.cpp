@@ -15,6 +15,8 @@
 
 namespace bro::scene::creature {
 
+using bromath::qinverse;
+using bromath::qrotate;
 using bromath::vdot;
 using bromath::vlen;
 
@@ -28,16 +30,21 @@ float toward(float now, float to, float rate, float dt) {
 // Its rig set again where its body is and as it heads, its feet under it: as it starts to rise, and again once its legs
 // are straight. (Stopped, its rig does not follow it across: risen with its feet set where it stood before it was
 // knocked down, it tipped over again; set only as it began to rise, a deer stood 0.13 rad off and rolled over.)
-void CreatureBody::placeUnder(CreatureRig& rig, Vec3 errAxis) {
+// (As it heads: its rig's way forward carried as its trunk is turned from its rig's now.)
+void CreatureBody::placeUnder(CreatureRig& rig, Quat qErr) {
     const float going = rig.going, turn = rig.turn;
-    rig.place(rig.x() + lastCom_.x - want_.x, rig.z() + lastCom_.z - want_.z, rig.yaw() - errAxis.y);
+    const Vec3 fwd = qrotate(qinverse(qErr), Vec3{std::sin(rig.yaw()), 0.0f, std::cos(rig.yaw())});
+    rig.place(rig.x() + lastCom_.x - want_.x, rig.z() + lastCom_.z - want_.z, std::atan2(fwd.x, fwd.z));
     rig.going = going;
     rig.turn = turn;
 }
 
-void CreatureBody::recover(dynamics::World& world, CreatureRig& rig, Vec3 errAxis, Vec3 vel, Vec3 spin, float dt) {
-    // (Its trunk's up, as its rig has its trunk: what its rig's turn takes to straight up.)
-    const float off = std::hypot(errAxis.x, errAxis.z);
+void CreatureBody::recover(dynamics::World& world, CreatureRig& rig, Quat qErr, Vec3 vel, Vec3 spin, float dt) {
+    // How far its trunk is tipped from upright as its rig has it, whichever way it faces: its up (what its rig's turn
+    // takes to straight up) against straight up. (Taken from the turn's parts across instead, a deer down and turned
+    // 1.8 rad from its rig's heading was rolled about the wrong way, reared, and never got up.)
+    const Vec3 upB = qrotate(qinverse(qErr), kUp);
+    const float off = std::acos(std::clamp(upB.y, -1.0f, 1.0f));
     getUpNow_ = 0.0f;
     // (With no legs it lies on its length whichever way it turns: nothing to get up on.)
     if (foot_.empty()) { fallen_ = off > 1.0f; return; }
@@ -63,7 +70,7 @@ void CreatureBody::recover(dynamics::World& world, CreatureRig& rig, Vec3 errAxi
         // (On its belly: lying so, a deer's folded legs prop it 0.29 rad off how it stands.)
         stillFor_ = (off < 0.5f && still) ? stillFor_ + dt : 0.0f;
         if (stillFor_ > 0.3f) {
-            placeUnder(rig, errAxis);
+            placeUnder(rig, qErr);
             go(Phase::Rise);
         }
         // (Rolled over and over for 4 s, it lies again and tries afresh.)
@@ -75,7 +82,7 @@ void CreatureBody::recover(dynamics::World& world, CreatureRig& rig, Vec3 errAxi
         // stood, the rest tipping over as they came up.)
         if (off < 0.4f && tuck_ > 0.0f) {
             tuck_ = toward(tuck_, 0.0f, 1.0f, dt);
-            if (tuck_ <= 0.0f) placeUnder(rig, errAxis);
+            if (tuck_ <= 0.0f) placeUnder(rig, qErr);
         }
         // (Up once it has stood level and still for half a second: let go leaning 0.2 rad, a deer rolled over again.
         // Or after 6 s, as it is.)
@@ -95,7 +102,7 @@ void CreatureBody::recover(dynamics::World& world, CreatureRig& rig, Vec3 errAxi
     // 8 foxes rising 1 stood: it tipped back over before its legs stood under it.)
     if ((phase_ != Phase::Roll && phase_ != Phase::Rise) || trunk_.empty()) return;
     const float hold = 1.0f;
-    const Vec3 n{errAxis.x, 0.0f, errAxis.z};
+    const Vec3 n = bromath::vcross(upB, kUp);
     const float nl = vlen(n);
     if (nl < 1e-4f) return;
     const Vec3 dir = n * (1.0f / nl);

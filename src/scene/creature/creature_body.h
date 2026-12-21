@@ -138,9 +138,10 @@ private:
     void bodyBones(dynamics::World& world, std::vector<BoneTurn>& out) const;
     bromath::Vec3 comOf(const std::vector<bromath::Vec3>& centres) const;
     // Recover (creature_recover.cpp): whether it is down, and getting up, from its trunk's turn off its rig's.
-    void recover(dynamics::World& world, CreatureRig& rig, bromath::Vec3 errAxis, bromath::Vec3 vel, bromath::Vec3 spin,
+    // (qErr: the turn that takes its trunk to where its rig has it, in the world.)
+    void recover(dynamics::World& world, CreatureRig& rig, bromath::Quat qErr, bromath::Vec3 vel, bromath::Vec3 spin,
                  float dt);
-    void placeUnder(CreatureRig& rig, bromath::Vec3 errAxis);
+    void placeUnder(CreatureRig& rig, bromath::Quat qErr);
     void solvePushes(const std::vector<bromath::Vec3>& at, bromath::Vec3 c, bromath::Vec3 F, bromath::Vec3 M,
                      std::vector<bromath::Vec3>& out, const std::vector<bromath::Vec3>* base = nullptr) const;
 

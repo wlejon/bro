@@ -598,7 +598,7 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     // (Once it is down, its trunk over 1 rad from upright as its rig has it, it is limp: its legs push nothing. Its rig
     // still had its feet down under it, and pushing through them, a fallen fox's legs took 15 kN and threw it 10 m.
     // Taken from its feet's contacts instead, its feet landing pushed a step late and 8 of 8 walking fell.)
-    recover(world, rig, errAxis, vel, spin, dt);
+    recover(world, rig, qErr, vel, spin, dt);
     for (size_t l = 0; l < feet.size() && l < foot_.size() && !fallen_; ++l)
         if (!feet[l].lifted && body_[foot_[l]] != dynamics::kWorld) standing.push_back(static_cast<int>(l));
 
