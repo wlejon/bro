@@ -1,6 +1,7 @@
 #include "dynamics/world_internal.h"
 #include "box3d/diff.h"
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -147,6 +148,9 @@ struct SnapCursor {
     std::size_t n = 0;
     std::size_t pos = 0;
     bool avail(std::size_t k) const { return k <= n && pos <= n - k; }
+    // Whether `count` records of at least `minBytes` each could still follow: a count read from
+    // the bytes is checked before anything is sized by it.
+    bool fits(std::uint32_t count, std::size_t minBytes) const { return count <= (n - pos) / minBytes; }
     bool u8(std::uint8_t& v) { if (!avail(1)) return false; v = p[pos++]; return true; }
     bool u16(std::uint16_t& v) {
         if (!avail(2)) return false;
@@ -181,6 +185,60 @@ struct SnapCursor {
         return true;
     }
 };
+
+// The fewest bytes takeWorldSnapshot writes for one body record (an empty material and no
+// joints) and the bytes of one joint record.
+constexpr std::size_t kBodyRecMinBytes = 4 + 2 + 1 + 1 + 4 + 4 + 1 + 4 + 12 + 4 + 4 + 4 + 4;
+constexpr std::size_t kJointRecBytes = 4 + 2 + 1 + 1 + 4 + 4;
+
+// A snapshot can come from another peer, so the body and joint tables it carries are checked
+// before they replace this world's: every index they hold names a record of the right kind
+// (free-list entries name dead records, once each; joint ends and a body's joints name records
+// that are alive and name each other back), every enum is one the engine has, live records have
+// Box3D ids, and the counts are the live records. Box3D's half checks its own bytes.
+bool tablesConsistent(const std::vector<world_detail::BodyRec>& bodies, const std::vector<std::uint32_t>& freeBodies,
+                      std::int32_t bodyCount, const std::vector<world_detail::JointRec>& joints,
+                      const std::vector<std::uint32_t>& freeJoints, std::int32_t jointCount) {
+    const auto freeListOk = [](const std::vector<std::uint32_t>& list, std::size_t size, auto alive) {
+        std::vector<bool> seen(size, false);
+        for (std::uint32_t s : list) {
+            if (s >= size || seen[s] || alive(s)) return false;
+            seen[s] = true;
+        }
+        return true;
+    };
+    std::int32_t liveBodies = 0, liveJoints = 0;
+    for (const auto& r : bodies) {
+        if (static_cast<std::uint8_t>(r.shape) > static_cast<std::uint8_t>(BodyShape::Mesh)) return false;
+        if (!r.alive) {
+            if (!r.joints.empty()) return false;
+            continue;
+        }
+        if (r.id.index1 <= 0) return false;
+        liveBodies++;
+    }
+    for (std::uint32_t slot = 0; slot < joints.size(); ++slot) {
+        const auto& j = joints[slot];
+        if (static_cast<std::uint8_t>(j.kind) > static_cast<std::uint8_t>(JointKind::Filter)) return false;
+        if (!j.alive) continue;
+        if (j.id.index1 <= 0) return false;
+        for (std::uint32_t end : {j.a, j.b}) {
+            if (end == kWorld) continue;
+            if (end >= bodies.size() || !bodies[end].alive) return false;
+            const auto& on = bodies[end].joints;
+            if (std::find(on.begin(), on.end(), slot) == on.end()) return false;
+        }
+        liveJoints++;
+    }
+    for (std::uint32_t slot = 0; slot < bodies.size(); ++slot) {
+        for (std::uint32_t j : bodies[slot].joints) {
+            if (j >= joints.size() || !joints[j].alive || (joints[j].a != slot && joints[j].b != slot)) return false;
+        }
+    }
+    return liveBodies == bodyCount && liveJoints == jointCount &&
+           freeListOk(freeBodies, bodies.size(), [&](std::uint32_t s) { return bodies[s].alive; }) &&
+           freeListOk(freeJoints, joints.size(), [&](std::uint32_t s) { return joints[s].alive; });
+}
 
 }  // namespace
 
@@ -272,7 +330,7 @@ bool World::restoreWorldSnapshot(const std::uint8_t* data, std::size_t size) {
         c.pos += snapLen;
 
         std::uint32_t bCount = 0;
-        if (!c.u32(bCount)) return false;
+        if (!c.u32(bCount) || !c.fits(bCount, kBodyRecMinBytes)) return false;
         parsedBodies.resize(bCount);
         for (std::uint32_t i = 0; i < bCount; ++i) {
             auto& r = parsedBodies[i];
@@ -290,18 +348,18 @@ bool World::restoreWorldSnapshot(const std::uint8_t* data, std::size_t size) {
             for (int k = 0; k < 3; ++k) if (!c.f32(r.localHalf[k])) return false;
             if (!c.f32(r.localRadius) || !c.f32(r.localHalfHeight) || !c.str(r.material)) return false;
             std::uint32_t jn = 0;
-            if (!c.u32(jn)) return false;
+            if (!c.u32(jn) || !c.fits(jn, 4)) return false;
             r.joints.resize(jn);
             for (std::uint32_t k = 0; k < jn; ++k) if (!c.u32(r.joints[k])) return false;
         }
         std::uint32_t fbCount = 0;
-        if (!c.u32(fbCount)) return false;
+        if (!c.u32(fbCount) || !c.fits(fbCount, 4)) return false;
         parsedFreeBodies.resize(fbCount);
         for (std::uint32_t i = 0; i < fbCount; ++i) if (!c.u32(parsedFreeBodies[i])) return false;
         if (!c.i32(parsedBodyCount)) return false;
 
         std::uint32_t jCount = 0;
-        if (!c.u32(jCount)) return false;
+        if (!c.u32(jCount) || !c.fits(jCount, kJointRecBytes)) return false;
         parsedJoints.resize(jCount);
         for (std::uint32_t i = 0; i < jCount; ++i) {
             auto& j = parsedJoints[i];
@@ -315,7 +373,7 @@ bool World::restoreWorldSnapshot(const std::uint8_t* data, std::size_t size) {
             j.alive = aliveU8 != 0;
         }
         std::uint32_t fjCount = 0;
-        if (!c.u32(fjCount)) return false;
+        if (!c.u32(fjCount) || !c.fits(fjCount, 4)) return false;
         parsedFreeJoints.resize(fjCount);
         for (std::uint32_t i = 0; i < fjCount; ++i) if (!c.u32(parsedFreeJoints[i])) return false;
         if (!c.i32(parsedJointCount)) return false;
@@ -323,6 +381,8 @@ bool World::restoreWorldSnapshot(const std::uint8_t* data, std::size_t size) {
         for (int k = 0; k < 3; ++k) if (!c.f32(parsedGravity[k])) return false;
         if (!c.u64(parsedSteps) || !c.f32(parsedLastDt) || !c.f64(parsedSimTime)) return false;
         if (c.pos != size) return false;
+        if (!tablesConsistent(parsedBodies, parsedFreeBodies, parsedBodyCount,
+                              parsedJoints, parsedFreeJoints, parsedJointCount)) return false;
     }
 
     if (!b3World_RestoreSnapshot(impl_->world, b3Data, static_cast<int>(b3Size))) return false;
