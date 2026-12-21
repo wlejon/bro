@@ -309,8 +309,12 @@ Value js_tapeFitSplats(Value self, std::span<const Value> args) {
             brotensor::Tensor* outPtr = brotensor::api::getTensorFromHandle(outJs.get());
             if (!outPtr) return ev::undefined();
 
-            // Photometric MSE forward + backward directly on device
-            stepLoss += static_cast<double>(brotensor::mse_vec_forward(*outPtr, views[vi].target));
+            // Photometric MSE backward on device. The loss itself comes back to the host as a
+            // number, which waits on the GPU, so it is read only where it is reported: the first
+            // step (initialLoss) and the last (finalLoss). The gradient does not need it.
+            if (step == 1 || step == steps) {
+                stepLoss += static_cast<double>(brotensor::mse_vec_forward(*outPtr, views[vi].target));
+            }
             brotensor::mse_vec_backward(*outPtr, views[vi].target, views[vi].dOutScratch);
 
             const int outSlot = sub.ensureSlot(outJs.get(), outPtr, true);

@@ -495,10 +495,11 @@ class DiffTape {
      * Fit Gaussian splats to several views by device-resident per-attribute Adam
      * (compiled `.bk` `splat_adam_step` kernel) on the photometric MSE of
      * `splatRender` against each view's target. Splats, Adam moments, gradient
-     * accumulators, and MSE forward/backward stay on-device; host round-trips
+     * accumulators, and the MSE gradient stay on-device; host round-trips
      * (`hostSyncs`) occur only every `densifyInterval` steps until `densifyUntil`
      * (for clone/split/prune compaction) and on optional final write-back to a
-     * live `GaussianSplatNode`. On densification steps, a splat whose mean
+     * live `GaussianSplatNode`. The loss is read back (a wait on the GPU) only on
+     * the first and last steps, for `initialLoss` and `finalLoss`. On densification steps, a splat whose mean
      * positional gradient is over `gradThresh` is cloned when small or split
      * along its largest scale axis when over `splitScale`, and one with opacity
      * under `minOpacity` is pruned, keeping at most `maxSplats`. Each view is
