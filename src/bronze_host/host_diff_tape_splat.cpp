@@ -175,9 +175,11 @@ pub fn splat_project_fwd(
         let rad: f32 = 3.0 * sqrt(max(mid + disc, 0.0));
 
         let op: f32 = clamp(raw_op, 0.0, 1.0) * keep;
-        let cr: f32 = max(raw_cr, 0.0);
-        let cg: f32 = max(raw_cg, 0.0);
-        let cb: f32 = max(raw_cb, 0.0);
+        // (Colours are carried as given, of either sign, so a pass can draw
+        // depth, normals or any per-splat value as well as light.)
+        let cr: f32 = raw_cr;
+        let cg: f32 = raw_cg;
+        let cb: f32 = raw_cb;
 
         proj_out[pb + 0] = cz;
         proj_out[pb + 1] = mx;

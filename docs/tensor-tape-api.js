@@ -267,6 +267,14 @@ class DiffTape {
      * `cameraOrScene` may be a `SceneGraph` (uses its active camera view & projection)
      * or an object `{ position|eye, target, up?, fov|fovY?, near?, far?, background?, view?, proj? }`.
      *
+     * Each pixel is the splats' colours blended front to back over `background`
+     * (`[r, g, b]` or `[r, g, b, a]`; a three-number background is opaque, `a = 1`;
+     * none is `[0, 0, 0, 0]`). Its alpha is `coverage + (1 - coverage) * a`, so
+     * leave `background` out, or give it `a = 0`, to read how much of each pixel
+     * the splats cover. Colours are carried as given, negative ones too, so the
+     * same splats can be drawn with depth, normals or any per-splat value in
+     * place of colour.
+     *
      * @param {GpuTensor} splats - `(N, 16)` FP32 splat parameters
      * @param {Object} cameraOrScene - `SceneGraph` or camera descriptor
      * @param {number} width - output width in pixels
