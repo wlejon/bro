@@ -406,7 +406,9 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
         // (Each joint's aim is taken from where its parent's body is now, so wholly so, a hexa's neck of four chased its
         // own joints: its head turned 9 rad/s where 2 held as its trunk carried it. At 0.8, 1.45. Held at its root alone
         // or shared out along it, a fox stood less well: over rough land, of 48, 29 stayed up held as carried, 34 shared
-        // out, 36 at 0.8, 39 wholly.)
+        // out, 36 at 0.8, 39 wholly. A cow's heavy head, hung low on a neck of four, threw her at 0.8: of 8 walking
+        // 0.6 m/s none stayed up 10 s, at 0.6 all, and stopped she crept off. At 0.6 a hexa's head 0.83 rad/s, and of
+        // 48 foxes over the land, its gains sized, 41 stayed up where 44 at 0.8.)
         if (opts_.motor && j.head) {
             const float hw = opts_.steadyHead * (1.0f - std::clamp(rig.gaitLevel(), 0.0f, 1.0f));
             if (hw > 0.0f) {

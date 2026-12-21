@@ -397,7 +397,8 @@ class Creature {
    * roll under it (a fox's head turned 1.8 rad/s rms where 2.35, its loin 1.0);
    * eased out from walk to trot. (Wholly so, each joint's aim taken from where
    * its parent is now, a long neck chased its own joints: a six-legged hexa's
-   * head shook at 9 rad/s; at 0.8, 1.45.) Down (its trunk over 1 rad from upright as its
+   * head shook at 9 rad/s; at 0.8 a cow's heavy low head threw her; at 0.6
+   * the hexa's turns 0.83 rad/s and the cow walks.) Down (its trunk over 1 rad from upright as its
    * rig has it), it is limp: its legs push nothing. `hand` puts back an upright
    * hand, as `assist`, as a measure only: the least that holds it up says how
    * far its blocks fall short. The defaults were fitted together on foxes
@@ -432,7 +433,7 @@ class Creature {
    *          hand?: number}}} opts  defaults: mass 6 kg,
    *          stiffness 12 (9.8 with motor), hold 240 Hz, assist 0.3, stepGain 1 (0.82 with motor), friction 1; motor off (its options:
    *          legStiffness 40, legDamping 0.4, pad 2.82, swingHz 57, swingMost 3.26, follow 0.985, stance 0.141,
-   *          runStiffness 8, runSwingMost 5.5, righting 0.54, stanceHip 0.42, steadyHead 0.8, hand 0)
+   *          runStiffness 8, runSwingMost 5.5, righting 0.54, stanceHip 0.42, steadyHead 0.6, hand 0)
    * @returns {Creature}
    *
    * @example
