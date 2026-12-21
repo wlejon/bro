@@ -278,6 +278,8 @@ set(BRO_BRONZE_HOST_SOURCES
     native_prob.cpp
     native_prob_control.cpp
     native_prob_world_mpc.cpp
+    native_timeline.cpp
+    native_timeline_codecs.cpp
     host_diff_tape_losses.cpp
     host_diff_tape_splat.cpp
     host_diff_tape_perceptual.cpp

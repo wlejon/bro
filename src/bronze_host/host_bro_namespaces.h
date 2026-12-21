@@ -32,6 +32,9 @@ Value makeBroAdValue();
 // bro.prob (native_prob.cpp): HMC, Variational Inference, iLQR/MPC, and differentiable runtime auto-tuning.
 Value makeBroProbValue();
 
+// bro.timeline (native_timeline.cpp): content-addressed, forkable, time-travel live world & app engine.
+Value makeBroTimelineValue();
+
 // bro.table's tensor members (host_table_tensor.cpp), added to brotable's api
 // before installTable.
 void addTableTensorExtension();

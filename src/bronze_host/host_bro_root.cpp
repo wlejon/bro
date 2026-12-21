@@ -121,6 +121,10 @@ void installBroRoots(engine::Engine& engine) {
         ev::setProperty(bro->get(), "prob", prob.get());
     }
     {
+        ev::Persistent timeline(makeBroTimelineValue());
+        ev::setProperty(bro->get(), "timeline", timeline.get());
+    }
+    {
         // The SDF tracer's cached pipelines go before the engine's device.
         // Once per engine.
         static engine::Engine* s_engine = nullptr;
@@ -234,7 +238,7 @@ void markAvailableNamespaces() {
         "apps", "vfs", "thumb", "a11y",
         "displays", "cred", "seat", "portal", "sys", "compositor", "wl",
         "decor", "clip", "mpris", "pulse", "ime", "permissions", "dynamics", "audio", "cas", "verify",
-        "camera", "broadcast",
+        "timeline", "camera", "broadcast",
     };
     auto decorate = [](Value nsIn) {
         if (!ev::isObject(nsIn)) return;
@@ -290,6 +294,10 @@ void installWorkerBroRoot() {
     {
         ev::Persistent prob(makeBroProbValue());
         ev::setProperty(bro->get(), "prob", prob.get());
+    }
+    {
+        ev::Persistent timeline(makeBroTimelineValue());
+        ev::setProperty(bro->get(), "timeline", timeline.get());
     }
     {
         ev::Persistent media(makeBroMediaValue());
