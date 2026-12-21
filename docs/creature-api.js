@@ -427,8 +427,9 @@ class Creature {
    *
    * With no legs (`legs: []`, a snake: a chain of bones along it, its front
    * the most forward, rooted at its head, since each bone's body runs from it
-   * toward one child and a root partway along leaves a gap), it lies on the ground along its length, which holds it
-   * up, and its size for its gains is its length. Its motor's Wave bends it
+   * toward one child and a root partway along leaves a gap), it lies on the
+   * ground along its length, which holds it up, and its size for its gains is
+   * its length. Its motor's Wave bends it
    * from side to side at each joint (`wave` radians each way, its front a third
    * as far), `waves` waves along it at once, running tailward as quickly as
    * its speed asks of a wave that slips back 0.4 of its speed; its Scales grip
