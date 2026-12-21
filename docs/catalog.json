@@ -660,6 +660,15 @@
           "desc": "bro.vfs: desktop virtual filesystem, mounts, trash, and file ops (helm)"
         }
       ]
+    },
+    {
+      "heading": "Other APIs",
+      "items": [
+        {
+          "file": "timeline-api.js",
+          "desc": "bro.timeline - Content-Addressed, Forkable Live World & App Engine"
+        }
+      ]
     }
   ],
   "skeletons": [

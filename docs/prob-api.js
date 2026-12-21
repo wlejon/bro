@@ -106,6 +106,29 @@ bro.prob.ilqr = function(stepFn, stageCostFn, termCostFn, x0, uInit, opts) {};
 bro.prob.createMpc = function(stepFn, stageCostFn, termCostFn, opts) {};
 
 /**
+ * Analytical contact-aware receding-horizon Box-iLQR MPC over a live
+ * `bro.dynamics` Box3D world. Linearizes each horizon step directly via Box3D's
+ * substep-unrolled `b3DiffStepJacobian` (handling contacts, sliding Coulomb
+ * friction, gyroscopic torque, and rigid joints) and JIT-compiles `stageCostFn`
+ * / `termCostFn` via `bro.ad`. Calling `mpc.solve(opts?)` restores the live
+ * world's poses and velocities before returning.
+ *
+ * State layout per controlled body (13 scalars): `[px, py, pz, qx, qy, qz, qw,
+ * vx, vy, vz, wx, wy, wz]`. Control layout per body: 3 scalars (`force` or
+ * `torque`) or 6 scalars (`wrench`). Like `tape.stepDynamics`, Box3D's static
+ * sticking regime has zero local force sensitivity (`B = 0`) until sliding, and
+ * soft-constraint positional compliance is held fixed at the step start.
+ *
+ * @param {Object} world - live `bro.dynamics` World handle
+ * @param {number[]} bodyIds - controlled dynamic body IDs
+ * @param {(x: Float64Array, u: Float64Array, t: number) => number} stageCostFn
+ * @param {(xT: Float64Array) => number} termCostFn
+ * @param {{horizon?: number, dt?: number, substeps?: number, controlMode?: 'force'|'torque'|'wrench', maxIters?: number, uMin?: number[]|Float64Array, uMax?: number[]|Float64Array}} [opts]
+ * @returns {{solve(solveOpts?: {maxIters?: number}): {action: Float64Array, actions: Float64Array[], states: Float64Array[], cost: number, converged: boolean, iterations: number, activeContacts: number, activeJoints: number}, reset(): void, usedAnalyticalBox3d: boolean, usedJitCosts: boolean, stateDim: number, controlDim: number}}
+ */
+bro.prob.createMpcFromWorld = function(world, bodyIds, stageCostFn, termCostFn, opts) {};
+
+/**
  * Differentiable runtime auto-tuner maximizing `quality(knobs)` subject to
  * `costMs(knobs) <= budgetMs` and box bounds `[min, max]` via augmented-Lagrangian
  * projected Adam. Accepts either a callback returning `{ quality, costMs,

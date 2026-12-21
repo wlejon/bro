@@ -275,3 +275,29 @@ bro.verify.run = function(opts) {};
  * @returns {VerifyReport}
  */
 bro.verify.app = function(opts) {};
+
+/**
+ * Formally prove CSS Flexbox / Grid layout invariants across continuous ranges
+ * of viewport width `[minWidth, maxWidth]` and font scale `[minFontScale, maxFontScale]`
+ * using `brass::verify::LraSimplex` (exact `i128` rational Dual Simplex), plus
+ * `bro.themes` WCAG 2.1 & APCA contrast checks. Returns concrete counterexample
+ * `(width, fontScale)` witnesses when any invariant fails.
+ *
+ * @param {Element|string} containerOrSelector
+ * @param {{minWidth?: number, maxWidth?: number, minFontScale?: number, maxFontScale?: number, minItemWidth?: number, checkOverflow?: boolean, checkOverlap?: boolean, checkContrast?: boolean, minWcag?: number, minApca?: number}} [opts]
+ * @returns {{proven: boolean, status: 'PROVEN'|'COUNTEREXAMPLE'|'UNSUPPORTED', mode: 'flex'|'grid', violations: Array<{kind: string, message: string, elementIndex?: number, ceWidth?: number, ceFontScale?: number, margin?: number}>, contrastIssues: Array<{selector?: string, fgHex: string, bgHex: string, wcag: number, apca: number, suggestedHex?: string}>, elapsedMs: number}}
+ */
+bro.verify.proveLayout = function(containerOrSelector, opts) {};
+
+/**
+ * Counterexample-Guided Inductive Synthesis (CEGIS) layout & contrast repair:
+ * iteratively runs `bro.verify.proveLayout`, synthesizes minimal inline CSS
+ * patches (flex shrink/min-width/gap, grid `fr` track rebalancing, overlap margin
+ * clearance, and Oklab hue-preserving contrast adjustments), applies them to the
+ * live DOM, and re-proves until verified or `maxIterations` is reached.
+ *
+ * @param {Element|string} containerOrSelector
+ * @param {{minWidth?: number, maxWidth?: number, minFontScale?: number, maxFontScale?: number, minItemWidth?: number, checkOverflow?: boolean, checkOverlap?: boolean, checkContrast?: boolean, minWcag?: number, minApca?: number, maxIterations?: number}} [opts]
+ * @returns {{repaired: boolean, proven: boolean, iterations: number, appliedPatches: Array<{target: string, property: string, value: string}>, proof: Object}}
+ */
+bro.verify.repairLayout = function(containerOrSelector, opts) {};

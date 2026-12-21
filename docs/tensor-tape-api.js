@@ -574,6 +574,109 @@ class DiffTape {
      */
     solveDomLayout(containerEl) {}
 
+    /**
+     * Differentiable `bro.audio.SynthGraph` compiler: renders a compiled
+     * `SynthGraph` to a `(numSamples, 1)` FP32 waveform tensor while backpropagating
+     * analytical gradients through `brass::build_vjp` (compiled to a native C-ABI
+     * thunk cached per graph plan) for oscillators, FM, SVF filters, envelopes,
+     * shapers, modal resonators, exciters, and multilayer gains. Graphs containing
+     * stateful comb delay rings fall back cleanly to finite differences for those
+     * parameters.
+     *
+     * @param {Object} graph - compiled `bro.audio.SynthGraph` handle
+     * @param {Array<{param: GpuTensor, target: string, node?: number, layer?: number, field?: string, index?: number}>} paramSpecs
+     * @param {{numSamples?: number, sampleRate?: number, chunkFrames?: number}} [opts]
+     * @returns {GpuTensor} `(numSamples, 1)` FP32 mono waveform tensor
+     */
+    synthGraph(graph, paramSpecs, opts) {}
+
+    /**
+     * Diagnostics from the most recent `tape.synthGraph(...)` call (whether Brass
+     * MIR AD compiled natively, thunk cache hit/miss, parameter count, and any
+     * fallback reason).
+     * @returns {{usedMirAd: boolean, cacheHit: boolean, paramCount: number, numSamples: number, fallbackReason: string} | null}
+     */
+    lastSynthGraphInfo() {}
+
+    /**
+     * GPU-resident differentiable skeletal mesh skinning (`.bk` kernels on
+     * Vulkan/Metal/CPU) transforming rest-pose vertices via Linear Blend Skinning
+     * (`mode: 'lbs'`) or Dual-Quaternion Skinning (`mode: 'dqs'`) with exact
+     * reverse-mode VJPs into `restVerts`, `skinWeights`, `bonePos`, and `boneQuat`.
+     *
+     * @param {GpuTensor} restVerts - `(V, 3)` FP32 rest-pose vertex positions
+     * @param {GpuTensor} skinWeights - `(V, 4)` FP32 per-vertex blend weights
+     * @param {GpuTensor|Int32Array|number[]} boneIdx - `(V, 4)` bone indices
+     * @param {GpuTensor} bonePos - `(B, 3)` FP32 bone world translations
+     * @param {GpuTensor} boneQuat - `(B, 4)` FP32 bone world quaternions `[x, y, z, w]`
+     * @param {{mode?: 'lbs'|'dqs'}} [opts]
+     * @returns {GpuTensor} `(V, 3)` FP32 deformed vertex positions
+     */
+    skinMesh(restVerts, skinWeights, boneIdx, bonePos, boneQuat, opts) {}
+
+    /**
+     * Allocate a trainable FP32 LoRA adapter (`A`: `(rank, inDim)` Kaiming-uniform,
+     * `B`: `(outDim, rank)` exact zeros so initial perturbation is 0) on the default
+     * device and register both as tape parameters (unless `register: false`).
+     * `mergeInto(Wbase)` / `unmergeFrom(Wbase)` fold/unfold `scale * (B @ A)` in place
+     * on FP32/FP16/BF16 base weights directly on GPU.
+     *
+     * @param {number} inDim
+     * @param {number} outDim
+     * @param {number} rank
+     * @param {{alpha?: number, initScale?: number, seed?: number, register?: boolean}} [opts]
+     * @returns {{A: GpuTensor, B: GpuTensor, inDim: number, outDim: number, rank: number, alpha: number, scale: number, mergeInto(Wbase: GpuTensor): GpuTensor, unmergeFrom(Wbase: GpuTensor): GpuTensor}}
+     */
+    createLoraAdapter(inDim, outDim, rank, opts) {}
+
+    /**
+     * Differentiable LoRA / QLoRA linear layer:
+     * `Y = X @ Wbase^T + bias + scale * ((X @ loraA^T) @ loraB^T)`.
+     * Supports frozen FP32, FP16, BF16, and GGUF quantized (`Q4_K`/`Q8_0`/etc.)
+     * `Wbase` with zero `dWbase` allocation unless `Wbase` is explicitly registered
+     * as a trainable parameter.
+     *
+     * @param {GpuTensor} Wbase - `(outDim, inDim)` base weight matrix
+     * @param {GpuTensor|null} biasOrNull - optional `(outDim, 1)` bias
+     * @param {GpuTensor} loraA - `(rank, inDim)` FP32 low-rank projection A
+     * @param {GpuTensor} loraB - `(outDim, rank)` FP32 low-rank projection B
+     * @param {GpuTensor} X - `(B, inDim)` FP32 batched input
+     * @param {{alpha?: number, scale?: number}} [opts]
+     * @returns {GpuTensor} `(B, outDim)` FP32 output
+     */
+    loraLinear(Wbase, biasOrNull, loraA, loraB, X, opts) {}
+
+    /**
+     * Differentiable LoRA 2D convolution: frozen base `conv2d` plus a trainable
+     * 1x1 low-rank channel adapter (`loraA`: `(rank, C_in)`, `loraB`: `(C_out, rank)`).
+     * Requires spatial-preserving base stride/pad (`H_out == H && W_out == W`).
+     *
+     * @param {GpuTensor} X - `(N * C_in, H * W)` FP32 input feature map
+     * @param {GpuTensor} Wbase - `(C_out, C_in * kH * kW)` base conv kernel
+     * @param {GpuTensor|null} biasOrNull - optional `(C_out, 1)` bias
+     * @param {GpuTensor} loraA - `(rank, C_in)` FP32 1x1 LoRA A weight
+     * @param {GpuTensor} loraB - `(C_out, rank)` FP32 1x1 LoRA B weight
+     * @param {{N?: number, C_in: number, C_out: number, H: number, W: number, kH?: number, kW?: number, stride?: number, pad?: number, dilation?: number, groups?: number, alpha?: number, scale?: number}} opts
+     * @returns {GpuTensor} `(N * C_out, H * W)` FP32 output feature map
+     */
+    loraConv2d(X, Wbase, biasOrNull, loraA, loraB, opts) {}
+
+    /**
+     * Differentiable Pre-RMSNorm + RoPE + FlashAttention + SwiGLU Transformer block
+     * with per-projection LoRA adapters and optional activation checkpointing
+     * (`checkpoint: true` default: discards intermediate activations on forward and
+     * recomputes on backward for O(1) activation VRAM across layers).
+     *
+     * Each projection in `params` (`q`, `k`, `v`, `o`, `gateUp`, `down`) accepts
+     * `{ W, b?, loraA?, loraB?, adapter?, alpha?, scale? }` or a raw `GpuTensor`.
+     *
+     * @param {GpuTensor} X - `(L, D)` FP32 sequence hidden states
+     * @param {{norm1: GpuTensor, norm2: GpuTensor, q: Object|GpuTensor, k: Object|GpuTensor, v: Object|GpuTensor, o: Object|GpuTensor, gateUp: Object|GpuTensor, down: Object|GpuTensor}} params
+     * @param {{numHeads?: number, headDim?: number, causal?: boolean, rope?: boolean, checkpoint?: boolean, thetaBase?: number, eps?: number}} [opts]
+     * @returns {GpuTensor} `(L, D)` FP32 output hidden states
+     */
+    loraTransformerBlock(X, params, opts) {}
+
     /** Mean squared error loss `mean((pred - target)^2)`. @returns {number} */
     mseLoss(pred, target) {}
 
@@ -588,7 +691,12 @@ class DiffTape {
     /** Robust Charbonnier loss `mean(sqrt((pred - target)^2 + eps^2))`. @returns {number} */
     charbonnierLoss(pred, target, eps) {}
 
-    /** Fused softmax cross-entropy loss. @returns {number} */
+    /**
+     * Fused softmax cross-entropy loss. For 2D `(B, V)` logits with `B > 1 && V > 1`,
+     * computes per-row softmax cross-entropy averaged across the `B` rows; for 1D
+     * `(1, N)` or `(N, 1)` tensors, computes flat softmax cross-entropy.
+     * @returns {number}
+     */
     softmaxXentLoss(logits, target) {}
 
     /** Run reverse-mode sweep across all recorded tensor ops and `.bk` VJP kernels. */
