@@ -838,7 +838,7 @@ class SceneNode {
    *
    *   pub fn vertex(v: mesh::Vertex) -> mesh::Vertex
    *   pub fn fragment(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface
-   *   pub fn light(v: mesh::Vertex, s: mesh::Surface, l: mesh::Light) -> mesh::Light
+   *   pub fn light(v: mesh::Vertex, s: mesh::Surface) -> mesh::Surface
    *   pub fn opacity(v: mesh::Vertex) -> f32
    *
    * `vertex` runs on the object-space vertex (`v.pos`, `v.normal`, `v.uv`,
@@ -907,7 +907,7 @@ class SceneNode {
    * its derivatives are the shadow map's, so a texture it samples is read at
    * the texels' own grain.
    *
-   * `light` runs after `fragment` with `l.to_sun` (unit direction to the sun:
+   * `light` runs after `fragment` with `s.to_sun` (unit direction to the sun:
    * the atmosphere's, else the first directional light) and initial values
    * `sun_visibility = 1`, `sky_visibility = 1`, `sky_normal = s.normal`,
    * `occluder_sun = 0.5`, `sun_diffuse = 0`: the occlusion the surface knows
