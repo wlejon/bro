@@ -20,8 +20,9 @@ if (!scene) {
     missingGpuContext('scene');
 } else if (!bro?.tensor?.createTape) {
     console.log('SKIP: bro.tensor.createTape unavailable');
+} else if (bro.tensor.init(), String(bro.tensor.defaultDevice()).toLowerCase() === 'cpu') {
+    skipTest('31 exact pictures of 150000 splats take a GPU: each is minutes on a 4-core CPU');
 } else {
-    bro.tensor.init();
     let seed = 11;
     const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
     const N = 150000, rows = new Float32Array(N * 16), s = 2.2 / Math.sqrt(N);

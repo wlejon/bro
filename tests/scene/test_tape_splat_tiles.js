@@ -5,8 +5,9 @@
 
 if (!bro?.tensor?.createTape) {
     console.log('SKIP: bro.tensor.createTape unavailable');
+} else if (bro.tensor.init(), String(bro.tensor.defaultDevice()).toLowerCase() === 'cpu') {
+    skipTest('5500 splats as wide as a 2048 image take a GPU: over 5 minutes on a 4-core CPU');
 } else {
-    bro.tensor.init();
     const SIZE = 2048, SEEN = 3000, CLEAR = 4000;
 
     let seed = 7;
