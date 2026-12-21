@@ -25,6 +25,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace bro::bronze_host {
@@ -504,12 +505,21 @@ Value jsVerifyRepairLayout(Value, std::span<const Value> args) {
     const Value optsVal = args.size() >= 2 ? args[1] : ev::undefined();
     const LayoutProveConfig cfg = parseProveConfig(optsVal);
     int maxIters = 6;
+    bool useCegis = false;
+    double fidelityWeight = 0.05;
     if (ev::isObject(optsVal)) {
         Value mi = ev::getProperty(optsVal, "maxIters");
         if (ev::isNumber(mi) && ev::toDouble(mi) >= 1) maxIters = std::min(16, static_cast<int>(ev::toDouble(mi)));
+        Value md = ev::getProperty(optsVal, "mode");
+        if (ev::isString(md) && ev::toUtf8(md) == "cegis") useCegis = true;
+        Value cg = ev::getProperty(optsVal, "cegis");
+        if (ev::isBool(cg) && ev::toBool(cg)) useCegis = true;
+        Value fw = ev::getProperty(optsVal, "fidelityWeight");
+        if (ev::isNumber(fw) && ev::toDouble(fw) >= 0.0) fidelityWeight = ev::toDouble(fw);
     }
 
     std::vector<StyleEdit> edits;
+    std::unordered_map<dom::Element*, std::vector<std::pair<double, double>>> cegisWitnesses;
     LayoutProveReport rep = runProveLayoutFull(root, cfg);
     const int initialViolations = static_cast<int>(rep.violations.size());
     int iters = 0;
@@ -564,7 +574,15 @@ Value jsVerifyRepairLayout(Value, std::span<const Value> args) {
             }
             LayoutProveConfig subCfg = cfg;
             subCfg.widthMin = std::max(1.0, subWMin);
-            if (repairOneContainer(cont, subCfg, subset, edits)) changed = true;
+            if (useCegis) {
+                if (repairContainerCegis(cont, subCfg, subset, cegisWitnesses[cont], edits, fidelityWeight)) {
+                    changed = true;
+                } else if (repairOneContainer(cont, subCfg, subset, edits)) {
+                    changed = true;
+                }
+            } else {
+                if (repairOneContainer(cont, subCfg, subset, edits)) changed = true;
+            }
         }
 
         if (!changed) break;
@@ -581,10 +599,14 @@ Value jsVerifyRepairLayout(Value, std::span<const Value> args) {
         editsArr.set(ev::setElement(editsArr.get(), static_cast<uint32_t>(i), eo.get()));
     }
 
+    size_t totalWitnesses = 0;
+    for (const auto& [_, ws] : cegisWitnesses) totalWitnesses += ws.size();
     ev::Persistent repJs(buildProveReportJs(rep, cfg));
     ev::ObjectBuilder out;
     out.set("ok", ev::fromBool(rep.proven));
     out.set("proven", ev::fromBool(rep.proven));
+    out.set("mode", ev::fromUtf8(useCegis ? "cegis" : "heuristic"));
+    out.set("counterexamplesSeen", ev::fromDouble(static_cast<double>(totalWitnesses)));
     out.set("iterations", ev::fromDouble(iters));
     out.set("initialViolations", ev::fromDouble(initialViolations));
     out.set("remainingViolations", ev::fromDouble(static_cast<double>(rep.violations.size())));

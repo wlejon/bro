@@ -194,4 +194,12 @@ void proveNestedContainers(const ContainerModel& cm, const LayoutProveConfig& cf
                            int depth, LayoutProveReport& rep);
 LayoutProveReport runProveLayoutFull(dom::Element* root, const LayoutProveConfig& cfg);
 
+// ---- CEGIS minimal-perturbation continuous repair (host_verify_layout_cegis.cpp) ----
+bool repairContainerCegis(dom::Element* container,
+                          const LayoutProveConfig& cfg,
+                          const std::vector<LayoutViolation>& cViols,
+                          std::vector<std::pair<double, double>>& witnesses,
+                          std::vector<StyleEdit>& edits,
+                          double fidelityWeight = 0.05);
+
 }  // namespace bro::bronze_host::verify_layout_detail
