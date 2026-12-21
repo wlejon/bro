@@ -113,4 +113,33 @@ if (!scene) {
     // (A leg's spring carries its share at its own length: none stretched past it, none given more than 3 cm.)
     assert(m2.legStretch.every((s) => s < 0.002 && s > -0.03), `motor: no leg stretched, none given far under it (${m2.legStretch.map((s) => (s * 100).toFixed(1)).join('/')} cm)`);
     assert(m2.rightingMean >= 0 && m2.rightingMean < 0.05 * 60 * 9.81 * 0.8, `motor: righting it standing takes little (${m2.rightingMean.toFixed(2)} N m)`);
+
+    // ── no legs (a snake, 1.2 m, 1 kg): it lies still, and asked to go, its bends run down it and its scales drive it on ──
+    {
+        const N = 16, SEG = 0.075, R = 0.02, ROOT = 3, at = (i) => [0, R, 20 + (ROOT - i) * SEG];
+        const sb = [[`s${ROOT}`, at(ROOT), -1]];
+        for (let i = ROOT - 1; i >= 0; i--) sb.push([`s${i}`, at(i), sb.length - 1]);
+        for (let i = ROOT + 1; i < N; i++) sb.push([`s${i}`, at(i), i === ROOT + 1 ? 0 : sb.length - 1]);
+        const of = (i) => sb.findIndex(([n]) => n === `s${i}`);
+        const sparts = [];
+        for (let i = 0; i < N; i++) sparts.push({ bone: of(i), a: at(i), b: at(i + 1), ra: R, rb: R });
+        const SB = sb.length, sinv = new Float32Array(16 * SB);
+        sb.forEach(([, p], i) => { for (const d of [0, 5, 10, 15]) sinv[16 * i + d] = 1; for (const j of [0, 1, 2]) sinv[16 * i + 12 + j] = -p[j]; });
+        const sskin = new SkinData({ boneWeights: Float32Array.of(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0), boneIndices: new Uint32Array(12), inverseBindMatrices: sinv, boneCount: SB });
+        const s = scene.createCreature({ name: 'snake', mesh, skin: sskin, bones: sb, legs: [], at: [20, 0], yaw: 0, step: 'manual' });
+        s.makeBody(w, { parts: sparts, mass: 1, motor: true });
+        const runS = (secs) => { for (let k = 0; k * DT < secs; k++) { s.move(DT); w.step(DT, 8); s.follow(); } };
+        const p0 = s.boneWorld(0);
+        runS(2);
+        const p1 = s.boneWorld(0);
+        assert(Math.hypot(p1[12] - p0[12], p1[14] - p0[14]) < 0.01 && p1[13] < 0.03, `no legs: it lies still (moved ${(Math.hypot(p1[12] - p0[12], p1[14] - p0[14]) * 100).toFixed(1)} cm, ${p1[13].toFixed(3)} m up)`);
+        s.going = 0.3;
+        let high = 0;
+        for (let k = 0; k * DT < 8; k++) { s.move(DT); w.step(DT, 8); s.follow(); for (let b = 0; b < SB; b++) high = Math.max(high, s.boneWorld(b)[13]); }
+        const p2 = s.boneWorld(0);
+        // (Its way: 1.5 m in 8 s, 0.18 m/s of 0.3 once under way, its wave slipping back over the ground.)
+        assert(p2[14] - p1[14] > 1.0, `no legs: it goes on (${(p2[14] - p1[14]).toFixed(2)} m in 8 s)`);
+        assert(Math.abs(p2[12] - p1[12]) < 0.3, `no legs: it keeps to its way (${(p2[12] - p1[12]).toFixed(2)} m across)`);
+        assert(high < 0.05, `no legs: it stays on the ground (highest ${high.toFixed(3)} m)`);
+    }
 }

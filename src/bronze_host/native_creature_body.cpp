@@ -75,6 +75,9 @@ Value creatureMakeBody(Value self, std::span<const Value> a) {
             o.steadyHead = std::clamp(static_cast<float>(numberOr(m, "steadyHead", o.steadyHead)), 0.0f, 1.0f);
             o.hand = std::max(0.0f, static_cast<float>(numberOr(m, "hand", o.hand)));
             o.pace = std::max(0.0f, static_cast<float>(numberOr(m, "pace", o.pace)));
+            o.wave = std::max(0.0f, static_cast<float>(numberOr(m, "wave", o.wave)));
+            o.waves = std::max(0.1f, static_cast<float>(numberOr(m, "waves", o.waves)));
+            o.scales = std::max(0.0f, static_cast<float>(numberOr(m, "scales", o.scales)));
         } else if (ev::isBool(m)) {
             o.motor = ev::toBool(m);
         }

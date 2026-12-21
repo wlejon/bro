@@ -425,6 +425,18 @@ class Creature {
    * deer 0.94 of 0.9, all of 8 standing; a horse asked 1.1 and a fox do not
    * take it (2 of 8 horses stand; of 24 foxes at 0.5 on the flat, 7).
    *
+   * With no legs (`legs: []`, a snake: a chain of bones along it, its front
+   * the most forward), it lies on the ground along its length, which holds it
+   * up, and its size for its gains is its length. Its motor's Wave bends it
+   * from side to side at each joint (`wave` radians each way, its front a third
+   * as far), `waves` waves along it at once, running tailward as quickly as
+   * its speed asks of a wave that slips back 0.4 of its speed; its Scales grip
+   * each part of it on the ground across it, at most `scales` times that
+   * part's weight, while it slides along it on its friction, so the bends drive
+   * it on. Its head is held toward its rig's heading, so it turns as its rig
+   * turns. A 1 kg snake 1.2 m long lies still stopped, and asked 0.3 m/s goes
+   * 1.5 m in 8 s (0.18 m/s once under way), on its line and on the ground.
+   *
    * Each step, for every creature in the world: `move(dt)`, then the world's
    * step (8 substeps), then `follow()`. Its bodies are on `layers` and touch
    * `mask` (2 and 1: not each other, nor other creatures'). Bones in `ride` (and
@@ -436,10 +448,11 @@ class Creature {
    *          ride?: Array<string|number>, motor?: boolean|{legStiffness?: number, legDamping?: number, pad?: number,
    *          swingHz?: number, swingMost?: number, follow?: number, stance?: number, runStiffness?: number,
    *          runSwingMost?: number, righting?: number, stanceHip?: number, steadyHead?: number,
-   *          hand?: number, pace?: number}}} opts  defaults: mass 6 kg,
+   *          hand?: number, pace?: number, wave?: number, waves?: number, scales?: number}}} opts  defaults: mass 6 kg,
    *          stiffness 12 (9.8 with motor), hold 240 Hz, assist 0.3, stepGain 1 (0.82 with motor), friction 1; motor off (its options:
    *          legStiffness 40, legDamping 0.4, pad 2.82, swingHz 57, swingMost 3.26, follow 0.985, stance 0.141,
-   *          runStiffness 8, runSwingMost 5.5, righting 0.54, stanceHip 0.42, steadyHead 0.6, hand 0, pace 0)
+   *          runStiffness 8, runSwingMost 5.5, righting 0.54, stanceHip 0.42, steadyHead 0.6, hand 0, pace 0,
+   *          wave 0.5, waves 1.5, scales 3)
    * @returns {Creature}
    *
    * @example

@@ -150,6 +150,18 @@ CreatureBody::CreatureBody(CreatureRig& rig, dynamics::World& world, const std::
         mass_[b] = std::max(0.02f, static_cast<float>(1000.0 * vol[b]));
         counted += mass_[b];
     }
+    // (Built never in the ground: a body of it out of its legs that would begin under where its rig stands lifts it all.
+    // Its rig sinks it by its feet's give, and a snake of 2 cm lying 1.2 cm deep was thrown half a metre at once.)
+    {
+        float under = 0.0f;
+        for (int b = 0; b < n; ++b) {
+            if (rides[b] || inLeg[b]) continue;
+            const Quat t = qmul(tg0_[b], restRot[b]);
+            const Vec3 c = at0_[b] + qrotate(tg0_[b], restMid[b] - def.bones[b].rest), ax = qrotate(t, kUp);
+            under = std::max(under, rig.y() + def.sink - (c.y - half_[b] * std::fabs(ax.y) - radius_[b]));
+        }
+        if (under > 0.0f) for (int b = 0; b < n; ++b) at0_[b].y += under;
+    }
     // (Its parts overlap, so their volumes overcount it: its weight is what it is told, spread as they spread it.)
     for (int b = 0; b < n; ++b) {
         if (rides[b]) continue;
@@ -223,6 +235,23 @@ CreatureBody::CreatureBody(CreatureRig& rig, dynamics::World& world, const std::
         jointMost_ = opts_.motor ? 22.1f * total_ * kGravity * h0_ : 400.0f;
         rate_ = opts_.motor ? std::sqrt(kFittedHeight / h0_) : 1.0f;
         sized_ = opts_.motor ? h0_ / kFittedHeight : 1.0f;
+        // Legless: its chain, front (its rest's most forward bone) to back.
+        groundY_ = rig.y() + def.sink;
+        if (def.legs.empty()) {
+            float front = -1e9f, back = 1e9f;
+            for (int b = 0; b < n; ++b) { front = std::max(front, def.bones[b].rest.z); back = std::min(back, def.bones[b].rest.z); }
+            chainLong_ = std::max(0.01f, front - back);
+            chainAt_.assign(n, 0.0f);
+            for (int b = 0; b < n; ++b) chainAt_[b] = (front - def.bones[b].rest.z) / chainLong_;
+            // (Its size, for its gains, is its length, not how high it lies: by that, a snake 1.2 m long and 4 cm thick
+            // was a fox a sixth as big, its joints too soft to bend it; it wriggled in place.)
+            h0_ = chainLong_;
+            if (opts_.motor) {
+                jointMost_ = 22.1f * total_ * kGravity * h0_;
+                rate_ = std::sqrt(kFittedHeight / h0_);
+                sized_ = h0_ / kFittedHeight;
+            }
+        }
         // How hard it is to turn, about its centre of mass as it stands, in its trunk bone's frame: each capsule's own (as a
         // rod as thick as it is) and its mass where it is.
         const Quat into = qinverse(tg0_[trunkBone_]);
@@ -404,6 +433,16 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     // gave differed by more than what was asked. Walking only: trotting so at 1 m/s, of 24 foxes 2 stayed up, held as
     // hard 12; it goes back to as hard as its gait goes from walk to trot.)
     const float hipHeld = opts_.stanceHip + (1.0f - opts_.stanceHip) * std::clamp(rig.gaitLevel(), 0.0f, 1.0f);
+    // Wave (legless, its rhythm): its bends run tailward, a wave as long as its length over `waves`, as many a second as
+    // its speed asks of a wave that slips back a little (it goes 0.6 of its wave's speed); eased in and out over 0.5 s.
+    const bool chain = opts_.motor && !chainAt_.empty() && opts_.wave > 0.0f;
+    if (chain) {
+        const float sp = std::max(0.0f, rig.speed());
+        const float hz = sp * opts_.waves / (0.6f * chainLong_);
+        wavePhase_ = std::fmod(wavePhase_ + 6.2831853f * hz * dt, 6.2831853f);
+        const float to = opts_.wave * std::min(1.0f, sp / (0.05f * chainLong_ + 1e-4f));
+        waveNow_ += std::clamp(to - waveNow_, -2.0f * opts_.wave * dt, 2.0f * opts_.wave * dt);
+    }
     for (const Joint& j : joints_) {
         float hz = j.hertz;
         if (opts_.motor && hipHeld != 1.0f)
@@ -430,6 +469,12 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
                                           rel.z + (w.z - rel.z) * hw, rel.w + (w.w - rel.w) * hw});
             }
         }
+        // (Each bend about its own up; its front bends a third as far, its head held on its way.)
+        if (chain) {
+            const float s = chainAt_[j.b], ang = waveNow_ * (0.33f + 0.67f * std::min(1.0f, s / 0.3f)) *
+                std::sin(wavePhase_ - 6.2831853f * opts_.waves * s);
+            rel = bromath::qnorm(qmul(rel, bromath::qaxisAngle(kUp, ang)));
+        }
         const Quat rel0 = qmul(qinverse(tg0_[j.a]), tg0_[j.b]);
         const Quat ca = qmul(qinverse(tg0_[j.a]), rot0_[j.a]);
         const Quat d = bromath::qnorm(qmul(qmul(qinverse(ca), qmul(rel, qinverse(rel0))), ca));
@@ -440,6 +485,31 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
         } else {
             const float r[4] = {d.x, d.y, d.z, d.w};
             world.setJointRotation(j.id, r, hz, 1.0f, jointMost_, true);
+        }
+    }
+
+    // Scales (legless): each part of it on the ground is gripped across it, up to `scales` of its weight, and slides along
+    // it (on its friction): so its bends, pushing back across, drive it on. (Gripped all ways alike, it wriggled in place.)
+    if (chain && opts_.scales > 0.0f) {
+        for (int b = 0; b < bones_; ++b) {
+            if (body_[b] == dynamics::kWorld) continue;
+            const Vec3 ax = qrotate(qs[b], kUp);
+            const float low = centres[b].y - half_[b] * std::fabs(ax.y) - radius_[b];
+            if (low > groundY_ + 0.005f) continue;
+            Vec3 along{ax.x, 0.0f, ax.z};
+            const float al = vlen(along);
+            if (al < 0.3f) continue;
+            along = along * (1.0f / al);
+            float lin[3], ang[3];
+            world.velocity(body_[b], lin, ang);
+            const Vec3 v{lin[0], 0.0f, lin[2]}, across = v - along * vdot(v, along);
+            const float most = opts_.scales * mass_[b] * kGravity, c = most / 0.05f;
+            Vec3 f = across * -c;
+            if (vlen(f) > most) f = f * (most / vlen(f));
+            float ff[3], at[3];
+            put(ff, f);
+            put(at, centres[b]);
+            world.applyForce(body_[b], ff, at);
         }
     }
 
@@ -625,7 +695,10 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     for (size_t s = 0; s < pushes.size(); ++s) { askF_ = askF_ + pushes[s]; askM_ = askM_ + vcross(contact[s] - com, pushes[s]); }
 
     // Each joint carries its load: what hangs below it pulls down; what of the ground's push comes up through it holds it.
+    // (Legless, it lies on the ground along it all and that holds it up: carried as if it hung from its root, its chain
+    // levered itself off the ground and was thrown half a metre.)
     for (const Joint& j : joints_) {
+        if (foot_.empty()) break;
         const Quat aTurn = qmul(qs[j.a], qinverse(rot0_[j.a]));
         const Vec3 pj = centres[j.a] + qrotate(aTurn, at0_[j.b] - centre0_[j.a]);
         Vec3 tau{0, 0, 0};

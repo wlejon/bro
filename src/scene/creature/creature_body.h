@@ -68,6 +68,11 @@ struct BodyOptions {
     float steadyHead = 0.6f;     // walking, its neck and head held this much of the way in the world as its rig has them
     float hand = 0.0f;            // an upright hand, as `assist`: a measure only, of how far its blocks fall short
     float pace = 0.0f;            // its rig asked for its shortfall in pace, summed at this much of it a second (0: none; ~0.5)
+    // A creature with no legs goes by its chain (a snake): a wave of side-to-side bends down it, tailward, as quick as
+    // its speed asks, and the scales of its belly gripping across it and sliding along it.
+    float wave = 0.5f;            // its bends' amplitude, radians each way at each joint
+    float waves = 1.5f;           // how many waves along it at once
+    float scales = 3.0f;          // its belly's grip across it, of each part's weight (its friction along it is `friction`)
 };
 
 class CreatureBody {
@@ -167,6 +172,10 @@ private:
     float pushMost_ = 0.0f;
     int stumbles_ = 0;
     float paceV_ = 0.0f, paceI_ = 0.0f;   // its pace along its heading (over 1 s), and what more its rig is asked (m/s)
+    // Legless, its chain: per bone how far back along it (0 its front, 1 its back), its length (m), its wave's phase
+    // (rad) and amplitude now (radians), and the ground's height where it was made.
+    std::vector<float> chainAt_;
+    float chainLong_ = 0.0f, wavePhase_ = 0.0f, waveNow_ = 0.0f, groundY_ = 0.0f;
     float lastDt_ = 0.0f;
     // Per leg, its foot on the ground as its contacts have it, the seconds since they last pressed, and how it went down
     // (m/s, up) before the last step: its footfalls.
