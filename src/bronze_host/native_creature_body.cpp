@@ -52,7 +52,6 @@ Value creatureMakeBody(Value self, std::span<const Value> a) {
     o.mass = numberOr(opts, "mass", o.mass);
     o.hold = numberOr(opts, "hold", o.hold);
     o.assist = numberOr(opts, "assist", o.assist);
-    o.stepGain = numberOr(opts, "stepGain", o.stepGain);
     o.friction = numberOr(opts, "friction", o.friction);
     o.layers = static_cast<std::uint32_t>(numberOr(opts, "layers", static_cast<float>(o.layers)));
     o.mask = static_cast<std::uint32_t>(numberOr(opts, "mask", static_cast<float>(o.mask)));
@@ -71,13 +70,15 @@ Value creatureMakeBody(Value self, std::span<const Value> a) {
             o.stance = std::max(0.0f, static_cast<float>(numberOr(m, "stance", o.stance)));
             o.runStiffness = std::max(0.0f, static_cast<float>(numberOr(m, "runStiffness", o.runStiffness)));
             o.runSwingMost = std::max(0.0f, static_cast<float>(numberOr(m, "runSwingMost", o.runSwingMost)));
-            o.stanceHip = std::clamp(static_cast<float>(numberOr(m, "stanceHip", o.stanceHip)), 0.0f, 1.0f);
+            o.righting = std::max(0.0f, static_cast<float>(numberOr(m, "righting", o.righting)));
+            o.stanceHip =std::clamp(static_cast<float>(numberOr(m, "stanceHip", o.stanceHip)), 0.0f, 1.0f);
             o.hand = std::max(0.0f, static_cast<float>(numberOr(m, "hand", o.hand)));
         } else if (ev::isBool(m)) {
             o.motor = ev::toBool(m);
         }
     }
     o.stiffness = numberOr(opts, "stiffness", o.motor ? cr::BodyOptions::kMotorStiffness : o.stiffness);
+    o.stepGain = numberOr(opts, "stepGain", o.motor ? cr::BodyOptions::kMotorStepGain : o.stepGain);
     // (Riders: bone names or indices.)
     const Rooted ride(ev::getProperty(opts, "ride"));
     if (ev::isObject(ride)) {

@@ -459,7 +459,9 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
         lastQ_ = qNow;
     }
     // (In its trunk's own axes, each as hard to turn as it is.)
-    const Vec3 want = qrotate(qinverse(qNow), errAxis * 80.0f - spin * 14.0f);
+    // (With its motor, `righting` times as quick: asked through the feet, hard righting threw it about.)
+    const float rs = opts_.motor ? opts_.righting : 1.0f;
+    const Vec3 want = qrotate(qinverse(qNow), errAxis * (80.0f * rs * rs) - spin * (14.0f * rs));
     const Vec3 M = qrotate(qNow, Vec3{inertia_[0][0] * want.x, inertia_[1][1] * want.y, inertia_[2][2] * want.z});
 
     // Its feet down, as its rig has them.
@@ -604,9 +606,9 @@ void CreatureBody::follow(CreatureRig& rig, dynamics::World& world) {
     // walked 10 s with no hand. Followed at once, it stopped catching itself. Walking slowly it lets its sway run longer.)
     // (Its motor's defaults were fitted together: candidates walking foxes with no hand at 0.3-0.6 m/s over rough land
     // (rising 12%, 5% across, bumps of 3 cm), turning 0.3 rad/s, straight on the flat, and trotting, kept by how long
-    // they stayed up; with its joints' stiffness and its standing hips'. Of 24 walking 30 s: on the flat 18-24 from 0.2
-    // to 0.7 m/s; turning at 0.3 m/s, 22; over the land, 14 at 0.5 m/s, 18 at 0.3; stopping and starting every 4 s,
-    // 24. The fit stood its feet wide, an eighth of its height further out each side: at a fiftieth, over the land at
+    // they stayed up; with its joints' stiffness, its standing hips' and its righting. Of 24 walking 30 s: on the flat
+    // 18-24 from 0.2 to 0.7 m/s; turning at 0.3 m/s, 24; over the land, 18 at 0.5 m/s, 23 at 0.3; stopping and starting
+    // every 4 s, 24. The fit stood its feet wide, an eighth of its height further out each side: at a fiftieth, over the land at
     // 0.3, 1 of 24.)
     const float fr = rig.speed() * rig.speed() / (kGravity * h0_);
     const float acrossRate = opts_.motor ? std::min(0.5f, opts_.follow * fr) : std::min(1.0f, 0.5f * lastDt_);

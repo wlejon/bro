@@ -35,14 +35,16 @@ struct BodyOptions {
     float stiffness = 12.0f;      // N m a radian of a leg joint, per kg of body (the spine 6x, neck and tail 0.3x)
     // With its motor, its joints held less hard by default: they hold its shape, its feet's pushes stand it, and held
     // at 12 they fought those pushes. Stopped from a walk, of 24 foxes 7 stayed up, its weight still drifting across
-    // 15 cm/s on four feet and the ground pushing it on; at 6, 16. Fitted with the motor's own, 9.6 (at 6, over rough
+    // 15 cm/s on four feet and the ground pushing it on; at 6, 16. Fitted with the motor's own, 9.8 (at 6, over rough
     // land at 0.5 m/s 7-9 of 24 where 17-21).
-    static constexpr float kMotorStiffness = 9.6f;
+    static constexpr float kMotorStiffness = 9.8f;
     float hold = 240.0f;          // Hz its joints hold together at (dynamics JointDesc::holdHertz)
     // (0.3: a fox trotting over rough land, 12% up, 5% across and 3 cm bumps, asks ~3 N m on the mean with peaks past its
     // 0.2 cap of 3.9: at 0.2 all of 8 fell in 3 s, at 0.3 none in 20 s.)
     float assist = 0.3f;          // the hand that keeps its trunk upright, at most: of its weight times its height (0: none)
     float stepGain = 1.0f;        // how far past their aim its feet are set down, of where it would come to rest
+    // (With its motor, fitted with the rest: 0.82. Of 24 foxes walking 30 s on the flat at 0.7 m/s 22 stayed up, at 1 16.)
+    static constexpr float kMotorStepGain = 0.82f;
     float friction = 1.0f;
     std::uint32_t layers = 2;     // the layers its bodies are on (they do not touch each other)
     std::uint32_t mask = 1;       // and touch
@@ -51,16 +53,17 @@ struct BodyOptions {
     bool motor = false;
     // (Its defaults were fitted together, on foxes walking with no hand over rough land, turning, and straight on the
     // flat: see creature_body.cpp, follow().)
-    float legStiffness = 44.0f;   // a standing leg's spring, of its weight over its length (k L / (m g); running mammals ~10-20)
-    float legDamping = 0.27f;     // of critical, for its share of the weight
-    float pad = 2.81f;            // a paw's pad, each way fore and aft, of its thickness (0: its foot a point)
-    float swingHz = 89.0f;        // swing: how quickly a swinging foot is drawn to its aim in the world (0: its joints only)
-    float swingMost = 3.2f;       // swing: its pull at most this many times its leg's weight
-    float follow = 0.92f;         // its rig follows its body across this much of the way each step, by its pace (v^2/(g h))
-    float stance = 0.126f;        // its feet set this much further out to each side, of its height
+    float legStiffness = 40.0f;   // a standing leg's spring, of its weight over its length (k L / (m g); running mammals ~10-20)
+    float legDamping = 0.4f;      // of critical, for its share of the weight
+    float pad = 2.82f;            // a paw's pad, each way fore and aft, of its thickness (0: its foot a point)
+    float swingHz = 57.0f;        // swing: how quickly a swinging foot is drawn to its aim in the world (0: its joints only)
+    float swingMost = 3.26f;      // swing: its pull at most this many times its leg's weight
+    float follow = 0.985f;        // its rig follows its body across this much of the way each step, by its pace (v^2/(g h))
+    float stance = 0.141f;        // its feet set this much further out to each side, of its height
     float runStiffness = 8.0f;    // running (trot on), its legs' spring instead: springs it bounces on, not struts
     float runSwingMost = 5.5f;    // running, its swing's pull at most this many times its leg's weight
-    float stanceHip = 0.57f;      // walking, a standing leg's hip held this much as hard as its joints are (its pushes stand it)
+    float righting = 0.54f;       // how quickly its trunk is turned back through its feet, of 9 rad/s, damped 0.78
+    float stanceHip = 0.42f;    // walking, a standing leg's hip held this much as hard as its joints are (its pushes stand it)
     float hand = 0.0f;            // an upright hand, as `assist`: a measure only, of how far its blocks fall short
 };
 

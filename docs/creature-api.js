@@ -379,7 +379,8 @@ class Creature {
    * critical; running, from trot on, `runStiffness` instead: struts it vaults
    * over walking, springs it bounces on running); its feet's pushes are the nearest to the springs' that also draw
    * its weight back over its feet and turn its trunk back (its posture and its
-   * righting, through the ground only, so it can be knocked over). Its paws
+   * righting, through the ground only, so it can be knocked over; `righting`
+   * times 9 rad/s, damped 0.78: asked hard through its feet, it threw it about). Its paws
    * have pads, flat on the ground, `pad` of their thickness long each way fore
    * and aft. A swinging foot is drawn across the ground to where its rig sets it
    * down by its leg's own pull (`swingHz`; at most `swingMost` times its leg's
@@ -397,10 +398,9 @@ class Creature {
    * walking with no hand over rough land, turning and on the flat: a 6 kg fox
    * stands and takes 0.9 N s shoves sideways every 5 s; of 24 walking 30 s,
    * on flat ground 18 to 24 stay up from 0.2 to 0.7 m/s; turning 0.3 rad/s at
-   * 0.3 m/s, 22; over land rising 12% with 3 cm bumps, 14 at 0.5 m/s and 18 at
+   * 0.3 m/s, 24; over land rising 12% with 3 cm bumps, 18 at 0.5 m/s and 23 at
    * 0.3; stopping and starting off again every 4 s, 24. With a trot of its own
-   * (from 0.65 m/s, whole by 0.85, feet down 0.4 of its cycle): 13 at 1 m/s and
-   * 24 at 1.5; galloping (2.6), none; slowing from trot back to walk, a few.
+   * (from 0.65 m/s, whole by 0.85, feet down 0.4 of its cycle): 23 at 1 m/s; galloping (2.6), none; slowing from trot back to walk, a few.
    * When its feet lift and land is still its rig's gait.
    *
    * Each step, for every creature in the world: `move(dt)`, then the world's
@@ -413,10 +413,10 @@ class Creature {
    *          stepGain?: number, friction?: number, layers?: number, mask?: number,
    *          ride?: Array<string|number>, motor?: boolean|{legStiffness?: number, legDamping?: number, pad?: number,
    *          swingHz?: number, swingMost?: number, follow?: number, stance?: number, runStiffness?: number,
-   *          runSwingMost?: number, stanceHip?: number, hand?: number}}} opts  defaults: mass 6 kg, stiffness 12 (9.6
-   *          with motor), hold 240 Hz, assist 0.3, stepGain 1, friction 1; motor off (its options: legStiffness 44,
-   *          legDamping 0.27, pad 2.81, swingHz 89, swingMost 3.2, follow 0.92, stance 0.126, runStiffness 8,
-   *          runSwingMost 5.5, stanceHip 0.57, hand 0)
+   *          runSwingMost?: number, righting?: number, stanceHip?: number, hand?: number}}} opts  defaults: mass 6 kg,
+   *          stiffness 12 (9.8 with motor), hold 240 Hz, assist 0.3, stepGain 1 (0.82 with motor), friction 1; motor off (its options:
+   *          legStiffness 40, legDamping 0.4, pad 2.82, swingHz 57, swingMost 3.26, follow 0.985, stance 0.141,
+   *          runStiffness 8, runSwingMost 5.5, righting 0.54, stanceHip 0.42, hand 0)
    * @returns {Creature}
    *
    * @example
