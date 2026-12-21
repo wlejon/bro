@@ -7,9 +7,8 @@
 
 const T = bro.tensor;
 T.init();
-const initDev = T.defaultDevice();
-const dev = (initDev && initDev.indexOf('vulkan') === 0) ? 'vulkan' : 'cpu';
-T.setDefaultDevice(dev);
+// Runs on the default backend (Metal, Vulkan, CUDA or CPU).
+const dev = String(T.defaultDevice()).toLowerCase();
 
 function buildTestScene() {
     const cv = document.createElement('canvas');
@@ -60,7 +59,7 @@ function checkSceneGradFd(name, setupAndBind, getSetter, initVec, opts = {}, tol
     tape.backward();
     const g = Array.from(tape.gradOf(paramT).download());
 
-    let maxRel = 0;
+    const fd = [];
     for (let i = 0; i < initVec.length; ++i) {
         const up = initVec.slice(); up[i] += eps;
         const um = initVec.slice(); um[i] -= eps;
@@ -70,10 +69,15 @@ function checkSceneGradFd(name, setupAndBind, getSetter, initVec, opts = {}, tol
         const cM = buildTestScene(); getSetter(cM, um);
         const tM = T.createTape(); tM.begin();
         const lM = tM.sumLoss(tM.mul(tM.renderScene(cM.sc, rOpts), wMask));
-        const fd = (lP - lM) / (2 * eps);
-        const rel = Math.abs(g[i] - fd) / (1 + Math.max(Math.abs(g[i]), Math.abs(fd)));
+        fd.push((lP - lM) / (2 * eps));
+    }
+    // Error relative to the gradient's largest entry.
+    const scale = Math.max(1e-6, ...fd.map(Math.abs), ...g.map(Math.abs));
+    let maxRel = 0;
+    for (let i = 0; i < initVec.length; ++i) {
+        const rel = Math.abs(g[i] - fd[i]) / scale;
         if (rel > maxRel) maxRel = rel;
-        assert(rel <= tol, `${name}[${i}] grad=${g[i].toFixed(5)} fd=${fd.toFixed(5)} rel=${rel.toFixed(4)}`);
+        assert(rel <= tol, `${name}[${i}] grad=${g[i].toFixed(5)} fd=${fd[i].toFixed(5)} rel=${rel.toFixed(4)} (scale ${scale.toExponential(2)})`);
     }
     console.log(`  [PASS] ${name} (${dev}): maxRelErr=${maxRel.toExponential(2)}`);
 }

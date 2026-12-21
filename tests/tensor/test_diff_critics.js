@@ -9,9 +9,8 @@
 
 const T = bro.tensor;
 T.init();
-const initDev = T.defaultDevice();
-const dev = (initDev && initDev.indexOf('vulkan') === 0) ? 'vulkan' : 'cpu';
-T.setDefaultDevice(dev);
+// Runs on the default backend (Metal, Vulkan, CUDA or CPU).
+const dev = String(T.defaultDevice()).toLowerCase();
 
 function makeT(arr, rows, cols) {
     const t = T.createTensor(rows, cols);
@@ -27,18 +26,24 @@ function checkGradFd(name, initArr, rows, cols, buildLoss, tol = 2e-2, eps = 1e-
     tape.backward();
     const g = Array.from(tape.gradOf(p).download());
 
-    let maxRel = 0;
-    for (let i = 0; i < Math.min(initArr.length, 24); ++i) {
+    const n = Math.min(initArr.length, 24);
+    const fd = [];
+    for (let i = 0; i < n; ++i) {
         const up = initArr.slice(); up[i] += eps;
         const um = initArr.slice(); um[i] -= eps;
         const tp = T.createTape(); tp.begin();
         const lp = buildLoss(tp, makeT(up, rows, cols));
         const tm = T.createTape(); tm.begin();
         const lm = buildLoss(tm, makeT(um, rows, cols));
-        const fd = (lp - lm) / (2 * eps);
-        const rel = Math.abs(g[i] - fd) / (1 + Math.max(Math.abs(g[i]), Math.abs(fd)));
+        fd.push((lp - lm) / (2 * eps));
+    }
+    // Error relative to the gradient's largest checked entry.
+    const scale = Math.max(1e-6, ...fd.map(Math.abs), ...g.slice(0, n).map(Math.abs));
+    let maxRel = 0;
+    for (let i = 0; i < n; ++i) {
+        const rel = Math.abs(g[i] - fd[i]) / scale;
         if (rel > maxRel) maxRel = rel;
-        assert(rel <= tol, `${name}[${i}] grad=${g[i].toFixed(5)} fd=${fd.toFixed(5)} rel=${rel.toFixed(4)}`);
+        assert(rel <= tol, `${name}[${i}] grad=${g[i].toFixed(5)} fd=${fd[i].toFixed(5)} rel=${rel.toFixed(4)} (scale ${scale.toExponential(2)})`);
     }
     console.log(`  [PASS] ${name} (${dev}): maxRelErr=${maxRel.toExponential(2)}`);
 }

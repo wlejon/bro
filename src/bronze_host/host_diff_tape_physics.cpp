@@ -1,5 +1,6 @@
-// GPU-resident Differentiable XPBD Soft/Cloth/Particle + Smooth SDF-Contact Physics
-// Solver (`DiffTape.physicsRollout`) with O(sqrt(T)) GPU Strided/Revolve Checkpointing.
+// Differentiable XPBD particle solver with smooth SDF contact (`DiffTape.physicsRollout`).
+// The reverse pass keeps a checkpoint every ~sqrt(T) substeps and replays each segment
+// forward from its checkpoint, so memory grows as O(sqrt(T)).
 #include "bronze_host/host_diff_tape_internal.h"
 #include "bronze_host/host_diff_tape_physics_kernels.h"
 

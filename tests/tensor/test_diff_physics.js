@@ -6,9 +6,8 @@
 
 const T = bro.tensor;
 T.init();
-const initDev = T.defaultDevice();
-const dev = (initDev && initDev.indexOf('vulkan') === 0) ? 'vulkan' : 'cpu';
-T.setDefaultDevice(dev);
+// Runs on the default backend (Metal, Vulkan, CUDA or CPU).
+const dev = String(T.defaultDevice()).toLowerCase();
 
 function makeT(arr, rows, cols) {
     const t = T.createTensor(rows, cols);
@@ -16,7 +15,8 @@ function makeT(arr, rows, cols) {
     return t;
 }
 
-function checkGradFd(name, initArr, rows, cols, activeMask, buildLoss, tol = 2e-2, eps = 1e-3) {
+// eps 1e-2: smaller central differences of the float32 rollout are dominated by rounding.
+function checkGradFd(name, initArr, rows, cols, activeMask, buildLoss, tol = 2e-2, eps = 1e-2) {
     const tape = T.createTape();
     const p = tape.param(makeT(initArr, rows, cols));
     tape.begin();
@@ -24,19 +24,28 @@ function checkGradFd(name, initArr, rows, cols, activeMask, buildLoss, tol = 2e-
     tape.backward();
     const g = Array.from(tape.gradOf(p).download());
 
-    let maxRel = 0;
+    const fd = [];
     for (let i = 0; i < initArr.length; ++i) {
-        if (activeMask && !activeMask[i]) continue;
+        if (activeMask && !activeMask[i]) { fd.push(null); continue; }
         const up = initArr.slice(); up[i] += eps;
         const um = initArr.slice(); um[i] -= eps;
         const tp = T.createTape(); tp.begin();
         const lp = buildLoss(tp, makeT(up, rows, cols));
         const tm = T.createTape(); tm.begin();
         const lm = buildLoss(tm, makeT(um, rows, cols));
-        const fd = (lp - lm) / (2 * eps);
-        const rel = Math.abs(g[i] - fd) / (1 + Math.max(Math.abs(g[i]), Math.abs(fd)));
+        fd.push((lp - lm) / (2 * eps));
+    }
+    // Error relative to the gradient's largest checked entry.
+    let scale = 1e-6;
+    for (let i = 0; i < fd.length; ++i) {
+        if (fd[i] !== null) scale = Math.max(scale, Math.abs(fd[i]), Math.abs(g[i]));
+    }
+    let maxRel = 0;
+    for (let i = 0; i < fd.length; ++i) {
+        if (fd[i] === null) continue;
+        const rel = Math.abs(g[i] - fd[i]) / scale;
         if (rel > maxRel) maxRel = rel;
-        assert(rel <= tol, `${name}[${i}] grad=${g[i].toFixed(5)} fd=${fd.toFixed(5)} rel=${rel.toFixed(4)}`);
+        assert(rel <= tol, `${name}[${i}] grad=${g[i].toFixed(5)} fd=${fd[i].toFixed(5)} rel=${rel.toFixed(4)} (scale ${scale.toExponential(2)})`);
     }
     console.log(`  [PASS] ${name} (${dev}): maxRelErr=${maxRel.toExponential(2)}`);
 }
@@ -69,7 +78,7 @@ checkGradFd('physicsRollout.forces', forces0, 2, 3, null, (tape, f) => {
 checkGradFd('physicsRollout.constraints', cons0, 1, 4, [false, false, true, true], (tape, c) => {
     const out = tape.physicsRollout(makeT(pos0, 2, 3), makeT(vel0, 2, 3), makeT(invMass, 2, 1), makeT(forces0, 2, 3), c, makeT(obs0, 1, 4), opts);
     return tape.sumLoss(tape.add(tape.mul(out.pos, wPos), tape.mul(out.vel, wVel)));
-});
+}, 2e-2, 2e-3); // compliance is 0.02: a wider step would swing it by half
 
 checkGradFd('physicsRollout.obstacles', obs0, 1, 4, null, (tape, o) => {
     const out = tape.physicsRollout(makeT(pos0, 2, 3), makeT(vel0, 2, 3), makeT(invMass, 2, 1), makeT(forces0, 2, 3), makeT(cons0, 1, 4), o, opts);
@@ -99,7 +108,7 @@ checkGradFd('physicsRollout.obstacles', obs0, 1, 4, null, (tape, o) => {
     console.log(`  [PASS] 25-step inverse XPBD+contact control (${dev}): loss ${l0.toFixed(4)} -> ${lEnd.toFixed(6)}`);
 }
 
-// 3. Long 120-substep GPU strided/Revolve checkpointed 6-node elastic chain grad check!
+// 3. A 120-substep rollout of a 6-node elastic chain, checkpointed every ~sqrt(T) substeps.
 {
     const N = 6;
     const pArr = [], vArr = [], imArr = [], fArr = [], cArr = [];
@@ -116,7 +125,7 @@ checkGradFd('physicsRollout.obstacles', obs0, 1, 4, null, (tape, o) => {
         const out = tape.physicsRollout(makeT(pArr, N, 3), makeT(vArr, N, 3), makeT(imArr, N, 1), f, makeT(cArr, N - 1, 4), null, longOpts);
         assert(out.checkpoints <= 15, `expected O(sqrt(120)) checkpoints, got ${out.checkpoints}`);
         return tape.sumLoss(tape.mul(out.pos, wP));
-    }, 4e-2, 2e-3);
+    }, 3e-2);
 }
 
 console.log('test_diff_physics OK');

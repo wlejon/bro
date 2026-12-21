@@ -10,9 +10,8 @@
 
 const T = bro.tensor;
 T.init();
-const initDev = T.defaultDevice ? T.defaultDevice() : 'cpu';
-const dev = (initDev && initDev.indexOf('vulkan') === 0) ? 'vulkan' : 'cpu';
-T.setDefaultDevice(dev);
+// Runs on the default backend (Metal, Vulkan, CUDA or CPU).
+const dev = String(T.defaultDevice()).toLowerCase();
 
 function makeT(arr, rows, cols) {
     const t = T.createTensor(rows, cols);
@@ -28,21 +27,30 @@ function checkGradFd(name, initArr, rows, cols, mask, buildLoss, tol = 2e-2, eps
     tape.backward();
     const g = Array.from(tape.gradOf(p).download());
 
-    let maxRel = 0;
+    const fd = [];
     for (let i = 0; i < initArr.length; ++i) {
-        if (mask && !mask[i]) continue;
+        if (mask && !mask[i]) { fd.push(null); continue; }
         const up = initArr.slice(); up[i] += eps;
         const um = initArr.slice(); um[i] -= eps;
         const tp = T.createTape(); tp.begin();
         const lp = buildLoss(tp, makeT(up, rows, cols));
         const tm = T.createTape(); tm.begin();
         const lm = buildLoss(tm, makeT(um, rows, cols));
-        const fd = (lp - lm) / (2 * eps);
-        const rel = Math.abs(g[i] - fd) / (1 + Math.max(Math.abs(g[i]), Math.abs(fd)));
-        if (rel > maxRel) maxRel = rel;
-        assert(rel <= tol, `${name}[${i}] grad=${g[i].toFixed(5)} fd=${fd.toFixed(5)} rel=${rel.toFixed(4)}`);
+        fd.push((lp - lm) / (2 * eps));
     }
-    console.log(`  [PASS] ${name}: maxRelErr=${maxRel.toExponential(2)}`);
+    // Error relative to the gradient's largest checked entry.
+    let scale = 1e-6;
+    for (let i = 0; i < fd.length; ++i) {
+        if (fd[i] !== null) scale = Math.max(scale, Math.abs(fd[i]), Math.abs(g[i]));
+    }
+    let maxRel = 0;
+    for (let i = 0; i < fd.length; ++i) {
+        if (fd[i] === null) continue;
+        const rel = Math.abs(g[i] - fd[i]) / scale;
+        if (rel > maxRel) maxRel = rel;
+        assert(rel <= tol, `${name}[${i}] grad=${g[i].toFixed(5)} fd=${fd[i].toFixed(5)} rel=${rel.toFixed(4)} (scale ${scale.toExponential(2)})`);
+    }
+    console.log(`  [PASS] ${name} (${dev}): maxRelErr=${maxRel.toExponential(2)}`);
 }
 
 // 1. Differentiable 2D Vector Rasterizer (rounded rect + circle + quadratic Bezier stroke)

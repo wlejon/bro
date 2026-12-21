@@ -32,7 +32,7 @@ function checkGradVsFd(name, dev, paramArr, rows, cols, buildLoss, tol = 3e-2, e
     tape.backward();
     const g = Array.from(tape.gradOf(p).download());
 
-    let maxErr = 0;
+    const fd = [];
     for (let i = 0; i < paramArr.length; ++i) {
         const up = paramArr.slice(); up[i] += eps;
         const um = paramArr.slice(); um[i] -= eps;
@@ -44,17 +44,24 @@ function checkGradVsFd(name, dev, paramArr, rows, cols, buildLoss, tol = 3e-2, e
         const pm = makeT(um, rows, cols, dev);
         tm.begin();
         const lm = buildLoss(tm, pm);
-        const fd = (lp - lm) / (2 * eps);
-        const err = Math.abs(g[i] - fd);
-        if (err > maxErr) maxErr = err;
-        assert(approx(g[i], fd, tol), `${name}[${dev}] idx=${i}: grad=${g[i]} fd=${fd}`);
+        fd.push((lp - lm) / (2 * eps));
     }
-    console.log(`  [PASS] ${name} (${dev}): maxErr=${maxErr.toExponential(2)}`);
+    // Error relative to the gradient's largest entry.
+    const scale = Math.max(1e-6, ...fd.map(Math.abs), ...g.map(Math.abs));
+    let maxErr = 0;
+    for (let i = 0; i < paramArr.length; ++i) {
+        const rel = Math.abs(g[i] - fd[i]) / scale;
+        if (rel > maxErr) maxErr = rel;
+        assert(Number.isFinite(g[i]) && rel <= tol,
+               `${name}[${dev}] idx=${i}: grad=${g[i]} fd=${fd[i]} rel=${rel.toFixed(4)} (scale ${scale.toExponential(2)})`);
+    }
+    console.log(`  [PASS] ${name} (${dev}): maxRelErr=${maxErr.toExponential(2)}`);
 }
 
+// CPU always, and the default backend when it is a GPU (Metal, Vulkan, CUDA).
 const devices = ['cpu'];
-const initDev = T.defaultDevice();
-if (initDev && initDev.indexOf('vulkan') === 0) devices.push('vulkan');
+const initDev = String(T.defaultDevice()).toLowerCase();
+if (initDev !== 'cpu') devices.push(initDev);
 
 for (const dev of devices) {
     console.log(`=== DiffTape grad checks on ${dev} ===`);
@@ -289,9 +296,9 @@ for (const dev of devices) {
     }
 }
 
-// 13. End-to-end neural + dynamic-loop (100 iters) `.bk` simulator hybrid training on GPU!
+// 13. Neural + dynamic-loop (100 iterations) `.bk` simulator training, on the default backend.
 {
-    const dev = (initDev && initDev.indexOf('vulkan') === 0) ? 'vulkan' : 'cpu';
+    const dev = initDev;
     T.setDefaultDevice(dev);
     const mod = K.compile(`
         @knob const DAMP: f32 = 0.90;
