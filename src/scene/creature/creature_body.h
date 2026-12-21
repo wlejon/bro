@@ -7,11 +7,11 @@
 // held up and drawn on as the rig goes. What is seen is the body: after the world steps, the rig follows it across the
 // ground and the skin is posed from where the bodies are.
 //
-// Balance: a creature on four feet a hand apart cannot hold itself by the ground's push alone once two of them are up. Its
-// swinging feet are set down where its centre of mass, going as it goes, would come to rest (the rig's stepBias), and a
-// capped hand (`assist`, a share of its weight times its height) keeps its trunk upright (and, with what is left of it, on
-// its heading); what that hand gives is reported.
-// Its gains go by its own size (its centre of mass's height at rest), so a fox and a deer take the same options.
+// Balance: its motor blocks (creature_motor.h), with no hand holding it up: each standing leg a spring, its swinging feet
+// set down where its centre of mass, going as it goes, would come to rest (the rig's stepBias), its trunk righted and its
+// weight drawn over its feet through the feet that are down. With no legs, its chain's wave and its belly's scales.
+// Its gains go by its own size (its centre of mass's height at rest; with no legs, its length), so a fox and a deer take
+// the same options.
 //
 // Each step, for every creature in a world: drive(dt) (JS `move`), then the world's step, then follow(). Bodies of
 // creatures sharing a world step together.
@@ -32,26 +32,20 @@ class CreatureRig;
 
 struct BodyOptions {
     float mass = 6.0f;            // kg, all of it
-    float stiffness = 12.0f;      // N m a radian of a leg joint, per kg of body (the spine 6x, neck and tail 0.3x); with
-                                  // its motor, per kg of a creature 0.30 m high, as tall again as stiff again
-    // With its motor, its joints held less hard by default: they hold its shape, its feet's pushes stand it, and held
-    // at 12 they fought those pushes. Stopped from a walk, of 24 foxes 7 stayed up, its weight still drifting across
-    // 15 cm/s on four feet and the ground pushing it on; at 6, 16. Fitted with the motor's own, 9.8 (at 6, over rough
-    // land at 0.5 m/s 7-9 of 24 where 17-21).
-    static constexpr float kMotorStiffness = 9.8f;
+    // N m a radian of a leg joint, per kg of a creature 0.30 m high (the spine 6x, neck and tail 0.3x), as tall again as
+    // stiff again. (They hold its shape; its feet's pushes stand it. Held at 12 they fought those pushes: stopped from a
+    // walk, of 24 foxes 7 stayed up, its weight still drifting across 15 cm/s on four feet; at 6, 16. Fitted with the
+    // rest, 9.8: at 6, over rough land at 0.5 m/s 7-9 of 24 where 17-21.)
+    float stiffness = 9.8f;
     float hold = 240.0f;          // Hz its joints hold together at (dynamics JointDesc::holdHertz)
-    // (0.3: a fox trotting over rough land, 12% up, 5% across and 3 cm bumps, asks ~3 N m on the mean with peaks past its
-    // 0.2 cap of 3.9: at 0.2 all of 8 fell in 3 s, at 0.3 none in 20 s.)
-    float assist = 0.3f;          // the hand that keeps its trunk upright, at most: of its weight times its height (0: none)
-    float stepGain = 1.0f;        // how far past their aim its feet are set down, of where it would come to rest
-    // (With its motor, fitted with the rest: 0.82. Of 24 foxes walking 30 s on the flat at 0.7 m/s 22 stayed up, at 1 16.)
-    static constexpr float kMotorStepGain = 0.82f;
+    // How far past their aim its feet are set down, of where it would come to rest. (Fitted with the rest: of 24 foxes
+    // walking 30 s on the flat at 0.7 m/s 22 stayed up, at 1 16.)
+    float stepGain = 0.82f;
     float friction = 1.0f;
     std::uint32_t layers = 2;     // the layers its bodies are on (they do not touch each other)
     std::uint32_t mask = 1;       // and touch
     std::vector<int> ride;        // bones with no body of their own: carried by their parent's (an ear)
-    // Its motor blocks (creature_motor.h) in place of the balance above (no upright hand; assist is not used):
-    bool motor = false;
+    // Its motor blocks' options (creature_motor.h).
     // (Its defaults were fitted together, on foxes walking with no hand over rough land, turning, and straight on the
     // flat: see creature_body.cpp, follow().)
     float legStiffness = 40.0f;   // a standing leg's spring, of its weight over its length (k L / (m g); running mammals ~10-20)
@@ -66,7 +60,7 @@ struct BodyOptions {
     float righting = 0.54f;       // how quickly its trunk is turned back through its feet, of 9 rad/s, damped 0.78
     float stanceHip = 0.42f;      // walking, a standing leg's hip held this much as hard as its joints are (its pushes stand it)
     float steadyHead = 0.6f;     // walking, its neck and head held this much of the way in the world as its rig has them
-    float hand = 0.0f;            // an upright hand, as `assist`: a measure only, of how far its blocks fall short
+    float hand = 0.0f;            // an upright hand, of its weight times its height at most: a measure only, of how far its blocks fall short
     float pace = 0.0f;            // its rig asked for its shortfall in pace, summed at this much of it a second (0: none; ~0.5)
     // A creature with no legs goes by its chain (a snake): a wave of side-to-side bends down it, tailward, as quick as
     // its speed asks, and the scales of its belly gripping across it and sliding along it.
@@ -91,14 +85,14 @@ public:
     /// Per bone, its body in the world (dynamics::kWorld: it rides its parent's).
     const std::vector<std::uint32_t>& bodies() const { return body_; }
     float mass() const { return total_; }
-    /// m its centre of mass stands over its feet at rest: its size, which its gains are scaled by.
+    /// m its centre of mass stands over its feet at rest (with no legs, its length): its size, which its gains go by.
     float height() const { return h0_; }
-    /// N m the upright hand gave last step, and on the mean since it was made.
+    /// N m the upright hand (`hand`, a measure) gave last step, and on the mean since it was made.
     float assistNow() const { return assistNow_; }
     /// What its feet were asked for last step (force N, moment about its centre N m) and what the ground gave them.
     bromath::Vec3 askedForce() const { return askF_; }
     bromath::Vec3 askedMoment() const { return askM_; }
-    /// With its motor: it is down (its trunk over 1 rad from upright as its rig has it), and limp.
+    /// It is down (its trunk over 1 rad from upright as its rig has it), and limp.
     bool fallen() const { return fallen_; }
     bromath::Vec3 groundForce() const { return gotF_; }
     bromath::Vec3 groundMoment() const { return gotM_; }
@@ -109,13 +103,13 @@ public:
     float pushMost() const { return pushMost_; }
     /// How many times a swinging foot has pressed the ground before the middle of its swing was past (stumbles).
     int stumbles() const { return stumbles_; }
-    /// With its motor: m/s its body goes along its heading (over 1 s), and what more than it is told its rig is asked.
+    /// m/s its body goes along its heading (over 1 s), and what more than it is told its rig is asked.
     float pace() const { return paceV_; }
     float paceAdded() const { return paceI_; }
-    /// With its motor: per leg, its spring's force along it (N; 0 lifted) and how much longer than it wants it is (m).
+    /// Per leg, its spring's force along it (N; 0 lifted) and how much longer than it wants it is (m).
     const std::vector<float>& legForce() const { return legForce_; }
     const std::vector<float>& legStretch() const { return legStretch_; }
-    /// With its motor: N m its righting gave through its standing legs last step, and on the mean.
+    /// N m its righting gave through its standing legs last step, and on the mean.
     float rightingNow() const { return rightingNow_; }
     float rightingMean() const { return assistN_ ? rightingSum_ / static_cast<float>(assistN_) : 0.0f; }
 
@@ -155,7 +149,6 @@ private:
     std::vector<Joint> joints_;
     float total_ = 0.0f;
     float h0_ = 0.3f;     // m its centre of mass stands over the ground, at rest: its size
-    float cap_ = 0.0f;    // N m the upright hand gives at most (assist x weight x h0)
     float jointMost_ = 400.0f;  // N m its servos turn with at most
     float rate_ = 1.0f;         // its rates (1/s), of the fitted fox's: sqrt(fitted height / its height)
     float sized_ = 1.0f;        // its height over the fitted fox's
@@ -166,7 +159,7 @@ private:
     bromath::Quat lastQ_{0, 0, 0, 1};
     float assistNow_ = 0.0f, assistSum_ = 0.0f;
     bromath::Vec3 trunkErr_{0, 0, 0};
-    bool fallen_ = false;  // with its motor: down (its trunk over 1 rad off upright); its legs push nothing
+    bool fallen_ = false;  // down (its trunk over 1 rad off upright); its legs push nothing
     std::vector<bromath::Vec3> footV_, footWant_;   // per leg, its foot's velocity and where its rig had it last step
     bromath::Vec3 askF_{0, 0, 0}, askM_{0, 0, 0}, gotF_{0, 0, 0}, gotM_{0, 0, 0};
     float pushMost_ = 0.0f;

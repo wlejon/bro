@@ -92,17 +92,15 @@ if (!scene) {
     assert(m[14] > 2.5, `walks: it goes on (${m[14].toFixed(2)} m)`);
     assert(Math.abs(m[14] - (c.z + 0.3)) < 0.25, `walks: its body keeps with its rig (${m[14].toFixed(2)}, rig ${c.z.toFixed(2)})`);
     assert(m[13] > 0.8, `walks: it stays up (chest at ${m[13].toFixed(2)})`);
-    // (Its cap is 0.2 of its weight times the height its weight stands at, ~0.8 m: ~94 N m. It walks on under half of it.)
-    assert(c.body.assistMean < 0.1 * 60 * 9.81 * 0.8, `walks: on under half its cap of help to stay upright (${c.body.assistMean.toFixed(1)} N m)`);
+    assert(c.body.assist === 0 && c.body.assistMean === 0, `walks: no hand holds it up (${c.body.assistMean})`);
 
-    // ── its motor: standing on its legs' springs, held upright only through its feet (no hand) ──
+    // ── standing on its legs' springs, held upright only through its feet ──
     const d = scene.createCreature({ name: 'deer2', mesh, skin, bones, legs, at: [5, 0], yaw: 0, step: 'manual',
         gaits: [{ name: 'walk', speed: 0, duty: 0.66, phases: [0, 0.75, 0.5, 0.25], lift: 0.07, fold: 0.75, stride: [0.9, 0.15] }] });
-    d.makeBody(w, { parts, mass: 60, ride: ['tail'], motor: true });
+    d.makeBody(w, { parts, mass: 60, ride: ['tail'] });
     const dy0 = d.boneWorld(chest)[13];
     for (let k = 0; k * DT < 3; k++) { d.move(DT); w.step(DT, 8); d.follow(); }
     const m2 = d.body, dsag = dy0 - d.boneWorld(chest)[13], derr = Math.hypot(...m2.trunkError);
-    assert(m2.assist === 0 && m2.assistMean === 0, `motor: no hand holds it up (${m2.assistMean})`);
     assert(Math.abs(dsag) < 0.03, `motor: stands, its chest sagging ${(dsag * 100).toFixed(1)} cm`);
     assert(derr < 0.05, `motor: its trunk ${(derr * 57.3).toFixed(1)} degrees from its rig's`);
     // (They push past it, its servos holding back the rest: standing, a fox's push 1.5 times its weight, this deer's 1.1,
@@ -129,7 +127,7 @@ if (!scene) {
         sb.forEach(([, p], i) => { for (const d of [0, 5, 10, 15]) sinv[16 * i + d] = 1; for (const j of [0, 1, 2]) sinv[16 * i + 12 + j] = -p[j]; });
         const sskin = new SkinData({ boneWeights: Float32Array.of(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0), boneIndices: new Uint32Array(12), inverseBindMatrices: sinv, boneCount: SB });
         const s = scene.createCreature({ name: 'snake', mesh, skin: sskin, bones: sb, legs: [], at: [20, 0], yaw: 0, step: 'manual' });
-        s.makeBody(w, { parts: sparts, mass: 1, motor: true });
+        s.makeBody(w, { parts: sparts, mass: 1 });
         const runS = (secs) => { for (let k = 0; k * DT < secs; k++) { s.move(DT); w.step(DT, 8); s.follow(); } };
         const p0 = s.boneWorld(0);
         runS(2);

@@ -357,23 +357,16 @@ class Creature {
    * rig is what it means to do and the body does it:
    *
    *   each joint is a soft servo toward the rig's turn of its bone, as stiff as
-   *     `stiffness` N m a radian per kg of it (legs; its trunk 6x, neck and tail
-   *     0.3x), carrying its load: what hangs below it, and the ground's push at
-   *     the feet that stand, chosen to hold it up and draw it on as its rig goes;
+   *     `stiffness` N m a radian per kg of a creature 0.30 m high (legs; its
+   *     trunk 6x, neck and tail 0.3x), carrying its load: what hangs below it,
+   *     and the ground's push at the feet that stand;
    *   its swinging feet are set down where it would come to rest (`stepBias`,
    *     by `stepGain`);
-   *   a hand keeps its trunk upright (roll and pitch, then with what is left
-   *     of it, its heading), at most `assist` of its
-   *     weight times the height its weight stands at: on two diagonal feet
-   *     the ground's push alone cannot (a 6 kg fox, whose cap is ~6 N m, stands
-   *     on 0.1 N m of it, walks on 0.6-1, trots on ~3 with peaks past 4 over
-   *     rough land; `body` reports it).
+   *   its motor blocks (their options in `motor`) stand it and draw it on, with
+   *     no hand holding it up.
    *
-   * Its gains go by its size (that height), so one set of options does for a
-   * fox and a deer alike. A walk it can do keeps a foot down on each side.
-   *
-   * With `motor` (true, or its options), its motor blocks stand it instead,
-   * with no hand: each standing leg is a spring from its hip to its foot,
+   * A walk it can do keeps a foot down on each side. Each standing leg is a
+   * spring from its hip to its foot,
    * carrying its share of the weight toward the length its rig's shape gives it
    * now (`legStiffness`, of its weight over its length; `legDamping`, of
    * critical; running, from trot on, `runStiffness` instead: struts it vaults
@@ -399,9 +392,9 @@ class Creature {
    * its parent is now, a long neck chased its own joints: a six-legged hexa's
    * head shook at 9 rad/s; at 0.8 a cow's heavy low head threw her; at 0.6
    * the hexa's turns 0.83 rad/s and the cow walks.) Down (its trunk over 1 rad from upright as its
-   * rig has it), it is limp: its legs push nothing. `hand` puts back an upright
-   * hand, as `assist`, as a measure only: the least that holds it up says how
-   * far its blocks fall short. The defaults were fitted together on foxes
+   * rig has it), it is limp: its legs push nothing. `hand` puts in an upright
+   * hand, at most that much of its weight times its height, as a measure only:
+   * the least that holds it up says how far its blocks fall short. The defaults were fitted together on foxes
    * walking with no hand over rough land, turning and on the flat: a 6 kg fox
    * stands and takes 0.9 N s shoves sideways every 5 s; of 24 walking 30 s,
    * on flat ground 19 to 24 stay up from 0.2 to 0.7 m/s; turning 0.3 rad/s at
@@ -410,8 +403,8 @@ class Creature {
    * (from 0.65 m/s, whole by 0.85, feet down 0.4 of its cycle), of 24 for 20 s:
    * 23 at 1 m/s, 22 at 1.5, 16 at 2; galloping (2.6), none; slowing from trot
    * back to walk, a few.
-   * When its feet lift and land is still its rig's gait. Its motor's gains go
-   * by its size, as fitted on that fox 0.30 m high: its joints as stiff again
+   * When its feet lift and land is still its rig's gait. Its gains go by its
+   * size (the height its weight stands at), as fitted on that fox 0.30 m high: its joints as stiff again
    * as it is tall again (per kg), its servos at most 22 times its weight times
    * its height, and its rates (its righting, its swing's pull, its weight
    * drawn to its rig's) as sqrt(g / h). So a 450 kg horse 1.2 m high stands on
@@ -445,16 +438,16 @@ class Creature {
    * any with no flesh) have no body: they go with their parent's. Set the
    * world's `contactHertz` to 120 for feet as light as a fox's.
    * @param {World} world
-   * @param {{parts: Array<FleshPart>, mass?: number, stiffness?: number, hold?: number, assist?: number,
+   * @param {{parts: Array<FleshPart>, mass?: number, stiffness?: number, hold?: number,
    *          stepGain?: number, friction?: number, layers?: number, mask?: number,
-   *          ride?: Array<string|number>, motor?: boolean|{legStiffness?: number, legDamping?: number, pad?: number,
+   *          ride?: Array<string|number>, motor?: {legStiffness?: number, legDamping?: number, pad?: number,
    *          swingHz?: number, swingMost?: number, follow?: number, stance?: number, runStiffness?: number,
    *          runSwingMost?: number, righting?: number, stanceHip?: number, steadyHead?: number,
    *          hand?: number, pace?: number, wave?: number, waves?: number, scales?: number}}} opts  defaults: mass 6 kg,
-   *          stiffness 12 (9.8 with motor), hold 240 Hz, assist 0.3, stepGain 1 (0.82 with motor), friction 1; motor off (its options:
+   *          stiffness 9.8, hold 240 Hz, stepGain 0.82, friction 1; motor (its blocks' options):
    *          legStiffness 40, legDamping 0.4, pad 2.82, swingHz 57, swingMost 3.26, follow 0.985, stance 0.141,
    *          runStiffness 8, runSwingMost 5.5, righting 0.54, stanceHip 0.42, steadyHead 0.6, hand 0, pace 0,
-   *          wave 0.5, waves 1.5, scales 3)
+   *          wave 0.5, waves 1.5, scales 3
    * @returns {Creature}
    *
    * @example
@@ -483,10 +476,10 @@ class Creature {
 
   /**
    * Its body, or null: each bone's body in the world (-1: it rides its
-   * parent's), its mass, the upright hand last step and on the mean (N m), and
-   * how far its trunk is turned from where its rig has it (world axis x radians),
-   * and the largest push it asked of the ground at one foot last step (N; its
-   * weight is mass x 9.81). With its motor: per leg its spring's force (N, 0
+   * parent's), its mass, the upright hand (`hand`, a measure) last step and on
+   * the mean (N m), how far its trunk is turned from where its rig has it
+   * (world axis x radians), and the largest push it asked of the ground at one
+   * foot last step (N; its weight is mass x 9.81); per leg its spring's force (N, 0
    * lifted) and how much longer than it wants it is (m, - when it gives), and
    * the moment its righting asked of its feet last step and on the mean (N m),
    * whether it is down, and what its feet were asked for last step against what

@@ -51,16 +51,16 @@ Value creatureMakeBody(Value self, std::span<const Value> a) {
     cr::BodyOptions o;
     o.mass = numberOr(opts, "mass", o.mass);
     o.hold = numberOr(opts, "hold", o.hold);
-    o.assist = numberOr(opts, "assist", o.assist);
+    o.stiffness = numberOr(opts, "stiffness", o.stiffness);
+    o.stepGain = numberOr(opts, "stepGain", o.stepGain);
     o.friction = numberOr(opts, "friction", o.friction);
     o.layers = static_cast<std::uint32_t>(numberOr(opts, "layers", static_cast<float>(o.layers)));
     o.mask = static_cast<std::uint32_t>(numberOr(opts, "mask", static_cast<float>(o.mask)));
     if (!(o.mass > 0.0f)) return ev::throwRangeError("makeBody: mass must be over 0");
-    // (Its motor blocks: `motor: true`, or their options.)
+    // (Its motor blocks' options, if any are given.)
     {
         const Rooted m(ev::getProperty(opts, "motor"));
         if (ev::isObject(m)) {
-            o.motor = true;
             o.legStiffness = numberOr(m, "legStiffness", o.legStiffness);
             o.legDamping = numberOr(m, "legDamping", o.legDamping);
             o.pad = std::max(0.0f, static_cast<float>(numberOr(m, "pad", o.pad)));
@@ -78,12 +78,8 @@ Value creatureMakeBody(Value self, std::span<const Value> a) {
             o.wave = std::max(0.0f, static_cast<float>(numberOr(m, "wave", o.wave)));
             o.waves = std::max(0.1f, static_cast<float>(numberOr(m, "waves", o.waves)));
             o.scales = std::max(0.0f, static_cast<float>(numberOr(m, "scales", o.scales)));
-        } else if (ev::isBool(m)) {
-            o.motor = ev::toBool(m);
         }
     }
-    o.stiffness = numberOr(opts, "stiffness", o.motor ? cr::BodyOptions::kMotorStiffness : o.stiffness);
-    o.stepGain = numberOr(opts, "stepGain", o.motor ? cr::BodyOptions::kMotorStepGain : o.stepGain);
     // (Riders: bone names or indices.)
     const Rooted ride(ev::getProperty(opts, "ride"));
     if (ev::isObject(ride)) {
