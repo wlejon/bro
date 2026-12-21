@@ -57,6 +57,13 @@ function approx(a, b, tol = 1e-5) {
     assert(cert.nanSafe === true, 'nanSafe');
     assert(cert.smt2.length > 20, 'exported SMT2');
     console.log(`  [PASS] bro.ad.verify: duality=${cert.dualityMethod} nan=${cert.nanMethod}`);
+
+    // A loop longer than the verifier unrolls is not checked, and is not reported as proven.
+    const loopCert = ad.verify((x) => { let s = x; for (let i = 0; i < 10; i++) s = s * x; return s; });
+    assert(loopCert.ok === false && loopCert.dualityProven === false && loopCert.nanSafe === false,
+           `an unchecked loop must not verify: ${JSON.stringify(loopCert)}`);
+    assert(loopCert.nanMethod.indexOf('not checked') === 0, `nanMethod should say why: ${loopCert.nanMethod}`);
+    console.log(`  [PASS] bro.ad.verify leaves an unrolled-too-long loop unproven: ${loopCert.nanMethod}`);
 }
 
 // 3. Revolve binomial checkpointing on a 1,500-iteration dynamic JS `for` loop!

@@ -38,15 +38,15 @@ bro.ad.available;
 
 /**
  * @typedef {Object} AdVerifyCertificate
- * @property {boolean} ok
- * @property {boolean} dualityProven
- * @property {boolean} nanSafe
- * @property {boolean} raceFree
+ * @property {boolean} ok - Every applicable check was proven (at least one was) and none found a counterexample
+ * @property {boolean} dualityProven - The JVP and VJP are transposes of each other
+ * @property {boolean} nanSafe - No input in [-4, 4] gives a NaN or infinite gradient
+ * @property {boolean} raceFree - Shared-memory accesses are race-free (false when there are none to check)
  * @property {number} queriesProven
- * @property {string} dualityMethod
- * @property {string} nanMethod
+ * @property {string} dualityMethod - How duality was decided, or `not checked: <why>`
+ * @property {string} nanMethod - How NaN safety was decided, or `not checked: <why>`
  * @property {string} smt2
- * @property {string} diagnostic
+ * @property {string} diagnostic - The first counterexample, if any
  */
 
 /**
@@ -140,7 +140,11 @@ bro.ad.compile = function(fn, opts) {};
 /**
  * Run Brass's formal SMT/algebraic AD verifier on a JavaScript function, checking
  * forward/reverse adjoint duality (`<Jv, u> == <v, J^T u>`), NaN/domain safety,
- * and emitting an optional SMT-LIB2 certificate.
+ * and emitting an optional SMT-LIB2 certificate. Duality shows the forward and
+ * reverse derivatives agree with each other, not that either matches the function,
+ * so an error both share passes. The checks model functions returning one number,
+ * with loops of at most 4 iterations; anything else is reported `not checked` and
+ * leaves `ok` false.
  *
  * @param {Function|string} fn
  * @param {AdCompileOptions} [opts]
