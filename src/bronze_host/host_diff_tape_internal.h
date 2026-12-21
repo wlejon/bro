@@ -155,6 +155,8 @@ struct TapeOp {
     brokernel::GridShape gridShape{1, 1, 1};
     std::vector<KernelArgSpec> kernelArgs;
     std::vector<int> diffStoreSlots;
+    std::shared_ptr<const brokernel::CompileResult> fwdRes;
+    const brokernel::CompiledKernel* fwdKernel = nullptr;
     std::shared_ptr<const brokernel::CompileResult> vjpRes;
     const brokernel::CompiledKernel* vjpKernel = nullptr;
     int knobGroupIndex = -1;
@@ -251,6 +253,8 @@ struct DiffTapeState {
     int findKnobGroup(const brokernel::CompileResult* res) const;
     bool runBackwardRange(int fromOpInclusive, int toOpInclusive, std::string* err);
     void flushKnobGrads();
+    bool stepKnobsAdam(float lr, float beta1, float beta2, float eps, std::string* err);
+    bool stepKnobsSgd(float lr, float momentum, std::string* err);
     void syncParamGradsFromSlots();
     Value registerLiveParam(const std::string& label, brotensor::Tensor&& initVal,
                             std::function<void()> pullFn, std::function<void()> pushFn,

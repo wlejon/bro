@@ -306,6 +306,64 @@ void DiffTapeState::flushKnobGrads() {
     pendingKnobGrads.clear();
 }
 
+bool DiffTapeState::stepKnobsAdam(float lr, float beta1, float beta2, float eps, std::string* err) {
+    const float bc1 = 1.0f - std::pow(beta1, static_cast<float>(adamStepCount));
+    const float bc2 = 1.0f - std::pow(beta2, static_cast<float>(adamStepCount));
+    for (auto& kg : knobGroups) {
+        std::vector<brokernel::api::FloatKnobOverride> updates;
+        updates.reserve(kg.names.size());
+        for (size_t i = 0; i < kg.names.size(); ++i) {
+            float cur[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            uint32_t dim = 0;
+            if (!brokernel::api::getModuleKnobFloats(kg.modJs.get(), kg.names[i], cur, dim) || dim != kg.dims[i]) {
+                continue;
+            }
+            const uint32_t off = kg.offsets[i];
+            brokernel::api::FloatKnobOverride ov;
+            ov.name = kg.names[i];
+            ov.dim = dim;
+            for (uint32_t c = 0; c < dim; ++c) {
+                const float g = kg.grads[off + c];
+                kg.m[off + c] = beta1 * kg.m[off + c] + (1.0f - beta1) * g;
+                kg.v[off + c] = beta2 * kg.v[off + c] + (1.0f - beta2) * g * g;
+                ov.vals[c] = cur[c] - lr * (kg.m[off + c] / bc1) / (std::sqrt(kg.v[off + c] / bc2) + eps);
+            }
+            updates.push_back(std::move(ov));
+        }
+        if (!updates.empty() && !brokernel::api::setModuleKnobFloats(kg.modJs.get(), updates, err)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool DiffTapeState::stepKnobsSgd(float lr, float momentum, std::string* err) {
+    for (auto& kg : knobGroups) {
+        std::vector<brokernel::api::FloatKnobOverride> updates;
+        updates.reserve(kg.names.size());
+        for (size_t i = 0; i < kg.names.size(); ++i) {
+            float cur[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            uint32_t dim = 0;
+            if (!brokernel::api::getModuleKnobFloats(kg.modJs.get(), kg.names[i], cur, dim) || dim != kg.dims[i]) {
+                continue;
+            }
+            const uint32_t off = kg.offsets[i];
+            brokernel::api::FloatKnobOverride ov;
+            ov.name = kg.names[i];
+            ov.dim = dim;
+            for (uint32_t c = 0; c < dim; ++c) {
+                kg.velocity[off + c] = momentum * kg.velocity[off + c] + kg.grads[off + c];
+                ov.vals[c] = cur[c] - lr * kg.velocity[off + c];
+            }
+            updates.push_back(std::move(ov));
+        }
+        if (!updates.empty() && !brokernel::api::setModuleKnobFloats(kg.modJs.get(), updates, err)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 Value DiffTapeState::registerLiveParam(const std::string& label, brotensor::Tensor&& initVal,
                                        std::function<void()> pullFn, std::function<void()> pushFn,
                                        brotensor::Tensor*& outPtr) {
@@ -720,35 +778,9 @@ Value js_tapeAdamStep(Value self, std::span<const Value> args) {
                 brotensor::adam_step(*p.tensor, *p.grad, p.m, p.v, lr, beta1, beta2, eps, st->adamStepCount);
             }
         }
-        const float bc1 = 1.0f - std::pow(beta1, static_cast<float>(st->adamStepCount));
-        const float bc2 = 1.0f - std::pow(beta2, static_cast<float>(st->adamStepCount));
-        for (auto& kg : st->knobGroups) {
-            std::vector<brokernel::api::FloatKnobOverride> updates;
-            updates.reserve(kg.names.size());
-            for (size_t i = 0; i < kg.names.size(); ++i) {
-                float cur[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-                uint32_t dim = 0;
-                if (!brokernel::api::getModuleKnobFloats(kg.modJs.get(), kg.names[i], cur, dim) || dim != kg.dims[i]) {
-                    continue;
-                }
-                const uint32_t off = kg.offsets[i];
-                brokernel::api::FloatKnobOverride ov;
-                ov.name = kg.names[i];
-                ov.dim = dim;
-                for (uint32_t c = 0; c < dim; ++c) {
-                    const float g = kg.grads[off + c];
-                    kg.m[off + c] = beta1 * kg.m[off + c] + (1.0f - beta1) * g;
-                    kg.v[off + c] = beta2 * kg.v[off + c] + (1.0f - beta2) * g * g;
-                    ov.vals[c] = cur[c] - lr * (kg.m[off + c] / bc1) / (std::sqrt(kg.v[off + c] / bc2) + eps);
-                }
-                updates.push_back(std::move(ov));
-            }
-            if (!updates.empty()) {
-                std::string err;
-                if (!brokernel::api::setModuleKnobFloats(kg.modJs.get(), updates, &err)) {
-                    return ev::throwError("DiffTape.adamStep: failed updating @knobs: " + err);
-                }
-            }
+        std::string err;
+        if (!st->stepKnobsAdam(lr, beta1, beta2, eps, &err)) {
+            return ev::throwError("DiffTape.adamStep: failed updating @knobs: " + err);
         }
         st->pushLiveBindings();
         return self;
@@ -768,31 +800,9 @@ Value js_tapeSgdStep(Value self, std::span<const Value> args) {
         for (auto& p : st->params) {
             if (p.tensor && p.grad) brotensor::sgd_step(*p.tensor, *p.grad, p.velocity, lr, momentum);
         }
-        for (auto& kg : st->knobGroups) {
-            std::vector<brokernel::api::FloatKnobOverride> updates;
-            updates.reserve(kg.names.size());
-            for (size_t i = 0; i < kg.names.size(); ++i) {
-                float cur[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-                uint32_t dim = 0;
-                if (!brokernel::api::getModuleKnobFloats(kg.modJs.get(), kg.names[i], cur, dim) || dim != kg.dims[i]) {
-                    continue;
-                }
-                const uint32_t off = kg.offsets[i];
-                brokernel::api::FloatKnobOverride ov;
-                ov.name = kg.names[i];
-                ov.dim = dim;
-                for (uint32_t c = 0; c < dim; ++c) {
-                    kg.velocity[off + c] = momentum * kg.velocity[off + c] + kg.grads[off + c];
-                    ov.vals[c] = cur[c] - lr * kg.velocity[off + c];
-                }
-                updates.push_back(std::move(ov));
-            }
-            if (!updates.empty()) {
-                std::string err;
-                if (!brokernel::api::setModuleKnobFloats(kg.modJs.get(), updates, &err)) {
-                    return ev::throwError("DiffTape.sgdStep: failed updating @knobs: " + err);
-                }
-            }
+        std::string err;
+        if (!st->stepKnobsSgd(lr, momentum, &err)) {
+            return ev::throwError("DiffTape.sgdStep: failed updating @knobs: " + err);
         }
         st->pushLiveBindings();
         return self;

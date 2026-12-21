@@ -386,7 +386,16 @@ Value js_tapeCompile(Value self, std::span<const Value> args) {
     plan->slots.resize(nSlots);
     std::unordered_set<int> producedSlots;
     for (const auto& op : st->ops) {
-        if (op.outSlot >= 0) producedSlots.insert(op.outSlot);
+        if (op.kind == OpKind::KernelStep) {
+            for (const auto& sp : op.kernelArgs) {
+                if (sp.isTensor && sp.isWriteStore && sp.slot >= 0 &&
+                    traceArena.count(st->slots[static_cast<size_t>(sp.slot)].value)) {
+                    producedSlots.insert(sp.slot);
+                }
+            }
+        } else if (op.outSlot >= 0) {
+            producedSlots.insert(op.outSlot);
+        }
     }
     for (size_t i = 0; i < nSlots; ++i) {
         const auto& s = st->slots[i];
@@ -414,6 +423,11 @@ Value js_tapeCompile(Value self, std::span<const Value> args) {
     for (size_t i = 0; i < st->ops.size(); ++i) {
         const auto& op = st->ops[i];
         bump(op.in0); bump(op.in1); bump(op.in2); bump(op.in3); bump(op.in4); bump(opTargetSlots[i]);
+        if (op.kind == OpKind::KernelStep || op.kind == OpKind::KernelLoss) {
+            for (const auto& sp : op.kernelArgs) {
+                if (sp.isTensor && !sp.isWriteStore) bump(sp.slot);
+            }
+        }
     }
 
     // 2. Partition ops into fused elementwise subgraphs + native steps
@@ -473,6 +487,21 @@ Value js_tapeCompile(Value self, std::span<const Value> args) {
             ps.in0 = op0.in0; ps.in1 = op0.in1; ps.in2 = op0.in2;
             ps.in3 = op0.in3; ps.in4 = op0.in4; ps.outSlot = op0.outSlot;
             ps.hasBias = op0.hasBias; ps.scalar = op0.scalar;
+        } else if (op0.kind == OpKind::KernelStep || op0.kind == OpKind::KernelLoss) {
+            ps.kind = (op0.kind == OpKind::KernelStep) ? PlanStepKind::KernelStep : PlanStepKind::KernelLoss;
+            ps.outSlot = op0.outSlot;
+            auto kd = std::make_shared<KernelPlanData>();
+            kd->gridShape = op0.gridShape;
+            kd->fwdRes = op0.fwdRes;
+            kd->fwdKernel = op0.fwdKernel;
+            kd->vjpRes = op0.vjpRes;
+            kd->vjpKernel = op0.vjpKernel;
+            kd->kernelArgs = op0.kernelArgs;
+            kd->diffStoreSlots = op0.diffStoreSlots;
+            kd->knobGroupIndex = op0.knobGroupIndex;
+            kd->knobLocalIndices = op0.knobLocalIndices;
+            kd->knobDims = op0.knobDims;
+            ps.kernelData = std::move(kd);
         } else if (op0.kind == OpKind::MseLoss) {
             ps.kind = PlanStepKind::MseLoss;
             ps.in0 = op0.in0; ps.in1 = opTargetSlots[idx];
@@ -494,8 +523,8 @@ Value js_tapeCompile(Value self, std::span<const Value> args) {
         } else {
             return ev::throwError(std::string("DiffTape.compile: ") + opKindName(op0.kind) +
                                   " cannot be compiled; supported ops are linear, rmsnorm, layernorm, loraLinear, "
-                                  "relu, tanh, sigmoid, silu, gelu, add, sub, mul, scale, mseLoss, softmaxXentLoss, "
-                                  "charbonnierLoss and maskedMseLoss");
+                                  "kernel, kernelLoss, relu, tanh, sigmoid, silu, gelu, add, sub, mul, scale, "
+                                  "mseLoss, softmaxXentLoss, charbonnierLoss and maskedMseLoss");
         }
         plan->steps.push_back(std::move(ps));
         ++idx;
@@ -591,6 +620,45 @@ Value js_tapeCompile(Value self, std::span<const Value> args) {
             }
             ps.extraScratch[12] = brotensor::Tensor::zeros_on(dev, rank, 1, brotensor::Dtype::FP32); // dummyBR
             ps.extraScratch[13] = brotensor::Tensor::zeros_on(dev, outDim, 1, brotensor::Dtype::FP32); // dummyBO
+        } else if (ps.kind == PlanStepKind::KernelStep || ps.kind == PlanStepKind::KernelLoss) {
+            auto& kd = *ps.kernelData;
+            brotensor::Device kdev = st->lastDevice;
+            for (const auto& sp : kd.kernelArgs) {
+                if (sp.isTensor && sp.slot >= 0) kdev = plan->slots[static_cast<size_t>(sp.slot)].shape.device;
+            }
+            if (ps.kind == PlanStepKind::KernelLoss) {
+                kd.lossSumBuf = brotensor::Tensor::zeros_on(kdev, 1, 1, brotensor::Dtype::FP32);
+                kd.fwdItems.resize(kd.kernelArgs.size() + 1);
+            } else {
+                kd.fwdItems.resize(kd.kernelArgs.size());
+            }
+            if (kd.vjpKernel) {
+                kd.zeroCotangents.reserve(kd.kernelArgs.size());
+                for (const auto& sp : kd.kernelArgs) {
+                    if (ps.kind == PlanStepKind::KernelStep && sp.isTensor && sp.isWriteStore && sp.slot >= 0) {
+                        const auto& sh = plan->slots[static_cast<size_t>(sp.slot)].shape;
+                        kd.zeroCotangents.push_back(
+                            brotensor::Tensor::zeros_on(sh.device, sh.rows, sh.cols, sh.dtype));
+                    }
+                }
+                kd.dStoreBufs.reserve(kd.diffStoreSlots.size());
+                for (int sl : kd.diffStoreSlots) {
+                    const auto& sh = plan->slots[static_cast<size_t>(sl)].shape;
+                    kd.dStoreBufs.push_back(brotensor::Tensor::zeros_on(sh.device, sh.rows, sh.cols, sh.dtype));
+                }
+                if (!kd.knobLocalIndices.empty()) {
+                    uint32_t totalFloats = 0;
+                    for (size_t ki = 0; ki < kd.knobLocalIndices.size(); ++ki) {
+                        totalFloats += (ki < kd.knobDims.size() && kd.knobDims[ki] >= 1u) ? kd.knobDims[ki] : 1u;
+                    }
+                    kd.dKnobsBuf = brotensor::Tensor::zeros_on(
+                        kdev, static_cast<int>(totalFloats), 1, brotensor::Dtype::FP32);
+                    kd.hostKnobsScratch.resize(totalFloats, 0.0f);
+                }
+                const size_t vjpCount = kd.kernelArgs.size() + (ps.kind == PlanStepKind::KernelLoss ? 1 : 0) +
+                                        kd.dStoreBufs.size() + (!kd.knobLocalIndices.empty() ? 1 : 0);
+                kd.vjpItems.resize(vjpCount);
+            }
         } else if (ps.kind == PlanStepKind::MseLoss) {
             if (ps.in0 >= 0 && plan->slots[static_cast<size_t>(ps.in0)].requiresGrad) {
                 ps.scratch0 = allocLike(ps.in0); // dP

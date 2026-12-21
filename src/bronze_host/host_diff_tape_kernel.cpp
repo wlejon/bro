@@ -48,9 +48,6 @@ std::shared_ptr<const brokernel::CompileResult> getOrCompileVjp(
 
 Value js_tapeKernel(Value self, std::span<const Value> args) {
     DiffTapeState* st = tapeOf(self, "DiffTape.kernel");
-    // Kernel steps write caller-owned stores and may skip recording, so a
-    // compiled plan could neither replay nor detect them.
-    if (st && st->compiling) return ev::throwError("DiffTape.kernel: cannot be compiled by DiffTape.compile");
     if (args.size() < 4 || !ev::isString(args[1]) || !ev::isObject(args[3])) {
         return ev::throwTypeError("DiffTape.kernel: expects (module, fnName, gridShape, argsArray, opts?)");
     }
@@ -254,12 +251,16 @@ Value js_tapeKernel(Value self, std::span<const Value> args) {
         }
     }
 
-    if (st->recording && (!diffStores.empty() || !diffKnobs.empty())) {
-        for (size_t wi : writeParamIndices) st->slots[specs[wi].slot].requiresGrad = true;
-        auto vjpRes = getOrCompileVjp(*st, args[0], *modRes, fnName, fwdKernel->grid_dim, diffStores, diffKnobs,
-                                      maxLoopIters, subgroupReduceKnobs, &err);
-        if (!vjpRes) {
-            return ev::throwError("DiffTape.kernel: compile_vjp('" + fnName + "') failed: " + err);
+    const bool needsVjp = (!diffStores.empty() || !diffKnobs.empty());
+    if (st->recording && (needsVjp || st->compiling)) {
+        std::shared_ptr<const brokernel::CompileResult> vjpRes;
+        if (needsVjp) {
+            for (size_t wi : writeParamIndices) st->slots[specs[wi].slot].requiresGrad = true;
+            vjpRes = getOrCompileVjp(*st, args[0], *modRes, fnName, fwdKernel->grid_dim, diffStores, diffKnobs,
+                                     maxLoopIters, subgroupReduceKnobs, &err);
+            if (!vjpRes) {
+                return ev::throwError("DiffTape.kernel: compile_vjp('" + fnName + "') failed: " + err);
+            }
         }
         TapeOp op;
         op.kind = OpKind::KernelStep;
@@ -267,8 +268,10 @@ Value js_tapeKernel(Value self, std::span<const Value> args) {
         op.gridShape = shape;
         op.kernelArgs = std::move(specs);
         op.diffStoreSlots = std::move(diffStoreSlots);
+        op.fwdRes = modRes;
+        op.fwdKernel = fwdKernel;
         op.vjpRes = vjpRes;
-        op.vjpKernel = &vjpRes->kernels[0];
+        op.vjpKernel = vjpRes ? &vjpRes->kernels[0] : nullptr;
         op.knobGroupIndex = knobGroupIdx;
         op.knobLocalIndices = std::move(knobLocalIndices);
         op.knobDims = std::move(knobDims);
@@ -279,7 +282,6 @@ Value js_tapeKernel(Value self, std::span<const Value> args) {
 
 Value js_tapeKernelLoss(Value self, std::span<const Value> args) {
     DiffTapeState* st = tapeOf(self, "DiffTape.kernelLoss");
-    if (st && st->compiling) return ev::throwError("DiffTape.kernelLoss: cannot be compiled by DiffTape.compile");
     if (args.size() < 4 || !ev::isString(args[1]) || !ev::isObject(args[3])) {
         return ev::throwTypeError("DiffTape.kernelLoss: expects (module, fnName, gridShape, argsArray, opts?)");
     }
@@ -386,19 +388,25 @@ Value js_tapeKernelLoss(Value self, std::span<const Value> args) {
         subgroupReduceKnobs = readOptBool(args[4], "subgroupReduceKnobs", true);
     }
 
-    if (st->recording && (!diffStores.empty() || !diffKnobs.empty())) {
-        auto vjpRes = getOrCompileVjp(*st, args[0], *modRes, fnName, sumKernel.grid_dim, diffStores, diffKnobs,
-                                      maxLoopIters, subgroupReduceKnobs, &err);
-        if (!vjpRes) {
-            return ev::throwError("DiffTape.kernelLoss: compile_vjp('" + fnName + "') failed: " + err);
+    const bool needsVjp = (!diffStores.empty() || !diffKnobs.empty());
+    if (st->recording && (needsVjp || st->compiling)) {
+        std::shared_ptr<const brokernel::CompileResult> vjpRes;
+        if (needsVjp) {
+            vjpRes = getOrCompileVjp(*st, args[0], *modRes, fnName, sumKernel.grid_dim, diffStores, diffKnobs,
+                                     maxLoopIters, subgroupReduceKnobs, &err);
+            if (!vjpRes) {
+                return ev::throwError("DiffTape.kernelLoss: compile_vjp('" + fnName + "') failed: " + err);
+            }
         }
         TapeOp op;
         op.kind = OpKind::KernelLoss;
         op.gridShape = shape;
         op.kernelArgs = std::move(specs);
         op.diffStoreSlots = std::move(diffStoreSlots);
+        op.fwdRes = sumRes;
+        op.fwdKernel = &sumRes->kernels[0];
         op.vjpRes = vjpRes;
-        op.vjpKernel = &vjpRes->kernels[0];
+        op.vjpKernel = vjpRes ? &vjpRes->kernels[0] : nullptr;
         op.knobGroupIndex = knobGroupIdx;
         op.knobLocalIndices = std::move(knobLocalIndices);
         op.knobDims = std::move(knobDims);

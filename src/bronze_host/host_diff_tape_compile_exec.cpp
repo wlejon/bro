@@ -167,6 +167,40 @@ void runForward(CompiledTapePlan& plan, double& lossOut) {
                 brotensor::axpby_inplace(Y, s.scratch1, 1.0f, s.scalar);
                 break;
             }
+            case PlanStepKind::KernelStep: {
+                auto& kd = *s.kernelData;
+                for (size_t i = 0; i < kd.kernelArgs.size(); ++i) {
+                    const auto& sp = kd.kernelArgs[i];
+                    kd.fwdItems[i] = KernelDispatchItem{};
+                    if (sp.isTensor) kd.fwdItems[i].tensor = &at(sp.slot);
+                    else kd.fwdItems[i].scalarArg = sp.scalarArg;
+                }
+                std::string kerr;
+                if (!dispatchCompiledKernelOnTensors(*kd.fwdKernel, kd.gridShape, kd.fwdItems, false, &kerr)) {
+                    throw std::runtime_error("kernel forward dispatch failed: " + kerr);
+                }
+                break;
+            }
+            case PlanStepKind::KernelLoss: {
+                auto& kd = *s.kernelData;
+                kd.lossSumBuf.zero();
+                for (size_t i = 0; i < kd.kernelArgs.size(); ++i) {
+                    const auto& sp = kd.kernelArgs[i];
+                    kd.fwdItems[i] = KernelDispatchItem{};
+                    if (sp.isTensor) kd.fwdItems[i].tensor = &at(sp.slot);
+                    else kd.fwdItems[i].scalarArg = sp.scalarArg;
+                }
+                kd.fwdItems[kd.kernelArgs.size()] = KernelDispatchItem{};
+                kd.fwdItems[kd.kernelArgs.size()].tensor = &kd.lossSumBuf;
+                std::string kerr;
+                if (!dispatchCompiledKernelOnTensors(*kd.fwdKernel, kd.gridShape, kd.fwdItems, false, &kerr)) {
+                    throw std::runtime_error("kernelLoss forward dispatch failed: " + kerr);
+                }
+                float lv = 0.0f;
+                kd.lossSumBuf.copy_to_host_raw(&lv, sizeof(lv));
+                lossOut += static_cast<double>(lv);
+                break;
+            }
             case PlanStepKind::MseLoss: {
                 lossOut += static_cast<double>(brotensor::mse_vec_forward(at(s.in0), at(s.in1)));
                 break;
@@ -220,6 +254,72 @@ void runBackward(CompiledTapePlan& plan) {
     for (int si = static_cast<int>(plan.steps.size()) - 1; si >= 0; --si) {
         PlanStep& s = plan.steps[static_cast<size_t>(si)];
         switch (s.kind) {
+            case PlanStepKind::KernelStep:
+            case PlanStepKind::KernelLoss: {
+                auto& kd = *s.kernelData;
+                kd.hasKnobGradsThisStep = false;
+                if (!kd.vjpKernel) break;
+                if (s.kind == PlanStepKind::KernelStep) {
+                    bool anyOutGrad = false;
+                    for (const auto& sp : kd.kernelArgs) {
+                        if (sp.isTensor && sp.isWriteStore && sp.slot >= 0 && plan.hasGrad[static_cast<size_t>(sp.slot)]) {
+                            anyOutGrad = true;
+                            break;
+                        }
+                    }
+                    if (!anyOutGrad) break;
+                }
+
+                size_t cursor = 0;
+                size_t zeroIdx = 0;
+                for (const auto& sp : kd.kernelArgs) {
+                    kd.vjpItems[cursor] = KernelDispatchItem{};
+                    if (sp.isTensor) {
+                        if (s.kind == PlanStepKind::KernelStep && sp.isWriteStore) {
+                            if (plan.hasGrad[static_cast<size_t>(sp.slot)]) {
+                                kd.vjpItems[cursor].tensor = &plan.workGrads[static_cast<size_t>(sp.slot)];
+                            } else {
+                                kd.vjpItems[cursor].tensor = &kd.zeroCotangents[zeroIdx];
+                            }
+                            ++zeroIdx;
+                        } else {
+                            kd.vjpItems[cursor].tensor = &at(sp.slot);
+                        }
+                    } else {
+                        kd.vjpItems[cursor].scalarArg = sp.scalarArg;
+                    }
+                    ++cursor;
+                }
+                if (s.kind == PlanStepKind::KernelLoss) {
+                    kd.vjpItems[cursor] = KernelDispatchItem{};
+                    kd.vjpItems[cursor].scalarArg = brokernel::KernelArg(ls);
+                    ++cursor;
+                }
+                for (size_t di = 0; di < kd.dStoreBufs.size(); ++di) {
+                    kd.dStoreBufs[di].zero();
+                    kd.vjpItems[cursor] = KernelDispatchItem{};
+                    kd.vjpItems[cursor].tensor = &kd.dStoreBufs[di];
+                    ++cursor;
+                }
+                const bool hasKnobs = !kd.knobLocalIndices.empty();
+                if (hasKnobs) {
+                    kd.dKnobsBuf.zero();
+                    kd.vjpItems[cursor] = KernelDispatchItem{};
+                    kd.vjpItems[cursor].tensor = &kd.dKnobsBuf;
+                    ++cursor;
+                }
+                std::string kerr;
+                if (!dispatchCompiledKernelOnTensors(*kd.vjpKernel, kd.gridShape, kd.vjpItems, false, &kerr)) {
+                    throw std::runtime_error("kernel VJP dispatch failed: " + kerr);
+                }
+                for (size_t di = 0; di < kd.diffStoreSlots.size(); ++di) {
+                    accumPlanGrad(plan, kd.diffStoreSlots[di], kd.dStoreBufs[di]);
+                }
+                if (hasKnobs && kd.knobGroupIndex >= 0) {
+                    kd.hasKnobGradsThisStep = true;
+                }
+                break;
+            }
             case PlanStepKind::MseLoss: {
                 if (!plan.slots[s.in0].requiresGrad) break;
                 brotensor::mse_vec_backward(at(s.in0), at(s.in1), s.scratch0);
@@ -371,10 +471,9 @@ void runBackward(CompiledTapePlan& plan) {
     }
 }
 
-// Matches eager `backward()` + `adamStep()`/`sgdStep()`: every param gradient
-// is zeroed, the ones this plan reached are overwritten, then every param is
-// stepped (a param with no gradient this step still moves on Adam momentum).
-// Knob gradients are zeroed as eager backward() does, but knobs are not stepped.
+// Matches eager `backward()` + `adamStep()`/`sgdStep()`: every param and knob
+// gradient is zeroed, the ones this plan reached are written, then every tape
+// param and `@knob` group is stepped.
 void applyOptimizer(CompiledTapePlan& plan) {
     DiffTapeState& tape = *plan.tape;
     tape.zeroGrads();
@@ -385,6 +484,37 @@ void applyOptimizer(CompiledTapePlan& plan) {
             if (p.grad) copyInto(*p.grad, plan.workGrads[sl]);
         }
     }
+    bool anyKnobGrads = false;
+    for (const auto& s : plan.steps) {
+        if (s.kernelData && s.kernelData->hasKnobGradsThisStep) {
+            anyKnobGrads = true;
+            break;
+        }
+    }
+    if (anyKnobGrads) {
+        brotensor::sync(tape.lastDevice);
+        for (auto& s : plan.steps) {
+            if (!s.kernelData || !s.kernelData->hasKnobGradsThisStep) continue;
+            auto& kd = *s.kernelData;
+            if (kd.knobGroupIndex < 0 || kd.knobGroupIndex >= static_cast<int>(tape.knobGroups.size())) continue;
+            kd.dKnobsBuf.copy_to_host_raw(kd.hostKnobsScratch.data(), kd.hostKnobsScratch.size() * sizeof(float));
+            KnobGroup& kg = tape.knobGroups[static_cast<size_t>(kd.knobGroupIndex)];
+            uint32_t cursor = 0;
+            for (size_t ki = 0; ki < kd.knobLocalIndices.size(); ++ki) {
+                const uint32_t dim = (ki < kd.knobDims.size() && kd.knobDims[ki] >= 1u) ? kd.knobDims[ki] : 1u;
+                const int localIdx = kd.knobLocalIndices[ki];
+                if (localIdx >= 0 && localIdx < static_cast<int>(kg.offsets.size())) {
+                    const uint32_t off = kg.offsets[static_cast<size_t>(localIdx)];
+                    for (uint32_t c = 0; c < dim && (cursor + c) < kd.hostKnobsScratch.size() &&
+                                         (off + c) < kg.grads.size();
+                         ++c) {
+                        kg.grads[off + c] += kd.hostKnobsScratch[cursor + c];
+                    }
+                }
+                cursor += dim;
+            }
+        }
+    }
     if (plan.optimizer == "adam") {
         ++tape.adamStepCount;
         for (auto& p : tape.params) {
@@ -393,10 +523,18 @@ void applyOptimizer(CompiledTapePlan& plan) {
                                      plan.lr, plan.beta1, plan.beta2, plan.eps, tape.adamStepCount);
             }
         }
+        std::string kerr;
+        if (!tape.stepKnobsAdam(plan.lr, plan.beta1, plan.beta2, plan.eps, &kerr)) {
+            throw std::runtime_error("failed updating @knobs: " + kerr);
+        }
         tape.pushLiveBindings();
     } else if (plan.optimizer == "sgd") {
         for (auto& p : tape.params) {
             if (p.tensor && p.grad) brotensor::sgd_step(*p.tensor, *p.grad, p.velocity, plan.lr, plan.momentum);
+        }
+        std::string kerr;
+        if (!tape.stepKnobsSgd(plan.lr, plan.momentum, &kerr)) {
+            throw std::runtime_error("failed updating @knobs: " + kerr);
         }
         tape.pushLiveBindings();
     }

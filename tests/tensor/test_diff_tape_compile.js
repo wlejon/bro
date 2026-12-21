@@ -360,6 +360,69 @@ check('loraLinear + maskedMseLoss compiled vs eager', () => {
     assert(maxAbsDiff(e.Wbase, c.Wbase) === 0, 'frozen Wbase must remain untouched');
 });
 
+// --- Hybrid Neural + `.bk` kernel + `.bk` kernelLoss + `@knob` compiled vs eager ---
+check('hybrid neural + .bk kernel + kernelLoss + @knob compiled vs eager', () => {
+    const bkSrc = `
+        @knob const GAIN: f32 = 1.25;
+        @knob const BIAS: f32 = -0.15;
+        @kernel @grid(1)
+        pub fn sim_step(g: grid<1>, inp: read_store<f32, 1>, out: write_store<f32, 1>) {
+            let i: i32 = g.x();
+            let v: f32 = inp[i];
+            out[i] = GAIN * v + BIAS * v * v;
+        }
+        @grid(1)
+        pub fn sim_loss(g: grid<1>, pred: read_store<f32, 1>, tgt: read_store<f32, 1>) -> f32 {
+            let i: i32 = g.x();
+            let d: f32 = pred[i] - tgt[i];
+            return d * d * (1.0 / 32.0);
+        }
+    `;
+    const rng = makeRng(8080);
+    const Winit = fillArr(rng, 4 * 16), binit = fillArr(rng, 4);
+
+    const build = () => {
+        const mod = bro.kernel.compile(bkSrc, { compileAllFunctions: true, runtimeKnobs: true });
+        const tp = T.createTape();
+        tp.knobs(mod, ['GAIN', 'BIAS']);
+        return {
+            mod, tp,
+            W: tp.param(toDev(Winit, 4, 16)),
+            b: tp.param(toDev(binit, 4, 1)),
+        };
+    };
+    const e = build(), c = build();
+    const fwd = (m, tp, x, y) => {
+        const z = tp.tanh(tp.linear(m.W, m.b, x));
+        const sim = tp.kernel(m.mod, 'sim_step', [32], [z], { outShape: [8, 4] });
+        return tp.kernelLoss(m.mod, 'sim_loss', [32], [sim, y]);
+    };
+
+    let eL = 0;
+    for (let s = 0; s < 6; ++s) {
+        e.tp.begin();
+        eL = fwd(e, e.tp, xT, yT);
+        e.tp.backward();
+        e.tp.adamStep({ lr: 0.04 });
+    }
+    const p = c.tp.compile((tp, x, y) => fwd(c, tp, x, y),
+        { exampleInputs: [xT, yT], optimizer: 'adam', lr: 0.04, fuse: true });
+    let cL = 0;
+    for (let s = 0; s < 6; ++s) cL = p.step(xT, yT);
+    const r = p.report();
+    assert(r.bufferReallocs === 0, `hybrid kernel bufferReallocs=${r.bufferReallocs}`);
+    assert(Math.abs(cL - eL) < 1e-4, `hybrid kernel loss compiled=${cL} eager=${eL}`);
+    assert(maxAbsDiff(e.W, c.W) < 1e-4, `hybrid kernel W diff=${maxAbsDiff(e.W, c.W)}`);
+    const eGain = e.tp.knobValue(e.mod, 'GAIN'), cGain = c.tp.knobValue(c.mod, 'GAIN');
+    const eBias = e.tp.knobValue(e.mod, 'BIAS'), cBias = c.tp.knobValue(c.mod, 'BIAS');
+    assert(Math.abs(eGain - cGain) < 1e-4 && Math.abs(eBias - cBias) < 1e-4,
+        `hybrid kernel @knob drift: GAIN ${eGain} vs ${cGain}, BIAS ${eBias} vs ${cBias}`);
+    // Verify multi-step C++ runSteps continues converging with zero reallocations
+    const runK = p.runSteps(40, xT, yT);
+    assert(runK.finalLoss < runK.initialLoss * 0.75 && p.report().bufferReallocs === 0,
+        `hybrid kernel runSteps failed: ${runK.initialLoss} -> ${runK.finalLoss}, reallocs=${p.report().bufferReallocs}`);
+});
+
 // --- Ops the plan cannot replay are rejected at compile time ---------------
 check('unsupported ops throw', () => {
     const m = makeLinearTape(10);

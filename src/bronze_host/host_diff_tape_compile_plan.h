@@ -23,10 +23,35 @@ enum class PlanStepKind {
     RmsNorm,
     LayerNorm,
     LoraLinear,
+    KernelStep,
+    KernelLoss,
     MseLoss,
     SoftmaxXentLoss,
     CharbonnierLoss,
     MaskedMseLoss,
+};
+
+struct KernelPlanData {
+    brokernel::GridShape gridShape{1, 1, 1};
+    std::shared_ptr<const brokernel::CompileResult> fwdRes;
+    const brokernel::CompiledKernel* fwdKernel = nullptr;
+    std::shared_ptr<const brokernel::CompileResult> vjpRes;
+    const brokernel::CompiledKernel* vjpKernel = nullptr;
+    std::vector<KernelArgSpec> kernelArgs;
+    std::vector<int> diffStoreSlots;
+    int knobGroupIndex = -1;
+    std::vector<int> knobLocalIndices;
+    std::vector<uint32_t> knobDims;
+
+    // Pre-allocated zero-alloc buffers & dispatch arrays
+    brotensor::Tensor lossSumBuf;
+    std::vector<brotensor::Tensor> dStoreBufs;
+    std::vector<brotensor::Tensor> zeroCotangents;
+    brotensor::Tensor dKnobsBuf;
+    std::vector<float> hostKnobsScratch;
+    std::vector<KernelDispatchItem> fwdItems;
+    std::vector<KernelDispatchItem> vjpItems;
+    bool hasKnobGradsThisStep = false;
 };
 
 struct PlanStep {
@@ -52,6 +77,7 @@ struct PlanStep {
     brotensor::Tensor scratch3;
     std::vector<brotensor::Tensor> extraScratch;
     std::vector<float> hostLossScratch;
+    std::shared_ptr<KernelPlanData> kernelData;
 };
 
 struct TensorShapeMeta {
