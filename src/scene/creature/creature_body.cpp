@@ -634,10 +634,13 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     // Where it catches itself: the point its centre of mass, going as it goes against the rig, comes to rest over. Its
     // swinging feet are set down that much further (going only: standing, it holds itself on its feet).
     // (It is going once it goes 0.6 of its height a second; a foot is set at most a quarter of its height off its aim.)
-    const float moving = std::min(1.0f, rig.speed() / (0.6f * h0_));
+    // (On one or two feet it cannot hold itself on them, and catches itself so standing too: its feet side by side hold
+    // nothing fore and aft, and a faun stood still tipped back and was down in 0.7 s; stepping, it stood 2.8-4 s.)
+    const bool biped = foot_.size() == 1 || foot_.size() == 2;
+    const float moving = biped ? 1.0f : std::min(1.0f, rig.speed() / (0.6f * h0_));
     // (Stopped, its feet stay down out of their turn: a stopped fox shoved 1 N s, already back over its feet, stepped on
-    // its rig's stretch, and lifting a foot on feet 8 cm apart, rolled over. It holds 0.75 N s still.)
-    rig.stillFeet = true;
+    // its rig's stretch, and lifting a foot on feet 8 cm apart, rolled over. It holds 0.75 N s still. On two, they step.)
+    rig.stillFeet = !biped;
     // (And it stands wider than its bones, by `stance`: on a fox's feet 8 cm apart, one hind up left its weight on the
     // edge of the three down. Its feet set out by 0.02 of its height, turning 0.3 rad/s at 0.3 m/s 18 of 24 walked 30 s
     // where 4 had.)
@@ -737,7 +740,8 @@ void CreatureBody::follow(CreatureRig& rig, dynamics::World& world) {
     }
     // The rig follows the body along where it heads (across, the rig's line is what the body is drawn back to, and gives).
     const Vec3 com = comOf(centres);
-    const float moving = std::min(1.0f, rig.speed() / (0.6f * h0_));
+    // (On one or two feet, standing too: its rig goes where it goes, so its catching steps are taken from where it is.)
+    const float moving = foot_.size() == 1 || foot_.size() == 2 ? 1.0f : std::min(1.0f, rig.speed() / (0.6f * h0_));
     const Vec3 hd{std::sin(rig.yaw()), 0.0f, std::cos(rig.yaw())}, side{hd.z, 0.0f, -hd.x};
     const float along = moving * vdot(com - want_, hd);
     // (Across, the rig follows its body `follow` times its pace, v^2 / (g h), of the way each step. Drawn back to a rig
