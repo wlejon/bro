@@ -220,8 +220,26 @@ HostDynamicsWorld::HostDynamicsWorld(std::optional<ev::Value> options) {
         ev::Persistent op(*options);
         ev::Value g = ev::getProperty(op.get(), "gravity");
         if (ev::toBool(g)) setGravity(g);
+        ev::Value det = ev::getProperty(op.get(), "deterministic");
+        if (ev::isBool(det) && ev::toBool(det)) {
+            if (World* wp = worldOf(worldId)) {
+                wp->setWorkers(1);
+                wp->setWarmStarting(false);
+                wp->setContactRecycleDistance(0.0f);
+            }
+        }
         ev::Value w = ev::getProperty(op.get(), "workers");
         if (!ev::isUndefined(w)) setWorkers(w);
+        ev::Value ws = ev::getProperty(op.get(), "warmStarting");
+        if (ev::isBool(ws)) {
+            if (World* wp = worldOf(worldId)) wp->setWarmStarting(ev::toBool(ws));
+        }
+        ev::Value crd = ev::getProperty(op.get(), "contactRecycleDistance");
+        if (ev::isNumber(crd)) {
+            if (World* wp = worldOf(worldId)) {
+                wp->setContactRecycleDistance(static_cast<float>(ev::toDouble(crd)));
+            }
+        }
     }
 }
 

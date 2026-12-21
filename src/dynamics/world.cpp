@@ -20,6 +20,14 @@ World::World() : impl_(std::make_unique<Impl>()) {
     b3World_SetPreSolveCallback(impl_->world, &Impl::preSolve, impl_.get());
 }
 
+void World::setWarmStarting(bool enable) {
+    if (impl_) b3World_EnableWarmStarting(impl_->world, enable);
+}
+
+void World::setContactRecycleDistance(float distance) {
+    if (impl_) b3World_SetContactRecycleDistance(impl_->world, distance);
+}
+
 World::~World() {
     if (impl_->stepper.joinable()) {
         {

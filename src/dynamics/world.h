@@ -321,6 +321,8 @@ public:
     World& operator=(const World&) = delete;
 
     void setGravity(float x, float y, float z);
+    void setWarmStarting(bool enable);
+    void setContactRecycleDistance(float distance);
 
     // The fastest a body moves, and the closing speed past which a meeting is a hit.
     void setMaxSpeed(float speed);

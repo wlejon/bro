@@ -210,12 +210,15 @@ std::vector<uint8_t> serializeCommitNode(const CommitNode& c);
 bool deserializeCommitNode(const std::vector<uint8_t>& raw, CommitNode& c);
 HostTimeline* unwrapTimeline(Value v, const char* fnName);
 bool doCheckpoint(HostTimeline& tl, const std::string& label, std::string& outHash,
-                  bool& threw, Value& exc, std::string& err);
+                  bool& threw, Value& exc, std::string& err, uint64_t overrideSeq = UINT64_MAX);
 bool doRestore(HostTimeline& tl, const std::string& targetHash, uint32_t& restoredCount,
                bool& threw, Value& exc, std::string& err);
 
 // Branch exploration, 3-way merge, and wire delta sync methods (native_timeline_sync.cpp)
 void decorateTimelineSyncMethods(ObjectBuilder& proto);
+
+// Content-addressed rollback networking session (native_timeline_rollback.cpp)
+void decorateTimelineRollbackMethods(ObjectBuilder& proto);
 
 // Live subsystem encode / restore / structural diff codecs (native_timeline_codecs.cpp)
 bool encodeTrack(const TrackRecord& tr, std::vector<uint8_t>& out, bool& threw, Value& exc, std::string& err);

@@ -197,12 +197,17 @@ HostTimeline* unwrapTimeline(Value v, const char* fnName) {
 }
 
 bool doCheckpoint(HostTimeline& tl, const std::string& label, std::string& outHash,
-                  bool& threw, Value& exc, std::string& err) {
+                  bool& threw, Value& exc, std::string& err, uint64_t overrideSeq) {
     threw = false;
     CommitNode node;
     node.parent = tl.headHash;
     node.label = label;
-    node.seq = tl.nextSeq++;
+    if (overrideSeq != UINT64_MAX) {
+        node.seq = overrideSeq;
+        if (tl.nextSeq <= overrideSeq) tl.nextSeq = overrideSeq + 1;
+    } else {
+        node.seq = tl.nextSeq++;
+    }
     node.timestampMs = nowMs();
 
     for (const auto& tr : tl.tracks) {
@@ -627,6 +632,7 @@ void decorateTimeline(ObjectBuilder& proto) {
     proto.def("stats", 0, &js_tl_stats);
     proto.def("diff", 2, &js_tl_diff);
     decorateTimelineSyncMethods(proto);
+    decorateTimelineRollbackMethods(proto);
 }
 
 }  // namespace

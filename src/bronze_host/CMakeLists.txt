@@ -293,6 +293,7 @@ set(BRO_BRONZE_HOST_SOURCES
     native_timeline.cpp
     native_timeline_codecs.cpp
     native_timeline_sync.cpp
+    native_timeline_rollback.cpp
     host_diff_tape_losses.cpp
     host_diff_tape_splat.cpp
     host_diff_tape_perceptual.cpp
