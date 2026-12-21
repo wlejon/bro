@@ -359,7 +359,8 @@ class Creature {
    *     the feet that stand, chosen to hold it up and draw it on as its rig goes;
    *   its swinging feet are set down where it would come to rest (`stepBias`,
    *     by `stepGain`);
-   *   a hand keeps its trunk upright (roll and pitch), at most `assist` of its
+   *   a hand keeps its trunk upright (roll and pitch, then with what is left
+   *     of it, its heading), at most `assist` of its
    *     weight times the height its weight stands at: on two diagonal feet
    *     the ground's push alone cannot (a 6 kg fox, whose cap is ~4 N m, stands
    *     on 0.1 N m of it, walks on 0.6, trots on ~3; `body` reports it).

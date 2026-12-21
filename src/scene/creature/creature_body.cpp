@@ -363,12 +363,16 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     for (size_t l = 0; l < feet.size() && l < foot_.size(); ++l)
         if (!feet[l].lifted && body_[foot_[l]] != dynamics::kWorld) standing.push_back(static_cast<int>(l));
 
-    // The upright hand: roll and pitch only, at most its cap, spread over the trunk.
+    // The upright hand: roll and pitch first, at most its cap, then where it heads with what of the cap is left; spread
+    // over the trunk. (Heading too: trotting up a slope its heading wandered 0.4 rad, its feet could not turn it back
+    // while it flew, and turned across its way it rolled. Of 8 foxes walking 40 s over rough land none fell, from 2.)
     {
         Vec3 t{M.x, 0.0f, M.z};
         const float m = vlen(t);
         if (m > cap_ && m > 0.0f) t = t * (cap_ / m);
-        assistNow_ = std::min(m, cap_);
+        const float rp = std::min(m, cap_), room = std::sqrt(std::max(0.0f, cap_ * cap_ - rp * rp));
+        t.y = std::clamp(M.y, -room, room);
+        assistNow_ = vlen(t);
         assistSum_ += assistNow_;
         ++assistN_;
         if (cap_ > 0.0f && !trunk_.empty()) {

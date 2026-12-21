@@ -9,7 +9,8 @@
 //
 // Balance: a creature on four feet a hand apart cannot hold itself by the ground's push alone once two of them are up. Its
 // swinging feet are set down where its centre of mass, going as it goes, would come to rest (the rig's stepBias), and a
-// capped hand (`assist`, a share of its weight times its height) keeps its trunk upright; what that hand gives is reported.
+// capped hand (`assist`, a share of its weight times its height) keeps its trunk upright (and, with what is left of it, on
+// its heading); what that hand gives is reported.
 // Its gains go by its own size (its centre of mass's height at rest), so a fox and a deer take the same options.
 //
 // Each step, for every creature in a world: drive(dt) (JS `move`), then the world's step, then follow(). Bodies of
