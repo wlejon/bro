@@ -1,0 +1,110 @@
+#pragma once
+
+// CreatureBody: a creature with weight. Its rig (CreatureRig) still says what it means to do each step: where its feet go,
+// how its legs bend, how it leans. The body is a capsule a bone in a dynamics::World, sized and weighed from the creature's
+// flesh, jointed where its bones hang, and it does it: each joint a soft servo toward the rig's turn of its bone, carrying
+// its load (what hangs below it, and the ground's push at the feet that stand), the feet that stand pushing so the whole is
+// held up and drawn on as the rig goes. What is seen is the body: after the world steps, the rig follows it across the
+// ground and the skin is posed from where the bodies are.
+//
+// Balance: a creature on four feet a hand apart cannot hold itself by the ground's push alone once two of them are up. Its
+// swinging feet are set down where its centre of mass, going as it goes, would come to rest (the rig's stepBias), and a
+// capped hand (`assist`, a share of its weight times its height) keeps its trunk upright; what that hand gives is reported.
+// Its gains go by its own size (its centre of mass's height at rest), so a fox and a deer take the same options.
+//
+// Each step, for every creature in a world: drive(dt) (JS `move`), then the world's step, then follow(). Bodies of
+// creatures sharing a world step together.
+
+#include "scene/creature/flesh.h"
+
+#include <bromath/quat.h>
+#include <bromath/vec.h>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace bro::dynamics {
+class World;
+}
+
+namespace bro::scene::creature {
+
+class CreatureRig;
+
+struct BodyOptions {
+    float mass = 6.0f;            // kg, all of it
+    float stiffness = 12.0f;      // N m a radian of a leg joint, per kg of body (the spine 6x, neck and tail 0.3x)
+    float hold = 240.0f;          // Hz its joints hold together at (dynamics JointDesc::holdHertz)
+    float assist = 0.2f;          // the hand that keeps its trunk upright, at most: of its weight times its height (0: none)
+    float stepGain = 1.0f;        // how far past their aim its feet are set down, of where it would come to rest
+    float friction = 1.0f;
+    std::uint32_t layers = 2;     // the layers its bodies are on (they do not touch each other)
+    std::uint32_t mask = 1;       // and touch
+    std::vector<int> ride;        // bones with no body of their own: carried by their parent's (an ear)
+};
+
+class CreatureBody {
+public:
+    /// Built at the rig's pose as last posed. Bones with no flesh ride their parent's body.
+    CreatureBody(CreatureRig& rig, dynamics::World& world, const std::vector<FleshPart>& parts, BodyOptions opts);
+
+    /// Step the rig by dt and set the servos, the load and the balance for the world's coming step.
+    void drive(CreatureRig& rig, dynamics::World& world, float dt);
+    /// After the world's step: the rig follows the body, and the skin is posed from it.
+    void follow(CreatureRig& rig, dynamics::World& world);
+    /// Take its bodies out of the world.
+    void remove(dynamics::World& world);
+
+    /// Per bone, its body in the world (dynamics::kWorld: it rides its parent's).
+    const std::vector<std::uint32_t>& bodies() const { return body_; }
+    float mass() const { return total_; }
+    /// N m the upright hand gave last step, and on the mean since it was made.
+    float assistNow() const { return assistNow_; }
+    float assistMean() const { return assistN_ ? assistSum_ / static_cast<float>(assistN_) : 0.0f; }
+    /// radians (world axis x angle) its trunk is turned from where its rig has it, last step.
+    bromath::Vec3 trunkError() const { return trunkErr_; }
+
+private:
+    struct Joint {
+        std::uint32_t id = 0;
+        int a = 0, b = 0;      // parent bone, bone
+        bool hinge = false;
+        float hertz = 0.0f;
+    };
+    struct BoneTurn { bromath::Vec3 at{0, 0, 0}; bromath::Quat q{0, 0, 0, 1}; };
+
+    /// The bone's turn and place as its body has it now (riders from their parent's), in the rig's terms.
+    void bodyBones(dynamics::World& world, std::vector<BoneTurn>& out) const;
+    bromath::Vec3 comOf(const std::vector<bromath::Vec3>& centres) const;
+    void solvePushes(const std::vector<bromath::Vec3>& at, bromath::Vec3 c, bromath::Vec3 F, bromath::Vec3 M,
+                     std::vector<bromath::Vec3>& out) const;
+
+    BodyOptions opts_;
+    int bones_ = 0;
+    std::vector<int> parent_;
+    std::vector<std::uint32_t> body_;          // per bone, or kWorld
+    std::vector<float> mass_, radius_, half_;   // per bone with a body
+    std::vector<bromath::Vec3> centre0_;        // its body's centre, as built (world)
+    std::vector<bromath::Quat> rot0_;           // its body's turn, as built
+    std::vector<bromath::Vec3> at0_;            // its bone's place, as built
+    std::vector<bromath::Quat> tg0_;            // its bone's turn, as built
+    std::vector<std::vector<int>> below_;       // per bone: the bodied bones it carries, itself among them
+    std::vector<int> foot_;                     // per leg: its last bone
+    std::vector<int> trunk_;                    // the root and the bones between it and the legs' roots
+    std::vector<Joint> joints_;
+    float total_ = 0.0f;
+    float h0_ = 0.3f;     // m its centre of mass stands over the ground, at rest: its size
+    float cap_ = 0.0f;    // N m the upright hand gives at most (assist x weight x h0)
+    float inertia_[3][3] = {};   // kg m^2 about its centre of mass at rest, in its trunk bone's frame (diagonal, floored)
+    bool started_ = false;
+    bromath::Vec3 lastCom_{0, 0, 0}, lastWant_{0, 0, 0}, want_{0, 0, 0};
+    bool haveWant_ = false;
+    bromath::Quat lastQ_{0, 0, 0, 1};
+    float assistNow_ = 0.0f, assistSum_ = 0.0f;
+    bromath::Vec3 trunkErr_{0, 0, 0};
+    int trunkBone_ = 0;   // the trunk bone its turn is judged by: the one nearest its middle
+    std::uint64_t assistN_ = 0;
+};
+
+} // namespace bro::scene::creature

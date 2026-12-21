@@ -347,6 +347,70 @@ class Creature {
   setFree(x, y, z, yaw) {}
 
   /**
+   * Give it weight: a body in `world` (bro.dynamics), a capsule a bone, sized
+   * and weighed from its flesh (`parts`, as `bro.creature.flesh` takes them),
+   * jointed where its bones hang (past a leg's root they bend about its side
+   * only). Built at its pose now; made again if it has one. From then on its
+   * rig is what it means to do and the body does it:
+   *
+   *   each joint is a soft servo toward the rig's turn of its bone, as stiff as
+   *     `stiffness` N m a radian per kg of it (legs; its trunk 6x, neck and tail
+   *     0.3x), carrying its load: what hangs below it, and the ground's push at
+   *     the feet that stand, chosen to hold it up and draw it on as its rig goes;
+   *   its swinging feet are set down where it would come to rest (`stepBias`,
+   *     by `stepGain`);
+   *   a hand keeps its trunk upright (roll and pitch), at most `assist` of its
+   *     weight times the height its weight stands at: on two diagonal feet
+   *     the ground's push alone cannot (a 6 kg fox, whose cap is ~4 N m, stands
+   *     on 0.1 N m of it, walks on 0.6, trots on ~3; `body` reports it).
+   *
+   * Its gains go by its size (that height), so one set of options does for a
+   * fox and a deer alike. A walk it can do keeps a foot down on each side.
+   *
+   * Each step, for every creature in the world: `move(dt)`, then the world's
+   * step (8 substeps), then `follow()`. Its bodies are on `layers` and touch
+   * `mask` (2 and 1: not each other, nor other creatures'). Bones in `ride` (and
+   * any with no flesh) have no body: they go with their parent's. Set the
+   * world's `contactHertz` to 120 for feet as light as a fox's.
+   * @param {World} world
+   * @param {{parts: Array<FleshPart>, mass?: number, stiffness?: number, hold?: number, assist?: number,
+   *          stepGain?: number, friction?: number, layers?: number, mask?: number,
+   *          ride?: Array<string|number>}} opts  defaults: mass 6 kg, stiffness 12, hold 240 Hz, assist 0.2, stepGain 1, friction 1
+   * @returns {Creature}
+   *
+   * @example
+   * const w = bro.dynamics.createWorld({ workers: 8 });
+   * w.contactHertz = 120;
+   * fox.makeBody(w, { parts, mass: 6, ride: ['ear+', 'ear-'] });
+   * // each frame, at 120 Hz:
+   * fox.move(1 / 120); w.step(1 / 120, 8); fox.follow();
+   */
+  makeBody(world, opts) {}
+
+  /**
+   * Step its rig by dt and set its body's servos, load and balance for the
+   * world's coming step. Only with a body (makeBody); in place of `step`.
+   * @param {number} dt
+   * @returns {Creature}
+   */
+  move(dt) {}
+
+  /**
+   * After the world's step: its rig follows its body along where it heads, and
+   * its skin (and `boneWorld`) is posed from where its bodies are.
+   * @returns {Creature}
+   */
+  follow() {}
+
+  /**
+   * Its body, or null: each bone's body in the world (-1: it rides its
+   * parent's), its mass, the upright hand last step and on the mean (N m), and
+   * how far its trunk is turned from where its rig has it (world axis x radians).
+   * @readonly @type {{bodies: Array<number>, mass: number, assist: number, assistMean: number, trunkError: Array<number>}|null}
+   */
+  body;
+
+  /**
    * Take a pose by `weight`, eased there at its `ease` (or this one, 1/s).
    * Throws a RangeError for a pose it has not.
    * @param {string} name @param {number} [weight=1] @param {number} [ease]

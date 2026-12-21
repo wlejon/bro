@@ -136,6 +136,11 @@ public:
     /// World matrix (column-major, scaled) of a bone as last posed.
     bool boneWorld(int bone, float out[16]) const;
     const std::vector<float>& palette() const { return palette_; }
+    /// Each bone's world turn and place as last posed.
+    const std::vector<Quat>& turns() const { return turn_; }
+    const std::vector<Vec3>& places() const { return at_; }
+    /// Pose the skin from bones posed elsewhere (a body that has weight): world turns and places, one a bone.
+    void poseFrom(const std::vector<Quat>& turn, const std::vector<Vec3>& at);
 
     /// Go on dt s and pose it. `eye` (world) lets a far, still one be posed
     /// less often; pass null to pose every step.

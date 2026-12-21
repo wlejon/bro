@@ -1,0 +1,86 @@
+// bro.creature with weight: a four-legged creature given a body in a bro.dynamics world (makeBody) stands on its own feet,
+// walks where its rig walks, and its skin is posed from its bodies. Exercises src/scene/creature/creature_body.cpp and
+// src/bronze_host/native_creature_body.cpp.
+
+const canvas = document.createElement('canvas');
+canvas.setAttribute('width', '64');
+canvas.setAttribute('height', '64');
+document.body.appendChild(canvas);
+flush();
+
+const scene = canvas.getContext('scene');
+if (!scene) {
+    missingGpuContext('scene');
+} else {
+    // A deer's frame, simplified (as in test_creature.js): spine, neck, head, tail; four legs of three segments and a hoof.
+    const bones = [
+        ['pelvis', [0, 0.95, -0.45], -1], ['chest', [0, 0.95, 0.3], 0], ['neck', [0, 1.05, 0.45], 1],
+        ['head', [0, 1.45, 0.7], 2], ['tail', [0, 1.0, -0.7], 0],
+    ];
+    const FORE = [[0.1, 0.9, 0.34], [0.11, 0.66, 0.26], [0.1, 0.38, 0.31], [0.1, 0.1, 0.3]];
+    const HIND = [[0.1, 0.93, -0.55], [0.12, 0.69, -0.42], [0.1, 0.46, -0.7], [0.1, 0.1, -0.65]];
+    const legs = [];
+    for (const [line, side, fore] of [[HIND, 1, false], [FORE, 1, true], [HIND, -1, false], [FORE, -1, true]]) {
+        const first = bones.length;
+        line.forEach(([x, y, z], k) => bones.push([`leg${legs.length}.${k}`, [x * side, y, z], k ? first + k - 1 : (fore ? 1 : 0)]));
+        legs.push({ bones: [0, 1, 2, 3].map((k) => first + k), lean: fore ? 1 : 0.8, fold: fore ? 1 : -0.35, slide: fore ? 0.08 : 0.05, fore });
+    }
+    // Each bone's flesh runs from it to the next bone down its line; a hoof's, a hand down to the ground.
+    const parts = [{ a: bones[0][1], b: bones[1][1], ra: 0.2, rb: 0.2, flat: 0.75, bone: 0 }];
+    parts.push({ a: bones[1][1], b: bones[2][1], ra: 0.12, rb: 0.08, bone: 1 }, { a: bones[2][1], b: bones[3][1], ra: 0.07, rb: 0.06, bone: 2 },
+        { a: bones[3][1], b: [0, 1.4, 0.85], ra: 0.06, rb: 0.04, bone: 3 }, { a: bones[4][1], b: [0, 0.8, -0.9], ra: 0.04, rb: 0.02, bone: 4 });
+    for (const g of legs) {
+        g.bones.forEach((b, k) => {
+            const p = bones[b][1], q = k < 3 ? bones[g.bones[k + 1]][1] : [p[0], 0.02, p[2] + 0.05];
+            parts.push({ a: p, b: q, ra: 0.05 - 0.007 * k, rb: 0.045 - 0.007 * k, bone: b });
+        });
+    }
+
+    const B = bones.length, inverse = new Float32Array(16 * B);
+    bones.forEach(([, at], i) => { for (const d of [0, 5, 10, 15]) inverse[16 * i + d] = 1; for (const j of [0, 1, 2]) inverse[16 * i + 12 + j] = -at[j]; });
+    const mesh = new Mesh({ positions: Float32Array.of(0, 0, 0, 0.01, 0, 0, 0, 0.01, 0), normals: Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1), indices: Uint32Array.of(0, 1, 2) });
+    const skin = new SkinData({ boneWeights: Float32Array.of(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0), boneIndices: new Uint32Array(12), inverseBindMatrices: inverse, boneCount: B });
+    const c = scene.createCreature({
+        name: 'deer', mesh, skin, bones, legs, at: [0, 0], yaw: 0, step: 'manual',
+        // (A hind and then the fore of its other side: a foot down each side all the time.)
+        gaits: [{ name: 'walk', speed: 0, duty: 0.66, phases: [0, 0.75, 0.5, 0.25], lift: 0.07, fold: 0.75, stride: [0.9, 0.15] }],
+    });
+
+    const w = bro.dynamics.createWorld({ workers: 1 });
+    w.contactHertz = 120;
+    w.addBox({ position: [0, -0.5, 0], half: [100, 0.5, 100], mass: 0, friction: 1 });
+    assert(c.body === null, 'without makeBody it has no body');
+    let threw = false;
+    try { c.move(1 / 120); } catch (e) { threw = e instanceof TypeError; }
+    assert(threw, 'move() without a body is refused');
+
+    c.makeBody(w, { parts, mass: 60, ride: ['tail'] });
+    const info = c.body;
+    assert(info && Math.abs(info.mass - 60) < 1e-3, `makeBody: it weighs what it is told (${info && info.mass})`);
+    assert(info.bodies.length === B && info.bodies[4] === -1 && info.bodies.filter((b) => b >= 0).length === B - 1,
+        `makeBody: a body a bone, but the tail rides (${info.bodies})`);
+
+    const DT = 1 / 120, chest = 1;
+    const run = (secs) => { for (let k = 0; k * DT < secs; k++) { c.move(DT); w.step(DT, 8); c.follow(); } };
+    const y0 = c.boneWorld(chest)[13];
+
+    // ── stands: it settles under its weight, but hardly, and keeps its trunk where its rig has it ──
+    run(3);
+    const sag = y0 - c.boneWorld(chest)[13], err = Math.hypot(...c.body.trunkError);
+    assert(Math.abs(sag) < 0.03, `stands: its chest sags ${(sag * 100).toFixed(1)} cm`);
+    assert(err < 0.05, `stands: its trunk ${(err * 57.3).toFixed(1)} degrees from its rig's`);
+    for (let l = 0; l < 4; l++) {
+        const hy = c.boneWorld(legs[l].bones[3])[13];
+        assert(Math.abs(hy - 0.1) < 0.03, `stands: hoof ${l} on the ground (${hy.toFixed(3)})`);
+    }
+
+    // ── walks: it goes where its rig goes, and stays up ──
+    c.going = 1.0;
+    run(4);
+    const m = c.boneWorld(chest);
+    assert(m[14] > 2.5, `walks: it goes on (${m[14].toFixed(2)} m)`);
+    assert(Math.abs(m[14] - (c.z + 0.3)) < 0.25, `walks: its body keeps with its rig (${m[14].toFixed(2)}, rig ${c.z.toFixed(2)})`);
+    assert(m[13] > 0.8, `walks: it stays up (chest at ${m[13].toFixed(2)})`);
+    // (Its cap is 0.2 of its weight times the height its weight stands at, ~0.8 m: ~94 N m. It walks on under half of it.)
+    assert(c.body.assistMean < 0.1 * 60 * 9.81 * 0.8, `walks: on under half its cap of help to stay upright (${c.body.assistMean.toFixed(1)} N m)`);
+}

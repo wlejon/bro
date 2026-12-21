@@ -254,6 +254,7 @@ set(BRO_BRONZE_HOST_SOURCES
     native_scene_sdf.cpp
     native_scene_node_anim.cpp
     native_creature.cpp
+    native_creature_body.cpp
     native_creature_def.cpp
     native_creature_gait_opt.cpp
     host_kernel_gpu.cpp

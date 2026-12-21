@@ -262,6 +262,15 @@ void CreatureRig::composePalette() {
     }
 }
 
+void CreatureRig::poseFrom(const std::vector<Quat>& turn, const std::vector<Vec3>& at) {
+    if (turn.size() != turn_.size() || at.size() != at_.size()) return;
+    turn_ = turn;
+    at_ = at;
+    composePalette();
+    node_.setPosition(nodeAt_);
+    node_.setSkinningMatrices(palette_.data(), palette_.size() / 16);
+}
+
 bool CreatureRig::boneWorld(int bone, float out[16]) const {
     if (bone < 0 || static_cast<size_t>(bone) * 16 + 16 > worldMats_.size()) return false;
     std::memcpy(out, &worldMats_[static_cast<size_t>(bone) * 16], sizeof(float) * 16);

@@ -109,6 +109,7 @@ add_library(bro_scene STATIC
     animation_player_state_machine.cpp
     animation_player_root_motion.cpp
     creature/creature_rig.cpp
+    creature/creature_body.cpp
     creature/creature_gait.cpp
     creature/creature_legs.cpp
     creature/creature_layers.cpp
@@ -227,7 +228,7 @@ add_library(bro_scene STATIC
 target_include_directories(bro_scene PUBLIC ${bro_SOURCE_DIR}/src)
 target_include_directories(bro_scene PRIVATE ${VK_GEN_DIR})
 target_link_libraries(bro_scene PUBLIC bro_canvas bro_util broimage::broimage bromesh brogameagent bro_dom bro_render bro_layout bro_tile Vulkan::Vulkan)
-target_link_libraries(bro_scene PRIVATE brokernel bro_tilecache)
+target_link_libraries(bro_scene PRIVATE brokernel bro_tilecache bro_dynamics)
 target_compile_features(bro_scene PUBLIC cxx_std_20)
 
 if(MSVC)

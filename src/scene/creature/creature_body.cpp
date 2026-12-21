@@ -1,0 +1,450 @@
+#include "scene/creature/creature_body.h"
+
+#include "dynamics/world.h"
+#include "scene/creature/creature_math.h"
+#include "scene/creature/creature_rig.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace bro::scene::creature {
+
+using bromath::qinverse;
+using bromath::qrotate;
+using bromath::vcross;
+using bromath::vdot;
+using bromath::vlen;
+
+namespace {
+
+constexpr float kGravity = 9.81f;
+const Vec3 kG{0.0f, -kGravity, 0.0f};
+
+dynamics::Pose poseOf(Vec3 p, Quat q) {
+    dynamics::Pose out;
+    out.p[0] = p.x; out.p[1] = p.y; out.p[2] = p.z;
+    out.q[0] = q.x; out.q[1] = q.y; out.q[2] = q.z; out.q[3] = q.w;
+    return out;
+}
+
+void put(float out[3], Vec3 v) { out[0] = v.x; out[1] = v.y; out[2] = v.z; }
+
+/// The linear system a x = b, 6 x 6, by elimination with pivoting.
+void solve6(float a[6][7], float x[6]) {
+    for (int i = 0; i < 6; ++i) {
+        int p = i;
+        for (int r = i + 1; r < 6; ++r) if (std::fabs(a[r][i]) > std::fabs(a[p][i])) p = r;
+        if (p != i) for (int s = 0; s < 7; ++s) std::swap(a[i][s], a[p][s]);
+        for (int r = 0; r < 6; ++r) {
+            if (r == i || a[i][i] == 0.0f) continue;
+            const float k = a[r][i] / a[i][i];
+            for (int s = i; s < 7; ++s) a[r][s] -= k * a[i][s];
+        }
+    }
+    for (int i = 0; i < 6; ++i) x[i] = a[i][i] != 0.0f ? a[i][6] / a[i][i] : 0.0f;
+}
+
+}  // namespace
+
+CreatureBody::CreatureBody(CreatureRig& rig, dynamics::World& world, const std::vector<FleshPart>& parts, BodyOptions opts)
+    : opts_(std::move(opts)) {
+    const CreatureDef& def = rig.def();
+    bones_ = static_cast<int>(def.bones.size());
+    const int n = bones_;
+    parent_.resize(n);
+    std::vector<std::vector<int>> kids(n);
+    for (int b = 0; b < n; ++b) {
+        parent_[b] = def.bones[b].parent;
+        if (parent_[b] >= 0) kids[parent_[b]].push_back(b);
+    }
+    // Legs: which bones are in one, each one's next, which start one.
+    std::vector<int> legNext(n, -1);
+    std::vector<uint8_t> inLeg(n, 0), legRoot(n, 0);
+    for (const auto& l : def.legs) {
+        for (size_t k = 0; k < l.bones.size(); ++k) {
+            inLeg[l.bones[k]] = 1;
+            if (k + 1 < l.bones.size()) legNext[l.bones[k]] = l.bones[k + 1];
+        }
+        legRoot[l.bones.front()] = 1;
+        foot_.push_back(l.bones.back());
+    }
+
+    // Each bone's flesh: how much of it (its parts' volumes) and how thick.
+    std::vector<uint8_t> rides(n, 0);
+    for (int b : opts_.ride) if (b >= 0 && b < n && parent_[b] >= 0) rides[b] = 1;
+    std::vector<double> vol(n, 0.0), thick(n, 0.0);
+    for (const auto& p : parts) {
+        if (p.cut || p.bone < 0 || p.bone >= n) continue;
+        const float L = vlen(p.b - p.a), ra = p.ra, rb = p.rb;
+        const double v = kPi / 3.0 * L * (ra * ra + ra * rb + rb * rb) * p.flat + 4.0 / 3.0 * kPi * std::pow(std::max(ra, rb), 3.0f) * 0.15;
+        vol[p.bone] += v;
+        thick[p.bone] += v * 0.5 * (ra + rb);
+    }
+    // (A bone with no flesh rides its parent's body, and so does one told to; its flesh is its owner's.)
+    for (int b = 0; b < n; ++b) if (parent_[b] >= 0 && vol[b] <= 0.0) rides[b] = 1;
+    std::vector<int> owner(n);
+    for (int b = 0; b < n; ++b) owner[b] = rides[b] ? owner[parent_[b]] : b;
+    for (int b = 0; b < n; ++b) if (rides[b]) { vol[owner[b]] += vol[b]; thick[owner[b]] += thick[b]; }
+    std::vector<int> subtree(n, 1);
+    for (int b = n - 1; b >= 0; --b) if (parent_[b] >= 0) subtree[parent_[b]] += subtree[b];
+
+    body_.assign(n, dynamics::kWorld);
+    mass_.assign(n, 0.0f); radius_.assign(n, 0.0f); half_.assign(n, 0.0f);
+    centre0_.assign(n, Vec3{0, 0, 0}); rot0_.assign(n, bromath::qidentity());
+    at0_ = rig.places(); tg0_ = rig.turns();
+    std::vector<Vec3> restMid(n, Vec3{0, 0, 0});
+    std::vector<Quat> restRot(n, bromath::qidentity());
+    double counted = 0.0;
+    // (How high it stands at rest, its root over its lowest foot: no body of it is thicker than 0.18 of that, a fox's 6 cm.)
+    float stands = 0.0f;
+    for (int f : foot_) stands = std::max(stands, def.bones[def.root].rest.y - def.bones[f].rest.y);
+    const float thickest = 0.18f * (stands > 0.0f ? stands : 0.33f);
+    for (int b = 0; b < n; ++b) {
+        if (rides[b]) continue;
+        // Its line: from where it hangs to the next bone of its chain (a leg's next; else the child that carries the most,
+        // not a leg's root nor a rider), or, at an end, across the farthest of its flesh.
+        int chain = legNext[b];
+        if (chain < 0 && !inLeg[b])
+            for (int k : kids[b]) if (!rides[k] && !legRoot[k] && (chain < 0 || subtree[k] > subtree[chain])) chain = k;
+        const Vec3 a = def.bones[b].rest;
+        Vec3 e = a;
+        if (chain >= 0) e = def.bones[chain].rest;
+        else {
+            float far = 0.0f;
+            for (const auto& p : parts)
+                if (!p.cut && p.bone >= 0 && p.bone < n && owner[p.bone] == b)
+                    for (Vec3 q : {p.a, p.b}) if (vlen(q - a) > far) { far = vlen(q - a); e = q; }
+        }
+        const Vec3 d = e - a;
+        const float L = std::max(0.01f, vlen(d));
+        const float rr = vol[b] > 0.0 ? static_cast<float>(thick[b] / vol[b]) : 0.01f;
+        radius_[b] = std::min({0.7f * rr, 0.35f * L, thickest});
+        half_[b] = std::max(0.001f, 0.5f * L - radius_[b]);
+        restRot[b] = bromath::qfromTo(kUp, d * (1.0f / L));
+        restMid[b] = (a + e) * 0.5f;
+        mass_[b] = std::max(0.02f, static_cast<float>(1000.0 * vol[b]));
+        counted += mass_[b];
+    }
+    // (Its parts overlap, so their volumes overcount it: its weight is what it is told, spread as they spread it.)
+    for (int b = 0; b < n; ++b) {
+        if (rides[b]) continue;
+        mass_[b] *= static_cast<float>(opts_.mass / std::max(1e-6, counted));
+        total_ += mass_[b];
+        // Placed as the rig has its bone now: the rest shape turned and moved with it.
+        const Quat t = tg0_[b];
+        centre0_[b] = at0_[b] + qrotate(t, restMid[b] - def.bones[b].rest);
+        rot0_[b] = bromath::qnorm(qmul(t, restRot[b]));
+        dynamics::BodyDesc bd;
+        bd.pose = poseOf(centre0_[b], rot0_[b]);
+        bd.mass = mass_[b];
+        bd.friction = opts_.friction;
+        bd.angularDamping = 0.5f;
+        bd.layers = opts_.layers;
+        bd.mask = opts_.mask;
+        body_[b] = world.addCapsule(bd, radius_[b], half_[b]);
+    }
+
+    below_.assign(n, {});
+    for (int b = n - 1; b >= 0; --b) {
+        if (body_[b] != dynamics::kWorld) below_[b].push_back(b);
+        if (parent_[b] >= 0) for (int k : below_[b]) below_[parent_[b]].push_back(k);
+    }
+    // The trunk: the root and every bone a leg hangs from, back to it.
+    std::vector<uint8_t> isTrunk(n, 0);
+    for (const auto& l : def.legs) for (int b = parent_[l.bones.front()]; b >= 0; b = parent_[b]) isTrunk[b] = 1;
+    isTrunk[def.root] = 1;
+    for (int b = 0; b < n; ++b) if (isTrunk[b] && body_[b] != dynamics::kWorld) trunk_.push_back(b);
+    // (Its trunk's turn is judged by its trunk bone nearest its middle: a fox's loin, not its pelvis, which its tail tips.)
+    {
+        const Vec3 mid = comOf(centre0_);
+        float best = 1e9f;
+        trunkBone_ = def.root;
+        for (int b : trunk_) if (vlen(centre0_[b] - mid) < best) { best = vlen(centre0_[b] - mid); trunkBone_ = b; }
+        // Its size, for its gains: how high its weight stands over its feet.
+        float low = 1e9f;
+        for (const auto& l : def.legs) low = std::min(low, at0_[l.bones.back()].y);
+        h0_ = std::max(0.05f, mid.y - (low < 1e8f ? low : rig.y()));
+        cap_ = opts_.assist * total_ * kGravity * h0_;
+        // How hard it is to turn, about its centre of mass as it stands, in its trunk bone's frame: each capsule's own (as a
+        // rod as thick as it is) and its mass where it is.
+        const Quat into = qinverse(tg0_[trunkBone_]);
+        for (auto& row : inertia_) for (float& v : row) v = 0.0f;
+        for (int b = 0; b < n; ++b) {
+            if (body_[b] == dynamics::kWorld) continue;
+            const float m = mass_[b], r = radius_[b], L = 2.0f * (half_[b] + r);
+            const float ia = 0.5f * m * r * r, ip = m * (3.0f * r * r + L * L) / 12.0f;
+            const Vec3 ax = qrotate(into, qrotate(rot0_[b], kUp)), d = qrotate(into, centre0_[b] - mid);
+            const float axv[3] = {ax.x, ax.y, ax.z}, dv[3] = {d.x, d.y, d.z}, dd = vdot(d, d);
+            for (int i = 0; i < 3; ++i)
+                for (int k = 0; k < 3; ++k)
+                    inertia_[i][k] += (i == k ? ip + m * dd : 0.0f) + (ia - ip) * axv[i] * axv[k] - m * dv[i] * dv[k];
+        }
+        // Turned about its own axes only, and none of them taken as less than half the hardest: the hand on its trunk
+        // rolls its legs and the ground's hold with it, so a narrow body rolls harder than its own inertia says (a fox
+        // whose roll is 0.035 kg m^2 falls on a gain that small; at half its pitch's, a fox trots and a deer walks).
+        const float most = std::max({inertia_[0][0], inertia_[1][1], inertia_[2][2]});
+        for (int i = 0; i < 3; ++i)
+            for (int k = 0; k < 3; ++k) inertia_[i][k] = i == k ? std::max(inertia_[i][i], 0.5f * most) : 0.0f;
+    }
+
+    // Joints: each bone where it hangs from its parent's body; past a leg's root they bend about its side only.
+    for (int b = 0; b < n; ++b) {
+        if (body_[b] == dynamics::kWorld || parent_[b] < 0) continue;
+        const int a = owner[parent_[b]];
+        dynamics::JointDesc jd;
+        jd.a = body_[a];
+        jd.b = body_[b];
+        put(jd.anchor, at0_[b]);
+        jd.holdHertz = opts_.hold;
+        Joint j;
+        j.a = a; j.b = b;
+        j.hinge = inLeg[b] && !legRoot[b];
+        if (j.hinge) {
+            jd.kind = dynamics::JointKind::Hinge;
+            put(jd.axis, qrotate(tg0_[b], kLeft));
+            jd.enableLimit = true;
+            jd.lower = -2.4f; jd.upper = 2.4f;
+        } else {
+            jd.kind = dynamics::JointKind::Ball;
+        }
+        j.id = world.addJoint(jd);
+        // How stiff, as a joint of such an animal: k N m a radian (legs 1x, the trunk 6x, neck and tail 0.3x of
+        // `stiffness` per kg). A Box3D spring is set by its frequency over what it turns, the two bodies about their
+        // own centres in series, so it is given the frequency that makes it that stiff.
+        const float k = opts_.stiffness * total_ * (inLeg[b] ? 1.0f : isTrunk[b] ? 6.0f : 0.3f);
+        auto own = [&](int c) { const float l = 2.0f * (half_[c] + radius_[c]); return mass_[c] * (l * l / 12.0f + 0.25f * radius_[c] * radius_[c]); };
+        const float Ia = own(a), Ib = own(b), I = Ia * Ib / (Ia + Ib);
+        j.hertz = std::min(240.0f, std::sqrt(k / I) / (2.0f * kPi));
+        joints_.push_back(j);
+    }
+}
+
+void CreatureBody::remove(dynamics::World& world) {
+    for (auto& j : joints_) world.removeJoint(j.id);
+    for (auto& b : body_) if (b != dynamics::kWorld) { world.removeBody(b); b = dynamics::kWorld; }
+    joints_.clear();
+}
+
+void CreatureBody::bodyBones(dynamics::World& world, std::vector<BoneTurn>& out) const {
+    out.resize(bones_);
+    for (int b = 0; b < bones_; ++b) {
+        if (body_[b] == dynamics::kWorld) continue;
+        const dynamics::Pose p = world.pose(body_[b]);
+        const Quat q{p.q[0], p.q[1], p.q[2], p.q[3]};
+        const Quat bodyTurn = qmul(q, qinverse(rot0_[b]));
+        out[b].q = bromath::qnorm(qmul(bodyTurn, tg0_[b]));
+        out[b].at = Vec3{p.p[0], p.p[1], p.p[2]} + qrotate(bodyTurn, at0_[b] - centre0_[b]);
+    }
+}
+
+Vec3 CreatureBody::comOf(const std::vector<Vec3>& centres) const {
+    Vec3 c{0, 0, 0};
+    for (int b = 0; b < bones_; ++b) if (body_[b] != dynamics::kWorld) c += centres[b] * mass_[b];
+    return c * (1.0f / std::max(total_, 1e-6f));
+}
+
+// The pushes f_i at points p_i whose sum is F and whose moment about c is M, least in size: f = A^T (A A^T + e)^-1 [F; M].
+// A foot that would pull is let go and the rest solved again; what is left is held within friction (0.8).
+void CreatureBody::solvePushes(const std::vector<Vec3>& at, Vec3 c, Vec3 F, Vec3 M, std::vector<Vec3>& out) const {
+    const size_t n = at.size();
+    out.assign(n, Vec3{0, 0, 0});
+    std::vector<uint8_t> on(n, 1);
+    for (int round = 0; round < 4; ++round) {
+        // Columns: each foot's three force components, as (force, moment about c).
+        float aat[6][7] = {};
+        auto column = [&](size_t i, int k, float col[6]) {
+            Vec3 e{0, 0, 0};
+            (k == 0 ? e.x : k == 1 ? e.y : e.z) = 1.0f;
+            const Vec3 m = vcross(at[i] - c, e);
+            col[0] = e.x; col[1] = e.y; col[2] = e.z; col[3] = m.x; col[4] = m.y; col[5] = m.z;
+        };
+        bool any = false;
+        for (size_t i = 0; i < n; ++i) {
+            if (!on[i]) continue;
+            any = true;
+            for (int k = 0; k < 3; ++k) {
+                float col[6];
+                column(i, k, col);
+                for (int r = 0; r < 6; ++r) for (int s = 0; s < 6; ++s) aat[r][s] += col[r] * col[s];
+            }
+        }
+        if (!any) break;
+        for (int r = 0; r < 6; ++r) aat[r][r] += 1e-4f;
+        aat[0][6] = F.x; aat[1][6] = F.y; aat[2][6] = F.z; aat[3][6] = M.x; aat[4][6] = M.y; aat[5][6] = M.z;
+        float y[6];
+        solve6(aat, y);
+        bool pulled = false;
+        for (size_t i = 0; i < n; ++i) {
+            out[i] = Vec3{0, 0, 0};
+            if (!on[i]) continue;
+            for (int k = 0; k < 3; ++k) {
+                float col[6];
+                column(i, k, col);
+                float v = 0.0f;
+                for (int r = 0; r < 6; ++r) v += col[r] * y[r];
+                (k == 0 ? out[i].x : k == 1 ? out[i].y : out[i].z) = v;
+            }
+            if (out[i].y < 0.0f) { on[i] = 0; pulled = true; }
+        }
+        if (!pulled) break;
+    }
+    for (auto& f : out) {
+        f.y = std::max(0.0f, f.y);
+        const float h = std::hypot(f.x, f.z), most = 0.8f * f.y;
+        if (h > most && h > 0.0f) { f.x *= most / h; f.z *= most / h; }
+    }
+}
+
+void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
+    if (dt <= 0.0f) return;
+    rig.step(dt);
+    const std::vector<Quat>& tg = rig.turns();
+    const std::vector<Vec3>& tp = rig.places();
+    std::vector<BoneTurn> now;
+    bodyBones(world, now);
+    std::vector<Vec3> centres(bones_, Vec3{0, 0, 0});
+    std::vector<Quat> qs(bones_, bromath::qidentity());
+    for (int b = 0; b < bones_; ++b) {
+        if (body_[b] == dynamics::kWorld) continue;
+        const dynamics::Pose p = world.pose(body_[b]);
+        centres[b] = Vec3{p.p[0], p.p[1], p.p[2]};
+        qs[b] = Quat{p.q[0], p.q[1], p.q[2], p.q[3]};
+    }
+
+    // The servos: each joint toward the rig's turn of its bone from its parent's, against how the two were when made.
+    for (const Joint& j : joints_) {
+        const Quat rel = qmul(qinverse(tg[j.a]), tg[j.b]), rel0 = qmul(qinverse(tg0_[j.a]), tg0_[j.b]);
+        const Quat ca = qmul(qinverse(tg0_[j.a]), rot0_[j.a]);
+        const Quat d = bromath::qnorm(qmul(qmul(qinverse(ca), qmul(rel, qinverse(rel0))), ca));
+        if (j.hinge) {
+            const Vec3 axis = qrotate(qinverse(rot0_[j.a]), qrotate(tg0_[j.b], kLeft));
+            const float ang = 2.0f * std::atan2(vdot(axis, Vec3{d.x, d.y, d.z}), d.w);
+            world.setJointTarget(j.id, wrapPi(ang), j.hertz, 1.0f, 400.0f, true);
+        } else {
+            const float r[4] = {d.x, d.y, d.z, d.w};
+            world.setJointRotation(j.id, r, j.hertz, 1.0f, 400.0f, true);
+        }
+    }
+
+    // Where its weight is, where the rig would have it, and how both go.
+    const Vec3 com = comOf(centres);
+    std::vector<Vec3> wantAt(bones_, Vec3{0, 0, 0});
+    for (int b = 0; b < bones_; ++b)
+        if (body_[b] != dynamics::kWorld) wantAt[b] = tp[b] + qrotate(qmul(tg[b], qinverse(tg0_[b])), centre0_[b] - at0_[b]);
+    want_ = comOf(wantAt);
+    const bool first = !started_;
+    const Vec3 vel = first ? Vec3{0, 0, 0} : (com - lastCom_) * (1.0f / dt);
+    const Vec3 wantVel = haveWant_ ? (want_ - lastWant_) * (1.0f / dt) : Vec3{0, 0, 0};
+    lastCom_ = com;
+    started_ = true;
+    const Vec3 F = kG * -total_ + (want_ - com) * (60.0f * total_) + (wantVel - vel) * (8.0f * total_);
+    // Its trunk turned as the rig has it: the moment (about its centre of mass) that turns it there.
+    const int tb = trunkBone_;
+    const Quat qNow = now[tb].q, qErr = qmul(tg[tb], qinverse(qNow));
+    const float sg = qErr.w < 0.0f ? -1.0f : 1.0f;
+    const Vec3 errAxis = Vec3{qErr.x, qErr.y, qErr.z} * (2.0f * sg);
+    trunkErr_ = errAxis;
+    Vec3 spin{0, 0, 0};
+    {
+        const Quat dq = qmul(qNow, qinverse(lastQ_));
+        const float s = dq.w < 0.0f ? -1.0f : 1.0f;
+        if (!first) spin = Vec3{dq.x, dq.y, dq.z} * (2.0f * s / dt);
+        lastQ_ = qNow;
+    }
+    // (In its trunk's own axes, each as hard to turn as it is.)
+    const Vec3 want = qrotate(qinverse(qNow), errAxis * 80.0f - spin * 14.0f);
+    const Vec3 M = qrotate(qNow, Vec3{inertia_[0][0] * want.x, inertia_[1][1] * want.y, inertia_[2][2] * want.z});
+
+    // The upright hand: roll and pitch only, at most its cap, spread over the trunk.
+    {
+        Vec3 t{M.x, 0.0f, M.z};
+        const float m = vlen(t);
+        if (m > cap_ && m > 0.0f) t = t * (cap_ / m);
+        assistNow_ = std::min(m, cap_);
+        assistSum_ += assistNow_;
+        ++assistN_;
+        if (cap_ > 0.0f && !trunk_.empty()) {
+            float tt[3];
+            put(tt, t * (1.0f / static_cast<float>(trunk_.size())));
+            for (int b : trunk_) world.applyTorque(body_[b], tt);
+        }
+    }
+
+    // Where it catches itself: the point its centre of mass, going as it goes against the rig, comes to rest over. Its
+    // swinging feet are set down that much further (going only: standing, it holds itself on its feet).
+    // (It is going once it goes 0.6 of its height a second; a foot is set at most a quarter of its height off its aim.)
+    const float moving = std::min(1.0f, rig.speed() / (0.6f * h0_));
+    {
+        const float h = std::max(0.05f, com.y - rig.y()), most = 0.25f * h0_;
+        const Vec3 cp = (com - want_) + (vel - wantVel) * std::sqrt(h / kGravity);
+        rig.stepX = moving * std::clamp(opts_.stepGain * cp.x, -most, most);
+        rig.stepZ = moving * std::clamp(opts_.stepGain * cp.z, -most, most);
+    }
+
+    // The ground's push at each standing foot: the least that gives F and M together.
+    const auto& feet = rig.feet();
+    std::vector<int> standing;
+    std::vector<Vec3> contact;
+    for (size_t l = 0; l < feet.size() && l < foot_.size(); ++l) {
+        if (feet[l].lifted || body_[foot_[l]] == dynamics::kWorld) continue;
+        standing.push_back(static_cast<int>(l));
+        const Vec3 c = centres[foot_[l]];
+        contact.push_back(Vec3{c.x, feet[l].at.y, c.z});
+    }
+    std::vector<Vec3> pushes;
+    solvePushes(contact, com, F, M, pushes);
+
+    // Each joint carries its load: what hangs below it pulls down; what of the ground's push comes up through it holds it.
+    for (const Joint& j : joints_) {
+        const Quat aTurn = qmul(qs[j.a], qinverse(rot0_[j.a]));
+        const Vec3 pj = centres[j.a] + qrotate(aTurn, at0_[j.b] - centre0_[j.a]);
+        Vec3 tau{0, 0, 0};
+        for (int k : below_[j.b]) tau = tau - vcross(centres[k] - pj, kG * mass_[k]);
+        for (size_t s = 0; s < standing.size(); ++s) {
+            const int f = foot_[standing[s]];
+            if (std::find(below_[j.b].begin(), below_[j.b].end(), f) != below_[j.b].end())
+                tau = tau - vcross(contact[s] - pj, pushes[s]);
+        }
+        float t[3], nt[3];
+        put(t, tau);
+        put(nt, tau * -1.0f);
+        world.applyTorque(body_[j.b], t);
+        world.applyTorque(body_[j.a], nt);
+    }
+}
+
+void CreatureBody::follow(CreatureRig& rig, dynamics::World& world) {
+    std::vector<BoneTurn> now;
+    bodyBones(world, now);
+    std::vector<Vec3> centres(bones_, Vec3{0, 0, 0});
+    for (int b = 0; b < bones_; ++b) {
+        if (body_[b] == dynamics::kWorld) continue;
+        const dynamics::Pose p = world.pose(body_[b]);
+        centres[b] = Vec3{p.p[0], p.p[1], p.p[2]};
+    }
+    // The rig follows the body along where it heads (across, the rig's line is what the body is drawn back to).
+    const Vec3 com = comOf(centres);
+    const float moving = std::min(1.0f, rig.speed() / (0.6f * h0_));
+    const Vec3 hd{std::sin(rig.yaw()), 0.0f, std::cos(rig.yaw())};
+    const float along = moving * vdot(com - want_, hd);
+    rig.shift(along * hd.x, along * hd.z);
+    lastWant_ = want_ + hd * along;
+    haveWant_ = true;
+
+    // The skin from the bodies: a rider as its parent's body carries it, turned and placed from it as the rig has it.
+    const std::vector<Quat>& rt = rig.turns();
+    const std::vector<Vec3>& rp = rig.places();
+    std::vector<Quat> turn(bones_);
+    std::vector<Vec3> at(bones_);
+    for (int b = 0; b < bones_; ++b) {
+        if (body_[b] != dynamics::kWorld) { turn[b] = now[b].q; at[b] = now[b].at; continue; }
+        const int p = parent_[b];
+        if (p < 0) { turn[b] = rt[b]; at[b] = rp[b]; continue; }
+        const Quat carry = qmul(turn[p], qinverse(rt[p]));
+        turn[b] = bromath::qnorm(qmul(carry, rt[b]));
+        at[b] = at[p] + qrotate(carry, rp[b] - rp[p]);
+    }
+    rig.poseFrom(turn, at);
+}
+
+} // namespace bro::scene::creature

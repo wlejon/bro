@@ -168,14 +168,18 @@ Value groundHeightAt(Value self, std::span<const Value> a) {
     return ev::fromDouble(y);
 }
 
-Value fleshFn(Value, std::span<const Value> a) {
-    if (a.empty() || !ev::isObject(a[0])) return ev::throwTypeError("bro.creature.flesh(parts, opts?): parts is required");
-    const Rooted arr(a[0]);
+}  // namespace
+
+bool readFleshParts(Value arrV, std::vector<cr::FleshPart>& parts, std::string* err) {
+    if (!ev::isObject(arrV)) { *err = "parts must be a non-empty array"; return false; }
+    const Rooted arr(arrV);
     Value lenV = ev::getProperty(arr, "length");
     uint32_t len = 0;
-    if (!ev::isNumber(lenV) || !lengthWithin(ev::toDouble(lenV), kMaxHostListLength, len) || len == 0)
-        return ev::throwTypeError("bro.creature.flesh: parts must be a non-empty array");
-    std::vector<cr::FleshPart> parts;
+    if (!ev::isNumber(lenV) || !lengthWithin(ev::toDouble(lenV), kMaxHostListLength, len) || len == 0) {
+        *err = "parts must be a non-empty array";
+        return false;
+    }
+    parts.clear();
     parts.reserve(len);
     for (uint32_t i = 0; i < len; ++i) {
         const Rooted p(ev::getElement(arr, i));
@@ -183,7 +187,8 @@ Value fleshFn(Value, std::span<const Value> a) {
         std::vector<float> va, vb;
         if (!readFloatVector(ev::getProperty(p, "a"), va) || va.size() < 3 ||
             !readFloatVector(ev::getProperty(p, "b"), vb) || vb.size() < 3) {
-            return ev::throwTypeError("bro.creature.flesh: part " + std::to_string(i) + " needs a and b ([x, y, z])");
+            *err = "part " + std::to_string(i) + " needs a and b ([x, y, z])";
+            return false;
         }
         part.a = {va[0], va[1], va[2]};
         part.b = {vb[0], vb[1], vb[2]};
@@ -206,6 +211,16 @@ Value fleshFn(Value, std::span<const Value> a) {
         part.bone = static_cast<int>(bone);
         parts.push_back(part);
     }
+    return true;
+}
+
+namespace {
+
+Value fleshFn(Value, std::span<const Value> a) {
+    if (a.empty() || !ev::isObject(a[0])) return ev::throwTypeError("bro.creature.flesh(parts, opts?): parts is required");
+    std::vector<cr::FleshPart> parts;
+    std::string perr;
+    if (!readFleshParts(a[0], parts, &perr)) return ev::throwTypeError("bro.creature.flesh: " + perr);
     cr::FleshOptions o;
     if (a.size() > 1 && ev::isObject(a[1])) {
         const Rooted opts(a[1]);
@@ -339,6 +354,10 @@ void installCreatureApi(Value broRoot) {
                      })
             .rawProp("feet", creatureFeet)
             .rawMethod("step", 1, creatureStep)
+            .rawMethod("makeBody", 2, creatureMakeBody)
+            .rawMethod("move", 1, creatureMove)
+            .rawMethod("follow", 0, creatureFollow)
+            .rawProp("body", creatureBodyInfo)
             .rawMethod("place", 3, [](Value self, std::span<const Value> a) -> Value {
                 if (auto* r = rigOf(self)) r->place(argF(a, 0), argF(a, 1), argF(a, 2, r->yaw()));
                 return self;

@@ -1880,9 +1880,12 @@ declare class ConvolverNode {
 declare class Creature {
   constructor(...args: any[]);
   boneWorld(...args: any[]): any;
+  follow(...args: any[]): any;
   footRaise(...args: any[]): any;
   footfalls(...args: any[]): any;
   grounded(...args: any[]): any;
+  makeBody(...args: any[]): any;
+  move(...args: any[]): any;
   optimizeGait(...args: any[]): any;
   place(...args: any[]): any;
   pose(...args: any[]): any;
