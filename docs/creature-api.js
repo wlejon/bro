@@ -416,8 +416,14 @@ class Creature {
    * its height, and its rates (its righting, its swing's pull, its weight
    * drawn to its rig's) as sqrt(g / h). So a 450 kg horse 1.2 m high stands on
    * the defaults, and of 24 walking 1.1 m/s, 13 stay up 10 s; a 60 kg deer at
-   * 0.9 m/s, all. With weight, it walks slower than its rig asks (a fox 0.38
-   * m/s of 0.5; a hexa 0.79 m high, 0.15).
+   * 0.9 m/s, all. With weight, it walks slower than its rig asks (its rig
+   * follows it along its way each step, so its standing legs drive nothing
+   * on): a fox 0.38 m/s of 0.5, a deer 0.71 of 0.9, a hexa 0.79 m high 0.16
+   * of 0.5. `pace` (off unless asked; ~0.5) asks its rig for its shortfall,
+   * summed at that much of it a second (at most as much again), and it strides
+   * on, its gait still by what it is told: a hexa then walks 0.48 of 0.5 and a
+   * deer 0.94 of 0.9, all of 8 standing; a horse asked 1.1 and a fox do not
+   * take it (2 of 8 horses stand; of 24 foxes at 0.5 on the flat, 7).
    *
    * Each step, for every creature in the world: `move(dt)`, then the world's
    * step (8 substeps), then `follow()`. Its bodies are on `layers` and touch
@@ -430,10 +436,10 @@ class Creature {
    *          ride?: Array<string|number>, motor?: boolean|{legStiffness?: number, legDamping?: number, pad?: number,
    *          swingHz?: number, swingMost?: number, follow?: number, stance?: number, runStiffness?: number,
    *          runSwingMost?: number, righting?: number, stanceHip?: number, steadyHead?: number,
-   *          hand?: number}}} opts  defaults: mass 6 kg,
+   *          hand?: number, pace?: number}}} opts  defaults: mass 6 kg,
    *          stiffness 12 (9.8 with motor), hold 240 Hz, assist 0.3, stepGain 1 (0.82 with motor), friction 1; motor off (its options:
    *          legStiffness 40, legDamping 0.4, pad 2.82, swingHz 57, swingMost 3.26, follow 0.985, stance 0.141,
-   *          runStiffness 8, runSwingMost 5.5, righting 0.54, stanceHip 0.42, steadyHead 0.6, hand 0)
+   *          runStiffness 8, runSwingMost 5.5, righting 0.54, stanceHip 0.42, steadyHead 0.6, hand 0, pace 0)
    * @returns {Creature}
    *
    * @example
@@ -473,8 +479,10 @@ class Creature {
    * `stumbles`: how many times a swinging foot has struck the ground before
    * half its swing was done (of 8 foxes walking 20 s over rough land, 3).
    * `height`: m its weight stands over its feet at rest, the size its gains go by.
+   * `pace`: m/s it goes along its heading (over 1 s; with `pace` asked), and
+   * `paceAdded`: how much more than it is told its rig is asked.
    * @readonly @type {{bodies: Array<number>, mass: number, assist: number, assistMean: number, trunkError: Array<number>, pushMost: number,
-   *   stumbles: number, height: number,
+   *   stumbles: number, height: number, pace: number, paceAdded: number,
    *   legForce: Array<number>, legStretch: Array<number>, righting: number, rightingMean: number, fallen: boolean,
    *   askedForce: Array<number>, askedMoment: Array<number>, groundForce: Array<number>, groundMoment: Array<number>}|null}
    */

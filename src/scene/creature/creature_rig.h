@@ -82,6 +82,7 @@ public:
 
     // --- What it is told ---
     float going = 0.0f;   // m/s it should go at
+    float paceAdd = 0.0f; // m/s more its body asks of it, to keep its pace (CreatureBody); its gait goes by both
     float turn = 0.0f;    // rad/s it turns at
     float lookYaw = 0.0f, lookPitch = 0.0f;   // radians, its left and up
     float tilt = 0.0f, roll = 0.0f;           // radians on top of the ground's lean
@@ -192,6 +193,7 @@ private:
 
     // Where it is and how it goes.
     float x_ = 0, z_ = 0, high_ = 0, yaw_ = 0, speed_ = 0;
+    float told_ = 0;   // m/s as it is told only (its pace kept aside): its gait goes by this
     float pitch_ = 0, groundRoll_ = 0, bob_ = 0, gaitPitch_ = 0, gaitNod_ = 0;
     float lean_ = 0, leanRate_ = 0;  // more pitch, toward the end whose standing feet were past reach; how fast it leans
     float bank_ = 0;  // roll into a turn, as its speed and turn swing it out

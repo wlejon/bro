@@ -74,6 +74,7 @@ Value creatureMakeBody(Value self, std::span<const Value> a) {
             o.stanceHip = std::clamp(static_cast<float>(numberOr(m, "stanceHip", o.stanceHip)), 0.0f, 1.0f);
             o.steadyHead = std::clamp(static_cast<float>(numberOr(m, "steadyHead", o.steadyHead)), 0.0f, 1.0f);
             o.hand = std::max(0.0f, static_cast<float>(numberOr(m, "hand", o.hand)));
+            o.pace = std::max(0.0f, static_cast<float>(numberOr(m, "pace", o.pace)));
         } else if (ev::isBool(m)) {
             o.motor = ev::toBool(m);
         }
@@ -154,6 +155,8 @@ Value creatureBodyInfo(Value self, std::span<const Value>) {
     ob.set("groundMoment", vec3(c->body->groundMoment()));
     ob.set("pushMost", ev::fromDouble(c->body->pushMost()));
     ob.set("stumbles", ev::fromDouble(c->body->stumbles()));
+    ob.set("pace", ev::fromDouble(c->body->pace()));
+    ob.set("paceAdded", ev::fromDouble(c->body->paceAdded()));
     ob.set("height", ev::fromDouble(c->body->height()));
     ev::ArrayBuilder lf, ls;
     for (float v : c->body->legForce()) lf.push(ev::fromDouble(v));

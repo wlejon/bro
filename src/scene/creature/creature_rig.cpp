@@ -77,7 +77,7 @@ CreatureRig::CreatureRig(SkinnedMeshNode& node, CreatureDef def) : node_(node), 
 }
 
 void CreatureRig::place(float x, float z, float yaw) {
-    x_ = x; z_ = z; yaw_ = yaw; speed_ = 0.0f; going = 0.0f; turn = 0.0f;
+    x_ = x; z_ = z; yaw_ = yaw; speed_ = told_ = 0.0f; going = 0.0f; paceAdd = 0.0f; turn = 0.0f;
     drive = Drive::Walk;
     high_ = groundAt(x, z) - def_.sink;
     for (size_t l = 0; l < feet_.size(); ++l) {
@@ -192,7 +192,7 @@ void CreatureRig::step(float dt, const Vec3* eye) {
         } else {
             // Aloft, or carried: the feet go with it, under it.
             lastDrive_ = Drive::Free;
-            speed_ = 0.0f;
+            speed_ = told_ = 0.0f;
             for (size_t l = 0; l < feet_.size(); ++l) {
                 Foot& f = feet_[l];
                 f.at = under(static_cast<int>(l), 0.0f, 0.0f);

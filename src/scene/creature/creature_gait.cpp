@@ -58,7 +58,9 @@ void CreatureRig::move(float dt) {
         lastDrive_ = Drive::Walk;
     }
     const float most = def_.accel * dt;
-    speed_ += std::clamp(going - speed_, -most, most);
+    speed_ += std::clamp(going + paceAdd - speed_, -most, most);
+    // (Its gait by what it is told: kept to its pace uphill, a walking fox asked 0.5 broke into its trot and fell.)
+    told_ += std::clamp(going - told_, -most, most);
     yaw_ = wrapPi(yaw_ + turn * dt);
     x_ += speed_ * std::sin(yaw_) * dt;
     z_ += speed_ * std::cos(yaw_) * dt;
@@ -72,7 +74,7 @@ void CreatureRig::stepFeet(float dt) {
     int lo = 0, hi = G.size() > 1 ? 1 : 0;
     float k = 0.0f;
     for (size_t i = 1; i < G.size(); ++i) {
-        const float w = smooth(G[i].from, G[i].speed, speed_);
+        const float w = smooth(G[i].from, G[i].speed, told_);
         if (w <= 0.0f) break;
         lo = static_cast<int>(i) - 1; hi = static_cast<int>(i); k = w;
     }

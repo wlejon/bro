@@ -488,6 +488,20 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     const Vec3 vel = first ? Vec3{0, 0, 0} : (com - lastCom_) * (1.0f / dt);
     const Vec3 wantVel = haveWant_ ? (want_ - lastWant_) * (1.0f / dt) : Vec3{0, 0, 0};
     lastCom_ = com;
+    // Pace: its rig asked for more than it is told by what its body has fallen short of it, summed (`pace` of it a
+    // second, at most as much again). Its rig follows its body along its way each step (follow()), so its standing legs
+    // aim where they already are and nothing in them drives it on: a fox walked 0.38 m/s of 0.5, a hexa 0.16 of 0.5.
+    // Asked more, it strides on as an animal does. (Pushed on through its standing hips instead, it fell.) At 0.5 a hexa
+    // walked 0.48 m/s of 0.5 and a deer 0.94 of 0.9, all of 8 standing; but a horse asked 1.1 fell (2 of 8 stood) and a
+    // fox did (at 0.5 m/s, 7 of 24 on the flat where 24, none over rough land where 20, at a cap of 0.15 still 9), so it
+    // is the creature's to take: off unless asked.
+    if (opts_.motor && opts_.pace > 0.0f && !first) {
+        const Vec3 hd{std::sin(rig.yaw()), 0.0f, std::cos(rig.yaw())};
+        paceV_ += (vdot(vel, hd) - paceV_) * std::min(1.0f, dt);
+        const float go = std::max(0.0f, rig.going);
+        paceI_ = go > 0.0f ? std::clamp(paceI_ + (go - paceV_) * opts_.pace * rate_ * dt, 0.0f, go) : 0.0f;
+        rig.paceAdd = paceI_;
+    }
     started_ = true;
     const Vec3 F = kG * -total_ + (want_ - com) * (60.0f * rate_ * rate_ * total_) + (wantVel - vel) * (8.0f * rate_ * total_);
     // Its trunk turned as the rig has it: the moment (about its centre of mass) that turns it there.
