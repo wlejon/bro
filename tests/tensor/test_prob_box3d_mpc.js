@@ -52,6 +52,27 @@ const D = bro.dynamics;
     assert(Math.abs(pBefore[0] - pAfter[0]) < 1e-5 && Math.abs(pBefore[2] - pAfter[2]) < 1e-5,
            'WorldMpc.solve() must restore live world state');
     assert(probe.activeContacts > 0, `expected active floor contacts during MPC rollout, got ${probe.activeContacts}`);
+    assert(typeof probe.converged === 'boolean' && probe.finalCost <= probe.initialCost,
+           `solve() result: converged=${probe.converged}, cost ${probe.initialCost} -> ${probe.finalCost}`);
+
+    // solve() steps the whole world: a body it does not control (here falling, with a force
+    // applied for the next step) must come back as it was, force included.
+    {
+        const ball = world.addBox({ half: [0.2, 0.2, 0.2], position: [5, 4, 5], mass: 1 });
+        const twinWorld = D.createWorld({ gravity: [0, -9.81, 0], workers: 1 });
+        const twinBall = twinWorld.addBox({ half: [0.2, 0.2, 0.2], position: [5, 4, 5], mass: 1 });
+        world.applyForce(ball, [60, 0, 0]);
+        twinWorld.applyForce(twinBall, [60, 0, 0]);
+        mpc.solve({ maxIters: 3 });
+        const pb = world.pose(ball);
+        assert(Math.abs(pb[1] - 4) < 1e-6, `solve() moved a body it does not control: y=${pb[1]}`);
+        world.step(1 / 30, 4);
+        twinWorld.step(1 / 30, 4);
+        const a = world.pose(ball), b = twinWorld.pose(twinBall);
+        assert(Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6 && a[0] > 5 + 1e-4,
+               `after solve() the next step must match a world that never ran it: [${a[0]}, ${a[1]}] vs [${b[0]}, ${b[1]}]`);
+        world.removeBody(ball);
+    }
 
     // Run 30 closed-loop MPC steps on the REAL Box3D world!
     let maxForce = 0;

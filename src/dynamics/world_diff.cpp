@@ -66,4 +66,51 @@ void World::diffStepJacobian(const DiffStepRecord& rec, float reg,
     b3DiffStepJacobian(&rec.trace, reg, AOut, BForceOut, BTorqueOut);
 }
 
+struct World::MotionState {
+    b3DiffWorldState* box3d = nullptr;
+    struct Kept {
+        std::uint32_t slot;
+        b3BodyId id;
+        PoseD prevPose, currPose;
+        float linVel[3], angVel[3];
+    };
+    std::vector<Kept> kept;
+    ~MotionState() { b3DiffWorldState_Destroy(box3d); }
+};
+
+void World::MotionStateDeleter::operator()(MotionState* p) const {
+    delete p;
+}
+
+World::MotionStatePtr World::saveMotionState() {
+    join();
+    MotionStatePtr st(new MotionState());
+    st->box3d = b3DiffSaveWorldState(impl_->world);
+    for (std::uint32_t i = 0; i < impl_->bodies.size(); ++i) {
+        const auto& r = impl_->bodies[i];
+        if (!r.alive || r.fixed) continue;
+        MotionState::Kept k{i, r.id, r.prevPose, r.currPose, {}, {}};
+        std::memcpy(k.linVel, r.linVel, sizeof(k.linVel));
+        std::memcpy(k.angVel, r.angVel, sizeof(k.angVel));
+        st->kept.push_back(k);
+    }
+    return st;
+}
+
+void World::restoreMotionState(const MotionState& st) {
+    join();
+    b3DiffRestoreWorldState(st.box3d);
+    for (const auto& k : st.kept) {
+        // (The slot must still hold the same body: an id carries its generation.)
+        if (k.slot >= impl_->bodies.size()) continue;
+        auto& r = impl_->bodies[k.slot];
+        if (!r.alive || !B3_ID_EQUALS(r.id, k.id)) continue;
+        r.prevPose = k.prevPose;
+        r.currPose = k.currPose;
+        std::memcpy(r.linVel, k.linVel, sizeof(r.linVel));
+        std::memcpy(r.angVel, k.angVel, sizeof(r.angVel));
+    }
+    impl_->snapshotDirty = true;
+}
+
 }  // namespace bro::dynamics

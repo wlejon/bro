@@ -110,8 +110,12 @@ bro.prob.createMpc = function(stepFn, stageCostFn, termCostFn, opts) {};
  * `bro.dynamics` Box3D world. Linearizes each horizon step directly via Box3D's
  * substep-unrolled `b3DiffStepJacobian` (handling contacts, sliding Coulomb
  * friction, gyroscopic torque, and rigid joints) and JIT-compiles `stageCostFn`
- * / `termCostFn` via `bro.ad`. Calling `mpc.solve(opts?)` restores the live
- * world's poses and velocities before returning.
+ * / `termCostFn` via `bro.ad`. `mpc.solve(opts?)` steps the whole world for its
+ * rollouts, starting each from, and returning the world to, every body's state as
+ * it was: pose, velocities, the forces and torques applied for the next step, and
+ * sleep. Contact warm-starting is not saved, so the next real step of a body
+ * resting on another can differ by solver round-off (hundredths of a millimetre).
+ * `converged` is true when the last step improved the cost by under 1e-6 (relative).
  *
  * State layout per controlled body (13 scalars): `[px, py, pz, qx, qy, qz, qw,
  * vx, vy, vz, wx, wy, wz]`. Control layout per body: 3 scalars (`force` or
@@ -124,7 +128,7 @@ bro.prob.createMpc = function(stepFn, stageCostFn, termCostFn, opts) {};
  * @param {(x: Float64Array, u: Float64Array, t: number) => number} stageCostFn
  * @param {(xT: Float64Array) => number} termCostFn
  * @param {{horizon?: number, dt?: number, substeps?: number, controlMode?: 'force'|'torque'|'wrench', maxIters?: number, uMin?: number[]|Float64Array, uMax?: number[]|Float64Array}} [opts]
- * @returns {{solve(solveOpts?: {maxIters?: number}): {action: Float64Array, actions: Float64Array[], states: Float64Array[], cost: number, converged: boolean, iterations: number, activeContacts: number, activeJoints: number}, reset(): void, usedAnalyticalBox3d: boolean, usedJitCosts: boolean, stateDim: number, controlDim: number}}
+ * @returns {{solve(solveOpts?: {maxIters?: number, eps?: number, uMin?: number[]|Float64Array, uMax?: number[]|Float64Array}): {action: Float64Array, states: Float64Array[], controls: Float64Array[], initialCost: number, finalCost: number, converged: boolean, iterations: number, usedJitAd: boolean, usedAnalyticalBox3d: boolean, activeContacts: number, activeJoints: number}, reset(): void, usedAnalyticalBox3d: boolean, usedJitCosts: boolean, stateDim: number, controlDim: number, horizon: number}}
  */
 bro.prob.createMpcFromWorld = function(world, bodyIds, stageCostFn, termCostFn, opts) {};
 

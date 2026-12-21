@@ -599,6 +599,15 @@ public:
     static void diffStepJacobian(const DiffStepRecord& rec, float reg,
                                  double* AOut, double* BForceOut, double* BTorqueOut);
 
+    // Every body's motion (b3DiffSaveWorldState: pose, velocities, the force and torque
+    // waiting for the next step, sleep) and the poses kept here for interpolation, saved so
+    // trial steps through diffCaptureStep can be undone. Contact warm-starting is not kept.
+    struct MotionState;
+    struct MotionStateDeleter { void operator()(MotionState* p) const; };
+    using MotionStatePtr = std::unique_ptr<MotionState, MotionStateDeleter>;
+    MotionStatePtr saveMotionState();
+    void restoreMotionState(const MotionState& state);
+
 private:
     void stepNow(float dt, int substeps);
 

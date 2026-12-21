@@ -180,23 +180,6 @@ void readWorldStateVec(World& world, const std::vector<uint32_t>& bodyIds, std::
     }
 }
 
-void writeWorldStateVec(World& world, const std::vector<uint32_t>& bodyIds, const std::vector<double>& x) {
-    const size_t B = bodyIds.size();
-    for (size_t i = 0; i < B; ++i) {
-        const size_t o = i * 13;
-        bro::dynamics::Pose p;
-        for (int k = 0; k < 3; ++k) p.p[k] = static_cast<float>(x[o + k]);
-        for (int k = 0; k < 4; ++k) p.q[k] = static_cast<float>(x[o + 3 + k]);
-        float lin[3], ang[3];
-        for (int k = 0; k < 3; ++k) {
-            lin[k] = static_cast<float>(x[o + 7 + k]);
-            ang[k] = static_cast<float>(x[o + 10 + k]);
-        }
-        world.setPose(bodyIds[i], p);
-        world.setVelocity(bodyIds[i], lin, ang);
-    }
-}
-
 void splitControlToWrench(const std::vector<double>& u, int B, ControlMode mode,
                           std::vector<float>& fOut, std::vector<float>& tOut) {
     fOut.assign(static_cast<size_t>(B * 3), 0.0f);
@@ -323,7 +306,9 @@ Value js_probCreateMpcFromWorld(Value, std::span<const Value> args) {
         IlqrSolveConfig cfg = st->cfg;
         if (!callArgs.empty()) parseBoundsAndOpts(callArgs[0], nu, cfg);
 
-        // Save initial world state so .solve() never mutates the live simulation!
+        // Every rollout steps the whole world, so each starts from, and solve() ends on,
+        // the motion state of every body as it was (not only the controlled ones).
+        const World::MotionStatePtr saved = world.saveMotionState();
         std::vector<double> x0;
         readWorldStateVec(world, st->bodyIds, x0);
 
@@ -338,7 +323,7 @@ Value js_probCreateMpcFromWorld(Value, std::span<const Value> args) {
                            std::vector<World::DiffStepPtr>& recs,
                            World::DiffStepStats& totalStats,
                            double& cost) -> bool {
-            writeWorldStateVec(world, st->bodyIds, x0);
+            world.restoreMotionState(*saved);
             xSeq.assign(T + 1, std::vector<double>(nx, 0.0));
             xSeq[0] = x0;
             recs.clear();
@@ -385,12 +370,13 @@ Value js_probCreateMpcFromWorld(Value, std::span<const Value> args) {
         World::DiffStepStats stats;
         double curCost = 0.0;
         if (!rollout(U, X, records, stats, curCost)) {
-            writeWorldStateVec(world, st->bodyIds, x0);
+            world.restoreMotionState(*saved);
             return ev::throwError("WorldMpc.solve: initial Box3D rollout failed");
         }
         const double initCost = curCost;
         double reg = 1e-3;
         int itersRun = 0;
+        bool converged = false;  // a step improved the cost by under 1e-6 (relative)
         std::vector<std::vector<double>> kFF(T, std::vector<double>(nu, 0.0));
         std::vector<std::vector<double>> KFB(T, std::vector<double>(static_cast<size_t>(nu) * nx, 0.0));
 
@@ -505,7 +491,7 @@ Value js_probCreateMpcFromWorld(Value, std::span<const Value> args) {
 
             bool improved = false;
             for (double alpha : {1.0, 0.5, 0.25, 0.1, 0.02}) {
-                writeWorldStateVec(world, st->bodyIds, x0);
+                world.restoreMotionState(*saved);
                 std::vector<std::vector<double>> Xnew(T + 1, std::vector<double>(nx, 0.0));
                 std::vector<std::vector<double>> Unew(T, std::vector<double>(nu, 0.0));
                 std::vector<World::DiffStepPtr> newRecs;
@@ -561,7 +547,10 @@ Value js_probCreateMpcFromWorld(Value, std::span<const Value> args) {
                         curCost = newCost;
                         reg = std::max(1e-5, reg * 0.5);
                         improved = true;
-                        if (relImp < 1e-6) it = cfg.maxIters;
+                        if (relImp < 1e-6) {
+                            converged = true;
+                            it = cfg.maxIters;
+                        }
                         break;
                     }
                 }
@@ -572,15 +561,14 @@ Value js_probCreateMpcFromWorld(Value, std::span<const Value> args) {
             }
         }
 
-        // Restore live world back to clean initial state x0!
-        writeWorldStateVec(world, st->bodyIds, x0);
+        world.restoreMotionState(*saved);
 
         // Advance warm-start buffer
         for (int t = 0; t + 1 < T; ++t) st->warmU[t] = U[t + 1];
         st->warmU[T - 1] = U[T - 1];
 
         IlqrSolveResult res;
-        res.ok = true;
+        res.ok = curCost < initCost || converged;
         res.X = std::move(X);
         res.U = std::move(U);
         res.initialCost = initCost;
@@ -592,6 +580,7 @@ Value js_probCreateMpcFromWorld(Value, std::span<const Value> args) {
         ev::setProperty(rp.get(), "usedAnalyticalBox3d", ev::fromBool(true));
         ev::setProperty(rp.get(), "activeContacts", ev::fromDouble(stats.contactPoints));
         ev::setProperty(rp.get(), "activeJoints", ev::fromDouble(stats.joints));
+        ev::setProperty(rp.get(), "converged", ev::fromBool(converged));
         return rp.get();
     }, 0));
 
