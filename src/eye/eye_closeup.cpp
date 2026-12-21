@@ -166,7 +166,7 @@ EyeCloseupResult captureCloseup(scene::SceneGraph& graph, const EyeCloseupOption
         if (node->type() == scene::SceneNode::Type::Mesh) {
             auto* mn = static_cast<scene::MeshNode*>(node);
             if (mn->mesh().empty()) return;
-            lb = mn->localBounds();
+            lb = mn->posedBounds();
         } else if (node->type() == scene::SceneNode::Type::InstancedMesh) {
             auto* in = static_cast<scene::InstancedMeshNode*>(node);
             if (in->mesh().empty()) return;

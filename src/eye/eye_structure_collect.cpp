@@ -106,7 +106,7 @@ void walkVisible(scene::SceneNode* node,
             std::shared_ptr<bromesh::MeshBVH> gpuBvh;
             const bromesh::MeshData* mdPtr = nullptr;
             const bromesh::MeshBVH* bvhPtr = nullptr;
-            bromath::AABB3 localBox = mn->localBounds();
+            bromath::AABB3 localBox = mn->posedBounds();
 
             if (mn->externalVertexBuffer()) {
                 auto tmp = std::make_shared<bromesh::MeshData>();
@@ -119,10 +119,10 @@ void walkVisible(scene::SceneNode* node,
                 }
             }
             if (!mdPtr) {
-                const auto& md = mn->currentMesh();
+                const auto& md = mn->asSkinnedMesh() ? mn->posedMesh() : mn->currentMesh();
                 if (!md.positions.empty() && !md.indices.empty()) {
                     mdPtr = &md;
-                    bvhPtr = &mn->bvh();
+                    bvhPtr = &mn->posedBvh();
                 }
             }
 

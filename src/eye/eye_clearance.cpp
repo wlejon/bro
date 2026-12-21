@@ -140,7 +140,7 @@ struct WorldTri {
 
 std::vector<WorldTri> extractTrisInBox(const scene::MeshNode& mn, const bromath::Mat4& m, const bromath::AABB3& clip) {
     std::vector<WorldTri> out;
-    const auto& md = mn.mesh();
+    const auto& md = mn.posedMesh();
     const size_t nIdx = md.indices.size();
     out.reserve(std::min<size_t>(nIdx / 3, 256));
     for (size_t i = 0; i + 2 < nIdx; i += 3) {
@@ -192,6 +192,8 @@ EyeClearanceResult analyzeClearance(scene::SceneGraph& graph,
     // Track worst collision per (i, j) pair across all poses
     std::map<std::pair<size_t, size_t>, EyeClearancePair> pairMap;
     std::map<std::pair<size_t, size_t>, bromath::Mat4> relMat0;
+    std::vector<uint64_t> pose0(nM);   // (a skinned mesh moves by its pose as well)
+    for (size_t i = 0; i < nM; ++i) pose0[i] = meshes[i].node->poseGeneration();
     std::vector<int> poseDynamicHits(static_cast<size_t>(steps), 0);
 
     for (size_t i = 0; i < nM; ++i) {
@@ -208,7 +210,7 @@ EyeClearanceResult analyzeClearance(scene::SceneGraph& graph,
         std::vector<bromath::AABB3> boxes(nM);
         for (size_t i = 0; i < nM; ++i) {
             mats[i] = meshes[i].node->worldMatrix();
-            boxes[i] = worldAabb(meshes[i].node->localBounds(), mats[i]);
+            boxes[i] = worldAabb(meshes[i].node->posedBounds(), mats[i]);
         }
 
         for (size_t i = 0; i < nM; ++i) {
@@ -221,7 +223,9 @@ EyeClearanceResult analyzeClearance(scene::SceneGraph& graph,
                 if (!aabbOverlap(boxes[i], boxes[j], eps, ovBox, ovDepth)) continue;
 
                 const bromath::Mat4 relK = bromath::mmul(bromath::minverse(mats[i]), mats[j]);
-                const bool relMoved = (steps > 1) && matricesDiffer(relK, relMat0[{i, j}]);
+                const bool posed = meshes[i].node->poseGeneration() != pose0[i] ||
+                                   meshes[j].node->poseGeneration() != pose0[j];
+                const bool relMoved = (steps > 1) && (posed || matricesDiffer(relK, relMat0[{i, j}]));
                 if (steps > 1 && opts.ignoreStatic && !relMoved) {
                     // Check later only if pair moved on another step
                     const bool movedAbs = matricesDiffer(mats[i], meshes[i].mat0) || matricesDiffer(mats[j], meshes[j].mat0);

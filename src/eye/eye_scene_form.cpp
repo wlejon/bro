@@ -57,7 +57,7 @@ EyeFormResult analyzeSceneForm(scene::SceneGraph& graph, const EyeFormOptions& o
         if (!n || !n->renderVisible() || n->type() != scene::SceneNode::Type::Mesh) return;
         auto* mn = static_cast<scene::MeshNode*>(n);
         if (!mn->hasDrawableMesh() || mn->drawMode() != scene::MeshNode::DrawMode::Triangles) return;
-        const bromath::AABB3 wb = bromath::atransform(mn->localBounds(), mn->worldMatrix());
+        const bromath::AABB3 wb = bromath::atransform(mn->posedBounds(), mn->worldMatrix());
         if (bromath::aisEmpty(wb)) return;
         minY = std::min(minY, static_cast<double>(wb.min.y));
         maxFootprint = std::max(maxFootprint, static_cast<double>(std::max(wb.max.x - wb.min.x, wb.max.z - wb.min.z)));
@@ -85,7 +85,7 @@ EyeFormResult analyzeSceneForm(scene::SceneGraph& graph, const EyeFormOptions& o
     // Merge selected world-space triangles cleanly into one subject mesh
     bromesh::MeshData worldMesh;
     for (const Cand* c : selected) {
-        const bromesh::MeshData& md = c->node->mesh();
+        const bromesh::MeshData& md = c->node->posedMesh();
         const bromath::Mat4& wm = c->node->worldMatrix();
         const uint32_t baseV = static_cast<uint32_t>(worldMesh.vertexCount());
         const size_t vc = md.vertexCount();

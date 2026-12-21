@@ -392,7 +392,7 @@ bool trySceneTasteVisualize(Value src,
         if (!n || !n->renderVisible() || n->type() != scene::SceneNode::Type::Mesh) return;
         auto* mn = static_cast<scene::MeshNode*>(n);
         if (!mn->hasDrawableMesh()) return;
-        const bromath::AABB3 wb = bromath::atransform(mn->localBounds(), mn->worldMatrix());
+        const bromath::AABB3 wb = bromath::atransform(mn->posedBounds(), mn->worldMatrix());
         if (bromath::aisEmpty(wb)) return;
         const double xzSpan = std::max(wb.max.x - wb.min.x, wb.max.z - wb.min.z);
         const double yThick = wb.max.y - wb.min.y;

@@ -96,6 +96,16 @@ public:
     /// to avoid O(N) ray-triangle tests on dense meshes (terrain chunks etc.).
     const bromesh::MeshBVH& bvh() const;
 
+    /// The mesh, its local bounds and its BVH as the node stands now: a
+    /// skinned node's as its palette poses it (made on the CPU when first
+    /// asked for, and kept until the pose changes), any other's as they are.
+    /// What bro.eye measures; the frame itself culls by nodeWorldBounds.
+    virtual const bromesh::MeshData& posedMesh() const { return mesh(); }
+    virtual bromath::AABB3 posedBounds() const { return localBounds(); }
+    virtual const bromesh::MeshBVH& posedBvh() const { return bvh(); }
+    /// Moves when a skinned node's pose changes.
+    virtual uint64_t poseGeneration() const { return 0; }
+
     // --- Discrete LOD chain (Godot mesh-LOD analog) ---
     // A non-empty chain REPLACES the base mesh for rendering: each frame the
     // level whose maxDist first exceeds the camera distance draws (levels are

@@ -132,10 +132,10 @@ void raycastScene(scene::SceneGraph& graph, const bromath::Vec3& o, const bromat
         if (!node || !node->visible()) return;
         if (node->type() == scene::SceneNode::Type::Mesh) {
             auto* mn = static_cast<scene::MeshNode*>(node);
-            const bromesh::MeshData& md = mn->mesh();
+            const bromesh::MeshData& md = mn->posedMesh();
             if (md.positions.empty() || md.indices.empty()) return;
-            auto bvhOf = [&]() -> const bromesh::MeshBVH& { return mn->bvh(); };
-            if (tryMesh(makePickFrame(node->worldMatrix()), md, mn->localBounds(), bvhOf)) {
+            auto bvhOf = [&]() -> const bromesh::MeshBVH& { return mn->posedBvh(); };
+            if (tryMesh(makePickFrame(node->worldMatrix()), md, mn->posedBounds(), bvhOf)) {
                 closestNode = mn;
             }
         } else if (node->type() == scene::SceneNode::Type::InstancedMesh) {

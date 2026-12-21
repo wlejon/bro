@@ -98,7 +98,7 @@ EyeTraceResult traceSceneMotion(scene::SceneGraph& graph, const EyeTraceOptions&
             auto* mn = static_cast<scene::MeshNode*>(node);
             if (mn->mesh().empty()) return;
             const bromath::Mat4 wm = mn->worldMatrix();
-            const bromath::AABB3 wb = worldAabb(mn->localBounds(), wm);
+            const bromath::AABB3 wb = worldAabb(mn->posedBounds(), wm);
             const bromath::Vec3 c = bromath::acenter(wb);
             const bromath::Vec3 rawFwd{wm.data[0], wm.data[1], wm.data[2]};
             const float fwdLen = bromath::vlen(rawFwd);

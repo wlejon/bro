@@ -59,6 +59,11 @@
  *                        `{ tensor, width, height, linear?: boolean }`) from
  *                        `DiffTape.splatRender` or `scene.captureTensor`
  *
+ * SKINNED MESHES. The scene critics (closeup, lookdev, scene, form, clearance,
+ * conformance, trace, probe, structure, visualize) measure a skinned mesh as its
+ * bones pose it at that moment, not as it was built. What a vertex hook adds (sway,
+ * hair turned to the eye) is on the GPU alone, and is not measured.
+ *
  * WORKERS. `measure`, `compare`, `visualize` (over image sources), and `fit`
  * run identically inside Worker realms. `audit` and `scene` require main-realm
  * DOM / Vulkan engine access.

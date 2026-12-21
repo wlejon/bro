@@ -83,7 +83,7 @@ void computeNodeScreenMask(const MeshEntry& entry, const scene::vk::InspectCamer
                            const std::array<double, 3>& sceneOrigin,
                            const std::vector<uint8_t>& rgba, const std::vector<float>& depth,
                            int w, int h, EyeSceneNodeInfo& info) {
-    const bromesh::MeshData& md = entry.node->mesh();
+    const bromesh::MeshData& md = entry.node->posedMesh();
     if (md.empty() || md.indices.size() < 3) return;
 
     const bromath::Mat4& worldM = entry.node->worldMatrix();
@@ -249,8 +249,8 @@ void computeNodeScreenMask(const MeshEntry& entry, const scene::vk::InspectCamer
 
 // Check if two meshes actually interpenetrate beyond their axis-aligned world bounds.
 double checkMeshInterpenetration(const MeshEntry& a, const MeshEntry& b, double eps) {
-    const bromesh::MeshData& ma = a.node->mesh();
-    const bromesh::MeshData& mb = b.node->mesh();
+    const bromesh::MeshData& ma = a.node->posedMesh();
+    const bromesh::MeshData& mb = b.node->posedMesh();
     if (ma.empty() || mb.empty()) return 0.0;
 
     // Conservative interior AABB overlap check first.
@@ -265,8 +265,8 @@ double checkMeshInterpenetration(const MeshEntry& a, const MeshEntry& b, double 
     const bromath::Mat4 invB = bromath::minverse(b.node->worldMatrix());
     const bromath::Mat4 invA = bromath::minverse(a.node->worldMatrix());
 
-    const auto& bvhB = b.node->bvh();
-    const auto& bvhA = a.node->bvh();
+    const auto& bvhB = b.node->posedBvh();
+    const auto& bvhA = a.node->posedBvh();
 
     auto isPointInsideMesh = [&](const bromath::Vec3& lp, const bromath::AABB3& localBox,
                                  const bromesh::MeshData& m, const bromesh::MeshBVH& bvh) -> bool {
@@ -289,7 +289,7 @@ double checkMeshInterpenetration(const MeshEntry& a, const MeshEntry& b, double 
     auto anyVertexDeepInsideOther = [&](const bromesh::MeshData& srcM, const bromath::Mat4& srcWorld,
                                         const scene::MeshNode* dstNode, const bromath::Mat4& dstInv,
                                         const bromesh::MeshData& dstM, const bromesh::MeshBVH& dstBvh) -> bool {
-        const auto& dstLocalBox = dstNode->localBounds();
+        const auto dstLocalBox = dstNode->posedBounds();
         const size_t vc = srcM.vertexCount();
         const size_t step = std::max<size_t>(1, vc / 128);
         for (size_t i = 0; i < vc; i += step) {
@@ -315,8 +315,8 @@ double checkMeshInterpenetration(const MeshEntry& a, const MeshEntry& b, double 
     };
     const bromath::Vec3 lpa = bromath::mtransformPoint(invA, mid);
     const bromath::Vec3 lpb = bromath::mtransformPoint(invB, mid);
-    if (isPointInsideMesh(lpa, a.node->localBounds(), ma, bvhA) &&
-        isPointInsideMesh(lpb, b.node->localBounds(), mb, bvhB)) {
+    if (isPointInsideMesh(lpa, a.node->posedBounds(), ma, bvhA) &&
+        isPointInsideMesh(lpb, b.node->posedBounds(), mb, bvhB)) {
         return minOverlap;
     }
     return 0.0;
@@ -391,7 +391,7 @@ EyeSceneResult auditScene(scene::SceneGraph& graph, const EyeSceneOptions& opts)
         }
         auto* mn = static_cast<scene::MeshNode*>(n);
         if (!mn->hasDrawableMesh() || mn->drawMode() != scene::MeshNode::DrawMode::Triangles) return;
-        const bromath::AABB3 wb = bromath::atransform(mn->localBounds(), mn->worldMatrix());
+        const bromath::AABB3 wb = bromath::atransform(mn->posedBounds(), mn->worldMatrix());
         if (bromath::aisEmpty(wb)) return;
         MeshEntry entry;
         entry.node = mn;
@@ -442,7 +442,7 @@ EyeSceneResult auditScene(scene::SceneGraph& graph, const EyeSceneOptions& opts)
         }
 
         // Geometry sanity: inverted normals & UV stretch
-        const auto& md = e.node->mesh();
+        const auto& md = e.node->posedMesh();
         const size_t tc = md.triangleCount();
         if (tc > 0 && md.hasNormals()) {
             size_t badNormals = 0;
@@ -643,7 +643,7 @@ EyeSceneResult auditScene(scene::SceneGraph& graph, const EyeSceneOptions& opts)
                     bestGap = g;
                     supportName = b.name;
                 }
-            } else if (b.likelyGround && (b.worldBox.max.y - b.worldBox.min.y) > 0.5f && !b.node->bvh().empty()) {
+            } else if (b.likelyGround && (b.worldBox.max.y - b.worldBox.min.y) > 0.5f && !b.node->posedBvh().empty()) {
                 // Curved terrain or tall studio cyclorama backdrop: raycast down from bottom center.
                 const bromath::Vec3 c{
                     0.5f * (a.worldBox.min.x + a.worldBox.max.x),
@@ -654,7 +654,7 @@ EyeSceneResult auditScene(scene::SceneGraph& graph, const EyeSceneOptions& opts)
                 const bromath::Vec3 lc = bromath::mtransformPoint(invB, c);
                 const float orig[3] = {lc.x, lc.y, lc.z};
                 const float dir[3] = {0.0f, -1.0f, 0.0f};
-                const auto hit = b.node->bvh().raycast(b.node->mesh(), orig, dir, 50.0f);
+                const auto hit = b.node->posedBvh().raycast(b.node->posedMesh(), orig, dir, 50.0f);
                 if (hit.hit) {
                     const bromath::Vec3 wp = bromath::mtransformPoint(b.node->worldMatrix(),
                         {hit.position[0], hit.position[1], hit.position[2]});

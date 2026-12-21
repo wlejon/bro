@@ -66,6 +66,12 @@ public:
     /// when no palette is staged.
     bromath::AABB3 posedLocalBounds() const;
 
+    const bromesh::MeshData& posedMesh() const override;
+    /// Exact, unlike posedLocalBounds.
+    bromath::AABB3 posedBounds() const override;
+    const bromesh::MeshBVH& posedBvh() const override;
+    uint64_t poseGeneration() const override { return poseGeneration_; }
+
     /// True when the node has a skin whose vertex count matches the current
     /// mesh — the condition for rendering through the skinned pipeline.
     /// Re-checked against the mesh on every call so updateMesh() with a
@@ -145,6 +151,12 @@ private:
 
     // Palette (boneCount_ * 16 floats).
     std::vector<float> palette_;
+    uint64_t poseGeneration_ = 1;
+
+    // The mesh as the palette poses it, for whoever measures it on the CPU.
+    struct Posed;
+    const Posed* posed() const;
+    mutable std::unique_ptr<Posed> posed_;
 
     std::unique_ptr<AnimationPlayer> player_;
     std::unique_ptr<creature::CreatureRig> creature_;

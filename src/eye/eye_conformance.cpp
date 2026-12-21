@@ -106,11 +106,11 @@ EyeConformanceResult auditConformance(scene::SceneGraph& graph, const EyeConform
         const int budget = std::max(8, spec.maxSamples);
 
         size_t totalSubVerts = 0;
-        for (scene::MeshNode* sb : subjs) totalSubVerts += sb->mesh().vertexCount();
+        for (scene::MeshNode* sb : subjs) totalSubVerts += sb->posedMesh().vertexCount();
         const size_t stride = std::max<size_t>(1, totalSubVerts / static_cast<size_t>(budget));
 
         for (scene::MeshNode* sb : subjs) {
-            const auto& md = sb->mesh();
+            const auto& md = sb->posedMesh();
             const bromath::Mat4 sbW = sb->worldMatrix();
             const size_t vc = md.vertexCount();
             for (size_t vi = 0; vi < vc; vi += stride) {
@@ -123,7 +123,7 @@ EyeConformanceResult auditConformance(scene::SceneGraph& graph, const EyeConform
                 for (const auto& sf : surfData) {
                     const bromath::Vec3 lp = mulPt(sf.invWorld, wp);
                     const float q[3] = {lp.x, lp.y, lp.z};
-                    const auto hit = sf.node->bvh().closestPoint(sf.node->mesh(), q);
+                    const auto hit = sf.node->posedBvh().closestPoint(sf.node->posedMesh(), q);
                     if (!hit.hit) continue;
                     const bromath::Vec3 hw = mulPt(sf.world, {hit.position[0], hit.position[1], hit.position[2]});
                     const bromath::Vec3 hn = bromath::vnorm(mulDir(sf.world, {hit.normal[0], hit.normal[1], hit.normal[2]}));

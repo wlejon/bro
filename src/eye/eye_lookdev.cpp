@@ -180,7 +180,7 @@ EyeLookdevResult captureLookdev(scene::SceneGraph& graph, const EyeLookdevOption
         if (node->type() == scene::SceneNode::Type::Mesh) {
             auto* mn = static_cast<scene::MeshNode*>(node);
             if (mn->mesh().empty()) return;
-            wb = worldAabb(mn->localBounds(), node->worldMatrix());
+            wb = worldAabb(mn->posedBounds(), node->worldMatrix());
         } else if (node->type() == scene::SceneNode::Type::InstancedMesh) {
             auto* in = static_cast<scene::InstancedMeshNode*>(node);
             if (in->mesh().empty()) return;
