@@ -20,7 +20,7 @@ namespace bro::bronze_host::diff_tape_detail {
 
 namespace {
 
-static const char* kSkinKernelsSrc = R"BK(
+static const char* kSkinLbsSrc = R"BK(
 @kernel @grid(1)
 pub fn skin_lbs_fwd(
     g: grid<1>,
@@ -171,6 +171,9 @@ pub fn skin_lbs_bwd(
     d_rest[v * 3 + 2] = gpz;
 }
 
+)BK";
+
+static const char* kSkinDqsSrc = R"BK(
 @kernel @grid(1)
 pub fn skin_dqs_fwd(
     g: grid<1>,
@@ -480,8 +483,9 @@ struct SkinKernelCache {
         brokernel::CompileOptions copts;
         copts.compile_cpu = true;
         copts.compile_all_functions = true;
+        const std::string fullSrc = std::string(kSkinLbsSrc) + kSkinDqsSrc;
         auto m = std::make_shared<brokernel::CompileResult>(
-            compiler.compile_source(kSkinKernelsSrc, "diff_tape_skin.bk", copts));
+            compiler.compile_source(fullSrc, "diff_tape_skin.bk", copts));
         if (!m->ok) {
             err = "skinMesh .bk compile failed: " + m->diagnostics.format_all();
             return false;
@@ -637,6 +641,7 @@ Value js_tapeSkinMesh(Value self, std::span<const Value> args) {
 
 void registerDiffTapeSkinMethods(ev::ObjectBuilder& b) {
     b.def("skinMesh", 5, js_tapeSkinMesh);
+    registerDiffTapeFkMethods(b);
 }
 
 } // namespace bro::bronze_host::diff_tape_detail
