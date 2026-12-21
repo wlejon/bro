@@ -567,7 +567,10 @@ inline AxisOut gridAxis(Ctx& c, int ax) {
     const SV gaps = k > 1 ? gap * static_cast<double>(k - 1) : SV(0.0);
     const std::string items = cs(c.container, ax == kX ? "justify-items" : "align-items");
 
-    struct It { size_t track = 0; SV mS, mE; Dim dim; double pb = 0, edges = 0; bool content = false; Al al = Al::Stretch; };
+    struct It {
+        size_t track = 0; SV mS, mE; Dim dim; double pb = 0, edges = 0;
+        bool content = false, doubleMargin = false; Al al = Al::Stretch;
+    };
     std::vector<It> its(n);
     std::vector<SV> floors(k, 0.0);
     for (size_t i = 0; i < n; ++i) {
@@ -587,17 +590,18 @@ inline AxisOut gridAxis(Ctx& c, int ax) {
         if (self.empty() || self == "auto" || self == "normal") self = items == "normal" ? std::string() : items;
         it.al = parseAlign(self, ax, who);
         if (ax == kY) requireDefaultMinMax(ch, ax, who);
-        if (ax == kX && it.dim.k == LK::Auto && it.al == Al::Stretch && (it.mS.id >= 0 || it.mE.id >= 0 || it.mS.v != 0.0 || it.mE.v != 0.0)) {
-            // htmlayout re-lays a block-stretched item at its border-box width,
-            // dropping the margins, so the inline margins are subtracted twice.
+        if (ax == kX && it.dim.k == LK::Auto && it.al == Al::Stretch) {
+            // htmlayout lays an item whose height it stretches out again at its
+            // border-box width without the margins, so a block-stretched item's
+            // inline margins come off its width twice. The engine's stretched
+            // content height decides whether that relayout ran.
             std::string aself = cs(ch, "align-self");
             const std::string aitems = cs(c.container, "align-items");
             if (aself.empty() || aself == "auto" || aself == "normal") aself = aitems == "normal" ? std::string() : aitems;
             const bool stretchesH = isDefaultKw(cs(ch, "height")) && (aself.empty() || aself == "stretch");
-            if (stretchesH) {
-                throw ModelError(ax, who + ": inline margins on an item stretched on both axes are not modelled "
-                                           "(htmlayout subtracts them twice when it re-lays the stretched item)");
-            }
+            const double ch0 = ch->layoutBox().contentRect.height;
+            if (stretchesH && ch0 > 0.0 && ch0 <= 0.01) throw ModelError(ax, who + ": a near-zero stretched height is not modelled");
+            it.doubleMargin = stretchesH && ch0 > 0.01;
         }
         if (!isFr[it.track]) continue;
         // The track's min-content floor: htmlayout's itemContentContribution for
@@ -684,6 +688,11 @@ inline AxisOut gridAxis(Ctx& c, int ax) {
             if (s.v > 0.0) border = s + it.pb;
             else if (it.content) throw ModelError(ax, who + " cannot stretch into its track");
             else border = it.pb;
+            if (it.doubleMargin && s.v > 0.0) {
+                const SV again = s - it.mS - it.mE;
+                if (again.v <= 0.0) throw ModelError(ax, who + ": its margins exceed its stretched width");
+                border = again + it.pb;
+            }
         } else if (ax == kX || it.content) {
             throw ModelError(ax, who + ": the natural " + std::string(dimName(ax)) + " of an unstretched auto item is not modelled");
         } else {

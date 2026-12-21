@@ -213,6 +213,10 @@ function checkGradFd(name, initArr, rows, cols, mask, buildLoss, tol = 2e-2, eps
             rowGap: '6px', gridTemplateColumns: '1fr 60px 2fr', gridTemplateRows: '30px 1fr' },
             [{ marginTop: '4px' }, { height: '20px', alignSelf: 'center' }, { marginBottom: '3px' }, {},
              { width: '30px', justifySelf: 'end' }, { marginTop: '10px', marginLeft: '6px', alignSelf: 'start', height: '40px' }]],
+        gridMargins: [{ display: 'grid', width: '400px', height: '200px', padding: '5px 15px 8px 12px', columnGap: '10px',
+            rowGap: '6px', gridTemplateColumns: '1fr 60px 2fr', gridTemplateRows: '30px 1fr' },
+            [{ marginLeft: '4px' }, { height: '20px', alignSelf: 'center' }, { margin: '3px 5px' }, {},
+             { width: '30px', justifySelf: 'end' }, { marginTop: '10px' }]],
         gridContentBox: [{ display: 'grid', boxSizing: 'content-box', width: '300px', height: '90px', padding: '7px',
             gridTemplateColumns: '2fr 1fr', gridTemplateRows: '1fr 2fr' },
             [{ boxSizing: 'content-box', padding: '4px' }, {}, {}, { boxSizing: 'content-box', width: '50px', padding: '0 3px' }]],
@@ -315,6 +319,13 @@ function checkGradFd(name, initArr, rows, cols, mask, buildLoss, tol = 2e-2, eps
             [g.children[5], ['marginLeft', 'height']],
         ], 0.05);
         g.remove();
+        const gm = makeLayout(...layouts.gridMargins);
+        checkDomGradFd('grid margins', gm, [
+            [gm, ['gridTemplateColumns', 'gridTemplateRows']],
+            [gm.children[0], ['marginLeft']],
+            [gm.children[2], ['marginLeft', 'marginRight', 'marginTop']],
+        ], 0.05);
+        gm.remove();
     }
 
     // 6c. Fitting moves the real page: flex-grow on a flex row.
