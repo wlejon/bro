@@ -93,6 +93,8 @@ public:
 
     /// Stand it at (x, z) facing yaw, at once: its feet under it, still.
     void place(float x, float z, float yaw);
+    /// Its feet stand `out` m further out to each side (stanceOut); stopped, those down are set there at once, posed.
+    void widen(float out);
     /// Free drive: where it is (its feet's height is its own business).
     void setFree(Vec3 at, float yaw);
 

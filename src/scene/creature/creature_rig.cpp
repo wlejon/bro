@@ -94,6 +94,18 @@ void CreatureRig::place(float x, float z, float yaw) {
     posed_ = false;
 }
 
+void CreatureRig::widen(float out) {
+    stanceOut = out;
+    if (speed_ != 0.0f) return;
+    for (size_t l = 0; l < feet_.size(); ++l) {
+        Foot& f = feet_[l];
+        if (f.lifted) continue;
+        f.at = under(static_cast<int>(l), 0.0f, 0.0f);
+        f.from = f.at;
+    }
+    step(0.0f);
+}
+
 void CreatureRig::setFree(Vec3 at, float yaw) {
     drive = Drive::Free;
     x_ = at.x; high_ = at.y; z_ = at.z; yaw_ = yaw;

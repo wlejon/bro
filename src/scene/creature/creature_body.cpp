@@ -95,6 +95,13 @@ CreatureBody::CreatureBody(CreatureRig& rig, dynamics::World& world, const std::
     body_.assign(n, dynamics::kWorld);
     mass_.assign(n, 0.0f); radius_.assign(n, 0.0f); half_.assign(n, 0.0f);
     centre0_.assign(n, Vec3{0, 0, 0}); rot0_.assign(n, bromath::qidentity());
+    // (With its motor, its feet set out by `stance` before its body is built about them: made on its bones' feet, a
+    // stopped fox kept them there, its feet staying down out of their turn.)
+    if (opts_.motor) {
+        float tall = 0.0f;
+        for (const auto& l : def.legs) tall = std::max(tall, def.bones[def.root].rest.y - def.bones[l.bones.back()].rest.y);
+        rig.widen(opts_.stance * tall);
+    }
     at0_ = rig.places(); tg0_ = rig.turns();
     std::vector<Vec3> restMid(n, Vec3{0, 0, 0});
     std::vector<Quat> restRot(n, bromath::qidentity());
