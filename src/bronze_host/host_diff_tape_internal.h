@@ -312,6 +312,7 @@ void registerDiffTapeSceneMethods(ev::ObjectBuilder& b);
 void registerDiffTapeDynamicsMethods(ev::ObjectBuilder& b);
 void registerDiffTapeDomMethods(ev::ObjectBuilder& b);
 void registerDiffTapeSynthMethods(ev::ObjectBuilder& b);
+void registerDiffTapeSpatialAudioMethods(ev::ObjectBuilder& b);
 void registerDiffTapeSkinMethods(ev::ObjectBuilder& b);
 void registerDiffTapeFkMethods(ev::ObjectBuilder& b);
 void registerDiffTapeLoraMethods(ev::ObjectBuilder& b);

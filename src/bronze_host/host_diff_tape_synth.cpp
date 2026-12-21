@@ -209,6 +209,7 @@ Value js_tapeLastSynthGraphInfo(Value, std::span<const Value>) {
 void registerDiffTapeSynthMethods(ev::ObjectBuilder& b) {
     b.def("synthGraph", 3, js_tapeSynthGraph);
     b.def("lastSynthGraphInfo", 0, js_tapeLastSynthGraphInfo);
+    registerDiffTapeSpatialAudioMethods(b);
 }
 
 } // namespace bro::bronze_host::diff_tape_detail
