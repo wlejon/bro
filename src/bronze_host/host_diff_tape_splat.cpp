@@ -754,30 +754,15 @@ bool parseSplatCamera(Value camVal, int width, int height, std::array<float, 24>
 
 } // namespace
 
-Value js_tapeSplatRender(Value self, std::span<const Value> args) {
-    DiffTapeState* st = tapeOf(self, "DiffTape.splatRender");
-    if (args.size() < 4 || !ev::isNumber(args[2]) || !ev::isNumber(args[3])) {
-        return ev::throwTypeError("DiffTape.splatRender: expects (splatsTensor, cameraOrScene, width, height)");
-    }
-    brotensor::Tensor* splats = requireTapeTensor(args[0], "DiffTape.splatRender");
-    if (splats->dtype != brotensor::Dtype::FP32 || splats->cols != 16 || splats->rows <= 0) {
-        return ev::throwRangeError("DiffTape.splatRender: splatsTensor must be an (N, 16) FP32 tensor with N > 0");
-    }
-    const int width = static_cast<int>(ev::toDouble(args[2]));
-    const int height = static_cast<int>(ev::toDouble(args[3]));
-    if (width <= 0 || height <= 0 || width > 2048 || height > 2048) {
-        return ev::throwRangeError("DiffTape.splatRender: width and height must be in [1, 2048]");
-    }
+bool parseSplatCameraPublic(Value camVal, int width, int height, std::array<float, 24>& outCam, std::string& err) {
+    return parseSplatCamera(camVal, width, height, outCam, err);
+}
 
-    std::array<float, 24> camArr{};
+Value executeGpuSplatRender(DiffTapeState& st, Value splatsJs, brotensor::Tensor* splats,
+                            const std::array<float, 24>& camArr, int width, int height) {
     std::string err;
-    if (!parseSplatCamera(args[1], width, height, camArr, err)) {
-        return ev::throwTypeError("DiffTape.splatRender: " + err);
-    }
-
     const SplatKernelSet* ks = getSplatKernels(&err);
     if (!ks) return ev::throwError("DiffTape.splatRender: " + err);
-
     try {
         const brotensor::Device dev = splats->device;
         const int nSplats = splats->rows;
@@ -795,12 +780,11 @@ Value js_tapeSplatRender(Value self, std::span<const Value> args) {
         data->outT = brotensor::Tensor::empty_on(dev, totalPixels, 1, brotensor::Dtype::FP32);
 
         brotensor::Tensor* outPtr = nullptr;
-        Value outVal = st->allocArenaOutput(dev, totalPixels, 4, brotensor::Dtype::FP32, outPtr);
+        Value outVal = st.allocArenaOutput(dev, totalPixels, 4, brotensor::Dtype::FP32, outPtr);
 
         auto tItem = [](brotensor::Tensor* t) { KernelDispatchItem it; it.tensor = t; return it; };
         auto iItem = [](int32_t v) { KernelDispatchItem it; it.scalarArg = brokernel::KernelArg(v); return it; };
 
-        // 1. Project 3D splats -> 2D EWA conics
         const std::array<KernelDispatchItem, 4> projItems = {
             tItem(splats), tItem(&data->camParams), tItem(&data->projBuf), iItem(nSplats),
         };
@@ -808,7 +792,6 @@ Value js_tapeSplatRender(Value self, std::span<const Value> args) {
             return ev::throwError("DiffTape.splatRender: projFwd failed: " + err);
         }
 
-        // 2. Front-to-back GPU bitonic sort
         const std::array<KernelDispatchItem, 5> initItems = {
             tItem(&data->projBuf), tItem(&data->sortKeys), tItem(&data->sortIdx),
             iItem(nSplats), iItem(static_cast<int32_t>(padded)),
@@ -830,7 +813,6 @@ Value js_tapeSplatRender(Value self, std::span<const Value> args) {
             }
         }
 
-        // 3. Front-to-back EWA rasterization, each pixel over its tile's splats
         if (!listSplatsByTile(*ks, *data, dev, &err)) {
             return ev::throwError("DiffTape.splatRender: tiling failed: " + err);
         }
@@ -842,18 +824,41 @@ Value js_tapeSplatRender(Value self, std::span<const Value> args) {
             return ev::throwError("DiffTape.splatRender: rasterFwd failed: " + err);
         }
 
-        const int inSlot = st->ensureSlot(args[0], splats);
-        const int outSlot = st->ensureSlot(outVal, outPtr, st->slots[inSlot].requiresGrad);
+        const int inSlot = st.ensureSlot(splatsJs, splats);
+        const int outSlot = st.ensureSlot(outVal, outPtr, st.slots[inSlot].requiresGrad);
         TapeOp op;
         op.kind = OpKind::SplatRender;
         op.in0 = inSlot;
         op.outSlot = outSlot;
         op.splatData = std::move(data);
-        if (st->recording) st->ops.push_back(std::move(op));
+        if (st.recording) st.ops.push_back(std::move(op));
         return outVal;
     } catch (const std::exception& ex) {
         return ev::throwError(std::string("DiffTape.splatRender: ") + ex.what());
     }
+}
+
+Value js_tapeSplatRender(Value self, std::span<const Value> args) {
+    DiffTapeState* st = tapeOf(self, "DiffTape.splatRender");
+    if (args.size() < 4 || !ev::isNumber(args[2]) || !ev::isNumber(args[3])) {
+        return ev::throwTypeError("DiffTape.splatRender: expects (splatsTensor, cameraOrScene, width, height)");
+    }
+    brotensor::Tensor* splats = requireTapeTensor(args[0], "DiffTape.splatRender");
+    if (splats->dtype != brotensor::Dtype::FP32 || splats->cols != 16 || splats->rows <= 0) {
+        return ev::throwRangeError("DiffTape.splatRender: splatsTensor must be an (N, 16) FP32 tensor with N > 0");
+    }
+    const int width = static_cast<int>(ev::toDouble(args[2]));
+    const int height = static_cast<int>(ev::toDouble(args[3]));
+    if (width <= 0 || height <= 0 || width > 2048 || height > 2048) {
+        return ev::throwRangeError("DiffTape.splatRender: width and height must be in [1, 2048]");
+    }
+
+    std::array<float, 24> camArr{};
+    std::string err;
+    if (!parseSplatCamera(args[1], width, height, camArr, err)) {
+        return ev::throwTypeError("DiffTape.splatRender: " + err);
+    }
+    return executeGpuSplatRender(*st, args[0], splats, camArr, width, height);
 }
 
 bool backwardSplatRenderOp(DiffTapeState& st, const TapeOp& op, std::string* err) {

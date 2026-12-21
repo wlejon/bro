@@ -309,7 +309,13 @@ void registerDiffTapePhysicsMethods(ev::ObjectBuilder& b);
 void registerDiffTapeCriticMethods(ev::ObjectBuilder& b);
 void registerDiffTapeVectorLayoutMethods(ev::ObjectBuilder& b);
 void registerDiffTapeSceneMethods(ev::ObjectBuilder& b);
+void registerDiffTapeSplatFitMethods(ev::ObjectBuilder& b);
 void registerDiffTapeDynamicsMethods(ev::ObjectBuilder& b);
+
+// Shared GPU splat render & camera parser (host_diff_tape_splat.cpp)
+bool parseSplatCameraPublic(Value camVal, int width, int height, std::array<float, 24>& outCam, std::string& err);
+Value executeGpuSplatRender(DiffTapeState& st, Value splatsJs, brotensor::Tensor* splats,
+                            const std::array<float, 24>& camArr, int width, int height);
 void registerDiffTapeDomMethods(ev::ObjectBuilder& b);
 void registerDiffTapeSynthMethods(ev::ObjectBuilder& b);
 void registerDiffTapeSpatialAudioMethods(ev::ObjectBuilder& b);

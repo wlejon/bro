@@ -6,8 +6,7 @@
 // tiled SoftRas+PBR rasterizer (`executeGpuMeshRasterize`) or GPU BVH PRB path tracer
 // (`executeGpuPathTrace`), and automatically commits updated parameters straight back
 // into the live `SceneGraph` on `adamStep()` / `sgdStep()`.
-#include "bronze_host/host_diff_tape_internal.h"
-#include "bronze_host/native_scene_internal.h"
+#include "bronze_host/host_diff_tape_scene_ext.h"
 
 #include <bromath/mat.h>
 #include <bromath/quat.h>
@@ -25,99 +24,6 @@
 namespace bro::bronze_host::diff_tape_detail {
 
 namespace {
-
-using M4 = std::array<float, 16>; // row-major 4x4
-
-M4 matMul(const M4& A, const M4& B) {
-    M4 C{};
-    for (int r = 0; r < 4; ++r) {
-        for (int c = 0; c < 4; ++c) {
-            float s = 0.0f;
-            for (int k = 0; k < 4; ++k) s += A[r * 4 + k] * B[k * 4 + c];
-            C[r * 4 + c] = s;
-        }
-    }
-    return C;
-}
-
-M4 matIdent() {
-    return {1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1};
-}
-
-// Forward & analytical derivative of R = Rz(rz) * Ry(ry) * Rx(rx) matching bromath::qfromEuler!
-struct TrsDeriv {
-    M4 M;
-    M4 dRx, dRy, dRz;
-    std::array<float, 9> R; // row-major 3x3 rotation
-};
-
-TrsDeriv buildTrs(const float pos[3], const float rot[3], const float scl[3]) {
-    const float cx = std::cos(rot[0]), sx = std::sin(rot[0]);
-    const float cy = std::cos(rot[1]), sy = std::sin(rot[1]);
-    const float cz = std::cos(rot[2]), sz = std::sin(rot[2]);
-
-    // R = Rz * Ry * Rx
-    // [ cz*cy,  cz*sy*sx - sz*cx,  cz*sy*cx + sz*sx ]
-    // [ sz*cy,  sz*sy*sx + cz*cx,  sz*sy*cx - cz*sx ]
-    // [ -sy,    cy*sx,             cy*cx            ]
-    TrsDeriv out{};
-    out.R = {
-        cz * cy,  cz * sy * sx - sz * cx,  cz * sy * cx + sz * sx,
-        sz * cy,  sz * sy * sx + cz * cx,  sz * sy * cx - cz * sx,
-        -sy,      cy * sx,                 cy * cx,
-    };
-    const std::array<float, 9> dR_x = {
-        0.0f,  cz * sy * cx + sz * sx,  -cz * sy * sx + sz * cx,
-        0.0f,  sz * sy * cx - cz * sx,  -sz * sy * sx - cz * cx,
-        0.0f,  cy * cx,                 -cy * sx,
-    };
-    const std::array<float, 9> dR_y = {
-        -cz * sy,  cz * cy * sx,  cz * cy * cx,
-        -sz * sy,  sz * cy * sx,  sz * cy * cx,
-        -cy,      -sy * sx,      -sy * cx,
-    };
-    const std::array<float, 9> dR_z = {
-        -sz * cy,  -sz * sy * sx - cz * cx,  -sz * sy * cx + cz * sx,
-         cz * cy,   cz * sy * sx - sz * cx,   cz * sy * cx + sz * sx,
-         0.0f,      0.0f,                     0.0f,
-    };
-
-    out.M = matIdent();
-    out.dRx = {}; out.dRy = {}; out.dRz = {};
-    for (int r = 0; r < 3; ++r) {
-        for (int c = 0; c < 3; ++c) {
-            out.M[r * 4 + c] = out.R[r * 3 + c] * scl[c];
-            out.dRx[r * 4 + c] = dR_x[r * 3 + c] * scl[c];
-            out.dRy[r * 4 + c] = dR_y[r * 3 + c] * scl[c];
-            out.dRz[r * 4 + c] = dR_z[r * 3 + c] * scl[c];
-        }
-        out.M[r * 4 + 3] = pos[r];
-    }
-    return out;
-}
-
-float inner4x4(const M4& A, const M4& B) {
-    float s = 0.0f;
-    for (int i = 0; i < 16; ++i) s += A[i] * B[i];
-    return s;
-}
-
-// Given dM = dL/d(M_world), compute dL/dA and dL/dB for C = A * B:
-//   dA = dC * B^T,  dB = A^T * dC
-void matMulBwd(const M4& A, const M4& B, const M4& dC, M4& dA, M4& dB) {
-    dA = {}; dB = {};
-    for (int r = 0; r < 4; ++r) {
-        for (int c = 0; c < 4; ++c) {
-            float sa = 0.0f, sb = 0.0f;
-            for (int k = 0; k < 4; ++k) {
-                sa += dC[r * 4 + k] * B[c * 4 + k];
-                sb += A[k * 4 + r] * dC[k * 4 + c];
-            }
-            dA[r * 4 + c] = sa;
-            dB[r * 4 + c] = sb;
-        }
-    }
-}
 
 void readNodeLocalTrs(const scene::SceneNode* n, float pos[3], float rot[3], float scl[3]) {
     const auto& p = n->position();
@@ -429,6 +335,12 @@ Value js_tapeBindSceneNode(Value self, std::span<const Value> args) {
                 }
             };
         } else {
+            auto ex = bindSceneExtraProp(*st, node, tok, prop, dev);
+            if (ex.handled) {
+                if (!ex.ok) return ev::throwTypeError(ex.error);
+                out.set(prop, ex.paramJs);
+                continue;
+            }
             return ev::throwTypeError("DiffTape.bindSceneNode: unknown property '" + prop + "'");
         }
 
@@ -475,6 +387,12 @@ struct MeshRenderRec {
     std::vector<ChainNodeInfo> chain; // root-most ancestor .. this mesh node
     M4 worldMat;
     int albedoSlot = -1, roughSlot = -1, metalSlot = -1, emissSlot = -1;
+    bool skinned = false;
+    int skinBoneCount = 0;
+    int skinPaletteSlot = -1;
+    std::vector<float> bindVerts;
+    std::vector<uint16_t> skinJoints;
+    std::vector<float> skinWeights;
 };
 
 struct LightRenderRec {
@@ -493,11 +411,13 @@ struct CamRenderRec {
 };
 
 void collectSceneNodes(scene::SceneNode* n, std::vector<scene::MeshNode*>& meshes,
-                       std::vector<scene::LightNode*>& lights) {
+                       std::vector<scene::LightNode*>& lights,
+                       std::vector<scene::GaussianSplatNode*>& splats) {
     if (!n || !n->visible()) return;
     if (n->type() == scene::SceneNode::Type::Mesh) meshes.push_back(static_cast<scene::MeshNode*>(n));
     else if (n->type() == scene::SceneNode::Type::Light) lights.push_back(static_cast<scene::LightNode*>(n));
-    for (auto* c : n->children()) collectSceneNodes(c, meshes, lights);
+    else if (n->type() == scene::SceneNode::Type::GaussianSplat) splats.push_back(static_cast<scene::GaussianSplatNode*>(n));
+    for (auto* c : n->children()) collectSceneNodes(c, meshes, lights, splats);
 }
 
 std::vector<ChainNodeInfo> buildKinematicChain(DiffTapeState& st, scene::SceneNode* leaf, M4& worldOut) {
@@ -610,16 +530,54 @@ Value js_tapeRenderScene(Value self, std::span<const Value> args) {
 
     std::vector<scene::MeshNode*> meshNodes;
     std::vector<scene::LightNode*> lightNodes;
-    collectSceneNodes(graph->root(), meshNodes, lightNodes);
-    if (meshNodes.empty()) return ev::throwError("DiffTape.renderScene: SceneGraph has no visible MeshNodes");
+    std::vector<scene::GaussianSplatNode*> splatNodes;
+    collectSceneNodes(graph->root(), meshNodes, lightNodes, splatNodes);
+    if (meshNodes.empty() && splatNodes.empty()) {
+        return ev::throwError("DiffTape.renderScene: SceneGraph has no visible MeshNodes or GaussianSplatNodes");
+    }
 
     const brotensor::Device dev = brotensor::default_device();
 
-    // 1. Pack scene meshes through differentiable hierarchical TRS chains!
-    std::vector<float> worldVertsHost, pbrHost, ptMatsHost;
+    auto renderSceneSplat = [&](bool transparentBg) -> Value {
+        auto* sn = splatNodes.front();
+        Value splatsJs = ev::undefined();
+        brotensor::Tensor* splatsPtr = nullptr;
+        if (auto* b = findSceneBinding(*st, sn->id(), "splats")) {
+            splatsJs = b->paramJs.get();
+            splatsPtr = b->paramTensor;
+        } else {
+            std::vector<float> rows;
+            readSplatRowsFromNode(sn, rows);
+            const int nS = static_cast<int>(rows.size() / 16);
+            if (nS <= 0) return ev::undefined();
+            splatsJs = st->allocArenaOutput(dev, nS, 16, brotensor::Dtype::FP32, splatsPtr);
+            splatsPtr->copy_from_host_raw(rows.data(), rows.size() * sizeof(float));
+        }
+        std::array<float, 24> sCam{};
+        std::string sErr;
+        if (!parseSplatCameraPublic(args[0], W, H, sCam, sErr)) {
+            return ev::throwError("DiffTape.renderScene(splat): " + sErr);
+        }
+        if (transparentBg) {
+            sCam[20] = 0.0f; sCam[21] = 0.0f; sCam[22] = 0.0f; sCam[23] = 0.0f;
+        } else {
+            sCam[20] = bg[0]; sCam[21] = bg[1]; sCam[22] = bg[2]; sCam[23] = 1.0f;
+        }
+        return executeGpuSplatRender(*st, splatsJs, splatsPtr, sCam, W, H);
+    };
+
+    if (meshNodes.empty()) {
+        return renderSceneSplat(false);
+    }
+
+    // 1. Pack scene meshes through differentiable hierarchical TRS + optional LBS skinning + UV textures!
+    std::vector<float> worldVertsHost, pbrHost, ptMatsHost, uvsHost;
     std::vector<int32_t> indicesHost, triMatHost;
     std::vector<MeshRenderRec> meshRecs;
     meshRecs.reserve(meshNodes.size());
+    Value boundTexJs = ev::undefined();
+    brotensor::Tensor* boundTexT = nullptr;
+    int texW = 0, texH = 0;
 
     for (size_t mi = 0; mi < meshNodes.size(); ++mi) {
         auto* mn = meshNodes[mi];
@@ -653,21 +611,56 @@ Value js_tapeRenderScene(Value self, std::span<const Value> args) {
             readTensorFloats(b->paramTensor, &emiss, 1);
             rec.emissSlot = st->ensureSlot(b->paramJs.get(), b->paramTensor);
         }
+        if (!boundTexT && mn->hasBaseColorTexture()) {
+            const auto& bt = mn->baseColorTexture();
+            if (!bt.empty() && bt.width > 0 && bt.height > 0) {
+                texW = bt.width; texH = bt.height;
+                if (auto* tb = findSceneBinding(*st, rec.nodeId, "albedoMap")) {
+                    boundTexJs = tb->paramJs.get();
+                    boundTexT = tb->paramTensor;
+                } else {
+                    const int nPix = texW * texH;
+                    std::vector<float> tf(static_cast<size_t>(nPix) * 3);
+                    for (int k = 0; k < nPix; ++k) {
+                        tf[k * 3 + 0] = static_cast<float>(bt.rgba[k * 4 + 0]) / 255.0f;
+                        tf[k * 3 + 1] = static_cast<float>(bt.rgba[k * 4 + 1]) / 255.0f;
+                        tf[k * 3 + 2] = static_cast<float>(bt.rgba[k * 4 + 2]) / 255.0f;
+                    }
+                    boundTexJs = st->allocArenaOutput(dev, nPix, 3, brotensor::Dtype::FP32, boundTexT);
+                    boundTexT->copy_from_host_raw(tf.data(), tf.size() * sizeof(float));
+                }
+            }
+        }
 
-        rec.localVerts.resize(static_cast<size_t>(rec.vertCount * 3));
+        rec.localVerts.assign(md.positions.begin(), md.positions.begin() + static_cast<size_t>(rec.vertCount * 3));
+        if (auto* sm = mn->asSkinnedMesh(); sm && sm->skinReady()) {
+            rec.skinned = true;
+            rec.skinBoneCount = sm->boneCount();
+            rec.bindVerts = rec.localVerts;
+            rec.skinJoints = sm->skinJoints();
+            rec.skinWeights = sm->skinWeights();
+            std::vector<float> pal = sm->skinPalette();
+            if (auto* pb = findSceneBinding(*st, rec.nodeId, "skinPalette")) {
+                pal.resize(static_cast<size_t>(rec.skinBoneCount) * 16);
+                readTensorFloats(pb->paramTensor, pal.data(), pal.size());
+                rec.skinPaletteSlot = st->ensureSlot(pb->paramJs.get(), pb->paramTensor);
+            }
+            applyLbsSkinningForward(rec.bindVerts, rec.skinJoints, rec.skinWeights, pal, rec.skinBoneCount, rec.localVerts);
+        }
+
+        const bool hasUv = (md.uvs.size() >= static_cast<size_t>(rec.vertCount * 2));
         for (int vi = 0; vi < rec.vertCount; ++vi) {
-            const float lpx = md.positions[static_cast<size_t>(vi * 3 + 0)];
-            const float lpy = md.positions[static_cast<size_t>(vi * 3 + 1)];
-            const float lpz = md.positions[static_cast<size_t>(vi * 3 + 2)];
-            rec.localVerts[vi * 3 + 0] = lpx;
-            rec.localVerts[vi * 3 + 1] = lpy;
-            rec.localVerts[vi * 3 + 2] = lpz;
+            const float lpx = rec.localVerts[vi * 3 + 0];
+            const float lpy = rec.localVerts[vi * 3 + 1];
+            const float lpz = rec.localVerts[vi * 3 + 2];
             const float wx = rec.worldMat[0] * lpx + rec.worldMat[1] * lpy + rec.worldMat[2] * lpz + rec.worldMat[3];
             const float wy = rec.worldMat[4] * lpx + rec.worldMat[5] * lpy + rec.worldMat[6] * lpz + rec.worldMat[7];
             const float wz = rec.worldMat[8] * lpx + rec.worldMat[9] * lpy + rec.worldMat[10] * lpz + rec.worldMat[11];
             worldVertsHost.push_back(wx); worldVertsHost.push_back(wy); worldVertsHost.push_back(wz);
             pbrHost.push_back(albedo[0]); pbrHost.push_back(albedo[1]); pbrHost.push_back(albedo[2]);
             pbrHost.push_back(rough); pbrHost.push_back(metal); pbrHost.push_back(emiss);
+            uvsHost.push_back(hasUv ? md.uvs[static_cast<size_t>(vi * 2 + 0)] : 0.0f);
+            uvsHost.push_back(hasUv ? md.uvs[static_cast<size_t>(vi * 2 + 1)] : 0.0f);
         }
         const int matId = static_cast<int>(meshRecs.size());
         ptMatsHost.push_back(albedo[0]); ptMatsHost.push_back(albedo[1]); ptMatsHost.push_back(albedo[2]);
@@ -810,6 +803,19 @@ Value js_tapeRenderScene(Value self, std::span<const Value> args) {
                         dWorld[8] += gz * lx; dWorld[9] += gz * ly; dWorld[10] += gz * lz; dWorld[11] += gz;
                     }
                     backpropWorldMatToChain(tape, rec.chain, dWorld, dev);
+                    if (rec.skinned && rec.skinPaletteSlot >= 0 && tape.slots[rec.skinPaletteSlot].requiresGrad) {
+                        std::vector<float> dLocal(static_cast<size_t>(rec.vertCount * 3));
+                        for (int vi = 0; vi < rec.vertCount; ++vi) {
+                            const int gi = (rec.vertOffset + vi) * 3;
+                            const float gx = dV[gi + 0], gy = dV[gi + 1], gz = dV[gi + 2];
+                            dLocal[vi * 3 + 0] = rec.worldMat[0] * gx + rec.worldMat[4] * gy + rec.worldMat[8] * gz;
+                            dLocal[vi * 3 + 1] = rec.worldMat[1] * gx + rec.worldMat[5] * gy + rec.worldMat[9] * gz;
+                            dLocal[vi * 3 + 2] = rec.worldMat[2] * gx + rec.worldMat[6] * gy + rec.worldMat[10] * gz;
+                        }
+                        std::vector<float> dPal;
+                        backpropLbsSkinningPalette(rec.bindVerts, rec.skinJoints, rec.skinWeights, dLocal, rec.skinBoneCount, dPal);
+                        tape.accumulateGrad(rec.skinPaletteSlot, brotensor::Tensor::from_host_on(dev, dPal.data(), rec.skinBoneCount, 16));
+                    }
                 }
             }
             // Pull PBR material gradients back to MeshNode bindings
@@ -892,14 +898,31 @@ Value js_tapeRenderScene(Value self, std::span<const Value> args) {
         st->ops.push_back(std::move(bridgeOp));
     }
 
-    if (mode == "pathtrace") {
-        return executeGpuPathTrace(*st, ev::undefined(), nullptr, vertsJs, vertsT, indicesHost, triMatHost,
-                                   ptMatsJs, ptMatsT, ptLightJs, ptLightT, camJs, camT,
-                                   W, H, spp, maxBounces, seed, 0.12f);
+    Value uvsJs = ev::undefined();
+    brotensor::Tensor* uvsT = nullptr;
+    if (boundTexT && !uvsHost.empty()) {
+        uvsJs = st->allocArenaOutput(dev, Vtot, 2, brotensor::Dtype::FP32, uvsT);
+        uvsT->copy_from_host_raw(uvsHost.data(), uvsHost.size() * sizeof(float));
     }
-    return executeGpuMeshRasterize(*st, vertsJs, vertsT, indicesHost, pbrJs, pbrT, lightJs, lightT,
-                                   camJs, camT, ev::undefined(), nullptr, ev::undefined(), nullptr, 0, 0,
-                                   W, H, sigma, gamma, zRef, bg);
+
+    ev::Persistent meshOutJs(
+        (mode == "pathtrace")
+            ? executeGpuPathTrace(*st, ev::undefined(), nullptr, vertsJs, vertsT, indicesHost, triMatHost,
+                                  ptMatsJs, ptMatsT, ptLightJs, ptLightT, camJs, camT,
+                                  W, H, spp, maxBounces, seed, 0.12f)
+            : executeGpuMeshRasterize(*st, vertsJs, vertsT, indicesHost, pbrJs, pbrT, lightJs, lightT,
+                                      camJs, camT, uvsJs, uvsT, boundTexJs, boundTexT, texW, texH,
+                                      W, H, sigma, gamma, zRef, bg));
+
+    if (!splatNodes.empty()) {
+        ev::Persistent splatOutJs(renderSceneSplat(true));
+        auto* mT = brotensor::api::getTensorFromHandle(meshOutJs.get());
+        auto* sT = brotensor::api::getTensorFromHandle(splatOutJs.get());
+        if (mT && sT) {
+            return compositeSplatsOverImage(*st, meshOutJs.get(), mT, splatOutJs.get(), sT, dev);
+        }
+    }
+    return meshOutJs.get();
 }
 
 }  // namespace
@@ -907,6 +930,7 @@ Value js_tapeRenderScene(Value self, std::span<const Value> args) {
 void registerDiffTapeSceneMethods(ev::ObjectBuilder& b) {
     b.def("bindSceneNode", 2, js_tapeBindSceneNode);
     b.def("renderScene", 1, js_tapeRenderScene);
+    registerDiffTapeSplatFitMethods(b);
 }
 
 }  // namespace bro::bronze_host::diff_tape_detail

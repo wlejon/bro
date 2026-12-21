@@ -274,6 +274,8 @@ set(BRO_BRONZE_HOST_SOURCES
     host_diff_tape_critics.cpp
     host_diff_tape_vector_layout.cpp
     host_diff_tape_scene.cpp
+    host_diff_tape_scene_ext.cpp
+    host_diff_tape_splat_fit.cpp
     host_diff_tape_dynamics.cpp
     host_diff_tape_dom.cpp
     host_diff_tape_synth.cpp
