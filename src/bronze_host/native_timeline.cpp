@@ -881,7 +881,7 @@ Value js_tl_applyDelta(Value self, std::span<const Value> a) {
         }
     }
     for (const auto& [bn, bh] : stagedBranches) {
-        if (!haveCommit(bh)) {
+        if (!bh.empty() && !haveCommit(bh)) {
             return ev::throwError("Timeline.applyDelta: branch '" + bn + "' points at unknown commit '" + bh + "'");
         }
     }

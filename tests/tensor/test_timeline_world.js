@@ -190,6 +190,12 @@ assert(Math.abs(replicaX - exp.best.meta.finalX) < 1e-5,
     // tl2 has all of it, so the same incremental delta applies there.
     const inc = tl2.applyDelta(tl.exportDelta({ target: exp.best.hash, knownHashes: [h0] }));
     assert(inc.headHash === exp.best.hash, `incremental delta onto a replica that has h0: ${JSON.stringify(inc)}`);
+
+    // An empty timeline (main branch tip "") exports a valid empty delta that applies cleanly.
+    const emptyDelta = bro.timeline.create().exportDelta();
+    const appliedEmpty = tl3.applyDelta(emptyDelta);
+    assert(appliedEmpty.commitsAdded === 0 && appliedEmpty.blobsAdded === 0,
+        `empty delta round-trip failed: ${JSON.stringify(appliedEmpty)}`);
 }
 
 console.log(`PASS test_timeline_world: dedupHits=${st1.dedupHits}, bestBranch=${exp.best.name} (x=${exp.best.meta.finalX.toFixed(3)}), deltaBytes=${delta.byteLength}, replicaX=${replicaX.toFixed(3)}`);
