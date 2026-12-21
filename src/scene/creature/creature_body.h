@@ -53,6 +53,8 @@ struct BodyOptions {
     float swingMost = 2.8f;       // swing: its pull at most this many times its leg's weight
     float follow = 2.2f;          // its rig follows its body across this much of the way each step, by its pace (v^2/(g h))
     float stance = 0.02f;         // its feet set this much further out to each side, of its height
+    float runStiffness = 8.0f;    // running (trot on), its legs' spring instead: springs it bounces on, not struts
+    float runSwingMost = 5.5f;    // running, its swing's pull at most this many times its leg's weight
     float hand = 0.0f;            // an upright hand, as `assist`: a measure only, of how far its blocks fall short
 };
 

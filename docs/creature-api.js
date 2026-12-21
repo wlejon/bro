@@ -376,13 +376,14 @@ class Creature {
    * with no hand: each standing leg is a spring from its hip to its foot,
    * carrying its share of the weight toward the length its rig's shape gives it
    * now (`legStiffness`, of its weight over its length; `legDamping`, of
-   * critical); its feet's pushes are the nearest to the springs' that also draw
+   * critical; running, from trot on, `runStiffness` instead: struts it vaults
+   * over walking, springs it bounces on running); its feet's pushes are the nearest to the springs' that also draw
    * its weight back over its feet and turn its trunk back (its posture and its
    * righting, through the ground only, so it can be knocked over). Its paws
    * have pads, flat on the ground, `pad` of their thickness long each way fore
    * and aft. A swinging foot is drawn across the ground to where its rig sets it
    * down by its leg's own pull (`swingHz`; at most `swingMost` times its leg's
-   * weight; the trunk takes it back at the hip). Its rig follows its body across
+   * weight, running `runSwingMost`; the trunk takes it back at the hip). Its rig follows its body across
    * `follow` times its pace (v^2 / (g h), h its height) of the way each step, so
    * it steps from where it is. Stopped, its feet stay down out of their turn
    * (it holds a shove itself; on feet 8 cm apart, a step lifted to fix its
@@ -395,8 +396,9 @@ class Creature {
    * stands and takes 0.75 N s shoves sideways every 5 s (0.9 knocks it over);
    * of 24 walking 30 s, on flat ground 24 stay up from 0.3 to 0.7 m/s (3 at
    * 0.2); turning 0.3 rad/s, 18 at 0.3 m/s and 24 at 0.5; over land rising 12%
-   * with 3 cm bumps, 15 at 0.5 m/s and none at 0.3. When its feet lift and land
-   * is still its rig's gait.
+   * with 3 cm bumps, 15 at 0.5 m/s and none at 0.3. Trotting (of 24, 20 s), 21
+   * to 23 stay up from 1.2 to 2 m/s; between its walk and trot (1 m/s) and
+   * galloping (2.6), none. When its feet lift and land is still its rig's gait.
    *
    * Each step, for every creature in the world: `move(dt)`, then the world's
    * step (8 substeps), then `follow()`. Its bodies are on `layers` and touch
@@ -407,9 +409,10 @@ class Creature {
    * @param {{parts: Array<FleshPart>, mass?: number, stiffness?: number, hold?: number, assist?: number,
    *          stepGain?: number, friction?: number, layers?: number, mask?: number,
    *          ride?: Array<string|number>, motor?: boolean|{legStiffness?: number, legDamping?: number, pad?: number,
-   *          swingHz?: number, swingMost?: number, follow?: number, stance?: number, hand?: number}}} opts  defaults:
-   *          mass 6 kg, stiffness 12, hold 240 Hz, assist 0.3, stepGain 1, friction 1; motor off (its options:
-   *          legStiffness 28, legDamping 0.25, pad 2.9, swingHz 75, swingMost 2.8, follow 2.2, stance 0.02, hand 0)
+   *          swingHz?: number, swingMost?: number, follow?: number, stance?: number, runStiffness?: number,
+   *          runSwingMost?: number, hand?: number}}} opts  defaults: mass 6 kg, stiffness 12, hold 240 Hz, assist 0.3,
+   *          stepGain 1, friction 1; motor off (its options: legStiffness 28, legDamping 0.25, pad 2.9, swingHz 75,
+   *          swingMost 2.8, follow 2.2, stance 0.02, runStiffness 8, runSwingMost 5.5, hand 0)
    * @returns {Creature}
    *
    * @example

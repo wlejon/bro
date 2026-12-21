@@ -401,6 +401,8 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     // way, on the trunk at its hip the other). Its joints alone, following the rig's turns from a trunk that rolled,
     // set it down under the rolled hip: a fox's fore landed 5 cm in from where it was aimed, and it fell over it.
     if (footWant_.size() != foot_.size()) footWant_.assign(foot_.size(), Vec3{0, 0, 0});
+    // (How far into running its gait is: 0 walking, 1 trotting and on.)
+    const float runShare = std::clamp(rig.gaitLevel(), 0.0f, 1.0f);
     if (opts_.motor && opts_.swingHz > 0.0f) {
         const float w = 6.2831853f * opts_.swingHz;
         const auto& fs = rig.feet();
@@ -417,7 +419,9 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
             f.y = 0.0f;
             // (At most `swingMost` times its leg's weight: what pulls the foot pushes its trunk back at the hip. Fitted
             // with the rest, it is quick (75 Hz) and held to 2.8 times: in effect a pull of that much toward its aim.)
-            const float fm = vlen(f), most = opts_.swingMost * legMass * kGravity;
+            // (Running, runSwingMost: its swings quicker, its feet must be drawn harder.)
+            const float swingMost = opts_.swingMost + (opts_.runSwingMost - opts_.swingMost) * runShare;
+            const float fm = vlen(f), most = swingMost * legMass * kGravity;
             if (fm > most) f = f * (most / fm);
             float fa[3], fr[3], pa[3], ph[3];
             put(fa, f);
@@ -521,8 +525,11 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
             in.want = vlen(tp[legTop_[l]] - tp[foot_[l]]);
             in.rate = (L - legLen_[l]) / dt;
             in.share = share;
-            // (Its stiffness: legStiffness of the weight over its length, as if two legs carried it.)
-            in.k = opts_.legStiffness * total_ * kGravity / (2.0f * legRest_[l]);
+            // (Its stiffness: legStiffness of the weight over its length, as if two legs carried it; running, runStiffness.
+            // Walking, its legs are struts it vaults over; trotting, springs it bounces on: a fox trotting 1.1-2 m/s on
+            // legs of 28 fell, 8 to 13 of 24 standing 20 s; on legs of 7-10 none of the fit's fell in 16 s.)
+            const float legK = opts_.legStiffness + (opts_.runStiffness - opts_.legStiffness) * runShare;
+            in.k = legK * total_ * kGravity / (2.0f * legRest_[l]);
             in.c = opts_.legDamping * 2.0f * std::sqrt(in.k * total_ / std::max(1.0f, static_cast<float>(standing.size())));
             const motor::LegSpringOut o = motor::legSpring(in);
             springs.push_back(o.push);
