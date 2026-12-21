@@ -118,6 +118,10 @@ void CreatureRig::stepFeet(float dt) {
     // foot left behind, its feet stood on stretched and it walked crouched 6 to 12 cm.)
     hurry_ += ((reachShort_ > 0.01f ? 1.0f : 0.0f) - hurry_) * std::min(1.0f, 25.0f * dt);
     rate = std::max(rate, mix(rate, 1.6f, hurry_));
+    // (Held, down or getting up, it takes no steps: knocked down while walking, one foot always up kept its stepping
+    // going, and its legs paddled a leopard along on its belly so it never lay still to rise. Walking 0.5 m/s and shoved
+    // down, of 8 bears 8 got up where none had, of 8 leopards 5, of 8 deer 4.)
+    if (held) rate = 0.0f;
     // Running past its gait's own speed, its stride lengthens and its stances shorten, as
     // the root of how much longer its stride is: each foot stands a little further than it
     // did at that speed, its flights a little longer.
