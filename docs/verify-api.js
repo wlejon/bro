@@ -362,13 +362,14 @@ bro.verify.proveLayout = function(container, opts) {};
  *   change from the starting values. Only values that moved are written back.
  *   A container it cannot change (an unsupported model, or nothing to move)
  *   gets that round's heuristic edits instead; contrast is repaired as in
- *   `'heuristic'`.
+ *   `'heuristic'`. Containers that `proveLayout` reports as `UNSUPPORTED` with
+ *   zero violations are never mutated (`edits` is empty, `status === 'UNSUPPORTED'`).
  *
  * Takes the same options as `proveLayout`, plus `maxIters`, `mode` (or `cegis`),
  * and `fidelityWeight`.
  *
  * @param {Element} container
  * @param {{widthRange?: [number, number], fontScaleRange?: [number, number], minItemWidth?: number, recursive?: boolean, checkOverflow?: boolean, checkOverlap?: boolean, checkTextOverflow?: boolean, checkMedia?: boolean, breakpoints?: number[], maxWrapLines?: number, minWcag?: number, minApca?: number, maxIters?: number, mode?: 'heuristic'|'cegis', cegis?: boolean, fidelityWeight?: number}} [opts]
- * @returns {{ok: boolean, proven: boolean, mode: 'heuristic'|'cegis', iterations: number, initialViolations: number, remainingViolations: number, counterexamplesSeen: number, edits: Array<{selector: string, property: string, before: string, after: string}>, report: Object}}
+ * @returns {{ok: boolean, proven: boolean, status: 'PROVEN'|'COUNTEREXAMPLE'|'UNSUPPORTED', mode: 'heuristic'|'cegis', iterations: number, initialViolations: number, remainingViolations: number, counterexamplesSeen: number, edits: Array<{selector: string, property: string, before: string, after: string}>, report: Object}}
  */
 bro.verify.repairLayout = function(container, opts) {};

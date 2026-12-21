@@ -3403,6 +3403,8 @@ declare class ShacTrainer {
   constructor(...args: any[]);
   act(...args: any[]): any;
   evalRollout(...args: any[]): any;
+  exportPolicy(...args: any[]): any;
+  loadPolicy(...args: any[]): any;
   train(...args: any[]): any;
   trainStep(...args: any[]): any;
   value(...args: any[]): any;

@@ -492,22 +492,27 @@ class DiffTape {
     renderScene(scene, opts) {}
 
     /**
-     * Fit Gaussian splats to several views by Adam on the photometric MSE of
-     * `splatRender` against each view's target. Every `densifyInterval` steps
-     * until `densifyUntil`, a splat whose mean positional gradient is over
-     * `gradThresh` is cloned when small or split along its largest scale axis
-     * when over `splitScale`, and one with opacity under `minOpacity` is pruned,
-     * keeping at most `maxSplats`. Each view is `{ camera, target, width, height }`
-     * (`camera` as for `splatRender`; `target` a `(width * height, 4)` GpuTensor
-     * or a Float32Array of that length). Start from a `(N, 16)` FP32 tensor or a
-     * `GaussianSplatNode`; the result is written back to that node, or to
-     * `opts.node`. `posLr`, `scaleLr`, `opacityLr`, `rotLr` and `colorLr` default
-     * to 0.5, 0.35, 1, 0.4 and 1 times `lr`.
+     * Fit Gaussian splats to several views by device-resident per-attribute Adam
+     * (compiled `.bk` `splat_adam_step` kernel) on the photometric MSE of
+     * `splatRender` against each view's target. Splats, Adam moments, gradient
+     * accumulators, and MSE forward/backward stay on-device; host round-trips
+     * (`hostSyncs`) occur only every `densifyInterval` steps until `densifyUntil`
+     * (for clone/split/prune compaction) and on optional final write-back to a
+     * live `GaussianSplatNode`. On densification steps, a splat whose mean
+     * positional gradient is over `gradThresh` is cloned when small or split
+     * along its largest scale axis when over `splitScale`, and one with opacity
+     * under `minOpacity` is pruned, keeping at most `maxSplats`. Each view is
+     * `{ camera, target, width, height }` (`camera` as for `splatRender`;
+     * `target` a `(width * height, 4)` GpuTensor or a Float32Array of that
+     * length). Start from a `(N, 16)` FP32 tensor or a `GaussianSplatNode`; the
+     * result is written back to that node, or to `opts.node`. `posLr`, `scaleLr`,
+     * `opacityLr`, `rotLr` and `colorLr` default to 0.5, 0.35, 1, 0.4 and 1.2
+     * times `lr`.
      *
      * @param {Array<{camera: Object, target: GpuTensor|Float32Array, width?: number, height?: number}>} views - width, height default 32
      * @param {GpuTensor|SceneNode} initSplatsOrNode
      * @param {{steps?: number, lr?: number, posLr?: number, scaleLr?: number, opacityLr?: number, rotLr?: number, colorLr?: number, densifyInterval?: number, densifyUntil?: number, gradThresh?: number, splitScale?: number, minOpacity?: number, maxSplats?: number, node?: SceneNode}} [opts] - defaults 120 steps, lr 0.03, densifyInterval 25, densifyUntil 3/4 of steps, gradThresh 5e-4, splitScale 0.18, minOpacity 0.02, maxSplats 2048
-     * @returns {{splats: GpuTensor, initialLoss: number, finalLoss: number, initialCount: number, finalCount: number, cloned: number, split: number, pruned: number, steps: number}}
+     * @returns {{splats: GpuTensor, initialLoss: number, finalLoss: number, initialCount: number, finalCount: number, cloned: number, split: number, pruned: number, steps: number, gpuResident: boolean, hostSyncs: number}}
      */
     fitSplats(views, initSplatsOrNode, opts) {}
 
@@ -790,16 +795,20 @@ class DiffTape {
      * into a reusable training step that replays forward, backward and the
      * optimizer in C++ without calling back into JS.
      *
-     * Compilable ops are `linear`, `relu`, `tanh`, `sigmoid`, `silu`, `gelu`,
-     * `add`, `sub`, `mul`, `scale`, `mseLoss` and `softmaxXentLoss`; recording
-     * any other tape op makes `compile` throw, and `kernel` / `kernelLoss`
-     * throw whenever they are called inside `stepFn`. Runs of two or more contiguous
+     * Compilable ops are `linear`, `rmsnorm`, `layernorm`, `loraLinear`, `relu`,
+     * `tanh`, `sigmoid`, `silu`, `gelu`, `add`, `sub`, `mul`, `scale`, `mseLoss`,
+     * `softmaxXentLoss`, `charbonnierLoss` and `maskedMseLoss`; recording any
+     * other tape op makes `compile` throw, and `kernel` / `kernelLoss` throw
+     * whenever they are called inside `stepFn`. Runs of two or more contiguous
      * elementwise ops with the same shape, whose intermediate results are used
      * only inside the run, are fused into one forward + backward trace built by
      * `brotensor::trace_and_verify_backward`, which reports per-subgraph proofs
      * (see `CompiledTapeStep.report()`); a run the backend refuses falls back to
-     * per-op steps and is counted in `fusionFallbacks`. Multiple losses are
-     * summed; loss gradients are multiplied by the tape's loss scale, as in
+     * per-op steps and is counted in `fusionFallbacks`. Per-slot value/gradient
+     * tensors and step scratch buffers (including fused trace outputs and
+     * gradients) are pre-allocated at compile time and reused across steps
+     * (`report().bufferReallocs === 0` when shapes stay fixed). Multiple losses
+     * are summed; loss gradients are multiplied by the tape's loss scale, as in
      * eager `backward()`.
      *
      * `stepFn` must only record forward ops and losses: `begin`, `zeroGrad`,
@@ -889,6 +898,7 @@ class CompiledTapeStep {
      *   fusionFallbacks: number,
      *   fusionFallbackReasons: string[],
      *   totalSpirvWords: number,
+     *   bufferReallocs: number,
      *   optimizer: 'adam'|'sgd'|'none',
      *   paramCount: number,
      * }}

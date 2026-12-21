@@ -159,7 +159,10 @@ bro.prob.autoTune = function(evalFnOrSpec, knobs0, opts) {};
  * target follows it by `polyak`. Each update's window starts where the last
  * one ended, so the windows run along one trajectory: an episode starts from
  * the live world and ends after `episodeLength` steps or at a non-finite
- * state. The live world's motion state is put back after every call.
+ * state. Every call (`trainStep`, `train`, `evalRollout`) saves and restores a
+ * full bit-exact Box3D world snapshot (bodies, joints, contact warm-start
+ * impulses, broadphase) via an RAII guard, so the live world is left untouched
+ * even if `rewardFn` throws or returns a non-finite value.
  *
  * `rewardFn(state, action, step)` returns the reward to maximize: `state` has
  * 13 numbers a body (`[pos.xyz, quat.xyzw, linVel.xyz, angVel.xyz]`), `action`
@@ -194,6 +197,12 @@ class ShacTrainer {
     /** The critic's value of `state`, or of the live world's state. @param {ArrayLike<number>} [state] @returns {number} */
     value(state) {}
 
-    /** Run the actor from the live world's state for `steps` steps (default `horizon`, at most 2000), then put the world back. @param {number} [steps] @returns {{totalReward: number, steps: number, finalState: Float64Array}} */
+    /** Run the actor from the live world's state for `steps` steps (default `horizon`, at most 2000), then restore the full world snapshot. Throws if `rewardFn` fails or returns non-finite. @param {number} [steps] @returns {{totalReward: number, steps: number, finalState: Float64Array}} */
     evalRollout(steps) {}
+
+    /** Export actor, critic, and target-critic weights plus metadata as a plain JSON-serializable object. @returns {{stateDim: number, controlDim: number, hiddenSize: number, actionScale: number, actor: {inDim: number, hidDim: number, outDim: number, W1: number[], b1: number[], W2: number[], b2: number[]}, critic: {inDim: number, hidDim: number, outDim: number, W1: number[], b1: number[], W2: number[], b2: number[]}, targetCritic: {inDim: number, hidDim: number, outDim: number, W1: number[], b1: number[], W2: number[], b2: number[]}}} */
+    exportPolicy() {}
+
+    /** Atomically validate and load weights exported by `exportPolicy()` (resets Adam moments and carried episode state; throws RangeError without mutating weights on dimension mismatch or non-finite values). @param {Object} policy @returns {boolean} */
+    loadPolicy(policy) {}
 }

@@ -621,16 +621,18 @@ if (bro.kernel.gpu) {
 //
 // CEGIS proof-guided knob repair: `mod.repairKnobs(fnName, opts)` alternates
 // `kernel.prove()` (finding counterexamples where a hazard or `outputBounds`
-// fails) with Brass AD gradient updates over the named `@knob`s, keeping a
-// minimal perturbation from the initial knobs until every counterexample is
-// eliminated and the prover returns PROVEN (0 findings, outputs inside bounds).
+// fails) with Brass AD gradient updates over the named scalar `f32` `@knob`s
+// (eliminating hazards lexicographically before optimizing `outputBounds`
+// across poles), keeping a minimal perturbation from the initial knobs until
+// every counterexample is eliminated and the prover returns PROVEN (0 findings,
+// outputs inside bounds).
 // All `kernel.prove()` options (`floats`, `ints`, `loaded`, `bounds`, `unroll`,
 // `budgetMs`, `queryMs`, `maxBoxes`) are accepted at the top level of `opts`:
 //
 //   const rep = mod.repairKnobs('safe_step', {
 //     floats: [-10, 10],              // prove() options live at the top level
 //     bounds: { x: [-5, 5] },
-//     knobs: ['SCALE', 'EPS'],        // @knob names to repair (default: all f32/f64 knobs)
+//     knobs: ['SCALE', 'EPS'],        // @knob names to repair (default: all scalar f32 knobs)
 //     knobBounds: { SCALE: [0.1, 10], EPS: [0.0, 1.0] },
 //     outputBounds: { return: [-1.0, 1.0] }, // map of output name -> [lo, hi]
 //     maxIters: 8, innerSteps: 24, lr: 0.25, margin: 0.05,
