@@ -88,7 +88,8 @@ public:
     float height = 0.0f;                       // m on top of where it stands
     float stepX = 0.0f, stepZ = 0.0f;          // m (world) each foot in its swing is set down past where its gait aims it
     float stanceOut = 0.0f;                    // m each foot stands further out to its side than its rest
-    bool stillFeet = false;                   // stopped, its feet stay down out of their turn (its body stands itself)
+    bool stillFeet = false;                   // a body with weight stands it: stopped, its feet stay down out of their
+                                              // turn, and it does not lean after its feet's stretch
     Drive drive = Drive::Walk;
 
     /// Stand it at (x, z) facing yaw, at once: its feet under it, still.

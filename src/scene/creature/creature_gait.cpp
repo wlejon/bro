@@ -580,7 +580,9 @@ void CreatureRig::fitBody(float dt) {
     if (nF > 0 && nH > 0) {
         const float span = std::max(0.1f, zF / nF - zH / nH), eF = std::max(0.0f, needF), eH = std::max(0.0f, needH);
         // (Feeling for its footing is for walking: at a run its ends take turns to stand.)
-        const float feel = smooth(2.0f, 1.0f, speed_);
+        // (Nor for a body with weight, which finds its footing itself: its rig, following that body along, read its feet
+        // as stretched, leaned 27 degrees over 0.4 s, the body pitched after it, and a fox at 1 m/s fell on its nose.)
+        const float feel = stillFeet ? 0.0f : smooth(2.0f, 1.0f, speed_);
         // (How fast it leans eased over some 30 ms: changed at once as a foot's stretch came or
         // went, its pitch turned on a corner, 4 to 9 g at its withers.)
         float rateTo = 0.0f;
