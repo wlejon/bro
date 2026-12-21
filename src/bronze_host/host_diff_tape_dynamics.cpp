@@ -357,11 +357,11 @@ Value js_tapeStepDynamics(Value self, std::span<const Value> args) {
 
             std::vector<float> dF(static_cast<size_t>(B * 3), 0.0f);
             std::vector<float> dT(static_cast<size_t>(B * 3), 0.0f);
-            for (int s = saved->steps - 1; s >= 0; --s) {
-                World::diffBackwardStep(*saved->records[static_cast<size_t>(s)], saved->reg, grads.data(),
-                                        saved->forcesSlot >= 0 ? dF.data() : nullptr,
-                                        saved->torquesSlot >= 0 ? dT.data() : nullptr);
-            }
+            std::vector<const World::DiffStepRecord*> recs(static_cast<size_t>(saved->steps));
+            for (int s = 0; s < saved->steps; ++s) recs[static_cast<size_t>(s)] = saved->records[static_cast<size_t>(s)].get();
+            World::diffBackwardRollout(recs.data(), recs.size(), saved->reg, grads.data(),
+                                       saved->forcesSlot >= 0 ? dF.data() : nullptr,
+                                       saved->torquesSlot >= 0 ? dT.data() : nullptr);
 
             for (int i = 0; i < B; ++i) {
                 if (saved->posSlots[i] >= 0 && tape.slots[saved->posSlots[i]].requiresGrad)

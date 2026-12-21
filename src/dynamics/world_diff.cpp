@@ -62,6 +62,16 @@ void World::diffBackwardStep(const DiffStepRecord& rec, float reg,
     b3DiffBackwardStep(&rec.trace, reg, reinterpret_cast<b3DiffBodyGrad*>(gradsInOut), dForcesOut, dTorquesOut);
 }
 
+void World::diffBackwardRollout(const DiffStepRecord* const* recs, std::size_t stepCount, float reg,
+                                DiffBodyGrad* gradsInOut,
+                                float* dForcesOut, float* dTorquesOut) {
+    if (!recs || stepCount == 0) return;
+    std::vector<const b3DiffStepTrace*> traces(stepCount);
+    for (std::size_t i = 0; i < stepCount; ++i) traces[i] = &recs[i]->trace;
+    b3DiffBackwardRollout(traces.data(), static_cast<int>(stepCount), reg,
+                          reinterpret_cast<b3DiffBodyGrad*>(gradsInOut), dForcesOut, dTorquesOut);
+}
+
 void World::diffStepJacobian(const DiffStepRecord& rec, float reg,
                              double* AOut, double* BForceOut, double* BTorqueOut) {
     b3DiffStepJacobian(&rec.trace, reg, AOut, BForceOut, BTorqueOut);

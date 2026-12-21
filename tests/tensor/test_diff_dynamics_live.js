@@ -4,12 +4,11 @@
 // quaternions, velocities and spins.
 //
 // Each scenario's tolerances are what box3d's step model (box3d/diff.h) reaches against
-// the real solver. Free flight, frictionless and sliding contact, and the motion a joint
-// allows are close to exact. Two things the model holds fixed show as wider tolerances or
-// as inputs left out: the turn of a joint's arm within a step (out-of-plane velocity on a
-// swinging ball joint is ~25% off), and the soft solve's response to a body started off
-// its joint or pushed into or lifted off a surface (initial position is only checked for
-// a free body).
+// the real solver. Free flight, frictionless/sticking/sliding contacts, and rigid joints
+// (including soft-constraint Baumgarte bias wrt initial position and warm-start carry across
+// multi-step rollouts) match closely. The remaining gap is the turn of a swinging joint's
+// lever arm within a step (`d(J)/dq` held fixed at the start of the step, so swinging ball
+// and hinge initial positions and out-of-plane ball velocity stay wider/omitted).
 // The last section drives a live world to a target with fitGrad.
 
 const T = bro.tensor;
@@ -74,11 +73,13 @@ function checkScenario(sc) {
     for (const key of KEYS) {
         const tol = sc.tol[key];
         if (tol === undefined) continue;
+        // Use a small position step on resting/jointed bodies so +eps stays inside the active contact set.
+        const stepEps = (key === 'position' && sc.posEps) ? sc.posEps : eps;
         const fd = [];
         for (let i = 0; i < 3; i++) {
             const up = JSON.parse(JSON.stringify(base)), dn = JSON.parse(JSON.stringify(base));
-            up[key][i] += eps; dn[key][i] -= eps;
-            fd.push((run(sc, up).loss - run(sc, dn).loss) / (2 * eps));
+            up[key][i] += stepEps; dn[key][i] -= stepEps;
+            fd.push((run(sc, up).loss - run(sc, dn).loss) / (2 * stepEps));
         }
         const g = grads[key];
         const scale = Math.max(...fd.map(Math.abs), ...g.map(Math.abs));
@@ -129,9 +130,9 @@ const scenarios = [
             return { w, b }; },
     },
     {
-        // Off-axis starting velocity: Box3D's soft joint lets part of it through.
-        name: 'slider along x', forces: F, torques: TQ,
-        tol: { forces: 0.01, torques: 0.01, velocity: 0.2, angular: 0.01 }, expect: hasJoints(1),
+        // Off-axis starting velocity & initial position: Box3D's ordered soft-solve + warm-start carry.
+        name: 'slider along x', forces: F, torques: TQ, posEps: 1e-4,
+        tol: { forces: 0.01, torques: 0.01, velocity: 0.01, angular: 0.01, position: 0.01 }, expect: hasJoints(1),
         build: () => { const w = world();
             const a = w.addBox({ position: [0, 2, 0], mass: 0, half: [0.1, 0.1, 0.1] });
             const b = w.addBox({ position: [0.5, 2, 0], mass: 1, half: [0.2, 0.2, 0.2] });
@@ -159,8 +160,8 @@ const scenarios = [
             return { w, b }; },
     },
     {
-        name: 'weld to a static body', forces: F, torques: TQ,
-        tol: { forces: 0.05, torques: 0.05, velocity: 0.05, angular: 0.05 }, expect: hasJoints(1),
+        name: 'weld to a static body', forces: F, torques: TQ, posEps: 1e-4,
+        tol: { forces: 0.05, torques: 0.05, velocity: 0.05, angular: 0.05, position: 0.01 }, expect: hasJoints(1),
         build: () => { const w = world();
             const a = w.addBox({ position: [0, 2, 0], mass: 0, half: [0.1, 0.1, 0.1] });
             const b = w.addBox({ position: [0.5, 2, 0], mass: 1, half: [0.3, 0.1, 0.1] });
@@ -168,8 +169,8 @@ const scenarios = [
             return { w, b }; },
     },
     {
-        name: 'box resting on a floor, friction 0.6', forces: [1.0, -3.0, 0.5], torques: [0.1, 0.1, 0.1],
-        tol: { forces: 0.05, torques: 0.05, velocity: 0.05, angular: 0.05 },
+        name: 'box resting on a floor, friction 0.6', forces: [1.0, -3.0, 0.5], torques: [0.1, 0.1, 0.1], posEps: 1e-4,
+        tol: { forces: 0.05, torques: 0.05, velocity: 0.05, angular: 0.05, position: 0.05 },
         expect: (s) => assert(s.contacts > 0 && s.sticking > 0 && s.sliding === 0, `expected sticking contact: ${JSON.stringify(s)}`),
         build: () => { const w = world();
             w.addBox({ position: [0, -0.5, 0], mass: 0, friction: 0.6, half: [10, 0.5, 10] });
@@ -178,8 +179,8 @@ const scenarios = [
             return { w, b }; },
     },
     {
-        name: 'box sliding on a floor, friction 0.5', forces: [3.0, -2.0, 1.0], torques: [0.1, 0.1, 0.1],
-        tol: { forces: 0.02, torques: 0.05, velocity: 0.02, angular: 0.05 },
+        name: 'box sliding on a floor, friction 0.5', forces: [3.0, -2.0, 1.0], torques: [0.1, 0.1, 0.1], posEps: 1e-4,
+        tol: { forces: 0.02, torques: 0.05, velocity: 0.02, angular: 0.05, position: 0.12 },
         expect: (s) => assert(s.contacts > 0 && s.sliding > 0 && s.sticking === 0, `expected sliding contact: ${JSON.stringify(s)}`),
         build: () => { const w = world();
             w.addBox({ position: [0, -0.5, 0], mass: 0, friction: 0.5, half: [10, 0.5, 10] });
@@ -188,8 +189,8 @@ const scenarios = [
             return { w, b }; },
     },
     {
-        name: 'box resting on a frictionless floor', forces: [2.0, -5.0, 0.5], torques: [0.1, 0.2, 0.1],
-        tol: { forces: 0.01, torques: 0.01, velocity: 0.01, angular: 0.01 },
+        name: 'box resting on a frictionless floor', forces: [2.0, -5.0, 0.5], torques: [0.1, 0.2, 0.1], posEps: 1e-4,
+        tol: { forces: 0.01, torques: 0.01, velocity: 0.01, angular: 0.01, position: 0.05 },
         expect: (s) => assert(s.contacts > 0 && s.sticking === 0 && s.sliding === 0, `expected frictionless contact: ${JSON.stringify(s)}`),
         build: () => { const w = world();
             w.addBox({ position: [0, -0.5, 0], mass: 0, friction: 0, half: [10, 0.5, 10] });
