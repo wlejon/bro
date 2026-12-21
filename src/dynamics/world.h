@@ -596,6 +596,9 @@ public:
                                  DiffBodyGrad* gradsInOut,
                                  float* dForcesOut, float* dTorquesOut);
 
+    static void diffStepJacobian(const DiffStepRecord& rec, float reg,
+                                 double* AOut, double* BForceOut, double* BTorqueOut);
+
 private:
     void stepNow(float dt, int substeps);
 

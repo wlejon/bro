@@ -161,8 +161,34 @@ struct ProbLogProbEval {
     }
 };
 
+struct IlqrSolveConfig {
+    int maxIters = 30;
+    double fdEps = 1e-4;
+    bool hasBounds = false;
+    std::vector<double> uMin;
+    std::vector<double> uMax;
+};
+
+struct IlqrSolveResult {
+    bool ok = false;
+    std::vector<std::vector<double>> X;
+    std::vector<std::vector<double>> U;
+    double initialCost = 0.0;
+    double finalCost = 0.0;
+    int iterations = 0;
+};
+
 // Implemented in native_prob_control.cpp:
+bool solveBoxStep(const std::vector<double>& Quu, const std::vector<double>& Qu,
+                  const std::vector<double>& Qux, const std::vector<double>& uCur,
+                  const IlqrSolveConfig& cfg, int nx, int nu,
+                  std::vector<double>& kOut, std::vector<double>& KOut);
+void parseBoundsAndOpts(Value optsVal, int nu, IlqrSolveConfig& cfg);
+Value buildIlqrResultJs(const IlqrSolveResult& r, bool usedJitAd, bool includeAction);
 Value js_probIlqr(Value, std::span<const Value> args);
 Value js_probCreateMpc(Value, std::span<const Value> args);
+
+// Implemented in native_prob_world_mpc.cpp:
+Value js_probCreateMpcFromWorld(Value, std::span<const Value> args);
 
 }  // namespace bro::bronze_host::prob_detail

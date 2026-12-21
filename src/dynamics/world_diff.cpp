@@ -61,4 +61,9 @@ void World::diffBackwardStep(const DiffStepRecord& rec, float reg,
     b3DiffBackwardStep(&rec.trace, reg, reinterpret_cast<b3DiffBodyGrad*>(gradsInOut), dForcesOut, dTorquesOut);
 }
 
+void World::diffStepJacobian(const DiffStepRecord& rec, float reg,
+                             double* AOut, double* BForceOut, double* BTorqueOut) {
+    b3DiffStepJacobian(&rec.trace, reg, AOut, BForceOut, BTorqueOut);
+}
+
 }  // namespace bro::dynamics

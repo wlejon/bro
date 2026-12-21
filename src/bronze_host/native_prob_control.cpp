@@ -223,22 +223,7 @@ struct CompiledControlModel {
     }
 };
 
-struct IlqrSolveConfig {
-    int maxIters = 30;
-    double fdEps = 1e-4;
-    bool hasBounds = false;
-    std::vector<double> uMin;
-    std::vector<double> uMax;
-};
-
-struct IlqrSolveResult {
-    bool ok = false;
-    std::vector<std::vector<double>> X;
-    std::vector<std::vector<double>> U;
-    double initialCost = 0.0;
-    double finalCost = 0.0;
-    int iterations = 0;
-};
+}  // namespace
 
 // Projected-Newton Box-QP solver for min_{du in [lo, hi]} 0.5 du^T Quu du + Qu^T du
 // plus feedback gain K_FF = -Quu_FF^{-1} Qux_F (Tassa et al. 2014 Control-Limited DDP).
@@ -550,8 +535,6 @@ Value buildIlqrResultJs(const IlqrSolveResult& r, bool usedJitAd, bool includeAc
     out.set("usedJitAd", ev::fromBool(usedJitAd));
     return out.get();
 }
-
-}  // namespace
 
 Value js_probIlqr(Value, std::span<const Value> args) {
     if (args.size() < 5 || !ev::isFunction(args[0]) || !ev::isFunction(args[1]) || !ev::isFunction(args[2])) {

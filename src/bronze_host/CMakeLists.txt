@@ -276,6 +276,7 @@ set(BRO_BRONZE_HOST_SOURCES
     native_ad.cpp
     native_prob.cpp
     native_prob_control.cpp
+    native_prob_world_mpc.cpp
     host_diff_tape_losses.cpp
     host_diff_tape_splat.cpp
     host_diff_tape_perceptual.cpp
