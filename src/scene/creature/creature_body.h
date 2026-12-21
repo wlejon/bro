@@ -33,10 +33,11 @@ class CreatureRig;
 struct BodyOptions {
     float mass = 6.0f;            // kg, all of it
     float stiffness = 12.0f;      // N m a radian of a leg joint, per kg of body (the spine 6x, neck and tail 0.3x)
-    // With its motor, its joints held half as hard by default: they hold its shape, its feet's pushes stand it, and
-    // held at 12 they fought those pushes. Stopped from a walk, of 24 foxes 7 stayed up, its weight still drifting
-    // across 15 cm/s on four feet and the ground pushing it on; at 6, 16 (and turning, 15 -> 21; rough land, 14 -> 19).
-    static constexpr float kMotorStiffness = 6.0f;
+    // With its motor, its joints held less hard by default: they hold its shape, its feet's pushes stand it, and held
+    // at 12 they fought those pushes. Stopped from a walk, of 24 foxes 7 stayed up, its weight still drifting across
+    // 15 cm/s on four feet and the ground pushing it on; at 6, 16. Fitted with the motor's own, 8.5 (at 6, over rough
+    // land at 0.5 m/s 7-9 of 24 where 17-21).
+    static constexpr float kMotorStiffness = 8.5f;
     float hold = 240.0f;          // Hz its joints hold together at (dynamics JointDesc::holdHertz)
     // (0.3: a fox trotting over rough land, 12% up, 5% across and 3 cm bumps, asks ~3 N m on the mean with peaks past its
     // 0.2 cap of 3.9: at 0.2 all of 8 fell in 3 s, at 0.3 none in 20 s.)
@@ -50,13 +51,13 @@ struct BodyOptions {
     bool motor = false;
     // (Its defaults were fitted together, on foxes walking with no hand over rough land, turning, and straight on the
     // flat: see creature_body.cpp, follow().)
-    float legStiffness = 28.0f;   // a standing leg's spring, of its weight over its length (k L / (m g); running mammals ~10-20)
-    float legDamping = 0.25f;     // of critical, for its share of the weight
-    float pad = 2.9f;             // a paw's pad, each way fore and aft, of its thickness (0: its foot a point)
-    float swingHz = 75.0f;        // swing: how quickly a swinging foot is drawn to its aim in the world (0: its joints only)
-    float swingMost = 2.8f;       // swing: its pull at most this many times its leg's weight
-    float follow = 2.2f;          // its rig follows its body across this much of the way each step, by its pace (v^2/(g h))
-    float stance = 0.02f;         // its feet set this much further out to each side, of its height
+    float legStiffness = 45.0f;   // a standing leg's spring, of its weight over its length (k L / (m g); running mammals ~10-20)
+    float legDamping = 0.35f;     // of critical, for its share of the weight
+    float pad = 2.84f;            // a paw's pad, each way fore and aft, of its thickness (0: its foot a point)
+    float swingHz = 72.0f;        // swing: how quickly a swinging foot is drawn to its aim in the world (0: its joints only)
+    float swingMost = 2.85f;      // swing: its pull at most this many times its leg's weight
+    float follow = 0.92f;         // its rig follows its body across this much of the way each step, by its pace (v^2/(g h))
+    float stance = 0.143f;        // its feet set this much further out to each side, of its height
     float runStiffness = 8.0f;    // running (trot on), its legs' spring instead: springs it bounces on, not struts
     float runSwingMost = 5.5f;    // running, its swing's pull at most this many times its leg's weight
     float hand = 0.0f;            // an upright hand, as `assist`: a measure only, of how far its blocks fall short
