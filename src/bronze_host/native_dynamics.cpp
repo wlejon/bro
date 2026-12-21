@@ -279,6 +279,10 @@ void HostDynamicsWorld::maxSpeedSet(double speed) noexcept {
     if (World* w = worldOf(worldId)) w->setMaxSpeed(static_cast<float>(speed));
 }
 
+void HostDynamicsWorld::contactHertzSet(double hertz) noexcept {
+    if (World* w = worldOf(worldId)) w->setContactHertz(static_cast<float>(hertz));
+}
+
 void HostDynamicsWorld::hitSpeedSet(double speed) noexcept {
     if (World* w = worldOf(worldId)) w->setHitSpeed(static_cast<float>(speed));
 }
@@ -554,6 +558,7 @@ void installDynamicsApi(ev::Value broRoot) {
         .method<&W::hasBody>("hasBody")
         .prop<&W::maxSpeedGet, &W::maxSpeedSet>("maxSpeed")
         .prop<&W::hitSpeedGet, &W::hitSpeedSet>("hitSpeed")
+        .prop<&W::contactHertzGet, &W::contactHertzSet>("contactHertz")
         .method<&W::setWorkers>("setWorkers")
         .method<&W::addJoint>("addJoint")
         .method<&W::removeJoint>("removeJoint")

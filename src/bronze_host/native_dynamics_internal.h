@@ -152,6 +152,8 @@ struct HostDynamicsWorld {
     void maxSpeedSet(double speed) noexcept;
     bronze::embed::Value hitSpeedGet() noexcept { return bronze::embed::undefined(); }
     void hitSpeedSet(double speed) noexcept;
+    bronze::embed::Value contactHertzGet() noexcept { return bronze::embed::undefined(); }
+    void contactHertzSet(double hertz) noexcept;
     void setWorkers(bronze::embed::Value n) noexcept;
     int32_t addJoint(bronze::embed::Value o);
     void removeJoint(int32_t joint) noexcept;

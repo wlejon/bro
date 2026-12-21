@@ -318,6 +318,8 @@ int32_t HostDynamicsWorld::addJoint(ev::Value o) {
     readVec3(ev::getProperty(op.get(), "axis"), d.axis);
     d.breakForce = static_cast<float>(readNumProp(op.get(), "breakForce", 0.0));
     d.breakTorque = static_cast<float>(readNumProp(op.get(), "breakTorque", 0.0));
+    d.holdHertz = static_cast<float>(readNumProp(op.get(), "hold", 0.0));
+    d.holdDamping = static_cast<float>(readNumProp(op.get(), "holdDamping", -1.0));
 
     if (readVec3d(ev::getProperty(op.get(), "anchorB"), d.anchorBD)) {
         d.hasAnchorB = true;

@@ -91,3 +91,25 @@ function near(a, b, eps, msg) {
     w.destroy();
     console.log('PASS hinge');
 }
+
+// --- a light body under a heavy one: joint `hold` and world `contactHertz` ------
+// A 10 g foot on the ground under a 5 kg weight on a ball joint above it. At Box3D's defaults the joint gives and the foot sinks;
+// held stiffly, both stay within a couple of millimetres.
+{
+    const run = (hold, contactHertz) => {
+        const w = bro.dynamics.createWorld();
+        if (contactHertz) w.contactHertz = contactHertz;
+        w.addBox({ position: [0, -0.5, 0], half: [5, 0.5, 5], mass: 0 });
+        const foot = w.addSphere({ position: [0, 0.01, 0], radius: 0.01, mass: 0.01 });
+        const load = w.addBox({ position: [0, 0.07, 0], half: [0.05, 0.05, 0.05], mass: 5 });
+        w.addJoint({ kind: 'weld', a: foot, b: load, anchor: [0, 0.02, 0], hold });
+        for (let i = 0; i < 120; i++) w.step(1 / 120, 8);
+        const sink = 0.01 - w.pose(foot)[1], gap = (0.07 - w.pose(load)[1]) - sink;
+        w.destroy();
+        return { sink, gap };
+    };
+    const soft = run(0, 0), firm = run(240, 120);
+    assert(soft.sink > 0.004 && soft.gap > 0.004, 'at the defaults the foot sinks and the joint gives (' + (1000 * soft.sink).toFixed(1) + ', ' + (1000 * soft.gap).toFixed(1) + ' mm)');
+    assert(firm.sink < soft.sink / 4 && Math.abs(firm.gap) < soft.gap / 4, 'held stiffly both stay (' + (1000 * firm.sink).toFixed(1) + ', ' + (1000 * firm.gap).toFixed(1) + ' mm)');
+    console.log('PASS light under heavy');
+}

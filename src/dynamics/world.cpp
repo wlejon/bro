@@ -58,6 +58,11 @@ int World::autoWorkerCount() noexcept {
 }
 
 void World::setMaxSpeed(float speed) { b3World_SetMaximumLinearSpeed(impl_->world, speed); }
+void World::setContactHertz(float hertz) {
+    // (Damping and push-out speed stay Box3D's defaults.)
+    const b3WorldDef d = b3DefaultWorldDef();
+    b3World_SetContactTuning(impl_->world, hertz > 0.0f ? hertz : d.contactHertz, d.contactDampingRatio, d.contactSpeed);
+}
 void World::setHitSpeed(float speed) { b3World_SetHitEventThreshold(impl_->world, speed); }
 void World::setWorkers(int workers) {
     const int next = workers <= 0 ? autoWorkerCount() : std::clamp(workers, 1, 16);

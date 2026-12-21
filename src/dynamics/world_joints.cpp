@@ -71,6 +71,9 @@ std::uint32_t World::addJoint(const JointDesc& d) {
         j.userData = tag(slot);
         if (d.breakForce > 0.0f) j.forceThreshold = d.breakForce;
         if (d.breakTorque > 0.0f) j.torqueThreshold = d.breakTorque;
+        // (Box3D lowers this to a quarter of the substep rate.)
+        if (d.holdHertz > 0.0f) j.constraintHertz = d.holdHertz;
+        if (d.holdDamping >= 0.0f) j.constraintDampingRatio = d.holdDamping;
     };
     b3JointId id = b3_nullJointId;
     switch (d.kind) {

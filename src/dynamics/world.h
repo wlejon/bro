@@ -241,7 +241,9 @@ struct JointDesc {
     float axisB[3] = {0, 0, 1};       // world spin axis (Wheel), when hasAxisB
     float breakForce = 0;             // N; 0: any
     float breakTorque = 0;            // N m; 0: any
-    bool collide = false;             // whether the two bodies touch each other
+    float holdHertz = 0;              // how stiffly the joint holds its bodies together (Hz); 0: Box3D's 60
+    float holdDamping = -1;           // its damping ratio; < 0: Box3D's 2
+    bool collide = false;            // whether the two bodies touch each other
     bool hasAnchorB = false;
     bool hasAxisB = false;
     double anchorD[3] = {0, 0, 0};
@@ -327,6 +329,8 @@ public:
     // The fastest a body moves, and the closing speed past which a meeting is a hit.
     void setMaxSpeed(float speed);
     void setHitSpeed(float speed);
+    // How stiff contacts are (Hz, Box3D's 30; a step allows up to an eighth of its substep rate).
+    void setContactHertz(float hertz);
     // <= 0 auto-selects hardware workers (World::autoWorkerCount()); deterministic across worker counts.
     void setWorkers(int workers);
     static int autoWorkerCount() noexcept;

@@ -56,6 +56,15 @@ class World {
     hitSpeed;
 
     /**
+     * How stiff contacts are (Hz, 30 unless set; a step allows up to an eighth
+     * of its substep rate). A contact is a spring scaled by the lighter body's
+     * mass, so a light body under a heavy one (a paw under an animal) sinks into
+     * the ground at 30: raise it toward that limit.
+     * @type {number} write only
+     */
+    contactHertz;
+
+    /**
      * A box. `mass` 0 fixes it in place; otherwise it is the body's mass in kg
      * (default 1), spread evenly through the shape. Every add* takes these:
      *
@@ -176,11 +185,18 @@ class World {
      * Left out, it takes anything. The two bodies of a joint do not touch each
      * other unless `collide` is true.
      *
+     * `hold` (Hz, default 60) is how stiffly the joint keeps its bodies together
+     * where they meet, with `holdDamping` (default 2); a step of many substeps
+     * allows up to a quarter of its substep rate. A light body carrying a heavy
+     * one (a leg under a trunk) comes apart at the default: hold it at 240 with
+     * 8 substeps of a 120 Hz step.
+     *
      * @param {{kind?: 'weld'|'hinge'|'ball'|'slider'|'wheel'|'distance'|'filter', a: number, b?: number,
      *          anchor?: number[], axis?: number[], anchorB?: number[], axisB?: number[],
      *          lower?: number, upper?: number, motorSpeed?: number, maxMotor?: number,
      *          target?: number, hertz?: number, damping?: number, maxSpring?: number, maxPush?: number,
-     *          breakForce?: number, breakTorque?: number, collide?: boolean}} o
+     *          breakForce?: number, breakTorque?: number, hold?: number, holdDamping?: number,
+     *          collide?: boolean}} o
      * @returns {number} the joint
      *
      * @example
