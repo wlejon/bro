@@ -6,7 +6,7 @@
 #include "bronze_host/native_dynamics_internal.h"
 #include "bronze_host/native_scene_internal.h"
 
-#include <brocas/hash.h>
+#include <brocas/cas.h>
 
 #include <cstdint>
 #include <cstring>
@@ -136,7 +136,7 @@ Value makeUint8Array(const std::vector<uint8_t>& bytes);
 // Track records & Merkle DAG state
 // ---------------------------------------------------------------------------
 
-enum class TrackKind { Dynamics, Scene, Table, State };
+enum class TrackKind { Dynamics, Scene, Table, State, Dom, Entities };
 
 inline const char* trackKindStr(TrackKind k) {
     switch (k) {
@@ -144,6 +144,8 @@ inline const char* trackKindStr(TrackKind k) {
         case TrackKind::Scene:    return "scene";
         case TrackKind::Table:    return "table";
         case TrackKind::State:    return "state";
+        case TrackKind::Dom:      return "dom";
+        case TrackKind::Entities: return "entities";
     }
     return "state";
 }
@@ -158,6 +160,10 @@ struct TrackRecord {
     std::unique_ptr<ev::Persistent> tableJs;
     std::unique_ptr<ev::Persistent> getterFn;
     std::unique_ptr<ev::Persistent> setterFn;
+    // DOM root element handle
+    std::unique_ptr<ev::Persistent> domRootJs;
+    // Dynamic entity lifecycle hooks: { list, serialize, spawn, destroy, restore }
+    std::unique_ptr<ev::Persistent> entHooksJs;
 };
 
 struct ManifestEntry {

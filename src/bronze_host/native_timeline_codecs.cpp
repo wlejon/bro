@@ -362,6 +362,248 @@ bool restoreState(const TrackRecord& tr, const std::vector<uint8_t>& bytes, bool
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// DOM subtree + form-control live state codec
+// ---------------------------------------------------------------------------
+
+struct DomFormSnap {
+    std::string value;
+    uint8_t hasChecked = 0;
+    uint8_t checked = 0;
+    int32_t selectedIndex = -1;
+};
+
+bool encodeDom(const TrackRecord& tr, std::vector<uint8_t>& out, bool& threw, Value& exc, std::string& err) {
+    threw = false;
+    ev::Persistent root(tr.domRootJs->get());
+    Value htmlV = ev::getProperty(root.get(), "innerHTML");
+    std::string html = ev::isString(htmlV) ? ev::toUtf8(htmlV) : "";
+    Value styleObj = ev::getProperty(root.get(), "style");
+    std::string cssText;
+    if (ev::isObject(styleObj)) {
+        Value ct = ev::getProperty(styleObj, "cssText");
+        if (ev::isString(ct)) cssText = ev::toUtf8(ct);
+    }
+
+    Value qsaFn = ev::getProperty(root.get(), "querySelectorAll");
+    std::vector<DomFormSnap> forms;
+    if (ev::isFunction(qsaFn)) {
+        ev::Persistent sel(ev::fromUtf8("input,textarea,select"));
+        Value argv[1] = {sel.get()};
+        auto r = ev::call(qsaFn, root.get(), std::span<const Value>(argv, 1));
+        if (r.thrown) { threw = true; exc = r.value; return false; }
+        ev::Persistent list(r.value);
+        const uint32_t n = jsArrayLen(list.get());
+        forms.reserve(n);
+        for (uint32_t i = 0; i < n; ++i) {
+            ev::Persistent el(ev::getElement(list.get(), i));
+            DomFormSnap fs{};
+            Value vv = ev::getProperty(el.get(), "value");
+            if (ev::isString(vv)) fs.value = ev::toUtf8(vv);
+            Value cv = ev::getProperty(el.get(), "checked");
+            if (ev::isBool(cv)) { fs.hasChecked = 1; fs.checked = ev::toBool(cv) ? 1 : 0; }
+            Value sv = ev::getProperty(el.get(), "selectedIndex");
+            if (ev::isNumber(sv)) fs.selectedIndex = static_cast<int32_t>(ev::toDouble(sv));
+            forms.push_back(std::move(fs));
+        }
+    }
+
+    BinWriter bw;
+    bw.bytes("BDOM", 4);
+    bw.u32(1);
+    bw.str32(html);
+    bw.str32(cssText);
+    bw.u32(static_cast<uint32_t>(forms.size()));
+    for (const auto& f : forms) {
+        bw.str32(f.value);
+        bw.u8(f.hasChecked);
+        bw.u8(f.checked);
+        bw.u32(static_cast<uint32_t>(f.selectedIndex));
+    }
+    out = std::move(bw.buf);
+    return true;
+}
+
+bool decodeDom(const std::vector<uint8_t>& bytes, std::string& html, std::string& cssText,
+               std::vector<DomFormSnap>& forms) {
+    BinReader br{bytes.data(), bytes.size(), 0};
+    char magic[4] = {};
+    uint32_t ver = 0, count = 0;
+    if (!br.fixed(magic, 4) || std::memcmp(magic, "BDOM", 4) != 0) return false;
+    if (!br.u32(ver) || ver != 1 || !br.str32(html) || !br.str32(cssText) || !br.u32(count)) return false;
+    forms.clear();
+    forms.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        DomFormSnap f{};
+        uint32_t si = 0;
+        if (!br.str32(f.value) || !br.u8(f.hasChecked) || !br.u8(f.checked) || !br.u32(si)) return false;
+        f.selectedIndex = static_cast<int32_t>(si);
+        forms.push_back(std::move(f));
+    }
+    return true;
+}
+
+bool jsReflectSet(Value target, const char* key, Value val, bool& threw, Value& exc) {
+    threw = false;
+    ev::Persistent tRoot(target);
+    ev::Persistent vRoot(val);
+    ev::Persistent kRoot(ev::fromUtf8(key));
+    Value refl = ev::getProperty(ev::getRealmGlobal(), "Reflect");
+    Value setFn = ev::isObject(refl) ? ev::getProperty(refl, "set") : ev::undefined();
+    if (!ev::isFunction(setFn)) return false;
+    Value argv[3] = {tRoot.get(), kRoot.get(), vRoot.get()};
+    auto r = ev::call(setFn, refl, std::span<const Value>(argv, 3));
+    if (r.thrown) { threw = true; exc = r.value; return false; }
+    return true;
+}
+
+bool restoreDom(const TrackRecord& tr, const std::vector<uint8_t>& bytes, bool& threw, Value& exc, std::string& err) {
+    threw = false;
+    std::string html, cssText;
+    std::vector<DomFormSnap> forms;
+    if (!decodeDom(bytes, html, cssText, forms)) {
+        err = "timeline track '" + tr.name + "': corrupt DOM blob";
+        return false;
+    }
+    ev::Persistent root(tr.domRootJs->get());
+    Value curHtmlV = ev::getProperty(root.get(), "innerHTML");
+    std::string curHtml = ev::isString(curHtmlV) ? ev::toUtf8(curHtmlV) : "";
+    if (curHtml != html) {
+        if (!jsReflectSet(root.get(), "innerHTML", ev::fromUtf8(html), threw, exc)) return false;
+    }
+    Value styleObj = ev::getProperty(root.get(), "style");
+    if (ev::isObject(styleObj)) {
+        if (!jsReflectSet(styleObj, "cssText", ev::fromUtf8(cssText), threw, exc)) return false;
+    }
+    Value qsaFn = ev::getProperty(root.get(), "querySelectorAll");
+    if (ev::isFunction(qsaFn) && !forms.empty()) {
+        ev::Persistent sel(ev::fromUtf8("input,textarea,select"));
+        Value argv[1] = {sel.get()};
+        auto r = ev::call(qsaFn, root.get(), std::span<const Value>(argv, 1));
+        if (r.thrown) { threw = true; exc = r.value; return false; }
+        ev::Persistent list(r.value);
+        const uint32_t n = std::min<uint32_t>(jsArrayLen(list.get()), static_cast<uint32_t>(forms.size()));
+        for (uint32_t i = 0; i < n; ++i) {
+            ev::Persistent el(ev::getElement(list.get(), i));
+            if (!jsReflectSet(el.get(), "value", ev::fromUtf8(forms[i].value), threw, exc)) return false;
+            if (forms[i].hasChecked) {
+                if (!jsReflectSet(el.get(), "checked", ev::fromBool(forms[i].checked != 0), threw, exc)) return false;
+            }
+            if (forms[i].selectedIndex >= 0) {
+                if (!jsReflectSet(el.get(), "selectedIndex", ev::fromDouble(static_cast<double>(forms[i].selectedIndex)), threw, exc)) return false;
+            }
+        }
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Dynamic entity lifecycle codec (spawn / destroy / restore)
+// ---------------------------------------------------------------------------
+
+bool encodeEntities(const TrackRecord& tr, std::vector<uint8_t>& out, bool& threw, Value& exc, std::string& err) {
+    threw = false;
+    ev::Persistent hooks(tr.entHooksJs->get());
+    Value listFn = ev::getProperty(hooks.get(), "list");
+    Value serFn = ev::getProperty(hooks.get(), "serialize");
+    auto rList = ev::call(listFn, hooks.get(), {});
+    if (rList.thrown) { threw = true; exc = rList.value; return false; }
+    ev::Persistent idsArr(rList.value);
+    const uint32_t n = jsArrayLen(idsArr.get());
+
+    std::map<std::string, std::string> snapped;
+    for (uint32_t i = 0; i < n; ++i) {
+        ev::Persistent idV(ev::getElement(idsArr.get(), i));
+        std::string idKey = ev::isString(idV.get()) ? ev::toUtf8(idV.get())
+                          : (ev::isNumber(idV.get()) ? std::to_string(static_cast<int64_t>(ev::toDouble(idV.get()))) : "");
+        if (idKey.empty()) { err = "timeline track '" + tr.name + "': entity id must be string or number"; return false; }
+        Value arg[1] = {idV.get()};
+        auto rSer = ev::call(serFn, hooks.get(), std::span<const Value>(arg, 1));
+        if (rSer.thrown) { threw = true; exc = rSer.value; return false; }
+        Value jsStr = callJsonStringify(rSer.value, threw, exc);
+        if (threw) return false;
+        snapped[idKey] = ev::isString(jsStr) ? ev::toUtf8(jsStr) : "null";
+    }
+
+    BinWriter bw;
+    bw.bytes("BENT", 4);
+    bw.u32(1);
+    bw.u32(static_cast<uint32_t>(snapped.size()));
+    for (const auto& [k, v] : snapped) {
+        bw.str32(k);
+        bw.str32(v);
+    }
+    out = std::move(bw.buf);
+    return true;
+}
+
+bool decodeEntities(const std::vector<uint8_t>& bytes, std::map<std::string, std::string>& out) {
+    BinReader br{bytes.data(), bytes.size(), 0};
+    char magic[4] = {};
+    uint32_t ver = 0, count = 0;
+    if (!br.fixed(magic, 4) || std::memcmp(magic, "BENT", 4) != 0) return false;
+    if (!br.u32(ver) || ver != 1 || !br.u32(count)) return false;
+    out.clear();
+    for (uint32_t i = 0; i < count; ++i) {
+        std::string k, v;
+        if (!br.str32(k) || !br.str32(v)) return false;
+        out.emplace(std::move(k), std::move(v));
+    }
+    return true;
+}
+
+bool restoreEntities(const TrackRecord& tr, const std::vector<uint8_t>& bytes, bool& threw, Value& exc, std::string& err) {
+    threw = false;
+    std::map<std::string, std::string> target;
+    if (!decodeEntities(bytes, target)) { err = "timeline track '" + tr.name + "': corrupt entities blob"; return false; }
+
+    ev::Persistent hooks(tr.entHooksJs->get());
+    Value listFn = ev::getProperty(hooks.get(), "list");
+    Value destroyFn = ev::getProperty(hooks.get(), "destroy");
+    Value spawnFn = ev::getProperty(hooks.get(), "spawn");
+    Value restoreFn = ev::getProperty(hooks.get(), "restore");
+
+    auto rList = ev::call(listFn, hooks.get(), {});
+    if (rList.thrown) { threw = true; exc = rList.value; return false; }
+    ev::Persistent curArr(rList.value);
+    const uint32_t curN = jsArrayLen(curArr.get());
+    std::map<std::string, Value> liveMap;
+    std::vector<ev::Persistent> liveRoots;
+    liveRoots.reserve(curN);
+    for (uint32_t i = 0; i < curN; ++i) {
+        liveRoots.emplace_back(ev::getElement(curArr.get(), i));
+        Value v = liveRoots.back().get();
+        std::string k = ev::isString(v) ? ev::toUtf8(v) : std::to_string(static_cast<int64_t>(ev::toDouble(v)));
+        liveMap[k] = v;
+    }
+
+    // 1. Destroy entities not present in target snapshot
+    for (const auto& [k, origId] : liveMap) {
+        if (!target.count(k)) {
+            Value arg[1] = {origId};
+            auto r = ev::call(destroyFn, hooks.get(), std::span<const Value>(arg, 1));
+            if (r.thrown) { threw = true; exc = r.value; return false; }
+        }
+    }
+    // 2. Spawn missing entities & restore surviving ones
+    for (const auto& [k, jsonState] : target) {
+        Value parsed = callJsonParse(jsonState, threw, exc);
+        if (threw) return false;
+        ev::Persistent stRoot(parsed);
+        ev::Persistent keyVal(ev::fromUtf8(k));
+        if (!liveMap.count(k)) {
+            Value argv[2] = {keyVal.get(), stRoot.get()};
+            auto r = ev::call(spawnFn, hooks.get(), std::span<const Value>(argv, 2));
+            if (r.thrown) { threw = true; exc = r.value; return false; }
+        } else if (ev::isFunction(restoreFn)) {
+            Value argv[2] = {liveMap[k], stRoot.get()};
+            auto r = ev::call(restoreFn, hooks.get(), std::span<const Value>(argv, 2));
+            if (r.thrown) { threw = true; exc = r.value; return false; }
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 Value makeUint8Array(const std::vector<uint8_t>& bytes) {
@@ -381,6 +623,8 @@ bool encodeTrack(const TrackRecord& tr, std::vector<uint8_t>& out, bool& threw, 
         case TrackKind::Scene:    return encodeScene(tr, out, err);
         case TrackKind::Table:    return encodeTable(tr, out, threw, exc, err);
         case TrackKind::State:    return encodeState(tr, out, threw, exc, err);
+        case TrackKind::Dom:      return encodeDom(tr, out, threw, exc, err);
+        case TrackKind::Entities: return encodeEntities(tr, out, threw, exc, err);
     }
     return false;
 }
@@ -392,6 +636,8 @@ bool restoreTrack(const TrackRecord& tr, const std::vector<uint8_t>& bytes, bool
         case TrackKind::Scene:    return restoreScene(tr, bytes, err);
         case TrackKind::Table:    return restoreTable(tr, bytes, threw, exc, err);
         case TrackKind::State:    return restoreState(tr, bytes, threw, exc, err);
+        case TrackKind::Dom:      return restoreDom(tr, bytes, threw, exc, err);
+        case TrackKind::Entities: return restoreEntities(tr, bytes, threw, exc, err);
     }
     return false;
 }
@@ -457,6 +703,23 @@ void populateTrackDiff(const std::string& kind, const std::vector<uint8_t>& byte
             }
         }
         entry.set("changedNodes", nodesArr.get());
+    } else if (kind == "entities") {
+        std::map<std::string, std::string> eA, eB;
+        if (decodeEntities(bytesA, eA) && decodeEntities(bytesB, eB)) {
+            ev::Persistent spawned(ev::makeArray(0)), destroyed(ev::makeArray(0)), modified(ev::makeArray(0));
+            uint32_t sI = 0, dI = 0, mI = 0;
+            for (const auto& [k, v] : eB) {
+                auto it = eA.find(k);
+                if (it == eA.end()) spawned.set(ev::setElement(spawned.get(), sI++, ev::fromUtf8(k)));
+                else if (it->second != v) modified.set(ev::setElement(modified.get(), mI++, ev::fromUtf8(k)));
+            }
+            for (const auto& [k, _] : eA) {
+                if (!eB.count(k)) destroyed.set(ev::setElement(destroyed.get(), dI++, ev::fromUtf8(k)));
+            }
+            entry.set("spawned", spawned.get());
+            entry.set("destroyed", destroyed.get());
+            entry.set("modified", modified.get());
+        }
     } else {
         entry.set("bytesA", ev::fromDouble(static_cast<double>(bytesA.size())));
         entry.set("bytesB", ev::fromDouble(static_cast<double>(bytesB.size())));
