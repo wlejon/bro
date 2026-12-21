@@ -1,4 +1,5 @@
-// Reference-free Differentiable `bro.eye` Visual Critic (`tape.eyeCriticLoss`),
+// Reference-free differentiable image-moment loss (`tape.eyeCriticLoss`: luma, contrast,
+// colour, coverage and centroid targets; it does not call into src/eye),
 // Reference-free Differentiable `bro.ear` Acoustic Critic (`tape.earCriticLoss`),
 // and Closed-Loop Gradient Optimizer (`tape.fitGrad` / `bro.eye.fitGrad`).
 #include "bronze_host/host_diff_tape_internal.h"
@@ -403,11 +404,12 @@ Value runFitGrad(Value tapeVal, Value stepFnVal, Value optsVal) {
     double initLoss = 0.0, finalLoss = 0.0, bestLoss = 1e30;
     bool converged = false;
 
+    // A throw from the step function or a tape method propagates to fitGrad's caller.
     for (int s = 0; s < steps; ++s) {
-        if (ev::call(beginFn.get(), tapeP.get(), {}).thrown) return ev::undefined();
+        if (ev::CallResult r = ev::call(beginFn.get(), tapeP.get(), {}); r.thrown) return ev::throwValue(r.value);
         Value fnArgs[1] = {tapeP.get()};
         ev::CallResult lrRes = ev::call(fnP.get(), ev::undefined(), fnArgs);
-        if (lrRes.thrown) return ev::undefined();
+        if (lrRes.thrown) return ev::throwValue(lrRes.value);
         const double loss = ev::toDouble(lrRes.value);
         if (s == 0) initLoss = loss;
         finalLoss = loss;
@@ -417,10 +419,10 @@ Value runFitGrad(Value tapeVal, Value stepFnVal, Value optsVal) {
             converged = true;
             break;
         }
-        if (ev::call(bwdFn.get(), tapeP.get(), {}).thrown) return ev::undefined();
+        if (ev::CallResult r = ev::call(bwdFn.get(), tapeP.get(), {}); r.thrown) return ev::throwValue(r.value);
         if (clipNorm > 0.0 && ev::isFunction(clipFn.get())) {
             Value cArg[1] = {ev::fromDouble(clipNorm)};
-            if (ev::call(clipFn.get(), tapeP.get(), cArg).thrown) return ev::undefined();
+            if (ev::CallResult r = ev::call(clipFn.get(), tapeP.get(), cArg); r.thrown) return ev::throwValue(r.value);
         }
         const double frac = (steps > 1) ? (static_cast<double>(s) / static_cast<double>(steps - 1)) : 1.0;
         const double curLr = minLr + 0.5 * (lr - minLr) * (1.0 + std::cos(3.14159265359 * frac));
@@ -428,7 +430,7 @@ Value runFitGrad(Value tapeVal, Value stepFnVal, Value optsVal) {
         aOpts.set("lr", ev::fromDouble(curLr));
         ev::Persistent aOptsP(aOpts.get());
         Value aArg[1] = {aOptsP.get()};
-        if (ev::call(adamFn.get(), tapeP.get(), aArg).thrown) return ev::undefined();
+        if (ev::CallResult r = ev::call(adamFn.get(), tapeP.get(), aArg); r.thrown) return ev::throwValue(r.value);
     }
 
     ev::Persistent histArr(ev::makeArray(static_cast<uint32_t>(history.size())));

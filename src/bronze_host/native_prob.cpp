@@ -1,4 +1,4 @@
-// bro.prob: Probabilistic Programming (HMC, Stan-grade NUTS, SVGD, Diagonal &
+// bro.prob: Probabilistic Programming (HMC, slice-sampling NUTS, SVGD, Diagonal &
 // Full-Rank Cholesky ADVI), Differentiable Optimal Control (JIT Box-iLQR / MPC),
 // and Online Differentiable Runtime Auto-Tuning.
 #include "bronze_host/host_bro_namespaces.h"
@@ -146,7 +146,9 @@ Value js_probHmc(Value, std::span<const Value> args) {
     return out.get();
 }
 
-// ---- 2. Stan-Grade No-U-Turn Sampler (`bro.prob.nuts`) ---------------------
+// ---- 2. No-U-Turn Sampler (`bro.prob.nuts`) ---------------------------------
+// Hoffman & Gelman (2014), Algorithm 3/6: a slice variable picks among the
+// trajectory's states (Stan instead samples them multinomially).
 struct NutsSubtree {
     std::vector<double> qMinus, pMinus, gMinus;
     std::vector<double> qPlus, pPlus, gPlus;
@@ -718,7 +720,11 @@ Value js_probAutoTune(Value, std::span<const Value> args) {
         ev::Persistent kJ(makeF64ArrayVal(kv));
         Value a[1] = {kJ.get()};
         ev::CallResult r = ev::call(evalFn.get(), ev::undefined(), a);
-        if (r.thrown || !ev::isObject(r.value)) return false;
+        if (r.thrown) { ev::throwValue(r.value); return false; }
+        if (!ev::isObject(r.value)) {
+            ev::throwError("bro.prob.autoTune: evalFn must return { quality, costMs, gradQuality, gradCostMs }");
+            return false;
+        }
         ev::Persistent res(r.value);
         qOut = ev::toDouble(ev::getProperty(res.get(), "quality"));
         msOut = ev::toDouble(ev::getProperty(res.get(), "costMs"));
@@ -731,9 +737,24 @@ Value js_probAutoTune(Value, std::span<const Value> args) {
         return true;
     };
 
+    // The multiplier approaches the budget from either side, so the last iterate can sit just
+    // over it. Keep the best iterate that met the budget and return that one.
+    bool haveFeasible = false;
+    double bestQ = 0.0, bestMs = 0.0;
+    std::vector<double> bestK;
+    auto noteFeasible = [&](const std::vector<double>& kv, double q, double ms) {
+        if (ms <= budgetMs && (!haveFeasible || q > bestQ)) {
+            haveFeasible = true;
+            bestQ = q;
+            bestMs = ms;
+            bestK = kv;
+        }
+    };
+
     for (int t = 1; t <= steps; ++t) {
         std::vector<double> gQ, gMs;
         if (!evalAt(k, lastQ, lastMs, gQ, gMs)) return ev::undefined();
+        noteFeasible(k, lastQ, lastMs);
         double c = lastMs - budgetMs;
         double dCostCoeff = std::max(0.0, lambda + penalty * c);
         const double b1 = 0.75, b2 = 0.99, bc1 = 1.0 - std::pow(b1, t), bc2 = 1.0 - std::pow(b2, t);
@@ -748,18 +769,24 @@ Value js_probAutoTune(Value, std::span<const Value> args) {
             ev::Persistent kJ(makeF64ArrayVal(k));
             Value a[1] = {kJ.get()};
             ev::CallResult r = ev::call(onUpdateFn.get(), ev::undefined(), a);
-            if (r.thrown) return ev::undefined();
+            if (r.thrown) return ev::throwValue(r.value);
         }
     }
     std::vector<double> gQFin, gMsFin;
     if (!evalAt(k, lastQ, lastMs, gQFin, gMsFin)) return ev::undefined();
+    noteFeasible(k, lastQ, lastMs);
+    if (haveFeasible) {
+        k = bestK;
+        lastQ = bestQ;
+        lastMs = bestMs;
+    }
 
     ev::Persistent kOut(makeF64ArrayVal(k));
     ev::ObjectBuilder out;
     out.set("knobs", kOut.get());
     out.set("quality", ev::fromDouble(lastQ));
     out.set("costMs", ev::fromDouble(lastMs));
-    out.set("budgetSatisfied", ev::fromBool(lastMs <= budgetMs * 1.02));
+    out.set("budgetSatisfied", ev::fromBool(haveFeasible));
     out.set("usedJitAd", ev::fromBool(usedJitAd));
     return out.get();
 }

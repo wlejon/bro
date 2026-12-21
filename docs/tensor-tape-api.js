@@ -379,12 +379,16 @@ class DiffTape {
     physicsRollout(pos0, vel0, invMass, forces, constraints, obstacles, opts) {}
 
     /**
-     * Reference-free differentiable `bro.eye` visual critic loss evaluating
-     * exposure balance, contrast, chroma saturation, figure-ground margin, and
-     * rule-of-thirds composition balance directly on a `(H*W, 3|4)` FP32 image tensor.
+     * Reference-free differentiable image-statistics loss on a `(H*W, 3|4)` FP32 image
+     * tensor. Each target given adds a weighted squared distance: mean luma
+     * (`targetLuminance`), luma standard deviation (`targetContrast`), mean RGB
+     * (`targetColor`), mean mask (`targetCoverage`) and the mask's centroid in [0, 1]
+     * image coordinates (`targetCentroid`). The mask is the alpha channel for 4-column
+     * images, else luma. `tvWeight` adds total variation. These are simple moments in
+     * the spirit of `bro.eye`'s critics; it does not run `bro.eye`'s own analysis.
      *
      * @param {GpuTensor} img - `(H*W, 3|4)` FP32 image tensor
-     * @param {{width: number, height: number, targetLuma?: number, targetContrast?: number, targetChroma?: number, targetCoverage?: number, targetBalanceX?: number, targetBalanceY?: number, exposureWeight?: number, contrastWeight?: number, chromaWeight?: number, coverageWeight?: number, balanceWeight?: number}} opts
+     * @param {{width: number, height: number, targetLuminance?: number, targetContrast?: number, targetColor?: number[], targetCoverage?: number, targetCentroid?: number[], luminanceWeight?: number, contrastWeight?: number, colorWeight?: number, coverageWeight?: number, centroidWeight?: number, tvWeight?: number}} opts
      * @returns {number}
      */
     eyeCriticLoss(img, opts) {}

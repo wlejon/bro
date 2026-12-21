@@ -1,7 +1,7 @@
 // Compiler-Accelerated bro.prob Verification:
 //   1. Exact-JIT Box-iLQR (`bro.prob.ilqr` with `uMin`/`uMax`, `usedJitAd === true`).
 //   2. Warm-started Receding-Horizon MPC (`bro.prob.createMpc`) on nonlinear pendulum control.
-//   3. Stan-grade NUTS (`bro.prob.nuts`) with dual averaging + Welford diagonal mass matrix
+//   3. NUTS (`bro.prob.nuts`) with dual averaging + Welford diagonal mass matrix
 //      on a strongly correlated 2D Gaussian (native JIT `logProb`, zero marshaling).
 //   4. SVGD (`bro.prob.svgd`) batched Stein Variational Gradient Descent on a correlated posterior.
 //   5. Full-Rank Cholesky ADVI (`bro.prob.vi({ covariance: 'full' })`) recovering off-diagonal covariance.
@@ -87,7 +87,7 @@
     console.log(`  [PASS] Receding-Horizon MPC (nonlinear pendulum): final=[${x[0].toFixed(4)}, ${x[1].toFixed(4)}], max|u|=${maxU.toFixed(3)} <= 4.500`);
 }
 
-// ---- 3. Stan-Grade NUTS on Correlated 2D Gaussian ---------------------------
+// ---- 3. NUTS on Correlated 2D Gaussian ---------------------------------------
 // True posterior: mu = [2.0, -1.5], sigma_0 = 0.8, sigma_1 = 0.4, rho = 0.75
 // Precision matrix Sigma^{-1}: det = (1 - rho^2) = 0.4375
 {

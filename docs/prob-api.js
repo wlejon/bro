@@ -4,7 +4,7 @@
  *
  * Built directly over `bro.ad` native JIT machine-code gradients, Jacobians,
  * Hessians, and batched particle evaluation (`evalBatchF64Array`) for Bayesian
- * inference (HMC, Stan-grade NUTS, SVGD, diagonal & full-rank Cholesky ADVI),
+ * inference (HMC, NUTS, SVGD, diagonal & full-rank Cholesky ADVI),
  * box-constrained optimal control (Box-iLQR and warm-started receding-horizon MPC),
  * and constrained quality-per-millisecond runtime auto-tuning.
  */
@@ -36,8 +36,9 @@ bro.prob.available;
 bro.prob.hmc = function(logProbFn, q0, opts) {};
 
 /**
- * Stan-grade No-U-Turn Sampler (NUTS) with recursive binary leapfrog tree
- * doubling, U-turn stopping, Hoffman-Gelman dual-averaging step-size adaptation,
+ * No-U-Turn Sampler (NUTS), as in Hoffman & Gelman (2014): slice sampling over
+ * the trajectory, recursive binary leapfrog tree doubling, U-turn stopping,
+ * dual-averaging step-size adaptation,
  * and Welford online diagonal mass-matrix warmup. Accepts a pure numeric JS
  * `logProb(q)` function (auto-JIT compiled natively) or a `{ value, grad }` callback.
  *
@@ -110,6 +111,8 @@ bro.prob.createMpc = function(stepFn, stageCostFn, termCostFn, opts) {};
  * projected Adam. Accepts either a callback returning `{ quality, costMs,
  * gradQuality, gradCostMs }` or `{ qualityFn, costFn }` pure numeric JS functions
  * (auto-JIT compiled via `bro.ad`), with an optional `onUpdate(knobs)` live hook.
+ * Returns the highest-quality iterate whose cost was within the budget, with
+ * `budgetSatisfied: true`; if no iterate met the budget, the last one, with `false`.
  *
  * @param {Function|{qualityFn: Function, costFn: Function}} evalFnOrSpec
  * @param {number[]|Float64Array} knobs0

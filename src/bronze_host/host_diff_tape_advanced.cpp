@@ -75,7 +75,7 @@ Value js_tapeCustomVjp(Value self, std::span<const Value> args) {
         RecordingGuard guard(*st, false);
         fwdRes = ev::call(fwdFn.get(), ev::undefined(), std::span<const Value>(inVals));
     }
-    if (fwdRes.thrown) return ev::undefined();
+    if (fwdRes.thrown) return ev::throwValue(fwdRes.value);
 
     Value outVal = fwdRes.value;
     Value savedVal = ev::undefined();
@@ -159,7 +159,7 @@ Value js_tapeCheckpoint(Value self, std::span<const Value> args) {
         RecordingGuard guard(*st, false);
         fwdRes = ev::call(fnP.get(), ev::undefined(), std::span<const Value>(inVals));
     }
-    if (fwdRes.thrown) return ev::undefined();
+    if (fwdRes.thrown) return ev::throwValue(fwdRes.value);
     brotensor::Tensor* rawOut = requireTapeTensor(fwdRes.value, "DiffTape.checkpoint");
     // Clone final output into a clean arena slot and reclaim all intermediate arena slots!
     brotensor::Tensor outCopy = rawOut->clone();
@@ -262,7 +262,7 @@ Value js_tapeFixedPoint(Value self, std::span<const Value> args) {
             ev::Persistent curJs(brotensor::api::createGpuTensorValue(cur.clone()));
             Value a = curJs.get();
             ev::CallResult r = ev::call(stepFn.get(), ev::undefined(), std::span<const Value>(&a, 1));
-            if (r.thrown) return ev::undefined();
+            if (r.thrown) return ev::throwValue(r.value);
             brotensor::Tensor* nextT = requireTapeTensor(r.value, "DiffTape.fixedPoint");
             const std::vector<float> hCur = cur.to_host_vector();
             const std::vector<float> hNext = nextT->to_host_vector();
@@ -574,7 +574,7 @@ Value js_tapeHvp(Value self, std::span<const Value> args) {
         }
         st->resetForward();
         ev::CallResult r = ev::call(lossFn.get(), ev::undefined(), std::span<const Value>(&self, 1));
-        if (r.thrown) return false;
+        if (r.thrown) { ev::throwValue(r.value); return false; }
         st->zeroGrads();
         for (auto& sl : st->slots) sl.hasGrad = false;
         std::string err;
@@ -672,7 +672,7 @@ Value js_tapeVmap(Value self, std::span<const Value> args) {
             sliceArgs.push_back(sv);
         }
         ev::CallResult rr = ev::call(fnP.get(), ev::undefined(), std::span<const Value>(sliceArgs));
-        if (rr.thrown) return ev::undefined();
+        if (rr.thrown) return ev::throwValue(rr.value);
         brotensor::Tensor* rOut = requireTapeTensor(rr.value, "DiffTape.vmap");
         int rOutSlot = st->ensureSlot(rr.value, rOut);
         if (st->slots[rOutSlot].requiresGrad) anyOutReq = true;
@@ -832,7 +832,7 @@ Value js_tapeCaptureStep(Value self, std::span<const Value> args) {
 
     // Warmup run so all arena buffers and pipelines exist before graph capture.
     ev::CallResult warm = ev::call(cs->stepFn.get(), ev::undefined(), {});
-    if (warm.thrown) return ev::undefined();
+    if (warm.thrown) return ev::throwValue(warm.value);
     cs->device = st->lastDevice;
     brotensor::sync(cs->device);
 

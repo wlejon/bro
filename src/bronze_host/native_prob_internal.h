@@ -129,7 +129,8 @@ struct ProbLogProbEval {
         ev::Persistent qJs(makeF64ArrayVal(q));
         Value arg[1] = {qJs.get()};
         ev::CallResult r = ev::call(jsFn.get(), ev::undefined(), arg);
-        if (r.thrown || !ev::isObject(r.value)) return false;
+        if (r.thrown) { ev::throwValue(r.value); return false; }  // the caller's own throw propagates
+        if (!ev::isObject(r.value)) return false;
         ev::Persistent res(r.value);
         Value vV = ev::getProperty(res.get(), "value");
         Value gV = ev::getProperty(res.get(), "grad");
