@@ -288,6 +288,12 @@ class Creature {
   /** @type {number} m it stands over where its feet would put it. */
   height;
   /**
+   * @type {Array<number>} [x, z] m (world) each foot in its swing is set down
+   * past where its gait aims it: a body that keeps its own balance (a physical
+   * one) steps where it catches itself. [0, 0] unless set.
+   */
+  stepBias;
+  /**
    * @type {'walk'|'free'} 'walk' moves it over the ground by `going` and
    * `turn`; 'free' leaves where it is to `setFree` (a flight, a leap): its feet
    * hang under it, and as it comes back to 'walk' they are set down there.

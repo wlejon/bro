@@ -189,7 +189,10 @@ void CreatureRig::stepFeet(float dt) {
         // (Going fast, a leg with `out` sets its foot down that much wider: a hind
         // landing beside the print its fore has just left, not on its heel.)
         const float wide = def_.legs[l].out * std::clamp((0.6f - duty) / 0.2f, 0.0f, 1.0f);
-        const Vec3 aim = footing(l, under(l, speed_ * ahead, turn * ahead, wide));
+        // (Set down past that by `stepX/Z`: a body that keeps its own balance steps where it catches itself.)
+        Vec3 u = under(l, speed_ * ahead, turn * ahead, wide);
+        u.x += stepX; u.z += stepZ;
+        const Vec3 aim = footing(l, u);
         if (f.swingS <= 0.0f && f.swingV <= 0.0f) f.to = aim;
         f.to = f.to + (aim - f.to) * std::min(1.0f, 10.0f * dt);
         // (Stopped with its time up, or going and well past it, it is set down where it is: reached

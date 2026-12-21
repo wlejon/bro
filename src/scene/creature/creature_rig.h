@@ -85,6 +85,7 @@ public:
     float lookYaw = 0.0f, lookPitch = 0.0f;   // radians, its left and up
     float tilt = 0.0f, roll = 0.0f;           // radians on top of the ground's lean
     float height = 0.0f;                       // m on top of where it stands
+    float stepX = 0.0f, stepZ = 0.0f;          // m (world) each foot in its swing is set down past where its gait aims it
     Drive drive = Drive::Walk;
 
     /// Stand it at (x, z) facing yaw, at once: its feet under it, still.

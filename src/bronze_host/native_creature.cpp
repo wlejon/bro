@@ -306,6 +306,22 @@ void installCreatureApi(Value broRoot) {
                      setF([](cr::CreatureRig& r, float v) { r.roll = v; }))
             .rawProp("height", getF([](const cr::CreatureRig& r) { return r.height; }),
                      setF([](cr::CreatureRig& r, float v) { r.height = v; }))
+            .rawProp("stepBias",
+                     [](Value self, std::span<const Value>) -> Value {
+                         auto* r = rigOf(self);
+                         ev::ArrayBuilder ab;
+                         ab.push(ev::fromDouble(r ? r->stepX : 0.0));
+                         ab.push(ev::fromDouble(r ? r->stepZ : 0.0));
+                         return ab.get();
+                     },
+                     [](Value self, std::span<const Value> a) -> Value {
+                         std::vector<float> v;
+                         if (auto* r = rigOf(self); r && !a.empty() && readFloatVector(a[0], v) && v.size() >= 2) {
+                             r->stepX = v[0];
+                             r->stepZ = v[1];
+                         }
+                         return ev::undefined();
+                     })
             .rawProp("drive",
                      [](Value self, std::span<const Value>) -> Value {
                          auto* r = rigOf(self);

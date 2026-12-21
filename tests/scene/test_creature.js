@@ -192,6 +192,24 @@ if (!scene) {
     for (let s = 0; s < 60; s++) c.step(dt);
     assert(Math.abs(c.yaw - yaw0 - 0.8) < 0.02, `turn: turns at its rate (${(c.yaw - yaw0).toFixed(3)})`);
 
+    // ── stepBias: a foot in its swing is set down that much past its aim ─
+    const across = (bias) => {
+        c.turn = 0; c.going = 0; c.stepBias = [0, 0];
+        c.place(20, 20, 0);
+        c.step(dt); c.footfalls();
+        c.going = 1; c.stepBias = bias;
+        // (Each leg's last footfall, across: legs each side land on their own lines.)
+        const last = [null, null, null, null];
+        for (let s = 0; s < 180; s++) { c.step(dt); for (const f of c.footfalls()) if (f.kind === 'down' && s > 30) last[f.leg] = f.at[0] - 20; }
+        return last;
+    };
+    const plain = across([0, 0]), biased = across([0.05, 0]);
+    assert(plain.every((v) => v !== null) && biased.every((v) => v !== null), `stepBias: every leg steps (${plain}, ${biased})`);
+    const aside = biased.map((v, l) => v - plain[l]);
+    assert(aside.every((d) => Math.abs(d - 0.05) < 0.005), `stepBias: each foot comes down 5 cm aside (${aside.map((d) => (100 * d).toFixed(1)).join(', ')} cm)`);
+    c.stepBias = [0, 0];
+    assert(c.stepBias[0] === 0 && c.stepBias[1] === 0, 'stepBias: reads back');
+
     // ── pose and look ────────────────────────────────────────────────────
     c.going = 0; c.turn = 0;
     for (let s = 0; s < 120; s++) c.step(dt);
