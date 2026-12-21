@@ -48,6 +48,9 @@ std::shared_ptr<const brokernel::CompileResult> getOrCompileVjp(
 
 Value js_tapeKernel(Value self, std::span<const Value> args) {
     DiffTapeState* st = tapeOf(self, "DiffTape.kernel");
+    // Kernel steps write caller-owned stores and may skip recording, so a
+    // compiled plan could neither replay nor detect them.
+    if (st && st->compiling) return ev::throwError("DiffTape.kernel: cannot be compiled by DiffTape.compile");
     if (args.size() < 4 || !ev::isString(args[1]) || !ev::isObject(args[3])) {
         return ev::throwTypeError("DiffTape.kernel: expects (module, fnName, gridShape, argsArray, opts?)");
     }
@@ -276,6 +279,7 @@ Value js_tapeKernel(Value self, std::span<const Value> args) {
 
 Value js_tapeKernelLoss(Value self, std::span<const Value> args) {
     DiffTapeState* st = tapeOf(self, "DiffTape.kernelLoss");
+    if (st && st->compiling) return ev::throwError("DiffTape.kernelLoss: cannot be compiled by DiffTape.compile");
     if (args.size() < 4 || !ev::isString(args[1]) || !ev::isObject(args[3])) {
         return ev::throwTypeError("DiffTape.kernelLoss: expects (module, fnName, gridShape, argsArray, opts?)");
     }

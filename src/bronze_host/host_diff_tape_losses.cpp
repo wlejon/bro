@@ -177,6 +177,8 @@ Value js_tapeSoftmaxXentLoss(Value self, std::span<const Value> args) {
         TapeOp op;
         op.kind = OpKind::SoftmaxXentLoss;
         op.in0 = logitsSlot;
+        op.targetJs.set(args[1]);
+        op.targetPtr = target;
         op.cachedGrad = std::move(dLogits);
         if (st->recording) st->ops.push_back(std::move(op));
         return ev::fromDouble(static_cast<double>(loss));

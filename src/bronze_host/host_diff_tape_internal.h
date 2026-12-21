@@ -6,6 +6,7 @@
 //   - host_diff_tape_ops.cpp       (elementwise math/activations, spatial/pooling, reductions, spectral)
 //   - host_diff_tape_advanced.cpp  (customVjp, checkpoint, fixedPoint, trace, hvp, vmap, AMP/clip, captureStep)
 //   - host_diff_tape_losses.cpp    (MSE, masked MSE, Charbonnier, softmax xent)
+//   - host_diff_tape_compile*.cpp  (tape.compile → CompiledTapeStep plans)
 //   - host_diff_tape_splat.cpp     (differentiable 3D EWA Gaussian splatting)
 //   - host_diff_tape_perceptual.cpp (bro.eye differentiable perceptual loss)
 //   - host_diff_tape_audio.cpp     (differentiable modal synth + bro.ear perceptual loss)
@@ -227,6 +228,9 @@ struct DiffTapeState {
     int adamStepCount = 0;
     float lossScale = 1.0f;
     bool recording = true;
+    // True while DiffTape.compile records its trace; begin/zeroGrad/backward/
+    // optimizer steps throw instead of running on the compile trace.
+    bool compiling = false;
     brotensor::Device lastDevice = brotensor::Device::CPU;
 
     void resetForward();

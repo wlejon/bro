@@ -442,13 +442,26 @@ Value js_tapeKnobs(Value self, std::span<const Value> args) {
     return self;
 }
 
+// DiffTape.compile records stepFn's forward ops only; calls that reset the
+// recording or consume it would run against the compile trace.
+bool rejectWhileCompiling(const DiffTapeState* st, const char* fnName) {
+    if (!st || !st->compiling) return false;
+    ev::throwError(std::string(fnName) + ": cannot be called inside a DiffTape.compile stepFn "
+                   "(stepFn records forward ops and losses only)");
+    return true;
+}
+
 Value js_tapeBegin(Value self, std::span<const Value>) {
-    tapeOf(self, "DiffTape.begin")->resetForward();
+    DiffTapeState* st = tapeOf(self, "DiffTape.begin");
+    if (rejectWhileCompiling(st, "DiffTape.begin")) return ev::undefined();
+    st->resetForward();
     return self;
 }
 
 Value js_tapeZeroGrad(Value self, std::span<const Value>) {
-    tapeOf(self, "DiffTape.zeroGrad")->zeroGrads();
+    DiffTapeState* st = tapeOf(self, "DiffTape.zeroGrad");
+    if (rejectWhileCompiling(st, "DiffTape.zeroGrad")) return ev::undefined();
+    st->zeroGrads();
     return self;
 }
 
@@ -670,6 +683,7 @@ Value js_tapeScale(Value self, std::span<const Value> args) {
 
 Value js_tapeBackward(Value self, std::span<const Value>) {
     DiffTapeState* st = tapeOf(self, "DiffTape.backward");
+    if (rejectWhileCompiling(st, "DiffTape.backward")) return ev::undefined();
     try {
         st->zeroGrads();
         for (auto& s : st->slots) s.hasGrad = false;
@@ -687,6 +701,7 @@ Value js_tapeBackward(Value self, std::span<const Value>) {
 
 Value js_tapeAdamStep(Value self, std::span<const Value> args) {
     DiffTapeState* st = tapeOf(self, "DiffTape.adamStep");
+    if (rejectWhileCompiling(st, "DiffTape.adamStep")) return ev::undefined();
     const Value opts = args.empty() ? ev::undefined() : args[0];
     const float lr = static_cast<float>(readOptDouble(opts, "lr", 1e-3));
     const float beta1 = static_cast<float>(readOptDouble(opts, "beta1", 0.9));
@@ -739,6 +754,7 @@ Value js_tapeAdamStep(Value self, std::span<const Value> args) {
 
 Value js_tapeSgdStep(Value self, std::span<const Value> args) {
     DiffTapeState* st = tapeOf(self, "DiffTape.sgdStep");
+    if (rejectWhileCompiling(st, "DiffTape.sgdStep")) return ev::undefined();
     const Value opts = args.empty() ? ev::undefined() : args[0];
     const float lr = static_cast<float>(readOptDouble(opts, "lr", 1e-2));
     const float momentum = static_cast<float>(readOptDouble(opts, "momentum", 0.0));
