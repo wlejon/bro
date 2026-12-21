@@ -93,6 +93,69 @@
 }
 
 // ---------------------------------------------------------------------------
+// 1d. Kernel CEGIS: coupled div-zero + outputBounds simultaneously
+// ---------------------------------------------------------------------------
+{
+    const src = `
+        @knob const gain: f32 = 1.5;
+        @knob const shift: f32 = 0.2;
+        pub fn boundedInv(x: f32) -> f32 {
+            return gain / (x + shift);
+        }
+    `;
+    const mod = bro.kernel.compile(src, { compileAllFunctions: true, runtimeKnobs: true });
+    const res = mod.repairKnobs('boundedInv', {
+        bounds: { x: [-1.0, 1.0] },
+        knobBounds: { gain: [0.1, 2.0], shift: [0.0, 4.0] },
+        outputBounds: { return: [0.0, 1.0] },
+        margin: 0.05,
+        lr: 0.12,
+    });
+    assert(res.proven === true, `coupled boundedInv CEGIS failed: ${res.diagnostic} (${JSON.stringify(res.knobs)})`);
+    const out = res.proof.outputs.find(o => o.name === 'return');
+    assert(out && !out.mayBeNaN && out.lo >= 0.0 && out.hi <= 1.0,
+        `coupled boundedInv output out of [0,1]: ${JSON.stringify(out)}`);
+    for (let x = -1.0; x <= 1.0001; x += 0.25) {
+        const y = mod.fn('boundedInv').eval(Math.min(1.0, x));
+        assert(Number.isFinite(y) && y >= -1e-5 && y <= 1.0 + 1e-5, `live eval out of [0,1] at x=${x}: y=${y}`);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1e. Kernel CEGIS: apply:false and infeasible knobBounds leave live knobs untouched
+// ---------------------------------------------------------------------------
+{
+    const src = `
+        @knob const denomShift: f32 = 0.2;
+        pub fn invDry(x: f32) -> f32 {
+            return 1.0 / (x + denomShift);
+        }
+    `;
+    const mod = bro.kernel.compile(src, { compileAllFunctions: true, runtimeKnobs: true });
+    const dry = mod.repairKnobs('invDry', {
+        bounds: { x: [-1.0, 1.0] },
+        knobBounds: { denomShift: [0.0, 4.0] },
+        margin: 0.15,
+        lr: 0.15,
+        apply: false,
+    });
+    assert(dry.proven === true, 'apply:false repair should still prove a valid knob');
+    const stillBad = mod.fn('invDry').prove({ bounds: { x: [-1.0, 1.0] } });
+    assert(stillBad.counterexamples > 0, 'apply:false must NOT mutate live runtime knobs');
+
+    // Infeasible knobBounds: denomShift <= 0.5 cannot eliminate pole on x in [-1, 1]
+    const infeas = mod.repairKnobs('invDry', {
+        bounds: { x: [-1.0, 1.0] },
+        knobBounds: { denomShift: [0.0, 0.5] },
+        maxIters: 3,
+        lr: 0.1,
+    });
+    assert(infeas.proven === false && infeas.ok === false, 'infeasible knobBounds must return proven=false');
+    const liveVal = mod.fn('invDry').eval(0.8);
+    assert(Math.abs(liveVal - 1.0) < 1e-4, `infeasible repair mutated live knob (invDry(0.8)=${liveVal}, expected 1.0)`);
+}
+
+// ---------------------------------------------------------------------------
 // 2. Live DOM CEGIS Layout Repair (`bro.verify.repairLayout(..., { mode: 'cegis' })`)
 // ---------------------------------------------------------------------------
 {
@@ -118,6 +181,18 @@
 
     const post = bro.verify.proveLayout(host, proveOpts);
     assert(post.proven === true && post.violations.length === 0, 're-proof after CEGIS flex repair must pass');
+
+    // Live-DOM differential check across sampled widths in [340, 1200]
+    for (const w of [340, 400, 600, 900, 1200]) {
+        host.style.width = `${w}px`;
+        flush();
+        const cr = host.getBoundingClientRect();
+        for (let i = 0; i < host.children.length; ++i) {
+            const ir = host.children[i].getBoundingClientRect();
+            assert(ir.right <= cr.right + 1.0, `live flex overflow at W=${w}: child[${i}].right=${ir.right} > container.right=${cr.right}`);
+            assert(ir.width >= 90 - 1.0, `live flex minItemWidth violation at W=${w}: child[${i}].width=${ir.width}`);
+        }
+    }
     host.remove();
 }
 
@@ -138,10 +213,42 @@
     assert(pre.proven === false, 'grid layout should fail at 340px before CEGIS');
 
     const rep = bro.verify.repairLayout(grid, { ...proveOpts, mode: 'cegis' });
-    assert(rep.proven === true && rep.ok === true, `CEGIS grid repair failed: ${JSON.stringify(rep)}`);
+    assert(rep.proven === true && rep.ok === true && rep.status === 'PROVEN', `CEGIS grid repair failed: ${JSON.stringify(rep)}`);
     const post = bro.verify.proveLayout(grid, proveOpts);
     assert(post.proven === true && post.violations.length === 0, 're-proof after CEGIS grid repair must pass');
+
+    for (const w of [340, 420, 720, 1200]) {
+        grid.style.width = `${w}px`;
+        flush();
+        const cr = grid.getBoundingClientRect();
+        for (let i = 0; i < grid.children.length; ++i) {
+            const ir = grid.children[i].getBoundingClientRect();
+            assert(ir.right <= cr.right + 1.0, `live grid overflow at W=${w}: child[${i}].right=${ir.right} > container.right=${cr.right}`);
+            assert(ir.width >= 80 - 1.0, `live grid minItemWidth violation at W=${w}: child[${i}].width=${ir.width}`);
+        }
+    }
     grid.remove();
 }
 
-console.log('PASS test_cegis_repair: kernel(div-zero, sqrt, outputBounds) + DOM(flex, grid) all PROVEN');
+// ---------------------------------------------------------------------------
+// 2c. UNSUPPORTED layout must report UNSUPPORTED and NEVER mutate inline styles
+// ---------------------------------------------------------------------------
+{
+    const unsup = document.createElement('div');
+    unsup.id = 'cegis-unsup-root';
+    unsup.style.cssText = 'display:flex; width:400px; padding-left:5%; padding-right:5%; box-sizing:border-box;';
+    for (let i = 0; i < 2; ++i) {
+        const ch = document.createElement('div');
+        ch.style.cssText = 'flex-basis:150px; height:30px;';
+        unsup.appendChild(ch);
+    }
+    document.body.appendChild(unsup);
+    const styleBefore = unsup.style.cssText;
+    const rep = bro.verify.repairLayout(unsup, { widthRange: [340, 1200], fontScaleRange: [1.0, 1.0], checkMedia: false, mode: 'cegis' });
+    assert(rep.status === 'UNSUPPORTED' && rep.proven === false && rep.edits.length === 0,
+        `expected UNSUPPORTED with 0 edits, got ${JSON.stringify({ status: rep.status, proven: rep.proven, edits: rep.edits.length })}`);
+    assert(unsup.style.cssText === styleBefore, 'UNSUPPORTED repairLayout mutated inline styles');
+    unsup.remove();
+}
+
+console.log('PASS test_cegis_repair: kernel(div-zero, sqrt, outputBounds, coupled, dry/infeas) + DOM(flex+grid live-verified, unsupported non-mutating) all PASS');

@@ -90,6 +90,18 @@ struct Mlp2 {
         std::fill(gb2.begin(), gb2.end(), 0.0);
     }
 
+    void resetAdam() {
+        std::fill(mW1.begin(), mW1.end(), 0.0);
+        std::fill(mb1.begin(), mb1.end(), 0.0);
+        std::fill(mW2.begin(), mW2.end(), 0.0);
+        std::fill(mb2.begin(), mb2.end(), 0.0);
+        std::fill(vW1.begin(), vW1.end(), 0.0);
+        std::fill(vb1.begin(), vb1.end(), 0.0);
+        std::fill(vW2.begin(), vW2.end(), 0.0);
+        std::fill(vb2.begin(), vb2.end(), 0.0);
+        stepCount = 0;
+    }
+
     void forward(const std::vector<double>& x, std::vector<double>& h, std::vector<double>& y) const {
         h.resize(hidDim);
         for (int i = 0; i < hidDim; ++i) {
@@ -272,6 +284,85 @@ void splitActionToWrench(const std::vector<double>& u, int B, ShacCtrlMode mode,
     }
 }
 
+struct MotionRestoreGuard {
+    World& world;
+    std::vector<std::uint8_t> savedSnap;
+    bool active = false;
+
+    explicit MotionRestoreGuard(World& w) : world(w) {
+        active = world.takeWorldSnapshot(savedSnap);
+    }
+    ~MotionRestoreGuard() {
+        if (active && !savedSnap.empty()) {
+            world.restoreWorldSnapshot(savedSnap.data(), savedSnap.size());
+        }
+    }
+    void restoreNow() {
+        if (active && !savedSnap.empty()) {
+            world.restoreWorldSnapshot(savedSnap.data(), savedSnap.size());
+            active = false;
+        }
+    }
+    MotionRestoreGuard(const MotionRestoreGuard&) = delete;
+    MotionRestoreGuard& operator=(const MotionRestoreGuard&) = delete;
+};
+
+Value exportMlpJs(const Mlp2& net) {
+    auto toArr = [](const std::vector<double>& v) -> Value {
+        ev::Persistent a(ev::makeArray(static_cast<uint32_t>(v.size())));
+        for (size_t i = 0; i < v.size(); ++i) {
+            a.set(ev::setElement(a.get(), static_cast<uint32_t>(i), ev::fromDouble(v[i])));
+        }
+        return a.get();
+    };
+    ev::Persistent w1(toArr(net.W1)), b1(toArr(net.b1)), w2(toArr(net.W2)), b2(toArr(net.b2));
+    ev::ObjectBuilder o;
+    o.set("inDim", ev::fromDouble(net.inDim));
+    o.set("hidDim", ev::fromDouble(net.hidDim));
+    o.set("outDim", ev::fromDouble(net.outDim));
+    o.set("W1", w1.get());
+    o.set("b1", b1.get());
+    o.set("W2", w2.get());
+    o.set("b2", b2.get());
+    return o.get();
+}
+
+bool parseMlpWeights(Value obj, const Mlp2& shape, const char* label,
+                     std::vector<double>& w1, std::vector<double>& b1,
+                     std::vector<double>& w2, std::vector<double>& b2,
+                     std::string& err) {
+    if (!ev::isObject(obj)) {
+        err = std::string(label) + " must be an object";
+        return false;
+    }
+    ev::Persistent op(obj);
+    auto readField = [&](const char* key, size_t expected, std::vector<double>& dst) -> bool {
+        Value v = ev::getProperty(op.get(), key);
+        if (!ev::isObject(v)) {
+            err = std::string(label) + "." + key + " must be an array";
+            return false;
+        }
+        dst.clear();
+        readDoubleVec(v, dst);
+        if (dst.size() != expected) {
+            err = std::string(label) + "." + key + " length mismatch (expected " +
+                  std::to_string(expected) + ", got " + std::to_string(dst.size()) + ")";
+            return false;
+        }
+        for (double x : dst) {
+            if (!std::isfinite(x)) {
+                err = std::string(label) + "." + key + " contains non-finite weight";
+                return false;
+            }
+        }
+        return true;
+    };
+    return readField("W1", shape.W1.size(), w1) &&
+           readField("b1", shape.b1.size(), b1) &&
+           readField("W2", shape.W2.size(), w2) &&
+           readField("b2", shape.b2.size(), b2);
+}
+
 struct ShacState {
     ev::Persistent worldJs;
     std::vector<uint32_t> bodyIds;
@@ -295,7 +386,7 @@ struct ShacState {
     // starts from the live world and ends after `episodeLength` steps or a non-finite state.
     int episodeLength = 64;
     int episodeStep = 0;
-    World::MotionStatePtr carried;
+    std::vector<std::uint8_t> carried;
 
     ShacState(Value wJs, std::vector<uint32_t> ids, ShacCtrlMode m, Value rewFn,
               int nx, int nu, int hid, uint64_t seed)
@@ -323,10 +414,11 @@ struct ShacState {
         const int nu = actor.outDim;
         const int H = horizon;
 
-        const World::MotionStatePtr saved = world.saveMotionState();
-        if (carried) world.restoreMotionState(*carried);
-        const int t0 = carried ? episodeStep : 0;
-        if (!carried) episodeStep = 0;
+        MotionRestoreGuard guard(world);
+        const bool hasCarried = !carried.empty();
+        if (hasCarried) world.restoreWorldSnapshot(carried.data(), carried.size());
+        const int t0 = hasCarried ? episodeStep : 0;
+        if (!hasCarried) episodeStep = 0;
 
         std::vector<std::vector<double>> X(H + 1), Hact(H), Yact(H), U(H);
         std::vector<double> R(H, 0.0);
@@ -344,8 +436,8 @@ struct ShacState {
             for (int i = 0; i < nu; ++i) U[t][i] = actionScale * Yact[t][i];
 
             if (!reward.call(X[t], U[t], t0 + t, R[t])) {
-                world.restoreMotionState(*saved);
-                carried.reset();
+                carried.clear();
+                episodeStep = 0;
                 err = "reward callback failed or returned non-finite";
                 return false;
             }
@@ -372,9 +464,9 @@ struct ShacState {
         bool finite = true;
         for (double v : X[H]) finite = finite && std::isfinite(v);
         episodeStep = t0 + H;
-        if (finite && episodeStep < episodeLength) carried = world.saveMotionState();
-        else { carried.reset(); episodeStep = 0; }
-        world.restoreMotionState(*saved);
+        if (finite && episodeStep < episodeLength) world.takeWorldSnapshot(carried);
+        else { carried.clear(); episodeStep = 0; }
+        guard.restoreNow();
 
         // Terminal value bootstrap via target critic
         std::vector<double> hTerm, yTerm, dXTerm;
@@ -663,7 +755,7 @@ Value js_probCreateShacTrainer(Value, std::span<const Value> args) {
         const int steps = (!a.empty() && ev::isNumber(a[0])) ? std::clamp(static_cast<int>(ev::toDouble(a[0])), 1, 2000) : st->horizon;
         const int B = static_cast<int>(st->bodyIds.size());
         const int nu = st->actor.outDim;
-        const World::MotionStatePtr saved = w->saveMotionState();
+        MotionRestoreGuard guard(*w);
         std::vector<double> x, hid, y, u(nu);
         std::vector<float> fBuf, tBuf;
         std::vector<float> pOut(B * 3), qOut(B * 4), vOut(B * 3), aOut(B * 3);
@@ -673,7 +765,9 @@ Value js_probCreateShacTrainer(Value, std::span<const Value> args) {
             st->actor.forward(x, hid, y);
             for (int i = 0; i < nu; ++i) u[i] = st->actionScale * y[i];
             double rt = 0.0;
-            st->reward.call(x, u, t, rt);
+            if (!st->reward.call(x, u, t, rt)) {
+                return ev::throwError("ShacTrainer.evalRollout: reward callback failed or returned non-finite");
+            }
             totalR += rt;
             splitActionToWrench(u, B, st->mode, fBuf, tBuf);
             const float* fPtr = (st->mode != ShacCtrlMode::Torque) ? fBuf.data() : nullptr;
@@ -688,12 +782,78 @@ Value js_probCreateShacTrainer(Value, std::span<const Value> args) {
                 for (int k = 0; k < 3; ++k) x[o + 10 + k] = aOut[b * 3 + k];
             }
         }
-        w->restoreMotionState(*saved);
+        guard.restoreNow();
         ev::ObjectBuilder o;
         o.set("totalReward", ev::fromDouble(totalR));
         o.set("steps", ev::fromDouble(steps));
         o.set("finalState", makeF64ArrayVal(x));
         return o.get();
+    }, 1));
+
+    h.set("exportPolicy", ev::makeFunction([st](Value, std::span<const Value>) -> Value {
+        ev::Persistent actorJ(exportMlpJs(st->actor));
+        ev::Persistent criticJ(exportMlpJs(st->critic));
+        ev::Persistent targetCriticJ(exportMlpJs(st->targetCritic));
+        ev::ObjectBuilder o;
+        o.set("stateDim", ev::fromDouble(st->actor.inDim));
+        o.set("controlDim", ev::fromDouble(st->actor.outDim));
+        o.set("hiddenSize", ev::fromDouble(st->actor.hidDim));
+        o.set("actionScale", ev::fromDouble(st->actionScale));
+        o.set("actor", actorJ.get());
+        o.set("critic", criticJ.get());
+        o.set("targetCritic", targetCriticJ.get());
+        return o.get();
+    }, 0));
+
+    h.set("loadPolicy", ev::makeFunction([st](Value, std::span<const Value> a) -> Value {
+        if (a.empty() || !ev::isObject(a[0])) {
+            return ev::throwTypeError("ShacTrainer.loadPolicy: expects policy object");
+        }
+        ev::Persistent pol(a[0]);
+        std::vector<double> aW1, ab1, aW2, ab2;
+        std::vector<double> cW1, cb1, cW2, cb2;
+        std::vector<double> tW1, tb1, tW2, tb2;
+        std::string err;
+        if (!parseMlpWeights(ev::getProperty(pol.get(), "actor"), st->actor, "actor", aW1, ab1, aW2, ab2, err)) {
+            return ev::throwRangeError("ShacTrainer.loadPolicy: " + err);
+        }
+        Value cVal = ev::getProperty(pol.get(), "critic");
+        const bool hasCritic = !ev::isUndefined(cVal) && !ev::isNull(cVal);
+        if (hasCritic && !parseMlpWeights(cVal, st->critic, "critic", cW1, cb1, cW2, cb2, err)) {
+            return ev::throwRangeError("ShacTrainer.loadPolicy: " + err);
+        }
+        Value tcVal = ev::getProperty(pol.get(), "targetCritic");
+        const bool hasTarget = !ev::isUndefined(tcVal) && !ev::isNull(tcVal);
+        if (hasTarget && !parseMlpWeights(tcVal, st->targetCritic, "targetCritic", tW1, tb1, tW2, tb2, err)) {
+            return ev::throwRangeError("ShacTrainer.loadPolicy: " + err);
+        }
+        Value scVal = ev::getProperty(pol.get(), "actionScale");
+        double newScale = st->actionScale;
+        if (ev::isNumber(scVal)) {
+            newScale = ev::toDouble(scVal);
+            if (!std::isfinite(newScale) || newScale <= 0.0) {
+                return ev::throwRangeError("ShacTrainer.loadPolicy: actionScale must be finite and > 0");
+            }
+        }
+        // Atomic commit after all validation succeeds
+        st->actor.W1 = std::move(aW1); st->actor.b1 = std::move(ab1);
+        st->actor.W2 = std::move(aW2); st->actor.b2 = std::move(ab2);
+        st->actor.resetAdam();
+        if (hasCritic) {
+            st->critic.W1 = std::move(cW1); st->critic.b1 = std::move(cb1);
+            st->critic.W2 = std::move(cW2); st->critic.b2 = std::move(cb2);
+            st->critic.resetAdam();
+            if (!hasTarget) st->targetCritic.copyWeightsFrom(st->critic);
+        }
+        if (hasTarget) {
+            st->targetCritic.W1 = std::move(tW1); st->targetCritic.b1 = std::move(tb1);
+            st->targetCritic.W2 = std::move(tW2); st->targetCritic.b2 = std::move(tb2);
+            st->targetCritic.resetAdam();
+        }
+        st->actionScale = newScale;
+        st->carried.clear();
+        st->episodeStep = 0;
+        return ev::fromBool(true);
     }, 1));
 
     return h.get();

@@ -63,9 +63,106 @@
     assert(Math.abs(finalX - 1.4) < 0.35, `SHAC trained policy did not hold the box near x=1.4 over 72 steps (x=${finalX.toFixed(3)})`);
     const act0 = shac.act();
     assert(act0.length === 3 && act0[0] > 0.5, `expected positive +X force from trained actor, got ${act0[0]}`);
+
+    // 1b. exportPolicy() / loadPolicy() JSON round-trip + atomic validation
+    const serialized = JSON.parse(JSON.stringify(shac.exportPolicy()));
+    assert(serialized.stateDim === 13 && serialized.controlDim === 3 && serialized.hiddenSize === 24,
+        `unexpected exported policy metadata: ${JSON.stringify({ s: serialized.stateDim, c: serialized.controlDim, h: serialized.hiddenSize })}`);
+    const shacReloaded = bro.prob.createShacTrainer(
+        world,
+        [box],
+        (x, u) => {
+            const dx = x[0] - 1.4;
+            const vz = x[9];
+            return -(dx * dx * 4.0 + 0.1 * vz * vz + 0.002 * (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]));
+        },
+        { horizon: 18, dt: 1 / 60, substeps: 2, controlMode: 'force', actionScale: 24.0, hiddenSize: 24, seed: 999 }
+    );
+    assert(shacReloaded.loadPolicy(serialized) === true, 'loadPolicy must return true');
+    const actReloaded = shacReloaded.act();
+    for (let i = 0; i < act0.length; ++i) {
+        assert(Math.abs(act0[i] - actReloaded[i]) < 1e-10,
+            `reloaded policy act[${i}] mismatch: ${act0[i]} vs ${actReloaded[i]}`);
+    }
+    const evalReloaded = shacReloaded.evalRollout(72);
+    assert(Math.abs(evalReloaded.totalReward - after.totalReward) < 1e-8,
+        `reloaded policy rollout reward mismatch: ${evalReloaded.totalReward} vs ${after.totalReward}`);
+
+    // Malformed loadPolicy must throw AND leave existing weights untouched
+    let badLoadThrew = false;
+    try {
+        shacReloaded.loadPolicy({ actor: { W1: [1, 2], b1: [], W2: [], b2: [] } });
+    } catch (e) { badLoadThrew = true; }
+    assert(badLoadThrew, 'malformed loadPolicy must throw');
+    const actAfterBad = shacReloaded.act();
+    for (let i = 0; i < act0.length; ++i) {
+        assert(Math.abs(actAfterBad[i] - act0[i]) < 1e-10, 'failed loadPolicy mutated existing actor weights');
+    }
+
+    // 1c. Deterministic seed reproducibility
+    const makeDet = () => bro.prob.createShacTrainer(
+        world,
+        [box],
+        (x, u) => -(x[0] * x[0] + 0.01 * u[0] * u[0]),
+        { horizon: 8, dt: 1 / 60, substeps: 2, hiddenSize: 12, seed: 1337 }
+    );
+    const d1 = makeDet(), d2 = makeDet();
+    const r1 = d1.train(5), r2 = d2.train(5);
+    assert(Math.abs(r1.finalReward - r2.finalReward) < 1e-12,
+        `SHAC seed determinism mismatch: ${r1.finalReward} vs ${r2.finalReward}`);
+
+    // 1d. Exception in rewardFn must restore live Box3D world cleanly (both trainStep & evalRollout)
+    let callCount = 0;
+    const throwingShac = bro.prob.createShacTrainer(
+        world,
+        [box],
+        (x, u, t) => {
+            ++callCount;
+            if (t >= 3) throw new Error('synthetic reward boom');
+            return -(x[0] * x[0]);
+        },
+        { horizon: 10, dt: 1 / 60, substeps: 2, hiddenSize: 8, seed: 5 }
+    );
+    let trainThrew = false, evalThrew = false;
+    try { throwingShac.trainStep(); } catch (e) { trainThrew = true; }
+    try { throwingShac.evalRollout(10); } catch (e) { evalThrew = true; }
+    assert(trainThrew && evalThrew, `expected reward exception in trainStep (${trainThrew}) and evalRollout (${evalThrew})`);
+    const witnessAfterThrow = Array.from(world.pose(witness));
+    const boxAfterThrow = Array.from(world.pose(box));
+    assert(Math.hypot(witnessAfterThrow[0] - witnessBefore[0], witnessAfterThrow[1] - witnessBefore[1], witnessAfterThrow[2] - witnessBefore[2]) < 1e-6,
+        'reward exception leaked mutation onto witness body');
+    assert(Math.hypot(boxAfterThrow[0] - boxBefore[0], boxAfterThrow[1] - boxBefore[1], boxAfterThrow[2] - boxBefore[2]) < 1e-6,
+        'reward exception leaked mutation onto controlled box');
+
+    // 1e. Coupled 2-body jointed SHAC control
+    const w2 = bro.dynamics.createWorld({ gravity: [0, -9.81, 0], workers: 1 });
+    w2.addBox({ mass: 0, position: [0, -0.5, 0], half: [20, 0.5, 20], friction: 0.3 });
+    const bA = w2.addBox({ half: [0.25, 0.25, 0.25], position: [-0.5, 0.25, 0], mass: 1.0, friction: 0.3 });
+    const bB = w2.addBox({ half: [0.25, 0.25, 0.25], position: [0.5, 0.25, 0], mass: 1.0, friction: 0.3 });
+    w2.addJoint({ kind: 'distance', a: bA, b: bB, anchor: [-0.5, 0.25, 0], anchorB: [0.5, 0.25, 0], length: 1.0 });
+    const bABefore = Array.from(w2.pose(bA));
+    const shac2 = bro.prob.createShacTrainer(
+        w2,
+        [bA, bB],
+        (x, u) => {
+            const cx = 0.5 * (x[0] + x[13]) - 0.9;
+            return -(cx * cx * 4.0 + 0.002 * (u[0] * u[0] + u[3] * u[3]));
+        },
+        { horizon: 12, dt: 1 / 60, substeps: 2, controlMode: 'force', actionScale: 20.0, hiddenSize: 24, actorLr: 0.02, seed: 11 }
+    );
+    assert(shac2.stateDim === 26 && shac2.controlDim === 6, `unexpected 2-body dims: ${shac2.stateDim}/${shac2.controlDim}`);
+    const b2Before = shac2.evalRollout(24);
+    shac2.train(25);
+    const b2After = shac2.evalRollout(24);
+    assert(b2After.totalReward > b2Before.totalReward + 1.0,
+        `2-body jointed SHAC failed to improve: ${b2Before.totalReward.toFixed(3)} -> ${b2After.totalReward.toFixed(3)}`);
+    const bAAfter = Array.from(w2.pose(bA));
+    assert(Math.hypot(bAAfter[0] - bABefore[0], bAAfter[1] - bABefore[1], bAAfter[2] - bABefore[2]) < 1e-6,
+        '2-body SHAC mutated live world');
+
     console.log(
         `PASS SHAC (jitReward=${shac.usedJitReward}): return ${before.totalReward.toFixed(2)}->${after.totalReward.toFixed(2)}, ` +
-        `rollout x=${finalX.toFixed(2)} (target 1.40), witnessUntouched=true`
+        `rollout x=${finalX.toFixed(2)} (target 1.40), policyRoundTrip=ok, exceptionSafe=ok, 2body=${b2Before.totalReward.toFixed(2)}->${b2After.totalReward.toFixed(2)}`
     );
 }
 
@@ -151,9 +248,50 @@
     assert(opt.applied === true, 'optimizeGait improved the gait but did not apply it');
     assert(opt.finalCost < opt.initialCost * 0.5,
         `Creature gait optimization did not reduce strain enough: ${opt.initialCost.toFixed(4)} -> ${opt.finalCost.toFixed(4)}`);
+
+    // 2b. Rough/sloped Ground terrain optimization
+    const ground = new bro.creature.Ground();
+    const gCols = 32, gRows = 32;
+    const heights = new Float32Array(gCols * gRows);
+    for (let r = 0; r < gRows; ++r) {
+        for (let c = 0; c < gCols; ++c) {
+            heights[r * gCols + c] = 0.08 * Math.sin(c * 0.45) + 0.04 * (r / gRows);
+        }
+    }
+    ground.set('hills', -4.0, -4.0, 0.25, gCols, gRows, heights);
+    const hillCreature = sc.createCreature({
+        positions: mesh.positions,
+        normals: mesh.normals,
+        indices: mesh.indices,
+        skin,
+        bones,
+        ground,
+        legs: [
+            { bones: ['fl_hip', 'fl_knee', 'fl_foot'] },
+            { bones: ['fr_hip', 'fr_knee', 'fr_foot'] },
+            { bones: ['bl_hip', 'bl_knee', 'bl_foot'] },
+            { bones: ['br_hip', 'br_knee', 'br_foot'] },
+        ],
+        gaits: [
+            {
+                name: 'trot',
+                speed: 1.8,
+                duty: 0.30,
+                lift: 0.03,
+                bob: 0.15,
+                stride: [2.1, 0.7],
+                phases: [0.0, 0.5, 0.5, 0.0],
+            },
+        ],
+        step: 'manual',
+    });
+    const hillOpt = hillCreature.optimizeGait({ gaitIndex: 0, targetSpeed: 1.8, steps: 24, simSteps: 35, lr: 0.14 });
+    assert(hillOpt.applied === true && hillOpt.finalCost < hillOpt.initialCost * 0.6,
+        `Rough-ground gait optimization failed: ${hillOpt.initialCost.toFixed(4)} -> ${hillOpt.finalCost.toFixed(4)}`);
+
     console.log(
-        `PASS Creature.optimizeGait: cost ${opt.initialCost.toFixed(4)}->${opt.finalCost.toFixed(4)}, ` +
-        `stretch ${opt.metricsBefore.meanStretch.toFixed(3)}->${opt.metricsAfter.meanStretch.toFixed(3)}, ` +
-        `dip ${opt.metricsBefore.meanDip.toFixed(3)}->${opt.metricsAfter.meanDip.toFixed(3)}`
+        `PASS Creature.optimizeGait: flat=${opt.initialCost.toFixed(4)}->${opt.finalCost.toFixed(4)}, ` +
+        `roughGround=${hillOpt.initialCost.toFixed(4)}->${hillOpt.finalCost.toFixed(4)}, ` +
+        `stretch ${opt.metricsBefore.meanStretch.toFixed(3)}->${opt.metricsAfter.meanStretch.toFixed(3)}`
     );
 }

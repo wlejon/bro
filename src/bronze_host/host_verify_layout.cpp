@@ -605,6 +605,8 @@ Value jsVerifyRepairLayout(Value, std::span<const Value> args) {
     ev::ObjectBuilder out;
     out.set("ok", ev::fromBool(rep.proven));
     out.set("proven", ev::fromBool(rep.proven));
+    out.set("status", ev::fromUtf8(rep.proven ? "PROVEN"
+                                   : !rep.violations.empty() ? "COUNTEREXAMPLE" : "UNSUPPORTED"));
     out.set("mode", ev::fromUtf8(useCegis ? "cegis" : "heuristic"));
     out.set("counterexamplesSeen", ev::fromDouble(static_cast<double>(totalWitnesses)));
     out.set("iterations", ev::fromDouble(iters));
