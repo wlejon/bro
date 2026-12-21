@@ -288,7 +288,7 @@ class Timeline {
 
     /**
      * Create a networked rollback multiplayer session wrapping
-     * `createRollbackSession(tickFn, opts)` with a binary wire protocol (`BTNR`)
+     * `createRollbackSession(tickFn, opts)` with a binary wire protocol (`BTR1`)
      * over `bro.net` (GameNetworkingSockets UDP) or a custom `{ send(peerId, bytes, opts) }`
      * transport. Handles redundant sliding-window input bundles, RTT-adaptive
      * input delay (`inputDelayMin`..`inputDelayMax`), rolling confirmed BLAKE3
@@ -327,9 +327,9 @@ class Timeline {
      *   net?: Object,
      *   attachNet?: boolean,
      *   transport?: {send: (peerId: number, bytes: Uint8Array, opts?: {reliable?: boolean, channel?: number}) => void},
-     *   onDesync?: (info: {frame: number, peerId: number, playerId: number, localHash: string, peerHash: string}) => void,
-     *   onJoinComplete?: (info: {peerId: number, currentFrame: number, headHash: string, restoredTracks: number}) => void,
-     *   onResync?: (info: {peerId: number, currentFrame: number, headHash: string, restoredTracks: number}) => void,
+     *   onDesync?: (info: {frame: number, peerId: number, localHash: string, peerHash: string}) => void,
+     *   onJoinComplete?: (info: {transferId: number, peerId: number, currentFrame: number, headHash: string, bytes: number, resync: boolean}) => void,
+     *   onResync?: (info: {transferId: number, peerId: number, currentFrame: number, headHash: string, bytes: number, resync: boolean}) => void,
      * }} [opts]
      * @returns {TimelineNetRollbackSession}
      */
@@ -476,14 +476,14 @@ class TimelineNetRollbackSession {
      * confirmed BLAKE3 frame hashes) to all registered peers, and drive pending
      * snapshot retransmissions / RTT-adaptive delay updates.
      * @param {number} [localInput=0]
-     * @returns {{frame: number, hash: string, checksumLow32: number, inputs: number[], inputDelay: number, smoothedRttMs: number}}
+     * @returns {{frame: number, scheduledFrame: number, inputDelay: number, hash: string, inputs: number[]}}
      */
     step(localInput) {}
 
     /**
      * Feed an incoming wire packet (`Uint8Array`) from `peerId` into the session
      * (called automatically when attached to `bro.net`, or directly when using a
-     * custom `transport`). Returns `true` if the packet carried the `BTNR` magic
+     * custom `transport`). Returns `true` if the packet carried the `BTR1` magic
      * header and was handled.
      * @param {number} peerId
      * @param {Uint8Array} bytes
@@ -494,6 +494,7 @@ class TimelineNetRollbackSession {
     /**
      * Drive chunked snapshot retransmissions, sliding-window sends, and periodic
      * ping/RTT maintenance without advancing a simulation frame.
+     * @returns {{retransmittedChunks: number, activeOutboundTransfers: number, activeInboundTransfers: number}}
      */
     poll() {}
 
@@ -501,6 +502,7 @@ class TimelineNetRollbackSession {
      * Request a mid-match chunked late-join snapshot from `peerId` (defaults to
      * `authorityPeerId` or first registered peer).
      * @param {number} [peerId]
+     * @returns {boolean}
      */
     requestJoin(peerId) {}
 
@@ -508,15 +510,20 @@ class TimelineNetRollbackSession {
      * Request an authoritative chunked resync snapshot from `peerId` (defaults
      * to `authorityPeerId` or first registered peer).
      * @param {number} [peerId]
+     * @returns {boolean}
      */
     requestResync(peerId) {}
 
     /**
-     * Proactively export and stream a chunked join/resync snapshot to `peerId`.
+     * Proactively export and stream a chunked join/resync snapshot to `peerId`,
+     * optionally filtering out already-known BLAKE3 hashes (`knownHashes` array
+     * or `{ knownHashes?: string[] }`). Returns the numeric `transferId` (`0` if
+     * export failed or exceeded the 65,535-chunk limit).
      * @param {number} peerId
-     * @param {{resync?: boolean, knownHashes?: string[]}} [opts]
+     * @param {string[]|{knownHashes?: string[]}} [knownHashesOrOpts]
+     * @returns {number}
      */
-    sendSnapshot(peerId, opts) {}
+    sendSnapshot(peerId, knownHashesOrOpts) {}
 
     /**
      * Detach `bro.net` listeners (if attached) and clear active transfers.

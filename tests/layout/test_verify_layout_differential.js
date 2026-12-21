@@ -391,5 +391,47 @@ expectUnsupported('mixed content under font scaling', () => {
     console.log(`  [PASS] padded item's floor ${floor.toFixed(1)}px: overflow below ${edge.toFixed(1)}px, proven above`);
 }
 
+// Adversarial audit regressions [C3], [C4], [M2]:
+{
+    // [C3] flex-wrap + calc() + negative margin: shares a line & overlaps at W=320 even though wrapped at W=1440.
+    const c = withChildren({ display: 'flex', flexWrap: 'wrap', width: '800px', boxSizing: 'border-box' }, [
+        { width: 'calc(60% - 50px)', marginRight: '-20px', flexShrink: '0' },
+        { width: 'calc(60% - 50px)', flexShrink: '0' },
+    ]);
+    document.body.appendChild(c);
+    const rep = bro.verify.proveLayout(c, { widthRange: [320, 1440], checkMedia: false });
+    assert(rep.status === 'COUNTEREXAMPLE' && rep.violations.some((v) => v.kind === 'overlap'),
+        `flex-wrap + calc() + negative margin must catch overlap at narrow W, got ${JSON.stringify(rep)}`);
+    document.body.removeChild(c);
+
+    // [C4] grid item calc()/percentage margin resolves against fixed track width (400px), not container width (500px).
+    const g = withChildren({ display: 'grid', gridTemplateColumns: '400px 100px', width: '500px', boxSizing: 'border-box' }, [
+        { width: '350px', marginLeft: 'calc(200px - 30%)' },
+        { width: '50px' },
+    ]);
+    document.body.appendChild(g);
+    const repG = bro.verify.proveLayout(g, { widthRange: [500, 800], checkMedia: false });
+    assert(repG.status === 'COUNTEREXAMPLE' && repG.violations.some((v) => v.kind === 'overflow'),
+        `grid item calc() margin against 400px track must catch 30px overflow, got ${JSON.stringify(repG)}`);
+    document.body.removeChild(g);
+
+    // [C4] grid item % margin inside an fr track must report UNSUPPORTED (never falsely PROVEN).
+    expectUnsupported('grid item % margin in fr track', () =>
+        withChildren({ display: 'grid', gridTemplateColumns: '1fr 1fr', width: '500px', boxSizing: 'border-box' }, [
+            { width: '100px', marginLeft: '10%' },
+            { width: '100px' },
+        ]));
+
+    // [M2] Nested calc() / parenthesized sub-expressions (> 15 chars, guarding against UAF in CalcParser).
+    const nc = withChildren({ display: 'flex', width: '400px', boxSizing: 'border-box' }, [
+        { width: 'calc((2 * 20%) - 10px)', flexShrink: '0' },
+        { width: 'calc(calc(2 * 20%) - 10px)', flexShrink: '0' },
+    ]);
+    document.body.appendChild(nc);
+    const repN = bro.verify.proveLayout(nc, { widthRange: [320, 800], checkMedia: false });
+    assert(repN.status === 'PROVEN', `nested calc() must parse cleanly and prove, got ${JSON.stringify(repN)}`);
+    document.body.removeChild(nc);
+}
+
 assert(proven >= 3 && refuted >= 5, `expected a mix of verdicts: proven=${proven} refuted=${refuted} unsupported=${unsupported}`);
 console.log(`test_verify_layout_differential OK (proven=${proven} refuted=${refuted} unsupported=${unsupported})`);

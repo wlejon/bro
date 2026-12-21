@@ -548,9 +548,10 @@ class DiffTape {
      * (see tests/tensor/test_diff_dynamics_live.js), free flight and frictionless or sliding
      * contacts agree within ~1%, gyroscopic spin ~5%, forces and torques on joints within ~3%
      * (~10% on a swinging ball joint), and starting positions agree closely for slider, weld,
-     * and resting sticking/frictionless/sliding bodies (~0.01% to ~9.5%); swinging ball and
-     * hinge starting positions (and out-of-plane ball velocity) remain wider because `dJ/dq`
-     * is held fixed across a step. Joints with no model here (wheel, motor, parallel, mover,
+     * stacked sticking bodies, and single-body resting/sliding contacts (~0.01% to ~9.5%);
+     * stacked multi-body sliding friction and swinging ball/hinge starting positions (and
+     * out-of-plane ball velocity) remain wider because `dJ/dq`, manifold solve order, and
+     * sliding directions are held fixed across a step. Joints with no model here (wheel, motor, parallel, mover,
      * pogo, motion lock, tire, spring-enabled distance) are left out of the gradient and
      * counted in `unmodeledJoints`.
      *

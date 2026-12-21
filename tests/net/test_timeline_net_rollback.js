@@ -248,6 +248,71 @@ console.log(`  [PASS] Phase 3 (desync auto-resync): desyncCount=${resyncedPoll.s
     captured[captured.length - 1] = bad;
     for (const pkt of captured) recvT.handlePacket(1, pkt);
     assert(recvT.stats().snapshotsRejected >= 1, 'tampered chunked snapshot must be rejected by BLAKE3 check');
+
+    // Adversarial audit regressions [C6], [C7], [M6]:
+    // 4b. Duplicate 1-chunk snapshot delivery must NOT rewind client or re-fire join callback.
+    let valH = 100, valC = 0, joinFires = 0;
+    const tlH = bro.timeline.create();
+    tlH.trackState('v', () => valH, (v) => { valH = v; });
+    const oneChunkPkts = [];
+    const sessH = tlH.createNetRollbackSession((ins) => { valH += 10 + ins[0]; }, {
+        playerCount: 2, localPlayerId: 0, isHost: true, chunkSize: 16384,
+        transport: { send: (pid, b) => oneChunkPkts.push(new Uint8Array(b)) },
+    });
+    sessH.step(1); sessH.step(2);
+    oneChunkPkts.length = 0;
+    sessH.sendSnapshot(42);
+    assert(oneChunkPkts.length === 1, `expected 1-chunk snapshot, got ${oneChunkPkts.length}`);
+    const tlC = bro.timeline.create();
+    tlC.trackState('v', () => valC, (v) => { valC = v; });
+    const sessC = tlC.createNetRollbackSession((ins) => { valC += 10 + ins[0]; }, {
+        playerCount: 2, localPlayerId: 1, isHost: false,
+        transport: { send: () => {} },
+        onJoinComplete: () => { ++joinFires; },
+    });
+    sessC.handlePacket(1, oneChunkPkts[0]);
+    assert(sessC.stats().currentFrame === 2 && joinFires === 1, 'initial 1-chunk join failed');
+    sessC.step(3); sessC.step(4);
+    const frameBeforeDup = sessC.stats().currentFrame;
+    const valBeforeDup = valC;
+    sessC.handlePacket(1, oneChunkPkts[0]); // duplicate UDP retransmission!
+    assert(sessC.stats().currentFrame === frameBeforeDup && valC === valBeforeDup && joinFires === 1,
+        `duplicate 1-chunk snapshot rewound client: frame ${sessC.stats().currentFrame} val ${valC} joins ${joinFires}`);
+
+    // 4c. [C7] uint32 baseFrame + i wraparound in kPktInputBundle must not inject frame 1.
+    const wrapBuf = new Uint8Array(52);
+    const dv = new DataView(wrapBuf.buffer);
+    wrapBuf.set([0x42, 0x54, 0x52, 0x31], 0); // 'BTR1'
+    wrapBuf[4] = 2; // kPktInputBundle
+    wrapBuf[5] = 0; // player 0
+    dv.setUint32(6, 0xFFFFFFFE, true); // baseFrame
+    dv.setUint16(10, 4, true); // count=4 -> 0xFFFFFFFE+3 wraps to 1!
+    dv.setUint32(12, 0, true); // hashFrame
+    dv.setUint32(16, 0, true); // hashLen
+    dv.setUint32(20, 0, true); // pingSeq
+    dv.setUint32(24, 0, true); // pingSentMs
+    dv.setUint32(28, 0, true); // ackSeq
+    dv.setUint32(32, 0, true); // ackSentMs
+    for (let k = 0; k < 4; ++k) dv.setInt32(36 + k * 4, 9999, true);
+    const rbBefore = sessC.stats().rollbackCount;
+    sessC.handlePacket(1, wrapBuf);
+    assert(sessC.stats().rollbackCount === rbBefore && valC === valBeforeDup,
+        'baseFrame wraparound packet mutated session!');
+
+    // 4d. [M6] removePeer cleans up active outbound transfers & close() guards step().
+    sessH.addPeer(77, 1);
+    sessH.sendSnapshot(77);
+    const outBeforeRem = sessH.poll().activeOutboundTransfers;
+    assert(outBeforeRem >= 2, `expected >= 2 active outbound transfers (peers 42 and 77), got ${outBeforeRem}`);
+    sessH.removePeer(77);
+    assert(sessH.poll().activeOutboundTransfers === outBeforeRem - 1, 'removePeer must drop outbound transfers for peer 77');
+    sessH.removePeer(42);
+    assert(sessH.poll().activeOutboundTransfers === 0, 'removePeer must drop outbound transfers for peer 42');
+    sessC.close();
+    let threwAfterClose = false;
+    try { sessC.step(0); } catch (_) { threwAfterClose = true; }
+    assert(threwAfterClose, 'step() after close() must throw');
+    sessH.close();
     assert(recvT.stats().snapshotsCompleted === 0, 'tampered snapshot must not complete');
     assert(recvT.rollback.frameHash(0) === hashBefore && recvT.stats().currentFrame === 0,
            'tampered snapshot must leave receiver timeline untouched');

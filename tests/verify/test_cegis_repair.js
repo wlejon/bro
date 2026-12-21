@@ -287,6 +287,21 @@
         }
     }
     col.remove();
+
+    // [M2] content-box CEGIS repair must subtract pbX when writing CSS width (no over-shrinking).
+    const cbCol = document.createElement('div');
+    cbCol.style.cssText = 'display:flex; flex-direction:column; width:400px; box-sizing:border-box;';
+    const cbItem = document.createElement('div');
+    cbItem.style.cssText = 'width:360px; padding:0 30px; height:24px; box-sizing:content-box;';
+    cbCol.appendChild(cbItem);
+    document.body.appendChild(cbCol);
+    const repCb = bro.verify.repairLayout(cbCol, { widthRange: [320, 800], checkMedia: false, mode: 'cegis' });
+    assert(repCb.proven === true && repCb.status === 'PROVEN', `content-box CEGIS failed: ${JSON.stringify(repCb)}`);
+    cbCol.style.width = '320px';
+    flush();
+    const cbW = cbItem.getBoundingClientRect().width;
+    assert(cbW <= 320.5 && cbW >= 295, `content-box item border-box width should be ~319px (not over-shrunk), got ${cbW}`);
+    cbCol.remove();
 }
 
 console.log('PASS test_cegis_repair: kernel(div-zero, sqrt, outputBounds, coupled, dry/infeas) + DOM(flex+grid+column live-verified, unsupported non-mutating) all PASS');

@@ -120,6 +120,7 @@ struct CompiledTapePlan {
     std::vector<void*> expectedWorkValPtrs;
     std::vector<void*> expectedWorkGradPtrs;
     std::vector<std::vector<void*>> expectedFusedGradPtrs;
+    std::vector<std::vector<void*>> expectedStepScratchPtrs;
     size_t bufferReallocs = 0;
 
     // Optimizer config

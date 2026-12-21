@@ -69,6 +69,7 @@ void attachToNet(const std::shared_ptr<NetRollbackState>& st) {
         if (!s || s->closed || a.empty() || !ev::isNumber(a[0])) return ev::undefined();
         const uint32_t pid = static_cast<uint32_t>(std::max(0.0, ev::toDouble(a[0])));
         s->peers.erase(pid);
+        dropPeerTransfers(*s, pid);
         return ev::undefined();
     }, 2));
 
@@ -102,6 +103,7 @@ void attachToNet(const std::shared_ptr<NetRollbackState>& st) {
 Value js_netRbStep(Value self, std::span<const Value> a) {
     auto st = unwrapNetRb(self, "TimelineNetRollbackSession.step");
     if (!st) return ev::undefined();
+    if (st->closed) return ev::throwError("TimelineNetRollbackSession.step: session is closed");
     const int32_t localIn = (!a.empty() && ev::isNumber(a[0])) ? static_cast<int32_t>(ev::toDouble(a[0])) : 0;
 
     pollRetransmits(*st);
@@ -160,6 +162,7 @@ Value js_netRbStep(Value self, std::span<const Value> a) {
 Value js_netRbHandlePacket(Value self, std::span<const Value> a) {
     auto st = unwrapNetRb(self, "TimelineNetRollbackSession.handlePacket");
     if (!st) return ev::undefined();
+    if (st->closed) return ev::fromBool(false);
     if (a.size() < 2 || !ev::isNumber(a[0])) {
         return ev::throwTypeError("handlePacket(peerId, data): peerId and ArrayBuffer/TypedArray required");
     }
@@ -172,7 +175,7 @@ Value js_netRbHandlePacket(Value self, std::span<const Value> a) {
 Value js_netRbPoll(Value self, std::span<const Value>) {
     auto st = unwrapNetRb(self, "TimelineNetRollbackSession.poll");
     if (!st) return ev::undefined();
-    const uint32_t resent = pollRetransmits(*st);
+    const uint32_t resent = st->closed ? 0u : pollRetransmits(*st);
     ObjectBuilder out;
     out.set("retransmittedChunks", ev::fromDouble(static_cast<double>(resent)));
     out.set("activeOutboundTransfers", ev::fromDouble(static_cast<double>(st->outboundTransfers.size())));
@@ -183,6 +186,7 @@ Value js_netRbPoll(Value self, std::span<const Value>) {
 Value js_netRbAddPeer(Value self, std::span<const Value> a) {
     auto st = unwrapNetRb(self, "TimelineNetRollbackSession.addPeer");
     if (!st) return ev::undefined();
+    if (st->closed) return ev::throwError("TimelineNetRollbackSession.addPeer: session is closed");
     if (a.empty() || !ev::isNumber(a[0])) return ev::throwTypeError("addPeer(peerId, playerId?)");
     const uint32_t pid = static_cast<uint32_t>(std::max(0.0, ev::toDouble(a[0])));
     auto& p = st->peers[pid];
@@ -196,13 +200,16 @@ Value js_netRbRemovePeer(Value self, std::span<const Value> a) {
     auto st = unwrapNetRb(self, "TimelineNetRollbackSession.removePeer");
     if (!st) return ev::undefined();
     if (a.empty() || !ev::isNumber(a[0])) return ev::throwTypeError("removePeer(peerId)");
-    st->peers.erase(static_cast<uint32_t>(std::max(0.0, ev::toDouble(a[0]))));
+    const uint32_t pid = static_cast<uint32_t>(std::max(0.0, ev::toDouble(a[0])));
+    st->peers.erase(pid);
+    dropPeerTransfers(*st, pid);
     return ev::undefined();
 }
 
 Value js_netRbRequestJoin(Value self, std::span<const Value> a) {
     auto st = unwrapNetRb(self, "TimelineNetRollbackSession.requestJoin");
     if (!st) return ev::undefined();
+    if (st->closed) return ev::throwError("TimelineNetRollbackSession.requestJoin: session is closed");
     uint32_t peerId = 0;
     if (!a.empty() && ev::isNumber(a[0])) {
         peerId = static_cast<uint32_t>(std::max(0.0, ev::toDouble(a[0])));
@@ -220,6 +227,7 @@ Value js_netRbRequestJoin(Value self, std::span<const Value> a) {
 Value js_netRbRequestResync(Value self, std::span<const Value> a) {
     auto st = unwrapNetRb(self, "TimelineNetRollbackSession.requestResync");
     if (!st) return ev::undefined();
+    if (st->closed) return ev::throwError("TimelineNetRollbackSession.requestResync: session is closed");
     st->resyncPending = true;
     st->lastResyncReqMs = nowMs();
     return js_netRbRequestJoin(self, a);
@@ -228,15 +236,21 @@ Value js_netRbRequestResync(Value self, std::span<const Value> a) {
 Value js_netRbSendSnapshot(Value self, std::span<const Value> a) {
     auto st = unwrapNetRb(self, "TimelineNetRollbackSession.sendSnapshot");
     if (!st) return ev::undefined();
+    if (st->closed) return ev::throwError("TimelineNetRollbackSession.sendSnapshot: session is closed");
     if (a.empty() || !ev::isNumber(a[0])) return ev::throwTypeError("sendSnapshot(peerId, knownHashes?)");
     const uint32_t pid = static_cast<uint32_t>(std::max(0.0, ev::toDouble(a[0])));
     std::vector<std::string> known;
-    if (a.size() >= 2 && ev::isArray(a[1])) {
-        ev::Persistent arr(a[1]);
-        const uint32_t n = jsArrayLen(arr.get());
-        for (uint32_t i = 0; i < n; ++i) {
-            Value el = ev::getElement(arr.get(), i);
-            if (ev::isString(el)) known.push_back(ev::toUtf8(el));
+    if (a.size() >= 2) {
+        Value khVal = ev::undefined();
+        if (ev::isArray(a[1])) khVal = a[1];
+        else if (ev::isObject(a[1])) khVal = ev::getProperty(a[1], "knownHashes");
+        if (ev::isArray(khVal)) {
+            ev::Persistent arr(khVal);
+            const uint32_t n = jsArrayLen(arr.get());
+            for (uint32_t i = 0; i < n; ++i) {
+                Value el = ev::getElement(arr.get(), i);
+                if (ev::isString(el)) known.push_back(ev::toUtf8(el));
+            }
         }
     }
     return ev::fromDouble(static_cast<double>(startSnapshotTransfer(*st, pid, known)));

@@ -102,7 +102,7 @@ bool hasPercent(const dom::Element* el, std::initializer_list<const char*> props
 // Rejects non-linear terms (% * %, / %), unknown units (vw, vh, em, rem), or functions.
 class CalcParser {
 public:
-    CalcParser(const std::string& src, Lin avail) : s_(src), avail_(avail) {}
+    CalcParser(std::string src, Lin avail) : s_(std::move(src)), avail_(avail) {}
 
     bool parse(Lin& out, bool& usedPercent) {
         if (!parseExpr(out, usedPercent)) return false;
@@ -111,7 +111,7 @@ public:
     }
 
 private:
-    const std::string& s_;
+    std::string s_;
     Lin avail_;
     size_t pos_ = 0;
 
@@ -671,6 +671,7 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
     const Lin avail = cm.avail();
 
     std::vector<std::pair<int, FlexItemModel>> ordered;
+    size_t gridItemIdx = 0;
     for (dom::Node* ch : root->childNodes()) {
         if (ch->nodeType() == dom::NodeType::Text) {
             for (char c : static_cast<const dom::TextNode*>(ch)->data()) {
@@ -695,17 +696,30 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
         it.selector = buildVerifySelector(cel);
         const auto& cb = cel->layoutBox();
         const double curW = rb.contentRect.width + cm.inset;
-        if (!parseItemMargin(cel, "margin-left", avail, it.mLeftLin, cm.hasPercent)) {
+        // In CSS Grid, percentage widths/margins/paddings on a grid item resolve
+        // against its grid track (column) width, NOT the grid container width.
+        Lin itemAvail = avail;
+        bool gridFixedTrack = false;
+        if (cm.display == "grid" && !cm.colTracks.empty()) {
+            const size_t col = gridItemIdx % cm.colTracks.size();
+            if (!cm.colTracks[col].isFr) {
+                itemAvail = constLin(cm.colTracks[col].value);
+                gridFixedTrack = true;
+            }
+        }
+        ++gridItemIdx;
+        bool itemUsedPct = false;
+        if (!parseItemMargin(cel, "margin-left", itemAvail, it.mLeftLin, itemUsedPct)) {
             unsupported("margin-left: " + compStyle(cel, "margin-left") + " on " + it.selector);
         }
-        if (!parseItemMargin(cel, "margin-right", avail, it.mRightLin, cm.hasPercent)) {
+        if (!parseItemMargin(cel, "margin-right", itemAvail, it.mRightLin, itemUsedPct)) {
             unsupported("margin-right: " + compStyle(cel, "margin-right") + " on " + it.selector);
         }
         Lin pLeftLin, pRightLin;
-        if (!parseItemPadding(cel, "padding-left", cb.padding.left, avail, pLeftLin, cm.hasPercent)) {
+        if (!parseItemPadding(cel, "padding-left", cb.padding.left, itemAvail, pLeftLin, itemUsedPct)) {
             unsupported("padding-left: " + compStyle(cel, "padding-left") + " on " + it.selector);
         }
-        if (!parseItemPadding(cel, "padding-right", cb.padding.right, avail, pRightLin, cm.hasPercent)) {
+        if (!parseItemPadding(cel, "padding-right", cb.padding.right, itemAvail, pRightLin, itemUsedPct)) {
             unsupported("padding-right: " + compStyle(cel, "padding-right") + " on " + it.selector);
         }
         it.pbXLin = pLeftLin + pRightLin + constLin(cb.border.left + cb.border.right);
@@ -733,8 +747,8 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
         const bool borderBox = compStyle(cel, "box-sizing") == "border-box";
         auto value = [&](const char* prop, const char* autoWord, Lin& out) -> LenKind {
             const std::string raw = compStyle(cel, prop);
-            const LenKind k = parseWidthValue(raw, autoWord, borderBox, it.pbXLin, avail, it.minContent,
-                                              it.maxContent, out, cm.hasPercent);
+            const LenKind k = parseWidthValue(raw, autoWord, borderBox, it.pbXLin, itemAvail, it.minContent,
+                                              it.maxContent, out, itemUsedPct);
             if (k == LenKind::Unsupported) unsupported(std::string(prop) + ": " + raw + " on " + it.selector);
             return k;
         };
@@ -761,6 +775,13 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
             const bool autoMargin = compStyle(cel, "margin-left") == "auto" || compStyle(cel, "margin-right") == "auto";
             it.stretch = (as.empty() || as == "normal" || as == "stretch" || as == "legacy") && !autoMargin;
         }
+        if (itemUsedPct) {
+            if (cm.display == "grid" && !gridFixedTrack) {
+                unsupported("percentage width/margin/padding on grid item in fr track (" + it.selector + ")");
+            } else if (cm.display != "grid") {
+                cm.hasPercent = true;
+            }
+        }
 
         measureElementWordBounds(cel, cfg, it);
         if (it.hasWordMetrics) {
@@ -782,7 +803,7 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
     for (auto& [o, it] : ordered) cm.items.push_back(std::move(it));
     if (cm.items.size() > 64) unsupported("more than 64 items");
 
-    // The model at the container's current width must give the widths the engine laid out:
+    // The model at the container's current width must give the widths and margins the engine laid out:
     // anything it misreads (placement or sizes computed style does not show) shows here.
     if (cm.unsupported.empty() && !cm.items.empty()) {
         const double W0 = rb.contentRect.width + cm.inset;
@@ -795,6 +816,19 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
                 char buf[160];
                 std::snprintf(buf, sizeof(buf), " is %.1fpx wide at the current width %.1fpx, and the model gives %.1fpx",
                               live, W0, w[i]);
+                unsupported(cm.items[i].selector + buf);
+                break;
+            }
+            const bool autoML = compStyle(cm.items[i].el, "margin-left") == "auto";
+            const bool autoMR = compStyle(cm.items[i].el, "margin-right") == "auto";
+            const double modML = cm.items[i].mLeftLin.at(W0, 1.0);
+            const double modMR = cm.items[i].mRightLin.at(W0, 1.0);
+            if ((!autoML && std::abs(cb.margin.left - modML) > 1.0) ||
+                (!autoMR && std::abs(cb.margin.right - modMR) > 1.0)) {
+                char buf[180];
+                std::snprintf(buf, sizeof(buf),
+                              " has live horizontal margins (%.1f, %.1f) at width %.1fpx, and the model gives (%.1f, %.1f)",
+                              cb.margin.left, cb.margin.right, W0, modML, modMR);
                 unsupported(cm.items[i].selector + buf);
                 break;
             }

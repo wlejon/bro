@@ -492,11 +492,11 @@ void applyOptimizer(CompiledTapePlan& plan) {
         }
     }
     if (anyKnobGrads) {
-        brotensor::sync(tape.lastDevice);
         for (auto& s : plan.steps) {
             if (!s.kernelData || !s.kernelData->hasKnobGradsThisStep) continue;
             auto& kd = *s.kernelData;
             if (kd.knobGroupIndex < 0 || kd.knobGroupIndex >= static_cast<int>(tape.knobGroups.size())) continue;
+            brotensor::sync(kd.dKnobsBuf.device);
             kd.dKnobsBuf.copy_to_host_raw(kd.hostKnobsScratch.data(), kd.hostKnobsScratch.size() * sizeof(float));
             KnobGroup& kg = tape.knobGroups[static_cast<size_t>(kd.knobGroupIndex)];
             uint32_t cursor = 0;
@@ -559,6 +559,32 @@ void trackBufferStability(CompiledTapePlan& plan) {
                 ++plan.bufferReallocs;
                 exp[j] = fg[j].data;
             }
+        }
+    }
+    for (size_t si = 0; si < plan.steps.size() && si < plan.expectedStepScratchPtrs.size(); ++si) {
+        const auto& ps = plan.steps[si];
+        auto& exp = plan.expectedStepScratchPtrs[si];
+        size_t idx = 0;
+        auto checkPtr = [&](void* cur) {
+            if (idx < exp.size()) {
+                if (exp[idx] != nullptr && cur != exp[idx]) {
+                    ++plan.bufferReallocs;
+                    exp[idx] = cur;
+                }
+                ++idx;
+            }
+        };
+        checkPtr(ps.scratch0.data);
+        checkPtr(ps.scratch1.data);
+        checkPtr(ps.scratch2.data);
+        checkPtr(ps.scratch3.data);
+        for (const auto& ex : ps.extraScratch) checkPtr(ex.data);
+        if (ps.kernelData) {
+            const auto& kd = *ps.kernelData;
+            checkPtr(kd.lossSumBuf.data);
+            checkPtr(kd.dKnobsBuf.data);
+            for (const auto& db : kd.dStoreBufs) checkPtr(db.data);
+            for (const auto& zc : kd.zeroCotangents) checkPtr(zc.data);
         }
     }
 }

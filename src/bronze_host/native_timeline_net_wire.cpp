@@ -196,6 +196,10 @@ bool applyReassembledSnapshot(NetRollbackState& st, const std::vector<uint8_t>& 
     std::string initHash;
     uint32_t nFrames = 0;
     if (!r.u32(curFrame) || !r.u16(pc) || !r.str32(initHash) || !r.u32(nFrames)) return false;
+    if (pc == 0 || pc > 16 || nFrames > 4096) return false;
+    const uint64_t minFrameBytes = 8ULL + 5ULL * static_cast<uint64_t>(pc);
+    const uint64_t needed = static_cast<uint64_t>(nFrames) * minFrameBytes;
+    if (needed > payload.size() || !r.avail(static_cast<size_t>(needed))) return false;
 
     ev::Persistent framesArr(ev::makeArray(nFrames));
     for (uint32_t i = 0; i < nFrames; ++i) {
@@ -359,6 +363,7 @@ uint32_t startSnapshotTransfer(NetRollbackState& st, uint32_t peerId,
 
     const size_t csz = std::max<size_t>(256, st.chunkSize);
     const size_t nChunks = std::max<size_t>(1, (payload.size() + csz - 1) / csz);
+    if (nChunks > 65535u) return 0;
     tr.chunks.resize(nChunks);
     tr.acked.assign(nChunks, 0);
     tr.lastSentMs.assign(nChunks, 0);
@@ -375,6 +380,17 @@ uint32_t startSnapshotTransfer(NetRollbackState& st, uint32_t peerId,
     return tid;
 }
 
+void dropPeerTransfers(NetRollbackState& st, uint32_t peerId) {
+    for (auto it = st.outboundTransfers.begin(); it != st.outboundTransfers.end(); ) {
+        if (it->second.peerId == peerId) it = st.outboundTransfers.erase(it);
+        else ++it;
+    }
+    for (auto it = st.inboundTransfers.begin(); it != st.inboundTransfers.end(); ) {
+        if (it->second.peerId == peerId) it = st.inboundTransfers.erase(it);
+        else ++it;
+    }
+}
+
 uint32_t pollRetransmits(NetRollbackState& st) {
     pollTransportStats(st);
     const uint64_t now = nowMs();
@@ -382,13 +398,18 @@ uint32_t pollRetransmits(NetRollbackState& st) {
     std::vector<uint32_t> doneIds;
     for (auto& [tid, tr] : st.outboundTransfers) {
         bool allAcked = std::all_of(tr.acked.begin(), tr.acked.end(), [](uint8_t a) { return a != 0; });
-        if (allAcked || (st.reliableChunks && tr.nextToSend >= tr.chunks.size() && now - tr.createdMs > 10000)) {
+        if (allAcked || now - tr.createdMs > 30000 ||
+            (st.reliableChunks && tr.nextToSend >= tr.chunks.size() && now - tr.createdMs > 10000)) {
             doneIds.push_back(tid);
             continue;
         }
         resent += pumpOutboundTransfer(st, tr, now, true);
     }
     for (uint32_t id : doneIds) st.outboundTransfers.erase(id);
+    for (auto it = st.inboundTransfers.begin(); it != st.inboundTransfers.end(); ) {
+        if (now - it->second.createdMs > 15000) it = st.inboundTransfers.erase(it);
+        else ++it;
+    }
     return resent;
 }
 
@@ -503,8 +524,10 @@ bool processIncomingPacket(NetRollbackState& st, uint32_t peerId, const std::vec
         for (uint16_t i = 0; i < count; ++i) {
             uint32_t rawIn = 0;
             r.u32(rawIn);
-            const uint32_t f = baseFrame + i;
-            if (f == 0 || f < minWindow) continue;
+            const uint64_t f64 = static_cast<uint64_t>(baseFrame) + static_cast<uint64_t>(i);
+            if (f64 == 0 || f64 > 0xFFFFFFFFULL) continue;
+            const uint32_t f = static_cast<uint32_t>(f64);
+            if (f < minWindow) continue;
             const bool attachHash = (!peerHash.empty() && f == hashFrame);
             if (applied.count(f) && !attachHash) continue;
             applied.insert(f);
@@ -559,7 +582,7 @@ bool processIncomingPacket(NetRollbackState& st, uint32_t peerId, const std::vec
             !r.str32(expectedHash) || !r.u16(cLen) || !r.avail(cLen)) {
             return true;
         }
-        if (cCnt == 0 || cIdx >= cCnt || totalBytes > 64u * 1024u * 1024u) {
+        if (cCnt == 0 || cIdx >= cCnt || cCnt > 16384u || totalBytes > 64u * 1024u * 1024u) {
             st.snapshotsRejected += 1;
             return true;
         }
@@ -574,19 +597,39 @@ bool processIncomingPacket(NetRollbackState& st, uint32_t peerId, const std::vec
             sendPacket(st, peerId, ack.buf, false, st.inputChannel, true);
         }
 
-        auto& in = st.inboundTransfers[tid];
-        if (in.chunkCount == 0) {
-            in.transferId = tid;
-            in.peerId = peerId;
-            in.totalBytes = totalBytes;
-            in.chunkCount = cCnt;
-            in.expectedBlake3 = expectedHash;
-            in.chunks.resize(cCnt);
-            in.present.assign(cCnt, 0);
+        const uint64_t tKey = makeTransferKey(peerId, tid);
+        if (st.completedInboundTransfers.count(tKey)) {
+            // Duplicate / late UDP retransmission of an already-applied snapshot:
+            // ACKed above so the sender stops retrying, but never re-apply or leak.
+            return true;
         }
-        if (in.chunkCount != cCnt || in.expectedBlake3 != expectedHash) {
+
+        const uint64_t now = nowMs();
+        auto itIn = st.inboundTransfers.find(tKey);
+        if (itIn == st.inboundTransfers.end()) {
+            for (auto ei = st.inboundTransfers.begin(); ei != st.inboundTransfers.end(); ) {
+                if (now - ei->second.createdMs > 15000) ei = st.inboundTransfers.erase(ei);
+                else ++ei;
+            }
+            if (st.inboundTransfers.size() >= 16) {
+                st.snapshotsRejected += 1;
+                return true;
+            }
+            auto& created = st.inboundTransfers[tKey];
+            created.transferId = tid;
+            created.peerId = peerId;
+            created.totalBytes = totalBytes;
+            created.chunkCount = cCnt;
+            created.createdMs = now;
+            created.expectedBlake3 = expectedHash;
+            created.chunks.resize(cCnt);
+            created.present.assign(cCnt, 0);
+            itIn = st.inboundTransfers.find(tKey);
+        }
+        auto& in = itIn->second;
+        if (in.chunkCount != cCnt || in.totalBytes != totalBytes || in.expectedBlake3 != expectedHash) {
             st.snapshotsRejected += 1;
-            st.inboundTransfers.erase(tid);
+            st.inboundTransfers.erase(itIn);
             return true;
         }
         if (!in.present[cIdx]) {
@@ -602,12 +645,18 @@ bool processIncomingPacket(NetRollbackState& st, uint32_t peerId, const std::vec
             for (const auto& ch : in.chunks) full.insert(full.end(), ch.begin(), ch.end());
             const bool hashOk = (full.size() == in.totalBytes &&
                                  blake3Hex(full.data(), full.size()) == in.expectedBlake3);
-            st.inboundTransfers.erase(tid);
+            st.inboundTransfers.erase(itIn);
             uint32_t joinedFrame = 0;
             std::string joinedHead;
             if (!hashOk || !applyReassembledSnapshot(st, full, joinedFrame, joinedHead)) {
                 st.snapshotsRejected += 1;
                 return true;
+            }
+            st.completedInboundTransfers.insert(tKey);
+            st.completedInboundOrder.push_back(tKey);
+            while (st.completedInboundOrder.size() > 256) {
+                st.completedInboundTransfers.erase(st.completedInboundOrder.front());
+                st.completedInboundOrder.erase(st.completedInboundOrder.begin());
             }
             st.snapshotsCompleted += 1;
             const bool wasResync = st.resyncPending;

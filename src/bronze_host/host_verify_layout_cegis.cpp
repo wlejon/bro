@@ -235,29 +235,37 @@ bool repairContainerCegis(dom::Element* container,
     } else if (base.display == "flex" && base.isColumn) {
         for (int i = 0; i < N; ++i) {
             const auto& it = base.items[i];
+            const bool borderBox = compStyle(it.el, "box-sizing") == "border-box";
+            const double minBox = borderBox ? 0.0 : it.pbX;
             if (!it.widthAuto && std::abs(it.widthSpec.w) < 1e-9) {
                 const double curW = it.widthSpec.c;
+                const double lo = std::max({1.0, cfg.minItemWidth, minBox});
                 ps.push_back({ParamKind::ItemWidth, i, false, curW, curW,
-                              std::max(1.0, cfg.minItemWidth), std::max(curW * 1.5, 40.0), std::max(40.0, curW)});
+                              lo, std::max({curW * 1.5, 40.0, lo}), std::max(40.0, curW)});
             }
             const double floorNow = loAt(it, false, cfg.widthMin, cfg.fontScaleMax);
             if (!it.minAuto || floorNow > 0.0) {
                 const double initMin = it.minAuto ? floorNow : it.minW;
+                const double lo = std::max({0.0, cfg.minItemWidth, minBox});
                 ps.push_back({ParamKind::ItemMinW, i, false, initMin, initMin,
-                              std::max(0.0, cfg.minItemWidth), std::max(initMin, cfg.minItemWidth), std::max(40.0, initMin)});
+                              lo, std::max({initMin, cfg.minItemWidth, lo}), std::max(40.0, initMin)});
             }
         }
     } else if (base.display == "flex" && !base.isColumn) {
         for (int i = 0; i < N; ++i) {
             const auto& it = base.items[i];
+            const bool borderBox = compStyle(it.el, "box-sizing") == "border-box";
+            const double minBox = borderBox ? 0.0 : it.pbX;
             const double curBasis = it.basis;
             if (it.base.w == 0.0 && curBasis > 0.0) {
-                ps.push_back({ParamKind::FlexBasis, i, false, curBasis, curBasis, std::max(1.0, cfg.minItemWidth), std::max(curBasis * 1.5, 40.0), std::max(40.0, curBasis)});
+                const double lo = std::max({1.0, cfg.minItemWidth, minBox});
+                ps.push_back({ParamKind::FlexBasis, i, false, curBasis, curBasis, lo, std::max({curBasis * 1.5, 40.0, lo}), std::max(40.0, curBasis)});
             }
             const double floorNow = loAt(it, true, cfg.widthMin, cfg.fontScaleMax);
             if (!it.minAuto || floorNow > 0.0) {
                 const double initMin = it.minAuto ? floorNow : it.minW;
-                ps.push_back({ParamKind::ItemMinW, i, false, initMin, initMin, std::max(0.0, cfg.minItemWidth), std::max(initMin, cfg.minItemWidth), std::max(40.0, initMin)});
+                const double lo = std::max({0.0, cfg.minItemWidth, minBox});
+                ps.push_back({ParamKind::ItemMinW, i, false, initMin, initMin, lo, std::max({initMin, cfg.minItemWidth, lo}), std::max(40.0, initMin)});
             }
             if (it.shrink < 1.0) {
                 ps.push_back({ParamKind::ItemShrink, i, false, it.shrink, it.shrink, 0.0, 2.0, 1.0});
@@ -282,10 +290,26 @@ bool repairContainerCegis(dom::Element* container,
         return L;
     };
 
-    for (int step = 1; step <= 140; ++step) {
+    bool hasBestFeas = false;
+    double bestFeasObj = std::numeric_limits<double>::infinity();
+    std::vector<LayoutParam> bestFeasPs;
+
+    for (int step = 1; step <= 200; ++step) {
         const ContainerModel cmNow = applyParamsToModel(base, ps);
         const double violNow = evalWitnessLoss(cmNow, cfg, witnesses);
-        if (violNow < 1e-6 && step >= 8) break;
+        if (violNow < 1e-6) {
+            double objNow = 0.0;
+            for (const auto& p : ps) {
+                const double d = (p.val - p.init) / p.scale;
+                objNow += fid * d * d;
+            }
+            if (!hasBestFeas || objNow < bestFeasObj) {
+                hasBestFeas = true;
+                bestFeasObj = objNow;
+                bestFeasPs = ps;
+            }
+            if (step >= 24) break;
+        }
 
         std::vector<double> grad(P, 0.0);
         for (size_t j = 0; j < P; ++j) {
@@ -309,11 +333,12 @@ bool repairContainerCegis(dom::Element* container,
         for (size_t j = 0; j < P; ++j) {
             m[j] = beta1 * m[j] + (1.0 - beta1) * grad[j];
             v[j] = beta2 * v[j] + (1.0 - beta2) * grad[j] * grad[j];
-            const double lr = (ps[j].kind == ParamKind::ItemShrink || ps[j].isFr) ? 0.08 : (0.12 * ps[j].scale);
+            const double lr = (ps[j].kind == ParamKind::ItemShrink || ps[j].isFr) ? 0.06 : (0.04 * ps[j].scale);
             const double stepDelta = lr * (m[j] / bc1) / (std::sqrt(v[j] / bc2) + adamEps);
             ps[j].val = std::clamp(ps[j].val - stepDelta, ps[j].lo, ps[j].hi);
         }
     }
+    if (hasBestFeas) ps = std::move(bestFeasPs);
 
     // Commit only changed properties back to the live DOM
     bool changed = false;
@@ -344,19 +369,28 @@ bool repairContainerCegis(dom::Element* container,
                 break;
             case ParamKind::FlexBasis:
                 if (p.index >= 0 && p.index < N) {
-                    applyInlineEdit(base.items[p.index].el, "flex-basis", fmtPx(p.val), edits);
+                    const auto& it = base.items[p.index];
+                    const bool borderBox = compStyle(it.el, "box-sizing") == "border-box";
+                    const double cssVal = borderBox ? p.val : std::max(0.0, p.val - it.pbX);
+                    applyInlineEdit(it.el, "flex-basis", fmtPx(cssVal), edits);
                     changed = true;
                 }
                 break;
             case ParamKind::ItemWidth:
                 if (p.index >= 0 && p.index < N) {
-                    applyInlineEdit(base.items[p.index].el, "width", fmtPx(p.val), edits);
+                    const auto& it = base.items[p.index];
+                    const bool borderBox = compStyle(it.el, "box-sizing") == "border-box";
+                    const double cssVal = borderBox ? p.val : std::max(0.0, p.val - it.pbX);
+                    applyInlineEdit(it.el, "width", fmtPx(cssVal), edits);
                     changed = true;
                 }
                 break;
             case ParamKind::ItemMinW:
                 if (p.index >= 0 && p.index < N) {
-                    applyInlineEdit(base.items[p.index].el, "min-width", fmtPx(p.val), edits);
+                    const auto& it = base.items[p.index];
+                    const bool borderBox = compStyle(it.el, "box-sizing") == "border-box";
+                    const double cssVal = borderBox ? p.val : std::max(0.0, p.val - it.pbX);
+                    applyInlineEdit(it.el, "min-width", fmtPx(cssVal), edits);
                     changed = true;
                 }
                 break;

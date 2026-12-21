@@ -17,6 +17,7 @@
 #include "util/json_out.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <sstream>
 #include <string>
@@ -54,14 +55,30 @@ void evalJsonCommand(engine::Engine& engine, const engine::ControlCallPtr& call,
     call->ok(ev::toUtf8(res.value));
 }
 
-std::string buildLayoutOptsJs(const engine::ControlCallPtr& call, bool includeRepair) {
-    const double wMin = call->number("min-width", 320.0);
-    const double wMax = call->number("max-width", 1440.0);
-    const double fMin = call->number("min-font-scale", 1.0);
-    const double fMax = call->number("max-font-scale", 1.0);
-    const double minItem = call->number("min-item-width", 0.0);
-    const double minWcag = call->number("min-wcag", 0.0);
-    const double minApca = call->number("min-apca", 0.0);
+bool readFiniteOpt(const engine::ControlCallPtr& call, const char* key, double fallback,
+                   double& out, std::string& err) {
+    const double v = call->number(key, fallback);
+    if (!std::isfinite(v)) {
+        err = std::string("invalid non-finite value for --") + key;
+        return false;
+    }
+    out = v;
+    return true;
+}
+
+bool buildLayoutOptsJs(const engine::ControlCallPtr& call, bool includeRepair,
+                       bool readMinApcaFlag, std::string& out, std::string& err) {
+    double wMin = 320.0, wMax = 1440.0, fMin = 1.0, fMax = 1.0;
+    double minItem = 0.0, minWcag = 0.0, minApca = 0.0;
+    if (!readFiniteOpt(call, "min-width", 320.0, wMin, err) ||
+        !readFiniteOpt(call, "max-width", 1440.0, wMax, err) ||
+        !readFiniteOpt(call, "min-font-scale", 1.0, fMin, err) ||
+        !readFiniteOpt(call, "max-font-scale", 1.0, fMax, err) ||
+        !readFiniteOpt(call, "min-item-width", 0.0, minItem, err) ||
+        !readFiniteOpt(call, "min-wcag", 0.0, minWcag, err) ||
+        !readFiniteOpt(call, readMinApcaFlag ? "min-apca" : "layout-min-apca", 0.0, minApca, err)) {
+        return false;
+    }
     const bool checkMedia = !call->flag("no-media");
     const bool recursive = !call->flag("no-recursive");
 
@@ -75,14 +92,19 @@ std::string buildLayoutOptsJs(const engine::ControlCallPtr& call, bool includeRe
         << ", recursive: " << (recursive ? "true" : "false");
     if (includeRepair) {
         std::string mode = call->option("mode", call->flag("cegis") ? "cegis" : "heuristic");
-        const double fidelity = call->number("fidelity", 0.05);
-        const int maxIters = std::clamp(static_cast<int>(call->number("max-iters", 6.0)), 1, 16);
+        double fidelity = 0.05, maxItersD = 6.0;
+        if (!readFiniteOpt(call, "fidelity", 0.05, fidelity, err) ||
+            !readFiniteOpt(call, "max-iters", 6.0, maxItersD, err)) {
+            return false;
+        }
+        const int maxIters = std::clamp(static_cast<int>(maxItersD), 1, 16);
         oss << ", mode: " << jsQuote(mode)
             << ", fidelityWeight: " << fmtNum(fidelity)
             << ", maxIters: " << maxIters;
     }
     oss << " }";
-    return oss.str();
+    out = oss.str();
+    return true;
 }
 
 constexpr const char* kEnsureTimelinePrelude = R"JS(
@@ -100,7 +122,8 @@ constexpr const char* kEnsureTimelinePrelude = R"JS(
 
 void cmdProveLayout(engine::Engine& engine, const engine::ControlCallPtr& call) {
     const std::string sel = call->arg(0, "body");
-    const std::string opts = buildLayoutOptsJs(call, false);
+    std::string opts, err;
+    if (!buildLayoutOptsJs(call, false, true, opts, err)) return call->fail(err);
     std::ostringstream js;
     js << "(() => {\n"
        << "  const el = document.querySelector(" << jsQuote(sel) << ");\n"
@@ -112,7 +135,8 @@ void cmdProveLayout(engine::Engine& engine, const engine::ControlCallPtr& call) 
 
 void cmdRepairLayout(engine::Engine& engine, const engine::ControlCallPtr& call) {
     const std::string sel = call->arg(0, "body");
-    const std::string opts = buildLayoutOptsJs(call, true);
+    std::string opts, err;
+    if (!buildLayoutOptsJs(call, true, true, opts, err)) return call->fail(err);
     std::ostringstream js;
     js << "(() => {\n"
        << "  const el = document.querySelector(" << jsQuote(sel) << ");\n"
@@ -202,6 +226,9 @@ void cmdBranch(engine::Engine& engine, const engine::ControlCallPtr& call) {
     }
     js << "})()";
     evalJsonCommand(engine, call, js.str());
+    if (doCheckout) {
+        if (dom::Document* doc = engine.document()) engine.flushLayoutForRead(doc);
+    }
 }
 
 void cmdRestore(engine::Engine& engine, const engine::ControlCallPtr& call) {
@@ -234,9 +261,13 @@ void cmdDiff(engine::Engine& engine, const engine::ControlCallPtr& call) {
 
 void cmdCheckApp(engine::Engine& engine, const engine::ControlCallPtr& call) {
     const std::string sel = call->arg(0, "body");
-    const std::string layoutOpts = buildLayoutOptsJs(call, false);
-    const double minContrast = call->number("min-contrast", 4.5);
-    const double minApca = call->number("min-apca", 45.0);
+    std::string layoutOpts, err;
+    if (!buildLayoutOptsJs(call, false, false, layoutOpts, err)) return call->fail(err);
+    double minContrast = 4.5, minApca = 45.0;
+    if (!readFiniteOpt(call, "min-contrast", 4.5, minContrast, err) ||
+        !readFiniteOpt(call, "min-apca", 45.0, minApca, err)) {
+        return call->fail(err);
+    }
     const int vpW = engine.viewportWidth();
     const int vpH = engine.viewportHeight();
 

@@ -290,9 +290,11 @@ bro.verify.app = function(opts) {};
  * - line breaking under `flex-wrap`;
  * - px / fr / `repeat(n, ...)` grid tracks, with fr tracks no narrower
  *   than their items' minimum contributions.
- * Sizes may be px, %, linear `calc(...)` (arbitrary sums/differences/scalar
- * products of px, %, em, rem, vw, vh), auto, min-content or max-content;
- * item horizontal padding and margins may be px, %, or linear `calc(...)`.
+ * Sizes may be px, %, linear `calc(...)` (sums/differences/scalar products and
+ * nested `calc(...)`/`(...)` over px and %), auto, min-content or max-content;
+ * item horizontal padding and margins may be px, %, or linear `calc(...)` (on
+ * grid items, percentages resolve against fixed px column tracks; percentage
+ * widths/margins/paddings inside `fr` grid tracks are reported UNSUPPORTED).
  *
  * Checks:
  * - container overflow (`checkOverflow`);
@@ -314,7 +316,9 @@ bro.verify.app = function(opts) {};
  * - What the model does not cover is not proved; it is listed in
  *   `unsupported` with a reason. Examples:
  *   - non-linear `calc()` (division by non-constant, `min()`/`max()`/`clamp()`),
- *     percentage container padding or percentage gaps;
+ *     `calc()` units other than px and % (`em`, `rem`, `vw`, `vh`),
+ *     percentage container padding or percentage gaps, and percentage item
+ *     sizes/margins/paddings inside `fr` grid tracks;
  *   - explicit grid placement, and auto-fill / auto-fit tracks;
  *   - vertical writing modes;
  *   - anonymous text items;

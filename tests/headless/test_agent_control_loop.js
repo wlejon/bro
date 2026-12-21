@@ -90,7 +90,15 @@ okJson('restore', 'cegis-fix');
 var finalProof = okJson('prove-layout', '#ctl-loop-panel', '--min-width=340', '--max-width=1200', '--min-item-width=90', '--no-media');
 assert(finalProof.proven === true && finalProof.status === 'PROVEN', 'restoring cegis-fix branch failed');
 
-// 8. Verify help lists all new commands
+// 8. Adversarial audit regression [M1]: non-finite numeric options must fail cleanly,
+//    and check-app --min-apca must not collide with proveLayout's minApca.
+var badNum = run('prove-layout', '#ctl-loop-panel', '--max-width=NaN');
+assert(!badNum.ok && badNum.payload.indexOf('non-finite') >= 0,
+    'expected clean non-finite option error, got: ' + JSON.stringify(badNum));
+var gateApca = okJson('check-app', '#ctl-loop-panel', '--min-width=340', '--max-width=1200', '--min-item-width=90', '--no-media', '--min-apca=60');
+assert(gateApca.layout.proven === true, 'check-app --min-apca=60 must not break proveLayout');
+
+// 9. Verify help lists all new commands
 var help = run('help');
 assert(help.ok && help.payload.indexOf('prove-layout') >= 0 && help.payload.indexOf('repair-layout') >= 0 &&
        help.payload.indexOf('snapshot') >= 0 && help.payload.indexOf('check-app') >= 0,

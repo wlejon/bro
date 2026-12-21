@@ -55,10 +55,15 @@ struct InboundTransfer {
     uint32_t totalBytes = 0;
     uint16_t chunkCount = 0;
     uint16_t receivedCount = 0;
+    uint64_t createdMs = 0;
     std::string expectedBlake3;
     std::vector<std::vector<uint8_t>> chunks;
     std::vector<uint8_t> present;
 };
+
+inline uint64_t makeTransferKey(uint32_t peerId, uint32_t transferId) {
+    return (static_cast<uint64_t>(peerId) << 32) | static_cast<uint64_t>(transferId);
+}
 
 struct NetRollbackState {
     uint32_t tag = kNetRollbackTag;
@@ -115,7 +120,9 @@ struct NetRollbackState {
 
     std::map<uint32_t, PeerLink> peers;
     std::map<uint32_t, OutboundTransfer> outboundTransfers;
-    std::map<uint32_t, InboundTransfer> inboundTransfers;
+    std::map<uint64_t, InboundTransfer> inboundTransfers;
+    std::set<uint64_t> completedInboundTransfers;
+    std::vector<uint64_t> completedInboundOrder;
 
     uint64_t packetsSent = 0;
     uint64_t packetsRecv = 0;
@@ -138,6 +145,7 @@ void sendJoinRequest(NetRollbackState& st, uint32_t peerId);
 void broadcastInputBundle(NetRollbackState& st, uint32_t topFrame);
 uint32_t startSnapshotTransfer(NetRollbackState& st, uint32_t peerId,
                                const std::vector<std::string>& knownHashes);
+void dropPeerTransfers(NetRollbackState& st, uint32_t peerId);
 uint32_t pollRetransmits(NetRollbackState& st);
 bool processIncomingPacket(NetRollbackState& st, uint32_t peerId,
                            const std::vector<uint8_t>& bytes);

@@ -562,7 +562,12 @@ Value js_tapeSpatializeAudio(Value self, std::span<const Value> args) {
             }
 
             if (needWave) {
-                tapeSt.accumulateGrad(sv->waveSlot, dWaveBuf);
+                const auto* wVal = tapeSt.slots[sv->waveSlot].value;
+                if (wVal && wVal->dtype != brotensor::Dtype::FP32) {
+                    tapeSt.accumulateGrad(sv->waveSlot, brotensor::cast(dWaveBuf, wVal->dtype));
+                } else {
+                    tapeSt.accumulateGrad(sv->waveSlot, dWaveBuf);
+                }
             }
 
             // Read back ONLY 20 bytes ([dGL, dGR, dPole, dTauL, dTauR]) for 3-vector geometry chain rule.
@@ -602,15 +607,23 @@ Value js_tapeSpatializeAudio(Value self, std::span<const Value> args) {
                 dDVec[k] = dDist * sv->uVec[k] + (dUVec[k] - uDotDu * sv->uVec[k]) / sv->dist;
             }
 
+            auto accumVec3 = [&](int slotId, const float g[3], int rows, int cols) {
+                const auto* dst = tapeSt.slots[slotId].value;
+                const brotensor::Device dstDev = dst ? dst->device : dev;
+                brotensor::Tensor t = brotensor::Tensor::from_host_on(dstDev, g, rows, cols);
+                if (dst && dst->dtype != brotensor::Dtype::FP32) {
+                    tapeSt.accumulateGrad(slotId, brotensor::cast(t, dst->dtype));
+                } else {
+                    tapeSt.accumulateGrad(slotId, t);
+                }
+            };
             if (tapeSt.slots[sv->srcSlot].requiresGrad) {
                 float gs[3] = {static_cast<float>(dDVec[0]), static_cast<float>(dDVec[1]), static_cast<float>(dDVec[2])};
-                tapeSt.accumulateGrad(sv->srcSlot,
-                    brotensor::Tensor::from_host_on(dev, gs, sv->srcRows, sv->srcCols));
+                accumVec3(sv->srcSlot, gs, sv->srcRows, sv->srcCols);
             }
             if (tapeSt.slots[sv->lisSlot].requiresGrad) {
                 float gl[3] = {static_cast<float>(-dDVec[0]), static_cast<float>(-dDVec[1]), static_cast<float>(-dDVec[2])};
-                tapeSt.accumulateGrad(sv->lisSlot,
-                    brotensor::Tensor::from_host_on(dev, gl, sv->lisRows, sv->lisCols));
+                accumVec3(sv->lisSlot, gl, sv->lisRows, sv->lisCols);
             }
             if (sv->rightSlot >= 0 && tapeSt.slots[sv->rightSlot].requiresGrad) {
                 std::array<double, 3> dRUnit = {
@@ -623,8 +636,7 @@ Value js_tapeSpatializeAudio(Value self, std::span<const Value> args) {
                 for (int k = 0; k < 3; ++k) {
                     gr[k] = static_cast<float>((dRUnit[k] - rDotDr * sv->rUnit[k]) / sv->rNorm);
                 }
-                tapeSt.accumulateGrad(sv->rightSlot,
-                    brotensor::Tensor::from_host_on(dev, gr, sv->rightRows, sv->rightCols));
+                accumVec3(sv->rightSlot, gr, sv->rightRows, sv->rightCols);
             }
             return true;
         };

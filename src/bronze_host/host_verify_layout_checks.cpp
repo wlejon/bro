@@ -147,15 +147,58 @@ void checkOverlapPairs(Ctx& x, double gap, bool vertical) {
         const double space = -minSpace;
         if (space >= -kTol) continue;
         double W = x.pts[atSp].first;
+        double F = x.pts[atSp].second;
+        double worstOverlap = -space;
         if (cm.flexWrap) {
-            // They overlap only while on one line: the widest container holds the most per line.
+            // Under flex-wrap, adjacent items overlap only when they land on the same flex line.
+            // With percentage or calc() widths, items can share a line at narrow widths and wrap
+            // apart at wide widths (or vice versa), so check every critical point in x.pts.
+            bool foundSameLine = false;
+            worstOverlap = -1.0;
             std::vector<int> lineOf;
-            layoutWidthsAt(cm, x.cfg.widthMax, x.cfg.fontScaleMin, nullptr, &lineOf);
-            if (lineOf[i] != lineOf[j]) continue;
-            W = x.cfg.widthMax;
+            for (const auto& [pw, pf] : x.pts) {
+                layoutWidthsAt(cm, pw, pf, nullptr, &lineOf);
+                if (lineOf[i] != lineOf[j]) continue;
+                const double sp = vertical
+                    ? (cm.items[i].mBottom + gap + cm.items[j].mTop)
+                    : (cm.items[i].mRightLin.at(pw, pf) + gap + cm.items[j].mLeftLin.at(pw, pf));
+                if (sp < -kTol && (-sp) > worstOverlap) {
+                    foundSameLine = true;
+                    worstOverlap = -sp;
+                    W = pw;
+                    F = pf;
+                }
+            }
+            if (!foundSameLine) {
+                if (!cm.hasPercent) {
+                    // Fixed widths never grow with W, so widthMax holds the most per line.
+                    layoutWidthsAt(cm, x.cfg.widthMax, x.cfg.fontScaleMin, nullptr, &lineOf);
+                    if (lineOf[i] != lineOf[j]) continue;
+                }
+                // With percentage/calc widths, prove separation only if the two items'
+                // minimum outer hypothetical widths exceed avail across the whole domain.
+                bool alwaysSeparated = true;
+                for (const auto& [pw, pf] : x.pts) {
+                    const double avail = std::max(0.0, pw - cm.inset);
+                    const double hi = clampSize(cm.items[i].base.at(pw, pf), loAt(cm.items[i], true, pw, pf),
+                                                hiAt(cm.items[i], pw, pf)) +
+                                      cm.items[i].mLeftLin.at(pw, pf) + cm.items[i].mRightLin.at(pw, pf);
+                    const double hj = clampSize(cm.items[j].base.at(pw, pf), loAt(cm.items[j], true, pw, pf),
+                                                hiAt(cm.items[j], pw, pf)) +
+                                      cm.items[j].mLeftLin.at(pw, pf) + cm.items[j].mRightLin.at(pw, pf);
+                    if (hi + gap + hj <= avail + kTol) {
+                        alwaysSeparated = false;
+                        break;
+                    }
+                }
+                if (alwaysSeparated) continue;
+                x.undecided(static_cast<int>(i), "overlap",
+                            "flex-wrap with percentage/calc widths and negative margins may share a line");
+                continue;
+            }
         }
-        x.violation("overlap", static_cast<int>(i), static_cast<int>(j), W, x.cfg.fontScaleMin, -space, 0.0,
-                    cm.items[i].selector + " overlaps " + cm.items[j].selector + fmt(" by %.1fpx (negative margins)", -space));
+        x.violation("overlap", static_cast<int>(i), static_cast<int>(j), W, F, worstOverlap, 0.0,
+                    cm.items[i].selector + " overlaps " + cm.items[j].selector + fmt(" by %.1fpx (negative margins)", worstOverlap));
     }
 }
 

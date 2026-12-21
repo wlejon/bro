@@ -698,6 +698,23 @@ Value js_tapeCompile(Value self, std::span<const Value> args) {
         plan->expectedWorkValPtrs[i] = plan->workVals[i].data;
         plan->expectedWorkGradPtrs[i] = plan->workGrads[i].data;
     }
+    plan->expectedStepScratchPtrs.resize(plan->steps.size());
+    for (size_t si = 0; si < plan->steps.size(); ++si) {
+        const auto& ps = plan->steps[si];
+        auto& ptrs = plan->expectedStepScratchPtrs[si];
+        ptrs.push_back(ps.scratch0.data);
+        ptrs.push_back(ps.scratch1.data);
+        ptrs.push_back(ps.scratch2.data);
+        ptrs.push_back(ps.scratch3.data);
+        for (const auto& ex : ps.extraScratch) ptrs.push_back(ex.data);
+        if (ps.kernelData) {
+            const auto& kd = *ps.kernelData;
+            ptrs.push_back(kd.lossSumBuf.data);
+            ptrs.push_back(kd.dKnobsBuf.data);
+            for (const auto& db : kd.dStoreBufs) ptrs.push_back(db.data);
+            for (const auto& zc : kd.zeroCotangents) ptrs.push_back(zc.data);
+        }
+    }
 
     return g_compiledPlanClass.createInstance(std::move(plan));
 }

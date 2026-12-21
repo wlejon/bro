@@ -421,6 +421,21 @@ check('hybrid neural + .bk kernel + kernelLoss + @knob compiled vs eager', () =>
     const runK = p.runSteps(40, xT, yT);
     assert(runK.finalLoss < runK.initialLoss * 0.75 && p.report().bufferReallocs === 0,
         `hybrid kernel runSteps failed: ${runK.initialLoss} -> ${runK.finalLoss}, reallocs=${p.report().bufferReallocs}`);
+
+    // Adversarial audit regression [C5]: lossScale != 1 must match between eager and compiled kernelLoss.
+    const eS = build(), cS = build();
+    eS.tp.setLossScale(4.0);
+    cS.tp.setLossScale(4.0);
+    eS.tp.begin();
+    fwd(eS, eS.tp, xT, yT);
+    eS.tp.backward();
+    const pS = cS.tp.compile((tp, x, y) => fwd(cS, tp, x, y),
+        { exampleInputs: [xT, yT], optimizer: 'none', fuse: true });
+    pS.step(xT, yT);
+    assert(maxAbsDiff(eS.tp.gradOf(eS.W), cS.tp.gradOf(cS.W)) < 1e-4,
+        `lossScale=4.0 kernelLoss W grad mismatch: ${maxAbsDiff(eS.tp.gradOf(eS.W), cS.tp.gradOf(cS.W))}`);
+    assert(Math.abs(eS.tp.knobGrad(eS.mod, 'GAIN') - cS.tp.knobGrad(cS.mod, 'GAIN')) < 1e-4,
+        `lossScale=4.0 kernelLoss @knob GAIN grad mismatch: ${eS.tp.knobGrad(eS.mod, 'GAIN')} vs ${cS.tp.knobGrad(cS.mod, 'GAIN')}`);
 });
 
 // --- Ops the plan cannot replay are rejected at compile time ---------------

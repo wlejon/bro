@@ -153,12 +153,12 @@ first match's centre).
 | `verify [--steps=24] [--strategy=mcts\|bfs\|coverage\|random] [--min-contrast=4.5] [--min-apca=45] [--min-ui-contrast=3.0] [--no-scene] [--no-audio] [--json] [--sheet=PATH]` | autonomous perceptual (`eye`, `a11y`, `themes`, `ear`), runtime, and formal app verifier (docs/verify-api.js) |
 | `prove-layout [selector=body] [--min-width=320] [--max-width=1440] [--min-font-scale=1] [--max-font-scale=1] [--min-item-width=0] [--min-wcag=0] [--min-apca=0] [--no-media] [--no-recursive]` | formal CSS layout proof (`bro.verify.proveLayout`) as JSON |
 | `repair-layout [selector=body] [--cegis \| --mode=cegis\|heuristic] [--fidelity=0.05] [--max-iters=6] [...]` | live CSS layout repair + re-proof (`bro.verify.repairLayout`) as JSON |
-| `timeline-track <dom\|dynamics\|scene\|table> <jsExpr> [--name=KEY] [--bodies=EXPR]` | attach a live subsystem to `bro-ctl`'s managed `bro.timeline` |
+| `timeline-track <dom\|dynamics\|scene\|table> <jsExpr> [--name=KEY] [--bodies=EXPR] [--dom=body]` | attach a live subsystem to `bro-ctl`'s managed `bro.timeline` |
 | `snapshot [label] [--dom=body]` | checkpoint DOM and tracked subsystems onto `bro.timeline` (returns BLAKE3 hash & branch JSON) |
-| `branch [name] [--from=REF] [--checkout]` | list branches or create/checkout a timeline branch (JSON) |
+| `branch [name] [--from=REF] [--checkout\|--switch]` | list branches or create/checkout a timeline branch and flush layout (JSON) |
 | `restore <commitHash\|branchName>` | restore a timeline snapshot and flush layout (JSON) |
 | `diff <refA> [refB=HEAD]` | structural diff between two timeline commits/branches (JSON) |
-| `check-app [selector=body] [--min-width=320] [--max-width=1440] [--min-item-width=0] [--no-media] [--min-contrast=4.5] [--min-apca=45]` | single-command production gate combining `proveLayout`, `bro.verify.state`, and viewport info (JSON) |
+| `check-app [selector=body] [--min-width=320] [--max-width=1440] [--min-item-width=0] [--no-media] [--min-contrast=4.5] [--min-apca=45] [--layout-min-apca=0]` | single-command production gate combining `proveLayout`, `bro.verify.state`, and viewport info (JSON) |
 
 Coordinates are window CSS px; a selector's point is its element's centre
 in the window (below a menu bar, if the app shows one).

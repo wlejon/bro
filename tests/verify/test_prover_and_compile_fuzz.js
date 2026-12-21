@@ -191,6 +191,35 @@ for (let seed = 0; seed < N_KERNEL_SEEDS; ++seed) {
     const repC = modC.fn('clampedNegSqrt').prove({ bounds: { x: [-0.93, -0.2], y: [0.4, 2.19] } });
     assert(repC.supported && repC.counterexamples >= 1 && repC.outputs.length >= 1,
         `clamp(sqrt(x), -2, 2) on strictly negative x must report sqrt NaN counterexample and stay reachable, got ${JSON.stringify(repC)}`);
+
+    // Adversarial audit regressions [C1] & [C2]:
+    // 1. pow(x, 50) overflow & (Inf - Inf = NaN) must NEVER certify PROVEN.
+    const modPow = bro.kernel.compile(`
+        pub fn powSub(x: f32) -> f32 { let a = pow(x, 50.0); return a - a; }
+        pub fn exp2Edge(x: f32) -> f32 { return exp2(x); }
+        pub fn expEdge(x: f32) -> f32 { return exp(x); }
+        pub fn safeSin(x: f32) -> f32 { return sin(x); }
+        pub fn safeExp(x: f32) -> f32 { return exp(x); }
+        pub fn safeLog(x: f32) -> f32 { return log(x); }
+    `, { compileAllFunctions: true });
+    const rPowPt = modPow.fn('powSub').prove({ bounds: { x: [10.0, 10.0] } });
+    assert(rPowPt.counterexamples >= 1, `pow(10, 50) - pow(10, 50) must report counterexample, got ${JSON.stringify(rPowPt)}`);
+    const rPowIv = modPow.fn('powSub').prove({ bounds: { x: [2.0, 10.0] } });
+    assert(rPowIv.counterexamples >= 1 || rPowIv.unknown >= 1, `pow([2,10], 50) must not certify PROVEN, got ${JSON.stringify(rPowIv)}`);
+    const rExp2 = modPow.fn('exp2Edge').prove({ bounds: { x: [128.0, 128.0] } });
+    assert(rExp2.counterexamples >= 1, `exp2(128.0) == +Inf must report counterexample, got ${JSON.stringify(rExp2)}`);
+    const rExp = modPow.fn('expEdge').prove({ bounds: { x: [88.72283935546875, 88.72283935546875] } });
+    assert(rExp.counterexamples >= 1, `exp(88.72283935546875) == +Inf must report counterexample, got ${JSON.stringify(rExp)}`);
+    // 2. [C2] Safe math calls on finite non-point intervals must prove cleanly (unknown===0, mayBeNaN===false).
+    const rSin = modPow.fn('safeSin').prove({ bounds: { x: [0.0, 1.0] } });
+    assert(rSin.supported && rSin.counterexamples === 0 && rSin.unknown === 0 && rSin.outputs[0].mayBeNaN === false,
+        `sin([0,1]) must prove cleanly, got ${JSON.stringify(rSin)}`);
+    const rSExp = modPow.fn('safeExp').prove({ bounds: { x: [0.0, 1.0] } });
+    assert(rSExp.supported && rSExp.counterexamples === 0 && rSExp.unknown === 0 && rSExp.outputs[0].mayBeNaN === false,
+        `exp([0,1]) must prove cleanly, got ${JSON.stringify(rSExp)}`);
+    const rSLog = modPow.fn('safeLog').prove({ bounds: { x: [1.0, 2.0] } });
+    assert(rSLog.supported && rSLog.counterexamples === 0 && rSLog.unknown === 0 && rSLog.outputs[0].mayBeNaN === false,
+        `log([1,2]) must prove cleanly, got ${JSON.stringify(rSLog)}`);
 }
 
 assert(kProven >= 8 && kCounterex >= 3,

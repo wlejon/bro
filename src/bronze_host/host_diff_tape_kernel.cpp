@@ -107,6 +107,7 @@ Value js_tapeKernel(Value self, std::span<const Value> args) {
             specs[i].slot = st->ensureSlot(av, t);
             dispatchItems[i].tensor = t;
             activeDev = t->device;
+            st->lastDevice = activeDev;
             if (!isWrite && !hasRefShape && t->size() == static_cast<int>(shape.total_points())) {
                 refRows = t->rows;
                 refCols = t->cols;
@@ -345,6 +346,7 @@ Value js_tapeKernelLoss(Value self, std::span<const Value> args) {
             specs[i].slot = st->ensureSlot(av, t);
             dispatchItems[i].tensor = t;
             activeDev = t->device;
+            st->lastDevice = activeDev;
         } else {
             specs[i].scalarArg = makeKernelScalarOrVecArg(p, av, "DiffTape.kernelLoss");
             dispatchItems[i].scalarArg = specs[i].scalarArg;
@@ -457,7 +459,7 @@ bool backwardKernelOp(DiffTapeState& st, const TapeOp& op, std::string* err) {
 
     if (op.kind == OpKind::KernelLoss) {
         KernelDispatchItem seedItem;
-        seedItem.scalarArg = brokernel::KernelArg(1.0f);
+        seedItem.scalarArg = brokernel::KernelArg(st.lossScale);
         vjpItems.push_back(seedItem);
     }
 
