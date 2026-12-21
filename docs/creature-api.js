@@ -391,16 +391,22 @@ class Creature {
    * stance rolled a fox over). Its feet stand `stance` of its height further out
    * to each side than its bones have them. Walking, a standing leg's hip is held
    * `stanceHip` as hard as its joints are (its feet's pushes stand it, not its
-   * hip's pull toward its rig's angle); trotting on, as hard. Down (its trunk over 1 rad from upright as its
+   * hip's pull toward its rig's angle); trotting on, as hard. Walking, its neck
+   * and head are held `steadyHead` of the way in the world as its rig has them,
+   * not as its trunk carries them, so its head stays steady while its shoulders
+   * roll under it (a fox's head turned 1.8 rad/s rms where 2.35, its loin 1.0);
+   * eased out from walk to trot. Down (its trunk over 1 rad from upright as its
    * rig has it), it is limp: its legs push nothing. `hand` puts back an upright
    * hand, as `assist`, as a measure only: the least that holds it up says how
    * far its blocks fall short. The defaults were fitted together on foxes
    * walking with no hand over rough land, turning and on the flat: a 6 kg fox
    * stands and takes 0.9 N s shoves sideways every 5 s; of 24 walking 30 s,
-   * on flat ground 18 to 24 stay up from 0.2 to 0.7 m/s; turning 0.3 rad/s at
-   * 0.3 m/s, 24; over land rising 12% with 3 cm bumps, 17 at 0.5 m/s and 22 at
+   * on flat ground 19 to 24 stay up from 0.2 to 0.7 m/s; turning 0.3 rad/s at
+   * 0.3 m/s, 23; over land rising 12% with 3 cm bumps, 21 at 0.5 m/s and 22 at
    * 0.3; stopping and starting off again every 4 s, 24. With a trot of its own
-   * (from 0.65 m/s, whole by 0.85, feet down 0.4 of its cycle): 23 at 1 m/s; galloping (2.6), none; slowing from trot back to walk, a few.
+   * (from 0.65 m/s, whole by 0.85, feet down 0.4 of its cycle), of 24 for 20 s:
+   * 23 at 1 m/s, 22 at 1.5, 16 at 2; galloping (2.6), none; slowing from trot
+   * back to walk, a few.
    * When its feet lift and land is still its rig's gait.
    *
    * Each step, for every creature in the world: `move(dt)`, then the world's
@@ -413,10 +419,11 @@ class Creature {
    *          stepGain?: number, friction?: number, layers?: number, mask?: number,
    *          ride?: Array<string|number>, motor?: boolean|{legStiffness?: number, legDamping?: number, pad?: number,
    *          swingHz?: number, swingMost?: number, follow?: number, stance?: number, runStiffness?: number,
-   *          runSwingMost?: number, righting?: number, stanceHip?: number, hand?: number}}} opts  defaults: mass 6 kg,
+   *          runSwingMost?: number, righting?: number, stanceHip?: number, steadyHead?: number,
+   *          hand?: number}}} opts  defaults: mass 6 kg,
    *          stiffness 12 (9.8 with motor), hold 240 Hz, assist 0.3, stepGain 1 (0.82 with motor), friction 1; motor off (its options:
    *          legStiffness 40, legDamping 0.4, pad 2.82, swingHz 57, swingMost 3.26, follow 0.985, stance 0.141,
-   *          runStiffness 8, runSwingMost 5.5, righting 0.54, stanceHip 0.42, hand 0)
+   *          runStiffness 8, runSwingMost 5.5, righting 0.54, stanceHip 0.42, steadyHead 1, hand 0)
    * @returns {Creature}
    *
    * @example

@@ -63,7 +63,8 @@ struct BodyOptions {
     float runStiffness = 8.0f;    // running (trot on), its legs' spring instead: springs it bounces on, not struts
     float runSwingMost = 5.5f;    // running, its swing's pull at most this many times its leg's weight
     float righting = 0.54f;       // how quickly its trunk is turned back through its feet, of 9 rad/s, damped 0.78
-    float stanceHip = 0.42f;    // walking, a standing leg's hip held this much as hard as its joints are (its pushes stand it)
+    float stanceHip = 0.42f;      // walking, a standing leg's hip held this much as hard as its joints are (its pushes stand it)
+    float steadyHead = 1.0f;      // walking, its neck and head held this much of the way in the world as its rig has them
     float hand = 0.0f;            // an upright hand, as `assist`: a measure only, of how far its blocks fall short
 };
 
@@ -110,6 +111,7 @@ private:
         int a = 0, b = 0;      // parent bone, bone
         int leg = -1;          // the leg it is in, or -1
         bool hinge = false;
+        bool head = false;     // in its neck or head: ahead of its trunk, in no leg
         float hertz = 0.0f;
     };
     struct BoneTurn { bromath::Vec3 at{0, 0, 0}; bromath::Quat q{0, 0, 0, 1}; };

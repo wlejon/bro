@@ -235,6 +235,7 @@ CreatureBody::CreatureBody(CreatureRig& rig, dynamics::World& world, const std::
         j.a = a; j.b = b;
         j.leg = boneLeg[b];
         j.hinge = inLeg[b] && !legRoot[b];
+        j.head = !inLeg[b] && !isTrunk[b] && centre0_[b].z > comOf(centre0_).z;
         if (j.hinge) {
             jd.kind = dynamics::JointKind::Hinge;
             put(jd.axis, qrotate(tg0_[b], kLeft));
@@ -385,7 +386,22 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
         if (opts_.motor && hipHeld != 1.0f)
             for (size_t l = 0; l < legTop_.size() && l < rig.feet().size(); ++l)
                 if (j.b == legTop_[l] && !rig.feet()[l].lifted) hz *= std::sqrt(hipHeld);
-        const Quat rel = qmul(qinverse(tg[j.a]), tg[j.b]), rel0 = qmul(qinverse(tg0_[j.a]), tg0_[j.b]);
+        Quat rel = qmul(qinverse(tg[j.a]), tg[j.b]);
+        // (With its motor, walking, its neck and head held `steadyHead` of the way in the world as its rig has them, not
+        // as its trunk carries them: its head steadies while its shoulders roll under it. Of 8 foxes walking 0.5 m/s its
+        // head turned 1.8 rad/s rms where 2.35 (its loin 1.0), its pitch's spread 4.3 deg where 5.1; over rough land, of
+        // 24, 21 stayed up where 17. Running, as much fought its bounding trunk (at 1.5 m/s 6 of 24 where 20): it eases
+        // out as its gait goes from walk to trot. Held stiffer, no steadier; four times as stiff, it threw them over.)
+        if (opts_.motor && j.head) {
+            const float hw = opts_.steadyHead * (1.0f - std::clamp(rig.gaitLevel(), 0.0f, 1.0f));
+            if (hw > 0.0f) {
+                Quat w = qmul(qinverse(now[j.a].q), tg[j.b]);
+                if (rel.x * w.x + rel.y * w.y + rel.z * w.z + rel.w * w.w < 0.0f) w = Quat{-w.x, -w.y, -w.z, -w.w};
+                rel = bromath::qnorm(Quat{rel.x + (w.x - rel.x) * hw, rel.y + (w.y - rel.y) * hw,
+                                          rel.z + (w.z - rel.z) * hw, rel.w + (w.w - rel.w) * hw});
+            }
+        }
+        const Quat rel0 = qmul(qinverse(tg0_[j.a]), tg0_[j.b]);
         const Quat ca = qmul(qinverse(tg0_[j.a]), rot0_[j.a]);
         const Quat d = bromath::qnorm(qmul(qmul(qinverse(ca), qmul(rel, qinverse(rel0))), ca));
         if (j.hinge) {
@@ -607,7 +623,8 @@ void CreatureBody::follow(CreatureRig& rig, dynamics::World& world) {
     // (Its motor's defaults were fitted together: candidates walking foxes with no hand at 0.3-0.6 m/s over rough land
     // (rising 12%, 5% across, bumps of 3 cm), turning 0.3 rad/s, straight on the flat, and trotting, kept by how long
     // they stayed up; with its joints' stiffness, its standing hips' and its righting. Of 24 walking 30 s: on the flat
-    // 18-24 from 0.2 to 0.7 m/s; turning at 0.3 m/s, 24; over the land, 17 at 0.5 m/s, 22 at 0.3; stopping and starting
+    // 18-24 from 0.2 to 0.7 m/s; turning at 0.3 m/s, 24; over the land, 17 at 0.5 m/s, 22 at 0.3 (with its steady head,
+    // 19-22, 23, 21 and 22); stopping and starting
     // every 4 s, 24. The fit stood its feet wide, an eighth of its height further out each side: at a fiftieth, over the land at
     // 0.3, 1 of 24.)
     const float fr = rig.speed() * rig.speed() / (kGravity * h0_);
