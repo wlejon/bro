@@ -251,4 +251,42 @@
     unsup.remove();
 }
 
-console.log('PASS test_cegis_repair: kernel(div-zero, sqrt, outputBounds, coupled, dry/infeas) + DOM(flex+grid live-verified, unsupported non-mutating) all PASS');
+// ---------------------------------------------------------------------------
+// 2d. flex-direction: column CEGIS layout repair + live verification
+// ---------------------------------------------------------------------------
+{
+    const col = document.createElement('div');
+    col.id = 'cegis-col-root';
+    col.style.cssText = 'display:flex; flex-direction:column; width:400px; padding:16px; box-sizing:border-box;';
+    for (let i = 0; i < 2; ++i) {
+        const ch = document.createElement('div');
+        ch.id = `cc-item-${i}`;
+        ch.style.cssText = 'width:380px; min-width:340px; height:28px; box-sizing:border-box;';
+        col.appendChild(ch);
+    }
+    document.body.appendChild(col);
+
+    const proveOpts = { widthRange: [300, 1000], fontScaleRange: [1.0, 1.0], checkMedia: false, minItemWidth: 100 };
+    const pre = bro.verify.proveLayout(col, proveOpts);
+    assert(pre.status === 'COUNTEREXAMPLE' && pre.violations.length > 0, `column layout should overflow before CEGIS: ${JSON.stringify(pre)}`);
+
+    const rep = bro.verify.repairLayout(col, { ...proveOpts, mode: 'cegis', fidelityWeight: 0.05 });
+    assert(rep.proven === true && rep.ok === true && rep.status === 'PROVEN', `CEGIS column repair failed: ${JSON.stringify(rep)}`);
+
+    const post = bro.verify.proveLayout(col, proveOpts);
+    assert(post.proven === true && post.violations.length === 0, 're-proof after CEGIS column repair must pass');
+
+    for (const w of [300, 360, 640, 1000]) {
+        col.style.width = `${w}px`;
+        flush();
+        const cr = col.getBoundingClientRect();
+        for (let i = 0; i < col.children.length; ++i) {
+            const ir = col.children[i].getBoundingClientRect();
+            assert(ir.right <= cr.right + 1.0, `live column overflow at W=${w}: child[${i}].right=${ir.right} > container.right=${cr.right}`);
+            assert(ir.width >= 100 - 1.0, `live column minItemWidth violation at W=${w}: child[${i}].width=${ir.width}`);
+        }
+    }
+    col.remove();
+}
+
+console.log('PASS test_cegis_repair: kernel(div-zero, sqrt, outputBounds, coupled, dry/infeas) + DOM(flex+grid+column live-verified, unsupported non-mutating) all PASS');

@@ -97,36 +97,168 @@ bool hasPercent(const dom::Element* el, std::initializer_list<const char*> props
     return false;
 }
 
+// Recursive-descent parser for linear CSS `calc(...)` expressions over px and % of `avail`.
+// Accepts +, -, unary +/-, nested (...), and * / by finite constants (non-zero divisor).
+// Rejects non-linear terms (% * %, / %), unknown units (vw, vh, em, rem), or functions.
+class CalcParser {
+public:
+    CalcParser(const std::string& src, Lin avail) : s_(src), avail_(avail) {}
+
+    bool parse(Lin& out, bool& usedPercent) {
+        if (!parseExpr(out, usedPercent)) return false;
+        skipWs();
+        return pos_ == s_.size();
+    }
+
+private:
+    const std::string& s_;
+    Lin avail_;
+    size_t pos_ = 0;
+
+    void skipWs() {
+        while (pos_ < s_.size() && std::isspace(static_cast<unsigned char>(s_[pos_]))) ++pos_;
+    }
+
+    static bool isConst(const Lin& l) { return std::abs(l.w) < 1e-12 && std::abs(l.f) < 1e-12; }
+
+    bool parseExpr(Lin& out, bool& pct) {
+        if (!parseTerm(out, pct)) return false;
+        for (;;) {
+            skipWs();
+            if (pos_ >= s_.size()) break;
+            char op = s_[pos_];
+            if (op != '+' && op != '-') break;
+            ++pos_;
+            Lin rhs;
+            if (!parseTerm(rhs, pct)) return false;
+            out = (op == '+') ? (out + rhs) : (out - rhs);
+        }
+        return true;
+    }
+
+    bool parseTerm(Lin& out, bool& pct) {
+        if (!parseUnary(out, pct)) return false;
+        for (;;) {
+            skipWs();
+            if (pos_ >= s_.size()) break;
+            char op = s_[pos_];
+            if (op != '*' && op != '/') break;
+            ++pos_;
+            Lin rhs;
+            if (!parseUnary(rhs, pct)) return false;
+            if (op == '*') {
+                if (isConst(out)) out = out.c * rhs;
+                else if (isConst(rhs)) out = rhs.c * out;
+                else return false; // non-linear (% * %)
+            } else {
+                if (!isConst(rhs) || std::abs(rhs.c) < 1e-12) return false;
+                out = (1.0 / rhs.c) * out;
+            }
+        }
+        return true;
+    }
+
+    bool parseUnary(Lin& out, bool& pct) {
+        skipWs();
+        if (pos_ < s_.size() && (s_[pos_] == '+' || s_[pos_] == '-')) {
+            char sign = s_[pos_++];
+            if (!parseUnary(out, pct)) return false;
+            if (sign == '-') out = (-1.0) * out;
+            return true;
+        }
+        return parsePrimary(out, pct);
+    }
+
+    bool parsePrimary(Lin& out, bool& pct) {
+        skipWs();
+        if (pos_ >= s_.size()) return false;
+        if (s_[pos_] == '(') {
+            ++pos_;
+            if (!parseExpr(out, pct)) return false;
+            skipWs();
+            if (pos_ >= s_.size() || s_[pos_] != ')') return false;
+            ++pos_;
+            return true;
+        }
+        // Nested calc(...)
+        if (s_.compare(pos_, 5, "calc(") == 0) {
+            pos_ += 5;
+            if (!parseExpr(out, pct)) return false;
+            skipWs();
+            if (pos_ >= s_.size() || s_[pos_] != ')') return false;
+            ++pos_;
+            return true;
+        }
+        const char* start = s_.c_str() + pos_;
+        char* end = nullptr;
+        const double v = std::strtod(start, &end);
+        if (end == start || !std::isfinite(v)) return false;
+        pos_ = static_cast<size_t>(end - s_.c_str());
+        // Read unit identifier or '%'
+        size_t uStart = pos_;
+        if (pos_ < s_.size() && s_[pos_] == '%') {
+            ++pos_;
+            out = (v / 100.0) * avail_;
+            pct = true;
+            return true;
+        }
+        while (pos_ < s_.size() && std::isalpha(static_cast<unsigned char>(s_[pos_]))) ++pos_;
+        const std::string unit = s_.substr(uStart, pos_ - uStart);
+        if (unit == "px" || unit.empty()) {
+            out = constLin(v);
+            return true;
+        }
+        return false;
+    }
+};
+
+bool parseLinearLength(const std::string& raw, Lin avail, Lin& out, bool& percent) {
+    if (raw.rfind("calc(", 0) == 0 && raw.size() >= 6 && raw.back() == ')') {
+        CalcParser p(raw.substr(5, raw.size() - 6), avail);
+        return p.parse(out, percent);
+    }
+    char* end = nullptr;
+    const double v = std::strtod(raw.c_str(), &end);
+    if (end == raw.c_str() || !std::isfinite(v)) return false;
+    const std::string unit(end);
+    if (unit == "px" || (unit.empty() && v == 0.0)) {
+        out = constLin(v);
+        return true;
+    }
+    if (unit == "%") {
+        out = (v / 100.0) * avail;
+        percent = true;
+        return true;
+    }
+    return false;
+}
+
 enum class LenKind { Auto, Value, Unsupported };
 
 // A width-like value as a border-box Lin: px, a percentage of the content box of the container
-// (avail), or the intrinsic keywords. `autoWord` is the value's auto ("auto", "none", "normal").
-LenKind parseWidthValue(const std::string& raw, const char* autoWord, bool borderBox, double pbX,
+// (avail), linear calc(...), or the intrinsic keywords. `autoWord` is the value's auto ("auto", "none", "normal").
+LenKind parseWidthValue(const std::string& raw, const char* autoWord, bool borderBox, Lin pbXLin,
                         Lin avail, Lin minC, Lin maxC, Lin& out, bool& percent) {
     if (raw.empty() || raw == autoWord) return LenKind::Auto;
     if (raw == "min-content") { out = minC; return LenKind::Value; }
     if (raw == "max-content") { out = maxC; return LenKind::Value; }
-    char* end = nullptr;
-    const double v = std::strtod(raw.c_str(), &end);
-    if (end == raw.c_str() || !std::isfinite(v)) return LenKind::Unsupported;
-    const std::string unit(end);
     Lin box;
-    if (unit == "px" || (unit.empty() && v == 0.0)) {
-        box = constLin(v);
-    } else if (unit == "%") {
-        box = (v / 100.0) * avail;
-        percent = true;
-    } else {
-        return LenKind::Unsupported;
-    }
-    out = borderBox ? box : box + constLin(pbX);
+    if (!parseLinearLength(raw, avail, box, percent)) return LenKind::Unsupported;
+    out = borderBox ? box : (box + pbXLin);
     return LenKind::Value;
 }
 
-double marginPx(const dom::Element* el, const char* prop) {
+bool parseItemMargin(const dom::Element* el, const char* prop, Lin avail, Lin& out, bool& percent) {
     const std::string raw = compStyle(el, prop);
-    if (raw == "auto") return 0.0;  // auto margins take no space when there is none to spare
-    return parsePx(raw, 0.0);
+    if (raw.empty() || raw == "auto") { out = constLin(0.0); return true; }
+    return parseLinearLength(raw, avail, out, percent);
+}
+
+bool parseItemPadding(const dom::Element* el, const char* prop, double liveFallback,
+                      Lin avail, Lin& out, bool& percent) {
+    const std::string raw = compStyle(el, prop);
+    if (raw.empty()) { out = constLin(liveFallback); return true; }
+    return parseLinearLength(raw, avail, out, percent);
 }
 
 // grid-template-columns as px and fr tracks, with repeat(<count>, ...) expanded.
@@ -205,7 +337,7 @@ double hiAt(const FlexItemModel& it, double W, double F) {
 // content-based minimum (CSS Flexbox 4.5, Grid 6.6): the min-content width, no more than a
 // definite `width`, and no more than `max-width`; a scroll container has none.
 double loAt(const FlexItemModel& it, bool mainAxis, double W, double F) {
-    double lo = it.pbX;
+    double lo = it.pbXLin.at(W, F);
     if (!it.minAuto) {
         lo = std::max(lo, it.minSpec.at(W, F));
     } else if (mainAxis && !it.scrollContainer) {
@@ -237,7 +369,7 @@ void resolveLine(const ContainerModel& cm, size_t first, size_t last, double ava
         base[k] = it.base.at(W, F);
         lo[k] = loAt(it, true, W, F);
         hi[k] = hiAt(it, W, F);
-        outer[k] = it.mLeft + it.mRight;
+        outer[k] = it.mLeftLin.at(W, F) + it.mRightLin.at(W, F);
         sumHypOuter += clampSize(base[k], lo[k], hi[k]) + outer[k];
     }
     const double gaps = n > 1 ? cm.colGap * static_cast<double>(n - 1) : 0.0;
@@ -270,7 +402,7 @@ void resolveLine(const ContainerModel& cm, size_t first, size_t last, double ava
         }
         double sumScaled = 0.0;
         // (The scaled shrink factor weighs the inner, content-box, base size.)
-        auto inner = [&](size_t k) { return std::max(0.0, base[k] - cm.items[first + k].pbX); };
+        auto inner = [&](size_t k) { return std::max(0.0, base[k] - cm.items[first + k].pbXLin.at(W, F)); };
         for (size_t k = 0; k < n; ++k) {
             if (!frozen[k] && !growing) sumScaled += cm.items[first + k].shrink * inner(k);
         }
@@ -323,7 +455,7 @@ std::vector<double> layoutWidthsAt(const ContainerModel& cm, double W, double F,
     if (cm.isColumn) {
         for (size_t i = 0; i < n; ++i) {
             const FlexItemModel& it = cm.items[i];
-            const double room = avail - it.mLeft - it.mRight;
+            const double room = avail - it.mLeftLin.at(W, F) - it.mRightLin.at(W, F);
             const double lo = loAt(it, false, W, F), hi = hiAt(it, W, F);
             double pref;
             if (!it.widthAuto) pref = it.widthSpec.at(W, F);
@@ -345,7 +477,8 @@ std::vector<double> layoutWidthsAt(const ContainerModel& cm, double W, double F,
         double used = 0.0;
         while (last < n) {
             const FlexItemModel& it = cm.items[last];
-            const double hyp = clampSize(it.base.at(W, F), loAt(it, true, W, F), hiAt(it, W, F)) + it.mLeft + it.mRight;
+            const double hyp = clampSize(it.base.at(W, F), loAt(it, true, W, F), hiAt(it, W, F)) +
+                               it.mLeftLin.at(W, F) + it.mRightLin.at(W, F);
             const double add = (last > first ? cm.colGap : 0.0) + hyp;
             if (last > first && used + add > avail) break;
             used += add;
@@ -362,7 +495,8 @@ std::vector<double> layoutWidthsAt(const ContainerModel& cm, double W, double F,
 
 double gridContribution(const FlexItemModel& it, double W, double F) {
     const double lo = loAt(it, true, W, F);
-    return (it.widthAuto ? lo : clampSize(it.widthSpec.at(W, F), lo, hiAt(it, W, F))) + it.mLeft + it.mRight;
+    return (it.widthAuto ? lo : clampSize(it.widthSpec.at(W, F), lo, hiAt(it, W, F))) +
+           it.mLeftLin.at(W, F) + it.mRightLin.at(W, F);
 }
 
 // CSS Grid 12.7 for px and fr column tracks: an fr track (minmax(auto, <n>fr)) is at least the
@@ -415,10 +549,10 @@ std::vector<double> gridTracksAt(const ContainerModel& cm, double W, double F, s
 }
 
 double gridItemWidth(const FlexItemModel& it, double track, bool fixedTrack, double W, double F) {
-    const double room = track - it.mLeft - it.mRight;
+    const double room = track - it.mLeftLin.at(W, F) - it.mRightLin.at(W, F);
     double lo = loAt(it, true, W, F);
     // In a fixed track the content-based minimum is held to the track (CSS Grid 6.6).
-    if (fixedTrack && it.minAuto) lo = std::max(it.pbX, std::min(lo, room));
+    if (fixedTrack && it.minAuto) lo = std::max(it.pbXLin.at(W, F), std::min(lo, room));
     const double hi = hiAt(it, W, F);
     if (!it.widthAuto) return clampSize(it.widthSpec.at(W, F), lo, hi);
     if (it.stretch) return clampSize(room, lo, hi);
@@ -426,12 +560,12 @@ double gridItemWidth(const FlexItemModel& it, double track, bool fixedTrack, dou
 }
 
 std::vector<Lin> itemForms(const ContainerModel& cm, const FlexItemModel& it) {
-    std::vector<Lin> f = {it.base, it.minContent, it.maxContent, constLin(it.pbX),
-                          cm.avail() - constLin(it.mLeft + it.mRight)};
+    std::vector<Lin> f = {it.base, it.minContent, it.maxContent, it.pbXLin,
+                          cm.avail() - it.mLeftLin - it.mRightLin};
     if (!it.widthAuto) f.push_back(it.widthSpec);
     if (!it.minAuto) f.push_back(it.minSpec);
     if (it.hasMax) f.push_back(it.maxSpec);
-    if (it.hasWordMetrics) f.push_back(it.word + constLin(it.pbX));
+    if (it.hasWordMetrics) f.push_back(it.word + it.pbXLin);
     return f;
 }
 
@@ -559,18 +693,27 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
         FlexItemModel it;
         it.el = cel;
         it.selector = buildVerifySelector(cel);
-        {
-            std::string which;
-            if (hasPercent(cel, {"padding-left", "padding-right", "margin-left", "margin-right"}, which)) {
-                unsupported(which + " on " + it.selector);
-            }
-        }
         const auto& cb = cel->layoutBox();
-        it.mLeft = marginPx(cel, "margin-left");
-        it.mRight = marginPx(cel, "margin-right");
-        it.mTop = marginPx(cel, "margin-top");
-        it.mBottom = marginPx(cel, "margin-bottom");
-        it.pbX = cb.padding.left + cb.padding.right + cb.border.left + cb.border.right;
+        const double curW = rb.contentRect.width + cm.inset;
+        if (!parseItemMargin(cel, "margin-left", avail, it.mLeftLin, cm.hasPercent)) {
+            unsupported("margin-left: " + compStyle(cel, "margin-left") + " on " + it.selector);
+        }
+        if (!parseItemMargin(cel, "margin-right", avail, it.mRightLin, cm.hasPercent)) {
+            unsupported("margin-right: " + compStyle(cel, "margin-right") + " on " + it.selector);
+        }
+        Lin pLeftLin, pRightLin;
+        if (!parseItemPadding(cel, "padding-left", cb.padding.left, avail, pLeftLin, cm.hasPercent)) {
+            unsupported("padding-left: " + compStyle(cel, "padding-left") + " on " + it.selector);
+        }
+        if (!parseItemPadding(cel, "padding-right", cb.padding.right, avail, pRightLin, cm.hasPercent)) {
+            unsupported("padding-right: " + compStyle(cel, "padding-right") + " on " + it.selector);
+        }
+        it.pbXLin = pLeftLin + pRightLin + constLin(cb.border.left + cb.border.right);
+        it.pbX = it.pbXLin.at(curW, 1.0);
+        it.mLeft = it.mLeftLin.at(curW, 1.0);
+        it.mRight = it.mRightLin.at(curW, 1.0);
+        it.mTop = parsePx(compStyle(cel, "margin-top"), 0.0);
+        it.mBottom = parsePx(compStyle(cel, "margin-bottom"), 0.0);
         const std::string ov = compStyle(cel, "overflow-x");
         const std::string ovAll = compStyle(cel, "overflow");
         it.scrollContainer = (!ov.empty() && ov != "visible" && ov != "clip") ||
@@ -584,13 +727,13 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
         if (!intrinsicWidths(cel, minC, maxC)) unsupported("no layout for " + it.selector);
         const double fK = it.scalesWithFont ? 1.0 : 0.0;
         // (Content widths are taken to scale with the font: c*F, measured at F = 1.)
-        it.minContent = Lin{it.pbX + minC * (1.0 - fK), 0.0, minC * fK};
-        it.maxContent = Lin{it.pbX + maxC * (1.0 - fK), 0.0, maxC * fK};
+        it.minContent = it.pbXLin + Lin{minC * (1.0 - fK), 0.0, minC * fK};
+        it.maxContent = it.pbXLin + Lin{maxC * (1.0 - fK), 0.0, maxC * fK};
 
         const bool borderBox = compStyle(cel, "box-sizing") == "border-box";
         auto value = [&](const char* prop, const char* autoWord, Lin& out) -> LenKind {
             const std::string raw = compStyle(cel, prop);
-            const LenKind k = parseWidthValue(raw, autoWord, borderBox, it.pbX, avail, it.minContent,
+            const LenKind k = parseWidthValue(raw, autoWord, borderBox, it.pbXLin, avail, it.minContent,
                                               it.maxContent, out, cm.hasPercent);
             if (k == LenKind::Unsupported) unsupported(std::string(prop) + ": " + raw + " on " + it.selector);
             return k;
@@ -627,7 +770,6 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
         }
 
         // Values at the current width and F = 1, which the repair heuristics read.
-        const double curW = rb.contentRect.width + cm.inset;
         it.basis = it.base.at(curW, 1.0);
         it.minW = it.minAuto ? 0.0 : it.minSpec.at(curW, 1.0);
         it.maxW = it.hasMax ? it.maxSpec.at(curW, 1.0) : 1e6;
@@ -647,7 +789,8 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
         const std::vector<double> w = layoutWidthsAt(cm, W0, 1.0);
         for (size_t i = 0; i < cm.items.size(); ++i) {
             const auto& cb = cm.items[i].el->layoutBox();
-            const double live = cb.contentRect.width + cm.items[i].pbX;
+            const double live = cb.contentRect.width + cb.padding.left + cb.padding.right +
+                                cb.border.left + cb.border.right;
             if (std::abs(live - w[i]) > 1.0) {
                 char buf[160];
                 std::snprintf(buf, sizeof(buf), " is %.1fpx wide at the current width %.1fpx, and the model gives %.1fpx",

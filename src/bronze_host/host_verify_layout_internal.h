@@ -92,7 +92,9 @@ struct FlexItemModel {
     double grow = 0.0;
     double shrink = 1.0;
     double pbX = 0.0;
+    Lin pbXLin;
     double mLeft = 0.0, mRight = 0.0, mTop = 0.0, mBottom = 0.0;
+    Lin mLeftLin, mRightLin;
     // HarfBuzz longest unbreakable run at fontScaleMin and fontScaleMax (when the text can overflow)
     bool hasWordMetrics = false;
     double wordWAtFMin = 0.0;

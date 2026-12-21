@@ -102,7 +102,9 @@ void checkRowNowrap(Ctx& x) {
     if (x.cfg.checkOverflow) {
         const auto [excess, at] = x.maxOver([&](double W, double F) {
             double s = gaps - cm.avail().at(W, F);
-            for (const auto& it : cm.items) s += flexFloorAt(it, W, F) + it.mLeft + it.mRight;
+            for (const auto& it : cm.items) {
+                s += flexFloorAt(it, W, F) + it.mLeftLin.at(W, F) + it.mRightLin.at(W, F);
+            }
             return s;
         });
         if (excess > kTol) {
@@ -112,15 +114,17 @@ void checkRowNowrap(Ctx& x) {
             double pos = cm.padL + cm.borderL;
             int flagged = 0;
             for (int i = 0; i < N; ++i) {
-                pos += cm.items[i].mLeft;
+                const double mL = cm.items[i].mLeftLin.at(W, F);
+                const double mR = cm.items[i].mRightLin.at(W, F);
+                pos += mL;
                 const double edge = pos + w[i];
                 if (edge > right + kTol || (i == N - 1 && flagged == 0)) {
-                    x.violation("overflow", i, -1, W, F, edge + cm.items[i].mRight, right,
+                    x.violation("overflow", i, -1, W, F, edge + mR, right,
                                 cm.items[i].selector + fmt(" overflows its container at width=%.1fpx fontScale=%.2f (right=%.1fpx > %.1fpx): the items cannot shrink enough",
-                                                           W, F, edge + cm.items[i].mRight, right));
+                                                           W, F, edge + mR, right));
                     ++flagged;
                 }
-                pos = edge + cm.items[i].mRight + cm.colGap;
+                pos = edge + mR + cm.colGap;
             }
         }
     }
@@ -134,10 +138,15 @@ void checkOverlapPairs(Ctx& x, double gap, bool vertical) {
             const size_t C = std::max<size_t>(1, cm.colTracks.size());
             if (i / C != j / C) continue;
         }
-        const double space = vertical ? cm.items[i].mBottom + gap + cm.items[j].mTop
-                                      : cm.items[i].mRight + gap + cm.items[j].mLeft;
+        const auto [minSpace, atSp] = x.maxOver([&](double W, double F) {
+            const double sp = vertical
+                ? (cm.items[i].mBottom + gap + cm.items[j].mTop)
+                : (cm.items[i].mRightLin.at(W, F) + gap + cm.items[j].mLeftLin.at(W, F));
+            return -sp;
+        });
+        const double space = -minSpace;
         if (space >= -kTol) continue;
-        double W = x.cfg.widthMin;
+        double W = x.pts[atSp].first;
         if (cm.flexWrap) {
             // They overlap only while on one line: the widest container holds the most per line.
             std::vector<int> lineOf;
@@ -215,7 +224,7 @@ void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int 
             for (int i = 0; i < N; ++i) {
                 const auto& it = cm.items[i];
                 const auto [excess, at] = x.maxOver([&](double W, double F) {
-                    return layoutWidthsAt(cm, W, F)[i] + it.mLeft + it.mRight - avail.at(W, F);
+                    return layoutWidthsAt(cm, W, F)[i] + it.mLeftLin.at(W, F) + it.mRightLin.at(W, F) - avail.at(W, F);
                 });
                 if (excess > kTol) {
                     const auto [W, F] = x.pts[at];
@@ -241,9 +250,12 @@ void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int 
                 const auto& a = cm.items[i];
                 double others = 0.0;
                 for (size_t j = 0; j < cm.items.size(); ++j) {
-                    if (static_cast<int>(j) != i) others += flexFloorAt(cm.items[j], W, F) + cm.items[j].mLeft + cm.items[j].mRight;
+                    if (static_cast<int>(j) != i) {
+                        others += flexFloorAt(cm.items[j], W, F) +
+                                  cm.items[j].mLeftLin.at(W, F) + cm.items[j].mRightLin.at(W, F);
+                    }
                 }
-                return avail.at(W, F) - gaps - others - a.mLeft - a.mRight;
+                return avail.at(W, F) - gaps - others - a.mLeftLin.at(W, F) - a.mRightLin.at(W, F);
             };
             if (it.hasMax) {
                 cap[i] = [&cm, i](double W, double F) {
@@ -258,21 +270,22 @@ void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int 
             lower[i] = [&cm, i, avail](double W, double F) {
                 const auto& a = cm.items[i];
                 const double lo = loAt(a, true, W, F), hi = hiAt(a, W, F);
+                const double room = avail.at(W, F) - a.mLeftLin.at(W, F) - a.mRightLin.at(W, F);
                 return std::min(clampSize(a.base.at(W, F), lo, hi),
-                                std::max(flexFloorAt(a, W, F), avail.at(W, F) - a.mLeft - a.mRight));
+                                std::max(flexFloorAt(a, W, F), room));
             };
             upper[i] = [&cm, i, avail](double W, double F) {
                 const auto& a = cm.items[i];
                 const double lo = loAt(a, true, W, F), hi = hiAt(a, W, F);
-                return std::min(std::max(hi, lo), std::max(clampSize(a.base.at(W, F), lo, hi),
-                                                           avail.at(W, F) - a.mLeft - a.mRight));
+                const double room = avail.at(W, F) - a.mLeftLin.at(W, F) - a.mRightLin.at(W, F);
+                return std::min(std::max(hi, lo), std::max(clampSize(a.base.at(W, F), lo, hi), room));
             };
         }
         if (cfg.checkOverflow) {
             for (int i = 0; i < N; ++i) {
                 const auto& it = cm.items[i];
                 const auto [excess, at] = x.maxOver([&](double W, double F) {
-                    return flexFloorAt(it, W, F) + it.mLeft + it.mRight - avail.at(W, F);
+                    return flexFloorAt(it, W, F) + it.mLeftLin.at(W, F) + it.mRightLin.at(W, F) - avail.at(W, F);
                 });
                 if (excess > kTol) {
                     const auto [W, F] = x.pts[at];
@@ -337,9 +350,9 @@ void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int 
         // An item's width against these constant tracks bends where its own sizes cross them.
         for (size_t i = 0; i < cm.items.size(); ++i) {
             const size_t c = i % C;
-            const double m = cm.items[i].mLeft + cm.items[i].mRight;
-            groups[c].push_back(constLin(trackLow[c] - m));
-            groups[c].push_back(constLin(trackHigh[c] - m));
+            const Lin mLin = cm.items[i].mLeftLin + cm.items[i].mRightLin;
+            groups[c].push_back(constLin(trackLow[c]) - mLin);
+            groups[c].push_back(constLin(trackHigh[c]) - mLin);
         }
         refreshPoints();
         if (giveUpIfTruncated()) return;
@@ -370,7 +383,8 @@ void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int 
                 const auto& it = cm.items[i];
                 const double track = cm.colTracks[c].value;
                 const auto [over, at2] = x.maxOver([&](double W, double F) {
-                    return gridItemWidth(it, track, true, W, F) + it.mLeft + it.mRight - track;
+                    return gridItemWidth(it, track, true, W, F) +
+                           it.mLeftLin.at(W, F) + it.mRightLin.at(W, F) - track;
                 });
                 if (over > kTol) {
                     const auto [W, F] = x.pts[at2];
@@ -393,7 +407,7 @@ void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int 
             const auto& it = cm.items[i];
             if (!it.hasWordMetrics) continue;
             decideAtLeast(x, i, "text-overflow", lower[i],
-                          [&it](double, double F) { return it.word.at(0.0, F) + it.pbX; },
+                          [&it](double W, double F) { return it.word.at(0.0, F) + it.pbXLin.at(W, F); },
                           "narrower than its longest unbreakable text (HarfBuzz)");
         }
     }

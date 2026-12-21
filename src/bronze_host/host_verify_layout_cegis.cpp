@@ -25,6 +25,7 @@ enum class ParamKind {
     PadRight,
     GridTrack,   // colTracks[index]
     FlexBasis,   // items[index].base (constant px)
+    ItemWidth,   // items[index].widthSpec (constant px, column flex)
     ItemMinW,    // items[index].minSpec (constant px)
     ItemShrink,  // items[index].shrink
 };
@@ -72,6 +73,14 @@ ContainerModel applyParamsToModel(const ContainerModel& base, const std::vector<
                     cm.items[p.index].basis = p.val;
                 }
                 break;
+            case ParamKind::ItemWidth:
+                if (p.index >= 0 && p.index < static_cast<int>(cm.items.size())) {
+                    cm.items[p.index].widthAuto = false;
+                    cm.items[p.index].widthSpec = constLin(p.val);
+                    cm.items[p.index].base = constLin(p.val);
+                    cm.items[p.index].basis = p.val;
+                }
+                break;
             case ParamKind::ItemMinW:
                 if (p.index >= 0 && p.index < static_cast<int>(cm.items.size())) {
                     cm.items[p.index].minAuto = false;
@@ -114,8 +123,24 @@ double evalWitnessLoss(const ContainerModel& cm,
                     if (def > 0.0) loss += def * def;
                 }
                 if (cm.items[i].hasWordMetrics) {
-                    const double req = cm.items[i].word.at(W, F) + cm.items[i].pbX + margin;
+                    const double req = cm.items[i].word.at(W, F) + cm.items[i].pbXLin.at(W, F) + margin;
                     const double def = req - iw;
+                    if (def > 0.0) loss += def * def;
+                }
+            }
+        } else if (cm.display == "flex" && cm.isColumn) {
+            const auto widths = layoutWidthsAt(cm, W, F);
+            for (int i = 0; i < N; ++i) {
+                const double outer = widths[i] + cm.items[i].mLeftLin.at(W, F) + cm.items[i].mRightLin.at(W, F);
+                const double over = outer - avail + margin;
+                if (over > 0.0) loss += over * over;
+                if (cfg.minItemWidth > 0.0) {
+                    const double def = cfg.minItemWidth + margin - widths[i];
+                    if (def > 0.0) loss += def * def;
+                }
+                if (cm.items[i].hasWordMetrics) {
+                    const double req = cm.items[i].word.at(W, F) + cm.items[i].pbXLin.at(W, F) + margin;
+                    const double def = req - widths[i];
                     if (def > 0.0) loss += def * def;
                 }
             }
@@ -126,13 +151,13 @@ double evalWitnessLoss(const ContainerModel& cm,
             if (!cm.flexWrap) {
                 double sum = (N > 1) ? cm.colGap * (N - 1) : 0.0;
                 for (int i = 0; i < N; ++i) {
-                    sum += widths[i] + cm.items[i].mLeft + cm.items[i].mRight;
+                    sum += widths[i] + cm.items[i].mLeftLin.at(W, F) + cm.items[i].mRightLin.at(W, F);
                 }
                 const double over = sum - avail + margin;
                 if (over > 0.0) loss += over * over;
             } else {
                 for (int i = 0; i < N; ++i) {
-                    const double outer = widths[i] + cm.items[i].mLeft + cm.items[i].mRight;
+                    const double outer = widths[i] + cm.items[i].mLeftLin.at(W, F) + cm.items[i].mRightLin.at(W, F);
                     const double over = outer - avail + margin;
                     if (over > 0.0) loss += over * over;
                 }
@@ -143,7 +168,7 @@ double evalWitnessLoss(const ContainerModel& cm,
                     if (def > 0.0) loss += def * def;
                 }
                 if (cm.items[i].hasWordMetrics) {
-                    const double req = cm.items[i].word.at(W, F) + cm.items[i].pbX + margin;
+                    const double req = cm.items[i].word.at(W, F) + cm.items[i].pbXLin.at(W, F) + margin;
                     const double def = req - widths[i];
                     if (def > 0.0) loss += def * def;
                 }
@@ -205,6 +230,21 @@ bool repairContainerCegis(dom::Element* container,
             if (!base.items[i].minAuto || floorNow > std::max(1.0, cfg.minItemWidth)) {
                 const double initMin = base.items[i].minAuto ? floorNow : base.items[i].minW;
                 ps.push_back({ParamKind::ItemMinW, i, false, initMin, initMin, std::max(0.0, cfg.minItemWidth), std::max(initMin, cfg.minItemWidth), std::max(40.0, initMin)});
+            }
+        }
+    } else if (base.display == "flex" && base.isColumn) {
+        for (int i = 0; i < N; ++i) {
+            const auto& it = base.items[i];
+            if (!it.widthAuto && std::abs(it.widthSpec.w) < 1e-9) {
+                const double curW = it.widthSpec.c;
+                ps.push_back({ParamKind::ItemWidth, i, false, curW, curW,
+                              std::max(1.0, cfg.minItemWidth), std::max(curW * 1.5, 40.0), std::max(40.0, curW)});
+            }
+            const double floorNow = loAt(it, false, cfg.widthMin, cfg.fontScaleMax);
+            if (!it.minAuto || floorNow > 0.0) {
+                const double initMin = it.minAuto ? floorNow : it.minW;
+                ps.push_back({ParamKind::ItemMinW, i, false, initMin, initMin,
+                              std::max(0.0, cfg.minItemWidth), std::max(initMin, cfg.minItemWidth), std::max(40.0, initMin)});
             }
         }
     } else if (base.display == "flex" && !base.isColumn) {
@@ -305,6 +345,12 @@ bool repairContainerCegis(dom::Element* container,
             case ParamKind::FlexBasis:
                 if (p.index >= 0 && p.index < N) {
                     applyInlineEdit(base.items[p.index].el, "flex-basis", fmtPx(p.val), edits);
+                    changed = true;
+                }
+                break;
+            case ParamKind::ItemWidth:
+                if (p.index >= 0 && p.index < N) {
+                    applyInlineEdit(base.items[p.index].el, "width", fmtPx(p.val), edits);
                     changed = true;
                 }
                 break;

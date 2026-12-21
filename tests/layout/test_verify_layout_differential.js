@@ -175,6 +175,42 @@ const cases = [
         items: [{ flex: '0 0 260px' }, { flex: '1 1 50px' }],
         range: [200, 600],
     },
+    {
+        name: 'calc() width that overflows',
+        build: () => makeEl('div', { display: 'flex' }),
+        items: [{ width: 'calc(50% + 10px)', flexShrink: '0' }, { width: 'calc(50% + 10px)', flexShrink: '0' }],
+        range: [300, 900],
+    },
+    {
+        name: 'calc() width that fits',
+        build: () => makeEl('div', { display: 'flex', gap: '10px' }),
+        items: [{ width: 'calc(50% - 10px)', flexShrink: '0' }, { width: 'calc(50% - 10px)', flexShrink: '0' }],
+        range: [300, 900],
+    },
+    {
+        name: 'percent margin that overflows',
+        build: () => makeEl('div', { display: 'flex' }),
+        items: [{ flex: '0 0 200px', marginLeft: '10%' }, { flex: '0 0 150px' }],
+        range: [300, 900],
+    },
+    {
+        name: 'percent margin that fits',
+        build: () => makeEl('div', { display: 'flex' }),
+        items: [{ flex: '1 1 0', marginLeft: '10%' }, { flex: '0 0 100px' }],
+        range: [300, 900],
+    },
+    {
+        name: 'percent padding that overflows',
+        build: () => makeEl('div', { display: 'flex' }),
+        items: [{ flex: '0 0 200px', paddingRight: '20%' }, { flex: '0 0 120px' }],
+        range: [300, 900],
+    },
+    {
+        name: 'percent padding that fits',
+        build: () => makeEl('div', { display: 'flex' }),
+        items: [{ flex: '0 0 100px', paddingRight: '20%' }, { flex: '1 1 0' }],
+        range: [300, 900],
+    },
 ];
 
 let proven = 0, refuted = 0, unsupported = 0;
@@ -289,13 +325,12 @@ function withChildren(styles, kids) {
     for (const k of kids) c.appendChild(makeEl('div', Object.assign({ height: '20px' }, k)));
     return c;
 }
-expectUnsupported('calc() width', () => withChildren({ display: 'flex' }, [{ width: 'calc(50% + 10px)' }, { flex: '1' }]));
+expectUnsupported('vw calc() width', () => withChildren({ display: 'flex' }, [{ width: 'calc(100vw - 20px)' }, { flex: '1' }]));
+expectUnsupported('min() width', () => withChildren({ display: 'flex' }, [{ width: 'min(50%, 200px)' }, { flex: '1' }]));
 expectUnsupported('explicit grid column', () =>
     withChildren({ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr' }, [{}, { gridColumn: '3' }, {}]));
 expectUnsupported('grid span', () =>
     withChildren({ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr' }, [{ gridColumn: 'span 2' }, {}, {}]));
-expectUnsupported('percent margin', () => withChildren({ display: 'flex' }, [{ flex: '1 1 0', marginLeft: '10%' }, { flex: '0 0 100px' }]));
-expectUnsupported('percent padding', () => withChildren({ display: 'flex' }, [{ flex: '0 0 100px', paddingRight: '20%' }, { flex: '1 1 0' }]));
 expectUnsupported('percent container padding', () => withChildren({ display: 'flex', padding: '0 5%' }, [{ flex: '0 0 100px' }]));
 expectUnsupported('auto-fill tracks', () =>
     withChildren({ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, 100px)' }, [{}, {}]));
