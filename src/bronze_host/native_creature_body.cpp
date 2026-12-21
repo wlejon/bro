@@ -154,6 +154,7 @@ Value creatureBodyInfo(Value self, std::span<const Value>) {
     ob.set("groundMoment", vec3(c->body->groundMoment()));
     ob.set("pushMost", ev::fromDouble(c->body->pushMost()));
     ob.set("stumbles", ev::fromDouble(c->body->stumbles()));
+    ob.set("height", ev::fromDouble(c->body->height()));
     ev::ArrayBuilder lf, ls;
     for (float v : c->body->legForce()) lf.push(ev::fromDouble(v));
     for (float v : c->body->legStretch()) ls.push(ev::fromDouble(v));

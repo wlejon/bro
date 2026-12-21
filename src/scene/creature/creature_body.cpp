@@ -19,6 +19,8 @@ using bromath::vlen;
 namespace {
 
 constexpr float kGravity = 9.81f;
+// m: how high the fox its motor's defaults were fitted on stands (its centre of mass over its feet, its feet set out).
+constexpr float kFittedHeight = 0.3017f;
 const Vec3 kG{0.0f, -kGravity, 0.0f};
 
 dynamics::Pose poseOf(Vec3 p, Quat q) {
@@ -200,6 +202,15 @@ CreatureBody::CreatureBody(CreatureRig& rig, dynamics::World& world, const std::
         for (const auto& l : def.legs) low = std::min(low, at0_[l.bones.back()].y);
         h0_ = std::max(0.05f, mid.y - (low < 1e8f ? low : rig.y()));
         cap_ = opts_.assist * total_ * kGravity * h0_;
+        // (With its motor, its gains go by its size, as they were fitted on a fox 0.30 m high (kFittedHeight): its joints'
+        // stiffness as its weight times its height, its rates (its righting, its swing, its weight drawn to its rig's)
+        // as sqrt(g / h), and its servos' torque at most 22 times its weight times its height, the fox's 400 N m.
+        // Held as a fox's whatever its size, a 450 kg horse 1.2 m high could not stand: of 4, none stood 6 s, flung by
+        // its servos held at 400 N m; with its servos' most sized, 3; with its stiffness too, 4. Walking 1.1 m/s, of 8,
+        // none 10 s; its rates sized too, 5. A deer 0.85 m high walking 0.9 m/s, 8 of 8 where 1 of 8 at 1 m/s.)
+        jointMost_ = opts_.motor ? 22.1f * total_ * kGravity * h0_ : 400.0f;
+        rate_ = opts_.motor ? std::sqrt(kFittedHeight / h0_) : 1.0f;
+        sized_ = opts_.motor ? h0_ / kFittedHeight : 1.0f;
         // How hard it is to turn, about its centre of mass as it stands, in its trunk bone's frame: each capsule's own (as a
         // rod as thick as it is) and its mass where it is.
         const Quat into = qinverse(tg0_[trunkBone_]);
@@ -246,9 +257,9 @@ CreatureBody::CreatureBody(CreatureRig& rig, dynamics::World& world, const std::
         }
         j.id = world.addJoint(jd);
         // How stiff, as a joint of such an animal: k N m a radian (legs 1x, the trunk 6x, neck and tail 0.3x of
-        // `stiffness` per kg). A Box3D spring is set by its frequency over what it turns, the two bodies about their
-        // own centres in series, so it is given the frequency that makes it that stiff.
-        const float k = opts_.stiffness * total_ * (inLeg[b] ? 1.0f : isTrunk[b] ? 6.0f : 0.3f);
+        // `stiffness` per kg; with its motor, by its height too). A Box3D spring is set by its frequency over what it
+        // turns, the two bodies about their own centres in series, so it is given the frequency that makes it that stiff.
+        const float k = opts_.stiffness * total_ * sized_ * (inLeg[b] ? 1.0f : isTrunk[b] ? 6.0f : 0.3f);
         auto own = [&](int c) { const float l = 2.0f * (half_[c] + radius_[c]); return mass_[c] * (l * l / 12.0f + 0.25f * radius_[c] * radius_[c]); };
         const float Ia = own(a), Ib = own(b), I = Ia * Ib / (Ia + Ib);
         j.hertz = std::min(240.0f, std::sqrt(k / I) / (2.0f * kPi));
@@ -411,10 +422,10 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
         if (j.hinge) {
             const Vec3 axis = qrotate(qinverse(rot0_[j.a]), qrotate(tg0_[j.b], kLeft));
             const float ang = 2.0f * std::atan2(vdot(axis, Vec3{d.x, d.y, d.z}), d.w);
-            world.setJointTarget(j.id, wrapPi(ang), hz, 1.0f, 400.0f, true);
+            world.setJointTarget(j.id, wrapPi(ang), hz, 1.0f, jointMost_, true);
         } else {
             const float r[4] = {d.x, d.y, d.z, d.w};
-            world.setJointRotation(j.id, r, hz, 1.0f, 400.0f, true);
+            world.setJointRotation(j.id, r, hz, 1.0f, jointMost_, true);
         }
     }
 
@@ -432,7 +443,7 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     // (How far into running its gait is: 0 walking, 1 trotting and on.)
     const float runShare = std::clamp(rig.gaitLevel(), 0.0f, 1.0f);
     if (opts_.motor && opts_.swingHz > 0.0f) {
-        const float w = 6.2831853f * opts_.swingHz;
+        const float w = 6.2831853f * opts_.swingHz * rate_;
         const auto& fs = rig.feet();
         for (size_t l = 0; l < foot_.size() && l < fs.size(); ++l) {
             const int fb = foot_[l], top = legTop_[l], hip = parent_[top];
@@ -464,7 +475,7 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     const Vec3 wantVel = haveWant_ ? (want_ - lastWant_) * (1.0f / dt) : Vec3{0, 0, 0};
     lastCom_ = com;
     started_ = true;
-    const Vec3 F = kG * -total_ + (want_ - com) * (60.0f * total_) + (wantVel - vel) * (8.0f * total_);
+    const Vec3 F = kG * -total_ + (want_ - com) * (60.0f * rate_ * rate_ * total_) + (wantVel - vel) * (8.0f * rate_ * total_);
     // Its trunk turned as the rig has it: the moment (about its centre of mass) that turns it there.
     const int tb = trunkBone_;
     const Quat qNow = now[tb].q, qErr = qmul(tg[tb], qinverse(qNow));
@@ -480,7 +491,7 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     }
     // (In its trunk's own axes, each as hard to turn as it is.)
     // (With its motor, `righting` times as quick: asked through the feet, hard righting threw it about.)
-    const float rs = opts_.motor ? opts_.righting : 1.0f;
+    const float rs = opts_.motor ? opts_.righting * rate_ : 1.0f;
     const Vec3 want = qrotate(qinverse(qNow), errAxis * (80.0f * rs * rs) - spin * (14.0f * rs));
     const Vec3 M = qrotate(qNow, Vec3{inertia_[0][0] * want.x, inertia_[1][1] * want.y, inertia_[2][2] * want.z});
 

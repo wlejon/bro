@@ -32,7 +32,8 @@ class CreatureRig;
 
 struct BodyOptions {
     float mass = 6.0f;            // kg, all of it
-    float stiffness = 12.0f;      // N m a radian of a leg joint, per kg of body (the spine 6x, neck and tail 0.3x)
+    float stiffness = 12.0f;      // N m a radian of a leg joint, per kg of body (the spine 6x, neck and tail 0.3x); with
+                                  // its motor, per kg of a creature 0.30 m high, as tall again as stiff again
     // With its motor, its joints held less hard by default: they hold its shape, its feet's pushes stand it, and held
     // at 12 they fought those pushes. Stopped from a walk, of 24 foxes 7 stayed up, its weight still drifting across
     // 15 cm/s on four feet and the ground pushing it on; at 6, 16. Fitted with the motor's own, 9.8 (at 6, over rough
@@ -84,6 +85,8 @@ public:
     /// Per bone, its body in the world (dynamics::kWorld: it rides its parent's).
     const std::vector<std::uint32_t>& bodies() const { return body_; }
     float mass() const { return total_; }
+    /// m its centre of mass stands over its feet at rest: its size, which its gains are scaled by.
+    float height() const { return h0_; }
     /// N m the upright hand gave last step, and on the mean since it was made.
     float assistNow() const { return assistNow_; }
     /// What its feet were asked for last step (force N, moment about its centre N m) and what the ground gave them.
@@ -144,6 +147,9 @@ private:
     float total_ = 0.0f;
     float h0_ = 0.3f;     // m its centre of mass stands over the ground, at rest: its size
     float cap_ = 0.0f;    // N m the upright hand gives at most (assist x weight x h0)
+    float jointMost_ = 400.0f;  // N m its servos turn with at most
+    float rate_ = 1.0f;         // its rates (1/s), of the fitted fox's: sqrt(fitted height / its height)
+    float sized_ = 1.0f;        // its height over the fitted fox's
     float inertia_[3][3] = {};   // kg m^2 about its centre of mass at rest, in its trunk bone's frame (diagonal, floored)
     bool started_ = false;
     bromath::Vec3 lastCom_{0, 0, 0}, lastWant_{0, 0, 0}, want_{0, 0, 0};

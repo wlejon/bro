@@ -409,7 +409,14 @@ class Creature {
    * (from 0.65 m/s, whole by 0.85, feet down 0.4 of its cycle), of 24 for 20 s:
    * 23 at 1 m/s, 22 at 1.5, 16 at 2; galloping (2.6), none; slowing from trot
    * back to walk, a few.
-   * When its feet lift and land is still its rig's gait.
+   * When its feet lift and land is still its rig's gait. Its motor's gains go
+   * by its size, as fitted on that fox 0.30 m high: its joints as stiff again
+   * as it is tall again (per kg), its servos at most 22 times its weight times
+   * its height, and its rates (its righting, its swing's pull, its weight
+   * drawn to its rig's) as sqrt(g / h). So a 450 kg horse 1.2 m high stands on
+   * the defaults, and of 24 walking 1.1 m/s, 13 stay up 10 s; a 60 kg deer at
+   * 0.9 m/s, all. With weight, it walks slower than its rig asks (a fox 0.38
+   * m/s of 0.5; a hexa 0.79 m high, 0.15).
    *
    * Each step, for every creature in the world: `move(dt)`, then the world's
    * step (8 substeps), then `follow()`. Its bodies are on `layers` and touch
@@ -464,8 +471,9 @@ class Creature {
    * the ground gave them (force N and moment about its centre N m, world).
    * `stumbles`: how many times a swinging foot has struck the ground before
    * half its swing was done (of 8 foxes walking 20 s over rough land, 3).
+   * `height`: m its weight stands over its feet at rest, the size its gains go by.
    * @readonly @type {{bodies: Array<number>, mass: number, assist: number, assistMean: number, trunkError: Array<number>, pushMost: number,
-   *   stumbles: number,
+   *   stumbles: number, height: number,
    *   legForce: Array<number>, legStretch: Array<number>, righting: number, rightingMean: number, fallen: boolean,
    *   askedForce: Array<number>, askedMoment: Array<number>, groundForce: Array<number>, groundMoment: Array<number>}|null}
    */
