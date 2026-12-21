@@ -132,9 +132,21 @@ CreatureBody::CreatureBody(CreatureRig& rig, dynamics::World& world, const std::
         const float L = std::max(0.01f, vlen(d));
         const float rr = vol[b] > 0.0 ? static_cast<float>(thick[b] / vol[b]) : 0.01f;
         radius_[b] = std::min({0.7f * rr, 0.35f * L, thickest});
+        // (A foot at least 8 mm thick: it stands on the ground through contacts that let things sink 5 mm into each other,
+        // and an iguana's toes, 2 mm, made a pad too thin to be a body.)
+        // (Thickened upward, its sole where it was: grown about its middle, it began in the ground and was thrown out.)
+        float grown = 0.0f;
+        if (std::find(foot_.begin(), foot_.end(), b) != foot_.end()) {
+            const float r0 = radius_[b];
+            radius_[b] = std::max(r0, std::min(0.008f, 0.45f * L));
+            grown = radius_[b] - r0;
+        }
         half_[b] = std::max(0.001f, 0.5f * L - radius_[b]);
         restRot[b] = bromath::qfromTo(kUp, d * (1.0f / L));
         restMid[b] = (a + e) * 0.5f;
+        // (As much as it lies along the ground: a foot upright keeps its ends where they were.)
+        const float lying = std::sqrt(std::max(0.0f, 1.0f - (d.y / L) * (d.y / L)));
+        restMid[b].y += grown * lying;
         mass_[b] = std::max(0.02f, static_cast<float>(1000.0 * vol[b]));
         counted += mass_[b];
     }
@@ -176,9 +188,9 @@ CreatureBody::CreatureBody(CreatureRig& rig, dynamics::World& world, const std::
                     pts.insert(pts.end(), {c.x, c.y, c.z});
                 }
             body_[b] = world.addHull(bd, pts.data(), static_cast<int>(pts.size() / 3));
-        } else {
-            body_[b] = world.addCapsule(bd, radius_[b], half_[b]);
         }
+        // (A foot's pad Box3D will not make, too thin a hull, is a capsule: else it had no body and nothing stood on it.)
+        if (body_[b] == dynamics::kWorld) body_[b] = world.addCapsule(bd, radius_[b], half_[b]);
     }
 
     below_.assign(n, {});
