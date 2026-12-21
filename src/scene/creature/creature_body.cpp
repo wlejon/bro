@@ -599,6 +599,10 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     // still had its feet down under it, and pushing through them, a fallen fox's legs took 15 kN and threw it 10 m.
     // Taken from its feet's contacts instead, its feet landing pushed a step late and 8 of 8 walking fell.)
     recover(world, rig, qErr, vel, spin, dt);
+    // (Turned round by a blow, standing, it faces the way it now faces: its rig is set again under it, heading as its
+    // trunk heads. Held to its rig's heading, a horse shoved round stood 6 s facing back from it, its joints wrenching
+    // it toward a turn of half a circle, and fell.)
+    if (phase_ == Phase::Up && !foot_.empty() && std::abs(errAxis.y) > 1.2f) placeUnder(rig, qErr);
     // (Rising, nor does a foot far above where its rig has it: a hexa pushed up off its folded legs went on pushing
     // through feet its rig still had down, the loads those pushes put on its joints with nothing under them, and it
     // hung 40 m up. Kept to rising: walking and falling so, deer and leopards got up fewer times.)
