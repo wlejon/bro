@@ -44,6 +44,7 @@ public:
         int kind = 0;
         Vec3 at{0, 0, 0};
         float speed = 0.0f;   // the body's speed then
+        float hit = 0.0f;     // m/s the foot came down at (with a body: from its contact; 0 from the rig's gait)
     };
 
     struct Foot {
@@ -133,6 +134,9 @@ public:
         return Vec3{0.0f, -h, 0.45f * h};
     }
     std::vector<Footfall> takeFootfalls() { std::vector<Footfall> out; out.swap(footfalls_); return out; }
+    /// With a body, its feet's contacts say when they are lifted and set down, not the gait (CreatureBody).
+    void dropFootfalls() { footfalls_.clear(); }
+    void addFootfall(const Footfall& f) { footfalls_.push_back(f); }
     /// World matrix (column-major, scaled) of a bone as last posed.
     bool boneWorld(int bone, float out[16]) const;
     const std::vector<float>& palette() const { return palette_; }

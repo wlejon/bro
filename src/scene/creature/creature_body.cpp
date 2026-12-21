@@ -300,6 +300,13 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     if (dt <= 0.0f) return;
     lastDt_ = dt;
     rig.step(dt);
+    footVy_.assign(foot_.size(), 0.0f);
+    for (size_t l = 0; l < foot_.size(); ++l) {
+        if (body_[foot_[l]] == dynamics::kWorld) continue;
+        float lin[3], ang[3];
+        world.velocity(body_[foot_[l]], lin, ang);
+        footVy_[l] = lin[1];
+    }
     const std::vector<Quat>& tg = rig.turns();
     const std::vector<Vec3>& tp = rig.places();
     std::vector<BoneTurn> now;
@@ -445,6 +452,38 @@ void CreatureBody::follow(CreatureRig& rig, dynamics::World& world) {
     rig.shift(by.x, by.z);
     lastWant_ = want_ + by;
     haveWant_ = true;
+
+    // Its footfalls, from its feet's contacts: down the step a foot presses the ground (at least 2% of its weight), as
+    // fast as it was coming down; lifted once it has not pressed for 0.06 s. (A fox's paw, set down walking, bounced
+    // off for 0.02-0.05 s and down again: heard as two steps. A swing is 0.2 s and more.)
+    rig.dropFootfalls();
+    if (footDown_.size() != foot_.size()) { footDown_.assign(foot_.size(), 0); footOff_.assign(foot_.size(), 0.0f); }
+    if (footVy_.size() != foot_.size()) footVy_.assign(foot_.size(), 0.0f);
+    std::vector<dynamics::Press> rows;
+    for (size_t l = 0; l < foot_.size(); ++l) {
+        const std::uint32_t fb = body_[foot_[l]];
+        if (fb == dynamics::kWorld) continue;
+        world.pressing(fb, rows);
+        float up = 0.0f;
+        Vec3 at{0, 0, 0};
+        for (const dynamics::Press& r : rows) {
+            up += r.impulse[1];
+            at = at + Vec3{r.point[0], r.point[1], r.point[2]} * std::max(0.0f, r.impulse[1]);
+        }
+        const bool pressed = up > 0.02f * total_ * kGravity * lastDt_;
+        if (!feetKnown_) { footDown_[l] = pressed; continue; }
+        if (pressed) {
+            footOff_[l] = 0.0f;
+            if (!footDown_[l]) {
+                footDown_[l] = 1;
+                rig.addFootfall({static_cast<int>(l), 1, at * (1.0f / up), rig.speed(), std::max(0.0f, -footVy_[l])});
+            }
+        } else if (footDown_[l] && (footOff_[l] += lastDt_) >= 0.06f) {
+            footDown_[l] = 0;
+            rig.addFootfall({static_cast<int>(l), 0, centres[foot_[l]], rig.speed(), 0.0f});
+        }
+    }
+    feetKnown_ = true;
 
     // The skin from the bodies: a rider as its parent's body carries it, turned and placed from it as the rig has it.
     const std::vector<Quat>& rt = rig.turns();

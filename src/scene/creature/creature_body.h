@@ -49,7 +49,8 @@ public:
 
     /// Step the rig by dt and set the servos, the load and the balance for the world's coming step.
     void drive(CreatureRig& rig, dynamics::World& world, float dt);
-    /// After the world's step: the rig follows the body, and the skin is posed from it.
+    /// After the world's step: the rig follows the body, and the skin is posed from it. Its footfalls are its feet's
+    /// contacts beginning and ending (a foot down when it presses the ground; lifted once it has not for 0.06 s).
     void follow(CreatureRig& rig, dynamics::World& world);
     /// Take its bodies out of the world.
     void remove(dynamics::World& world);
@@ -105,6 +106,12 @@ private:
     bromath::Vec3 trunkErr_{0, 0, 0};
     float pushMost_ = 0.0f;
     float lastDt_ = 0.0f;
+    // Per leg, its foot on the ground as its contacts have it, the seconds since they last pressed, and how it went down
+    // (m/s, up) before the last step: its footfalls.
+    std::vector<char> footDown_;
+    std::vector<float> footOff_;
+    std::vector<float> footVy_;
+    bool feetKnown_ = false;
     int trunkBone_ = 0;   // the trunk bone its turn is judged by: the one nearest its middle
     std::uint64_t assistN_ = 0;
 };

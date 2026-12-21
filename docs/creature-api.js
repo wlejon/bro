@@ -219,6 +219,9 @@
  * @property {'lift'|'down'} kind
  * @property {Array<number>} at - [x, y, z]
  * @property {number} speed - the creature's speed then (m/s).
+ * @property {number} hit - m/s the foot came down at: with a body (`makeBody`), its
+ *   footfalls are its feet's contacts, a foot down the step it presses the ground and
+ *   lifted once it has not for 0.06 s; without one, they are its gait's, and this is 0.
  */
 
 /**

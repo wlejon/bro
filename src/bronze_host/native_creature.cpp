@@ -124,6 +124,7 @@ Value creatureFootfalls(Value self, std::span<const Value>) {
         ob.set("kind", ev::fromUtf8(f.kind ? "down" : "lift"));
         ob.set("at", vec3Value(f.at));
         ob.set("speed", ev::fromDouble(f.speed));
+        ob.set("hit", ev::fromDouble(f.hit));
         return ob.get();
     });
 }

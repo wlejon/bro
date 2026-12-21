@@ -76,7 +76,18 @@ if (!scene) {
 
     // ── walks: it goes where its rig goes, and stays up ──
     c.going = 1.0;
-    run(4);
+    c.footfalls();
+    const falls = [];
+    for (let k = 0; k * DT < 4; k++) { c.move(DT); w.step(DT, 8); c.follow(); falls.push(...c.footfalls()); }
+    // Its footfalls are its hooves' contacts: each set down, coming down as it does, down and lifted by turns.
+    for (let l = 0; l < 4; l++) {
+        const mine = falls.filter((f) => f.leg === l), downs = mine.filter((f) => f.kind === 'down');
+        assert(downs.length >= 2, `walks: hoof ${l} is set down (${downs.length} times)`);
+        // (A sound measure, not a soft one: this deer's servos set its hooves down at up to 5 m/s walking.)
+        assert(downs.every((f) => f.hit >= 0 && f.hit < 8), `walks: hoof ${l} comes down at ${downs.map((f) => f.hit.toFixed(2)).join(', ')} m/s`);
+        assert(mine.every((f, i) => i === 0 || f.kind !== mine[i - 1].kind), `walks: hoof ${l} is down and lifted by turns`);
+    }
+    assert(falls.some((f) => f.hit > 0.01), 'walks: its footfalls carry how hard they came down');
     const m = c.boneWorld(chest);
     assert(m[14] > 2.5, `walks: it goes on (${m[14].toFixed(2)} m)`);
     assert(Math.abs(m[14] - (c.z + 0.3)) < 0.25, `walks: its body keeps with its rig (${m[14].toFixed(2)}, rig ${c.z.toFixed(2)})`);
