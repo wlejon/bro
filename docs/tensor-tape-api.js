@@ -579,40 +579,57 @@ class DiffTape {
      * `SynthGraph` to a `(numSamples, 1)` FP32 waveform tensor while backpropagating
      * analytical gradients through `brass::build_vjp` (compiled to a native C-ABI
      * thunk cached per graph plan) for oscillators, FM, SVF filters, envelopes,
-     * shapers, modal resonators, exciters, and multilayer gains. Graphs containing
-     * stateful comb delay rings fall back cleanly to finite differences for those
-     * parameters.
+     * shapers, modal resonators, exciters, stateful comb delay rings, and
+     * multilayer gains.
      *
      * @param {Object} graph - compiled `bro.audio.SynthGraph` handle
-     * @param {Array<{param: GpuTensor, target: string, node?: number, layer?: number, field?: string, index?: number}>} paramSpecs
-     * @param {{numSamples?: number, sampleRate?: number, chunkFrames?: number}} [opts]
+     * @param {string[]} paramNames - parameter names in `graph` matching rows of `paramValues`
+     * @param {GpuTensor} paramValues - `(P, 1)` FP32 parameter vector
+     * @param {{numSamples?: number, sampleRate?: number, chunkFrames?: number, seed?: number, jitter?: boolean, excitations?: Array<{time: number, channel: number, mode: string, amplitude: number}>}} [opts]
      * @returns {GpuTensor} `(numSamples, 1)` FP32 mono waveform tensor
      */
-    synthGraph(graph, paramSpecs, opts) {}
+    synthGraph(graph, paramNames, paramValues, opts) {}
 
     /**
      * Diagnostics from the most recent `tape.synthGraph(...)` call (whether Brass
-     * MIR AD compiled natively, thunk cache hit/miss, parameter count, and any
-     * fallback reason).
-     * @returns {{usedMirAd: boolean, cacheHit: boolean, paramCount: number, numSamples: number, fallbackReason: string} | null}
+     * MIR VJP compiled natively for every layer, parameter count, and sample count).
+     * @returns {{usedMirVjp: boolean, paramCount: number, numSamples: number, sampleRate: number} | null}
      */
     lastSynthGraphInfo() {}
+
+    /**
+     * Differentiable hierarchical skeleton Forward Kinematics (FK): traverses a
+     * topologically ordered bone tree (`-1 <= parents[b] < b`) with exact
+     * analytical reverse-mode VJPs into `restLocalPos`, `restLocalQuat`,
+     * `jointRot` (Euler XYZ `(B, 3)` radians or delta quaternion `(B, 4)`), and
+     * optional `rootPos`. Outputs `(bonePos, boneQuat)` feed directly into
+     * `tape.skinMesh(...)`, and optional `pushToNode` updates a live
+     * `SkinnedMeshNode` via `setSkinningMatrices`.
+     *
+     * @param {number[]} parents - length-`B` topological parent indices (`-1` for root)
+     * @param {GpuTensor} restLocalPos - `(B, 3)` FP32 local bone offsets
+     * @param {GpuTensor} restLocalQuat - `(B, 4)` FP32 rest local orientations `[x, y, z, w]`
+     * @param {GpuTensor} jointRot - `(B, 3)` Euler XYZ radians or `(B, 4)` delta quaternions
+     * @param {{rootPos?: GpuTensor, bindPositions?: GpuTensor, pushToNode?: Object}} [opts]
+     * @returns {{bonePos: GpuTensor, boneQuat: GpuTensor}}
+     */
+    skeletonFk(parents, restLocalPos, restLocalQuat, jointRot, opts) {}
 
     /**
      * GPU-resident differentiable skeletal mesh skinning (`.bk` kernels on
      * Vulkan/Metal/CPU) transforming rest-pose vertices via Linear Blend Skinning
      * (`mode: 'lbs'`) or Dual-Quaternion Skinning (`mode: 'dqs'`) with exact
-     * reverse-mode VJPs into `restVerts`, `skinWeights`, `bonePos`, and `boneQuat`.
+     * reverse-mode VJPs into `restVerts`, `bonePos`, `boneQuat`, and `jointWeights`.
      *
      * @param {GpuTensor} restVerts - `(V, 3)` FP32 rest-pose vertex positions
-     * @param {GpuTensor} skinWeights - `(V, 4)` FP32 per-vertex blend weights
-     * @param {GpuTensor|Int32Array|number[]} boneIdx - `(V, 4)` bone indices
      * @param {GpuTensor} bonePos - `(B, 3)` FP32 bone world translations
      * @param {GpuTensor} boneQuat - `(B, 4)` FP32 bone world quaternions `[x, y, z, w]`
-     * @param {{mode?: 'lbs'|'dqs'}} [opts]
+     * @param {GpuTensor} jointIndices - `(V, 4)` FP32 per-vertex bone indices
+     * @param {GpuTensor} jointWeights - `(V, 4)` FP32 per-vertex blend weights
+     * @param {{mode?: 'lbs'|'dqs', bindPositions?: GpuTensor}} [opts]
      * @returns {GpuTensor} `(V, 3)` FP32 deformed vertex positions
      */
-    skinMesh(restVerts, skinWeights, boneIdx, bonePos, boneQuat, opts) {}
+    skinMesh(restVerts, bonePos, boneQuat, jointIndices, jointWeights, opts) {}
 
     /**
      * Allocate a trainable FP32 LoRA adapter (`A`: `(rank, inDim)` Kaiming-uniform,

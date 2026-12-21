@@ -887,6 +887,66 @@ class LMModel {
    */
   generateStream(promptIds, opts, onToken) {}
 
+  /**
+   * Attach trainable FP32 LoRA adapters to live transformer linear projections
+   * (`q_proj`, `k_proj`, `v_proj`, `o_proj`, `gate_proj`, `up_proj`, `down_proj`,
+   * and optional `lm_head`). Base weights remain frozen (FP32, FP16, BF16, or
+   * GGUF quantized) while adapters apply live during `forward()` and `generate()`.
+   *
+   * @param {{rank?: number, alpha?: number, seed?: number, lr?: number, weightDecay?: number, includeLmHead?: boolean, targetModules?: string[]}} [opts]
+   * @returns {number} Number of adapted linear projections
+   */
+  attachLora(opts) {}
+
+  /**
+   * Run one activation-checkpointed forward + analytical backward + AdamW step
+   * over the attached LoRA adapters on a sequence of token IDs (next-token
+   * cross-entropy loss).
+   *
+   * @param {(Array<number>|Int32Array)} tokenIds
+   * @param {{lr?: number, beta1?: number, beta2?: number, eps?: number, weightDecay?: number, gradClip?: number}} [opts]
+   * @returns {{loss: number, gradNorm: number, step: number}}
+   */
+  trainLoraStep(tokenIds, opts) {}
+
+  /**
+   * Fold attached LoRA deltas (`scale * B @ A`) into the base weights in place
+   * and clear the runtime adapters (zero inference overhead afterwards).
+   * @returns {boolean}
+   */
+  mergeLora() {}
+
+  /**
+   * Detach and discard runtime LoRA adapters, restoring the original base model.
+   */
+  detachLora() {}
+
+  /**
+   * Save attached LoRA adapter tensors in PEFT-compatible `.safetensors` format.
+   * @param {string} path
+   * @returns {boolean}
+   */
+  saveLora(path) {}
+
+  /**
+   * Load PEFT `.safetensors` LoRA adapter tensors onto this model.
+   * @param {string} path
+   * @returns {number} Number of loaded adapter targets
+   */
+  loadLora(path) {}
+
+  /**
+   * True when runtime LoRA adapters are currently attached.
+   * @returns {boolean}
+   */
+  hasLora() {}
+
+  /**
+   * Number of currently attached LoRA projection pairs.
+   * @returns {number}
+   */
+  loraCount() {}
+
 }
 
 /**
@@ -1446,6 +1506,16 @@ bro.lm.loadGemma2 = function(modelDir, opts) {};
  * @returns {LMModelPair} Paired model and tokenizer
  */
 bro.lm.loadHf = function(modelDir, opts) {};
+
+/**
+ * Create a lightweight deterministic synthetic Transformer `LMModel` in memory
+ * (GQA/MHA, RoPE, SwiGLU) for on-device LoRA fine-tuning, testing, and prototyping
+ * without external checkpoint weights.
+ *
+ * @param {{vocabSize?: number, hiddenSize?: number, numLayers?: number, numHeads?: number, numKvHeads?: number, intermediateSize?: number, maxSeqLen?: number, seed?: number}} [opts]
+ * @returns {LMModel}
+ */
+bro.lm.createSyntheticModel = function(opts) {};
 
 /**
  * Load a Qwen3.5 VLM checkpoint directory.

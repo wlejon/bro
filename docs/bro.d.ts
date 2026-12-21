@@ -226,6 +226,7 @@ declare namespace bro {
     VAE: any;
     cancel: any;
     createPipeline: any;
+    createSyntheticUNet: any;
     expandNoise: any;
     init: any;
     loadModel: any;
@@ -550,6 +551,7 @@ declare namespace bro {
     QwenTokenizer: any;
     T5Model: any;
     VerifiedValidator: any;
+    createSyntheticModel: any;
     createVerifiedValidator: any;
     generate: any;
     init: any;
@@ -2013,6 +2015,7 @@ declare class DiffTape {
   sigmoid(...args: any[]): any;
   silu(...args: any[]): any;
   sin(...args: any[]): any;
+  skeletonFk(...args: any[]): any;
   skinMesh(...args: any[]): any;
   slice2d(...args: any[]): any;
   snake(...args: any[]): any;
@@ -2472,10 +2475,18 @@ declare class KwsStreamView {
 declare class LMModel {
   constructor(...args: any[]);
   allocateCache(...args: any[]): any;
+  attachLora(...args: any[]): any;
+  detachLora(...args: any[]): any;
   forward(...args: any[]): any;
   generate(...args: any[]): any;
   generateStream(...args: any[]): any;
+  hasLora(...args: any[]): any;
+  loadLora(...args: any[]): any;
+  loraCount(...args: any[]): any;
+  mergeLora(...args: any[]): any;
   resetCache(...args: any[]): any;
+  saveLora(...args: any[]): any;
+  trainLoraStep(...args: any[]): any;
   [key: string]: any;
 }
 declare class LMReflexModel {
@@ -3613,7 +3624,9 @@ declare class Timeline {
   history(...args: any[]): any;
   restore(...args: any[]): any;
   stats(...args: any[]): any;
+  trackDom(...args: any[]): any;
   trackDynamics(...args: any[]): any;
+  trackEntities(...args: any[]): any;
   trackScene(...args: any[]): any;
   trackState(...args: any[]): any;
   trackTable(...args: any[]): any;
@@ -3663,6 +3676,20 @@ declare class Tween {
 }
 declare class UIEvent {
   constructor(...args: any[]);
+  [key: string]: any;
+}
+declare class UNet {
+  constructor(...args: any[]);
+  attachLora(...args: any[]): any;
+  config(...args: any[]): any;
+  detachLora(...args: any[]): any;
+  forward(...args: any[]): any;
+  hasLora(...args: any[]): any;
+  loadLora(...args: any[]): any;
+  loraCount(...args: any[]): any;
+  mergeLora(...args: any[]): any;
+  saveLora(...args: any[]): any;
+  trainLoraStep(...args: any[]): any;
   [key: string]: any;
 }
 declare class URL {

@@ -3,11 +3,14 @@
  * bro.timeline - Content-Addressed, Forkable Live World & App Engine
  * =============================================================================
  *
- * Combines `brocas` BLAKE3 content-addressed hashing and Merkle DAG
- * deduplication with direct live state capture and restoration across:
+ * Combines `brocas` BLAKE3 content-addressed hashing, optional on-disk
+ * `bro::cas::Store` persistence (`storePath`), and Merkle DAG deduplication
+ * with direct live state capture and restoration across:
  *   - `bro.dynamics` Box3D physics worlds (`trackDynamics`)
  *   - `bro.scene` 3D `SceneGraph` node hierarchies (`trackScene`)
  *   - `bro.table` columnar tables (`trackTable`)
+ *   - Live DOM subtrees & form controls (`trackDom`)
+ *   - Dynamic entity spawn/destroy/restore lifecycles (`trackEntities`)
  *   - Arbitrary JSON-serializable objects & TypedArrays (`trackState`)
  *
  * Supports instant time-travel rollback, Git-style branches, structural diffs,
@@ -66,6 +69,25 @@ class Timeline {
     trackState(name, getterFn, setterFn) {}
 
     /**
+     * Track a live DOM subtree: captures and restores `innerHTML`, `style.cssText`,
+     * and live form control state (`input`, `textarea`, `select` `.value`,
+     * `.checked`, and `.selectedIndex`).
+     * @param {string} name
+     * @param {Element} rootElement
+     * @returns {Timeline}
+     */
+    trackDom(name, rootElement) {}
+
+    /**
+     * Track a dynamic entity registry with automatic spawn/destroy/restore on
+     * rollback and `{ spawned, destroyed, modified }` structural diffs.
+     * @param {string} name
+     * @param {{list: () => Array<string|number>, serialize: (id: string|number) => any, spawn: (id: string|number, state: any) => void, destroy: (id: string|number) => void, restore?: (id: string|number, state: any) => void}} hooks
+     * @returns {Timeline}
+     */
+    trackEntities(name, hooks) {}
+
+    /**
      * Capture all tracked subsystems, BLAKE3-deduplicate blobs, advance the current
      * branch head, and return the 64-character BLAKE3 Merkle commit hash.
      * @param {string} [label]
@@ -116,17 +138,19 @@ class Timeline {
     history(fromRef, limit) {}
 
     /**
-     * Return DAG & BLAKE3 deduplication counters.
-     * @returns {{commits: number, branches: number, uniqueBlobs: number, totalBlobBytes: number, dedupHits: number, trackCount: number}}
+     * Return DAG & BLAKE3 deduplication counters (plus `persistent: true` when
+     * backed by an on-disk `bro::cas::Store`).
+     * @returns {{commits: number, branches: number, uniqueBlobs: number, totalBlobBytes: number, dedupHits: number, trackCount: number, persistent: boolean}}
      */
     stats() {}
 
     /**
      * Compute a structural diff between two commits or branches, including per-body
-     * pose/velocity deltas for `dynamics` tracks and per-node property lists for `scene`.
+     * pose/velocity deltas for `dynamics`, per-node property lists for `scene`,
+     * and `spawned`/`destroyed`/`modified` IDs for `entities`.
      * @param {string} refA
      * @param {string} refB
-     * @returns {{hashA: string, hashB: string, identical: boolean, tracks: Object<string, {kind: string, changed: boolean, hashA: string, hashB: string, changedBodies?: Array<{bodyId: number, posDist: number, velDist: number, rotDiff: number}>, changedNodes?: Array<{id: number, name: string, changedProps: string[]}>, bytesA?: number, bytesB?: number}>}}
+     * @returns {{hashA: string, hashB: string, identical: boolean, tracks: Object<string, {kind: string, changed: boolean, hashA: string, hashB: string, changedBodies?: Array<{bodyId: number, posDist: number, velDist: number, rotDiff: number}>, changedNodes?: Array<{id: number, name: string, changedProps: string[]}>, spawned?: string[], destroyed?: string[], modified?: string[], bytesA?: number, bytesB?: number}>}}
      */
     diff(refA, refB) {}
 
@@ -167,7 +191,10 @@ bro.timeline.available = true;
 bro.timeline.Timeline = Timeline;
 
 /**
- * Create a new content-addressed live world timeline.
+ * Create a new content-addressed live world timeline, optionally backed by an
+ * on-disk `bro::cas::Store` directory (`storePath`) that automatically persists
+ * and reloads commits, branches, and BLAKE3 blobs across sessions.
+ * @param {{storePath?: string, verifyOnRead?: boolean}} [opts]
  * @returns {Timeline}
  */
-bro.timeline.create = function() {};
+bro.timeline.create = function(opts) {};

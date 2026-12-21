@@ -862,6 +862,108 @@ bro.diffusion.PipelineState;
 bro.diffusion.VAE;
 
 /**
+ * Create a lightweight deterministic synthetic SD1.5-architecture `UNet` in
+ * memory (conv_in, down/mid/up ResNet + Transformer2D self/cross-attention +
+ * GEGLU, skip connections, conv_out) for live on-device LoRA fine-tuning and
+ * PEFT `.safetensors` export without multi-GB weights.
+ *
+ * @param {{inChannels?: number, outChannels?: number, baseChannels?: number, contextDim?: number, numHeads?: number, numLevels?: number, layersPerBlock?: number, seed?: number}} [opts]
+ * @returns {UNet}
+ */
+bro.diffusion.createSyntheticUNet = function(opts) {};
+
+/**
+ * Standalone diffusion `UNet` class object (with live on-device LoRA training).
+ * @type {Function}
+ */
+bro.diffusion.UNet;
+
+/**
+ * Standalone SD-architecture UNet handle supporting live inference and exact
+ * FP32 on-device LoRA training (`attachLora`, `trainLoraStep`, `saveLora`,
+ * `loadLora`, `mergeLora`, `detachLora`).
+ */
+class UNet {
+  /**
+   * Run one UNet noise-prediction forward pass.
+   * @param {Float32Array} latent - planar NCHW `[1, C, H, W]` latent tensor
+   * @param {number} width - latent spatial width W
+   * @param {number} height - latent spatial height H
+   * @param {number} timestep - diffusion timestep
+   * @param {Float32Array} context - flattened `[seqLen, contextDim]` conditioning
+   * @param {number} seqLen - number of conditioning tokens
+   * @returns {Float32Array} Predicted noise `[1, C, H, W]`
+   */
+  forward(latent, width, height, timestep, context, seqLen) {}
+
+  /**
+   * Attach trainable FP32 LoRA adapters to all UNet Transformer2D attention
+   * projections (`to_q`, `to_k`, `to_v`, `to_out`) and feed-forward linear layers.
+   * @param {{rank?: number, alpha?: number, seed?: number, lr?: number, weightDecay?: number}} [opts]
+   * @returns {number} Number of adapted projection layers
+   */
+  attachLora(opts) {}
+
+  /**
+   * Run one exact FP32 forward + backward + AdamW diffusion noise-prediction
+   * LoRA step (`MSE(pred, targetNoise)`) and sync live inference weights.
+   * @param {Float32Array} latent
+   * @param {Float32Array} targetNoise
+   * @param {number} width
+   * @param {number} height
+   * @param {number} timestep
+   * @param {Float32Array} context
+   * @param {number} seqLen
+   * @param {{lr?: number, beta1?: number, beta2?: number, eps?: number, weightDecay?: number, gradClip?: number}} [opts]
+   * @returns {{loss: number, gradNorm: number, step: number}}
+   */
+  trainLoraStep(latent, targetNoise, width, height, timestep, context, seqLen, opts) {}
+
+  /**
+   * Fold attached LoRA deltas permanently into UNet base weights and clear adapters.
+   * @returns {boolean}
+   */
+  mergeLora() {}
+
+  /**
+   * Detach runtime LoRA adapters and restore the original frozen base weights.
+   */
+  detachLora() {}
+
+  /**
+   * Save attached UNet LoRA adapters in PEFT `.safetensors` format.
+   * @param {string} path
+   * @returns {boolean}
+   */
+  saveLora(path) {}
+
+  /**
+   * Load PEFT `.safetensors` LoRA adapters into this UNet.
+   * @param {string} path
+   * @returns {number} Number of loaded adapter targets
+   */
+  loadLora(path) {}
+
+  /**
+   * True when LoRA adapters are currently attached.
+   * @returns {boolean}
+   */
+  hasLora() {}
+
+  /**
+   * Number of attached LoRA adapter targets.
+   * @returns {number}
+   */
+  loraCount() {}
+
+  /**
+   * Return UNet channel and conditioning dimensions.
+   * @returns {{inChannels: number, outChannels: number, contextDim: number}}
+   */
+  config() {}
+}
+
+/**
  * Load the terrain-diffusion world generator (xandergos/terrain-diffusion,
  * three magnitude-preserving UNets over a tile-cached DAG) from a CONVERTED
  * checkpoint dir - config.json, coarse/base/decoder.safetensors and
