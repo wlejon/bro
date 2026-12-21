@@ -171,4 +171,25 @@ const replicaX = world2.pose(crate2)[0];
 assert(Math.abs(replicaX - exp.best.meta.finalX) < 1e-5,
     `replica world X mismatch after delta sync: ${replicaX} vs ${exp.best.meta.finalX}`);
 
+// --- 6. A delta made against history the receiver does not have is refused whole ---
+{
+    const tl3 = bro.timeline.create();
+    const refused = (bytes, what) => {
+        let msg = '';
+        try { tl3.applyDelta(bytes); } catch (e) { msg = String(e.message || e); }
+        assert(msg.includes(what), `applyDelta must refuse a delta whose ${what}: got '${msg}'`);
+        assert(tl3.stats().commits === 0 && tl3.stats().uniqueBlobs === 0 && Object.keys(tl3.branches()).length <= 1,
+            `a refused delta must not change the timeline: ${JSON.stringify(tl3.stats())}`);
+    };
+    // Commits whose parent the sender assumed the receiver knows.
+    refused(tl.exportDelta({ target: exp.best.hash, knownHashes: [h0] }), 'neither the delta nor this timeline');
+    // Commits whose blobs the sender assumed the receiver knows.
+    const blobsAtH0 = Object.values(tl.diff(h0, h0).tracks).map((t) => t.hashA);
+    assert(blobsAtH0.length >= 3, `expected the tracks' blob hashes: ${JSON.stringify(blobsAtH0)}`);
+    refused(tl.exportDelta({ target: exp.best.hash, knownHashes: blobsAtH0, includeBranches: false }), 'needs blob');
+    // tl2 has all of it, so the same incremental delta applies there.
+    const inc = tl2.applyDelta(tl.exportDelta({ target: exp.best.hash, knownHashes: [h0] }));
+    assert(inc.headHash === exp.best.hash, `incremental delta onto a replica that has h0: ${JSON.stringify(inc)}`);
+}
+
 console.log(`PASS test_timeline_world: dedupHits=${st1.dedupHits}, bestBranch=${exp.best.name} (x=${exp.best.meta.finalX.toFixed(3)}), deltaBytes=${delta.byteLength}, replicaX=${replicaX.toFixed(3)}`);

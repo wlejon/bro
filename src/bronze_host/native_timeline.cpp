@@ -860,6 +860,35 @@ Value js_tl_applyDelta(Value self, std::span<const Value> a) {
     std::string targetHash;
     if (!br.str32(targetHash)) return ev::throwError("Timeline.applyDelta: truncated targetHash");
 
+    // Nothing is applied unless the timeline would hold everything the delta refers to: every
+    // commit's parent, every manifest entry's blob, every branch tip and the target. (A delta
+    // made against knownHashes the receiver does not have would leave history that cannot be
+    // checked out.)
+    std::unordered_set<std::string> stagedCommitHashes, stagedBlobHashes;
+    for (const auto& c : stagedCommits) stagedCommitHashes.insert(c.hash);
+    for (const auto& [h, _] : stagedBlobs) stagedBlobHashes.insert(h);
+    auto haveCommit = [&](const std::string& h) { return stagedCommitHashes.count(h) || tl->commits.count(h); };
+    for (const auto& c : stagedCommits) {
+        if (!c.parent.empty() && !haveCommit(c.parent)) {
+            return ev::throwError("Timeline.applyDelta: commit '" + c.hash + "' has parent '" + c.parent +
+                                  "', which neither the delta nor this timeline has");
+        }
+        for (const auto& [name, e] : c.entries) {
+            if (!stagedBlobHashes.count(e.blobHash) && !tl->getBlob(e.blobHash)) {
+                return ev::throwError("Timeline.applyDelta: commit '" + c.hash + "' needs blob '" + e.blobHash +
+                                      "' for '" + name + "', which neither the delta nor this timeline has");
+            }
+        }
+    }
+    for (const auto& [bn, bh] : stagedBranches) {
+        if (!haveCommit(bh)) {
+            return ev::throwError("Timeline.applyDelta: branch '" + bn + "' points at unknown commit '" + bh + "'");
+        }
+    }
+    if (!targetHash.empty() && !haveCommit(targetHash)) {
+        return ev::throwError("Timeline.applyDelta: target '" + targetHash + "' is not a known commit");
+    }
+
     uint32_t blobsAdded = 0, commitsAdded = 0, branchesUpdated = 0;
     for (auto& [h, data] : stagedBlobs) {
         if (!tl->blobs.count(h)) {

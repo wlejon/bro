@@ -177,7 +177,10 @@ class Timeline {
     /**
      * Verify every incoming blob BLAKE3 digest and Merkle commit hash in a binary delta
      * packet (`BTL1`) before atomically merging it into this timeline. Throws on any
-     * hash mismatch or truncation without modifying destination state.
+     * hash mismatch or truncation, and when the timeline would not then hold every
+     * commit's parent, every manifest entry's blob, every branch tip and the target
+     * (a delta made against `knownHashes` this timeline lacks), without modifying
+     * destination state.
      * @param {Uint8Array} bytes
      * @returns {{headHash: string, blobsAdded: number, commitsAdded: number, branchesUpdated: number}}
      */
