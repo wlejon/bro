@@ -298,6 +298,11 @@ Value js_tl_trackDynamics(Value self, std::span<const Value> a) {
         if (!ev::isNumber(v)) return ev::throwTypeError("Timeline.trackDynamics: bodyIds must be numbers");
         tr.bodyIds.push_back(dynamics_detail::rawId(static_cast<int32_t>(ev::toDouble(v))));
     }
+    if (a.size() >= 4 && ev::isObject(a[3])) {
+        ev::Persistent opts(a[3]);
+        Value fw = ev::getProperty(opts.get(), "fullWorld");
+        if (ev::isBool(fw)) tr.fullWorldSnapshot = ev::toBool(fw);
+    }
     if (auto* ex = tl->findTrack(tr.name)) *ex = std::move(tr);
     else tl->tracks.push_back(std::move(tr));
     return self;

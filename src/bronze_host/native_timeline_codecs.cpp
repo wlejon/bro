@@ -62,7 +62,7 @@ bool encodeDynamics(const TrackRecord& tr, std::vector<uint8_t>& out, std::strin
     if (!w) { err = "timeline track '" + tr.name + "': dynamics world destroyed"; return false; }
     BinWriter bw;
     bw.bytes("BDYN", 4);
-    bw.u32(1);
+    bw.u32(tr.fullWorldSnapshot ? 2u : 1u);
     bw.u32(static_cast<uint32_t>(tr.bodyIds.size()));
     for (uint32_t bid : tr.bodyIds) {
         bw.u32(bid);
@@ -84,16 +84,28 @@ bool encodeDynamics(const TrackRecord& tr, std::vector<uint8_t>& out, std::strin
         bw.f32(lv[0]); bw.f32(lv[1]); bw.f32(lv[2]);
         bw.f32(av[0]); bw.f32(av[1]); bw.f32(av[2]);
     }
+    if (tr.fullWorldSnapshot) {
+        std::vector<uint8_t> snap;
+        if (!w->takeWorldSnapshot(snap)) {
+            err = "timeline track '" + tr.name + "': failed to capture Box3D world snapshot";
+            return false;
+        }
+        bw.u32(static_cast<uint32_t>(snap.size()));
+        if (!snap.empty()) bw.bytes(snap.data(), snap.size());
+    }
     out = std::move(bw.buf);
     return true;
 }
 
-bool decodeDynamics(const std::vector<uint8_t>& bytes, std::vector<DynBodySnap>& snaps) {
+bool decodeDynamics(const std::vector<uint8_t>& bytes, std::vector<DynBodySnap>& snaps,
+                    const uint8_t** worldSnapPtr = nullptr, size_t* worldSnapSize = nullptr) {
+    if (worldSnapPtr) *worldSnapPtr = nullptr;
+    if (worldSnapSize) *worldSnapSize = 0;
     BinReader br{bytes.data(), bytes.size(), 0};
     char magic[4] = {};
     uint32_t ver = 0, count = 0;
     if (!br.fixed(magic, 4) || std::memcmp(magic, "BDYN", 4) != 0) return false;
-    if (!br.u32(ver) || ver != 1 || !br.u32(count)) return false;
+    if (!br.u32(ver) || (ver != 1 && ver != 2) || !br.u32(count)) return false;
     snaps.clear();
     snaps.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
@@ -106,6 +118,13 @@ bool decodeDynamics(const std::vector<uint8_t>& bytes, std::vector<DynBodySnap>&
         if (!br.f32(s.wx) || !br.f32(s.wy) || !br.f32(s.wz)) return false;
         snaps.push_back(s);
     }
+    if (ver == 2) {
+        uint32_t snapLen = 0;
+        if (!br.u32(snapLen) || !br.avail(snapLen)) return false;
+        if (worldSnapPtr) *worldSnapPtr = bytes.data() + br.pos;
+        if (worldSnapSize) *worldSnapSize = snapLen;
+        br.pos += snapLen;
+    }
     return true;
 }
 
@@ -113,9 +132,18 @@ bool restoreDynamics(const TrackRecord& tr, const std::vector<uint8_t>& bytes, s
     bro::dynamics::World* w = dynamics_detail::worldOf(tr.worldId);
     if (!w) { err = "timeline track '" + tr.name + "': dynamics world destroyed"; return false; }
     std::vector<DynBodySnap> snaps;
-    if (!decodeDynamics(bytes, snaps)) {
+    const uint8_t* worldSnapPtr = nullptr;
+    size_t worldSnapSize = 0;
+    if (!decodeDynamics(bytes, snaps, &worldSnapPtr, &worldSnapSize)) {
         err = "timeline track '" + tr.name + "': corrupt dynamics blob";
         return false;
+    }
+    if (worldSnapPtr && worldSnapSize > 0) {
+        if (!w->restoreWorldSnapshot(worldSnapPtr, worldSnapSize)) {
+            err = "timeline track '" + tr.name + "': failed to restore Box3D world snapshot";
+            return false;
+        }
+        return true;
     }
     for (const auto& s : snaps) {
         if (!s.exists || !w->hasBody(s.id)) continue;

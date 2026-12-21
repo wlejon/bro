@@ -113,4 +113,61 @@ void World::restoreMotionState(const MotionState& st) {
     impl_->snapshotDirty = true;
 }
 
+bool World::takeWorldSnapshot(std::vector<std::uint8_t>& out) {
+    join();
+    out.clear();
+    if (!b3World_IsValid(impl_->world)) return false;
+    b3WorldSnapshot snap = b3World_TakeSnapshot(impl_->world);
+    if (!snap.data || snap.size <= 0) return false;
+    out.assign(snap.data, snap.data + snap.size);
+    b3FreeSnapshot(snap);
+    return true;
+}
+
+bool World::restoreWorldSnapshot(const std::uint8_t* data, std::size_t size) {
+    join();
+    if (!data || size == 0 || !b3World_IsValid(impl_->world)) return false;
+    if (!b3World_RestoreSnapshot(impl_->world, data, static_cast<int>(size))) return false;
+
+    // Re-attach engine slot userData pointers (scrubbed inside Box3D snapshots) and refresh caches.
+    for (std::uint32_t slot = 0; slot < impl_->bodies.size(); ++slot) {
+        auto& r = impl_->bodies[slot];
+        if (!r.alive || !b3Body_IsValid(r.id)) continue;
+        b3Body_SetUserData(r.id, world_detail::tag(slot));
+        const b3WorldTransform t = b3Body_GetTransform(r.id);
+        r.currPose.p[0] = t.p.x;
+        r.currPose.p[1] = t.p.y;
+        r.currPose.p[2] = t.p.z;
+        r.currPose.q[0] = t.q.v.x;
+        r.currPose.q[1] = t.q.v.y;
+        r.currPose.q[2] = t.q.v.z;
+        r.currPose.q[3] = t.q.s;
+        r.prevPose = r.currPose;
+        world_detail::put(r.linVel, b3Body_GetLinearVelocity(r.id));
+        world_detail::put(r.angVel, b3Body_GetAngularVelocity(r.id));
+        r.aabbOf = b3_nullBodyId;
+    }
+    for (std::uint32_t slot = 0; slot < impl_->joints.size(); ++slot) {
+        auto& j = impl_->joints[slot];
+        if (!j.alive || !b3Joint_IsValid(j.id)) continue;
+        b3Joint_SetUserData(j.id, world_detail::tag(slot));
+    }
+    for (const auto& f : impl_->fields) {
+        if (!f) continue;
+        for (const auto& [k, p] : f->patches) {
+            if (b3Body_IsValid(p.bodyId)) b3Body_SetUserData(p.bodyId, world_detail::tag(f->bodySlot));
+        }
+    }
+
+    impl_->moved.clear();
+    impl_->broken.clear();
+    impl_->touched.clear();
+    impl_->hits.clear();
+    impl_->prevMovedSlots.clear();
+    impl_->fresh.clear();
+    impl_->snapshotDirty = true;
+    impl_->staticSnapDirty = true;
+    return true;
+}
+
 }  // namespace bro::dynamics

@@ -614,6 +614,11 @@ public:
     MotionStatePtr saveMotionState();
     void restoreMotionState(const MotionState& state);
 
+    // Self-contained full Box3D world snapshot/restore (contacts, manifolds, warm-start
+    // impulses, broad-phase trees/pairs, constraint graph, islands, sleep state, joints).
+    bool takeWorldSnapshot(std::vector<std::uint8_t>& out);
+    bool restoreWorldSnapshot(const std::uint8_t* data, std::size_t size);
+
 private:
     void stepNow(float dt, int substeps);
 

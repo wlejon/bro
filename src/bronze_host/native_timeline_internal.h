@@ -156,6 +156,7 @@ struct TrackRecord {
     TrackKind kind = TrackKind::State;
     int32_t worldId = -1;
     std::vector<uint32_t> bodyIds;
+    bool fullWorldSnapshot = true;
     std::weak_ptr<scene::SceneGraph::LivenessToken> sceneToken;
     std::vector<uint32_t> sceneNodeIds;
     std::unique_ptr<ev::Persistent> tableJs;
