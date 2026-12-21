@@ -542,6 +542,7 @@ Value js_rbApplyJoinDelta(Value self, std::span<const Value> a) {
         rb->lastConfirmedFrame.assign(rb->playerCount, joinFrame);
     }
     rb->hashCheckStalled = false;
+    rb->desyncDetected = false;
 
     ObjectBuilder out;
     out.set("currentFrame", ev::fromDouble(static_cast<double>(rb->currentFrame)));
@@ -580,6 +581,8 @@ Value js_rbStats(Value self, std::span<const Value>) {
     out.set("uniqueBlobs", ev::fromDouble(tl ? static_cast<double>(tl->blobs.size()) : 0.0));
     return out.get();
 }
+
+}  // namespace
 
 Value createTimelineRollbackSessionImpl(Value timelineVal, Value tickFn, Value optsVal) {
     HostTimeline* tl = unwrapTimeline(timelineVal, "createRollbackSession");
@@ -621,6 +624,8 @@ Value createTimelineRollbackSessionImpl(Value timelineVal, Value tickFn, Value o
     ev::setProperty(inst.get(), "timeline", timelineVal);
     return inst.get();
 }
+
+namespace {
 
 Value js_tlCreateRollbackSession(Value self, std::span<const Value> a) {
     if (a.empty()) return ev::throwTypeError("Timeline.createRollbackSession(tickFn, opts?)");

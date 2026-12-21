@@ -247,7 +247,11 @@ bool isAncestorOf(const std::string& anc, const std::string& desc, Lookup&& look
 void decorateTimelineSyncMethods(ObjectBuilder& proto);
 
 // Content-addressed rollback networking session (native_timeline_rollback.cpp)
+Value createTimelineRollbackSessionImpl(Value timelineVal, Value tickFn, Value optsVal);
 void decorateTimelineRollbackMethods(ObjectBuilder& proto);
+
+// Real bro.net / transport-wired rollback netcode (native_timeline_net.cpp)
+void decorateTimelineNetRollbackMethods(ObjectBuilder& proto);
 
 // Live subsystem encode / restore / structural diff codecs (native_timeline_codecs.cpp)
 bool encodeTrack(const TrackRecord& tr, std::vector<uint8_t>& out, bool& threw, Value& exc, std::string& err);
