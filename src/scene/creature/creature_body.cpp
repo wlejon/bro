@@ -672,7 +672,12 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
             const float legK = opts_.legStiffness + (opts_.runStiffness - opts_.legStiffness) * runShare;
             in.k = legK * total_ * kGravity / (2.0f * legRest_[l]);
             in.c = opts_.legDamping * 2.0f * std::sqrt(in.k * total_ / std::max(1.0f, static_cast<float>(standing.size())));
-            const motor::LegSpringOut o = motor::legSpring(in);
+            motor::LegSpringOut o = motor::legSpring(in);
+            // (Getting up, no leg pushes more than twice its whole weight: rising on two of its six legs, their springs
+            // closing fast, a hexa's took 7 kN, seven times its weight, on one, and threw it 3 m up. Walking it is not
+            // held so: trotting, foxes stayed up a little less often.)
+            const float strongest = 2.0f * total_ * kGravity;
+            if (phase_ != Phase::Up && o.force > strongest) { o.push = o.push * (strongest / o.force); o.force = strongest; }
             springs.push_back(o.push);
             legForce_[l] = o.force;
             legStretch_[l] = o.stretch;
