@@ -768,6 +768,8 @@ Value makeBroVerifyValue() {
     o.def("synthesizeInputs", 2, jsVerifySynthesizeInputs);
     o.def("run", 1, jsVerifyRun);
     o.def("app", 1, jsVerifyRun);
+    o.def("proveLayout", 1, jsVerifyProveLayout);
+    o.def("repairLayout", 1, jsVerifyRepairLayout);
     return o.get();
 }
 

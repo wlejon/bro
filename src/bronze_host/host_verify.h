@@ -377,4 +377,8 @@ std::string formatVerifyTextSummary(const VerifyReport& rep);
 Value makeBroVerifyValue();
 void registerVerifyControlCommand(engine::Engine& engine);
 
+// Formally verified continuous layout prover & CEGIS auto-repair (host_verify_layout.cpp)
+Value jsVerifyProveLayout(Value, std::span<const Value> args);
+Value jsVerifyRepairLayout(Value, std::span<const Value> args);
+
 }  // namespace bro::bronze_host
