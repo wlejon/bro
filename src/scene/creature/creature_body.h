@@ -64,7 +64,7 @@ struct BodyOptions {
     float runSwingMost = 5.5f;    // running, its swing's pull at most this many times its leg's weight
     float righting = 0.54f;       // how quickly its trunk is turned back through its feet, of 9 rad/s, damped 0.78
     float stanceHip = 0.42f;      // walking, a standing leg's hip held this much as hard as its joints are (its pushes stand it)
-    float steadyHead = 1.0f;      // walking, its neck and head held this much of the way in the world as its rig has them
+    float steadyHead = 0.8f;      // walking, its neck and head held this much of the way in the world as its rig has them
     float hand = 0.0f;            // an upright hand, as `assist`: a measure only, of how far its blocks fall short
 };
 

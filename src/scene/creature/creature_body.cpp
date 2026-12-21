@@ -389,9 +389,13 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
         Quat rel = qmul(qinverse(tg[j.a]), tg[j.b]);
         // (With its motor, walking, its neck and head held `steadyHead` of the way in the world as its rig has them, not
         // as its trunk carries them: its head steadies while its shoulders roll under it. Of 8 foxes walking 0.5 m/s its
-        // head turned 1.8 rad/s rms where 2.35 (its loin 1.0), its pitch's spread 4.3 deg where 5.1; over rough land, of
-        // 24, 21 stayed up where 17. Running, as much fought its bounding trunk (at 1.5 m/s 6 of 24 where 20): it eases
-        // out as its gait goes from walk to trot. Held stiffer, no steadier; four times as stiff, it threw them over.)
+        // head turned 1.8 rad/s rms where 2.35 (its loin 1.0), its pitch's spread 4.3 deg where 5.1. Running, as much
+        // fought its bounding trunk (at 1.5 m/s 6 of 24 stayed up where 20): it eases out as its gait goes from walk to
+        // trot. Held stiffer, no steadier; four times as stiff, it threw them over.)
+        // (Each joint's aim is taken from where its parent's body is now, so wholly so, a hexa's neck of four chased its
+        // own joints: its head turned 9 rad/s where 2 held as its trunk carried it. At 0.8, 1.45. Held at its root alone
+        // or shared out along it, a fox stood less well: over rough land, of 48, 29 stayed up held as carried, 34 shared
+        // out, 36 at 0.8, 39 wholly.)
         if (opts_.motor && j.head) {
             const float hw = opts_.steadyHead * (1.0f - std::clamp(rig.gaitLevel(), 0.0f, 1.0f));
             if (hw > 0.0f) {
