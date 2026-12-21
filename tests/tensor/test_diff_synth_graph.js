@@ -247,4 +247,35 @@ function checkSynthGradFd(name, graph, paramNames, initVals, opts, buildLoss, to
     console.log(`  [PASS] Inverse SynthGraph sound design (${dev}): loss ${fit.initialLoss.toFixed(4)} -> ${fit.finalLoss.toFixed(4)}, cutoff=${finVals[0].toFixed(0)}Hz (true 2200), peak=${finVals[1].toFixed(2)} (true 0.90), decay=${finVals[2].toFixed(3)}s (true 0.180)`);
 }
 
+// ---- 6. Stateful Comb Delay Ring (Karplus-Strong) Native Brass MIR VJP ------
+{
+    const desc = {
+        nodes: {
+            ex:   { type: 'excite', channel: 0, attack: 0.0005, decay: 0.006 },
+            comb: { type: 'comb', input: 'ex', freq: 376.0, feedback: 0.92, damp: 0.25 },
+        },
+        output: 'comb',
+        duration: 0.1,
+    };
+    const graph = new SynthGraph(desc);
+    const sr = 16000;
+    const N = 1024; // Spans 4 chunks of 256 samples — exercises cross-chunk ring-buffer adjoint carry!
+    const target = makeT(Array.from({ length: N }, (_, i) =>
+        0.3 * Math.sin(2 * Math.PI * 380 * i / sr) * Math.exp(-5 * i / sr)), N, 1);
+
+    checkSynthGradFd(
+        'synthGraph.comb_delay_ring',
+        graph,
+        ['comb.freq', 'comb.feedback', 'comb.damp', 'ex.decay'],
+        [376.0, 0.92, 0.25, 0.006],
+        {
+            sampleRate: sr, numSamples: N, seed: 0, jitter: false, chunkFrames: 256,
+            excitations: [{ time: 0.001, channel: 0, mode: 'impulse', amplitude: 1.0 }],
+        },
+        (tp, w) => tp.mseLoss(w, target),
+        1.5e-2,
+        1e-3,
+    );
+}
+
 console.log('test_diff_synth_graph OK');
