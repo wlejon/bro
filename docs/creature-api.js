@@ -404,7 +404,9 @@ class Creature {
    * then goes on as it is told. Turned round by a blow without falling (more
    * than some 70 degrees), it faces the way it now faces: its rig is set again
    * under it, heading as its trunk heads. Foxes hit 5-8 N s from the side, standing or
-   * walking 0.4 m/s, all of 8 up again in 2.6-4 s. `hand` puts in an upright
+   * walking 0.4 m/s, all of 8 up again in 2.6-4 s; shoved about 2 m/s, standing
+   * or walking 0.5 m/s, deer, leopards, bears, horses, cows and six-legged
+   * hexas get up 6 to 8 of 8 (a cow in up to 19 s). `hand` puts in an upright
    * hand, at most that much of its weight times its height, as a measure only:
    * the least that holds it up says how far its blocks fall short. The defaults were fitted together on foxes
    * walking with no hand over rough land, turning and on the flat: a 6 kg fox
