@@ -375,13 +375,17 @@ class Creature {
    * righting, through the ground only, so it can be knocked over; `righting`
    * times 9 rad/s, damped 0.78: asked hard through its feet, it threw it about). Its paws
    * have pads, flat on the ground, `pad` of their thickness long each way fore
-   * and aft. A swinging foot is drawn across the ground to where its rig sets it
+   * and aft; a paw is pushed at its middle, a foot lying long along the ground
+   * (each way more than twice as long as it is thick, as a hare's hind foot) at
+   * its heel and its toe, so its weight can stand anywhere along it. A swinging foot is drawn across the ground to where its rig sets it
    * down by its leg's own pull (`swingHz`; at most `swingMost` times its leg's
    * weight, running `runSwingMost`; the trunk takes it back at the hip). Its rig follows its body across
    * `follow` times its pace (v^2 / (g h), h its height) of the way each step, so
    * it steps from where it is. Stopped, its feet stay down out of their turn
    * (it holds a shove itself; on feet 8 cm apart, a step lifted to fix its
-   * stance rolled a fox over). Its feet stand `stance` of its height further out
+   * stance rolled a fox over). On one or two feet it cannot hold itself on
+   * them, so standing too its rig follows its body and it catches itself by
+   * stepping. Its feet stand `stance` of its height further out
    * to each side than its bones have them. Walking, a standing leg's hip is held
    * `stanceHip` as hard as its joints are (its feet's pushes stand it, not its
    * hip's pull toward its rig's angle); trotting on, as hard. Walking, its neck
