@@ -384,12 +384,14 @@ class Creature {
    * down by its leg's own pull (`swingHz`; at most `swingMost` times its leg's
    * weight; the trunk takes it back at the hip). Its rig follows its body across
    * `follow` times its pace (v^2 / (g h), h its height) of the way each step, so
-   * it steps from where it is. Down (its trunk over 1 rad from upright as its
+   * it steps from where it is. Stopped, its feet stay down out of their turn
+   * (it holds a shove itself; on feet 8 cm apart, a step lifted to fix its
+   * stance rolled a fox over). Down (its trunk over 1 rad from upright as its
    * rig has it), it is limp: its legs push nothing. `hand` puts back an upright
    * hand, as `assist`, as a measure only: the least that holds it up says how
    * far its blocks fall short. The defaults were fitted together on foxes
-   * walking with no hand: a 6 kg fox stands sagging 6 mm and takes a 0.5 N s
-   * shove; of 24 walking 30 s on flat ground, 21 to 24 stay up from 0.3 to
+   * walking with no hand: a 6 kg fox stands sagging 6 mm and takes 0.75 N s
+   * shoves sideways every 5 s (0.9 knocks it over); of 24 walking 30 s on flat ground, 21 to 24 stay up from 0.3 to
    * 0.7 m/s (at 0.2 and 0.25 m/s, 3). When its feet lift and land is still its
    * rig's gait.
    *

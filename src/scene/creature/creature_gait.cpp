@@ -265,6 +265,8 @@ void CreatureRig::stepFeet(float dt) {
         // may let down if it stood up, steps: slowing, its cycle slowed with it, and a hind stood
         // on till 67 cm behind its place, the horse crouched 12 cm over it, braced, not standing.)
         const bool strayed = !running && f.stretch + dipped_ > 0.5f * def_.dip;
+        // (With a body that stands itself, stopped, none steps out of its turn: see CreatureBody's stillFeet.)
+        const bool steady = stillFeet && rate == 0.0f;
         // (A strayed foot steps only as its gait allows feet up, never on a stretch's licence for
         // one more: so allowed, three of a stopping horse's feet were up at once over the fourth.)
         // (A heel rolled up over its toe as far as it goes, and its leg still past reach, is
@@ -290,7 +292,7 @@ void CreatureRig::stepFeet(float dt) {
         const bool flies = running && duty < 0.5f;
         const bool room = !partnerUp && (settling && legsN > 2 ? up == 0
                         : (2 * (up + 1) <= legsN && (legsN > 2 || up == 0)) || (far && running && (up + 1 < legsN || flies)));
-        if (!f.lifted && !f.forced && (!f.hold || far) && (f.stretch > 0.03f || stood || strayed || toeOff) && f.grounded > 0.5f && room) {
+        if (!f.lifted && !f.forced && !steady && (!f.hold || far) && (f.stretch > 0.03f || stood || strayed || toeOff) && f.grounded > 0.5f && room) {
             f.forced = true;
             f.hold = false;
             f.lifted = true;

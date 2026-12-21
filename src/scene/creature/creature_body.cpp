@@ -479,6 +479,9 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     // swinging feet are set down that much further (going only: standing, it holds itself on its feet).
     // (It is going once it goes 0.6 of its height a second; a foot is set at most a quarter of its height off its aim.)
     const float moving = std::min(1.0f, rig.speed() / (0.6f * h0_));
+    // (With its motor, stopped, its feet stay down out of their turn: a stopped fox shoved 1 N s, already back over its
+    // feet, stepped on its rig's stretch, and lifting a foot on feet 8 cm apart, rolled over. It holds 0.75 N s still.)
+    rig.stillFeet = opts_.motor;
     {
         const float h = std::max(0.05f, com.y - rig.y()), most = 0.25f * h0_;
         const Vec3 cp = (com - want_) + (vel - wantVel) * std::sqrt(h / kGravity);
