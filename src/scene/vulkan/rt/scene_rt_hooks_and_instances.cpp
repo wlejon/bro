@@ -323,12 +323,15 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
     DynamicBlas& entry = dynamicBlas_[draw.nodeId];
     const bool geomChanged = entry.as == VK_NULL_HANDLE || entry.vertexCount != draw.vertexCount ||
                              entry.indexCount != draw.indexCount || !entry.bakedVerts.isValid();
+    // Other vertices or triangles in the same numbers (updateMesh with a mesh
+    // reshaped): its buffers do, its BLAS is built anew.
+    const bool reshaped = !geomChanged && entry.bakedGeometryGen != node.geometryGeneration();
 
     // A still hook that does not read the camera or world_pos keeps its bake
     // while what the node is holds: the bake is in the node's own frame and
     // the TLAS instance moves it, so a node that only moved is not baked
     // again (its baked colour keeps the facing it was baked at).
-    const bool stillHolds = !geomChanged && node.hookStill() && entry.bakedChangeGen == node.contentGeneration() &&
+    const bool stillHolds = !geomChanged && !reshaped && node.hookStill() && entry.bakedChangeGen == node.contentGeneration() &&
                             entry.bakedEditGen == node.editGeneration();
     const bool stillReuse = stillHolds && !cs.mentions("camera") && !cs.mentions("world_pos");
     // A hook that leaves its vertices where they are (it writes no position,
@@ -341,7 +344,7 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
         rebakeFrame_ = frameIndex;
         rebakeCredit_ = std::min<int64_t>(rebakeCredit_ + kRebakeVertsPerFrame, 4 * kRebakeVertsPerFrame);
     }
-    const bool colourOnly = stillHolds || (!geomChanged && !cs.hasVertexPos);
+    const bool colourOnly = stillHolds || (!geomChanged && !reshaped && !cs.hasVertexPos);
     const bool waits = colourOnly && !stillReuse && rebakeCredit_ < static_cast<int64_t>(draw.vertexCount) &&
                        frameIndex - entry.bakedFrame < 16u;
     if (colourOnly && !stillReuse && !waits) rebakeCredit_ -= draw.vertexCount;
@@ -384,6 +387,7 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
         entry.bakedFrame = frameIndex;
         entry.bakedChangeGen = node.contentGeneration();
         entry.bakedEditGen = node.editGeneration();
+        entry.bakedGeometryGen = node.geometryGeneration();
         entry.bakedFragColor = hp.bakesFragmentColor;
         entry.bakedHookCutout = hp.hasFragmentDiscard;
         entry.bakedVoxelCarve = hp.usesVoxelCarve;
@@ -427,7 +431,9 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
     rt.getAccelerationStructureBuildSizes(dev, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
                                           &buildInfo, &triCount, &sizes);
     const bool needCreate = (entry.as == VK_NULL_HANDLE);
-    const VkDeviceSize scratchNeed = needCreate ? sizes.buildScratchSize : sizes.updateScratchSize;
+    // (A refit keeps the triangles it was built with.)
+    const bool build = needCreate || reshaped;
+    const VkDeviceSize scratchNeed = build ? sizes.buildScratchSize : sizes.updateScratchSize;
     if (!ensureScratch(gpu, scratchNeed)) return nullptr;
 
     if (needCreate) {
@@ -454,9 +460,9 @@ SceneRayWorld::DynamicBlas* SceneRayWorld::updateCustomHookBlas(SceneFrame& fram
 
     const VkDeviceSize align =
         std::max<VkDeviceSize>(256, rt.props.minAccelerationStructureScratchOffsetAlignment);
-    buildInfo.mode = needCreate ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR
+    buildInfo.mode = build ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR
                                 : VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR;
-    buildInfo.srcAccelerationStructure = needCreate ? VK_NULL_HANDLE : entry.as;
+    buildInfo.srcAccelerationStructure = build ? VK_NULL_HANDLE : entry.as;
     buildInfo.dstAccelerationStructure = entry.as;
     buildInfo.scratchData.deviceAddress = alignAddr(bufferAddress(scratchBuf_.buffer), align);
 

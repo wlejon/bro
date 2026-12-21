@@ -163,6 +163,7 @@ private:
         uint64_t bakedFrame = 0;   // a hook's: the frame it was last baked
         uint64_t bakedChangeGen = 0;
         uint64_t bakedEditGen = 0;
+        uint64_t bakedGeometryGen = 0;   // a hook's: MeshNode::geometryGeneration() as last baked
         bool bakedFragColor = false;
         bool bakedHookCutout = false;
         bool bakedVoxelCarve = false;
