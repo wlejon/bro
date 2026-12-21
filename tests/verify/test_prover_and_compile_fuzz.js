@@ -222,6 +222,22 @@ for (let seed = 0; seed < N_KERNEL_SEEDS; ++seed) {
         `log([1,2]) must prove cleanly, got ${JSON.stringify(rSLog)}`);
 }
 
+// verifyAd checks the box it is asked for, and says which box that was: 1/(x-6) has its
+// pole outside the default [-4, 4].
+{
+    const mod = bro.kernel.compile(`pub fn pole6(x: f32) -> f32 { return 1.0 / (x - 6.0); }`,
+        { compileAllFunctions: true });
+    const near = mod.verifyAd('pole6');
+    assert(near.nanSafe && near.domainMin === -4 && near.domainMax === 4,
+        `verifyAd default box: ${JSON.stringify(near)}`);
+    const wide = mod.verifyAd('pole6', { domainMin: -10, domainMax: 10, emitSmt2: true });
+    assert(!wide.nanSafe && !wide.ok && wide.domainMin === -10 && wide.domainMax === 10 && typeof wide.smt2 === 'string',
+        `verifyAd over [-10, 10] must not certify a pole at 6: ${JSON.stringify(wide)}`);
+    let threw = false;
+    try { mod.verifyAd('pole6', { domainMin: 1, domainMax: -1 }); } catch (e) { threw = e instanceof RangeError; }
+    assert(threw, 'verifyAd: domainMin > domainMax must throw a RangeError');
+}
+
 assert(kProven >= 8 && kCounterex >= 3,
     `kernel fuzzer coverage too narrow: proven=${kProven} counterex=${kCounterex} unknown=${kUnknown} unsup=${kUnsup}`);
 

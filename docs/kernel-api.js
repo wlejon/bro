@@ -549,7 +549,9 @@ if (bro.kernel.gpu) {
 //
 // Formal AD verification, second-order MIR HVP, and cross-boundary fusion:
 //   const cert = mod.verifyAd('fnName', { domainMin: -10, domainMax: 10, emitSmt2: true });
-//   // { ok, adjointDualityProven, nanSafeProven, raceFreeProven, smt2, diagnostic }
+//   // { ok, dualityProven, nanSafe, raceFree, queriesProven, dualityMethod, nanMethod,
+//   //   raceDetail, domainMin, domainMax, smt2 (with emitSmt2), diagnostic }
+//   // dualityProven and nanSafe hold for active inputs in [domainMin, domainMax] (default [-4, 4]).
 //   const hvpMod = mod.mirHvp('fnName', { gridDim: 1 });
 //   const fusedMod = mod.fuse('fnName', {
 //     prologue: [{ op: 'silu' }],

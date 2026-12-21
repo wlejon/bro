@@ -35,12 +35,15 @@ function checkGradRelErr(label, analytic, evalLossAt, baseArr, eps, maxTol, floo
         const minus = new Float32Array(baseArr);
         plus[i] += eps;
         minus[i] -= eps;
-        const fd = (evalLossAt(plus) - evalLossAt(minus)) / (2 * eps);
+        const lp = evalLossAt(plus), lm = evalLossAt(minus);
+        const fd = (lp - lm) / (2 * eps);
+        // The losses are f32 sums, each good to about an ulp; the difference divides that by 2 eps.
+        const fdNoise = (Math.abs(lp) + Math.abs(lm)) * 2 ** -23 / (2 * eps);
         const g = analytic[i];
         const denom = Math.max(Math.abs(g), Math.abs(fd));
         if (denom < floor) continue;
         ++checked;
-        const rel = Math.abs(g - fd) / denom;
+        const rel = Math.max(0, Math.abs(g - fd) - fdNoise) / denom;
         if (rel > worstRel) worstRel = rel;
         assert(rel <= maxTol,
             `${label}[${i}]: analytic=${g.toExponential(4)} fd=${fd.toExponential(4)} relErr=${rel.toExponential(3)} > ${maxTol}`);

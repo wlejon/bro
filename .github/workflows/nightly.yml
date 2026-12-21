@@ -274,7 +274,8 @@ jobs:
                    bro_window_fit_test; do
             if [ -x "./build/$t.exe" ]; then
               echo "=== $t ==="
-              "./build/$t.exe"
+              # The runner has no Vulkan device: the ring test runs its CPU part.
+              if [ "$t" = bro_webgl_ring_test ]; then "./build/$t.exe" --no-gpu; else "./build/$t.exe"; fi
             fi
           done
           ./build/bro-headless.exe --no-gpu tests/test_app -e "assert(document.body !== null); console.log('win-no-gpu-ok');"

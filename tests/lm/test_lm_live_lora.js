@@ -51,7 +51,9 @@ assert(initDiff < 1e-4, `zero-init LoRA changed base logits: maxDiff=${initDiff}
 // 3. On-device activation-checkpointed fine-tuning!
 let lossStart = 0, lossEnd = 0;
 for (let step = 0; step < 35; ++step) {
-    const met = model.trainLoraStep(inputIds, targetIds, { lr: 0.03, gradClip: 1.0 });
+    // The rate falls over the last 15 steps: the loss is each step's before its update, so at a
+    // constant rate the last update can leave the model off what the loss says.
+    const met = model.trainLoraStep(inputIds, targetIds, { lr: 0.03 * Math.min(1, (35 - step) / 15), gradClip: 1.0 });
     if (step === 0) lossStart = met.loss;
     lossEnd = met.loss;
     assert(Number.isFinite(met.loss) && Number.isFinite(met.gradNorm),

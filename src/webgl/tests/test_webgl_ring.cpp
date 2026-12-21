@@ -26,6 +26,7 @@
 #include <iostream>
 #include <memory>
 #include <thread>
+#include <string_view>
 #include <vector>
 
 using namespace bro;
@@ -336,9 +337,11 @@ void testBlobPool(render::VulkanContext& device, const std::shared_ptr<WebGLThre
     std::cout << "PASSED" << std::endl;
 }
 
-int main() {
+// --no-gpu: only the ring itself, for a machine with no Vulkan device.
+int main(int argc, char** argv) {
     std::cout << "=== bro_webgl_ring_test: the WebGL command ring and thread ===" << std::endl;
     testRingStress();
+    if (argc > 1 && std::string_view(argv[1]) == "--no-gpu") return 0;
 
     render::VulkanContextConfig cfg;
     cfg.headless = true;

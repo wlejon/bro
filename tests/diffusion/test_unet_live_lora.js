@@ -5,6 +5,10 @@
 assert(bro.diffusion && bro.diffusion.available === true, 'bro.diffusion must be available');
 const T = bro.tensor;
 T.init();
+if (String(T.defaultDevice()).toLowerCase() === 'cpu') {
+    skipTest('the UNet resblock runs only on a GPU tensor device');
+    process.exit(77);
+}
 
 const H = 8, W = 8, C = 4, Lctx = 4, Dctx = 16;
 const unet = bro.diffusion.createSyntheticUNet({
