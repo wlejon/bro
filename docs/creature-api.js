@@ -401,7 +401,9 @@ class Creature {
    * rises on them as its tone comes back, held so till it stands level and
    * still (or 6 s), no leg pushing more than twice its whole weight while it
    * gets up. Its rig neither goes, turns nor steps from the blow till it is up,
-   * then goes on as it is told. Foxes hit 5-8 N s from the side, standing or
+   * then goes on as it is told. Turned round by a blow without falling (more
+   * than some 70 degrees), it faces the way it now faces: its rig is set again
+   * under it, heading as its trunk heads. Foxes hit 5-8 N s from the side, standing or
    * walking 0.4 m/s, all of 8 up again in 2.6-4 s. `hand` puts in an upright
    * hand, at most that much of its weight times its height, as a measure only:
    * the least that holds it up says how far its blocks fall short. The defaults were fitted together on foxes
