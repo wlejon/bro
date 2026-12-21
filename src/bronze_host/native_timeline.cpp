@@ -38,15 +38,25 @@ std::string computeCommitHash(const CommitNode& c) {
         bw.str32(e.blobHash);
         bw.u64(e.byteSize);
     }
+    // Only merge commits hash a second parent, so every other commit keeps its hash.
+    if (!c.mergeParent.empty()) {
+        bw.bytes("MRGP", 4);
+        bw.str32(c.mergeParent);
+    }
     return blake3Hex(bw.buf.data(), bw.buf.size());
 }
 
+// Record layout: "BCMN", version, hash, parent, [version 2: mergeParent], seq,
+// timestampMs, label, entries. Commits without a second parent are written as
+// version 1, byte-identical to records from before merge parents existed.
 std::vector<uint8_t> serializeCommitNode(const CommitNode& c) {
     BinWriter bw;
     bw.bytes("BCMN", 4);
-    bw.u32(1);
+    const bool merge = !c.mergeParent.empty();
+    bw.u32(merge ? 2 : 1);
     bw.str32(c.hash);
     bw.str32(c.parent);
+    if (merge) bw.str32(c.mergeParent);
     bw.u64(c.seq);
     bw.u64(c.timestampMs);
     bw.str32(c.label);
@@ -64,8 +74,13 @@ bool deserializeCommitNode(const std::vector<uint8_t>& raw, CommitNode& c) {
     BinReader br{raw.data(), raw.size(), 0};
     char magic[4] = {};
     uint32_t ver = 0, entryCount = 0;
-    if (!br.fixed(magic, 4) || std::memcmp(magic, "BCMN", 4) != 0 || !br.u32(ver) || ver != 1) return false;
-    if (!br.str32(c.hash) || !br.str32(c.parent) || !br.u64(c.seq) || !br.u64(c.timestampMs) ||
+    if (!br.fixed(magic, 4) || std::memcmp(magic, "BCMN", 4) != 0 || !br.u32(ver) || (ver != 1 && ver != 2)) {
+        return false;
+    }
+    c.mergeParent.clear();
+    if (!br.str32(c.hash) || !br.str32(c.parent)) return false;
+    if (ver == 2 && (!br.str32(c.mergeParent) || c.mergeParent.empty())) return false;
+    if (!br.u64(c.seq) || !br.u64(c.timestampMs) ||
         !br.str32(c.label) || !br.u32(entryCount)) return false;
     c.entries.clear();
     for (uint32_t i = 0; i < entryCount; ++i) {
@@ -515,6 +530,7 @@ Value js_tl_history(Value self, std::span<const Value> a) {
         ObjectBuilder row;
         row.set("hash", ev::fromUtf8(c.hash));
         row.set("parent", ev::fromUtf8(c.parent));
+        if (!c.mergeParent.empty()) row.set("mergeParent", ev::fromUtf8(c.mergeParent));
         row.set("label", ev::fromUtf8(c.label));
         row.set("seq", ev::fromDouble(static_cast<double>(c.seq)));
         row.set("timestampMs", ev::fromDouble(static_cast<double>(c.timestampMs)));

@@ -14,6 +14,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace bro::bronze_host::timeline_detail {
@@ -175,10 +176,18 @@ struct ManifestEntry {
 struct CommitNode {
     std::string hash;
     std::string parent;
+    // Second parent of a merge commit (the merged-in "theirs"); empty otherwise.
+    std::string mergeParent;
     std::string label;
     uint64_t seq = 0;
     uint64_t timestampMs = 0;
     std::map<std::string, ManifestEntry> entries;
+
+    template <class F>
+    void forEachParent(F&& f) const {
+        if (!parent.empty()) f(parent);
+        if (!mergeParent.empty()) f(mergeParent);
+    }
 };
 
 struct HostTimeline {
@@ -213,6 +222,25 @@ bool doCheckpoint(HostTimeline& tl, const std::string& label, std::string& outHa
                   bool& threw, Value& exc, std::string& err, uint64_t overrideSeq = UINT64_MAX);
 bool doRestore(HostTimeline& tl, const std::string& targetHash, uint32_t& restoredCount,
                bool& threw, Value& exc, std::string& err);
+
+// True when `anc` is `desc` or reachable from it through parent / mergeParent links.
+// `lookup(hash)` returns the commit or nullptr (lets callers include staged commits).
+template <class Lookup>
+bool isAncestorOf(const std::string& anc, const std::string& desc, Lookup&& lookup) {
+    if (anc.empty() || desc.empty()) return false;
+    std::vector<std::string> stack{desc};
+    std::unordered_set<std::string> seen;
+    while (!stack.empty()) {
+        std::string cur = std::move(stack.back());
+        stack.pop_back();
+        if (cur == anc) return true;
+        if (!seen.insert(cur).second) continue;
+        if (const CommitNode* c = lookup(cur)) {
+            c->forEachParent([&](const std::string& p) { stack.push_back(p); });
+        }
+    }
+    return false;
+}
 
 // Branch exploration, 3-way merge, and wire delta sync methods (native_timeline_sync.cpp)
 void decorateTimelineSyncMethods(ObjectBuilder& proto);

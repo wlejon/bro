@@ -121,6 +121,98 @@ assert(opt.committed === true && opt.branch === 'mpc_push' &&
     `optimizeBranch MPC did not reach target x=0.9: ${JSON.stringify(opt)}`);
 assert(Math.abs(world.pose(puck)[0] - opt.result.finalX) < 1e-5, 'committed optimizeBranch must stay on optimized pose');
 
+// 5. A merge records theirs as a second parent, so merging the same branch again
+//    after it advanced uses the previous merge as the base and does not re-raise
+//    conflicts already resolved.
+{
+    let X = 0, Y = 0;
+    const storeDir = bro.app.cacheDir + '/test_timeline_merge_' + Date.now();
+    const mt = bro.timeline.create({ storePath: storeDir });
+    mt.trackState('x', () => ({ v: X }), (s) => { X = s.v; })
+      .trackState('y', () => ({ v: Y }), (s) => { Y = s.v; });
+    const mb = mt.checkpoint('base');
+    mt.branch('feat', mb);
+    mt.checkout('feat');
+    X = 1;
+    const f1 = mt.checkpoint('feat1');
+    mt.checkout('main');
+    Y = 1;
+    mt.checkpoint('main1');
+    const r1 = mt.merge('feat');
+    assert(r1.merged && r1.takenFromTheirs.includes('x') && X === 1 && Y === 1, `first merge: ${JSON.stringify(r1)}`);
+    assert(mt.history()[0].mergeParent === f1, `merge commit must record theirs: ${JSON.stringify(mt.history()[0])}`);
+    assert(mt.merge('feat').upToDate === true, 'merging an already merged branch must be up to date');
+
+    Y = 2;
+    mt.checkpoint('main2');
+    mt.checkout('feat');
+    X = 2;
+    const f2 = mt.checkpoint('feat2');
+    mt.checkout('main');
+    assert(X === 1 && Y === 2, `checkout main: X=${X} Y=${Y}`);
+    const r2 = mt.merge('feat', { strategy: 'fail' });
+    assert(r2.merged === true && r2.conflicts.length === 0 && r2.baseHash === f1,
+        `second merge must use the first merge's theirs as base: ${JSON.stringify(r2)}`);
+    assert(X === 2 && Y === 2, `second merge result: X=${X} Y=${Y}`);
+    const mHead = mt.head().hash;
+
+    // The export walks both parents, so a first-parent-only target still carries feat's commits.
+    const fresh = bro.timeline.create();
+    fresh.applyDelta(mt.exportDelta({ includeBranches: false }));
+    assert(fresh.stats().commits === mt.stats().commits,
+        `export must follow merge parents: ${fresh.stats().commits} vs ${mt.stats().commits}`);
+    // A delta whose merge parent the receiver lacks is refused.
+    let msg = '';
+    try {
+        bro.timeline.create().applyDelta(mt.exportDelta({ includeBranches: false, knownHashes: [f2] }));
+    } catch (e) { msg = String(e.message || e); }
+    assert(msg.includes('neither the delta nor this timeline'), `missing merge parent must be refused: '${msg}'`);
+
+    // Merge commits persist and reload with their second parent.
+    const reopened = bro.timeline.create({ storePath: storeDir });
+    assert(reopened.stats().commits === mt.stats().commits, `reopened commits: ${JSON.stringify(reopened.stats())}`);
+    const rh = reopened.history(mHead, 1)[0];
+    assert(rh && rh.mergeParent === f2, `reopened merge commit lost its second parent: ${JSON.stringify(rh)}`);
+}
+
+// 6. exploreBranches / optimizeBranch never overwrite an existing branch that has moved,
+//    and a throwing candidate leaves the caller's branch and state at fromRef.
+{
+    let S = 0;
+    const et = bro.timeline.create();
+    et.trackState('s', () => ({ v: S }), (v) => { S = v.v; });
+    const e0 = et.checkpoint('e0');
+    S = 5;
+    const e1 = et.checkpoint('e1');
+    let msg = '';
+    try {
+        et.exploreBranches(e0, [{ name: 'main', run() { S = 9; return 0; } }]);
+    } catch (e) { msg = String(e.message || e); }
+    assert(msg.includes('main'), `exploreBranches must refuse to reset branch main: '${msg}'`);
+    assert(et.branches().main === e1 && et.head().hash === e1 && S === 5, 'refused exploreBranches must not mutate');
+    msg = '';
+    try {
+        et.optimizeBranch(e0, 'main', () => { S = 9; });
+    } catch (e) { msg = String(e.message || e); }
+    assert(msg.includes('main'), `optimizeBranch must refuse to reset branch main: '${msg}'`);
+    assert(et.branches().main === e1 && et.head().hash === e1 && S === 5, 'refused optimizeBranch must not mutate');
+    msg = '';
+    try {
+        et.exploreBranches(e0, [{ name: 'a', run() { return 1; } }, { name: 'a', run() { return 2; } }]);
+    } catch (e) { msg = String(e.message || e); }
+    assert(msg.includes('a'), `duplicate candidate names must be refused: '${msg}'`);
+
+    msg = '';
+    try {
+        et.exploreBranches(e0, [{ name: 'ok', run() { S = 1; return 1; } },
+                                { name: 'bad', run() { S = 7; throw new Error('cand_boom'); } }]);
+    } catch (e) { msg = String(e.message || e); }
+    assert(msg.includes('cand_boom'), `run() exception must propagate: '${msg}'`);
+    assert(et.head().branch === 'main' && et.head().hash === e0 && S === 0,
+        `a throwing candidate must restore the caller's branch and fromRef: ${JSON.stringify(et.head())} S=${S}`);
+    assert(et.branches().main === e1, 'a throwing candidate must not move main');
+}
+
 console.log(
     `PASS test_timeline_merge_sync: merge3Way=ok, conflictResolved=ok, ` +
     `delta(${fullPacket.byteLength}B -> inc ${incPacket.byteLength}B), ` +

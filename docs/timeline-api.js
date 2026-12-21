@@ -130,10 +130,11 @@ class Timeline {
     head() {}
 
     /**
-     * Walk parent commit history starting from `fromRef` (default head).
+     * Walk first-parent commit history starting from `fromRef` (default head).
+     * Merge commits also report `mergeParent`, the commit that was merged in.
      * @param {string} [fromRef]
      * @param {number} [limit=1000]
-     * @returns {Array<{hash: string, parent: string, label: string, seq: number, timestampMs: number, trackCount: number}>}
+     * @returns {Array<{hash: string, parent: string, mergeParent?: string, label: string, seq: number, timestampMs: number, trackCount: number}>}
      */
     history(fromRef, limit) {}
 
@@ -156,9 +157,18 @@ class Timeline {
 
     /**
      * Counterfactual branch exploration: for each `{ name, run }` candidate, restores
-     * `fromRef`, executes `run(timeline)` on a dedicated branch, checkpoints the outcome,
-     * and ranks results by returned numeric score (or `{ score, meta? }`). Restores
-     * `fromRef` on exit unless `commitBest: true`.
+     * `fromRef`, executes `run(timeline)` on a branch named after the candidate,
+     * checkpoints the outcome, and ranks results by returned numeric score (or
+     * `{ score, meta? }`). On exit the caller's branch is active again with the live
+     * state at `fromRef`, unless `commitBest: true` leaves the best candidate's branch
+     * and state active.
+     *
+     * Every candidate is checked before anything runs: a duplicate name, or a name
+     * that is an existing branch whose tip is not `fromRef`, throws without changing
+     * the timeline. When a `run` throws, returns a value that is not a score, or its
+     * checkpoint fails, the caller's branch and the `fromRef` state are restored and
+     * the error is rethrown; the branches made so far stay (the failing candidate's
+     * points at `fromRef` unless its `run` checkpointed).
      * @param {string} fromRef
      * @param {Array<{name: string, run: (tl: Timeline) => number|{score: number, meta?: any}}>} candidates
      * @param {{minimize?: boolean, commitBest?: boolean}} [opts]
@@ -168,10 +178,13 @@ class Timeline {
 
     /**
      * Restore `fromRef`, create/switch to `branchName`, run an optimization or
-     * closed-loop MPC rollout `runFn(timeline)` (safely rolling back to `fromRef`
-     * if `runFn` throws), and checkpoint the resulting state onto `branchName`.
-     * Pass `{ commit: false }` to leave the checkpoint on `branchName` while
-     * restoring the caller's original branch and state at `fromRef`.
+     * closed-loop MPC rollout `runFn(timeline)`, and checkpoint the resulting state
+     * onto `branchName` (label `opts.label`, default `optimize:<branchName>`). If
+     * `runFn` throws or the checkpoint fails, the caller's branch and the `fromRef`
+     * state are restored and the error is rethrown. Pass `{ commit: false }` to leave
+     * the checkpoint on `branchName` while restoring the caller's original branch and
+     * state at `fromRef`. Throws without changing the timeline when `branchName` is an
+     * existing branch whose tip is not `fromRef`.
      * @param {string} fromRef
      * @param {string} branchName
      * @param {(tl: Timeline) => any} runFn
@@ -181,12 +194,21 @@ class Timeline {
     optimizeBranch(fromRef, branchName, runFn, opts) {}
 
     /**
-     * 3-way Merkle DAG merge of `otherRef` into the current branch using the
-     * lowest common ancestor (LCA). Fast-forwards when `ours` is an ancestor of
-     * `theirs`, auto-merges disjoint track edits without conflict, and handles
-     * true per-track conflicts via `opts.strategy` (`'fail' | 'ours' | 'theirs'`)
-     * or a custom `opts.resolver(trackName, { track, baseHash, oursHash, theirsHash })`.
-     * Restores the live subsystems to the merged commit on success.
+     * 3-way Merkle DAG merge of `otherRef` into the current branch. The base is the
+     * lowest common ancestor over both parents of every merge commit (on a
+     * criss-cross, the candidate with the highest `seq`). Returns `upToDate: true`
+     * when `theirs` is already an ancestor of the head, and fast-forwards (moving the
+     * branch, no new commit) when the head is an ancestor of `theirs`. Otherwise
+     * tracks changed on one side only are taken from that side, and tracks changed
+     * differently on both go to `opts.resolver(trackName, { track, baseHash, oursHash,
+     * theirsHash })` (called with the timeline as `this`; return `'ours'`, `'theirs'`
+     * or anything else for a conflict) or, without a resolver, `opts.strategy`
+     * (`'fail'` default, `'ours'`, `'theirs'`). Any remaining conflict returns
+     * `merged: false` with `oursHash`/`theirsHash` and leaves the timeline unchanged.
+     * Otherwise a merge commit (label `opts.label`, default `merge:<otherRef>`) is
+     * made with the head as `parent` and `theirs` as `mergeParent`, so a later merge
+     * of the same branch uses it as the base, and the live subsystems are restored to
+     * it. Throws when the timeline has no head commit or `otherRef` is unknown.
      * @param {string} otherRef
      * @param {{strategy?: 'fail'|'ours'|'theirs', label?: string, resolver?: (track: string, info: {track: string, baseHash: string, oursHash: string, theirsHash: string}) => 'ours'|'theirs'|'fail'}} [opts]
      * @returns {{merged: boolean, fastForward: boolean, upToDate?: boolean, hash?: string, baseHash: string, oursHash?: string, theirsHash?: string, conflicts: string[], takenFromTheirs?: string[], restoredTracks?: number}}
@@ -194,16 +216,21 @@ class Timeline {
     merge(otherRef, opts) {}
 
     /**
-     * Return the sorted list of all BLAKE3 commit and blob hashes currently
-     * resident in this timeline, suitable for passing directly as
-     * `exportDelta({ knownHashes })` to compute minimal incremental sync deltas.
+     * Return the sorted list of all BLAKE3 commit hashes and in-memory blob hashes
+     * in this timeline, suitable for passing directly as `exportDelta({ knownHashes })`
+     * to compute minimal incremental sync deltas. (With `storePath`, blobs still only
+     * on disk are not listed until something reads them.)
      * @returns {string[]}
      */
     knownHashes() {}
 
     /**
-     * Serialize reachable commits and blobs (excluding any in `knownHashes`) into a
-     * self-contained binary delta packet (`BTL1`).
+     * Serialize commits and blobs into a self-contained binary delta packet (`BTL1`).
+     * Commits are collected from `target` (a branch, hash or prefix; default the head)
+     * and, unless `includeBranches: false`, from every branch tip, following both
+     * `parent` and `mergeParent` and stopping at any commit in `knownHashes`; blobs
+     * in `knownHashes` are left out. The packet also carries the branch map (when
+     * `includeBranches`) and the target hash. Throws on an unknown `target`.
      * @param {{knownHashes?: string[], target?: string, includeBranches?: boolean}} [opts]
      * @returns {Uint8Array}
      */
@@ -213,11 +240,21 @@ class Timeline {
      * Verify every incoming blob BLAKE3 digest and Merkle commit hash in a binary delta
      * packet (`BTL1`) before atomically merging it into this timeline. Throws on any
      * hash mismatch or truncation, and when the timeline would not then hold every
-     * commit's parent, every manifest entry's blob, every branch tip and the target
-     * (a delta made against `knownHashes` this timeline lacks), without modifying
-     * destination state.
+     * commit's parents (`parent` and `mergeParent`), every manifest entry's blob, every
+     * branch tip and the target (a delta made against `knownHashes` this timeline
+     * lacks), without modifying destination state.
+     *
+     * Branch pointers only fast-forward. A branch this timeline lacks is created. An
+     * incoming tip replaces the local one when the local tip is empty or an ancestor
+     * of it, and an empty or equal incoming tip changes nothing. Any other incoming
+     * tip (one behind the local tip, or diverged from it) leaves the local tip and
+     * its branch name is listed in `branchesKept`. The packet's target is
+     * treated as an incoming tip for the current branch, and the head moves to it
+     * when the head is empty or an ancestor of it. Moving the head does not restore
+     * the live subsystems; call `restore` for that. `branchesUpdated` counts branch
+     * pointers that changed.
      * @param {Uint8Array} bytes
-     * @returns {{headHash: string, blobsAdded: number, commitsAdded: number, branchesUpdated: number}}
+     * @returns {{headHash: string, blobsAdded: number, commitsAdded: number, branchesUpdated: number, branchesKept: string[]}}
      */
     applyDelta(bytes) {}
 
@@ -230,6 +267,12 @@ class Timeline {
      * `timeline.diff()` for structural per-body/node/entity diagnostics), and
      * `exportJoinDelta` / `applyJoinDelta` stream tamper-checked mid-match join deltas.
      *
+     * `tickFn(inputs, frame)` advances the tracked subsystems by one frame; each frame
+     * is checkpointed with label `frame:<n>` and `seq` = frame number. If the timeline
+     * has no head yet, a `frame:0` checkpoint is made; the head becomes frame 0.
+     * `playerCount` is clamped to 1-16 (default 2), `localPlayerId` to the player
+     * range (default 0), `maxRollbackFrames` to 4-2048 (default 128).
+     *
      * @param {(inputs: number[], frame: number) => void} tickFn
      * @param {{playerCount?: number, localPlayerId?: number, maxRollbackFrames?: number}} [opts]
      * @returns {TimelineRollbackSession}
@@ -239,84 +282,117 @@ class Timeline {
 
 /**
  * Content-addressed rollback networking session returned by
- * `timeline.createRollbackSession(tickFn, opts)`.
+ * `timeline.createRollbackSession(tickFn, opts)`. The class has no global or
+ * `bro.timeline` constructor; sessions come only from `createRollbackSession`.
+ *
+ * Frames start at 1 (frame 0 is the session's initial commit). A player whose input
+ * for a frame has not arrived is predicted with that player's last confirmed input.
+ * The session keeps the last `maxRollbackFrames + 2` frames.
  */
 class TimelineRollbackSession {
     /** @readonly @type {Timeline} backing content-addressed timeline */
     timeline;
 
     /**
-     * Advance the simulation by one frame using `localInput` (number for `localPlayerId`,
-     * or array of inputs for all players), checkpointing all tracked subsystems into the
-     * BLAKE3 timeline.
+     * Simulate the next frame and checkpoint it. `localInput` as a number confirms
+     * `localPlayerId`'s input; as an array, each numeric element confirms that
+     * player's input. Inputs buffered by `receiveRemoteInput` for this frame are used.
+     * `checksumLow32` is the first 8 hex digits of `hash` as an unsigned integer.
      * @param {number|number[]} [localInput]
-     * @returns {{frame: number, hash: string, hash32: number, inputs: number[]}}
+     * @returns {{frame: number, hash: string, checksumLow32: number, inputs: number[]}}
      */
     advanceFrame(localInput) {}
 
     /**
-     * Deliver a confirmed remote input for `(frame, playerId)`. If it differs from the
-     * predicted input used when `frame` was simulated, automatically rolls the timeline
-     * back to `frame - 1` and resimulates through `currentFrame`. Optionally compares
-     * `remoteHash` against the post-resimulation frame hash to flag desyncs.
+     * Deliver a remote player's input for `frame`. A frame not yet simulated buffers
+     * it. Otherwise, if it differs from the input the frame was simulated with, the
+     * state rolls back to `frame - 1` and frames `frame..currentFrame` resimulate
+     * (later frames that had predicted this player take the new input).
+     *
+     * `peerHash` is the sender's commit hash for `frame`, which the sender must have
+     * computed with every input of frames 1..`frame` confirmed. It is stored and
+     * compared once this session has confirmed inputs for every player on frames
+     * 1..`frame` (after any resimulation); every hash reported for the frame is
+     * compared, and a mismatch sets the sticky
+     * `desyncDetected`. Throws `RangeError`, without changing the session, when
+     * `playerId` is out of range, `frame` is 0 or no longer in the window, or the
+     * frame before it was evicted.
      * @param {number} frame
      * @param {number} playerId
      * @param {number} input
-     * @param {string} [remoteHash]
-     * @returns {{rolledBack: boolean, fromFrame: number, resimulatedFrames: number, currentFrame: number, headHash: string, desync: boolean}}
+     * @param {string} [peerHash]
+     * @returns {{rolledBack: boolean, framesResimulated: number, currentFrame: number, currentHash: string, desyncDetected: boolean}}
      */
-    receiveRemoteInput(frame, playerId, input, remoteHash) {}
+    receiveRemoteInput(frame, playerId, input, peerHash) {}
 
-    /** Return the 64-character BLAKE3 Merkle commit hash recorded at `frame` (or `null` if evicted/unsimulated). @param {number} frame @returns {string|null} */
+    /**
+     * Return the BLAKE3 commit hash recorded at `frame` (default `currentFrame`;
+     * frame 0 is the initial commit), or `null` when the frame is not in the window.
+     * @param {number} [frame]
+     * @returns {string|null}
+     */
     frameHash(frame) {}
 
     /**
-     * Binary-search the rollback window in $O(\log N)$ calls to `peerHashFn(frame)`
-     * to pinpoint the exact earliest divergent frame (`firstBadFrame`) and its
-     * preceding matching frame (`lastGoodFrame`).
-     * @param {(frame: number) => string|null} peerHashFn
+     * Binary-search frame 0 and the window's simulated frames to find the earliest
+     * frame whose hash differs from the peer's, asking `peerHashes(frame)` (or reading
+     * `peerHashes[frame]` from an object) in $O(\log N)$ queries. Sets
+     * `desyncDetected` when one is found. With no divergence, `firstBadFrame` is -1
+     * and `lastGoodFrame` the last frame; with frame 0 already divergent,
+     * `lastGoodFrame` is -1.
+     * @param {((frame: number) => string|null)|Object<string, string>} peerHashes
      * @returns {{desynced: boolean, firstBadFrame: number, lastGoodFrame: number, queriesUsed: number, localHash: string, peerHash: string}}
      */
-    bisectDesync(peerHashFn) {}
+    bisectDesync(peerHashes) {}
 
     /**
-     * Export a tamper-checked incremental mid-match late-join packet containing the
-     * minimal `BTL1` BLAKE3 delta (omitting `knownHashes`) plus rollback frame metadata.
+     * Export a mid-match late-join packet: `delta` is
+     * `timeline.exportDelta({ knownHashes, includeBranches: true })`, and `frames`
+     * lists the window's frame records with which players' inputs are confirmed.
      * @param {string[]} [knownHashes]
-     * @returns {{currentFrame: number, headHash: string, lastConfirmedInput: number[], delta: Uint8Array}}
+     * @returns {{currentFrame: number, initialHash: string, playerCount: number, delta: Uint8Array, frames: Array<{frame: number, hash: string, inputs: number[], confirmed: boolean[]}>}}
      */
     exportJoinDelta(knownHashes) {}
 
     /**
-     * Verify and atomically apply a late-join packet from `exportJoinDelta(...)`,
-     * restoring all live subsystems to the host's `currentFrame` so the joining peer
-     * continues in bit-exact lockstep.
-     * @param {{currentFrame: number, headHash: string, lastConfirmedInput?: number[], delta: Uint8Array}} packet
-     * @returns {{currentFrame: number, headHash: string, restoredTracks: number, blobsAdded: number, commitsAdded: number}}
+     * Apply a late-join packet from `exportJoinDelta(...)`: `timeline.applyDelta`
+     * the delta, restore the live subsystems to the packet's `currentFrame` commit,
+     * point the current branch at it, and replace the frame window with the packet's
+     * frames (a frame without `confirmed` counts as confirmed for every player).
+     * Throws before changing anything when `playerCount` differs from this
+     * session's, `currentFrame`, `initialHash` or a frame record is missing or
+     * malformed, or `applyDelta` refuses the delta. Throws after the delta is applied
+     * if the `currentFrame` commit cannot be restored.
+     * @param {{currentFrame: number, initialHash: string, playerCount: number, delta: Uint8Array, frames: Array<{frame: number, hash: string, inputs: number[], confirmed?: boolean[]}>}} packet
+     * @returns {{currentFrame: number, headHash: string, restoredTracks: number, deltaInfo: {headHash: string, blobsAdded: number, commitsAdded: number, branchesUpdated: number, branchesKept: string[]}}}
      */
     applyJoinDelta(packet) {}
 
     /**
-     * 3-way Merkle DAG reconciliation merging non-conflicting tracks from `otherRef`
-     * (e.g. a remote UI/HUD or inventory branch) onto the live rollback head.
+     * Call `timeline.merge(otherRef, opts)` (e.g. a remote UI/HUD or inventory
+     * branch) and record the resulting head as the current frame's hash. Returns
+     * `merge`'s result.
      * @param {string} otherRef
-     * @param {{strategy?: 'fail'|'ours'|'theirs', label?: string}} [opts]
-     * @returns {{merged: boolean, fastForward: boolean, hash?: string, baseHash: string, conflicts: string[], takenFromTheirs?: string[], restoredTracks?: number}}
+     * @param {{strategy?: 'fail'|'ours'|'theirs', label?: string, resolver?: (track: string, info: {track: string, baseHash: string, oursHash: string, theirsHash: string}) => 'ours'|'theirs'|'fail'}} [opts]
+     * @returns {{merged: boolean, fastForward: boolean, upToDate?: boolean, hash?: string, baseHash: string, oursHash?: string, theirsHash?: string, conflicts: string[], takenFromTheirs?: string[], restoredTracks?: number}}
      */
     reconcileBranch(otherRef, opts) {}
 
-    /** Return rollback counters and BLAKE3 CAS deduplication statistics. @returns {{currentFrame: number, rollbackCount: number, totalFramesResimulated: number, desyncDetected: boolean, bufferedFrames: number, dedupHits: number, uniqueBlobs: number}} */
+    /**
+     * Rollback counters and CAS deduplication statistics. `confirmedThrough` is the last
+     * frame whose hash is final (every frame up to it confirmed for every player);
+     * `hashCheckStalled` is true once a frame left the window before it was confirmed,
+     * after which peer hashes for later frames are never compared (until a join resets it).
+     * @returns {{currentFrame: number, rollbackCount: number, totalFramesResimulated: number, desyncDetected: boolean, bufferedFrames: number, confirmedThrough: number, hashCheckStalled: boolean, dedupHits: number, uniqueBlobs: number}}
+     */
     stats() {}
 }
 
 /** True when `bro.timeline` is available. */
 bro.timeline.available = true;
 
-/** `Timeline` constructor handle. */
+/** `Timeline` constructor handle (throws when called; use `bro.timeline.create()`). */
 bro.timeline.Timeline = Timeline;
-
-/** `TimelineRollbackSession` constructor handle. */
-bro.timeline.TimelineRollbackSession = TimelineRollbackSession;
 
 /**
  * Create a new content-addressed live world timeline, optionally backed by an

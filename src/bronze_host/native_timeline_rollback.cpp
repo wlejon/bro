@@ -1,6 +1,5 @@
 // Content-Addressed Rollback Networking backed by `bro.timeline` + `brocas` BLAKE3 CAS:
 //   `timeline.createRollbackSession(tickFn, opts?)`
-//   `bro.timeline.createRollbackSession(timeline, tickFn, opts?)`
 //
 // Unifies deterministic multiplayer rollback with `bro.timeline`'s BLAKE3 Merkle DAG:
 //   - Structural sharing across rollback frames (unchanged subsystem blobs deduplicate)
@@ -30,6 +29,12 @@ struct FrameRecord {
     std::string commitHash;
     std::vector<int32_t> inputs;
     std::vector<uint8_t> confirmed;
+    // Hashes peers reported for this frame, compared once the frame is confirmed.
+    std::vector<std::string> peerHashes;
+
+    bool allConfirmed() const {
+        return std::all_of(confirmed.begin(), confirmed.end(), [](uint8_t c) { return c != 0; });
+    }
 };
 
 struct TimelineRollbackState {
@@ -40,12 +45,29 @@ struct TimelineRollbackState {
     uint32_t localPlayerId = 0;
     uint32_t maxRollbackFrames = 128;
     uint32_t currentFrame = 0;
+    // Every frame up to and including this one has confirmed inputs for all players,
+    // so its commit hash is final and comparable with a peer's.
+    uint32_t confirmedThrough = 0;
     uint32_t rollbackCount = 0;
     uint64_t totalFramesResimulated = 0;
     bool desyncDetected = false;
     std::string initialHash;
     std::map<uint32_t, FrameRecord> frames;
     std::vector<int32_t> lastConfirmedInput;
+    // The frame each player's lastConfirmedInput came from: an input that arrives late, for an
+    // older frame, does not replace a newer one as the prediction.
+    std::vector<uint32_t> lastConfirmedFrame;
+    // A frame dropped from the window before all its inputs were confirmed: no later frame's
+    // hash can be compared with a peer's any more (stats().hashCheckStalled).
+    bool hashCheckStalled = false;
+
+    void noteConfirmed(uint32_t player, uint32_t frame, int32_t input) {
+        if (player >= lastConfirmedInput.size()) return;
+        if (lastConfirmedFrame.size() != lastConfirmedInput.size()) lastConfirmedFrame.assign(lastConfirmedInput.size(), 0);
+        if (frame < lastConfirmedFrame[player]) return;
+        lastConfirmedFrame[player] = frame;
+        lastConfirmedInput[player] = input;
+    }
 
     HostTimeline* timeline() const {
         return unwrapTimeline(timelineJs.get(), "TimelineRollbackSession");
@@ -99,9 +121,31 @@ bool simulateSingleFrame(TimelineRollbackState& rb, HostTimeline& tl, uint32_t f
     return doCheckpoint(tl, "frame:" + std::to_string(frame), outHash, threw, exc, err, frame);
 }
 
+// A frame's commit hash chains every earlier frame, so a peer's hash for frame f is
+// only comparable once frames 1..f all have confirmed inputs for every player. Move
+// the watermark over simulated, fully confirmed frames, then compare the peer hashes
+// stored at or below it. A frame evicted before it was confirmed stops the watermark.
+void checkConfirmedPeerHashes(TimelineRollbackState& rb) {
+    for (;;) {
+        const uint32_t f = rb.confirmedThrough + 1;
+        if (f > rb.currentFrame) break;
+        auto it = rb.frames.find(f);
+        if (it == rb.frames.end() || !it->second.allConfirmed()) break;
+        rb.confirmedThrough = f;
+    }
+    for (auto& [f, rec] : rb.frames) {
+        if (f > rb.confirmedThrough) break;
+        for (const std::string& ph : rec.peerHashes) {
+            if (ph != rec.commitHash) rb.desyncDetected = true;
+        }
+        rec.peerHashes.clear();
+    }
+}
+
 void pruneOldFrames(TimelineRollbackState& rb) {
     if (rb.maxRollbackFrames == 0) return;
     while (rb.frames.size() > static_cast<size_t>(rb.maxRollbackFrames) + 2) {
+        if (rb.frames.begin()->first > rb.confirmedThrough) rb.hashCheckStalled = true;
         rb.frames.erase(rb.frames.begin());
     }
 }
@@ -116,8 +160,10 @@ Value js_rbAdvanceFrame(Value self, std::span<const Value> a) {
     std::vector<int32_t> inputs = rb->lastConfirmedInput;
     std::vector<uint8_t> confirmed(rb->playerCount, 0);
 
-    // Preserve any remote inputs already buffered for `nextFrame`
+    // Preserve any remote inputs (and peer hash) already buffered for `nextFrame`
+    std::vector<std::string> bufferedPeerHashes;
     if (auto it = rb->frames.find(nextFrame); it != rb->frames.end()) {
+        bufferedPeerHashes = std::move(it->second.peerHashes);
         for (uint32_t p = 0; p < rb->playerCount; ++p) {
             if (p < it->second.confirmed.size() && it->second.confirmed[p]) {
                 inputs[p] = it->second.inputs[p];
@@ -132,7 +178,7 @@ Value js_rbAdvanceFrame(Value self, std::span<const Value> a) {
             if (rb->localPlayerId < rb->playerCount) {
                 inputs[rb->localPlayerId] = localIn;
                 confirmed[rb->localPlayerId] = 1;
-                rb->lastConfirmedInput[rb->localPlayerId] = localIn;
+                rb->noteConfirmed(rb->localPlayerId, nextFrame, localIn);
             }
         } else if (ev::isArray(a[0])) {
             const uint32_t n = std::min<uint32_t>(rb->playerCount, jsArrayLen(a[0]));
@@ -141,7 +187,7 @@ Value js_rbAdvanceFrame(Value self, std::span<const Value> a) {
                 if (ev::isNumber(el)) {
                     inputs[p] = static_cast<int32_t>(ev::toDouble(el));
                     confirmed[p] = 1;
-                    rb->lastConfirmedInput[p] = inputs[p];
+                    rb->noteConfirmed(p, nextFrame, inputs[p]);
                 }
             }
         }
@@ -156,7 +202,8 @@ Value js_rbAdvanceFrame(Value self, std::span<const Value> a) {
     }
 
     rb->currentFrame = nextFrame;
-    rb->frames[nextFrame] = FrameRecord{nextFrame, hash, inputs, confirmed};
+    rb->frames[nextFrame] = FrameRecord{nextFrame, hash, inputs, confirmed, std::move(bufferedPeerHashes)};
+    checkConfirmedPeerHashes(*rb);
     pruneOldFrames(*rb);
 
     ObjectBuilder out;
@@ -183,10 +230,10 @@ Value js_rbReceiveRemoteInput(Value self, std::span<const Value> a) {
     if (player >= rb->playerCount) {
         return ev::throwRangeError("receiveRemoteInput: playerId out of range");
     }
-    rb->lastConfirmedInput[player] = input;
 
     // Future input arrives before we simulated that frame: buffer it
     if (frame > rb->currentFrame) {
+        rb->noteConfirmed(player, frame, input);
         auto& rec = rb->frames[frame];
         if (rec.inputs.size() != rb->playerCount) {
             rec.frame = frame;
@@ -195,6 +242,7 @@ Value js_rbReceiveRemoteInput(Value self, std::span<const Value> a) {
         }
         rec.inputs[player] = input;
         rec.confirmed[player] = 1;
+        if (!peerHash.empty()) rec.peerHashes.push_back(peerHash);
         ObjectBuilder out;
         out.set("rolledBack", ev::fromBool(false));
         out.set("framesResimulated", ev::fromDouble(0.0));
@@ -210,15 +258,9 @@ Value js_rbReceiveRemoteInput(Value self, std::span<const Value> a) {
     }
 
     const bool predictedMismatch = (it->second.inputs[player] != input);
-    it->second.inputs[player] = input;
-    it->second.confirmed[player] = 1;
-
-    bool rolledBack = false;
-    uint32_t resimCount = 0;
-
+    // Find the state to roll back to before changing anything, so a refused call leaves the session as it was.
+    std::string baseHash;
     if (predictedMismatch) {
-        // Restore state to parent frame (frame - 1) via BLAKE3 CAS timeline
-        std::string baseHash;
         if (frame <= 1) {
             baseHash = rb->initialHash;
         } else {
@@ -228,7 +270,18 @@ Value js_rbReceiveRemoteInput(Value self, std::span<const Value> a) {
             }
             baseHash = prevIt->second.commitHash;
         }
+    }
 
+    rb->noteConfirmed(player, frame, input);
+    it->second.inputs[player] = input;
+    it->second.confirmed[player] = 1;
+    if (!peerHash.empty()) it->second.peerHashes.push_back(peerHash);
+
+    bool rolledBack = false;
+    uint32_t resimCount = 0;
+
+    if (predictedMismatch) {
+        // Restore state to parent frame (frame - 1) via BLAKE3 CAS timeline
         uint32_t restoredTracks = 0;
         bool threw = false;
         Value exc = ev::undefined();
@@ -256,12 +309,7 @@ Value js_rbReceiveRemoteInput(Value self, std::span<const Value> a) {
         rb->totalFramesResimulated += resimCount;
     }
 
-    if (!peerHash.empty()) {
-        auto fit = rb->frames.find(frame);
-        if (fit != rb->frames.end() && fit->second.commitHash != peerHash) {
-            rb->desyncDetected = true;
-        }
-    }
+    checkConfirmedPeerHashes(*rb);
 
     ObjectBuilder out;
     out.set("rolledBack", ev::fromBool(rolledBack));
@@ -384,6 +432,11 @@ Value js_rbExportJoinDelta(Value self, std::span<const Value> a) {
         fo.set("frame", ev::fromDouble(static_cast<double>(f)));
         fo.set("hash", ev::fromUtf8(rec.commitHash));
         fo.set("inputs", makeI32ArrayJs(rec.inputs));
+        ev::Persistent confArr(ev::makeArray(static_cast<uint32_t>(rec.confirmed.size())));
+        for (size_t p = 0; p < rec.confirmed.size(); ++p) {
+            confArr.set(ev::setElement(confArr.get(), static_cast<uint32_t>(p), ev::fromBool(rec.confirmed[p] != 0)));
+        }
+        fo.set("confirmed", confArr.get());
         framesArr.set(ev::setElement(framesArr.get(), idx++, fo.get()));
     }
 
@@ -405,35 +458,34 @@ Value js_rbApplyJoinDelta(Value self, std::span<const Value> a) {
         return ev::throwTypeError("applyJoinDelta(packet): join packet object required");
     }
     ev::Persistent pkt(a[0]);
-    Value deltaBytes = ev::getProperty(pkt.get(), "delta");
-    Value applyFn = ev::getProperty(rb->timelineJs.get(), "applyDelta");
-    auto r = ev::call(applyFn, rb->timelineJs.get(), std::span<const Value>(&deltaBytes, 1));
-    if (r.thrown) return ev::throwValue(r.value);
 
-    // Restore live subsystems to the synced head commit!
-    uint32_t restoredTracks = 0;
-    bool threw = false;
-    Value exc = ev::undefined();
-    std::string err;
-    if (!tl->headHash.empty() && !doRestore(*tl, tl->headHash, restoredTracks, threw, exc, err)) {
-        return threw ? ev::throwValue(exc) : ev::throwError(err);
+    // Validate the packet's shape before applying anything.
+    Value pc = ev::getProperty(pkt.get(), "playerCount");
+    if (!ev::isNumber(pc) || static_cast<uint32_t>(ev::toDouble(pc)) != rb->playerCount) {
+        return ev::throwError("applyJoinDelta: packet playerCount does not match this session's " +
+                              std::to_string(rb->playerCount));
     }
-
-    // Hydrate frame table & metadata
     Value cf = ev::getProperty(pkt.get(), "currentFrame");
-    if (ev::isNumber(cf)) rb->currentFrame = static_cast<uint32_t>(ev::toDouble(cf));
     Value ih = ev::getProperty(pkt.get(), "initialHash");
-    if (ev::isString(ih)) rb->initialHash = ev::toUtf8(ih);
-
-    rb->frames.clear();
+    if (!ev::isNumber(cf) || !ev::isString(ih)) {
+        return ev::throwTypeError("applyJoinDelta: packet requires numeric currentFrame and string initialHash");
+    }
+    const uint32_t joinFrame = static_cast<uint32_t>(std::max(0.0, ev::toDouble(cf)));
+    const std::string joinInitial = ev::toUtf8(ih);
+    std::map<uint32_t, FrameRecord> joinFrames;
     Value fArr = ev::getProperty(pkt.get(), "frames");
     if (ev::isArray(fArr)) {
         const uint32_t n = jsArrayLen(fArr);
         for (uint32_t i = 0; i < n; ++i) {
             ev::Persistent fo(ev::getElement(fArr, i));
+            Value fv = ev::getProperty(fo.get(), "frame");
+            Value hv = ev::getProperty(fo.get(), "hash");
+            if (!ev::isNumber(fv) || !ev::isString(hv)) {
+                return ev::throwTypeError("applyJoinDelta: each frame requires numeric frame and string hash");
+            }
             FrameRecord rec;
-            rec.frame = static_cast<uint32_t>(ev::toDouble(ev::getProperty(fo.get(), "frame")));
-            rec.commitHash = ev::toUtf8(ev::getProperty(fo.get(), "hash"));
+            rec.frame = static_cast<uint32_t>(ev::toDouble(fv));
+            rec.commitHash = ev::toUtf8(hv);
             Value inV = ev::getProperty(fo.get(), "inputs");
             rec.inputs.assign(rb->playerCount, 0);
             rec.confirmed.assign(rb->playerCount, 1);
@@ -441,18 +493,61 @@ Value js_rbApplyJoinDelta(Value self, std::span<const Value> a) {
                 const uint32_t m = std::min<uint32_t>(rb->playerCount, jsArrayLen(inV));
                 for (uint32_t p = 0; p < m; ++p) {
                     rec.inputs[p] = static_cast<int32_t>(ev::toDouble(ev::getElement(inV, p)));
-                    rb->lastConfirmedInput[p] = rec.inputs[p];
                 }
             }
-            rb->frames[rec.frame] = std::move(rec);
+            Value confV = ev::getProperty(fo.get(), "confirmed");
+            if (ev::isArray(confV)) {
+                const uint32_t m = std::min<uint32_t>(rb->playerCount, jsArrayLen(confV));
+                for (uint32_t p = 0; p < m; ++p) rec.confirmed[p] = ev::toBool(ev::getElement(confV, p)) ? 1 : 0;
+            }
+            joinFrames[rec.frame] = std::move(rec);
         }
     }
+    std::string joinHead = joinInitial;
+    if (joinFrame > 0) {
+        auto jit = joinFrames.find(joinFrame);
+        if (jit == joinFrames.end()) return ev::throwError("applyJoinDelta: packet has no record for its currentFrame");
+        joinHead = jit->second.commitHash;
+    }
+    if (joinHead.empty()) return ev::throwError("applyJoinDelta: packet has no commit hash for its currentFrame");
+
+    Value deltaBytes = ev::getProperty(pkt.get(), "delta");
+    Value applyFn = ev::getProperty(rb->timelineJs.get(), "applyDelta");
+    auto r = ev::call(applyFn, rb->timelineJs.get(), std::span<const Value>(&deltaBytes, 1));
+    if (r.thrown) return ev::throwValue(r.value);
+    ev::Persistent deltaInfo(r.value);
+
+    // Adopt the host's frame explicitly: applyDelta only fast-forwards, and a joiner's
+    // own frames may have diverged from the host's.
+    uint32_t restoredTracks = 0;
+    bool threw = false;
+    Value exc = ev::undefined();
+    std::string err;
+    if (!doRestore(*tl, joinHead, restoredTracks, threw, exc, err)) {
+        return threw ? ev::throwValue(exc) : ev::throwError(err);
+    }
+    tl->branches[tl->currentBranch] = joinHead;
+    tl->persistBranchPointer(tl->currentBranch, joinHead);
+
+    // Hydrate frame table & metadata
+    rb->currentFrame = joinFrame;
+    rb->initialHash = joinInitial;
+    rb->frames = std::move(joinFrames);
+    // Frames before the packet's window count as confirmed; the host's own
+    // unconfirmed frames keep the watermark below them.
+    rb->confirmedThrough = rb->frames.empty() ? joinFrame : rb->frames.begin()->first - 1;
+    checkConfirmedPeerHashes(*rb);
+    if (auto lit = rb->frames.find(joinFrame); lit != rb->frames.end()) {
+        rb->lastConfirmedInput = lit->second.inputs;
+        rb->lastConfirmedFrame.assign(rb->playerCount, joinFrame);
+    }
+    rb->hashCheckStalled = false;
 
     ObjectBuilder out;
     out.set("currentFrame", ev::fromDouble(static_cast<double>(rb->currentFrame)));
     out.set("headHash", ev::fromUtf8(tl->headHash));
     out.set("restoredTracks", ev::fromDouble(static_cast<double>(restoredTracks)));
-    out.set("deltaInfo", r.value);
+    out.set("deltaInfo", deltaInfo.get());
     return out.get();
 }
 
@@ -479,6 +574,8 @@ Value js_rbStats(Value self, std::span<const Value>) {
     out.set("totalFramesResimulated", ev::fromDouble(static_cast<double>(rb->totalFramesResimulated)));
     out.set("desyncDetected", ev::fromBool(rb->desyncDetected));
     out.set("bufferedFrames", ev::fromDouble(static_cast<double>(rb->frames.size())));
+    out.set("confirmedThrough", ev::fromDouble(static_cast<double>(rb->confirmedThrough)));
+    out.set("hashCheckStalled", ev::fromBool(rb->hashCheckStalled));
     out.set("dedupHits", ev::fromDouble(tl ? static_cast<double>(tl->dedupHits) : 0.0));
     out.set("uniqueBlobs", ev::fromDouble(tl ? static_cast<double>(tl->blobs.size()) : 0.0));
     return out.get();
@@ -504,6 +601,7 @@ Value createTimelineRollbackSessionImpl(Value timelineVal, Value tickFn, Value o
         if (ev::isNumber(mr)) st->maxRollbackFrames = std::clamp<uint32_t>(static_cast<uint32_t>(ev::toDouble(mr)), 4u, 2048u);
     }
     st->lastConfirmedInput.assign(st->playerCount, 0);
+    st->lastConfirmedFrame.assign(st->playerCount, 0);
 
     // Ensure frame 0 checkpoint exists in the backing BLAKE3 timeline
     if (tl->headHash.empty()) {

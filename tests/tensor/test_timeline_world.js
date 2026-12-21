@@ -191,11 +191,53 @@ assert(Math.abs(replicaX - exp.best.meta.finalX) < 1e-5,
     const inc = tl2.applyDelta(tl.exportDelta({ target: exp.best.hash, knownHashes: [h0] }));
     assert(inc.headHash === exp.best.hash, `incremental delta onto a replica that has h0: ${JSON.stringify(inc)}`);
 
-    // An empty timeline (main branch tip "") exports a valid empty delta that applies cleanly.
+    // An empty timeline (main branch tip "") exports a valid empty delta that applies
+    // cleanly and leaves the receiver's history alone.
+    let n3 = 1;
+    tl3.trackState('n', () => ({ n: n3 }), (v) => { n3 = v.n; });
+    const t3 = tl3.checkpoint('t3');
     const emptyDelta = bro.timeline.create().exportDelta();
     const appliedEmpty = tl3.applyDelta(emptyDelta);
     assert(appliedEmpty.commitsAdded === 0 && appliedEmpty.blobsAdded === 0,
         `empty delta round-trip failed: ${JSON.stringify(appliedEmpty)}`);
+    assert(tl3.branches().main === t3 && tl3.head().hash === t3 && appliedEmpty.headHash === t3,
+        `an empty delta must not reset main: ${JSON.stringify(tl3.branches())} head=${tl3.head().hash}`);
+}
+
+// --- 7. Branch updates from a delta only fast-forward ---
+{
+    let a = 0;
+    const ta = bro.timeline.create();
+    ta.trackState('a', () => ({ a }), (v) => { a = v.a; });
+    const a1 = ta.checkpoint('a1');
+    const tb = bro.timeline.create();
+    tb.applyDelta(ta.exportDelta());
+    assert(tb.branches().main === a1 && tb.head().hash === a1, `replica must take a1: ${JSON.stringify(tb.branches())}`);
+
+    a = 2;
+    const a2 = ta.checkpoint('a2');
+    // tb is behind: its delta must not rewind ta's main or head.
+    const stale = ta.applyDelta(tb.exportDelta());
+    assert(ta.branches().main === a2 && ta.head().hash === a2 && stale.headHash === a2,
+        `a stale delta rewound main: ${JSON.stringify(ta.branches())} head=${ta.head().hash}`);
+    assert(Array.isArray(stale.branchesKept) && stale.branchesKept.length === 1 && stale.branchesKept[0] === 'main',
+        `a stale tip that was not taken must be reported: ${JSON.stringify(stale)}`);
+    // ta is ahead: its delta fast-forwards tb.
+    const ff = tb.applyDelta(ta.exportDelta());
+    assert(tb.branches().main === a2 && tb.head().hash === a2 && ff.branchesKept.length === 0,
+        `fast-forward failed: ${JSON.stringify(ff)}`);
+
+    // Diverged: each side keeps its own main and reports it.
+    a = 3;
+    const a3 = ta.checkpoint('a3');
+    let b = 0;
+    tb.trackState('b', () => ({ b }), (v) => { b = v.b; });
+    b = 4;
+    const b3 = tb.checkpoint('b3');
+    const div = ta.applyDelta(tb.exportDelta());
+    assert(ta.branches().main === a3 && ta.head().hash === a3 && div.branchesKept.includes('main'),
+        `diverged main must be kept: ${JSON.stringify(div)} ${JSON.stringify(ta.branches())}`);
+    assert(ta.knownHashes().includes(b3), 'the diverged commits are still stored');
 }
 
 console.log(`PASS test_timeline_world: dedupHits=${st1.dedupHits}, bestBranch=${exp.best.name} (x=${exp.best.meta.finalX.toFixed(3)}), deltaBytes=${delta.byteLength}, replicaX=${replicaX.toFixed(3)}`);
