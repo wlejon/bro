@@ -104,3 +104,40 @@ assert(genMerged[0] === 4 && genMerged[1] === 5 && genMerged[2] === 6 && genMerg
     `greedy decode after mergeLora should still predict [4,5,6,7], got ${JSON.stringify(genMerged)}`);
 
 console.log(`PASS test_lm_live_lora: loss ${lossStart.toFixed(4)} -> ${lossEnd.toFixed(4)}, greedy=${JSON.stringify(genMerged)}, detachDiff=${detachDiff.toExponential(2)}, reloadDiff=${reloadDiff.toExponential(2)}, mergeDiff=${mergeDiff.toExponential(2)}`);
+
+// 6. Multi-sequence gradient-accumulated batch training + chunked CE (L=36 > 16) + evalLoss
+{
+    const m2 = bro.lm.createSyntheticModel({
+        vocabSize: 48,
+        hiddenSize: 32,
+        intermediateSize: 64,
+        numLayers: 2,
+        numHeads: 4,
+        numKvHeads: 2,
+        headDim: 8,
+        maxSeqLen: 64,
+        seed: 5678,
+    });
+    m2.attachLora({ rank: 4, alpha: 8, seed: 99, targets: ['q', 'v', 'o', 'down', 'lm_head'] });
+
+    // 3 sequences including a 37-token sequence (L=36 target positions, spanning 3 CE chunks of 16)
+    const seqLong = Array.from({ length: 37 }, (_, i) => (i % 12) + 1);
+    const seqA = [15, 16, 17, 18, 19, 20, 21, 22, 23];
+    const seqB = [30, 31, 32, 33, 34, 35, 36, 37, 38];
+
+    const evBefore = m2.evalLoss(seqLong);
+    assert(evBefore.tokens === 36 && Number.isFinite(evBefore.loss) && evBefore.perplexity > 5.0,
+        `unexpected initial evalLoss: ${JSON.stringify(evBefore)}`);
+
+    let bStart = 0, bEnd = 0;
+    for (let ep = 0; ep < 35; ++ep) {
+        const bm = m2.trainLoraBatch([seqLong, seqA, seqB], { lr: 0.03, gradClip: 1.0 });
+        assert(bm.batchSize === 3 && Number.isFinite(bm.loss), `bad batch metrics: ${JSON.stringify(bm)}`);
+        if (ep === 0) bStart = bm.loss;
+        bEnd = bm.loss;
+    }
+    const evAfter = m2.evalLoss(seqLong);
+    assert(bEnd < bStart * 0.25 && evAfter.loss < evBefore.loss * 0.25,
+        `batch LoRA did not converge: batch ${bStart.toFixed(4)}->${bEnd.toFixed(4)}, eval ${evBefore.loss.toFixed(4)}->${evAfter.loss.toFixed(4)}`);
+    console.log(`PASS test_lm_live_lora(batch+chunkedCE): batchLoss ${bStart.toFixed(4)}->${bEnd.toFixed(4)}, evalLoss(L=36) ${evBefore.loss.toFixed(4)}->${evAfter.loss.toFixed(4)} (ppl ${evBefore.perplexity.toFixed(1)}->${evAfter.perplexity.toFixed(2)})`);
+}
