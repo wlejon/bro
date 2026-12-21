@@ -20,28 +20,37 @@ enum class PlanStepKind {
     FusedElem,
     SingleElem,
     Linear,
+    RmsNorm,
+    LayerNorm,
+    LoraLinear,
     MseLoss,
     SoftmaxXentLoss,
+    CharbonnierLoss,
+    MaskedMseLoss,
 };
 
 struct PlanStep {
     PlanStepKind kind = PlanStepKind::SingleElem;
     OpKind elemOp = OpKind::Add;
-    int in0 = -1, in1 = -1, in2 = -1, outSlot = -1;
+    int in0 = -1, in1 = -1, in2 = -1, in3 = -1, in4 = -1, outSlot = -1;
+    int intParam = 0;
     bool linearBatched = false;
     bool hasBias = false;
     float scalar = 1.0f;
 
-    // For FusedElem
+    // For FusedElem (zero-alloc primal pointer table + pre-allocated grad buffers)
     std::vector<int> fusedInputs;
+    std::vector<const brotensor::Tensor*> fusedPrimalsScratch;
+    std::vector<brotensor::Tensor> fusedGradScratch;
     std::shared_ptr<brotensor::VerifiedBackwardTrace> verifiedTrace;
 
-    // Reusable per-step scratch tensors pre-allocated at compile time so non-fused
+    // Reusable per-step scratch tensors pre-allocated at compile time so
     // forward/backward/loss ops avoid per-step GPU/CPU buffer allocations.
     brotensor::Tensor scratch0;
     brotensor::Tensor scratch1;
     brotensor::Tensor scratch2;
     brotensor::Tensor scratch3;
+    std::vector<brotensor::Tensor> extraScratch;
     std::vector<float> hostLossScratch;
 };
 
@@ -80,6 +89,12 @@ struct CompiledTapePlan {
     std::vector<brotensor::Tensor> workGrads;
     std::vector<bool> hasGrad;
     std::vector<brotensor::Tensor*> slotPtrs;
+
+    // Buffer-pointer snapshots for verifying zero per-step buffer reallocation.
+    std::vector<void*> expectedWorkValPtrs;
+    std::vector<void*> expectedWorkGradPtrs;
+    std::vector<std::vector<void*>> expectedFusedGradPtrs;
+    size_t bufferReallocs = 0;
 
     // Optimizer config
     std::string optimizer = "adam"; // "adam" | "sgd" | "none"

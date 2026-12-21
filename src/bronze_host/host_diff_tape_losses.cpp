@@ -187,6 +187,118 @@ Value js_tapeSoftmaxXentLoss(Value self, std::span<const Value> args) {
     }
 }
 
+bool evalMaskedMseLossInto(const brotensor::Tensor& pred, const brotensor::Tensor& target,
+                           const brotensor::Tensor& mask, int maskChannel,
+                           brotensor::Tensor& dPred, brotensor::Tensor& statsBuf,
+                           double& lossOut, std::string* err) {
+    auto mod = getTapeLossKernels(err);
+    const brokernel::CompiledKernel* k = mod ? findCompiledKernel(*mod, "masked_mse_fwd_bwd") : nullptr;
+    if (!k) {
+        if (err && err->empty()) *err = "missing masked_mse_fwd_bwd kernel";
+        return false;
+    }
+    const int rows = pred.rows;
+    const int cols = pred.cols;
+    const int mCols = mask.cols;
+    lossOut = 0.0;
+    if (rows <= 0 || cols <= 0) {
+        dPred.zero();
+        return true;
+    }
+    statsBuf.zero();
+    std::vector<KernelDispatchItem> items;
+    items.reserve(9);
+    auto pushTensor = [&](brotensor::Tensor* t) {
+        KernelDispatchItem it;
+        it.tensor = t;
+        items.push_back(it);
+    };
+    auto pushI32 = [&](int32_t v) {
+        KernelDispatchItem it;
+        it.scalarArg = brokernel::KernelArg(v);
+        items.push_back(it);
+    };
+    pushTensor(const_cast<brotensor::Tensor*>(&pred));
+    pushTensor(const_cast<brotensor::Tensor*>(&target));
+    pushTensor(const_cast<brotensor::Tensor*>(&mask));
+    pushTensor(&dPred);
+    pushTensor(&statsBuf);
+    pushI32(static_cast<int32_t>(rows));
+    pushI32(static_cast<int32_t>(cols));
+    pushI32(static_cast<int32_t>(mCols));
+    pushI32(static_cast<int32_t>(maskChannel));
+
+    const brokernel::GridShape grid{static_cast<uint32_t>(rows), 1u, 1u};
+    if (!dispatchCompiledKernelOnTensors(*k, grid, items, false, err)) {
+        return false;
+    }
+    // Read back only 8 bytes ([sqSum, weightSum]); dPred stays 100% GPU-resident.
+    float statsHost[2] = {0.0f, 0.0f};
+    statsBuf.copy_to_host_raw(statsHost, sizeof(statsHost));
+    const double sqSum = static_cast<double>(statsHost[0]);
+    const double weightSum = static_cast<double>(statsHost[1]);
+    const double denom = std::max(weightSum, 1e-8);
+    brotensor::scale_inplace(dPred, static_cast<float>(1.0 / denom));
+    lossOut = sqSum / denom;
+    return true;
+}
+
+bool evalCharbonnierLossInto(const brotensor::Tensor& pred, const brotensor::Tensor& target,
+                             float eps, brotensor::Tensor& dPred, brotensor::Tensor& sumBuf,
+                             double& lossOut, std::string* err) {
+    auto mod = getTapeLossKernels(err);
+    const brokernel::CompiledKernel* k = mod ? findCompiledKernel(*mod, "charbonnier_fwd_bwd") : nullptr;
+    if (!k) {
+        if (err && err->empty()) *err = "missing charbonnier_fwd_bwd kernel";
+        return false;
+    }
+    const int rows = pred.rows;
+    const int cols = pred.cols;
+    lossOut = 0.0;
+    if (rows <= 0 || cols <= 0) {
+        dPred.zero();
+        return true;
+    }
+    const size_t n = static_cast<size_t>(rows) * static_cast<size_t>(cols);
+    const float invN = static_cast<float>(1.0 / static_cast<double>(n));
+    const float eps2 = eps * eps;
+    sumBuf.zero();
+    std::vector<KernelDispatchItem> items;
+    items.reserve(8);
+    auto pushTensor = [&](brotensor::Tensor* t) {
+        KernelDispatchItem it;
+        it.tensor = t;
+        items.push_back(it);
+    };
+    auto pushI32 = [&](int32_t v) {
+        KernelDispatchItem it;
+        it.scalarArg = brokernel::KernelArg(v);
+        items.push_back(it);
+    };
+    auto pushF32 = [&](float v) {
+        KernelDispatchItem it;
+        it.scalarArg = brokernel::KernelArg(v);
+        items.push_back(it);
+    };
+    pushTensor(const_cast<brotensor::Tensor*>(&pred));
+    pushTensor(const_cast<brotensor::Tensor*>(&target));
+    pushTensor(&dPred);
+    pushTensor(&sumBuf);
+    pushI32(static_cast<int32_t>(rows));
+    pushI32(static_cast<int32_t>(cols));
+    pushF32(eps2);
+    pushF32(invN);
+
+    const brokernel::GridShape grid{static_cast<uint32_t>(rows), 1u, 1u};
+    if (!dispatchCompiledKernelOnTensors(*k, grid, items, false, err)) {
+        return false;
+    }
+    float total = 0.0f;
+    sumBuf.copy_to_host_raw(&total, sizeof(total));
+    lossOut = static_cast<double>(total) * static_cast<double>(invN);
+    return true;
+}
+
 Value js_tapeMaskedMseLoss(Value self, std::span<const Value> args) {
     DiffTapeState* st = tapeOf(self, "DiffTape.maskedMseLoss");
     if (args.size() < 3) {
@@ -228,58 +340,22 @@ Value js_tapeMaskedMseLoss(Value self, std::span<const Value> args) {
 
     try {
         std::string err;
-        auto mod = getTapeLossKernels(&err);
-        const brokernel::CompiledKernel* k = mod ? findCompiledKernel(*mod, "masked_mse_fwd_bwd") : nullptr;
-        if (!k) {
-            return ev::throwError("DiffTape.maskedMseLoss: " + (err.empty() ? "missing kernel" : err));
-        }
-
         brotensor::Tensor dPred = brotensor::Tensor::zeros_on(pred->device, rows, cols, brotensor::Dtype::FP32);
         brotensor::Tensor stats = brotensor::Tensor::zeros_on(pred->device, 2, 1, brotensor::Dtype::FP32);
         double loss = 0.0;
-
-        if (rows > 0 && cols > 0) {
-            std::vector<KernelDispatchItem> items;
-            items.reserve(9);
-            auto pushTensor = [&](brotensor::Tensor* t) {
-                KernelDispatchItem it;
-                it.tensor = t;
-                items.push_back(it);
-            };
-            auto pushI32 = [&](int32_t v) {
-                KernelDispatchItem it;
-                it.scalarArg = brokernel::KernelArg(v);
-                items.push_back(it);
-            };
-            pushTensor(pred);
-            pushTensor(target);
-            pushTensor(mask);
-            pushTensor(&dPred);
-            pushTensor(&stats);
-            pushI32(static_cast<int32_t>(rows));
-            pushI32(static_cast<int32_t>(cols));
-            pushI32(static_cast<int32_t>(mCols));
-            pushI32(static_cast<int32_t>(maskChannel));
-
-            const brokernel::GridShape grid{static_cast<uint32_t>(rows), 1u, 1u};
-            if (!dispatchCompiledKernelOnTensors(*k, grid, items, false, &err)) {
-                return ev::throwError("DiffTape.maskedMseLoss: kernel dispatch failed: " + err);
-            }
-            // Read back only 8 bytes ([sqSum, weightSum]); dPred stays 100% GPU-resident.
-            const std::vector<float> statsHost = stats.to_host_vector();
-            const double sqSum = statsHost.size() > 0 ? static_cast<double>(statsHost[0]) : 0.0;
-            const double weightSum = statsHost.size() > 1 ? static_cast<double>(statsHost[1]) : 0.0;
-            const double denom = std::max(weightSum, 1e-8);
-            brotensor::scale_inplace(dPred, static_cast<float>(1.0 / denom));
-            loss = sqSum / denom;
+        if (!evalMaskedMseLossInto(*pred, *target, *mask, maskChannel, dPred, stats, loss, &err)) {
+            return ev::throwError("DiffTape.maskedMseLoss: " + err);
         }
 
         const int pSlot = st->ensureSlot(args[0], pred);
         const int tSlot = st->ensureSlot(args[1], target);
+        const int mSlot = st->ensureSlot(args[2], mask);
         TapeOp op;
-        op.kind = OpKind::CachedGradLoss;
+        op.kind = OpKind::MaskedMseLoss;
         op.in0 = pSlot;
         op.in1 = tSlot;
+        op.in2 = mSlot;
+        op.intParam = maskChannel;
         op.cachedGrad = std::move(dPred);
         if (st->recording) st->ops.push_back(std::move(op));
         return ev::fromDouble(loss);
@@ -313,65 +389,22 @@ Value js_tapeCharbonnierLoss(Value self, std::span<const Value> args) {
 
     try {
         std::string err;
-        auto mod = getTapeLossKernels(&err);
-        const brokernel::CompiledKernel* k = mod ? findCompiledKernel(*mod, "charbonnier_fwd_bwd") : nullptr;
-        if (!k) {
-            return ev::throwError("DiffTape.charbonnierLoss: " + (err.empty() ? "missing kernel" : err));
-        }
-
         const int rows = pred->rows;
         const int cols = pred->cols;
-        const size_t n = static_cast<size_t>(rows) * static_cast<size_t>(cols);
-        const float invN = n > 0 ? static_cast<float>(1.0 / static_cast<double>(n)) : 1.0f;
-        const float eps2 = static_cast<float>(eps * eps);
-
         brotensor::Tensor dPred = brotensor::Tensor::zeros_on(pred->device, rows, cols, brotensor::Dtype::FP32);
         brotensor::Tensor sumBuf = brotensor::Tensor::zeros_on(pred->device, 1, 1, brotensor::Dtype::FP32);
         double loss = 0.0;
-
-        if (rows > 0 && cols > 0) {
-            std::vector<KernelDispatchItem> items;
-            items.reserve(8);
-            auto pushTensor = [&](brotensor::Tensor* t) {
-                KernelDispatchItem it;
-                it.tensor = t;
-                items.push_back(it);
-            };
-            auto pushI32 = [&](int32_t v) {
-                KernelDispatchItem it;
-                it.scalarArg = brokernel::KernelArg(v);
-                items.push_back(it);
-            };
-            auto pushF32 = [&](float v) {
-                KernelDispatchItem it;
-                it.scalarArg = brokernel::KernelArg(v);
-                items.push_back(it);
-            };
-            pushTensor(pred);
-            pushTensor(target);
-            pushTensor(&dPred);
-            pushTensor(&sumBuf);
-            pushI32(static_cast<int32_t>(rows));
-            pushI32(static_cast<int32_t>(cols));
-            pushF32(eps2);
-            pushF32(invN);
-
-            const brokernel::GridShape grid{static_cast<uint32_t>(rows), 1u, 1u};
-            if (!dispatchCompiledKernelOnTensors(*k, grid, items, false, &err)) {
-                return ev::throwError("DiffTape.charbonnierLoss: kernel dispatch failed: " + err);
-            }
-            // Read back only 4 bytes ([sum]); dPred stays 100% GPU-resident.
-            const std::vector<float> sumHost = sumBuf.to_host_vector();
-            const double total = sumHost.empty() ? 0.0 : static_cast<double>(sumHost[0]);
-            loss = total * static_cast<double>(invN);
+        if (!evalCharbonnierLossInto(*pred, *target, static_cast<float>(eps), dPred, sumBuf, loss, &err)) {
+            return ev::throwError("DiffTape.charbonnierLoss: " + err);
         }
 
         const int pSlot = st->ensureSlot(args[0], pred);
         const int tSlot = st->ensureSlot(args[1], target);
         TapeOp op;
-        op.kind = OpKind::CachedGradLoss;
+        op.kind = OpKind::CharbonnierLoss;
         op.in0 = pSlot;
         op.in1 = tSlot;
+        op.scalar = static_cast<float>(eps);
         op.cachedGrad = std::move(dPred);
         if (st->recording) st->ops.push_back(std::move(op));
         return ev::fromDouble(loss);

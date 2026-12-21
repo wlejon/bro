@@ -81,10 +81,15 @@ enum class OpKind : uint8_t {
     Sub,
     Mul,
     Scale,
+    RmsNorm,
+    LayerNorm,
+    LoraLinear,
     KernelStep,
     KernelLoss,
     MseLoss,
     SoftmaxXentLoss,
+    CharbonnierLoss,
+    MaskedMseLoss,
     CachedGradLoss,
     AsymmetricGradLoss,
     SplatRender,
@@ -132,6 +137,9 @@ struct TapeOp {
     int in0 = -1;
     int in1 = -1;
     int in2 = -1;
+    int in3 = -1;
+    int in4 = -1;
+    int intParam = 0;
     bool linearBatched = false;
     bool hasBias = false;
     float scalar = 1.0f;
@@ -268,6 +276,13 @@ Value js_tapeMseLoss(Value self, std::span<const Value> args);
 Value js_tapeSoftmaxXentLoss(Value self, std::span<const Value> args);
 Value js_tapeMaskedMseLoss(Value self, std::span<const Value> args);
 Value js_tapeCharbonnierLoss(Value self, std::span<const Value> args);
+bool evalMaskedMseLossInto(const brotensor::Tensor& pred, const brotensor::Tensor& target,
+                           const brotensor::Tensor& mask, int maskChannel,
+                           brotensor::Tensor& dPred, brotensor::Tensor& statsBuf,
+                           double& lossOut, std::string* err);
+bool evalCharbonnierLossInto(const brotensor::Tensor& pred, const brotensor::Tensor& target,
+                             float eps, brotensor::Tensor& dPred, brotensor::Tensor& sumBuf,
+                             double& lossOut, std::string* err);
 
 // Differentiable 3D EWA Gaussian splatting (host_diff_tape_splat.cpp).
 Value js_tapeSplatRender(Value self, std::span<const Value> args);

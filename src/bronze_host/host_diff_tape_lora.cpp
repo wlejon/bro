@@ -288,8 +288,15 @@ Value js_tapeLoraLinear(Value self, std::span<const Value> args) {
 
         if (st->recording && reqGrad) {
             TapeOp op;
-            op.kind = OpKind::CustomBackward;
+            op.kind = OpKind::LoraLinear;
             op.outSlot = outSlot;
+            op.in0 = wSlot;
+            op.in1 = bSlot;
+            op.in2 = xSlot;
+            op.in3 = aSlot;
+            op.in4 = lbSlot;
+            op.hasBias = (bSlot >= 0);
+            op.scalar = scale;
             op.customBackward = [wSlot, bSlot, aSlot, lbSlot, xSlot, scale, savedH](
                                     DiffTapeState& s, const TapeOp& o, std::string*) -> bool {
                 if (!s.slots[o.outSlot].hasGrad) return true;

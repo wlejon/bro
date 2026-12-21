@@ -83,16 +83,30 @@ void accumPlanGrad(CompiledTapePlan& plan, int slot, const brotensor::Tensor& co
     }
 }
 
+const brotensor::Tensor* materializeLoraBaseInto(const brotensor::Tensor& Wbase, PlanStep& s) {
+    if (Wbase.dtype == brotensor::Dtype::FP32) return &Wbase;
+    if (Wbase.dtype == brotensor::Dtype::FP16 || Wbase.dtype == brotensor::Dtype::BF16) {
+        brotensor::cast(Wbase, s.extraScratch[10], brotensor::Dtype::FP32);
+        return &s.extraScratch[10];
+    }
+    if (static_cast<int>(Wbase.dtype) >= 10) {
+        brotensor::dequant_gguf_to_fp16(Wbase, s.extraScratch[11]);
+        brotensor::cast(s.extraScratch[11], s.extraScratch[10], brotensor::Dtype::FP32);
+        return &s.extraScratch[10];
+    }
+    throw std::runtime_error("CompiledTapeStep: unsupported base weight dtype for loraLinear");
+}
+
 void runForward(CompiledTapePlan& plan, double& lossOut) {
     auto at = [&](int sl) -> brotensor::Tensor& { return *plan.slotPtrs[static_cast<size_t>(sl)]; };
     for (size_t si = 0; si < plan.steps.size(); ++si) {
         PlanStep& s = plan.steps[si];
         switch (s.kind) {
             case PlanStepKind::FusedElem: {
-                std::vector<brotensor::Tensor> primals;
-                primals.reserve(s.fusedInputs.size());
-                for (int sl : s.fusedInputs) primals.push_back(at(sl));
-                plan.workVals[s.outSlot] = s.verifiedTrace->execute_forward(primals);
+                for (size_t i = 0; i < s.fusedInputs.size(); ++i) {
+                    s.fusedPrimalsScratch[i] = &at(s.fusedInputs[i]);
+                }
+                s.verifiedTrace->execute_forward_into(s.fusedPrimalsScratch, plan.workVals[s.outSlot]);
                 break;
             }
             case PlanStepKind::SingleElem: {
@@ -132,6 +146,27 @@ void runForward(CompiledTapePlan& plan, double& lossOut) {
                 else brotensor::linear_forward(W, bRef, X, plan.workVals[s.outSlot]);
                 break;
             }
+            case PlanStepKind::RmsNorm: {
+                brotensor::rms_norm_forward(at(s.in0), at(s.in1), s.scalar, plan.workVals[s.outSlot]);
+                break;
+            }
+            case PlanStepKind::LayerNorm: {
+                brotensor::layernorm_forward_batched_with_caches(
+                    at(s.in0), at(s.in1), at(s.in2), plan.workVals[s.outSlot],
+                    s.scratch0, s.scratch1, s.scratch2, s.scalar);
+                break;
+            }
+            case PlanStepKind::LoraLinear: {
+                const brotensor::Tensor* Wf = materializeLoraBaseInto(at(s.in0), s);
+                const brotensor::Tensor& X = at(s.in2);
+                const brotensor::Tensor& bRef = s.hasBias ? at(s.in1) : s.extraScratch[1];
+                brotensor::Tensor& Y = plan.workVals[s.outSlot];
+                brotensor::linear_forward_batched(*Wf, bRef, X, Y);
+                brotensor::linear_forward_batched(at(s.in3), s.extraScratch[0], X, s.scratch0);
+                brotensor::linear_forward_batched(at(s.in4), s.extraScratch[1], s.scratch0, s.scratch1);
+                brotensor::axpby_inplace(Y, s.scratch1, 1.0f, s.scalar);
+                break;
+            }
             case PlanStepKind::MseLoss: {
                 lossOut += static_cast<double>(brotensor::mse_vec_forward(at(s.in0), at(s.in1)));
                 break;
@@ -156,6 +191,25 @@ void runForward(CompiledTapePlan& plan, double& lossOut) {
                 }
                 break;
             }
+            case PlanStepKind::CharbonnierLoss: {
+                double l = 0.0;
+                std::string kerr;
+                if (!evalCharbonnierLossInto(at(s.in0), at(s.in1), s.scalar, s.scratch0, s.scratch1, l, &kerr)) {
+                    throw std::runtime_error("charbonnierLoss: " + kerr);
+                }
+                lossOut += l;
+                break;
+            }
+            case PlanStepKind::MaskedMseLoss: {
+                double l = 0.0;
+                std::string kerr;
+                if (!evalMaskedMseLossInto(at(s.in0), at(s.in1), at(s.in2), s.intParam,
+                                           s.scratch0, s.scratch1, l, &kerr)) {
+                    throw std::runtime_error("maskedMseLoss: " + kerr);
+                }
+                lossOut += l;
+                break;
+            }
         }
     }
 }
@@ -176,14 +230,20 @@ void runBackward(CompiledTapePlan& plan) {
                 if (plan.slots[s.in0].requiresGrad) accumPlanGrad(plan, s.in0, s.scratch0, ls);
                 break;
             }
+            case PlanStepKind::CharbonnierLoss:
+            case PlanStepKind::MaskedMseLoss: {
+                if (s.in0 >= 0 && plan.slots[s.in0].requiresGrad) accumPlanGrad(plan, s.in0, s.scratch0, ls);
+                if (s.in1 >= 0 && plan.slots[s.in1].requiresGrad) accumPlanGrad(plan, s.in1, s.scratch0, -ls);
+                break;
+            }
             case PlanStepKind::FusedElem: {
                 if (s.outSlot < 0 || !plan.hasGrad[s.outSlot]) break;
-                std::vector<brotensor::Tensor> primals;
-                primals.reserve(s.fusedInputs.size());
-                for (int sl : s.fusedInputs) primals.push_back(at(sl));
-                std::vector<brotensor::Tensor> grads = s.verifiedTrace->execute(primals, plan.workGrads[s.outSlot]);
-                for (size_t i = 0; i < s.fusedInputs.size() && i < grads.size(); ++i) {
-                    accumPlanGrad(plan, s.fusedInputs[i], grads[i]);
+                for (size_t i = 0; i < s.fusedInputs.size(); ++i) {
+                    s.fusedPrimalsScratch[i] = &at(s.fusedInputs[i]);
+                }
+                s.verifiedTrace->execute_into(s.fusedPrimalsScratch, plan.workGrads[s.outSlot], s.fusedGradScratch);
+                for (size_t i = 0; i < s.fusedInputs.size() && i < s.fusedGradScratch.size(); ++i) {
+                    accumPlanGrad(plan, s.fusedInputs[i], s.fusedGradScratch[i]);
                 }
                 break;
             }
@@ -235,6 +295,78 @@ void runBackward(CompiledTapePlan& plan) {
                 accumPlanGrad(plan, s.in2, s.scratch0);
                 break;
             }
+            case PlanStepKind::RmsNorm: {
+                if (s.outSlot < 0 || !plan.hasGrad[s.outSlot]) break;
+                s.scratch1.zero();
+                brotensor::rms_norm_backward(at(s.in0), at(s.in1), plan.workGrads[s.outSlot],
+                                             s.scalar, s.scratch0, s.scratch1);
+                accumPlanGrad(plan, s.in0, s.scratch0);
+                accumPlanGrad(plan, s.in1, s.scratch1);
+                break;
+            }
+            case PlanStepKind::LayerNorm: {
+                if (s.outSlot < 0 || !plan.hasGrad[s.outSlot]) break;
+                s.extraScratch[0].zero();
+                s.extraScratch[1].zero();
+                brotensor::layernorm_backward_batched_with_caches(
+                    plan.workGrads[s.outSlot], s.scratch0, at(s.in1), s.scratch2,
+                    s.scratch3, s.extraScratch[0], s.extraScratch[1]);
+                accumPlanGrad(plan, s.in0, s.scratch3);
+                accumPlanGrad(plan, s.in1, s.extraScratch[0]);
+                accumPlanGrad(plan, s.in2, s.extraScratch[1]);
+                break;
+            }
+            case PlanStepKind::LoraLinear: {
+                if (s.outSlot < 0 || !plan.hasGrad[s.outSlot]) break;
+                const brotensor::Tensor& dY = plan.workGrads[s.outSlot];
+                const brotensor::Tensor* Wf = materializeLoraBaseInto(at(s.in0), s);
+                const brotensor::Tensor& X = at(s.in2);
+                const brotensor::Tensor& A = at(s.in3);
+                const brotensor::Tensor& B = at(s.in4);
+                const bool needW = plan.slots[static_cast<size_t>(s.in0)].requiresGrad;
+                const bool needBias = (s.hasBias && s.in1 >= 0 && plan.slots[static_cast<size_t>(s.in1)].requiresGrad);
+                const bool needX = plan.slots[static_cast<size_t>(s.in2)].requiresGrad;
+                const bool needA = plan.slots[static_cast<size_t>(s.in3)].requiresGrad;
+                const bool needB = plan.slots[static_cast<size_t>(s.in4)].requiresGrad;
+
+                if (needW) {
+                    s.extraScratch[6].zero();
+                    auto& dBtmp = needBias ? s.extraScratch[7] : s.extraScratch[13];
+                    dBtmp.zero();
+                    brotensor::linear_backward_batched(*Wf, X, dY, s.scratch2, s.extraScratch[6], dBtmp);
+                    accumPlanGrad(plan, s.in0, s.extraScratch[6]);
+                    if (needBias) accumPlanGrad(plan, s.in1, dBtmp);
+                } else {
+                    if (needX) brotensor::matmul(dY, *Wf, s.scratch2);
+                    if (needBias) {
+                        s.extraScratch[9].rows = 1;
+                        s.extraScratch[9].cols = dY.cols;
+                        brotensor::matmul(s.extraScratch[8], dY, s.extraScratch[9]);
+                        s.extraScratch[9].rows = dY.cols;
+                        s.extraScratch[9].cols = 1;
+                        accumPlanGrad(plan, s.in1, s.extraScratch[9]);
+                    }
+                }
+
+                copyInto(s.extraScratch[2], dY);
+                if (s.scalar != 1.0f) brotensor::scale_inplace(s.extraScratch[2], s.scalar);
+                s.extraScratch[4].zero();
+                s.extraScratch[13].zero();
+                brotensor::linear_backward_batched(B, s.scratch0, s.extraScratch[2],
+                                                   s.scratch3, s.extraScratch[4], s.extraScratch[13]);
+                if (needB) accumPlanGrad(plan, s.in4, s.extraScratch[4]);
+
+                s.extraScratch[3].zero();
+                s.extraScratch[12].zero();
+                brotensor::linear_backward_batched(A, X, s.scratch3,
+                                                   s.extraScratch[5], s.extraScratch[3], s.extraScratch[12]);
+                if (needA) accumPlanGrad(plan, s.in3, s.extraScratch[3]);
+                if (needX) {
+                    brotensor::add_inplace(s.scratch2, s.extraScratch[5]);
+                    accumPlanGrad(plan, s.in2, s.scratch2);
+                }
+                break;
+            }
         }
     }
 }
@@ -270,6 +402,29 @@ void applyOptimizer(CompiledTapePlan& plan) {
     }
 }
 
+void trackBufferStability(CompiledTapePlan& plan) {
+    for (size_t i = 0; i < plan.workVals.size() && i < plan.expectedWorkValPtrs.size(); ++i) {
+        if (plan.expectedWorkValPtrs[i] != nullptr && plan.workVals[i].data != plan.expectedWorkValPtrs[i]) {
+            ++plan.bufferReallocs;
+            plan.expectedWorkValPtrs[i] = plan.workVals[i].data;
+        }
+        if (plan.expectedWorkGradPtrs[i] != nullptr && plan.workGrads[i].data != plan.expectedWorkGradPtrs[i]) {
+            ++plan.bufferReallocs;
+            plan.expectedWorkGradPtrs[i] = plan.workGrads[i].data;
+        }
+    }
+    for (size_t si = 0; si < plan.steps.size() && si < plan.expectedFusedGradPtrs.size(); ++si) {
+        const auto& fg = plan.steps[si].fusedGradScratch;
+        auto& exp = plan.expectedFusedGradPtrs[si];
+        for (size_t j = 0; j < fg.size() && j < exp.size(); ++j) {
+            if (exp[j] != nullptr && fg[j].data != exp[j]) {
+                ++plan.bufferReallocs;
+                exp[j] = fg[j].data;
+            }
+        }
+    }
+}
+
 } // namespace
 
 bool executeCompiledStep(CompiledTapePlan& plan,
@@ -283,6 +438,7 @@ bool executeCompiledStep(CompiledTapePlan& plan,
         runForward(plan, lossOut);
         runBackward(plan);
         applyOptimizer(plan);
+        trackBufferStability(plan);
         return true;
     } catch (const std::exception& ex) {
         err = ex.what();

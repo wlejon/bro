@@ -116,6 +116,9 @@ const run = plan.runSteps(90, xT, yT);
 assert(run.steps === 90 && run.totalMs >= 0, `runSteps result shape: ${JSON.stringify(run)}`);
 assert(run.finalLoss < run.initialLoss * 0.02,
     `runSteps failed to converge: ${run.initialLoss.toFixed(5)} -> ${run.finalLoss.toFixed(5)}`);
+const repAfterRun = plan.report();
+assert(repAfterRun.bufferReallocs === 0,
+    `expected zero buffer reallocations across 95 compiled steps, got ${repAfterRun.bufferReallocs}`);
 const lBatch2 = plan.step(x2T, y2T);
 assert(Number.isFinite(lBatch2) && lBatch2 >= 0, 'dynamic batch swap failed');
 
@@ -262,6 +265,99 @@ check('backward inside stepFn throws', () => {
     const l = m.tp.mseLoss(m.tp.linear(m.W, m.b, xT), yT);
     m.tp.backward();
     assert(Number.isFinite(l) && m.tp.gradOf(m.W) !== null, 'eager use after rejected compile failed');
+});
+
+// --- rmsnorm + layernorm + charbonnierLoss compiled vs eager ---------------
+check('rmsnorm + layernorm + charbonnierLoss compiled vs eager', () => {
+    const rng = makeRng(2026);
+    const W1a = fillArr(rng, 16 * 16), b1a = fillArr(rng, 16);
+    const g1a = fillArr(rng, 16).map(v => 1.0 + v * 0.2);
+    const g2a = fillArr(rng, 16).map(v => 1.0 + v * 0.2);
+    const b2a = fillArr(rng, 16);
+    const W2a = fillArr(rng, 4 * 16), b2o = fillArr(rng, 4);
+
+    const build = () => {
+        const tp = T.createTape();
+        return {
+            tp,
+            W1: tp.param(toDev(W1a, 16, 16)), b1: tp.param(toDev(b1a, 16, 1)),
+            g1: tp.param(toDev(g1a, 16, 1)),
+            g2: tp.param(toDev(g2a, 16, 1)), beta2: tp.param(toDev(b2a, 16, 1)),
+            W2: tp.param(toDev(W2a, 4, 16)), b2: tp.param(toDev(b2o, 4, 1)),
+        };
+    };
+    const e = build(), c = build();
+    const fwd = (m, tp, x, y) => {
+        const h0 = tp.rmsnorm(tp.linear(m.W1, m.b1, x), m.g1, { eps: 1e-5 });
+        const h1 = tp.gelu(tp.add(h0, x));
+        const h2 = tp.layernorm(h1, m.g2, m.beta2, { eps: 1e-5 });
+        return tp.charbonnierLoss(tp.linear(m.W2, m.b2, h2), y, 1e-2);
+    };
+
+    let eL = 0;
+    for (let s = 0; s < 5; ++s) {
+        e.tp.begin();
+        eL = fwd(e, e.tp, xT, yT);
+        e.tp.backward();
+        e.tp.adamStep({ lr: 0.02 });
+    }
+    const p = c.tp.compile((tp, x, y) => fwd(c, tp, x, y),
+        { exampleInputs: [xT, yT], optimizer: 'adam', lr: 0.02, fuse: true });
+    let cL = 0;
+    for (let s = 0; s < 5; ++s) cL = p.step(xT, yT);
+    const r = p.report();
+    assert(r.bufferReallocs === 0, `norm+charbonnier bufferReallocs=${r.bufferReallocs}`);
+    assert(Math.abs(cL - eL) < 1e-4, `norm+charbonnier loss compiled=${cL} eager=${eL}`);
+    assert(maxAbsDiff(e.W1, c.W1) < 1e-4, `norm+charbonnier W1 diff=${maxAbsDiff(e.W1, c.W1)}`);
+    assert(maxAbsDiff(e.g1, c.g1) < 1e-4, `norm+charbonnier g1 diff=${maxAbsDiff(e.g1, c.g1)}`);
+    assert(maxAbsDiff(e.g2, c.g2) < 1e-4, `norm+charbonnier g2 diff=${maxAbsDiff(e.g2, c.g2)}`);
+    assert(maxAbsDiff(e.beta2, c.beta2) < 1e-4, `norm+charbonnier beta2 diff=${maxAbsDiff(e.beta2, c.beta2)}`);
+});
+
+// --- loraLinear (frozen base) + maskedMseLoss compiled vs eager ------------
+check('loraLinear + maskedMseLoss compiled vs eager', () => {
+    const rng = makeRng(4242);
+    const WbaseArr = fillArr(rng, 4 * 16);
+    const biasArr = fillArr(rng, 4);
+    const aArr = fillArr(rng, 4 * 16);
+    const bArr = fillArr(rng, 4 * 4);
+    const maskArr = Array.from({ length: 8 }, (_, i) => (i % 2 === 0 ? 1.0 : 0.0));
+    const maskT = toDev(maskArr, 8, 1);
+
+    const build = () => {
+        const tp = T.createTape();
+        return {
+            tp,
+            Wbase: toDev(WbaseArr, 4, 16), // intentionally NOT registered as param (frozen)
+            bias: tp.param(toDev(biasArr, 4, 1)),
+            loraA: tp.param(toDev(aArr, 4, 16)),
+            loraB: tp.param(toDev(bArr, 4, 4)),
+        };
+    };
+    const e = build(), c = build();
+    const fwd = (m, tp, x, y, mk) => {
+        const out = tp.loraLinear(m.Wbase, m.bias, m.loraA, m.loraB, x, { alpha: 8 });
+        return tp.maskedMseLoss(out, y, mk);
+    };
+
+    let eL = 0;
+    for (let s = 0; s < 5; ++s) {
+        e.tp.begin();
+        eL = fwd(e, e.tp, xT, yT, maskT);
+        e.tp.backward();
+        e.tp.adamStep({ lr: 0.03 });
+    }
+    const p = c.tp.compile((tp, x, y, mk) => fwd(c, tp, x, y, mk),
+        { exampleInputs: [xT, yT, maskT], optimizer: 'adam', lr: 0.03 });
+    let cL = 0;
+    for (let s = 0; s < 5; ++s) cL = p.step(xT, yT, maskT);
+    const r = p.report();
+    assert(r.bufferReallocs === 0, `lora+maskedMse bufferReallocs=${r.bufferReallocs}`);
+    assert(Math.abs(cL - eL) < 1e-4, `lora+maskedMse loss compiled=${cL} eager=${eL}`);
+    assert(maxAbsDiff(e.loraA, c.loraA) < 1e-4, `loraA diff=${maxAbsDiff(e.loraA, c.loraA)}`);
+    assert(maxAbsDiff(e.loraB, c.loraB) < 1e-4, `loraB diff=${maxAbsDiff(e.loraB, c.loraB)}`);
+    assert(maxAbsDiff(e.bias, c.bias) < 1e-4, `lora bias diff=${maxAbsDiff(e.bias, c.bias)}`);
+    assert(maxAbsDiff(e.Wbase, c.Wbase) === 0, 'frozen Wbase must remain untouched');
 });
 
 // --- Ops the plan cannot replay are rejected at compile time ---------------

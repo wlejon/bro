@@ -323,11 +323,12 @@ Value js_tapeLayerNorm(Value self, std::span<const Value> args) {
         const int outSlot = st->ensureSlot(outVal, outPtr, reqGrad);
         if (st->recording && reqGrad) {
             TapeOp op;
-            op.kind = OpKind::CustomBackward;
+            op.kind = OpKind::LayerNorm;
             op.outSlot = outSlot;
             op.in0 = xSlot;
             op.in1 = gSlot;
             op.in2 = bSlot;
+            op.scalar = eps;
             op.customBackward = [cache](DiffTapeState& s, const TapeOp& o, std::string*) -> bool {
                 if (!s.slots[o.outSlot].hasGrad) return true;
                 const auto& dY = s.slots[o.outSlot].grad;
@@ -368,10 +369,11 @@ Value js_tapeRmsNorm(Value self, std::span<const Value> args) {
         const int outSlot = st->ensureSlot(outVal, outPtr, reqGrad);
         if (st->recording && reqGrad) {
             TapeOp op;
-            op.kind = OpKind::CustomBackward;
+            op.kind = OpKind::RmsNorm;
             op.outSlot = outSlot;
             op.in0 = xSlot;
             op.in1 = gSlot;
+            op.scalar = eps;
             op.customBackward = [eps](DiffTapeState& s, const TapeOp& o, std::string*) -> bool {
                 if (!s.slots[o.outSlot].hasGrad) return true;
                 const auto& dY = s.slots[o.outSlot].grad;

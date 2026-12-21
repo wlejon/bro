@@ -167,6 +167,8 @@ bool DiffTapeState::runBackwardRange(int fromOpInclusive, int toOpInclusive, std
                 if (op.in0 >= 0 && slots[op.in0].requiresGrad) accumulateScaledGrad(op.in0, op.cachedGrad, lossScale);
                 break;
             }
+            case OpKind::CharbonnierLoss:
+            case OpKind::MaskedMseLoss:
             case OpKind::CachedGradLoss: {
                 if (op.in0 >= 0 && slots[op.in0].requiresGrad) accumulateScaledGrad(op.in0, op.cachedGrad, lossScale);
                 if (op.in1 >= 0 && slots[op.in1].requiresGrad) accumulateScaledGrad(op.in1, op.cachedGrad, -lossScale);
@@ -259,6 +261,9 @@ bool DiffTapeState::runBackwardRange(int fromOpInclusive, int toOpInclusive, std
                 if (!backwardModalSynthOp(*this, op, err)) return false;
                 break;
             }
+            case OpKind::RmsNorm:
+            case OpKind::LayerNorm:
+            case OpKind::LoraLinear:
             case OpKind::CustomBackward: {
                 if (op.customBackward && !op.customBackward(*this, op, err)) return false;
                 break;
