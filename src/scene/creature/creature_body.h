@@ -44,12 +44,13 @@ struct BodyOptions {
     std::vector<int> ride;        // bones with no body of their own: carried by their parent's (an ear)
     // Its motor blocks (creature_motor.h) in place of the balance above (no upright hand; assist is not used):
     bool motor = false;
-    float legStiffness = 10.0f;   // a standing leg's spring, of its weight over its length (k L / (m g); running mammals ~10-20)
-    float legDamping = 0.7f;      // of critical, for its share of the weight
-    float pad = 2.5f;             // a paw's pad, each way fore and aft, of its thickness (0: its foot a point)
-    float swingHz = 15.0f;        // swing: how quickly a swinging foot is drawn to its aim in the world (0: its joints only)
-    float swingMost = 3.0f;      // swing: its pull at most this many times its leg's weight
-    float follow = 0.08f;         // its rig follows its body across, this much of the way each step
+    // (Its defaults were fitted together, on foxes walking 0.2-0.7 m/s with no hand: see creature_body.cpp, follow().)
+    float legStiffness = 16.0f;   // a standing leg's spring, of its weight over its length (k L / (m g); running mammals ~10-20)
+    float legDamping = 0.6f;      // of critical, for its share of the weight
+    float pad = 2.9f;             // a paw's pad, each way fore and aft, of its thickness (0: its foot a point)
+    float swingHz = 75.0f;        // swing: how quickly a swinging foot is drawn to its aim in the world (0: its joints only)
+    float swingMost = 3.6f;       // swing: its pull at most this many times its leg's weight
+    float follow = 1.1f;          // its rig follows its body across this much of the way each step, by its pace (v^2/(g h))
     float hand = 0.0f;            // an upright hand, as `assist`: a measure only, of how far its blocks fall short
 };
 
@@ -133,7 +134,7 @@ private:
     bromath::Quat lastQ_{0, 0, 0, 1};
     float assistNow_ = 0.0f, assistSum_ = 0.0f;
     bromath::Vec3 trunkErr_{0, 0, 0};
-    bool fallen_ = false;   // with its motor: down (its trunk over 1 rad off upright); its legs push nothing
+    bool fallen_ = false;  // with its motor: down (its trunk over 1 rad off upright); its legs push nothing
     std::vector<bromath::Vec3> footV_, footWant_;   // per leg, its foot's velocity and where its rig had it last step
     bromath::Vec3 askF_{0, 0, 0}, askM_{0, 0, 0}, gotF_{0, 0, 0}, gotM_{0, 0, 0};
     float pushMost_ = 0.0f;

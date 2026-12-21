@@ -408,8 +408,8 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
             for (int k : below_[top]) legMass += mass_[k];
             Vec3 f = ((aim - centres[fb]) * (w * w) + (aimV - footV_[l]) * (2.0f * w)) * legMass;
             f.y = 0.0f;
-            // (At most `swingMost` times its leg's weight: what pulls the foot pushes its trunk back at the hip. Of 8 foxes
-            // walking 40 s at 0.4 m/s, at 3 none fell, at 2 two, at 1 one.)
+            // (At most `swingMost` times its leg's weight: what pulls the foot pushes its trunk back at the hip. Fitted
+            // with the rest, it is quick (75 Hz) and held to 3.6 times: in effect a pull of that much toward its aim.)
             const float fm = vlen(f), most = opts_.swingMost * legMass * kGravity;
             if (fm > most) f = f * (most / fm);
             float fa[3], fr[3], pa[3], ph[3];
@@ -570,10 +570,14 @@ void CreatureBody::follow(CreatureRig& rig, dynamics::World& world) {
     // Of 8 foxes walking 40 s over rough land, 4 fell going straight and 8 turning with none; 2 and 3 with this.)
     const Vec3 hd{std::sin(rig.yaw()), 0.0f, std::cos(rig.yaw())}, side{hd.z, 0.0f, -hd.x};
     const float along = moving * vdot(com - want_, hd);
-    // (With its motor, `follow` of the way across each step: the rig follows its body. Drawn back to a rig that lagged,
-    // and stepping from it, a walking fox's sway grew half again each stride and none of 8 walked 10 s with no hand; at
-    // 0.08, 8 of 8 walked 40 s. 0.3 and more fell sooner: it stops catching itself.)
-    const float acrossRate = opts_.motor ? opts_.follow : std::min(1.0f, 0.5f * lastDt_);
+    // (With its motor, the rig follows its body across, `follow` times its pace, v^2 / (g h), of the way each step. Drawn
+    // back to a rig that lagged, and stepping from it, a walking fox's sway grew half again each stride and none of 8
+    // walked 10 s with no hand. Followed at once, it stopped catching itself. Walking slowly it lets its sway run longer.)
+    // (Its motor's defaults, from legStiffness on, were fitted together: candidates walking foxes at 0.2-0.7 m/s with no
+    // hand, kept by how long they stayed up. Of 24 foxes walking 30 s on flat ground, 21-24 stay up from 0.3 to 0.7
+    // m/s; at 0.2 and 0.25, 3.)
+    const float fr = rig.speed() * rig.speed() / (kGravity * h0_);
+    const float acrossRate = opts_.motor ? std::min(0.5f, opts_.follow * fr) : std::min(1.0f, 0.5f * lastDt_);
     const float across = moving * acrossRate * vdot(com - want_, side);
     const Vec3 by = hd * along + side * across;
     rig.shift(by.x, by.z);

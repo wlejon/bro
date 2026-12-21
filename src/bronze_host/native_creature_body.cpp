@@ -68,7 +68,7 @@ Value creatureMakeBody(Value self, std::span<const Value> a) {
             o.pad = std::max(0.0f, static_cast<float>(numberOr(m, "pad", o.pad)));
             o.swingHz = std::max(0.0f, static_cast<float>(numberOr(m, "swingHz", o.swingHz)));
             o.swingMost = std::max(0.0f, static_cast<float>(numberOr(m, "swingMost", o.swingMost)));
-            o.follow = std::clamp(static_cast<float>(numberOr(m, "follow", o.follow)), 0.0f, 1.0f);
+            o.follow = std::max(0.0f, static_cast<float>(numberOr(m, "follow", o.follow)));
             o.hand = std::max(0.0f, static_cast<float>(numberOr(m, "hand", o.hand)));
         } else if (ev::isBool(m)) {
             o.motor = ev::toBool(m);
