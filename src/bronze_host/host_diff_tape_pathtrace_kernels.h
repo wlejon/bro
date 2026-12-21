@@ -8,6 +8,7 @@
 
 namespace bro::bronze_host::diff_tape_detail {
 
+// (In pieces, `)" R"(`: MSVC takes no string literal over 16 KB. Keep each under ~15 KB.)
 constexpr const char* kPathTraceBkSrc = R"(
 fn pt_hash(x: u32) -> u32 {
     var v: u32 = x * 747796405u + 2891336453u;
@@ -261,6 +262,7 @@ pub fn pt_primal_fwd(
                     let idy_s: f32 = 1.0 / (ldy + select(abs(ldy) < 1.0e-12, 1.0e-12, 0.0));
                     let idz_s: f32 = 1.0 / (ldz + select(abs(ldz) < 1.0e-12, 1.0e-12, 0.0));
                     var sp2: i32 = 0;
+)" R"(
                     stack[0] = 0; sp2 = 1;
                     while (sp2 > 0 && vis > 0.0) {
                         sp2 -= 1;
@@ -527,6 +529,7 @@ pub fn pt_replay_bwd(
                     break;
                 }
 
+)" R"(
                 let hpx: f32 = rox + rdx * best_t;
                 let hpy: f32 = roy + rdy * best_t;
                 let hpz: f32 = roz + rdz * best_t;
@@ -707,6 +710,7 @@ pub fn pt_replay_bwd(
                             let d_unx: f32 = d_ndl * ldx * tri_flip;
                             let d_uny: f32 = d_ndl * ldy * tri_flip;
                             let d_unz: f32 = d_ndl * ldz * tri_flip;
+)" R"(
                             let u_dot: f32 = unx * d_unx + uny * d_uny + unz * d_unz;
                             let d_fnx: f32 = (d_unx - unx * u_dot) * inv_nh;
                             let d_fny: f32 = (d_uny - uny * u_dot) * inv_nh;

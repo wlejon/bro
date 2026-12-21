@@ -65,6 +65,7 @@ pub fn mesh_project_fwd(
 }
 )";
 
+// (In pieces, `)" R"(`: MSVC takes no string literal over 16 KB. Keep each under ~15 KB.)
 constexpr const char* kMeshRasterBkSrc = R"(
 @kernel @grid(1)
 pub fn mesh_tile_count(
@@ -383,7 +384,7 @@ pub fn mesh_raster_fwd(
     out_aux[pix * 2 + 0] = w_sum;
     out_aux[pix * 2 + 1] = prod_1mD;
 }
-
+)" R"(
 @kernel @grid(1)
 pub fn mesh_raster_bwd(
     g: grid<1>,
@@ -627,6 +628,7 @@ pub fn mesh_raster_bwd(
             d_depth = d_w * w * (-1.0 / gamma);
         }
 
+)" R"(
         // Reverse PBR shading wrt (N, V, ar/ag/ab, rough, metal, emiss, lights)
         var d_ar: f32 = d_cr * emiss;
         var d_ag: f32 = d_cg * emiss;
