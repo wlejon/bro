@@ -652,11 +652,24 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
         rig.stepZ = moving * std::clamp(opts_.stepGain * cp.z, -most, most);
     }
 
-    // The ground's push at each standing foot: the least that gives F and M together.
+    // The ground's push at each standing foot: the least that gives F and M together. A foot that lies long along the
+    // ground (each way more than twice as long as it is thick) stands at its heel and its toe; a paw, at its middle.
+    // (At its middle only, a hare's long hind feet stood just ahead of its weight: none of its pushes could hold it,
+    // and it tipped back onto its heels and over in 0.6 s; on heel and toe, 8 of 8 stand. At once as long as thick, a
+    // fox's paws were split too, and over the land it walked and turned a little less well.)
     std::vector<Vec3> contact;
+    std::vector<int> contactLeg;
     for (int l : standing) {
-        const Vec3 c = centres[foot_[l]];
-        contact.push_back(Vec3{c.x, feet[l].at.y, c.z});
+        const int f = foot_[l];
+        const Vec3 c = centres[f], half = c - now[f].at;
+        if (std::hypot(half.x, half.z) > 2.0f * radius_[f]) {
+            contact.push_back(Vec3{c.x - half.x, feet[l].at.y, c.z - half.z});
+            contact.push_back(Vec3{c.x + half.x, feet[l].at.y, c.z + half.z});
+            contactLeg.push_back(l);
+        } else {
+            contact.push_back(Vec3{c.x, feet[l].at.y, c.z});
+        }
+        contactLeg.push_back(l);
     }
     std::vector<Vec3> pushes;
     {
@@ -685,7 +698,9 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
             // held so: trotting, foxes stayed up a little less often.)
             const float strongest = 2.0f * total_ * kGravity;
             if (phase_ != Phase::Up && o.force > strongest) { o.push = o.push * (strongest / o.force); o.force = strongest; }
-            springs.push_back(o.push);
+            // (Shared between its heel and its toe, where it stands on both.)
+            const int at = static_cast<int>(std::count(contactLeg.begin(), contactLeg.end(), l));
+            for (int k = 0; k < at; ++k) springs.push_back(o.push * (1.0f / static_cast<float>(at)));
             legForce_[l] = o.force;
             legStretch_[l] = o.stretch;
         }
@@ -716,8 +731,8 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
         const Vec3 pj = centres[j.a] + qrotate(aTurn, at0_[j.b] - centre0_[j.a]);
         Vec3 tau{0, 0, 0};
         for (int k : below_[j.b]) tau = tau - vcross(centres[k] - pj, kG * mass_[k]);
-        for (size_t s = 0; s < standing.size(); ++s) {
-            const int f = foot_[standing[s]];
+        for (size_t s = 0; s < contact.size(); ++s) {
+            const int f = foot_[contactLeg[s]];
             if (std::find(below_[j.b].begin(), below_[j.b].end(), f) != below_[j.b].end())
                 tau = tau - vcross(contact[s] - pj, pushes[s]);
         }
