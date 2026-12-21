@@ -47,6 +47,14 @@ if (!scene) {
     let threw = false;
     try { bro.creature.flesh(parts, { cell: 0.0005 }); } catch (e) { threw = e instanceof RangeError; }
     assert(threw, 'flesh: a grid too fine for the parts is refused');
+    {
+        // A hold that reaches across the gap between the hind legs takes skin from one to the other; given the bones' parents, none
+        // does below the hips (the pelvis's own skin goes with both hips, as it should).
+        const sideOf = (b) => (/^leg0\.[123]$/.test(bones[b][0]) ? 1 : /^leg2\.[123]$/.test(bones[b][0]) ? -1 : 0);
+        const crossed = (m) => { let k = 0; for (let v = 0; v < m.positions.length / 3; v++) { const s = new Set(); for (let j = 0; j < 4; j++) if (m.weights[4 * v + j] > 0.01) s.add(sideOf(m.bones[4 * v + j])); if (s.has(1) && s.has(-1)) k++; } return k; };
+        const wide = { cell: 0.02, melt: 0.015, share: 0.15 }, loose = crossed(bro.creature.flesh(parts, wide)), kept = crossed(bro.creature.flesh(parts, { ...wide, parents: bones.map(([, , p]) => p) }));
+        assert(loose > 0 && kept === 0, `flesh: given parents, no skin is held by both hind legs (${loose} without them, ${kept} with)`);
+    }
 
     {
         // Two parts end to end, 0.2 m high all along, 0.2 wide at one end and 0.6 at the other: how wide the body is at z.

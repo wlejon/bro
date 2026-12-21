@@ -424,7 +424,11 @@ class Ground {
  * A body from tapered parts run together where they meet, surfaced as one
  * mesh and skinned (four bones a vertex) to the parts' bones nearest each
  * vertex. `cell` is the surface's grain, `melt` how softly parts run together
- * and `share` how far from a bone's own flesh it still has a hold (m). No part
+ * and `share` how far from a bone's own flesh it still has a hold (m).
+ * `parents` (each bone's parent, -1 for a root), when given, keeps a vertex to
+ * the bone that holds it most and that bone's own line, its ancestors within
+ * two links and its children: a limb never takes a hold across the gap to
+ * another, so a left paw's skin is not carried off by the right paw. No part
  * is drawn thinner than 0.6 `cell` in radius (a coarser grid could not hold it
  * whole), so a coarse level of detail's legs are a little thicker, not broken
  * into beads. Throws a RangeError when the grid would be too fine for the
@@ -432,7 +436,7 @@ class Ground {
  * included (and of `bro.creature` nothing else).
  *
  * @param {Array<FleshPart>} parts
- * @param {{cell?: number, melt?: number, share?: number}} [opts] - defaults 0.0125, 0.011, 0.026.
+ * @param {{cell?: number, melt?: number, share?: number, parents?: number[]}} [opts] - defaults 0.0125, 0.011, 0.026, none.
  * @returns {FleshBody}
  */
 bro.creature.flesh = function(parts, opts) {};

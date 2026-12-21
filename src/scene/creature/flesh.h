@@ -41,6 +41,10 @@ struct FleshOptions {
     float cell = 0.0125f;   // the surface's grain (m)
     float melt = 0.011f;    // how softly parts run together (m)
     float share = 0.026f;   // how far from a bone's own flesh it still holds (m)
+    // Each bone's parent (-1 for a root), when given: a vertex is then held only by the bone that holds it most and
+    // that bone's own line, its ancestors within two links and its children, so a limb never takes a hold across the
+    // gap to another (a left paw's skin is not carried by the right paw beside it). Empty: every bone near enough.
+    std::vector<int> parents;
 };
 
 struct FleshMesh {

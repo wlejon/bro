@@ -279,6 +279,9 @@ bool buildFlesh(const std::vector<FleshPart>& given, const FleshOptions& o, Fles
         return -std::log(bodyOf(U, C) + 1e-9f);
     };
     std::vector<std::pair<int, float>> hold;
+    // Whether bone b is a, one of a's ancestors within two links, or one of a's children (FleshOptions::parents).
+    auto up = [&](int b, int k) { while (k-- > 0 && b >= 0 && b < static_cast<int>(o.parents.size())) b = o.parents[b]; return b; };
+    auto inLine = [&](int a, int b) { return b == a || up(a, 1) == b || up(a, 2) == b || up(b, 1) == a; };
     for (size_t q = 0; q < count; ++q) {
         const float x = positions[3 * q], y = positions[3 * q + 1], z = positions[3 * q + 2], e = cell * 0.5f;
         const float g[3] = {sum(x + e, y, z) - sum(x - e, y, z), sum(x, y + e, z) - sum(x, y - e, z), sum(x, y, z + e) - sum(x, y, z - e)};
@@ -295,6 +298,11 @@ bool buildFlesh(const std::vector<FleshPart>& given, const FleshOptions& o, Fles
             else it->second += w;
         }
         std::stable_sort(hold.begin(), hold.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+        if (!o.parents.empty() && !hold.empty()) {
+            // Only the strongest bone's own line keeps a hold.
+            const int top = hold.front().first;
+            hold.erase(std::remove_if(hold.begin() + 1, hold.end(), [&](const auto& b) { return !inLine(top, b.first); }), hold.end());
+        }
         const size_t m = std::min<size_t>(4, hold.size());
         float all = 0.0f;
         for (size_t i = 0; i < m; ++i) all += hold[i].second;

@@ -213,6 +213,15 @@ Value fleshFn(Value, std::span<const Value> a) {
         f("cell", o.cell);
         f("melt", o.melt);
         f("share", o.share);
+        const Rooted parents(ev::getProperty(opts, "parents"));
+        if (ev::isObject(parents)) {
+            Value plen = ev::getProperty(parents, "length");
+            uint32_t pn = 0;
+            if (!ev::isNumber(plen) || !lengthWithin(ev::toDouble(plen), kMaxHostListLength, pn))
+                return ev::throwTypeError("bro.creature.flesh: opts.parents must be an array of each bone's parent");
+            o.parents.resize(pn);
+            for (uint32_t i = 0; i < pn; ++i) o.parents[i] = static_cast<int>(ev::toDouble(ev::getElement(parents, i)));
+        }
     }
     cr::FleshMesh m;
     if (!cr::buildFlesh(parts, o, m)) return ev::throwRangeError("bro.creature.flesh: the grid is too fine for the parts' extent, or an option is not over 0");
