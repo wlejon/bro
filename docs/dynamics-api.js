@@ -24,10 +24,11 @@
  *   deterministic bit-for-bit across worker counts; default 1);
  *   `deterministic: true` is `workers: 1`, `warmStarting: false` and
  *   `contactRecycleDistance: 0` (any of those given as well overrides it), so a step keeps
- *   less from the steps before it. Restoring the bodies' poses and velocities (as
- *   `bro.timeline` does) and stepping again then gives the same bits for a single body,
- *   but not for several: the world's contact set and its order are not restored, and a
- *   scene of a few boxes on the ground ends up differing by up to about 0.5 mm after 60 steps;
+ *   less from the steps before it. Pose/velocity-only restore (`setPose`/`setVelocity` or
+ *   `bro.timeline.trackDynamics(..., { fullWorld: false })`) then gives the same bits for a
+ *   single body, while full-world Box3D snapshots (`bro.timeline.trackDynamics` default
+ *   `fullWorld: true`) restore contacts, broad-phase state, islands, and warm-start impulses
+ *   bit-for-bit across stacked multi-body contacts even with warm-starting enabled;
  *   `warmStarting` toggles Box3D constraint warm-starting;
  *   `contactRecycleDistance` sets the contact manifold recycling threshold (`0` disables
  *   manifold recycling and SAT/simplex contact caches).

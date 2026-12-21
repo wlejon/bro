@@ -623,18 +623,21 @@ if (bro.kernel.gpu) {
 // `kernel.prove()` (finding counterexamples where a hazard or `outputBounds`
 // fails) with Brass AD gradient updates over the named `@knob`s, keeping a
 // minimal perturbation from the initial knobs until every counterexample is
-// eliminated and the prover returns PROVEN (0 findings, outputs inside bounds):
+// eliminated and the prover returns PROVEN (0 findings, outputs inside bounds).
+// All `kernel.prove()` options (`floats`, `ints`, `loaded`, `bounds`, `unroll`,
+// `budgetMs`, `queryMs`, `maxBoxes`) are accepted at the top level of `opts`:
 //
 //   const rep = mod.repairKnobs('safe_step', {
+//     floats: [-10, 10],              // prove() options live at the top level
+//     bounds: { x: [-5, 5] },
 //     knobs: ['SCALE', 'EPS'],        // @knob names to repair (default: all f32/f64 knobs)
 //     knobBounds: { SCALE: [0.1, 10], EPS: [0.0, 1.0] },
-//     outputBounds: [-1.0, 1.0],      // optional [lo, hi] bound on return value
-//     prove: { floats: [-10, 10], bounds: { x: [-5, 5] } },
-//     maxRounds: 8, gradSteps: 24, lr: 0.25, fidelityWeight: 1e-3,
-//     targetMargin: 0.05, apply: true,
+//     outputBounds: { return: [-1.0, 1.0] }, // map of output name -> [lo, hi]
+//     maxIters: 8, innerSteps: 24, lr: 0.25, margin: 0.05,
+//     regularization: 1e-3, requireNoHazards: true, apply: true,
 //   });
-//   // { proven, rounds, counterexamplesSeen, usedBrassAd, initialKnobs,
-//   //   repairedKnobs, edits: [{ name, before, after }], proof }
+//   // { proven, ok, supported, iterations, counterexamplesSeen,
+//   //   initialKnobs, knobs, proof, diagnostic }
 
 // ============================================================================
 // 12. Runtime Telemetry (`telemetry(slot, val)`) & Domain Stdlibs

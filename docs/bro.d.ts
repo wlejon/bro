@@ -1090,6 +1090,7 @@ declare namespace bro {
     Timeline: any;
     available: any;
     create: any;
+    trackDynamics: any;
     [key: string]: any;
   };
   export const triposplat: {

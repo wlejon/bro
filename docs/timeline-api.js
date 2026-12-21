@@ -33,13 +33,20 @@
  */
 class Timeline {
     /**
-     * Track a live `bro.dynamics` Box3D world's body poses, velocities, and sleep states.
+     * Track a live `bro.dynamics` Box3D world. By default (`opts.fullWorld !== false`),
+     * captures both per-body poses/velocities for `bodyIds` (used by `diff()`'s
+     * `changedBodies`) and a canonical full Box3D world snapshot (contacts, manifolds,
+     * warm-start impulses, broad-phase trees/pairs, constraint graph, islands, sleep
+     * state, joints, and geometry), so restoring and stepping again is bit-exact across
+     * stacked resting contacts and peers. Pass `{ fullWorld: false }` to capture and
+     * restore only the poses, velocities, and wake state of `bodyIds`.
      * @param {string} name
      * @param {Object} world - `bro.dynamics` World handle
      * @param {number[]} bodyIds
+     * @param {{fullWorld?: boolean}} [opts]
      * @returns {Timeline}
      */
-    trackDynamics(name, world, bodyIds) {}
+    trackDynamics(name, world, bodyIds, opts) {}
 
     /**
      * Track a live `SceneGraph` (all nodes from root if `nodes` is omitted, or specific

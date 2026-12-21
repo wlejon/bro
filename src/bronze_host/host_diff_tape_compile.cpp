@@ -480,7 +480,7 @@ Value js_tapeCompile(Value self, std::span<const Value> args) {
         ++idx;
     }
 
-    // 3. Pre-allocate per-slot buffers (skipping fused-internal slots)
+    // 3. Pre-allocate per-slot and per-step scratch buffers (skipping fused-internal slots)
     plan->workVals.resize(nSlots);
     plan->workGrads.resize(nSlots);
     plan->hasGrad.assign(nSlots, false);
@@ -488,6 +488,48 @@ Value js_tapeCompile(Value self, std::span<const Value> args) {
         const auto& m = plan->slots[i];
         if (!m.isExternalInput && m.paramIdx < 0 && !m.isLive && !m.isInternalFusedOnly) {
             plan->workVals[i] = brotensor::Tensor::empty_on(m.shape.device, m.shape.rows, m.shape.cols, m.shape.dtype);
+        }
+        if (m.requiresGrad && !m.isInternalFusedOnly) {
+            plan->workGrads[i] = brotensor::Tensor::empty_on(m.shape.device, m.shape.rows, m.shape.cols, m.shape.dtype);
+        }
+    }
+    for (auto& ps : plan->steps) {
+        auto allocLike = [&](int slot) {
+            const auto& sh = plan->slots[static_cast<size_t>(slot)].shape;
+            return brotensor::Tensor::empty_on(sh.device, sh.rows, sh.cols, sh.dtype);
+        };
+        if (ps.kind == PlanStepKind::Linear) {
+            const auto& wSh = plan->slots[static_cast<size_t>(ps.in0)].shape;
+            const auto& xSh = plan->slots[static_cast<size_t>(ps.in2)].shape;
+            ps.scratch0 = allocLike(ps.in2); // dX
+            ps.scratch1 = allocLike(ps.in0); // dW
+            ps.scratch2 = brotensor::Tensor::empty_on(wSh.device, wSh.rows, 1, xSh.dtype); // dB
+            if (!ps.hasBias) {
+                ps.scratch3 = brotensor::Tensor::zeros_on(wSh.device, wSh.rows, 1, xSh.dtype); // zeroB
+            }
+        } else if (ps.kind == PlanStepKind::MseLoss) {
+            if (ps.in0 >= 0 && plan->slots[static_cast<size_t>(ps.in0)].requiresGrad) {
+                ps.scratch0 = allocLike(ps.in0); // dP
+            }
+        } else if (ps.kind == PlanStepKind::SoftmaxXentLoss) {
+            const auto& lSh = plan->slots[static_cast<size_t>(ps.in0)].shape;
+            ps.scratch0 = brotensor::Tensor::empty_on(lSh.device, lSh.rows, lSh.cols, brotensor::Dtype::FP32); // dLogits
+            ps.scratch1 = brotensor::Tensor::empty_on(lSh.device, lSh.rows, lSh.cols, brotensor::Dtype::FP32); // probs
+            if (lSh.rows > 1 && lSh.cols > 1) {
+                const int32_t offsHost[2] = {0, lSh.cols};
+                ps.scratch2 = brotensor::Tensor::empty_on(lSh.device, 2, 1, brotensor::Dtype::INT32);
+                ps.scratch2.copy_from_host_raw(offsHost, sizeof(offsHost));
+                ps.scratch3 = brotensor::Tensor::empty_on(lSh.device, lSh.rows, 1, brotensor::Dtype::FP32); // lossPer
+                ps.hostLossScratch.resize(static_cast<size_t>(lSh.rows), 0.0f);
+            }
+        } else if (ps.kind == PlanStepKind::SingleElem) {
+            if (ps.elemOp == OpKind::Mul) {
+                if (ps.in0 >= 0 && plan->slots[static_cast<size_t>(ps.in0)].requiresGrad) ps.scratch0 = allocLike(ps.in0);
+                if (ps.in1 >= 0 && plan->slots[static_cast<size_t>(ps.in1)].requiresGrad) ps.scratch1 = allocLike(ps.in1);
+            } else if (ps.elemOp == OpKind::Relu || ps.elemOp == OpKind::Tanh ||
+                       ps.elemOp == OpKind::Sigmoid || ps.elemOp == OpKind::Silu || ps.elemOp == OpKind::Gelu) {
+                if (ps.in0 >= 0 && plan->slots[static_cast<size_t>(ps.in0)].requiresGrad) ps.scratch0 = allocLike(ps.in0);
+            }
         }
     }
 

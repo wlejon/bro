@@ -35,6 +35,14 @@ struct PlanStep {
     // For FusedElem
     std::vector<int> fusedInputs;
     std::shared_ptr<brotensor::VerifiedBackwardTrace> verifiedTrace;
+
+    // Reusable per-step scratch tensors pre-allocated at compile time so non-fused
+    // forward/backward/loss ops avoid per-step GPU/CPU buffer allocations.
+    brotensor::Tensor scratch0;
+    brotensor::Tensor scratch1;
+    brotensor::Tensor scratch2;
+    brotensor::Tensor scratch3;
+    std::vector<float> hostLossScratch;
 };
 
 struct TensorShapeMeta {
