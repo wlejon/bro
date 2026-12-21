@@ -606,6 +606,24 @@ class DiffTape {
     lastSynthGraphInfo() {}
 
     /**
+     * Differentiable 3D spatial audio propagation: applies inverse-distance
+     * rolloff, Interaural Level Difference (ILD), fractional-delay acoustic
+     * propagation + Woodworth Interaural Time Difference (ITD), and
+     * distance-dependent 1-pole air absorption lowpass with exact analytical
+     * reverse-mode VJPs into `monoWave`, `sourcePos`, `listenerPos`, and
+     * `listenerRight`. Bridges `stepDynamics` (Box3D) and `synthGraph` (Brass
+     * MIR AD) directly to stereo audio losses.
+     *
+     * @param {GpuTensor} monoWave - `(N, 1)` FP32 mono source waveform
+     * @param {GpuTensor} sourcePos - `(1, 3)` FP32 3D world source position
+     * @param {GpuTensor} listenerPos - `(1, 3)` FP32 3D world listener position
+     * @param {GpuTensor|Object} [listenerRightOrOpts] - optional `(1, 3)` FP32 listener right vector (default `[1, 0, 0]`) or `opts`
+     * @param {{sampleRate?: number, speedOfSound?: number, headRadius?: number, refDist?: number, airAbsorp?: number, ildStrength?: number}} [opts]
+     * @returns {{stereo: GpuTensor, left: GpuTensor, right: GpuTensor}} `(N, 2)` interleaved stereo and `(N, 1)` per-ear FP32 waveforms
+     */
+    spatializeAudio(monoWave, sourcePos, listenerPos, listenerRightOrOpts, opts) {}
+
+    /**
      * Differentiable hierarchical skeleton Forward Kinematics (FK): traverses a
      * topologically ordered bone tree (`-1 <= parents[b] < b`) with exact
      * analytical reverse-mode VJPs into `restLocalPos`, `restLocalQuat`,

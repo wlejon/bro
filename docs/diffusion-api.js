@@ -510,6 +510,69 @@ class Pipeline {
   numLoras() {}
 
   /**
+   * True when trainable live LoRA adapters are attached to this SD1.5 pipeline's UNet.
+   * @readonly
+   * @type {boolean}
+   */
+  hasLora;
+
+  /**
+   * Number of trainable live LoRA projection targets attached to this SD1.5 pipeline's UNet.
+   * @readonly
+   * @type {number}
+   */
+  loraCount;
+
+  /**
+   * Attach trainable FP32 LoRA adapters directly to this SD1.5 pipeline's live UNet
+   * so adapters apply immediately during `generate()` / `prime()` / `stepOnce()`.
+   * Throws on non-SD1.5 pipelines or while `busy`.
+   * @param {{rank?: number, alpha?: number, initScale?: number, seed?: number}} [opts]
+   * @returns {{adaptedCount: number, rank: number, alpha: number}}
+   */
+  attachLora(opts) {}
+
+  /**
+   * Detach and discard live trainable LoRA adapters on this SD1.5 pipeline's UNet.
+   * @returns {undefined}
+   */
+  detachLora() {}
+
+  /**
+   * Fold live trainable LoRA adapters permanently into this SD1.5 pipeline's UNet weights.
+   * @returns {{mergedCount: number}}
+   */
+  mergeLora() {}
+
+  /**
+   * Save this SD1.5 pipeline's live trainable UNet LoRA adapters to a PEFT `.safetensors` file.
+   * @param {string} path
+   * @returns {string}
+   */
+  saveLora(path) {}
+
+  /**
+   * Load PEFT `.safetensors` LoRA adapters onto this SD1.5 pipeline's live UNet.
+   * @param {string} path
+   * @returns {{loadedCount: number}}
+   */
+  loadLora(path) {}
+
+  /**
+   * Run one exact FP32 forward + backward + AdamW noise-prediction LoRA step directly
+   * on this SD1.5 pipeline's live UNet (`MSE(pred, targetNoise)`).
+   * @param {GpuTensor} sample - `(C_in, H * W)` latent tensor
+   * @param {number} height - latent spatial height H
+   * @param {number} width - latent spatial width W
+   * @param {number} timestep - diffusion timestep
+   * @param {GpuTensor} ctx - `(seqLen, contextDim)` conditioning tensor
+   * @param {GpuTensor} targetNoise - `(C_out, H * W)` target noise tensor
+   * @param {{lr?: number, beta1?: number, beta2?: number, eps?: number, weightDecay?: number, gradClip?: number}} [opts]
+   * @returns {{loss: number, gradNorm: number, step: number, adaptedCount: number}}
+   */
+  trainLoraStep(sample, height, width, timestep, ctx, targetNoise, opts) {}
+
+  /**
    * Traceable / steerable cross-attention blocks in the loaded denoiser: 16 for
    * the SD1.5 U-Net, 57 for the Flux DiT, 0 for a denoiser without trace
    * support. Only meaningful once weights are loaded, so query it live - it is
@@ -867,7 +930,7 @@ bro.diffusion.VAE;
  * GEGLU, skip connections, conv_out) for live on-device LoRA fine-tuning and
  * PEFT `.safetensors` export without multi-GB weights.
  *
- * @param {{inChannels?: number, outChannels?: number, baseChannels?: number, contextDim?: number, numHeads?: number, numLevels?: number, layersPerBlock?: number, seed?: number}} [opts]
+ * @param {{inChannels?: number, outChannels?: number, blockOutChannels?: number[], layersPerBlock?: number, normNumGroups?: number, crossAttentionDim?: number, attentionHeadDim?: number, timeEmbedMult?: number, seed?: number}} [opts]
  * @returns {UNet}
  */
 bro.diffusion.createSyntheticUNet = function(opts) {};
@@ -880,48 +943,83 @@ bro.diffusion.UNet;
 
 /**
  * Standalone SD-architecture UNet handle supporting live inference and exact
- * FP32 on-device LoRA training (`attachLora`, `trainLoraStep`, `saveLora`,
- * `loadLora`, `mergeLora`, `detachLora`).
+ * FP32 on-device LoRA training (`attachLora`, `trainLoraStep`, `trainLoraBatch`,
+ * `evalLoss`, `saveLora`, `loadLora`, `mergeLora`, `detachLora`).
  */
 class UNet {
   /**
-   * Run one UNet noise-prediction forward pass.
-   * @param {Float32Array} latent - planar NCHW `[1, C, H, W]` latent tensor
-   * @param {number} width - latent spatial width W
-   * @param {number} height - latent spatial height H
-   * @param {number} timestep - diffusion timestep
-   * @param {Float32Array} context - flattened `[seqLen, contextDim]` conditioning
-   * @param {number} seqLen - number of conditioning tokens
-   * @returns {Float32Array} Predicted noise `[1, C, H, W]`
+   * True when LoRA adapters are currently attached.
+   * @readonly
+   * @type {boolean}
    */
-  forward(latent, width, height, timestep, context, seqLen) {}
+  hasLora;
 
   /**
-   * Attach trainable FP32 LoRA adapters to all UNet Transformer2D attention
-   * projections (`to_q`, `to_k`, `to_v`, `to_out`) and feed-forward linear layers.
-   * @param {{rank?: number, alpha?: number, seed?: number, lr?: number, weightDecay?: number}} [opts]
-   * @returns {number} Number of adapted projection layers
+   * Number of attached LoRA adapter targets.
+   * @readonly
+   * @type {number}
+   */
+  loraCount;
+
+  /**
+   * Run one UNet noise-prediction forward pass on GPU/CPU `GpuTensor` inputs.
+   * @param {GpuTensor} sample - `(C_in, H * W)` latent tensor
+   * @param {number} height - latent spatial height H
+   * @param {number} width - latent spatial width W
+   * @param {number} timestep - diffusion timestep
+   * @param {GpuTensor} ctx - `(seqLen, contextDim)` conditioning tensor
+   * @returns {GpuTensor} Predicted noise `(C_out, H * W)` FP32 tensor
+   */
+  forward(sample, height, width, timestep, ctx) {}
+
+  /**
+   * Attach trainable FP32 LoRA adapters to UNet Transformer2D attention
+   * projections (`to_q`, `to_k`, `to_v`, `to_out`) and optional feed-forward
+   * projections (`ff.net.0.proj`, `ff.net.2`).
+   * @param {{rank?: number, alpha?: number, initScale?: number, seed?: number, targets?: string[]}} [opts]
+   * @returns {{adaptedCount: number, rank: number, alpha: number}}
    */
   attachLora(opts) {}
 
   /**
    * Run one exact FP32 forward + backward + AdamW diffusion noise-prediction
    * LoRA step (`MSE(pred, targetNoise)`) and sync live inference weights.
-   * @param {Float32Array} latent
-   * @param {Float32Array} targetNoise
-   * @param {number} width
-   * @param {number} height
-   * @param {number} timestep
-   * @param {Float32Array} context
-   * @param {number} seqLen
+   * @param {GpuTensor} sample - `(C_in, H * W)` latent tensor
+   * @param {number} height - latent spatial height H
+   * @param {number} width - latent spatial width W
+   * @param {number} timestep - diffusion timestep
+   * @param {GpuTensor} ctx - `(seqLen, contextDim)` conditioning tensor
+   * @param {GpuTensor} targetNoise - `(C_out, H * W)` target noise tensor
    * @param {{lr?: number, beta1?: number, beta2?: number, eps?: number, weightDecay?: number, gradClip?: number}} [opts]
-   * @returns {{loss: number, gradNorm: number, step: number}}
+   * @returns {{loss: number, gradNorm: number, step: number, adaptedCount: number}}
    */
-  trainLoraStep(latent, targetNoise, width, height, timestep, context, seqLen, opts) {}
+  trainLoraStep(sample, height, width, timestep, ctx, targetNoise, opts) {}
+
+  /**
+   * Gradient-accumulated multi-sample UNet LoRA training step across a batch
+   * of `{ sample, height, width, timestep, ctx, targetNoise }` entries with
+   * one averaged AdamW update.
+   * @param {Array<{sample: GpuTensor, height: number, width: number, timestep: number, ctx: GpuTensor, targetNoise: GpuTensor}>} samples
+   * @param {{lr?: number, beta1?: number, beta2?: number, eps?: number, weightDecay?: number, gradClip?: number}} [opts]
+   * @returns {{loss: number, gradNorm: number, step: number, adaptedCount: number, batchSize: number}}
+   */
+  trainLoraBatch(samples, opts) {}
+
+  /**
+   * Evaluate no-grad MSE noise-prediction loss without mutating optimizer state.
+   * @param {GpuTensor} sample - `(C_in, H * W)` latent tensor
+   * @param {number} height - latent spatial height H
+   * @param {number} width - latent spatial width W
+   * @param {number} timestep - diffusion timestep
+   * @param {GpuTensor} ctx - `(seqLen, contextDim)` conditioning tensor
+   * @param {GpuTensor} targetNoise - `(C_out, H * W)` target noise tensor
+   * @returns {number}
+   */
+  evalLoss(sample, height, width, timestep, ctx, targetNoise) {}
 
   /**
    * Fold attached LoRA deltas permanently into UNet base weights and clear adapters.
-   * @returns {boolean}
+   * @returns {{mergedCount: number}}
    */
   mergeLora() {}
 
@@ -933,34 +1031,16 @@ class UNet {
   /**
    * Save attached UNet LoRA adapters in PEFT `.safetensors` format.
    * @param {string} path
-   * @returns {boolean}
+   * @returns {string}
    */
   saveLora(path) {}
 
   /**
    * Load PEFT `.safetensors` LoRA adapters into this UNet.
    * @param {string} path
-   * @returns {number} Number of loaded adapter targets
+   * @returns {{loadedCount: number}}
    */
   loadLora(path) {}
-
-  /**
-   * True when LoRA adapters are currently attached.
-   * @returns {boolean}
-   */
-  hasLora() {}
-
-  /**
-   * Number of attached LoRA adapter targets.
-   * @returns {number}
-   */
-  loraCount() {}
-
-  /**
-   * Return UNet channel and conditioning dimensions.
-   * @returns {{inChannels: number, outChannels: number, contextDim: number}}
-   */
-  config() {}
 }
 
 /**

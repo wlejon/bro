@@ -888,31 +888,70 @@ class LMModel {
   generateStream(promptIds, opts, onToken) {}
 
   /**
+   * True when runtime LoRA adapters are currently attached.
+   * @readonly
+   * @type {boolean}
+   */
+  hasLora;
+
+  /**
+   * Number of currently attached LoRA projection pairs.
+   * @readonly
+   * @type {number}
+   */
+  loraCount;
+
+  /**
    * Attach trainable FP32 LoRA adapters to live transformer linear projections
    * (`q_proj`, `k_proj`, `v_proj`, `o_proj`, `gate_proj`, `up_proj`, `down_proj`,
    * and optional `lm_head`). Base weights remain frozen (FP32, FP16, BF16, or
    * GGUF quantized) while adapters apply live during `forward()` and `generate()`.
    *
-   * @param {{rank?: number, alpha?: number, seed?: number, lr?: number, weightDecay?: number, includeLmHead?: boolean, targetModules?: string[]}} [opts]
-   * @returns {number} Number of adapted linear projections
+   * @param {{rank?: number, alpha?: number, initScale?: number, seed?: number, targets?: string[]}} [opts]
+   * @returns {{adaptedCount: number, rank: number, alpha: number}}
    */
   attachLora(opts) {}
 
   /**
    * Run one activation-checkpointed forward + analytical backward + AdamW step
-   * over the attached LoRA adapters on a sequence of token IDs (next-token
-   * cross-entropy loss).
+   * over the attached LoRA adapters using chunked `lm_head` cross-entropy
+   * (constant peak logit VRAM independent of sequence length).
    *
-   * @param {(Array<number>|Int32Array)} tokenIds
+   * @param {(Array<number>|Int32Array)} inputIds
+   * @param {(Array<number>|Int32Array)} targetIds
    * @param {{lr?: number, beta1?: number, beta2?: number, eps?: number, weightDecay?: number, gradClip?: number}} [opts]
-   * @returns {{loss: number, gradNorm: number, step: number}}
+   * @returns {{loss: number, gradNorm: number, step: number, adaptedCount: number}}
    */
-  trainLoraStep(tokenIds, opts) {}
+  trainLoraStep(inputIds, targetIds, opts) {}
+
+  /**
+   * Gradient-accumulated multi-sequence LoRA training step: accumulates
+   * analytical gradients across all sequences in `sequences`, averages by batch
+   * size, and applies one bias-corrected AdamW update. Each entry is either a
+   * full token array (`[t0, t1, ...]`, shifted internally into inputs/targets)
+   * or `{ inputIds, targetIds }`.
+   *
+   * @param {Array<Array<number>|Int32Array|{inputIds: Array<number>|Int32Array, targetIds: Array<number>|Int32Array}>} sequences
+   * @param {{lr?: number, beta1?: number, beta2?: number, eps?: number, weightDecay?: number, gradClip?: number}} [opts]
+   * @returns {{loss: number, gradNorm: number, step: number, adaptedCount: number, batchSize: number}}
+   */
+  trainLoraBatch(sequences, opts) {}
+
+  /**
+   * Evaluate no-grad next-token cross-entropy loss and perplexity (with any
+   * currently attached LoRA adapters active) without mutating optimizer state.
+   * Accepts either a single full token sequence or `(inputIds, targetIds)`.
+   *
+   * @param {(Array<number>|Int32Array)} tokenIdsOrInputIds
+   * @param {(Array<number>|Int32Array)} [targetIds]
+   * @returns {{loss: number, perplexity: number, tokens: number}}
+   */
+  evalLoss(tokenIdsOrInputIds, targetIds) {}
 
   /**
    * Fold attached LoRA deltas (`scale * B @ A`) into the base weights in place
    * and clear the runtime adapters (zero inference overhead afterwards).
-   * @returns {boolean}
+   * @returns {{mergedCount: number}}
    */
   mergeLora() {}
 
@@ -924,28 +963,16 @@ class LMModel {
   /**
    * Save attached LoRA adapter tensors in PEFT-compatible `.safetensors` format.
    * @param {string} path
-   * @returns {boolean}
+   * @returns {string} Resolved path written
    */
   saveLora(path) {}
 
   /**
    * Load PEFT `.safetensors` LoRA adapter tensors onto this model.
    * @param {string} path
-   * @returns {number} Number of loaded adapter targets
+   * @returns {{loadedCount: number}}
    */
   loadLora(path) {}
-
-  /**
-   * True when runtime LoRA adapters are currently attached.
-   * @returns {boolean}
-   */
-  hasLora() {}
-
-  /**
-   * Number of currently attached LoRA projection pairs.
-   * @returns {number}
-   */
-  loraCount() {}
 
 }
 

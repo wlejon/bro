@@ -2022,6 +2022,7 @@ declare class DiffTape {
   softmax(...args: any[]): any;
   softmaxXentLoss(...args: any[]): any;
   solveDomLayout(...args: any[]): any;
+  spatializeAudio(...args: any[]): any;
   splatRender(...args: any[]): any;
   sqrt(...args: any[]): any;
   stepDynamics(...args: any[]): any;
@@ -2477,15 +2478,15 @@ declare class LMModel {
   allocateCache(...args: any[]): any;
   attachLora(...args: any[]): any;
   detachLora(...args: any[]): any;
+  evalLoss(...args: any[]): any;
   forward(...args: any[]): any;
   generate(...args: any[]): any;
   generateStream(...args: any[]): any;
-  hasLora(...args: any[]): any;
   loadLora(...args: any[]): any;
-  loraCount(...args: any[]): any;
   mergeLora(...args: any[]): any;
   resetCache(...args: any[]): any;
   saveLora(...args: any[]): any;
+  trainLoraBatch(...args: any[]): any;
   trainLoraStep(...args: any[]): any;
   [key: string]: any;
 }
@@ -2819,6 +2820,7 @@ declare class Pipeline {
   constructor(...args: any[]);
   addControlNet(...args: any[]): any;
   applyLora(...args: any[]): any;
+  attachLora(...args: any[]): any;
   cancel(...args: any[]): any;
   clearControl(...args: any[]): any;
   clearControlNets(...args: any[]): any;
@@ -2829,6 +2831,7 @@ declare class Pipeline {
   controlNorm(...args: any[]): any;
   controlVector(...args: any[]): any;
   decode(...args: any[]): any;
+  detachLora(...args: any[]): any;
   dispose(...args: any[]): any;
   encodeConditioning(...args: any[]): any;
   generate(...args: any[]): any;
@@ -2849,7 +2852,9 @@ declare class Pipeline {
   krea2SetModDelta(...args: any[]): any;
   krea2TimeMod(...args: any[]): any;
   loadControlDictionary(...args: any[]): any;
+  loadLora(...args: any[]): any;
   loadWeights(...args: any[]): any;
+  mergeLora(...args: any[]): any;
   numLoras(...args: any[]): any;
   numXAttnBlocks(...args: any[]): any;
   prime(...args: any[]): any;
@@ -2911,6 +2916,7 @@ declare class Pipeline {
   reloadTextEncoder(...args: any[]): any;
   removeControl(...args: any[]): any;
   removeControlNet(...args: any[]): any;
+  saveLora(...args: any[]): any;
   setControl(...args: any[]): any;
   setControlBudget(...args: any[]): any;
   setControlVector(...args: any[]): any;
@@ -2921,6 +2927,7 @@ declare class Pipeline {
   stepOnce(...args: any[]): any;
   textToImage(...args: any[]): any;
   tick(...args: any[]): any;
+  trainLoraStep(...args: any[]): any;
   [key: string]: any;
 }
 declare class PipelineState {
@@ -3622,6 +3629,9 @@ declare class Timeline {
   exportDelta(...args: any[]): any;
   head(...args: any[]): any;
   history(...args: any[]): any;
+  knownHashes(...args: any[]): any;
+  merge(...args: any[]): any;
+  optimizeBranch(...args: any[]): any;
   restore(...args: any[]): any;
   stats(...args: any[]): any;
   trackDom(...args: any[]): any;
@@ -3681,14 +3691,13 @@ declare class UIEvent {
 declare class UNet {
   constructor(...args: any[]);
   attachLora(...args: any[]): any;
-  config(...args: any[]): any;
   detachLora(...args: any[]): any;
+  evalLoss(...args: any[]): any;
   forward(...args: any[]): any;
-  hasLora(...args: any[]): any;
   loadLora(...args: any[]): any;
-  loraCount(...args: any[]): any;
   mergeLora(...args: any[]): any;
   saveLora(...args: any[]): any;
+  trainLoraBatch(...args: any[]): any;
   trainLoraStep(...args: any[]): any;
   [key: string]: any;
 }

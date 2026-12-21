@@ -167,6 +167,41 @@ class Timeline {
     exploreBranches(fromRef, candidates, opts) {}
 
     /**
+     * Restore `fromRef`, create/switch to `branchName`, run an optimization or
+     * closed-loop MPC rollout `runFn(timeline)` (safely rolling back to `fromRef`
+     * if `runFn` throws), and checkpoint the resulting state onto `branchName`.
+     * Pass `{ commit: false }` to leave the checkpoint on `branchName` while
+     * restoring the caller's original branch and state at `fromRef`.
+     * @param {string} fromRef
+     * @param {string} branchName
+     * @param {(tl: Timeline) => any} runFn
+     * @param {{commit?: boolean, label?: string}} [opts]
+     * @returns {{branch: string, fromHash: string, hash: string, committed: boolean, result: any}}
+     */
+    optimizeBranch(fromRef, branchName, runFn, opts) {}
+
+    /**
+     * 3-way Merkle DAG merge of `otherRef` into the current branch using the
+     * lowest common ancestor (LCA). Fast-forwards when `ours` is an ancestor of
+     * `theirs`, auto-merges disjoint track edits without conflict, and handles
+     * true per-track conflicts via `opts.strategy` (`'fail' | 'ours' | 'theirs'`)
+     * or a custom `opts.resolver(trackName, { track, baseHash, oursHash, theirsHash })`.
+     * Restores the live subsystems to the merged commit on success.
+     * @param {string} otherRef
+     * @param {{strategy?: 'fail'|'ours'|'theirs', label?: string, resolver?: (track: string, info: {track: string, baseHash: string, oursHash: string, theirsHash: string}) => 'ours'|'theirs'|'fail'}} [opts]
+     * @returns {{merged: boolean, fastForward: boolean, upToDate?: boolean, hash?: string, baseHash: string, oursHash?: string, theirsHash?: string, conflicts: string[], takenFromTheirs?: string[], restoredTracks?: number}}
+     */
+    merge(otherRef, opts) {}
+
+    /**
+     * Return the sorted list of all BLAKE3 commit and blob hashes currently
+     * resident in this timeline, suitable for passing directly as
+     * `exportDelta({ knownHashes })` to compute minimal incremental sync deltas.
+     * @returns {string[]}
+     */
+    knownHashes() {}
+
+    /**
      * Serialize reachable commits and blobs (excluding any in `knownHashes`) into a
      * self-contained binary delta packet (`BTL1`).
      * @param {{knownHashes?: string[], target?: string, includeBranches?: boolean}} [opts]
