@@ -98,6 +98,8 @@ public:
     bromath::Vec3 trunkError() const { return trunkErr_; }
     /// N, the largest push it asked of the ground at one foot, last step (its weight is total x 9.81).
     float pushMost() const { return pushMost_; }
+    /// How many times a swinging foot has pressed the ground before the middle of its swing was past (stumbles).
+    int stumbles() const { return stumbles_; }
     /// With its motor: per leg, its spring's force along it (N; 0 lifted) and how much longer than it wants it is (m).
     const std::vector<float>& legForce() const { return legForce_; }
     const std::vector<float>& legStretch() const { return legStretch_; }
@@ -153,6 +155,7 @@ private:
     std::vector<bromath::Vec3> footV_, footWant_;   // per leg, its foot's velocity and where its rig had it last step
     bromath::Vec3 askF_{0, 0, 0}, askM_{0, 0, 0}, gotF_{0, 0, 0}, gotM_{0, 0, 0};
     float pushMost_ = 0.0f;
+    int stumbles_ = 0;
     float lastDt_ = 0.0f;
     // Per leg, its foot on the ground as its contacts have it, the seconds since they last pressed, and how it went down
     // (m/s, up) before the last step: its footfalls.

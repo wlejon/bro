@@ -661,6 +661,8 @@ void CreatureBody::follow(CreatureRig& rig, dynamics::World& world) {
         if (!feetKnown_) { footDown_[l] = pressed; continue; }
         if (pressed) {
             footOff_[l] = 0.0f;
+            // (A swinging foot that strikes the ground before its swing is half done: a stumble.)
+            if (!footDown_[l] && l < rig.feet().size() && rig.feet()[l].lifted && rig.feet()[l].swingS < 0.5f) ++stumbles_;
             if (!footDown_[l]) {
                 footDown_[l] = 1;
                 rig.addFootfall({static_cast<int>(l), 1, at * (1.0f / up), rig.speed(), std::max(0.0f, -footVy_[l])});
