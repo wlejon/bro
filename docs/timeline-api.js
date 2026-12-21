@@ -220,6 +220,93 @@ class Timeline {
      * @returns {{headHash: string, blobsAdded: number, commitsAdded: number, branchesUpdated: number}}
      */
     applyDelta(bytes) {}
+
+    /**
+     * Create a content-addressed deterministic multiplayer rollback session backed
+     * by this timeline's BLAKE3 Merkle DAG. Unchanged subsystem tracks deduplicate
+     * automatically across rollback frames, mispredicted remote inputs trigger
+     * instant `restore` + resimulation, `bisectDesync` pinpoints the exact first
+     * divergent frame in $O(\log N)$ hash probes (combining directly with
+     * `timeline.diff()` for structural per-body/node/entity diagnostics), and
+     * `exportJoinDelta` / `applyJoinDelta` stream tamper-checked mid-match join deltas.
+     *
+     * @param {(inputs: number[], frame: number) => void} tickFn
+     * @param {{playerCount?: number, localPlayerId?: number, maxRollbackFrames?: number}} [opts]
+     * @returns {TimelineRollbackSession}
+     */
+    createRollbackSession(tickFn, opts) {}
+}
+
+/**
+ * Content-addressed rollback networking session returned by
+ * `timeline.createRollbackSession(tickFn, opts)`.
+ */
+class TimelineRollbackSession {
+    /** @readonly @type {Timeline} backing content-addressed timeline */
+    timeline;
+
+    /**
+     * Advance the simulation by one frame using `localInput` (number for `localPlayerId`,
+     * or array of inputs for all players), checkpointing all tracked subsystems into the
+     * BLAKE3 timeline.
+     * @param {number|number[]} [localInput]
+     * @returns {{frame: number, hash: string, hash32: number, inputs: number[]}}
+     */
+    advanceFrame(localInput) {}
+
+    /**
+     * Deliver a confirmed remote input for `(frame, playerId)`. If it differs from the
+     * predicted input used when `frame` was simulated, automatically rolls the timeline
+     * back to `frame - 1` and resimulates through `currentFrame`. Optionally compares
+     * `remoteHash` against the post-resimulation frame hash to flag desyncs.
+     * @param {number} frame
+     * @param {number} playerId
+     * @param {number} input
+     * @param {string} [remoteHash]
+     * @returns {{rolledBack: boolean, fromFrame: number, resimulatedFrames: number, currentFrame: number, headHash: string, desync: boolean}}
+     */
+    receiveRemoteInput(frame, playerId, input, remoteHash) {}
+
+    /** Return the 64-character BLAKE3 Merkle commit hash recorded at `frame` (or `null` if evicted/unsimulated). @param {number} frame @returns {string|null} */
+    frameHash(frame) {}
+
+    /**
+     * Binary-search the rollback window in $O(\log N)$ calls to `peerHashFn(frame)`
+     * to pinpoint the exact earliest divergent frame (`firstBadFrame`) and its
+     * preceding matching frame (`lastGoodFrame`).
+     * @param {(frame: number) => string|null} peerHashFn
+     * @returns {{desynced: boolean, firstBadFrame: number, lastGoodFrame: number, queriesUsed: number, localHash: string, peerHash: string}}
+     */
+    bisectDesync(peerHashFn) {}
+
+    /**
+     * Export a tamper-checked incremental mid-match late-join packet containing the
+     * minimal `BTL1` BLAKE3 delta (omitting `knownHashes`) plus rollback frame metadata.
+     * @param {string[]} [knownHashes]
+     * @returns {{currentFrame: number, headHash: string, lastConfirmedInput: number[], delta: Uint8Array}}
+     */
+    exportJoinDelta(knownHashes) {}
+
+    /**
+     * Verify and atomically apply a late-join packet from `exportJoinDelta(...)`,
+     * restoring all live subsystems to the host's `currentFrame` so the joining peer
+     * continues in bit-exact lockstep.
+     * @param {{currentFrame: number, headHash: string, lastConfirmedInput?: number[], delta: Uint8Array}} packet
+     * @returns {{currentFrame: number, headHash: string, restoredTracks: number, blobsAdded: number, commitsAdded: number}}
+     */
+    applyJoinDelta(packet) {}
+
+    /**
+     * 3-way Merkle DAG reconciliation merging non-conflicting tracks from `otherRef`
+     * (e.g. a remote UI/HUD or inventory branch) onto the live rollback head.
+     * @param {string} otherRef
+     * @param {{strategy?: 'fail'|'ours'|'theirs', label?: string}} [opts]
+     * @returns {{merged: boolean, fastForward: boolean, hash?: string, baseHash: string, conflicts: string[], takenFromTheirs?: string[], restoredTracks?: number}}
+     */
+    reconcileBranch(otherRef, opts) {}
+
+    /** Return rollback counters and BLAKE3 CAS deduplication statistics. @returns {{currentFrame: number, rollbackCount: number, totalFramesResimulated: number, desyncDetected: boolean, bufferedFrames: number, dedupHits: number, uniqueBlobs: number}} */
+    stats() {}
 }
 
 /** True when `bro.timeline` is available. */
@@ -227,6 +314,9 @@ bro.timeline.available = true;
 
 /** `Timeline` constructor handle. */
 bro.timeline.Timeline = Timeline;
+
+/** `TimelineRollbackSession` constructor handle. */
+bro.timeline.TimelineRollbackSession = TimelineRollbackSession;
 
 /**
  * Create a new content-addressed live world timeline, optionally backed by an

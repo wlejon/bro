@@ -147,3 +147,50 @@ bro.prob.createMpcFromWorld = function(world, bodyIds, stageCostFn, termCostFn, 
  * @returns {{knobs: Float64Array, quality: number, costMs: number, budgetSatisfied: boolean, usedJitAd: boolean}}
  */
 bro.prob.autoTune = function(evalFnOrSpec, knobs0, opts) {};
+
+/**
+ * Short-Horizon Actor-Critic (SHAC) differentiable RL trainer over a live Box3D
+ * `bro.dynamics` world. Combines first-order analytical gradients through Box3D
+ * short-horizon rollouts (`World::diffCaptureStep` / `World::diffBackwardStep`),
+ * `bro.ad` JIT-compiled reward gradients, and a learned MLP value critic
+ * (TD($\lambda$) targets + Polyak target network) for long-horizon credit
+ * assignment. Every `train()` / `rollout()` call restores the live world's
+ * motion state before returning (leaving untracked witness bodies untouched).
+ *
+ * `rewardFn(state, action, step)` receives `state` (length `6*B`: `[pos.xyz, vel.xyz]`
+ * per body) and `action` (length `3*B`: `[fx, fy, fz]` per body) and returns a scalar
+ * reward to maximize.
+ *
+ * @param {Object} world - live `bro.dynamics.World`
+ * @param {number|number[]} bodyIds - controlled rigid body handle(s)
+ * @param {(state: Float64Array, action: Float64Array, step: number) => number} rewardFn
+ * @param {{horizon?: number, dt?: number, substeps?: number, hiddenDim?: number, gamma?: number, lambda?: number, actorLr?: number, criticLr?: number, tau?: number, criticUpdates?: number, maxForce?: number, gradClip?: number, seed?: number, reg?: number}} [opts]
+ * @returns {ShacTrainer}
+ */
+bro.prob.createShacTrainer = function(world, bodyIds, rewardFn, opts) {};
+
+/**
+ * Short-Horizon Actor-Critic (SHAC) policy + critic trainer handle returned by
+ * `bro.prob.createShacTrainer(...)`.
+ */
+class ShacTrainer {
+    /** Evaluate the actor MLP policy on a `6*B` state vector (returns `Float32Array` of length `3*B` forces). @param {number[]|Float32Array|Float64Array} state @returns {Float32Array} */
+    act(state) {}
+
+    /** Evaluate the value critic MLP on a `6*B` state vector. @param {number[]|Float32Array|Float64Array} state @returns {number} */
+    value(state) {}
+
+    /** Run `episodes` SHAC short-horizon actor + TD($\lambda$) critic updates (non-destructive to `world`). @param {{episodes?: number, horizon?: number}} [opts] @returns {{episodes: number, initialReward: number, finalReward: number, bestReward: number, lastCriticLoss: number, usedJitReward: boolean, history: number[]}} */
+    train(opts) {}
+
+    /** Roll out the current actor policy for `steps` frames (non-destructive to `world`). @param {number} [steps] @returns {{steps: number, totalReward: number, finalState: Float32Array}} */
+    rollout(steps) {}
+
+    /** Export actor and critic MLP weights as typed arrays. @returns {{stateDim: number, actionDim: number, hiddenDim: number, actor: Object, critic: Object}} */
+    exportPolicy() {}
+
+    /** Load actor (and optional critic) MLP weights previously returned by `exportPolicy()`. @param {Object} data */
+    loadPolicy(data) {}
+}
+
+bro.prob.ShacTrainer = ShacTrainer;

@@ -18,9 +18,16 @@
  */
 
 /**
- * @param {{gravity?: number[], workers?: number|'auto'}} [options]  gravity defaults to [0, -9.81, 0];
+ * @param {{gravity?: number[], workers?: number|'auto', deterministic?: boolean, warmStarting?: boolean, contactRecycleDistance?: number}} [options]
+ *   `gravity` defaults to `[0, -9.81, 0]`;
  *   `workers` is how many threads a step solves on (`'auto'` or `0` selects hardware cores,
- *   deterministic bit-for-bit across worker counts; default 1)
+ *   deterministic bit-for-bit across worker counts; default 1);
+ *   `deterministic: true` configures stateless rollback-safe stepping (`workers: 1`,
+ *   `warmStarting: false`, `contactRecycleDistance: 0`) so restoring body poses/velocities
+ *   and re-simulating reproduces bit-identical trajectories across peers;
+ *   `warmStarting` toggles Box3D constraint warm-starting;
+ *   `contactRecycleDistance` sets the contact manifold recycling threshold (`0` disables
+ *   manifold recycling and SAT/simplex contact caches).
  * @returns {World}
  *
  * @example

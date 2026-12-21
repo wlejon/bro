@@ -377,6 +377,19 @@ class Creature {
 
   /** Walk on this ground (null: y = 0). @param {Ground|null} ground @returns {Creature} */
   setGround(ground) {}
+
+  /**
+   * Optimize a gait's parameters (`stride`, `duty`, `lift`, `bob`, `sway`, `roll`,
+   * `pitch`, and per-leg `phase`) against the creature's live terrain, speed, and
+   * leg kinematics using non-destructive rollout evaluation (minimizing leg
+   * over-stretch, foot slip, trunk wobble, and effort). When `apply` is true
+   * (default), writes the improved parameters back onto the creature's live gait
+   * definition.
+   *
+   * @param {{gait?: string|number, speed?: number, steps?: number, dt?: number, iters?: number, lr?: number, fdEps?: number, apply?: boolean, optimizePhases?: boolean, stretchWeight?: number, slipWeight?: number, wobbleWeight?: number, effortWeight?: number}} [opts]
+   * @returns {{gait: string, iters: number, applied: boolean, initialCost: number, finalCost: number, initialMetrics: {maxStretch: number, meanSlip: number, wobble: number, effort: number}, finalMetrics: {maxStretch: number, meanSlip: number, wobble: number, effort: number}, initialParams: Object, params: Object, history: number[]}}
+   */
+  optimizeGait(opts) {}
 }
 
 // ── Ground ───────────────────────────────────────────────────────────────────

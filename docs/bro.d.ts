@@ -810,9 +810,11 @@ declare namespace bro {
     [key: string]: any;
   };
   export const prob: {
+    ShacTrainer: any;
     autoTune: any;
     createMpc: any;
     createMpcFromWorld: any;
+    createShacTrainer: any;
     hmc: any;
     ilqr: any;
     nuts: any;
@@ -1087,6 +1089,7 @@ declare namespace bro {
   };
   export const timeline: {
     Timeline: any;
+    TimelineRollbackSession: any;
     available: any;
     create: any;
     [key: string]: any;
@@ -1857,6 +1860,13 @@ declare class Collator {
   resolvedOptions(...args: any[]): any;
   [key: string]: any;
 }
+declare class CompiledTapeStep {
+  constructor(...args: any[]);
+  report(...args: any[]): any;
+  runSteps(...args: any[]): any;
+  step(...args: any[]): any;
+  [key: string]: any;
+}
 declare class CompositionEvent {
   constructor(...args: any[]);
   [key: string]: any;
@@ -1875,6 +1885,7 @@ declare class Creature {
   footRaise(...args: any[]): any;
   footfalls(...args: any[]): any;
   grounded(...args: any[]): any;
+  optimizeGait(...args: any[]): any;
   place(...args: any[]): any;
   pose(...args: any[]): any;
   poseRate(...args: any[]): any;
@@ -1938,6 +1949,7 @@ declare class DiffTape {
   charbonnierLoss(...args: any[]): any;
   checkpoint(...args: any[]): any;
   clipGradNorm(...args: any[]): any;
+  compile(...args: any[]): any;
   complexAbs(...args: any[]): any;
   concatRows(...args: any[]): any;
   conv2d(...args: any[]): any;
@@ -1953,6 +1965,7 @@ declare class DiffTape {
   exp(...args: any[]): any;
   eyeCriticLoss(...args: any[]): any;
   fitGrad(...args: any[]): any;
+  fitSplats(...args: any[]): any;
   fixedPoint(...args: any[]): any;
   flashAttention(...args: any[]): any;
   gatherRows(...args: any[]): any;
@@ -3384,6 +3397,16 @@ declare class Sequence {
   update(...args: any[]): any;
   [key: string]: any;
 }
+declare class ShacTrainer {
+  constructor(...args: any[]);
+  act(...args: any[]): any;
+  exportPolicy(...args: any[]): any;
+  loadPolicy(...args: any[]): any;
+  rollout(...args: any[]): any;
+  train(...args: any[]): any;
+  value(...args: any[]): any;
+  [key: string]: any;
+}
 declare class Skeleton {
   constructor(...args: any[]);
   addRigifySockets(...args: any[]): any;
@@ -3624,6 +3647,7 @@ declare class Timeline {
   branches(...args: any[]): any;
   checkout(...args: any[]): any;
   checkpoint(...args: any[]): any;
+  createRollbackSession(...args: any[]): any;
   diff(...args: any[]): any;
   exploreBranches(...args: any[]): any;
   exportDelta(...args: any[]): any;
@@ -3640,6 +3664,18 @@ declare class Timeline {
   trackScene(...args: any[]): any;
   trackState(...args: any[]): any;
   trackTable(...args: any[]): any;
+  [key: string]: any;
+}
+declare class TimelineRollbackSession {
+  constructor(...args: any[]);
+  advanceFrame(...args: any[]): any;
+  applyJoinDelta(...args: any[]): any;
+  bisectDesync(...args: any[]): any;
+  exportJoinDelta(...args: any[]): any;
+  frameHash(...args: any[]): any;
+  receiveRemoteInput(...args: any[]): any;
+  reconcileBranch(...args: any[]): any;
+  stats(...args: any[]): any;
   [key: string]: any;
 }
 declare class Touch {

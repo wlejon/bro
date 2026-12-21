@@ -345,17 +345,23 @@ bro.verify.proveLayout = function(container, opts) {};
  * again, until no violation is left or `maxIters` (default 6, at most 16)
  * rounds have run.
  *
- * Edits it makes:
- * - flex: flex-shrink, min-width, gap and flex-wrap;
- * - grid: fr track rebalancing;
- * - `overflow-wrap: break-word` for text overflow;
- * - margin clearance for overlaps;
- * - Oklab hue-preserving colour changes for contrast.
+ * Modes (`opts.mode`):
+ * - `'heuristic'` (default): deterministic discrete inline CSS repairs:
+ *   - flex: flex-shrink, min-width, gap and flex-wrap;
+ *   - grid: fr track rebalancing;
+ *   - `overflow-wrap: break-word` for text overflow;
+ *   - margin clearance for overlaps;
+ *   - Oklab hue-preserving colour changes for contrast.
+ * - `'cegis'`: Counterexample-Guided Inductive Synthesis combining `proveLayout`
+ *   counterexamples with `bro.tensor.createTape()` + `solveDomLayout` reverse-mode
+ *   gradient steps (minimizing overflow/min-width hinge loss + `fidelityWeight`
+ *   perturbation penalty across accumulated counterexample widths), falling back
+ *   to heuristic edits for discrete issues (text-overflow, contrast, overlap).
  *
- * Takes the same options as `proveLayout`, plus `maxIters`.
+ * Takes the same options as `proveLayout`, plus `maxIters`, `mode`, and `fidelityWeight`.
  *
  * @param {Element} container
- * @param {{widthRange?: [number, number], fontScaleRange?: [number, number], minItemWidth?: number, recursive?: boolean, checkOverflow?: boolean, checkOverlap?: boolean, checkTextOverflow?: boolean, checkMedia?: boolean, breakpoints?: number[], maxWrapLines?: number, minWcag?: number, minApca?: number, maxIters?: number}} [opts]
- * @returns {{ok: boolean, proven: boolean, iterations: number, initialViolations: number, remainingViolations: number, edits: Array<{selector: string, property: string, before: string, after: string}>, report: Object}}
+ * @param {{widthRange?: [number, number], fontScaleRange?: [number, number], minItemWidth?: number, recursive?: boolean, checkOverflow?: boolean, checkOverlap?: boolean, checkTextOverflow?: boolean, checkMedia?: boolean, breakpoints?: number[], maxWrapLines?: number, minWcag?: number, minApca?: number, maxIters?: number, mode?: 'heuristic'|'cegis', fidelityWeight?: number}} [opts]
+ * @returns {{ok: boolean, proven: boolean, mode?: 'heuristic'|'cegis', iterations: number, initialViolations: number, remainingViolations: number, counterexamplesSeen?: number, edits: Array<{selector: string, property: string, before: string, after: string}>, report: Object}}
  */
 bro.verify.repairLayout = function(container, opts) {};

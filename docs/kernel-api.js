@@ -616,6 +616,25 @@ if (bro.kernel.gpu) {
 // A counterexample in a helper proved on its own is a precondition its callers
 // must keep (divide by a width that is never 0); `brokernel-check --prove`
 // runs the same proof over .bk files and prints helpers that way.
+// When compiled with `{ runtimeKnobs: true }`, `kernel.prove()` reads the live
+// runtime `@knob` values updated via `mod.setKnobs(...)` without recompiling.
+//
+// CEGIS proof-guided knob repair: `mod.repairKnobs(fnName, opts)` alternates
+// `kernel.prove()` (finding counterexamples where a hazard or `outputBounds`
+// fails) with Brass AD gradient updates over the named `@knob`s, keeping a
+// minimal perturbation from the initial knobs until every counterexample is
+// eliminated and the prover returns PROVEN (0 findings, outputs inside bounds):
+//
+//   const rep = mod.repairKnobs('safe_step', {
+//     knobs: ['SCALE', 'EPS'],        // @knob names to repair (default: all f32/f64 knobs)
+//     knobBounds: { SCALE: [0.1, 10], EPS: [0.0, 1.0] },
+//     outputBounds: [-1.0, 1.0],      // optional [lo, hi] bound on return value
+//     prove: { floats: [-10, 10], bounds: { x: [-5, 5] } },
+//     maxRounds: 8, gradSteps: 24, lr: 0.25, fidelityWeight: 1e-3,
+//     targetMargin: 0.05, apply: true,
+//   });
+//   // { proven, rounds, counterexamplesSeen, usedBrassAd, initialKnobs,
+//   //   repairedKnobs, edits: [{ name, before, after }], proof }
 
 // ============================================================================
 // 12. Runtime Telemetry (`telemetry(slot, val)`) & Domain Stdlibs

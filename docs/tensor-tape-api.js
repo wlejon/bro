@@ -460,9 +460,16 @@ class DiffTape {
     pushLive() {}
 
     /**
-     * Bind a live `SceneNode` (`MeshNode`, `GroupNode`, `LightNode`, `CameraNode`)
-     * property (`'position'|'rotation'|'scale'|'albedo'|'roughness'|'metallic'|'emissive'|'color'|'intensity'|'direction'|'fov'`)
-     * as a trainable `GpuTensor` parameter on this tape. Optimizer steps mutate the live node in place.
+     * Bind a live `SceneNode` (`MeshNode`, `SkinnedMeshNode`, `GaussianSplatNode`,
+     * `GroupNode`, `LightNode`, `CameraNode`) property as a trainable `GpuTensor`
+     * parameter on this tape. Optimizer steps mutate the live node in place.
+     *
+     * Supported properties:
+     * - Transform: `'position'`, `'rotation'`, `'scale'`
+     * - PBR material: `'albedo'`, `'roughness'`, `'metallic'`, `'emissive'`, `'albedoMap'` (`(H*W, 3)` FP32 RGB texture synced to `MeshNode.setBaseColorTexture`)
+     * - Skeletal skinning: `'skinPalette'` (`(B*4, 4)` FP32 bone skinning matrices on `SkinnedMeshNode`)
+     * - Gaussian splats: `'splats'` (`(N, 16)` FP32 splat parameters on `GaussianSplatNode`)
+     * - Lights / camera: `'color'`, `'intensity'`, `'direction'`, `'fov'`
      *
      * @param {Object} node
      * @param {string} prop
@@ -472,8 +479,10 @@ class DiffTape {
 
     /**
      * Differentiably render a live `bro::scene::SceneGraph` (respecting full parent-child
-     * transform hierarchies, bound node/material/light/camera parameters) through either
-     * the GPU tiled SoftRas+PBR rasterizer (`mode: 'raster'`) or GPU flat-BVH PRB path tracer
+     * transform hierarchies, bound node/material/light/camera parameters, per-mesh
+     * `albedoMap` PBR textures, `SkinnedMeshNode` `skinPalette` linear blend skinning,
+     * and alpha-over composited `GaussianSplatNode` layers) through either the GPU tiled
+     * SoftRas+PBR rasterizer (`mode: 'raster'`) or GPU flat-BVH PRB path tracer
      * (`mode: 'pathtrace'`).
      *
      * @param {Object} scene - live `SceneGraph`
@@ -481,6 +490,19 @@ class DiffTape {
      * @returns {GpuTensor} `(height * width, 4)` FP32 linear RGBA image tensor
      */
     renderScene(scene, opts) {}
+
+    /**
+     * Multi-view inverse 3D Gaussian Splatting reconstruction with adaptive density
+     * control (gradient-guided clone for small high-gradient splats, split along
+     * the dominant principal scale axis for large high-gradient splats, and low-
+     * opacity pruning). Each view in `views` supplies `{ camera, target, width, height }`.
+     *
+     * @param {Array<{camera: Object, target: GpuTensor, width: number, height: number}>} views
+     * @param {GpuTensor} initSplats - initial `(N, 16)` FP32 splats tensor
+     * @param {{steps?: number, lr?: number, densifyEvery?: number, densifyFrom?: number, densifyUntil?: number, gradThreshold?: number, splitScaleThreshold?: number, pruneOpacity?: number, maxSplats?: number, loss?: 'mse'|'perceptual'}} [opts]
+     * @returns {{splats: GpuTensor, count: number, initialLoss: number, finalLoss: number, bestLoss: number, cloned: number, split: number, pruned: number, history: number[]}}
+     */
+    fitSplats(views, initSplats, opts) {}
 
     /**
      * Bind a live `bro.dynamics` body's starting state as trainable (1, 3) parameters on
@@ -753,7 +775,49 @@ class DiffTape {
 
     /** Joint SGD-with-momentum step over registered `GpuTensor` params and `.bk` `@knob`s. */
     sgdStep(opts) {}
+
+    /**
+     * Trace `stepFn(tape)` once, fuse contiguous elementwise forward+backward
+     * subgraphs into formally verified Brass MIR/SPIR-V compute shaders (verified
+     * via `brotensor::trace_and_verify_backward` / Brass interval+SMT prover),
+     * and return a reusable `CompiledTapeStep` handle capable of executing
+     * training iterations with minimal or zero JS callback overhead.
+     *
+     * @param {(tape: DiffTape) => number} stepFn
+     * @param {{verify?: boolean, emitSpirv?: boolean}} [opts]
+     * @returns {CompiledTapeStep}
+     */
+    compile(stepFn, opts) {}
 }
+
+/**
+ * Compiled, fused forward+backward training plan returned by `tape.compile(...)`.
+ */
+class CompiledTapeStep {
+    /**
+     * Execute one compiled forward + backward pass (and optional fused optimizer step).
+     * @param {{backward?: boolean, optimizer?: 'adam'|'sgd', lr?: number, beta1?: number, beta2?: number, eps?: number, weightDecay?: number, momentum?: number}} [opts]
+     * @returns {number} scalar loss value
+     */
+    step(opts) {}
+
+    /**
+     * Execute `nSteps` forward + backward + optimizer updates entirely in C++/GPU
+     * with zero per-step JS callback overhead.
+     * @param {number} nSteps
+     * @param {{optimizer?: 'adam'|'sgd', lr?: number, beta1?: number, beta2?: number, eps?: number, weightDecay?: number, momentum?: number}} [opts]
+     * @returns {{steps: number, initialLoss: number, finalLoss: number, bestLoss: number, elapsedMs: number, history: number[]}}
+     */
+    runSteps(nSteps, opts) {}
+
+    /**
+     * Inspect compilation, fusion, SPIR-V emission, and Brass formal verification diagnostics.
+     * @returns {{rawOps: number, planSteps: number, fusedSubgraphs: number, fusedOps: number, launchesSavedPerStep: number, allProven: boolean, verifiedSubgraphs: number, spirvWords: number, subgraphs: Array<{ops: number, proven: boolean, verifiedMode: string, spirvWords: number}>}}
+     */
+    report() {}
+}
+
+gpu.CompiledTapeStep = CompiledTapeStep;
 
 gpu.DiffTape = DiffTape;
 
