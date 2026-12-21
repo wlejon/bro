@@ -2,6 +2,7 @@
 
 #include "dynamics/world.h"
 #include "scene/creature/creature_math.h"
+#include "scene/creature/creature_motor.h"
 #include "scene/creature/creature_rig.h"
 
 #include <algorithm>
@@ -67,7 +68,10 @@ CreatureBody::CreatureBody(CreatureRig& rig, dynamics::World& world, const std::
         }
         legRoot[l.bones.front()] = 1;
         foot_.push_back(l.bones.back());
+        legTop_.push_back(l.bones.front());
     }
+    std::vector<int> boneLeg(n, -1);
+    for (size_t l = 0; l < def.legs.size(); ++l) for (int b : def.legs[l].bones) boneLeg[b] = static_cast<int>(l);
 
     // Each bone's flesh: how much of it (its parts' volumes) and how thick.
     std::vector<uint8_t> rides(n, 0);
@@ -198,6 +202,7 @@ CreatureBody::CreatureBody(CreatureRig& rig, dynamics::World& world, const std::
         jd.holdHertz = opts_.hold;
         Joint j;
         j.a = a; j.b = b;
+        j.leg = boneLeg[b];
         j.hinge = inLeg[b] && !legRoot[b];
         if (j.hinge) {
             jd.kind = dynamics::JointKind::Hinge;
@@ -217,6 +222,12 @@ CreatureBody::CreatureBody(CreatureRig& rig, dynamics::World& world, const std::
         j.hertz = std::min(240.0f, std::sqrt(k / I) / (2.0f * kPi));
         joints_.push_back(j);
     }
+    // Its legs as springs: each from where it hangs to its foot's bone, at rest.
+    legRest_.clear();
+    for (size_t l = 0; l < foot_.size(); ++l) legRest_.push_back(std::max(0.02f, vlen(at0_[legTop_[l]] - at0_[foot_[l]])));
+    legLen_ = legRest_;
+    legForce_.assign(foot_.size(), 0.0f);
+    legStretch_.assign(foot_.size(), 0.0f);
 }
 
 void CreatureBody::remove(dynamics::World& world) {
@@ -245,9 +256,13 @@ Vec3 CreatureBody::comOf(const std::vector<Vec3>& centres) const {
 
 // The pushes f_i at points p_i whose sum is F and whose moment about c is M, least in size: f = A^T (A A^T + e)^-1 [F; M].
 // A foot that would pull is let go and the rest solved again; what is left is held within friction (0.8).
-void CreatureBody::solvePushes(const std::vector<Vec3>& at, Vec3 c, Vec3 F, Vec3 M, std::vector<Vec3>& out) const {
+// With `base`, the pushes nearest it instead: base + A^T (A A^T + e)^-1 ([F; M] - A base).
+void CreatureBody::solvePushes(const std::vector<Vec3>& at, Vec3 c, Vec3 F, Vec3 M, std::vector<Vec3>& out,
+                               const std::vector<Vec3>* base) const {
     const size_t n = at.size();
     out.assign(n, Vec3{0, 0, 0});
+    const Vec3 F0 = F, M0 = M;
+    auto baseOf = [&](size_t i) { return base && i < base->size() ? (*base)[i] : Vec3{0, 0, 0}; };
     std::vector<uint8_t> on(n, 1);
     const double ridge = 1e-4;
     for (int round = 0; round < 4; ++round) {
@@ -270,6 +285,9 @@ void CreatureBody::solvePushes(const std::vector<Vec3>& at, Vec3 c, Vec3 F, Vec3
             }
         }
         if (!any) break;
+        // (What is asked less what the feet still on give of themselves.)
+        F = F0; M = M0;
+        for (size_t i = 0; i < n; ++i) if (on[i]) { F = F - baseOf(i); M = M - vcross(at[i] - c, baseOf(i)); }
         for (int r = 0; r < 6; ++r) aat[r][r] += ridge;
         aat[0][6] = F.x; aat[1][6] = F.y; aat[2][6] = F.z; aat[3][6] = M.x; aat[4][6] = M.y; aat[5][6] = M.z;
         double y[6];
@@ -285,6 +303,7 @@ void CreatureBody::solvePushes(const std::vector<Vec3>& at, Vec3 c, Vec3 F, Vec3
                 for (int r = 0; r < 6; ++r) v += col[r] * y[r];
                 (k == 0 ? out[i].x : k == 1 ? out[i].y : out[i].z) = static_cast<float>(v);
             }
+            out[i] = out[i] + baseOf(i);
             if (out[i].y < 0.0f) { on[i] = 0; pulled = true; }
         }
         if (!pulled) break;
@@ -321,17 +340,26 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     }
 
     // The servos: each joint toward the rig's turn of its bone from its parent's, against how the two were when made.
+    // (With its motor, as muscles with a tone: a swinging leg's are softer.)
+    const auto& legsNow = rig.feet();
     for (const Joint& j : joints_) {
+        // (And a standing leg's hip or shoulder is soft, so righting and posture, across it, are not taken back by it.)
+        float tone = 1.0f;
+        if (opts_.motor && j.leg >= 0 && j.leg < static_cast<int>(legsNow.size())) {
+            if (legsNow[j.leg].lifted) tone = opts_.swingTone;
+            else if (j.b == legTop_[j.leg]) tone = opts_.hipTone;
+        }
+        const float hz = j.hertz * std::sqrt(tone);
         const Quat rel = qmul(qinverse(tg[j.a]), tg[j.b]), rel0 = qmul(qinverse(tg0_[j.a]), tg0_[j.b]);
         const Quat ca = qmul(qinverse(tg0_[j.a]), rot0_[j.a]);
         const Quat d = bromath::qnorm(qmul(qmul(qinverse(ca), qmul(rel, qinverse(rel0))), ca));
         if (j.hinge) {
             const Vec3 axis = qrotate(qinverse(rot0_[j.a]), qrotate(tg0_[j.b], kLeft));
             const float ang = 2.0f * std::atan2(vdot(axis, Vec3{d.x, d.y, d.z}), d.w);
-            world.setJointTarget(j.id, wrapPi(ang), j.hertz, 1.0f, 400.0f, true);
+            world.setJointTarget(j.id, wrapPi(ang), hz, 1.0f, 400.0f, true);
         } else {
             const float r[4] = {d.x, d.y, d.z, d.w};
-            world.setJointRotation(j.id, r, j.hertz, 1.0f, 400.0f, true);
+            world.setJointRotation(j.id, r, hz, 1.0f, 400.0f, true);
         }
     }
 
@@ -379,10 +407,11 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
         if (m > cap_ && m > 0.0f) t = t * (cap_ / m);
         const float rp = std::min(m, cap_), room = std::sqrt(std::max(0.0f, cap_ * cap_ - rp * rp));
         t.y = std::clamp(M.y, -room, room);
-        assistNow_ = vlen(t);
+        // (With its motor there is no hand.)
+        assistNow_ = opts_.motor ? 0.0f : vlen(t);
         assistSum_ += assistNow_;
         ++assistN_;
-        if (cap_ > 0.0f && !trunk_.empty()) {
+        if (!opts_.motor && cap_ > 0.0f && !trunk_.empty()) {
             float tt[3];
             put(tt, t * (1.0f / static_cast<float>(trunk_.size())));
             for (int b : trunk_) world.applyTorque(body_[b], tt);
@@ -407,7 +436,42 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
         contact.push_back(Vec3{c.x, feet[l].at.y, c.z});
     }
     std::vector<Vec3> pushes;
-    solvePushes(contact, com, F, M, pushes);
+    if (opts_.motor) {
+        // Each standing leg a spring: its share of the weight, toward the length its rig's shape gives it now.
+        std::fill(legForce_.begin(), legForce_.end(), 0.0f);
+        const float share = standing.empty() ? 0.0f : total_ * kGravity / static_cast<float>(standing.size());
+        std::vector<Vec3> springs;
+        for (size_t s = 0; s < standing.size(); ++s) {
+            const int l = standing[s];
+            motor::LegSpringIn in;
+            in.hip = now[legTop_[l]].at;
+            in.foot = now[foot_[l]].at;
+            const float L = vlen(in.hip - in.foot);
+            in.want = vlen(tp[legTop_[l]] - tp[foot_[l]]);
+            in.rate = (L - legLen_[l]) / dt;
+            in.share = share;
+            // (Its stiffness: legStiffness of the weight over its length, as if two legs carried it.)
+            in.k = opts_.legStiffness * total_ * kGravity / (2.0f * legRest_[l]);
+            in.c = opts_.legDamping * 2.0f * std::sqrt(in.k * total_ / std::max(1.0f, static_cast<float>(standing.size())));
+            const motor::LegSpringOut o = motor::legSpring(in);
+            springs.push_back(o.push);
+            legForce_[l] = o.force;
+            legStretch_[l] = o.stretch;
+        }
+        for (size_t l = 0; l < foot_.size(); ++l) legLen_[l] = vlen(now[legTop_[l]].at - now[foot_[l]].at);
+
+        // Posture and righting, through the feet that are down: the pushes nearest the springs' that, together, also
+        // draw its weight back over its feet (F across) and turn its trunk back (M). (Twisted at its hips instead, the
+        // trunk and legs tipped over its outer feet as one: a fox's feet stand 6 cm apart, so holding its roll takes
+        // feet loaded unevenly and pushing across, as many as are down at once.)
+        Vec3 up{0, 0, 0};
+        for (const Vec3& s : springs) up = up + s;
+        solvePushes(contact, com, Vec3{F.x, up.y, F.z}, M, pushes, &springs);
+        rightingNow_ = vlen(M);
+        rightingSum_ += rightingNow_;
+    } else {
+        solvePushes(contact, com, F, M, pushes);
+    }
     pushMost_ = 0.0f;
     for (const Vec3& p : pushes) pushMost_ = std::max(pushMost_, vlen(p));
 

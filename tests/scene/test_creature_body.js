@@ -94,4 +94,20 @@ if (!scene) {
     assert(m[13] > 0.8, `walks: it stays up (chest at ${m[13].toFixed(2)})`);
     // (Its cap is 0.2 of its weight times the height its weight stands at, ~0.8 m: ~94 N m. It walks on under half of it.)
     assert(c.body.assistMean < 0.1 * 60 * 9.81 * 0.8, `walks: on under half its cap of help to stay upright (${c.body.assistMean.toFixed(1)} N m)`);
+
+    // ── its motor: standing on its legs' springs, held upright only through its feet (no hand) ──
+    const d = scene.createCreature({ name: 'deer2', mesh, skin, bones, legs, at: [5, 0], yaw: 0, step: 'manual',
+        gaits: [{ name: 'walk', speed: 0, duty: 0.66, phases: [0, 0.75, 0.5, 0.25], lift: 0.07, fold: 0.75, stride: [0.9, 0.15] }] });
+    d.makeBody(w, { parts, mass: 60, ride: ['tail'], motor: true });
+    const dy0 = d.boneWorld(chest)[13];
+    for (let k = 0; k * DT < 3; k++) { d.move(DT); w.step(DT, 8); d.follow(); }
+    const m2 = d.body, dsag = dy0 - d.boneWorld(chest)[13], derr = Math.hypot(...m2.trunkError);
+    assert(m2.assist === 0 && m2.assistMean === 0, `motor: no hand holds it up (${m2.assistMean})`);
+    assert(Math.abs(dsag) < 0.03, `motor: stands, its chest sagging ${(dsag * 100).toFixed(1)} cm`);
+    assert(derr < 0.05, `motor: its trunk ${(derr * 57.3).toFixed(1)} degrees from its rig's`);
+    const carried = m2.legForce.reduce((a, b) => a + b, 0);
+    assert(m2.legForce.length === 4 && Math.abs(carried - 60 * 9.81) < 0.1 * 60 * 9.81,
+        `motor: its legs' springs carry its weight (${m2.legForce.map((v) => v.toFixed(0)).join('/')} N)`);
+    assert(m2.legStretch.every((s) => s < 0 && s > -0.03), `motor: each leg gives a little under it (${m2.legStretch.map((s) => (s * 100).toFixed(1)).join('/')} cm)`);
+    assert(m2.rightingMean >= 0 && m2.rightingMean < 0.05 * 60 * 9.81 * 0.8, `motor: righting it standing takes little (${m2.rightingMean.toFixed(2)} N m)`);
 }

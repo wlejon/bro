@@ -42,6 +42,12 @@ struct BodyOptions {
     std::uint32_t layers = 2;     // the layers its bodies are on (they do not touch each other)
     std::uint32_t mask = 1;       // and touch
     std::vector<int> ride;        // bones with no body of their own: carried by their parent's (an ear)
+    // Its motor blocks (creature_motor.h) in place of the balance above (no upright hand; assist is not used):
+    bool motor = false;
+    float legStiffness = 10.0f;   // a standing leg's spring, of its weight over its length (k L / (m g); running mammals ~10-20)
+    float legDamping = 0.7f;      // of critical, for its share of the weight
+    float swingTone = 0.5f;       // a swinging leg's joints, of their stiffness standing
+    float hipTone = 1.0f;        // a standing leg's hip or shoulder, of its stiffness (righting and posture act across it)
 };
 
 class CreatureBody {
@@ -67,11 +73,18 @@ public:
     bromath::Vec3 trunkError() const { return trunkErr_; }
     /// N, the largest push it asked of the ground at one foot, last step (its weight is total x 9.81).
     float pushMost() const { return pushMost_; }
+    /// With its motor: per leg, its spring's force along it (N; 0 lifted) and how much longer than it wants it is (m).
+    const std::vector<float>& legForce() const { return legForce_; }
+    const std::vector<float>& legStretch() const { return legStretch_; }
+    /// With its motor: N m its righting gave through its standing legs last step, and on the mean.
+    float rightingNow() const { return rightingNow_; }
+    float rightingMean() const { return assistN_ ? rightingSum_ / static_cast<float>(assistN_) : 0.0f; }
 
 private:
     struct Joint {
         std::uint32_t id = 0;
         int a = 0, b = 0;      // parent bone, bone
+        int leg = -1;          // the leg it is in, or -1
         bool hinge = false;
         float hertz = 0.0f;
     };
@@ -81,7 +94,7 @@ private:
     void bodyBones(dynamics::World& world, std::vector<BoneTurn>& out) const;
     bromath::Vec3 comOf(const std::vector<bromath::Vec3>& centres) const;
     void solvePushes(const std::vector<bromath::Vec3>& at, bromath::Vec3 c, bromath::Vec3 F, bromath::Vec3 M,
-                     std::vector<bromath::Vec3>& out) const;
+                     std::vector<bromath::Vec3>& out, const std::vector<bromath::Vec3>* base = nullptr) const;
 
     BodyOptions opts_;
     int bones_ = 0;
@@ -94,6 +107,10 @@ private:
     std::vector<bromath::Quat> tg0_;            // its bone's turn, as built
     std::vector<std::vector<int>> below_;       // per bone: the bodied bones it carries, itself among them
     std::vector<int> foot_;                     // per leg: its last bone
+    std::vector<int> legTop_;                   // per leg: its first bone (where it hangs from the trunk)
+    std::vector<float> legLen_, legRest_;       // per leg: hip to foot bone last step, and at rest (m)
+    std::vector<float> legForce_, legStretch_;  // per leg: its spring's readout, last step
+    float rightingNow_ = 0.0f, rightingSum_ = 0.0f;
     std::vector<int> trunk_;                    // the root and the bones between it and the legs' roots
     std::vector<Joint> joints_;
     float total_ = 0.0f;

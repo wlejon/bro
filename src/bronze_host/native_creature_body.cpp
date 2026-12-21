@@ -58,6 +58,19 @@ Value creatureMakeBody(Value self, std::span<const Value> a) {
     o.layers = static_cast<std::uint32_t>(numberOr(opts, "layers", static_cast<float>(o.layers)));
     o.mask = static_cast<std::uint32_t>(numberOr(opts, "mask", static_cast<float>(o.mask)));
     if (!(o.mass > 0.0f)) return ev::throwRangeError("makeBody: mass must be over 0");
+    // (Its motor blocks: `motor: true`, or their options.)
+    {
+        const Rooted m(ev::getProperty(opts, "motor"));
+        if (ev::isObject(m)) {
+            o.motor = true;
+            o.legStiffness = numberOr(m, "legStiffness", o.legStiffness);
+            o.legDamping = numberOr(m, "legDamping", o.legDamping);
+            o.swingTone = numberOr(m, "swingTone", o.swingTone);
+            o.hipTone = numberOr(m, "hipTone", o.hipTone);
+        } else if (ev::isBool(m)) {
+            o.motor = ev::toBool(m);
+        }
+    }
     // (Riders: bone names or indices.)
     const Rooted ride(ev::getProperty(opts, "ride"));
     if (ev::isObject(ride)) {
@@ -121,6 +134,13 @@ Value creatureBodyInfo(Value self, std::span<const Value>) {
     err.push(ev::fromDouble(te.x)); err.push(ev::fromDouble(te.y)); err.push(ev::fromDouble(te.z));
     ob.set("trunkError", err.get());
     ob.set("pushMost", ev::fromDouble(c->body->pushMost()));
+    ev::ArrayBuilder lf, ls;
+    for (float v : c->body->legForce()) lf.push(ev::fromDouble(v));
+    for (float v : c->body->legStretch()) ls.push(ev::fromDouble(v));
+    ob.set("legForce", lf.get());
+    ob.set("legStretch", ls.get());
+    ob.set("righting", ev::fromDouble(c->body->rightingNow()));
+    ob.set("rightingMean", ev::fromDouble(c->body->rightingMean()));
     return ob.get();
 }
 

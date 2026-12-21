@@ -110,6 +110,7 @@ add_library(bro_scene STATIC
     animation_player_root_motion.cpp
     creature/creature_rig.cpp
     creature/creature_body.cpp
+    creature/creature_motor.cpp
     creature/creature_gait.cpp
     creature/creature_legs.cpp
     creature/creature_layers.cpp

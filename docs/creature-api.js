@@ -372,6 +372,17 @@ class Creature {
    * Its gains go by its size (that height), so one set of options does for a
    * fox and a deer alike. A walk it can do keeps a foot down on each side.
    *
+   * With `motor` (true, or its options), its motor blocks stand it instead,
+   * with no hand: each standing leg is a spring from its hip to its foot,
+   * carrying its share of the weight toward the length its rig's shape gives it
+   * now (`legStiffness`, of its weight over its length; `legDamping`, of
+   * critical); its feet's pushes are the nearest to the springs' that also draw
+   * its weight back over its feet and turn its trunk back (its posture and its
+   * righting, through the ground only, so it can be knocked over); a swinging
+   * leg's joints are `swingTone` as stiff, a standing leg's hip or shoulder
+   * `hipTone`. A 6 kg fox stands on it sagging 6 mm and takes a 0.5 N s shove.
+   * (It stands; stepping is still its rig's.)
+   *
    * Each step, for every creature in the world: `move(dt)`, then the world's
    * step (8 substeps), then `follow()`. Its bodies are on `layers` and touch
    * `mask` (2 and 1: not each other, nor other creatures'). Bones in `ride` (and
@@ -380,7 +391,9 @@ class Creature {
    * @param {World} world
    * @param {{parts: Array<FleshPart>, mass?: number, stiffness?: number, hold?: number, assist?: number,
    *          stepGain?: number, friction?: number, layers?: number, mask?: number,
-   *          ride?: Array<string|number>}} opts  defaults: mass 6 kg, stiffness 12, hold 240 Hz, assist 0.3, stepGain 1, friction 1
+   *          ride?: Array<string|number>, motor?: boolean|{legStiffness?: number, legDamping?: number, swingTone?: number,
+   *          hipTone?: number}}} opts  defaults: mass 6 kg, stiffness 12, hold 240 Hz, assist 0.3, stepGain 1, friction 1;
+   *          motor off (its options: legStiffness 10, legDamping 0.7, swingTone 0.5, hipTone 1)
    * @returns {Creature}
    *
    * @example
@@ -412,8 +425,11 @@ class Creature {
    * parent's), its mass, the upright hand last step and on the mean (N m), and
    * how far its trunk is turned from where its rig has it (world axis x radians),
    * and the largest push it asked of the ground at one foot last step (N; its
-   * weight is mass x 9.81).
-   * @readonly @type {{bodies: Array<number>, mass: number, assist: number, assistMean: number, trunkError: Array<number>, pushMost: number}|null}
+   * weight is mass x 9.81). With its motor: per leg its spring's force (N, 0
+   * lifted) and how much longer than it wants it is (m, - when it gives), and
+   * the moment its righting asked of its feet last step and on the mean (N m).
+   * @readonly @type {{bodies: Array<number>, mass: number, assist: number, assistMean: number, trunkError: Array<number>, pushMost: number,
+   *   legForce: Array<number>, legStretch: Array<number>, righting: number, rightingMean: number}|null}
    */
   body;
 
