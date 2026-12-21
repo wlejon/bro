@@ -44,13 +44,15 @@ struct BodyOptions {
     std::vector<int> ride;        // bones with no body of their own: carried by their parent's (an ear)
     // Its motor blocks (creature_motor.h) in place of the balance above (no upright hand; assist is not used):
     bool motor = false;
-    // (Its defaults were fitted together, on foxes walking 0.2-0.7 m/s with no hand: see creature_body.cpp, follow().)
-    float legStiffness = 16.0f;   // a standing leg's spring, of its weight over its length (k L / (m g); running mammals ~10-20)
-    float legDamping = 0.6f;      // of critical, for its share of the weight
+    // (Its defaults were fitted together, on foxes walking with no hand over rough land, turning, and straight on the
+    // flat: see creature_body.cpp, follow().)
+    float legStiffness = 28.0f;   // a standing leg's spring, of its weight over its length (k L / (m g); running mammals ~10-20)
+    float legDamping = 0.25f;     // of critical, for its share of the weight
     float pad = 2.9f;             // a paw's pad, each way fore and aft, of its thickness (0: its foot a point)
     float swingHz = 75.0f;        // swing: how quickly a swinging foot is drawn to its aim in the world (0: its joints only)
-    float swingMost = 3.6f;       // swing: its pull at most this many times its leg's weight
-    float follow = 1.1f;          // its rig follows its body across this much of the way each step, by its pace (v^2/(g h))
+    float swingMost = 2.8f;       // swing: its pull at most this many times its leg's weight
+    float follow = 2.2f;          // its rig follows its body across this much of the way each step, by its pace (v^2/(g h))
+    float stance = 0.02f;         // its feet set this much further out to each side, of its height
     float hand = 0.0f;            // an upright hand, as `assist`: a measure only, of how far its blocks fall short
 };
 

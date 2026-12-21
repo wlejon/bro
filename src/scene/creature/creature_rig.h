@@ -87,7 +87,8 @@ public:
     float tilt = 0.0f, roll = 0.0f;           // radians on top of the ground's lean
     float height = 0.0f;                       // m on top of where it stands
     float stepX = 0.0f, stepZ = 0.0f;          // m (world) each foot in its swing is set down past where its gait aims it
-    bool stillFeet = false;                    // stopped, its feet stay down out of their turn (its body stands itself)
+    float stanceOut = 0.0f;                    // m each foot stands further out to its side than its rest
+    bool stillFeet = false;                   // stopped, its feet stay down out of their turn (its body stands itself)
     Drive drive = Drive::Walk;
 
     /// Stand it at (x, z) facing yaw, at once: its feet under it, still.

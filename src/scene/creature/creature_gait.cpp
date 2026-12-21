@@ -21,7 +21,7 @@ float CreatureRig::groundAt(float x, float z) const {
 
 Vec3 CreatureRig::under(int leg, float ahead, float turnAhead, float wide) const {
     Vec3 r = def_.bones[def_.legs[leg].bones.back()].rest;
-    r.x += r.x < 0.0f ? -wide : wide;
+    r.x += r.x < 0.0f ? -(wide + stanceOut) : wide + stanceOut;
     const float mid = yaw_ + 0.5f * turnAhead, yaw = yaw_ + turnAhead;
     const float ox = x_ + ahead * std::sin(mid), oz = z_ + ahead * std::cos(mid);
     const float s = std::sin(yaw), c = std::cos(yaw);
