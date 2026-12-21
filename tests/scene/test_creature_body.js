@@ -116,7 +116,9 @@ if (!scene) {
 
     // ── no legs (a snake, 1.2 m, 1 kg): it lies still, and asked to go, its bends run down it and its scales drive it on ──
     {
-        const N = 16, SEG = 0.075, R = 0.02, ROOT = 3, at = (i) => [0, R, 20 + (ROOT - i) * SEG];
+        // (Rooted at its head: each bone's body runs from it toward one child, so a root partway along it leaves the
+        // stretch from it to its next bone forward without one.)
+        const N = 16, SEG = 0.075, R = 0.02, ROOT = 0, at = (i) => [0, R, 20 + (ROOT - i) * SEG];
         const sb = [[`s${ROOT}`, at(ROOT), -1]];
         for (let i = ROOT - 1; i >= 0; i--) sb.push([`s${i}`, at(i), sb.length - 1]);
         for (let i = ROOT + 1; i < N; i++) sb.push([`s${i}`, at(i), i === ROOT + 1 ? 0 : sb.length - 1]);

@@ -426,7 +426,8 @@ class Creature {
    * take it (2 of 8 horses stand; of 24 foxes at 0.5 on the flat, 7).
    *
    * With no legs (`legs: []`, a snake: a chain of bones along it, its front
-   * the most forward), it lies on the ground along its length, which holds it
+   * the most forward, rooted at its head, since each bone's body runs from it
+   * toward one child and a root partway along leaves a gap), it lies on the ground along its length, which holds it
    * up, and its size for its gains is its length. Its motor's Wave bends it
    * from side to side at each joint (`wave` radians each way, its front a third
    * as far), `waves` waves along it at once, running tailward as quickly as
