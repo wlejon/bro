@@ -375,8 +375,16 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     // The servos: each joint toward the rig's turn of its bone from its parent's, against how the two were when made.
     // (Softened in a swinging leg, or eased as a leg lifts and lands, a fox walking with no hand fell sooner: the leg
     // its swing pull draws (below) is better held firm.)
+    // (With its motor, a standing leg's hip is held `stanceHip` as hard: its foot pinned, its hip's servo toward the rig's
+    // angle fought the pushes that stand it. Over a walk on the flat the roll its feet were asked for and what the ground
+    // gave differed by more than what was asked. Walking only: trotting so at 1 m/s, of 24 foxes 2 stayed up, held as
+    // hard 12; it goes back to as hard as its gait goes from walk to trot.)
+    const float hipHeld = opts_.stanceHip + (1.0f - opts_.stanceHip) * std::clamp(rig.gaitLevel(), 0.0f, 1.0f);
     for (const Joint& j : joints_) {
-        const float hz = j.hertz;
+        float hz = j.hertz;
+        if (opts_.motor && hipHeld != 1.0f)
+            for (size_t l = 0; l < legTop_.size() && l < rig.feet().size(); ++l)
+                if (j.b == legTop_[l] && !rig.feet()[l].lifted) hz *= std::sqrt(hipHeld);
         const Quat rel = qmul(qinverse(tg[j.a]), tg[j.b]), rel0 = qmul(qinverse(tg0_[j.a]), tg0_[j.b]);
         const Quat ca = qmul(qinverse(tg0_[j.a]), rot0_[j.a]);
         const Quat d = bromath::qnorm(qmul(qmul(qinverse(ca), qmul(rel, qinverse(rel0))), ca));
@@ -596,9 +604,10 @@ void CreatureBody::follow(CreatureRig& rig, dynamics::World& world) {
     // walked 10 s with no hand. Followed at once, it stopped catching itself. Walking slowly it lets its sway run longer.)
     // (Its motor's defaults were fitted together: candidates walking foxes with no hand at 0.3-0.6 m/s over rough land
     // (rising 12%, 5% across, bumps of 3 cm), turning 0.3 rad/s, straight on the flat, and trotting, kept by how long
-    // they stayed up; with its joints' stiffness. Of 24 walking 30 s: on the flat 21-24 from 0.2 to 0.7 m/s; turning
-    // at 0.3 m/s, 21; over the land, 16 at 0.5 m/s, 7 at 0.3; stopping and starting every 4 s, 24. The fit stood its
-    // feet wide, a seventh of its height further out each side: at a fiftieth, over the land at 0.3, 1 of 24.)
+    // they stayed up; with its joints' stiffness and its standing hips'. Of 24 walking 30 s: on the flat 18-24 from 0.2
+    // to 0.7 m/s; turning at 0.3 m/s, 22; over the land, 14 at 0.5 m/s, 18 at 0.3; stopping and starting every 4 s,
+    // 24. The fit stood its feet wide, an eighth of its height further out each side: at a fiftieth, over the land at
+    // 0.3, 1 of 24.)
     const float fr = rig.speed() * rig.speed() / (kGravity * h0_);
     const float acrossRate = opts_.motor ? std::min(0.5f, opts_.follow * fr) : std::min(1.0f, 0.5f * lastDt_);
     const float across = moving * acrossRate * vdot(com - want_, side);

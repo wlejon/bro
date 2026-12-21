@@ -388,19 +388,20 @@ class Creature {
    * it steps from where it is. Stopped, its feet stay down out of their turn
    * (it holds a shove itself; on feet 8 cm apart, a step lifted to fix its
    * stance rolled a fox over). Its feet stand `stance` of its height further out
-   * to each side than its bones have them. Down (its trunk over 1 rad from upright as its
+   * to each side than its bones have them. Walking, a standing leg's hip is held
+   * `stanceHip` as hard as its joints are (its feet's pushes stand it, not its
+   * hip's pull toward its rig's angle); trotting on, as hard. Down (its trunk over 1 rad from upright as its
    * rig has it), it is limp: its legs push nothing. `hand` puts back an upright
    * hand, as `assist`, as a measure only: the least that holds it up says how
    * far its blocks fall short. The defaults were fitted together on foxes
    * walking with no hand over rough land, turning and on the flat: a 6 kg fox
    * stands and takes 0.9 N s shoves sideways every 5 s; of 24 walking 30 s,
-   * on flat ground 21 to 24 stay up from 0.2 to 0.7 m/s; turning 0.3 rad/s at
-   * 0.3 m/s, 21; over land rising 12% with 3 cm bumps, 16 at 0.5 m/s and 7 at
-   * 0.3 (12 with its walk's feet down 0.73 of its cycle); stopping and starting
-   * off again every 4 s, 24. With a trot of its own (from 0.75 m/s, whole by
-   * 1.2, feet down 0.4 of its cycle), of 24 for 20 s: 23 at 1 m/s, 24 at 1.5;
-   * galloping (2.6), none; changing from trot back to walk, none. When its feet
-   * lift and land is still its rig's gait.
+   * on flat ground 18 to 24 stay up from 0.2 to 0.7 m/s; turning 0.3 rad/s at
+   * 0.3 m/s, 22; over land rising 12% with 3 cm bumps, 14 at 0.5 m/s and 18 at
+   * 0.3; stopping and starting off again every 4 s, 24. With a trot of its own
+   * (from 0.65 m/s, whole by 0.85, feet down 0.4 of its cycle): 13 at 1 m/s and
+   * 24 at 1.5; galloping (2.6), none; slowing from trot back to walk, a few.
+   * When its feet lift and land is still its rig's gait.
    *
    * Each step, for every creature in the world: `move(dt)`, then the world's
    * step (8 substeps), then `follow()`. Its bodies are on `layers` and touch
@@ -412,9 +413,10 @@ class Creature {
    *          stepGain?: number, friction?: number, layers?: number, mask?: number,
    *          ride?: Array<string|number>, motor?: boolean|{legStiffness?: number, legDamping?: number, pad?: number,
    *          swingHz?: number, swingMost?: number, follow?: number, stance?: number, runStiffness?: number,
-   *          runSwingMost?: number, hand?: number}}} opts  defaults: mass 6 kg, stiffness 12 (8.5 with motor), hold 240 Hz, assist 0.3,
-   *          stepGain 1, friction 1; motor off (its options: legStiffness 45, legDamping 0.35, pad 2.84, swingHz 72,
-   *          swingMost 2.85, follow 0.92, stance 0.143, runStiffness 8, runSwingMost 5.5, hand 0)
+   *          runSwingMost?: number, stanceHip?: number, hand?: number}}} opts  defaults: mass 6 kg, stiffness 12 (9.6
+   *          with motor), hold 240 Hz, assist 0.3, stepGain 1, friction 1; motor off (its options: legStiffness 44,
+   *          legDamping 0.27, pad 2.81, swingHz 89, swingMost 3.2, follow 0.92, stance 0.126, runStiffness 8,
+   *          runSwingMost 5.5, stanceHip 0.57, hand 0)
    * @returns {Creature}
    *
    * @example
