@@ -27,7 +27,8 @@ function makeEl(tag, styles, text) {
 
     // At 800px it fits fine, so naive single-viewport audit wouldn't see the 320px overflow!
     const at800 = bro.verify.proveLayout(row, { widthRange: [700, 1200] });
-    assert(at800.proven === true && at800.solver === 'brass-lra-simplex', 'should prove overflow-free on [700, 1200]');
+    assert(at800.proven === true && at800.status === 'PROVEN' && at800.solver === 'css-piecewise-linear',
+           `should prove overflow-free on [700, 1200]: ${JSON.stringify(at800)}`);
 
     const bad = bro.verify.proveLayout(row, { widthRange: [320, 1200] });
     assert(bad.proven === false, 'must detect overflow on [320, 1200]');
@@ -117,6 +118,29 @@ function makeEl(tag, styles, text) {
     assert(c2.getBoundingClientRect().left >= c1.getBoundingClientRect().right - 0.5, 'live siblings still overlap');
     document.body.removeChild(row);
     console.log(`  [PASS] SMT sibling overlap: detected & repaired cleanly`);
+}
+
+// ---- 4b. Overflow from the items' automatic minimum (min-width: auto) -------
+{
+    const row = makeEl('div', { display: 'flex', width: '800px', gap: '8px', boxSizing: 'border-box' });
+    const w1 = makeEl('div', { flex: '1 1 0', height: '30px' }, 'Internationalization');
+    const w2 = makeEl('div', { flex: '1 1 0', height: '30px' }, 'Telecommunications');
+    row.appendChild(w1); row.appendChild(w2);
+    document.body.appendChild(row);
+
+    // flex: 1 1 0 shares the row, but neither item goes below its longest word.
+    const bad = bro.verify.proveLayout(row, { widthRange: [200, 900] });
+    assert(bad.status === 'COUNTEREXAMPLE' && bad.violations.some(v => v.kind === 'overflow'),
+           `content minimums must overflow at 200px: ${JSON.stringify(bad)}`);
+
+    const rep = bro.verify.repairLayout(row, { widthRange: [200, 900] });
+    assert(rep.proven === true, `content-minimum repair failed: ${JSON.stringify(rep)}`);
+    row.style.width = '200px';
+    const rRow = row.getBoundingClientRect();
+    assert(w2.getBoundingClientRect().right <= rRow.right + 0.5,
+           `live DOM still overflowed at 200px: ${w2.getBoundingClientRect().right} > ${rRow.right}`);
+    document.body.removeChild(row);
+    console.log(`  [PASS] content-minimum overflow: repaired with ${rep.edits.map(e => e.property).join(', ')}, live 200px verified`);
 }
 
 // ---- 5. APCA + WCAG Contrast Verification & Oklab Repair --------------------

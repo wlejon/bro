@@ -278,6 +278,15 @@ void Document::setMediaViewport(float w, float h) {
     rebuildCascadeForMediaChange();
 }
 
+std::vector<std::string> Document::cascadeSheetSources() const {
+    std::vector<std::string> out;
+    for (const RetainedSheet& rs : retainedSheets_) {
+        if (rs.origin == htmlayout::css::Origin::UserAgent || rs.disabled) continue;
+        out.push_back(rs.source);
+    }
+    return out;
+}
+
 void Document::setMediaColorScheme(const std::string& scheme) {
     if (hasMediaContext_ && mediaContext_.colorScheme == scheme) return;
     hasMediaContext_ = true;

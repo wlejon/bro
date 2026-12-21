@@ -1,8 +1,8 @@
-// Whole-page extensions for bro.verify.proveLayout / repairLayout:
-//   1. Exact HarfBuzz text-metric word-width bounds across [fontScaleMin, fontScaleMax]
-//   2. `flex-wrap: wrap` multi-line container proving (item fit, text-overflow, maxWrapLines)
-//   3. Nested parent->child container tree proving with derived [childWMin, childWMax] propagation
-//   4. Automatic `<style>` `@media (min-width/max-width)` breakpoint partitioning
+// bro.verify.proveLayout beyond one container:
+//   1. HarfBuzz widths of an item's longest unbreakable text at fontScaleMin and fontScaleMax
+//   2. Nested flex / grid containers, proved over the widths their parent can give them
+//   3. @media (width) regimes: the width range split where the page's media queries change,
+//      each regime proved with the styles that hold in it
 
 #include "bronze_host/host_verify_layout_internal.h"
 
@@ -12,13 +12,12 @@
 #include "engine/engine.h"
 #include "render/renderer.h"
 
-#include <brass/verify/bv_simplex.hpp>
-
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <set>
 #include <sstream>
 #include <string>
@@ -28,8 +27,7 @@ namespace bro::bronze_host::verify_layout_detail {
 
 namespace {
 
-using brass::verify::LraSimplex;
-using brass::verify::SimplexStatus;
+constexpr int kMaxDepth = 8;
 
 std::string collectDirectText(const dom::Element* el) {
     std::string out;
@@ -63,23 +61,44 @@ std::string firstFontFamily(const std::string& raw) {
     return first.empty() ? "sans-serif" : first;
 }
 
-// Parse all (min-width: Xpx) / (max-width: Xpx) values from CSS text.
-void scanCssMediaBreakpoints(const std::string& css, double lo, double hi, std::set<double>& out) {
-    auto scanKey = [&](const char* key) {
-        const size_t klen = std::strlen(key);
-        size_t pos = 0;
-        while ((pos = css.find(key, pos)) != std::string::npos) {
-            pos += klen;
-            while (pos < css.size() && (std::isspace(static_cast<unsigned char>(css[pos])) || css[pos] == ':')) ++pos;
-            char* end = nullptr;
-            double v = std::strtod(css.c_str() + pos, &end);
-            if (end != css.c_str() + pos && std::isfinite(v) && v > lo + 1.0 && v < hi - 1.0) {
-                out.insert(v);
-            }
+// The viewport widths where a width media query of the CSS changes. Only @media preludes are
+// read; a length there in em or rem is 16px each (media queries use the initial font size).
+// A max-width bound turns off just above its value.
+// Returns false when the CSS has a query on the width that is not a width bound (aspect-ratio,
+// orientation, a container query).
+bool scanCssMediaBreakpoints(const std::string& css, std::set<double>& out) {
+    bool modelled = css.find("@container") == std::string::npos;
+    size_t pos = 0;
+    while ((pos = css.find("@media", pos)) != std::string::npos) {
+        const size_t brace = css.find('{', pos);
+        if (brace == std::string::npos) break;
+        const std::string prelude = css.substr(pos + 6, brace - pos - 6);
+        pos = brace;
+        if (prelude.find("aspect-ratio") != std::string::npos || prelude.find("orientation") != std::string::npos) {
+            modelled = false;
         }
-    };
-    scanKey("min-width");
-    scanKey("max-width");
+        if (prelude.find("width") == std::string::npos) continue;
+        for (size_t i = 0; i < prelude.size(); ++i) {
+            if (!std::isdigit(static_cast<unsigned char>(prelude[i])) || (i > 0 && (std::isalnum(static_cast<unsigned char>(prelude[i - 1])) || prelude[i - 1] == '.'))) {
+                continue;
+            }
+            char* end = nullptr;
+            const double v = std::strtod(prelude.c_str() + i, &end);
+            const size_t after = static_cast<size_t>(end - prelude.c_str());
+            double px = -1.0;
+            if (prelude.compare(after, 2, "px") == 0) px = v;
+            else if (prelude.compare(after, 3, "rem") == 0 || prelude.compare(after, 2, "em") == 0) px = v * 16.0;
+            if (px > 0.0) {
+                // "max-width: X" (or "width <= X") holds up to X: the change is just above it.
+                const size_t key = prelude.rfind("width", i);
+                const std::string head = key == std::string::npos ? "" : prelude.substr(key >= 4 ? key - 4 : 0, i - (key >= 4 ? key - 4 : 0));
+                const bool upper = head.find("max") != std::string::npos || head.find('<') != std::string::npos;
+                out.insert(upper ? px + 0.01 : px);
+            }
+            i = after;
+        }
+    }
+    return modelled;
 }
 
 void collectStyleSheets(dom::Node* node, std::string& cssAccum) {
@@ -100,42 +119,135 @@ void collectStyleSheets(dom::Node* node, std::string& cssAccum) {
     for (dom::Node* ch : node->childNodes()) collectStyleSheets(ch, cssAccum);
 }
 
-// Walk down through non-flex/grid block wrappers (subtracting their padding/border/margin)
-// to find nested flex/grid containers directly governed by an ancestor's width interval.
+bool containsFlexOrGrid(const dom::Element* el, int depth = 0) {
+    if (!el || depth > 64) return false;
+    for (const dom::Node* n : el->childNodes()) {
+        if (n->nodeType() != dom::NodeType::Element) continue;
+        const auto* c = static_cast<const dom::Element*>(n);
+        if (compStyle(c, "display") == "none") continue;
+        if (isFlexOrGrid(c) || containsFlexOrGrid(c, depth + 1)) return true;
+    }
+    return false;
+}
+
+bool isBlockLevelInFlow(const dom::Element* el) {
+    const std::string d = compStyle(el, "display");
+    const std::string pos = compStyle(el, "position");
+    const std::string fl = compStyle(el, "float");
+    return (d == "block" || d == "flex" || d == "grid" || d == "flow-root" || d == "list-item") &&
+           pos != "absolute" && pos != "fixed" && (fl.empty() || fl == "none");
+}
+
+// The border-box widths a block-level child takes in a content box between innerMin and
+// innerMax. False when its width is not one the prover follows.
+bool childWidthRange(const dom::Element* el, double innerMin, double innerMax, double& lo, double& hi) {
+    const auto& b = el->layoutBox();
+    const double m = parsePx(compStyle(el, "margin-left") == "auto" ? "0" : compStyle(el, "margin-left"), 0.0) +
+                     parsePx(compStyle(el, "margin-right") == "auto" ? "0" : compStyle(el, "margin-right"), 0.0);
+    const double pb = b.padding.left + b.padding.right + b.border.left + b.border.right;
+    const bool borderBox = compStyle(el, "box-sizing") == "border-box";
+    const std::string w = compStyle(el, "width");
+    if (!compStyle(el, "min-width").empty() && compStyle(el, "min-width") != "auto" &&
+        compStyle(el, "min-width") != "0px") {
+        return false;
+    }
+    if (!compStyle(el, "max-width").empty() && compStyle(el, "max-width") != "none") return false;
+    if (w.empty() || w == "auto") {
+        lo = std::max(0.0, innerMin - m);
+        hi = std::max(lo, innerMax - m);
+        return true;
+    }
+    char* end = nullptr;
+    const double v = std::strtod(w.c_str(), &end);
+    if (end == w.c_str()) return false;
+    const std::string unit(end);
+    if (unit == "px") {
+        lo = hi = borderBox ? v : v + pb;
+        return true;
+    }
+    if (unit == "%") {
+        lo = innerMin * v / 100.0 + (borderBox ? 0.0 : pb);
+        hi = innerMax * v / 100.0 + (borderBox ? 0.0 : pb);
+        return true;
+    }
+    return false;
+}
+
 void walkNestedContainers(dom::Element* el, double wMin, double wMax, const LayoutProveConfig& cfg,
                           int depth, LayoutProveReport& rep) {
-    if (!el || depth > 8 || wMax <= 1.0) return;
-    if (compStyle(el, "display") == "none") return;
-
+    if (!el || compStyle(el, "display") == "none") return;
+    if (depth > kMaxDepth) {
+        if (isFlexOrGrid(el) || containsFlexOrGrid(el)) {
+            rep.unsupported.push_back({buildVerifySelector(el), "container", "nested deeper than 8 containers"});
+        }
+        return;
+    }
     if (isFlexOrGrid(el)) {
         LayoutProveConfig subCfg = cfg;
         subCfg.widthMin = std::max(1.0, wMin);
         subCfg.widthMax = std::max(subCfg.widthMin, wMax);
-        subCfg.checkMedia = false; // media viewport already set by outer driver
-        subCfg.minApca = 0.0;      // contrast already checked across entire subtree once
+        subCfg.checkMedia = false;  // the media viewport is the outer regime's
+        subCfg.minApca = 0.0;       // contrast was checked over the whole subtree once
         subCfg.minWcag = 0.0;
         ContainerModel subCm;
         proveSingleContainer(el, subCfg, depth, subCm, rep);
-        if (cfg.recursive && !subCm.items.empty()) {
+        if (cfg.recursive && !subCm.items.empty() && subCm.unsupported.empty()) {
             proveNestedContainers(subCm, subCfg, depth, rep);
         }
         return;
     }
-
-    // Block / wrapper element: subtract horizontal padding + border + child margins
+    // A block: its block-level children share its content box.
     const auto& lb = el->layoutBox();
     const double inset = lb.padding.left + lb.padding.right + lb.border.left + lb.border.right;
-    const double innerMin = std::max(1.0, wMin - inset);
+    const double innerMin = std::max(0.0, wMin - inset);
     const double innerMax = std::max(innerMin, wMax - inset);
     for (dom::Node* ch : el->childNodes()) {
         if (ch->nodeType() != dom::NodeType::Element) continue;
         auto* cel = static_cast<dom::Element*>(ch);
         if (compStyle(cel, "display") == "none") continue;
-        const auto& cb = cel->layoutBox();
-        const double cmarg = cb.margin.left + cb.margin.right;
-        walkNestedContainers(cel, std::max(1.0, innerMin - cmarg), std::max(1.0, innerMax - cmarg),
-                             cfg, depth, rep);
+        if (!isFlexOrGrid(cel) && !containsFlexOrGrid(cel)) continue;
+        double lo = 0.0, hi = 0.0;
+        if (!isBlockLevelInFlow(cel) || !childWidthRange(cel, innerMin, innerMax, lo, hi)) {
+            rep.unsupported.push_back({buildVerifySelector(cel), "container",
+                                       "a nested flex/grid container whose width does not follow its parent's in a way the prover models"});
+            continue;
+        }
+        walkNestedContainers(cel, lo, hi, cfg, depth, rep);
     }
+}
+
+// How much narrower the container's border box is than the viewport, when its width follows
+// the viewport's: every box from it up to the root is an in-flow block with width auto.
+bool viewportOffset(dom::Element* root, double& offset) {
+    auto* eng = hostEngine();
+    if (!eng) return false;
+    for (dom::Node* n = root; n && n->nodeType() == dom::NodeType::Element; n = n->parentNode()) {
+        auto* e = static_cast<dom::Element*>(n);
+        if (n != root && isFlexOrGrid(e)) return false;
+        const std::string tag = e->tagName();
+        if (tag == "html" || tag == "HTML") break;
+        if (!isBlockLevelInFlow(e)) return false;
+        const std::string w = compStyle(e, "width");
+        if (!w.empty() && w != "auto") return false;
+        const std::string mx = compStyle(e, "max-width");
+        if (!mx.empty() && mx != "none") return false;
+    }
+    eng->flushLayoutForRead(root->document());
+    const auto& b = root->layoutBox();
+    const double cur = b.contentRect.width + b.padding.left + b.padding.right + b.border.left + b.border.right;
+    offset = static_cast<double>(eng->viewportWidth()) - cur;
+    return true;
+}
+
+LayoutProveReport proveOneRegime(dom::Element* root, const LayoutProveConfig& cfg) {
+    LayoutProveReport rep;
+    ContainerModel cm;
+    proveSingleContainer(root, cfg, 0, cm, rep);
+    if (cfg.recursive && !cm.items.empty() && cm.unsupported.empty()) {
+        proveNestedContainers(cm, cfg, 0, rep);
+    }
+    rep.proven = rep.violations.empty() && rep.unsupported.empty();
+    return rep;
 }
 
 }  // namespace
@@ -186,270 +298,89 @@ void measureElementWordBounds(dom::Element* el, const LayoutProveConfig& cfg, Fl
     }
 }
 
-void proveFlexWrapContainer(const ContainerModel& cm, const LayoutProveConfig& cfg,
-                            int depth, LayoutProveReport& rep) {
-    const int N = static_cast<int>(cm.items.size());
-    const std::string cSel = buildVerifySelector(cm.root);
-    const double inset = cm.padL + cm.padR + cm.borderL + cm.borderR;
-
-    for (int i = 0; i < N; ++i) {
-        const auto& it = cm.items[i];
-        const double itemFixedW = std::max(it.minW, it.basis);
-        // Under flex-wrap, an item overflows horizontally only if its own effective minimum width
-        // (or HarfBuzz unbreakable word width) exceeds available container width W - inset.
-        if (cfg.checkOverflow) {
-            const double minAvail = cfg.widthMin - inset - it.mLeft - it.mRight;
-            const double reqW = (it.shrink > 1e-9) ? it.minW : itemFixedW;
-            if (reqW > minAvail + 0.5) {
-                LayoutViolation v;
-                v.kind = "overflow";
-                v.selector = it.selector;
-                v.containerSelector = cSel;
-                v.element = it.el;
-                v.container = cm.root;
-                v.depth = depth;
-                v.itemIndex = i;
-                v.counterexampleWidth = cfg.widthMin;
-                v.counterexampleFontScale = cfg.fontScaleMax;
-                v.actual = reqW;
-                v.required = std::max(0.0, minAvail);
-                char buf[240];
-                std::snprintf(buf, sizeof(buf), "%s exceeds flex-wrap container at width=%.1fpx (item=%.1fpx > %.1fpx)",
-                              it.selector.c_str(), cfg.widthMin, reqW, minAvail);
-                v.message = buf;
-                rep.violations.push_back(std::move(v));
-            }
-        }
-        if (cfg.checkTextOverflow && it.hasWordMetrics) {
-            const double maxItemAvail = std::min(it.maxW, std::max(0.0, cfg.widthMin - inset - it.mLeft - it.mRight)) - it.pbX;
-            if (it.wordWAtFMax > maxItemAvail + 0.5) {
-                LayoutViolation v;
-                v.kind = "text-overflow";
-                v.selector = it.selector;
-                v.containerSelector = cSel;
-                v.element = it.el;
-                v.container = cm.root;
-                v.depth = depth;
-                v.itemIndex = i;
-                v.counterexampleWidth = cfg.widthMin;
-                v.counterexampleFontScale = cfg.fontScaleMax;
-                v.actual = it.wordWAtFMax;
-                v.required = std::max(0.0, maxItemAvail);
-                char buf[240];
-                std::snprintf(buf, sizeof(buf), "%s HarfBuzz word (%.1fpx) overflows box (%.1fpx) at width=%.1fpx fontScale=%.2f",
-                              it.selector.c_str(), it.wordWAtFMax, maxItemAvail, cfg.widthMin, cfg.fontScaleMax);
-                v.message = buf;
-                rep.violations.push_back(std::move(v));
-            }
-        }
-        if (cfg.minItemWidth > 0.0) {
-            const double wAtMin = std::min(itemFixedW, std::max(0.0, cfg.widthMin - inset - it.mLeft - it.mRight));
-            if (wAtMin < cfg.minItemWidth - 0.5) {
-                LayoutViolation v;
-                v.kind = "min-width";
-                v.selector = it.selector;
-                v.containerSelector = cSel;
-                v.element = it.el;
-                v.container = cm.root;
-                v.depth = depth;
-                v.itemIndex = i;
-                v.counterexampleWidth = cfg.widthMin;
-                v.counterexampleFontScale = cfg.fontScaleMin;
-                v.actual = wAtMin;
-                v.required = cfg.minItemWidth;
-                char buf[220];
-                std::snprintf(buf, sizeof(buf), "%s below minItemWidth under flex-wrap at width=%.1fpx (%.1fpx < %.1fpx)",
-                              it.selector.c_str(), cfg.widthMin, wAtMin, cfg.minItemWidth);
-                v.message = buf;
-                rep.violations.push_back(std::move(v));
-            }
-        }
-    }
-
-    // Optional maxWrapLines check at worst-case narrowest viewport widthMin
-    if (cfg.maxWrapLines > 0 && N > 0) {
-        const double avail = std::max(1.0, cfg.widthMin - inset);
-        int lines = 1;
-        double curLineW = 0.0;
-        for (int i = 0; i < N; ++i) {
-            const double iw = std::max(cm.items[i].minW, cm.items[i].basis) + cm.items[i].mLeft + cm.items[i].mRight;
-            if (curLineW > 0.0 && curLineW + cm.colGap + iw > avail + 0.5) {
-                ++lines;
-                curLineW = iw;
-            } else {
-                curLineW += (curLineW > 0.0 ? cm.colGap : 0.0) + iw;
-            }
-        }
-        if (lines > cfg.maxWrapLines) {
-            LayoutViolation v;
-            v.kind = "wrap-lines";
-            v.selector = cSel;
-            v.containerSelector = cSel;
-            v.element = cm.root;
-            v.container = cm.root;
-            v.depth = depth;
-            v.counterexampleWidth = cfg.widthMin;
-            v.counterexampleFontScale = cfg.fontScaleMax;
-            v.actual = static_cast<double>(lines);
-            v.required = static_cast<double>(cfg.maxWrapLines);
-            char buf[200];
-            std::snprintf(buf, sizeof(buf), "%s wraps into %d lines at width=%.1fpx (maxWrapLines=%d)",
-                          cSel.c_str(), lines, cfg.widthMin, cfg.maxWrapLines);
-            v.message = buf;
-            rep.violations.push_back(std::move(v));
-        }
-    }
-}
-
-void computeItemWidthBounds(ContainerModel& cm, const LayoutProveConfig& cfg) {
-    const int N = static_cast<int>(cm.items.size());
-    if (N == 0) return;
-    const double inset = cm.padL + cm.padR + cm.borderL + cm.borderR;
-
-    if (cm.display == "grid" && !cm.colTracks.empty()) {
-        const int C = static_cast<int>(cm.colTracks.size());
-        const double totalGaps = (C > 1) ? cm.colGap * (C - 1) : 0.0;
-        double fixedTracks = 0.0, sumFr = 0.0;
-        for (int c = 0; c < C; ++c) {
-            if (cm.colTracks[c].isFr) sumFr += cm.colTracks[c].value;
-            else fixedTracks += cm.colTracks[c].value;
-        }
-        const double freeMin = std::max(0.0, cfg.widthMin - inset - totalGaps - fixedTracks);
-        const double freeMax = std::max(freeMin, cfg.widthMax - inset - totalGaps - fixedTracks);
-        for (int i = 0; i < N; ++i) {
-            const int c = i % C;
-            const double colMin = cm.colTracks[c].isFr && sumFr > 1e-9 ? freeMin * (cm.colTracks[c].value / sumFr) : cm.colTracks[c].value;
-            const double colMax = cm.colTracks[c].isFr && sumFr > 1e-9 ? freeMax * (cm.colTracks[c].value / sumFr) : cm.colTracks[c].value;
-            const double marg = cm.items[i].mLeft + cm.items[i].mRight;
-            cm.items[i].derivedWMin = std::max(0.0, colMin - marg);
-            cm.items[i].derivedWMax = std::max(cm.items[i].derivedWMin, colMax - marg);
-        }
-        return;
-    }
-
-    if (cm.flexWrap) {
-        for (int i = 0; i < N; ++i) {
-            const double marg = cm.items[i].mLeft + cm.items[i].mRight;
-            const double b = std::max(cm.items[i].minW, cm.items[i].basis);
-            cm.items[i].derivedWMin = std::min(b, std::max(0.0, cfg.widthMin - inset - marg));
-            cm.items[i].derivedWMax = std::min(cm.items[i].maxW, std::max(b, cfg.widthMax - inset - marg));
-        }
-        return;
-    }
-
-    const double totalGaps = (N > 1) ? cm.colGap * (N - 1) : 0.0;
-    double basisSum = 0.0, marginSum = 0.0, sumGrow = 0.0, sumShrinkW = 0.0;
-    for (int i = 0; i < N; ++i) {
-        basisSum += cm.items[i].basis;
-        marginSum += cm.items[i].mLeft + cm.items[i].mRight;
-        sumGrow += cm.items[i].grow;
-        sumShrinkW += cm.items[i].shrink * std::max(1.0, cm.items[i].basis);
-    }
-    auto evalAtW = [&](int i, double W) -> double {
-        const double free = W - inset - totalGaps - marginSum - basisSum;
-        double w = cm.items[i].basis;
-        if (free >= 0.0 && sumGrow > 1e-9) w += free * (cm.items[i].grow / sumGrow);
-        else if (free < 0.0 && sumShrinkW > 1e-9) w += free * ((cm.items[i].shrink * std::max(1.0, cm.items[i].basis)) / sumShrinkW);
-        return std::clamp(w, cm.items[i].minW, cm.items[i].maxW);
-    };
-    for (int i = 0; i < N; ++i) {
-        const double a = evalAtW(i, cfg.widthMin);
-        const double b = evalAtW(i, cfg.widthMax);
-        cm.items[i].derivedWMin = std::min(a, b);
-        cm.items[i].derivedWMax = std::max(a, b);
-    }
-}
-
-void proveTextOverflowInSimplex(const ContainerModel& cm, const LayoutProveConfig& cfg,
-                                int depth, LayoutProveReport& rep) {
-    if (!cfg.checkTextOverflow) return;
-    const std::string cSel = buildVerifySelector(cm.root);
-    for (int i = 0; i < static_cast<int>(cm.items.size()); ++i) {
-        const auto& it = cm.items[i];
-        if (!it.hasWordMetrics) continue;
-        // Exact worst-case check over continuous [widthMin, widthMax] x [fontScaleMin, fontScaleMax]:
-        // Smallest available content width is derivedWMin - pbX; largest HarfBuzz word width is wordWAtFMax.
-        const double availContent = std::max(0.0, it.derivedWMin - it.pbX);
-        if (it.wordWAtFMax > availContent + 0.5) {
-            LayoutViolation v;
-            v.kind = "text-overflow";
-            v.selector = it.selector;
-            v.containerSelector = cSel;
-            v.element = it.el;
-            v.container = cm.root;
-            v.depth = depth;
-            v.itemIndex = i;
-            v.counterexampleWidth = cfg.widthMin;
-            v.counterexampleFontScale = cfg.fontScaleMax;
-            v.actual = it.wordWAtFMax;
-            v.required = availContent;
-            char buf[240];
-            std::snprintf(buf, sizeof(buf),
-                          "%s HarfBuzz word (%.1fpx at %.2fx) overflows content box (%.1fpx) at width=%.1fpx",
-                          it.selector.c_str(), it.wordWAtFMax, cfg.fontScaleMax, availContent, cfg.widthMin);
-            v.message = buf;
-            rep.violations.push_back(std::move(v));
-        }
-    }
-}
-
 void proveNestedContainers(const ContainerModel& cm, const LayoutProveConfig& cfg,
                            int depth, LayoutProveReport& rep) {
     for (const auto& it : cm.items) {
         if (!it.el) continue;
-        const double wMin = std::max(1.0, it.derivedWMin);
-        const double wMax = std::max(wMin, it.derivedWMax);
         if (isFlexOrGrid(it.el)) {
-            walkNestedContainers(it.el, wMin, wMax, cfg, depth + 1, rep);
-        } else {
-            // Check nested containers inside non-flex/grid item children
-            const auto& lb = it.el->layoutBox();
-            const double innerMin = std::max(1.0, wMin - lb.padding.left - lb.padding.right - lb.border.left - lb.border.right);
-            const double innerMax = std::max(innerMin, wMax - lb.padding.left - lb.padding.right - lb.border.left - lb.border.right);
-            for (dom::Node* ch : it.el->childNodes()) {
-                if (ch->nodeType() != dom::NodeType::Element) continue;
-                auto* cel = static_cast<dom::Element*>(ch);
-                const auto& cb = cel->layoutBox();
-                const double m = cb.margin.left + cb.margin.right;
-                walkNestedContainers(cel, std::max(1.0, innerMin - m), std::max(1.0, innerMax - m),
-                                     cfg, depth + 1, rep);
+            walkNestedContainers(it.el, it.derivedWMin, it.derivedWMax, cfg, depth + 1, rep);
+            continue;
+        }
+        if (!containsFlexOrGrid(it.el)) continue;
+        // The item lays its children out as a block in its content box.
+        const auto& lb = it.el->layoutBox();
+        const double inset = lb.padding.left + lb.padding.right + lb.border.left + lb.border.right;
+        const double innerMin = std::max(0.0, it.derivedWMin - inset);
+        const double innerMax = std::max(innerMin, it.derivedWMax - inset);
+        for (dom::Node* ch : it.el->childNodes()) {
+            if (ch->nodeType() != dom::NodeType::Element) continue;
+            auto* cel = static_cast<dom::Element*>(ch);
+            if (compStyle(cel, "display") == "none") continue;
+            if (!isFlexOrGrid(cel) && !containsFlexOrGrid(cel)) continue;
+            double lo = 0.0, hi = 0.0;
+            if (!isBlockLevelInFlow(cel) || !childWidthRange(cel, innerMin, innerMax, lo, hi)) {
+                rep.unsupported.push_back({buildVerifySelector(cel), "container",
+                                           "a nested flex/grid container whose width does not follow its parent's in a way the prover models"});
+                continue;
             }
+            walkNestedContainers(cel, lo, hi, cfg, depth + 1, rep);
         }
     }
-}
-
-std::vector<double> extractMediaBreakpoints(dom::Element* root, const LayoutProveConfig& cfg) {
-    std::set<double> pts;
-    for (double b : cfg.extraBreakpoints) {
-        if (b > cfg.widthMin + 1.0 && b < cfg.widthMax - 1.0) pts.insert(b);
-    }
-    if (cfg.checkMedia && root && root->document()) {
-        std::string css;
-        collectStyleSheets(root->document()->documentElement(), css);
-        if (!css.empty()) scanCssMediaBreakpoints(css, cfg.widthMin, cfg.widthMax, pts);
-    }
-    return std::vector<double>(pts.begin(), pts.end());
 }
 
 LayoutProveReport runProveLayoutFull(dom::Element* root, const LayoutProveConfig& cfg) {
-    const std::vector<double> bps = extractMediaBreakpoints(root, cfg);
-    if (bps.empty()) {
-        LayoutProveReport rep;
-        ContainerModel cm;
-        proveSingleContainer(root, cfg, 0, cm, rep);
-        if (cfg.recursive && !cm.items.empty()) {
-            proveNestedContainers(cm, cfg, 0, rep);
+    if (auto* eng = hostEngine(); eng && root) eng->flushLayoutForRead(root->document());
+    // Width media queries, as container widths: W = viewport - offset.
+    std::set<double> viewportBps;
+    bool queriesModelled = true;
+    if (cfg.checkMedia && root && root->document()) {
+        // Every sheet in the cascade (linked, manifest, constructed), and the <style> elements'
+        // text in case one has not reached it yet.
+        std::string css;
+        for (const std::string& s : root->document()->cascadeSheetSources()) {
+            css += s;
+            css.push_back('\n');
         }
-        rep.proven = rep.violations.empty();
+        collectStyleSheets(root->document()->documentElement(), css);
+        if (!css.empty()) queriesModelled = scanCssMediaBreakpoints(css, viewportBps);
+    }
+    auto noteQueries = [&](LayoutProveReport& rep) {
+        if (queriesModelled) return;
+        rep.unsupported.push_back({buildVerifySelector(root), "media",
+                                   "the page's CSS has container queries, or aspect-ratio / orientation media queries"});
+        rep.proven = false;
+    };
+    double offset = 0.0;
+    const bool follows = viewportOffset(root, offset);
+    std::vector<double> bps;
+    for (double b : cfg.extraBreakpoints) {
+        if (b > cfg.widthMin + 0.01 && b < cfg.widthMax - 0.01) bps.push_back(b);
+    }
+    bool mediaUnsupported = false;
+    for (double v : viewportBps) {
+        if (!follows) { mediaUnsupported = true; break; }
+        const double b = v - offset;
+        if (b > cfg.widthMin + 0.01 && b < cfg.widthMax - 0.01) bps.push_back(b);
+    }
+    std::sort(bps.begin(), bps.end());
+    bps.erase(std::unique(bps.begin(), bps.end()), bps.end());
+
+    if (bps.empty()) {
+        LayoutProveReport rep = proveOneRegime(root, cfg);
+        if (mediaUnsupported) {
+            rep.unsupported.push_back({buildVerifySelector(root), "media",
+                                       "the page has width media queries, and this container's width does not follow the viewport's"});
+            rep.proven = false;
+        }
+        noteQueries(rep);
         rep.regimes.push_back({cfg.widthMin, cfg.widthMax, rep.proven, static_cast<int>(rep.violations.size())});
         return rep;
     }
 
-    // Partition [widthMin, widthMax] across @media breakpoints and evaluate each regime!
     std::vector<std::pair<double, double>> intervals;
     double cur = cfg.widthMin;
     for (double b : bps) {
-        intervals.push_back({cur, std::max(cur, b - 0.5)});
+        intervals.push_back({cur, std::max(cur, b - 0.01)});
         cur = b;
     }
     intervals.push_back({cur, cfg.widthMax});
@@ -463,35 +394,37 @@ LayoutProveReport runProveLayoutFull(dom::Element* root, const LayoutProveConfig
     for (size_t ri = 0; ri < intervals.size(); ++ri) {
         const double lo = intervals[ri].first;
         const double hi = intervals[ri].second;
-        const float mid = static_cast<float>(0.5 * (lo + hi));
         if (doc && eng) {
-            doc->setMediaViewport(mid, origH);
+            doc->setMediaViewport(static_cast<float>(0.5 * (lo + hi) + offset), origH);
             eng->flushLayoutForRead(doc);
         }
         LayoutProveConfig rCfg = cfg;
         rCfg.widthMin = lo;
         rCfg.widthMax = hi;
         rCfg.checkMedia = false;
-        if (ri > 0) { rCfg.minApca = 0.0; rCfg.minWcag = 0.0; } // avoid duplicate contrast issues across regimes
 
-        LayoutProveReport sub;
-        ContainerModel cm;
-        proveSingleContainer(root, rCfg, 0, cm, sub);
-        if (cfg.recursive && !cm.items.empty()) {
-            proveNestedContainers(cm, rCfg, 0, sub);
-        }
+        LayoutProveReport sub = proveOneRegime(root, rCfg);
         if (combined.display.empty()) combined.display = sub.display;
         combined.checkedItems = std::max(combined.checkedItems, sub.checkedItems);
         combined.checkedContainers = std::max(combined.checkedContainers, sub.checkedContainers);
-        combined.regimes.push_back({lo, hi, sub.violations.empty(), static_cast<int>(sub.violations.size())});
-        for (auto& v : sub.violations) combined.violations.push_back(std::move(v));
+        combined.regimes.push_back({lo, hi, sub.proven, static_cast<int>(sub.violations.size())});
+        for (auto& v : sub.violations) {
+            // (Colours that no media query changes fail the same way in every regime: once is enough.)
+            const bool seen = v.kind == "contrast" &&
+                std::any_of(combined.violations.begin(), combined.violations.end(), [&](const LayoutViolation& o) {
+                    return o.kind == "contrast" && o.element == v.element && o.message == v.message;
+                });
+            if (!seen) combined.violations.push_back(std::move(v));
+        }
+        for (auto& u : sub.unsupported) combined.unsupported.push_back(std::move(u));
     }
 
     if (doc && eng) {
         doc->setMediaViewport(origW, origH);
         eng->flushLayoutForRead(doc);
     }
-    combined.proven = combined.violations.empty();
+    noteQueries(combined);
+    combined.proven = combined.violations.empty() && combined.unsupported.empty();
     return combined;
 }
 

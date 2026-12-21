@@ -277,33 +277,85 @@ bro.verify.run = function(opts) {};
 bro.verify.app = function(opts) {};
 
 /**
- * Formally prove CSS Flexbox / Grid layout invariants across continuous ranges
- * of viewport width `[minWidth, maxWidth]` and font scale `[minFontScale, maxFontScale]`
- * using `brass::verify::LraSimplex` (exact `i128` rational Dual Simplex), plus
- * recursive parent->child container tree propagation (`recursive`), HarfBuzz
- * word-width text overflow proofs across `fontScaleRange` (`checkTextOverflow`),
- * `flex-wrap: wrap` line-count proofs (`maxWrapLines`), automatic `<style>`
- * `@media (min-width / max-width)` breakpoint regime partitioning (`checkMedia`),
- * and `bro.themes` WCAG 2.1 & APCA contrast checks. Returns concrete
- * `(width, fontScale)` counterexample witnesses whenever any invariant fails.
+ * Decide layout properties of a flex or grid container for every border-box
+ * width W in `widthRange` and font scale F in `fontScaleRange`.
  *
- * @param {Element|string} containerOrSelector
- * @param {{minWidth?: number, maxWidth?: number, minFontScale?: number, maxFontScale?: number, minItemWidth?: number, recursive?: boolean, checkOverflow?: boolean, checkOverlap?: boolean, checkTextOverflow?: boolean, checkContrast?: boolean, checkMedia?: boolean, breakpoints?: number[], maxWrapLines?: number, minWcag?: number, minApca?: number}} [opts]
- * @returns {{proven: boolean, status: 'PROVEN'|'COUNTEREXAMPLE'|'UNSUPPORTED', solver: string, mode: 'flex'|'grid', checkedContainers: number, violations: Array<{kind: string, message: string, containerSelector?: string, elementIndex?: number, ceWidth?: number, ceFontScale?: number, margin?: number, regime?: [number, number]}>, contrastIssues: Array<{selector?: string, fgHex: string, bgHex: string, wcag: number, apca: number, suggestedHex?: string}>, regimes?: Array<{minWidth: number, maxWidth: number, proven: boolean, status: string, violations: Array<Object>}>, elapsedMs: number}}
+ * Each item's sizes are linear in (W, F), and they come from computed style
+ * and from htmlayout's min-/max-content widths. F scales text: an item whose
+ * content is text has its min-/max-content times F, while px sizes, padding,
+ * borders and margins stay as they are.
+ * CSS sizing over those sizes is evaluated exactly:
+ * - flex lines resolved per CSS Flexbox 9.7, with the automatic minimum
+ *   (`min-width: auto` is the item's min-content);
+ * - line breaking under `flex-wrap`;
+ * - px / fr / `repeat(n, ...)` grid tracks, with fr tracks no narrower
+ *   than their items' minimum contributions.
+ * Sizes may be px, %, auto, min-content or max-content.
+ *
+ * Checks:
+ * - container overflow (`checkOverflow`);
+ * - sibling overlap from negative margins (`checkOverlap`);
+ * - items narrower than `minItemWidth`;
+ * - an item narrower than its longest unbreakable HarfBuzz-shaped word
+ *   (`checkTextOverflow`);
+ * - more than `maxWrapLines` lines under `flex-wrap`;
+ * - WCAG 2.1 / APCA contrast (`minWcag`, `minApca`).
+ *
+ * How a check is decided:
+ * - A check is PROVEN by bounds that hold over the whole range, found at the
+ *   critical points of the piecewise-linear sizes.
+ * - It is also PROVEN by exact evaluation, where item widths do not fall as W
+ *   grows: no percentages, no flex-wrap, and no font-dependent sizes when F
+ *   varies.
+ * - Every counterexample is a point where the evaluated layout breaks the
+ *   property.
+ * - What the model does not cover is not proved; it is listed in
+ *   `unsupported` with a reason. Examples:
+ *   - calc() sizes, and percentage gaps, padding or margins;
+ *   - explicit grid placement, and auto-fill / auto-fit tracks;
+ *   - vertical writing modes;
+ *   - anonymous text items;
+ *   - an item mixing text with other boxes while F varies;
+ *   - container queries, and aspect-ratio / orientation media queries;
+ *   - more than 64 items, and nesting deeper than 8;
+ *   - a container whose current layout the model does not reproduce (it is
+ *     checked at the container's present width).
+ *
+ * Other options:
+ * - `recursive` (default true) proves nested containers over the widths
+ *   their parent can give them.
+ * - `checkMedia` (default true) splits the range where the width `@media`
+ *   queries in any of the document's sheets change. That needs the
+ *   container's width to follow the
+ *   viewport's (in-flow blocks with width auto up to the root); otherwise the
+ *   split is reported as unsupported.
+ * - `breakpoints` adds splits of its own.
+ *
+ * `status` is COUNTEREXAMPLE when any violation was found, otherwise
+ * UNSUPPORTED when any check was undecided, otherwise PROVEN.
+ *
+ * @param {Element} container
+ * @param {{widthRange?: [number, number], fontScaleRange?: [number, number], minWidth?: number, maxWidth?: number, minFontScale?: number, maxFontScale?: number, minItemWidth?: number, recursive?: boolean, checkOverflow?: boolean, checkOverlap?: boolean, checkTextOverflow?: boolean, checkMedia?: boolean, breakpoints?: number[], maxWrapLines?: number, minWcag?: number, minApca?: number}} [opts]
+ * @returns {{proven: boolean, status: 'PROVEN'|'COUNTEREXAMPLE'|'UNSUPPORTED', solver: 'css-piecewise-linear', unsupported: Array<{selector: string, check: string, reason: string}>, display: 'flex'|'grid', checkedItems: number, checkedContainers: number, widthRange: [number, number], fontScaleRange: [number, number], regimes: Array<{widthMin: number, widthMax: number, proven: boolean, violationCount: number}>, violations: Array<{kind: 'overflow'|'overlap'|'min-width'|'text-overflow'|'wrap-lines'|'contrast', selector: string, containerSelector?: string, depth: number, itemIndex: number, peerIndex?: number, counterexampleWidth?: number, counterexampleFontScale?: number, actual: number, required: number, message: string}>}}
  */
-bro.verify.proveLayout = function(containerOrSelector, opts) {};
+bro.verify.proveLayout = function(container, opts) {};
 
 /**
- * Counterexample-Guided Inductive Synthesis (CEGIS) layout & contrast repair:
- * iteratively runs `bro.verify.proveLayout`, synthesizes minimal inline CSS
- * patches (flex shrink/min-width/gap/wrap, grid `fr` track rebalancing,
- * `overflow-wrap: break-word` for HarfBuzz text-overflow violations, overlap
- * margin clearance, and Oklab hue-preserving contrast adjustments) across
- * nested container trees, applies them to the live DOM, and re-proves until
- * verified or `maxIterations` is reached.
+ * Repair what `bro.verify.proveLayout` finds by inline CSS edits, then prove
+ * again, until no violation is left or `maxIters` (default 6, at most 16)
+ * rounds have run.
  *
- * @param {Element|string} containerOrSelector
- * @param {{minWidth?: number, maxWidth?: number, minFontScale?: number, maxFontScale?: number, minItemWidth?: number, recursive?: boolean, checkOverflow?: boolean, checkOverlap?: boolean, checkTextOverflow?: boolean, checkContrast?: boolean, checkMedia?: boolean, breakpoints?: number[], maxWrapLines?: number, minWcag?: number, minApca?: number, maxIterations?: number}} [opts]
- * @returns {{repaired: boolean, proven: boolean, iterations: number, appliedPatches: Array<{target: string, property: string, value: string}>, proof: Object}}
+ * Edits it makes:
+ * - flex: flex-shrink, min-width, gap and flex-wrap;
+ * - grid: fr track rebalancing;
+ * - `overflow-wrap: break-word` for text overflow;
+ * - margin clearance for overlaps;
+ * - Oklab hue-preserving colour changes for contrast.
+ *
+ * Takes the same options as `proveLayout`, plus `maxIters`.
+ *
+ * @param {Element} container
+ * @param {{widthRange?: [number, number], fontScaleRange?: [number, number], minItemWidth?: number, recursive?: boolean, checkOverflow?: boolean, checkOverlap?: boolean, checkTextOverflow?: boolean, checkMedia?: boolean, breakpoints?: number[], maxWrapLines?: number, minWcag?: number, minApca?: number, maxIters?: number}} [opts]
+ * @returns {{ok: boolean, proven: boolean, iterations: number, initialViolations: number, remainingViolations: number, edits: Array<{selector: string, property: string, before: string, after: string}>, report: Object}}
  */
-bro.verify.repairLayout = function(containerOrSelector, opts) {};
+bro.verify.repairLayout = function(container, opts) {};

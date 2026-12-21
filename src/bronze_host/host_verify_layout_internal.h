@@ -1,28 +1,37 @@
 #pragma once
 
-// Internal declarations shared between host_verify_layout.cpp (LRA Simplex core & CEGIS repair)
-// and host_verify_layout_tree.cpp (HarfBuzz text bounds, flex-wrap, nested trees, @media regimes).
+// Internal declarations of bro.verify.proveLayout / repairLayout:
+//   host_verify_layout_model.cpp   the container model (sizes read from computed style and
+//                                  htmlayout's intrinsic widths) and CSS flex / grid sizing
+//                                  evaluated at one (width, font scale)
+//   host_verify_layout_checks.cpp  each check decided over the whole width x font-scale box
+//   host_verify_layout_tree.cpp    text metrics, nested containers, @media regimes
+//   host_verify_layout.cpp         contrast, repair, and the JS surface
 
 #include "bronze_host/host_verify.h"
 #include "dom/element.h"
 
 #include <brothemes/color.h>
 
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
 namespace bro::bronze_host::verify_layout_detail {
 
-constexpr int64_t kScale = 1024;
-inline int64_t toScaled(double v) { return static_cast<int64_t>(std::llround(v * static_cast<double>(kScale))); }
-inline double fromScaled(double v) { return v / static_cast<double>(kScale); }
+constexpr double kInf = std::numeric_limits<double>::infinity();
 
-struct GridTrackSpec {
-    bool isFr = false;
-    double value = 0.0;
-    double minContent = 0.0;
+// A linear function c + w*W + f*F of the container's border-box width W and the font scale F.
+struct Lin {
+    double c = 0.0, w = 0.0, f = 0.0;
+    double at(double W, double F) const { return c + w * W + f * F; }
 };
+inline Lin operator+(Lin a, Lin b) { return {a.c + b.c, a.w + b.w, a.f + b.f}; }
+inline Lin operator-(Lin a, Lin b) { return {a.c - b.c, a.w - b.w, a.f - b.f}; }
+inline Lin operator*(double k, Lin a) { return {k * a.c, k * a.w, k * a.f}; }
+inline Lin constLin(double v) { return {v, 0.0, 0.0}; }
 
 struct LayoutProveConfig {
     double widthMin = 320.0;
@@ -30,20 +39,19 @@ struct LayoutProveConfig {
     double fontScaleMin = 1.0;
     double fontScaleMax = 1.0;
     double minItemWidth = 0.0;
-    double minItemHeight = 0.0;
     double minApca = 0.0;
     double minWcag = 0.0;
     int maxWrapLines = 0;         // 0 = disabled
     bool checkOverflow = true;
     bool checkOverlap = true;
     bool checkTextOverflow = true;
-    bool recursive = true;        // prove nested parent->child flex/grid containers
+    bool recursive = true;        // prove nested flex/grid containers
     bool checkMedia = true;       // partition [widthMin, widthMax] across @media breakpoints
     std::vector<double> extraBreakpoints;
 };
 
 struct LayoutViolation {
-    std::string kind; // "overflow" | "min-width" | "min-height" | "overlap" | "contrast" | "text-overflow" | "wrap-lines"
+    std::string kind; // "overflow" | "min-width" | "overlap" | "contrast" | "text-overflow" | "wrap-lines"
     std::string selector;
     std::string containerSelector;
     dom::Element* element = nullptr;
@@ -58,37 +66,65 @@ struct LayoutViolation {
     std::string message;
 };
 
+// What the prover could not decide: a container or a check outside its model.
+struct LayoutUnsupported {
+    std::string selector;
+    std::string check;   // "container" or the check left undecided
+    std::string reason;
+};
+
 struct FlexItemModel {
     dom::Element* el = nullptr;
     std::string selector;
-    double basis = 0.0;
+    // Border-box sizes as functions of (W, F). Content widths scale with F when the item holds
+    // text; padding and border do not.
+    Lin base;                       // flex base size (a grid item: its preferred width when definite)
+    bool widthAuto = true;
+    Lin widthSpec;                  // the definite `width`, when not auto
+    bool minAuto = true;
+    Lin minSpec;                    // `min-width` when not auto
+    bool hasMax = false;
+    Lin maxSpec;                    // `max-width` when not none
+    Lin minContent, maxContent;     // htmlayout's intrinsic widths
+    bool scrollContainer = false;   // overflow other than visible: no content-based minimum
+    bool stretch = false;           // cross-axis stretch (column flex, grid)
     bool scalesWithFont = false;
     double grow = 0.0;
     double shrink = 1.0;
-    double minW = 0.0;
-    double maxW = 1e6;
     double pbX = 0.0;
     double mLeft = 0.0, mRight = 0.0, mTop = 0.0, mBottom = 0.0;
-    double height = 0.0;
-    // Real HarfBuzz longest unbreakable word width at fontScaleMin and fontScaleMax
+    // HarfBuzz longest unbreakable run at fontScaleMin and fontScaleMax (when the text can overflow)
     bool hasWordMetrics = false;
     double wordWAtFMin = 0.0;
     double wordWAtFMax = 0.0;
-    // Exact derived continuous width interval [derivedWMin, derivedWMax] from parent container
+    Lin word;                       // the same, linear in F
+    // Width bounds over the proved box, for nested containers
     double derivedWMin = 0.0;
     double derivedWMax = 0.0;
+    // For repair: the values at W = the current width, F = 1
+    double basis = 0.0;
+    double minW = 0.0;
+    double maxW = 1e6;
+};
+
+struct GridTrackSpec {
+    bool isFr = false;
+    double value = 0.0;   // px, or the fr factor
 };
 
 struct ContainerModel {
     dom::Element* root = nullptr;
-    std::string display; // "flex" | "grid"
+    std::string display;  // "flex" | "grid"
     bool isColumn = false;
     bool flexWrap = false;
-    double padL = 0.0, padR = 0.0, padT = 0.0, padB = 0.0;
-    double borderL = 0.0, borderR = 0.0;
+    double inset = 0.0;   // horizontal padding + border
+    double padL = 0.0, padR = 0.0, borderL = 0.0, borderR = 0.0;
     double colGap = 0.0, rowGap = 0.0;
-    std::vector<FlexItemModel> items;
+    bool hasPercent = false;  // some size depends on W other than through the available width
+    std::vector<FlexItemModel> items;   // in visual order (CSS `order`)
     std::vector<GridTrackSpec> colTracks;
+    std::string unsupported;  // why the container is outside the model ("" when inside it)
+    Lin avail() const { return {-inset, 1.0, 0.0}; }
 };
 
 struct MediaRegimeSummary {
@@ -104,6 +140,7 @@ struct LayoutProveReport {
     int checkedItems = 0;
     int checkedContainers = 0;
     std::vector<LayoutViolation> violations;
+    std::vector<LayoutUnsupported> unsupported;
     std::vector<MediaRegimeSummary> regimes;
 };
 
@@ -114,28 +151,47 @@ struct StyleEdit {
     std::string after;
 };
 
-// Shared style helpers (host_verify_layout.cpp)
+// ---- style helpers (host_verify_layout.cpp) ----------------------------------
 std::string compStyle(const dom::Element* el, const char* prop);
 double parsePx(const std::string& raw, double fallback = 0.0);
 bool hasDirectText(const dom::Element* el);
 bool isFlexOrGrid(const dom::Element* el);
-ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig& cfg);
-void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int depth,
-                          ContainerModel& outCm, LayoutProveReport& rep);
 void applyInlineEdit(dom::Element* el, const std::string& prop, const std::string& value,
                      std::vector<StyleEdit>& edits);
 std::string fmtPx(double v);
 
-// HarfBuzz text bounds, flex-wrap, nested tree propagation, and @media regimes (host_verify_layout_tree.cpp)
+// ---- the model at one point (host_verify_layout_model.cpp) -------------------
+ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig& cfg);
+double loAt(const FlexItemModel& it, bool mainAxis, double W, double F);
+double hiAt(const FlexItemModel& it, double W, double F);
+double clampSize(double x, double lo, double hi);   // CSS: the minimum wins over the maximum
+// Single-line flex: the smallest border-box width the item can be given (its frozen minimum).
+double flexFloorAt(const FlexItemModel& it, double W, double F);
+// Border-box widths of the items laid out at (W, F); lineCount for a wrapping container.
+std::vector<double> layoutWidthsAt(const ContainerModel& cm, double W, double F, int* lineCount = nullptr,
+                                   std::vector<int>* lineOf = nullptr);
+// Grid column widths at (W, F) and each column's content-based minimum (its base size).
+std::vector<double> gridTracksAt(const ContainerModel& cm, double W, double F,
+                                 std::vector<double>* baseOut = nullptr);
+double gridItemWidth(const FlexItemModel& it, double track, bool fixedTrack, double W, double F);
+// A grid item's minimum contribution to an fr track's base size.
+double gridContribution(const FlexItemModel& it, double W, double F);
+// The vertices of the arrangement, over the box, of the lines where two forms of one group are
+// equal: a function built by min and max from the forms of a group is linear on each cell, and
+// so is a sum of such functions over groups, so its extremes over the box are at these points.
+// Sets *truncated when there were too many to list.
+std::vector<std::pair<double, double>> criticalPoints(const std::vector<std::vector<Lin>>& groups,
+                                                      const LayoutProveConfig& cfg, bool* truncated);
+std::vector<Lin> itemForms(const ContainerModel& cm, const FlexItemModel& it);
+
+// ---- checks (host_verify_layout_checks.cpp) ----------------------------------
+void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int depth,
+                          ContainerModel& outCm, LayoutProveReport& rep);
+
+// ---- text, nesting, media (host_verify_layout_tree.cpp) ----------------------
 void measureElementWordBounds(dom::Element* el, const LayoutProveConfig& cfg, FlexItemModel& it);
-void proveFlexWrapContainer(const ContainerModel& cm, const LayoutProveConfig& cfg,
-                            int depth, LayoutProveReport& rep);
-void proveTextOverflowInSimplex(const ContainerModel& cm, const LayoutProveConfig& cfg,
-                                int depth, LayoutProveReport& rep);
-void computeItemWidthBounds(ContainerModel& cm, const LayoutProveConfig& cfg);
 void proveNestedContainers(const ContainerModel& cm, const LayoutProveConfig& cfg,
                            int depth, LayoutProveReport& rep);
-std::vector<double> extractMediaBreakpoints(dom::Element* root, const LayoutProveConfig& cfg);
 LayoutProveReport runProveLayoutFull(dom::Element* root, const LayoutProveConfig& cfg);
 
 }  // namespace bro::bronze_host::verify_layout_detail

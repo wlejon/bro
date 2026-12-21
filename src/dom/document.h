@@ -590,6 +590,10 @@ public:
     // filtered against the real viewport; calling again later (window resize)
     // re-evaluates every retained sheet against the new size.
     void setMediaViewport(float w, float h);
+    // The CSS text of every sheet in the cascade apart from the UA sheet
+    // (linked, <style>, constructed, shadow-scoped, the viewer's), disabled
+    // ones left out.
+    std::vector<std::string> cascadeSheetSources() const;
 
     // Color scheme ("light" or "dark") for @media (prefers-color-scheme)
     // evaluation. Same contract as setMediaViewport: call before parse();

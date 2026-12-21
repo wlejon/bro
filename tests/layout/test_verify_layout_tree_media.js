@@ -19,11 +19,14 @@ document.body.innerHTML = '';
     sidebar.textContent = 'Nav';
 
     // Nested flex toolbar inside the 2fr column: at page width=360px, 2fr gets ~232px,
-    // so 3 non-shrinking 110px buttons (330px) MUST overflow the nested child!
+    // so 3 non-shrinking 110px buttons (330px) MUST overflow the nested child. (min-width: 0
+    // lets the column go below the toolbar's content; with min-width: auto the track would
+    // grow to hold the buttons and the whole grid would overflow the page instead.)
     const toolbar = document.createElement('div');
     toolbar.id = 'nested-toolbar';
     toolbar.style.display = 'flex';
     toolbar.style.gap = '8px';
+    toolbar.style.minWidth = '0';
     for (let i = 0; i < 3; ++i) {
         const b = document.createElement('div');
         b.id = 'tb-btn-' + i;
@@ -55,6 +58,7 @@ document.body.innerHTML = '';
     const narrow = document.createElement('div');
     narrow.id = 'long-word-cell';
     narrow.style.flex = '0 0 90px';
+    narrow.style.minWidth = '0';  // else the flex item's automatic minimum widens it to the word
     narrow.style.fontSize = '16px';
     narrow.textContent = 'Supercalifragilisticexpialidocious';
     const peer = document.createElement('div');
@@ -120,10 +124,21 @@ document.body.innerHTML = '';
     }
     document.body.appendChild(mg);
 
+    // The test app's body is 1920px wide whatever the viewport, so the grid's width does not
+    // follow the media queries' viewport: the prover cannot tie the two, and says so. (It still
+    // gives counterexamples under the media queries that hold now: three columns at 320px.)
+    const pFixed = bro.verify.proveLayout(mg, { widthRange: [320, 1200], minItemWidth: 140, checkMedia: true });
+    assert(!pFixed.proven && pFixed.unsupported.some((u) => u.check === 'media'),
+        `a container that does not follow the viewport cannot be split by @media: ${JSON.stringify(pFixed)}`);
+
+    // With the body as wide as the viewport, the grid is too.
     // Without @media partitioning, 3 columns at 320px would violate minItemWidth=140px!
-    // With @media (min-width: 640px), [320, 639.5] uses 1 column (320px >= 140px) and
+    // With @media (min-width: 640px), [320, 639.99] uses 1 column (320px >= 140px) and
     // [640, 1200] uses 3 columns ((640-16)/3 = 208px >= 140px) -> BOTH regimes PROVEN!
+    const oldBodyWidth = document.body.style.width;
+    document.body.style.width = 'auto';
     const pMedia = bro.verify.proveLayout(mg, { widthRange: [320, 1200], minItemWidth: 140, checkMedia: true });
+    document.body.style.width = oldBodyWidth;
     assert(pMedia.regimes.length === 2, `expected 2 @media regimes, got ${JSON.stringify(pMedia.regimes)}`);
     assert(pMedia.proven === true, `@media responsive grid should be PROVEN across both regimes: ${JSON.stringify(pMedia)}`);
     console.log(`  [PASS] @media breakpoint partitioning: ${pMedia.regimes.length} regimes PROVEN (${pMedia.regimes.map((r) => `[${r.widthMin},${r.widthMax}]`).join(', ')})`);
