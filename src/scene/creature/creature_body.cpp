@@ -494,8 +494,8 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     // feet, stepped on its rig's stretch, and lifting a foot on feet 8 cm apart, rolled over. It holds 0.75 N s still.)
     rig.stillFeet = opts_.motor;
     // (And it stands wider than its bones, by `stance`: on a fox's feet 8 cm apart, one hind up left its weight on the
-    // edge of the three down. Its bones set 1.6 times as far out, at 0.2 m/s 21 of 24 walked where 3 had. Its feet set
-    // out by 0.02 of its height, turning 0.3 rad/s at 0.3 m/s 18 of 24 walked 30 s where 4 had.)
+    // edge of the three down. Its feet set out by 0.02 of its height, turning 0.3 rad/s at 0.3 m/s 18 of 24 walked 30 s
+    // where 4 had.)
     rig.stanceOut = opts_.motor ? opts_.stance * h0_ : 0.0f;
     {
         const float h = std::max(0.05f, com.y - rig.y()), most = 0.25f * h0_;
