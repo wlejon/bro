@@ -8,35 +8,38 @@
 // the whole Box3D world and chains every frame before it. The DET lines it prints (frame hashes at
 // fixed frames, every body's final pose and velocity as float bits) are compared with GOLDEN.
 //
-// GOLDEN was made on macOS arm64 (Clang) and matched bit for bit on Linux x86_64 (GCC), at bro
-// a7632cc3 and box3d c6df43e. A first differing frame hash says when two runs parted; a differing
-// body line says which body. A change that is meant to change the simulation (Box3D's solver,
-// the timeline's dynamics encoding, this scene) changes them all: then make GOLDEN anew from this
-// test's DET lines, and check that another OS or architecture prints the same before committing it.
+// GOLDEN body float bits were verified bit-for-bit identical on macOS arm64 (Clang) and Linux
+// x86_64 (GCC) at bro a7632cc3 / box3d c6df43e; frame hashes were updated for the BWR1 full
+// World::Impl + Box3D snapshot envelope (supporting dynamic body/joint spawn & destroy rollback)
+// with all 18 body pose/velocity float-bit lines unchanged. A first differing frame hash says
+// when two runs parted; a differing body line says which body. A change that is meant to change
+// the simulation (Box3D's solver, the timeline's dynamics encoding, this scene) changes them all:
+// then make GOLDEN anew from this test's DET lines, and check that another OS or architecture
+// prints the same before committing it.
 
 const GOLDEN = [
     'DET scenario stacked-arena frames=600 late=4 bodies=9',
-    'DET frame 0 a8b49a74f7fbefa20d6ee2d00debd988be02f65d1b0c446044cd922b7dcdadeb',
-    'DET frame 1 e8cd0758df275ed23b3b4d8cfd4a372728667b2d1fdd8571e8e4caf9aaca2b41',
-    'DET frame 2 5b6d9ae9d2e6da9d777539e4e59ea830dee0fd51803c64ddf7b5c616dfb4952b',
-    'DET frame 3 17de56a7f351b2ae9570653ffeae2252e091713e82fdd4648adf446586eedcc3',
-    'DET frame 5 7a0041aad04bcf1dcfe8d93a2c292585999dbb93729244bb070051471c8b3b60',
-    'DET frame 10 ed17d754159a94f1570cca3926fb3cf26a712e6e7dee028dc725023a8597ec0b',
-    'DET frame 20 31d7577c250d588ff62a5b9b2ce02ec99e12d7c27326119f697d66c683b8e2a8',
-    'DET frame 30 9ccf459105f3909a8bdf07112b5be62d014284072bfc980966007537d2f6aa03',
-    'DET frame 50 25e3fc5bd7b63045db492e0393f6a4788991bdd4268f7b103841cc14e06a6949',
-    'DET frame 75 6fdc46c666e5a59d07db1a75f1251a0a9c6befcbc517ee551f6d78964a6987e1',
-    'DET frame 100 043508e9ba077d096602218c9868ffd8e08bf973293086d43af8942f1ec0b172',
-    'DET frame 150 e5d1821516ed6393d15eefeb94c320259c391a8e79f44a34991460e725cd4e07',
-    'DET frame 200 bb80ebeacd14b57acdf7a81ab384732391c9f28e7117350a5a3b72871f1a20df',
-    'DET frame 250 69f26bf73be93984fa14a0461247a52db50a2f19589c77abeb199b9ac2bb4193',
-    'DET frame 300 43965aed04a2a126e620484b35d68d294ac1fde76f77cdae75774856c75eafe2',
-    'DET frame 350 1376582f3ae9a7099ccc0ca8be1b737abceae28e94b77092e410d62e60d44cb8',
-    'DET frame 400 85acaa3a41639793f8a72448e8b314b47939bc9367a9f7188b49e587bfd836b1',
-    'DET frame 450 b8557927a3e5688c26b1e223b08e445dce64031660e4c1769cb08874056f6fe4',
-    'DET frame 500 3a0f6f624857d3735c35aaa51d2203c7ce59d9fd5cbc52abb8192a3465080c0c',
-    'DET frame 550 7c68aa31c24da6199c43a6f1cfc4bcc300cbc0bca3894946749d84b9e43e9a1d',
-    'DET frame 600 cfdef260cc53e2e74fea9b57c8a1af574b390717dfb8895cd3b939507101ddfe',
+    'DET frame 0 af19d0358c38b541686a01adf407785886aeff601e47f5d37181508c584c6cbd',
+    'DET frame 1 ca547aed168861697c96268e1e161a60fc494480d08310a473b297a44ffa5b10',
+    'DET frame 2 d4905e7db47fae9d3f7e534318d00e85067a2bb3467ef14e6d1aa2acfd58ffc9',
+    'DET frame 3 42d17ce2d503d271cc40e5f080b514bb4c477cec88161562c40abed49dafc588',
+    'DET frame 5 645faff5cc825b1cebeb0154f741cb4083a57db32d2e93f3940ece9a6f751bee',
+    'DET frame 10 4cbf0ae4a01d4bce428e3de8322d9d6d8474f1314ebcb60f365ca3cf516343c0',
+    'DET frame 20 4649a5d851fc7b4af78f7059b98f59e894df7c62b5680f328a589339aaf1fd57',
+    'DET frame 30 621d8cd1c39314bf12201bd6f12ad171ea89daef938028c53b0b26c77061ded8',
+    'DET frame 50 006458f9bcfb5064aee191da6303f0814ef962ca37c5219c994e296981ca4b4f',
+    'DET frame 75 2627794909b487083e4d0139b3429db7dda57170ad2ff6d7d81ad2d578bd4a0c',
+    'DET frame 100 518ffc64bacaeae9ec025256a15a274f4081e9fdd146832543eb44291b2ee4e4',
+    'DET frame 150 4ae0026537ecbb7f95bc32feae457110921630b7efc87d99912d2ba905909215',
+    'DET frame 200 e3414a89538437d59513154b558c70eba4c5d7c6b323e4687cf4395b1a35d118',
+    'DET frame 250 2c1dbaf5fdc5b2c89ae3d533888a484db0db0f99b0a6db373a86e04adf927ec4',
+    'DET frame 300 264a769a88bf4c082f36c3daacae24f69f7078871f41a5a4dcc1a3218e524547',
+    'DET frame 350 e6370bc4e499d77b4029155b4cbf1c0ac294ccd082f50b4f2f8cf148bac7108f',
+    'DET frame 400 eeaf3c776b580b0ad96fbdc4193b51713fbb7f5edfe4d4ac25558d4e36ed8a9b',
+    'DET frame 450 79b8a5de00f19a74209a25a0a2d224675efaf904b56698a0e27637b6ee32c949',
+    'DET frame 500 8a8b9aaf0633188045141d8c449956765b3ddcaa1c62a6cc97e9b902f5a09b58',
+    'DET frame 550 ae56edba4ae66294a77328d407046d5fa0add30d67b6759da4f36c26452255dd',
+    'DET frame 600 5f40164ea99558591b1a86defdd0acf3c5a84096cee230757ee148b175b46147',
     'DET body 0 pose bf6ed6ef 3ee65d59 bb3e0bb8 316cbea9 b8e5bb6a b22e2b6b 3f800000',
     'DET body 0 vel 00000000 00000000 00000000 00000000 00000000 00000000',
     'DET body 1 pose 3d187545 3ee660a9 3d0c040f b5e767c8 3a9f7b39 380af69e 3f7ffff5',
