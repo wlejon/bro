@@ -23,6 +23,39 @@ function makeScene() {
     return sc;
 }
 
+function relErr(a, b) {
+    return Math.abs(a - b) / Math.max(1e-4, Math.abs(a), Math.abs(b));
+}
+
+function checkFdParam(label, tape, paramTensor, evalLossFn, indices, h, maxRel) {
+    tape.begin();
+    evalLossFn(tape);
+    tape.backward();
+    const grad = tape.gradOf(paramTensor).download();
+    const base = new Float32Array(paramTensor.download());
+    let worstRel = 0;
+    for (const idx of indices) {
+        const up = new Float32Array(base); up[idx] += h;
+        paramTensor.upload(up);
+        tape.begin();
+        const lp = evalLossFn(tape);
+        const dn = new Float32Array(base); dn[idx] -= h;
+        paramTensor.upload(dn);
+        tape.begin();
+        const lm = evalLossFn(tape);
+        paramTensor.upload(base);
+        const fd = (lp - lm) / (2 * h);
+        const ana = grad[idx];
+        assert(Math.abs(fd) > 1e-4 || Math.abs(ana) > 1e-4,
+            `${label}[${idx}]: gradient unexpectedly zero (ana=${ana}, fd=${fd})`);
+        const r = relErr(ana, fd);
+        if (r > worstRel) worstRel = r;
+        assert(r < maxRel,
+            `${label}[${idx}] FD mismatch: analytical=${ana.toFixed(6)} vs fd=${fd.toFixed(6)} (rel=${(r * 100).toFixed(2)}%)`);
+    }
+    return worstRel;
+}
+
 // ---------------------------------------------------------------------------
 // 1. Live PBR `albedoMap` inverse texture painting on a live `MeshNode`
 // ---------------------------------------------------------------------------
@@ -68,6 +101,9 @@ function makeScene() {
 
     const opt = T.createTape();
     const { albedoMap } = opt.bindSceneNode(quad, ['albedoMap']);
+    // Central-difference gradient check on albedoMap texels
+    const albedoFdRel = checkFdParam('albedoMap', opt, albedoMap,
+        (tp) => tp.mseLoss(tp.renderScene(s1, rOpts), gtImg), [0, 1, 15, 30], 2e-3, 0.03);
     const fit = opt.fitGrad((tp) => tp.mseLoss(tp.renderScene(s1, rOpts), gtImg), { steps: 90, lr: 0.08 });
     assert(fit.initialLoss > 1e-3 && fit.finalLoss < fit.initialLoss * 0.05,
         `albedoMap inverse paint failed: ${fit.initialLoss.toFixed(5)} -> ${fit.finalLoss.toFixed(5)}`);
@@ -121,6 +157,9 @@ function makeScene() {
     sm.setSkinningMatrices(idPal);
     const opt = T.createTape();
     const { skinPalette } = opt.bindSceneNode(sm, ['skinPalette']);
+    // Central-difference gradient check on bone-1 translation X & scale X entries
+    const skinFdRel = checkFdParam('skinPalette', opt, skinPalette,
+        (tp) => tp.mseLoss(tp.renderScene(s2, rOpts), gtImg), [16 + 0, 16 + 12], 3e-3, 0.05);
     const fit = opt.fitGrad((tp) => tp.mseLoss(tp.renderScene(s2, rOpts), gtImg), { steps: 60, lr: 0.04 });
     const palOut = skinPalette.download();
     // Deformed X coordinate of bone-1 vertex at bind (0.5, 0, 0) must match target 0.5 + 0.35 = 0.85
@@ -160,14 +199,64 @@ function makeScene() {
     const tp = T.createTape();
     const { splats } = tp.bindSceneNode(sn, ['splats']);
     const { albedo } = tp.bindSceneNode(bgQuad, ['albedo']);
-    tp.begin();
-    const img = tp.renderScene(s3, { width: 24, height: 24, zRef: 4.5 });
-    tp.sumLoss(img);
-    tp.backward();
-    const gS = tp.gradOf(splats).download();
-    const gA = tp.gradOf(albedo).download();
-    assert(Math.hypot(gS[12], gS[13], gS[14]) > 1.0 && Math.hypot(gA[0], gA[1], gA[2]) > 1.0,
-        `Hybrid Mesh+Splat compositing must backprop non-zero gradients (|gS|=${Math.hypot(gS[12],gS[13],gS[14]).toFixed(2)}, |gA|=${Math.hypot(gA[0],gA[1],gA[2]).toFixed(2)})`);
+    // Spatially asymmetric target image so splat x/y position gradients are non-zero (not translation-invariant)
+    const asymArr = new Float32Array(24 * 24 * 4);
+    for (let y = 0; y < 24; ++y) {
+        for (let x = 0; x < 24; ++x) {
+            const p = (y * 24 + x) * 4;
+            asymArr[p + 0] = x / 23;
+            asymArr[p + 1] = y / 23;
+            asymArr[p + 2] = 0.25;
+            asymArr[p + 3] = 1.0;
+        }
+    }
+    const asymTgt = toDev(asymArr, 24 * 24, 4);
+    // Central-difference gradient check on hybrid Mesh+Splat compositing (splat pos, opacity, color & bg albedo)
+    const splatFdRel = checkFdParam('hybridSplat', tp, splats,
+        (t) => t.mseLoss(t.renderScene(s3, { width: 24, height: 24, zRef: 4.5 }), asymTgt), [0, 3, 12, 13], 2e-3, 0.05);
+    const bgFdRel = checkFdParam('hybridBgAlbedo', tp, albedo,
+        (t) => t.mseLoss(t.renderScene(s3, { width: 24, height: 24, zRef: 4.5 }), asymTgt), [0, 1, 2], 2e-3, 0.03);
+    assert(splatFdRel < 0.05 && bgFdRel < 0.03, `hybrid FD err too large: splat=${splatFdRel}, bg=${bgFdRel}`);
+}
+
+// ---------------------------------------------------------------------------
+// 3b. Hierarchical parent-child transform chain FD gradient verification
+// ---------------------------------------------------------------------------
+{
+    const sH = makeScene();
+    sH.setCamera({ eye: [0, 0, 3.0], target: [0, 0, 0], up: [0, 1, 0], fov: 50 });
+    sH.createLight({ name: 'kh', type: 'directional', direction: [0, 0, -1], intensity: 1.3 });
+    const parent = sH.createNode({ name: 'parent', position: [0.1, -0.05, 0] });
+    const child = sH.createMesh({
+        name: 'childQuad',
+        position: [-0.2, 0.1, 0],
+        positions: new Float32Array([-0.35, -0.35, 0,  0.35, -0.35, 0,  0.35, 0.35, 0,  -0.35, 0.35, 0]),
+        normals:   new Float32Array([0, 0, 1,  0, 0, 1,  0, 0, 1,  0, 0, 1]),
+        indices:   new Uint32Array([0, 1, 2,  0, 2, 3]),
+        color:     [0.85, 0.35, 0.25, 1],
+    });
+    parent.addChild(child);
+    const rOpts = { width: 24, height: 24, sigma: 8e-3, gamma: 5e-2 };
+    const tgtArr = new Float32Array(24 * 24 * 4);
+    for (let y = 0; y < 24; ++y) {
+        for (let x = 0; x < 24; ++x) {
+            const p = (y * 24 + x) * 4;
+            tgtArr[p + 0] = x / 23;
+            tgtArr[p + 1] = y / 23;
+            tgtArr[p + 2] = 0.2;
+            tgtArr[p + 3] = 1.0;
+        }
+    }
+    const tgtImg = toDev(tgtArr, 24 * 24, 4);
+
+    const tp = T.createTape();
+    const { position: parentPos } = tp.bindSceneNode(parent, ['position']);
+    const { position: childPos } = tp.bindSceneNode(child, ['position']);
+    const pRel = checkFdParam('hierarchyParentPos', tp, parentPos,
+        (t) => t.mseLoss(t.renderScene(sH, rOpts), tgtImg), [0, 1], 3e-3, 0.05);
+    const cRel = checkFdParam('hierarchyChildPos', tp, childPos,
+        (t) => t.mseLoss(t.renderScene(sH, rOpts), tgtImg), [0, 1], 3e-3, 0.05);
+    assert(pRel < 0.05 && cRel < 0.05, `hierarchy FD err: parent=${pRel}, child=${cRel}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -209,9 +298,13 @@ function makeScene() {
         `fitSplats multi-view reconstruction failed: ${fit.initialLoss.toFixed(5)} -> ${fit.finalLoss.toFixed(5)}`);
     assert(fit.pruned >= 1 && (fit.cloned + fit.split) >= 1,
         `expected adaptive prune & densify: pruned=${fit.pruned}, cloned=${fit.cloned}, split=${fit.split}`);
+    assert(fit.gpuResident === (dev !== 'cpu'),
+        `expected fit.gpuResident=${dev !== 'cpu'}, got ${fit.gpuResident}`);
+    assert(fit.hostSyncs <= 4,
+        `expected GPU-resident fitSplats to sync only on densify steps (<=4), got ${fit.hostSyncs}`);
     console.log(
-        `PASS test_diff_scene_realism (${dev}): albedoMap+skinPalette+hybridSplat=ok, ` +
-        `fitSplats loss ${fit.initialLoss.toFixed(5)}->${fit.finalLoss.toFixed(5)} ` +
+        `PASS test_diff_scene_realism (${dev}): albedoMap+skinPalette+hybridSplat+hierarchy FD verified, ` +
+        `fitSplats gpuResident=${fit.gpuResident} hostSyncs=${fit.hostSyncs} loss ${fit.initialLoss.toFixed(5)}->${fit.finalLoss.toFixed(5)} ` +
         `(count ${fit.initialCount}->${fit.finalCount}, split=${fit.split}, cloned=${fit.cloned}, pruned=${fit.pruned})`
     );
 }

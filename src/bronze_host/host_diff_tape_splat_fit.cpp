@@ -1,10 +1,12 @@
 // Multi-View 3D Gaussian Splat Reconstruction with Adaptive Densification & Pruning
 // (`tape.fitSplats(views, initSplats, opts)`):
-//   - GPU-accelerated EWA splat forward + backward (`executeGpuSplatRender`)
-//   - Per-attribute Adam learning rates (position, opacity, scale, rotation, color)
-//   - Adaptive clone (small high-grad), split (large high-grad along principal axis),
-//     and prune (low opacity) with moment-preserving state compaction
-//   - Optional direct live push into a `GaussianSplatNode` (`opts.node`)
+//   - GPU-resident splat tensor, Adam moments (m, v), gradient accumulator, and
+//     MSE loss/VJP across all optimization steps
+//   - Compiled `.bk` `splat_adam_step` kernel performs per-attribute-LR Adam,
+//     positional gradient-norm accumulation, domain clamping, and quaternion
+//     renormalization in a single device dispatch
+//   - Host round-trips happen only on `densifyInterval` steps (clone/split/prune
+//     compaction) and optional final push into a live `GaussianSplatNode`
 
 #include "bronze_host/host_diff_tape_scene_ext.h"
 
@@ -13,6 +15,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -20,18 +24,120 @@ namespace bro::bronze_host::diff_tape_detail {
 
 namespace {
 
+constexpr const char* kSplatAdamKernelSrc = R"(
+@kernel @grid(1)
+pub fn splat_adam_step(
+    g: grid<1>,
+    splats: rw_store<f32, 1>,
+    m_buf: rw_store<f32, 1>,
+    v_buf: rw_store<f32, 1>,
+    grad: read_store<f32, 1>,
+    grad_accum: rw_store<f32, 1>,
+    col_lrs: read_store<f32, 1>,
+    n_splats: i32,
+    inv_views: f32,
+    beta1: f32,
+    beta2: f32,
+    inv_bc1: f32,
+    inv_bc2: f32,
+    eps: f32
+) {
+    let i: i32 = g.x();
+    if (i >= n_splats) { return; }
+    let sb: i32 = i * 16;
+
+    var gx: f32 = grad[sb + 0] * inv_views;
+    var gy: f32 = grad[sb + 1] * inv_views;
+    var gz: f32 = grad[sb + 2] * inv_views;
+    if (gx != gx || abs(gx) >= 1.0e20) { gx = 0.0; }
+    if (gy != gy || abs(gy) >= 1.0e20) { gy = 0.0; }
+    if (gz != gz || abs(gz) >= 1.0e20) { gz = 0.0; }
+    grad_accum[i] = grad_accum[i] + sqrt(gx * gx + gy * gy + gz * gz);
+
+    let one_m_b1: f32 = 1.0 - beta1;
+    let one_m_b2: f32 = 1.0 - beta2;
+    for (var c: i32 = 0; c < 16; c += 1) {
+        let lr: f32 = col_lrs[c];
+        if (lr > 0.0) {
+            let idx: i32 = sb + c;
+            var gv: f32 = grad[idx] * inv_views;
+            if (gv != gv || abs(gv) >= 1.0e20) { gv = 0.0; }
+            let m_new: f32 = beta1 * m_buf[idx] + one_m_b1 * gv;
+            let v_new: f32 = beta2 * v_buf[idx] + one_m_b2 * gv * gv;
+            m_buf[idx] = m_new;
+            v_buf[idx] = v_new;
+            let m_hat: f32 = m_new * inv_bc1;
+            let v_hat: f32 = v_new * inv_bc2;
+            splats[idx] = splats[idx] - lr * m_hat / (sqrt(v_hat) + eps);
+        }
+    }
+
+    splats[sb + 3] = min(max(splats[sb + 3], 0.005), 1.0);
+    splats[sb + 4] = min(max(splats[sb + 4], 1.0e-3), 2.0);
+    splats[sb + 5] = min(max(splats[sb + 5], 1.0e-3), 2.0);
+    splats[sb + 6] = min(max(splats[sb + 6], 1.0e-3), 2.0);
+
+    let qx: f32 = splats[sb + 8];
+    let qy: f32 = splats[sb + 9];
+    let qz: f32 = splats[sb + 10];
+    let qw: f32 = splats[sb + 11];
+    let qn: f32 = sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+    if (qn > 1.0e-8) {
+        let inv_q: f32 = 1.0 / qn;
+        splats[sb + 8] = qx * inv_q;
+        splats[sb + 9] = qy * inv_q;
+        splats[sb + 10] = qz * inv_q;
+        splats[sb + 11] = qw * inv_q;
+    } else {
+        splats[sb + 8] = 0.0;
+        splats[sb + 9] = 0.0;
+        splats[sb + 10] = 0.0;
+        splats[sb + 11] = 1.0;
+    }
+
+    splats[sb + 12] = min(max(splats[sb + 12], 0.0), 1.0);
+    splats[sb + 13] = min(max(splats[sb + 13], 0.0), 1.0);
+    splats[sb + 14] = min(max(splats[sb + 14], 0.0), 1.0);
+}
+)";
+
+std::shared_ptr<const brokernel::CompileResult> getSplatAdamKernel(std::string* err) {
+    static std::mutex s_mu;
+    static std::shared_ptr<const brokernel::CompileResult> s_cached;
+    std::lock_guard<std::mutex> lock(s_mu);
+    if (s_cached) return s_cached;
+
+    brokernel::Compiler compiler;
+    brokernel::CompileOptions copts;
+    copts.compile_cpu = true;
+    copts.compile_all_functions = true;
+    auto res = std::make_shared<brokernel::CompileResult>(
+        compiler.compile_source(kSplatAdamKernelSrc, "diff_tape_splat_adam.bk", copts));
+    if (!res->ok) {
+        if (err) {
+            const std::string fmt = res->diagnostics.format_all();
+            *err = fmt.empty() ? "failed to compile splat_adam_step kernel" : fmt;
+        }
+        return nullptr;
+    }
+    s_cached = res;
+    return s_cached;
+}
+
+const brokernel::CompiledKernel* findSplatAdamKernel(const brokernel::CompileResult& res) {
+    for (const auto& k : res.kernels) {
+        if (k.name == "splat_adam_step") return &k;
+    }
+    return nullptr;
+}
+
 struct SplatView {
     std::array<float, 24> cam{};
     int width = 0;
     int height = 0;
     brotensor::Tensor target;
+    brotensor::Tensor dOutScratch;
 };
-
-void normalizeQuat(float q[4]) {
-    const float n = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-    if (n > 1e-8f) { q[0] /= n; q[1] /= n; q[2] /= n; q[3] /= n; }
-    else { q[0] = 0.0f; q[1] = 0.0f; q[2] = 0.0f; q[3] = 1.0f; }
-}
 
 // Rotate local axis (ax, ay, az) by unit quaternion (qx, qy, qz, qw)
 void rotateByQuat(const float q[4], const float v[3], float out[3]) {
@@ -53,7 +159,7 @@ Value js_tapeFitSplats(Value self, std::span<const Value> args) {
 
     const brotensor::Device dev = brotensor::default_device();
 
-    // 1. Parse multi-view targets
+    // 1. Parse multi-view targets (kept device-resident)
     ev::Persistent viewsArr(args[0]);
     const uint32_t numViews = static_cast<uint32_t>(ev::toDouble(ev::getProperty(viewsArr.get(), "length")));
     if (numViews == 0) return ev::throwRangeError("DiffTape.fitSplats: views array must be non-empty");
@@ -83,6 +189,8 @@ Value js_tapeFitSplats(Value self, std::span<const Value> args) {
                 return ev::throwRangeError("DiffTape.fitSplats: view target size mismatch");
             }
             sv.target = (t->device == dev && t->dtype == brotensor::Dtype::FP32) ? t->clone() : t->to(dev);
+            sv.target.rows = w * h;
+            sv.target.cols = 4;
         } else if (auto ta = ev::typedArrayInfo(tgtV); ta && ta.elementKind == ev::elements::Float32) {
             if (ta.elementCount != static_cast<size_t>(w * h * 4)) {
                 return ev::throwRangeError("DiffTape.fitSplats: Float32Array target length mismatch");
@@ -91,25 +199,29 @@ Value js_tapeFitSplats(Value self, std::span<const Value> args) {
         } else {
             return ev::throwTypeError("DiffTape.fitSplats: view.target must be GpuTensor or Float32Array");
         }
+        sv.dOutScratch = brotensor::Tensor::empty_on(dev, w * h, 4, brotensor::Dtype::FP32);
         views.push_back(std::move(sv));
     }
 
-    // 2. Read initial splats (N, 16) from GpuTensor or GaussianSplatNode
-    std::vector<float> splatHost;
+    // 2. Initialize device-resident splats tensor (N, 16) from GpuTensor or GaussianSplatNode
+    brotensor::Tensor initSplatsT;
     scene::GaussianSplatNode* liveNode = nullptr;
     if (auto* t = brotensor::api::getTensorFromHandle(args[1])) {
         if (t->dtype != brotensor::Dtype::FP32 || t->cols != 16 || t->rows <= 0) {
             return ev::throwRangeError("DiffTape.fitSplats: initSplats must be (N, 16) FP32");
         }
-        splatHost.resize(static_cast<size_t>(t->rows) * 16);
-        t->copy_to_host_raw(splatHost.data(), splatHost.size() * sizeof(float));
+        initSplatsT = (t->device == dev) ? t->clone() : t->to(dev);
     } else if (auto* sn = unwrapSceneNode(args[1]); sn && sn->type() == scene::SceneNode::Type::GaussianSplat) {
         liveNode = static_cast<scene::GaussianSplatNode*>(sn);
+        std::vector<float> splatHost;
         readSplatRowsFromNode(liveNode, splatHost);
+        const int n0 = static_cast<int>(splatHost.size() / 16);
+        if (n0 <= 0) return ev::throwRangeError("DiffTape.fitSplats: empty initial splats");
+        initSplatsT = brotensor::Tensor::from_host_on(dev, splatHost.data(), n0, 16);
     } else {
         return ev::throwTypeError("DiffTape.fitSplats: arg 1 must be (N, 16) GpuTensor or GaussianSplatNode");
     }
-    int nSplats = static_cast<int>(splatHost.size() / 16);
+    int nSplats = initSplatsT.rows;
     if (nSplats <= 0) return ev::throwRangeError("DiffTape.fitSplats: empty initial splats");
 
     // 3. Parse options
@@ -150,121 +262,133 @@ Value js_tapeFitSplats(Value self, std::span<const Value> args) {
     if (rotLr < 0.0f) rotLr = baseLr * 0.4f;
     if (colLr < 0.0f) colLr = baseLr * 1.2f;
 
-    float colLrs[16] = {
+    std::string kErr;
+    auto adamMod = getSplatAdamKernel(&kErr);
+    const brokernel::CompiledKernel* adamKernel = adamMod ? findSplatAdamKernel(*adamMod) : nullptr;
+    if (!adamKernel) {
+        return ev::throwError("DiffTape.fitSplats: " + (kErr.empty() ? "missing splat_adam_step kernel" : kErr));
+    }
+
+    const float colLrs[16] = {
         posLr, posLr, posLr, opLr,
         scaleLr, scaleLr, scaleLr, 0.0f,
         rotLr, rotLr, rotLr, rotLr,
         colLr, colLr, colLr, 0.0f,
     };
+    brotensor::Tensor colLrsT = brotensor::Tensor::from_host_on(dev, colLrs, 16, 1);
 
     const int initialCount = nSplats;
     int totalCloned = 0, totalSplit = 0, totalPruned = 0;
+    int hostSyncs = 0;
 
-    std::vector<float> mBuf(static_cast<size_t>(nSplats) * 16, 0.0f);
-    std::vector<float> vBuf(static_cast<size_t>(nSplats) * 16, 0.0f);
-    std::vector<float> gradAccum(static_cast<size_t>(nSplats), 0.0f);
+    ev::Persistent splatsJs(brotensor::api::createGpuTensorValue(std::move(initSplatsT)));
+    brotensor::Tensor* splatsPtr = brotensor::api::getTensorFromHandle(splatsJs.get());
+    brotensor::Tensor mT = brotensor::Tensor::zeros_on(dev, nSplats, 16, brotensor::Dtype::FP32);
+    brotensor::Tensor vT = brotensor::Tensor::zeros_on(dev, nSplats, 16, brotensor::Dtype::FP32);
+    brotensor::Tensor totalGradT = brotensor::Tensor::zeros_on(dev, nSplats, 16, brotensor::Dtype::FP32);
+    brotensor::Tensor gradAccumT = brotensor::Tensor::zeros_on(dev, nSplats, 1, brotensor::Dtype::FP32);
     int gradAccumSteps = 0;
 
     double initialLoss = -1.0;
     double finalLoss = 0.0;
     const float beta1 = 0.9f, beta2 = 0.999f, eps = 1e-8f;
+    const float invV = 1.0f / static_cast<float>(views.size());
     int adamStepCount = 0;
 
     for (int step = 1; step <= steps; ++step) {
-        std::vector<float> totalGrad(static_cast<size_t>(nSplats) * 16, 0.0f);
+        totalGradT.zero();
         double stepLoss = 0.0;
 
         for (size_t vi = 0; vi < views.size(); ++vi) {
             DiffTapeState sub;
             sub.recording = true;
+            const int pSlot = sub.ensureSlot(splatsJs.get(), splatsPtr, true);
 
-            brotensor::Tensor curT = brotensor::Tensor::from_host_on(dev, splatHost.data(), nSplats, 16);
-            ev::Persistent pJs(brotensor::api::createGpuTensorValue(std::move(curT)));
-            brotensor::Tensor* pPtr = brotensor::api::getTensorFromHandle(pJs.get());
-            const int pSlot = sub.ensureSlot(pJs.get(), pPtr, true);
-
-            ev::Persistent outJs(executeGpuSplatRender(sub, pJs.get(), pPtr, views[vi].cam, views[vi].width, views[vi].height));
+            ev::Persistent outJs(executeGpuSplatRender(
+                sub, splatsJs.get(), splatsPtr, views[vi].cam, views[vi].width, views[vi].height));
             brotensor::Tensor* outPtr = brotensor::api::getTensorFromHandle(outJs.get());
             if (!outPtr) return ev::undefined();
 
-            // Photometric MSE loss on GPU (host-accumulated scalar + exact dOut)
-            const int nElem = views[vi].width * views[vi].height * 4;
-            std::vector<float> predH(static_cast<size_t>(nElem));
-            std::vector<float> tgtH(static_cast<size_t>(nElem));
-            outPtr->copy_to_host_raw(predH.data(), predH.size() * sizeof(float));
-            views[vi].target.copy_to_host_raw(tgtH.data(), tgtH.size() * sizeof(float));
-
-            double vLoss = 0.0;
-            std::vector<float> dOutH(static_cast<size_t>(nElem));
-            const float invN = 2.0f / static_cast<float>(nElem);
-            for (int k = 0; k < nElem; ++k) {
-                const float diff = predH[k] - tgtH[k];
-                vLoss += static_cast<double>(diff) * static_cast<double>(diff);
-                dOutH[k] = diff * invN;
-            }
-            vLoss /= static_cast<double>(nElem);
-            stepLoss += vLoss;
+            // Photometric MSE forward + backward directly on device
+            stepLoss += static_cast<double>(brotensor::mse_vec_forward(*outPtr, views[vi].target));
+            brotensor::mse_vec_backward(*outPtr, views[vi].target, views[vi].dOutScratch);
 
             const int outSlot = sub.ensureSlot(outJs.get(), outPtr, true);
-            sub.slots[outSlot].grad = brotensor::Tensor::from_host_on(dev, dOutH.data(), views[vi].width * views[vi].height, 4);
+            std::swap(sub.slots[outSlot].grad, views[vi].dOutScratch);
             sub.slots[outSlot].hasGrad = true;
 
             std::string bErr;
-            if (!backwardSplatRenderOp(sub, sub.ops.back(), &bErr)) {
+            const bool okBwd = backwardSplatRenderOp(sub, sub.ops.back(), &bErr);
+            std::swap(sub.slots[outSlot].grad, views[vi].dOutScratch);
+            if (!okBwd) {
                 return ev::throwError("DiffTape.fitSplats: backward failed: " + bErr);
             }
             if (sub.slots[pSlot].hasGrad) {
-                std::vector<float> gH = sub.slots[pSlot].grad.to_host_vector();
-                for (size_t k = 0; k < totalGrad.size() && k < gH.size(); ++k) {
-                    if (std::isfinite(gH[k])) totalGrad[k] += gH[k];
-                }
+                brotensor::add_inplace(totalGradT, sub.slots[pSlot].grad);
             }
         }
 
-        stepLoss /= static_cast<double>(views.size());
-        const float invV = 1.0f / static_cast<float>(views.size());
-        for (float& g : totalGrad) g *= invV;
-
+        stepLoss *= static_cast<double>(invV);
         if (initialLoss < 0.0) initialLoss = stepLoss;
         finalLoss = stepLoss;
 
-        // Track per-splat positional gradient magnitude for adaptive densification
-        for (int i = 0; i < nSplats; ++i) {
-            const float gx = totalGrad[i * 16 + 0];
-            const float gy = totalGrad[i * 16 + 1];
-            const float gz = totalGrad[i * 16 + 2];
-            gradAccum[i] += std::sqrt(gx * gx + gy * gy + gz * gz);
-        }
+        // Single GPU dispatch: grad norm accum + per-column Adam + clamp + quat normalize
         ++gradAccumSteps;
-
-        // Adam step with per-attribute LR and projection onto valid splat domains
         ++adamStepCount;
-        const float bc1 = 1.0f - std::pow(beta1, static_cast<float>(adamStepCount));
-        const float bc2 = 1.0f - std::pow(beta2, static_cast<float>(adamStepCount));
-        for (int i = 0; i < nSplats; ++i) {
-            for (int c = 0; c < 16; ++c) {
-                if (colLrs[c] <= 0.0f) continue;
-                const size_t idx = static_cast<size_t>(i * 16 + c);
-                const float g = totalGrad[idx];
-                mBuf[idx] = beta1 * mBuf[idx] + (1.0f - beta1) * g;
-                vBuf[idx] = beta2 * vBuf[idx] + (1.0f - beta2) * g * g;
-                const float mHat = mBuf[idx] / bc1;
-                const float vHat = vBuf[idx] / bc2;
-                splatHost[idx] -= colLrs[c] * mHat / (std::sqrt(vHat) + eps);
-            }
-            float* r = &splatHost[static_cast<size_t>(i) * 16];
-            r[3] = std::clamp(r[3], 0.005f, 1.0f);
-            r[4] = std::clamp(r[4], 1e-3f, 2.0f);
-            r[5] = std::clamp(r[5], 1e-3f, 2.0f);
-            r[6] = std::clamp(r[6], 1e-3f, 2.0f);
-            normalizeQuat(&r[8]);
-            r[12] = std::clamp(r[12], 0.0f, 1.0f);
-            r[13] = std::clamp(r[13], 0.0f, 1.0f);
-            r[14] = std::clamp(r[14], 0.0f, 1.0f);
+        const float invBc1 = 1.0f / (1.0f - std::pow(beta1, static_cast<float>(adamStepCount)));
+        const float invBc2 = 1.0f / (1.0f - std::pow(beta2, static_cast<float>(adamStepCount)));
+
+        std::vector<KernelDispatchItem> items;
+        items.reserve(13);
+        auto pushT = [&](brotensor::Tensor* t) {
+            KernelDispatchItem it;
+            it.tensor = t;
+            items.push_back(it);
+        };
+        auto pushI32 = [&](int32_t v) {
+            KernelDispatchItem it;
+            it.scalarArg = brokernel::KernelArg(v);
+            items.push_back(it);
+        };
+        auto pushF32 = [&](float v) {
+            KernelDispatchItem it;
+            it.scalarArg = brokernel::KernelArg(v);
+            items.push_back(it);
+        };
+        pushT(splatsPtr);
+        pushT(&mT);
+        pushT(&vT);
+        pushT(&totalGradT);
+        pushT(&gradAccumT);
+        pushT(&colLrsT);
+        pushI32(static_cast<int32_t>(nSplats));
+        pushF32(invV);
+        pushF32(beta1);
+        pushF32(beta2);
+        pushF32(invBc1);
+        pushF32(invBc2);
+        pushF32(eps);
+
+        const brokernel::GridShape grid{static_cast<uint32_t>(nSplats), 1u, 1u};
+        std::string dErr;
+        if (!dispatchCompiledKernelOnTensors(*adamKernel, grid, items, false, &dErr)) {
+            return ev::throwError("DiffTape.fitSplats: splat_adam_step dispatch failed: " + dErr);
         }
 
-        // Adaptive Densification & Pruning (clone / split / prune)
+        // Adaptive Densification & Pruning (only syncs to host every `densifyInterval` steps)
         if (densifyInterval > 0 && step < densifyUntil && (step % densifyInterval) == 0 && gradAccumSteps > 0) {
+            ++hostSyncs;
+            std::vector<float> splatHost(static_cast<size_t>(nSplats) * 16);
+            std::vector<float> mBuf(static_cast<size_t>(nSplats) * 16);
+            std::vector<float> vBuf(static_cast<size_t>(nSplats) * 16);
+            std::vector<float> totalGrad(static_cast<size_t>(nSplats) * 16);
+            std::vector<float> gradAccum(static_cast<size_t>(nSplats));
+            splatsPtr->copy_to_host_raw(splatHost.data(), splatHost.size() * sizeof(float));
+            mT.copy_to_host_raw(mBuf.data(), mBuf.size() * sizeof(float));
+            vT.copy_to_host_raw(vBuf.data(), vBuf.size() * sizeof(float));
+            totalGradT.copy_to_host_raw(totalGrad.data(), totalGrad.size() * sizeof(float));
+            gradAccumT.copy_to_host_raw(gradAccum.data(), gradAccum.size() * sizeof(float));
+
             std::vector<float> nextS, nextM, nextV;
             nextS.reserve(splatHost.size() * 2);
             nextM.reserve(mBuf.size() * 2);
@@ -276,6 +400,7 @@ Value js_tapeFitSplats(Value self, std::span<const Value> args) {
                 nextV.insert(nextV.end(), vRow, vRow + 16);
             };
             float zeros[16] = {};
+            bool topologyChanged = false;
 
             for (int i = 0; i < nSplats; ++i) {
                 const float* r = &splatHost[static_cast<size_t>(i) * 16];
@@ -287,13 +412,13 @@ Value js_tapeFitSplats(Value self, std::span<const Value> args) {
                 // Prune transparent splats (always keep at least 1 splat)
                 if (r[3] < minOpacity && (static_cast<int>(nextS.size() / 16) + (nSplats - i - 1)) >= 1) {
                     ++totalPruned;
+                    topologyChanged = true;
                     continue;
                 }
 
                 const int curOut = static_cast<int>(nextS.size() / 16);
                 if (avgG > gradThresh && curOut + 2 <= maxSplats) {
                     if (maxSc > splitScale) {
-                        // Split along principal local axis into 2 smaller splats
                         float axis[3] = {0.0f, 0.0f, 0.0f};
                         if (r[4] >= r[5] && r[4] >= r[6]) axis[0] = 0.5f * r[4];
                         else if (r[5] >= r[6]) axis[1] = 0.5f * r[5];
@@ -313,12 +438,14 @@ Value js_tapeFitSplats(Value self, std::span<const Value> args) {
                         pushRow(c1, zeros, zeros);
                         pushRow(c2, zeros, zeros);
                         ++totalSplit;
+                        topologyChanged = true;
                     } else {
-                        // Clone: keep original + add copy nudged along -grad_pos
                         pushRow(r, mr, vr);
                         float cloneR[16];
                         std::memcpy(cloneR, r, 16 * sizeof(float));
-                        const float gx = totalGrad[i * 16 + 0], gy = totalGrad[i * 16 + 1], gz = totalGrad[i * 16 + 2];
+                        const float gx = totalGrad[i * 16 + 0] * invV;
+                        const float gy = totalGrad[i * 16 + 1] * invV;
+                        const float gz = totalGrad[i * 16 + 2] * invV;
                         const float gn = std::sqrt(gx * gx + gy * gy + gz * gz) + 1e-8f;
                         const float nudge = 0.25f * maxSc;
                         cloneR[0] -= (gx / gn) * nudge;
@@ -326,32 +453,38 @@ Value js_tapeFitSplats(Value self, std::span<const Value> args) {
                         cloneR[2] -= (gz / gn) * nudge;
                         pushRow(cloneR, zeros, zeros);
                         ++totalCloned;
+                        topologyChanged = true;
                     }
                 } else {
                     pushRow(r, mr, vr);
                 }
             }
 
-            if (!nextS.empty()) {
-                splatHost = std::move(nextS);
-                mBuf = std::move(nextM);
-                vBuf = std::move(nextV);
-                nSplats = static_cast<int>(splatHost.size() / 16);
-                gradAccum.assign(static_cast<size_t>(nSplats), 0.0f);
-                gradAccumSteps = 0;
+            if (topologyChanged && !nextS.empty()) {
+                nSplats = static_cast<int>(nextS.size() / 16);
+                brotensor::Tensor newSplats = brotensor::Tensor::from_host_on(dev, nextS.data(), nSplats, 16);
+                splatsJs.set(brotensor::api::createGpuTensorValue(std::move(newSplats)));
+                splatsPtr = brotensor::api::getTensorFromHandle(splatsJs.get());
+                mT = brotensor::Tensor::from_host_on(dev, nextM.data(), nSplats, 16);
+                vT = brotensor::Tensor::from_host_on(dev, nextV.data(), nSplats, 16);
+                totalGradT = brotensor::Tensor::zeros_on(dev, nSplats, 16, brotensor::Dtype::FP32);
+                gradAccumT = brotensor::Tensor::zeros_on(dev, nSplats, 1, brotensor::Dtype::FP32);
+            } else {
+                gradAccumT.zero();
             }
+            gradAccumSteps = 0;
         }
     }
 
     if (liveNode) {
+        ++hostSyncs;
+        std::vector<float> splatHost(static_cast<size_t>(nSplats) * 16);
+        splatsPtr->copy_to_host_raw(splatHost.data(), splatHost.size() * sizeof(float));
         pushSplatRowsToNode(liveNode, splatHost, nSplats);
     }
 
-    brotensor::Tensor finalT = brotensor::Tensor::from_host_on(dev, splatHost.data(), nSplats, 16);
-    ev::Persistent finalJs(brotensor::api::createGpuTensorValue(std::move(finalT)));
-
     ev::ObjectBuilder out;
-    out.set("splats", finalJs.get());
+    out.set("splats", splatsJs.get());
     out.set("initialLoss", ev::fromDouble(initialLoss));
     out.set("finalLoss", ev::fromDouble(finalLoss));
     out.set("initialCount", ev::fromDouble(initialCount));
@@ -360,6 +493,8 @@ Value js_tapeFitSplats(Value self, std::span<const Value> args) {
     out.set("split", ev::fromDouble(totalSplit));
     out.set("pruned", ev::fromDouble(totalPruned));
     out.set("steps", ev::fromDouble(steps));
+    out.set("gpuResident", ev::fromBool(dev.is_gpu()));
+    out.set("hostSyncs", ev::fromDouble(hostSyncs));
     return out.get();
 }
 
