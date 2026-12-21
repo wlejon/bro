@@ -74,6 +74,7 @@ public:
     CreatureRig(SkinnedMeshNode& node, CreatureDef def);
 
     const CreatureDef& def() const { return def_; }
+    CreatureDef& defMut() { return def_; }
     void setGround(GroundRef g) { ground_ = std::move(g); }
     /// What it walks on (null: y = 0).
     const GroundRef& ground() const { return ground_; }

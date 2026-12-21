@@ -356,6 +356,7 @@ void installCreatureApi(Value broRoot) {
             .rawMethod("footfalls", 0, creatureFootfalls)
             .rawMethod("boneWorld", 1, creatureBoneWorld)
             .rawMethod("setGround", 1, creatureSetGround)
+            .rawMethod("optimizeGait", 1, creatureOptimizeGait)
             .install()
             .constructor());
     ns.set(ev::setProperty(ns.get(), "Creature", creature.get()));

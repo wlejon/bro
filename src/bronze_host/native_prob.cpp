@@ -803,6 +803,7 @@ Value makeBroProbValue() {
     o.def("ilqr", 5, prob_detail::js_probIlqr);
     o.def("createMpc", 4, prob_detail::js_probCreateMpc);
     o.def("createMpcFromWorld", 4, prob_detail::js_probCreateMpcFromWorld);
+    o.def("createShacTrainer", 4, prob_detail::js_probCreateShacTrainer);
     o.def("autoTune", 2, js_probAutoTune);
     return o.get();
 }

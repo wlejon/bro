@@ -1,0 +1,684 @@
+// Short-Horizon Actor-Critic (SHAC) Differentiable Physics RL over Live Box3D
+// (`bro.prob.createShacTrainer(world, bodyIds, rewardFn, opts?)`):
+//   - Rolls out a neural actor policy `u_t = actionScale * pi_theta(x_t)` through
+//     live Box3D physics (`World::diffCaptureStep`) for horizon `H`
+//   - Backpropagates exact first-order policy gradients through contacts, friction,
+//     gyroscopic torque, and rigid joints via `World::diffBackwardStep` + target
+//     critic bootstrap `gamma^H * grad_x V_target(x_H)`
+//   - Trains value critic `V_phi(x)` via TD(lambda) returns + Polyak target updates
+//   - Non-destructively saves/restores the entire Box3D world motion state
+
+#include "bronze_host/native_prob_internal.h"
+#include "bronze_host/native_dynamics_internal.h"
+#include "dynamics/world.h"
+
+#include "embed/embed_object_builder.h"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace bro::bronze_host::prob_detail {
+
+namespace {
+
+using namespace bronze::autodiff;
+using bro::dynamics::World;
+
+enum class ShacCtrlMode : uint8_t { Force = 0, Torque = 1, Wrench = 2 };
+
+// Deterministic LCG PRNG for repeatable initialization
+struct TinyRng {
+    uint64_t state = 0x9E3779B97F4A7C15ull;
+    explicit TinyRng(uint64_t seed) : state(seed ? seed : 1ull) {}
+    double uniform() {
+        state = state * 6364136223846793005ull + 1442695040888963407ull;
+        return static_cast<double>((state >> 11) & 0x1FFFFFFFFFFFFFull) / static_cast<double>(1ull << 53);
+    }
+    double sym(double scale) { return (uniform() * 2.0 - 1.0) * scale; }
+};
+
+// Compact 2-layer tanh MLP with analytical forward, input-Jacobian, param-VJP, and Adam
+struct Mlp2 {
+    int inDim = 0, hidDim = 0, outDim = 0;
+    bool tanhOut = false;
+    std::vector<double> W1, b1, W2, b2;
+    std::vector<double> gW1, gb1, gW2, gb2;
+    std::vector<double> mW1, mb1, mW2, mb2;
+    std::vector<double> vW1, vb1, vW2, vb2;
+    int stepCount = 0;
+
+    void init(int inD, int hidD, int outD, bool useTanhOut, TinyRng& rng, double outGain = 0.25) {
+        inDim = inD; hidDim = hidD; outDim = outD; tanhOut = useTanhOut;
+        W1.resize(static_cast<size_t>(hidD) * inD);
+        b1.assign(hidD, 0.0);
+        W2.resize(static_cast<size_t>(outD) * hidD);
+        b2.assign(outD, 0.0);
+        const double s1 = std::sqrt(2.0 / std::max(1, inD + hidD));
+        const double s2 = outGain * std::sqrt(2.0 / std::max(1, hidD + outD));
+        for (double& w : W1) w = rng.sym(s1);
+        for (double& w : W2) w = rng.sym(s2);
+        gW1.assign(W1.size(), 0.0); gb1.assign(b1.size(), 0.0);
+        gW2.assign(W2.size(), 0.0); gb2.assign(b2.size(), 0.0);
+        mW1.assign(W1.size(), 0.0); mb1.assign(b1.size(), 0.0);
+        mW2.assign(W2.size(), 0.0); mb2.assign(b2.size(), 0.0);
+        vW1.assign(W1.size(), 0.0); vb1.assign(b1.size(), 0.0);
+        vW2.assign(W2.size(), 0.0); vb2.assign(b2.size(), 0.0);
+    }
+
+    void copyWeightsFrom(const Mlp2& other) {
+        W1 = other.W1; b1 = other.b1; W2 = other.W2; b2 = other.b2;
+    }
+
+    void polyakUpdateFrom(const Mlp2& src, double tau) {
+        const double keep = 1.0 - tau;
+        for (size_t i = 0; i < W1.size(); ++i) W1[i] = keep * W1[i] + tau * src.W1[i];
+        for (size_t i = 0; i < b1.size(); ++i) b1[i] = keep * b1[i] + tau * src.b1[i];
+        for (size_t i = 0; i < W2.size(); ++i) W2[i] = keep * W2[i] + tau * src.W2[i];
+        for (size_t i = 0; i < b2.size(); ++i) b2[i] = keep * b2[i] + tau * src.b2[i];
+    }
+
+    void zeroGrad() {
+        std::fill(gW1.begin(), gW1.end(), 0.0);
+        std::fill(gb1.begin(), gb1.end(), 0.0);
+        std::fill(gW2.begin(), gW2.end(), 0.0);
+        std::fill(gb2.begin(), gb2.end(), 0.0);
+    }
+
+    void forward(const std::vector<double>& x, std::vector<double>& h, std::vector<double>& y) const {
+        h.resize(hidDim);
+        for (int i = 0; i < hidDim; ++i) {
+            double s = b1[i];
+            const double* row = &W1[static_cast<size_t>(i) * inDim];
+            for (int j = 0; j < inDim; ++j) s += row[j] * x[j];
+            h[i] = std::tanh(s);
+        }
+        y.resize(outDim);
+        for (int o = 0; o < outDim; ++o) {
+            double s = b2[o];
+            const double* row = &W2[static_cast<size_t>(o) * hidDim];
+            for (int i = 0; i < hidDim; ++i) s += row[i] * h[i];
+            y[o] = tanhOut ? std::tanh(s) : s;
+        }
+    }
+
+    // Backprop upstream dL/dy -> accumulates param grads (if accumParams) and returns dL/dx
+    void backward(const std::vector<double>& x, const std::vector<double>& h, const std::vector<double>& y,
+                  const std::vector<double>& dY, std::vector<double>& dX, bool accumParams) {
+        std::vector<double> dZ2(outDim, 0.0);
+        for (int o = 0; o < outDim; ++o) {
+            dZ2[o] = tanhOut ? dY[o] * (1.0 - y[o] * y[o]) : dY[o];
+        }
+        std::vector<double> dH(hidDim, 0.0);
+        for (int o = 0; o < outDim; ++o) {
+            const double g = dZ2[o];
+            if (accumParams) gb2[o] += g;
+            double* gwRow = &gW2[static_cast<size_t>(o) * hidDim];
+            const double* wRow = &W2[static_cast<size_t>(o) * hidDim];
+            for (int i = 0; i < hidDim; ++i) {
+                if (accumParams) gwRow[i] += g * h[i];
+                dH[i] += g * wRow[i];
+            }
+        }
+        dX.assign(inDim, 0.0);
+        for (int i = 0; i < hidDim; ++i) {
+            const double dz1 = dH[i] * (1.0 - h[i] * h[i]);
+            if (accumParams) gb1[i] += dz1;
+            double* gwRow = &gW1[static_cast<size_t>(i) * inDim];
+            const double* wRow = &W1[static_cast<size_t>(i) * inDim];
+            for (int j = 0; j < inDim; ++j) {
+                if (accumParams) gwRow[j] += dz1 * x[j];
+                dX[j] += dz1 * wRow[j];
+            }
+        }
+    }
+
+    double adamStep(double lr, double gradClip, double sign = -1.0) {
+        // sign = -1.0 minimizes loss; sign = +1.0 maximizes objective
+        double norm2 = 0.0;
+        for (double g : gW1) norm2 += g * g;
+        for (double g : gb1) norm2 += g * g;
+        for (double g : gW2) norm2 += g * g;
+        for (double g : gb2) norm2 += g * g;
+        const double gNorm = std::sqrt(norm2);
+        const double clipScale = (gradClip > 0.0 && gNorm > gradClip) ? (gradClip / gNorm) : 1.0;
+
+        ++stepCount;
+        const double b1c = 0.9, b2c = 0.999, eps = 1e-8;
+        const double bc1 = 1.0 - std::pow(b1c, static_cast<double>(stepCount));
+        const double bc2 = 1.0 - std::pow(b2c, static_cast<double>(stepCount));
+        auto upd = [&](std::vector<double>& w, const std::vector<double>& g,
+                       std::vector<double>& m, std::vector<double>& v) {
+            for (size_t i = 0; i < w.size(); ++i) {
+                const double gi = g[i] * clipScale;
+                m[i] = b1c * m[i] + (1.0 - b1c) * gi;
+                v[i] = b2c * v[i] + (1.0 - b2c) * gi * gi;
+                w[i] += sign * lr * (m[i] / bc1) / (std::sqrt(v[i] / bc2) + eps);
+            }
+        };
+        upd(W1, gW1, mW1, vW1);
+        upd(b1, gb1, mb1, vb1);
+        upd(W2, gW2, mW2, vW2);
+        upd(b2, gb2, mb2, vb2);
+        return gNorm;
+    }
+};
+
+struct ShacRewardModel {
+    ev::Persistent fn;
+    std::shared_ptr<CompiledJsAd> ad;
+    int numParams = 2;
+    int nx = 0, nu = 0;
+
+    ShacRewardModel(Value f, int stateDim, int ctrlDim) : fn(f), nx(stateDim), nu(ctrlDim) {
+        Value lenV = ev::getProperty(fn.get(), "length");
+        numParams = ev::isNumber(lenV) ? static_cast<int>(ev::toDouble(lenV)) : 2;
+        JsAdOptions opts;
+        opts.paramKinds = (numParams >= 3)
+            ? std::vector<JsParamKind>{JsParamKind::Float64Array, JsParamKind::Float64Array, JsParamKind::ScalarF64}
+            : std::vector<JsParamKind>{JsParamKind::Float64Array, JsParamKind::Float64Array};
+        opts.compileHvp = false;
+        opts.nanSafe = true;
+        std::string err;
+        auto c = tryCompileJsAdFunction(f, opts, err);
+        if (c && c->ok && !c->isVectorOutput) ad = std::move(c);
+    }
+
+    bool call(const std::vector<double>& x, const std::vector<double>& u, int t, double& out) const {
+        if (ad) {
+            uint64_t a[3] = {
+                static_cast<uint64_t>(reinterpret_cast<uintptr_t>(x.data())),
+                static_cast<uint64_t>(reinterpret_cast<uintptr_t>(u.data())),
+                std::bit_cast<uint64_t>(static_cast<double>(t)),
+            };
+            int32_t l[3] = {nx, nu, 0};
+            out = ad->evalPrimal(a, l);
+            return std::isfinite(out);
+        }
+        ev::Persistent xJ(makeF64ArrayVal(x)), uJ(makeF64ArrayVal(u));
+        Value a[3] = {xJ.get(), uJ.get(), ev::fromDouble(t)};
+        auto r = ev::call(fn.get(), ev::undefined(), a);
+        if (r.thrown || !ev::isNumber(r.value)) return false;
+        out = ev::toDouble(r.value);
+        return std::isfinite(out);
+    }
+
+    bool grad(const std::vector<double>& x, const std::vector<double>& u, int t,
+              std::vector<double>& rx, std::vector<double>& ru) const {
+        rx.assign(nx, 0.0);
+        ru.assign(nu, 0.0);
+        if (ad && ad->vjpThunk.is_valid()) {
+            uint64_t a[3] = {
+                static_cast<uint64_t>(reinterpret_cast<uintptr_t>(x.data())),
+                static_cast<uint64_t>(reinterpret_cast<uintptr_t>(u.data())),
+                std::bit_cast<uint64_t>(static_cast<double>(t)),
+            };
+            int32_t l[3] = {nx, nu, 0};
+            double dummyT = 0.0;
+            void* g[3] = {rx.data(), ru.data(), &dummyT};
+            ad->evalVjp(a, l, 1.0, g);
+            return true;
+        }
+        const double eps = 1e-4;
+        for (int i = 0; i < nx; ++i) {
+            auto xp = x, xm = x; xp[i] += eps; xm[i] -= eps;
+            double rp = 0.0, rm = 0.0;
+            if (!call(xp, u, t, rp) || !call(xm, u, t, rm)) return false;
+            rx[i] = (rp - rm) / (2.0 * eps);
+        }
+        for (int i = 0; i < nu; ++i) {
+            auto up = u, um = u; up[i] += eps; um[i] -= eps;
+            double rp = 0.0, rm = 0.0;
+            if (!call(x, up, t, rp) || !call(x, um, t, rm)) return false;
+            ru[i] = (rp - rm) / (2.0 * eps);
+        }
+        return true;
+    }
+};
+
+void readShacState(World& world, const std::vector<uint32_t>& bodyIds, std::vector<double>& xOut) {
+    const size_t B = bodyIds.size();
+    xOut.assign(B * 13, 0.0);
+    for (size_t i = 0; i < B; ++i) {
+        const auto p = world.pose(bodyIds[i]);
+        float lin[3] = {}, ang[3] = {};
+        world.velocity(bodyIds[i], lin, ang);
+        const size_t o = i * 13;
+        for (int k = 0; k < 3; ++k) xOut[o + k] = p.p[k];
+        for (int k = 0; k < 4; ++k) xOut[o + 3 + k] = p.q[k];
+        for (int k = 0; k < 3; ++k) xOut[o + 7 + k] = lin[k];
+        for (int k = 0; k < 3; ++k) xOut[o + 10 + k] = ang[k];
+    }
+}
+
+void splitActionToWrench(const std::vector<double>& u, int B, ShacCtrlMode mode,
+                         std::vector<float>& fOut, std::vector<float>& tOut) {
+    fOut.assign(static_cast<size_t>(B * 3), 0.0f);
+    tOut.assign(static_cast<size_t>(B * 3), 0.0f);
+    if (mode == ShacCtrlMode::Force) {
+        for (int k = 0; k < B * 3; ++k) fOut[k] = static_cast<float>(u[k]);
+    } else if (mode == ShacCtrlMode::Torque) {
+        for (int k = 0; k < B * 3; ++k) tOut[k] = static_cast<float>(u[k]);
+    } else {
+        for (int b = 0; b < B; ++b) {
+            for (int k = 0; k < 3; ++k) fOut[b * 3 + k] = static_cast<float>(u[b * 6 + k]);
+            for (int k = 0; k < 3; ++k) tOut[b * 3 + k] = static_cast<float>(u[b * 6 + 3 + k]);
+        }
+    }
+}
+
+struct ShacState {
+    ev::Persistent worldJs;
+    std::vector<uint32_t> bodyIds;
+    ShacCtrlMode mode = ShacCtrlMode::Force;
+    ShacRewardModel reward;
+    Mlp2 actor, critic, targetCritic;
+    int horizon = 16;
+    float dt = 1.0f / 60.0f;
+    int substeps = 2;
+    float kktReg = 1e-5f;
+    double actionScale = 15.0;
+    double gamma = 0.99;
+    double tdLambda = 0.95;
+    double actorLr = 3e-3;
+    double criticLr = 5e-3;
+    double polyak = 0.05;
+    double gradClip = 5.0;
+    int criticIters = 4;
+
+    ShacState(Value wJs, std::vector<uint32_t> ids, ShacCtrlMode m, Value rewFn,
+              int nx, int nu, int hid, uint64_t seed)
+        : worldJs(wJs), bodyIds(std::move(ids)), mode(m), reward(rewFn, nx, nu) {
+        TinyRng rng(seed);
+        actor.init(nx, hid, nu, true, rng, 0.25);
+        critic.init(nx, hid, 1, false, rng, 0.1);
+        targetCritic.init(nx, hid, 1, false, rng, 0.1);
+        targetCritic.copyWeightsFrom(critic);
+    }
+
+    World* getWorld() const {
+        auto* hw = static_cast<dynamics_detail::HostDynamicsWorld*>(
+            dynamics_detail::g_dynamicsWorldClass.unwrap(worldJs.get()));
+        return hw ? dynamics_detail::worldOf(hw->worldId) : nullptr;
+    }
+
+    bool runOneShacStep(double& outEpReward, double& outActorGradNorm,
+                        double& outCriticLoss, double& outTermVal, std::string& err) {
+        World* wPtr = getWorld();
+        if (!wPtr) { err = "dynamics world is no longer alive"; return false; }
+        World& world = *wPtr;
+        const int B = static_cast<int>(bodyIds.size());
+        const int nx = actor.inDim;
+        const int nu = actor.outDim;
+        const int H = horizon;
+
+        const World::MotionStatePtr saved = world.saveMotionState();
+
+        std::vector<std::vector<double>> X(H + 1), Hact(H), Yact(H), U(H);
+        std::vector<double> R(H, 0.0);
+        std::vector<World::DiffStepPtr> recs;
+        recs.reserve(H);
+
+        readShacState(world, bodyIds, X[0]);
+        std::vector<float> fBuf, tBuf;
+        std::vector<float> pOut(B * 3), qOut(B * 4), vOut(B * 3), aOut(B * 3);
+
+        double epReward = 0.0;
+        for (int t = 0; t < H; ++t) {
+            actor.forward(X[t], Hact[t], Yact[t]);
+            U[t].resize(nu);
+            for (int i = 0; i < nu; ++i) U[t][i] = actionScale * Yact[t][i];
+
+            if (!reward.call(X[t], U[t], t, R[t])) {
+                world.restoreMotionState(*saved);
+                err = "reward callback failed or returned non-finite";
+                return false;
+            }
+            epReward += R[t];
+
+            splitActionToWrench(U[t], B, mode, fBuf, tBuf);
+            const float* fPtr = (mode != ShacCtrlMode::Torque) ? fBuf.data() : nullptr;
+            const float* tPtr = (mode != ShacCtrlMode::Force) ? tBuf.data() : nullptr;
+            auto rec = world.diffCaptureStep(bodyIds.data(), static_cast<size_t>(B),
+                                             dt, substeps, fPtr, tPtr,
+                                             pOut.data(), qOut.data(), vOut.data(), aOut.data(), nullptr);
+            recs.push_back(std::move(rec));
+            X[t + 1].assign(nx, 0.0);
+            for (int b = 0; b < B; ++b) {
+                const int o = b * 13;
+                for (int k = 0; k < 3; ++k) X[t + 1][o + k] = pOut[b * 3 + k];
+                for (int k = 0; k < 4; ++k) X[t + 1][o + 3 + k] = qOut[b * 4 + k];
+                for (int k = 0; k < 3; ++k) X[t + 1][o + 7 + k] = vOut[b * 3 + k];
+                for (int k = 0; k < 3; ++k) X[t + 1][o + 10 + k] = aOut[b * 3 + k];
+            }
+        }
+        // Always restore live world cleanly
+        world.restoreMotionState(*saved);
+
+        // Terminal value bootstrap via target critic
+        std::vector<double> hTerm, yTerm, dXTerm;
+        targetCritic.forward(X[H], hTerm, yTerm);
+        outTermVal = yTerm[0];
+        const double gammaH = std::pow(gamma, static_cast<double>(H));
+        targetCritic.backward(X[H], hTerm, yTerm, {gammaH}, dXTerm, false);
+
+        // Reverse-mode exact policy gradient sweep through Box3D diffBackwardStep
+        actor.zeroGrad();
+        std::vector<double> lambdaX = dXTerm;
+        std::vector<World::DiffBodyGrad> bGrads(B);
+        std::vector<float> dForce(B * 3), dTorque(B * 3);
+
+        for (int t = H - 1; t >= 0; --t) {
+            for (int b = 0; b < B; ++b) {
+                const int o = b * 13;
+                for (int k = 0; k < 3; ++k) bGrads[b].dPos[k] = static_cast<float>(lambdaX[o + k]);
+                for (int k = 0; k < 4; ++k) bGrads[b].dQuat[k] = static_cast<float>(lambdaX[o + 3 + k]);
+                for (int k = 0; k < 3; ++k) bGrads[b].dLinVel[k] = static_cast<float>(lambdaX[o + 7 + k]);
+                for (int k = 0; k < 3; ++k) bGrads[b].dAngVel[k] = static_cast<float>(lambdaX[o + 10 + k]);
+            }
+            World::diffBackwardStep(*recs[t], kktReg, bGrads.data(),
+                                    mode != ShacCtrlMode::Torque ? dForce.data() : nullptr,
+                                    mode != ShacCtrlMode::Force ? dTorque.data() : nullptr);
+
+            std::vector<double> rx, ru;
+            if (!reward.grad(X[t], U[t], t, rx, ru)) {
+                err = "reward gradient evaluation failed";
+                return false;
+            }
+            const double gammaT = std::pow(gamma, static_cast<double>(t));
+
+            // dJ/du_t = gamma^t * dR/du_t + B_t^T * lambda_{t+1}
+            std::vector<double> dU(nu, 0.0);
+            for (int i = 0; i < nu; ++i) dU[i] = gammaT * ru[i];
+            if (mode == ShacCtrlMode::Force) {
+                for (int i = 0; i < B * 3; ++i) dU[i] += static_cast<double>(dForce[i]);
+            } else if (mode == ShacCtrlMode::Torque) {
+                for (int i = 0; i < B * 3; ++i) dU[i] += static_cast<double>(dTorque[i]);
+            } else {
+                for (int b = 0; b < B; ++b) {
+                    for (int k = 0; k < 3; ++k) dU[b * 6 + k] += static_cast<double>(dForce[b * 3 + k]);
+                    for (int k = 0; k < 3; ++k) dU[b * 6 + 3 + k] += static_cast<double>(dTorque[b * 3 + k]);
+                }
+            }
+
+            // Backprop dJ/du_t through actor u_t = actionScale * pi(x_t)
+            std::vector<double> dY(nu);
+            for (int i = 0; i < nu; ++i) dY[i] = dU[i] * actionScale;
+            std::vector<double> dXAct;
+            actor.backward(X[t], Hact[t], Yact[t], dY, dXAct, true);
+
+            // lambda_t = gamma^t * dR/dx_t + A_t^T * lambda_{t+1} + dXAct
+            lambdaX.assign(nx, 0.0);
+            for (int b = 0; b < B; ++b) {
+                const int o = b * 13;
+                for (int k = 0; k < 3; ++k) lambdaX[o + k] = bGrads[b].dPos[k];
+                for (int k = 0; k < 4; ++k) lambdaX[o + 3 + k] = bGrads[b].dQuat[k];
+                for (int k = 0; k < 3; ++k) lambdaX[o + 7 + k] = bGrads[b].dLinVel[k];
+                for (int k = 0; k < 3; ++k) lambdaX[o + 10 + k] = bGrads[b].dAngVel[k];
+            }
+            for (int i = 0; i < nx; ++i) lambdaX[i] += gammaT * rx[i] + dXAct[i];
+        }
+
+        // Ascend actor parameters (sign = +1.0 maximizes expected return)
+        outActorGradNorm = actor.adamStep(actorLr, gradClip, +1.0);
+
+        // Compute TD(lambda) targets for critic
+        std::vector<double> vTarget(H + 1, 0.0);
+        for (int t = 0; t <= H; ++t) {
+            std::vector<double> hc, yc;
+            targetCritic.forward(X[t], hc, yc);
+            vTarget[t] = yc[0];
+        }
+        std::vector<double> tdTargets(H, 0.0);
+        double gLam = vTarget[H];
+        for (int t = H - 1; t >= 0; --t) {
+            const double td1 = R[t] + gamma * vTarget[t + 1];
+            gLam = (1.0 - tdLambda) * td1 + tdLambda * (R[t] + gamma * gLam);
+            tdTargets[t] = gLam;
+        }
+
+        // Fit critic V_phi(x_t) -> tdTargets[t]
+        double cLoss = 0.0;
+        for (int ci = 0; ci < criticIters; ++ci) {
+            critic.zeroGrad();
+            cLoss = 0.0;
+            for (int t = 0; t < H; ++t) {
+                std::vector<double> hc, yc, dXc;
+                critic.forward(X[t], hc, yc);
+                const double diff = yc[0] - tdTargets[t];
+                cLoss += 0.5 * diff * diff;
+                critic.backward(X[t], hc, yc, {diff / static_cast<double>(H)}, dXc, true);
+            }
+            cLoss /= static_cast<double>(H);
+            critic.adamStep(criticLr, gradClip, -1.0);
+        }
+        targetCritic.polyakUpdateFrom(critic, polyak);
+
+        outEpReward = epReward;
+        outCriticLoss = cLoss;
+        return true;
+    }
+};
+
+bool readBodyIdsShac(Value v, std::vector<uint32_t>& out) {
+    out.clear();
+    if (ev::isNumber(v)) {
+        int32_t id = static_cast<int32_t>(ev::toDouble(v));
+        if (id >= 0) out.push_back(dynamics_detail::rawId(id));
+        return !out.empty();
+    }
+    if (!ev::isObject(v)) return false;
+    ev::Persistent arr(v);
+    Value lenV = ev::getProperty(arr.get(), "length");
+    if (!ev::isNumber(lenV)) return false;
+    const uint32_t n = static_cast<uint32_t>(std::max(0.0, ev::toDouble(lenV)));
+    out.reserve(n);
+    for (uint32_t i = 0; i < n; ++i) {
+        Value el = ev::getElement(arr.get(), i);
+        if (!ev::isNumber(el)) return false;
+        out.push_back(dynamics_detail::rawId(static_cast<int32_t>(ev::toDouble(el))));
+    }
+    return !out.empty();
+}
+
+}  // namespace
+
+Value js_probCreateShacTrainer(Value, std::span<const Value> args) {
+    if (args.size() < 3 || !ev::isFunction(args[2])) {
+        return ev::throwTypeError("bro.prob.createShacTrainer: expects (world, bodyIds, rewardFn, opts?)");
+    }
+    auto* hw = static_cast<dynamics_detail::HostDynamicsWorld*>(
+        dynamics_detail::g_dynamicsWorldClass.unwrap(args[0]));
+    if (!hw || !dynamics_detail::worldOf(hw->worldId)) {
+        return ev::throwTypeError("bro.prob.createShacTrainer: invalid dynamics world");
+    }
+    std::vector<uint32_t> bodyIds;
+    if (!readBodyIdsShac(args[1], bodyIds)) {
+        return ev::throwTypeError("bro.prob.createShacTrainer: invalid bodyIds");
+    }
+
+    int horizon = 16, substeps = 2, hiddenSize = 32, criticIters = 4;
+    float dt = 1.0f / 60.0f, kktReg = 1e-5f;
+    double actionScale = 15.0, gamma = 0.99, tdLambda = 0.95;
+    double actorLr = 3e-3, criticLr = 5e-3, polyak = 0.05, gradClip = 5.0;
+    uint64_t seed = 42;
+    ShacCtrlMode mode = ShacCtrlMode::Force;
+
+    if (args.size() >= 4 && ev::isObject(args[3])) {
+        ev::Persistent o(args[3]);
+        auto ri = [&](const char* k, int& dst, int lo, int hi) {
+            Value v = ev::getProperty(o.get(), k);
+            if (ev::isNumber(v)) dst = std::clamp(static_cast<int>(ev::toDouble(v)), lo, hi);
+        };
+        auto rd = [&](const char* k, double& dst) {
+            Value v = ev::getProperty(o.get(), k);
+            if (ev::isNumber(v)) dst = ev::toDouble(v);
+        };
+        ri("horizon", horizon, 1, 256);
+        ri("substeps", substeps, 1, 16);
+        ri("hiddenSize", hiddenSize, 4, 256);
+        ri("criticIters", criticIters, 1, 32);
+        double dtd = dt, regd = kktReg, sd = static_cast<double>(seed);
+        rd("dt", dtd); dt = static_cast<float>(std::max(1e-4, dtd));
+        rd("reg", regd); kktReg = static_cast<float>(std::max(1e-9, regd));
+        rd("actionScale", actionScale);
+        rd("gamma", gamma);
+        rd("tdLambda", tdLambda);
+        rd("actorLr", actorLr);
+        rd("criticLr", criticLr);
+        rd("polyak", polyak);
+        rd("gradClip", gradClip);
+        rd("seed", sd); seed = static_cast<uint64_t>(std::max(1.0, sd));
+        Value mv = ev::getProperty(o.get(), "controlMode");
+        if (ev::isString(mv)) {
+            const std::string s = ev::toUtf8(mv);
+            if (s == "torque") mode = ShacCtrlMode::Torque;
+            else if (s == "wrench") mode = ShacCtrlMode::Wrench;
+        }
+    }
+
+    const int B = static_cast<int>(bodyIds.size());
+    const int nx = 13 * B;
+    const int nu = (mode == ShacCtrlMode::Wrench ? 6 : 3) * B;
+
+    auto st = std::make_shared<ShacState>(args[0], std::move(bodyIds), mode, args[2], nx, nu, hiddenSize, seed);
+    st->horizon = horizon;
+    st->dt = dt;
+    st->substeps = substeps;
+    st->kktReg = kktReg;
+    st->actionScale = actionScale;
+    st->gamma = gamma;
+    st->tdLambda = tdLambda;
+    st->actorLr = actorLr;
+    st->criticLr = criticLr;
+    st->polyak = polyak;
+    st->gradClip = gradClip;
+    st->criticIters = criticIters;
+
+    ev::ObjectBuilder h;
+    h.set("horizon", ev::fromDouble(horizon));
+    h.set("stateDim", ev::fromDouble(nx));
+    h.set("controlDim", ev::fromDouble(nu));
+    h.set("usedJitReward", ev::fromBool(st->reward.ad != nullptr));
+
+    h.set("trainStep", ev::makeFunction([st](Value, std::span<const Value>) -> Value {
+        double epR = 0, gNorm = 0, cLoss = 0, termV = 0;
+        std::string err;
+        if (!st->runOneShacStep(epR, gNorm, cLoss, termV, err)) {
+            return ev::throwError("ShacTrainer.trainStep: " + err);
+        }
+        ev::ObjectBuilder o;
+        o.set("episodeReward", ev::fromDouble(epR));
+        o.set("actorGradNorm", ev::fromDouble(gNorm));
+        o.set("criticLoss", ev::fromDouble(cLoss));
+        o.set("terminalValue", ev::fromDouble(termV));
+        return o.get();
+    }, 0));
+
+    h.set("train", ev::makeFunction([st](Value, std::span<const Value> a) -> Value {
+        const int updates = (!a.empty() && ev::isNumber(a[0])) ? std::clamp(static_cast<int>(ev::toDouble(a[0])), 1, 5000) : 50;
+        double initR = 0.0, finalR = 0.0, bestR = -1e30;
+        ev::Persistent hist(ev::makeArray(static_cast<uint32_t>(updates)));
+        std::string err;
+        for (int i = 0; i < updates; ++i) {
+            double epR = 0, gNorm = 0, cLoss = 0, termV = 0;
+            if (!st->runOneShacStep(epR, gNorm, cLoss, termV, err)) {
+                return ev::throwError("ShacTrainer.train: " + err);
+            }
+            if (i == 0) initR = epR;
+            finalR = epR;
+            if (epR > bestR) bestR = epR;
+            hist.set(ev::setElement(hist.get(), static_cast<uint32_t>(i), ev::fromDouble(epR)));
+        }
+        ev::ObjectBuilder o;
+        o.set("initialReward", ev::fromDouble(initR));
+        o.set("finalReward", ev::fromDouble(finalR));
+        o.set("bestReward", ev::fromDouble(bestR));
+        o.set("updates", ev::fromDouble(updates));
+        o.set("history", hist.get());
+        return o.get();
+    }, 1));
+
+    h.set("act", ev::makeFunction([st](Value, std::span<const Value> a) -> Value {
+        std::vector<double> x;
+        if (!a.empty() && ev::isObject(a[0])) {
+            readDoubleVec(a[0], x);
+            if (static_cast<int>(x.size()) != st->actor.inDim) {
+                return ev::throwRangeError("ShacTrainer.act: state length mismatch");
+            }
+        } else {
+            World* w = st->getWorld();
+            if (!w) return ev::throwError("ShacTrainer.act: world destroyed");
+            readShacState(*w, st->bodyIds, x);
+        }
+        std::vector<double> hid, y;
+        st->actor.forward(x, hid, y);
+        for (double& v : y) v *= st->actionScale;
+        return makeF64ArrayVal(y);
+    }, 1));
+
+    h.set("value", ev::makeFunction([st](Value, std::span<const Value> a) -> Value {
+        std::vector<double> x;
+        if (!a.empty() && ev::isObject(a[0])) {
+            readDoubleVec(a[0], x);
+            if (static_cast<int>(x.size()) != st->critic.inDim) {
+                return ev::throwRangeError("ShacTrainer.value: state length mismatch");
+            }
+        } else {
+            World* w = st->getWorld();
+            if (!w) return ev::throwError("ShacTrainer.value: world destroyed");
+            readShacState(*w, st->bodyIds, x);
+        }
+        std::vector<double> hid, y;
+        st->critic.forward(x, hid, y);
+        return ev::fromDouble(y[0]);
+    }, 1));
+
+    h.set("evalRollout", ev::makeFunction([st](Value, std::span<const Value> a) -> Value {
+        World* w = st->getWorld();
+        if (!w) return ev::throwError("ShacTrainer.evalRollout: world destroyed");
+        const int steps = (!a.empty() && ev::isNumber(a[0])) ? std::clamp(static_cast<int>(ev::toDouble(a[0])), 1, 2000) : st->horizon;
+        const int B = static_cast<int>(st->bodyIds.size());
+        const int nu = st->actor.outDim;
+        const World::MotionStatePtr saved = w->saveMotionState();
+        std::vector<double> x, hid, y, u(nu);
+        std::vector<float> fBuf, tBuf;
+        std::vector<float> pOut(B * 3), qOut(B * 4), vOut(B * 3), aOut(B * 3);
+        readShacState(*w, st->bodyIds, x);
+        double totalR = 0.0;
+        for (int t = 0; t < steps; ++t) {
+            st->actor.forward(x, hid, y);
+            for (int i = 0; i < nu; ++i) u[i] = st->actionScale * y[i];
+            double rt = 0.0;
+            st->reward.call(x, u, t, rt);
+            totalR += rt;
+            splitActionToWrench(u, B, st->mode, fBuf, tBuf);
+            const float* fPtr = (st->mode != ShacCtrlMode::Torque) ? fBuf.data() : nullptr;
+            const float* tPtr = (st->mode != ShacCtrlMode::Force) ? tBuf.data() : nullptr;
+            w->diffCaptureStep(st->bodyIds.data(), static_cast<size_t>(B), st->dt, st->substeps,
+                               fPtr, tPtr, pOut.data(), qOut.data(), vOut.data(), aOut.data(), nullptr);
+            for (int b = 0; b < B; ++b) {
+                const int o = b * 13;
+                for (int k = 0; k < 3; ++k) x[o + k] = pOut[b * 3 + k];
+                for (int k = 0; k < 4; ++k) x[o + 3 + k] = qOut[b * 4 + k];
+                for (int k = 0; k < 3; ++k) x[o + 7 + k] = vOut[b * 3 + k];
+                for (int k = 0; k < 3; ++k) x[o + 10 + k] = aOut[b * 3 + k];
+            }
+        }
+        w->restoreMotionState(*saved);
+        ev::ObjectBuilder o;
+        o.set("totalReward", ev::fromDouble(totalR));
+        o.set("steps", ev::fromDouble(steps));
+        o.set("finalState", makeF64ArrayVal(x));
+        return o.get();
+    }, 1));
+
+    return h.get();
+}
+
+}  // namespace bro::bronze_host::prob_detail

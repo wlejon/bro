@@ -191,4 +191,7 @@ Value js_probCreateMpc(Value, std::span<const Value> args);
 // Implemented in native_prob_world_mpc.cpp:
 Value js_probCreateMpcFromWorld(Value, std::span<const Value> args);
 
+// Implemented in native_prob_shac.cpp:
+Value js_probCreateShacTrainer(Value, std::span<const Value> args);
+
 }  // namespace bro::bronze_host::prob_detail

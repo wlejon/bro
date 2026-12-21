@@ -255,6 +255,7 @@ set(BRO_BRONZE_HOST_SOURCES
     native_scene_node_anim.cpp
     native_creature.cpp
     native_creature_def.cpp
+    native_creature_gait_opt.cpp
     host_kernel_gpu.cpp
     host_building.cpp
     host_kernel_es_loader.cpp
@@ -288,6 +289,7 @@ set(BRO_BRONZE_HOST_SOURCES
     native_prob.cpp
     native_prob_control.cpp
     native_prob_world_mpc.cpp
+    native_prob_shac.cpp
     native_timeline.cpp
     native_timeline_codecs.cpp
     native_timeline_sync.cpp

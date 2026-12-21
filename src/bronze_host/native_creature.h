@@ -43,6 +43,9 @@ bool readCreatureDef(Value opts, scene::creature::CreatureDef& def, std::string*
 /// `scene.createCreature(opts)`.
 Value createCreatureValue(Value self, std::span<const Value> args);
 
+/// `creature.optimizeGait(opts?)` (native_creature_gait_opt.cpp).
+Value creatureOptimizeGait(Value self, std::span<const Value> args);
+
 /// Mount `bro.creature` (Creature, Ground, flesh) on the bro root.
 void installCreatureApi(Value broRoot);
 
