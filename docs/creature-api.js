@@ -398,7 +398,7 @@ class Creature {
    * walking with no hand over rough land, turning and on the flat: a 6 kg fox
    * stands and takes 0.9 N s shoves sideways every 5 s; of 24 walking 30 s,
    * on flat ground 18 to 24 stay up from 0.2 to 0.7 m/s; turning 0.3 rad/s at
-   * 0.3 m/s, 24; over land rising 12% with 3 cm bumps, 18 at 0.5 m/s and 23 at
+   * 0.3 m/s, 24; over land rising 12% with 3 cm bumps, 17 at 0.5 m/s and 22 at
    * 0.3; stopping and starting off again every 4 s, 24. With a trot of its own
    * (from 0.65 m/s, whole by 0.85, feet down 0.4 of its cycle): 23 at 1 m/s; galloping (2.6), none; slowing from trot back to walk, a few.
    * When its feet lift and land is still its rig's gait.

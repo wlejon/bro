@@ -607,7 +607,7 @@ void CreatureBody::follow(CreatureRig& rig, dynamics::World& world) {
     // (Its motor's defaults were fitted together: candidates walking foxes with no hand at 0.3-0.6 m/s over rough land
     // (rising 12%, 5% across, bumps of 3 cm), turning 0.3 rad/s, straight on the flat, and trotting, kept by how long
     // they stayed up; with its joints' stiffness, its standing hips' and its righting. Of 24 walking 30 s: on the flat
-    // 18-24 from 0.2 to 0.7 m/s; turning at 0.3 m/s, 24; over the land, 18 at 0.5 m/s, 23 at 0.3; stopping and starting
+    // 18-24 from 0.2 to 0.7 m/s; turning at 0.3 m/s, 24; over the land, 17 at 0.5 m/s, 22 at 0.3; stopping and starting
     // every 4 s, 24. The fit stood its feet wide, an eighth of its height further out each side: at a fiftieth, over the land at
     // 0.3, 1 of 24.)
     const float fr = rig.speed() * rig.speed() / (kGravity * h0_);
