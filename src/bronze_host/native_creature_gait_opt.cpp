@@ -170,19 +170,19 @@ Value creatureOptimizeGait(Value self, std::span<const Value> args) {
     const auto& g0 = baseDef.gaits[static_cast<size_t>(gaitIdx)];
     if (!(targetSpeed > 0.0f)) targetSpeed = std::max(0.6f, g0.speed > 0.0f ? g0.speed : 1.5f);
 
-    std::array<double, 6> initP = {
-        std::clamp(static_cast<double>(g0.duty), kGaitBounds[0].lo, kGaitBounds[0].hi),
-        std::clamp(static_cast<double>(g0.lift), kGaitBounds[1].lo, kGaitBounds[1].hi),
-        std::clamp(static_cast<double>(g0.stride[0]), kGaitBounds[2].lo, kGaitBounds[2].hi),
-        std::clamp(static_cast<double>(g0.stride[1]), kGaitBounds[3].lo, kGaitBounds[3].hi),
-        std::clamp(static_cast<double>(g0.bob), kGaitBounds[4].lo, kGaitBounds[4].hi),
-        std::clamp(static_cast<double>(g0.fold), kGaitBounds[5].lo, kGaitBounds[5].hi),
+    // The gait as given is what it is measured against and what is kept unless something beats it;
+    // the search itself starts from it brought inside the bounds.
+    const std::array<double, 6> initP = {
+        static_cast<double>(g0.duty), static_cast<double>(g0.lift), static_cast<double>(g0.stride[0]),
+        static_cast<double>(g0.stride[1]), static_cast<double>(g0.bob), static_cast<double>(g0.fold),
     };
     std::array<double, 6> p = initP;
+    for (int j = 0; j < 6; ++j) p[j] = std::clamp(p[j], kGaitBounds[j].lo, kGaitBounds[j].hi);
     std::array<double, 6> bestP = initP;
 
-    const GaitMetrics beforeM = evalGaitRollout(*node, baseDef, rig->ground(), gaitIdx, p, targetSpeed, simSteps, dt);
+    const GaitMetrics beforeM = evalGaitRollout(*node, baseDef, rig->ground(), gaitIdx, initP, targetSpeed, simSteps, dt);
     GaitMetrics bestM = beforeM;
+    bool improved = false;
 
     std::array<double, 6> mBuf{}, vBuf{};
     const double beta1 = 0.9, beta2 = 0.999, eps = 1e-8;
@@ -216,10 +216,12 @@ Value creatureOptimizeGait(Value self, std::span<const Value> args) {
         if (curM.cost < bestM.cost) {
             bestM = curM;
             bestP = p;
+            improved = true;
         }
     }
 
-    if (applyLive) {
+    const bool applied = applyLive && improved;
+    if (applied) {
         auto& gLive = rig->defMut().gaits[static_cast<size_t>(gaitIdx)];
         gLive.duty = static_cast<float>(bestP[0]);
         gLive.lift = static_cast<float>(bestP[1]);
@@ -239,6 +241,7 @@ Value creatureOptimizeGait(Value self, std::span<const Value> args) {
     ev::ObjectBuilder out;
     out.set("gaitIndex", ev::fromDouble(gaitIdx));
     out.set("steps", ev::fromDouble(steps));
+    out.set("applied", ev::fromBool(applied));
     out.set("initialCost", ev::fromDouble(beforeM.cost));
     out.set("finalCost", ev::fromDouble(bestM.cost));
     out.set("initialParams", initJs.get());

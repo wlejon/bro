@@ -290,6 +290,12 @@ struct ShacState {
     double polyak = 0.05;
     double gradClip = 5.0;
     int criticIters = 4;
+    // Each update's window starts where the last one ended (SHAC's short windows along one long
+    // trajectory), so the critic sees, and the actor learns from, the states it leads to. An episode
+    // starts from the live world and ends after `episodeLength` steps or a non-finite state.
+    int episodeLength = 64;
+    int episodeStep = 0;
+    World::MotionStatePtr carried;
 
     ShacState(Value wJs, std::vector<uint32_t> ids, ShacCtrlMode m, Value rewFn,
               int nx, int nu, int hid, uint64_t seed)
@@ -318,6 +324,9 @@ struct ShacState {
         const int H = horizon;
 
         const World::MotionStatePtr saved = world.saveMotionState();
+        if (carried) world.restoreMotionState(*carried);
+        const int t0 = carried ? episodeStep : 0;
+        if (!carried) episodeStep = 0;
 
         std::vector<std::vector<double>> X(H + 1), Hact(H), Yact(H), U(H);
         std::vector<double> R(H, 0.0);
@@ -334,8 +343,9 @@ struct ShacState {
             U[t].resize(nu);
             for (int i = 0; i < nu; ++i) U[t][i] = actionScale * Yact[t][i];
 
-            if (!reward.call(X[t], U[t], t, R[t])) {
+            if (!reward.call(X[t], U[t], t0 + t, R[t])) {
                 world.restoreMotionState(*saved);
+                carried.reset();
                 err = "reward callback failed or returned non-finite";
                 return false;
             }
@@ -357,7 +367,13 @@ struct ShacState {
                 for (int k = 0; k < 3; ++k) X[t + 1][o + 10 + k] = aOut[b * 3 + k];
             }
         }
-        // Always restore live world cleanly
+        // Carry the window's end state into the next update, unless the episode is over; then
+        // put the live world back as it was.
+        bool finite = true;
+        for (double v : X[H]) finite = finite && std::isfinite(v);
+        episodeStep = t0 + H;
+        if (finite && episodeStep < episodeLength) carried = world.saveMotionState();
+        else { carried.reset(); episodeStep = 0; }
         world.restoreMotionState(*saved);
 
         // Terminal value bootstrap via target critic
@@ -386,7 +402,7 @@ struct ShacState {
                                     mode != ShacCtrlMode::Force ? dTorque.data() : nullptr);
 
             std::vector<double> rx, ru;
-            if (!reward.grad(X[t], U[t], t, rx, ru)) {
+            if (!reward.grad(X[t], U[t], t0 + t, rx, ru)) {
                 err = "reward gradient evaluation failed";
                 return false;
             }
@@ -502,7 +518,7 @@ Value js_probCreateShacTrainer(Value, std::span<const Value> args) {
         return ev::throwTypeError("bro.prob.createShacTrainer: invalid bodyIds");
     }
 
-    int horizon = 16, substeps = 2, hiddenSize = 32, criticIters = 4;
+    int horizon = 16, substeps = 2, hiddenSize = 32, criticIters = 4, episodeLength = 0;
     float dt = 1.0f / 60.0f, kktReg = 1e-5f;
     double actionScale = 15.0, gamma = 0.99, tdLambda = 0.95;
     double actorLr = 3e-3, criticLr = 5e-3, polyak = 0.05, gradClip = 5.0;
@@ -523,6 +539,7 @@ Value js_probCreateShacTrainer(Value, std::span<const Value> args) {
         ri("substeps", substeps, 1, 16);
         ri("hiddenSize", hiddenSize, 4, 256);
         ri("criticIters", criticIters, 1, 32);
+        ri("episodeLength", episodeLength, 1, 100000);
         double dtd = dt, regd = kktReg, sd = static_cast<double>(seed);
         rd("dt", dtd); dt = static_cast<float>(std::max(1e-4, dtd));
         rd("reg", regd); kktReg = static_cast<float>(std::max(1e-9, regd));
@@ -559,6 +576,7 @@ Value js_probCreateShacTrainer(Value, std::span<const Value> args) {
     st->polyak = polyak;
     st->gradClip = gradClip;
     st->criticIters = criticIters;
+    st->episodeLength = episodeLength > 0 ? episodeLength : 4 * horizon;
 
     ev::ObjectBuilder h;
     h.set("horizon", ev::fromDouble(horizon));

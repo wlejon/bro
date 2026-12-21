@@ -44,9 +44,11 @@
         }
     );
 
+    const before = shac.evalRollout(72);
     const tr = shac.train(45);
-    assert(tr.finalReward > tr.initialReward + 2.0,
-        `SHAC failed to improve reward: ${tr.initialReward.toFixed(3)} -> ${tr.finalReward.toFixed(3)}`);
+    const after = shac.evalRollout(72);
+    assert(after.totalReward > before.totalReward + 2.0,
+        `SHAC failed to improve its 72-step return: ${before.totalReward.toFixed(3)} -> ${after.totalReward.toFixed(3)}`);
 
     // Non-destructive guarantee: both box and uncontrolled witness ball untouched!
     const witnessAfter = Array.from(world.pose(witness));
@@ -56,13 +58,13 @@
     assert(Math.hypot(boxAfter[0] - boxBefore[0], boxAfter[1] - boxBefore[1], boxAfter[2] - boxBefore[2]) < 1e-6,
         'SHAC mutated controlled box pose');
 
-    const evRoll = shac.evalRollout(36);
-    const finalX = evRoll.finalState[0];
-    assert(finalX > 0.85, `SHAC trained policy failed to drive box toward x=1.4 (reached x=${finalX.toFixed(3)})`);
+    // Past its 18-step window: the windows carry on along the trajectory, so the policy learns to stop at the target, not to fly past it.
+    const finalX = after.finalState[0];
+    assert(Math.abs(finalX - 1.4) < 0.35, `SHAC trained policy did not hold the box near x=1.4 over 72 steps (x=${finalX.toFixed(3)})`);
     const act0 = shac.act();
     assert(act0.length === 3 && act0[0] > 0.5, `expected positive +X force from trained actor, got ${act0[0]}`);
     console.log(
-        `PASS SHAC (jitReward=${shac.usedJitReward}): reward ${tr.initialReward.toFixed(2)}->${tr.finalReward.toFixed(2)}, ` +
+        `PASS SHAC (jitReward=${shac.usedJitReward}): return ${before.totalReward.toFixed(2)}->${after.totalReward.toFixed(2)}, ` +
         `rollout x=${finalX.toFixed(2)} (target 1.40), witnessUntouched=true`
     );
 }
@@ -133,7 +135,20 @@
         step: 'manual',
     });
 
+    // The trial rollouts pose the creature's own node; with apply: false nothing of it may change.
+    creature.place(0.5, -0.25, 0.3);
+    creature.step(1 / 30);
+    const nodeBefore = Array.from(creature.node.position), footBefore = Array.from(creature.boneWorld('fl_foot'));
+    const dry = creature.optimizeGait({ gaitIndex: 0, targetSpeed: 2.0, steps: 3, simSteps: 20, apply: false });
+    assert(dry.applied === false, 'optimizeGait({apply: false}) applied its parameters');
+    const nodeAfter = Array.from(creature.node.position), footAfter = Array.from(creature.boneWorld('fl_foot'));
+    assert(nodeAfter.every((v, i) => Math.abs(v - nodeBefore[i]) < 1e-6) && footAfter.every((v, i) => Math.abs(v - footBefore[i]) < 1e-5),
+        `optimizeGait moved the live creature: node ${nodeBefore} -> ${nodeAfter}, foot ${footBefore} -> ${footAfter}`);
+    // The baseline is the gait as given, not a copy brought inside the search's bounds (lift 0.03 is in them, duty 0.30 too).
+    assert(Math.abs(dry.initialParams.strideA - 2.2) < 1e-6 && Math.abs(dry.initialParams.duty - 0.3) < 1e-6, 'initialParams are the gait as given');
+
     const opt = creature.optimizeGait({ gaitIndex: 0, targetSpeed: 2.0, steps: 28, simSteps: 40, lr: 0.14 });
+    assert(opt.applied === true, 'optimizeGait improved the gait but did not apply it');
     assert(opt.finalCost < opt.initialCost * 0.5,
         `Creature gait optimization did not reduce strain enough: ${opt.initialCost.toFixed(4)} -> ${opt.finalCost.toFixed(4)}`);
     console.log(

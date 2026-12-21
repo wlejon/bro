@@ -220,7 +220,12 @@ Value fleshFn(Value, std::span<const Value> a) {
             if (!ev::isNumber(plen) || !lengthWithin(ev::toDouble(plen), kMaxHostListLength, pn))
                 return ev::throwTypeError("bro.creature.flesh: opts.parents must be an array of each bone's parent");
             o.parents.resize(pn);
-            for (uint32_t i = 0; i < pn; ++i) o.parents[i] = static_cast<int>(ev::toDouble(ev::getElement(parents, i)));
+            for (uint32_t i = 0; i < pn; ++i) {
+                const Value p = ev::getElement(parents, i);
+                const double d = ev::isNumber(p) ? ev::toDouble(p) : -1.0;
+                // (A root, or anything that is not a bone's index, is -1.)
+                o.parents[i] = (d >= 0.0 && d < static_cast<double>(pn)) ? static_cast<int>(d) : -1;
+            }
         }
     }
     cr::FleshMesh m;
