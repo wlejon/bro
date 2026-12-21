@@ -313,7 +313,10 @@ class DiffTape {
      * Differentiable GPU-resident acoustic perceptual critic matching `bro.ear`:
      * multi-resolution Hann STFT -> 48-band Bark-warped log-power + Zwicker
      * specific-loudness (`E^0.23`), Long-Term Average Bark Spectrum (LTAS),
-     * and frame log-RMS temporal decay envelope loss.
+     * and frame log-RMS temporal decay envelope loss. Each band's power is that
+     * of every DFT bin it overlaps (bands evenly spaced in Bark from ~60 Hz to
+     * min(12 kHz, 0.45 sampleRate)), as a share of the signal's power: a noise
+     * is measured over all of a band's width, and a tone wherever it falls in it.
      *
      * @param {GpuTensor} predWave - `(N, 1)` or `(1, N)` FP32 waveform tensor
      * @param {GpuTensor} targetWave - `(N, 1)` or `(1, N)` FP32 target waveform tensor

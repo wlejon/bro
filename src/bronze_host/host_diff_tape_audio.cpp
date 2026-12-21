@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace bro::bronze_host::diff_tape_detail {
@@ -104,63 +105,119 @@ pub fn modal_synth_bwd(
 )BK";
 
 static const char* kAudioCriticSrc = R"BK(
-// Evaluate Hann-windowed DFT power + re/im at `num_bands` Bark-spaced frequencies
-// for each `(frame, band)` pair in parallel.
+// The Hann-windowed DFT of each frame at bins 0..num_bins-1 (bin j at j * sr / win), for each
+// `(frame, bin)` pair in parallel. (The angle is reduced to whole turns in integers first.)
 @kernel @grid(1)
-pub fn audio_bark_stft_fwd(
+pub fn audio_frame_dft_fwd(
     g: grid<1>,
     wave: read_store<f32, 1>,
-    omegas: read_store<f32, 1>,
-    spec_out: write_store<f32, 1>,
     re_out: write_store<f32, 1>,
     im_out: write_store<f32, 1>,
     num_frames: i32,
-    num_bands: i32,
+    num_bins: i32,
     win: i32,
     hop: i32
 ) {
     let idx: i32 = g.x();
-    let total: i32 = num_frames * num_bands;
-    if idx >= total { return; }
-    let f: i32 = idx / num_bands;
-    let b: i32 = idx - f * num_bands;
+    if idx >= num_frames * num_bins { return; }
+    let f: i32 = idx / num_bins;
+    let j: i32 = idx - f * num_bins;
     let start: i32 = f * hop;
-    let w_f: f32 = win as f32;
-    let inv_wm1: f32 = 6.283185307 / max(w_f - 1.0, 1.0);
-    let omega: f32 = omegas[b];
-
+    let inv_wm1: f32 = 6.283185307 / max((win as f32) - 1.0, 1.0);
+    let turn: f32 = 6.283185307 / (win as f32);
     var re: f32 = 0.0;
     var im: f32 = 0.0;
     for (var k: i32 = 0; k < win; k += 1) {
-        let kf: f32 = k as f32;
-        let hw: f32 = 0.5 - 0.5 * cos(inv_wm1 * kf);
+        let hw: f32 = 0.5 - 0.5 * cos(inv_wm1 * (k as f32));
         let s: f32 = wave[start + k] * hw;
-        let ang: f32 = omega * kf;
+        let ang: f32 = turn * (((j * k) % win) as f32);
         re = re + s * cos(ang);
         im = im - s * sin(ang);
     }
-    let norm: f32 = 1.0 / (w_f * w_f);
-    let pwr: f32 = (re * re + im * im) * norm;
     re_out[idx] = re;
     im_out[idx] = im;
-    // Perceptual compression blending log-Bark (dB) and Zwicker specific loudness E^0.23
-    let log_b: f32 = 0.15 * log(pwr + 1.0e-6);
-    let zw: f32 = exp(0.23 * log(pwr + 1.0e-7));
-    spec_out[idx] = log_b + zw;
 }
 
-// Per-sample lock-free reverse pass from d_spec -> d_wave (each sample touches <= win/hop frames).
+// Each Bark band's power: the power of every bin it overlaps (bin j spans j - 0.5 .. j + 0.5; `edges`
+// holds the num_bands + 1 band edges in bins), so a band is measured over all of its width; then
+// compressed as heard (log-Bark in dB blended with Zwicker specific loudness E^0.23).
 @kernel @grid(1)
-pub fn audio_bark_stft_bwd(
+pub fn audio_band_fwd(
     g: grid<1>,
-    omegas: read_store<f32, 1>,
     re_in: read_store<f32, 1>,
     im_in: read_store<f32, 1>,
+    edges: read_store<f32, 1>,
+    spec_out: write_store<f32, 1>,
+    pwr_out: write_store<f32, 1>,
+    num_frames: i32,
+    num_bins: i32,
+    num_bands: i32,
+    norm: f32
+) {
+    let idx: i32 = g.x();
+    if idx >= num_frames * num_bands { return; }
+    let f: i32 = idx / num_bands;
+    let b: i32 = idx - f * num_bands;
+    let lo: f32 = edges[b];
+    let hi: f32 = edges[b + 1];
+    let j0: i32 = max(0, (lo - 0.5) as i32);
+    let j1: i32 = min(num_bins - 1, (hi + 0.5) as i32);
+    var p: f32 = 0.0;
+    for (var j: i32 = j0; j <= j1; j += 1) {
+        let jf: f32 = j as f32;
+        let ov: f32 = max(0.0, min(hi, jf + 0.5) - max(lo, jf - 0.5));
+        let at: i32 = f * num_bins + j;
+        p = p + ov * (re_in[at] * re_in[at] + im_in[at] * im_in[at]);
+    }
+    let pwr: f32 = p * norm;
+    pwr_out[idx] = pwr;
+    spec_out[idx] = 0.15 * log(pwr + 1.0e-6) + exp(0.23 * log(pwr + 1.0e-7));
+}
+
+// d_spec -> each bin's re and im, for each `(frame, bin)` pair.
+@kernel @grid(1)
+pub fn audio_band_bwd(
+    g: grid<1>,
     d_spec: read_store<f32, 1>,
+    pwr_in: read_store<f32, 1>,
+    edges: read_store<f32, 1>,
+    re_in: read_store<f32, 1>,
+    im_in: read_store<f32, 1>,
+    d_re: write_store<f32, 1>,
+    d_im: write_store<f32, 1>,
+    num_frames: i32,
+    num_bins: i32,
+    num_bands: i32,
+    norm: f32
+) {
+    let idx: i32 = g.x();
+    if idx >= num_frames * num_bins { return; }
+    let f: i32 = idx / num_bins;
+    let j: i32 = idx - f * num_bins;
+    let jf: f32 = j as f32;
+    var d_bin: f32 = 0.0;
+    for (var b: i32 = 0; b < num_bands; b += 1) {
+        let ov: f32 = max(0.0, min(edges[b + 1], jf + 0.5) - max(edges[b], jf - 0.5));
+        if ov > 0.0 {
+            let at: i32 = f * num_bands + b;
+            let pwr: f32 = pwr_in[at];
+            d_bin = d_bin + ov * d_spec[at] * (0.15 / (pwr + 1.0e-6) + 0.23 * exp(-0.77 * log(pwr + 1.0e-7)));
+        }
+    }
+    d_re[idx] = 2.0 * norm * d_bin * re_in[idx];
+    d_im[idx] = 2.0 * norm * d_bin * im_in[idx];
+}
+
+// Per-sample lock-free reverse pass from each frame's d_re / d_im -> d_wave (each sample touches <= win/hop frames).
+@kernel @grid(1)
+pub fn audio_frame_dft_bwd(
+    g: grid<1>,
+    d_re: read_store<f32, 1>,
+    d_im: read_store<f32, 1>,
     d_wave: rw_store<f32, 1>,
     num_samples: i32,
     num_frames: i32,
-    num_bands: i32,
+    num_bins: i32,
     win: i32,
     hop: i32
 ) {
@@ -169,32 +226,20 @@ pub fn audio_bark_stft_bwd(
     let f_min: i32 = max(0, (n - win + hop) / hop);
     let f_max: i32 = min(num_frames - 1, n / hop);
     if f_min > f_max { return; }
-
-    let w_f: f32 = win as f32;
-    let inv_wm1: f32 = 6.283185307 / max(w_f - 1.0, 1.0);
-    let norm: f32 = 1.0 / (w_f * w_f);
-
+    let inv_wm1: f32 = 6.283185307 / max((win as f32) - 1.0, 1.0);
+    let turn: f32 = 6.283185307 / (win as f32);
     var acc: f32 = 0.0;
     for (var f: i32 = f_min; f <= f_max; f += 1) {
         let k: i32 = n - f * hop;
         if k >= 0 && k < win {
-            let kf: f32 = k as f32;
-            let hw: f32 = 0.5 - 0.5 * cos(inv_wm1 * kf);
-            let fbase: i32 = f * num_bands;
-            for (var b: i32 = 0; b < num_bands; b += 1) {
-                let idx: i32 = fbase + b;
-                let ds: f32 = d_spec[idx];
-                if ds != 0.0 {
-                    let re: f32 = re_in[idx];
-                    let im: f32 = im_in[idx];
-                    let pwr: f32 = (re * re + im * im) * norm;
-                    let d_log: f32 = 0.15 / (pwr + 1.0e-6);
-                    let d_zw: f32 = 0.23 * exp(-0.77 * log(pwr + 1.0e-7));
-                    let d_pwr: f32 = ds * (d_log + d_zw) * (2.0 * norm);
-                    let ang: f32 = omegas[b] * kf;
-                    acc = acc + hw * d_pwr * (re * cos(ang) - im * sin(ang));
-                }
+            let hw: f32 = 0.5 - 0.5 * cos(inv_wm1 * (k as f32));
+            let fbase: i32 = f * num_bins;
+            var s: f32 = 0.0;
+            for (var j: i32 = 0; j < num_bins; j += 1) {
+                let ang: f32 = turn * (((j * k) % win) as f32);
+                s = s + d_re[fbase + j] * cos(ang) - d_im[fbase + j] * sin(ang);
             }
+            acc = acc + hw * s;
         }
     }
     d_wave[n] = d_wave[n] + acc;
@@ -347,8 +392,10 @@ struct AudioKernelSet {
     std::shared_ptr<const brokernel::CompileResult> criticMod;
     const brokernel::CompiledKernel* modalFwd = nullptr;
     const brokernel::CompiledKernel* modalBwd = nullptr;
-    const brokernel::CompiledKernel* stftFwd = nullptr;
-    const brokernel::CompiledKernel* stftBwd = nullptr;
+    const brokernel::CompiledKernel* dftFwd = nullptr;
+    const brokernel::CompiledKernel* dftBwd = nullptr;
+    const brokernel::CompiledKernel* bandFwd = nullptr;
+    const brokernel::CompiledKernel* bandBwd = nullptr;
     const brokernel::CompiledKernel* ltasMean = nullptr;
     const brokernel::CompiledKernel* specLossBwd = nullptr;
     const brokernel::CompiledKernel* envFwd = nullptr;
@@ -383,14 +430,16 @@ const AudioKernelSet* getAudioKernels(std::string* err) {
 
     s_set.modalFwd = mmod->find_kernel("modal_synth_fwd");
     s_set.modalBwd = mmod->find_kernel("modal_synth_bwd");
-    s_set.stftFwd = cmod->find_kernel("audio_bark_stft_fwd");
-    s_set.stftBwd = cmod->find_kernel("audio_bark_stft_bwd");
+    s_set.dftFwd = cmod->find_kernel("audio_frame_dft_fwd");
+    s_set.dftBwd = cmod->find_kernel("audio_frame_dft_bwd");
+    s_set.bandFwd = cmod->find_kernel("audio_band_fwd");
+    s_set.bandBwd = cmod->find_kernel("audio_band_bwd");
     s_set.ltasMean = cmod->find_kernel("audio_ltas_mean");
     s_set.specLossBwd = cmod->find_kernel("audio_spec_loss_bwd");
     s_set.envFwd = cmod->find_kernel("audio_env_fwd");
     s_set.envBwd = cmod->find_kernel("audio_env_bwd");
     s_set.sumF32 = cmod->find_kernel("audio_sum_f32");
-    if (!s_set.modalFwd || !s_set.modalBwd || !s_set.stftFwd || !s_set.stftBwd || !s_set.ltasMean ||
+    if (!s_set.modalFwd || !s_set.modalBwd || !s_set.dftFwd || !s_set.dftBwd || !s_set.bandFwd || !s_set.bandBwd || !s_set.ltasMean ||
         !s_set.specLossBwd || !s_set.envFwd || !s_set.envBwd || !s_set.sumF32) {
         if (err) *err = "missing audio critic kernel entry point";
         return nullptr;
@@ -401,20 +450,33 @@ const AudioKernelSet* getAudioKernels(std::string* err) {
     return &s_set;
 }
 
-// Bark-warped probe frequencies spanning 60 Hz .. min(12000 Hz, 0.45 * sr)
-std::array<float, kBarkBands> buildBarkOmegas(float sampleRate) {
-    std::array<float, kBarkBands> omegas{};
+// The edges of the Bark bands, in bins of a `win`-sample DFT: band centres evenly spaced in Bark from
+// ~60 Hz to min(12000 Hz, 0.45 * sr), each band reaching halfway to its neighbours. Also how many bins
+// reach the top edge.
+std::vector<float> buildBarkEdges(float sampleRate, int win, int* numBins) {
     const float maxHz = std::min(12000.0f, 0.45f * sampleRate);
     const float zMin = 0.6f; // ~60 Hz
     const float zMax = 13.0f * std::atan(0.00076f * maxHz) + 3.5f * std::atan(std::pow(maxHz / 7500.0f, 2.0f));
-    for (int b = 0; b < kBarkBands; ++b) {
-        const float u = static_cast<float>(b) / static_cast<float>(kBarkBands - 1);
-        const float z = zMin + u * (zMax - zMin);
+    const float dz = (zMax - zMin) / static_cast<float>(kBarkBands - 1);
+    std::vector<float> edges(kBarkBands + 1);
+    for (int e = 0; e <= kBarkBands; ++e) {
         // Traunmueller inverse Bark approximation
-        const float hz = std::clamp(600.0f * std::sinh(z / 6.0f), 50.0f, maxHz);
-        omegas[static_cast<size_t>(b)] = 2.0f * 3.14159265358979323846f * hz / sampleRate;
+        const float hz = std::clamp(600.0f * std::sinh((zMin + (static_cast<float>(e) - 0.5f) * dz) / 6.0f), 0.0f, 0.5f * sampleRate);
+        edges[static_cast<size_t>(e)] = hz * static_cast<float>(win) / sampleRate;
     }
-    return omegas;
+    *numBins = std::min(win / 2 + 1, static_cast<int>(std::ceil(edges.back() + 0.5f)) + 1);
+    return edges;
+}
+
+// What turns a band's summed bin power into its share of the signal's power: 2 / (win * sum(hann^2)),
+// so white noise of variance v puts v * (band width) / (sr / 2) in each band.
+float bandNorm(int win) {
+    double s = 0.0;
+    for (int k = 0; k < win; ++k) {
+        const double h = 0.5 - 0.5 * std::cos(2.0 * 3.14159265358979323846 * k / std::max(1, win - 1));
+        s += h * h;
+    }
+    return static_cast<float>(2.0 / (static_cast<double>(win) * s));
 }
 
 } // namespace
@@ -544,9 +606,6 @@ Value js_tapeAudioPerceptualLoss(Value self, std::span<const Value> args) {
         auto iItem = [](int32_t v) { KernelDispatchItem it; it.scalarArg = brokernel::KernelArg(v); return it; };
         auto fItem = [](float v) { KernelDispatchItem it; it.scalarArg = brokernel::KernelArg(v); return it; };
 
-        const auto omegasHost = buildBarkOmegas(sampleRate);
-        brotensor::Tensor omegasT = brotensor::Tensor::from_host_on(dev, omegasHost.data(), kBarkBands, 1);
-
         brotensor::Tensor dWaveP = brotensor::Tensor::zeros_on(dev, pred->rows, pred->cols, brotensor::Dtype::FP32);
         brotensor::Tensor dWaveT = brotensor::Tensor::zeros_on(dev, target->rows, target->cols, brotensor::Dtype::FP32);
         brotensor::Tensor sumBuf = brotensor::Tensor::zeros_on(dev, 1, 1, brotensor::Dtype::FP32);
@@ -567,25 +626,27 @@ Value js_tapeAudioPerceptualLoss(Value self, std::span<const Value> args) {
                 const int nFrames = (nSamples - rs.win) / rs.hop + 1;
                 if (nFrames <= 0) continue;
                 const int nPairs = nFrames * kBarkBands;
+                int nBins = 0;
+                const std::vector<float> edgesHost = buildBarkEdges(sampleRate, rs.win, &nBins);
+                const float norm = bandNorm(rs.win);
+                const int nCells = nFrames * nBins;
+                brotensor::Tensor edgesT = brotensor::Tensor::from_host_on(dev, edgesHost.data(), kBarkBands + 1, 1);
 
-                brotensor::Tensor specP = brotensor::Tensor::zeros_on(dev, nFrames, kBarkBands, brotensor::Dtype::FP32);
-                brotensor::Tensor reP = brotensor::Tensor::zeros_on(dev, nFrames, kBarkBands, brotensor::Dtype::FP32);
-                brotensor::Tensor imP = brotensor::Tensor::zeros_on(dev, nFrames, kBarkBands, brotensor::Dtype::FP32);
-                brotensor::Tensor specT = brotensor::Tensor::zeros_on(dev, nFrames, kBarkBands, brotensor::Dtype::FP32);
-                brotensor::Tensor reT = brotensor::Tensor::zeros_on(dev, nFrames, kBarkBands, brotensor::Dtype::FP32);
-                brotensor::Tensor imT = brotensor::Tensor::zeros_on(dev, nFrames, kBarkBands, brotensor::Dtype::FP32);
+                auto zeros = [&](int r, int c) { return brotensor::Tensor::zeros_on(dev, r, c, brotensor::Dtype::FP32); };
+                brotensor::Tensor specP = zeros(nFrames, kBarkBands), pwrP = zeros(nFrames, kBarkBands), reP = zeros(nFrames, nBins), imP = zeros(nFrames, nBins);
+                brotensor::Tensor specT = zeros(nFrames, kBarkBands), pwrT = zeros(nFrames, kBarkBands), reT = zeros(nFrames, nBins), imT = zeros(nFrames, nBins);
 
-                const std::array<KernelDispatchItem, 9> fwdP = {
-                    tItem(pred), tItem(&omegasT), tItem(&specP), tItem(&reP), tItem(&imP),
-                    iItem(nFrames), iItem(kBarkBands), iItem(rs.win), iItem(rs.hop),
-                };
-                const std::array<KernelDispatchItem, 9> fwdT = {
-                    tItem(target), tItem(&omegasT), tItem(&specT), tItem(&reT), tItem(&imT),
-                    iItem(nFrames), iItem(kBarkBands), iItem(rs.win), iItem(rs.hop),
-                };
-                if (!dispatchCompiledKernelOnTensors(*ks->stftFwd, brokernel::GridShape(static_cast<uint32_t>(nPairs)), fwdP, false, &err) ||
-                    !dispatchCompiledKernelOnTensors(*ks->stftFwd, brokernel::GridShape(static_cast<uint32_t>(nPairs)), fwdT, false, &err)) {
-                    return ev::throwError("DiffTape.audioPerceptualLoss: stftFwd failed: " + err);
+                for (auto [wave, re, im, spec, pwr] : {std::tuple{pred, &reP, &imP, &specP, &pwrP}, std::tuple{target, &reT, &imT, &specT, &pwrT}}) {
+                    const std::array<KernelDispatchItem, 7> dft = {
+                        tItem(wave), tItem(re), tItem(im), iItem(nFrames), iItem(nBins), iItem(rs.win), iItem(rs.hop),
+                    };
+                    const std::array<KernelDispatchItem, 9> band = {
+                        tItem(re), tItem(im), tItem(&edgesT), tItem(spec), tItem(pwr), iItem(nFrames), iItem(nBins), iItem(kBarkBands), fItem(norm),
+                    };
+                    if (!dispatchCompiledKernelOnTensors(*ks->dftFwd, brokernel::GridShape(static_cast<uint32_t>(nCells)), dft, false, &err) ||
+                        !dispatchCompiledKernelOnTensors(*ks->bandFwd, brokernel::GridShape(static_cast<uint32_t>(nPairs)), band, false, &err)) {
+                        return ev::throwError("DiffTape.audioPerceptualLoss: band spectrum failed: " + err);
+                    }
                 }
 
                 brotensor::Tensor ltasP = brotensor::Tensor::zeros_on(dev, kBarkBands, 1, brotensor::Dtype::FP32);
@@ -616,22 +677,19 @@ Value js_tapeAudioPerceptualLoss(Value self, std::span<const Value> args) {
                 brotensor::sync(dev);
                 totalLoss += static_cast<double>(sumBuf.to_host_vector()[0]);
 
-                if (needGradP) {
-                    const std::array<KernelDispatchItem, 10> bwdP = {
-                        tItem(&omegasT), tItem(&reP), tItem(&imP), tItem(&dSpecP), tItem(&dWaveP),
-                        iItem(nSamples), iItem(nFrames), iItem(kBarkBands), iItem(rs.win), iItem(rs.hop),
+                for (auto [need, dSpec, pwr, re, im, dWave] : {std::tuple{needGradP, &dSpecP, &pwrP, &reP, &imP, &dWaveP}, std::tuple{needGradT, &dSpecT, &pwrT, &reT, &imT, &dWaveT}}) {
+                    if (!need) continue;
+                    brotensor::Tensor dRe = zeros(nFrames, nBins), dIm = zeros(nFrames, nBins);
+                    const std::array<KernelDispatchItem, 11> band = {
+                        tItem(dSpec), tItem(pwr), tItem(&edgesT), tItem(re), tItem(im), tItem(&dRe), tItem(&dIm),
+                        iItem(nFrames), iItem(nBins), iItem(kBarkBands), fItem(norm),
                     };
-                    if (!dispatchCompiledKernelOnTensors(*ks->stftBwd, brokernel::GridShape(static_cast<uint32_t>(nSamples)), bwdP, false, &err)) {
-                        return ev::throwError("DiffTape.audioPerceptualLoss: stftBwd failed: " + err);
-                    }
-                }
-                if (needGradT) {
-                    const std::array<KernelDispatchItem, 10> bwdT = {
-                        tItem(&omegasT), tItem(&reT), tItem(&imT), tItem(&dSpecT), tItem(&dWaveT),
-                        iItem(nSamples), iItem(nFrames), iItem(kBarkBands), iItem(rs.win), iItem(rs.hop),
+                    const std::array<KernelDispatchItem, 8> dft = {
+                        tItem(&dRe), tItem(&dIm), tItem(dWave), iItem(nSamples), iItem(nFrames), iItem(nBins), iItem(rs.win), iItem(rs.hop),
                     };
-                    if (!dispatchCompiledKernelOnTensors(*ks->stftBwd, brokernel::GridShape(static_cast<uint32_t>(nSamples)), bwdT, false, &err)) {
-                        return ev::throwError("DiffTape.audioPerceptualLoss: stftBwd target failed: " + err);
+                    if (!dispatchCompiledKernelOnTensors(*ks->bandBwd, brokernel::GridShape(static_cast<uint32_t>(nCells)), band, false, &err) ||
+                        !dispatchCompiledKernelOnTensors(*ks->dftBwd, brokernel::GridShape(static_cast<uint32_t>(nSamples)), dft, false, &err)) {
+                        return ev::throwError("DiffTape.audioPerceptualLoss: band spectrum gradient failed: " + err);
                     }
                 }
             }

@@ -221,6 +221,16 @@
  *              gain_m. Metallic and wooden bodies: excite with a short noise
  *              burst. Modes at or above 0.49 * sampleRate are silent.
  *
+ *   excite     { channel ('impact'|'slide'|'roll'|'fracture'|0..3, 0),
+ *                attack (s, 0), decay (s to -60 dB, 0) }
+ *              What is struck from outside, sample-timed: the excitations
+ *              queued on its channel (AudioWorld.exciteSynth on a playing
+ *              voice, `excitations` offline and in tape.synthGraph) with a
+ *              rise over `attack` and a fall over `decay` ('continuous'
+ *              holds its level until the next).
+ *              Into a resonator it rings it; into a mul with noise it is a
+ *              burst of that noise (a footfall, a scrape).
+ *
  *   comb       { input, freq (Hz of the delay, 220), feedback (-0.9999..0.9999,
  *                0.7), damp (0..1, 0) }
  *              Feedback comb, delay 1/freq with fractional interpolation and
