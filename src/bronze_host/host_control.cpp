@@ -790,6 +790,7 @@ void installControlCommands(engine::Engine& engine) {
     installInboxNamespace(engine);
     installCtlNamespace(engine);
     registerVerifyControlCommand(engine);
+    registerControlLoopCommands(engine);
 
     // Headless tests: drive the same commands without a socket.
     ev::registerGlobal("controlCommand", ev::makeFunction(

@@ -15,4 +15,8 @@ void installControlCommands(engine::Engine& engine);
 /// (host_control_ctl.cpp, docs/ctl-api.js) onto `bro`.
 void installCtlNamespace(engine::Engine& engine);
 
+/// Registers closed-loop agent commands (prove-layout, repair-layout, snapshot,
+/// timeline-track, branch, restore, diff, check-app) on the engine's ControlServer.
+void registerControlLoopCommands(engine::Engine& engine);
+
 }  // namespace bro::bronze_host
