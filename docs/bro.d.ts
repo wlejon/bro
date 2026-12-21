@@ -810,7 +810,6 @@ declare namespace bro {
     [key: string]: any;
   };
   export const prob: {
-    ShacTrainer: any;
     autoTune: any;
     createMpc: any;
     createMpcFromWorld: any;
@@ -1089,7 +1088,6 @@ declare namespace bro {
   };
   export const timeline: {
     Timeline: any;
-    TimelineRollbackSession: any;
     available: any;
     create: any;
     [key: string]: any;
@@ -3400,10 +3398,9 @@ declare class Sequence {
 declare class ShacTrainer {
   constructor(...args: any[]);
   act(...args: any[]): any;
-  exportPolicy(...args: any[]): any;
-  loadPolicy(...args: any[]): any;
-  rollout(...args: any[]): any;
+  evalRollout(...args: any[]): any;
   train(...args: any[]): any;
+  trainStep(...args: any[]): any;
   value(...args: any[]): any;
   [key: string]: any;
 }

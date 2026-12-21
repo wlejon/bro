@@ -467,7 +467,7 @@ class DiffTape {
      * Supported properties:
      * - Transform: `'position'`, `'rotation'`, `'scale'`
      * - PBR material: `'albedo'`, `'roughness'`, `'metallic'`, `'emissive'`, `'albedoMap'` (`(H*W, 3)` FP32 RGB texture synced to `MeshNode.setBaseColorTexture`)
-     * - Skeletal skinning: `'skinPalette'` (`(B*4, 4)` FP32 bone skinning matrices on `SkinnedMeshNode`)
+     * - Skeletal skinning: `'skinPalette'` (`(B, 16)` FP32, one 4x4 skinning matrix per bone, on `SkinnedMeshNode`)
      * - Gaussian splats: `'splats'` (`(N, 16)` FP32 splat parameters on `GaussianSplatNode`)
      * - Lights / camera: `'color'`, `'intensity'`, `'direction'`, `'fov'`
      *
@@ -492,17 +492,24 @@ class DiffTape {
     renderScene(scene, opts) {}
 
     /**
-     * Multi-view inverse 3D Gaussian Splatting reconstruction with adaptive density
-     * control (gradient-guided clone for small high-gradient splats, split along
-     * the dominant principal scale axis for large high-gradient splats, and low-
-     * opacity pruning). Each view in `views` supplies `{ camera, target, width, height }`.
+     * Fit Gaussian splats to several views by Adam on the photometric MSE of
+     * `splatRender` against each view's target. Every `densifyInterval` steps
+     * until `densifyUntil`, a splat whose mean positional gradient is over
+     * `gradThresh` is cloned when small or split along its largest scale axis
+     * when over `splitScale`, and one with opacity under `minOpacity` is pruned,
+     * keeping at most `maxSplats`. Each view is `{ camera, target, width, height }`
+     * (`camera` as for `splatRender`; `target` a `(width * height, 4)` GpuTensor
+     * or a Float32Array of that length). Start from a `(N, 16)` FP32 tensor or a
+     * `GaussianSplatNode`; the result is written back to that node, or to
+     * `opts.node`. `posLr`, `scaleLr`, `opacityLr`, `rotLr` and `colorLr` default
+     * to 0.5, 0.35, 1, 0.4 and 1 times `lr`.
      *
-     * @param {Array<{camera: Object, target: GpuTensor, width: number, height: number}>} views
-     * @param {GpuTensor} initSplats - initial `(N, 16)` FP32 splats tensor
-     * @param {{steps?: number, lr?: number, densifyEvery?: number, densifyFrom?: number, densifyUntil?: number, gradThreshold?: number, splitScaleThreshold?: number, pruneOpacity?: number, maxSplats?: number, loss?: 'mse'|'perceptual'}} [opts]
-     * @returns {{splats: GpuTensor, count: number, initialLoss: number, finalLoss: number, bestLoss: number, cloned: number, split: number, pruned: number, history: number[]}}
+     * @param {Array<{camera: Object, target: GpuTensor|Float32Array, width?: number, height?: number}>} views - width, height default 32
+     * @param {GpuTensor|SceneNode} initSplatsOrNode
+     * @param {{steps?: number, lr?: number, posLr?: number, scaleLr?: number, opacityLr?: number, rotLr?: number, colorLr?: number, densifyInterval?: number, densifyUntil?: number, gradThresh?: number, splitScale?: number, minOpacity?: number, maxSplats?: number, node?: SceneNode}} [opts] - defaults 120 steps, lr 0.03, densifyInterval 25, densifyUntil 3/4 of steps, gradThresh 5e-4, splitScale 0.18, minOpacity 0.02, maxSplats 2048
+     * @returns {{splats: GpuTensor, initialLoss: number, finalLoss: number, initialCount: number, finalCount: number, cloned: number, split: number, pruned: number, steps: number}}
      */
-    fitSplats(views, initSplats, opts) {}
+    fitSplats(views, initSplatsOrNode, opts) {}
 
     /**
      * Bind a live `bro.dynamics` body's starting state as trainable (1, 3) parameters on
@@ -631,13 +638,15 @@ class DiffTape {
     lastSynthGraphInfo() {}
 
     /**
-     * Differentiable 3D spatial audio propagation: applies inverse-distance
-     * rolloff, Interaural Level Difference (ILD), fractional-delay acoustic
-     * propagation + Woodworth Interaural Time Difference (ITD), and
-     * distance-dependent 1-pole air absorption lowpass with exact analytical
-     * reverse-mode VJPs into `monoWave`, `sourcePos`, `listenerPos`, and
-     * `listenerRight`. Bridges `stepDynamics` (Box3D) and `synthGraph` (Brass
-     * MIR AD) directly to stereo audio losses.
+     * Differentiable 3D spatial audio propagation, computed on the CPU: gain
+     * `refDist / (refDist + d)`, a level difference panning each ear by
+     * `sqrt((1 ∓ ildStrength·sinθ) / 2)`, a fractional (linearly interpolated)
+     * delay of `d / speedOfSound` per ear plus a sine-law time difference of
+     * `±(headRadius / speedOfSound)·sinθ / 2`, and a one-pole lowpass whose pole
+     * is `1 - exp(-airAbsorp·d)` (at most 0.92), where `d` is the distance and
+     * `θ` the source's angle off straight ahead toward `listenerRight`. The
+     * gradient flows into `monoWave`, `sourcePos`, `listenerPos` and
+     * `listenerRight`.
      *
      * @param {GpuTensor} monoWave - `(N, 1)` FP32 mono source waveform
      * @param {GpuTensor} sourcePos - `(1, 3)` FP32 3D world source position
@@ -777,47 +786,115 @@ class DiffTape {
     sgdStep(opts) {}
 
     /**
-     * Trace `stepFn(tape)` once, fuse contiguous elementwise forward+backward
-     * subgraphs into formally verified Brass MIR/SPIR-V compute shaders (verified
-     * via `brotensor::trace_and_verify_backward` / Brass interval+SMT prover),
-     * and return a reusable `CompiledTapeStep` handle capable of executing
-     * training iterations with minimal or zero JS callback overhead.
+     * Record one call of `stepFn(tape, ...opts.exampleInputs)` and compile it
+     * into a reusable training step that replays forward, backward and the
+     * optimizer in C++ without calling back into JS.
      *
-     * @param {(tape: DiffTape) => number} stepFn
-     * @param {{verify?: boolean, emitSpirv?: boolean}} [opts]
+     * Compilable ops are `linear`, `relu`, `tanh`, `sigmoid`, `silu`, `gelu`,
+     * `add`, `sub`, `mul`, `scale`, `mseLoss` and `softmaxXentLoss`; recording
+     * any other tape op makes `compile` throw, and `kernel` / `kernelLoss`
+     * throw whenever they are called inside `stepFn`. Runs of two or more contiguous
+     * elementwise ops with the same shape, whose intermediate results are used
+     * only inside the run, are fused into one forward + backward trace built by
+     * `brotensor::trace_and_verify_backward`, which reports per-subgraph proofs
+     * (see `CompiledTapeStep.report()`); a run the backend refuses falls back to
+     * per-op steps and is counted in `fusionFallbacks`. Multiple losses are
+     * summed; loss gradients are multiplied by the tape's loss scale, as in
+     * eager `backward()`.
+     *
+     * `stepFn` must only record forward ops and losses: `begin`, `zeroGrad`,
+     * `backward`, `adamStep`, `sgdStep` and a nested `compile` throw while it
+     * runs. Only recorded tape ops are replayed; anything else `stepFn` does
+     * (plain `bro.tensor` math, JS arithmetic) runs once at compile time and its
+     * result is treated as a captured tensor. Tensors the trace reads that are
+     * neither example inputs, params nor op outputs (e.g. a target captured by
+     * the closure) are read live on every step, so refilling them in place
+     * changes later steps; their shape must not change. Using the output of a
+     * tape op that skipped recording (no gradient path) throws.
+     *
+     * The tape's own recording (ops, slots, recording flag) is set aside while
+     * `stepFn` runs and restored afterwards, so a later eager `backward()` sees
+     * what was recorded before `compile`.
+     *
+     * @param {(tape: DiffTape, ...inputs: GpuTensor[]) => number} stepFn
+     * @param {{
+     *   exampleInputs?: GpuTensor[],
+     *   optimizer?: 'adam'|'sgd'|'none',
+     *   lr?: number,
+     *   beta1?: number,
+     *   beta2?: number,
+     *   eps?: number,
+     *   momentum?: number,
+     *   fuse?: boolean,
+     * }} [opts] - `exampleInputs` are passed to `stepFn` and fix the shape,
+     *   device and dtype of each per-step input (default `[]`). `optimizer`
+     *   defaults to `'adam'`; `lr` 1e-3, `beta1` 0.9, `beta2` 0.999, `eps` 1e-8
+     *   (Adam), `momentum` 0 (SGD). `fuse` (default true) enables elementwise
+     *   fusion.
      * @returns {CompiledTapeStep}
      */
     compile(stepFn, opts) {}
 }
 
 /**
- * Compiled, fused forward+backward training plan returned by `tape.compile(...)`.
+ * Compiled training step returned by `tape.compile(...)`. Not exposed as a
+ * global or on `bro.tensor`; obtain one from `compile`.
  */
 class CompiledTapeStep {
     /**
-     * Execute one compiled forward + backward pass (and optional fused optimizer step).
-     * @param {{backward?: boolean, optimizer?: 'adam'|'sgd', lr?: number, beta1?: number, beta2?: number, eps?: number, weightDecay?: number, momentum?: number}} [opts]
-     * @returns {number} scalar loss value
+     * Run one forward + backward pass and the compiled optimizer step. Inputs
+     * are passed positionally in `exampleInputs` order and must match the
+     * examples' rows, cols, device and dtype (a mismatch throws a RangeError).
+     *
+     * Gradients and updates match eager `backward()` followed by
+     * `adamStep()` / `sgdStep()`: every param's gradient is zeroed, the ones
+     * this step reaches are written, then every tape param is stepped (Adam
+     * shares the tape's step count and moments). `.bk` `@knob` gradients are
+     * zeroed but knobs are not stepped. `'none'` leaves params untouched but still writes gradients
+     * readable via `tape.gradOf(param)`.
+     * @param {...GpuTensor} inputs
+     * @returns {number} the summed loss of this step (before the update)
      */
-    step(opts) {}
+    step(...inputs) {}
 
     /**
-     * Execute `nSteps` forward + backward + optimizer updates entirely in C++/GPU
-     * with zero per-step JS callback overhead.
-     * @param {number} nSteps
-     * @param {{optimizer?: 'adam'|'sgd', lr?: number, beta1?: number, beta2?: number, eps?: number, weightDecay?: number, momentum?: number}} [opts]
-     * @returns {{steps: number, initialLoss: number, finalLoss: number, bestLoss: number, elapsedMs: number, history: number[]}}
+     * Run `numSteps` (clamped to 1..100000) consecutive `step(...inputs)` calls
+     * in C++ on the same inputs.
+     * @param {number} numSteps
+     * @param {...GpuTensor} inputs
+     * @returns {{initialLoss: number, finalLoss: number, steps: number, totalMs: number}}
      */
-    runSteps(nSteps, opts) {}
+    runSteps(numSteps, ...inputs) {}
 
     /**
-     * Inspect compilation, fusion, SPIR-V emission, and Brass formal verification diagnostics.
-     * @returns {{rawOps: number, planSteps: number, fusedSubgraphs: number, fusedOps: number, launchesSavedPerStep: number, allProven: boolean, verifiedSubgraphs: number, spirvWords: number, subgraphs: Array<{ops: number, proven: boolean, verifiedMode: string, spirvWords: number}>}}
+     * Compilation and verification summary. `fusedSubgraphs` counts fused
+     * runs, `provenSubgraphs` those whose trace proved all three properties;
+     * each proof flag is true only when `fusedSubgraphs > 0` and every fused
+     * subgraph carries it, so a plan with nothing fused (`fuse: false`, no
+     * eligible runs, or every run fell back) reports all flags false.
+     * `fusionFallbacks` counts fusion attempts the backend refused (a refused
+     * run is retried from its next op), with distinct error messages in
+     * `fusionFallbackReasons`.
+     * @returns {{
+     *   rawOps: number,
+     *   planSteps: number,
+     *   fusedSubgraphs: number,
+     *   provenSubgraphs: number,
+     *   opsFused: number,
+     *   launchesSaved: number,
+     *   mirEquivProven: boolean,
+     *   spirvPtxEquivProven: boolean,
+     *   nanSafeProven: boolean,
+     *   allProven: boolean,
+     *   fusionFallbacks: number,
+     *   fusionFallbackReasons: string[],
+     *   totalSpirvWords: number,
+     *   optimizer: 'adam'|'sgd'|'none',
+     *   paramCount: number,
+     * }}
      */
     report() {}
 }
-
-gpu.CompiledTapeStep = CompiledTapeStep;
 
 gpu.DiffTape = DiffTape;
 

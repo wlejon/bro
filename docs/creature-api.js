@@ -89,6 +89,18 @@
  */
 
 /**
+ * The gait settings `Creature.optimizeGait` tunes (`strideA`, `strideB`: `stride`'s a and b).
+ * @typedef {{duty: number, lift: number, strideA: number, strideB: number, bob: number, fold: number}} GaitTuning
+ */
+
+/**
+ * A gait's means over a trial walk, from `Creature.optimizeGait`: `meanStretch` (m past reach, per
+ * foot), `meanSlide` (m), `meanDip` (m), `meanPitch` (rad), `forcedFrac` (share of feet stepping out
+ * of turn) and the `cost` they make.
+ * @typedef {{cost: number, meanStretch: number, meanSlide: number, meanDip: number, meanPitch: number, forcedFrac: number}} GaitMetrics
+ */
+
+/**
  * One bone's share of a pose.
  * @typedef {Object} CreaturePoseBone
  * @property {string|number} bone
@@ -385,15 +397,21 @@ class Creature {
   setGround(ground) {}
 
   /**
-   * Optimize a gait's parameters (`stride`, `duty`, `lift`, `bob`, `sway`, `roll`,
-   * `pitch`, and per-leg `phase`) against the creature's live terrain, speed, and
-   * leg kinematics using non-destructive rollout evaluation (minimizing leg
-   * over-stretch, foot slip, trunk wobble, and effort). When `apply` is true
-   * (default), writes the improved parameters back onto the creature's live gait
-   * definition.
+   * Tune one gait's `duty`, `lift`, `stride` (as `strideA`, `strideB`), `bob`
+   * and `fold` by Adam on central differences. Each cost is a fresh rig with this
+   * creature's definition and the trial gait, placed at the origin and walked at
+   * `targetSpeed` on this creature's ground for 15 steps and then `simSteps` more of `dt`. The cost is the mean
+   * over those steps of feet stretched past reach, hips slid, heels rolled
+   * past 0.35 rad, steps forced out of turn, how far the body dips and the
+   * gait's pitch, plus a term on `bob`. The search keeps inside fixed bounds
+   * (duty 0.25–0.85, lift 0.02–0.35 m, strideA 0.15–2.5, strideB 0.02–1,
+   * bob 0–0.18 m, fold 0.1–2). The best gait found replaces the creature's
+   * own only when `apply` is true and it costs less than the gait as given
+   * (`applied`); otherwise the creature is left as it was. `initialParams`
+   * and `metricsBefore` are the gait as given.
    *
-   * @param {{gait?: string|number, speed?: number, steps?: number, dt?: number, iters?: number, lr?: number, fdEps?: number, apply?: boolean, optimizePhases?: boolean, stretchWeight?: number, slipWeight?: number, wobbleWeight?: number, effortWeight?: number}} [opts]
-   * @returns {{gait: string, iters: number, applied: boolean, initialCost: number, finalCost: number, initialMetrics: {maxStretch: number, meanSlip: number, wobble: number, effort: number}, finalMetrics: {maxStretch: number, meanSlip: number, wobble: number, effort: number}, initialParams: Object, params: Object, history: number[]}}
+   * @param {{gaitIndex?: number, targetSpeed?: number, steps?: number, simSteps?: number, dt?: number, lr?: number, apply?: boolean}} [opts] - defaults gait 0, the gait's speed (at least 0.6), 30 steps, 45 simSteps, dt 1/30, lr 0.08, apply true
+   * @returns {{gaitIndex: number, steps: number, applied: boolean, initialCost: number, finalCost: number, initialParams: GaitTuning, params: GaitTuning, metricsBefore: GaitMetrics, metricsAfter: GaitMetrics}}
    */
   optimizeGait(opts) {}
 }

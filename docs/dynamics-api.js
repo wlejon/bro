@@ -22,9 +22,12 @@
  *   `gravity` defaults to `[0, -9.81, 0]`;
  *   `workers` is how many threads a step solves on (`'auto'` or `0` selects hardware cores,
  *   deterministic bit-for-bit across worker counts; default 1);
- *   `deterministic: true` configures stateless rollback-safe stepping (`workers: 1`,
- *   `warmStarting: false`, `contactRecycleDistance: 0`) so restoring body poses/velocities
- *   and re-simulating reproduces bit-identical trajectories across peers;
+ *   `deterministic: true` is `workers: 1`, `warmStarting: false` and
+ *   `contactRecycleDistance: 0` (any of those given as well overrides it), so a step keeps
+ *   less from the steps before it. Restoring the bodies' poses and velocities (as
+ *   `bro.timeline` does) and stepping again then gives the same bits for a single body,
+ *   but not for several: the world's contact set and its order are not restored, and a
+ *   scene of a few boxes on the ground ends up differing by up to about 0.5 mm after 60 steps;
  *   `warmStarting` toggles Box3D constraint warm-starting;
  *   `contactRecycleDistance` sets the contact manifold recycling threshold (`0` disables
  *   manifold recycling and SAT/simplex contact caches).
