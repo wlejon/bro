@@ -195,6 +195,8 @@ struct DomPropBinding {
     std::string kebabProp;
     ev::Persistent paramJs;
     brotensor::Tensor* paramTensor = nullptr;
+    // grid-template-columns/rows: one entry per track, true for `fr`, false for `px`.
+    std::vector<bool> trackIsFr;
 };
 
 struct DiffTapeState {

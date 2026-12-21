@@ -5,6 +5,8 @@
 //   3. `bro.prob.hmc` + `bro.prob.vi` Bayesian posterior recovery using native JIT `bro.ad.valueAndGrad`!
 //   4. `bro.prob.ilqr` quadratic-cost double-integrator trajectory optimization!
 //   5. `bro.prob.autoTune` constrained quality-per-ms runtime knob optimization!
+//   6. `tape.solveDomLayout` / `tape.bindDomStyle`: forward boxes equal getBoundingClientRect,
+//      central-FD gradient checks, and fits whose real (re-laid-out) boxes land on the target.
 
 const T = bro.tensor;
 T.init();
@@ -160,60 +162,213 @@ function checkGradFd(name, initArr, rows, cols, mask, buildLoss, tol = 2e-2, eps
     console.log(`  [PASS] bro.prob.autoTune: knobs=[${tuned.knobs[0].toFixed(3)}, ${tuned.knobs[1].toFixed(3)}], quality=${tuned.quality.toFixed(3)}, cost=${tuned.costMs.toFixed(2)}ms <= 8.0ms`);
 }
 
-// 6. Live DOM Differentiable Flex + CSS Grid Layout (`tape.bindDomStyle` + `tape.solveDomLayout`)
+// 6. Live DOM differentiable Flex + CSS Grid layout (`tape.bindDomStyle` + `tape.solveDomLayout`)
 {
-    // 6a. Live DOM Flexbox optimization: mutates live DOM element inline styles in place!
-    const flexBox = document.createElement('div');
-    flexBox.style.display = 'flex';
-    flexBox.style.width = '400px';
-    flexBox.style.height = '100px';
-    flexBox.style.padding = '10px';
-    flexBox.style.gap = '10px';
-    const c0 = document.createElement('div');
-    c0.style.flexBasis = '60px'; c0.style.flexGrow = '1'; c0.style.height = '80px';
-    const c1 = document.createElement('div');
-    c1.style.flexBasis = '60px'; c1.style.flexGrow = '1'; c1.style.height = '80px';
-    flexBox.appendChild(c0); flexBox.appendChild(c1);
-    document.body.appendChild(flexBox);
+    function makeLayout(style, kids) {
+        const p = document.createElement('div');
+        Object.assign(p.style, style);
+        for (const k of kids) {
+            const d = document.createElement('div');
+            Object.assign(d.style, k);
+            p.appendChild(d);
+        }
+        document.body.appendChild(p);
+        return p;
+    }
+    // Children's border boxes relative to the container's, as the engine laid them out.
+    function realBoxes(p) {
+        flush();
+        const pr = p.getBoundingClientRect();
+        return Array.from(p.children).flatMap((c) => {
+            const r = c.getBoundingClientRect();
+            return [r.left - pr.left, r.top - pr.top, r.width, r.height];
+        });
+    }
+    function maxDiff(a, b) {
+        let m = 0;
+        for (let i = 0; i < a.length; ++i) m = Math.max(m, Math.abs(a[i] - b[i]));
+        return m;
+    }
 
-    const tgtBoxes = makeT([10, 10, 120, 80,  140, 10, 250, 80], 2, 4);
-    const tape = T.createTape();
-    tape.bindDomStyle(c0, ['flexGrow']);
-    tape.bindDomStyle(c1, ['flexGrow']);
-    const fit = tape.fitGrad((t) => {
-        const res = t.solveDomLayout(flexBox);
-        return t.mseLoss(res.boxes, tgtBoxes);
-    }, { steps: 60, lr: 0.12 });
-    assert(fit.finalLoss < fit.initialLoss * 0.02, `live DOM flex opt failed: ${fit.initialLoss} -> ${fit.finalLoss}`);
-    const g0 = parseFloat(c0.style.flexGrow), g1 = parseFloat(c1.style.flexGrow);
-    assert(g1 > g0 * 1.8, `live DOM inline styles not updated: grow0=${g0}, grow1=${g1}`);
-    console.log(`  [PASS] live DOM Flexbox opt: loss ${fit.initialLoss.toFixed(2)} -> ${fit.finalLoss.toFixed(4)}, live grow=[${g0.toFixed(2)}, ${g1.toFixed(2)}]`);
+    // 6a. Forward: the replay equals getBoundingClientRect.
+    const layouts = {
+        flexRow: [{ display: 'flex', width: '400px', height: '100px', padding: '10px', gap: '10px' },
+            [{ flexBasis: '60px', flexGrow: '1', height: '80px' }, { flexBasis: '60px', flexGrow: '2' }]],
+        perSide: [{ display: 'flex', width: '300px', height: '50px', paddingLeft: '30px', paddingRight: '0px' },
+            [{ flexGrow: '1', marginLeft: '20px' }, { width: '50px' }]],
+        perSideAll: [{ display: 'flex', width: '300px', height: '80px', padding: '3px 7px 11px 13px', columnGap: '5px' },
+            [{ flexGrow: '0.6', margin: '2px 4px 6px 8px' }, { width: '40px', marginTop: '9px', height: '20px' },
+             { flexBasis: '30px', flexShrink: '0' }]],
+        shrink: [{ display: 'flex', width: '200px', height: '40px' },
+            [{ flexBasis: '150px' }, { flexBasis: '100px', flexShrink: '3' }, { width: '50px', flexShrink: '0' }]],
+        column: [{ display: 'flex', flexDirection: 'column', width: '120px', height: '300px', padding: '5px 9px', rowGap: '4px' },
+            [{ flexGrow: '1', marginLeft: '6px' }, { height: '50px', width: '40px' },
+             { flexBasis: '20px', flexGrow: '3', marginBottom: '7px' }]],
+        contentBox: [{ display: 'flex', boxSizing: 'content-box', width: '300px', height: '60px', padding: '10px 20px' },
+            [{ boxSizing: 'content-box', flexBasis: '50px', padding: '0 5px', flexGrow: '1' },
+             { boxSizing: 'content-box', width: '40px', padding: '3px', borderLeft: '2px solid red' }]],
+        justify: [{ display: 'flex', width: '300px', height: '60px', justifyContent: 'space-between', alignItems: 'center' },
+            [{ width: '50px', height: '20px' }, { width: '60px', height: '30px' }, { width: '40px' }]],
+        gridFr: [{ display: 'grid', width: '400px', height: '200px', padding: '5px 15px 8px 12px', columnGap: '10px',
+            rowGap: '6px', gridTemplateColumns: '1fr 60px 2fr', gridTemplateRows: '30px 1fr' },
+            [{ marginTop: '4px' }, { height: '20px', alignSelf: 'center' }, { marginBottom: '3px' }, {},
+             { width: '30px', justifySelf: 'end' }, { marginTop: '10px', marginLeft: '6px', alignSelf: 'start', height: '40px' }]],
+        gridContentBox: [{ display: 'grid', boxSizing: 'content-box', width: '300px', height: '90px', padding: '7px',
+            gridTemplateColumns: '2fr 1fr', gridTemplateRows: '1fr 2fr' },
+            [{ boxSizing: 'content-box', padding: '4px' }, {}, {}, { boxSizing: 'content-box', width: '50px', padding: '0 3px' }]],
+    };
+    for (const [name, [style, kids]] of Object.entries(layouts)) {
+        const p = makeLayout(style, kids);
+        const t = T.createTape(); t.begin();
+        const res = t.solveDomLayout(p);
+        assert(res.modeled.x && res.modeled.y, `${name}: expected both axes modelled, got ${JSON.stringify(res.modeled)}`);
+        const real = realBoxes(p);
+        const model = Array.from(res.boxes.download());
+        const d = maxDiff(real, model);
+        assert(d < 0.5, `${name}: model ${JSON.stringify(model)} != real ${JSON.stringify(real)} (max diff ${d})`);
+        p.remove();
+    }
+    console.log(`  [PASS] solveDomLayout forward == getBoundingClientRect on ${Object.keys(layouts).length} flex/grid layouts`);
 
-    // 6b. Live DOM CSS Grid layout optimization (fr tracks + gap)!
-    const grid = document.createElement('div');
-    grid.style.display = 'grid';
-    grid.style.width = '320px';
-    grid.style.height = '100px';
-    grid.style.padding = '10px';
-    grid.style.gap = '20px';
-    grid.style.gridTemplateColumns = '1fr 1fr';
-    const gA = document.createElement('div'); gA.style.flexGrow = '1';
-    const gB = document.createElement('div'); gB.style.flexGrow = '1';
-    grid.appendChild(gA); grid.appendChild(gB);
-    document.body.appendChild(grid);
+    // Unsupported layouts throw instead of diverging.
+    {
+        const wrap = makeLayout({ display: 'flex', flexWrap: 'wrap', width: '100px' }, [{ width: '80px' }, { width: '80px' }]);
+        let threw = false;
+        try { const t = T.createTape(); t.begin(); t.solveDomLayout(wrap); } catch (e) { threw = /flex-wrap/.test(e.message); }
+        assert(threw, 'flex-wrap must throw');
+        wrap.remove();
+        const g = makeLayout({ display: 'grid', width: '100px', height: '50px', gridTemplateColumns: '1fr 1fr' }, [{}, {}]);
+        const t = T.createTape();
+        t.bindDomStyle(g.children[0], ['flexGrow']);
+        threw = false;
+        try { t.begin(); t.solveDomLayout(g); } catch (e) { threw = /not part of the grid/.test(e.message); }
+        assert(threw, 'flex-grow bound on a grid item must throw');
+        threw = false;
+        try { t.bindDomStyle(g, ['opacity']); } catch (e) { threw = true; }
+        assert(threw, 'binding a property the layout does not read must throw');
+        g.remove();
+    }
 
-    // Target: col0 = 70px, col1 = 210px (1:3 ratio), gap = 20px, padding = 10px
-    const tgtGrid = makeT([10, 10, 70, 80,  100, 10, 210, 80], 2, 4);
-    const gTape = T.createTape();
-    gTape.bindDomStyle(gA, ['flexGrow']);
-    gTape.bindDomStyle(gB, ['flexGrow']);
-    const gFit = gTape.fitGrad((t) => {
-        const res = t.solveDomLayout(grid);
-        assert(res.mode === 'grid', 'expected grid mode');
-        return t.mseLoss(res.boxes, tgtGrid);
-    }, { steps: 60, lr: 0.15 });
-    assert(gFit.finalLoss < gFit.initialLoss * 0.01, `live DOM grid opt failed: ${gFit.initialLoss} -> ${gFit.finalLoss}`);
-    console.log(`  [PASS] live DOM CSS Grid opt: loss ${gFit.initialLoss.toFixed(2)} -> ${gFit.finalLoss.toFixed(4)}`);
+    // 6b. Exact gradients: central FD on every bound parameter.
+    function checkDomGradFd(name, container, binds, eps) {
+        const tape = T.createTape();
+        const params = [];
+        for (const [el, props] of binds) {
+            const bound = tape.bindDomStyle(el, props);
+            for (const k of props) params.push({ label: k, p: bound[k] });
+        }
+        tape.begin();
+        const res0 = tape.solveDomLayout(container);
+        const n = res0.boxes.download().length;
+        const w = Array.from({ length: n }, (_, i) => 0.3 + 0.17 * ((i * 7) % 11) - 0.8 * (i % 3 === 0));
+        const W = makeT(w, n / 4, 4);
+        tape.sumLoss(tape.mul(res0.boxes, W));
+        tape.backward();
+        const evalLoss = () => {
+            const t = tape; t.begin();
+            const b = Array.from(t.solveDomLayout(container).boxes.download());
+            return b.reduce((s, v, i) => s + v * w[i], 0);
+        };
+        let maxRel = 0, checked = 0;
+        for (const { label, p } of params) {
+            const g = Array.from(tape.gradOf(p).download());
+            const v0 = Array.from(p.download());
+            for (let j = 0; j < v0.length; ++j) {
+                const up = v0.slice(); up[j] += eps; p.upload(new Float32Array(up));
+                const lp = evalLoss();
+                const dn = v0.slice(); dn[j] -= eps; p.upload(new Float32Array(dn));
+                const lm = evalLoss();
+                p.upload(new Float32Array(v0));
+                const fd = (lp - lm) / (2 * eps);
+                const rel = Math.abs(g[j] - fd) / Math.max(Math.abs(g[j]), Math.abs(fd), 1e-2);
+                maxRel = Math.max(maxRel, rel);
+                ++checked;
+                assert(rel < 5e-3,`${name} ${label}[${j}]: grad=${g[j]} fd=${fd} rel=${rel}`);
+            }
+        }
+        console.log(`  [PASS] ${name} FD gradients: ${checked} params, maxRelErr=${maxRel.toExponential(2)}`);
+    }
+    {
+        const p = makeLayout(...layouts.perSideAll);
+        checkDomGradFd('flex row', p, [
+            [p, ['paddingLeft', 'paddingTop', 'columnGap', 'height']],
+            [p.children[0], ['flexGrow', 'marginLeft', 'marginRight', 'marginBottom']],
+            [p.children[1], ['width', 'marginTop']],
+            [p.children[2], ['flexBasis']],
+        ], 0.05);
+        p.remove();
+        const s = makeLayout(...layouts.shrink);
+        checkDomGradFd('flex shrink', s, [[s.children[0], ['flexBasis']], [s.children[1], ['flexShrink', 'flexBasis']]], 0.05);
+        s.remove();
+        const col = makeLayout(...layouts.column);
+        checkDomGradFd('flex column', col, [
+            [col, ['height', 'rowGap', 'paddingTop', 'paddingLeft']],
+            [col.children[0], ['flexGrow', 'marginLeft']],
+            [col.children[2], ['flexBasis', 'flexGrow', 'marginBottom']],
+        ], 0.05);
+        col.remove();
+        const g = makeLayout(...layouts.gridFr);
+        checkDomGradFd('grid', g, [
+            [g, ['gridTemplateColumns', 'gridTemplateRows', 'paddingLeft', 'paddingBottom', 'columnGap', 'rowGap', 'width']],
+            [g.children[0], ['marginTop']],
+            [g.children[4], ['width']],
+            [g.children[5], ['marginLeft', 'height']],
+        ], 0.05);
+        g.remove();
+    }
+
+    // 6c. Fitting moves the real page: flex-grow on a flex row.
+    {
+        const flexBox = makeLayout({ display: 'flex', width: '400px', height: '100px', padding: '10px', gap: '10px' },
+            [{ flexBasis: '60px', flexGrow: '1', height: '80px' }, { flexBasis: '60px', flexGrow: '1', height: '80px' }]);
+        const [c0, c1] = flexBox.children;
+        const tgt = [10, 10, 120, 80, 140, 10, 250, 80];
+        const tape = T.createTape();
+        tape.bindDomStyle(c0, ['flexGrow']);
+        tape.bindDomStyle(c1, ['flexGrow']);
+        const fit = tape.fitGrad((t) => t.mseLoss(t.solveDomLayout(flexBox).boxes, makeT(tgt, 2, 4)), { steps: 300, lr: 0.05 });
+        const real = realBoxes(flexBox);
+        const d = maxDiff(real, tgt);
+        assert(d < 0.5, `flex fit: real ${JSON.stringify(real)} vs target ${JSON.stringify(tgt)} (max diff ${d})`);
+        console.log(`  [PASS] live DOM flex fit: loss ${fit.initialLoss.toFixed(2)} -> ${fit.finalLoss.toFixed(5)}, real boxes within ${d.toFixed(3)}px of target, grow=[${c0.style.flexGrow}, ${c1.style.flexGrow}]`);
+        flexBox.remove();
+    }
+
+    // 6d. Per-side padding + margin fit: the item's x is paddingLeft + marginLeft.
+    {
+        const p = makeLayout(...layouts.perSide);
+        const tgt = [70, 0, 180, 50, 250, 0, 50, 50];
+        const tape = T.createTape();
+        tape.bindDomStyle(p, ['paddingLeft']);
+        tape.bindDomStyle(p.children[0], ['marginLeft']);
+        tape.fitGrad((t) => t.mseLoss(t.solveDomLayout(p).boxes, makeT(tgt, 2, 4)), { steps: 300, lr: 0.5 });
+        const real = realBoxes(p);
+        const d = maxDiff(real, tgt);
+        assert(d < 0.5, `per-side fit: real ${JSON.stringify(real)} vs target ${JSON.stringify(tgt)} (max diff ${d})`);
+        console.log(`  [PASS] live DOM per-side fit: padding-left=${p.style.paddingLeft}, margin-left=${p.children[0].style.marginLeft}, real within ${d.toFixed(3)}px`);
+        p.remove();
+    }
+
+    // 6e. Grid track fit: gridTemplateColumns is one parameter per track, committed as grid-template-columns.
+    {
+        const grid = makeLayout({ display: 'grid', width: '320px', height: '100px', padding: '10px', gap: '20px',
+            gridTemplateColumns: '1fr 1fr' }, [{}, {}]);
+        const tgt = [10, 10, 70, 80, 100, 10, 210, 80];
+        const tape = T.createTape();
+        const { gridTemplateColumns: tracks } = tape.bindDomStyle(grid, ['gridTemplateColumns']);
+        assert(tracks.download().length === 2, 'one parameter per track');
+        const fit = tape.fitGrad((t) => {
+            const res = t.solveDomLayout(grid);
+            assert(res.mode === 'grid' && res.modeled.x, 'grid columns must be modelled');
+            return t.mseLoss(res.boxes, makeT(tgt, 2, 4));
+        }, { steps: 300, lr: 0.05 });
+        const real = realBoxes(grid);
+        const d = maxDiff(real, tgt);
+        assert(d < 0.5, `grid fit: real ${JSON.stringify(real)} vs target ${JSON.stringify(tgt)} (max diff ${d})`);
+        assert(/fr .*fr/.test(grid.style.gridTemplateColumns), `grid-template-columns not committed: ${grid.style.gridTemplateColumns}`);
+        console.log(`  [PASS] live DOM grid fit: loss ${fit.initialLoss.toFixed(2)} -> ${fit.finalLoss.toFixed(5)}, grid-template-columns='${grid.style.gridTemplateColumns}', real within ${d.toFixed(3)}px`);
+        grid.remove();
+    }
 }
 
 console.log('test_diff_layout_prob OK');

@@ -491,29 +491,62 @@ class DiffTape {
     stepDynamics(world, bodyHandles, opts) {}
 
     /**
-     * Bind a live DOM `Element` numeric CSS inline style property (e.g. `'flexGrow'`,
-     * `'flexShrink'`, `'flexBasis'`, `'width'`, `'height'`, `'gap'`, `'padding'`,
-     * `'margin'`, `'columnGap'`, `'rowGap'`, `'gridTemplateColumns'`, `'gridTemplateRows'`)
-     * as a trainable `GpuTensor` parameter on this tape. Optimizer steps write updated
-     * CSS styles back to the live DOM element automatically.
+     * Bind CSS properties of a live DOM `Element` as trainable parameters on this tape.
+     * Props are camelCase or kebab-case: `width`, `height`, `padding` (all sides, which
+     * must be equal), `paddingTop|Right|Bottom|Left`, `margin` (all sides, equal),
+     * `marginTop|Right|Bottom|Left`, `gap` (row and column, equal), `rowGap`, `columnGap`,
+     * `flexGrow`, `flexShrink`, `flexBasis` (must be a px length), `gridTemplateColumns`,
+     * `gridTemplateRows`. Any other prop throws a TypeError. So does binding a shorthand
+     * together with one of its longhands on the same element.
+     *
+     * The initial value is the engine's: its resolved style, and for width/height/padding/
+     * margin the laid-out px size, measured in the element's `box-sizing` box. Each scalar
+     * prop is a `(1, 1)` parameter. A grid template is one `(1, K)` parameter, one entry per
+     * track, in that track's unit. Templates must be plain lists of `<n>fr` / `<n>px`
+     * tracks, or binding throws a RangeError. `adamStep()` / `sgdStep()` write the values
+     * back as inline styles, clamped at 0 except margins (e.g. `'0.55673fr 1.67020fr'`
+     * for a template). `syncLive()` re-reads them from the element.
      *
      * @param {Element} element
-     * @param {string} prop
-     * @param {{unit?: string, min?: number, max?: number}} [opts]
-     * @returns {GpuTensor}
+     * @param {string[]} props
+     * @returns {Object<string, GpuTensor>} the parameter for each prop, keyed as passed
      */
-    bindDomStyle(element, prop, opts) {}
+    bindDomStyle(element, props) {}
 
     /**
-     * Differentiably solve live DOM Flexbox (`display: flex`) or CSS Grid (`display: grid`
-     * with `fr` tracks) layout for `containerEl` and its child elements, returning a
-     * `(N, 4)` FP32 `[x, y, w, h]` layout box tensor tracked back to all bound DOM styles.
+     * Child border boxes `[x, y, w, h]` of a `display: flex|inline-flex|grid|inline-grid`
+     * container, relative to the container's border box, i.e. what
+     * `getBoundingClientRect()` gives relative to the container's. The result is
+     * differentiable with respect to every bound parameter on the container and its
+     * children.
+     *
+     * The boxes come from replaying the engine's own layout steps on the resolved
+     * styles. Flex: base and hypothetical sizes, min/max clamps, the grow/shrink freeze
+     * loop, `justify-content`, and `align-items`/`align-self` (stretch, start, center,
+     * end). Grid: `fr` and `px` tracks with their min-content floors, gaps,
+     * `justify-content`/`align-content`, and `justify-self`/`align-self`, with
+     * row-major auto-placement. Both include per-side padding, border, margins and
+     * `box-sizing`. Bound parameters take their tensor values; everything else is
+     * read from the engine. Gradients are the exact derivative of this piecewise
+     * replay.
+     *
+     * Each axis is modelled when its layout is something the replay covers. If it is
+     * not, the boxes on that axis are the engine's real ones, held as constants:
+     * for example rows without a `grid-template-rows`, content-sized items, or an
+     * auto-height container whose items size to their content. If a bound parameter
+     * affects such an axis, the call throws a RangeError instead. It always throws
+     * for `flex-wrap`, reverse directions, `direction: rtl`, `order`, explicit grid
+     * placement, `grid-template-areas`, non-row `grid-auto-flow`, out-of-flow or
+     * offset children, transforms, and text directly in the container. It also
+     * throws for a binding on the container or a child that the layout does not
+     * read, such as `flexGrow` on a grid item.
      *
      * @param {Element} containerEl
-     * @param {{width?: number, height?: number, smoothBeta?: number}} [opts]
-     * @returns {GpuTensor} `(N, 4)` FP32 child layout boxes
+     * @returns {{boxes: GpuTensor, mode: 'flex'|'grid', modeled: {x: boolean, y: boolean}}}
+     *   `boxes` is `(N, 4)` FP32. `modeled` says which axes were replayed rather than
+     *   read from the engine.
      */
-    solveDomLayout(containerEl, opts) {}
+    solveDomLayout(containerEl) {}
 
     /** Mean squared error loss `mean((pred - target)^2)`. @returns {number} */
     mseLoss(pred, target) {}

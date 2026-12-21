@@ -1,22 +1,27 @@
-// First-class Live DOM Differentiable Layout (`tape.bindDomStyle` & `tape.solveDomLayout`):
-//   - Binds live `dom::Element` CSS properties (`width`, `height`, `padding`, `gap`,
-//     `margin`, `flexGrow`, `flexShrink`, `flexBasis`, `gridTrack`) directly as
-//     trainable `DiffTape` `LiveBinding` parameters.
-//   - Solves smooth differentiable CSS Flexbox (`display: flex`) AND CSS Grid
-//     (`display: grid` with `fr` tracks, rows/cols, `gap`, `padding`, `margin`)
-//     directly from live DOM subtrees, returning `(N, 4)` `[x, y, w, h]` tensors.
-//   - `adamStep()` / `sgdStep()` commits optimized CSS inline styles directly back
-//     onto the live DOM elements in place!
-#include "bronze_host/host_diff_tape_internal.h"
+// Live DOM differentiable layout (`tape.bindDomStyle` / `tape.solveDomLayout`).
+//
+// `bindDomStyle(el, props)` turns CSS properties of a live element into tape
+// parameters. Their initial values come from the engine's resolved style and
+// laid-out box, and adamStep()/sgdStep() write them back as inline styles.
+//
+// `solveDomLayout(container)` returns the children's border boxes `[x, y, w, h]`
+// relative to the container's border box, which is what getBoundingClientRect
+// gives relative to the container's. The values come from replaying htmlayout's
+// flex and grid steps (host_diff_tape_dom_model.h).
+//
+// Each axis (x, y) is modelled when its layout is something the replay covers.
+// Otherwise that axis's boxes are read from the engine's real layout as
+// constants, unless a bound parameter affects the axis; then solveDomLayout
+// throws rather than return a gradient that is wrong. Structural features the
+// replay never covers (wrap, reverse, order, explicit grid placement, ...)
+// always throw.
+#include "bronze_host/host_diff_tape_dom_model.h"
 #include "bronze_host/host_element.h"
-#include "dom/element.h"
+#include "dom/element_geometry.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <memory>
-#include <sstream>
 #include <string>
 #include <vector>
 
@@ -24,65 +29,122 @@ namespace bro::bronze_host::diff_tape_detail {
 
 namespace {
 
-float parseCssFloat(const std::string& raw, float fallback) {
-    if (raw.empty()) return fallback;
-    char* end = nullptr;
-    float v = std::strtof(raw.c_str(), &end);
-    return (end != raw.c_str() && std::isfinite(v)) ? v : fallback;
+using namespace dom_layout;
+
+// ---------------------------------------------------------------------------
+// Bindable properties
+// ---------------------------------------------------------------------------
+bool isTrackProp(const std::string& k) { return k == "grid-template-columns" || k == "grid-template-rows"; }
+bool isBindable(const std::string& k) {
+    static const char* kProps[] = {
+        "width", "height", "padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
+        "margin", "margin-top", "margin-right", "margin-bottom", "margin-left", "gap", "row-gap",
+        "column-gap", "flex-grow", "flex-shrink", "flex-basis", "grid-template-columns", "grid-template-rows"};
+    for (const char* p : kProps) if (k == p) return true;
+    return false;
+}
+bool isUnitless(const std::string& k) { return k == "flex-grow" || k == "flex-shrink"; }
+// A shorthand binding and a longhand it covers would be two parameters for one value.
+bool overlaps(const std::string& a, const std::string& b) {
+    auto covers = [](const std::string& sh, const std::string& lh) {
+        if (sh == "gap") return lh == "row-gap" || lh == "column-gap";
+        return (sh == "padding" || sh == "margin") && lh.rfind(sh + "-", 0) == 0;
+    };
+    return covers(a, b) || covers(b, a);
 }
 
-bool isUnitlessCssProp(const std::string& kebab) {
-    return kebab == "flex-grow" || kebab == "flex-shrink" || kebab == "opacity" || kebab == "z-index";
-}
-
-std::string formatCssValue(const std::string& kebab, float v) {
-    char buf[64];
-    if (isUnitlessCssProp(kebab)) {
-        std::snprintf(buf, sizeof(buf), "%.4f", v);
-    } else {
-        std::snprintf(buf, sizeof(buf), "%.2fpx", v);
+bool readEdge(const dom::Element* el, const std::string& k, const std::string& e, std::vector<double>& vals,
+              std::string& err) {
+    const auto& box = el->layoutBox();
+    const Edges& ed = e == "padding" ? box.padding : box.margin;
+    double v[4];
+    for (int s = 0; s < 4; ++s) {
+        if (cs(el, (e + "-" + sideName(s)).c_str()) == "auto") {
+            err = e + "-" + sideName(s) + " is auto; auto margins cannot be bound";
+            return false;
+        }
+        v[s] = sideOf(ed, s);
     }
-    return buf;
-}
-
-std::vector<float> parseGridFrTracks(const std::string& spec, int fallbackCount) {
-    std::vector<float> weights;
-    std::istringstream iss(spec);
-    std::string tok;
-    while (iss >> tok) {
-        char* end = nullptr;
-        float w = std::strtof(tok.c_str(), &end);
-        if (end != tok.c_str() && std::isfinite(w) && w > 0.0f) weights.push_back(w);
+    if (k == e) {
+        if (std::fabs(v[0] - v[1]) > 1e-3 || std::fabs(v[0] - v[2]) > 1e-3 || std::fabs(v[0] - v[3]) > 1e-3) {
+            err = e + " differs per side; bind " + e + "Top/Right/Bottom/Left individually";
+            return false;
+        }
+        vals.push_back(v[0]);
+        return true;
     }
-    if (weights.empty() && fallbackCount > 0) weights.assign(static_cast<size_t>(fallbackCount), 1.0f);
-    return weights;
-}
-
-DomPropBinding* findDomBinding(DiffTapeState& st, const dom::Element* el, const std::string& kebabProp) {
-    for (auto& b : st.domBindings) {
-        if (b.el == el && b.kebabProp == kebabProp) return &b;
+    for (int s = 0; s < 4; ++s) {
+        if (k == e + "-" + sideName(s)) { vals.push_back(v[s]); return true; }
     }
-    return nullptr;
+    err = k + " cannot be bound";
+    return false;
 }
 
-float readScalarF(const brotensor::Tensor* t) {
-    float v = 0.0f;
-    t->copy_to_host_raw(&v, sizeof(float));
-    return v;
-}
-
-void writeScalarF(brotensor::Tensor* t, float v) {
-    t->copy_from_host_raw(&v, sizeof(float));
-}
-
-float readBoundOrStyle(DiffTapeState& st, const dom::Element* el, const std::string& kebabProp,
-                       float fallback, int& outSlot) {
-    outSlot = -1;
-    if (auto* b = findDomBinding(st, el, kebabProp)) {
-        outSlot = st.ensureSlot(b->paramJs.get(), b->paramTensor);
-        return readScalarF(b->paramTensor);
+// The element's current value(s) for a bindable property, from the resolved
+// style and the laid-out box (layout must be flushed).
+bool readLive(const dom::Element* el, const std::string& k, std::vector<double>& vals,
+              std::vector<bool>& isFr, std::string& err) {
+    vals.clear();
+    isFr.clear();
+    if (isTrackProp(k)) {
+        const std::string spec = cs(el, k.c_str());
+        if (parseTracks(spec, vals, isFr)) return true;
+        err = k + " is '" + spec + "'; only lists of <number>fr / <number>px tracks can be bound";
+        return false;
     }
-    return parseCssFloat(el->style().getProperty(kebabProp), fallback);
+    if (k == "width" || k == "height") {
+        const int ax = k == "width" ? kX : kY;
+        const Len l = parseLen(cs(el, k.c_str()));
+        if (l.k == LK::Px) { vals.push_back(l.v); return true; }
+        const auto& box = el->layoutBox();
+        const double content = ax == kX ? box.contentRect.width : box.contentRect.height;
+        vals.push_back(isBorderBox(el) ? content + pbOf(el, ax) : content);
+        return true;
+    }
+    if (k.rfind("padding", 0) == 0) return readEdge(el, k, "padding", vals, err);
+    if (k.rfind("margin", 0) == 0) return readEdge(el, k, "margin", vals, err);
+    if (k == "gap" || k == "row-gap" || k == "column-gap") {
+        const Len r = parseLen(gapString(el, kY)), c = parseLen(gapString(el, kX));
+        if (r.k == LK::Other || r.k == LK::Pct || c.k == LK::Other || c.k == LK::Pct) {
+            err = k + " must be a px length to be bound";
+            return false;
+        }
+        if (k == "gap" && std::fabs(r.v - c.v) > 1e-3) {
+            err = "row-gap and column-gap differ; bind rowGap and columnGap individually";
+            return false;
+        }
+        vals.push_back(k == "row-gap" ? r.v : c.v);
+        return true;
+    }
+    if (isUnitless(k)) {
+        double v = 0.0;
+        if (!parseNumber(cs(el, k.c_str()), v)) v = k == "flex-shrink" ? 1.0 : 0.0;
+        vals.push_back(v);
+        return true;
+    }
+    if (k == "flex-basis") {
+        const std::string raw = cs(el, "flex-basis");
+        const Len l = parseLen(raw);
+        if (l.k != LK::Px) {
+            err = "flex-basis is '" + raw + "'; set a px flex-basis to bind it (or bind width/height)";
+            return false;
+        }
+        vals.push_back(l.v);
+        return true;
+    }
+    err = k + " cannot be bound";
+    return false;
+}
+
+std::string formatTracks(const std::vector<float>& v, const std::vector<bool>& isFr) {
+    std::string out;
+    char buf[48];
+    for (size_t i = 0; i < v.size(); ++i) {
+        std::snprintf(buf, sizeof(buf), isFr[i] ? "%.5ffr" : "%.4fpx", static_cast<double>(v[i]));
+        if (i) out += ' ';
+        out += buf;
+    }
+    return out;
 }
 
 Value js_tapeBindDomStyle(Value self, std::span<const Value> args) {
@@ -94,35 +156,64 @@ Value js_tapeBindDomStyle(Value self, std::span<const Value> args) {
 
     std::vector<std::string> props;
     if (!readStringArray(args[1], props, "DiffTape.bindDomStyle")) return ev::undefined();
+    flushLayout(el);
 
     const brotensor::Device dev = brotensor::default_device();
     ev::ObjectBuilder out;
     for (const std::string& rawProp : props) {
         const std::string kebab = dom::StyleProxy::camelToKebab(rawProp);
+        if (!isBindable(kebab)) {
+            return ev::throwTypeError("DiffTape.bindDomStyle: '" + rawProp +
+                                      "' is not bindable (width, height, padding[Side], margin[Side], gap, "
+                                      "rowGap, columnGap, flexGrow, flexShrink, flexBasis, "
+                                      "gridTemplateColumns, gridTemplateRows)");
+        }
         if (auto* ex = findDomBinding(*st, el, kebab)) {
             out.set(rawProp, ex->paramJs.get());
             continue;
         }
-        float defVal = (kebab == "flex-shrink") ? 1.0f : 0.0f;
-        float initVal = parseCssFloat(el->style().getProperty(kebab), defVal);
-        brotensor::Tensor initT = brotensor::Tensor::from_host_on(dev, &initVal, 1, 1);
+        for (const auto& b : st->domBindings) {
+            if (b.el == el && overlaps(b.kebabProp, kebab)) {
+                return ev::throwTypeError("DiffTape.bindDomStyle: '" + kebab + "' overlaps the bound '" +
+                                          b.kebabProp + "' on the same element");
+            }
+        }
+        std::vector<double> vals;
+        std::vector<bool> isFr;
+        std::string err;
+        if (!readLive(el, kebab, vals, isFr, err)) return ev::throwRangeError("DiffTape.bindDomStyle: " + err);
+        std::vector<float> init(vals.begin(), vals.end());
+        const int cols = static_cast<int>(init.size());
+        brotensor::Tensor initT = brotensor::Tensor::from_host_on(dev, init.data(), 1, cols);
         brotensor::Tensor* pPtr = nullptr;
         Value pJs = st->registerLiveParam("dom:" + kebab, std::move(initT), nullptr, nullptr, pPtr);
 
-        // Keep persistent JS reference to the element so it stays alive while tape is alive
-        ev::Persistent elGuard(args[0]);
+        // The element wrapper stays alive while the tape holds the binding.
         auto elShared = std::make_shared<ev::Persistent>(args[0]);
-        st->liveBindings.back().pullFromLive = [elShared, el, kebab, defVal, pPtr]() {
+        st->liveBindings.back().pullFromLive = [elShared, el, kebab, cols, pPtr]() {
             if (!hostElementOf(elShared->get())) return;
-            writeScalarF(pPtr, parseCssFloat(el->style().getProperty(kebab), defVal));
+            flushLayout(el);
+            std::vector<double> v;
+            std::vector<bool> fr;
+            std::string e;
+            if (!readLive(el, kebab, v, fr, e) || static_cast<int>(v.size()) != cols) return;
+            std::vector<float> f(v.begin(), v.end());
+            pPtr->copy_from_host_raw(f.data(), f.size() * sizeof(float));
         };
-        st->liveBindings.back().pushToLive = [elShared, el, kebab, pPtr]() {
+        st->liveBindings.back().pushToLive = [elShared, el, kebab, isFr, pPtr]() {
             if (!hostElementOf(elShared->get())) return;
-            float v = readScalarF(pPtr);
-            if (kebab == "width" || kebab == "height" || kebab == "flex-basis") v = std::max(1.0f, v);
-            else if (kebab == "flex-grow" || kebab == "flex-shrink" || kebab == "gap" || kebab == "padding") v = std::max(0.0f, v);
-            writeScalarF(pPtr, v);
-            el->style().setProperty(kebab, formatCssValue(kebab, v));
+            std::vector<float> v = pPtr->to_host_vector();
+            if (kebab.rfind("margin", 0) != 0) {
+                for (float& x : v) x = std::max(0.0f, x);
+                pPtr->copy_from_host_raw(v.data(), v.size() * sizeof(float));
+            }
+            if (isTrackProp(kebab)) {
+                el->style().setProperty(kebab, formatTracks(v, isFr));
+                return;
+            }
+            char buf[48];
+            std::snprintf(buf, sizeof(buf), isUnitless(kebab) ? "%.5f" : "%.4fpx", static_cast<double>(v[0]));
+            el->style().setProperty(kebab, buf);
         };
 
         DomPropBinding db;
@@ -130,337 +221,216 @@ Value js_tapeBindDomStyle(Value self, std::span<const Value> args) {
         db.kebabProp = kebab;
         db.paramJs.set(pJs);
         db.paramTensor = pPtr;
+        db.trackIsFr = isFr;
         st->domBindings.push_back(std::move(db));
         out.set(rawProp, pJs);
     }
     return out.get();
 }
 
-float softplusL(float x, float beta) {
-    float bx = beta * x;
-    if (bx > 20.0f) return x;
-    if (bx < -20.0f) return std::exp(bx) / beta;
-    return std::log1p(std::exp(bx)) / beta;
+// ---------------------------------------------------------------------------
+// solveDomLayout
+// ---------------------------------------------------------------------------
+bool oneOf(const std::string& v, std::initializer_list<const char*> ok) {
+    for (const char* o : ok) if (v == o) return true;
+    return false;
 }
 
-float sigmoidL(float z) {
-    if (z >= 0.0f) { float e = std::exp(-z); return 1.0f / (1.0f + e); }
-    float e = std::exp(z); return e / (1.0f + e);
+// Features that change the layout's structure, checked for both axes.
+void checkStructure(Ctx& c) {
+    const dom::Element* k = c.container;
+    auto bad = [](const std::string& what, const std::string& v) {
+        throw LayoutError(what + " '" + v + "' is not modelled");
+    };
+    if (!isDefaultKw(cs(k, "transform"))) bad("the container's transform", cs(k, "transform"));
+    for (const dom::Node* nd : k->childNodes()) {
+        if (hasText(nd)) throw LayoutError("the container has text children (anonymous flex/grid items)");
+    }
+    if (!c.isGrid) {
+        if (!oneOf(cs(k, "flex-wrap"), {"", "nowrap"})) bad("flex-wrap", cs(k, "flex-wrap"));
+        if (!oneOf(cs(k, "flex-direction"), {"", "row", "column"})) bad("flex-direction", cs(k, "flex-direction"));
+        if (cs(k, "direction") == "rtl") bad("direction", "rtl");
+    } else {
+        if (!oneOf(cs(k, "grid-auto-flow"), {"", "row"})) bad("grid-auto-flow", cs(k, "grid-auto-flow"));
+        if (!isDefaultKw(cs(k, "grid-template-areas"))) bad("grid-template-areas", cs(k, "grid-template-areas"));
+    }
+    for (size_t i = 0; i < c.kids.size(); ++i) {
+        const dom::Element* ch = c.kids[i];
+        const std::string who = childName(i) + ": ";
+        if (oneOf(cs(ch, "display"), {"none", "contents"})) bad(who + "display", cs(ch, "display"));
+        const std::string pos = cs(ch, "position");
+        if (!oneOf(pos, {"", "static", "relative"})) bad(who + "position", pos);
+        if (pos == "relative") {
+            for (const char* p : {"top", "right", "bottom", "left"}) {
+                if (!isDefaultKw(cs(ch, p))) bad(who + p, cs(ch, p));
+            }
+        }
+        double ord = 0.0;
+        if (parseNumber(cs(ch, "order"), ord) && ord != 0.0) bad(who + "order", cs(ch, "order"));
+        if (!isDefaultKw(cs(ch, "transform"))) bad(who + "transform", cs(ch, "transform"));
+        if (!c.isGrid) continue;
+        for (const char* p : {"grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
+                              "grid-area", "grid-column", "grid-row"}) {
+            if (!isDefaultKw(cs(ch, p))) bad(who + p + " (explicit placement)", cs(ch, p));
+        }
+    }
 }
 
-struct FlexItemRec {
-    float basis = 0, grow = 0, shrink = 1, cross = 0, margin = 0;
-    int sBasis = -1, sGrow = -1, sShrink = -1, sCross = -1, sMargin = -1;
-};
+// Which axes (bit 0 x, bit 1 y) the bindings on this container and its children
+// feed. Every such binding must be a property the replay reads.
+int boundAxes(Ctx& c) {
+    int mask = 0;
+    const int mainBit = 1 << (c.isCol ? kY : kX);
+    auto axisBits = [](const std::string& k) {
+        if (k == "width" || k == "column-gap" || k.ends_with("-left") || k.ends_with("-right")) return 1;
+        if (k == "height" || k == "row-gap" || k.ends_with("-top") || k.ends_with("-bottom")) return 2;
+        return 3;
+    };
+    for (const auto& b : c.st.domBindings) {
+        const bool isContainer = b.el == c.container;
+        const bool isKid = std::find(c.kids.begin(), c.kids.end(), b.el) != c.kids.end();
+        if (!isContainer && !isKid) continue;
+        const std::string& k = b.kebabProp;
+        bool ok = false;
+        int bits = 0;
+        if (isContainer) {
+            if (k == "grid-template-columns") { ok = c.isGrid; bits = 1; }
+            else if (k == "grid-template-rows") { ok = c.isGrid; bits = 2; }
+            else if (!k.starts_with("margin") && !k.starts_with("flex-")) { ok = true; bits = axisBits(k); }
+        } else if (k.starts_with("flex-")) {
+            ok = !c.isGrid;
+            bits = mainBit;
+        } else if (k == "width" || k == "height" || k.starts_with("margin")) {
+            ok = true;
+            bits = axisBits(k);
+        }
+        if (!ok) {
+            throw LayoutError("a bound '" + k + "' on the " + (isContainer ? "container" : "child") +
+                              " is not part of the " + (c.isGrid ? "grid" : "flex") + " layout model");
+        }
+        mask |= bits;
+    }
+    return mask;
+}
 
-struct GridItemRec {
-    float margin = 0, weight = 1;
-    int col = 0, row = 0;
-    int sMargin = -1, sWeight = -1;
-};
+bool backwardScalarTape(const STape& tape, const std::vector<int>& ids, brotensor::Device dev,
+                        DiffTapeState& ts, const TapeOp& o) {
+    if (!ts.slots[o.outSlot].hasGrad) return true;
+    const auto dBox = ts.slots[o.outSlot].grad.to_host_vector();
+    std::vector<double> adj(tape.nodes.size(), 0.0);
+    for (size_t i = 0; i < ids.size(); ++i) if (ids[i] >= 0) adj[static_cast<size_t>(ids[i])] += dBox[i];
+    for (size_t j = tape.nodes.size(); j-- > 0;) {
+        const double a = adj[j];
+        if (a == 0.0) continue;
+        const auto& nd = tape.nodes[j];
+        if (nd.a >= 0) adj[static_cast<size_t>(nd.a)] += a * nd.da;
+        if (nd.b >= 0) adj[static_cast<size_t>(nd.b)] += a * nd.db;
+    }
+    std::vector<std::pair<int, std::vector<float>>> perSlot;
+    for (const auto& lf : tape.leaves) {
+        if (!ts.slots[lf.slot].requiresGrad) continue;
+        auto it = std::find_if(perSlot.begin(), perSlot.end(), [&](const auto& p) { return p.first == lf.slot; });
+        if (it == perSlot.end()) {
+            perSlot.push_back({lf.slot, std::vector<float>(static_cast<size_t>(lf.cols), 0.0f)});
+            it = perSlot.end() - 1;
+        }
+        it->second[static_cast<size_t>(lf.index)] += static_cast<float>(adj[static_cast<size_t>(lf.node)]);
+    }
+    for (auto& [slot, g] : perSlot) {
+        ts.accumulateGrad(slot, brotensor::Tensor::from_host_on(dev, g.data(), 1, static_cast<int>(g.size())));
+    }
+    return true;
+}
 
 Value js_tapeSolveDomLayout(Value self, std::span<const Value> args) {
     DiffTapeState* st = tapeOf(self, "DiffTape.solveDomLayout");
     if (!st) return ev::throwTypeError("DiffTape.solveDomLayout: invalid tape");
-    if (args.empty()) return ev::throwTypeError("DiffTape.solveDomLayout: expects (containerElement, opts?)");
+    if (args.empty()) return ev::throwTypeError("DiffTape.solveDomLayout: expects (containerElement)");
     dom::Element* container = hostElementOf(args[0]);
     if (!container) return ev::throwTypeError("DiffTape.solveDomLayout: argument 0 must be a DOM Element");
+    flushLayout(container);
 
-    std::vector<dom::Element*> kids = container->children();
-    if (kids.empty()) return ev::throwRangeError("DiffTape.solveDomLayout: container has no child elements");
-    const int N = static_cast<int>(kids.size());
-
-    float beta = 20.0f;
-    if (args.size() >= 2 && ev::isObject(args[1])) {
-        beta = std::max(1.0f, static_cast<float>(readOptDouble(args[1], "smoothBeta", 20.0)));
+    Ctx c{*st, container, container->children()};
+    if (c.kids.empty()) return ev::throwRangeError("DiffTape.solveDomLayout: container has no child elements");
+    const std::string display = cs(container, "display");
+    c.isGrid = display == "grid" || display == "inline-grid";
+    if (!c.isGrid && display != "flex" && display != "inline-flex") {
+        return ev::throwRangeError("DiffTape.solveDomLayout: container display is '" + display +
+                                   "'; only flex and grid are modelled");
     }
+    c.isCol = !c.isGrid && cs(container, "flex-direction") == "column";
+    const size_t n = c.kids.size();
 
-    const std::string display = container->style().getProperty("display");
-    const bool isGrid = (display == "grid" || display == "inline-grid");
+    auto tape = std::make_shared<STape>();
+    gTape = tape.get();
+    std::vector<SV> boxes(n * 4);
+    bool modeled[2] = {false, false};
+    try {
+        checkStructure(c);
+        const int mask = boundAxes(c);
+        const dom::AbsoluteRect cr = borderBoxOf(container);
+        for (int ax : {kX, kY}) {
+            AxisOut o;
+            try {
+                if (c.isGrid) o = gridAxis(c, ax);
+                else o = (ax == (c.isCol ? kY : kX)) ? flexMain(c) : flexCross(c);
+                modeled[ax] = true;
+            } catch (const ModelError& e) {
+                if (mask & (1 << ax)) {
+                    throw LayoutError(std::string("the ") + (ax == kX ? "x" : "y") +
+                                      " axis has bound parameters but " + e.what());
+                }
+                // Nothing bound moves this axis: the engine's boxes are the answer.
+                o = AxisOut{};
+                for (dom::Element* ch : c.kids) {
+                    const dom::AbsoluteRect r = borderBoxOf(ch);
+                    o.pos.push_back(ax == kX ? r.x - cr.x : r.y - cr.y);
+                    o.size.push_back(ax == kX ? r.width : r.height);
+                }
+            }
+            for (size_t i = 0; i < n; ++i) {
+                boxes[i * 4 + ax] = o.pos[i];
+                boxes[i * 4 + 2 + ax] = o.size[i];
+            }
+        }
+    } catch (const std::exception& e) {
+        gTape = nullptr;
+        return ev::throwRangeError(std::string("DiffTape.solveDomLayout: ") + e.what());
+    }
+    gTape = nullptr;
+
+    std::vector<float> host(n * 4);
+    std::vector<int> ids(n * 4);
+    for (size_t i = 0; i < n * 4; ++i) {
+        host[i] = static_cast<float>(boxes[i].v);
+        ids[i] = boxes[i].id;
+    }
+    bool anyReq = false;
+    for (const auto& lf : tape->leaves) anyReq = anyReq || st->slots[lf.slot].requiresGrad;
+
     const brotensor::Device dev = brotensor::default_device();
-
-    int sW = -1, sH = -1, sPad = -1, sGap = -1;
-    const float contW = readBoundOrStyle(*st, container, "width", 400.0f, sW);
-    const float contH = readBoundOrStyle(*st, container, "height", 200.0f, sH);
-    const float contPad = readBoundOrStyle(*st, container, "padding", 0.0f, sPad);
-    const float contGap = readBoundOrStyle(*st, container, "gap", 0.0f, sGap);
-
-    if (!isGrid) {
-        // ---- Smooth Differentiable CSS Flexbox over live DOM subtree ----
-        const bool isCol = (container->style().getProperty("flex-direction") == "column");
-        std::vector<FlexItemRec> items(static_cast<size_t>(N));
-        bool anyReq = (sW >= 0 && st->slots[sW].requiresGrad) || (sH >= 0 && st->slots[sH].requiresGrad) ||
-                      (sPad >= 0 && st->slots[sPad].requiresGrad) || (sGap >= 0 && st->slots[sGap].requiresGrad);
-
-        for (int i = 0; i < N; ++i) {
-            auto* ch = kids[static_cast<size_t>(i)];
-            FlexItemRec& it = items[static_cast<size_t>(i)];
-            const std::string mainProp = isCol ? "height" : "width";
-            const std::string crossProp = isCol ? "width" : "height";
-            if (findDomBinding(*st, ch, "flex-basis") || !ch->style().getProperty("flex-basis").empty()) {
-                it.basis = readBoundOrStyle(*st, ch, "flex-basis", 50.0f, it.sBasis);
-            } else {
-                it.basis = readBoundOrStyle(*st, ch, mainProp, 50.0f, it.sBasis);
-            }
-            it.grow = std::max(0.0f, readBoundOrStyle(*st, ch, "flex-grow", 0.0f, it.sGrow));
-            it.shrink = std::max(0.0f, readBoundOrStyle(*st, ch, "flex-shrink", 1.0f, it.sShrink));
-            it.cross = readBoundOrStyle(*st, ch, crossProp, isCol ? contW : contH, it.sCross);
-            it.margin = readBoundOrStyle(*st, ch, "margin", 0.0f, it.sMargin);
-            for (int sl : {it.sBasis, it.sGrow, it.sShrink, it.sCross, it.sMargin}) {
-                if (sl >= 0 && st->slots[sl].requiresGrad) anyReq = true;
-            }
-        }
-
-        const float mainAvail = (isCol ? contH : contW) - 2.0f * contPad - contGap * static_cast<float>(std::max(0, N - 1));
-        const float crossAvail = (isCol ? contW : contH) - 2.0f * contPad;
-        float sumBasis = 0.0f, sumGrow = 1e-6f, sumShrinkW = 1e-6f;
-        for (int i = 0; i < N; ++i) {
-            sumBasis += items[i].basis + 2.0f * items[i].margin;
-            sumGrow += items[i].grow;
-            sumShrinkW += items[i].shrink * items[i].basis;
-        }
-        const float freeSpace = mainAvail - sumBasis;
-        const float posFree = softplusL(freeSpace, beta);
-        const float negFree = softplusL(-freeSpace, beta);
-
-        std::vector<float> boxes(static_cast<size_t>(N * 4), 0.0f);
-        std::vector<float> mainSz(static_cast<size_t>(N), 0.0f);
-        float cursor = contPad;
-        for (int i = 0; i < N; ++i) {
-            const float m = std::max(1e-3f, items[i].basis + posFree * (items[i].grow / sumGrow)
-                                                           - negFree * (items[i].shrink * items[i].basis / sumShrinkW));
-            mainSz[i] = m;
-            const float cSz = (items[i].cross > 0.0f) ? items[i].cross : std::max(1.0f, crossAvail - 2.0f * items[i].margin);
-            const float mPos = cursor + items[i].margin;
-            const float cPos = contPad + items[i].margin;
-            if (!isCol) {
-                boxes[i * 4 + 0] = mPos; boxes[i * 4 + 1] = cPos;
-                boxes[i * 4 + 2] = m;    boxes[i * 4 + 3] = cSz;
-            } else {
-                boxes[i * 4 + 0] = cPos; boxes[i * 4 + 1] = mPos;
-                boxes[i * 4 + 2] = cSz;  boxes[i * 4 + 3] = m;
-            }
-            cursor += m + 2.0f * items[i].margin + contGap;
-        }
-
-        brotensor::Tensor* outPtr = nullptr;
-        Value outJs = st->allocArenaOutput(dev, N, 4, brotensor::Dtype::FP32, outPtr);
-        outPtr->copy_from_host_raw(boxes.data(), boxes.size() * sizeof(float));
-        const int sOut = st->ensureSlot(outJs, outPtr, anyReq);
-
-        if (anyReq && st->recording) {
-            auto savedItems = std::make_shared<std::vector<FlexItemRec>>(std::move(items));
-            TapeOp op;
-            op.kind = OpKind::CustomBackward;
-            op.outSlot = sOut;
-            op.customBackward = [savedItems, dev, N, isCol, beta, sW, sH, sPad, sGap,
-                                 freeSpace, posFree, negFree, sumGrow, sumShrinkW](
-                                    DiffTapeState& tape, const TapeOp& o, std::string*) -> bool {
-                if (!tape.slots[o.outSlot].hasGrad) return true;
-                const auto dBox = tape.slots[o.outSlot].grad.to_host_vector();
-                std::vector<float> dM(static_cast<size_t>(N), 0.0f);
-                std::vector<float> dMargin(static_cast<size_t>(N), 0.0f);
-                std::vector<float> dCross(static_cast<size_t>(N), 0.0f);
-                float dContPad = 0.0f, dContGap = 0.0f, dCrossAvail = 0.0f;
-
-                float dCursor = 0.0f;
-                for (int i = N - 1; i >= 0; --i) {
-                    const float dmPos = isCol ? dBox[i * 4 + 1] : dBox[i * 4 + 0];
-                    const float dcPos = isCol ? dBox[i * 4 + 0] : dBox[i * 4 + 1];
-                    const float dmSz = isCol ? dBox[i * 4 + 3] : dBox[i * 4 + 2];
-                    const float dcSz = isCol ? dBox[i * 4 + 2] : dBox[i * 4 + 3];
-
-                    dM[i] += dmSz + dCursor;
-                    dMargin[i] += dmPos + dcPos + 2.0f * dCursor;
-                    dContPad += dcPos;
-                    dContGap += dCursor;
-                    dCursor += dmPos;
-
-                    if ((*savedItems)[i].cross > 0.0f) dCross[i] += dcSz;
-                    else { dCrossAvail += dcSz; dMargin[i] -= 2.0f * dcSz; }
-                }
-                dContPad += dCursor;
-
-                float dPosFree = 0.0f, dNegFree = 0.0f, dSumGrow = 0.0f, dSumShrinkW = 0.0f;
-                std::vector<float> dBasis(static_cast<size_t>(N), 0.0f);
-                std::vector<float> dGrow(static_cast<size_t>(N), 0.0f);
-                std::vector<float> dShrink(static_cast<size_t>(N), 0.0f);
-                for (int i = 0; i < N; ++i) {
-                    const auto& it = (*savedItems)[i];
-                    const float dm = dM[i];
-                    dBasis[i] += dm;
-                    const float gFrac = it.grow / sumGrow;
-                    dPosFree += dm * gFrac;
-                    dGrow[i] += dm * posFree / sumGrow;
-                    dSumGrow -= dm * posFree * gFrac / sumGrow;
-                    const float sNum = it.shrink * it.basis;
-                    const float sFrac = sNum / sumShrinkW;
-                    dNegFree -= dm * sFrac;
-                    const float dsNum = -dm * negFree / sumShrinkW;
-                    dShrink[i] += dsNum * it.basis;
-                    dBasis[i] += dsNum * it.shrink;
-                    dSumShrinkW += dm * negFree * sFrac / sumShrinkW;
-                }
-                const float dFree = dPosFree * sigmoidL(beta * freeSpace) - dNegFree * sigmoidL(-beta * freeSpace);
-                float dMainAvail = dFree;
-                for (int i = 0; i < N; ++i) {
-                    const auto& it = (*savedItems)[i];
-                    dBasis[i] -= dFree;
-                    dMargin[i] -= 2.0f * dFree;
-                    dGrow[i] += dSumGrow;
-                    dShrink[i] += dSumShrinkW * it.basis;
-                    dBasis[i] += dSumShrinkW * it.shrink;
-                }
-                dContPad += -2.0f * dMainAvail - 2.0f * dCrossAvail;
-                dContGap += -static_cast<float>(std::max(0, N - 1)) * dMainAvail;
-                const float dContW = isCol ? dCrossAvail : dMainAvail;
-                const float dContH = isCol ? dMainAvail : dCrossAvail;
-
-                auto acc = [&](int sl, float v) {
-                    if (sl >= 0 && tape.slots[sl].requiresGrad) {
-                        tape.accumulateGrad(sl, brotensor::Tensor::from_host_on(dev, &v, 1, 1));
-                    }
-                };
-                acc(sW, dContW); acc(sH, dContH); acc(sPad, dContPad); acc(sGap, dContGap);
-                for (int i = 0; i < N; ++i) {
-                    const auto& it = (*savedItems)[i];
-                    acc(it.sBasis, dBasis[i]);
-                    acc(it.sGrow, dGrow[i]);
-                    acc(it.sShrink, dShrink[i]);
-                    acc(it.sCross, dCross[i]);
-                    acc(it.sMargin, dMargin[i]);
-                }
-                return true;
-            };
-            st->ops.push_back(std::move(op));
-        }
-        ev::ObjectBuilder res;
-        res.set("boxes", outJs);
-        res.set("mode", ev::fromUtf8("flex"));
-        return res.get();
-    }
-
-    // ---- Differentiable CSS Grid Layout (`display: grid`, `fr` tracks + gap + padding) ----
-    std::vector<float> colW = parseGridFrTracks(container->style().getProperty("grid-template-columns"), N);
-    const int nCols = std::max(1, static_cast<int>(colW.size()));
-    const int nRows = (N + nCols - 1) / nCols;
-    std::vector<float> rowW = parseGridFrTracks(container->style().getProperty("grid-template-rows"), nRows);
-    while (static_cast<int>(rowW.size()) < nRows) rowW.push_back(1.0f);
-
-    // Allow child `flex-grow` (if bound) to modulate its column's track weight cleanly!
-    std::vector<int> colWeightSlot(static_cast<size_t>(nCols), -1);
-    std::vector<GridItemRec> gItems(static_cast<size_t>(N));
-    bool anyReq = (sW >= 0 && st->slots[sW].requiresGrad) || (sH >= 0 && st->slots[sH].requiresGrad) ||
-                  (sPad >= 0 && st->slots[sPad].requiresGrad) || (sGap >= 0 && st->slots[sGap].requiresGrad);
-    for (int i = 0; i < N; ++i) {
-        auto* ch = kids[static_cast<size_t>(i)];
-        gItems[i].col = i % nCols;
-        gItems[i].row = i / nCols;
-        gItems[i].margin = readBoundOrStyle(*st, ch, "margin", 0.0f, gItems[i].sMargin);
-        if (i < nCols && findDomBinding(*st, ch, "flex-grow")) {
-            colW[i] = std::max(0.05f, readBoundOrStyle(*st, ch, "flex-grow", colW[i], colWeightSlot[i]));
-            anyReq = anyReq || (colWeightSlot[i] >= 0 && st->slots[colWeightSlot[i]].requiresGrad);
-        }
-        if (gItems[i].sMargin >= 0 && st->slots[gItems[i].sMargin].requiresGrad) anyReq = true;
-    }
-
-    float sumColW = 1e-6f, sumRowW = 1e-6f;
-    for (int c = 0; c < nCols; ++c) sumColW += colW[c];
-    for (int r = 0; r < nRows; ++r) sumRowW += rowW[r];
-    const float availW = std::max(1.0f, contW - 2.0f * contPad - contGap * static_cast<float>(nCols - 1));
-    const float availH = std::max(1.0f, contH - 2.0f * contPad - contGap * static_cast<float>(nRows - 1));
-
-    std::vector<float> colX(static_cast<size_t>(nCols)), colSz(static_cast<size_t>(nCols));
-    std::vector<float> rowY(static_cast<size_t>(nRows)), rowSz(static_cast<size_t>(nRows));
-    float cx = contPad;
-    for (int c = 0; c < nCols; ++c) { colX[c] = cx; colSz[c] = availW * (colW[c] / sumColW); cx += colSz[c] + contGap; }
-    float cy = contPad;
-    for (int r = 0; r < nRows; ++r) { rowY[r] = cy; rowSz[r] = availH * (rowW[r] / sumRowW); cy += rowSz[r] + contGap; }
-
-    std::vector<float> boxes(static_cast<size_t>(N * 4), 0.0f);
-    for (int i = 0; i < N; ++i) {
-        const int c = gItems[i].col, r = gItems[i].row;
-        const float m = gItems[i].margin;
-        boxes[i * 4 + 0] = colX[c] + m;
-        boxes[i * 4 + 1] = rowY[r] + m;
-        boxes[i * 4 + 2] = std::max(1.0f, colSz[c] - 2.0f * m);
-        boxes[i * 4 + 3] = std::max(1.0f, rowSz[r] - 2.0f * m);
-    }
-
     brotensor::Tensor* outPtr = nullptr;
-    Value outJs = st->allocArenaOutput(dev, N, 4, brotensor::Dtype::FP32, outPtr);
-    outPtr->copy_from_host_raw(boxes.data(), boxes.size() * sizeof(float));
+    Value outJs = st->allocArenaOutput(dev, static_cast<int>(n), 4, brotensor::Dtype::FP32, outPtr);
+    outPtr->copy_from_host_raw(host.data(), host.size() * sizeof(float));
     const int sOut = st->ensureSlot(outJs, outPtr, anyReq);
 
     if (anyReq && st->recording) {
-        auto savedG = std::make_shared<std::vector<GridItemRec>>(std::move(gItems));
         TapeOp op;
         op.kind = OpKind::CustomBackward;
         op.outSlot = sOut;
-        op.customBackward = [savedG, colW, colWeightSlot, rowW, dev, N, nCols, nRows,
-                             availW, availH, sumColW, sumRowW, sW, sH, sPad, sGap](
-                                DiffTapeState& tape, const TapeOp& o, std::string*) -> bool {
-            if (!tape.slots[o.outSlot].hasGrad) return true;
-            const auto dBox = tape.slots[o.outSlot].grad.to_host_vector();
-            std::vector<float> dColX(static_cast<size_t>(nCols), 0.0f), dColSz(static_cast<size_t>(nCols), 0.0f);
-            std::vector<float> dRowY(static_cast<size_t>(nRows), 0.0f), dRowSz(static_cast<size_t>(nRows), 0.0f);
-            std::vector<float> dMargin(static_cast<size_t>(N), 0.0f);
-            for (int i = 0; i < N; ++i) {
-                const int c = (*savedG)[i].col, r = (*savedG)[i].row;
-                dColX[c] += dBox[i * 4 + 0];
-                dRowY[r] += dBox[i * 4 + 1];
-                dColSz[c] += dBox[i * 4 + 2];
-                dRowSz[r] += dBox[i * 4 + 3];
-                dMargin[i] += dBox[i * 4 + 0] + dBox[i * 4 + 1] - 2.0f * (dBox[i * 4 + 2] + dBox[i * 4 + 3]);
-            }
-            float dContPad = 0.0f, dContGap = 0.0f;
-            float dCx = 0.0f;
-            for (int c = nCols - 1; c >= 0; --c) {
-                dColSz[c] += dCx;
-                if (c < nCols - 1) dContGap += dCx;
-                dCx += dColX[c];
-            }
-            dContPad += dCx;
-            float dCy = 0.0f;
-            for (int r = nRows - 1; r >= 0; --r) {
-                dRowSz[r] += dCy;
-                if (r < nRows - 1) dContGap += dCy;
-                dCy += dRowY[r];
-            }
-            dContPad += dCy;
-
-            float dAvailW = 0.0f, dAvailH = 0.0f, dSumColW = 0.0f;
-            std::vector<float> dColW(static_cast<size_t>(nCols), 0.0f);
-            for (int c = 0; c < nCols; ++c) {
-                const float frac = colW[c] / sumColW;
-                dAvailW += dColSz[c] * frac;
-                dColW[c] += dColSz[c] * (availW / sumColW);
-                dSumColW -= dColSz[c] * availW * frac / sumColW;
-            }
-            for (int c = 0; c < nCols; ++c) dColW[c] += dSumColW;
-            for (int r = 0; r < nRows; ++r) dAvailH += dRowSz[r] * (rowW[r] / sumRowW);
-
-            const float dContW = dAvailW;
-            const float dContH = dAvailH;
-            dContPad += -2.0f * (dAvailW + dAvailH);
-            dContGap += -static_cast<float>(nCols - 1) * dAvailW - static_cast<float>(nRows - 1) * dAvailH;
-
-            auto acc = [&](int sl, float v) {
-                if (sl >= 0 && tape.slots[sl].requiresGrad) {
-                    tape.accumulateGrad(sl, brotensor::Tensor::from_host_on(dev, &v, 1, 1));
-                }
-            };
-            acc(sW, dContW); acc(sH, dContH); acc(sPad, dContPad); acc(sGap, dContGap);
-            for (int c = 0; c < nCols; ++c) acc(colWeightSlot[c], dColW[c]);
-            for (int i = 0; i < N; ++i) acc((*savedG)[i].sMargin, dMargin[i]);
-            return true;
+        op.customBackward = [tape, ids, dev](DiffTapeState& ts, const TapeOp& o, std::string*) -> bool {
+            return backwardScalarTape(*tape, ids, dev, ts, o);
         };
         st->ops.push_back(std::move(op));
     }
 
+    ev::ObjectBuilder modeledObj;
+    modeledObj.set("x", ev::fromBool(modeled[kX]));
+    modeledObj.set("y", ev::fromBool(modeled[kY]));
     ev::ObjectBuilder res;
     res.set("boxes", outJs);
-    res.set("mode", ev::fromUtf8("grid"));
+    res.set("mode", ev::fromUtf8(c.isGrid ? "grid" : "flex"));
+    res.set("modeled", modeledObj.get());
     return res.get();
 }
 
