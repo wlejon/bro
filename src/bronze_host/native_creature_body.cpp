@@ -50,7 +50,6 @@ Value creatureMakeBody(Value self, std::span<const Value> a) {
     if (!readFleshParts(ev::getProperty(opts, "parts"), parts, &err)) return ev::throwTypeError("makeBody: " + err);
     cr::BodyOptions o;
     o.mass = numberOr(opts, "mass", o.mass);
-    o.stiffness = numberOr(opts, "stiffness", o.stiffness);
     o.hold = numberOr(opts, "hold", o.hold);
     o.assist = numberOr(opts, "assist", o.assist);
     o.stepGain = numberOr(opts, "stepGain", o.stepGain);
@@ -77,6 +76,7 @@ Value creatureMakeBody(Value self, std::span<const Value> a) {
             o.motor = ev::toBool(m);
         }
     }
+    o.stiffness = numberOr(opts, "stiffness", o.motor ? cr::BodyOptions::kMotorStiffness : o.stiffness);
     // (Riders: bone names or indices.)
     const Rooted ride(ev::getProperty(opts, "ride"));
     if (ev::isObject(ride)) {

@@ -33,6 +33,10 @@ class CreatureRig;
 struct BodyOptions {
     float mass = 6.0f;            // kg, all of it
     float stiffness = 12.0f;      // N m a radian of a leg joint, per kg of body (the spine 6x, neck and tail 0.3x)
+    // With its motor, its joints held half as hard by default: they hold its shape, its feet's pushes stand it, and
+    // held at 12 they fought those pushes. Stopped from a walk, of 24 foxes 7 stayed up, its weight still drifting
+    // across 15 cm/s on four feet and the ground pushing it on; at 6, 16 (and turning, 15 -> 21; rough land, 14 -> 19).
+    static constexpr float kMotorStiffness = 6.0f;
     float hold = 240.0f;          // Hz its joints hold together at (dynamics JointDesc::holdHertz)
     // (0.3: a fox trotting over rough land, 12% up, 5% across and 3 cm bumps, asks ~3 N m on the mean with peaks past its
     // 0.2 cap of 3.9: at 0.2 all of 8 fell in 3 s, at 0.3 none in 20 s.)

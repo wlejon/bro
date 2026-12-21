@@ -393,12 +393,14 @@ class Creature {
    * hand, as `assist`, as a measure only: the least that holds it up says how
    * far its blocks fall short. The defaults were fitted together on foxes
    * walking with no hand over rough land, turning and on the flat: a 6 kg fox
-   * stands and takes 0.75 N s shoves sideways every 5 s (0.9 knocks it over);
-   * of 24 walking 30 s, on flat ground 24 stay up from 0.3 to 0.7 m/s (3 at
-   * 0.2); turning 0.3 rad/s, 18 at 0.3 m/s and 24 at 0.5; over land rising 12%
-   * with 3 cm bumps, 15 at 0.5 m/s and none at 0.3. Trotting (of 24, 20 s), 21
-   * to 23 stay up from 1.2 to 2 m/s; between its walk and trot (1 m/s) and
-   * galloping (2.6), none. When its feet lift and land is still its rig's gait.
+   * stands and takes 0.9 N s shoves sideways every 5 s; of 24 walking 30 s,
+   * on flat ground 24 stay up from 0.3 to 0.7 m/s (15 at 0.2); turning 0.3
+   * rad/s, 21 at 0.3 m/s and 24 at 0.5; over land rising 12% with 3 cm bumps,
+   * 19 at 0.5 m/s and 1 at 0.3; stopping and starting off again every 4 s, 16.
+   * Trotting (of 24, 20 s), 23 to 24 from 1.5 to 2 m/s; between its walk and
+   * trot (1 m/s), 5 (22 with a trot of its own from 0.75 m/s, whole by 1.2,
+   * feet down 0.4 of its cycle); galloping (2.6), none; changing between walk
+   * and trot, none. When its feet lift and land is still its rig's gait.
    *
    * Each step, for every creature in the world: `move(dt)`, then the world's
    * step (8 substeps), then `follow()`. Its bodies are on `layers` and touch
@@ -410,7 +412,7 @@ class Creature {
    *          stepGain?: number, friction?: number, layers?: number, mask?: number,
    *          ride?: Array<string|number>, motor?: boolean|{legStiffness?: number, legDamping?: number, pad?: number,
    *          swingHz?: number, swingMost?: number, follow?: number, stance?: number, runStiffness?: number,
-   *          runSwingMost?: number, hand?: number}}} opts  defaults: mass 6 kg, stiffness 12, hold 240 Hz, assist 0.3,
+   *          runSwingMost?: number, hand?: number}}} opts  defaults: mass 6 kg, stiffness 12 (6 with motor), hold 240 Hz, assist 0.3,
    *          stepGain 1, friction 1; motor off (its options: legStiffness 28, legDamping 0.25, pad 2.9, swingHz 75,
    *          swingMost 2.8, follow 2.2, stance 0.02, runStiffness 8, runSwingMost 5.5, hand 0)
    * @returns {Creature}

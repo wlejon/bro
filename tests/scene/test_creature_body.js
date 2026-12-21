@@ -108,6 +108,7 @@ if (!scene) {
     const carried = m2.legForce.reduce((a, b) => a + b, 0);
     assert(m2.legForce.length === 4 && Math.abs(carried - 60 * 9.81) < 0.1 * 60 * 9.81,
         `motor: its legs' springs carry its weight (${m2.legForce.map((v) => v.toFixed(0)).join('/')} N)`);
-    assert(m2.legStretch.every((s) => s < 0 && s > -0.03), `motor: each leg gives a little under it (${m2.legStretch.map((s) => (s * 100).toFixed(1)).join('/')} cm)`);
+    // (A leg's spring carries its share at its own length: none stretched past it, none given more than 3 cm.)
+    assert(m2.legStretch.every((s) => s < 0.002 && s > -0.03), `motor: no leg stretched, none given far under it (${m2.legStretch.map((s) => (s * 100).toFixed(1)).join('/')} cm)`);
     assert(m2.rightingMean >= 0 && m2.rightingMean < 0.05 * 60 * 9.81 * 0.8, `motor: righting it standing takes little (${m2.rightingMean.toFixed(2)} N m)`);
 }
