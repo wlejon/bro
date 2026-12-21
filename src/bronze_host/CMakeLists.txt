@@ -285,6 +285,7 @@ set(BRO_BRONZE_HOST_SOURCES
     native_prob_world_mpc.cpp
     native_timeline.cpp
     native_timeline_codecs.cpp
+    native_timeline_sync.cpp
     host_diff_tape_losses.cpp
     host_diff_tape_splat.cpp
     host_diff_tape_perceptual.cpp

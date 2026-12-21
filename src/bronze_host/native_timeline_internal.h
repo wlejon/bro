@@ -181,6 +181,42 @@ struct CommitNode {
     std::map<std::string, ManifestEntry> entries;
 };
 
+struct HostTimeline {
+    std::vector<TrackRecord> tracks;
+    std::unordered_map<std::string, std::vector<uint8_t>> blobs;
+    std::unordered_map<std::string, CommitNode> commits;
+    std::map<std::string, std::string> branches;
+    std::string currentBranch = "main";
+    std::string headHash;
+    uint64_t nextSeq = 1;
+    uint64_t dedupHits = 0;
+    std::unique_ptr<bro::cas::Store> casStore;
+    std::unordered_map<std::string, bro::cas::Hash256> commitChunkByCommitHash;
+
+    HostTimeline();
+    std::string putBlob(std::vector<uint8_t>&& data);
+    const std::vector<uint8_t>* getBlob(const std::string& h);
+    void persistCommitAndBranch(const CommitNode& c);
+    void persistBranchPointer(const std::string& bname, const std::string& chash);
+    void loadFromCasStore();
+    TrackRecord* findTrack(const std::string& name);
+    bool resolveRef(const std::string& ref, std::string& outHash, std::string* outBranch = nullptr) const;
+};
+
+// Shared DAG helpers (native_timeline.cpp)
+uint64_t nowMs();
+std::string computeCommitHash(const CommitNode& c);
+std::vector<uint8_t> serializeCommitNode(const CommitNode& c);
+bool deserializeCommitNode(const std::vector<uint8_t>& raw, CommitNode& c);
+HostTimeline* unwrapTimeline(Value v, const char* fnName);
+bool doCheckpoint(HostTimeline& tl, const std::string& label, std::string& outHash,
+                  bool& threw, Value& exc, std::string& err);
+bool doRestore(HostTimeline& tl, const std::string& targetHash, uint32_t& restoredCount,
+               bool& threw, Value& exc, std::string& err);
+
+// Branch exploration, 3-way merge, and wire delta sync methods (native_timeline_sync.cpp)
+void decorateTimelineSyncMethods(ObjectBuilder& proto);
+
 // Live subsystem encode / restore / structural diff codecs (native_timeline_codecs.cpp)
 bool encodeTrack(const TrackRecord& tr, std::vector<uint8_t>& out, bool& threw, Value& exc, std::string& err);
 bool restoreTrack(const TrackRecord& tr, const std::vector<uint8_t>& bytes, bool& threw, Value& exc, std::string& err);

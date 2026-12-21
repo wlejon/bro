@@ -17,9 +17,7 @@
 
 namespace bro::bronze_host {
 
-namespace {
-
-using namespace timeline_detail;
+namespace timeline_detail {
 
 uint64_t nowMs() {
     using namespace std::chrono;
@@ -79,125 +77,112 @@ bool deserializeCommitNode(const std::vector<uint8_t>& raw, CommitNode& c) {
     return computeCommitHash(c) == c.hash;
 }
 
-struct HostTimeline {
-    std::vector<TrackRecord> tracks;
-    std::unordered_map<std::string, std::vector<uint8_t>> blobs;
-    std::unordered_map<std::string, CommitNode> commits;
-    std::map<std::string, std::string> branches;
-    std::string currentBranch = "main";
-    std::string headHash;
-    uint64_t nextSeq = 1;
-    uint64_t dedupHits = 0;
-    std::unique_ptr<bro::cas::Store> casStore;
-    std::unordered_map<std::string, bro::cas::Hash256> commitChunkByCommitHash;
+HostTimeline::HostTimeline() { branches["main"] = ""; }
 
-    HostTimeline() { branches["main"] = ""; }
-
-    std::string putBlob(std::vector<uint8_t>&& data) {
-        std::string h = blake3Hex(data.data(), data.size());
-        if (blobs.count(h)) {
-            ++dedupHits;
-            return h;
-        }
-        if (casStore) {
-            auto ch = bro::cas::Hash256::from_hex(h);
-            if (ch && casStore->has_chunk(*ch)) ++dedupHits;
-            else casStore->put_chunk(data.data(), data.size());
-        }
-        blobs.emplace(h, std::move(data));
+std::string HostTimeline::putBlob(std::vector<uint8_t>&& data) {
+    std::string h = blake3Hex(data.data(), data.size());
+    if (blobs.count(h)) {
+        ++dedupHits;
         return h;
     }
-
-    const std::vector<uint8_t>* getBlob(const std::string& h) {
-        auto it = blobs.find(h);
-        if (it != blobs.end()) return &it->second;
-        if (casStore) {
-            if (auto ch = bro::cas::Hash256::from_hex(h)) {
-                if (auto data = casStore->read_chunk(*ch)) {
-                    auto [ins, _] = blobs.emplace(h, std::move(*data));
-                    return &ins->second;
-                }
-            }
-        }
-        return nullptr;
+    if (casStore) {
+        auto ch = bro::cas::Hash256::from_hex(h);
+        if (ch && casStore->has_chunk(*ch)) ++dedupHits;
+        else casStore->put_chunk(data.data(), data.size());
     }
+    blobs.emplace(h, std::move(data));
+    return h;
+}
 
-    void persistCommitAndBranch(const CommitNode& c) {
-        if (!casStore) return;
-        std::vector<uint8_t> raw = serializeCommitNode(c);
-        bro::cas::Hash256 chunkHash = casStore->put_chunk(raw.data(), raw.size());
-        commitChunkByCommitHash[c.hash] = chunkHash;
-        casStore->register_root("commit:" + c.hash, chunkHash);
-        casStore->register_root("branch:" + currentBranch, chunkHash);
-        casStore->register_root("head", chunkHash);
-    }
-
-    void persistBranchPointer(const std::string& bname, const std::string& chash) {
-        if (!casStore || chash.empty()) return;
-        auto it = commitChunkByCommitHash.find(chash);
-        if (it != commitChunkByCommitHash.end()) {
-            casStore->register_root("branch:" + bname, it->second);
-        }
-    }
-
-    void loadFromCasStore() {
-        if (!casStore) return;
-        auto roots = casStore->list_roots();
-        auto loadCommitByChunk = [&](const bro::cas::Hash256& ch, std::string& outHash) -> bool {
-            auto raw = casStore->read_chunk(ch);
-            if (!raw) return false;
-            CommitNode c;
-            if (!deserializeCommitNode(*raw, c)) return false;
-            outHash = c.hash;
-            if (c.seq >= nextSeq) nextSeq = c.seq + 1;
-            commitChunkByCommitHash[c.hash] = ch;
-            commits[c.hash] = std::move(c);
-            return true;
-        };
-        for (const auto& [rname, rhash] : roots) {
-            std::string ch;
-            if (rname.rfind("commit:", 0) == 0) {
-                loadCommitByChunk(rhash, ch);
-            } else if (rname.rfind("branch:", 0) == 0) {
-                if (loadCommitByChunk(rhash, ch)) branches[rname.substr(7)] = ch;
-            } else if (rname == "head") {
-                if (loadCommitByChunk(rhash, ch)) headHash = ch;
+const std::vector<uint8_t>* HostTimeline::getBlob(const std::string& h) {
+    auto it = blobs.find(h);
+    if (it != blobs.end()) return &it->second;
+    if (casStore) {
+        if (auto ch = bro::cas::Hash256::from_hex(h)) {
+            if (auto data = casStore->read_chunk(*ch)) {
+                auto [ins, _] = blobs.emplace(h, std::move(*data));
+                return &ins->second;
             }
         }
     }
+    return nullptr;
+}
 
-    TrackRecord* findTrack(const std::string& name) {
-        for (auto& t : tracks) if (t.name == name) return &t;
-        return nullptr;
-    }
+void HostTimeline::persistCommitAndBranch(const CommitNode& c) {
+    if (!casStore) return;
+    std::vector<uint8_t> raw = serializeCommitNode(c);
+    bro::cas::Hash256 chunkHash = casStore->put_chunk(raw.data(), raw.size());
+    commitChunkByCommitHash[c.hash] = chunkHash;
+    casStore->register_root("commit:" + c.hash, chunkHash);
+    casStore->register_root("branch:" + currentBranch, chunkHash);
+    casStore->register_root("head", chunkHash);
+}
 
-    bool resolveRef(const std::string& ref, std::string& outHash, std::string* outBranch = nullptr) const {
-        if (ref.empty()) {
-            if (headHash.empty()) return false;
-            outHash = headHash;
-            return true;
-        }
-        auto bit = branches.find(ref);
-        if (bit != branches.end() && !bit->second.empty()) {
-            outHash = bit->second;
-            if (outBranch) *outBranch = ref;
-            return true;
-        }
-        if (commits.count(ref)) {
-            outHash = ref;
-            return true;
-        }
-        std::string match;
-        for (const auto& [h, _] : commits) {
-            if (h.rfind(ref, 0) == 0) {
-                if (!match.empty()) return false;
-                match = h;
-            }
-        }
-        if (!match.empty()) { outHash = match; return true; }
-        return false;
+void HostTimeline::persistBranchPointer(const std::string& bname, const std::string& chash) {
+    if (!casStore || chash.empty()) return;
+    auto it = commitChunkByCommitHash.find(chash);
+    if (it != commitChunkByCommitHash.end()) {
+        casStore->register_root("branch:" + bname, it->second);
     }
-};
+}
+
+void HostTimeline::loadFromCasStore() {
+    if (!casStore) return;
+    auto roots = casStore->list_roots();
+    auto loadCommitByChunk = [&](const bro::cas::Hash256& ch, std::string& outHash) -> bool {
+        auto raw = casStore->read_chunk(ch);
+        if (!raw) return false;
+        CommitNode c;
+        if (!deserializeCommitNode(*raw, c)) return false;
+        outHash = c.hash;
+        if (c.seq >= nextSeq) nextSeq = c.seq + 1;
+        commitChunkByCommitHash[c.hash] = ch;
+        commits[c.hash] = std::move(c);
+        return true;
+    };
+    for (const auto& [rname, rhash] : roots) {
+        std::string ch;
+        if (rname.rfind("commit:", 0) == 0) {
+            loadCommitByChunk(rhash, ch);
+        } else if (rname.rfind("branch:", 0) == 0) {
+            if (loadCommitByChunk(rhash, ch)) branches[rname.substr(7)] = ch;
+        } else if (rname == "head") {
+            if (loadCommitByChunk(rhash, ch)) headHash = ch;
+        }
+    }
+}
+
+TrackRecord* HostTimeline::findTrack(const std::string& name) {
+    for (auto& t : tracks) if (t.name == name) return &t;
+    return nullptr;
+}
+
+bool HostTimeline::resolveRef(const std::string& ref, std::string& outHash, std::string* outBranch) const {
+    if (ref.empty()) {
+        if (headHash.empty()) return false;
+        outHash = headHash;
+        return true;
+    }
+    auto bit = branches.find(ref);
+    if (bit != branches.end() && !bit->second.empty()) {
+        outHash = bit->second;
+        if (outBranch) *outBranch = ref;
+        return true;
+    }
+    if (commits.count(ref)) {
+        outHash = ref;
+        return true;
+    }
+    std::string match;
+    for (const auto& [h, _] : commits) {
+        if (h.rfind(ref, 0) == 0) {
+            if (!match.empty()) return false;
+            match = h;
+        }
+    }
+    if (!match.empty()) { outHash = match; return true; }
+    return false;
+}
 
 HostClass g_timelineClass;
 
@@ -261,6 +246,12 @@ bool doRestore(HostTimeline& tl, const std::string& targetHash, uint32_t& restor
     tl.headHash = targetHash;
     return true;
 }
+
+}  // namespace timeline_detail
+
+namespace {
+
+using namespace timeline_detail;
 
 // ---------------------------------------------------------------------------
 // JS API methods
@@ -594,345 +585,6 @@ Value js_tl_diff(Value self, std::span<const Value> a) {
     return out.get();
 }
 
-Value js_tl_exploreBranches(Value self, std::span<const Value> a) {
-    HostTimeline* tl = unwrapTimeline(self, "Timeline.exploreBranches");
-    if (!tl) return ev::undefined();
-    if (a.size() < 2 || !ev::isString(a[0]) || !ev::isArray(a[1])) {
-        return ev::throwTypeError("Timeline.exploreBranches(fromRef, candidates, opts?): invalid arguments");
-    }
-    std::string baseHash;
-    if (!tl->resolveRef(ev::toUtf8(a[0]), baseHash)) {
-        return ev::throwError("Timeline.exploreBranches: unknown base ref");
-    }
-    bool minimize = true;
-    bool commitBest = false;
-    if (a.size() >= 3 && ev::isObject(a[2])) {
-        Value m = ev::getProperty(a[2], "minimize");
-        if (ev::isBool(m)) minimize = ev::toBool(m);
-        Value cb = ev::getProperty(a[2], "commitBest");
-        if (ev::isBool(cb)) commitBest = ev::toBool(cb);
-    }
-
-    const std::string savedBranch = tl->currentBranch;
-    const uint32_t count = jsArrayLen(a[1]);
-    struct CandRes {
-        std::string name;
-        std::string hash;
-        double score = 0.0;
-        std::unique_ptr<ev::Persistent> meta;
-    };
-    std::vector<CandRes> results;
-    results.reserve(count);
-
-    for (uint32_t i = 0; i < count; ++i) {
-        ev::Persistent cand(ev::getElement(a[1], i));
-        if (!ev::isObject(cand.get())) {
-            return ev::throwTypeError("Timeline.exploreBranches: each candidate must be { name, run }");
-        }
-        Value nameV = ev::getProperty(cand.get(), "name");
-        Value runFn = ev::getProperty(cand.get(), "run");
-        if (!ev::isString(nameV) || !ev::isFunction(runFn)) {
-            return ev::throwTypeError("Timeline.exploreBranches: candidate requires string name and function run");
-        }
-        std::string cname = ev::toUtf8(nameV);
-
-        uint32_t dummyRestored = 0;
-        bool threw = false;
-        Value exc = ev::undefined();
-        std::string err;
-        if (!doRestore(*tl, baseHash, dummyRestored, threw, exc, err)) {
-            return threw ? ev::throwValue(exc) : ev::throwError(err);
-        }
-        tl->currentBranch = cname;
-        tl->branches[cname] = baseHash;
-
-        Value argv[1] = {self};
-        auto r = ev::call(runFn, cand.get(), std::span<const Value>(argv, 1));
-        if (r.thrown) return ev::throwValue(r.value);
-
-        double score = 0.0;
-        std::unique_ptr<ev::Persistent> meta;
-        if (ev::isNumber(r.value)) {
-            score = ev::toDouble(r.value);
-        } else if (ev::isObject(r.value)) {
-            Value sv = ev::getProperty(r.value, "score");
-            if (!ev::isNumber(sv)) {
-                return ev::throwTypeError("Timeline.exploreBranches: run() must return number or { score, meta? }");
-            }
-            score = ev::toDouble(sv);
-            Value mv = ev::getProperty(r.value, "meta");
-            if (!ev::isUndefined(mv)) meta = std::make_unique<ev::Persistent>(mv);
-        } else {
-            return ev::throwTypeError("Timeline.exploreBranches: run() must return number or { score, meta? }");
-        }
-
-        std::string candHash;
-        if (!doCheckpoint(*tl, "explore:" + cname, candHash, threw, exc, err)) {
-            return threw ? ev::throwValue(exc) : ev::throwError(err);
-        }
-        results.push_back(CandRes{cname, candHash, score, std::move(meta)});
-    }
-
-    std::stable_sort(results.begin(), results.end(), [minimize](const CandRes& x, const CandRes& y) {
-        return minimize ? (x.score < y.score) : (x.score > y.score);
-    });
-
-    uint32_t dummyRestored = 0;
-    bool threw = false;
-    Value exc = ev::undefined();
-    std::string err;
-    if (commitBest && !results.empty()) {
-        tl->currentBranch = results[0].name;
-        if (!doRestore(*tl, results[0].hash, dummyRestored, threw, exc, err)) {
-            return threw ? ev::throwValue(exc) : ev::throwError(err);
-        }
-    } else {
-        tl->currentBranch = savedBranch;
-        if (!doRestore(*tl, baseHash, dummyRestored, threw, exc, err)) {
-            return threw ? ev::throwValue(exc) : ev::throwError(err);
-        }
-    }
-
-    ev::Persistent resArr(ev::makeArray(static_cast<uint32_t>(results.size())));
-    ev::Persistent bestObj(ev::null());
-    for (size_t i = 0; i < results.size(); ++i) {
-        ObjectBuilder item;
-        item.set("name", ev::fromUtf8(results[i].name));
-        item.set("branch", ev::fromUtf8(results[i].name));
-        item.set("hash", ev::fromUtf8(results[i].hash));
-        item.set("score", ev::fromDouble(results[i].score));
-        if (results[i].meta) item.set("meta", results[i].meta->get());
-        Value v = item.get();
-        if (i == 0) bestObj.set(v);
-        resArr.set(ev::setElement(resArr.get(), static_cast<uint32_t>(i), v));
-    }
-
-    ObjectBuilder out;
-    out.set("fromHash", ev::fromUtf8(baseHash));
-    out.set("best", bestObj.get());
-    out.set("results", resArr.get());
-    return out.get();
-}
-
-Value js_tl_exportDelta(Value self, std::span<const Value> a) {
-    HostTimeline* tl = unwrapTimeline(self, "Timeline.exportDelta");
-    if (!tl) return ev::undefined();
-    std::unordered_set<std::string> known;
-    std::string targetHash = tl->headHash;
-    bool includeBranches = true;
-
-    if (!a.empty() && ev::isObject(a[0])) {
-        Value kh = ev::getProperty(a[0], "knownHashes");
-        if (ev::isArray(kh)) {
-            const uint32_t n = jsArrayLen(kh);
-            for (uint32_t i = 0; i < n; ++i) {
-                Value v = ev::getElement(kh, i);
-                if (ev::isString(v)) known.insert(ev::toUtf8(v));
-            }
-        }
-        Value tv = ev::getProperty(a[0], "target");
-        if (ev::isString(tv) && !tl->resolveRef(ev::toUtf8(tv), targetHash)) {
-            return ev::throwError("Timeline.exportDelta: unknown target ref");
-        }
-        Value ib = ev::getProperty(a[0], "includeBranches");
-        if (ev::isBool(ib)) includeBranches = ev::toBool(ib);
-    }
-
-    std::vector<const CommitNode*> expCommits;
-    std::unordered_set<std::string> seenCommits;
-    std::set<std::string> expBlobHashes;
-    auto collectFrom = [&](const std::string& start) {
-        std::string cur = start;
-        while (!cur.empty() && !known.count(cur) && !seenCommits.count(cur)) {
-            seenCommits.insert(cur);
-            auto it = tl->commits.find(cur);
-            if (it == tl->commits.end()) break;
-            expCommits.push_back(&it->second);
-            for (const auto& [_, e] : it->second.entries) {
-                if (!known.count(e.blobHash)) expBlobHashes.insert(e.blobHash);
-            }
-            cur = it->second.parent;
-        }
-    };
-    collectFrom(targetHash);
-    if (includeBranches) {
-        for (const auto& [_, bh] : tl->branches) collectFrom(bh);
-    }
-
-    BinWriter bw;
-    bw.bytes("BTL1", 4);
-    bw.u32(1);
-    bw.u32(static_cast<uint32_t>(expBlobHashes.size()));
-    for (const std::string& bh : expBlobHashes) {
-        const auto* data = tl->getBlob(bh);
-        if (!data) return ev::throwError("Timeline.exportDelta: missing blob '" + bh + "'");
-        bw.str32(bh);
-        bw.u32(static_cast<uint32_t>(data->size()));
-        bw.bytes(data->data(), data->size());
-    }
-    bw.u32(static_cast<uint32_t>(expCommits.size()));
-    for (const CommitNode* c : expCommits) {
-        bw.str32(c->hash);
-        bw.str32(c->parent);
-        bw.u64(c->seq);
-        bw.u64(c->timestampMs);
-        bw.str32(c->label);
-        bw.u32(static_cast<uint32_t>(c->entries.size()));
-        for (const auto& [name, e] : c->entries) {
-            bw.str32(name);
-            bw.str32(e.kind);
-            bw.str32(e.blobHash);
-            bw.u64(e.byteSize);
-        }
-    }
-    if (includeBranches) {
-        bw.u32(static_cast<uint32_t>(tl->branches.size()));
-        for (const auto& [bn, bh] : tl->branches) { bw.str32(bn); bw.str32(bh); }
-    } else {
-        bw.u32(0);
-    }
-    bw.str32(targetHash);
-    return makeUint8Array(bw.buf);
-}
-
-Value js_tl_applyDelta(Value self, std::span<const Value> a) {
-    HostTimeline* tl = unwrapTimeline(self, "Timeline.applyDelta");
-    if (!tl) return ev::undefined();
-    if (a.empty()) return ev::throwTypeError("Timeline.applyDelta(bytes): Uint8Array required");
-    auto ta = ev::typedArrayInfo(a[0]);
-    if (!ta) return ev::throwTypeError("Timeline.applyDelta: expected Uint8Array");
-
-    BinReader br{ta.data, ta.byteLength, 0};
-    char magic[4] = {};
-    uint32_t ver = 0, blobCount = 0, commitCount = 0, branchCount = 0;
-    if (!br.fixed(magic, 4) || std::memcmp(magic, "BTL1", 4) != 0 || !br.u32(ver) || ver != 1) {
-        return ev::throwError("Timeline.applyDelta: invalid delta header");
-    }
-
-    std::vector<std::pair<std::string, std::vector<uint8_t>>> stagedBlobs;
-    if (!br.u32(blobCount)) return ev::throwError("Timeline.applyDelta: truncated blobCount");
-    stagedBlobs.reserve(blobCount);
-    for (uint32_t i = 0; i < blobCount; ++i) {
-        std::string claimedHash;
-        uint32_t len = 0;
-        if (!br.str32(claimedHash) || !br.u32(len) || !br.avail(len)) {
-            return ev::throwError("Timeline.applyDelta: truncated blob payload");
-        }
-        std::vector<uint8_t> data(br.data + br.pos, br.data + br.pos + len);
-        br.pos += len;
-        if (blake3Hex(data.data(), data.size()) != claimedHash) {
-            return ev::throwError("Timeline.applyDelta: BLAKE3 blob hash mismatch (tampered delta)");
-        }
-        stagedBlobs.emplace_back(std::move(claimedHash), std::move(data));
-    }
-
-    std::vector<CommitNode> stagedCommits;
-    if (!br.u32(commitCount)) return ev::throwError("Timeline.applyDelta: truncated commitCount");
-    stagedCommits.reserve(commitCount);
-    for (uint32_t i = 0; i < commitCount; ++i) {
-        CommitNode c;
-        uint32_t entryCount = 0;
-        if (!br.str32(c.hash) || !br.str32(c.parent) || !br.u64(c.seq) || !br.u64(c.timestampMs) ||
-            !br.str32(c.label) || !br.u32(entryCount)) {
-            return ev::throwError("Timeline.applyDelta: truncated commit header");
-        }
-        for (uint32_t j = 0; j < entryCount; ++j) {
-            std::string name;
-            ManifestEntry e;
-            if (!br.str32(name) || !br.str32(e.kind) || !br.str32(e.blobHash) || !br.u64(e.byteSize)) {
-                return ev::throwError("Timeline.applyDelta: truncated manifest entry");
-            }
-            c.entries[std::move(name)] = std::move(e);
-        }
-        if (computeCommitHash(c) != c.hash) {
-            return ev::throwError("Timeline.applyDelta: Merkle commit hash mismatch (tampered delta)");
-        }
-        stagedCommits.push_back(std::move(c));
-    }
-
-    std::vector<std::pair<std::string, std::string>> stagedBranches;
-    if (!br.u32(branchCount)) return ev::throwError("Timeline.applyDelta: truncated branchCount");
-    for (uint32_t i = 0; i < branchCount; ++i) {
-        std::string bn, bh;
-        if (!br.str32(bn) || !br.str32(bh)) return ev::throwError("Timeline.applyDelta: truncated branch");
-        stagedBranches.emplace_back(std::move(bn), std::move(bh));
-    }
-    std::string targetHash;
-    if (!br.str32(targetHash)) return ev::throwError("Timeline.applyDelta: truncated targetHash");
-
-    // Nothing is applied unless the timeline would hold everything the delta refers to: every
-    // commit's parent, every manifest entry's blob, every branch tip and the target. (A delta
-    // made against knownHashes the receiver does not have would leave history that cannot be
-    // checked out.)
-    std::unordered_set<std::string> stagedCommitHashes, stagedBlobHashes;
-    for (const auto& c : stagedCommits) stagedCommitHashes.insert(c.hash);
-    for (const auto& [h, _] : stagedBlobs) stagedBlobHashes.insert(h);
-    auto haveCommit = [&](const std::string& h) { return stagedCommitHashes.count(h) || tl->commits.count(h); };
-    for (const auto& c : stagedCommits) {
-        if (!c.parent.empty() && !haveCommit(c.parent)) {
-            return ev::throwError("Timeline.applyDelta: commit '" + c.hash + "' has parent '" + c.parent +
-                                  "', which neither the delta nor this timeline has");
-        }
-        for (const auto& [name, e] : c.entries) {
-            if (!stagedBlobHashes.count(e.blobHash) && !tl->getBlob(e.blobHash)) {
-                return ev::throwError("Timeline.applyDelta: commit '" + c.hash + "' needs blob '" + e.blobHash +
-                                      "' for '" + name + "', which neither the delta nor this timeline has");
-            }
-        }
-    }
-    for (const auto& [bn, bh] : stagedBranches) {
-        if (!bh.empty() && !haveCommit(bh)) {
-            return ev::throwError("Timeline.applyDelta: branch '" + bn + "' points at unknown commit '" + bh + "'");
-        }
-    }
-    if (!targetHash.empty() && !haveCommit(targetHash)) {
-        return ev::throwError("Timeline.applyDelta: target '" + targetHash + "' is not a known commit");
-    }
-
-    uint32_t blobsAdded = 0, commitsAdded = 0, branchesUpdated = 0;
-    for (auto& [h, data] : stagedBlobs) {
-        if (!tl->blobs.count(h)) {
-            if (tl->casStore) tl->casStore->put_chunk(data.data(), data.size());
-            tl->blobs.emplace(std::move(h), std::move(data));
-            ++blobsAdded;
-        }
-    }
-    for (auto& c : stagedCommits) {
-        if (c.seq >= tl->nextSeq) tl->nextSeq = c.seq + 1;
-        if (!tl->commits.count(c.hash)) {
-            if (tl->casStore) {
-                std::vector<uint8_t> raw = serializeCommitNode(c);
-                auto ch = tl->casStore->put_chunk(raw.data(), raw.size());
-                tl->commitChunkByCommitHash[c.hash] = ch;
-                tl->casStore->register_root("commit:" + c.hash, ch);
-            }
-            tl->commits.emplace(c.hash, std::move(c));
-            ++commitsAdded;
-        }
-    }
-    for (auto& [bn, bh] : stagedBranches) {
-        tl->branches[bn] = bh;
-        tl->persistBranchPointer(bn, bh);
-        ++branchesUpdated;
-    }
-    if (!targetHash.empty() && tl->commits.count(targetHash)) {
-        tl->headHash = targetHash;
-        tl->branches[tl->currentBranch] = targetHash;
-        tl->persistBranchPointer(tl->currentBranch, targetHash);
-        if (tl->casStore) {
-            auto it = tl->commitChunkByCommitHash.find(targetHash);
-            if (it != tl->commitChunkByCommitHash.end()) tl->casStore->register_root("head", it->second);
-        }
-    }
-
-    ObjectBuilder out;
-    out.set("headHash", ev::fromUtf8(tl->headHash));
-    out.set("blobsAdded", ev::fromDouble(static_cast<double>(blobsAdded)));
-    out.set("commitsAdded", ev::fromDouble(static_cast<double>(commitsAdded)));
-    out.set("branchesUpdated", ev::fromDouble(static_cast<double>(branchesUpdated)));
-    return out.get();
-}
-
 Value js_timeline_create(Value, std::span<const Value> a) {
     auto tl = std::make_unique<HostTimeline>();
     if (!a.empty() && ev::isObject(a[0])) {
@@ -974,9 +626,7 @@ void decorateTimeline(ObjectBuilder& proto) {
     proto.def("history", 2, &js_tl_history);
     proto.def("stats", 0, &js_tl_stats);
     proto.def("diff", 2, &js_tl_diff);
-    proto.def("exploreBranches", 3, &js_tl_exploreBranches);
-    proto.def("exportDelta", 1, &js_tl_exportDelta);
-    proto.def("applyDelta", 1, &js_tl_applyDelta);
+    decorateTimelineSyncMethods(proto);
 }
 
 }  // namespace
