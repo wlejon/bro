@@ -294,6 +294,7 @@ struct World::Impl {
     mutable double publishMs = 0;  // the last snapshot's making (publishSnapshotNow)
     std::uint64_t steps = 0;
     float lastDt = 1.0f / 60.0f;
+    int lastSubsteps = 1;
     double simTime = 0.0;
     WorldTap tap;
     std::vector<std::uint32_t> prevMovedSlots;

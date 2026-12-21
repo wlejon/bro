@@ -145,7 +145,31 @@ CreatureBody::CreatureBody(CreatureRig& rig, dynamics::World& world, const std::
         bd.angularDamping = 0.5f;
         bd.layers = opts_.layers;
         bd.mask = opts_.mask;
-        body_[b] = world.addCapsule(bd, radius_[b], half_[b]);
+        const bool isFoot = std::find(foot_.begin(), foot_.end(), b) != foot_.end();
+        if (opts_.motor && opts_.pad > 0.0f && isFoot) {
+            // A paw: its pad flat on the ground, `pad` of its thickness long each way, as wide as it is thick, under
+            // its round. (Its weight on a pad can be moved fore and aft and side to side, so its ankle holds a twist:
+            // a point of a foot holds none, and a fox on such feet could not walk without a hand to hold it upright.)
+            const float r = radius_[b], h = half_[b], pl = opts_.pad * r;
+            // (Level as it stands at rest, however its bone leans: the ground's up, fore and side in its own axes.)
+            const Quat inv = qinverse(restRot[b]);
+            const Vec3 upB = qrotate(inv, kUp), foreB = qrotate(inv, Vec3{0, 0, 1}), sideB = qrotate(inv, Vec3{1, 0, 0});
+            const Vec3 sole = Vec3{0, -h, 0} - upB * r;
+            std::vector<float> pts;
+            for (int k = 0; k < 8; ++k) {
+                const float a = static_cast<float>(k) * 0.785398f;
+                pts.insert(pts.end(), {r * std::cos(a), h, r * std::sin(a)});
+                pts.insert(pts.end(), {r * std::cos(a), -h, r * std::sin(a)});
+            }
+            for (float sx : {-1.0f, 1.0f})
+                for (float sz : {-1.0f, 1.0f}) {
+                    const Vec3 c = sole + sideB * (sx * r) + foreB * (sz * pl);
+                    pts.insert(pts.end(), {c.x, c.y, c.z});
+                }
+            body_[b] = world.addHull(bd, pts.data(), static_cast<int>(pts.size() / 3));
+        } else {
+            body_[b] = world.addCapsule(bd, radius_[b], half_[b]);
+        }
     }
 
     below_.assign(n, {});
@@ -325,6 +349,8 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
         float lin[3], ang[3];
         world.velocity(body_[foot_[l]], lin, ang);
         footVy_[l] = lin[1];
+        if (footV_.size() != foot_.size()) footV_.assign(foot_.size(), Vec3{0, 0, 0});
+        footV_[l] = Vec3{lin[0], lin[1], lin[2]};
     }
     const std::vector<Quat>& tg = rig.turns();
     const std::vector<Vec3>& tp = rig.places();
@@ -340,16 +366,10 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     }
 
     // The servos: each joint toward the rig's turn of its bone from its parent's, against how the two were when made.
-    // (With its motor, as muscles with a tone: a swinging leg's are softer.)
-    const auto& legsNow = rig.feet();
+    // (Softened in a swinging leg, or eased as a leg lifts and lands, a fox walking with no hand fell sooner: the leg
+    // its swing pull draws (below) is better held firm.)
     for (const Joint& j : joints_) {
-        // (And a standing leg's hip or shoulder is soft, so righting and posture, across it, are not taken back by it.)
-        float tone = 1.0f;
-        if (opts_.motor && j.leg >= 0 && j.leg < static_cast<int>(legsNow.size())) {
-            if (legsNow[j.leg].lifted) tone = opts_.swingTone;
-            else if (j.b == legTop_[j.leg]) tone = opts_.hipTone;
-        }
-        const float hz = j.hertz * std::sqrt(tone);
+        const float hz = j.hertz;
         const Quat rel = qmul(qinverse(tg[j.a]), tg[j.b]), rel0 = qmul(qinverse(tg0_[j.a]), tg0_[j.b]);
         const Quat ca = qmul(qinverse(tg0_[j.a]), rot0_[j.a]);
         const Quat d = bromath::qnorm(qmul(qmul(qinverse(ca), qmul(rel, qinverse(rel0))), ca));
@@ -370,6 +390,37 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
         if (body_[b] != dynamics::kWorld) wantAt[b] = tp[b] + qrotate(qmul(tg[b], qinverse(tg0_[b])), centre0_[b] - at0_[b]);
     want_ = comOf(wantAt);
     const bool first = !started_;
+    // Swing: a swinging foot is drawn to where its rig has it in the world, by its leg's own muscles (on the foot one
+    // way, on the trunk at its hip the other). Its joints alone, following the rig's turns from a trunk that rolled,
+    // set it down under the rolled hip: a fox's fore landed 5 cm in from where it was aimed, and it fell over it.
+    if (footWant_.size() != foot_.size()) footWant_.assign(foot_.size(), Vec3{0, 0, 0});
+    if (opts_.motor && opts_.swingHz > 0.0f) {
+        const float w = 6.2831853f * opts_.swingHz;
+        const auto& fs = rig.feet();
+        for (size_t l = 0; l < foot_.size() && l < fs.size(); ++l) {
+            const int fb = foot_[l], top = legTop_[l], hip = parent_[top];
+            // (Across the ground only: where it lands is what holds it up; how high it lifts is its joints'.)
+            const Vec3 aim{fs[l].at.x, centres[fb].y, fs[l].at.z};
+            const Vec3 aimV = first ? Vec3{0, 0, 0} : (aim - footWant_[l]) * (1.0f / dt);
+            footWant_[l] = aim;
+            if (fallen_ || !fs[l].lifted || hip < 0 || body_[fb] == dynamics::kWorld || body_[hip] == dynamics::kWorld) continue;
+            float legMass = 0.0f;
+            for (int k : below_[top]) legMass += mass_[k];
+            Vec3 f = ((aim - centres[fb]) * (w * w) + (aimV - footV_[l]) * (2.0f * w)) * legMass;
+            f.y = 0.0f;
+            // (At most `swingMost` times its leg's weight: what pulls the foot pushes its trunk back at the hip. Of 8 foxes
+            // walking 40 s at 0.4 m/s, at 3 none fell, at 2 two, at 1 one.)
+            const float fm = vlen(f), most = opts_.swingMost * legMass * kGravity;
+            if (fm > most) f = f * (most / fm);
+            float fa[3], fr[3], pa[3], ph[3];
+            put(fa, f);
+            put(fr, f * -1.0f);
+            put(pa, centres[fb]);
+            put(ph, now[top].at);
+            world.applyForce(body_[fb], fa, pa);
+            world.applyForce(body_[hip], fr, ph);
+        }
+    }
     const Vec3 vel = first ? Vec3{0, 0, 0} : (com - lastCom_) * (1.0f / dt);
     const Vec3 wantVel = haveWant_ ? (want_ - lastWant_) * (1.0f / dt) : Vec3{0, 0, 0};
     lastCom_ = com;
@@ -395,23 +446,29 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     // Its feet down, as its rig has them.
     const auto& feet = rig.feet();
     std::vector<int> standing;
-    for (size_t l = 0; l < feet.size() && l < foot_.size(); ++l)
+    // (With its motor, once it is down, its trunk over 1 rad from upright as its rig has it, it is limp: its legs push
+    // nothing. Its rig still had its feet down under it, and pushing through them, a fallen fox's legs took 15 kN and
+    // threw it 10 m. Taken from its feet's contacts instead, its feet landing pushed a step late and 8 of 8 walking fell.)
+    fallen_ = opts_.motor && std::hypot(vdot(errAxis, Vec3{1, 0, 0}), vdot(errAxis, Vec3{0, 0, 1})) > 1.0f;
+    for (size_t l = 0; l < feet.size() && l < foot_.size() && !fallen_; ++l)
         if (!feet[l].lifted && body_[foot_[l]] != dynamics::kWorld) standing.push_back(static_cast<int>(l));
 
     // The upright hand: roll and pitch first, at most its cap, then where it heads with what of the cap is left; spread
     // over the trunk. (Heading too: trotting up a slope its heading wandered 0.4 rad, its feet could not turn it back
     // while it flew, and turned across its way it rolled. Of 8 foxes walking 40 s over rough land none fell, from 2.)
     {
+        // (With its motor there is no hand, but for `hand`, a measure only: the least that still holds it up says how
+        // far its blocks fall short.)
+        const float cap = opts_.motor ? opts_.hand * total_ * kGravity * h0_ : cap_;
         Vec3 t{M.x, 0.0f, M.z};
         const float m = vlen(t);
-        if (m > cap_ && m > 0.0f) t = t * (cap_ / m);
-        const float rp = std::min(m, cap_), room = std::sqrt(std::max(0.0f, cap_ * cap_ - rp * rp));
+        if (m > cap && m > 0.0f) t = t * (cap / m);
+        const float rp = std::min(m, cap), room = std::sqrt(std::max(0.0f, cap * cap - rp * rp));
         t.y = std::clamp(M.y, -room, room);
-        // (With its motor there is no hand.)
-        assistNow_ = opts_.motor ? 0.0f : vlen(t);
+        assistNow_ = cap > 0.0f ? vlen(t) : 0.0f;
         assistSum_ += assistNow_;
         ++assistN_;
-        if (!opts_.motor && cap_ > 0.0f && !trunk_.empty()) {
+        if (cap > 0.0f && !trunk_.empty()) {
             float tt[3];
             put(tt, t * (1.0f / static_cast<float>(trunk_.size())));
             for (int b : trunk_) world.applyTorque(body_[b], tt);
@@ -474,6 +531,8 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     }
     pushMost_ = 0.0f;
     for (const Vec3& p : pushes) pushMost_ = std::max(pushMost_, vlen(p));
+    askF_ = askM_ = Vec3{0, 0, 0};
+    for (size_t s = 0; s < pushes.size(); ++s) { askF_ = askF_ + pushes[s]; askM_ = askM_ + vcross(contact[s] - com, pushes[s]); }
 
     // Each joint carries its load: what hangs below it pulls down; what of the ground's push comes up through it holds it.
     for (const Joint& j : joints_) {
@@ -511,7 +570,11 @@ void CreatureBody::follow(CreatureRig& rig, dynamics::World& world) {
     // Of 8 foxes walking 40 s over rough land, 4 fell going straight and 8 turning with none; 2 and 3 with this.)
     const Vec3 hd{std::sin(rig.yaw()), 0.0f, std::cos(rig.yaw())}, side{hd.z, 0.0f, -hd.x};
     const float along = moving * vdot(com - want_, hd);
-    const float across = moving * std::min(1.0f, 0.5f * lastDt_) * vdot(com - want_, side);
+    // (With its motor, `follow` of the way across each step: the rig follows its body. Drawn back to a rig that lagged,
+    // and stepping from it, a walking fox's sway grew half again each stride and none of 8 walked 10 s with no hand; at
+    // 0.08, 8 of 8 walked 40 s. 0.3 and more fell sooner: it stops catching itself.)
+    const float acrossRate = opts_.motor ? opts_.follow : std::min(1.0f, 0.5f * lastDt_);
+    const float across = moving * acrossRate * vdot(com - want_, side);
     const Vec3 by = hd * along + side * across;
     rig.shift(by.x, by.z);
     lastWant_ = want_ + by;
@@ -524,6 +587,8 @@ void CreatureBody::follow(CreatureRig& rig, dynamics::World& world) {
     if (footDown_.size() != foot_.size()) { footDown_.assign(foot_.size(), 0); footOff_.assign(foot_.size(), 0.0f); }
     if (footVy_.size() != foot_.size()) footVy_.assign(foot_.size(), 0.0f);
     std::vector<dynamics::Press> rows;
+    gotF_ = gotM_ = Vec3{0, 0, 0};
+    const float perDt = lastDt_ > 0.0f ? 1.0f / lastDt_ : 0.0f;
     for (size_t l = 0; l < foot_.size(); ++l) {
         const std::uint32_t fb = body_[foot_[l]];
         if (fb == dynamics::kWorld) continue;
@@ -531,6 +596,9 @@ void CreatureBody::follow(CreatureRig& rig, dynamics::World& world) {
         float up = 0.0f;
         Vec3 at{0, 0, 0};
         for (const dynamics::Press& r : rows) {
+            const Vec3 f = Vec3{r.impulse[0] + r.friction[0], r.impulse[1] + r.friction[1], r.impulse[2] + r.friction[2]} * perDt;
+            gotF_ = gotF_ + f;
+            gotM_ = gotM_ + vcross(Vec3{r.point[0], r.point[1], r.point[2]} - com, f);
             up += r.impulse[1];
             at = at + Vec3{r.point[0], r.point[1], r.point[2]} * std::max(0.0f, r.impulse[1]);
         }

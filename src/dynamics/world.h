@@ -287,6 +287,9 @@ struct Press {
     std::uint32_t other = 0;
     float point[3] = {0, 0, 0};
     float impulse[3] = {0, 0, 0};  // N s, on the body
+    // N s, on the body: its contact's grip across it (friction), over the step as its last substep had it. On the first
+    // point of each contact only.
+    float friction[3] = {0, 0, 0};
 };
 
 class Structure;

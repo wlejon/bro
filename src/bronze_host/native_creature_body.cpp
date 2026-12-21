@@ -65,8 +65,11 @@ Value creatureMakeBody(Value self, std::span<const Value> a) {
             o.motor = true;
             o.legStiffness = numberOr(m, "legStiffness", o.legStiffness);
             o.legDamping = numberOr(m, "legDamping", o.legDamping);
-            o.swingTone = numberOr(m, "swingTone", o.swingTone);
-            o.hipTone = numberOr(m, "hipTone", o.hipTone);
+            o.pad = std::max(0.0f, static_cast<float>(numberOr(m, "pad", o.pad)));
+            o.swingHz = std::max(0.0f, static_cast<float>(numberOr(m, "swingHz", o.swingHz)));
+            o.swingMost = std::max(0.0f, static_cast<float>(numberOr(m, "swingMost", o.swingMost)));
+            o.follow = std::clamp(static_cast<float>(numberOr(m, "follow", o.follow)), 0.0f, 1.0f);
+            o.hand = std::max(0.0f, static_cast<float>(numberOr(m, "hand", o.hand)));
         } else if (ev::isBool(m)) {
             o.motor = ev::toBool(m);
         }
@@ -133,6 +136,16 @@ Value creatureBodyInfo(Value self, std::span<const Value>) {
     ev::ArrayBuilder err;
     err.push(ev::fromDouble(te.x)); err.push(ev::fromDouble(te.y)); err.push(ev::fromDouble(te.z));
     ob.set("trunkError", err.get());
+    auto vec3 = [](bromath::Vec3 v) {
+        ev::ArrayBuilder b;
+        b.push(ev::fromDouble(v.x)); b.push(ev::fromDouble(v.y)); b.push(ev::fromDouble(v.z));
+        return b.get();
+    };
+    ob.set("fallen", ev::fromBool(c->body->fallen()));
+    ob.set("askedForce", vec3(c->body->askedForce()));
+    ob.set("askedMoment", vec3(c->body->askedMoment()));
+    ob.set("groundForce", vec3(c->body->groundForce()));
+    ob.set("groundMoment", vec3(c->body->groundMoment()));
     ob.set("pushMost", ev::fromDouble(c->body->pushMost()));
     ev::ArrayBuilder lf, ls;
     for (float v : c->body->legForce()) lf.push(ev::fromDouble(v));

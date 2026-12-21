@@ -255,10 +255,18 @@ void World::pressing(std::uint32_t body, std::vector<Press>& out) const {
         const b3Pos origin = b3Body_GetWorldCenter(b3Shape_GetBody(c.shapeIdA));
         for (int m = 0; m < c.manifoldCount; m++) {
             const b3Manifold& mf = c.manifolds[m];
+            bool gripped = false;
             for (int k = 0; k < mf.pointCount; k++) {
                 const float imp = mf.points[k].totalNormalImpulse;
                 if (!(imp > 0.0f)) continue;
                 Press p;
+                if (!gripped) {
+                    gripped = true;
+                    const float s = (first ? -1.0f : 1.0f) * static_cast<float>(impl_->lastSubsteps);
+                    p.friction[0] = mf.frictionImpulse.x * s;
+                    p.friction[1] = mf.frictionImpulse.y * s;
+                    p.friction[2] = mf.frictionImpulse.z * s;
+                }
                 p.other = first ? b : a;
                 putPos(p.point, b3OffsetPos(origin, mf.points[k].anchorA));
                 // The normal runs from the first to the second, which is how the second is pushed.
@@ -541,6 +549,7 @@ void World::stepNow(float dt, int substeps) {
     impl_->afterMs = Ms(t3 - t2).count();
     impl_->stepMs = Ms(t3 - t0).count();
     impl_->lastDt = dt > 1e-5f ? dt : (1.0f / 60.0f);
+    impl_->lastSubsteps = std::max(1, substeps);
     impl_->tapStep(dt);
     impl_->steps++;
     {

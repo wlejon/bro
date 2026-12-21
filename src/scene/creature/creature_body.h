@@ -46,8 +46,11 @@ struct BodyOptions {
     bool motor = false;
     float legStiffness = 10.0f;   // a standing leg's spring, of its weight over its length (k L / (m g); running mammals ~10-20)
     float legDamping = 0.7f;      // of critical, for its share of the weight
-    float swingTone = 0.5f;       // a swinging leg's joints, of their stiffness standing
-    float hipTone = 1.0f;        // a standing leg's hip or shoulder, of its stiffness (righting and posture act across it)
+    float pad = 2.5f;             // a paw's pad, each way fore and aft, of its thickness (0: its foot a point)
+    float swingHz = 15.0f;        // swing: how quickly a swinging foot is drawn to its aim in the world (0: its joints only)
+    float swingMost = 3.0f;      // swing: its pull at most this many times its leg's weight
+    float follow = 0.08f;         // its rig follows its body across, this much of the way each step
+    float hand = 0.0f;            // an upright hand, as `assist`: a measure only, of how far its blocks fall short
 };
 
 class CreatureBody {
@@ -68,6 +71,13 @@ public:
     float mass() const { return total_; }
     /// N m the upright hand gave last step, and on the mean since it was made.
     float assistNow() const { return assistNow_; }
+    /// What its feet were asked for last step (force N, moment about its centre N m) and what the ground gave them.
+    bromath::Vec3 askedForce() const { return askF_; }
+    bromath::Vec3 askedMoment() const { return askM_; }
+    /// With its motor: it is down (its trunk over 1 rad from upright as its rig has it), and limp.
+    bool fallen() const { return fallen_; }
+    bromath::Vec3 groundForce() const { return gotF_; }
+    bromath::Vec3 groundMoment() const { return gotM_; }
     float assistMean() const { return assistN_ ? assistSum_ / static_cast<float>(assistN_) : 0.0f; }
     /// radians (world axis x angle) its trunk is turned from where its rig has it, last step.
     bromath::Vec3 trunkError() const { return trunkErr_; }
@@ -123,6 +133,9 @@ private:
     bromath::Quat lastQ_{0, 0, 0, 1};
     float assistNow_ = 0.0f, assistSum_ = 0.0f;
     bromath::Vec3 trunkErr_{0, 0, 0};
+    bool fallen_ = false;   // with its motor: down (its trunk over 1 rad off upright); its legs push nothing
+    std::vector<bromath::Vec3> footV_, footWant_;   // per leg, its foot's velocity and where its rig had it last step
+    bromath::Vec3 askF_{0, 0, 0}, askM_{0, 0, 0}, gotF_{0, 0, 0}, gotM_{0, 0, 0};
     float pushMost_ = 0.0f;
     float lastDt_ = 0.0f;
     // Per leg, its foot on the ground as its contacts have it, the seconds since they last pressed, and how it went down

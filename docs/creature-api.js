@@ -378,10 +378,18 @@ class Creature {
    * now (`legStiffness`, of its weight over its length; `legDamping`, of
    * critical); its feet's pushes are the nearest to the springs' that also draw
    * its weight back over its feet and turn its trunk back (its posture and its
-   * righting, through the ground only, so it can be knocked over); a swinging
-   * leg's joints are `swingTone` as stiff, a standing leg's hip or shoulder
-   * `hipTone`. A 6 kg fox stands on it sagging 6 mm and takes a 0.5 N s shove.
-   * (It stands; stepping is still its rig's.)
+   * righting, through the ground only, so it can be knocked over). Its paws
+   * have pads, flat on the ground, `pad` of their thickness long each way fore
+   * and aft. A swinging foot is drawn across the ground to where its rig sets it
+   * down by its leg's own pull (`swingHz`; at most `swingMost` times its leg's
+   * weight; the trunk takes it back at the hip). Its rig follows its body across
+   * `follow` of the way each step, so it steps from where it is. Down (its
+   * trunk over 1 rad from upright as its rig has it), it is limp: its legs push
+   * nothing. `hand` puts back an upright hand, as `assist`, as a measure only:
+   * the least that holds it up says how far its blocks fall short. A 6 kg fox
+   * stands on it sagging 6 mm and takes a 0.5 N s shove; 8 of 8 walk 40 s at
+   * 0.4 m/s on flat ground with no hand (at 0.2 and 0.7 m/s they fall within
+   * seconds). When its feet lift and land is still its rig's gait.
    *
    * Each step, for every creature in the world: `move(dt)`, then the world's
    * step (8 substeps), then `follow()`. Its bodies are on `layers` and touch
@@ -391,9 +399,10 @@ class Creature {
    * @param {World} world
    * @param {{parts: Array<FleshPart>, mass?: number, stiffness?: number, hold?: number, assist?: number,
    *          stepGain?: number, friction?: number, layers?: number, mask?: number,
-   *          ride?: Array<string|number>, motor?: boolean|{legStiffness?: number, legDamping?: number, swingTone?: number,
-   *          hipTone?: number}}} opts  defaults: mass 6 kg, stiffness 12, hold 240 Hz, assist 0.3, stepGain 1, friction 1;
-   *          motor off (its options: legStiffness 10, legDamping 0.7, swingTone 0.5, hipTone 1)
+   *          ride?: Array<string|number>, motor?: boolean|{legStiffness?: number, legDamping?: number, pad?: number,
+   *          swingHz?: number, swingMost?: number, follow?: number, hand?: number}}} opts  defaults: mass 6 kg,
+   *          stiffness 12, hold 240 Hz, assist 0.3, stepGain 1, friction 1; motor off (its options: legStiffness 10,
+   *          legDamping 0.7, pad 2.5, swingHz 15, swingMost 3, follow 0.08, hand 0)
    * @returns {Creature}
    *
    * @example
@@ -427,9 +436,12 @@ class Creature {
    * and the largest push it asked of the ground at one foot last step (N; its
    * weight is mass x 9.81). With its motor: per leg its spring's force (N, 0
    * lifted) and how much longer than it wants it is (m, - when it gives), and
-   * the moment its righting asked of its feet last step and on the mean (N m).
+   * the moment its righting asked of its feet last step and on the mean (N m),
+   * whether it is down, and what its feet were asked for last step against what
+   * the ground gave them (force N and moment about its centre N m, world).
    * @readonly @type {{bodies: Array<number>, mass: number, assist: number, assistMean: number, trunkError: Array<number>, pushMost: number,
-   *   legForce: Array<number>, legStretch: Array<number>, righting: number, rightingMean: number}|null}
+   *   legForce: Array<number>, legStretch: Array<number>, righting: number, rightingMean: number, fallen: boolean,
+   *   askedForce: Array<number>, askedMoment: Array<number>, groundForce: Array<number>, groundMoment: Array<number>}|null}
    */
   body;
 
