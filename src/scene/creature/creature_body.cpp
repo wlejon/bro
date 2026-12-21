@@ -599,8 +599,13 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     // still had its feet down under it, and pushing through them, a fallen fox's legs took 15 kN and threw it 10 m.
     // Taken from its feet's contacts instead, its feet landing pushed a step late and 8 of 8 walking fell.)
     recover(world, rig, qErr, vel, spin, dt);
+    // (Rising, nor does a foot far above where its rig has it: a hexa pushed up off its folded legs went on pushing
+    // through feet its rig still had down, the loads those pushes put on its joints with nothing under them, and it
+    // hung 40 m up. Kept to rising: walking and falling so, deer and leopards got up fewer times.)
     for (size_t l = 0; l < feet.size() && l < foot_.size() && !fallen_; ++l)
-        if (!feet[l].lifted && body_[foot_[l]] != dynamics::kWorld) standing.push_back(static_cast<int>(l));
+        if (!feet[l].lifted && body_[foot_[l]] != dynamics::kWorld &&
+            (phase_ != Phase::Rise || now[foot_[l]].at.y - tp[foot_[l]].y < 0.5f * legRest_[l]))
+            standing.push_back(static_cast<int>(l));
 
     // No hand holds it up, but for `hand`, a measure only (the least that still holds it up says how far its blocks fall
     // short): roll and pitch first, at most its cap, then where it heads with what of the cap is left; spread over the
