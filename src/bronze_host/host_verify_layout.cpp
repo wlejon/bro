@@ -1,14 +1,12 @@
 // Formally Verified UI Layout Prover (`bro.verify.proveLayout`) & CEGIS
 // Self-Healing Layout Engine (`bro.verify.repairLayout`).
 //
-// Encodes live DOM Flexbox and CSS Grid layout equations into `brass::verify::LraSimplex`
-// (exact i128 rational Dual Simplex over continuous viewport width W in [minW, maxW] and
-// font-scale F in [minF, maxF]) to mathematically prove absence of overflow, clipping,
-// sibling overlap, and sub-minimum hit-target sizes across ALL continuous widths at once
-// — or emit an exact counterexample `(width, fontScale, element)` — plus `bro::themes`
-// APCA/WCAG contrast proofs and Oklab hue-preserving repair.
+// Core single-container LRA Simplex encoding (flexbox + grid), APCA/WCAG contrast
+// proofs, Oklab hue-preserving repair, and CEGIS loop (including nested container &
+// HarfBuzz text-overflow repairs). Whole-page tree propagation, HarfBuzz word metrics,
+// flex-wrap, and @media breakpoint partitioning live in host_verify_layout_tree.cpp.
 
-#include "bronze_host/host_verify.h"
+#include "bronze_host/host_verify_layout_internal.h"
 
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_element.h"
@@ -27,21 +25,17 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
 
 namespace bro::bronze_host {
 
-namespace {
+namespace verify_layout_detail {
 
 using brass::verify::LraSimplex;
 using brass::verify::SimplexStatus;
-
-// Fixed-point rational scale for exact sub-pixel linear real arithmetic (1 px = 1024 units).
-constexpr int64_t kScale = 1024;
-inline int64_t toScaled(double v) { return static_cast<int64_t>(std::llround(v * static_cast<double>(kScale))); }
-inline double fromScaled(double v) { return v / static_cast<double>(kScale); }
 
 std::string compStyle(const dom::Element* el, const char* prop) {
     const auto& m = el->computedStyle();
@@ -50,13 +44,32 @@ std::string compStyle(const dom::Element* el, const char* prop) {
     return htmlayout::css::initialValueRef(prop);
 }
 
-double parsePx(const std::string& raw, double fallback = 0.0) {
+double parsePx(const std::string& raw, double fallback) {
     if (raw.empty() || raw == "auto" || raw == "normal" || raw == "none") return fallback;
     char* end = nullptr;
     double v = std::strtod(raw.c_str(), &end);
     if (end == raw.c_str() || !std::isfinite(v)) return fallback;
     return v;
 }
+
+bool hasDirectText(const dom::Element* el) {
+    for (const dom::Node* n : el->childNodes()) {
+        if (n->nodeType() == dom::NodeType::Text) {
+            for (char c : static_cast<const dom::TextNode*>(n)->data()) {
+                if (!std::isspace(static_cast<unsigned char>(c))) return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool isFlexOrGrid(const dom::Element* el) {
+    if (!el) return false;
+    const std::string d = compStyle(el, "display");
+    return d == "flex" || d == "inline-flex" || d == "grid" || d == "inline-grid";
+}
+
+namespace {
 
 bool parseCssRgba(const std::string& raw, bro::themes::Color& out, float& alpha) {
     if (raw.empty() || raw == "transparent" || raw == "none") { alpha = 0.0f; return false; }
@@ -114,23 +127,6 @@ bro::themes::Color effectiveBackground(const dom::Element* el) {
     return bg;
 }
 
-bool hasDirectText(const dom::Element* el) {
-    for (const dom::Node* n : el->childNodes()) {
-        if (n->nodeType() == dom::NodeType::Text) {
-            for (char c : static_cast<const dom::TextNode*>(n)->data()) {
-                if (!std::isspace(static_cast<unsigned char>(c))) return true;
-            }
-        }
-    }
-    return false;
-}
-
-struct GridTrackSpec {
-    bool isFr = false;
-    double value = 0.0;
-    double minContent = 0.0;
-};
-
 std::vector<GridTrackSpec> parseGridTracks(const std::string& raw) {
     std::vector<GridTrackSpec> out;
     std::istringstream iss(raw);
@@ -149,140 +145,9 @@ std::vector<GridTrackSpec> parseGridTracks(const std::string& raw) {
     return out;
 }
 
-struct LayoutProveConfig {
-    double widthMin = 320.0;
-    double widthMax = 1440.0;
-    double fontScaleMin = 1.0;
-    double fontScaleMax = 1.0;
-    double minItemWidth = 0.0;
-    double minItemHeight = 0.0;
-    double minApca = 0.0;   // 0 = disabled unless set
-    double minWcag = 0.0;   // 0 = disabled unless set
-    bool checkOverflow = true;
-    bool checkOverlap = true;
-};
-
-struct LayoutViolation {
-    std::string kind; // "overflow" | "min-width" | "min-height" | "overlap" | "contrast"
-    std::string selector;
-    dom::Element* element = nullptr;
-    int itemIndex = -1;
-    int peerIndex = -1;
-    double counterexampleWidth = 0.0;
-    double counterexampleFontScale = 1.0;
-    double actual = 0.0;
-    double required = 0.0;
-    std::string message;
-};
-
-struct FlexItemModel {
-    dom::Element* el = nullptr;
-    std::string selector;
-    double basis = 0.0;
-    bool scalesWithFont = false;
-    double grow = 0.0;
-    double shrink = 1.0;
-    double minW = 0.0;
-    double maxW = 1e6;
-    double mLeft = 0.0, mRight = 0.0, mTop = 0.0, mBottom = 0.0;
-    double height = 0.0;
-};
-
-struct ContainerModel {
-    dom::Element* root = nullptr;
-    std::string display; // "flex" | "grid"
-    bool isColumn = false;
-    double padL = 0.0, padR = 0.0, padT = 0.0, padB = 0.0;
-    double borderL = 0.0, borderR = 0.0;
-    double colGap = 0.0, rowGap = 0.0;
-    std::vector<FlexItemModel> items;
-    std::vector<GridTrackSpec> colTracks;
-};
-
-ContainerModel extractContainerModel(dom::Element* root) {
-    if (auto* eng = hostEngine()) eng->flushLayoutForRead(root->document());
-    ContainerModel cm;
-    cm.root = root;
-    const std::string disp = compStyle(root, "display");
-    cm.display = (disp == "grid" || disp == "inline-grid") ? "grid" : "flex";
-    const std::string dir = compStyle(root, "flex-direction");
-    cm.isColumn = (cm.display == "flex" && (dir == "column" || dir == "column-reverse"));
-
-    const auto& rb = root->layoutBox();
-    cm.padL = rb.padding.left;
-    cm.padR = rb.padding.right;
-    cm.padT = rb.padding.top;
-    cm.padB = rb.padding.bottom;
-    cm.borderL = rb.border.left;
-    cm.borderR = rb.border.right;
-    cm.colGap = parsePx(compStyle(root, "column-gap"), parsePx(compStyle(root, "gap"), 0.0));
-    cm.rowGap = parsePx(compStyle(root, "row-gap"), parsePx(compStyle(root, "gap"), 0.0));
-
-    if (cm.display == "grid") {
-        cm.colTracks = parseGridTracks(compStyle(root, "grid-template-columns"));
-    }
-
-    for (dom::Node* ch : root->childNodes()) {
-        if (ch->nodeType() != dom::NodeType::Element) continue;
-        auto* cel = static_cast<dom::Element*>(ch);
-        if (compStyle(cel, "display") == "none") continue;
-        const std::string pos = compStyle(cel, "position");
-        if (pos == "absolute" || pos == "fixed") continue;
-
-        FlexItemModel it;
-        it.el = cel;
-        it.selector = buildVerifySelector(cel);
-        const auto& cb = cel->layoutBox();
-        it.mLeft = cb.margin.left;
-        it.mRight = cb.margin.right;
-        it.mTop = cb.margin.top;
-        it.mBottom = cb.margin.bottom;
-        const double pbX = cb.padding.left + cb.padding.right + cb.border.left + cb.border.right;
-        const double pbY = cb.padding.top + cb.padding.bottom + cb.border.top + cb.border.bottom;
-        it.height = cb.contentRect.height + pbY;
-
-        const std::string basisStr = compStyle(cel, "flex-basis");
-        const std::string widthStr = compStyle(cel, "width");
-        const bool borderBox = (compStyle(cel, "box-sizing") == "border-box");
-        if (basisStr != "auto" && !basisStr.empty()) {
-            double b = parsePx(basisStr, cb.contentRect.width + pbX);
-            it.basis = borderBox ? b : (b + pbX);
-        } else if (widthStr != "auto" && !widthStr.empty()) {
-            double w = parsePx(widthStr, cb.contentRect.width + pbX);
-            it.basis = borderBox ? w : (w + pbX);
-        } else {
-            it.basis = cb.contentRect.width + pbX;
-            it.scalesWithFont = hasDirectText(cel);
-        }
-        it.grow = std::max(0.0, parsePx(compStyle(cel, "flex-grow"), 0.0));
-        it.shrink = std::max(0.0, parsePx(compStyle(cel, "flex-shrink"), 1.0));
-        const std::string minWStr = compStyle(cel, "min-width");
-        if (minWStr != "auto" && !minWStr.empty()) {
-            double mw = parsePx(minWStr, 0.0);
-            it.minW = borderBox ? mw : (mw + pbX);
-        }
-        const std::string maxWStr = compStyle(cel, "max-width");
-        if (maxWStr != "none" && !maxWStr.empty()) {
-            double xw = parsePx(maxWStr, 1e6);
-            it.maxW = borderBox ? xw : (xw + pbX);
-        }
-        cm.items.push_back(std::move(it));
-    }
-    if (cm.display == "grid" && cm.colTracks.empty() && !cm.items.empty()) {
-        cm.colTracks.push_back({true, 1.0, 0.0});
-    }
-    return cm;
-}
-
-// Build exact rational linear real arithmetic model of a Flex row container in one regime
-// (`growRegime == true` => freeSpace >= 0; `growRegime == false` => freeSpace <= 0)
-// and return variable IDs for `W` (scaled px), `F` (scaled font scale), `x[i]`, `w[i]`.
 struct LinearFlexVars {
-    uint32_t vW = 0;
-    uint32_t vF = 0;
-    uint32_t vFree = 0;
-    std::vector<uint32_t> x;
-    std::vector<uint32_t> w;
+    uint32_t vW = 0, vF = 0, vFree = 0;
+    std::vector<uint32_t> x, w;
 };
 
 bool buildFlexRegimeSimplex(const ContainerModel& cm, const LayoutProveConfig& cfg, bool growRegime,
@@ -300,8 +165,6 @@ bool buildFlexRegimeSimplex(const ContainerModel& cm, const LayoutProveConfig& c
         else fixedBasisSum += cm.items[i].basis;
     }
 
-    // freeSpace (scaled) = W - fixedInset*S - totalGaps*S - marginSum*S - fixedBasisSum*S - fontBasisCoeff * F
-    // => freeSpace - W + fontBasisCoeff * F = -(fixedInset + totalGaps + marginSum + fixedBasisSum) * S
     vars.vFree = lp.add_var(false, growRegime ? 0 : INT64_MIN, growRegime,
                             growRegime ? INT64_MAX : 0, !growRegime);
     {
@@ -331,8 +194,6 @@ bool buildFlexRegimeSimplex(const ContainerModel& cm, const LayoutProveConfig& c
         const int64_t hiW = (it.maxW < 1e5) ? toScaled(it.maxW) : INT64_MAX;
         vars.w[i] = lp.add_var(false, loW, true, hiW, it.maxW < 1e5);
 
-        // w[i] = basis_i(F) + share * vFree
-        // Scaled by kScale: kScale * w[i] - (scalesWithFont ? toScaled(basis) * vF : 0) - toScaled(share) * vFree = (!scalesWithFont ? toScaled(basis)*kScale : 0)
         std::vector<std::pair<uint32_t, int64_t>> eq;
         eq.push_back({vars.w[i], kScale});
         if (it.scalesWithFont) eq.push_back({vars.vF, -toScaled(it.basis)});
@@ -342,10 +203,8 @@ bool buildFlexRegimeSimplex(const ContainerModel& cm, const LayoutProveConfig& c
 
         vars.x[i] = lp.add_var(false, -toScaled(1e5), true, toScaled(1e5), true);
         if (i == 0) {
-            // x[0] = padL + borderL + mLeft[0]
             if (!lp.add_linear_eq({{vars.x[0], 1}}, toScaled(cm.padL + cm.borderL + it.mLeft))) return false;
         } else {
-            // x[i] - x[i-1] - w[i-1] = mRight[i-1] + colGap + mLeft[i]
             if (!lp.add_linear_eq(
                     {{vars.x[i], 1}, {vars.x[i - 1], -1}, {vars.w[i - 1], -1}},
                     toScaled(cm.items[i - 1].mRight + cm.colGap + it.mLeft))) {
@@ -356,7 +215,6 @@ bool buildFlexRegimeSimplex(const ContainerModel& cm, const LayoutProveConfig& c
     return true;
 }
 
-// Build exact rational LRA model of a CSS Grid container's columns.
 bool buildGridSimplex(const ContainerModel& cm, const LayoutProveConfig& cfg,
                       LraSimplex& lp, LinearFlexVars& vars) {
     const int N = static_cast<int>(cm.items.size());
@@ -372,7 +230,6 @@ bool buildGridSimplex(const ContainerModel& cm, const LayoutProveConfig& cfg,
         else fixedTracks += cm.colTracks[c].value;
     }
 
-    // freeSpace = W - (fixedInset + totalGaps + fixedTracks)
     vars.vFree = lp.add_var(false, -toScaled(1e5), true, toScaled(1e5), true);
     if (!lp.add_linear_eq({{vars.vFree, 1}, {vars.vW, -1}}, -toScaled(fixedInset + totalGaps + fixedTracks))) {
         return false;
@@ -383,7 +240,6 @@ bool buildGridSimplex(const ContainerModel& cm, const LayoutProveConfig& cfg,
         colW[c] = lp.add_var(false, 0, true, toScaled(1e5), true);
         if (cm.colTracks[c].isFr && sumFr > 1e-9) {
             const double frac = cm.colTracks[c].value / sumFr;
-            // kScale * colW[c] - toScaled(frac) * vFree == 0
             if (!lp.add_linear_eq({{colW[c], kScale}, {vars.vFree, -toScaled(frac)}}, 0)) return false;
         } else {
             if (!lp.add_linear_eq({{colW[c], 1}}, toScaled(cm.colTracks[c].value))) return false;
@@ -405,9 +261,7 @@ bool buildGridSimplex(const ContainerModel& cm, const LayoutProveConfig& cfg,
         const auto& it = cm.items[i];
         vars.w[i] = lp.add_var(false, -toScaled(1e5), true, toScaled(1e5), true);
         vars.x[i] = lp.add_var(false, -toScaled(1e5), true, toScaled(1e5), true);
-        // w[i] = colW[c] - mLeft - mRight
         if (!lp.add_linear_eq({{vars.w[i], 1}, {colW[c], -1}}, -toScaled(it.mLeft + it.mRight))) return false;
-        // x[i] = colX[c] + mLeft
         if (!lp.add_linear_eq({{vars.x[i], 1}, {colX[c], -1}}, toScaled(it.mLeft))) return false;
     }
     return true;
@@ -445,164 +299,6 @@ void proveContrastSubtree(dom::Element* el, const LayoutProveConfig& cfg, std::v
     }
 }
 
-struct LayoutProveReport {
-    bool proven = true;
-    std::string display;
-    int checkedItems = 0;
-    std::vector<LayoutViolation> violations;
-};
-
-LayoutProveReport runProveLayout(dom::Element* root, const LayoutProveConfig& cfg) {
-    LayoutProveReport rep;
-    ContainerModel cm = extractContainerModel(root);
-    rep.display = cm.display;
-    const int N = static_cast<int>(cm.items.size());
-    rep.checkedItems = N;
-
-    // 1. Contrast checks via bro::themes APCA & WCAG
-    proveContrastSubtree(root, cfg, rep.violations);
-
-    if (N == 0) {
-        rep.proven = rep.violations.empty();
-        return rep;
-    }
-
-    const int numRegimes = (cm.display == "flex") ? 2 : 1;
-    const int C = (cm.display == "grid") ? std::max(1, static_cast<int>(cm.colTracks.size())) : N;
-    const int64_t epsMargin = toScaled(0.5); // 0.5px tolerance against floating-point boundary noise
-
-    auto buildRegime = [&](int r, LraSimplex& lp, LinearFlexVars& vars) -> bool {
-        if (cm.display == "flex") return buildFlexRegimeSimplex(cm, cfg, r == 0, lp, vars);
-        return buildGridSimplex(cm, cfg, lp, vars);
-    };
-
-    // 2. Overflow proof: exists (W, F) s.t. x[i] + w[i] + mRight[i] > W - padR - borderR + 0.5px
-    if (cfg.checkOverflow) {
-        for (int i = 0; i < N; ++i) {
-            bool found = false;
-            for (int r = 0; r < numRegimes && !found; ++r) {
-                LraSimplex lp;
-                LinearFlexVars vars;
-                if (!buildRegime(r, lp, vars)) continue;
-                // x[i] + w[i] - W >= -(padR + borderR + mRight[i]) + 0.5px
-                const int64_t rhs = toScaled(-(cm.padR + cm.borderR + cm.items[i].mRight)) + epsMargin;
-                lp.add_linear_ge({{vars.x[i], 1}, {vars.w[i], 1}, {vars.vW, -1}}, rhs);
-                if (lp.check_lra() == SimplexStatus::Sat) {
-                    const double ceW = fromScaled(lp.get_double_value(vars.vW));
-                    const double ceF = fromScaled(lp.get_double_value(vars.vF));
-                    const double rightEdge = fromScaled(lp.get_double_value(vars.x[i]) + lp.get_double_value(vars.w[i])) + cm.items[i].mRight;
-                    const double limit = ceW - cm.padR - cm.borderR;
-                    LayoutViolation v;
-                    v.kind = "overflow";
-                    v.selector = cm.items[i].selector;
-                    v.element = cm.items[i].el;
-                    v.itemIndex = i;
-                    v.counterexampleWidth = ceW;
-                    v.counterexampleFontScale = ceF;
-                    v.actual = rightEdge;
-                    v.required = limit;
-                    char buf[220];
-                    std::snprintf(buf, sizeof(buf), "%s overflows container at width=%.1fpx (right=%.1fpx > %.1fpx)",
-                                  v.selector.c_str(), ceW, rightEdge, limit);
-                    v.message = buf;
-                    rep.violations.push_back(std::move(v));
-                    found = true;
-                }
-            }
-        }
-    }
-
-    // 3. Minimum item width proof: exists (W, F) s.t. w[i] < minItemWidth - 0.5px
-    if (cfg.minItemWidth > 0.0) {
-        for (int i = 0; i < N; ++i) {
-            bool found = false;
-            for (int r = 0; r < numRegimes && !found; ++r) {
-                LraSimplex lp;
-                LinearFlexVars vars;
-                if (!buildRegime(r, lp, vars)) continue;
-                lp.add_linear_le({{vars.w[i], 1}}, toScaled(cfg.minItemWidth) - epsMargin);
-                if (lp.check_lra() == SimplexStatus::Sat) {
-                    const double ceW = fromScaled(lp.get_double_value(vars.vW));
-                    const double ceF = fromScaled(lp.get_double_value(vars.vF));
-                    const double actualW = fromScaled(lp.get_double_value(vars.w[i]));
-                    LayoutViolation v;
-                    v.kind = "min-width";
-                    v.selector = cm.items[i].selector;
-                    v.element = cm.items[i].el;
-                    v.itemIndex = i;
-                    v.counterexampleWidth = ceW;
-                    v.counterexampleFontScale = ceF;
-                    v.actual = actualW;
-                    v.required = cfg.minItemWidth;
-                    char buf[220];
-                    std::snprintf(buf, sizeof(buf), "%s shrinks below minItemWidth at width=%.1fpx (w=%.1fpx < %.1fpx)",
-                                  v.selector.c_str(), ceW, actualW, cfg.minItemWidth);
-                    v.message = buf;
-                    rep.violations.push_back(std::move(v));
-                    found = true;
-                }
-            }
-        }
-    }
-
-    // 4. Sibling overlap proof on same row: exists (W, F) s.t. x[i] + w[i] > x[j] + 0.5px
-    if (cfg.checkOverlap) {
-        for (int i = 0; i + 1 < N; ++i) {
-            const int j = i + 1;
-            if (cm.display == "grid" && (i / C) != (j / C)) continue;
-            bool found = false;
-            for (int r = 0; r < numRegimes && !found; ++r) {
-                LraSimplex lp;
-                LinearFlexVars vars;
-                if (!buildRegime(r, lp, vars)) continue;
-                // x[i] + w[i] - x[j] >= 0.5px
-                lp.add_linear_ge({{vars.x[i], 1}, {vars.w[i], 1}, {vars.x[j], -1}}, epsMargin);
-                if (lp.check_lra() == SimplexStatus::Sat) {
-                    const double ceW = fromScaled(lp.get_double_value(vars.vW));
-                    const double ceF = fromScaled(lp.get_double_value(vars.vF));
-                    const double ov = fromScaled(lp.get_double_value(vars.x[i]) + lp.get_double_value(vars.w[i]) -
-                                                 lp.get_double_value(vars.x[j]));
-                    LayoutViolation v;
-                    v.kind = "overlap";
-                    v.selector = cm.items[i].selector;
-                    v.element = cm.items[j].el;
-                    v.itemIndex = i;
-                    v.peerIndex = j;
-                    v.counterexampleWidth = ceW;
-                    v.counterexampleFontScale = ceF;
-                    v.actual = ov;
-                    v.required = 0.0;
-                    char buf[220];
-                    std::snprintf(buf, sizeof(buf), "%s overlaps %s by %.1fpx at width=%.1fpx",
-                                  cm.items[i].selector.c_str(), cm.items[j].selector.c_str(), ov, ceW);
-                    v.message = buf;
-                    rep.violations.push_back(std::move(v));
-                    found = true;
-                }
-            }
-        }
-    }
-
-    rep.proven = rep.violations.empty();
-    return rep;
-}
-
-struct StyleEdit {
-    std::string selector;
-    std::string property;
-    std::string before;
-    std::string after;
-};
-
-void applyInlineEdit(dom::Element* el, const std::string& prop, const std::string& value,
-                     std::vector<StyleEdit>& edits) {
-    const std::string prev = el->style().getProperty(prop);
-    if (prev == value) return;
-    el->style().setProperty(prop, value);
-    edits.push_back({buildVerifySelector(el), prop, prev, value});
-}
-
-// Oklab hue- and chroma-preserving lightness search to satisfy both minApca and minWcag.
 bro::themes::Color repairColorOklab(bro::themes::Color fg, bro::themes::Color bg,
                                     double minApca, double minWcag) {
     const auto meets = [&](bro::themes::Color c) -> bool {
@@ -618,7 +314,6 @@ bro::themes::Color repairColorOklab(bro::themes::Color fg, bro::themes::Color bg
     float bestDist = 1e9f;
     bool found = false;
 
-    // Search both darker (toward L=0) and lighter (toward L=1), keeping minimal Oklab distance.
     for (int dir : {-1, 1}) {
         const float targetL = (dir < 0) ? 0.0f : 1.0f;
         for (int step = 1; step <= 64; ++step) {
@@ -628,11 +323,7 @@ bro::themes::Color repairColorOklab(bro::themes::Color fg, bro::themes::Color bg
             bro::themes::Color cand = bro::themes::from_oklab({L, labFg.a * chromaScale, labFg.b * chromaScale});
             if (meets(cand)) {
                 const float d = std::abs(L - labFg.l);
-                if (!found || d < bestDist) {
-                    best = cand;
-                    bestDist = d;
-                    found = true;
-                }
+                if (!found || d < bestDist) { best = cand; bestDist = d; found = true; }
                 break;
             }
         }
@@ -641,17 +332,369 @@ bro::themes::Color repairColorOklab(bro::themes::Color fg, bro::themes::Color bg
     return (labBg.l > 0.5f) ? bro::themes::Color{0, 0, 0} : bro::themes::Color{255, 255, 255};
 }
 
+std::string fmtNum(double v) {
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "%.4f", v);
+    return buf;
+}
+
+bool repairOneContainer(dom::Element* container, const LayoutProveConfig& cfg,
+                        const std::vector<LayoutViolation>& cViols,
+                        std::vector<StyleEdit>& edits) {
+    bool changed = false;
+    ContainerModel cm = extractContainerModel(container, cfg);
+    const int N = static_cast<int>(cm.items.size());
+
+    // 1. Repair negative-margin overlaps
+    for (const auto& v : cViols) {
+        if (v.kind == "overlap" && v.element) {
+            if (parsePx(compStyle(v.element, "margin-left"), 0.0) < 0.0) {
+                applyInlineEdit(v.element, "margin-left", "0px", edits);
+                changed = true;
+            }
+            if (v.itemIndex >= 0 && v.itemIndex < N &&
+                parsePx(compStyle(cm.items[v.itemIndex].el, "margin-right"), 0.0) < 0.0) {
+                applyInlineEdit(cm.items[v.itemIndex].el, "margin-right", "0px", edits);
+                changed = true;
+            }
+        }
+    }
+
+    // 2. Repair HarfBuzz text-overflow via overflow-wrap: break-word (guaranteed safe across all widths)
+    for (const auto& v : cViols) {
+        if (v.kind == "text-overflow" && v.element) {
+            applyInlineEdit(v.element, "overflow-wrap", "break-word", edits);
+            changed = true;
+        }
+    }
+
+    // 3. Repair Flexbox overflow / minItemWidth
+    if (cm.display == "flex" && N > 0) {
+        bool hasOverflow = false, hasMinW = false;
+        for (const auto& v : cViols) {
+            if (v.kind == "overflow") hasOverflow = true;
+            if (v.kind == "min-width") hasMinW = true;
+        }
+        if (hasOverflow || hasMinW) {
+            const double availMin = std::max(1.0, cfg.widthMin - cm.padL - cm.padR - cm.borderL - cm.borderR);
+            double sumMargins = 0.0;
+            for (const auto& it : cm.items) sumMargins += std::max(0.0, it.mLeft) + std::max(0.0, it.mRight);
+            double curGap = cm.colGap;
+            double totalGap = (N > 1) ? curGap * (N - 1) : 0.0;
+            const double minNeeded = (cfg.minItemWidth > 0.0 ? (cfg.minItemWidth + 1.0) : 20.0) * N;
+            if (!cm.flexWrap && availMin - sumMargins - totalGap < minNeeded && N > 1 && curGap > 0.0) {
+                const double newGap = std::max(0.0, (availMin - sumMargins - minNeeded) / (N - 1));
+                applyInlineEdit(container, "gap", fmtPx(newGap), edits);
+                totalGap = newGap * (N - 1);
+                changed = true;
+            }
+            const double budget = std::max(1.0, availMin - sumMargins - totalGap);
+            if (hasOverflow) {
+                double sumBasis = 0.0;
+                for (int i = 0; i < N; ++i) sumBasis += cm.items[i].basis;
+                for (int i = 0; i < N; ++i) {
+                    if (cm.items[i].shrink <= 1e-6) {
+                        applyInlineEdit(cm.items[i].el, "flex-shrink", "1", edits);
+                        changed = true;
+                    }
+                    const double itemBudget = cm.flexWrap ? std::max(1.0, availMin - cm.items[i].mLeft - cm.items[i].mRight) : (budget / N);
+                    if (cm.items[i].minW > itemBudget) {
+                        applyInlineEdit(cm.items[i].el, "min-width", fmtPx(std::max(cfg.minItemWidth, itemBudget * 0.95)), edits);
+                        changed = true;
+                    }
+                }
+                if (!changed && !cm.flexWrap && sumBasis > budget) {
+                    const double scale = (budget * 0.98) / sumBasis;
+                    for (int i = 0; i < N; ++i) {
+                        const double nb = std::max(cfg.minItemWidth, cm.items[i].basis * scale);
+                        applyInlineEdit(cm.items[i].el, "flex-basis", fmtPx(nb), edits);
+                        changed = true;
+                    }
+                }
+            }
+            if (hasMinW && cfg.minItemWidth > 0.0 && !cm.flexWrap) {
+                const double reqPer = cfg.minItemWidth + 1.0;
+                if (reqPer * N <= budget) {
+                    const double surplus = budget - reqPer * N;
+                    double sumWeight = 0.0;
+                    std::vector<double> weights(N, 1.0);
+                    for (int i = 0; i < N; ++i) { weights[i] = std::max(1.0, cm.items[i].basis); sumWeight += weights[i]; }
+                    for (int i = 0; i < N; ++i) {
+                        const double targetB = reqPer + surplus * (weights[i] / sumWeight);
+                        applyInlineEdit(cm.items[i].el, "flex-basis", fmtPx(targetB), edits);
+                        applyInlineEdit(cm.items[i].el, "flex-shrink", "1", edits);
+                        applyInlineEdit(cm.items[i].el, "min-width", fmtPx(reqPer), edits);
+                    }
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    // 4. Repair CSS Grid fr track balance
+    if (cm.display == "grid" && !cm.colTracks.empty()) {
+        const int C = static_cast<int>(cm.colTracks.size());
+        bool hasGridIssue = false;
+        for (const auto& v : cViols) {
+            if (v.kind == "overflow" || v.kind == "min-width") hasGridIssue = true;
+        }
+        if (hasGridIssue) {
+            const double availMin = std::max(1.0, cfg.widthMin - cm.padL - cm.padR - cm.borderL - cm.borderR);
+            std::vector<double> maxMarginCol(C, 0.0);
+            for (int i = 0; i < N; ++i) {
+                maxMarginCol[i % C] = std::max(maxMarginCol[i % C],
+                                               std::max(0.0, cm.items[i].mLeft) + std::max(0.0, cm.items[i].mRight));
+            }
+            double reqTrackSum = 0.0;
+            std::vector<double> reqTrack(C, 0.0);
+            for (int c = 0; c < C; ++c) {
+                reqTrack[c] = (cfg.minItemWidth > 0.0 ? (cfg.minItemWidth + 1.0) : 1.0) + maxMarginCol[c];
+                reqTrackSum += reqTrack[c];
+            }
+            double totalGap = (C > 1) ? cm.colGap * (C - 1) : 0.0;
+            if (availMin - totalGap < reqTrackSum && C > 1 && cm.colGap > 0.0) {
+                const double ng = std::max(0.0, (availMin - reqTrackSum) / (C - 1));
+                applyInlineEdit(container, "column-gap", fmtPx(ng), edits);
+                totalGap = ng * (C - 1);
+                changed = true;
+            }
+            const double freeMin = std::max(1.0, availMin - totalGap);
+            std::vector<double> curFr(C, 1.0);
+            double sumCurFr = 0.0;
+            for (int c = 0; c < C; ++c) {
+                curFr[c] = cm.colTracks[c].isFr ? std::max(0.05, cm.colTracks[c].value) : std::max(0.05, cm.colTracks[c].value / 100.0);
+                sumCurFr += curFr[c];
+            }
+            std::vector<double> newFr(C, 1.0);
+            if (reqTrackSum <= freeMin) {
+                const double extra = freeMin - reqTrackSum;
+                for (int c = 0; c < C; ++c) {
+                    const double wTarget = reqTrack[c] + extra * (curFr[c] / sumCurFr);
+                    newFr[c] = (wTarget / freeMin) * static_cast<double>(C);
+                }
+            }
+            std::ostringstream oss;
+            for (int c = 0; c < C; ++c) {
+                if (c > 0) oss << " ";
+                oss << fmtNum(newFr[c]) << "fr";
+            }
+            applyInlineEdit(container, "grid-template-columns", oss.str(), edits);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+}  // namespace
+
+ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig& cfg) {
+    if (auto* eng = hostEngine()) eng->flushLayoutForRead(root->document());
+    ContainerModel cm;
+    cm.root = root;
+    const std::string disp = compStyle(root, "display");
+    cm.display = (disp == "grid" || disp == "inline-grid") ? "grid" : "flex";
+    const std::string dir = compStyle(root, "flex-direction");
+    cm.isColumn = (cm.display == "flex" && (dir == "column" || dir == "column-reverse"));
+    const std::string wrap = compStyle(root, "flex-wrap");
+    cm.flexWrap = (cm.display == "flex" && (wrap == "wrap" || wrap == "wrap-reverse"));
+
+    const auto& rb = root->layoutBox();
+    cm.padL = rb.padding.left; cm.padR = rb.padding.right;
+    cm.padT = rb.padding.top;  cm.padB = rb.padding.bottom;
+    cm.borderL = rb.border.left; cm.borderR = rb.border.right;
+    cm.colGap = parsePx(compStyle(root, "column-gap"), parsePx(compStyle(root, "gap"), 0.0));
+    cm.rowGap = parsePx(compStyle(root, "row-gap"), parsePx(compStyle(root, "gap"), 0.0));
+    if (cm.display == "grid") cm.colTracks = parseGridTracks(compStyle(root, "grid-template-columns"));
+
+    for (dom::Node* ch : root->childNodes()) {
+        if (ch->nodeType() != dom::NodeType::Element) continue;
+        auto* cel = static_cast<dom::Element*>(ch);
+        if (compStyle(cel, "display") == "none") continue;
+        const std::string pos = compStyle(cel, "position");
+        if (pos == "absolute" || pos == "fixed") continue;
+
+        FlexItemModel it;
+        it.el = cel;
+        it.selector = buildVerifySelector(cel);
+        const auto& cb = cel->layoutBox();
+        it.mLeft = cb.margin.left; it.mRight = cb.margin.right;
+        it.mTop = cb.margin.top;   it.mBottom = cb.margin.bottom;
+        it.pbX = cb.padding.left + cb.padding.right + cb.border.left + cb.border.right;
+        const double pbY = cb.padding.top + cb.padding.bottom + cb.border.top + cb.border.bottom;
+        it.height = cb.contentRect.height + pbY;
+
+        const std::string basisStr = compStyle(cel, "flex-basis");
+        const std::string widthStr = compStyle(cel, "width");
+        const bool borderBox = (compStyle(cel, "box-sizing") == "border-box");
+        if (basisStr != "auto" && !basisStr.empty()) {
+            double b = parsePx(basisStr, cb.contentRect.width + it.pbX);
+            it.basis = borderBox ? b : (b + it.pbX);
+        } else if (widthStr != "auto" && !widthStr.empty()) {
+            double w = parsePx(widthStr, cb.contentRect.width + it.pbX);
+            it.basis = borderBox ? w : (w + it.pbX);
+        } else {
+            it.basis = cb.contentRect.width + it.pbX;
+            it.scalesWithFont = hasDirectText(cel);
+        }
+        it.grow = std::max(0.0, parsePx(compStyle(cel, "flex-grow"), 0.0));
+        it.shrink = std::max(0.0, parsePx(compStyle(cel, "flex-shrink"), 1.0));
+        const std::string minWStr = compStyle(cel, "min-width");
+        if (minWStr != "auto" && !minWStr.empty()) {
+            double mw = parsePx(minWStr, 0.0);
+            it.minW = borderBox ? mw : (mw + it.pbX);
+        }
+        const std::string maxWStr = compStyle(cel, "max-width");
+        if (maxWStr != "none" && !maxWStr.empty()) {
+            double xw = parsePx(maxWStr, 1e6);
+            it.maxW = borderBox ? xw : (xw + it.pbX);
+        }
+        measureElementWordBounds(cel, cfg, it);
+        cm.items.push_back(std::move(it));
+    }
+    if (cm.display == "grid" && cm.colTracks.empty() && !cm.items.empty()) {
+        cm.colTracks.push_back({true, 1.0, 0.0});
+    }
+    computeItemWidthBounds(cm, cfg);
+    return cm;
+}
+
+void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int depth,
+                          ContainerModel& cm, LayoutProveReport& rep) {
+    cm = extractContainerModel(root, cfg);
+    if (rep.display.empty()) rep.display = cm.display;
+    const int N = static_cast<int>(cm.items.size());
+    rep.checkedItems += N;
+    rep.checkedContainers += 1;
+    const std::string cSel = buildVerifySelector(root);
+
+    if (depth == 0) proveContrastSubtree(root, cfg, rep.violations);
+    if (N == 0) return;
+
+    if (cm.flexWrap) {
+        proveFlexWrapContainer(cm, cfg, depth, rep);
+        return;
+    }
+
+    const int numRegimes = (cm.display == "flex") ? 2 : 1;
+    const int C = (cm.display == "grid") ? std::max(1, static_cast<int>(cm.colTracks.size())) : N;
+    const int64_t epsMargin = toScaled(0.5);
+
+    auto buildRegime = [&](int r, LraSimplex& lp, LinearFlexVars& vars) -> bool {
+        if (cm.display == "flex") return buildFlexRegimeSimplex(cm, cfg, r == 0, lp, vars);
+        return buildGridSimplex(cm, cfg, lp, vars);
+    };
+
+    if (cfg.checkOverflow) {
+        for (int i = 0; i < N; ++i) {
+            bool found = false;
+            for (int r = 0; r < numRegimes && !found; ++r) {
+                LraSimplex lp;
+                LinearFlexVars vars;
+                if (!buildRegime(r, lp, vars)) continue;
+                const int64_t rhs = toScaled(-(cm.padR + cm.borderR + cm.items[i].mRight)) + epsMargin;
+                lp.add_linear_ge({{vars.x[i], 1}, {vars.w[i], 1}, {vars.vW, -1}}, rhs);
+                if (lp.check_lra() == SimplexStatus::Sat) {
+                    const double ceW = fromScaled(lp.get_double_value(vars.vW));
+                    const double ceF = fromScaled(lp.get_double_value(vars.vF));
+                    const double rightEdge = fromScaled(lp.get_double_value(vars.x[i]) + lp.get_double_value(vars.w[i])) + cm.items[i].mRight;
+                    const double limit = ceW - cm.padR - cm.borderR;
+                    LayoutViolation v;
+                    v.kind = "overflow"; v.selector = cm.items[i].selector; v.containerSelector = cSel;
+                    v.element = cm.items[i].el; v.container = root; v.depth = depth; v.itemIndex = i;
+                    v.counterexampleWidth = ceW; v.counterexampleFontScale = ceF;
+                    v.actual = rightEdge; v.required = limit;
+                    char buf[220];
+                    std::snprintf(buf, sizeof(buf), "%s overflows container at width=%.1fpx (right=%.1fpx > %.1fpx)",
+                                  v.selector.c_str(), ceW, rightEdge, limit);
+                    v.message = buf;
+                    rep.violations.push_back(std::move(v));
+                    found = true;
+                }
+            }
+        }
+    }
+
+    if (cfg.minItemWidth > 0.0) {
+        for (int i = 0; i < N; ++i) {
+            bool found = false;
+            for (int r = 0; r < numRegimes && !found; ++r) {
+                LraSimplex lp;
+                LinearFlexVars vars;
+                if (!buildRegime(r, lp, vars)) continue;
+                lp.add_linear_le({{vars.w[i], 1}}, toScaled(cfg.minItemWidth) - epsMargin);
+                if (lp.check_lra() == SimplexStatus::Sat) {
+                    const double ceW = fromScaled(lp.get_double_value(vars.vW));
+                    const double ceF = fromScaled(lp.get_double_value(vars.vF));
+                    const double actualW = fromScaled(lp.get_double_value(vars.w[i]));
+                    LayoutViolation v;
+                    v.kind = "min-width"; v.selector = cm.items[i].selector; v.containerSelector = cSel;
+                    v.element = cm.items[i].el; v.container = root; v.depth = depth; v.itemIndex = i;
+                    v.counterexampleWidth = ceW; v.counterexampleFontScale = ceF;
+                    v.actual = actualW; v.required = cfg.minItemWidth;
+                    char buf[220];
+                    std::snprintf(buf, sizeof(buf), "%s shrinks below minItemWidth at width=%.1fpx (w=%.1fpx < %.1fpx)",
+                                  v.selector.c_str(), ceW, actualW, cfg.minItemWidth);
+                    v.message = buf;
+                    rep.violations.push_back(std::move(v));
+                    found = true;
+                }
+            }
+        }
+    }
+
+    if (cfg.checkOverlap) {
+        for (int i = 0; i + 1 < N; ++i) {
+            const int j = i + 1;
+            if (cm.display == "grid" && (i / C) != (j / C)) continue;
+            bool found = false;
+            for (int r = 0; r < numRegimes && !found; ++r) {
+                LraSimplex lp;
+                LinearFlexVars vars;
+                if (!buildRegime(r, lp, vars)) continue;
+                lp.add_linear_ge({{vars.x[i], 1}, {vars.w[i], 1}, {vars.x[j], -1}}, epsMargin);
+                if (lp.check_lra() == SimplexStatus::Sat) {
+                    const double ceW = fromScaled(lp.get_double_value(vars.vW));
+                    const double ceF = fromScaled(lp.get_double_value(vars.vF));
+                    const double ov = fromScaled(lp.get_double_value(vars.x[i]) + lp.get_double_value(vars.w[i]) -
+                                                 lp.get_double_value(vars.x[j]));
+                    LayoutViolation v;
+                    v.kind = "overlap"; v.selector = cm.items[i].selector; v.containerSelector = cSel;
+                    v.element = cm.items[j].el; v.container = root; v.depth = depth; v.itemIndex = i; v.peerIndex = j;
+                    v.counterexampleWidth = ceW; v.counterexampleFontScale = ceF;
+                    v.actual = ov; v.required = 0.0;
+                    char buf[220];
+                    std::snprintf(buf, sizeof(buf), "%s overlaps %s by %.1fpx at width=%.1fpx",
+                                  cm.items[i].selector.c_str(), cm.items[j].selector.c_str(), ov, ceW);
+                    v.message = buf;
+                    rep.violations.push_back(std::move(v));
+                    found = true;
+                }
+            }
+        }
+    }
+
+    proveTextOverflowInSimplex(cm, cfg, depth, rep);
+}
+
+void applyInlineEdit(dom::Element* el, const std::string& prop, const std::string& value,
+                     std::vector<StyleEdit>& edits) {
+    const std::string prev = el->style().getProperty(prop);
+    if (prev == value) return;
+    el->style().setProperty(prop, value);
+    edits.push_back({buildVerifySelector(el), prop, prev, value});
+}
+
 std::string fmtPx(double v) {
     char buf[48];
     std::snprintf(buf, sizeof(buf), "%.2fpx", v);
     return buf;
 }
 
-std::string fmtNum(double v) {
-    char buf[48];
-    std::snprintf(buf, sizeof(buf), "%.4f", v);
-    return buf;
-}
+}  // namespace verify_layout_detail
+
+namespace {
+
+using namespace verify_layout_detail;
 
 LayoutProveConfig parseProveConfig(Value optsVal) {
     LayoutProveConfig cfg;
@@ -674,6 +717,9 @@ LayoutProveConfig parseProveConfig(Value optsVal) {
             cfg.widthMax = std::max(cfg.widthMin, ev::toDouble(v1));
         }
     }
+    rd("minWidth", cfg.widthMin);
+    rd("maxWidth", cfg.widthMax);
+    if (cfg.widthMax < cfg.widthMin) cfg.widthMax = cfg.widthMin;
     Value fr = ev::getProperty(oP.get(), "fontScaleRange");
     if (ev::isObject(fr)) {
         ev::Persistent a(fr);
@@ -683,12 +729,29 @@ LayoutProveConfig parseProveConfig(Value optsVal) {
             cfg.fontScaleMax = std::max(cfg.fontScaleMin, ev::toDouble(v1));
         }
     }
+    rd("minFontScale", cfg.fontScaleMin);
+    rd("maxFontScale", cfg.fontScaleMax);
+    if (cfg.fontScaleMax < cfg.fontScaleMin) cfg.fontScaleMax = cfg.fontScaleMin;
     rd("minItemWidth", cfg.minItemWidth);
     rd("minItemHeight", cfg.minItemHeight);
     rd("minApca", cfg.minApca);
     rd("minWcag", cfg.minWcag);
+    Value mwl = ev::getProperty(oP.get(), "maxWrapLines");
+    if (ev::isNumber(mwl)) cfg.maxWrapLines = static_cast<int>(ev::toDouble(mwl));
     rb("checkOverflow", cfg.checkOverflow);
     rb("checkOverlap", cfg.checkOverlap);
+    rb("checkTextOverflow", cfg.checkTextOverflow);
+    rb("recursive", cfg.recursive);
+    rb("checkMedia", cfg.checkMedia);
+    Value bps = ev::getProperty(oP.get(), "breakpoints");
+    if (ev::isArray(bps)) {
+        Value lenV = ev::getProperty(bps, "length");
+        uint32_t n = ev::isNumber(lenV) ? static_cast<uint32_t>(ev::toDouble(lenV)) : 0u;
+        for (uint32_t i = 0; i < n; ++i) {
+            Value bv = ev::getElement(bps, i);
+            if (ev::isNumber(bv)) cfg.extraBreakpoints.push_back(ev::toDouble(bv));
+        }
+    }
     return cfg;
 }
 
@@ -699,6 +762,8 @@ Value buildProveReportJs(const LayoutProveReport& rep, const LayoutProveConfig& 
         ev::ObjectBuilder vo;
         vo.set("kind", ev::fromUtf8(v.kind));
         vo.set("selector", ev::fromUtf8(v.selector));
+        if (!v.containerSelector.empty()) vo.set("containerSelector", ev::fromUtf8(v.containerSelector));
+        vo.set("depth", ev::fromDouble(v.depth));
         vo.set("itemIndex", ev::fromDouble(v.itemIndex));
         if (v.peerIndex >= 0) vo.set("peerIndex", ev::fromDouble(v.peerIndex));
         if (v.counterexampleWidth > 0.0) {
@@ -710,6 +775,15 @@ Value buildProveReportJs(const LayoutProveReport& rep, const LayoutProveConfig& 
         vo.set("message", ev::fromUtf8(v.message));
         vArr.set(ev::setElement(vArr.get(), static_cast<uint32_t>(i), vo.get()));
     }
+    ev::Persistent regArr(ev::makeArray(static_cast<uint32_t>(rep.regimes.size())));
+    for (size_t i = 0; i < rep.regimes.size(); ++i) {
+        ev::ObjectBuilder ro;
+        ro.set("widthMin", ev::fromDouble(rep.regimes[i].widthMin));
+        ro.set("widthMax", ev::fromDouble(rep.regimes[i].widthMax));
+        ro.set("proven", ev::fromBool(rep.regimes[i].proven));
+        ro.set("violationCount", ev::fromDouble(rep.regimes[i].violationCount));
+        regArr.set(ev::setElement(regArr.get(), static_cast<uint32_t>(i), ro.get()));
+    }
     ev::Persistent wr(ev::makeArray(2));
     wr.set(ev::setElement(wr.get(), 0, ev::fromDouble(cfg.widthMin)));
     wr.set(ev::setElement(wr.get(), 1, ev::fromDouble(cfg.widthMax)));
@@ -718,13 +792,15 @@ Value buildProveReportJs(const LayoutProveReport& rep, const LayoutProveConfig& 
     fr.set(ev::setElement(fr.get(), 1, ev::fromDouble(cfg.fontScaleMax)));
 
     ev::ObjectBuilder o;
-    o.set("ok", ev::fromBool(rep.proven));
     o.set("proven", ev::fromBool(rep.proven));
+    o.set("status", ev::fromUtf8(rep.proven ? "PROVEN" : "COUNTEREXAMPLE"));
     o.set("solver", ev::fromUtf8("brass-lra-simplex"));
     o.set("display", ev::fromUtf8(rep.display));
+    o.set("checkedItems", ev::fromDouble(rep.checkedItems));
+    o.set("checkedContainers", ev::fromDouble(rep.checkedContainers));
     o.set("widthRange", wr.get());
     o.set("fontScaleRange", fr.get());
-    o.set("checkedItems", ev::fromDouble(rep.checkedItems));
+    o.set("regimes", regArr.get());
     o.set("violations", vArr.get());
     return o.get();
 }
@@ -732,195 +808,86 @@ Value buildProveReportJs(const LayoutProveReport& rep, const LayoutProveConfig& 
 }  // namespace
 
 Value jsVerifyProveLayout(Value, std::span<const Value> args) {
-    if (args.empty()) return ev::throwTypeError("bro.verify.proveLayout: expects (rootElement, opts?)");
+    if (args.empty()) return ev::throwTypeError("bro.verify.proveLayout: expects (element, opts?)");
     dom::Element* root = hostElementOf(args[0]);
-    if (!root) return ev::throwTypeError("bro.verify.proveLayout: first argument must be a DOM Element");
-    LayoutProveConfig cfg = parseProveConfig(args.size() >= 2 ? args[1] : ev::undefined());
-    LayoutProveReport rep = runProveLayout(root, cfg);
+    if (!root) return ev::throwTypeError("bro.verify.proveLayout: argument 0 must be a DOM Element");
+    const LayoutProveConfig cfg = parseProveConfig(args.size() >= 2 ? args[1] : ev::undefined());
+    LayoutProveReport rep = runProveLayoutFull(root, cfg);
     return buildProveReportJs(rep, cfg);
 }
 
 Value jsVerifyRepairLayout(Value, std::span<const Value> args) {
-    if (args.empty()) return ev::throwTypeError("bro.verify.repairLayout: expects (rootElement, opts?)");
+    if (args.empty()) return ev::throwTypeError("bro.verify.repairLayout: expects (element, opts?)");
     dom::Element* root = hostElementOf(args[0]);
-    if (!root) return ev::throwTypeError("bro.verify.repairLayout: first argument must be a DOM Element");
-    LayoutProveConfig cfg = parseProveConfig(args.size() >= 2 ? args[1] : ev::undefined());
-    int maxIters = 12;
-    if (args.size() >= 2 && ev::isObject(args[1])) {
-        Value mi = ev::getProperty(args[1], "maxIters");
-        if (ev::isNumber(mi)) maxIters = std::clamp(static_cast<int>(ev::toDouble(mi)), 1, 32);
+    if (!root) return ev::throwTypeError("bro.verify.repairLayout: argument 0 must be a DOM Element");
+    const Value optsVal = args.size() >= 2 ? args[1] : ev::undefined();
+    const LayoutProveConfig cfg = parseProveConfig(optsVal);
+    int maxIters = 6;
+    if (ev::isObject(optsVal)) {
+        Value mi = ev::getProperty(optsVal, "maxIters");
+        if (ev::isNumber(mi) && ev::toDouble(mi) >= 1) maxIters = std::min(16, static_cast<int>(ev::toDouble(mi)));
     }
 
-    LayoutProveReport rep = runProveLayout(root, cfg);
-    const int initialViolations = static_cast<int>(rep.violations.size());
     std::vector<StyleEdit> edits;
+    LayoutProveReport rep = runProveLayoutFull(root, cfg);
+    const int initialViolations = static_cast<int>(rep.violations.size());
     int iters = 0;
 
     while (!rep.proven && iters < maxIters) {
         ++iters;
-        ContainerModel cm = extractContainerModel(root);
-        const int N = static_cast<int>(cm.items.size());
         bool changed = false;
 
-        // 1. Repair contrast violations via Oklab lightness search
+        // 1. Repair contrast violations via Oklab hue-preserving lightness projection
         for (const auto& v : rep.violations) {
             if (v.kind == "contrast" && v.element) {
                 bro::themes::Color fg{0, 0, 0};
                 float a = 1.0f;
                 if (parseCssRgba(compStyle(v.element, "color"), fg, a)) {
                     const bro::themes::Color bg = effectiveBackground(v.element);
-                    const bro::themes::Color fixed = repairColorOklab(fg, bg, cfg.minApca, cfg.minWcag);
-                    char hex[32];
-                    std::snprintf(hex, sizeof(hex), "rgb(%u, %u, %u)", fixed.r, fixed.g, fixed.b);
-                    applyInlineEdit(v.element, "color", hex, edits);
+                    const bro::themes::Color repCol = repairColorOklab(fg, bg, cfg.minApca, cfg.minWcag);
+                    char cbuf[48];
+                    std::snprintf(cbuf, sizeof(cbuf), "rgb(%u, %u, %u)", repCol.r, repCol.g, repCol.b);
+                    applyInlineEdit(v.element, "color", cbuf, edits);
                     changed = true;
                 }
             }
         }
 
-        // 2. Repair sibling overlaps (clamp negative margins)
+        // 2. Group structural violations by container (deepest first!) and repair each container
+        std::vector<dom::Element*> containers;
         for (const auto& v : rep.violations) {
-            if (v.kind == "overlap" && v.itemIndex >= 0 && v.peerIndex >= 0 && v.peerIndex < N) {
-                if (cm.items[v.itemIndex].mRight < 0.0) {
-                    applyInlineEdit(cm.items[v.itemIndex].el, "margin-right", "0px", edits);
-                    changed = true;
-                }
-                if (cm.items[v.peerIndex].mLeft < 0.0) {
-                    applyInlineEdit(cm.items[v.peerIndex].el, "margin-left", "0px", edits);
-                    changed = true;
-                }
+            dom::Element* c = v.container ? v.container : root;
+            if (v.kind == "contrast") continue;
+            if (std::find(containers.begin(), containers.end(), c) == containers.end()) {
+                containers.push_back(c);
             }
         }
-
-        // 3. Repair Flexbox overflow or minItemWidth violations at worst-case widthMin
-        if (cm.display == "flex" && N > 0) {
-            bool hasOverflow = false, hasMinW = false;
+        // Sort deepest containers first so child repairs settle before parent re-proving
+        std::sort(containers.begin(), containers.end(), [&](dom::Element* a, dom::Element* b) {
+            int da = 0, db = 0;
             for (const auto& v : rep.violations) {
-                if (v.kind == "overflow") hasOverflow = true;
-                if (v.kind == "min-width") hasMinW = true;
+                if ((v.container ? v.container : root) == a) da = std::max(da, v.depth);
+                if ((v.container ? v.container : root) == b) db = std::max(db, v.depth);
             }
-            const double availMin = std::max(1.0, cfg.widthMin - cm.padL - cm.padR - cm.borderL - cm.borderR);
-            double sumMargins = 0.0;
-            for (const auto& it : cm.items) sumMargins += std::max(0.0, it.mLeft) + std::max(0.0, it.mRight);
-            double curGap = cm.colGap;
-            double totalGap = (N > 1) ? curGap * (N - 1) : 0.0;
+            return da > db;
+        });
 
-            if (hasOverflow || hasMinW) {
-                // Ensure gap doesn't starve minimum widths at widthMin
-                const double minBudget = cfg.minItemWidth * N + sumMargins;
-                if (availMin - totalGap < minBudget && N > 1 && curGap > 0.0) {
-                    const double newGap = std::max(0.0, (availMin - minBudget) / (N - 1));
-                    applyInlineEdit(root, "gap", fmtPx(newGap), edits);
-                    curGap = newGap;
-                    totalGap = curGap * (N - 1);
-                    changed = true;
-                }
-                const double budget = std::max(1.0, availMin - totalGap - sumMargins);
-                double sumBasis = 0.0;
-                for (const auto& it : cm.items) sumBasis += std::max(1.0, it.basis);
-
-                if (hasOverflow) {
-                    // Enable flex-shrink on non-shrinking items and scale bases if minW or shrink=0 prevented fit
-                    for (int i = 0; i < N; ++i) {
-                        if (cm.items[i].shrink < 1.0) {
-                            applyInlineEdit(cm.items[i].el, "flex-shrink", "1", edits);
-                            changed = true;
-                        }
-                        if (cm.items[i].minW > budget / N) {
-                            applyInlineEdit(cm.items[i].el, "min-width", fmtPx(std::max(cfg.minItemWidth, budget / N)), edits);
-                            changed = true;
-                        }
-                    }
-                    if (!changed && sumBasis > budget) {
-                        const double scale = (budget * 0.98) / sumBasis;
-                        for (int i = 0; i < N; ++i) {
-                            const double nb = std::max(cfg.minItemWidth, cm.items[i].basis * scale);
-                            applyInlineEdit(cm.items[i].el, "flex-basis", fmtPx(nb), edits);
-                            changed = true;
-                        }
-                    }
-                }
-                if (hasMinW && cfg.minItemWidth > 0.0) {
-                    // Project item bases and shrink weights so every item >= minItemWidth + 1px at widthMin
-                    const double reqPer = cfg.minItemWidth + 1.0;
-                    if (reqPer * N <= budget) {
-                        const double surplus = budget - reqPer * N;
-                        double sumWeight = 0.0;
-                        std::vector<double> weights(N, 1.0);
-                        for (int i = 0; i < N; ++i) {
-                            weights[i] = std::max(1.0, cm.items[i].basis);
-                            sumWeight += weights[i];
-                        }
-                        for (int i = 0; i < N; ++i) {
-                            const double targetB = reqPer + surplus * (weights[i] / sumWeight);
-                            applyInlineEdit(cm.items[i].el, "flex-basis", fmtPx(targetB), edits);
-                            applyInlineEdit(cm.items[i].el, "flex-shrink", "1", edits);
-                            applyInlineEdit(cm.items[i].el, "min-width", fmtPx(reqPer), edits);
-                        }
-                        changed = true;
-                    }
-                }
-            }
-        }
-
-        // 4. Repair CSS Grid fr track balance / overflow / minItemWidth
-        if (cm.display == "grid" && !cm.colTracks.empty()) {
-            const int C = static_cast<int>(cm.colTracks.size());
-            bool hasGridIssue = false;
+        for (dom::Element* cont : containers) {
+            std::vector<LayoutViolation> subset;
+            double subWMin = cfg.widthMin;
             for (const auto& v : rep.violations) {
-                if (v.kind == "overflow" || v.kind == "min-width") hasGridIssue = true;
+                if ((v.container ? v.container : root) == cont && v.kind != "contrast") {
+                    subset.push_back(v);
+                    if (v.counterexampleWidth > 0.0 && v.depth > 0) subWMin = std::min(subWMin, v.counterexampleWidth);
+                }
             }
-            if (hasGridIssue) {
-                const double availMin = std::max(1.0, cfg.widthMin - cm.padL - cm.padR - cm.borderL - cm.borderR);
-                double curGap = cm.colGap;
-                std::vector<double> maxMarginCol(C, 0.0);
-                for (int i = 0; i < N; ++i) {
-                    maxMarginCol[i % C] = std::max(maxMarginCol[i % C],
-                                                   std::max(0.0, cm.items[i].mLeft) + std::max(0.0, cm.items[i].mRight));
-                }
-                double reqTrackSum = 0.0;
-                std::vector<double> reqTrack(C, 0.0);
-                for (int c = 0; c < C; ++c) {
-                    reqTrack[c] = (cfg.minItemWidth > 0.0 ? (cfg.minItemWidth + 1.0) : 1.0) + maxMarginCol[c];
-                    reqTrackSum += reqTrack[c];
-                }
-                double totalGap = (C > 1) ? curGap * (C - 1) : 0.0;
-                if (availMin - totalGap < reqTrackSum && C > 1 && curGap > 0.0) {
-                    const double ng = std::max(0.0, (availMin - reqTrackSum) / (C - 1));
-                    applyInlineEdit(root, "column-gap", fmtPx(ng), edits);
-                    totalGap = ng * (C - 1);
-                    changed = true;
-                }
-                const double freeMin = std::max(1.0, availMin - totalGap);
-                // Project fr weights so every track >= reqTrack[c] at widthMin while staying close to original ratios
-                std::vector<double> curFr(C, 1.0);
-                double sumCurFr = 0.0;
-                for (int c = 0; c < C; ++c) {
-                    curFr[c] = cm.colTracks[c].isFr ? std::max(0.05, cm.colTracks[c].value) : std::max(0.05, cm.colTracks[c].value / 100.0);
-                    sumCurFr += curFr[c];
-                }
-                std::vector<double> newFr(C, 1.0);
-                if (reqTrackSum <= freeMin) {
-                    const double extra = freeMin - reqTrackSum;
-                    for (int c = 0; c < C; ++c) {
-                        const double wTarget = reqTrack[c] + extra * (curFr[c] / sumCurFr);
-                        newFr[c] = (wTarget / freeMin) * static_cast<double>(C);
-                    }
-                } else {
-                    for (int c = 0; c < C; ++c) newFr[c] = 1.0;
-                }
-                std::ostringstream oss;
-                for (int c = 0; c < C; ++c) {
-                    if (c > 0) oss << " ";
-                    oss << fmtNum(newFr[c]) << "fr";
-                }
-                applyInlineEdit(root, "grid-template-columns", oss.str(), edits);
-                changed = true;
-            }
+            LayoutProveConfig subCfg = cfg;
+            subCfg.widthMin = std::max(1.0, subWMin);
+            if (repairOneContainer(cont, subCfg, subset, edits)) changed = true;
         }
 
         if (!changed) break;
-        rep = runProveLayout(root, cfg);
+        rep = runProveLayoutFull(root, cfg);
     }
 
     ev::Persistent editsArr(ev::makeArray(static_cast<uint32_t>(edits.size())));

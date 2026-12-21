@@ -191,6 +191,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_verify_audio_audit.cpp
     host_verify_formal.cpp
     host_verify_layout.cpp
+    host_verify_layout_tree.cpp
     host_verify_input.cpp
     host_verify_explore.cpp
     host_menu.cpp
