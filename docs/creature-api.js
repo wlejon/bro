@@ -365,8 +365,9 @@ class Creature {
    *   a hand keeps its trunk upright (roll and pitch, then with what is left
    *     of it, its heading), at most `assist` of its
    *     weight times the height its weight stands at: on two diagonal feet
-   *     the ground's push alone cannot (a 6 kg fox, whose cap is ~4 N m, stands
-   *     on 0.1 N m of it, walks on 0.6, trots on ~3; `body` reports it).
+   *     the ground's push alone cannot (a 6 kg fox, whose cap is ~6 N m, stands
+   *     on 0.1 N m of it, walks on 0.6-1, trots on ~3 with peaks past 4 over
+   *     rough land; `body` reports it).
    *
    * Its gains go by its size (that height), so one set of options does for a
    * fox and a deer alike. A walk it can do keeps a foot down on each side.
@@ -379,7 +380,7 @@ class Creature {
    * @param {World} world
    * @param {{parts: Array<FleshPart>, mass?: number, stiffness?: number, hold?: number, assist?: number,
    *          stepGain?: number, friction?: number, layers?: number, mask?: number,
-   *          ride?: Array<string|number>}} opts  defaults: mass 6 kg, stiffness 12, hold 240 Hz, assist 0.2, stepGain 1, friction 1
+   *          ride?: Array<string|number>}} opts  defaults: mass 6 kg, stiffness 12, hold 240 Hz, assist 0.3, stepGain 1, friction 1
    * @returns {Creature}
    *
    * @example

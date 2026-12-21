@@ -34,7 +34,9 @@ struct BodyOptions {
     float mass = 6.0f;            // kg, all of it
     float stiffness = 12.0f;      // N m a radian of a leg joint, per kg of body (the spine 6x, neck and tail 0.3x)
     float hold = 240.0f;          // Hz its joints hold together at (dynamics JointDesc::holdHertz)
-    float assist = 0.2f;          // the hand that keeps its trunk upright, at most: of its weight times its height (0: none)
+    // (0.3: a fox trotting over rough land, 12% up, 5% across and 3 cm bumps, asks ~3 N m on the mean with peaks past its
+    // 0.2 cap of 3.9: at 0.2 all of 8 fell in 3 s, at 0.3 none in 20 s.)
+    float assist = 0.3f;          // the hand that keeps its trunk upright, at most: of its weight times its height (0: none)
     float stepGain = 1.0f;        // how far past their aim its feet are set down, of where it would come to rest
     float friction = 1.0f;
     std::uint32_t layers = 2;     // the layers its bodies are on (they do not touch each other)
