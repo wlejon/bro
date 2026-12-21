@@ -1,18 +1,21 @@
-// Real Differentiable Box3D (`bro.dynamics`) Active-Set KKT/LCP Adjoint Verification:
-//   1. Exact finite-difference grad check on 3D rigid body forces, torques, initial velocity,
-//      and initial position with Box3D linear/angular damping + gravity.
-//   2. Active contact KKT adjoints: rigid box sliding/resting on a real Box3D floor plane
-//      (verifies vertical normal constraint projection + horizontal control sensitivity).
-//   3. Active bilateral joint KKT adjoints: 3D distance-joint pendulum body!
-//   4. End-to-end live Box3D inverse control: optimize launch velocity + continuous force
-//      to steer a real Box3D rigid box into a 3D target, mutating live world state in place!
+// Gradients through live Box3D steps (`tape.stepDynamics`), checked against central finite
+// differences of the real simulation, per scenario and per input (applied force, torque,
+// initial velocity, spin and position). The loss weighs every output: positions,
+// quaternions, velocities and spins.
+//
+// Each scenario's tolerances are what box3d's step model (box3d/diff.h) reaches against
+// the real solver. Free flight, frictionless and sliding contact, and the motion a joint
+// allows are close to exact. Two things the model holds fixed show as wider tolerances or
+// as inputs left out: the turn of a joint's arm within a step (out-of-plane velocity on a
+// swinging ball joint is ~25% off), and the soft solve's response to a body started off
+// its joint or pushed into or lifted off a surface (initial position is only checked for
+// a free body).
+// The last section drives a live world to a target with fitGrad.
 
 const T = bro.tensor;
 const D = bro.dynamics;
 T.init();
-const initDev = T.defaultDevice();
-const dev = (initDev && initDev.indexOf('vulkan') === 0) ? 'vulkan' : 'cpu';
-T.setDefaultDevice(dev);
+const dev = String(T.defaultDevice()).toLowerCase();
 
 function makeT(arr, rows, cols) {
     const t = T.createTensor(rows, cols);
@@ -20,122 +23,206 @@ function makeT(arr, rows, cols) {
     return t;
 }
 
-// 1. Free-flight damped rigid body: exact grad check on forces, torques, initial velocity & position!
-{
-    function makeBallWorld(pos, vel, ang) {
-        const w = D.createWorld({ gravity: [0, -9.81, 0], workers: 1 });
-        const b = w.addBox({
-            position: pos, velocity: vel, angular: ang,
-            mass: 2.0, linearDamping: 0.4, angularDamping: 0.3,
-            half: [0.3, 0.3, 0.3],
-        });
-        return { w, b };
+const WP = makeT([0.7, -0.4, 0.5], 1, 3), WV = makeT([0.3, 0.6, -0.2], 1, 3), WA = makeT([0.5, -0.3, 0.4], 1, 3);
+// quaternion (1x4) -> 1x3, so it joins the same sum
+const WQ = makeT([0.2, 0, 0, -0.5, 0, 0, 0.3, 0, 0, 0.1, 0, 0], 4, 3);
+const STEP = { steps: 6, dt: 1 / 60, substeps: 4 };
+const KEYS = ['forces', 'torques', 'velocity', 'angular', 'position'];
+// Absolute slack per input, in the loss's units, below which a gradient counts as zero.
+const FLOOR = { forces: 3e-3, torques: 1e-2, velocity: 1.5e-2, angular: 1e-2, position: 1e-2 };
+
+function run(sc, inputs, withGrad) {
+    const { w, b } = sc.build();
+    const v = w.velocity(b);
+    w.setVelocity(b, inputs.velocity || [v[0], v[1], v[2]], inputs.angular || [v[3], v[4], v[5]]);
+    if (inputs.position) {
+        const p = Array.from(w.pose(b));
+        p[0] = inputs.position[0]; p[1] = inputs.position[1]; p[2] = inputs.position[2];
+        w.setPose(b, p);
     }
-    const pos0 = [0.2, 3.0, -0.1], vel0 = [1.0, 2.0, -0.5], ang0 = [0.3, -0.4, 0.2];
-    const f0 = [3.5, 4.0, -2.0], t0 = [0.6, -0.5, 0.8];
-    const wPos = makeT([1.0, 0.8, -0.6], 1, 3);
-    const wVel = makeT([0.4, -0.5, 0.3], 1, 3);
-    const wAng = makeT([0.5, 0.7, -0.4], 1, 3);
-
-    const { w, b } = makeBallWorld(pos0, vel0, ang0);
     const tape = T.createTape();
-    const bound = tape.bindDynamicsBody(w, b, ['position', 'velocity', 'angular']);
-    const fP = tape.param(makeT(f0, 1, 3));
-    const tP = tape.param(makeT(t0, 1, 3));
+    const bound = withGrad ? tape.bindDynamicsBody(w, b, ['position', 'velocity', 'angular']) : null;
+    const fP = withGrad ? tape.param(makeT(inputs.forces, 1, 3)) : makeT(inputs.forces, 1, 3);
+    const tP = withGrad ? tape.param(makeT(inputs.torques, 1, 3)) : makeT(inputs.torques, 1, 3);
     tape.begin();
-    const out = tape.stepDynamics(w, [b], { steps: 10, dt: 1 / 60, substeps: 2, forces: fP, torques: tP });
-    tape.sumLoss(tape.add(tape.add(tape.mul(out.positions, wPos), tape.mul(out.velocities, wVel)),
-                          tape.mul(out.angulars, wAng)));
-    tape.backward();
+    const o = tape.stepDynamics(w, [b], Object.assign({ forces: fP, torques: tP }, STEP));
+    const loss = tape.sumLoss(tape.add(tape.add(tape.mul(o.positions, WP), tape.mul(o.velocities, WV)),
+                                       tape.add(tape.mul(o.angulars, WA), tape.matmul(o.quaternions, WQ))));
+    let grads = null;
+    if (withGrad) {
+        tape.backward();
+        const read = (p) => Array.from(tape.gradOf(p).download());
+        grads = { forces: read(fP), torques: read(tP), velocity: read(bound.velocity),
+                  angular: read(bound.angular), position: read(bound.position) };
+    }
+    const stats = { contacts: o.activeContacts, sticking: o.stickingContacts, sliding: o.slidingContacts,
+                    joints: o.activeJoints, unmodeled: o.unmodeledJoints };
+    w.destroy();
+    return { loss, grads, stats };
+}
 
-    const gPos = Array.from(tape.gradOf(bound.position).download());
-    const gVel = Array.from(tape.gradOf(bound.velocity).download());
-    const gAng = Array.from(tape.gradOf(bound.angular).download());
-    const gF = Array.from(tape.gradOf(fP).download());
-    const gT = Array.from(tape.gradOf(tP).download());
-
-    const evalLoss = (p, v, a, f, tq) => {
-        const { w: ww, b: bb } = makeBallWorld(p, v, a);
-        const tp = T.createTape(); tp.begin();
-        const o = tp.stepDynamics(ww, [bb], { steps: 10, dt: 1 / 60, substeps: 2, forces: makeT(f, 1, 3), torques: makeT(tq, 1, 3) });
-        const l = tp.sumLoss(tp.add(tp.add(tp.mul(o.positions, wPos), tp.mul(o.velocities, wVel)),
-                                    tp.mul(o.angulars, wAng)));
-        ww.destroy();
-        return l;
-    };
-
+function checkScenario(sc) {
+    const probe = sc.build();
+    const v = probe.w.velocity(probe.b), p = probe.w.pose(probe.b);
+    probe.w.destroy();
+    const base = { forces: sc.forces, torques: sc.torques, velocity: [v[0], v[1], v[2]],
+                   angular: [v[3], v[4], v[5]], position: [p[0], p[1], p[2]] };
+    const { grads, stats } = run(sc, base, true);
+    sc.expect(stats);
     const eps = 1e-2;
-    const checkVec = (label, g, fn) => {
-        let maxRel = 0;
+    const report = [];
+    for (const key of KEYS) {
+        const tol = sc.tol[key];
+        if (tol === undefined) continue;
+        const fd = [];
         for (let i = 0; i < 3; i++) {
-            const fd = (fn(i, +eps) - fn(i, -eps)) / (2 * eps);
-            const rel = Math.abs(g[i] - fd) / (1 + Math.max(Math.abs(g[i]), Math.abs(fd)));
-            if (rel > maxRel) maxRel = rel;
-            assert(rel < 2e-2, `${label}[${i}] grad=${g[i].toFixed(5)} fd=${fd.toFixed(5)} rel=${rel.toFixed(4)}`);
+            const up = JSON.parse(JSON.stringify(base)), dn = JSON.parse(JSON.stringify(base));
+            up[key][i] += eps; dn[key][i] -= eps;
+            fd.push((run(sc, up).loss - run(sc, dn).loss) / (2 * eps));
         }
-        console.log(`  [PASS] Box3D.${label} (${dev}): maxRelErr=${maxRel.toExponential(2)}`);
-    };
-    checkVec('position0', gPos, (i, d) => { const x = pos0.slice(); x[i] += d; return evalLoss(x, vel0, ang0, f0, t0); });
-    checkVec('velocity0', gVel, (i, d) => { const x = vel0.slice(); x[i] += d; return evalLoss(pos0, x, ang0, f0, t0); });
-    checkVec('angular0', gAng, (i, d) => { const x = ang0.slice(); x[i] += d; return evalLoss(pos0, vel0, x, f0, t0); });
-    checkVec('forces', gF, (i, d) => { const x = f0.slice(); x[i] += d; return evalLoss(pos0, vel0, ang0, x, t0); });
-    checkVec('torques', gT, (i, d) => { const x = t0.slice(); x[i] += d; return evalLoss(pos0, vel0, ang0, f0, x); });
-    w.destroy();
+        const g = grads[key];
+        const scale = Math.max(...fd.map(Math.abs), ...g.map(Math.abs));
+        let worst = 0;
+        for (let i = 0; i < 3; i++) {
+            const err = Math.abs(g[i] - fd[i]);
+            assert(err <= tol * scale + FLOOR[key],
+                   `${sc.name}: d/d${key}[${i}] grad=${g[i].toFixed(5)} fd=${fd[i].toFixed(5)} (tol ${tol} of ${scale.toFixed(4)} + ${FLOOR[key]})`);
+            worst = Math.max(worst, err / Math.max(scale, 1e-9));
+        }
+        report.push(scale < FLOOR[key] ? `${key} ~0` : `${key} ${worst.toExponential(1)}`);
+    }
+    console.log(`  [PASS] ${sc.name} (${dev}): ${report.join(', ')}`);
 }
 
-// 2. Active Contact KKT Adjoint: rigid box resting/sliding on a real Box3D floor!
-{
-    const w = D.createWorld({ gravity: [0, -9.81, 0], workers: 1 });
-    w.addBox({ position: [0, -0.5, 0], mass: 0, friction: 0.0, half: [10, 0.5, 10] });
-    const box = w.addBox({ position: [0, 0.5, 0], mass: 1.0, friction: 0.0, half: [0.5, 0.5, 0.5] });
-    // Settle onto floor
-    for (let k = 0; k < 10; k++) w.step(1 / 60, 4);
+const world = () => D.createWorld({ gravity: [0, -9.81, 0], workers: 1 });
+const F = [1.0, 2.0, -1.5], TQ = [0.3, -0.2, 0.25];
+const hasJoints = (n) => (s) => assert(s.joints === n * STEP.steps && s.unmodeled === 0 && s.contacts === 0,
+                                       `expected ${n} modeled joint(s) a step: ${JSON.stringify(s)}`);
 
+const scenarios = [
+    {
+        // Anisotropic inertia: Box3D's implicit gyroscopic step is in play.
+        name: 'free anisotropic box', forces: F, torques: TQ,
+        tol: { forces: 0.01, torques: 0.01, velocity: 0.01, angular: 0.06, position: 0.01 },
+        expect: (s) => assert(s.joints === 0 && s.contacts === 0, JSON.stringify(s)),
+        build: () => { const w = world();
+            const b = w.addBox({ position: [0.2, 3, -0.1], velocity: [1, 2, -0.5], angular: [0.3, -0.4, 0.2], mass: 2,
+                                 linearDamping: 0.4, angularDamping: 0.3, half: [0.5, 0.2, 0.1] });
+            return { w, b }; },
+    },
+    {
+        name: 'hinge about z', forces: F, torques: TQ,
+        tol: { forces: 0.03, torques: 0.03, velocity: 0.03, angular: 0.03 }, expect: hasJoints(1),
+        build: () => { const w = world();
+            const a = w.addBox({ position: [0, 2, 0], mass: 0, half: [0.1, 0.1, 0.1] });
+            const b = w.addBox({ position: [0.6, 2, 0], mass: 1, half: [0.4, 0.1, 0.1] });
+            w.addJoint({ kind: 'hinge', a, b, anchor: [0, 2, 0], axis: [0, 0, 1] });
+            return { w, b }; },
+    },
+    {
+        name: 'hinge about x', forces: F, torques: TQ,
+        tol: { forces: 0.03, torques: 0.01, velocity: 0.03, angular: 0.01 }, expect: hasJoints(1),
+        build: () => { const w = world();
+            const a = w.addBox({ position: [0, 2, 0], mass: 0, half: [0.1, 0.1, 0.1] });
+            const b = w.addBox({ position: [0.6, 2, 0], mass: 1, half: [0.4, 0.1, 0.1] });
+            w.addJoint({ kind: 'hinge', a, b, anchor: [0, 2, 0], axis: [1, 0, 0] });
+            return { w, b }; },
+    },
+    {
+        // Off-axis starting velocity: Box3D's soft joint lets part of it through.
+        name: 'slider along x', forces: F, torques: TQ,
+        tol: { forces: 0.01, torques: 0.01, velocity: 0.2, angular: 0.01 }, expect: hasJoints(1),
+        build: () => { const w = world();
+            const a = w.addBox({ position: [0, 2, 0], mass: 0, half: [0.1, 0.1, 0.1] });
+            const b = w.addBox({ position: [0.5, 2, 0], mass: 1, half: [0.2, 0.2, 0.2] });
+            w.addJoint({ kind: 'slider', a, b, anchor: [0, 2, 0], axis: [1, 0, 0] });
+            return { w, b }; },
+    },
+    {
+        // A swinging ball joint: its arm turns within each step, which the model holds fixed.
+        name: 'ball joint pendulum', forces: F, torques: TQ,
+        tol: { forces: 0.12, torques: 0.04, velocity: 0.3, angular: 0.04 }, expect: hasJoints(1),
+        build: () => { const w = world();
+            const a = w.addBox({ position: [1, 3, 0.5], mass: 0, half: [0.1, 0.1, 0.1] });
+            const b = w.addBox({ position: [1.5, 2.5, 0.5], mass: 1, half: [0.3, 0.1, 0.1] });
+            w.addJoint({ kind: 'ball', a, b, anchor: [1, 3, 0.5] });
+            return { w, b }; },
+    },
+    {
+        // The static anchor is away from the world origin.
+        name: 'distance joint pendulum', forces: F, torques: TQ,
+        tol: { forces: 0.04, torques: 0.01, velocity: 0.07, angular: 0.01 }, expect: hasJoints(1),
+        build: () => { const w = world();
+            const a = w.addBox({ position: [1, 3, 0.5], mass: 0, half: [0.1, 0.1, 0.1] });
+            const b = w.addSphere({ position: [1.6, 2.2, 0.5], mass: 1, radius: 0.2 });
+            w.addJoint({ kind: 'distance', a, b, anchor: [1, 3, 0.5], anchorB: [1.6, 2.2, 0.5] });
+            return { w, b }; },
+    },
+    {
+        name: 'weld to a static body', forces: F, torques: TQ,
+        tol: { forces: 0.05, torques: 0.05, velocity: 0.05, angular: 0.05 }, expect: hasJoints(1),
+        build: () => { const w = world();
+            const a = w.addBox({ position: [0, 2, 0], mass: 0, half: [0.1, 0.1, 0.1] });
+            const b = w.addBox({ position: [0.5, 2, 0], mass: 1, half: [0.3, 0.1, 0.1] });
+            w.addJoint({ a, b, anchor: [0.2, 2, 0] });
+            return { w, b }; },
+    },
+    {
+        name: 'box resting on a floor, friction 0.6', forces: [1.0, -3.0, 0.5], torques: [0.1, 0.1, 0.1],
+        tol: { forces: 0.05, torques: 0.05, velocity: 0.05, angular: 0.05 },
+        expect: (s) => assert(s.contacts > 0 && s.sticking > 0 && s.sliding === 0, `expected sticking contact: ${JSON.stringify(s)}`),
+        build: () => { const w = world();
+            w.addBox({ position: [0, -0.5, 0], mass: 0, friction: 0.6, half: [10, 0.5, 10] });
+            const b = w.addBox({ position: [0, 0.5, 0], mass: 1, friction: 0.6, half: [0.5, 0.5, 0.5] });
+            for (let k = 0; k < 20; k++) w.step(1 / 60, 4);
+            return { w, b }; },
+    },
+    {
+        name: 'box sliding on a floor, friction 0.5', forces: [3.0, -2.0, 1.0], torques: [0.1, 0.1, 0.1],
+        tol: { forces: 0.02, torques: 0.05, velocity: 0.02, angular: 0.05 },
+        expect: (s) => assert(s.contacts > 0 && s.sliding > 0 && s.sticking === 0, `expected sliding contact: ${JSON.stringify(s)}`),
+        build: () => { const w = world();
+            w.addBox({ position: [0, -0.5, 0], mass: 0, friction: 0.5, half: [10, 0.5, 10] });
+            const b = w.addBox({ position: [0, 0.5, 0], velocity: [2, 0, 0], mass: 1, friction: 0.5, half: [0.5, 0.5, 0.5] });
+            for (let k = 0; k < 10; k++) w.step(1 / 60, 4);
+            return { w, b }; },
+    },
+    {
+        name: 'box resting on a frictionless floor', forces: [2.0, -5.0, 0.5], torques: [0.1, 0.2, 0.1],
+        tol: { forces: 0.01, torques: 0.01, velocity: 0.01, angular: 0.01 },
+        expect: (s) => assert(s.contacts > 0 && s.sticking === 0 && s.sliding === 0, `expected frictionless contact: ${JSON.stringify(s)}`),
+        build: () => { const w = world();
+            w.addBox({ position: [0, -0.5, 0], mass: 0, friction: 0, half: [10, 0.5, 10] });
+            const b = w.addBox({ position: [0, 0.5, 0], mass: 1, friction: 0, half: [0.5, 0.5, 0.5] });
+            for (let k = 0; k < 20; k++) w.step(1 / 60, 4);
+            return { w, b }; },
+    },
+];
+for (const sc of scenarios) checkScenario(sc);
+
+// A body id that no longer exists is refused, not stepped.
+{
+    const w = world();
+    const b = w.addBox({ position: [0, 1, 0], mass: 1, half: [0.2, 0.2, 0.2] });
+    w.removeBody(b);
     const tape = T.createTape();
-    const fP = tape.param(makeT([2.0, -5.0, 0.0], 1, 3)); // pushes down into floor + right
     tape.begin();
-    const out = tape.stepDynamics(w, [box], { steps: 6, dt: 1 / 60, substeps: 4, forces: fP, restoreAfter: true });
-    assert(out.activeContacts > 0, `expected active Box3D floor contacts, got ${out.activeContacts}`);
-    // Loss on final position (x + y): horizontal force moves x, vertical downward force is blocked by floor!
-    tape.sumLoss(tape.mul(out.positions, makeT([1.0, 1.0, 0.0], 1, 3)));
-    tape.backward();
-    const gF = Array.from(tape.gradOf(fP).download());
-    assert(gF[0] > 1e-3, `expected positive horizontal force grad on floor, got ${gF[0]}`);
-    assert(Math.abs(gF[1]) < Math.abs(gF[0]) * 0.2, `expected KKT floor normal to block vertical force grad: gF=[${gF.join(', ')}]`);
-    console.log(`  [PASS] Box3D active-contact KKT projection (${dev}): contacts=${out.activeContacts}, dF=[${gF.map(v => v.toFixed(4)).join(', ')}]`);
+    let threw = false;
+    try { tape.stepDynamics(w, [b], STEP); } catch (e) { threw = true; }
+    assert(threw, 'stepDynamics should refuse a removed body');
     w.destroy();
 }
 
-// 3. Active Bilateral Joint KKT Adjoint: 3D hinged/spherical pendulum!
+// Live control: optimise a constant force that steers a box across a floor to a target; the
+// world keeps the optimised state.
 {
-    const w = D.createWorld({ gravity: [0, -9.81, 0], workers: 1 });
-    const anchor = w.addBox({ position: [0, 2.0, 0], mass: 0, half: [0.1, 0.1, 0.1] });
-    const bob = w.addSphere({ position: [0, 1.0, 0], mass: 1.0, radius: 0.2 });
-    w.addJoint({ kind: 'distance', a: anchor, b: bob, anchor: [0, 2.0, 0], anchorB: [0, 1.0, 0] });
-
-    const tape = T.createTape();
-    const fP = tape.param(makeT([1.0, -2.0, 0.0], 1, 3));
-    tape.begin();
-    const out = tape.stepDynamics(w, [bob], { steps: 6, dt: 1 / 60, substeps: 4, forces: fP, restoreAfter: true });
-    assert(out.activeJoints > 0, `expected active Box3D joint, got ${out.activeJoints}`);
-    tape.sumLoss(tape.mul(out.positions, makeT([1.0, 1.0, 0.0], 1, 3)));
-    tape.backward();
-    const gF = Array.from(tape.gradOf(fP).download());
-    assert(gF[0] > 1e-3 && Math.abs(gF[1]) < Math.abs(gF[0]) * 0.25,
-           `expected distance joint KKT to project vertical force: dF=[${gF.join(', ')}]`);
-    console.log(`  [PASS] Box3D active-joint KKT projection (${dev}): joints=${out.activeJoints}, dF=[${gF.map(v => v.toFixed(4)).join(', ')}]`);
-    w.destroy();
-}
-
-// 4. End-to-end LIVE Box3D inverse control: optimize launch velocity + continuous force to hit 3D target!
-{
-    const w = D.createWorld({ gravity: [0, -9.81, 0], workers: 1 });
+    const w = world();
     w.addBox({ position: [0, -0.5, 0], mass: 0, friction: 0.2, half: [20, 0.5, 20] });
     const box = w.addBox({ position: [0, 1.2, 0], velocity: [0.5, 0.5, 0.0], mass: 1.0, friction: 0.2, half: [0.25, 0.25, 0.25] });
 
     const targetPos = makeT([2.4, 1.0, -0.8], 1, 3);
     const tape = T.createTape();
-    const bound = tape.bindDynamicsBody(w, box, ['velocity']);
+    tape.bindDynamicsBody(w, box, ['velocity']);
     const ctrlF = tape.param(makeT([0.0, 0.0, 0.0], 1, 3));
 
     const fit = tape.fitGrad((t) => {
@@ -148,7 +235,7 @@ function makeT(arr, rows, cols) {
     assert(fit.finalLoss < fit.initialLoss * 0.01, `Box3D live control failed: ${fit.initialLoss} -> ${fit.finalLoss}`);
     const liveVel = Array.from(w.velocity(box));
     assert(liveVel[0] > 1.5 && liveVel[2] < -0.3, `live Box3D body velocity not updated: [${liveVel.join(', ')}]`);
-    console.log(`  [PASS] live Box3D inverse rigid-body control (${dev}): loss ${fit.initialLoss.toFixed(4)} -> ${fit.finalLoss.toFixed(6)}, live v0=[${liveVel.slice(0, 3).map(v => v.toFixed(2)).join(', ')}]`);
+    console.log(`  [PASS] live Box3D control (${dev}): loss ${fit.initialLoss.toFixed(4)} -> ${fit.finalLoss.toFixed(6)}`);
     w.destroy();
 }
 

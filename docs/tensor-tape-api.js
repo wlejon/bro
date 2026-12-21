@@ -468,25 +468,47 @@ class DiffTape {
     renderScene(scene, opts) {}
 
     /**
-     * Bind a live `bro.dynamics` Box3D rigid body property (`'position'|'rotation'|'velocity'|'angularVelocity'`)
-     * as a trainable `GpuTensor` parameter on this tape.
+     * Bind a live `bro.dynamics` body's starting state as trainable (1, 3) parameters on
+     * this tape: `'position'` (body origin), `'velocity'` (centre of mass) and `'angular'`
+     * (spin). `stepDynamics` writes them into the world before it steps, and optimiser
+     * steps commit the updated values back. Binding the same body and prop again returns
+     * the existing parameter.
      *
      * @param {Object} world - live `DynamicsWorld`
      * @param {number} bodyHandle - rigid body handle
-     * @param {string} prop
-     * @returns {GpuTensor}
+     * @param {Array<'position'|'velocity'|'angular'>} props
+     * @returns {{position?: GpuTensor, velocity?: GpuTensor, angular?: GpuTensor}}
      */
-    bindDynamicsBody(world, bodyHandle, prop) {}
+    bindDynamicsBody(world, bodyHandle, props) {}
 
     /**
-     * Step a live `bro.dynamics` Box3D world for `steps` timesteps with real active-set
-     * implicit KKT/LCP contact + bilateral joint adjoint backpropagation through
-     * initial poses, velocities, applied forces, and applied torques.
+     * Step a live `bro.dynamics` world `steps` times with the real Box3D solver and record
+     * the steps for the gradient. Forces and torques (rows of 3, one per body) act through
+     * every step. The gradient reaches forces, torques and bound starting state.
+     *
+     * The reverse pass differentiates box3d's model of each step (box3d/diff.h): Box3D's
+     * sub-stepped integration (damping, implicit gyroscopic torque), the step's active
+     * contacts with sticking or sliding friction, rigid joints (distance with its spring
+     * off, ball, hinge, slider, weld), and the soft solve's position correction. It holds
+     * each step's set of active constraints and their geometry fixed, and treats bodies not
+     * listed as immovable. Against finite differences of the real solver (see
+     * tests/tensor/test_diff_dynamics_live.js), free flight and frictionless or sliding
+     * contact come within ~1%, gyroscopic spin ~5%, and forces and torques on joints
+     * within ~3% (~10% on a swinging ball joint). Starting velocity out of a joint's plane can
+     * be off by ~25%, and starting position of a jointed or resting body is not reliable.
+     * Joints with no model here (wheel, motor, parallel, mover, pogo, motion lock, tire,
+     * spring-enabled distance) are left out of the gradient and counted in
+     * `unmodeledJoints`.
      *
      * @param {Object} world - live `DynamicsWorld`
-     * @param {number[]} bodyHandles - array of dynamic body handles
-     * @param {{steps?: number, dt?: number, substeps?: number, forces?: GpuTensor, torques?: GpuTensor, restoreBeforeStep?: boolean}} [opts]
-     * @returns {{positions: GpuTensor, rotations: GpuTensor, velocities: GpuTensor, angularVelocities: GpuTensor, activeContacts: number, activeJoints: number}}
+     * @param {number|number[]} bodyHandles - body handle(s) to trace
+     * @param {{steps?: number, dt?: number, substeps?: number, forces?: GpuTensor, torques?: GpuTensor, reg?: number, restoreAfter?: boolean}} [opts] -
+     *   `reg` (default 1e-6) is added to the constraint system's diagonal relative to its largest entry;
+     *   `restoreAfter` puts the bodies back where they started once the steps are recorded
+     * @returns {{positions: GpuTensor, quaternions: GpuTensor, velocities: GpuTensor, angulars: GpuTensor,
+     *   activeContacts: number, stickingContacts: number, slidingContacts: number, activeJoints: number,
+     *   unmodeledJoints: number}} final state as (B, 3) / (B, 4) tensors; counts are summed over steps
+     *   (contacts are points carrying normal impulse, sticking/sliding count manifolds)
      */
     stepDynamics(world, bodyHandles, opts) {}
 

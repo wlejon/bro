@@ -1,11 +1,11 @@
-// First-class Differentiable `bro.dynamics` (Real Box3D Active-Set KKT/LCP Adjoints):
+// Gradients through a live `bro.dynamics` world:
 //   - `tape.bindDynamicsBody(world, bodyId, ['position', 'velocity', 'angular'])`
-//   - `tape.stepDynamics(world, bodyIds, opts?) -> { positions, quaternions, velocities, angulars, activeContacts, activeJoints }`
+//   - `tape.stepDynamics(world, bodyIds, opts?) -> { positions, quaternions, velocities, angulars, ... }`
 //
-// Steps the actual Box3D physics world (convex/box/sphere/capsule/mesh contacts,
-// Coulomb friction, bilateral weld/hinge/ball/slider/distance joints), backpropagates
-// exact active-set KKT/LCP rigid-body gradients, and commits updated parameters back
-// into the live `bro.dynamics.World` via `LiveBinding`.
+// The forward pass is the real Box3D step. The reverse pass is box3d's linear model of
+// each step (box3d/diff.h): sub-stepped integration with the step's active contacts,
+// sticking/sliding friction and rigid joints held fixed. Bound parameters are written back
+// into the world through `LiveBinding`.
 #include "bronze_host/host_diff_tape_internal.h"
 #include "bronze_host/native_dynamics_internal.h"
 #include "dynamics/world.h"
@@ -171,7 +171,7 @@ Value js_tapeBindDynamicsBody(Value self, std::span<const Value> args) {
 struct SavedDynRollout {
     brotensor::Device dev = brotensor::Device::CPU;
     int B = 0, steps = 1;
-    float reg = 1e-4f;
+    float reg = 1e-6f;
     std::vector<World::DiffStepPtr> records;
     std::vector<int> posSlots, velSlots, angSlots;
     int forcesSlot = -1, torquesSlot = -1;
@@ -198,7 +198,7 @@ Value js_tapeStepDynamics(Value self, std::span<const Value> args) {
     }
 
     int steps = 1, substeps = 4;
-    float dt = 1.0f / 60.0f, reg = 1e-4f;
+    float dt = 1.0f / 60.0f, reg = 1e-6f;
     bool restoreAfter = false;
     Value forcesJs = ev::undefined(), torquesJs = ev::undefined();
     brotensor::Tensor* forcesT = nullptr;
@@ -209,7 +209,7 @@ Value js_tapeStepDynamics(Value self, std::span<const Value> args) {
         steps = std::max(1, readOptInt(oP.get(), "steps", 1));
         substeps = std::max(1, readOptInt(oP.get(), "substeps", 4));
         dt = std::max(1e-5f, static_cast<float>(readOptDouble(oP.get(), "dt", 1.0 / 60.0)));
-        reg = std::max(1e-8f, static_cast<float>(readOptDouble(oP.get(), "reg", 1e-4)));
+        reg = std::max(1e-8f, static_cast<float>(readOptDouble(oP.get(), "reg", 1e-6)));
         restoreAfter = readOptBool(oP.get(), "restoreAfter", false);
         forcesJs = ev::getProperty(oP.get(), "forces");
         torquesJs = ev::getProperty(oP.get(), "torques");
@@ -280,19 +280,23 @@ Value js_tapeStepDynamics(Value self, std::span<const Value> args) {
     std::vector<float> outQuatH(static_cast<size_t>(B * 4), 0.0f);
     std::vector<float> outVelH(static_cast<size_t>(B * 3), 0.0f);
     std::vector<float> outAngH(static_cast<size_t>(B * 3), 0.0f);
-    int totalContacts = 0, totalJoints = 0;
+    // Summed over steps.
+    World::DiffStepStats total;
 
     saved->records.reserve(static_cast<size_t>(steps));
     for (int s = 0; s < steps; ++s) {
-        int cCnt = 0, jCnt = 0;
+        World::DiffStepStats stats;
         const float* fPtr = (forcesH.size() >= static_cast<size_t>(B * 3)) ? forcesH.data() : nullptr;
         const float* tPtr = (torquesH.size() >= static_cast<size_t>(B * 3)) ? torquesH.data() : nullptr;
         auto rec = world->diffCaptureStep(bodyIds.data(), static_cast<size_t>(B), dt, substeps,
                                           fPtr, tPtr,
                                           outPosH.data(), outQuatH.data(), outVelH.data(), outAngH.data(),
-                                          &cCnt, &jCnt);
-        totalContacts += cCnt;
-        totalJoints += jCnt;
+                                          &stats);
+        total.contactPoints += stats.contactPoints;
+        total.stickingManifolds += stats.stickingManifolds;
+        total.slidingManifolds += stats.slidingManifolds;
+        total.joints += stats.joints;
+        total.unmodeledJoints += stats.unmodeledJoints;
         saved->records.push_back(std::move(rec));
     }
 
@@ -383,8 +387,11 @@ Value js_tapeStepDynamics(Value self, std::span<const Value> args) {
     out.set("quaternions", qJs);
     out.set("velocities", vJs);
     out.set("angulars", aJs);
-    out.set("activeContacts", ev::fromDouble(static_cast<double>(totalContacts)));
-    out.set("activeJoints", ev::fromDouble(static_cast<double>(totalJoints)));
+    out.set("activeContacts", ev::fromDouble(static_cast<double>(total.contactPoints)));
+    out.set("stickingContacts", ev::fromDouble(static_cast<double>(total.stickingManifolds)));
+    out.set("slidingContacts", ev::fromDouble(static_cast<double>(total.slidingManifolds)));
+    out.set("activeJoints", ev::fromDouble(static_cast<double>(total.joints)));
+    out.set("unmodeledJoints", ev::fromDouble(static_cast<double>(total.unmodeledJoints)));
     return out.get();
 }
 
