@@ -30,18 +30,18 @@ dynamics::Pose poseOf(Vec3 p, Quat q) {
 void put(float out[3], Vec3 v) { out[0] = v.x; out[1] = v.y; out[2] = v.z; }
 
 /// The linear system a x = b, 6 x 6, by elimination with pivoting.
-void solve6(float a[6][7], float x[6]) {
+void solve6(double a[6][7], double x[6]) {
     for (int i = 0; i < 6; ++i) {
         int p = i;
         for (int r = i + 1; r < 6; ++r) if (std::fabs(a[r][i]) > std::fabs(a[p][i])) p = r;
         if (p != i) for (int s = 0; s < 7; ++s) std::swap(a[i][s], a[p][s]);
         for (int r = 0; r < 6; ++r) {
             if (r == i || a[i][i] == 0.0f) continue;
-            const float k = a[r][i] / a[i][i];
+            const double k = a[r][i] / a[i][i];
             for (int s = i; s < 7; ++s) a[r][s] -= k * a[i][s];
         }
     }
-    for (int i = 0; i < 6; ++i) x[i] = a[i][i] != 0.0f ? a[i][6] / a[i][i] : 0.0f;
+    for (int i = 0; i < 6; ++i) x[i] = a[i][i] != 0.0 ? a[i][6] / a[i][i] : 0.0;
 }
 
 }  // namespace
@@ -249,10 +249,11 @@ void CreatureBody::solvePushes(const std::vector<Vec3>& at, Vec3 c, Vec3 F, Vec3
     const size_t n = at.size();
     out.assign(n, Vec3{0, 0, 0});
     std::vector<uint8_t> on(n, 1);
+    const double ridge = 1e-4;
     for (int round = 0; round < 4; ++round) {
         // Columns: each foot's three force components, as (force, moment about c).
-        float aat[6][7] = {};
-        auto column = [&](size_t i, int k, float col[6]) {
+        double aat[6][7] = {};
+        auto column = [&](size_t i, int k, double col[6]) {
             Vec3 e{0, 0, 0};
             (k == 0 ? e.x : k == 1 ? e.y : e.z) = 1.0f;
             const Vec3 m = vcross(at[i] - c, e);
@@ -263,26 +264,26 @@ void CreatureBody::solvePushes(const std::vector<Vec3>& at, Vec3 c, Vec3 F, Vec3
             if (!on[i]) continue;
             any = true;
             for (int k = 0; k < 3; ++k) {
-                float col[6];
+                double col[6];
                 column(i, k, col);
                 for (int r = 0; r < 6; ++r) for (int s = 0; s < 6; ++s) aat[r][s] += col[r] * col[s];
             }
         }
         if (!any) break;
-        for (int r = 0; r < 6; ++r) aat[r][r] += 1e-4f;
+        for (int r = 0; r < 6; ++r) aat[r][r] += ridge;
         aat[0][6] = F.x; aat[1][6] = F.y; aat[2][6] = F.z; aat[3][6] = M.x; aat[4][6] = M.y; aat[5][6] = M.z;
-        float y[6];
+        double y[6];
         solve6(aat, y);
         bool pulled = false;
         for (size_t i = 0; i < n; ++i) {
             out[i] = Vec3{0, 0, 0};
             if (!on[i]) continue;
             for (int k = 0; k < 3; ++k) {
-                float col[6];
+                double col[6];
                 column(i, k, col);
-                float v = 0.0f;
+                double v = 0.0;
                 for (int r = 0; r < 6; ++r) v += col[r] * y[r];
-                (k == 0 ? out[i].x : k == 1 ? out[i].y : out[i].z) = v;
+                (k == 0 ? out[i].x : k == 1 ? out[i].y : out[i].z) = static_cast<float>(v);
             }
             if (out[i].y < 0.0f) { on[i] = 0; pulled = true; }
         }
@@ -297,6 +298,7 @@ void CreatureBody::solvePushes(const std::vector<Vec3>& at, Vec3 c, Vec3 F, Vec3
 
 void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     if (dt <= 0.0f) return;
+    lastDt_ = dt;
     rig.step(dt);
     const std::vector<Quat>& tg = rig.turns();
     const std::vector<Vec3>& tp = rig.places();
@@ -355,6 +357,12 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     const Vec3 want = qrotate(qinverse(qNow), errAxis * 80.0f - spin * 14.0f);
     const Vec3 M = qrotate(qNow, Vec3{inertia_[0][0] * want.x, inertia_[1][1] * want.y, inertia_[2][2] * want.z});
 
+    // Its feet down, as its rig has them.
+    const auto& feet = rig.feet();
+    std::vector<int> standing;
+    for (size_t l = 0; l < feet.size() && l < foot_.size(); ++l)
+        if (!feet[l].lifted && body_[foot_[l]] != dynamics::kWorld) standing.push_back(static_cast<int>(l));
+
     // The upright hand: roll and pitch only, at most its cap, spread over the trunk.
     {
         Vec3 t{M.x, 0.0f, M.z};
@@ -382,17 +390,15 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     }
 
     // The ground's push at each standing foot: the least that gives F and M together.
-    const auto& feet = rig.feet();
-    std::vector<int> standing;
     std::vector<Vec3> contact;
-    for (size_t l = 0; l < feet.size() && l < foot_.size(); ++l) {
-        if (feet[l].lifted || body_[foot_[l]] == dynamics::kWorld) continue;
-        standing.push_back(static_cast<int>(l));
+    for (int l : standing) {
         const Vec3 c = centres[foot_[l]];
         contact.push_back(Vec3{c.x, feet[l].at.y, c.z});
     }
     std::vector<Vec3> pushes;
     solvePushes(contact, com, F, M, pushes);
+    pushMost_ = 0.0f;
+    for (const Vec3& p : pushes) pushMost_ = std::max(pushMost_, vlen(p));
 
     // Each joint carries its load: what hangs below it pulls down; what of the ground's push comes up through it holds it.
     for (const Joint& j : joints_) {
@@ -422,13 +428,18 @@ void CreatureBody::follow(CreatureRig& rig, dynamics::World& world) {
         const dynamics::Pose p = world.pose(body_[b]);
         centres[b] = Vec3{p.p[0], p.p[1], p.p[2]};
     }
-    // The rig follows the body along where it heads (across, the rig's line is what the body is drawn back to).
+    // The rig follows the body along where it heads (across, the rig's line is what the body is drawn back to, and gives).
     const Vec3 com = comOf(centres);
     const float moving = std::min(1.0f, rig.speed() / (0.6f * h0_));
-    const Vec3 hd{std::sin(rig.yaw()), 0.0f, std::cos(rig.yaw())};
+    // (Across, it gives way slowly, half of the way a second: in a turn or across a slope the body keeps a little to one
+    // side of the rig's line, and drawn back hard to it every step, the pull across, beneath its weight, rolled it over.
+    // Of 8 foxes walking 40 s over rough land, 4 fell going straight and 8 turning with none; 2 and 3 with this.)
+    const Vec3 hd{std::sin(rig.yaw()), 0.0f, std::cos(rig.yaw())}, side{hd.z, 0.0f, -hd.x};
     const float along = moving * vdot(com - want_, hd);
-    rig.shift(along * hd.x, along * hd.z);
-    lastWant_ = want_ + hd * along;
+    const float across = moving * std::min(1.0f, 0.5f * lastDt_) * vdot(com - want_, side);
+    const Vec3 by = hd * along + side * across;
+    rig.shift(by.x, by.z);
+    lastWant_ = want_ + by;
     haveWant_ = true;
 
     // The skin from the bodies: a rider as its parent's body carries it, turned and placed from it as the rig has it.

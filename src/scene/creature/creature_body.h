@@ -15,6 +15,7 @@
 // Each step, for every creature in a world: drive(dt) (JS `move`), then the world's step, then follow(). Bodies of
 // creatures sharing a world step together.
 
+#include "dynamics/world.h"
 #include "scene/creature/flesh.h"
 
 #include <bromath/quat.h>
@@ -23,10 +24,6 @@
 #include <cstdint>
 #include <string>
 #include <vector>
-
-namespace bro::dynamics {
-class World;
-}
 
 namespace bro::scene::creature {
 
@@ -64,6 +61,8 @@ public:
     float assistMean() const { return assistN_ ? assistSum_ / static_cast<float>(assistN_) : 0.0f; }
     /// radians (world axis x angle) its trunk is turned from where its rig has it, last step.
     bromath::Vec3 trunkError() const { return trunkErr_; }
+    /// N, the largest push it asked of the ground at one foot, last step (its weight is total x 9.81).
+    float pushMost() const { return pushMost_; }
 
 private:
     struct Joint {
@@ -103,6 +102,8 @@ private:
     bromath::Quat lastQ_{0, 0, 0, 1};
     float assistNow_ = 0.0f, assistSum_ = 0.0f;
     bromath::Vec3 trunkErr_{0, 0, 0};
+    float pushMost_ = 0.0f;
+    float lastDt_ = 0.0f;
     int trunkBone_ = 0;   // the trunk bone its turn is judged by: the one nearest its middle
     std::uint64_t assistN_ = 0;
 };

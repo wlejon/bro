@@ -120,6 +120,7 @@ Value creatureBodyInfo(Value self, std::span<const Value>) {
     ev::ArrayBuilder err;
     err.push(ev::fromDouble(te.x)); err.push(ev::fromDouble(te.y)); err.push(ev::fromDouble(te.z));
     ob.set("trunkError", err.get());
+    ob.set("pushMost", ev::fromDouble(c->body->pushMost()));
     return ob.get();
 }
 
