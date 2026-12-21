@@ -536,19 +536,23 @@ class DiffTape {
      * the steps for the gradient. Forces and torques (rows of 3, one per body) act through
      * every step. The gradient reaches forces, torques and bound starting state.
      *
-     * The reverse pass differentiates box3d's model of each step (box3d/diff.h): Box3D's
-     * sub-stepped integration (damping, implicit gyroscopic torque), the step's active
-     * contacts with sticking or sliding friction, rigid joints (distance with its spring
-     * off, ball, hinge, slider, weld), and the soft solve's position correction. It holds
-     * each step's set of active constraints and their geometry fixed, and treats bodies not
-     * listed as immovable. Against finite differences of the real solver (see
-     * tests/tensor/test_diff_dynamics_live.js), free flight and frictionless or sliding
-     * contact come within ~1%, gyroscopic spin ~5%, and forces and torques on joints
-     * within ~3% (~10% on a swinging ball joint). Starting velocity out of a joint's plane can
-     * be off by ~25%, and starting position of a jointed or resting body is not reliable.
-     * Joints with no model here (wheel, motor, parallel, mover, pogo, motion lock, tire,
-     * spring-enabled distance) are left out of the gradient and counted in
-     * `unmodeledJoints`.
+     * The reverse pass differentiates box3d's ordered block-Gauss-Seidel soft-constraint
+     * model across the full multi-step rollout (`b3DiffBackwardRollout`, box3d/diff.h):
+     * Box3D's sub-stepped integration (damping, implicit gyroscopic torque), warm-start
+     * impulse carry across steps (joints and contacts), soft-constraint Baumgarte position
+     * bias (`useBias=true`) followed by position integration and relaxation (`useBias=false`),
+     * active contacts with sticking or Coulomb sliding friction (`-mu * sum(lam_n)`), and
+     * rigid joints (distance with its spring off, ball, hinge, slider, weld). It holds each
+     * step's set of active constraints and start-of-step constraint Jacobians (`dJ/dq`) fixed,
+     * and treats bodies not listed as immovable. Against finite differences of the real solver
+     * (see tests/tensor/test_diff_dynamics_live.js), free flight and frictionless or sliding
+     * contacts agree within ~1%, gyroscopic spin ~5%, forces and torques on joints within ~3%
+     * (~10% on a swinging ball joint), and starting positions agree closely for slider, weld,
+     * and resting sticking/frictionless/sliding bodies (~0.01% to ~9.5%); swinging ball and
+     * hinge starting positions (and out-of-plane ball velocity) remain wider because `dJ/dq`
+     * is held fixed across a step. Joints with no model here (wheel, motor, parallel, mover,
+     * pogo, motion lock, tire, spring-enabled distance) are left out of the gradient and
+     * counted in `unmodeledJoints`.
      *
      * @param {Object} world - live `DynamicsWorld`
      * @param {number|number[]} bodyHandles - body handle(s) to trace
@@ -644,15 +648,17 @@ class DiffTape {
     lastSynthGraphInfo() {}
 
     /**
-     * Differentiable 3D spatial audio propagation, computed on the CPU: gain
-     * `refDist / (refDist + d)`, a level difference panning each ear by
-     * `sqrt((1 ∓ ildStrength·sinθ) / 2)`, a fractional (linearly interpolated)
-     * delay of `d / speedOfSound` per ear plus a sine-law time difference of
-     * `±(headRadius / speedOfSound)·sinθ / 2`, and a one-pole lowpass whose pole
-     * is `1 - exp(-airAbsorp·d)` (at most 0.92), where `d` is the distance and
-     * `θ` the source's angle off straight ahead toward `listenerRight`. The
-     * gradient flows into `monoWave`, `sourcePos`, `listenerPos` and
-     * `listenerRight`.
+     * Differentiable 3D spatial audio propagation, executed on the tensor device
+     * via compiled `.bk` GPU/CPU kernels directly over `GpuTensor` buffers (zero
+     * host copies of the O(N) audio waveforms; only the 3-element pose vectors
+     * are read to compute scalar acoustic parameters): gain `refDist / (refDist + d)`,
+     * a level difference panning each ear by `sqrt((1 ∓ ildStrength·sinθ) / 2)`,
+     * a fractional (linearly interpolated) delay of `d / speedOfSound` per ear
+     * plus a sine-law time difference of `±(headRadius / speedOfSound)·sinθ / 2`,
+     * and a one-pole lowpass whose pole is `1 - exp(-airAbsorp·d)` (at most 0.92),
+     * where `d` is the distance and `θ` the source's angle off straight ahead
+     * toward `listenerRight`. The gradient flows into `monoWave`, `sourcePos`,
+     * `listenerPos` and `listenerRight`.
      *
      * @param {GpuTensor} monoWave - `(N, 1)` FP32 mono source waveform
      * @param {GpuTensor} sourcePos - `(1, 3)` FP32 3D world source position
@@ -798,19 +804,20 @@ class DiffTape {
      *
      * Compilable ops are `linear`, `rmsnorm`, `layernorm`, `loraLinear`, `relu`,
      * `tanh`, `sigmoid`, `silu`, `gelu`, `add`, `sub`, `mul`, `scale`, `mseLoss`,
-     * `softmaxXentLoss`, `charbonnierLoss` and `maskedMseLoss`; recording any
-     * other tape op makes `compile` throw, and `kernel` / `kernelLoss` throw
-     * whenever they are called inside `stepFn`. Runs of two or more contiguous
-     * elementwise ops with the same shape, whose intermediate results are used
-     * only inside the run, are fused into one forward + backward trace built by
+     * `softmaxXentLoss`, `charbonnierLoss`, `maskedMseLoss`, `kernel` (`.bk`
+     * compute kernels with compiler-synthesized VJP and `@knob` gradients), and
+     * `kernelLoss` (`.bk` scalar loss kernels); recording any other tape op makes
+     * `compile` throw. Runs of two or more contiguous elementwise ops with the
+     * same shape, whose intermediate results are used only inside the run, are
+     * fused into one forward + backward trace built by
      * `brotensor::trace_and_verify_backward`, which reports per-subgraph proofs
      * (see `CompiledTapeStep.report()`); a run the backend refuses falls back to
      * per-op steps and is counted in `fusionFallbacks`. Per-slot value/gradient
-     * tensors and step scratch buffers (including fused trace outputs and
-     * gradients) are pre-allocated at compile time and reused across steps
-     * (`report().bufferReallocs === 0` when shapes stay fixed). Multiple losses
-     * are summed; loss gradients are multiplied by the tape's loss scale, as in
-     * eager `backward()`.
+     * tensors and step scratch buffers (including fused trace outputs, `.bk`
+     * kernel outputs/gradients, and reduction buffers) are pre-allocated at
+     * compile time and reused across steps (`report().bufferReallocs === 0` when
+     * shapes stay fixed). Multiple losses are summed; loss gradients are
+     * multiplied by the tape's loss scale, as in eager `backward()`.
      *
      * `stepFn` must only record forward ops and losses: `begin`, `zeroGrad`,
      * `backward`, `adamStep`, `sgdStep` and a nested `compile` throw while it
@@ -857,11 +864,11 @@ class CompiledTapeStep {
      * examples' rows, cols, device and dtype (a mismatch throws a RangeError).
      *
      * Gradients and updates match eager `backward()` followed by
-     * `adamStep()` / `sgdStep()`: every param's gradient is zeroed, the ones
-     * this step reaches are written, then every tape param is stepped (Adam
-     * shares the tape's step count and moments). `.bk` `@knob` gradients are
-     * zeroed but knobs are not stepped. `'none'` leaves params untouched but still writes gradients
-     * readable via `tape.gradOf(param)`.
+     * `adamStep()` / `sgdStep()`: every param's and registered `.bk` `@knob`'s
+     * gradient is zeroed, the ones this step reaches are written, then every
+     * tape param and registered `.bk` `@knob` is stepped (Adam shares the tape's
+     * step count and moments). `'none'` leaves params and `@knob`s untouched but
+     * still writes gradients readable via `tape.gradOf(param)` / `tape.knobGrad(mod, name)`.
      * @param {...GpuTensor} inputs
      * @returns {number} the summed loss of this step (before the update)
      */

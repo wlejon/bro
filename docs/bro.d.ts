@@ -3650,6 +3650,7 @@ declare class Timeline {
   branches(...args: any[]): any;
   checkout(...args: any[]): any;
   checkpoint(...args: any[]): any;
+  createNetRollbackSession(...args: any[]): any;
   createRollbackSession(...args: any[]): any;
   diff(...args: any[]): any;
   exploreBranches(...args: any[]): any;
@@ -3667,6 +3668,20 @@ declare class Timeline {
   trackScene(...args: any[]): any;
   trackState(...args: any[]): any;
   trackTable(...args: any[]): any;
+  [key: string]: any;
+}
+declare class TimelineNetRollbackSession {
+  constructor(...args: any[]);
+  addPeer(...args: any[]): any;
+  close(...args: any[]): any;
+  handlePacket(...args: any[]): any;
+  poll(...args: any[]): any;
+  removePeer(...args: any[]): any;
+  requestJoin(...args: any[]): any;
+  requestResync(...args: any[]): any;
+  sendSnapshot(...args: any[]): any;
+  stats(...args: any[]): any;
+  step(...args: any[]): any;
   [key: string]: any;
 }
 declare class TimelineRollbackSession {

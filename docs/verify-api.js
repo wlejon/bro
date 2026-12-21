@@ -290,7 +290,9 @@ bro.verify.app = function(opts) {};
  * - line breaking under `flex-wrap`;
  * - px / fr / `repeat(n, ...)` grid tracks, with fr tracks no narrower
  *   than their items' minimum contributions.
- * Sizes may be px, %, auto, min-content or max-content.
+ * Sizes may be px, %, linear `calc(...)` (arbitrary sums/differences/scalar
+ * products of px, %, em, rem, vw, vh), auto, min-content or max-content;
+ * item horizontal padding and margins may be px, %, or linear `calc(...)`.
  *
  * Checks:
  * - container overflow (`checkOverflow`);
@@ -311,7 +313,8 @@ bro.verify.app = function(opts) {};
  *   property.
  * - What the model does not cover is not proved; it is listed in
  *   `unsupported` with a reason. Examples:
- *   - calc() sizes, and percentage gaps, padding or margins;
+ *   - non-linear `calc()` (division by non-constant, `min()`/`max()`/`clamp()`),
+ *     percentage container padding or percentage gaps;
  *   - explicit grid placement, and auto-fill / auto-fit tracks;
  *   - vertical writing modes;
  *   - anonymous text items;
@@ -355,7 +358,9 @@ bro.verify.proveLayout = function(container, opts) {};
  * - `'cegis'` (or `cegis: true`): each round adds the violations' counterexample
  *   (width, font scale) points to those seen before, then moves a container's
  *   column-gap and horizontal padding (down only), its grid tracks (fixed ones
- *   down only), and its flex items' flex-basis, min-width and flex-shrink, by
+ *   down only), and its flex items' flex-basis, min-width and flex-shrink (or
+ *   for `flex-direction: column`, horizontal padding and each item's `width`
+ *   and `min-width`), by
  *   Adam on central differences of the same CSS sizing model `proveLayout`
  *   uses, to minimize the squared overflow and shortfall (1 px margin) at every
  *   point seen plus `fidelityWeight` (default 0.05) times the squared, scaled

@@ -285,6 +285,55 @@ class Timeline {
      * @returns {TimelineRollbackSession}
      */
     createRollbackSession(tickFn, opts) {}
+
+    /**
+     * Create a networked rollback multiplayer session wrapping
+     * `createRollbackSession(tickFn, opts)` with a binary wire protocol (`BTNR`)
+     * over `bro.net` (GameNetworkingSockets UDP) or a custom `{ send(peerId, bytes, opts) }`
+     * transport. Handles redundant sliding-window input bundles, RTT-adaptive
+     * input delay (`inputDelayMin`..`inputDelayMax`), rolling confirmed BLAKE3
+     * frame-hash verification, automatic authoritative resync on persistent
+     * desync (`autoResync`), and sliding-window chunked late-join / resync
+     * snapshot streaming with `SNAP_ACK` selective retransmission and BLAKE3
+     * integrity checks before applying any snapshot.
+     *
+     * When neither `opts.transport` nor `opts.net` is given and `bro.net` is
+     * available (and `attachNet !== false`), the session automatically registers
+     * packet listeners on `bro.net` (remember to call `close()` when done).
+     *
+     * @param {(inputs: number[], frame: number) => void} tickFn
+     * @param {{
+     *   playerCount?: number,
+     *   localPlayerId?: number,
+     *   maxRollbackFrames?: number,
+     *   isHost?: boolean,
+     *   authority?: boolean,
+     *   authorityPeerId?: number,
+     *   redundancy?: number,
+     *   inputDelay?: number,
+     *   inputDelayMin?: number,
+     *   inputDelayMax?: number,
+     *   adaptiveDelay?: boolean,
+     *   delayAdaptInterval?: number,
+     *   tickHz?: number,
+     *   hashInterval?: number,
+     *   chunkSize?: number,
+     *   windowSize?: number,
+     *   reliableChunks?: boolean,
+     *   retransmitMs?: number,
+     *   autoResync?: boolean,
+     *   inputChannel?: number,
+     *   controlChannel?: number,
+     *   net?: Object,
+     *   attachNet?: boolean,
+     *   transport?: {send: (peerId: number, bytes: Uint8Array, opts?: {reliable?: boolean, channel?: number}) => void},
+     *   onDesync?: (info: {frame: number, peerId: number, playerId: number, localHash: string, peerHash: string}) => void,
+     *   onJoinComplete?: (info: {peerId: number, currentFrame: number, headHash: string, restoredTracks: number}) => void,
+     *   onResync?: (info: {peerId: number, currentFrame: number, headHash: string, restoredTracks: number}) => void,
+     * }} [opts]
+     * @returns {TimelineNetRollbackSession}
+     */
+    createNetRollbackSession(tickFn, opts) {}
 }
 
 /**
@@ -391,6 +440,116 @@ class TimelineRollbackSession {
      * `hashCheckStalled` is true once a frame left the window before it was confirmed,
      * after which peer hashes for later frames are never compared (until a join resets it).
      * @returns {{currentFrame: number, rollbackCount: number, totalFramesResimulated: number, desyncDetected: boolean, bufferedFrames: number, confirmedThrough: number, hashCheckStalled: boolean, dedupHits: number, uniqueBlobs: number}}
+     */
+    stats() {}
+}
+
+/**
+ * Networked rollback multiplayer session returned by
+ * `timeline.createNetRollbackSession(tickFn, opts)`. The class has no global or
+ * `bro.timeline` constructor; sessions come only from `createNetRollbackSession`.
+ */
+class TimelineNetRollbackSession {
+    /** @readonly @type {Timeline} backing content-addressed timeline */
+    timeline;
+
+    /** @readonly @type {TimelineRollbackSession} underlying rollback session */
+    rollback;
+
+    /**
+     * Register a remote peer (`peerId` from `bro.net` or custom transport) and
+     * map it to `playerId` (or `-1` for a spectator / observer).
+     * @param {number} peerId
+     * @param {number} [playerId=-1]
+     */
+    addPeer(peerId, playerId) {}
+
+    /**
+     * Unregister `peerId` and drop any in-flight snapshot transfers for it.
+     * @param {number} peerId
+     */
+    removePeer(peerId) {}
+
+    /**
+     * Advance one local simulation frame with `localInput` (applying the current
+     * `inputDelay` queue), broadcast a redundant input bundle (plus periodic
+     * confirmed BLAKE3 frame hashes) to all registered peers, and drive pending
+     * snapshot retransmissions / RTT-adaptive delay updates.
+     * @param {number} [localInput=0]
+     * @returns {{frame: number, hash: string, checksumLow32: number, inputs: number[], inputDelay: number, smoothedRttMs: number}}
+     */
+    step(localInput) {}
+
+    /**
+     * Feed an incoming wire packet (`Uint8Array`) from `peerId` into the session
+     * (called automatically when attached to `bro.net`, or directly when using a
+     * custom `transport`). Returns `true` if the packet carried the `BTNR` magic
+     * header and was handled.
+     * @param {number} peerId
+     * @param {Uint8Array} bytes
+     * @returns {boolean}
+     */
+    handlePacket(peerId, bytes) {}
+
+    /**
+     * Drive chunked snapshot retransmissions, sliding-window sends, and periodic
+     * ping/RTT maintenance without advancing a simulation frame.
+     */
+    poll() {}
+
+    /**
+     * Request a mid-match chunked late-join snapshot from `peerId` (defaults to
+     * `authorityPeerId` or first registered peer).
+     * @param {number} [peerId]
+     */
+    requestJoin(peerId) {}
+
+    /**
+     * Request an authoritative chunked resync snapshot from `peerId` (defaults
+     * to `authorityPeerId` or first registered peer).
+     * @param {number} [peerId]
+     */
+    requestResync(peerId) {}
+
+    /**
+     * Proactively export and stream a chunked join/resync snapshot to `peerId`.
+     * @param {number} peerId
+     * @param {{resync?: boolean, knownHashes?: string[]}} [opts]
+     */
+    sendSnapshot(peerId, opts) {}
+
+    /**
+     * Detach `bro.net` listeners (if attached) and clear active transfers.
+     */
+    close() {}
+
+    /**
+     * Combined rollback, RTT/input-delay, wire packet, chunked snapshot, and
+     * desync/resync telemetry counters.
+     * @returns {{
+     *   currentFrame: number,
+     *   confirmedThrough: number,
+     *   rollbackCount: number,
+     *   totalFramesResimulated: number,
+     *   desyncDetected: boolean,
+     *   bufferedFrames: number,
+     *   dedupHits: number,
+     *   uniqueBlobs: number,
+     *   inputDelay: number,
+     *   smoothedRttMs: number,
+     *   packetsSent: number,
+     *   packetsRecv: number,
+     *   inputBundlesSent: number,
+     *   inputBundlesRecv: number,
+     *   chunksSent: number,
+     *   chunksRecv: number,
+     *   chunksRetransmitted: number,
+     *   snapshotsCompleted: number,
+     *   snapshotsRejected: number,
+     *   desyncCount: number,
+     *   resyncCount: number,
+     *   peerCount: number,
+     * }}
      */
     stats() {}
 }
