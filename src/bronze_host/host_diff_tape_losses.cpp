@@ -152,7 +152,28 @@ Value js_tapeSoftmaxXentLoss(Value self, std::span<const Value> args) {
     try {
         const int logitsSlot = st->ensureSlot(args[0], logits);
         brotensor::Tensor probs, dLogits;
-        const float loss = brotensor::softmax_xent_fused(*logits, *target, nullptr, probs, dLogits);
+        float loss = 0.0f;
+        if (logits->rows > 1 && logits->cols > 1) {
+            const int B = logits->rows;
+            const int V = logits->cols;
+            const int32_t offsHost[2] = {0, V};
+            auto offs = brotensor::Tensor::empty_on(logits->device, 2, 1, brotensor::Dtype::INT32);
+            offs.copy_from_host_raw(offsHost, sizeof(offsHost));
+            auto lossPer = brotensor::Tensor::empty_on(logits->device, B, 1, brotensor::Dtype::FP32);
+            probs = brotensor::Tensor::empty_on(logits->device, B, V, brotensor::Dtype::FP32);
+            dLogits = brotensor::Tensor::empty_on(logits->device, B, V, brotensor::Dtype::FP32);
+            brotensor::softmax_xent_fused_batched(*logits, *target, nullptr,
+                                                  static_cast<const int*>(offs.data), 1,
+                                                  probs, dLogits, lossPer);
+            std::vector<float> lpHost(static_cast<size_t>(B), 0.0f);
+            lossPer.copy_to_host_raw(lpHost.data(), lpHost.size() * sizeof(float));
+            double sum = 0.0;
+            for (float v : lpHost) sum += static_cast<double>(v);
+            loss = static_cast<float>(sum / static_cast<double>(B));
+            brotensor::scale_inplace(dLogits, 1.0f / static_cast<float>(B));
+        } else {
+            loss = brotensor::softmax_xent_fused(*logits, *target, nullptr, probs, dLogits);
+        }
         TapeOp op;
         op.kind = OpKind::SoftmaxXentLoss;
         op.in0 = logitsSlot;
