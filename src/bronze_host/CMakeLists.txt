@@ -273,6 +273,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_diff_tape_dynamics.cpp
     host_diff_tape_dom.cpp
     host_diff_tape_synth.cpp
+    host_diff_tape_skin.cpp
     native_ad.cpp
     native_prob.cpp
     native_prob_control.cpp

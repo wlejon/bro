@@ -312,6 +312,7 @@ void registerDiffTapeSceneMethods(ev::ObjectBuilder& b);
 void registerDiffTapeDynamicsMethods(ev::ObjectBuilder& b);
 void registerDiffTapeDomMethods(ev::ObjectBuilder& b);
 void registerDiffTapeSynthMethods(ev::ObjectBuilder& b);
+void registerDiffTapeSkinMethods(ev::ObjectBuilder& b);
 Value js_eyeFitGradBridge(Value self, std::span<const Value> args);
 
 } // namespace bro::bronze_host::diff_tape_detail
