@@ -91,7 +91,12 @@ const merged = model.mergeLora();
 assert(merged.mergedCount === 15 && model.hasLora === false, `expected 15 merged adapters, got ${JSON.stringify(merged)}`);
 const mergedLogits = runLogits(inputIds);
 const mergeDiff = maxAbsDiff(trainedLogits, mergedLogits);
-assert(mergeDiff < 2e-2, `merged base model logits diverged from runtime LoRA: maxDiff=${mergeDiff}`);
+// A merge into FP16 base weights (the Metal default) rounds W + s*BA to FP16, which
+// runtime LoRA (an FP32 side path) never does: allow a few FP16 steps of the logits.
+const logitScale = trainedLogits.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+const mergeTol = Math.max(2e-2, 4e-3 * logitScale);
+assert(mergeDiff < mergeTol,
+    `merged base model logits diverged from runtime LoRA: maxDiff=${mergeDiff} (tol ${mergeTol.toFixed(4)}, max|logit|=${logitScale.toFixed(2)})`);
 
 model.resetCache();
 const genMerged = Array.from(model.generate([1, 2, 3], { maxNewTokens: 4, temperature: 0 }));
