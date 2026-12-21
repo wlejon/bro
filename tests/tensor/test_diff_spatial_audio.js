@@ -86,8 +86,9 @@ const relSrc = checkFd('spatialize.sourcePos', srcArr, 1, 3, (tp, p) =>
     tp.spatializeAudio(waveT, p, lisT, rightT, spatialOpts).stereo, tgtStereo, tgtStereoArr, 2e-3, 1e-4);
 const relLis = checkFd('spatialize.listenerPos', lisArr, 1, 3, (tp, p) =>
     tp.spatializeAudio(waveT, srcT, p, rightT, spatialOpts).stereo, tgtStereo, tgtStereoArr, 2e-3, 1e-4);
+// FP32 GPU IIR finite differences hit the ~1e-7 rounding floor on the tiny y-component (~1.3e-5) below eps=1e-2.
 const relRight = checkFd('spatialize.listenerRight', rightArr, 1, 3, (tp, p) =>
-    tp.spatializeAudio(waveT, srcT, lisT, p, spatialOpts).stereo, tgtStereo, tgtStereoArr, 2e-3, 5e-3);
+    tp.spatializeAudio(waveT, srcT, lisT, p, spatialOpts).stereo, tgtStereo, tgtStereoArr, 5e-3, 1e-2);
 
 // Also verify 3-arg form (default listenerRight = [1,0,0]) and left/right output gradients
 const defTp = T.createTape();

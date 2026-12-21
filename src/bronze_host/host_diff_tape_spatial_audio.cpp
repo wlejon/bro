@@ -1,9 +1,10 @@
-// Differentiable 3D Spatial Audio Propagation (`tape.spatializeAudio`):
+// GPU-Resident Differentiable 3D Spatial Audio Propagation (`tape.spatializeAudio`):
 // Inverse-distance rolloff, Interaural Level Difference (ILD), fractional-delay
 // propagation + Woodworth Interaural Time Difference (ITD), and distance-dependent
-// 1-pole air absorption lowpass with exact analytical reverse-mode VJP into
-// `monoWave`, `sourcePos`, `listenerPos`, and `listenerRight`.
-// Bridges `stepDynamics` (Box3D) + `synthGraph` (Brass MIR AD) -> stereo acoustics.
+// 1-pole air absorption lowpass executed via compiled `.bk` GPU/CPU kernels directly
+// over `brotensor::Tensor` buffers (zero host copies of O(N) audio waveforms),
+// with exact analytical reverse-mode VJP into `monoWave`, `sourcePos`, `listenerPos`,
+// and `listenerRight`.
 
 #include "bronze_host/host_diff_tape_internal.h"
 
@@ -13,6 +14,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -20,20 +22,229 @@ namespace bro::bronze_host::diff_tape_detail {
 
 namespace {
 
-std::vector<float> readF32Host(const brotensor::Tensor& t) {
-    brotensor::Tensor cpu = (t.device == brotensor::Device::CPU && t.dtype == brotensor::Dtype::FP32)
-        ? t
-        : (t.dtype == brotensor::Dtype::FP32 ? t.to(brotensor::Device::CPU)
-                                             : [&] {
-                                                   brotensor::Tensor c = t.to(brotensor::Device::CPU);
-                                                   brotensor::Tensor f = brotensor::Tensor::zeros(c.rows, c.cols, brotensor::Dtype::FP32);
-                                                   brotensor::cast(c, f, brotensor::Dtype::FP32);
-                                                   return f;
-                                               }());
-    const size_t n = static_cast<size_t>(cpu.rows) * static_cast<size_t>(cpu.cols);
-    std::vector<float> out(n);
-    if (n > 0) std::memcpy(out.data(), cpu.data, n * sizeof(float));
-    return out;
+constexpr const char* kSpatialAudioKernelsSrc = R"(
+@kernel @grid(1)
+pub fn spatial_delay_fwd(
+    g: grid<1>,
+    wave: read_store<f32, 1>,
+    x_del_l: write_store<f32, 1>,
+    x_del_r: write_store<f32, 1>,
+    n_samples: i32,
+    c_l: i32,
+    frac_l: f32,
+    c_r: i32,
+    frac_r: f32
+) {
+    let n: i32 = g.x();
+    if (n >= n_samples) { return; }
+
+    let i_l: i32 = n - c_l;
+    var w0_l: f32 = 0.0;
+    var w1_l: f32 = 0.0;
+    if (i_l >= 0 && i_l < n_samples) { w0_l = wave[i_l]; }
+    if (i_l + 1 >= 0 && i_l + 1 < n_samples) { w1_l = wave[i_l + 1]; }
+    x_del_l[n] = (1.0 - frac_l) * w0_l + frac_l * w1_l;
+
+    let i_r: i32 = n - c_r;
+    var w0_r: f32 = 0.0;
+    var w1_r: f32 = 0.0;
+    if (i_r >= 0 && i_r < n_samples) { w0_r = wave[i_r]; }
+    if (i_r + 1 >= 0 && i_r + 1 < n_samples) { w1_r = wave[i_r + 1]; }
+    x_del_r[n] = (1.0 - frac_r) * w0_r + frac_r * w1_r;
+}
+
+@kernel @grid(1)
+pub fn spatial_iir_fwd(
+    g: grid<1>,
+    x_del_l: read_store<f32, 1>,
+    x_del_r: read_store<f32, 1>,
+    y_lp_l: write_store<f32, 1>,
+    y_lp_r: write_store<f32, 1>,
+    stereo: write_store<f32, 1>,
+    left_out: write_store<f32, 1>,
+    right_out: write_store<f32, 1>,
+    n_samples: i32,
+    pole: f32,
+    g_l: f32,
+    g_r: f32
+) {
+    let ch: i32 = g.x();
+    if (ch > 1) { return; }
+    let one_m_p: f32 = 1.0 - pole;
+    var prev: f32 = 0.0;
+    if (ch == 0) {
+        for (var n: i32 = 0; n < n_samples; n += 1) {
+            let y: f32 = one_m_p * x_del_l[n] + pole * prev;
+            y_lp_l[n] = y;
+            prev = y;
+            let o: f32 = g_l * y;
+            stereo[n * 2 + 0] = o;
+            left_out[n] = o;
+        }
+    } else {
+        for (var n: i32 = 0; n < n_samples; n += 1) {
+            let y: f32 = one_m_p * x_del_r[n] + pole * prev;
+            y_lp_r[n] = y;
+            prev = y;
+            let o: f32 = g_r * y;
+            stereo[n * 2 + 1] = o;
+            right_out[n] = o;
+        }
+    }
+}
+
+@kernel @grid(1)
+pub fn spatial_iir_bwd(
+    g: grid<1>,
+    d_stereo: read_store<f32, 1>,
+    d_left: read_store<f32, 1>,
+    d_right: read_store<f32, 1>,
+    x_del_l: read_store<f32, 1>,
+    x_del_r: read_store<f32, 1>,
+    y_lp_l: read_store<f32, 1>,
+    y_lp_r: read_store<f32, 1>,
+    d_xd_l: write_store<f32, 1>,
+    d_xd_r: write_store<f32, 1>,
+    scalar_grads: rw_store<f32, 1>,
+    n_samples: i32,
+    has_s: i32,
+    has_l: i32,
+    has_r: i32,
+    pole: f32,
+    g_l: f32,
+    g_r: f32
+) {
+    let ch: i32 = g.x();
+    if (ch > 1) { return; }
+    let one_m_p: f32 = 1.0 - pole;
+    var d_gain: f32 = 0.0;
+    var d_pole_ch: f32 = 0.0;
+    var adj_prev: f32 = 0.0;
+    if (ch == 0) {
+        for (var k: i32 = 0; k < n_samples; k += 1) {
+            let n: i32 = n_samples - 1 - k;
+            var dout: f32 = 0.0;
+            if (has_s != 0) { dout += d_stereo[n * 2 + 0]; }
+            if (has_l != 0) { dout += d_left[n]; }
+            d_gain += dout * y_lp_l[n];
+            let dy: f32 = dout * g_l + adj_prev;
+            var prev_y: f32 = 0.0;
+            if (n > 0) { prev_y = y_lp_l[n - 1]; }
+            d_pole_ch += dy * (prev_y - x_del_l[n]);
+            adj_prev = dy * pole;
+            d_xd_l[n] = dy * one_m_p;
+        }
+        scalar_grads[0] = d_gain;
+        scalar_grads.atomic_add(2, d_pole_ch);
+    } else {
+        for (var k: i32 = 0; k < n_samples; k += 1) {
+            let n: i32 = n_samples - 1 - k;
+            var dout: f32 = 0.0;
+            if (has_s != 0) { dout += d_stereo[n * 2 + 1]; }
+            if (has_r != 0) { dout += d_right[n]; }
+            d_gain += dout * y_lp_r[n];
+            let dy: f32 = dout * g_r + adj_prev;
+            var prev_y: f32 = 0.0;
+            if (n > 0) { prev_y = y_lp_r[n - 1]; }
+            d_pole_ch += dy * (prev_y - x_del_r[n]);
+            adj_prev = dy * pole;
+            d_xd_r[n] = dy * one_m_p;
+        }
+        scalar_grads[1] = d_gain;
+        scalar_grads.atomic_add(2, d_pole_ch);
+    }
+}
+
+@kernel @grid(1)
+pub fn spatial_delay_bwd(
+    g: grid<1>,
+    wave: read_store<f32, 1>,
+    d_xd_l: read_store<f32, 1>,
+    d_xd_r: read_store<f32, 1>,
+    d_wave: write_store<f32, 1>,
+    scalar_grads: rw_store<f32, 1>,
+    n_samples: i32,
+    c_l: i32,
+    frac_l: f32,
+    c_r: i32,
+    frac_r: f32,
+    need_wave: i32
+) {
+    let k: i32 = g.x();
+    if (k >= n_samples) { return; }
+
+    // dTauL / dTauR contribution from output sample n = k
+    let i_l: i32 = k - c_l;
+    var w0_l: f32 = 0.0;
+    var w1_l: f32 = 0.0;
+    if (i_l >= 0 && i_l < n_samples) { w0_l = wave[i_l]; }
+    if (i_l + 1 >= 0 && i_l + 1 < n_samples) { w1_l = wave[i_l + 1]; }
+    let dtl: f32 = d_xd_l[k] * (w0_l - w1_l);
+    if (dtl != 0.0) { scalar_grads.atomic_add(3, dtl); }
+
+    let i_r: i32 = k - c_r;
+    var w0_r: f32 = 0.0;
+    var w1_r: f32 = 0.0;
+    if (i_r >= 0 && i_r < n_samples) { w0_r = wave[i_r]; }
+    if (i_r + 1 >= 0 && i_r + 1 < n_samples) { w1_r = wave[i_r + 1]; }
+    let dtr: f32 = d_xd_r[k] * (w0_r - w1_r);
+    if (dtr != 0.0) { scalar_grads.atomic_add(4, dtr); }
+
+    // Race-free gather into d_wave[k]
+    if (need_wave != 0) {
+        var dw: f32 = 0.0;
+        let nl0: i32 = k + c_l;
+        let nl1: i32 = nl0 - 1;
+        if (nl0 >= 0 && nl0 < n_samples) { dw += d_xd_l[nl0] * (1.0 - frac_l); }
+        if (nl1 >= 0 && nl1 < n_samples) { dw += d_xd_l[nl1] * frac_l; }
+
+        let nr0: i32 = k + c_r;
+        let nr1: i32 = nr0 - 1;
+        if (nr0 >= 0 && nr0 < n_samples) { dw += d_xd_r[nr0] * (1.0 - frac_r); }
+        if (nr1 >= 0 && nr1 < n_samples) { dw += d_xd_r[nr1] * frac_r; }
+        d_wave[k] = dw;
+    }
+}
+)";
+
+std::shared_ptr<const brokernel::CompileResult> getSpatialAudioKernels(std::string* err) {
+    static std::mutex s_mu;
+    static std::shared_ptr<const brokernel::CompileResult> s_cached;
+    std::lock_guard<std::mutex> lock(s_mu);
+    if (s_cached) return s_cached;
+
+    brokernel::Compiler compiler;
+    brokernel::CompileOptions copts;
+    copts.compile_cpu = true;
+    copts.compile_all_functions = true;
+    auto res = std::make_shared<brokernel::CompileResult>(
+        compiler.compile_source(kSpatialAudioKernelsSrc, "diff_tape_spatial_audio.bk", copts));
+    if (!res->ok) {
+        if (err) {
+            const std::string fmt = res->diagnostics.format_all();
+            *err = fmt.empty() ? "failed to compile spatial audio kernels" : fmt;
+        }
+        return nullptr;
+    }
+    s_cached = res;
+    return s_cached;
+}
+
+const brokernel::CompiledKernel* findSpatialKernel(const brokernel::CompileResult& res, const char* name) {
+    for (const auto& k : res.kernels) {
+        if (k.name == name) return &k;
+    }
+    return nullptr;
+}
+
+void readSmallVec3(const brotensor::Tensor& t, float out[3]) {
+    if (t.dtype == brotensor::Dtype::FP32) {
+        t.copy_to_host_raw(out, 3 * sizeof(float));
+    } else {
+        brotensor::Tensor f = brotensor::Tensor::empty_on(t.device, t.rows, t.cols, brotensor::Dtype::FP32);
+        brotensor::cast(t, f, brotensor::Dtype::FP32);
+        f.copy_to_host_raw(out, 3 * sizeof(float));
+    }
 }
 
 // tape.spatializeAudio(monoWave, sourcePos, listenerPos, listenerRight?, opts?)
@@ -83,12 +294,14 @@ Value js_tapeSpatializeAudio(Value self, std::span<const Value> args) {
     const double ildStrength = std::clamp(readOptDouble(optsVal, "ildStrength", 0.8), 0.0, 0.99);
     const double epsR = 0.05;
 
-    const std::vector<float> waveH = readF32Host(*waveT);
-    const std::vector<float> srcH = readF32Host(*srcT);
-    const std::vector<float> lisH = readF32Host(*lisT);
+    // Read only the 3-float geometry vectors (36 bytes); monoWave stays 100% on device.
+    float srcH[3] = {}, lisH[3] = {};
+    readSmallVec3(*srcT, srcH);
+    readSmallVec3(*lisT, lisH);
     std::array<double, 3> rRaw = {1.0, 0.0, 0.0};
     if (rightT) {
-        auto rh = readF32Host(*rightT);
+        float rh[3] = {};
+        readSmallVec3(*rightT, rh);
         rRaw = {rh[0], rh[1], rh[2]};
     }
 
@@ -122,11 +335,27 @@ Value js_tapeSpatializeAudio(Value self, std::span<const Value> args) {
     const double tauL = std::max(0.0, tauLRaw);
     const double tauR = std::max(0.0, tauRRaw);
 
-    // Distance-dependent 1-pole air absorption lowpass: y[n] = (1 - pole) * x_del[n] + pole * y[n-1]
     const double expAir = std::exp(-airAbsorp * dist);
     const double poleRaw = 1.0 - expAir;
     const double pole = std::clamp(poleRaw, 0.0, 0.92);
     const bool poleClamped = (poleRaw < 0.0 || poleRaw > 0.92);
+
+    std::string kErr;
+    auto mod = getSpatialAudioKernels(&kErr);
+    const brokernel::CompiledKernel* kDelayFwd = mod ? findSpatialKernel(*mod, "spatial_delay_fwd") : nullptr;
+    const brokernel::CompiledKernel* kIirFwd = mod ? findSpatialKernel(*mod, "spatial_iir_fwd") : nullptr;
+    if (!kDelayFwd || !kIirFwd) {
+        return ev::throwError("DiffTape.spatializeAudio: " + (kErr.empty() ? "missing spatial audio kernels" : kErr));
+    }
+
+    const brotensor::Device dev = waveT->device;
+    brotensor::Tensor waveFp32Holder;
+    brotensor::Tensor* waveUse = waveT;
+    if (waveT->dtype != brotensor::Dtype::FP32) {
+        waveFp32Holder = brotensor::Tensor::empty_on(dev, waveT->rows, waveT->cols, brotensor::Dtype::FP32);
+        brotensor::cast(*waveT, waveFp32Holder, brotensor::Dtype::FP32);
+        waveUse = &waveFp32Holder;
+    }
 
     struct SavedSpatial {
         brotensor::Device dev;
@@ -145,12 +374,13 @@ Value js_tapeSpatializeAudio(Value self, std::span<const Value> args) {
         double gDist = 1.0, panL = 0.707, panR = 0.707, gL = 0.707, gR = 0.707;
         double tauL = 0.0, tauR = 0.0, tauLRaw = 0.0, tauRRaw = 0.0;
         double pole = 0.0, expAir = 1.0;
-        std::vector<float> waveH;
-        std::vector<double> xDelL, xDelR, yLpL, yLpR;
+        // Device-resident forward activations (ZERO host audio copies)
+        brotensor::Tensor xDelL, xDelR, yLpL, yLpR;
+        brotensor::Tensor waveCast;
     };
 
     auto sv = std::make_shared<SavedSpatial>();
-    sv->dev = waveT->device;
+    sv->dev = dev;
     sv->N = N;
     sv->waveRows = waveT->rows; sv->waveCols = waveT->cols;
     sv->srcRows = srcT->rows; sv->srcCols = srcT->cols;
@@ -164,61 +394,73 @@ Value js_tapeSpatializeAudio(Value self, std::span<const Value> args) {
     sv->gDist = gDist; sv->panL = panL; sv->panR = panR; sv->gL = gL; sv->gR = gR;
     sv->tauL = tauL; sv->tauR = tauR; sv->tauLRaw = tauLRaw; sv->tauRRaw = tauRRaw;
     sv->pole = pole; sv->expAir = expAir;
-    sv->waveH = waveH;
-    sv->xDelL.resize(N); sv->xDelR.resize(N);
-    sv->yLpL.resize(N); sv->yLpR.resize(N);
 
-    auto readWave = [&](int idx) -> double {
-        if (idx < 0 || idx >= N) return 0.0;
-        return static_cast<double>(waveH[static_cast<size_t>(idx)]);
-    };
-
-    std::vector<float> stereoH(static_cast<size_t>(N * 2));
-    std::vector<float> leftH(static_cast<size_t>(N));
-    std::vector<float> rightH(static_cast<size_t>(N));
-
-    double prevL = 0.0, prevR = 0.0;
-    const double oneMinusPole = 1.0 - pole;
-    for (int n = 0; n < N; ++n) {
-        const double idxL = static_cast<double>(n) - tauL;
-        const int iL = static_cast<int>(std::floor(idxL));
-        const double fL = idxL - static_cast<double>(iL);
-        const double xdL = (1.0 - fL) * readWave(iL) + fL * readWave(iL + 1);
-
-        const double idxR = static_cast<double>(n) - tauR;
-        const int iR = static_cast<int>(std::floor(idxR));
-        const double fR = idxR - static_cast<double>(iR);
-        const double xdR = (1.0 - fR) * readWave(iR) + fR * readWave(iR + 1);
-
-        const double yL = oneMinusPole * xdL + pole * prevL;
-        const double yR = oneMinusPole * xdR + pole * prevR;
-        sv->xDelL[n] = xdL; sv->xDelR[n] = xdR;
-        sv->yLpL[n] = yL; sv->yLpR[n] = yR;
-        prevL = yL; prevR = yR;
-
-        const float oL = static_cast<float>(gL * yL);
-        const float oR = static_cast<float>(gR * yR);
-        stereoH[static_cast<size_t>(n * 2 + 0)] = oL;
-        stereoH[static_cast<size_t>(n * 2 + 1)] = oR;
-        leftH[static_cast<size_t>(n)] = oL;
-        rightH[static_cast<size_t>(n)] = oR;
-    }
+    sv->xDelL = brotensor::Tensor::empty_on(dev, N, 1, brotensor::Dtype::FP32);
+    sv->xDelR = brotensor::Tensor::empty_on(dev, N, 1, brotensor::Dtype::FP32);
+    sv->yLpL = brotensor::Tensor::empty_on(dev, N, 1, brotensor::Dtype::FP32);
+    sv->yLpR = brotensor::Tensor::empty_on(dev, N, 1, brotensor::Dtype::FP32);
 
     brotensor::Tensor* stereoPtr = nullptr;
     brotensor::Tensor* leftPtr = nullptr;
     brotensor::Tensor* rightPtr = nullptr;
-    ev::Persistent stereoJs(st->allocArenaOutput(sv->dev, N, 2, brotensor::Dtype::FP32, stereoPtr));
-    ev::Persistent leftJs(st->allocArenaOutput(sv->dev, N, 1, brotensor::Dtype::FP32, leftPtr));
-    ev::Persistent rightOutJs(st->allocArenaOutput(sv->dev, N, 1, brotensor::Dtype::FP32, rightPtr));
+    ev::Persistent stereoJs(st->allocArenaOutput(dev, N, 2, brotensor::Dtype::FP32, stereoPtr));
+    ev::Persistent leftJs(st->allocArenaOutput(dev, N, 1, brotensor::Dtype::FP32, leftPtr));
+    ev::Persistent rightOutJs(st->allocArenaOutput(dev, N, 1, brotensor::Dtype::FP32, rightPtr));
     if (!stereoPtr || !leftPtr || !rightPtr) return ev::undefined();
-    stereoPtr->copy_from_host_raw(stereoH.data(), stereoH.size() * sizeof(float));
-    leftPtr->copy_from_host_raw(leftH.data(), leftH.size() * sizeof(float));
-    rightPtr->copy_from_host_raw(rightH.data(), rightH.size() * sizeof(float));
+
+    auto pushT = [](std::vector<KernelDispatchItem>& v, brotensor::Tensor* t) {
+        KernelDispatchItem it; it.tensor = t; v.push_back(it);
+    };
+    auto pushI32 = [](std::vector<KernelDispatchItem>& v, int32_t x) {
+        KernelDispatchItem it; it.scalarArg = brokernel::KernelArg(x); v.push_back(it);
+    };
+    auto pushF32 = [](std::vector<KernelDispatchItem>& v, float x) {
+        KernelDispatchItem it; it.scalarArg = brokernel::KernelArg(x); v.push_back(it);
+    };
+
+    // 1. Device-resident fractional delay kernel (split c = ceil(tau), frac = c - tau in FP64 to avoid cancellation)
+    const int32_t cLFwd = static_cast<int32_t>(std::ceil(tauL));
+    const float fracLFwd = static_cast<float>(static_cast<double>(cLFwd) - tauL);
+    const int32_t cRFwd = static_cast<int32_t>(std::ceil(tauR));
+    const float fracRFwd = static_cast<float>(static_cast<double>(cRFwd) - tauR);
+
+    std::vector<KernelDispatchItem> dItems;
+    dItems.reserve(8);
+    pushT(dItems, waveUse);
+    pushT(dItems, &sv->xDelL);
+    pushT(dItems, &sv->xDelR);
+    pushI32(dItems, static_cast<int32_t>(N));
+    pushI32(dItems, cLFwd);
+    pushF32(dItems, fracLFwd);
+    pushI32(dItems, cRFwd);
+    pushF32(dItems, fracRFwd);
+    if (!dispatchCompiledKernelOnTensors(*kDelayFwd, brokernel::GridShape{static_cast<uint32_t>(N), 1u, 1u}, dItems, false, &kErr)) {
+        return ev::throwError("DiffTape.spatializeAudio: spatial_delay_fwd failed: " + kErr);
+    }
+
+    // 2. Device-resident 1-pole air-absorption IIR + stereo/left/right scatter
+    std::vector<KernelDispatchItem> iirItems;
+    iirItems.reserve(11);
+    pushT(iirItems, &sv->xDelL);
+    pushT(iirItems, &sv->xDelR);
+    pushT(iirItems, &sv->yLpL);
+    pushT(iirItems, &sv->yLpR);
+    pushT(iirItems, stereoPtr);
+    pushT(iirItems, leftPtr);
+    pushT(iirItems, rightPtr);
+    pushI32(iirItems, static_cast<int32_t>(N));
+    pushF32(iirItems, static_cast<float>(pole));
+    pushF32(iirItems, static_cast<float>(gL));
+    pushF32(iirItems, static_cast<float>(gR));
+    if (!dispatchCompiledKernelOnTensors(*kIirFwd, brokernel::GridShape{2u, 1u, 1u}, iirItems, false, &kErr)) {
+        return ev::throwError("DiffTape.spatializeAudio: spatial_iir_fwd failed: " + kErr);
+    }
 
     sv->waveSlot = st->ensureSlot(args[0], waveT, false);
     sv->srcSlot = st->ensureSlot(args[1], srcT, false);
     sv->lisSlot = st->ensureSlot(args[2], lisT, false);
     if (rightT) sv->rightSlot = st->ensureSlot(rightJs, rightT, false);
+    if (waveT->dtype != brotensor::Dtype::FP32) sv->waveCast = std::move(waveFp32Holder);
 
     const bool anyReq = st->slots[sv->waveSlot].requiresGrad ||
                         st->slots[sv->srcSlot].requiresGrad ||
@@ -232,102 +474,123 @@ Value js_tapeSpatializeAudio(Value self, std::span<const Value> args) {
         TapeOp op;
         op.kind = OpKind::CustomBackward;
         op.outSlot = sv->stereoOutSlot;
-        op.customBackward = [sv](DiffTapeState& tapeSt, const TapeOp&, std::string*) -> bool {
+        op.customBackward = [sv](DiffTapeState& tapeSt, const TapeOp&, std::string* err) -> bool {
             const bool hS = tapeSt.slots[sv->stereoOutSlot].hasGrad;
             const bool hL = tapeSt.slots[sv->leftOutSlot].hasGrad;
             const bool hR = tapeSt.slots[sv->rightOutSlot].hasGrad;
             if (!hS && !hL && !hR) return true;
 
+            auto modB = getSpatialAudioKernels(err);
+            const brokernel::CompiledKernel* kIirBwd = modB ? findSpatialKernel(*modB, "spatial_iir_bwd") : nullptr;
+            const brokernel::CompiledKernel* kDelayBwd = modB ? findSpatialKernel(*modB, "spatial_delay_bwd") : nullptr;
+            if (!kIirBwd || !kDelayBwd) {
+                if (err && err->empty()) *err = "missing spatial audio backward kernels";
+                return false;
+            }
+
             const int N = sv->N;
-            std::vector<double> dOutL(N, 0.0), dOutR(N, 0.0);
-            if (hS) {
-                auto gs = readF32Host(tapeSt.slots[sv->stereoOutSlot].grad);
-                for (int n = 0; n < N; ++n) {
-                    dOutL[n] += gs[static_cast<size_t>(n * 2 + 0)];
-                    dOutR[n] += gs[static_cast<size_t>(n * 2 + 1)];
-                }
-            }
-            if (hL) {
-                auto gl = readF32Host(tapeSt.slots[sv->leftOutSlot].grad);
-                for (int n = 0; n < N; ++n) dOutL[n] += gl[static_cast<size_t>(n)];
-            }
-            if (hR) {
-                auto gr = readF32Host(tapeSt.slots[sv->rightOutSlot].grad);
-                for (int n = 0; n < N; ++n) dOutR[n] += gr[static_cast<size_t>(n)];
-            }
+            const brotensor::Device dev = sv->dev;
+            brotensor::Tensor dummyS = brotensor::Tensor::zeros_on(dev, 2, 1, brotensor::Dtype::FP32);
+            brotensor::Tensor* dS = hS ? &tapeSt.slots[sv->stereoOutSlot].grad : &dummyS;
+            brotensor::Tensor* dL = hL ? &tapeSt.slots[sv->leftOutSlot].grad : &dummyS;
+            brotensor::Tensor* dR = hR ? &tapeSt.slots[sv->rightOutSlot].grad : &dummyS;
 
-            double dGL = 0.0, dGR = 0.0, dPole = 0.0, dTauL = 0.0, dTauR = 0.0;
-            std::vector<double> dWave(N, 0.0);
+            brotensor::Tensor dXdL = brotensor::Tensor::empty_on(dev, N, 1, brotensor::Dtype::FP32);
+            brotensor::Tensor dXdR = brotensor::Tensor::empty_on(dev, N, 1, brotensor::Dtype::FP32);
+            brotensor::Tensor scalarGrads = brotensor::Tensor::zeros_on(dev, 5, 1, brotensor::Dtype::FP32);
 
-            auto readWave = [&](int idx) -> double {
-                if (idx < 0 || idx >= N) return 0.0;
-                return static_cast<double>(sv->waveH[static_cast<size_t>(idx)]);
+            auto pT = [](std::vector<KernelDispatchItem>& v, brotensor::Tensor* t) {
+                KernelDispatchItem it; it.tensor = t; v.push_back(it);
+            };
+            auto pI = [](std::vector<KernelDispatchItem>& v, int32_t x) {
+                KernelDispatchItem it; it.scalarArg = brokernel::KernelArg(x); v.push_back(it);
+            };
+            auto pF = [](std::vector<KernelDispatchItem>& v, float x) {
+                KernelDispatchItem it; it.scalarArg = brokernel::KernelArg(x); v.push_back(it);
             };
 
-            const double oneMinusPole = 1.0 - sv->pole;
-            double adjPrevL = 0.0, adjPrevR = 0.0;
-            for (int n = N - 1; n >= 0; --n) {
-                dGL += dOutL[n] * sv->yLpL[n];
-                dGR += dOutR[n] * sv->yLpR[n];
-
-                const double dyL = dOutL[n] * sv->gL + adjPrevL;
-                const double dyR = dOutR[n] * sv->gR + adjPrevR;
-                const double prevYL = (n > 0) ? sv->yLpL[n - 1] : 0.0;
-                const double prevYR = (n > 0) ? sv->yLpR[n - 1] : 0.0;
-
-                dPole += dyL * (prevYL - sv->xDelL[n]) + dyR * (prevYR - sv->xDelR[n]);
-                adjPrevL = dyL * sv->pole;
-                adjPrevR = dyR * sv->pole;
-
-                const double dXdL = dyL * oneMinusPole;
-                const double dXdR = dyR * oneMinusPole;
-
-                // Fractional delay pullback: idx = n - tau, xd = (1 - f)*w[i] + f*w[i+1], df/dtau = -1
-                const double idxL = static_cast<double>(n) - sv->tauL;
-                const int iL = static_cast<int>(std::floor(idxL));
-                const double fL = idxL - static_cast<double>(iL);
-                if (iL >= 0 && iL < N) dWave[iL] += dXdL * (1.0 - fL);
-                if (iL + 1 >= 0 && iL + 1 < N) dWave[iL + 1] += dXdL * fL;
-                dTauL += dXdL * (readWave(iL) - readWave(iL + 1));
-
-                const double idxR = static_cast<double>(n) - sv->tauR;
-                const int iR = static_cast<int>(std::floor(idxR));
-                const double fR = idxR - static_cast<double>(iR);
-                if (iR >= 0 && iR < N) dWave[iR] += dXdR * (1.0 - fR);
-                if (iR + 1 >= 0 && iR + 1 < N) dWave[iR + 1] += dXdR * fR;
-                dTauR += dXdR * (readWave(iR) - readWave(iR + 1));
+            // 1. Reverse IIR recurrence on device
+            std::vector<KernelDispatchItem> ibItems;
+            ibItems.reserve(17);
+            pT(ibItems, dS);
+            pT(ibItems, dL);
+            pT(ibItems, dR);
+            pT(ibItems, &sv->xDelL);
+            pT(ibItems, &sv->xDelR);
+            pT(ibItems, &sv->yLpL);
+            pT(ibItems, &sv->yLpR);
+            pT(ibItems, &dXdL);
+            pT(ibItems, &dXdR);
+            pT(ibItems, &scalarGrads);
+            pI(ibItems, static_cast<int32_t>(N));
+            pI(ibItems, hS ? 1 : 0);
+            pI(ibItems, hL ? 1 : 0);
+            pI(ibItems, hR ? 1 : 0);
+            pF(ibItems, static_cast<float>(sv->pole));
+            pF(ibItems, static_cast<float>(sv->gL));
+            pF(ibItems, static_cast<float>(sv->gR));
+            if (!dispatchCompiledKernelOnTensors(*kIirBwd, brokernel::GridShape{2u, 1u, 1u}, ibItems, false, err)) {
+                return false;
             }
 
-            if (tapeSt.slots[sv->waveSlot].requiresGrad) {
-                std::vector<float> dwF(N);
-                for (int n = 0; n < N; ++n) dwF[n] = static_cast<float>(dWave[n]);
-                tapeSt.accumulateGrad(sv->waveSlot,
-                    brotensor::Tensor::from_host_on(sv->dev, dwF.data(), sv->waveRows, sv->waveCols));
+            // 2. Delay pullback + race-free dWave gather on device
+            const bool needWave = tapeSt.slots[sv->waveSlot].requiresGrad;
+            brotensor::Tensor dWaveBuf = brotensor::Tensor::empty_on(
+                dev, sv->waveRows, sv->waveCols, brotensor::Dtype::FP32);
+            brotensor::Tensor* waveSrc = sv->waveCast.data ? &sv->waveCast : tapeSt.slots[sv->waveSlot].value;
+
+            const int32_t cL = static_cast<int32_t>(std::ceil(sv->tauL));
+            const float fracL = static_cast<float>(static_cast<double>(cL) - sv->tauL);
+            const int32_t cR = static_cast<int32_t>(std::ceil(sv->tauR));
+            const float fracR = static_cast<float>(static_cast<double>(cR) - sv->tauR);
+
+            std::vector<KernelDispatchItem> dbItems;
+            dbItems.reserve(11);
+            pT(dbItems, waveSrc);
+            pT(dbItems, &dXdL);
+            pT(dbItems, &dXdR);
+            pT(dbItems, &dWaveBuf);
+            pT(dbItems, &scalarGrads);
+            pI(dbItems, static_cast<int32_t>(N));
+            pI(dbItems, cL);
+            pF(dbItems, fracL);
+            pI(dbItems, cR);
+            pF(dbItems, fracR);
+            pI(dbItems, needWave ? 1 : 0);
+            if (!dispatchCompiledKernelOnTensors(*kDelayBwd, brokernel::GridShape{static_cast<uint32_t>(N), 1u, 1u}, dbItems, false, err)) {
+                return false;
             }
 
-            // Chain rule into (dist, sinTheta) -> (dVec, rUnit) -> (srcPos, lisPos, rightVec)
+            if (needWave) {
+                tapeSt.accumulateGrad(sv->waveSlot, dWaveBuf);
+            }
+
+            // Read back ONLY 20 bytes ([dGL, dGR, dPole, dTauL, dTauR]) for 3-vector geometry chain rule.
+            float sg[5] = {};
+            scalarGrads.copy_to_host_raw(sg, sizeof(sg));
+            const double dGL = static_cast<double>(sg[0]);
+            const double dGR = static_cast<double>(sg[1]);
+            const double dPole = static_cast<double>(sg[2]);
+            const double dTauL = static_cast<double>(sg[3]);
+            const double dTauR = static_cast<double>(sg[4]);
+
             double dDist = 0.0, dSin = 0.0;
-            // gL = gDist * panL, gR = gDist * panR
             const double dGDist = dGL * sv->panL + dGR * sv->panR;
             const double denom = sv->refDist + sv->dist;
             dDist += dGDist * (-sv->refDist / (denom * denom));
-            // panL = sqrt(0.5*(1 - ild*sin)), d(panL)/dsin = -0.25 * ild / panL
             dSin += dGL * sv->gDist * (-0.25 * sv->ildStrength / sv->panL);
             dSin += dGR * sv->gDist * (0.25 * sv->ildStrength / sv->panR);
 
-            // tauL = max(0, tauBase + 0.5*tauItd), tauR = max(0, tauBase - 0.5*tauItd)
             const double dTauLRaw = (sv->tauLRaw > 0.0) ? dTauL : 0.0;
             const double dTauRRaw = (sv->tauRRaw > 0.0) ? dTauR : 0.0;
             dDist += (dTauLRaw + dTauRRaw) * (sv->sr / sv->speedOfSound);
             dSin += 0.5 * (dTauLRaw - dTauRRaw) * (sv->headRadius * sv->sr / sv->speedOfSound);
 
-            // pole = clamp(1 - exp(-airAbsorp * dist), 0, 0.92)
             if (!sv->poleClamped) {
                 dDist += dPole * (sv->airAbsorp * sv->expAir);
             }
 
             const double dSinRaw = sv->sinClamped ? 0.0 : dSin;
-            // sinRaw = dot(uVec, rUnit), uVec = dVec / dist
             std::array<double, 3> dUVec = {
                 dSinRaw * sv->rUnit[0],
                 dSinRaw * sv->rUnit[1],
@@ -342,12 +605,12 @@ Value js_tapeSpatializeAudio(Value self, std::span<const Value> args) {
             if (tapeSt.slots[sv->srcSlot].requiresGrad) {
                 float gs[3] = {static_cast<float>(dDVec[0]), static_cast<float>(dDVec[1]), static_cast<float>(dDVec[2])};
                 tapeSt.accumulateGrad(sv->srcSlot,
-                    brotensor::Tensor::from_host_on(sv->dev, gs, sv->srcRows, sv->srcCols));
+                    brotensor::Tensor::from_host_on(dev, gs, sv->srcRows, sv->srcCols));
             }
             if (tapeSt.slots[sv->lisSlot].requiresGrad) {
                 float gl[3] = {static_cast<float>(-dDVec[0]), static_cast<float>(-dDVec[1]), static_cast<float>(-dDVec[2])};
                 tapeSt.accumulateGrad(sv->lisSlot,
-                    brotensor::Tensor::from_host_on(sv->dev, gl, sv->lisRows, sv->lisCols));
+                    brotensor::Tensor::from_host_on(dev, gl, sv->lisRows, sv->lisCols));
             }
             if (sv->rightSlot >= 0 && tapeSt.slots[sv->rightSlot].requiresGrad) {
                 std::array<double, 3> dRUnit = {
@@ -361,7 +624,7 @@ Value js_tapeSpatializeAudio(Value self, std::span<const Value> args) {
                     gr[k] = static_cast<float>((dRUnit[k] - rDotDr * sv->rUnit[k]) / sv->rNorm);
                 }
                 tapeSt.accumulateGrad(sv->rightSlot,
-                    brotensor::Tensor::from_host_on(sv->dev, gr, sv->rightRows, sv->rightCols));
+                    brotensor::Tensor::from_host_on(dev, gr, sv->rightRows, sv->rightCols));
             }
             return true;
         };
