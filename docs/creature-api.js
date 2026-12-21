@@ -405,8 +405,10 @@ class Creature {
   /**
    * Its body, or null: each bone's body in the world (-1: it rides its
    * parent's), its mass, the upright hand last step and on the mean (N m), and
-   * how far its trunk is turned from where its rig has it (world axis x radians).
-   * @readonly @type {{bodies: Array<number>, mass: number, assist: number, assistMean: number, trunkError: Array<number>}|null}
+   * how far its trunk is turned from where its rig has it (world axis x radians),
+   * and the largest push it asked of the ground at one foot last step (N; its
+   * weight is mass x 9.81).
+   * @readonly @type {{bodies: Array<number>, mass: number, assist: number, assistMean: number, trunkError: Array<number>, pushMost: number}|null}
    */
   body;
 
