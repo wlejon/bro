@@ -437,8 +437,10 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
         const float to = opts_.wave * std::min(1.0f, sp / (0.05f * chainLong_ + 1e-4f));
         waveNow_ += std::clamp(to - waveNow_, -2.0f * opts_.wave * dt, 2.0f * opts_.wave * dt);
     }
+    // (Its tone, as Recover has it: limp while down, coming back as it rises.)
+    const float toned = std::sqrt(tone_), most = jointMost_ * tone_;
     for (const Joint& j : joints_) {
-        float hz = j.hertz;
+        float hz = j.hertz * toned;
         if (hipHeld != 1.0f)
             for (size_t l = 0; l < legTop_.size() && l < rig.feet().size(); ++l)
                 if (j.b == legTop_[l] && !rig.feet()[l].lifted) hz *= std::sqrt(hipHeld);
@@ -475,10 +477,10 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
         if (j.hinge) {
             const Vec3 axis = qrotate(qinverse(rot0_[j.a]), qrotate(tg0_[j.b], kLeft));
             const float ang = 2.0f * std::atan2(vdot(axis, Vec3{d.x, d.y, d.z}), d.w);
-            world.setJointTarget(j.id, wrapPi(ang), hz, 1.0f, jointMost_, true);
+            world.setJointTarget(j.id, wrapPi(ang), hz, 1.0f, most, true);
         } else {
             const float r[4] = {d.x, d.y, d.z, d.w};
-            world.setJointRotation(j.id, r, hz, 1.0f, jointMost_, true);
+            world.setJointRotation(j.id, r, hz, 1.0f, most, true);
         }
     }
 
@@ -529,7 +531,10 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
             const Vec3 aim{fs[l].at.x, centres[fb].y, fs[l].at.z};
             const Vec3 aimV = first ? Vec3{0, 0, 0} : (aim - footWant_[l]) * (1.0f / dt);
             footWant_[l] = aim;
-            if (fallen_ || !fs[l].lifted || hip < 0 || body_[fb] == dynamics::kWorld || body_[hip] == dynamics::kWorld) continue;
+            // (Rising, its legs still folded and light, its feet are drawn out from under it to where its rig stands
+            // them: risen on them as they lay, near its middle, a deer rolled over.)
+            const bool drawn = fs[l].lifted || (phase_ == Phase::Rise && tuck_ > 0.3f);
+            if (fallen_ || !drawn || hip < 0 || body_[fb] == dynamics::kWorld || body_[hip] == dynamics::kWorld) continue;
             float legMass = 0.0f;
             for (int k : below_[top]) legMass += mass_[k];
             Vec3 f = ((aim - centres[fb]) * (w * w) + (aimV - footV_[l]) * (2.0f * w)) * legMass;
@@ -593,7 +598,7 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
     // (Once it is down, its trunk over 1 rad from upright as its rig has it, it is limp: its legs push nothing. Its rig
     // still had its feet down under it, and pushing through them, a fallen fox's legs took 15 kN and threw it 10 m.
     // Taken from its feet's contacts instead, its feet landing pushed a step late and 8 of 8 walking fell.)
-    fallen_ = std::hypot(vdot(errAxis, Vec3{1, 0, 0}), vdot(errAxis, Vec3{0, 0, 1})) > 1.0f;
+    recover(world, rig, errAxis, vel, spin, dt);
     for (size_t l = 0; l < feet.size() && l < foot_.size() && !fallen_; ++l)
         if (!feet[l].lifted && body_[foot_[l]] != dynamics::kWorld) standing.push_back(static_cast<int>(l));
 
@@ -686,9 +691,10 @@ void CreatureBody::drive(CreatureRig& rig, dynamics::World& world, float dt) {
 
     // Each joint carries its load: what hangs below it pulls down; what of the ground's push comes up through it holds it.
     // (Legless, it lies on the ground along it all and that holds it up: carried as if it hung from its root, its chain
-    // levered itself off the ground and was thrown half a metre.)
+    // levered itself off the ground and was thrown half a metre. Down, it lies on the ground as it fell and carries
+    // nothing: carrying its legs as if they hung, a fallen deer rocked on its side and never lay still.)
     for (const Joint& j : joints_) {
-        if (foot_.empty()) break;
+        if (foot_.empty() || fallen_) break;
         const Quat aTurn = qmul(qs[j.a], qinverse(rot0_[j.a]));
         const Vec3 pj = centres[j.a] + qrotate(aTurn, at0_[j.b] - centre0_[j.a]);
         Vec3 tau{0, 0, 0};

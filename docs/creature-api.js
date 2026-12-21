@@ -392,7 +392,16 @@ class Creature {
    * its parent is now, a long neck chased its own joints: a six-legged hexa's
    * head shook at 9 rad/s; at 0.8 a cow's heavy low head threw her; at 0.6
    * the hexa's turns 0.83 rad/s and the cow walks.) Down (its trunk over 1 rad from upright as its
-   * rig has it), it is limp: its legs push nothing. `hand` puts in an upright
+   * rig has it), it is limp: its legs push nothing, its joints carry nothing
+   * and hold a fifth as hard. Then it gets up (Recover; `getUp` 0: it stays
+   * down): still, or down 2.5 s, its legs folded under it, it rolls itself onto
+   * its belly by the shortest way, turned by at most `getUp` of half its weight
+   * times its height (`body.getUp` reports it); its rig is set again where it
+   * lies, its feet drawn out from under it to where its rig stands them, and it
+   * rises on them as its tone comes back, held so till it stands level and
+   * still (or 6 s). Its rig neither goes nor turns from the blow till it is up,
+   * then goes on as it is told. Foxes hit 5-8 N s from the side, standing or
+   * walking 0.4 m/s, all of 8 up again in 2.6-4 s. `hand` puts in an upright
    * hand, at most that much of its weight times its height, as a measure only:
    * the least that holds it up says how far its blocks fall short. The defaults were fitted together on foxes
    * walking with no hand over rough land, turning and on the flat: a 6 kg fox
@@ -443,10 +452,10 @@ class Creature {
    *          ride?: Array<string|number>, motor?: {legStiffness?: number, legDamping?: number, pad?: number,
    *          swingHz?: number, swingMost?: number, follow?: number, stance?: number, runStiffness?: number,
    *          runSwingMost?: number, righting?: number, stanceHip?: number, steadyHead?: number,
-   *          hand?: number, pace?: number, wave?: number, waves?: number, scales?: number}}} opts  defaults: mass 6 kg,
+   *          hand?: number, getUp?: number, pace?: number, wave?: number, waves?: number, scales?: number}}} opts  defaults: mass 6 kg,
    *          stiffness 9.8, hold 240 Hz, stepGain 0.82, friction 1; motor (its blocks' options):
    *          legStiffness 40, legDamping 0.4, pad 2.82, swingHz 57, swingMost 3.26, follow 0.985, stance 0.141,
-   *          runStiffness 8, runSwingMost 5.5, righting 0.54, stanceHip 0.42, steadyHead 0.6, hand 0, pace 0,
+   *          runStiffness 8, runSwingMost 5.5, righting 0.54, stanceHip 0.42, steadyHead 0.6, hand 0, getUp 1, pace 0,
    *          wave 0.5, waves 1.5, scales 3
    * @returns {Creature}
    *
@@ -486,11 +495,15 @@ class Creature {
    * the ground gave them (force N and moment about its centre N m, world).
    * `stumbles`: how many times a swinging foot has struck the ground before
    * half its swing was done (of 8 foxes walking 20 s over rough land, 3).
+   * `falls`, `getUps`: how many times it has gone down and got up;
+   * `recovering`: 0 up, 1 down, 2 rolling onto its belly, 3 rising; `getUp`:
+   * N m it rolled or held itself with last step.
    * `height`: m its weight stands over its feet at rest, the size its gains go by.
    * `pace`: m/s it goes along its heading (over 1 s; with `pace` asked), and
    * `paceAdded`: how much more than it is told its rig is asked.
    * @readonly @type {{bodies: Array<number>, mass: number, assist: number, assistMean: number, trunkError: Array<number>, pushMost: number,
-   *   stumbles: number, height: number, pace: number, paceAdded: number,
+   *   stumbles: number, falls: number, getUps: number, recovering: number, getUp: number,
+   *   height: number, pace: number, paceAdded: number,
    *   legForce: Array<number>, legStretch: Array<number>, righting: number, rightingMean: number, fallen: boolean,
    *   askedForce: Array<number>, askedMoment: Array<number>, groundForce: Array<number>, groundMoment: Array<number>}|null}
    */

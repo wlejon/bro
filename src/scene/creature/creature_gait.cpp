@@ -58,10 +58,11 @@ void CreatureRig::move(float dt) {
         lastDrive_ = Drive::Walk;
     }
     const float most = def_.accel * dt;
-    speed_ += std::clamp(going + paceAdd - speed_, -most, most);
+    const float go = held ? 0.0f : going;
+    speed_ += std::clamp(go + (held ? 0.0f : paceAdd) - speed_, -most, most);
     // (Its gait by what it is told: kept to its pace uphill, a walking fox asked 0.5 broke into its trot and fell.)
-    told_ += std::clamp(going - told_, -most, most);
-    yaw_ = wrapPi(yaw_ + turn * dt);
+    told_ += std::clamp(go - told_, -most, most);
+    if (!held) yaw_ = wrapPi(yaw_ + turn * dt);
     x_ += speed_ * std::sin(yaw_) * dt;
     z_ += speed_ * std::cos(yaw_) * dt;
 }

@@ -78,6 +78,7 @@ Value creatureMakeBody(Value self, std::span<const Value> a) {
             o.wave = std::max(0.0f, static_cast<float>(numberOr(m, "wave", o.wave)));
             o.waves = std::max(0.1f, static_cast<float>(numberOr(m, "waves", o.waves)));
             o.scales = std::max(0.0f, static_cast<float>(numberOr(m, "scales", o.scales)));
+            o.getUp = std::max(0.0f, static_cast<float>(numberOr(m, "getUp", o.getUp)));
         }
     }
     // (Riders: bone names or indices.)
@@ -154,6 +155,10 @@ Value creatureBodyInfo(Value self, std::span<const Value>) {
     ob.set("groundMoment", vec3(c->body->groundMoment()));
     ob.set("pushMost", ev::fromDouble(c->body->pushMost()));
     ob.set("stumbles", ev::fromDouble(c->body->stumbles()));
+    ob.set("falls", ev::fromDouble(c->body->falls()));
+    ob.set("getUps", ev::fromDouble(c->body->getUps()));
+    ob.set("recovering", ev::fromDouble(c->body->recovering()));
+    ob.set("getUp", ev::fromDouble(c->body->getUpNow()));
     ob.set("pace", ev::fromDouble(c->body->pace()));
     ob.set("paceAdded", ev::fromDouble(c->body->paceAdded()));
     ob.set("height", ev::fromDouble(c->body->height()));

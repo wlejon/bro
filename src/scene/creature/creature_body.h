@@ -61,6 +61,9 @@ struct BodyOptions {
     float stanceHip = 0.42f;      // walking, a standing leg's hip held this much as hard as its joints are (its pushes stand it)
     float steadyHead = 0.6f;     // walking, its neck and head held this much of the way in the world as its rig has them
     float hand = 0.0f;            // an upright hand, of its weight times its height at most: a measure only, of how far its blocks fall short
+    // Recover (creature_recover.cpp): down, it lies limp, folds its legs, rolls itself onto its belly turned by at most
+    // this much of half its weight times its height, and rises on its legs (0: it stays down).
+    float getUp = 1.0f;
     float pace = 0.0f;            // its rig asked for its shortfall in pace, summed at this much of it a second (0: none; ~0.5)
     // A creature with no legs goes by its chain (a snake): a wave of side-to-side bends down it, tailward, as quick as
     // its speed asks, and the scales of its belly gripping across it and sliding along it.
@@ -103,6 +106,13 @@ public:
     float pushMost() const { return pushMost_; }
     /// How many times a swinging foot has pressed the ground before the middle of its swing was past (stumbles).
     int stumbles() const { return stumbles_; }
+    /// Recover: how many times it has gone down and got up, and where it is in getting up (0 up, 1 down, 2 rolling
+    /// over, 3 rising).
+    int falls() const { return falls_; }
+    int getUps() const { return getUps_; }
+    int recovering() const { return static_cast<int>(phase_); }
+    /// N m it rolled itself with last step (getting up).
+    float getUpNow() const { return getUpNow_; }
     /// m/s its body goes along its heading (over 1 s), and what more than it is told its rig is asked.
     float pace() const { return paceV_; }
     float paceAdded() const { return paceI_; }
@@ -127,6 +137,10 @@ private:
     /// The bone's turn and place as its body has it now (riders from their parent's), in the rig's terms.
     void bodyBones(dynamics::World& world, std::vector<BoneTurn>& out) const;
     bromath::Vec3 comOf(const std::vector<bromath::Vec3>& centres) const;
+    // Recover (creature_recover.cpp): whether it is down, and getting up, from its trunk's turn off its rig's.
+    void recover(dynamics::World& world, CreatureRig& rig, bromath::Vec3 errAxis, bromath::Vec3 vel, bromath::Vec3 spin,
+                 float dt);
+    void placeUnder(CreatureRig& rig, bromath::Vec3 errAxis);
     void solvePushes(const std::vector<bromath::Vec3>& at, bromath::Vec3 c, bromath::Vec3 F, bromath::Vec3 M,
                      std::vector<bromath::Vec3>& out, const std::vector<bromath::Vec3>* base = nullptr) const;
 
@@ -164,6 +178,12 @@ private:
     bromath::Vec3 askF_{0, 0, 0}, askM_{0, 0, 0}, gotF_{0, 0, 0}, gotM_{0, 0, 0};
     float pushMost_ = 0.0f;
     int stumbles_ = 0;
+    // Recover: where it is, how long it has been there (s), how still it has been (s), how far its legs are folded (0-1),
+    // its joints' tone (of their stiffness), and its counts.
+    enum class Phase { Up = 0, Down = 1, Roll = 2, Rise = 3 };
+    Phase phase_ = Phase::Up;
+    float phaseFor_ = 0.0f, stillFor_ = 0.0f, tuck_ = 0.0f, tone_ = 1.0f, getUpNow_ = 0.0f;
+    int falls_ = 0, getUps_ = 0;
     float paceV_ = 0.0f, paceI_ = 0.0f;   // its pace along its heading (over 1 s), and what more its rig is asked (m/s)
     // Legless, its chain: per bone how far back along it (0 its front, 1 its back), its length (m), its wave's phase
     // (rad) and amplitude now (radians), and the ground's height where it was made.

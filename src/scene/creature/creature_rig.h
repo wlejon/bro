@@ -83,6 +83,7 @@ public:
     // --- What it is told ---
     float going = 0.0f;   // m/s it should go at
     float paceAdd = 0.0f; // m/s more its body asks of it, to keep its pace (CreatureBody); its gait goes by both
+    bool held = false;    // its body is down or getting up (CreatureBody): it neither goes nor turns, whatever it is told
     float turn = 0.0f;    // rad/s it turns at
     float lookYaw = 0.0f, lookPitch = 0.0f;   // radians, its left and up
     float tilt = 0.0f, roll = 0.0f;           // radians on top of the ground's lean

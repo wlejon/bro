@@ -112,6 +112,23 @@ if (!scene) {
     assert(m2.legStretch.every((s) => s < 0.002 && s > -0.03), `motor: no leg stretched, none given far under it (${m2.legStretch.map((s) => (s * 100).toFixed(1)).join('/')} cm)`);
     assert(m2.rightingMean >= 0 && m2.rightingMean < 0.05 * 60 * 9.81 * 0.8, `motor: righting it standing takes little (${m2.rightingMean.toFixed(2)} N m)`);
 
+    // ── Recover: knocked off its feet from the side, it lies, rolls onto its belly and gets up ──
+    {
+        const m = d.boneWorld(chest);
+        w.applyImpulse(d.body.bodies[chest], [120, 0, 0], [m[12], m[13] + 0.05, m[14]]);
+        let wentDown = false;
+        for (let k = 0; k * DT < 12 && !(wentDown && d.body.recovering === 0); k++) {
+            d.move(DT); w.step(DT, 8); d.follow();
+            wentDown ||= d.body.fallen;
+        }
+        const r = d.body;
+        assert(wentDown && r.falls >= 1, `recover: the blow knocks it down (falls ${r.falls})`);
+        assert(r.getUps >= 1 && r.recovering === 0, `recover: it gets up (${r.getUps} get-ups, phase ${r.recovering})`);
+        for (let k = 0; k * DT < 2; k++) { d.move(DT); w.step(DT, 8); d.follow(); }
+        const up = d.boneWorld(chest)[13], tilt = Math.hypot(d.body.trunkError[0], d.body.trunkError[2]);
+        assert(!d.body.fallen && up > dy0 - 0.05 && tilt < 0.1, `recover: and stands (chest ${up.toFixed(2)} of ${dy0.toFixed(2)}, ${(tilt * 57.3).toFixed(0)} degrees off)`);
+    }
+
     // ── no legs (a snake, 1.2 m, 1 kg): it lies still, and asked to go, its bends run down it and its scales drive it on ──
     {
         // (Rooted at its head: each bone's body runs from it toward one child, so a root partway along it leaves the
