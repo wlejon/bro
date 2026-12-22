@@ -205,7 +205,8 @@ void SkiaRenderer::drawSharedPixels(const SharedPixels& px, float sx, float sy, 
 void SkiaRenderer::evictGpuImages(bool all) {
     constexpr uint64_t kEvictAfterFrames = 60;
     if (gpuImages_.empty() && sharedImages_.empty()) return;
-    SkiaGpu::Lock lock = gpu_->lock();
+    std::optional<SkiaGpu::Lock> lock;
+    if (gpu_) lock.emplace(gpu_->lock());
     for (auto it = gpuImages_.begin(); it != gpuImages_.end();) {
         if (all || it->second.lastFrame + kEvictAfterFrames < imageFrame_) it = gpuImages_.erase(it);
         else ++it;

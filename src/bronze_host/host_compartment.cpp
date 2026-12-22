@@ -47,6 +47,7 @@ struct HostCompartmentState {
     std::unordered_set<const dom::Document*> deadDocuments;
     uint64_t nextId = 1;
     std::vector<ev::Realm*> entered;
+    std::unique_ptr<ev::Persistent> deadJobError;
 
     HostCompartmentState() {
         app.id = 0;
@@ -138,6 +139,37 @@ engine::AppPermissions* resolvePermissions() {
     if (c->dying) return &deniedPermissions();
     return c->permissions;
 }
+
+// RAII realm entry for revocation/teardown paths that must enter c->realm even
+// while c->dying == true (keeping permissions monotonically locked to
+// deniedPermissions()), while remaining exception-safe and respecting the
+// fiber no-yield invariant.
+class TeardownRealmGuard {
+public:
+    explicit TeardownRealmGuard(ev::Realm* realm) {
+        if (!realm || !onMainThread()) return;
+        if (ev::currentRealm() == realm) return;
+        ev::enterRealm(realm);
+        compState().entered.push_back(realm);
+        pushed_ = true;
+        if (ev::runningCompartment() != nullptr) {
+            ev::beginNoYield();
+            noYield_ = true;
+        }
+    }
+    ~TeardownRealmGuard() {
+        if (!pushed_) return;
+        if (noYield_) ev::endNoYield();
+        compState().entered.pop_back();
+        ev::exitRealm();
+    }
+    TeardownRealmGuard(const TeardownRealmGuard&) = delete;
+    TeardownRealmGuard& operator=(const TeardownRealmGuard&) = delete;
+
+private:
+    bool pushed_ = false;
+    bool noYield_ = false;
+};
 
 void finishDestroy(std::unique_ptr<Compartment> owned) {
     Compartment* c = owned.get();
@@ -313,7 +345,10 @@ Compartment* createCompartment(engine::Engine& engine, CompartmentSetup setup) {
         if (!c->fiber) LOG_WARN("appview '%s': no fiber; it runs on the page's stack", c->name.c_str());
     }
     st.live.push_back(std::move(owned));
-    if (c->document) st.byDocument[c->document] = c;
+    if (c->document) {
+        st.deadDocuments.erase(c->document);
+        st.byDocument[c->document] = c;
+    }
     st.byRealm[c->realm] = c;
     {
         CompartmentScope scope(c);
@@ -324,17 +359,41 @@ Compartment* createCompartment(engine::Engine& engine, CompartmentSetup setup) {
     return c;
 }
 
-void destroyCompartment(Compartment* c, const std::string& why) {
+void revokeCompartmentAccess(Compartment* c, const std::string& why) {
     if (!c || c->kind == CompartmentKind::App || c->dying) return;
+    c->dying = true;
+    c->queued.clear();
+    if (c->realm && onMainThread()) {
+        TeardownRealmGuard guard(c->realm);
+        bronze::embed::revokeHeldAccessInRealm(
+            c->realm, (c->name.empty() ? std::string("the app") : c->name) + " was stopped: " + why);
+    }
+    // Cascade immediate revocation to any live child compartments (e.g., an
+    // iframe hosted inside a stopped appview) so they cannot continue holding
+    // capabilities or permissions until the next frame seam.
+    std::vector<Compartment*> children;
+    for (auto& other : compState().live) {
+        if (other->parent == c && !other->dying) children.push_back(other.get());
+    }
+    for (Compartment* child : children) revokeCompartmentAccess(child, why);
+}
+
+void destroyCompartment(Compartment* c, const std::string& why) {
+    if (!c || c->kind == CompartmentKind::App || c->tornDown) return;
     auto& st = compState();
-    auto it = std::find_if(st.live.begin(), st.live.end(), [c](const auto& p) { return p.get() == c; });
-    if (it == st.live.end()) return;
-    {
-        // Inside the realm, as its own code would: each closes a resource the
-        // compartment's code opened and reports it there.
-        CompartmentScope scope(c);
-        bronze::embed::revokeHeldAccessInRealm(c->realm, (c->name.empty() ? std::string("the app") : c->name) +
-                                                             " was stopped: " + why);
+    auto findLive = [&st, c]() {
+        return std::find_if(st.live.begin(), st.live.end(), [c](const auto& p) { return p.get() == c; });
+    };
+    if (findLive() == st.live.end()) return;
+    c->dying = true;
+    c->tornDown = true;
+    c->queued.clear();
+    if (c->realm && onMainThread()) {
+        // Enter c->realm directly while keeping c->dying == true so permissions
+        // stay monotonically locked to deniedPermissions() throughout teardown.
+        TeardownRealmGuard guard(c->realm);
+        bronze::embed::revokeHeldAccessInRealm(
+            c->realm, (c->name.empty() ? std::string("the app") : c->name) + " was stopped: " + why);
         for (auto h = c->teardownHooks.rbegin(); h != c->teardownHooks.rend(); ++h)
             if (*h) (*h)();
         c->teardownHooks.clear();
@@ -343,7 +402,6 @@ void destroyCompartment(Compartment* c, const std::string& why) {
             settleAotHarvestsForDir(c->aotDir);
         }
     }
-    c->dying = true;
     // The host's tables keyed by compartment.
     dropBrokitPumpsForCompartment(c->id);
     clearDynamicFunctionsForCompartment(c->id);
@@ -365,7 +423,10 @@ void destroyCompartment(Compartment* c, const std::string& why) {
     // Its children (a frame inside an appview) go with it.
     std::vector<Compartment*> children;
     for (auto& other : st.live)
-        if (other->parent == c && !other->dying) children.push_back(other.get());
+        if (other->parent == c && !other->tornDown) children.push_back(other.get());
+    // Re-locate `c` after teardown hooks/callbacks, which may have mutated st.live.
+    auto it = findLive();
+    if (it == st.live.end()) return;
     std::unique_ptr<Compartment> owned = std::move(*it);
     st.live.erase(it);
     for (Compartment* child : children) {
@@ -655,33 +716,64 @@ void PerCompartment::drop(uint64_t compartmentId) {
 
 namespace {
 
-thread_local std::vector<bool> s_jobEntered;
+struct JobEntryState {
+    bool pushed = false;
+    bool noYield = false;
+};
+thread_local std::vector<JobEntryState> s_jobEntered;
 
 uint64_t captureJobContext() {
     if (!onMainThread()) return 0;
     return currentCompartmentId() + 1;
 }
 
+Value deadJobErrorSentinel() {
+    auto& st = compState();
+    if (!st.deadJobError) {
+        // Construct the sentinel in the host app realm so it always belongs to
+        // a live realm even when aborted from a dying child compartment.
+        CompartmentScope appScope(&st.app);
+        ev::CallResult err = ev::catchThrow([]() -> Value {
+            return ev::throwTypeError("compartment stopped");
+        });
+        st.deadJobError = std::make_unique<ev::Persistent>(err.value);
+    }
+    return st.deadJobError->get();
+}
+
 void enterJobContext(uint64_t context) {
-    bool pushed = false;
+    JobEntryState st;
     if (context != 0 && onMainThread()) {
         Compartment* c = compartmentById(context - 1);
-        // A compartment gone since has no realm to enter: the job runs where
-        // it is, and bronze refuses its dead realm's functions.
-        if (c && !c->dying && c->realm && ev::currentRealm() != c->realm) {
+        // Fail closed when the subscribing compartment has stopped or died:
+        // native host functions (and .bind() wrappers over them) have
+        // realmSlot == 0 and would otherwise execute in the caller's (e.g.
+        // host app's) realm with host permissions! Throwing the unforgeable
+        // sentinel before pushing to s_jobEntered aborts contextCall cleanly
+        // before bronze_dynamic_call without turning a stopped appview's
+        // cancelled microtasks into fatal host unhandledrejection events.
+        if (!c || c->dying || !c->realm) {
+            ev::throwValue(deadJobErrorSentinel());
+        }
+        if (ev::currentRealm() != c->realm) {
             ev::enterRealm(c->realm);
             compState().entered.push_back(c->realm);
-            pushed = true;
+            st.pushed = true;
+            if (ev::runningCompartment() != nullptr) {
+                ev::beginNoYield();
+                st.noYield = true;
+            }
         }
     }
-    s_jobEntered.push_back(pushed);
+    s_jobEntered.push_back(st);
 }
 
 void leaveJobContext(uint64_t) {
     if (s_jobEntered.empty()) return;
-    const bool pushed = s_jobEntered.back();
+    const JobEntryState st = s_jobEntered.back();
     s_jobEntered.pop_back();
-    if (pushed) {
+    if (st.pushed) {
+        if (st.noYield) ev::endNoYield();
         compState().entered.pop_back();
         ev::exitRealm();
     }
@@ -691,6 +783,12 @@ void leaveJobContext(uint64_t) {
 
 void installJobCompartmentHooks() {
     ev::setJobContextHooks(&captureJobContext, &enterJobContext, &leaveJobContext);
+}
+
+bool isDeadCompartmentJobError(Value v) {
+    if (!onMainThread()) return false;
+    auto* st = hostContext().slotIfPresent<HostCompartmentState>(HostSlot::Compartments);
+    return st && st->deadJobError && ev::toBits(v) == ev::toBits(st->deadJobError->get());
 }
 
 bool onPageRealmThread() { return onMainThread(); }

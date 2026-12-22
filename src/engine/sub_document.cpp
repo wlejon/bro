@@ -322,7 +322,7 @@ static void replayBufferWithInlineCanvas(render::SkiaRenderer* renderer,
             auto* scene = static_cast<canvas::CanvasScene*>(scenePtr);
             if (!scene || w <= 0 || h <= 0) return;
             // The canvas's own surface is drawn and snapshotted directly.
-            render::SkiaGpu::Lock lock = renderer->skiaGpu()->lock();
+            render::SkiaGpu::Lock lock = renderer->skiaGpu() ? renderer->skiaGpu()->lock() : render::SkiaGpu::Lock{};
             scene->flushStaged();
             auto img = scene->displayImage();
             if (!img) return;
@@ -385,7 +385,7 @@ std::vector<uint8_t> captureSubDoc(SubDocRef d, render::SkiaRenderer* skia,
     std::vector<uint8_t> pixels(static_cast<size_t>(w) * h * 4);
     SkImageInfo info = SkImageInfo::Make(w, h, kRGBA_8888_SkColorType, kPremul_SkAlphaType);
     {
-        render::SkiaGpu::Lock lock = skia->skiaGpu()->lock();
+        render::SkiaGpu::Lock lock = skia->skiaGpu() ? skia->skiaGpu()->lock() : render::SkiaGpu::Lock{};
         if (!surf.surface->readPixels(info, pixels.data(), w * 4, 0, 0)) pixels.clear();
     }
     skia->releaseLayerSurface(surf);

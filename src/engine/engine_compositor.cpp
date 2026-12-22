@@ -379,7 +379,7 @@ void Engine::Impl::replayAppLayers(render::SkiaRenderer* renderer,
         renderer->switchSurface(origSurface);
         const SkImageInfo info = SkImageInfo::MakeN32Premul(surfW, surfH);
         std::vector<uint32_t> a(static_cast<size_t>(surfW) * surfH), b(a.size());
-        render::SkiaGpu::Lock lock = renderer->skiaGpu()->lock();
+        render::SkiaGpu::Lock lock = renderer->skiaGpu() ? renderer->skiaGpu()->lock() : render::SkiaGpu::Lock{};
         for (size_t k = 0; k < whole.size() && k <= static_cast<size_t>(htmlLayerIdx); ++k) {
             if (!whole[k].surface || !pool[k].surface) continue;
             if (!pool[k].surface->readPixels(info, a.data(), surfW * 4, 0, 0) ||
@@ -564,7 +564,7 @@ void Engine::Impl::replaySystemPanelLayers(render::SkiaRenderer* renderer,
             auto* scene = static_cast<canvas::CanvasScene*>(scenePtr);
             if (!scene || w <= 0 || h <= 0) return;
             // The canvas's own surface is drawn and snapshotted directly.
-            render::SkiaGpu::Lock lock = renderer->skiaGpu()->lock();
+            render::SkiaGpu::Lock lock = renderer->skiaGpu() ? renderer->skiaGpu()->lock() : render::SkiaGpu::Lock{};
             scene->flushStaged();
             auto img = scene->displayImage();
             if (!img) return;

@@ -29,6 +29,7 @@
 // thread, as bronze's runtime is, and so is the state behind it.
 
 #include "bronze_host/host_rejection_events.h"
+#include "bronze_host/host_compartment.h"
 #include "bronze_host/host_headless.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_script_log.h"
@@ -64,6 +65,7 @@ thread_local RejectionState* t_state = nullptr;
 void rejectionHook(ev::PromiseRejectionOperation op, Value promise, Value reason) {
     RejectionState* st = t_state;
     if (!st) return;
+    if (isDeadCompartmentJobError(reason)) return;
     if (op == ev::PromiseRejectionOperation::Handled) {
         for (RejectionItem& item : st->queue) {
             if (item.unhandled && !item.handledSince &&

@@ -381,8 +381,11 @@ void decorateAppViewProto(ObjectBuilder& b) {
         return ev::undefined();
     });
     b.def("stop", 0, [](Value self, std::span<const Value>) -> Value {
-        if (dom::Element* el = hostElementOf(self))
+        if (dom::Element* el = hostElementOf(self)) {
+            if (Compartment* c = viewCompartment(el))
+                revokeCompartmentAccess(c, "stopped by its host page");
             if (engine::Engine* eng = hostEngine()) eng->iframes().stop(el);
+        }
         return ev::undefined();
     });
     b.accessor("running",

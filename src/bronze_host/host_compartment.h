@@ -95,9 +95,10 @@ struct Compartment {
     // An appview's identity as bro.app shows it (its id, manifest, folders);
     // null shares the process's (engine::currentApp()).
     std::shared_ptr<const engine::AppRuntimeInfo> app;
-    // Torn down: its realm is destroyed at the next frame seam (never while
-    // its own code is on the stack), and nothing enters it meanwhile.
+    // Torn down / revoked: once dying, nothing enters it and its permissions
+    // are locked to deniedPermissions(); tornDown records full destroyCompartment.
     bool dying = false;
+    bool tornDown = false;
     // Run at teardown, last registered first, inside the realm: what the
     // compartment's own natives created and must release (step 5's ledger
     // extends this).
@@ -175,6 +176,12 @@ const engine::AppRuntimeInfo& compartmentApp();
 /// (the document's own `document`, `window`, timers, the `bro` root from its
 /// grants, ...), registered for `setup.document`.
 Compartment* createCompartment(engine::Engine& engine, CompartmentSetup setup);
+
+/// Immediately revoke `c`'s JS permissions, membrane access, and queued entries
+/// without destroying its realm yet (used by `av.stop()` so a stopped appview
+/// loses all capabilities synchronously while DOM/canvas teardown waits safely
+/// for the raster-idle frame seam).
+void revokeCompartmentAccess(Compartment* c, const std::string& why = "it was stopped");
 
 /// Tear `c` down: what it holds open is revoked (with the refusal naming it),
 /// its teardown hooks run, and its realm goes. Never the app's.
@@ -291,6 +298,10 @@ std::string compartmentLogPrefix();
 
 /// Promise jobs run in the compartment that subscribed them.
 void installJobCompartmentHooks();
+
+/// True iff `v` is the unforgeable error sentinel thrown when a queued promise
+/// reaction belonging to a stopped/dead compartment is aborted by enterJobContext.
+bool isDeadCompartmentJobError(Value v);
 
 /// Make the app's compartment: the current (default) realm and the engine's
 /// document. installWebHostGlobals calls it before anything else.

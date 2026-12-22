@@ -366,6 +366,9 @@ run_bro() {
     run_step "bro/bro.verify sandbox EACCES gate" \
         "$hl_bin" --no-gpu "$BRO_DIR/tests/test_app" \
         "$BRO_DIR/tests/verify/test_verify_formal_apis.js" -- "$CURRENT_TMPDIR" --sandbox-check
+    run_step "bro/HostCompartment real isolation & teardown" \
+        "$hl_bin" --no-gpu --grant files --grant spawn "$BRO_DIR/tests/test_app" \
+        "$BRO_DIR/tests/verify/test_compartment_conformance.js"
     rm -rf "$CURRENT_TMPDIR"
     CURRENT_TMPDIR=""
 }

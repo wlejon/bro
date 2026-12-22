@@ -44,6 +44,8 @@ Value makeWindowProxy(uint64_t viewerId, uint64_t targetId) {
     ObjectBuilder b;
     b.def("postMessage", 2, [viewerId, targetId](Value, std::span<const Value> a) -> Value {
         if (a.empty()) return ev::throwTypeError("Window.postMessage: 1 argument required, but only 0 present");
+        Compartment* viewer = compartmentById(viewerId);
+        if (!viewer || viewer->dying) return ev::undefined();
         ev::Persistent message(a[0]);
         PostMessageTarget target;
         parsePostMessageArgs(a, "Window.postMessage", false, target);
@@ -151,8 +153,8 @@ std::string stoppedText(const Compartment* c) {
 Value callCapability(const std::shared_ptr<CapEntry>& e, std::span<const Value> argsIn) {
     Compartment* owner = compartmentById(e->owner);
     Compartment* caller = compartmentById(e->to);
-    if (!owner || owner->dying || ev::isUndefined(e->fn.get())) return ev::throwTypeError(stoppedText(owner));
-    if (!caller) caller = currentCompartment();
+    if (!owner || owner->dying || !caller || caller->dying || ev::isUndefined(e->fn.get()))
+        return ev::throwTypeError(stoppedText((!caller || caller->dying) ? caller : owner));
 
     std::vector<Crossing> args(argsIn.size());
     {
@@ -173,6 +175,8 @@ Value callCapability(const std::shared_ptr<CapEntry>& e, std::span<const Value> 
     bool thrown = false;
     bool async = false;
     bool done = false;
+    const uint64_t ownerId = owner->id;
+    const uint64_t callerId = caller->id;
     // Said before the call: a stopped owner may be gone after it.
     const std::string stopped = stoppedText(owner);
     // A sync entry of the owner's: on its fiber when it is an app with one,
@@ -222,7 +226,7 @@ Value callCapability(const std::shared_ptr<CapEntry>& e, std::span<const Value> 
                     if (!to) return ev::undefined();
                     CompartmentScope s(to);
                     if (!s.entered()) return ev::undefined();
-                    if (!from) {
+                    if (!from || from->dying) {
                         ev::Persistent err(ev::catchThrow([]() -> Value {
                             return ev::throwError("the appview compartment stopped before answering");
                         }).value);
@@ -250,7 +254,14 @@ Value callCapability(const std::shared_ptr<CapEntry>& e, std::span<const Value> 
     // Not entered, or stopped before it answered.
     if (!entered || !done) return ev::throwTypeError(stopped);
     if (async) return pending.get();
-    ev::CallResult back = ev::catchThrow([&]() -> Value { return crossIn(result, owner, caller); });
+    // Re-validate both endpoints after the nested call: either may have been
+    // stopped or destroyed re-entrantly during runEntry().
+    Compartment* liveOwner = compartmentById(ownerId);
+    Compartment* liveCaller = compartmentById(callerId);
+    if (!liveOwner || liveOwner->dying || !liveCaller || liveCaller->dying) {
+        return ev::throwTypeError(stopped);
+    }
+    ev::CallResult back = ev::catchThrow([&]() -> Value { return crossIn(result, liveOwner, liveCaller); });
     if (thrown || back.thrown) return ev::throwValue(back.value);
     return back.value;
 }
@@ -315,7 +326,7 @@ void clearWindowProxies(uint64_t compartmentId) {
 }
 
 Value makeCapability(Compartment* owner, Value fnIn, Compartment* to) {
-    if (!owner || !to) return ev::undefined();
+    if (!owner || owner->dying || !to || to->dying) return ev::undefined();
     ev::Persistent fn(fnIn);
     auto& caps = capsVec();
     for (auto& e : caps)
@@ -342,12 +353,15 @@ Value makeCapability(Compartment* owner, Value fnIn, Compartment* to) {
 }
 
 Value cloneAcross(Value v, Compartment* from, Compartment* to) {
+    if (!from || from->dying || !to || to->dying) return ev::undefined();
     Crossing c;
     {
         CompartmentScope scope(from);
+        if (!scope.entered()) return ev::undefined();
         crossOut(v, c);
     }
     CompartmentScope scope(to);
+    if (!scope.entered()) return ev::undefined();
     return crossIn(c, from, to);
 }
 
