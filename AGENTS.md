@@ -29,7 +29,7 @@ Modular capability build: core subsystems (HTML/CSS/JS, 3D scene graph, Box3D dy
 
 ## Formal Verification Gates (Agent Inner Loop)
 
-Run `scripts/verify-formal.sh` (~20 s warm across all 5 repos; <0.5 s for `bro`/`htmlayout`/`broaudio`, enforces `BRASS_VERIFY_SAT_PROOFS=1`) whenever modifying core runtime state machines, security boundaries, Vulkan frame graphs, incremental layout, lock-free audio, or compiler siblings:
+Run `scripts/verify-formal.sh` (~20 s warm across all 6 repos; <0.5 s for `bro`/`htmlayout`/`broaudio`, enforces `BRASS_VERIFY_SAT_PROOFS=1`) whenever modifying core runtime state machines, security boundaries, Vulkan frame graphs, incremental layout, lock-free audio, or compiler siblings:
 
 | If you touched... | Run immediately |
 |---|---|
@@ -39,7 +39,7 @@ Run `scripts/verify-formal.sh` (~20 s warm across all 5 repos; <0.5 s for `bro`/
 | `src/bronze_host/host_solve*`, `src/bronze_host/host_verify_formal*` (`bro.solve`, `bro.verify.formal` host bindings) | `cmake --build build-release --target bro-headless -j4 && scripts/verify-formal.sh --build --repo bronze` |
 | `../htmlayout/` (incremental layout, dirty propagation, table/flex/grid/block caching) | `scripts/verify-formal.sh --build --repo htmlayout` |
 | `../broaudio/` (QSBR RCU, lock-free SPSC `RingBuffer`, RT audio protocols) | `scripts/verify-formal.sh --build --repo broaudio` |
-| Cross-repo or pre-commit sanity across `brass` + `bronze` + `bro` + `htmlayout` + `broaudio` | `scripts/verify-formal.sh` (`--build` to rebuild targets first) |
+| Cross-repo or pre-commit sanity across `brass` + `bronze` + `bro` + `brokernel` + `htmlayout` + `broaudio` | `scripts/verify-formal.sh` (`--build` to rebuild targets, `--changed` / `--base <ref>` to auto-select affected gates from `git diff`, `--json` for machine-readable output) |
 
 ## Multi-Repo & Dependency Workflow
 - Every ecosystem repo is listed in [docs/ecosystem.md](docs/ecosystem.md) and machine-readable [scripts/repos.txt](scripts/repos.txt), checked out beside `bro` at `../<name>`.

@@ -18,6 +18,10 @@ BROAUDIO_DIR="$ECOSYSTEM_DIR/broaudio"
 
 REPO="all"
 FORCE_BUILD=0
+CHANGED_MODE=0
+BASE_REF=""
+JSON_OUT=0
+DRY_RUN=0
 JOBS="${BRO_COMPILE_JOBS:-4}"
 BRASS_BUILD=""
 BRONZE_BUILD=""
@@ -27,6 +31,9 @@ HTMLAYOUT_BUILD=""
 BROAUDIO_BUILD=""
 CURRENT_TMP=""
 CURRENT_TMPDIR=""
+
+# shellcheck source=scripts/verify_formal_changed.sh
+source "$SCRIPT_DIR/verify_formal_changed.sh"
 
 cleanup_tmp() {
     if [[ -n "$CURRENT_TMP" && -f "$CURRENT_TMP" ]]; then
@@ -52,6 +59,10 @@ Always enforces BRASS_VERIFY_SAT_PROOFS=1.
 
 Options:
   --repo <brass|bronze|bro|brokernel|htmlayout|broaudio|all>  Select repo(s) to verify (default: all)
+  --changed                                         Auto-select affected gates from git diff across repos
+  --base <ref>                                      Include committed diff since <ref>...HEAD (implies --changed)
+  --dry-run                                         Print selected gates without running them
+  --json                                            Emit machine-readable JSON report to stdout (logs to stderr)
   --build                                           Rebuild formal test targets before running
   --jobs <N>                                        Build parallelism (default: $BRO_COMPILE_JOBS or 4)
   --brass-build <dir>                               Override brass build directory
@@ -77,6 +88,10 @@ require_arg() {
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --repo)            require_arg "$1" "$#"; REPO="$2"; shift 2 ;;
+        --changed)         CHANGED_MODE=1; shift ;;
+        --base)            require_arg "$1" "$#"; BASE_REF="$2"; CHANGED_MODE=1; shift 2 ;;
+        --dry-run)         DRY_RUN=1; shift ;;
+        --json)            JSON_OUT=1; shift ;;
         --build)           FORCE_BUILD=1; shift ;;
         --jobs)            require_arg "$1" "$#"; JOBS="$2"; shift 2 ;;
         --brass-build)     require_arg "$1" "$#"; BRASS_BUILD="$2"; shift 2 ;;
@@ -146,27 +161,37 @@ now_ms() {
 
 run_step() {
     local label="$1"; shift
-    local t0 t1 dt
+    local t0 t1 dt err_excerpt
     t0="$(now_ms)"
     CURRENT_TMP="$(mktemp)"
     if "$@" >"$CURRENT_TMP" 2>&1; then
         t1="$(now_ms)"
         dt=$((t1 - t0))
-        printf "  [PASS] %-50s (%d ms)\n" "$label" "$dt"
+        log_info "$(printf "  [PASS] %-50s (%d ms)" "$label" "$dt")"
         TOTAL_PASSED=$((TOTAL_PASSED + 1))
+        RESULT_NAMES+=("$label")
+        RESULT_STATUSES+=("pass")
+        RESULT_DURATIONS+=("$dt")
+        RESULT_ERRORS+=("")
     else
         t1="$(now_ms)"
         dt=$((t1 - t0))
-        printf "  [FAIL] %-50s (%d ms)\n" "$label" "$dt"
+        log_info "$(printf "  [FAIL] %-50s (%d ms)" "$label" "$dt")"
         sed 's/^/         /' "$CURRENT_TMP" >&2
+        err_excerpt="$(head -c 4000 "$CURRENT_TMP" || true)"
         TOTAL_FAILED=$((TOTAL_FAILED + 1))
         FAILED_NAMES+=("$label")
+        RESULT_NAMES+=("$label")
+        RESULT_STATUSES+=("fail")
+        RESULT_DURATIONS+=("$dt")
+        RESULT_ERRORS+=("$err_excerpt")
     fi
     rm -f "$CURRENT_TMP"
     CURRENT_TMP=""
 }
 
 ensure_targets() {
+    local label="$1"; shift
     local build_dir="$1"; shift
     local hint="$1"; shift
     local need_build="$FORCE_BUILD"
@@ -181,16 +206,48 @@ ensure_targets() {
         fi
     done
     if [[ "$need_build" -eq 1 ]]; then
+        local t0 t1 dt err_excerpt
+        t0="$(now_ms)"
         if [[ ! -f "$build_dir/CMakeCache.txt" ]]; then
-            echo "verify-formal.sh: CMake build directory not configured: $build_dir" >&2
-            if [[ -n "$hint" ]]; then echo "  hint: $hint" >&2; fi
+            local msg="verify-formal.sh: CMake build directory not configured: $build_dir"
+            if [[ -n "$hint" ]]; then msg+=$'\n'"  hint: $hint"; fi
+            printf "%s\n" "$msg" >&2
+            TOTAL_FAILED=$((TOTAL_FAILED + 1))
+            FAILED_NAMES+=("$label")
+            RESULT_NAMES+=("$label")
+            RESULT_STATUSES+=("fail")
+            RESULT_DURATIONS+=(0)
+            RESULT_ERRORS+=("$msg")
             return 1
         fi
-        if ! cmake --build "$build_dir" --target "${targets[@]}" -j "$JOBS"; then
+        CURRENT_TMP="$(mktemp)"
+        if cmake --build "$build_dir" --target "${targets[@]}" -j "$JOBS" >"$CURRENT_TMP" 2>&1; then
+            if [[ "$JSON_OUT" -eq 1 ]]; then
+                cat "$CURRENT_TMP" >&2
+            else
+                cat "$CURRENT_TMP"
+            fi
+            rm -f "$CURRENT_TMP"
+            CURRENT_TMP=""
+            return 0
+        else
+            t1="$(now_ms)"
+            dt=$((t1 - t0))
+            cat "$CURRENT_TMP" >&2
             if [[ -n "$hint" ]]; then echo "  hint: $hint" >&2; fi
+            err_excerpt="$(head -c 4000 "$CURRENT_TMP" || true)"
+            rm -f "$CURRENT_TMP"
+            CURRENT_TMP=""
+            TOTAL_FAILED=$((TOTAL_FAILED + 1))
+            FAILED_NAMES+=("$label")
+            RESULT_NAMES+=("$label")
+            RESULT_STATUSES+=("fail")
+            RESULT_DURATIONS+=("$dt")
+            RESULT_ERRORS+=("$err_excerpt")
             return 1
         fi
     fi
+    return 0
 }
 
 verify_brass_proof_bundle() {
@@ -237,7 +294,7 @@ verify_brass_proof_bundle() {
 }
 
 run_brass() {
-    echo "=== brass formal gates ($BRASS_BUILD) ==="
+    log_info "=== brass formal gates ($BRASS_BUILD) ==="
     local tests=(
         test_formal_proof_core
         test_formal_vc_and_raw_bv
@@ -261,9 +318,9 @@ run_brass() {
     for t in "${tests[@]}"; do
         specs+=("$t:$BRASS_BUILD/tests/$t")
     done
-    ensure_targets "$BRASS_BUILD" \
+    ensure_targets "brass/build" "$BRASS_BUILD" \
         "configure brass with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
-        "${specs[@]}"
+        "${specs[@]}" || return 0
 
     for t in "${tests[@]}"; do
         run_step "brass/$t" "$BRASS_BUILD/tests/$t"
@@ -340,18 +397,18 @@ EOF
 }
 
 run_bronze() {
-    echo "=== bronze formal gates ($BRONZE_BUILD) ==="
+    log_info "=== bronze formal gates ($BRONZE_BUILD) ==="
     local chk_bin="$BRONZE_BUILD/src/check/bronze_check_tests"
     local tv_bin="$BRONZE_BUILD/src/codegen-brass/bronze_il_mir_tv_tests"
     local cli_bin="$BRONZE_BUILD/src/cli/bronze"
-    ensure_targets "$BRONZE_BUILD" \
+    ensure_targets "bronze/build" "$BRONZE_BUILD" \
         "configure bronze with: cmake --preset dev -DBRONZE_BUILD_TESTS=ON" \
         "bronze_check_tests:$chk_bin" \
         "bronze_il_mir_tv_tests:$tv_bin" \
-        "bronze:$cli_bin"
-    ensure_targets "$BRASS_BUILD" \
+        "bronze:$cli_bin" || return 0
+    ensure_targets "brass/build (for bronze)" "$BRASS_BUILD" \
         "configure brass with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
-        "brass-lrat-check:$BRASS_BUILD/tools/brass-lrat-check"
+        "brass-lrat-check:$BRASS_BUILD/tools/brass-lrat-check" || return 0
     run_step "bronze/bronze_check_tests" "$chk_bin"
     run_step "bronze/bronze_il_mir_tv_tests" "$tv_bin"
 
@@ -363,15 +420,15 @@ run_bronze() {
 }
 
 run_bro() {
-    echo "=== bro formal gates ($BRO_BUILD) ==="
+    log_info "=== bro formal gates ($BRO_BUILD) ==="
     local sm_bin="$BRO_BUILD/bro_state_model_test"
     local tc_bin="$BRO_BUILD/bro_tilecache_test"
     local hl_bin="$BRO_BUILD/bro-headless"
-    ensure_targets "$BRO_BUILD" \
+    ensure_targets "bro/build" "$BRO_BUILD" \
         "configure bro with: cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release" \
         "bro_state_model_test:$sm_bin" \
         "bro_tilecache_test:$tc_bin" \
-        "bro-headless:$hl_bin"
+        "bro-headless:$hl_bin" || return 0
     # Its live Vulkan checks run with the validation layer where there is one.
     source "$BRO_DIR/tests/vk_layer_path.sh"
     run_step "bro/bro_state_model_test" "$sm_bin"
@@ -389,6 +446,8 @@ run_bro() {
     run_step "bro/HostCompartment real isolation & teardown" \
         "$hl_bin" --no-gpu --grant files --grant spawn "$BRO_DIR/tests/test_app" \
         "$BRO_DIR/tests/verify/test_compartment_conformance.js"
+    run_step "bro/verify-formal --changed & --json self-test" \
+        bash "$BRO_DIR/tests/verify/test_verify_formal_changed.sh"
     rm -rf "$CURRENT_TMPDIR"
     CURRENT_TMPDIR=""
 }
@@ -489,19 +548,19 @@ verify_bro_production_scene_shaders() {
 }
 
 run_brokernel() {
-    echo "=== brokernel formal gates ($BROKERNEL_BUILD) ==="
+    log_info "=== brokernel formal gates ($BROKERNEL_BUILD) ==="
     local spv_bin="$BROKERNEL_BUILD/tests/test_formal_spirv_proof_bundle"
     local chk_bin="$BROKERNEL_BUILD/brokernel-check"
-    ensure_targets "$BROKERNEL_BUILD" \
+    ensure_targets "brokernel/build" "$BROKERNEL_BUILD" \
         "configure brokernel with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
         "test_formal_spirv_proof_bundle:$spv_bin" \
-        "brokernel-check:$chk_bin"
-    ensure_targets "$BRASS_BUILD" \
+        "brokernel-check:$chk_bin" || return 0
+    ensure_targets "brass/build (for brokernel)" "$BRASS_BUILD" \
         "configure brass with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
-        "brass-lrat-check:$BRASS_BUILD/tools/brass-lrat-check"
-    ensure_targets "$BRO_BUILD" \
+        "brass-lrat-check:$BRASS_BUILD/tools/brass-lrat-check" || return 0
+    ensure_targets "bro/build (for brokernel)" "$BRO_BUILD" \
         "configure bro with: cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release" \
-        "bro-headless:$BRO_BUILD/bro-headless"
+        "bro-headless:$BRO_BUILD/bro-headless" || return 0
 
     run_step "brokernel/test_formal_spirv_proof_bundle" "$spv_bin"
 
@@ -517,41 +576,78 @@ run_brokernel() {
 }
 
 run_htmlayout() {
-    echo "=== htmlayout formal gates ($HTMLAYOUT_BUILD) ==="
+    log_info "=== htmlayout formal gates ($HTMLAYOUT_BUILD) ==="
     local ora_bin="$HTMLAYOUT_BUILD/tests/htmlayout_incremental_oracle_test"
-    ensure_targets "$HTMLAYOUT_BUILD" \
+    ensure_targets "htmlayout/build" "$HTMLAYOUT_BUILD" \
         "configure htmlayout with: cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release" \
-        "htmlayout_incremental_oracle_test:$ora_bin"
+        "htmlayout_incremental_oracle_test:$ora_bin" || return 0
     run_step "htmlayout/htmlayout_incremental_oracle_test" "$ora_bin"
 }
 
 run_broaudio() {
-    echo "=== broaudio formal gates ($BROAUDIO_BUILD) ==="
+    log_info "=== broaudio formal gates ($BROAUDIO_BUILD) ==="
     local rt_bin="$BROAUDIO_BUILD/tests/test_rt_protocol_formal"
     local synth_bin="$BROAUDIO_BUILD/tests/test_synth_verify"
     local dsp_bin="$BROAUDIO_BUILD/tests/test_verified_dsp_kernel"
-    ensure_targets "$BROAUDIO_BUILD" \
+    ensure_targets "broaudio/build" "$BROAUDIO_BUILD" \
         "configure broaudio with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
         "test_rt_protocol_formal:$rt_bin" \
         "test_synth_verify:$synth_bin" \
-        "test_verified_dsp_kernel:$dsp_bin"
+        "test_verified_dsp_kernel:$dsp_bin" || return 0
     run_step "broaudio/test_rt_protocol_formal" "$rt_bin"
     run_step "broaudio/test_synth_verify" "$synth_bin"
     run_step "broaudio/test_verified_dsp_kernel" "$dsp_bin"
 }
 
-START_MS="$(now_ms)"
-if [[ "$REPO" == "brass"     || "$REPO" == "all" ]]; then run_brass; fi
-if [[ "$REPO" == "bronze"    || "$REPO" == "all" ]]; then run_bronze; fi
-if [[ "$REPO" == "bro"       || "$REPO" == "all" ]]; then run_bro; fi
-if [[ "$REPO" == "brokernel" || "$REPO" == "all" ]]; then run_brokernel; fi
-if [[ "$REPO" == "htmlayout" || "$REPO" == "all" ]]; then run_htmlayout; fi
-if [[ "$REPO" == "broaudio"  || "$REPO" == "all" ]]; then run_broaudio; fi
-END_MS="$(now_ms)"
+if [[ "$CHANGED_MODE" -eq 1 ]]; then
+    if ! select_changed_gates "$REPO" "$BASE_REF"; then
+        exit 2
+    fi
+else
+    if [[ "$REPO" == "brass"     || "$REPO" == "all" ]]; then SEL_BRASS=1; fi
+    if [[ "$REPO" == "bronze"    || "$REPO" == "all" ]]; then SEL_BRONZE=1; fi
+    if [[ "$REPO" == "bro"       || "$REPO" == "all" ]]; then SEL_BRO=1; fi
+    if [[ "$REPO" == "brokernel" || "$REPO" == "all" ]]; then SEL_BROKERNEL=1; fi
+    if [[ "$REPO" == "htmlayout" || "$REPO" == "all" ]]; then SEL_HTMLAYOUT=1; fi
+    if [[ "$REPO" == "broaudio"  || "$REPO" == "all" ]]; then SEL_BROAUDIO=1; fi
+fi
 
-echo "============================================================"
-printf "verify-formal: %d passed, %d failed (BRASS_VERIFY_SAT_PROOFS=1, %d ms)\n" \
-    "$TOTAL_PASSED" "$TOTAL_FAILED" "$((END_MS - START_MS))"
+START_MS="$(now_ms)"
+if [[ "$DRY_RUN" -eq 0 ]]; then
+    if [[ "$SEL_BRASS" -eq 1 ]];     then run_brass; fi
+    if [[ "$SEL_BRONZE" -eq 1 ]];    then run_bronze; fi
+    if [[ "$SEL_BRO" -eq 1 ]];       then run_bro; fi
+    if [[ "$SEL_BROKERNEL" -eq 1 ]]; then run_brokernel; fi
+    if [[ "${#EXTRA_BK_SHADERS[@]}" -gt 0 ]]; then run_extra_bk_shaders; fi
+    if [[ "$SEL_HTMLAYOUT" -eq 1 ]]; then run_htmlayout; fi
+    if [[ "$SEL_BROAUDIO" -eq 1 ]];  then run_broaudio; fi
+    if [[ "$SEL_DOCS_CHECK" -eq 1 ]]; then run_docs_catalog_check; fi
+elif [[ "$JSON_OUT" -eq 0 ]]; then
+    log_info "verify-formal dry-run:"
+    if [[ "${#CHANGED_REASONS[@]}" -gt 0 ]]; then
+        local_r=""
+        for local_r in "${CHANGED_REASONS[@]}"; do
+            log_info "  reason: $local_r"
+        done
+    fi
+    if [[ "${#CHANGED_WARNINGS[@]}" -gt 0 ]]; then
+        local_w=""
+        for local_w in "${CHANGED_WARNINGS[@]}"; do
+            log_info "  warning: $local_w"
+        done
+    fi
+    log_info "  repos: brass=$SEL_BRASS bronze=$SEL_BRONZE bro=$SEL_BRO brokernel=$SEL_BROKERNEL htmlayout=$SEL_HTMLAYOUT broaudio=$SEL_BROAUDIO docs=$SEL_DOCS_CHECK extra_bk=${#EXTRA_BK_SHADERS[@]}"
+fi
+END_MS="$(now_ms)"
+TOTAL_MS=$((END_MS - START_MS))
+
+if [[ "$JSON_OUT" -eq 1 ]]; then
+    emit_json_report "$TOTAL_MS"
+else
+    echo "============================================================"
+    printf "verify-formal: %d passed, %d failed (BRASS_VERIFY_SAT_PROOFS=1, %d ms)\n" \
+        "$TOTAL_PASSED" "$TOTAL_FAILED" "$TOTAL_MS"
+fi
 if [[ "$TOTAL_FAILED" -gt 0 ]]; then
     echo "Failed gates: ${FAILED_NAMES[*]}" >&2
     exit 1
