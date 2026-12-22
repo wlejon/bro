@@ -388,19 +388,36 @@ bro.verify.proveLayout = function(container, opts) {};
 bro.verify.repairLayout = function(container, opts) {};
 
 /**
- * Certify JS -> Bronze IL optimization (`bronze_il_pass`) and Bronze IL -> Brass
- * MIR lowering (`bronze_il_to_brass_mir`) equivalence with independently
- * verified LRAT certificates and zero-SAT certificate rechecks.
+ * Certify direct JS-AST -> Bronze IL lowering (`js_ast_to_bronze_il`, when
+ * `verifyJsAst: true`), Bronze IL optimization (`bronze_il_pass`), and Bronze IL
+ * -> Brass MIR lowering (`bronze_il_to_brass_mir`) equivalence with
+ * independently verified LRAT certificates and zero-SAT certificate rechecks.
  *
  * Optionally exports an atomic `brass-proof-bundle-v1` directory (`emitBundleDir`)
  * checkable by `bro.verify.verifyBundle()` and the standalone C11 TCB
  * `brass-lrat-check --bundle`. Writing a bundle requires the `files` permission.
  *
  * @param {Function|string} sourceOrFn
- * @param {{fn?: string, mirOpts?: boolean, rawNoRewrite?: boolean, domainMin?: number, domainMax?: number, emitBundleDir?: string, requireLrat?: boolean}} [opts]
- * @returns {{ok: boolean, mirOpts: boolean, rawNoRewrite: boolean, functionsChecked: number, functionsCertified: number, totalProofSteps: number, elapsedMs: number, error?: string, bundleDir?: string, bundleEntries?: number, bundleError?: string, functions: Array<{name: string, ok: boolean, ilPassStatus: string, ilPassCert: string, ilPassRechecked: boolean, ilPassSteps: number, ilMirStatus: string, ilMirCert: string, ilMirRechecked: boolean, ilMirSteps: number, diagnostic?: string, counterexample?: {stage: string, summary: string, args?: number[], bindings?: Object<string, number>}}>}}
+ * @param {{fn?: string, verifyJsAst?: boolean, mirOpts?: boolean, rawNoRewrite?: boolean, domainMin?: number, domainMax?: number, emitBundleDir?: string, requireLrat?: boolean}} [opts]
+ * @returns {{ok: boolean, verifyJsAst: boolean, mirOpts: boolean, rawNoRewrite: boolean, functionsChecked: number, functionsCertified: number, totalProofSteps: number, elapsedMs: number, error?: string, bundleDir?: string, bundleEntries?: number, bundleError?: string, functions: Array<{name: string, ok: boolean, jsToIlStatus?: string, jsToIlCert?: string, jsToIlRechecked?: boolean, jsToIlSteps?: number, ilPassStatus: string, ilPassCert: string, ilPassRechecked: boolean, ilPassSteps: number, ilMirStatus: string, ilMirCert: string, ilMirRechecked: boolean, ilMirSteps: number, diagnostic?: string, counterexample?: {stage: string, summary: string, args?: number[], bindings?: Object<string, number>}}>}}
  */
 bro.verify.verifyLowering = function(sourceOrFn, opts) {};
+
+/**
+ * Compile and formally certify `.bk` GPU `@compute` kernels: proves Brass MIR
+ * memory/bounds/division/barrier-uniformity safety (`gpu_mir_safety`) and, when
+ * `verifySpirv` is true (default), MIR <-> SPIR-V binary SHA-256 equivalence
+ * (`gpu_mir_to_spirv`) with zero-SAT certificate rechecks.
+ *
+ * Optionally exports an atomic `brass-proof-bundle-v1` directory (`emitBundleDir`)
+ * verifiable by `bro.verify.verifyBundle()` and the standalone C11 TCB
+ * `brass-lrat-check --bundle`. Writing a bundle requires the `files` permission.
+ *
+ * @param {string} bkSource
+ * @param {{fn?: string, verifySpirv?: boolean, requireLrat?: boolean, emitBundleDir?: string}} [opts]
+ * @returns {{ok: boolean, verifySpirv: boolean, requireLrat: boolean, kernelsChecked: number, kernelsCertified: number, totalProofSteps: number, elapsedMs: number, error?: string, bundleDir?: string, bundleEntries?: number, bundleError?: string, kernels: Array<{name: string, ok: boolean, mirSafetyProven: boolean, spirvEquivProven: boolean, rechecked: boolean, mirVcCount: number, spirvVcCount: number, lratVcCount: number, proofSteps: number, spirvSha256?: string, vcBundleSha256?: string, spirvEquivBundleSha256?: string, diagnostic?: string, violations?: string[]}>}}
+ */
+bro.verify.verifyKernel = function(bkSource, opts) {};
 
 /**
  * Independently verify a `brass-proof-bundle-v1` proof bundle directory with

@@ -66,6 +66,17 @@ if (sandboxCheck) {
     }
     expect(blockedSym, 'symlink inside temp emitBundleDir must be blocked without files grant');
 
+    let threwKernelWrite = false;
+    try {
+        bro.verify.verifyKernel(
+            '@kernel @grid(1) fn id_k(g: grid1d, a: read_store<f32, 1>, o: write_store<f32, 1>) { let i: i32 = g.x(); o[i] = a[i]; }',
+            { emitBundleDir: homeDenied + '_kernel_write' }
+        );
+    } catch (e) {
+        threwKernelWrite = (e && e.code === 'EACCES');
+    }
+    expect(threwKernelWrite, 'verifyKernel(emitBundleDir) must throw EACCES without files grant');
+
     console.log('PASS sandbox EACCES checks');
 } else {
     // ── 1. bro.verify.formal: proven cert + structured counterexample ────────
@@ -138,12 +149,63 @@ function scaled_diff(a, b) {
         expect(f.ilMirStatus === 'ProvenEquivalent' && f.ilMirRechecked === true, 'ilMir not rechecked');
     }
 
-    // Function filter + direct JS Function input
+    // 2b. 3-stage verifyJsAst: true (JS-AST -> Bronze IL -> Opt IL -> Brass MIR) + bundle check
+    const jsAstBundleDir = path.join(scratchBase, 'js_ast_lowering_bundle');
+    fs.mkdirSync(jsAstBundleDir, { recursive: true });
+    const jsAstRep = bro.verify.verifyLowering(multiSrc, {
+        verifyJsAst: true,
+        mirOpts: true,
+        domainMin: -10000,
+        domainMax: 10000,
+        emitBundleDir: jsAstBundleDir,
+    });
+    expect(jsAstRep.ok === true && jsAstRep.verifyJsAst === true,
+           'verifyLowering(verifyJsAst: true) failed: ' + (jsAstRep.error || JSON.stringify(jsAstRep)));
+    expect(jsAstRep.functionsCertified === 2, 'expected 2 functions certified with verifyJsAst');
+    for (const f of jsAstRep.functions) {
+        expect(f.jsToIlStatus === 'ProvenEquivalent' && f.jsToIlRechecked === true,
+               'jsToIl not proven/rechecked for ' + f.name + ': ' + JSON.stringify(f));
+    }
+    const jsAstBun = bro.verify.verifyBundle(jsAstBundleDir);
+    expect(jsAstBun.ok === true && jsAstBun.entriesVerified === jsAstRep.bundleEntries,
+           'verifyBundle on 3-stage JS-AST bundle failed: ' + JSON.stringify(jsAstBun));
+    expect(jsAstBun.entries.some((e) => e.stage === 'js_ast_to_bronze_il'),
+           'expected js_ast_to_bronze_il stage in 3-stage proof bundle');
+    expect(jsAstBun.entries.some((e) => e.stage === 'bronze_il_pass'),
+           'expected bronze_il_pass stage in 3-stage proof bundle');
+    expect(jsAstBun.entries.some((e) => e.stage === 'bronze_il_to_brass_mir'),
+           'expected bronze_il_to_brass_mir stage in 3-stage proof bundle');
+
+    // Negative TDZ JS source with verifyJsAst: true must fail closed as Unsupported
+    const tdzRep = bro.verify.verifyLowering(
+        'function tdz_bad(a) { let x = a | 0; { let x = x + 1; return x; } }',
+        { verifyJsAst: true }
+    );
+    expect(tdzRep.ok === false && tdzRep.functions.length === 1 &&
+           tdzRep.functions[0].jsToIlStatus === 'Unsupported',
+           'TDZ source must fail closed under verifyJsAst: true, got: ' + JSON.stringify(tdzRep));
+
+    // Function filter + direct JS Function inputs (named, arrow, anonymous) with verifyJsAst: true
     const fnObjRep = bro.verify.verifyLowering(function abs32(x) {
         const v = x | 0;
         return v < 0 ? ((-v) | 0) : v;
-    }, { mirOpts: true });
-    expect(fnObjRep.ok === true && fnObjRep.functionsCertified === 1, 'Function object verifyLowering failed');
+    }, { verifyJsAst: true, mirOpts: true });
+    expect(fnObjRep.ok === true && fnObjRep.functionsCertified === 1 &&
+           fnObjRep.functions[0].jsToIlStatus === 'ProvenEquivalent' &&
+           fnObjRep.functions[0].jsToIlRechecked === true,
+           'Named Function verifyLowering(verifyJsAst: true) failed: ' + JSON.stringify(fnObjRep));
+
+    const arrowRep = bro.verify.verifyLowering((x) => ((x | 0) + 1) | 0, { verifyJsAst: true, mirOpts: true });
+    expect(arrowRep.ok === true && arrowRep.functionsCertified === 1 &&
+           arrowRep.functions[0].jsToIlStatus === 'ProvenEquivalent' &&
+           arrowRep.functions[0].jsToIlRechecked === true,
+           'Arrow Function verifyLowering(verifyJsAst: true) failed: ' + JSON.stringify(arrowRep));
+
+    const anonRep = bro.verify.verifyLowering(function(x) { return ((x | 0) + 1) | 0; }, { verifyJsAst: true, mirOpts: true });
+    expect(anonRep.ok === true && anonRep.functionsCertified === 1 &&
+           anonRep.functions[0].jsToIlStatus === 'ProvenEquivalent' &&
+           anonRep.functions[0].jsToIlRechecked === true,
+           'Anonymous Function verifyLowering(verifyJsAst: true) failed: ' + JSON.stringify(anonRep));
 
     const missFnRep = bro.verify.verifyLowering(multiSrc, { fn: 'nonexistent_fn' });
     expect(missFnRep.ok === false && typeof missFnRep.error === 'string', 'unknown fn filter should fail');
@@ -302,6 +364,19 @@ function scaled_diff(a, b) {
     expectTypeError(() => bro.verify.verifyLowering(multiSrc, true), 'verifyLowering(src, true)');
     expectTypeError(() => bro.verify.verifyLowering(multiSrc, { requireLrat: 1 }), 'verifyLowering requireLrat: 1');
     expectTypeError(() => bro.verify.verifyLowering(multiSrc, { mirOpts: 'true' }), 'verifyLowering mirOpts string');
+    expectTypeError(() => bro.verify.verifyLowering(multiSrc, { verifyJsAst: 1 }), 'verifyLowering verifyJsAst number');
+    expectTypeError(() => bro.verify.verifyLowering(multiSrc, { fn: '' }), 'verifyLowering empty fn');
+    expectTypeError(() => bro.verify.verifyLowering(multiSrc, { emitBundleDir: '' }), 'verifyLowering empty emitBundleDir');
+    expectTypeError(() => bro.verify.verifyKernel(123), 'verifyKernel non-string');
+    expectTypeError(() => bro.verify.verifyKernel(''), 'verifyKernel empty string');
+    expectTypeError(() => bro.verify.verifyKernel('@kernel @grid(1) fn a(g: grid1d) {}', true), 'verifyKernel non-object opts');
+    expectTypeError(() => bro.verify.verifyKernel('@kernel @grid(1) fn a(g: grid1d) {}', { verifySpirv: 1 }), 'verifyKernel verifySpirv number');
+    expectTypeError(() => bro.verify.verifyKernel('@kernel @grid(1) fn a(g: grid1d) {}', { fn: '' }), 'verifyKernel empty fn');
+    expectTypeError(() => bro.verify.verifyKernel('@kernel @grid(1) fn a(g: grid1d) {}', { emitBundleDir: '' }), 'verifyKernel empty emitBundleDir');
+    expectTypeError(() => bro.verify.verifyKernel('@kernel @grid(1) fn a(g: grid1d) {}', { verifySpirv: false, emitBundleDir: bundleDir }),
+                    'verifyKernel verifySpirv=false with emitBundleDir');
+    expectTypeError(() => bro.verify.verifyKernel('@kernel @grid(1) fn a(g: grid1d) {}', { verifySpirv: false, requireLrat: true }),
+                    'verifyKernel verifySpirv=false with requireLrat');
     expectTypeError(() => bro.verify.verifyFrameGraph({ length: 1 }), 'verifyFrameGraph non-array passes');
     expectTypeError(() => bro.verify.verifyFrameGraph([null]), 'verifyFrameGraph null pass');
     expectTypeError(() => bro.verify.verifyFrameGraph([{ name: 'p', uses: { image: 'a', access: 'sampled' } }]),
@@ -423,5 +498,156 @@ function scaled_diff(a, b) {
     expect(fgInitLayout.ok === true && fgInitLayout.hazards.length === 0 && fgInitLayout.layoutTransitions === 0,
            'initialLayouts pre-initialized image should pass with 0 transitions');
 
-    console.log('PASS bro.verify formal APIs (formal, verifyLowering, verifyBundle, verifyFrameGraph)');
+    // ── 5. bro.verify.verifyKernel: .bk GPU kernel -> MIR -> SPIR-V TV + bundle
+    const bkGoodSrc = `
+        shared var tile: array<f32, 64>;
+
+        @kernel @grid(1) fn saxpy_1d(g: grid1d, a: read_store<f32, 1>, b: read_store<f32, 1>, out: write_store<f32, 1>, scale: f32) {
+            let i: i32 = g.x();
+            out[i] = a[i] * scale + b[i];
+        }
+
+        @kernel @grid(1) fn tile_shared_mix(g: grid1d, inp: read_store<f32, 1>, out: write_store<f32, 1>) {
+            let i: i32 = g.x();
+            let lid: i32 = i % 64;
+            tile[lid] = inp[i];
+            workgroup_barrier();
+            out[i] = tile[lid] * 0.5 + tile[63 - lid] * 0.5;
+        }
+    `;
+    const kernelBundleDir = path.join(scratchBase, 'kernel_spirv_bundle');
+    fs.mkdirSync(kernelBundleDir, { recursive: true });
+    const kRep = bro.verify.verifyKernel(bkGoodSrc, { emitBundleDir: kernelBundleDir });
+    expect(kRep.ok === true, 'verifyKernel failed: ' + (kRep.error || JSON.stringify(kRep)));
+    expect(kRep.verifySpirv === true && kRep.kernelsChecked === 2 && kRep.kernelsCertified === 2,
+           'expected 2 certified kernels: ' + JSON.stringify(kRep));
+    expect(kRep.bundleDir === kernelBundleDir && kRep.bundleEntries >= 2,
+           'expected exported GPU proof bundle entries');
+    for (const k of kRep.kernels) {
+        expect(k.ok === true && k.mirSafetyProven === true && k.spirvEquivProven === true && k.rechecked === true,
+               'kernel ' + k.name + ' failed: ' + JSON.stringify(k));
+        expect(/^[0-9a-f]{64}$/.test(k.spirvSha256), 'invalid spirvSha256');
+        expect(/^[0-9a-f]{64}$/.test(k.vcBundleSha256), 'invalid vcBundleSha256');
+        expect(/^[0-9a-f]{64}$/.test(k.spirvEquivBundleSha256), 'invalid spirvEquivBundleSha256');
+    }
+    const kBun = bro.verify.verifyBundle(kernelBundleDir);
+    expect(kBun.ok === true && kBun.entriesVerified === kRep.bundleEntries,
+           'verifyBundle on GPU kernel bundle failed: ' + JSON.stringify(kBun));
+    expect(kBun.entries.some((e) => e.stage === 'gpu_mir_safety'), 'expected gpu_mir_safety stage');
+    expect(kBun.entries.some((e) => e.stage === 'gpu_mir_to_spirv'), 'expected gpu_mir_to_spirv stage');
+    expect(kBun.totalProofSteps === kRep.totalProofSteps,
+           'verifyKernel totalProofSteps must match verifyBundle totalProofSteps (' +
+           kRep.totalProofSteps + ' vs ' + kBun.totalProofSteps + ')');
+
+    // fn filter + verifySpirv: false mode (must still certify Brass MIR safety with zero-SAT recheck!)
+    const kSingle = bro.verify.verifyKernel(bkGoodSrc, { fn: 'saxpy_1d', verifySpirv: false });
+    expect(kSingle.ok === true && kSingle.kernelsChecked === 1 && kSingle.kernels[0].name === 'saxpy_1d' &&
+           kSingle.kernels[0].mirSafetyProven === true && kSingle.kernels[0].spirvEquivProven === false &&
+           kSingle.kernels[0].rechecked === true,
+           'verifyKernel fn filter + verifySpirv=false failed: ' + JSON.stringify(kSingle));
+
+    // Dynamic-loop sneaky OOB write MUST fail closed under BOTH verifySpirv: true AND verifySpirv: false!
+    const sneakyOobSrc = `
+        @kernel @grid(1) fn sneaky_oob(g: grid1d, n: i32, a: read_store<i32, 1>, out: write_store<i32, 1>) {
+            let i: i32 = g.x();
+            var acc: i32 = 0;
+            for (var k: i32 = 0; k < n; k = k + 1) {
+                if k >= 4 { out[i + 999999] = a[i]; }
+                acc = acc + 1;
+            }
+            out[i] = acc;
+        }
+    `;
+    const kOobTrue = bro.verify.verifyKernel(sneakyOobSrc, { verifySpirv: true });
+    expect(kOobTrue.ok === false && kOobTrue.kernels[0].mirSafetyProven === false,
+           'sneaky_oob must fail under verifySpirv: true: ' + JSON.stringify(kOobTrue));
+    const kOobFalse = bro.verify.verifyKernel(sneakyOobSrc, { verifySpirv: false });
+    expect(kOobFalse.ok === false && kOobFalse.kernels[0].mirSafetyProven === false,
+           'sneaky_oob must fail closed under verifySpirv: false: ' + JSON.stringify(kOobFalse));
+
+    // requireLrat: true rejects kernel containing ConstantFalse VCs; unknown fn, @cpu, and @vertex fail closed
+    const kReqLrat = bro.verify.verifyKernel(bkGoodSrc, { requireLrat: true });
+    expect(kReqLrat.ok === false && kReqLrat.kernels.some((k) => !k.ok && /requireLrat/i.test(k.diagnostic || '')),
+           'verifyKernel requireLrat: true must reject ConstantFalse VCs: ' + JSON.stringify(kReqLrat));
+    const kMissFn = bro.verify.verifyKernel(bkGoodSrc, { fn: 'no_such_kernel' });
+    expect(kMissFn.ok === false && typeof kMissFn.error === 'string', 'unknown kernel fn must fail');
+    const kCpu = bro.verify.verifyKernel('@cpu fn cpu_only_k(x: f32) -> f32 { return x + 1.0; }');
+    expect(kCpu.ok === false, '@cpu-only source must fail verifyKernel');
+    const kVert = bro.verify.verifyKernel('@vertex fn vs_main(i: i32) -> vec4f { return vec4f(0.0, 0.0, 0.0, 1.0); }');
+    expect(kVert.ok === false, '@vertex-only source must fail verifyKernel');
+
+    // Negative: divergent workgroup_barrier and unguarded integer division MUST fail closed
+    const kDivBar = bro.verify.verifyKernel(`
+        @kernel @grid(1) fn div_bar(g: grid1d, inp: read_store<i32, 1>, out: write_store<i32, 1>) {
+            let i: i32 = g.x();
+            if inp[i] > 0 {
+                workgroup_barrier();
+            }
+            out[i] = inp[i];
+        }
+    `);
+    expect(kDivBar.ok === false && kDivBar.kernelsChecked === 1 && kDivBar.kernelsCertified === 0,
+           'divergent barrier kernel must fail verification: ' + JSON.stringify(kDivBar));
+
+    const kDivZero = bro.verify.verifyKernel(`
+        @kernel @grid(1) fn div_zero(g: grid1d, a: read_store<i32, 1>, b: read_store<i32, 1>, out: write_store<i32, 1>) {
+            let i: i32 = g.x();
+            out[i] = a[i] / b[i];
+        }
+    `);
+    expect(kDivZero.ok === false && kDivZero.kernelsChecked === 1 && kDivZero.kernelsCertified === 0,
+           'unguarded division-by-zero kernel must fail verification: ' + JSON.stringify(kDivZero));
+
+    // Symlink defenses: file symlink, symlink dir with trailing '/', intermediate symlink dir, symlink manifest.json
+    const kSymDir = path.join(scratchBase, 'kernel_sym_bundle');
+    fs.mkdirSync(kSymDir, { recursive: true });
+    const kManifestObj = JSON.parse(fs.readFileSync(path.join(kernelBundleDir, 'manifest.json'), 'utf8'));
+    const kFirstLrat = kManifestObj.entries.find((e) => e.cert_kind === 'LratSatProof');
+    if (kFirstLrat) {
+        const kSymPath = path.join(kSymDir, kFirstLrat.cnf_file);
+        try { fs.unlinkSync(kSymPath); } catch (_) {}
+        fs.symlinkSync(victimPath, kSymPath);
+        const kSymRep = bro.verify.verifyKernel(bkGoodSrc, { emitBundleDir: kSymDir });
+        expect(kSymRep.ok === false && /symbolic link/i.test(kSymRep.error || kSymRep.bundleError || ''),
+               'symlink in verifyKernel emitBundleDir must fail: ' + JSON.stringify(kSymRep));
+        expect(fs.readFileSync(victimPath, 'utf8') === 'SENTINEL_UNTOUCHED',
+               'verifyKernel symlink victim must remain untouched');
+        expect(!fs.existsSync(path.join(kSymDir, 'manifest.json')),
+               'failed verifyKernel symlink export must not leave manifest.json');
+    }
+
+    // Trailing slash on symlinked bundle dir & intermediate symlink dir & symlinked manifest.json
+    const realTargetDir = path.join(scratchBase, 'real_target_dir');
+    fs.mkdirSync(realTargetDir, { recursive: true });
+    const sentinelManifest = path.join(realTargetDir, 'manifest.json');
+    fs.writeFileSync(sentinelManifest, 'SENTINEL_MANIFEST');
+    const symDirLink = path.join(scratchBase, 'sym_dir_link');
+    try { fs.unlinkSync(symDirLink); } catch (_) {}
+    fs.symlinkSync(realTargetDir, symDirLink);
+
+    const rTrailSlash = bro.verify.verifyKernel(bkGoodSrc, { emitBundleDir: symDirLink + '/' });
+    expect(rTrailSlash.ok === false && /symbolic link/i.test(rTrailSlash.error || ''),
+           'symlinked emitBundleDir with trailing slash must fail: ' + JSON.stringify(rTrailSlash));
+    expect(fs.readFileSync(sentinelManifest, 'utf8') === 'SENTINEL_MANIFEST',
+           'trailing-slash symlink target manifest must remain untouched');
+
+    const rIntermSym = bro.verify.verifyLowering(multiSrc, { emitBundleDir: path.join(symDirLink, 'nested_sub') });
+    expect(rIntermSym.ok === false && /symbolic link/i.test(rIntermSym.error || ''),
+           'intermediate symlink emitBundleDir must fail: ' + JSON.stringify(rIntermSym));
+    expect(!fs.existsSync(path.join(realTargetDir, 'nested_sub')),
+           'intermediate symlink nested_sub must not be created');
+
+    const symManDir = path.join(scratchBase, 'sym_manifest_dir');
+    fs.mkdirSync(symManDir, { recursive: true });
+    const symManPath = path.join(symManDir, 'manifest.json');
+    try { fs.unlinkSync(symManPath); } catch (_) {}
+    fs.symlinkSync(victimPath, symManPath);
+    const rSymMan = bro.verify.verifyLowering(multiSrc, { emitBundleDir: symManDir });
+    expect(rSymMan.ok === false && /symbolic link/i.test(rSymMan.error || ''),
+           'symlink manifest.json must be refused: ' + JSON.stringify(rSymMan));
+    expect(fs.readFileSync(victimPath, 'utf8') === 'SENTINEL_UNTOUCHED',
+           'symlink manifest victim must remain untouched');
+    expect(fs.lstatSync(symManPath).isSymbolicLink(), 'symlink manifest.json must not be deleted');
+
+    console.log('PASS bro.verify formal APIs (formal, verifyLowering, verifyKernel, verifyBundle, verifyFrameGraph)');
 }

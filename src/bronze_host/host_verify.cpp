@@ -830,6 +830,7 @@ Value makeBroVerifyValue() {
     o.def("proveLayout", 1, jsVerifyProveLayout);
     o.def("repairLayout", 1, jsVerifyRepairLayout);
     o.def("verifyLowering", 2, jsVerifyLowering);
+    o.def("verifyKernel", 2, jsVerifyKernel);
     o.def("verifyBundle", 2, jsVerifyBundle);
     o.def("verifyFrameGraph", 2, jsVerifyFrameGraph);
     return o.get();

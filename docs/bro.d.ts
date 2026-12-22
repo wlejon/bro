@@ -1132,6 +1132,7 @@ declare namespace bro {
     synthesizeInputs: any;
     verifyBundle: any;
     verifyFrameGraph: any;
+    verifyKernel: any;
     verifyLowering: any;
     [key: string]: any;
   };
