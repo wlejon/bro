@@ -1,5 +1,7 @@
 #include "scene/vulkan/draw/pass_mesh.h"
 
+#include "render/vulkan_util.h"
+
 #include "scene/nodes/mesh_node.h"
 #include "scene/scene_graph.h"
 #include "scene/vulkan/frame/scene_defaults.h"
@@ -265,7 +267,18 @@ void PassOverlay::record(SceneFrame& frame) {
         }
     });
 
-    if (!gizmos.empty()) round(VK_NULL_HANDLE, [&](VkDescriptorSet cameraSet) {
+    if (!gizmos.empty()) {
+        if (!frame.lists.overlay.empty()) {
+            // Separate the overlay's color-attachment writes from the gizmos'
+            // LOAD_OP_LOAD color-attachment pass on the same LDR image.
+            render::cmdMemoryBarrier(
+                cmd,
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+        }
+        round(VK_NULL_HANDLE, [&](VkDescriptorSet cameraSet) {
         for (MeshNode* gizmo : gizmos) {
             if (!gizmo || gizmo->mesh().empty()) continue;
             const GpuMesh* gm = gpu.resources.mesh(gizmo->id(), 0, gizmo->geometryGeneration(), gizmo->mesh());
@@ -289,7 +302,8 @@ void PassOverlay::record(SceneFrame& frame) {
             gpu.meshes.record(cmd, target, cameraSet, frame.lightingSet, draw);
             frame.drewContent = true;
         }
-    });
+        });
+    }
 }
 
 }  // namespace bro::scene::vk

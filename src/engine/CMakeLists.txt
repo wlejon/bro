@@ -173,6 +173,7 @@ if(BRO_BUILD_TESTS)
         ${bro_SOURCE_DIR}/tests/unit/test_state_machines.cpp
         ${bro_SOURCE_DIR}/tests/unit/test_runtime_protocol_models.cpp
         ${bro_SOURCE_DIR}/src/net/rollback_session.cpp
+        ${bro_SOURCE_DIR}/src/scene/vulkan/frame/scene_frame_graph_verify.cpp
     )
     target_include_directories(bro_state_model_test PRIVATE
         ${bro_SOURCE_DIR}/src

@@ -12,6 +12,7 @@
 #include "util/page_pump.h"
 
 #include <atomic>
+#include <unordered_map>
 
 namespace bro::scene::vk {
 
@@ -27,6 +28,78 @@ VkImageLayout layoutFor(ImageAccess access) {
     case ImageAccess::Storage: return VK_IMAGE_LAYOUT_GENERAL;
     }
     return VK_IMAGE_LAYOUT_GENERAL;
+}
+
+bool isWritableAccess(ImageAccess access) noexcept {
+    switch (access) {
+    case ImageAccess::ColorTarget:
+    case ImageAccess::DepthTarget:
+    case ImageAccess::TransferDst:
+    case ImageAccess::Storage:
+        return true;
+    case ImageAccess::Sampled:
+    case ImageAccess::TransferSrc:
+        return false;
+    }
+    return false;
+}
+
+void emitSameLayoutWriteBarrier(VkCommandBuffer cmd, ImageAccess prevWrite, ImageAccess nextUse) {
+    VkPipelineStageFlags srcStage = 0;
+    VkAccessFlags srcAccess = 0;
+    switch (prevWrite) {
+    case ImageAccess::ColorTarget:
+        srcStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        srcAccess = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        break;
+    case ImageAccess::DepthTarget:
+        // Include COLOR_ATTACHMENT_OUTPUT_BIT for MSAA depth resolve writes.
+        srcStage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
+                   VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        srcAccess = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        break;
+    case ImageAccess::TransferDst:
+        srcStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        srcAccess = VK_ACCESS_TRANSFER_WRITE_BIT;
+        break;
+    case ImageAccess::Storage:
+        srcStage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        srcAccess = VK_ACCESS_SHADER_WRITE_BIT;
+        break;
+    case ImageAccess::Sampled:
+    case ImageAccess::TransferSrc:
+        return;
+    }
+    VkPipelineStageFlags dstStage = 0;
+    VkAccessFlags dstAccess = 0;
+    switch (nextUse) {
+    case ImageAccess::ColorTarget:
+        dstStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        dstAccess = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        break;
+    case ImageAccess::DepthTarget:
+        dstStage = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        dstAccess = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        break;
+    case ImageAccess::TransferDst:
+        dstStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        dstAccess = VK_ACCESS_TRANSFER_WRITE_BIT;
+        break;
+    case ImageAccess::TransferSrc:
+        dstStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+        dstAccess = VK_ACCESS_TRANSFER_READ_BIT;
+        break;
+    case ImageAccess::Storage:
+        dstStage = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        dstAccess = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        break;
+    case ImageAccess::Sampled:
+        dstStage = VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                   VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+        dstAccess = VK_ACCESS_SHADER_READ_BIT;
+        break;
+    }
+    render::cmdMemoryBarrier(cmd, srcStage, srcAccess, dstStage, dstAccess);
 }
 
 VkRenderingAttachmentInfo attachment(const SceneVkImage& drawn, const SceneVkImage* resolve,
@@ -121,6 +194,7 @@ void SceneFrameGraph::run(SceneFrame& frame) {
     firstScope_ = true;
     hdrCleared_ = false;
     gbufferCleared_ = false;
+    pendingWrites_.clear();
 
     // Make preceding VulkanCompute writes (KernelBuffer bound via MeshNode::setExternalVertexBuffer
     // or InstancedMeshNode::setInstanceRows / setInstanceCountBuffer) visible to vertex fetch,
@@ -169,11 +243,17 @@ void SceneFrameGraph::run(SceneFrame& frame) {
 
         // The frame's first reader of its compute results: the graphics is
         // split here, the rest waiting for the compute (outside rendering).
+        // Close any open HDR scope before any layout transition OR same-layout
+        // write barrier so vkCmdPipelineBarrier is never emitted inside an
+        // active vkCmdBeginRendering pass!
         const bool join = io.readsComputeResults() && frame.computeApart() && !frame.computeJoined;
-        if (scopeOpen_ && (join || moves(io) || !io.drawsHdr() || !(io.scope() == scope_)))
+        if (scopeOpen_ && (join || needsScopeCloseForIO(io) || !io.drawsHdr() || !(io.scope() == scope_))) {
             closeScope(frame);
+        }
         if (join) frame.joinCompute();
-        for (const auto& use : io.uses()) transition(frame.cmd, *use.image, layoutFor(use.access));
+        for (const auto& use : io.uses()) {
+            prepareImage(frame.cmd, *use.image, use.access, layoutFor(use.access));
+        }
         if (io.drawsHdr() && !scopeOpen_) openScope(frame, io.scope());
 
         if (stalls::RenderClock* clock = stalls::current()) clock->step("between passes");
@@ -182,14 +262,30 @@ void SceneFrameGraph::run(SceneFrame& frame) {
         render::gpuCrumbEnd(frame.cmd, crumb);
         if (stalls::RenderClock* clock = stalls::current()) clock->step(pass.name());
         if (frame.timer) frame.timer->mark(frame.cmd, pass.name());
+
+        for (const auto& use : io.uses()) {
+            if (isWritableAccess(use.access)) pendingWrites_[use.image] = use.access;
+        }
     }
     if (scopeOpen_) closeScope(frame);
     frame.gpu.meshes.recordMotionCopies(frame.cmd);
 }
 
-bool SceneFrameGraph::moves(const PassIO& io) {
+void SceneFrameGraph::prepareImage(VkCommandBuffer cmd, SceneVkImage& image, ImageAccess access,
+                                   VkImageLayout targetLayout) {
+    if (image.currentLayout != targetLayout) {
+        transition(cmd, image, targetLayout);
+        pendingWrites_.erase(&image);
+    } else if (auto it = pendingWrites_.find(&image); it != pendingWrites_.end()) {
+        emitSameLayoutWriteBarrier(cmd, it->second, access);
+        pendingWrites_.erase(it);
+    }
+}
+
+bool SceneFrameGraph::needsScopeCloseForIO(const PassIO& io) const {
     for (const auto& use : io.uses()) {
         if (use.image->currentLayout != layoutFor(use.access)) return true;
+        if (pendingWrites_.find(use.image) != pendingWrites_.end()) return true;
     }
     return false;
 }
@@ -205,16 +301,16 @@ void SceneFrameGraph::openScope(SceneFrame& frame, const HdrScope& scope) {
 
     const bool gbuffer = scope.gbuffer;
     const VkImageLayout depthLayout = scope.readOnlyDepth ? VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL : kDepth;
-    transition(cmd, t.depthDrawn(), depthLayout);
-    if (msaa && !scope.readOnlyDepth) transition(cmd, t.depth, kDepth);
+    prepareImage(cmd, t.depthDrawn(), scope.readOnlyDepth ? ImageAccess::Sampled : ImageAccess::DepthTarget, depthLayout);
+    if (msaa && !scope.readOnlyDepth) prepareImage(cmd, t.depth, ImageAccess::DepthTarget, kDepth);
     if (gbuffer) {
         for (uint32_t i = 0; i < SceneTargets::kGBufferCount; ++i) {
-            transition(cmd, t.gbufferDrawn(i), kColor);
-            if (msaa) transition(cmd, t.gbuffer[i], kColor);
+            prepareImage(cmd, t.gbufferDrawn(i), ImageAccess::ColorTarget, kColor);
+            if (msaa) prepareImage(cmd, t.gbuffer[i], ImageAccess::ColorTarget, kColor);
         }
     } else {
-        transition(cmd, t.hdrDrawn(), kColor);
-        if (msaa) transition(cmd, t.hdr, kColor);
+        prepareImage(cmd, t.hdrDrawn(), ImageAccess::ColorTarget, kColor);
+        if (msaa) prepareImage(cmd, t.hdr, ImageAccess::ColorTarget, kColor);
     }
 
     VkClearValue clearColor{};
@@ -286,6 +382,13 @@ void SceneFrameGraph::closeScope(SceneFrame& frame) {
         VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT |
             VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
             VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+    for (auto it = pendingWrites_.begin(); it != pendingWrites_.end();) {
+        if (it->second == ImageAccess::ColorTarget || it->second == ImageAccess::DepthTarget) {
+            it = pendingWrites_.erase(it);
+        } else {
+            ++it;
+        }
+    }
     scopeOpen_ = false;
 }
 

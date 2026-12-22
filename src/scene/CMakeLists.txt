@@ -167,6 +167,7 @@ add_library(bro_scene STATIC
     vulkan/frame/scene_gpu_timer.cpp
     vulkan/frame/scene_gpu_resources.cpp
     vulkan/frame/scene_frame_graph.cpp
+    vulkan/frame/scene_frame_graph_verify.cpp
     vulkan/frame/scene_fullscreen.cpp
     vulkan/frame/pass_snapshot.cpp
     vulkan/frame/scene_gbuffer_export.cpp

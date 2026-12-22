@@ -23,6 +23,7 @@
 
 #include <memory>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace bro::scene::vk {
@@ -50,9 +51,11 @@ public:
 private:
     void openScope(SceneFrame& frame, const HdrScope& scope);
     void closeScope(SceneFrame& frame);
-    static bool moves(const PassIO& io);
+    void prepareImage(VkCommandBuffer cmd, SceneVkImage& image, ImageAccess access, VkImageLayout targetLayout);
+    bool needsScopeCloseForIO(const PassIO& io) const;
 
     std::vector<std::unique_ptr<ScenePass>> passes_;
+    std::unordered_map<const SceneVkImage*, ImageAccess> pendingWrites_;
     uint32_t lastWidth_ = 0;
     uint32_t lastHeight_ = 0;
     bool scopeOpen_ = false;

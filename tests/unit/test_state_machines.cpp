@@ -9,6 +9,7 @@
 #include "render/vulkan_context.h"
 #include "render/vulkan_frames.h"
 #include "render/vulkan_queue.h"
+#include "test_direct_real_code_explorer.h"
 #include "test_vulkan_protocol_model.h"
 
 #include <algorithm>
@@ -344,6 +345,7 @@ int main() {
     testVulkanTicketAndFrameArenaModelChecker();
     testDomLayoutDirtyBitStateMachine();
     gFailures += bro::runRuntimeProtocolModelTests();
+    gFailures += bro::direct_explorer::runDirectRealCodeAndSceneGraphTests();
 
     if (gFailures > 0) {
         std::cerr << "FAILED: " << gFailures << " check(s)" << std::endl;
