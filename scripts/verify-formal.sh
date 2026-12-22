@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Ecosystem-wide fast formal verification gate for coding agents across:
-#   brass, bronze, bro, htmlayout, and broaudio.
+#   brass, bronze, bro, brokernel, htmlayout, and broaudio.
 # Always runs with BRASS_VERIFY_SAT_PROOFS=1 so every SAT/UNSAT certificate is
 # independently re-checked. Default mode runs warm binaries (~20 s across all
-# 5 repos; <0.5 s per runtime repo) and builds any missing formal target.
+# 6 repos; <0.5 s per runtime repo) and builds any missing formal target.
 
 set -euo pipefail
 
@@ -12,6 +12,7 @@ BRO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 ECOSYSTEM_DIR="$(cd "$BRO_DIR/.." && pwd)"
 BRASS_DIR="$ECOSYSTEM_DIR/brass"
 BRONZE_DIR="$ECOSYSTEM_DIR/bronze"
+BROKERNEL_DIR="$ECOSYSTEM_DIR/brokernel"
 HTMLAYOUT_DIR="$ECOSYSTEM_DIR/htmlayout"
 BROAUDIO_DIR="$ECOSYSTEM_DIR/broaudio"
 
@@ -21,6 +22,7 @@ JOBS="${BRO_COMPILE_JOBS:-4}"
 BRASS_BUILD=""
 BRONZE_BUILD=""
 BRO_BUILD=""
+BROKERNEL_BUILD=""
 HTMLAYOUT_BUILD=""
 BROAUDIO_BUILD=""
 CURRENT_TMP=""
@@ -42,16 +44,17 @@ usage() {
     cat <<'EOF'
 Usage: scripts/verify-formal.sh [options]
 
-Fast deterministic formal verification gate across brass, bronze, bro, htmlayout, and broaudio.
+Fast deterministic formal verification gate across brass, bronze, bro, brokernel, htmlayout, and broaudio.
 Always enforces BRASS_VERIFY_SAT_PROOFS=1.
 
 Options:
-  --repo <brass|bronze|bro|htmlayout|broaudio|all>  Select repo(s) to verify (default: all)
+  --repo <brass|bronze|bro|brokernel|htmlayout|broaudio|all>  Select repo(s) to verify (default: all)
   --build                                           Rebuild formal test targets before running
   --jobs <N>                                        Build parallelism (default: $BRO_COMPILE_JOBS or 4)
   --brass-build <dir>                               Override brass build directory
   --bronze-build <dir>                              Override bronze build directory
   --bro-build <dir>                                 Override bro build directory
+  --brokernel-build <dir>                           Override brokernel build directory
   --htmlayout-build <dir>                           Override htmlayout build directory
   --broaudio-build <dir>                            Override broaudio build directory
   -h, --help                                        Show this help
@@ -76,6 +79,7 @@ while [[ $# -gt 0 ]]; do
         --brass-build)     require_arg "$1" "$#"; BRASS_BUILD="$2"; shift 2 ;;
         --bronze-build)    require_arg "$1" "$#"; BRONZE_BUILD="$2"; shift 2 ;;
         --bro-build)       require_arg "$1" "$#"; BRO_BUILD="$2"; shift 2 ;;
+        --brokernel-build) require_arg "$1" "$#"; BROKERNEL_BUILD="$2"; shift 2 ;;
         --htmlayout-build) require_arg "$1" "$#"; HTMLAYOUT_BUILD="$2"; shift 2 ;;
         --broaudio-build)  require_arg "$1" "$#"; BROAUDIO_BUILD="$2"; shift 2 ;;
         -h|--help)         usage; exit 0 ;;
@@ -84,8 +88,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$REPO" in
-    brass|bronze|bro|htmlayout|broaudio|all) ;;
-    *) echo "verify-formal.sh: invalid --repo '$REPO' (expected brass|bronze|bro|htmlayout|broaudio|all)" >&2; exit 2 ;;
+    brass|bronze|bro|brokernel|htmlayout|broaudio|all) ;;
+    *) echo "verify-formal.sh: invalid --repo '$REPO' (expected brass|bronze|bro|brokernel|htmlayout|broaudio|all)" >&2; exit 2 ;;
 esac
 
 if ! [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
@@ -111,6 +115,7 @@ pick_build_dir() {
 BRASS_BUILD="$(pick_build_dir "$BRASS_BUILD" "$BRASS_DIR/build" "$BRASS_DIR/build-release")"
 BRONZE_BUILD="$(pick_build_dir "$BRONZE_BUILD" "$BRONZE_DIR/build/dev" "$BRONZE_DIR/build" "$BRONZE_DIR/build/release")"
 BRO_BUILD="$(pick_build_dir "$BRO_BUILD" "$BRO_DIR/build-release" "$BRO_DIR/build")"
+BROKERNEL_BUILD="$(pick_build_dir "$BROKERNEL_BUILD" "$BROKERNEL_DIR/build" "$BROKERNEL_DIR/build-release")"
 HTMLAYOUT_BUILD="$(pick_build_dir "$HTMLAYOUT_BUILD" "$HTMLAYOUT_DIR/build-release" "$HTMLAYOUT_DIR/build")"
 BROAUDIO_BUILD="$(pick_build_dir "$BROAUDIO_BUILD" "$BROAUDIO_DIR/build" "$BROAUDIO_DIR/build-release")"
 
@@ -323,6 +328,67 @@ run_bro() {
     CURRENT_TMPDIR=""
 }
 
+verify_brokernel_spirv_bundle() {
+    local bundle_dir="$1"
+    local bk_file="$2"
+    cat >"$bk_file" <<'EOF'
+shared var tile: array<f32, 64>;
+
+@kernel @grid(1) fn tile_mix(g: grid1d, inp: read_store<f32, 1>, out: write_store<f32, 1>) {
+    let i: i32 = g.x();
+    let lid: i32 = i % 64;
+    tile[lid] = inp[i];
+    workgroup_barrier();
+    out[i] = tile[lid] * 0.5 + tile[63 - lid] * 0.5;
+}
+EOF
+    "$BROKERNEL_BUILD/brokernel-check" --emit-proof-bundle="$bundle_dir" "$bk_file" >/dev/null || return 1
+    if [[ ! -f "$bundle_dir/manifest.json" ]]; then
+        echo "missing manifest.json in $bundle_dir" >&2
+        return 1
+    fi
+    if ! grep -Fq '"stage": "gpu_mir_safety"' "$bundle_dir/manifest.json"; then
+        echo "missing gpu_mir_safety stage in $bundle_dir/manifest.json" >&2
+        return 1
+    fi
+    if ! grep -Fq '"stage": "gpu_mir_to_spirv"' "$bundle_dir/manifest.json"; then
+        echo "missing gpu_mir_to_spirv stage in $bundle_dir/manifest.json" >&2
+        return 1
+    fi
+    if ! grep -Fq '"cert_kind": "LratSatProof"' "$bundle_dir/manifest.json"; then
+        echo "expected at least one LratSatProof entry in $bundle_dir/manifest.json" >&2
+        return 1
+    fi
+    "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$bundle_dir" || return 1
+    "$BRO_BUILD/bro-headless" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
+        -e "const r = bro.verify.verifyBundle(scriptArgs[0]); if (!r.ok || r.lratEntries < 1) throw new Error(JSON.stringify(r));" \
+        -- "$bundle_dir" || return 1
+}
+
+run_brokernel() {
+    echo "=== brokernel formal gates ($BROKERNEL_BUILD) ==="
+    local spv_bin="$BROKERNEL_BUILD/tests/test_formal_spirv_proof_bundle"
+    local chk_bin="$BROKERNEL_BUILD/brokernel-check"
+    ensure_targets "$BROKERNEL_BUILD" \
+        "configure brokernel with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
+        "test_formal_spirv_proof_bundle:$spv_bin" \
+        "brokernel-check:$chk_bin"
+    ensure_targets "$BRASS_BUILD" \
+        "configure brass with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
+        "brass-lrat-check:$BRASS_BUILD/tools/brass-lrat-check"
+    ensure_targets "$BRO_BUILD" \
+        "configure bro with: cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release" \
+        "bro-headless:$BRO_BUILD/bro-headless"
+
+    run_step "brokernel/test_formal_spirv_proof_bundle" "$spv_bin"
+
+    CURRENT_TMPDIR="$(mktemp -d)"
+    run_step "brokernel/.bk -> MIR -> SPIR-V bundle + C11 & bro TCB" \
+        verify_brokernel_spirv_bundle "$CURRENT_TMPDIR/bundle" "$CURRENT_TMPDIR/smoke.bk"
+    rm -rf "$CURRENT_TMPDIR"
+    CURRENT_TMPDIR=""
+}
+
 run_htmlayout() {
     echo "=== htmlayout formal gates ($HTMLAYOUT_BUILD) ==="
     local ora_bin="$HTMLAYOUT_BUILD/tests/htmlayout_incremental_oracle_test"
@@ -345,6 +411,7 @@ START_MS="$(now_ms)"
 if [[ "$REPO" == "brass"     || "$REPO" == "all" ]]; then run_brass; fi
 if [[ "$REPO" == "bronze"    || "$REPO" == "all" ]]; then run_bronze; fi
 if [[ "$REPO" == "bro"       || "$REPO" == "all" ]]; then run_bro; fi
+if [[ "$REPO" == "brokernel" || "$REPO" == "all" ]]; then run_brokernel; fi
 if [[ "$REPO" == "htmlayout" || "$REPO" == "all" ]]; then run_htmlayout; fi
 if [[ "$REPO" == "broaudio"  || "$REPO" == "all" ]]; then run_broaudio; fi
 END_MS="$(now_ms)"
