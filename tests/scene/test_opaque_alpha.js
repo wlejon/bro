@@ -43,6 +43,11 @@ if (!scn) {
         assert(half[3] === 255, `${what}, its vertex alpha 0.5: it covers its pixel (rgba ${half})`);
         assert([0, 1, 2].every((k) => Math.abs(half[k] - same[k]) < 3), `${what}: and is of the same colour (rgba ${half}, ${same})`);
     }
+    // (Nought too, as a coat's hair length is where it has none.)
+    scn.setMSAA(1);
+    const none = look(0), same = look(1);
+    assert(none[3] === 255, `lit, its vertex alpha 0: it covers its pixel (rgba ${none})`);
+    assert([0, 1, 2].every((k) => Math.abs(none[k] - same[k]) < 3), `and is of the same colour (rgba ${none}, ${same})`);
     const gone = look(0.2, { alphaCutoff: 0.3 });
     assert(gone[1] < 10, `below its alphaCutoff it is cut away (rgba ${gone})`);
 }

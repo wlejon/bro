@@ -337,8 +337,9 @@ pub fn light_with(dry: Surface, pos: vec3<f32>, occlusion: f32, blended: bool, s
     let air = lighting::air(pos, cam_dist);
     // (What is not blended covers its pixel, whatever its alpha was cut by or
     // its vertex colour's fourth number is: or the page behind the canvas
-    // shows through it. 0 stays: an unlit reflective surface's, no SSR mask.)
-    var alpha: f32 = select(blended || s.alpha <= 0.0, s.alpha, 1.0);
+    // shows through it. An unlit one's 0 stays: a reflective surface's, no SSR
+    // mask. A lit one's 0 is only what its hook or its vertices happened to say.)
+    var alpha: f32 = select(blended || (s.alpha <= 0.0 && (flags & UNLIT) != 0u), s.alpha, 1.0);
     var color: vec3<f32> = vec3<f32>(0.0);
     if ((flags & UNLIT) != 0u) {
         color = (s.emissive * air.transmittance + air.inscatter) * s.shade;
