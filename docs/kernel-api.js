@@ -537,6 +537,8 @@ if (bro.kernel.gpu) {
 //   const gradGrid = mod.knobGradGrid('cellLossFn', ['A', 'B'], 1);
 //   gradGrid.setKnobs({ A: 0.5, B: [1, 0, 0] });
 //   gradGrid.run(N, targetArr, gradOut); // or .dispatch(...) on GPU
+// Ask for every knob at once: from three values on it is one reverse sweep, whose cost hardly
+// grows with their number. (A function `vjp` refuses gets a forward pass for each value.)
 //
 // Reverse-mode VJP (buffer & `@knob` adjoints in one backward sweep):
 //   const vjpLoss = mod.vjp('cellLossFn', { stores: ['u'], knobs: ['W'], gridDim: 1 });
@@ -546,6 +548,8 @@ if (bro.kernel.gpu) {
 //   const vjpStep = mod.vjp('stepPde', { stores: ['u_in'], knobs: ['DIFF'], gridDim: 1 });
 //   // Store-to-store (`write_store` outputs replaced by `_d_out: read_store` cotangents):
 //   vjpStep.dispatch(N, bufU0, N, bufDU1, bufDU0, bufGradKnobs);
+// It throws, naming the line, for what it cannot follow: `break`, `continue` or `return` inside
+// a loop, and a struct or an `&mut` argument that carries the gradient.
 //
 // Formal AD verification, second-order MIR HVP, and cross-boundary fusion:
 //   const cert = mod.verifyAd('fnName', { domainMin: -10, domainMax: 10, emitSmt2: true });
