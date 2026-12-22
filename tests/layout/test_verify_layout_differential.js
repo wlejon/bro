@@ -26,7 +26,8 @@ function liveFailures(c, W, opts) {
     for (const ch of c.children) {
         const r = ch.getBoundingClientRect();
         const m = getComputedStyle(ch);
-        if (r.right + parseFloat(m.marginRight) > right + kTol || r.left - parseFloat(m.marginLeft) < left - kTol) {
+        if (r.right > right + kTol || r.right + parseFloat(m.marginRight) > right + kTol ||
+            r.left < left - kTol || r.left - parseFloat(m.marginLeft) < left - kTol) {
             out.push({ kind: 'overflow', el: ch, width: r.width });
         }
         if (opts.minItemWidth && r.width < opts.minItemWidth - kTol) out.push({ kind: 'min-width', el: ch, width: r.width });
@@ -431,6 +432,202 @@ expectUnsupported('mixed content under font scaling', () => {
     const repN = bro.verify.proveLayout(nc, { widthRange: [320, 800], checkMedia: false });
     assert(repN.status === 'PROVEN', `nested calc() must parse cleanly and prove, got ${JSON.stringify(repN)}`);
     document.body.removeChild(nc);
+
+    // [M25] flex-direction: row-reverse & column-reverse negative-margin overlap direction!
+    const rr = withChildren({ display: 'flex', flexDirection: 'row-reverse', width: '500px', boxSizing: 'border-box' }, [
+        { flex: '0 0 120px', marginLeft: '-24px' },
+        { flex: '0 0 120px' },
+    ]);
+    document.body.appendChild(rr);
+    const repRR = bro.verify.proveLayout(rr, { widthRange: [320, 700], checkMedia: false });
+    assert(repRR.status === 'COUNTEREXAMPLE' && repRR.violations.some((v) => v.kind === 'overlap'),
+        `row-reverse negative marginLeft on item[0] must catch overlap with item[1], got ${JSON.stringify(repRR)}`);
+    {
+        const r0 = rr.children[0].getBoundingClientRect();
+        const r1 = rr.children[1].getBoundingClientRect();
+        assert(r1.right > r0.left + 1.0, `row-reverse live rects must overlap: r1.right=${r1.right} vs r0.left=${r0.left}`);
+    }
+    document.body.removeChild(rr);
+
+    const cr = withChildren({ display: 'flex', flexDirection: 'column-reverse', width: '400px', boxSizing: 'border-box' }, [
+        { width: '200px', marginTop: '-16px' },
+        { width: '200px' },
+    ]);
+    document.body.appendChild(cr);
+    const repCR = bro.verify.proveLayout(cr, { widthRange: [300, 600], checkMedia: false });
+    assert(repCR.status === 'COUNTEREXAMPLE' && repCR.violations.some((v) => v.kind === 'overlap'),
+        `column-reverse negative marginTop on item[0] must catch overlap with item[1], got ${JSON.stringify(repCR)}`);
+    {
+        const r0 = cr.children[0].getBoundingClientRect();
+        const r1 = cr.children[1].getBoundingClientRect();
+        assert(r1.bottom > r0.top + 1.0, `column-reverse live rects must overlap: r1.bottom=${r1.bottom} vs r0.top=${r0.top}`);
+    }
+    document.body.removeChild(cr);
+
+    // [M25] Adversarial audit CRITICAL-1..4 regressions:
+    // (C1a) flex-end + negative marginRight overflows right edge live -> COUNTEREXAMPLE!
+    const feOv = withChildren({ display: 'flex', justifyContent: 'flex-end', width: '400px', boxSizing: 'border-box' }, [
+        { flex: '0 0 200px', marginRight: '-40px' },
+    ]);
+    document.body.appendChild(feOv);
+    const repFeOv = bro.verify.proveLayout(feOv, { widthRange: [300, 600], checkMedia: false });
+    assert(repFeOv.status === 'COUNTEREXAMPLE' && repFeOv.violations.some((v) => v.kind === 'overflow'),
+        `flex-end + negative marginRight must catch right-edge overflow, got ${JSON.stringify(repFeOv)}`);
+    assert(liveFailures(feOv, repFeOv.violations[0].counterexampleWidth, {}).length > 0, 'flex-end right overflow live');
+    document.body.removeChild(feOv);
+
+    // (C1b) flex-end + negative marginLeft fits cleanly live -> PROVEN (no false COUNTEREXAMPLE)!
+    const feOk = withChildren({ display: 'flex', justifyContent: 'flex-end', width: '400px', boxSizing: 'border-box' }, [
+        { flex: '0 0 100px', marginLeft: '-20px' },
+    ]);
+    document.body.appendChild(feOk);
+    const repFeOk = bro.verify.proveLayout(feOk, { widthRange: [300, 600], checkMedia: false });
+    assert(repFeOk.status === 'PROVEN',
+        `flex-end + negative marginLeft that fits cleanly must be PROVEN, got ${JSON.stringify(repFeOk)}`);
+    assert(liveFailures(feOk, 300, {}).length === 0 && liveFailures(feOk, 600, {}).length === 0, 'flex-end fits live');
+    document.body.removeChild(feOk);
+
+    // (C1c) column align-items: flex-end + negative marginRight -> COUNTEREXAMPLE!
+    const colFe = withChildren({ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', width: '400px', boxSizing: 'border-box' }, [
+        { width: '200px', marginRight: '-40px' },
+    ]);
+    document.body.appendChild(colFe);
+    const repColFe = bro.verify.proveLayout(colFe, { widthRange: [300, 600], checkMedia: false });
+    assert(repColFe.status === 'COUNTEREXAMPLE' && repColFe.violations.some((v) => v.kind === 'overflow'),
+        `column align-items:flex-end + negative marginRight must catch overflow, got ${JSON.stringify(repColFe)}`);
+    assert(liveFailures(colFe, repColFe.violations[0].counterexampleWidth, {}).length > 0, 'column flex-end overflow live');
+    document.body.removeChild(colFe);
+
+    // (C2) Multi-item saturation between endpoints with negative calc() margin -> NEVER false PROVEN!
+    const satRow = withChildren({ display: 'flex', width: '500px', boxSizing: 'border-box' }, [
+        { flex: '1 0 100px', maxWidth: '300px' },
+        { flex: '0 0 250px', marginRight: 'calc(100px - 25%)' },
+    ]);
+    document.body.appendChild(satRow);
+    const repSat = bro.verify.proveLayout(satRow, { widthRange: [400, 650], checkMedia: false });
+    assert(repSat.status !== 'PROVEN',
+        `multi-item saturation overflow between endpoints must NEVER be PROVEN, got ${JSON.stringify(repSat)}`);
+    if (repSat.status === 'COUNTEREXAMPLE') {
+        assert(liveFailures(satRow, repSat.violations[0].counterexampleWidth, {}).length > 0, 'satRow cex live');
+    }
+    document.body.removeChild(satRow);
+
+    // (C3a & C3b) flex-wrap multi-item line & flex-grow with negative marginRight -> COUNTEREXAMPLE!
+    const wrapMulti = withChildren({ display: 'flex', flexWrap: 'wrap', width: '320px', boxSizing: 'border-box' }, [
+        { flex: '0 0 200px' },
+        { flex: '0 0 150px', marginRight: '-80px' },
+    ]);
+    document.body.appendChild(wrapMulti);
+    const repWM = bro.verify.proveLayout(wrapMulti, { widthRange: [300, 350], checkMedia: false });
+    assert(repWM.status === 'COUNTEREXAMPLE' && repWM.violations.some((v) => v.kind === 'overflow'),
+        `flex-wrap multi-item line negative marginRight must catch overflow, got ${JSON.stringify(repWM)}`);
+    assert(liveFailures(wrapMulti, repWM.violations[0].counterexampleWidth, {}).length > 0, 'wrapMulti overflow live');
+    document.body.removeChild(wrapMulti);
+
+    const wrapGrow = withChildren({ display: 'flex', flexWrap: 'wrap', width: '400px', boxSizing: 'border-box' }, [
+        { flex: '1 0 100px', marginRight: '-80px' },
+    ]);
+    document.body.appendChild(wrapGrow);
+    const repWG = bro.verify.proveLayout(wrapGrow, { widthRange: [300, 500], checkMedia: false });
+    assert(repWG.status === 'COUNTEREXAMPLE' && repWG.violations.some((v) => v.kind === 'overflow'),
+        `flex-wrap flex-grow + negative marginRight must catch overflow, got ${JSON.stringify(repWG)}`);
+    assert(liveFailures(wrapGrow, repWG.violations[0].counterexampleWidth, {}).length > 0, 'wrapGrow overflow live');
+    document.body.removeChild(wrapGrow);
+
+    // (C4a & C4b) grid fr track negative marginLeft & stretched negative marginRight -> COUNTEREXAMPLE!
+    const gFrL = withChildren({ display: 'grid', gridTemplateColumns: '1fr', width: '400px', boxSizing: 'border-box' }, [
+        { width: '200px', marginLeft: '-40px' },
+    ]);
+    document.body.appendChild(gFrL);
+    const repGFrL = bro.verify.proveLayout(gFrL, { widthRange: [300, 600], checkMedia: false });
+    assert(repGFrL.status === 'COUNTEREXAMPLE' && repGFrL.violations.some((v) => v.kind === 'overflow'),
+        `grid 1fr + negative marginLeft must catch overflow, got ${JSON.stringify(repGFrL)}`);
+    assert(liveFailures(gFrL, repGFrL.violations[0].counterexampleWidth, {}).length > 0, 'gFrL overflow live');
+    document.body.removeChild(gFrL);
+
+    const gFrR = withChildren({ display: 'grid', gridTemplateColumns: '1fr', width: '400px', boxSizing: 'border-box' }, [
+        { marginRight: '-60px' },
+    ]);
+    document.body.appendChild(gFrR);
+    const repGFrR = bro.verify.proveLayout(gFrR, { widthRange: [300, 600], checkMedia: false });
+    assert(repGFrR.status === 'COUNTEREXAMPLE' && repGFrR.violations.some((v) => v.kind === 'overflow'),
+        `grid 1fr stretched + negative marginRight must catch overflow, got ${JSON.stringify(repGFrR)}`);
+    assert(liveFailures(gFrR, repGFrR.violations[0].counterexampleWidth, {}).length > 0, 'gFrR overflow live');
+    document.body.removeChild(gFrR);
+
+    // [M25] Negative-margin border-box edge overflow (even when total outer width <= avail!)
+    const negL = withChildren({ display: 'flex', width: '400px', boxSizing: 'border-box' }, [
+        { flex: '0 0 200px', marginLeft: '-30px' },
+        { flex: '0 0 150px' },
+    ]);
+    document.body.appendChild(negL);
+    const repNegL = bro.verify.proveLayout(negL, { widthRange: [350, 600], checkMedia: false });
+    assert(repNegL.status === 'COUNTEREXAMPLE' && repNegL.violations.some((v) => v.kind === 'overflow'),
+        `negative marginLeft pushing item[0] past left edge must catch overflow, got ${JSON.stringify(repNegL)}`);
+    assert(liveFailures(negL, repNegL.violations[0].counterexampleWidth, {}).length > 0,
+        'negative marginLeft counterexample overflows live');
+    document.body.removeChild(negL);
+
+    const negR = withChildren({ display: 'flex', width: '400px', boxSizing: 'border-box' }, [
+        { flex: '0 0 360px', marginRight: '-120px' },
+    ]);
+    document.body.appendChild(negR);
+    const repNegR = bro.verify.proveLayout(negR, { widthRange: [300, 340], checkMedia: false });
+    assert(repNegR.status === 'COUNTEREXAMPLE' && repNegR.violations.some((v) => v.kind === 'overflow'),
+        `negative marginRight hiding border-box right overflow must catch overflow, got ${JSON.stringify(repNegR)}`);
+    assert(liveFailures(negR, repNegR.violations[0].counterexampleWidth, {}).length > 0,
+        'negative marginRight counterexample overflows live');
+    document.body.removeChild(negR);
+
+    const negCol = withChildren({ display: 'flex', flexDirection: 'column', width: '400px', boxSizing: 'border-box' }, [
+        { width: '200px', marginLeft: '-25px' },
+    ]);
+    document.body.appendChild(negCol);
+    const repNegCol = bro.verify.proveLayout(negCol, { widthRange: [300, 500], checkMedia: false });
+    assert(repNegCol.status === 'COUNTEREXAMPLE' && repNegCol.violations.some((v) => v.kind === 'overflow'),
+        `column negative marginLeft must catch left-edge overflow, got ${JSON.stringify(repNegCol)}`);
+    assert(liveFailures(negCol, repNegCol.violations[0].counterexampleWidth, {}).length > 0,
+        'column negative marginLeft counterexample overflows live');
+    document.body.removeChild(negCol);
+
+    // [M25] Live CEGIS repairLayout conformance: every repaired container must verify PROVEN
+    //       AND produce 0/41 live htmlayout failures across the entire width range!
+    const repairCases = [
+        {
+            name: 'repair overflowing flex row',
+            build: () => withChildren({ display: 'flex', gap: '8px', width: '600px', boxSizing: 'border-box' }, [
+                { flex: '0 0 260px' },
+                { flex: '0 0 260px' },
+                { flex: '0 0 260px' },
+            ]),
+            opts: { widthRange: [360, 1000], checkTextOverflow: false, checkMedia: false },
+        },
+        {
+            name: 'repair fixed grid overflow',
+            build: () => withChildren({ display: 'grid', gridTemplateColumns: 'repeat(3, 220px)', gap: '8px', width: '700px', boxSizing: 'border-box' }, [
+                {}, {}, {},
+            ]),
+            opts: { widthRange: [360, 1000], minItemWidth: 60, checkTextOverflow: false, checkMedia: false },
+        },
+    ];
+    for (const rc of repairCases) {
+        const el = rc.build();
+        document.body.appendChild(el);
+        const before = bro.verify.proveLayout(el, rc.opts);
+        assert(before.status === 'COUNTEREXAMPLE', `${rc.name}: expected initial COUNTEREXAMPLE, got ${before.status}`);
+        const rep = bro.verify.repairLayout(el, rc.opts);
+        assert(rep.proven === true && rep.remainingViolations === 0,
+            `${rc.name}: repairLayout must reach PROVEN, got ${JSON.stringify(rep)}`);
+        const after = bro.verify.proveLayout(el, rc.opts);
+        assert(after.status === 'PROVEN', `${rc.name}: re-proof after apply must be PROVEN, got ${after.status}`);
+        for (let k = 0; k <= 40; ++k) {
+            const W = rc.opts.widthRange[0] + (rc.opts.widthRange[1] - rc.opts.widthRange[0]) * k / 40;
+            const live = liveFailures(el, W, rc.opts);
+            assert(live.length === 0, `${rc.name}: repaired layout failed live at W=${W}: ${JSON.stringify(live.map((x) => x.kind))}`);
+        }
+        document.body.removeChild(el);
+        console.log(`  [REPAIRED+LIVE-OK] ${rc.name} (${rep.iterations} iter(s), 0/41 live failures)`);
+    }
 }
 
 assert(proven >= 3 && refuted >= 5, `expected a mix of verdicts: proven=${proven} refuted=${refuted} unsupported=${unsupported}`);

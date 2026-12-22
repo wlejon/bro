@@ -633,8 +633,13 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
     cm.display = (disp == "grid" || disp == "inline-grid") ? "grid" : "flex";
     const std::string dir = compStyle(root, "flex-direction");
     cm.isColumn = cm.display == "flex" && (dir == "column" || dir == "column-reverse");
+    cm.isReverse = cm.display == "flex" && (dir == "row-reverse" || dir == "column-reverse");
+    if (cm.display == "flex" && !cm.isColumn && compStyle(root, "direction") == "rtl") {
+        cm.isReverse = !cm.isReverse;
+    }
     const std::string wrap = compStyle(root, "flex-wrap");
     cm.flexWrap = cm.display == "flex" && (wrap == "wrap" || wrap == "wrap-reverse");
+    cm.justifyContent = compStyle(root, "justify-content");
     auto unsupported = [&](const std::string& why) { if (cm.unsupported.empty()) cm.unsupported = why; };
 
     const std::string wm = compStyle(root, "writing-mode");
@@ -756,6 +761,8 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
         it.minAuto = value("min-width", "auto", it.minSpec) != LenKind::Value;
         it.hasMax = value("max-width", "none", it.maxSpec) == LenKind::Value;
 
+        it.autoML = compStyle(cel, "margin-left") == "auto";
+        it.autoMR = compStyle(cel, "margin-right") == "auto";
         if (cm.display == "flex" && !cm.isColumn) {
             Lin basis;
             const std::string fb = compStyle(cel, "flex-basis");
@@ -772,7 +779,8 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
             it.base = it.widthAuto ? it.maxContent : it.widthSpec;
             std::string as = compStyle(cel, cm.display == "grid" ? "justify-self" : "align-self");
             if (as.empty() || as == "auto") as = cm.display == "grid" ? compStyle(root, "justify-items") : alignItems;
-            const bool autoMargin = compStyle(cel, "margin-left") == "auto" || compStyle(cel, "margin-right") == "auto";
+            it.crossAlign = as;
+            const bool autoMargin = it.autoML || it.autoMR;
             it.stretch = (as.empty() || as == "normal" || as == "stretch" || as == "legacy") && !autoMargin;
         }
         if (itemUsedPct) {

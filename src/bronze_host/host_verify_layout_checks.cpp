@@ -95,6 +95,128 @@ bool decideAtLeast(Ctx& x, int i, const char* kind, const std::function<double(d
     return false;
 }
 
+// Exact check for whether an item's linear horizontal margin can be negative anywhere on the
+// box [widthMin, widthMax] x [fontScaleMin, fontScaleMax] (linear extrema occur at box corners).
+bool itemCanHaveNegMarginX(const FlexItemModel& it, const LayoutProveConfig& cfg) {
+    const double ws[2] = {cfg.widthMin, cfg.widthMax};
+    const double fs[2] = {cfg.fontScaleMin, cfg.fontScaleMax};
+    for (double W : ws) {
+        for (double F : fs) {
+            if (it.mLeftLin.at(W, F) < -kTol || it.mRightLin.at(W, F) < -kTol) return true;
+        }
+    }
+    return false;
+}
+
+bool anyItemCanHaveNegMarginX(const ContainerModel& cm, const LayoutProveConfig& cfg) {
+    for (const auto& it : cm.items) {
+        if (itemCanHaveNegMarginX(it, cfg)) return true;
+    }
+    return false;
+}
+
+double crossAlignOffset(const std::string& align, bool autoML, bool autoMR, double freeX) {
+    if (autoML || autoMR) {
+        const double f = std::max(0.0, freeX);
+        if (autoML && autoMR) return f * 0.5;
+        if (autoML) return f;
+        return 0.0;
+    }
+    if (align == "center") return freeX * 0.5;
+    if (align == "end" || align == "flex-end" || align == "right") return freeX;
+    return 0.0;
+}
+
+// Exact alignment-aware border-box edge check for one flex row line [first, last) at (W, F),
+// mirroring htmlayout/src/layout/flex.cpp (auto margins, justify-content, row-reverse).
+bool checkFlexLineEdgesAt(Ctx& x, size_t first, size_t last, const std::vector<double>& w, double W, double F) {
+    const ContainerModel& cm = x.cm;
+    const size_t n = last - first;
+    if (n == 0) return false;
+    const double avail = cm.avail().at(W, F);
+    const double left = cm.padL + cm.borderL;
+    const double right = W - cm.padR - cm.borderR;
+
+    int autoMargins = 0;
+    double sumOuter = (n > 1) ? cm.colGap * static_cast<double>(n - 1) : 0.0;
+    for (size_t k = first; k < last; ++k) {
+        const auto& it = cm.items[k];
+        if (it.autoML) ++autoMargins;
+        if (it.autoMR) ++autoMargins;
+        sumOuter += w[k] + (it.autoML ? 0.0 : it.mLeftLin.at(W, F)) + (it.autoMR ? 0.0 : it.mRightLin.at(W, F));
+    }
+    double freeMain = avail - sumOuter;
+    double perAuto = 0.0;
+    if (autoMargins > 0 && freeMain > 0.0) {
+        perAuto = freeMain / static_cast<double>(autoMargins);
+        freeMain = 0.0;
+    }
+
+    double mainCursor = 0.0;
+    double gap = cm.colGap;
+    if (autoMargins == 0) {
+        const std::string& jc = cm.justifyContent;
+        if (jc == "center") {
+            mainCursor = freeMain * 0.5;
+        } else if (jc == "flex-end" || jc == "end" || jc == "right") {
+            mainCursor = freeMain;
+        } else if (jc == "space-between" && n > 1 && freeMain > 0.0) {
+            gap = cm.colGap + freeMain / static_cast<double>(n - 1);
+        } else if (jc == "space-around" && freeMain > 0.0) {
+            const double ig = freeMain / static_cast<double>(n);
+            mainCursor = ig * 0.5;
+            gap = cm.colGap + ig;
+        } else if (jc == "space-evenly" && freeMain > 0.0) {
+            const double ig = freeMain / static_cast<double>(n + 1);
+            mainCursor = ig;
+            gap = cm.colGap + ig;
+        }
+    }
+
+    if (!cm.isReverse) {
+        double pos = left + mainCursor;
+        for (size_t k = first; k < last; ++k) {
+            const auto& it = cm.items[k];
+            const double mL = it.autoML ? perAuto : it.mLeftLin.at(W, F);
+            const double mR = it.autoMR ? perAuto : it.mRightLin.at(W, F);
+            const double bxL = pos + mL;
+            const double bxR = bxL + w[k];
+            if (bxL < left - kTol) {
+                x.violation("overflow", static_cast<int>(k), -1, W, F, left - bxL, 0.0,
+                            it.selector + fmt(" overflows left edge at width=%.1fpx fontScale=%.2f (negative margin)", W, F));
+                return true;
+            }
+            if (bxR > right + kTol) {
+                x.violation("overflow", static_cast<int>(k), -1, W, F, bxR, right,
+                            it.selector + fmt(" overflows right edge at width=%.1fpx fontScale=%.2f (negative margin)", W, F));
+                return true;
+            }
+            pos = bxR + mR + gap;
+        }
+    } else {
+        double pos = right - mainCursor;
+        for (size_t k = first; k < last; ++k) {
+            const auto& it = cm.items[k];
+            const double mL = it.autoML ? perAuto : it.mLeftLin.at(W, F);
+            const double mR = it.autoMR ? perAuto : it.mRightLin.at(W, F);
+            const double bxR = pos - mR;
+            const double bxL = bxR - w[k];
+            if (bxR > right + kTol) {
+                x.violation("overflow", static_cast<int>(k), -1, W, F, bxR, right,
+                            it.selector + fmt(" overflows right edge of row-reverse container at width=%.1fpx fontScale=%.2f (negative margin)", W, F));
+                return true;
+            }
+            if (bxL < left - kTol) {
+                x.violation("overflow", static_cast<int>(k), -1, W, F, left - bxL, 0.0,
+                            it.selector + fmt(" overflows left edge of row-reverse container at width=%.1fpx fontScale=%.2f (negative margin)", W, F));
+                return true;
+            }
+            pos = bxL - mL - gap;
+        }
+    }
+    return false;
+}
+
 void checkRowNowrap(Ctx& x) {
     const ContainerModel& cm = x.cm;
     const int N = static_cast<int>(cm.items.size());
@@ -110,21 +232,75 @@ void checkRowNowrap(Ctx& x) {
         if (excess > kTol) {
             const auto [W, F] = x.pts[at];
             const std::vector<double> w = layoutWidthsAt(cm, W, F);
+            const double left = cm.padL + cm.borderL;
             const double right = W - cm.padR - cm.borderR;
-            double pos = cm.padL + cm.borderL;
             int flagged = 0;
-            for (int i = 0; i < N; ++i) {
-                const double mL = cm.items[i].mLeftLin.at(W, F);
-                const double mR = cm.items[i].mRightLin.at(W, F);
-                pos += mL;
-                const double edge = pos + w[i];
-                if (edge > right + kTol || (i == N - 1 && flagged == 0)) {
-                    x.violation("overflow", i, -1, W, F, edge + mR, right,
-                                cm.items[i].selector + fmt(" overflows its container at width=%.1fpx fontScale=%.2f (right=%.1fpx > %.1fpx): the items cannot shrink enough",
-                                                           W, F, edge + mR, right));
-                    ++flagged;
+            if (!cm.isReverse) {
+                double pos = left;
+                for (int i = 0; i < N; ++i) {
+                    const double mL = cm.items[i].mLeftLin.at(W, F);
+                    const double mR = cm.items[i].mRightLin.at(W, F);
+                    pos += mL;
+                    const double edge = pos + w[i];
+                    if (edge > right + kTol || (i == N - 1 && flagged == 0)) {
+                        x.violation("overflow", i, -1, W, F, edge + mR, right,
+                                    cm.items[i].selector + fmt(" overflows its container at width=%.1fpx fontScale=%.2f (right=%.1fpx > %.1fpx): the items cannot shrink enough",
+                                                               W, F, edge + mR, right));
+                        ++flagged;
+                    }
+                    pos = edge + mR + cm.colGap;
                 }
-                pos = edge + mR + cm.colGap;
+            } else {
+                double pos = right;
+                for (int i = 0; i < N; ++i) {
+                    const double mL = cm.items[i].mLeftLin.at(W, F);
+                    const double mR = cm.items[i].mRightLin.at(W, F);
+                    pos -= mR;
+                    const double edgeL = pos - w[i];
+                    if (edgeL < left - kTol || (i == N - 1 && flagged == 0)) {
+                        x.violation("overflow", i, -1, W, F, left - (edgeL - mL), 0.0,
+                                    cm.items[i].selector + fmt(" overflows its row-reverse container at width=%.1fpx fontScale=%.2f", W, F));
+                        ++flagged;
+                    }
+                    pos = edgeL - mL - cm.colGap;
+                }
+            }
+        } else if (anyItemCanHaveNegMarginX(cm, x.cfg)) {
+            // Negative margins can push a border box past container edges even when outer sum fits.
+            bool found = false;
+            for (size_t p = 0; p < x.widths.size(); ++p) {
+                if (checkFlexLineEdgesAt(x, 0, cm.items.size(), x.widths[p], x.pts[p].first, x.pts[p].second)) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                // Also probe midpoints between consecutive 1D critical points to catch multi-item saturation.
+                for (size_t p = 0; p + 1 < x.pts.size() && p < kMaxExact; ++p) {
+                    const double mW = 0.5 * (x.pts[p].first + x.pts[p + 1].first);
+                    const double mF = 0.5 * (x.pts[p].second + x.pts[p + 1].second);
+                    const std::vector<double> mw = layoutWidthsAt(cm, mW, mF);
+                    if (checkFlexLineEdgesAt(x, 0, cm.items.size(), mw, mW, mF)) {
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            if (!found) {
+                // Sound universal certificate holds only when x.pts wasn't truncated AND every item is
+                // unflexible with no auto margins (so widths & alignment offsets are piecewise-linear
+                // with all breakpoints already in x.pts).
+                bool allFixedNoAuto = (x.widths.size() == x.pts.size());
+                for (const auto& it : cm.items) {
+                    if (it.grow > 0.0 || it.shrink > 0.0 || it.autoML || it.autoMR) {
+                        allFixedNoAuto = false;
+                        break;
+                    }
+                }
+                if (!allFixedNoAuto) {
+                    x.undecided(-1, "overflow",
+                                "negative horizontal margins with flexible or auto-margin items cannot be universally bounded by single-item critical points");
+                }
             }
         }
     }
@@ -138,11 +314,15 @@ void checkOverlapPairs(Ctx& x, double gap, bool vertical) {
             const size_t C = std::max<size_t>(1, cm.colTracks.size());
             if (i / C != j / C) continue;
         }
+        auto pairSpace = [&](double W, double F) -> double {
+            const size_t first = cm.isReverse ? j : i;
+            const size_t second = cm.isReverse ? i : j;
+            return vertical
+                ? (cm.items[first].mBottom + gap + cm.items[second].mTop)
+                : (cm.items[first].mRightLin.at(W, F) + gap + cm.items[second].mLeftLin.at(W, F));
+        };
         const auto [minSpace, atSp] = x.maxOver([&](double W, double F) {
-            const double sp = vertical
-                ? (cm.items[i].mBottom + gap + cm.items[j].mTop)
-                : (cm.items[i].mRightLin.at(W, F) + gap + cm.items[j].mLeftLin.at(W, F));
-            return -sp;
+            return -pairSpace(W, F);
         });
         const double space = -minSpace;
         if (space >= -kTol) continue;
@@ -159,9 +339,7 @@ void checkOverlapPairs(Ctx& x, double gap, bool vertical) {
             for (const auto& [pw, pf] : x.pts) {
                 layoutWidthsAt(cm, pw, pf, nullptr, &lineOf);
                 if (lineOf[i] != lineOf[j]) continue;
-                const double sp = vertical
-                    ? (cm.items[i].mBottom + gap + cm.items[j].mTop)
-                    : (cm.items[i].mRightLin.at(pw, pf) + gap + cm.items[j].mLeftLin.at(pw, pf));
+                const double sp = pairSpace(pw, pf);
                 if (sp < -kTol && (-sp) > worstOverlap) {
                     foundSameLine = true;
                     worstOverlap = -sp;
@@ -267,12 +445,20 @@ void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int 
             for (int i = 0; i < N; ++i) {
                 const auto& it = cm.items[i];
                 const auto [excess, at] = x.maxOver([&](double W, double F) {
-                    return layoutWidthsAt(cm, W, F)[i] + it.mLeftLin.at(W, F) + it.mRightLin.at(W, F) - avail.at(W, F);
+                    const double av = avail.at(W, F);
+                    const double mL = it.autoML ? 0.0 : it.mLeftLin.at(W, F);
+                    const double mR = it.autoMR ? 0.0 : it.mRightLin.at(W, F);
+                    const double iw = layoutWidthsAt(cm, W, F)[i];
+                    const double outerW = iw + mL + mR;
+                    const double alignOff = crossAlignOffset(it.crossAlign, it.autoML, it.autoMR, av - outerW);
+                    const double bxL = alignOff + mL;
+                    const double bxR = bxL + iw;
+                    return std::max(outerW - av, std::max(-bxL, bxR - av));
                 });
                 if (excess > kTol) {
                     const auto [W, F] = x.pts[at];
                     x.violation("overflow", i, -1, W, F, avail.at(W, F) + excess, avail.at(W, F),
-                                it.selector + fmt(" is wider than its column container at width=%.1fpx fontScale=%.2f (by %.1fpx)", W, F, excess));
+                                it.selector + fmt(" overflows its column container at width=%.1fpx fontScale=%.2f (by %.1fpx)", W, F, excess));
                 }
             }
         }
@@ -325,15 +511,49 @@ void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int 
             };
         }
         if (cfg.checkOverflow) {
+            bool anyWrapOv = false;
             for (int i = 0; i < N; ++i) {
                 const auto& it = cm.items[i];
                 const auto [excess, at] = x.maxOver([&](double W, double F) {
                     return flexFloorAt(it, W, F) + it.mLeftLin.at(W, F) + it.mRightLin.at(W, F) - avail.at(W, F);
                 });
                 if (excess > kTol) {
+                    anyWrapOv = true;
                     const auto [W, F] = x.pts[at];
                     x.violation("overflow", i, -1, W, F, avail.at(W, F) + excess, avail.at(W, F),
                                 it.selector + fmt(" is wider than a whole line of its wrapping container at width=%.1fpx fontScale=%.2f (by %.1fpx)", W, F, excess));
+                }
+            }
+            if (!anyWrapOv && anyItemCanHaveNegMarginX(cm, cfg)) {
+                // With negative margins, multi-item lines or flex-grow can push border boxes past edges.
+                bool found = false;
+                auto checkLinesAt = [&](double W, double F) -> bool {
+                    std::vector<int> lineOf;
+                    const std::vector<double> lw = layoutWidthsAt(cm, W, F, nullptr, &lineOf);
+                    size_t first = 0;
+                    while (first < cm.items.size()) {
+                        size_t last = first;
+                        while (last < cm.items.size() && lineOf[last] == lineOf[first]) ++last;
+                        if (checkFlexLineEdgesAt(x, first, last, lw, W, F)) return true;
+                        first = last;
+                    }
+                    return false;
+                };
+                for (size_t p = 0; p < x.pts.size() && p < kMaxExact; ++p) {
+                    if (checkLinesAt(x.pts[p].first, x.pts[p].second)) { found = true; break; }
+                }
+                if (!found) {
+                    for (size_t p = 0; p + 1 < x.pts.size() && p < kMaxExact; ++p) {
+                        if (checkLinesAt(0.5 * (x.pts[p].first + x.pts[p + 1].first),
+                                         0.5 * (x.pts[p].second + x.pts[p + 1].second))) {
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+                if (!found) {
+                    x.undecided(-1, "overflow",
+                                "negative horizontal margins in a wrapping flex container cannot be universally bounded across line breaks");
                 }
             }
         }
@@ -422,17 +642,54 @@ void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int 
             }
             for (int i = 0; i < N; ++i) {
                 const size_t c = static_cast<size_t>(i) % C;
-                if (cm.colTracks[c].isFr) continue;
                 const auto& it = cm.items[i];
-                const double track = cm.colTracks[c].value;
-                const auto [over, at2] = x.maxOver([&](double W, double F) {
-                    return gridItemWidth(it, track, true, W, F) +
-                           it.mLeftLin.at(W, F) + it.mRightLin.at(W, F) - track;
-                });
-                if (over > kTol) {
-                    const auto [W, F] = x.pts[at2];
-                    x.violation("overflow", i, -1, W, F, track + over, track,
-                                it.selector + fmt(" is wider than its %.1fpx grid column (by %.1fpx)", track, over));
+                const bool fixed = !cm.colTracks[c].isFr;
+                if (fixed) {
+                    const double track = cm.colTracks[c].value;
+                    const auto [over, at2] = x.maxOver([&](double W, double F) {
+                        const double mL = it.autoML ? 0.0 : it.mLeftLin.at(W, F);
+                        const double mR = it.autoMR ? 0.0 : it.mRightLin.at(W, F);
+                        const double iw = gridItemWidth(it, track, true, W, F);
+                        const double outerW = iw + mL + mR;
+                        const double alignOff = crossAlignOffset(it.crossAlign, it.autoML, it.autoMR, track - outerW);
+                        const double bxL = alignOff + mL;
+                        const double bxR = bxL + iw;
+                        return std::max(outerW - track, std::max(-bxL, bxR - track));
+                    });
+                    if (over > kTol) {
+                        const auto [W, F] = x.pts[at2];
+                        x.violation("overflow", i, -1, W, F, track + over, track,
+                                    it.selector + fmt(" overflows its %.1fpx grid column (by %.1fpx)", track, over));
+                    }
+                } else if (itemCanHaveNegMarginX(it, cfg)) {
+                    // On an fr track, negative margins can pull a border box past track/container edges
+                    // (or stretch an auto-width item wider than its track). Check exact tracks at x.pts
+                    // and never claim PROVEN without a universal bound.
+                    bool foundFr = false;
+                    for (size_t p = 0; p < x.pts.size() && p < kMaxExact; ++p) {
+                        const auto [W, F] = x.pts[p];
+                        const std::vector<double> trs = gridTracksAt(cm, W, F);
+                        const double track = trs[c];
+                        const double mL = it.autoML ? 0.0 : it.mLeftLin.at(W, F);
+                        const double mR = it.autoMR ? 0.0 : it.mRightLin.at(W, F);
+                        const double iw = gridItemWidth(it, track, false, W, F);
+                        const double outerW = iw + mL + mR;
+                        const double alignOff = crossAlignOffset(it.crossAlign, it.autoML, it.autoMR, track - outerW);
+                        const double bxL = alignOff + mL;
+                        const double bxR = bxL + iw;
+                        const double over = std::max(outerW - track, std::max(-bxL, bxR - track));
+                        if (over > kTol) {
+                            x.violation("overflow", i, -1, W, F, track + over, track,
+                                        it.selector + fmt(" overflows its fr grid column at width=%.1fpx fontScale=%.2f (by %.1fpx, negative margin)",
+                                                          W, F, over));
+                            foundFr = true;
+                            break;
+                        }
+                    }
+                    if (!foundFr) {
+                        x.undecided(i, "overflow",
+                                    "grid fr track item with negative horizontal margin cannot be universally bounded");
+                    }
                 }
             }
         }

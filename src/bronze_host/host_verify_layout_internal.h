@@ -88,6 +88,9 @@ struct FlexItemModel {
     Lin minContent, maxContent;     // htmlayout's intrinsic widths
     bool scrollContainer = false;   // overflow other than visible: no content-based minimum
     bool stretch = false;           // cross-axis stretch (column flex, grid)
+    bool autoML = false;
+    bool autoMR = false;
+    std::string crossAlign;         // effective cross/track horizontal alignment (column flex, grid)
     bool scalesWithFont = false;
     double grow = 0.0;
     double shrink = 1.0;
@@ -118,7 +121,9 @@ struct ContainerModel {
     dom::Element* root = nullptr;
     std::string display;  // "flex" | "grid"
     bool isColumn = false;
+    bool isReverse = false;
     bool flexWrap = false;
+    std::string justifyContent;
     double inset = 0.0;   // horizontal padding + border
     double padL = 0.0, padR = 0.0, borderL = 0.0, borderR = 0.0;
     double colGap = 0.0, rowGap = 0.0;
