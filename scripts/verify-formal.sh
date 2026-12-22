@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Ecosystem-wide fast formal verification gate for coding agents (brass, bronze, bro).
+# Ecosystem-wide fast formal verification gate for coding agents across:
+#   brass, bronze, bro, htmlayout, and broaudio.
 # Always runs with BRASS_VERIFY_SAT_PROOFS=1 so every SAT/UNSAT certificate is
-# independently re-checked. Default mode runs warm binaries in ~2-4 seconds and
-# automatically builds any missing formal target.
+# independently re-checked. Default mode runs warm binaries (~20 s across all
+# 5 repos; <0.5 s per runtime repo) and builds any missing formal target.
 
 set -euo pipefail
 
@@ -11,6 +12,8 @@ BRO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 ECOSYSTEM_DIR="$(cd "$BRO_DIR/.." && pwd)"
 BRASS_DIR="$ECOSYSTEM_DIR/brass"
 BRONZE_DIR="$ECOSYSTEM_DIR/bronze"
+HTMLAYOUT_DIR="$ECOSYSTEM_DIR/htmlayout"
+BROAUDIO_DIR="$ECOSYSTEM_DIR/broaudio"
 
 REPO="all"
 FORCE_BUILD=0
@@ -18,11 +21,17 @@ JOBS="${BRO_COMPILE_JOBS:-4}"
 BRASS_BUILD=""
 BRONZE_BUILD=""
 BRO_BUILD=""
+HTMLAYOUT_BUILD=""
+BROAUDIO_BUILD=""
 CURRENT_TMP=""
+CURRENT_TMPDIR=""
 
 cleanup_tmp() {
     if [[ -n "$CURRENT_TMP" && -f "$CURRENT_TMP" ]]; then
         rm -f "$CURRENT_TMP"
+    fi
+    if [[ -n "$CURRENT_TMPDIR" && -d "$CURRENT_TMPDIR" ]]; then
+        rm -rf "$CURRENT_TMPDIR"
     fi
 }
 trap cleanup_tmp EXIT
@@ -33,17 +42,19 @@ usage() {
     cat <<'EOF'
 Usage: scripts/verify-formal.sh [options]
 
-Fast deterministic formal verification gate across brass, bronze, and bro.
+Fast deterministic formal verification gate across brass, bronze, bro, htmlayout, and broaudio.
 Always enforces BRASS_VERIFY_SAT_PROOFS=1.
 
 Options:
-  --repo <brass|bronze|bro|all>   Select repo(s) to verify (default: all)
-  --build                         Rebuild formal test targets before running
-  --jobs <N>                      Build parallelism when building (default: $BRO_COMPILE_JOBS or 4)
-  --brass-build <dir>             Override brass build directory
-  --bronze-build <dir>            Override bronze build directory
-  --bro-build <dir>               Override bro build directory
-  -h, --help                      Show this help
+  --repo <brass|bronze|bro|htmlayout|broaudio|all>  Select repo(s) to verify (default: all)
+  --build                                           Rebuild formal test targets before running
+  --jobs <N>                                        Build parallelism (default: $BRO_COMPILE_JOBS or 4)
+  --brass-build <dir>                               Override brass build directory
+  --bronze-build <dir>                              Override bronze build directory
+  --bro-build <dir>                                 Override bro build directory
+  --htmlayout-build <dir>                           Override htmlayout build directory
+  --broaudio-build <dir>                            Override broaudio build directory
+  -h, --help                                        Show this help
 EOF
 }
 
@@ -59,20 +70,22 @@ require_arg() {
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --repo)         require_arg "$1" "$#"; REPO="$2"; shift 2 ;;
-        --build)        FORCE_BUILD=1; shift ;;
-        --jobs)         require_arg "$1" "$#"; JOBS="$2"; shift 2 ;;
-        --brass-build)  require_arg "$1" "$#"; BRASS_BUILD="$2"; shift 2 ;;
-        --bronze-build) require_arg "$1" "$#"; BRONZE_BUILD="$2"; shift 2 ;;
-        --bro-build)    require_arg "$1" "$#"; BRO_BUILD="$2"; shift 2 ;;
-        -h|--help)      usage; exit 0 ;;
-        *)              echo "verify-formal.sh: unknown option: $1" >&2; usage >&2; exit 2 ;;
+        --repo)            require_arg "$1" "$#"; REPO="$2"; shift 2 ;;
+        --build)           FORCE_BUILD=1; shift ;;
+        --jobs)            require_arg "$1" "$#"; JOBS="$2"; shift 2 ;;
+        --brass-build)     require_arg "$1" "$#"; BRASS_BUILD="$2"; shift 2 ;;
+        --bronze-build)    require_arg "$1" "$#"; BRONZE_BUILD="$2"; shift 2 ;;
+        --bro-build)       require_arg "$1" "$#"; BRO_BUILD="$2"; shift 2 ;;
+        --htmlayout-build) require_arg "$1" "$#"; HTMLAYOUT_BUILD="$2"; shift 2 ;;
+        --broaudio-build)  require_arg "$1" "$#"; BROAUDIO_BUILD="$2"; shift 2 ;;
+        -h|--help)         usage; exit 0 ;;
+        *)                 echo "verify-formal.sh: unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
 done
 
 case "$REPO" in
-    brass|bronze|bro|all) ;;
-    *) echo "verify-formal.sh: invalid --repo '$REPO' (expected brass|bronze|bro|all)" >&2; exit 2 ;;
+    brass|bronze|bro|htmlayout|broaudio|all) ;;
+    *) echo "verify-formal.sh: invalid --repo '$REPO' (expected brass|bronze|bro|htmlayout|broaudio|all)" >&2; exit 2 ;;
 esac
 
 if ! [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
@@ -98,6 +111,8 @@ pick_build_dir() {
 BRASS_BUILD="$(pick_build_dir "$BRASS_BUILD" "$BRASS_DIR/build" "$BRASS_DIR/build-release")"
 BRONZE_BUILD="$(pick_build_dir "$BRONZE_BUILD" "$BRONZE_DIR/build/dev" "$BRONZE_DIR/build" "$BRONZE_DIR/build/release")"
 BRO_BUILD="$(pick_build_dir "$BRO_BUILD" "$BRO_DIR/build-release" "$BRO_DIR/build")"
+HTMLAYOUT_BUILD="$(pick_build_dir "$HTMLAYOUT_BUILD" "$HTMLAYOUT_DIR/build-release" "$HTMLAYOUT_DIR/build")"
+BROAUDIO_BUILD="$(pick_build_dir "$BROAUDIO_BUILD" "$BROAUDIO_DIR/build" "$BROAUDIO_DIR/build-release")"
 
 export BRASS_VERIFY_SAT_PROOFS=1
 
@@ -129,12 +144,12 @@ run_step() {
     if "$@" >"$CURRENT_TMP" 2>&1; then
         t1="$(now_ms)"
         dt=$((t1 - t0))
-        printf "  [PASS] %-46s (%d ms)\n" "$label" "$dt"
+        printf "  [PASS] %-50s (%d ms)\n" "$label" "$dt"
         TOTAL_PASSED=$((TOTAL_PASSED + 1))
     else
         t1="$(now_ms)"
         dt=$((t1 - t0))
-        printf "  [FAIL] %-46s (%d ms)\n" "$label" "$dt"
+        printf "  [FAIL] %-50s (%d ms)\n" "$label" "$dt"
         sed 's/^/         /' "$CURRENT_TMP" >&2
         TOTAL_FAILED=$((TOTAL_FAILED + 1))
         FAILED_NAMES+=("$label")
@@ -170,6 +185,40 @@ ensure_targets() {
     fi
 }
 
+verify_brass_proof_bundle() {
+    local bundle_dir="$1"
+    local smoke_mir
+    smoke_mir=$'module @verify_formal_smoke\nfunc @branch_opt(%a: i64, %b: i64) -> i64 {\nbb0:\n  %c0 = iconst.i64 0\n  %x0 = add.i64 %a, %c0\n  %x1 = add.i64 %a, %b\n  %x2 = add.i64 %x0, %b\n  %lt = slt.i64 %x1, %x2\n  br_if %lt, bb1, bb2\nbb1:\n  %d = sub.i64 %x1, %b\n  br bb3(%d)\nbb2:\n  %e = xor.i64 %x2, %a\n  br bb3(%e)\nbb3(%v: i64):\n  ret %v\n}\n'
+    printf "%s" "$smoke_mir" | "$BRASS_BUILD/tools/brass-opt" - \
+        --gvn --sccp --cfg-simplify --verify-passes --verify-isel --tv --tv-strict \
+        --emit-proof-bundle="$bundle_dir" -o /dev/null || return 1
+    if [[ ! -f "$bundle_dir/manifest.json" ]]; then
+        echo "missing manifest.json in $bundle_dir" >&2
+        return 1
+    fi
+    local checked=0
+    local cnf lrat
+    shopt -s nullglob
+    for cnf in "$bundle_dir"/*.cnf; do
+        lrat="${cnf%.cnf}.lrat"
+        if [[ ! -f "$lrat" ]]; then
+            echo "missing matching .lrat for $cnf" >&2
+            shopt -u nullglob
+            return 1
+        fi
+        if ! "$BRASS_BUILD/tools/brass-lrat-check" "$cnf" "$lrat"; then
+            shopt -u nullglob
+            return 1
+        fi
+        checked=$((checked + 1))
+    done
+    shopt -u nullglob
+    if [[ "$checked" -eq 0 ]]; then
+        echo "expected at least one .cnf/.lrat proof pair in $bundle_dir" >&2
+        return 1
+    fi
+}
+
 run_brass() {
     echo "=== brass formal gates ($BRASS_BUILD) ==="
     local tests=(
@@ -180,9 +229,15 @@ run_brass() {
         test_formal_lowering_soundness
         test_formal_pipeline_tv
         test_formal_regalloc_stackmap_deopt
+        test_formal_regalloc_and_arm64_tv
+        test_formal_mc_and_bytecode_tv
+        test_formal_tcb_and_encoder_conformance
         test_gc_protocol_model
     )
-    local specs=("brass-opt:$BRASS_BUILD/tools/brass-opt")
+    local specs=(
+        "brass-opt:$BRASS_BUILD/tools/brass-opt"
+        "brass-lrat-check:$BRASS_BUILD/tools/brass-lrat-check"
+    )
     for t in "${tests[@]}"; do
         specs+=("$t:$BRASS_BUILD/tests/$t")
     done
@@ -194,20 +249,24 @@ run_brass() {
         run_step "brass/$t" "$BRASS_BUILD/tests/$t"
     done
 
-    local smoke_mir
-    smoke_mir=$'module @verify_formal_smoke\nfunc @f(%x: i64, %y: i64) -> i64 {\nbb0:\n  %a = add.i64 %x, %y\n  %b = add.i64 %x, %y\n  %z = iconst.i64 0\n  %c = add.i64 %a, %z\n  %d = sub.i64 %b, %c\n  %r = add.i64 %d, %a\n  ret %r\n}\n'
-    run_step "brass/brass-opt --verify-passes --verify-isel" \
-        bash -c 'printf "%s" "$1" | "$2" - --gvn --sccp --cfg-simplify --verify-passes --verify-isel --tv --tv-strict -o /dev/null' \
-        _ "$smoke_mir" "$BRASS_BUILD/tools/brass-opt"
+    CURRENT_TMPDIR="$(mktemp -d)"
+    local bundle_dir="$CURRENT_TMPDIR/proof_bundle"
+    run_step "brass/brass-opt --emit-proof-bundle + C11 TCB" \
+        verify_brass_proof_bundle "$bundle_dir"
+    rm -rf "$CURRENT_TMPDIR"
+    CURRENT_TMPDIR=""
 }
 
 run_bronze() {
     echo "=== bronze formal gates ($BRONZE_BUILD) ==="
-    local bin="$BRONZE_BUILD/src/check/bronze_check_tests"
+    local chk_bin="$BRONZE_BUILD/src/check/bronze_check_tests"
+    local tv_bin="$BRONZE_BUILD/src/codegen-brass/bronze_il_mir_tv_tests"
     ensure_targets "$BRONZE_BUILD" \
         "configure bronze with: cmake --preset dev -DBRONZE_BUILD_TESTS=ON" \
-        "bronze_check_tests:$bin"
-    run_step "bronze/bronze_check_tests" "$bin"
+        "bronze_check_tests:$chk_bin" \
+        "bronze_il_mir_tv_tests:$tv_bin"
+    run_step "bronze/bronze_check_tests" "$chk_bin"
+    run_step "bronze/bronze_il_mir_tv_tests" "$tv_bin"
 }
 
 run_bro() {
@@ -222,10 +281,30 @@ run_bro() {
     run_step "bro/bro_tilecache_test" "$tc_bin"
 }
 
+run_htmlayout() {
+    echo "=== htmlayout formal gates ($HTMLAYOUT_BUILD) ==="
+    local ora_bin="$HTMLAYOUT_BUILD/tests/htmlayout_incremental_oracle_test"
+    ensure_targets "$HTMLAYOUT_BUILD" \
+        "configure htmlayout with: cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release" \
+        "htmlayout_incremental_oracle_test:$ora_bin"
+    run_step "htmlayout/htmlayout_incremental_oracle_test" "$ora_bin"
+}
+
+run_broaudio() {
+    echo "=== broaudio formal gates ($BROAUDIO_BUILD) ==="
+    local rt_bin="$BROAUDIO_BUILD/tests/test_rt_protocol_formal"
+    ensure_targets "$BROAUDIO_BUILD" \
+        "configure broaudio with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
+        "test_rt_protocol_formal:$rt_bin"
+    run_step "broaudio/test_rt_protocol_formal" "$rt_bin"
+}
+
 START_MS="$(now_ms)"
-if [[ "$REPO" == "brass" || "$REPO" == "all" ]]; then run_brass; fi
-if [[ "$REPO" == "bronze" || "$REPO" == "all" ]]; then run_bronze; fi
-if [[ "$REPO" == "bro" || "$REPO" == "all" ]]; then run_bro; fi
+if [[ "$REPO" == "brass"     || "$REPO" == "all" ]]; then run_brass; fi
+if [[ "$REPO" == "bronze"    || "$REPO" == "all" ]]; then run_bronze; fi
+if [[ "$REPO" == "bro"       || "$REPO" == "all" ]]; then run_bro; fi
+if [[ "$REPO" == "htmlayout" || "$REPO" == "all" ]]; then run_htmlayout; fi
+if [[ "$REPO" == "broaudio"  || "$REPO" == "all" ]]; then run_broaudio; fi
 END_MS="$(now_ms)"
 
 echo "============================================================"

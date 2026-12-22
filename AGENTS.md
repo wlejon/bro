@@ -29,14 +29,17 @@ Modular capability build: core subsystems (HTML/CSS/JS, 3D scene graph, Box3D dy
 
 ## Formal Verification Gates (Agent Inner Loop)
 
-Run `scripts/verify-formal.sh` (~3–4 s warm, enforces `BRASS_VERIFY_SAT_PROOFS=1`) whenever modifying core runtime state machines, security boundaries, or compiler siblings:
+Run `scripts/verify-formal.sh` (~20 s warm across all 5 repos; <0.5 s for `bro`/`htmlayout`/`broaudio`, enforces `BRASS_VERIFY_SAT_PROOFS=1`) whenever modifying core runtime state machines, security boundaries, Vulkan frame graphs, incremental layout, lock-free audio, or compiler siblings:
 
 | If you touched... | Run immediately |
 |---|---|
-| `src/render/` (Vulkan queue/frames/swapchain), `src/dom/`, `src/layout/`, `src/net/rollback*`, `src/webgl/`, `src/engine/app_permissions*`, `src/bronze_host/host_compartment*`, `src/engine/scroll_layers*`, `src/tilecache/` | `cmake --build build-release --target bro_state_model_test bro_tilecache_test -j4 && ./build-release/bro_state_model_test && ./build-release/bro_tilecache_test` |
-| `../brass/` (passes, ISel, regalloc, GC stack maps, deopt/OSR, SMT/proofs) | `scripts/verify-formal.sh --build --repo brass` |
-| `src/bronze_host/host_solve*`, `src/bronze_host/host_verify_formal*`, or `../bronze/src/check/` (`bro.solve`, `bro.verify.formal`, `package_audit`) | `scripts/verify-formal.sh --build --repo bronze` |
-| Cross-repo or pre-commit sanity across `brass` + `bronze` + `bro` | `scripts/verify-formal.sh` (`--build` to rebuild targets first) |
+| `src/render/` (Vulkan queue/frames/swapchain), `src/scene/vulkan/frame/` (3D scene frame-graph barriers/layouts), `src/dom/`, `src/layout/`, `src/net/rollback*`, `src/webgl/`, `src/engine/app_permissions*`, `src/bronze_host/host_compartment*`, `src/engine/scroll_layers*`, `src/tilecache/` | `cmake --build build-release --target bro_state_model_test bro_tilecache_test -j4 && ./build-release/bro_state_model_test && ./build-release/bro_tilecache_test` |
+| `../brass/` (passes, ISel, regalloc, ARM64/x64 MC, bytecode, GC stack maps, deopt/OSR, SMT/LRAT/C11 TCB) | `scripts/verify-formal.sh --build --repo brass` |
+| `../bronze/src/check/`, `../bronze/src/codegen-brass/` (`bronze_check`, `package_audit`, IL/MIR TV) | `scripts/verify-formal.sh --build --repo bronze` |
+| `src/bronze_host/host_solve*`, `src/bronze_host/host_verify_formal*` (`bro.solve`, `bro.verify.formal` host bindings) | `cmake --build build-release --target bro-headless -j4 && scripts/verify-formal.sh --build --repo bronze` |
+| `../htmlayout/` (incremental layout, dirty propagation, table/flex/grid/block caching) | `scripts/verify-formal.sh --build --repo htmlayout` |
+| `../broaudio/` (QSBR RCU, lock-free SPSC `RingBuffer`, RT audio protocols) | `scripts/verify-formal.sh --build --repo broaudio` |
+| Cross-repo or pre-commit sanity across `brass` + `bronze` + `bro` + `htmlayout` + `broaudio` | `scripts/verify-formal.sh` (`--build` to rebuild targets first) |
 
 ## Multi-Repo & Dependency Workflow
 - Every ecosystem repo is listed in [docs/ecosystem.md](docs/ecosystem.md) and machine-readable [scripts/repos.txt](scripts/repos.txt), checked out beside `bro` at `../<name>`.
