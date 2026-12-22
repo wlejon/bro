@@ -98,6 +98,7 @@ add_library(bro_engine STATIC
     grant_store.cpp
     install_record.cpp
     app_permissions.cpp
+    app_permissions_path.cpp
     permissions_cli.cpp
     launcher.cpp
     replaced_elements.cpp

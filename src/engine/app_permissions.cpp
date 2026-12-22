@@ -1,4 +1,5 @@
 #include "engine/app_permissions.h"
+#include "engine/app_permissions_internal.h"
 
 #include "engine/capabilities.h"
 #include "engine/install_record.h"
@@ -17,7 +18,6 @@
 #include <filesystem>
 #include <mutex>
 #include <system_error>
-#include <unordered_map>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -28,71 +28,22 @@
 namespace bro::engine {
 
 namespace fs = std::filesystem;
+using detail::canonicalDisplay;
+using detail::checkedPath;
+using detail::clearDirCache;
+using detail::forgetDirsUnder;
+using detail::homeDir;
+using detail::procEntry;
+using detail::protectedCompareForm;
+using detail::u8path;
+using detail::u8str;
 
 namespace {
-
-fs::path u8path(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
-
-std::string u8str(const fs::path& p) {
-    std::u8string u = p.generic_u8string();
-    return std::string(u.begin(), u.end());
-}
-
-std::string homeDir() {
-#ifdef _WIN32
-    const wchar_t* w = _wgetenv(L"USERPROFILE");
-    return w && *w ? u8str(fs::path(w)) : std::string();
-#else
-    const char* h = std::getenv("HOME");
-    return h && *h ? std::string(h) : std::string();
-#endif
-}
 
 double epochMs() {
     return static_cast<double>(
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
             .count());
-}
-
-// The canonical form, unfolded: what the store keeps and messages show.
-// When `okOut` is provided, sets `*okOut = false` if filesystem canonicalization
-// fails with an OS error (so security checks fail closed instead of falling back
-// to lexical normalization).
-std::string canonicalDisplay(const std::string& path, bool* okOut = nullptr) {
-    std::error_code ec;
-    fs::path p = u8path(path);
-    fs::path abs = fs::absolute(p, ec);
-    if (ec) {
-        if (okOut) *okOut = false;
-        abs = p;
-    }
-    std::error_code canEc;
-    fs::path c = fs::weakly_canonical(abs, canEc);
-    if (canEc && okOut) *okOut = false;
-    std::string s = u8str((canEc ? abs : c).lexically_normal());
-    while (s.size() > 1 && s.back() == '/' && !(s.size() == 3 && s[1] == ':')) s.pop_back();
-    return s;
-}
-
-#if defined(__APPLE__) || defined(_WIN32)
-std::string asciiLower(std::string_view sv) {
-    std::string out(sv);
-    for (char& c : out) {
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-    }
-    return out;
-}
-#endif
-
-// On macOS (case-insensitive APFS by default) and Windows (case-insensitive NTFS),
-// compare protected paths and store siblings case-insensitively so non-existent
-// leaves like `GRANTS.JSON` or `GRANTS.JSON.999.tmp` cannot bypass protection.
-std::string protectedCompareForm(const std::string& p) {
-#if defined(__APPLE__) || defined(_WIN32)
-    return asciiLower(p);
-#else
-    return p;
-#endif
 }
 
 bool contains(const std::vector<std::string>& list, std::string_view s) {
@@ -102,198 +53,10 @@ bool contains(const std::vector<std::string>& list, std::string_view s) {
 void addRoot(std::vector<std::string>& roots, const std::string& path) {
     if (path.empty()) return;
     const std::string c = canonicalPath(path);
-    if (!contains(roots, c)) roots.push_back(c);
-}
-
-// Linux's /proc/<pid>/<what>: `pid` (a number, "self" or "thread-self") and
-// the entry, or false.
-bool procEntry(const std::string& p, std::string& pid, std::string& entry) {
-#ifdef __linux__
-    if (p.rfind("/proc/", 0) != 0) return false;
-    const size_t slash = p.find('/', 6);
-    pid = p.substr(6, slash == std::string::npos ? std::string::npos : slash - 6);
-    if (pid.empty() || !(pid == "self" || pid == "thread-self" ||
-                         std::all_of(pid.begin(), pid.end(), [](char c) { return c >= '0' && c <= '9'; })))
-        return false;
-    entry = slash == std::string::npos ? std::string() : p.substr(slash + 1);
-    return true;
-#else
-    (void)p; (void)pid; (void)entry;
-    return false;
-#endif
+    if (!c.empty() && !contains(roots, c)) roots.push_back(c);
 }
 
 }  // namespace
-
-std::string canonicalPath(const std::string& path) {
-    std::string s = canonicalDisplay(path);
-#ifdef _WIN32
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-#endif
-    return s;
-}
-
-// canonicalPath for the check every fs call makes, cheaply: the folder is
-// resolved once and cached (weakly_canonical opens the path, ~50 us a call on
-// Windows), and only the leaf is looked at each time, with one lstat; a leaf
-// that is a link (or a reparse point) is resolved in full. Replacing a folder
-// (removing or renaming it, making a link or junction in its place) is a
-// write the app is checked for, and that check drops every cached folder at
-// or under the written path (forgetDirsUnder), so a folder the app turned
-// into a link is resolved again, through the link, at its next use. The
-// cache is also dropped whenever the grants change. It is no defence against
-// an app racing its own checks from two threads (the open after a check can
-// race it anyway).
-std::mutex g_dirCacheMu;
-std::unordered_map<std::string, std::string>& dirCache() {
-    static auto* m = new std::unordered_map<std::string, std::string>();
-    return *m;
-}
-
-std::string checkedPath(const std::string& path, bool* okOut = nullptr) {
-    auto fullResolve = [&]() -> std::string {
-        bool ok = true;
-        std::string s = canonicalDisplay(path, &ok);
-        if (okOut) *okOut = ok;
-#ifdef _WIN32
-        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-#endif
-        return s;
-    };
-#ifdef _WIN32
-    // Windows extended-length/device prefixes (`\\?\`, `\\.\`) must be resolved in full.
-    if (path.rfind("\\\\?\\", 0) == 0 || path.rfind("\\\\.\\", 0) == 0) {
-        return fullResolve();
-    }
-#endif
-    std::error_code ec;
-    fs::path abs = fs::absolute(u8path(path), ec);
-    if (ec) return fullResolve();
-    // Never collapse `symlink/..` lexically before symlinks are resolved:
-    // on POSIX `dir/link/../secret` resolves `link` first and then ascends
-    // from `link`'s target, whereas `lexically_normal()` would fold `link/..`
-    // away and appear to stay inside `dir`. Resolve in full whenever any `..`
-    // component is present.
-    for (const fs::path& part : abs) {
-        if (part == "..") return fullResolve();
-    }
-    abs = abs.lexically_normal();
-    if (!abs.has_filename()) return fullResolve();
-    // Anything but a plain file, a folder or nothing (a link, a junction, a
-    // device) is resolved in full.
-    const fs::file_type leaf = fs::symlink_status(abs, ec).type();
-    if ((ec && leaf != fs::file_type::not_found) ||
-        (leaf != fs::file_type::regular && leaf != fs::file_type::directory && leaf != fs::file_type::not_found))
-        return fullResolve();
-#if defined(__APPLE__) || defined(_WIN32)
-    // On macOS (case- and normalization-insensitive APFS) and Windows (NTFS 8.3
-    // short names like `GRANTS~1.JSO` and trailing dots/spaces like `apps.`),
-    // any existing leaf is resolved in full to its true on-disk name.
-    if (leaf != fs::file_type::not_found) return fullResolve();
-#endif
-    std::string name = u8str(abs.filename());
-#ifdef _WIN32
-    // Even for non-existent leaves on Windows, resolve in full if the leaf has
-    // an 8.3 tilde or trailing dot/space that NTFS strips on create/open.
-    if (name.find('~') != std::string::npos || (!name.empty() && (name.back() == '.' || name.back() == ' ')))
-        return fullResolve();
-#endif
-    const std::string dirKey = u8str(abs.parent_path());
-    std::string dir;
-    {
-        std::lock_guard<std::mutex> lock(g_dirCacheMu);
-        if (auto it = dirCache().find(dirKey); it != dirCache().end()) dir = it->second;
-    }
-    if (dir.empty()) {
-        bool dirOk = true;
-        dir = canonicalDisplay(dirKey, &dirOk);
-        if (!dirOk) {
-            if (okOut) *okOut = false;
-            return {};
-        }
-#ifdef _WIN32
-        std::transform(dir.begin(), dir.end(), dir.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-#endif
-        std::lock_guard<std::mutex> lock(g_dirCacheMu);
-        if (dirCache().size() > 4096) dirCache().clear();
-        dirCache()[dirKey] = dir;
-    }
-#ifdef _WIN32
-    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-#endif
-    if (okOut) *okOut = true;
-    return dir.empty() || dir.back() == '/' ? dir + name : dir + "/" + name;
-}
-
-void clearDirCache() {
-    std::lock_guard<std::mutex> lock(g_dirCacheMu);
-    dirCache().clear();
-}
-
-bool pathWithin(const std::string& path, const std::string& root) {
-    if (root.empty()) return false;
-    if (path.size() < root.size() || path.compare(0, root.size(), root) != 0) return false;
-    return path.size() == root.size() || root.back() == '/' || path[root.size()] == '/';
-}
-
-// A write at `checked` (checkedPath's form) may replace that path, and with
-// it every folder below it: drop each cached folder that resolved to one of
-// them. Compared on the resolved side, so a write through another spelling
-// of the same folder (a link to it, different case) drops it as well.
-void forgetDirsUnder(const std::string& checked) {
-    std::lock_guard<std::mutex> lock(g_dirCacheMu);
-    for (auto it = dirCache().begin(); it != dirCache().end();) {
-        if (pathWithin(it->second, checked)) it = dirCache().erase(it);
-        else ++it;
-    }
-}
-
-bool envAlwaysVisible(std::string_view n) {
-    static constexpr std::string_view exact[] = {
-        // who and where
-        "HOME", "USER", "USERNAME", "LOGNAME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "PWD",
-        "TMPDIR", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PUBLIC",
-        "ProgramFiles", "ProgramFiles(x86)", "CommonProgramFiles", "SystemRoot", "SystemDrive", "windir",
-        "PATH", "PATHEXT", "SHELL", "COMSPEC", "ComSpec",
-        // locale and time
-        "LANG", "LANGUAGE", "TZ",
-        // the terminal and the desktop
-        "TERM", "COLORTERM", "TERM_PROGRAM", "DISPLAY", "WAYLAND_DISPLAY", "DESKTOP_SESSION",
-        "XCURSOR_THEME", "XCURSOR_SIZE",
-        // the machine
-        "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "COMPUTERNAME", "HOSTNAME",
-    };
-    for (std::string_view e : exact)
-#ifdef _WIN32
-        if (e.size() == n.size() &&
-            std::equal(e.begin(), e.end(), n.begin(), [](char a, char b) { return std::tolower(a) == std::tolower(b); }))
-#else
-        if (e == n)
-#endif
-            return true;
-    // LC_ALL, LC_CTYPE, ...; XDG_CONFIG_HOME, XDG_SESSION_TYPE, XDG_CURRENT_DESKTOP, ...
-    // (XDG_RUNTIME_DIR names a folder of sockets: the files rules judge what
-    // is in it); BRO_*, bro's own switches (BRO_APP_HOME, BRO_MODELS), which
-    // hold no credential; CI, a test harness's.
-    auto startsWithEnv = [](std::string_view name, std::string_view prefix) {
-        if (name.size() < prefix.size()) return false;
-#ifdef _WIN32
-        return std::equal(prefix.begin(), prefix.end(), name.begin(), [](char a, char b) {
-            return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
-        });
-#else
-        return name.substr(0, prefix.size()) == prefix;
-#endif
-    };
-    const bool isCi =
-#ifdef _WIN32
-        n.size() == 2 && std::tolower(static_cast<unsigned char>(n[0])) == 'c' &&
-        std::tolower(static_cast<unsigned char>(n[1])) == 'i';
-#else
-        n == "CI";
-#endif
-    return startsWithEnv(n, "LC_") || startsWithEnv(n, "XDG_") || startsWithEnv(n, "BRO_") || isCi;
-}
 
 AppPermissions& processPermissions() {
     static AppPermissions s;
@@ -347,10 +110,13 @@ void AppPermissions::configure(const PermissionsSetup& setup) {
         // on POSIX): that checkout is the linked install.
         const std::string link = findInstalledApp(setup.appId);
         std::error_code ec;
-        if (!link.empty() && fs::is_symlink(u8path(link), ec) &&
-            canonicalPath(link) == canonicalPath(setup.appDir)) {
-            identity = "install:" + setup.appId;
-            installedDir = link;
+        if (!link.empty() && fs::is_symlink(u8path(link), ec)) {
+            const std::string cLink = canonicalPath(link);
+            const std::string cApp = canonicalPath(setup.appDir);
+            if (!cLink.empty() && cLink == cApp) {
+                identity = "install:" + setup.appId;
+                installedDir = link;
+            }
         }
     }
     std::string installHash;
@@ -408,12 +174,14 @@ void AppPermissions::configure(const PermissionsSetup& setup) {
         const std::string target = canonicalPath(setup.appDir);
         const fs::path res = u8path(util::engineResourceDir());
         bool isBuiltInProjects = false;
-        for (const fs::path& base : {res, res.parent_path(), res.parent_path().parent_path()}) {
-            std::error_code ec;
-            const fs::path cand = base / "system" / "projects";
-            if (fs::is_directory(cand, ec) && canonicalPath(u8str(cand)) == target) {
-                isBuiltInProjects = true;
-                break;
+        if (!target.empty()) {
+            for (const fs::path& base : {res, res.parent_path(), res.parent_path().parent_path()}) {
+                std::error_code ec;
+                const fs::path cand = base / "system" / "projects";
+                if (fs::is_directory(cand, ec) && canonicalPath(u8str(cand)) == target) {
+                    isBuiltInProjects = true;
+                    break;
+                }
             }
         }
         if (isBuiltInProjects) {
@@ -810,7 +578,7 @@ void AppPermissions::grantPicked(const std::vector<std::string>& paths) {
         for (const std::string& path : paths) {
             if (path.empty()) continue;
             const std::string c = canonicalPath(path);
-            if (contains(picked_, c)) continue;
+            if (c.empty() || contains(picked_, c)) continue;
             picked_.push_back(c);
             added.push_back(canonicalDisplay(path));
         }
@@ -833,7 +601,9 @@ void AppPermissions::grantPicked(const std::vector<std::string>& paths) {
 
 void AppPermissions::grantDerivedRead(const std::string& path) {
     if (path.empty()) return;
-    const std::string p = checkedPath(path);  // as checkFs compares it
+    bool ok = true;
+    const std::string p = checkedPath(path, &ok);  // as checkFs compares it
+    if (!ok || p.empty()) return;
     std::lock_guard<std::mutex> lock(mu_);
     if (configured_ && !lockedDenied_) derived_.insert(p);
 }
@@ -883,7 +653,7 @@ void AppPermissions::installChanged(const std::string& actualHash) {
     std::string identity;
     {
         std::lock_guard<std::mutex> lock(mu_);
-        if (!configured_ || actualHash == installHash_) return;
+        if (!configured_ || lockedDenied_ || actualHash == installHash_) return;
         LOG_WARN("permissions: %s's installed files are not what was installed (%s, recorded %s): "
                  "its permissions are taken back and it asks again",
                  appName_.c_str(), actualHash.c_str(), installHash_.c_str());
@@ -897,6 +667,7 @@ void AppPermissions::installChanged(const std::string& actualHash) {
         }
         decisions_.clear();
         picked_.clear();
+        derived_.clear();
         installHash_ = actualHash;
         identity = identity_;
     }

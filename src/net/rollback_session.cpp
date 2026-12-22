@@ -198,6 +198,7 @@ void scanCapsuleStaticSafetyHazards(std::string_view src,
             } else {
                 i += 2;
                 while (i + 1 < src.size() && !(src[i] == '*' && src[i + 1] == '/')) ++i;
+                if (i + 1 < src.size()) ++i;  // step onto '/'; outer loop ++i advances past comment
             }
             continue;
         }

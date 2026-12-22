@@ -9,8 +9,10 @@
 #include "render/vulkan_context.h"
 #include "render/vulkan_frames.h"
 #include "render/vulkan_queue.h"
+#include "test_app_permissions_conformance.h"
 #include "test_direct_real_code_explorer.h"
 #include "test_dom_cascade_oracle.h"
+#include "test_rollback_netcode_oracle.h"
 #include "test_vulkan_protocol_model.h"
 #include "test_vulkan_real_core_verify.h"
 
@@ -350,6 +352,8 @@ int main() {
     gFailures += bro::direct_explorer::runDirectRealCodeAndSceneGraphTests();
     gFailures += bro::dom_oracle::runDomCascadeInvalidationOracle();
     gFailures += bro::vulkan_real_core::runRealVulkan2DFrameCoreTests();
+    gFailures += bro::perm_conformance::runAppPermissionsConformanceSuite();
+    gFailures += bro::rollback_oracle::runRollbackNetcodeOracle();
 
     if (gFailures > 0) {
         std::cerr << "FAILED: " << gFailures << " check(s)" << std::endl;
