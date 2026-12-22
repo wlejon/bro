@@ -191,17 +191,43 @@ ensure_targets() {
 }
 
 verify_brass_proof_bundle() {
-    local bundle_dir="$1"
-    local smoke_mir
-    smoke_mir=$'module @verify_formal_smoke\nfunc @branch_opt(%a: i64, %b: i64) -> i64 {\nbb0:\n  %c0 = iconst.i64 0\n  %x0 = add.i64 %a, %c0\n  %x1 = add.i64 %a, %b\n  %x2 = add.i64 %x0, %b\n  %lt = slt.i64 %x1, %x2\n  br_if %lt, bb1, bb2\nbb1:\n  %d = sub.i64 %x1, %b\n  br bb3(%d)\nbb2:\n  %e = xor.i64 %x2, %a\n  br bb3(%e)\nbb3(%v: i64):\n  ret %v\n}\n'
-    printf "%s" "$smoke_mir" | "$BRASS_BUILD/tools/brass-opt" - \
+    local base_dir="$1"
+    local multi_dir="$base_dir/multi_8tier"
+    local loop_dir="$base_dir/loop_inductive"
+    local slp_dir="$base_dir/slp_5tier"
+
+    # 1) Multi-function 8-tier + GC stack-map proof bundle
+    local multi_mir
+    multi_mir=$'module @verify_formal_multi\nfunc @arith_fold(%a: i64, %b: i64) -> i64 {\nbb0:\n  %c0 = iconst.i64 0\n  %x0 = add.i64 %a, %c0\n  %x1 = sub.i64 %x0, %b\n  %x2 = add.i64 %x1, %b\n  ret %x2\n}\nfunc @branch_opt(%a: i64, %b: i64) -> i64 {\nbb0:\n  %c0 = iconst.i64 0\n  %x0 = add.i64 %a, %c0\n  %x1 = add.i64 %a, %b\n  %x2 = add.i64 %x0, %b\n  %lt = slt.i64 %x1, %x2\n  br_if %lt, bb1, bb2\nbb1:\n  %d = sub.i64 %x1, %b\n  br bb3(%d)\nbb2:\n  %e = xor.i64 %x2, %a\n  br bb3(%e)\nbb3(%v: i64):\n  ret %v\n}\nfunc @mem_rle(%p: ptr, %v: i64) -> i64 {\nbb0:\n  store.i64 %p, 0, %v\n  %r1 = load.i64 %p, 0\n  %r2 = add.i64 %r1, %v\n  ret %r2\n}\n'
+    printf "%s" "$multi_mir" | "$BRASS_BUILD/tools/brass-opt" - \
         --gvn --sccp --cfg-simplify --verify-passes --verify-isel --tv --tv-strict \
-        --emit-full-proof-bundle="$bundle_dir" -o /dev/null || return 1
-    "$BRASS_BUILD/tools/brass-lrat-check" --bundle --require-lrat "$bundle_dir" || return 1
+        --emit-full-proof-bundle="$multi_dir" -o /dev/null || return 1
+    "$BRASS_BUILD/tools/brass-lrat-check" --bundle --require-lrat "$multi_dir" || return 1
     local stage
     for stage in mir_end_to_end x64_isel x64_regalloc x64_emit arm64_isel arm64_regalloc arm64_emit bytecode_emit; do
-        if ! grep -Fq "\"stage\": \"$stage\"" "$bundle_dir/manifest.json"; then
-            echo "missing expected stage '$stage' in $bundle_dir/manifest.json" >&2
+        if ! grep -Fq "\"stage\": \"$stage\"" "$multi_dir/manifest.json"; then
+            echo "missing expected stage '$stage' in $multi_dir/manifest.json" >&2
+            return 1
+        fi
+    done
+
+    # 2) Inductive loop optimization proof bundle
+    local loop_mir
+    loop_mir=$'module @verify_formal_loop\nfunc @sum_loop(%n: i64) -> i64 {\nentry:\n  %z = iconst.i64 0\n  br header(%z, %z)\nheader(%i: i64, %acc: i64):\n  %cond = slt.i64 %i, %n\n  br_if %cond, body, exit\nbody:\n  %c0 = iconst.i64 0\n  %i0 = add.i64 %i, %c0\n  %acc2 = add.i64 %acc, %i0\n  %one = iconst.i64 1\n  %i2 = add.i64 %i, %one\n  br header(%i2, %acc2)\nexit:\n  ret %acc\n}\n'
+    printf "%s" "$loop_mir" | "$BRASS_BUILD/tools/brass-opt" - \
+        --gvn --sccp --cfg-simplify --tv --tv-strict \
+        --emit-proof-bundle="$loop_dir" -o /dev/null || return 1
+    "$BRASS_BUILD/tools/brass-lrat-check" --bundle --require-lrat "$loop_dir" || return 1
+
+    # 3) SLP SIMD 5-tier (MIR + x64/ARM64 ISel/RA + GC stack-map) proof bundle
+    local slp_mir
+    slp_mir=$'module @verify_formal_slp\nfunc @slp_add4(%a: ptr, %b: ptr, %out: ptr) -> i32 {\nentry:\n  %a0 = load.i32 %a, 0\n  %a1 = load.i32 %a, 4\n  %a2 = load.i32 %a, 8\n  %a3 = load.i32 %a, 12\n  %b0 = load.i32 %b, 0\n  %b1 = load.i32 %b, 4\n  %b2 = load.i32 %b, 8\n  %b3 = load.i32 %b, 12\n  %s0 = add.i32 %a0, %b0\n  %s1 = add.i32 %a1, %b1\n  %s2 = add.i32 %a2, %b2\n  %s3 = add.i32 %a3, %b3\n  store.i32 %out, 0, %s0\n  store.i32 %out, 4, %s1\n  store.i32 %out, 8, %s2\n  store.i32 %out, 12, %s3\n  %z = iconst.i32 0\n  ret %z\n}\n'
+    printf "%s" "$slp_mir" | "$BRASS_BUILD/tools/brass-opt" - \
+        --slp --gvn --emit-isel-proof-bundle="$slp_dir" -o /dev/null || return 1
+    "$BRASS_BUILD/tools/brass-lrat-check" --bundle --require-lrat "$slp_dir" || return 1
+    for stage in mir_end_to_end x64_isel x64_regalloc arm64_isel arm64_regalloc; do
+        if ! grep -Fq "\"stage\": \"$stage\"" "$slp_dir/manifest.json"; then
+            echo "missing expected stage '$stage' in $slp_dir/manifest.json" >&2
             return 1
         fi
     done
