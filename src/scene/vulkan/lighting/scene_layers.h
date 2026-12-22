@@ -6,8 +6,9 @@
 // of the opaque depth appends its G-buffer record to a list of its pixel's;
 // then, outside any target, each probe slot's layers are lit in place with
 // that slot's lighting set (lighting/layers_resolve.bk layers_light_frag);
-// then the nearest 8 of a pixel are sorted and composited back to front,
-// premultiplied, over the target (layers_composite_frag).
+// then the nearest 8 of a pixel are sorted and composited back to front, over
+// the farther ones taken together, premultiplied, over the target
+// (layers_composite_frag).
 //
 //   begin       empties the lists for a width x height target (outside
 //               rendering); the pool of records grows (dropped ones show

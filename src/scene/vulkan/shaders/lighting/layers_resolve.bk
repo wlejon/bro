@@ -7,13 +7,15 @@
 //                          gbuffer::light, writing the premultiplied colour
 //                          back into the record; no attachment.
 //   layers_composite_frag  the nearest MAX_LAYERS layers sorted and blended
-//                          back to front, written premultiplied over the
-//                          target (ONE, ONE_MINUS_SRC_ALPHA).
+//                          back to front, over all the farther ones taken
+//                          together, unsorted (smoke of many puffs is dozens
+//                          deep); written premultiplied over the target
+//                          (ONE, ONE_MINUS_SRC_ALPHA).
 import scene;
 import gbuffer;
 import layers;
 
-// Past this many in a pixel, the farthest are left out.
+// This many of a pixel's are sorted; the farther ones are taken together.
 const MAX_LAYERS: i32 = 8;
 // A list longer than this is not walked further (a broken one cannot hang).
 const MAX_WALK: i32 = 256;
@@ -56,12 +58,18 @@ struct LayersPush {
     var near_d: array<f32, 8>;
     var near_i: array<u32, 8>;
     var count: i32 = 0;
+    // The rest, in whatever order the list has them: what they let through
+    // together, and their colours, each by how much it covers.
+    var rest: vec4<f32> = vec4<f32>(0.0);
+    var rest_through: f32 = 1.0;
     for (var n: i32 = 0; n < MAX_WALK; n += 1) {
         if (i == layers::NONE) {
             break;
         }
         let d = layers::depth(i);
+        var out: u32 = i;
         if (count < MAX_LAYERS || d > near_d[MAX_LAYERS - 1]) {
+            out = select(count < MAX_LAYERS, layers::NONE, near_i[MAX_LAYERS - 1]);
             var k: i32 = min(count, MAX_LAYERS - 1);
             while (k > 0 && near_d[k - 1] < d) {
                 near_d[k] = near_d[k - 1];
@@ -72,11 +80,20 @@ struct LayersPush {
             near_i[k] = i;
             count = min(count + 1, MAX_LAYERS);
         }
+        if (out != layers::NONE) {
+            let c = layers::color(out);
+            rest += c;
+            rest_through *= 1.0 - c.w;
+        }
         i = layers::next(i);
     }
-    // Back to front: each layer over what the farther ones made.
-    var acc: vec3<f32> = vec3<f32>(0.0);
-    var through: f32 = 1.0;
+    // Back to front: the rest as one, then each layer over what the farther
+    // ones made. (What covers nothing only adds its light.)
+    var acc: vec3<f32> = rest.xyz;
+    if (rest.w > 0.0001) {
+        acc = rest.xyz * ((1.0 - rest_through) / rest.w);
+    }
+    var through: f32 = rest_through;
     for (var k: i32 = count - 1; k >= 0; k -= 1) {
         let c = layers::color(near_i[k]);
         acc = c.xyz + acc * (1.0 - c.w);

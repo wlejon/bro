@@ -54,7 +54,8 @@
  *   below 1 draws the mesh blended after the opaque pass: each of its pixels in front of
  *   the opaque surfaces is kept as a layer of that pixel, lit as every surface is, and the
  *   nearest 8 layers of a pixel blend far to near, whatever order the meshes and their
- *   triangles are drawn in. Its lit body covers `a` of what is behind, and its specular
+ *   triangles are drawn in; what lies behind those (the depth of a cloud of puffs) is
+ *   blended as one, each by how much it covers. Its lit body covers `a` of what is behind, and its specular
  *   reflection (a dielectric's Fresnel of the sky, probes and lights) is added whole, as a
  *   glass pane's is. Screen-space reflections are not traced for it.
  * @property {{metallic?: number, roughness?: number}} [material] - PBR params; the flat keys below win.
@@ -160,7 +161,7 @@
  * @property {boolean} [unlit]
  * @property {number} [alphaCutoff]
  * @property {boolean} [vertexColorTint]
- * @property {boolean} [doubleSided]
+ * @property {boolean} [doubleSided] - `twoSided`, as a mesh's is called, is accepted too.
  * @property {number} [subsurface] - 0..1, light through a `doubleSided` surface from behind, as a leaf's
  * @property {boolean} [castsShadow]
  * @property {boolean} [shadowOnly] - Casts its shadow and draws nothing else (`shadowOnly`).

@@ -37,6 +37,12 @@ if (!scene) {
         assert(scene.root.children.length === before, `${fn} left a node behind`);
     }
 
+    for (const key of ['twoSided', 'doubleSided']) {
+        const leaves = scene.createInstancedMesh({ mesh: Mesh.box(1, 1, 1), instances: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), [key]: true });
+        assert(leaves.doubleSided === true, `an instanced mesh takes ${key}`);
+        leaves.destroy();
+    }
+
     const n = scene.createNode({ name: 'pivot', x: 1, y: 2, z: 3, ry: 0.5, scale: 2, visible: false });
     assert(n.name === 'pivot' && n.x === 1 && n.y === 2 && n.z === 3, `createNode at ${n.x}, ${n.y}, ${n.z}`);
     assert(Math.abs(n.ry - 0.5) < 1e-5, `createNode turned ${n.ry}`);

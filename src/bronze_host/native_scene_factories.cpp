@@ -230,6 +230,7 @@ void applyInstancedOpts(scene::InstancedMeshNode* node, Value optsIn) {
     const Rooted opts(optsIn);
     applyCommonMeshOpts(node, opts);
     optFlag(opts, "doubleSided", [&](bool v) { node->setDoubleSided(v); });
+    optFlag(opts, "twoSided", [&](bool v) { node->setDoubleSided(v); });  // As a mesh's: either spelling.
     optNum(opts, "subsurface", [&](float v) { node->setSubsurface(v); });
     Value acVal = ev::getProperty(opts, "atlasCols");
     Value arVal = ev::getProperty(opts, "atlasRows");

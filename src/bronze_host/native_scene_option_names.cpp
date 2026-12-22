@@ -69,7 +69,7 @@ const std::vector<Factory>& factories() {
         {"createCreature", join({kSkinnedMesh, kRig})},
         {"createInstancedMesh",
          join({{"mesh", "capacity", "instances", "instancesFromTransforms", "vegetation", "scatter", "tube", "lods", "atlas",
-                "atlasCols", "atlasRows", "staticBatch", "followInstances", "thinPixels", "subsurface"},
+                "atlasCols", "atlasRows", "staticBatch", "followInstances", "thinPixels", "subsurface", "twoSided"},
                kSurface, kShader, kNode})},
         {"createVolume", join({kShader, {"name"}})},
         {"createShape",
