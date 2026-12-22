@@ -4,6 +4,7 @@
 #include "bronze_host/host_solve.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/native_scene_internal.h"
+#include "embed/embed_options.h"
 #include "engine/control.h"
 #include "engine/engine.h"
 #include "scene/scene_graph.h"
@@ -27,29 +28,30 @@ uint32_t readArrayLength(Value arr) {
     return (std::isfinite(d) && d > 0.0) ? static_cast<uint32_t>(std::min(d, 65536.0)) : 0;
 }
 
-bool readOptBool(Value obj, const char* key, bool& out) {
-    Value v = ev::getProperty(obj, key);
+bool readOptBool(const ev::Options& o, const char* key, bool& out) {
+    Value v = o.get(key);
     if (ev::isBool(v)) { out = ev::toBool(v); return true; }
     return false;
 }
 
-bool readOptNum(Value obj, const char* key, double& out) {
-    Value v = ev::getProperty(obj, key);
+bool readOptNum(const ev::Options& o, const char* key, double& out) {
+    Value v = o.get(key);
     if (ev::isNumber(v) && std::isfinite(ev::toDouble(v))) { out = ev::toDouble(v); return true; }
     return false;
 }
 
-bool readOptInt(Value obj, const char* key, int& out) {
+bool readOptInt(const ev::Options& o, const char* key, int& out) {
     double d = 0.0;
-    if (readOptNum(obj, key, d)) { out = static_cast<int>(d); return true; }
+    if (readOptNum(o, key, d)) { out = static_cast<int>(d); return true; }
     return false;
 }
 
-bool readOptStr(Value obj, const char* key, std::string& out) {
-    Value v = ev::getProperty(obj, key);
+bool readStr(Value v, std::string& out) {
     if (ev::isString(v)) { out = ev::toUtf8(v); return true; }
     return false;
 }
+
+bool readOptStr(const ev::Options& o, const char* key, std::string& out) { return readStr(o.get(key), out); }
 
 std::vector<std::string> readStringArray(Value arr) {
     std::vector<std::string> out;
@@ -75,33 +77,26 @@ bool parseOneFormalSpec(Value v, VerifyFormalSpec& out, std::string& err) {
         err = "formal spec must be a function or object";
         return false;
     }
-    ev::Persistent obj(v);
-    readOptStr(obj.get(), "name", out.name);
+    const ev::Options obj(v, "bro.verify formal spec",
+                          {"name", "fn", "equivTo", "roundTripWith", "domainMin", "domainMax", "maxPaths", "bounds",
+                           "controls", "submit"});
+    readOptStr(obj, "name", out.name);
     if (out.name.empty()) out.name = "formal_spec";
 
-    Value fnV = ev::getProperty(obj.get(), "fn");
-    if (ev::isUndefined(fnV)) fnV = ev::getProperty(obj.get(), "check");
-    if (ev::isUndefined(fnV)) fnV = ev::getProperty(obj.get(), "invariant");
-    if (!extractJsFunctionSource(fnV, out.fnSource, err)) return false;
+    if (!extractJsFunctionSource(obj.get("fn"), out.fnSource, err)) return false;
 
-    Value eqV = ev::getProperty(obj.get(), "equivTo");
-    if (!ev::isUndefined(eqV) && !ev::isNull(eqV)) {
-        std::string tmpErr;
-        extractJsFunctionSource(eqV, out.equivToSource, tmpErr);
-    }
-    Value rtV = ev::getProperty(obj.get(), "roundTripWith");
-    if (!ev::isUndefined(rtV) && !ev::isNull(rtV)) {
-        std::string tmpErr;
-        extractJsFunctionSource(rtV, out.roundTripSource, tmpErr);
-    }
+    Value eqV = obj.get("equivTo");
+    if (!ev::isUndefined(eqV) && !ev::isNull(eqV) && !extractJsFunctionSource(eqV, out.equivToSource, err)) return false;
+    Value rtV = obj.get("roundTripWith");
+    if (!ev::isUndefined(rtV) && !ev::isNull(rtV) && !extractJsFunctionSource(rtV, out.roundTripSource, err)) return false;
 
     int dmin = out.domainMin, dmax = out.domainMax;
-    if (readOptInt(obj.get(), "domainMin", dmin) || readOptInt(obj.get(), "min", dmin)) out.domainMin = dmin;
-    if (readOptInt(obj.get(), "domainMax", dmax) || readOptInt(obj.get(), "max", dmax)) out.domainMax = dmax;
+    if (readOptInt(obj, "domainMin", dmin)) out.domainMin = dmin;
+    if (readOptInt(obj, "domainMax", dmax)) out.domainMax = dmax;
     int maxP = static_cast<int>(out.maxPaths);
-    if (readOptInt(obj.get(), "maxPaths", maxP) && maxP > 0) out.maxPaths = static_cast<uint32_t>(maxP);
+    if (readOptInt(obj, "maxPaths", maxP) && maxP > 0) out.maxPaths = static_cast<uint32_t>(maxP);
 
-    Value boundsV = ev::getProperty(obj.get(), "bounds");
+    Value boundsV = obj.get("bounds");
     if (ev::isObject(boundsV)) {
         ev::Persistent bo(boundsV);
         for (const std::string& k : getSolveObjectKeys(bo.get())) {
@@ -118,10 +113,9 @@ bool parseOneFormalSpec(Value v, VerifyFormalSpec& out, std::string& err) {
         }
     }
 
-    Value ctrlsV = ev::getProperty(obj.get(), "controls");
+    Value ctrlsV = obj.get("controls");
     if (ev::isObject(ctrlsV)) out.controls = readStringArray(ctrlsV);
-    readOptStr(obj.get(), "submit", out.submitControl);
-    readOptStr(obj.get(), "submitControl", out.submitControl);
+    readOptStr(obj, "submit", out.submitControl);
     return true;
 }
 
@@ -129,11 +123,11 @@ void parseThemePairs(Value themeVal, double defaultMinRatio, std::vector<VerifyT
     if (!ev::isObject(themeVal)) return;
     ev::Persistent th(themeVal);
     std::string bg;
-    readOptStr(th.get(), "background", bg);
+    readStr(ev::getProperty(th.get(), "background"), bg);
     Value uiV = ev::getProperty(th.get(), "ui");
     if (bg.empty() && ev::isObject(uiV)) {
         ev::Persistent ui(uiV);
-        readOptStr(ui.get(), "background", bg);
+        readStr(ev::getProperty(ui.get(), "background"), bg);
     }
     if (bg.empty()) return;
 
@@ -160,9 +154,9 @@ void parseThemePairs(Value themeVal, double defaultMinRatio, std::vector<VerifyT
 
 void parseAudioClip(Value clipVal, VerifyCallbacks& cb) {
     if (!ev::isObject(clipVal)) return;
-    ev::Persistent cv(clipVal);
-    Value samplesV = ev::getProperty(cv.get(), "samples");
-    if (ev::isUndefined(samplesV)) samplesV = cv.get();
+    const ev::Options cv(clipVal, "bro.verify audioClip", {"samples", "sampleRate", "channels"});
+    Value samplesV = cv.get("samples");
+    if (ev::isUndefined(samplesV)) samplesV = cv.value();
     const auto ta = ev::typedArrayInfo(samplesV);
     if (!ta.data || ta.elementCount == 0) return;
     cb.explicitAudioSamples.resize(ta.elementCount);
@@ -177,48 +171,50 @@ void parseAudioClip(Value clipVal, VerifyCallbacks& cb) {
     }
     cb.hasExplicitAudio = true;
     int sr = 48000, ch = 1;
-    if (readOptInt(cv.get(), "sampleRate", sr) && sr > 0) cb.explicitAudioRate = sr;
-    if (readOptInt(cv.get(), "channels", ch) && ch > 0) cb.explicitAudioChannels = ch;
+    if (readOptInt(cv,"sampleRate", sr) && sr > 0) cb.explicitAudioRate = sr;
+    if (readOptInt(cv,"channels", ch) && ch > 0) cb.explicitAudioChannels = ch;
 }
 
 void parseVerifyOptions(Value optsVal,
+                        const char* fn,
                         VerifyConfig& cfg,
                         std::vector<VerifyFormalSpec>& formalSpecs,
                         VerifyCallbacks& cb) {
     if (!ev::isObject(optsVal)) return;
-    ev::Persistent o(optsVal);
+    const ev::Options o(
+        optsVal, fn,
+        {"strategy", "maxSteps", "maxStates", "mctsIterations", "rolloutDepth", "cPuct", "seed", "stepMs",
+         "maxSettleFrames", "budgetMs", "stopOnFirstError", "shrink", "maxShrinkTrials", "restoreInitialOnExit",
+         "eye", "a11y", "themes", "ear", "runtime", "scene", "minContrast", "minApca", "minUiContrast",
+         "minHitTarget", "maxPeakDb", "maxLufs", "maxSones", "maxSharpnessAcum", "maxDcOffset",
+         "maxLimiterReductionDb", "maxRingScore", "expectAudio", "selector", "sheetPath", "audioSpectrogramPath",
+         "maxCapturedFailures", "reset", "snapshot", "restore", "extractState", "invariants", "actions", "inputs",
+         "formal", "theme", "audioClip"});
 
-    readOptStr(o.get(), "strategy", cfg.strategy);
-    readOptInt(o.get(), "maxSteps", cfg.maxSteps);
-    readOptInt(o.get(), "steps", cfg.maxSteps);
-    readOptInt(o.get(), "maxStates", cfg.maxStates);
-    readOptInt(o.get(), "mctsIterations", cfg.mctsIterations);
-    readOptInt(o.get(), "rolloutDepth", cfg.rolloutDepth);
+    readOptStr(o,"strategy", cfg.strategy);
+    readOptInt(o,"maxSteps", cfg.maxSteps);
+    readOptInt(o,"maxStates", cfg.maxStates);
+    readOptInt(o,"mctsIterations", cfg.mctsIterations);
+    readOptInt(o,"rolloutDepth", cfg.rolloutDepth);
     double cp = cfg.cPuct;
-    if (readOptNum(o.get(), "cPuct", cp)) cfg.cPuct = static_cast<float>(cp);
+    if (readOptNum(o,"cPuct", cp)) cfg.cPuct = static_cast<float>(cp);
     double seedD = 0.0;
-    if (readOptNum(o.get(), "seed", seedD)) cfg.seed = static_cast<uint64_t>(std::llround(seedD));
-    readOptNum(o.get(), "stepMs", cfg.stepMs);
-    readOptInt(o.get(), "maxSettleFrames", cfg.maxSettleFrames);
-    readOptNum(o.get(), "budgetMs", cfg.budgetMs);
-    readOptBool(o.get(), "stopOnFirstError", cfg.stopOnFirstError);
-    readOptBool(o.get(), "shrink", cfg.shrink);
-    readOptInt(o.get(), "maxShrinkTrials", cfg.maxShrinkTrials);
-    readOptBool(o.get(), "restoreInitialOnExit", cfg.restoreInitialOnExit);
+    if (readOptNum(o,"seed", seedD)) cfg.seed = static_cast<uint64_t>(std::llround(seedD));
+    readOptNum(o,"stepMs", cfg.stepMs);
+    readOptInt(o,"maxSettleFrames", cfg.maxSettleFrames);
+    readOptNum(o,"budgetMs", cfg.budgetMs);
+    readOptBool(o,"stopOnFirstError", cfg.stopOnFirstError);
+    readOptBool(o,"shrink", cfg.shrink);
+    readOptInt(o,"maxShrinkTrials", cfg.maxShrinkTrials);
+    readOptBool(o,"restoreInitialOnExit", cfg.restoreInitialOnExit);
 
-    readOptBool(o.get(), "eye", cfg.checkEye);
-    readOptBool(o.get(), "checkEye", cfg.checkEye);
-    readOptBool(o.get(), "a11y", cfg.checkA11y);
-    readOptBool(o.get(), "checkA11y", cfg.checkA11y);
-    readOptBool(o.get(), "themes", cfg.checkThemes);
-    readOptBool(o.get(), "checkThemes", cfg.checkThemes);
-    readOptBool(o.get(), "ear", cfg.checkEar);
-    readOptBool(o.get(), "audio", cfg.checkEar);
-    readOptBool(o.get(), "checkEar", cfg.checkEar);
-    readOptBool(o.get(), "runtime", cfg.checkRuntime);
-    readOptBool(o.get(), "checkRuntime", cfg.checkRuntime);
+    readOptBool(o,"eye", cfg.checkEye);
+    readOptBool(o,"a11y", cfg.checkA11y);
+    readOptBool(o,"themes", cfg.checkThemes);
+    readOptBool(o,"ear", cfg.checkEar);
+    readOptBool(o,"runtime", cfg.checkRuntime);
 
-    Value sceneV = ev::getProperty(o.get(), "scene");
+    Value sceneV = o.get("scene");
     if (ev::isBool(sceneV)) {
         cfg.checkScene = ev::toBool(sceneV);
     } else if (ev::isObject(sceneV)) {
@@ -227,36 +223,35 @@ void parseVerifyOptions(Value optsVal,
             if (cell->tag == kHostSceneGraphTag) cb.explicitScene = cell->graph();
         }
     }
-    readOptBool(o.get(), "checkScene", cfg.checkScene);
 
-    readOptNum(o.get(), "minContrast", cfg.minContrast);
-    readOptNum(o.get(), "minApca", cfg.minApca);
-    readOptNum(o.get(), "minUiContrast", cfg.minUiContrast);
-    readOptNum(o.get(), "minHitTarget", cfg.minHitTarget);
-    readOptNum(o.get(), "maxPeakDb", cfg.maxPeakDb);
-    readOptNum(o.get(), "maxLufs", cfg.maxLufs);
-    readOptNum(o.get(), "maxSones", cfg.maxSones);
-    readOptNum(o.get(), "maxSharpnessAcum", cfg.maxSharpnessAcum);
-    readOptNum(o.get(), "maxDcOffset", cfg.maxDcOffset);
-    readOptNum(o.get(), "maxLimiterReductionDb", cfg.maxLimiterReductionDb);
-    readOptNum(o.get(), "maxRingScore", cfg.maxRingScore);
-    readOptBool(o.get(), "expectAudio", cfg.expectAudio);
+    readOptNum(o,"minContrast", cfg.minContrast);
+    readOptNum(o,"minApca", cfg.minApca);
+    readOptNum(o,"minUiContrast", cfg.minUiContrast);
+    readOptNum(o,"minHitTarget", cfg.minHitTarget);
+    readOptNum(o,"maxPeakDb", cfg.maxPeakDb);
+    readOptNum(o,"maxLufs", cfg.maxLufs);
+    readOptNum(o,"maxSones", cfg.maxSones);
+    readOptNum(o,"maxSharpnessAcum", cfg.maxSharpnessAcum);
+    readOptNum(o,"maxDcOffset", cfg.maxDcOffset);
+    readOptNum(o,"maxLimiterReductionDb", cfg.maxLimiterReductionDb);
+    readOptNum(o,"maxRingScore", cfg.maxRingScore);
+    readOptBool(o,"expectAudio", cfg.expectAudio);
 
-    readOptStr(o.get(), "selector", cfg.selector);
-    readOptStr(o.get(), "sheetPath", cfg.sheetPath);
-    readOptStr(o.get(), "audioSpectrogramPath", cfg.audioSpectrogramPath);
-    readOptInt(o.get(), "maxCapturedFailures", cfg.maxCapturedFailures);
+    readOptStr(o,"selector", cfg.selector);
+    readOptStr(o,"sheetPath", cfg.sheetPath);
+    readOptStr(o,"audioSpectrogramPath", cfg.audioSpectrogramPath);
+    readOptInt(o,"maxCapturedFailures", cfg.maxCapturedFailures);
 
-    Value resetV = ev::getProperty(o.get(), "reset");
+    Value resetV = o.get("reset");
     if (ev::isFunction(resetV)) cb.resetFn.set(resetV);
-    Value snapV = ev::getProperty(o.get(), "snapshot");
+    Value snapV = o.get("snapshot");
     if (ev::isFunction(snapV)) cb.snapshotFn.set(snapV);
-    Value restV = ev::getProperty(o.get(), "restore");
+    Value restV = o.get("restore");
     if (ev::isFunction(restV)) cb.restoreFn.set(restV);
-    Value extV = ev::getProperty(o.get(), "extractState");
+    Value extV = o.get("extractState");
     if (ev::isFunction(extV)) cb.extractStateFn.set(extV);
 
-    Value invsV = ev::getProperty(o.get(), "invariants");
+    Value invsV = o.get("invariants");
     if (ev::isObject(invsV)) {
         ev::Persistent arr(invsV);
         const uint32_t n = readArrayLength(arr.get());
@@ -268,42 +263,40 @@ void parseVerifyOptions(Value optsVal,
                 ci.fn.set(item);
                 cb.invariants.push_back(std::move(ci));
             } else if (ev::isObject(item)) {
-                ev::Persistent io(item);
-                readOptStr(io.get(), "name", ci.name);
+                const ev::Options io(item, o.fn() + " invariants[" + std::to_string(i) + "]", {"name", "check", "severity"});
+                readOptStr(io, "name", ci.name);
                 if (ci.name.empty()) ci.name = "invariant_" + std::to_string(i);
-                readOptStr(io.get(), "severity", ci.severity);
-                Value fnV = ev::getProperty(io.get(), "check");
-                if (ev::isUndefined(fnV)) fnV = ev::getProperty(io.get(), "fn");
-                if (ev::isFunction(fnV)) {
-                    ci.fn.set(fnV);
-                    cb.invariants.push_back(std::move(ci));
-                }
+                readOptStr(io, "severity", ci.severity);
+                Value fnV = io.get("check");
+                if (!ev::isFunction(fnV)) ev::throwTypeError(io.fn() + ": check must be a function");
+                ci.fn.set(fnV);
+                cb.invariants.push_back(std::move(ci));
+            } else {
+                ev::throwTypeError(o.fn() + " invariants[" + std::to_string(i) + "]: must be a function or {name, check}");
             }
         }
     }
 
-    Value actsV = ev::getProperty(o.get(), "actions");
+    Value actsV = o.get("actions");
     if (ev::isObject(actsV)) {
         ev::Persistent arr(actsV);
         const uint32_t n = readArrayLength(arr.get());
         for (uint32_t i = 0; i < n; ++i) {
             Value item = ev::getElement(arr.get(), i);
-            if (!ev::isObject(item)) continue;
-            ev::Persistent ao(item);
+            const ev::Options ao(item, o.fn() + " actions[" + std::to_string(i) + "]", {"name", "canRun", "run"});
             VerifyCallbacks::CustomAction ca;
-            readOptStr(ao.get(), "name", ca.name);
+            readOptStr(ao, "name", ca.name);
             if (ca.name.empty()) ca.name = "action_" + std::to_string(i);
-            Value canV = ev::getProperty(ao.get(), "canRun");
+            Value canV = ao.get("canRun");
             if (ev::isFunction(canV)) ca.canRunFn.set(canV);
-            Value runV = ev::getProperty(ao.get(), "run");
-            if (ev::isFunction(runV)) {
-                ca.runFn.set(runV);
-                cb.customActions.push_back(std::move(ca));
-            }
+            Value runV = ao.get("run");
+            if (!ev::isFunction(runV)) ev::throwTypeError(ao.fn() + ": run must be a function");
+            ca.runFn.set(runV);
+            cb.customActions.push_back(std::move(ca));
         }
     }
 
-    Value inputsV = ev::getProperty(o.get(), "inputs");
+    Value inputsV = o.get("inputs");
     if (ev::isObject(inputsV)) {
         ev::Persistent io(inputsV);
         for (const std::string& k : getSolveObjectKeys(io.get())) {
@@ -313,30 +306,27 @@ void parseVerifyOptions(Value optsVal,
         }
     }
 
-    Value formalV = ev::getProperty(o.get(), "formal");
-    if (ev::isUndefined(formalV)) formalV = ev::getProperty(o.get(), "formalSpecs");
+    Value formalV = o.get("formal");
     if (ev::isObject(formalV)) {
         ev::Persistent fv(formalV);
-        const uint32_t n = readArrayLength(fv.get());
-        if (n > 0) {
-            for (uint32_t i = 0; i < n; ++i) {
-                VerifyFormalSpec sp;
-                std::string err;
-                if (parseOneFormalSpec(ev::getElement(fv.get(), i), sp, err)) {
-                    formalSpecs.push_back(std::move(sp));
-                }
-            }
-        } else {
+        auto add = [&](Value spec) {
             VerifyFormalSpec sp;
             std::string err;
-            if (parseOneFormalSpec(fv.get(), sp, err)) formalSpecs.push_back(std::move(sp));
+            if (!parseOneFormalSpec(spec, sp, err)) ev::throwTypeError(o.fn() + " formal: " + err);
+            formalSpecs.push_back(std::move(sp));
+        };
+        if (ev::isArray(fv.get())) {
+            const uint32_t n = readArrayLength(fv.get());
+            for (uint32_t i = 0; i < n; ++i) add(ev::getElement(fv.get(), i));
+        } else {
+            add(fv.get());
         }
     }
 
-    Value themeV = ev::getProperty(o.get(), "theme");
+    Value themeV = o.get("theme");
     if (ev::isObject(themeV)) parseThemePairs(themeV, cfg.minContrast, cb.themePairs);
 
-    Value audioClipV = ev::getProperty(o.get(), "audioClip");
+    Value audioClipV = o.get("audioClip");
     if (ev::isObject(audioClipV)) parseAudioClip(audioClipV, cb);
 }
 
@@ -538,7 +528,7 @@ Value jsVerifyState(Value, std::span<const Value> args) {
     VerifyConfig cfg;
     std::vector<VerifyFormalSpec> formalSpecs;
     VerifyCallbacks cb;
-    if (!args.empty()) parseVerifyOptions(args[0], cfg, formalSpecs, cb);
+    if (!args.empty()) parseVerifyOptions(args[0], "bro.verify.state", cfg, formalSpecs, cb);
 
     VerifierErrorCaptureScope faultScope;
     engine::DocumentView docView;
@@ -592,11 +582,11 @@ Value jsVerifyFormal(Value, std::span<const Value> args) {
         if (!parseOneFormalSpec(args[0], sp, err))
             return ev::throwError(("bro.verify.formal: " + err).c_str());
         if (args.size() > 1 && ev::isObject(args[1])) {
-            ev::Persistent op(args[1]);
-            readOptStr(op.get(), "name", sp.name);
+            const ev::Options op(args[1], "bro.verify.formal", {"name", "domainMin", "domainMax"});
+            readOptStr(op, "name", sp.name);
             int dmin = sp.domainMin, dmax = sp.domainMax;
-            if (readOptInt(op.get(), "domainMin", dmin) || readOptInt(op.get(), "min", dmin)) sp.domainMin = dmin;
-            if (readOptInt(op.get(), "domainMax", dmax) || readOptInt(op.get(), "max", dmax)) sp.domainMax = dmax;
+            if (readOptInt(op, "domainMin", dmin)) sp.domainMin = dmin;
+            if (readOptInt(op, "domainMax", dmax)) sp.domainMax = dmax;
         }
         specs.push_back(std::move(sp));
     }
@@ -626,11 +616,11 @@ Value jsVerifySynthesizeInputs(Value, std::span<const Value> args) {
     int32_t dmin = -10000, dmax = 10000;
     uint32_t maxP = 32;
     if (args.size() > 1 && ev::isObject(args[1])) {
-        ev::Persistent op(args[1]);
+        const ev::Options op(args[1], "bro.verify.synthesizeInputs", {"domainMin", "domainMax", "maxPaths"});
         int lo = dmin, hi = dmax, mp = static_cast<int>(maxP);
-        if (readOptInt(op.get(), "domainMin", lo) || readOptInt(op.get(), "min", lo)) dmin = lo;
-        if (readOptInt(op.get(), "domainMax", hi) || readOptInt(op.get(), "max", hi)) dmax = hi;
-        if (readOptInt(op.get(), "maxPaths", mp) && mp > 0) maxP = static_cast<uint32_t>(mp);
+        if (readOptInt(op, "domainMin", lo)) dmin = lo;
+        if (readOptInt(op, "domainMax", hi)) dmax = hi;
+        if (readOptInt(op, "maxPaths", mp) && mp > 0) maxP = static_cast<uint32_t>(mp);
     }
     FormalSynthesisResult res = synthesizeInputsForFunction(fnSrc, dmin, dmax, maxP);
     ObjectBuilder o;
@@ -667,7 +657,7 @@ Value jsVerifyRun(Value, std::span<const Value> args) {
     VerifyConfig cfg;
     std::vector<VerifyFormalSpec> formalSpecs;
     VerifyCallbacks cb;
-    if (!args.empty()) parseVerifyOptions(args[0], cfg, formalSpecs, cb);
+    if (!args.empty()) parseVerifyOptions(args[0], "bro.verify.run", cfg, formalSpecs, cb);
     VerifyReport rep = runVerifyApp(*eng, cfg, formalSpecs, cb);
     return verifyReportToJs(rep);
 }

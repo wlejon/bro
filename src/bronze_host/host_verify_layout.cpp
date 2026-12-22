@@ -12,6 +12,7 @@
 #include "css/properties.h"
 #include "dom/element.h"
 #include "dom/text_node.h"
+#include "embed/embed_options.h"
 #include "engine/engine.h"
 
 #include <brothemes/color.h>
@@ -368,19 +369,17 @@ namespace {
 
 using namespace verify_layout_detail;
 
-LayoutProveConfig parseProveConfig(Value optsVal) {
+LayoutProveConfig parseProveConfig(const ev::Options& oP) {
     LayoutProveConfig cfg;
-    if (!ev::isObject(optsVal)) return cfg;
-    ev::Persistent oP(optsVal);
     auto rd = [&](const char* k, double& dst) {
-        Value v = ev::getProperty(oP.get(), k);
+        Value v = oP.get(k);
         if (ev::isNumber(v) && std::isfinite(ev::toDouble(v))) dst = ev::toDouble(v);
     };
     auto rb = [&](const char* k, bool& dst) {
-        Value v = ev::getProperty(oP.get(), k);
+        Value v = oP.get(k);
         if (ev::isBool(v)) dst = ev::toBool(v);
     };
-    Value wr = ev::getProperty(oP.get(), "widthRange");
+    Value wr = oP.get("widthRange");
     if (ev::isObject(wr)) {
         ev::Persistent a(wr);
         Value v0 = ev::getElement(a.get(), 0), v1 = ev::getElement(a.get(), 1);
@@ -392,7 +391,7 @@ LayoutProveConfig parseProveConfig(Value optsVal) {
     rd("minWidth", cfg.widthMin);
     rd("maxWidth", cfg.widthMax);
     if (cfg.widthMax < cfg.widthMin) cfg.widthMax = cfg.widthMin;
-    Value fr = ev::getProperty(oP.get(), "fontScaleRange");
+    Value fr = oP.get("fontScaleRange");
     if (ev::isObject(fr)) {
         ev::Persistent a(fr);
         Value v0 = ev::getElement(a.get(), 0), v1 = ev::getElement(a.get(), 1);
@@ -407,14 +406,14 @@ LayoutProveConfig parseProveConfig(Value optsVal) {
     rd("minItemWidth", cfg.minItemWidth);
     rd("minApca", cfg.minApca);
     rd("minWcag", cfg.minWcag);
-    Value mwl = ev::getProperty(oP.get(), "maxWrapLines");
+    Value mwl = oP.get("maxWrapLines");
     if (ev::isNumber(mwl)) cfg.maxWrapLines = static_cast<int>(ev::toDouble(mwl));
     rb("checkOverflow", cfg.checkOverflow);
     rb("checkOverlap", cfg.checkOverlap);
     rb("checkTextOverflow", cfg.checkTextOverflow);
     rb("recursive", cfg.recursive);
     rb("checkMedia", cfg.checkMedia);
-    Value bps = ev::getProperty(oP.get(), "breakpoints");
+    Value bps = oP.get("breakpoints");
     if (ev::isArray(bps)) {
         Value lenV = ev::getProperty(bps, "length");
         uint32_t n = ev::isNumber(lenV) ? static_cast<uint32_t>(ev::toDouble(lenV)) : 0u;
@@ -493,7 +492,11 @@ Value jsVerifyProveLayout(Value, std::span<const Value> args) {
     if (args.empty()) return ev::throwTypeError("bro.verify.proveLayout: expects (element, opts?)");
     dom::Element* root = hostElementOf(args[0]);
     if (!root) return ev::throwTypeError("bro.verify.proveLayout: argument 0 must be a DOM Element");
-    const LayoutProveConfig cfg = parseProveConfig(args.size() >= 2 ? args[1] : ev::undefined());
+    const LayoutProveConfig cfg = parseProveConfig(ev::Options(
+        args.size() >= 2 ? args[1] : ev::undefined(), "bro.verify.proveLayout",
+        {"widthRange", "fontScaleRange", "minWidth", "maxWidth", "minFontScale", "maxFontScale", "minItemWidth",
+         "recursive", "checkOverflow", "checkOverlap", "checkTextOverflow", "checkMedia", "breakpoints",
+         "maxWrapLines", "minWcag", "minApca"}));
     LayoutProveReport rep = runProveLayoutFull(root, cfg);
     return buildProveReportJs(rep, cfg);
 }
@@ -502,21 +505,19 @@ Value jsVerifyRepairLayout(Value, std::span<const Value> args) {
     if (args.empty()) return ev::throwTypeError("bro.verify.repairLayout: expects (element, opts?)");
     dom::Element* root = hostElementOf(args[0]);
     if (!root) return ev::throwTypeError("bro.verify.repairLayout: argument 0 must be a DOM Element");
-    const Value optsVal = args.size() >= 2 ? args[1] : ev::undefined();
-    const LayoutProveConfig cfg = parseProveConfig(optsVal);
+    const ev::Options opts(
+        args.size() >= 2 ? args[1] : ev::undefined(), "bro.verify.repairLayout",
+        {"widthRange", "fontScaleRange", "minWidth", "maxWidth", "minFontScale", "maxFontScale", "minItemWidth",
+         "recursive", "checkOverflow", "checkOverlap", "checkTextOverflow", "checkMedia", "breakpoints",
+         "maxWrapLines", "minWcag", "minApca", "maxIters", "mode", "cegis", "fidelityWeight"});
+    const LayoutProveConfig cfg = parseProveConfig(opts);
     int maxIters = 6;
-    bool useCegis = false;
     double fidelityWeight = 0.05;
-    if (ev::isObject(optsVal)) {
-        Value mi = ev::getProperty(optsVal, "maxIters");
-        if (ev::isNumber(mi) && ev::toDouble(mi) >= 1) maxIters = std::min(16, static_cast<int>(ev::toDouble(mi)));
-        Value md = ev::getProperty(optsVal, "mode");
-        if (ev::isString(md) && ev::toUtf8(md) == "cegis") useCegis = true;
-        Value cg = ev::getProperty(optsVal, "cegis");
-        if (ev::isBool(cg) && ev::toBool(cg)) useCegis = true;
-        Value fw = ev::getProperty(optsVal, "fidelityWeight");
-        if (ev::isNumber(fw) && ev::toDouble(fw) >= 0.0) fidelityWeight = ev::toDouble(fw);
-    }
+    const double mi = opts.number("maxIters", 0.0);
+    if (mi >= 1) maxIters = static_cast<int>(std::min(16.0, mi));
+    const bool useCegis = opts.string("mode") == "cegis" || opts.flag("cegis", false);
+    const double fw = opts.number("fidelityWeight", fidelityWeight);
+    if (fw >= 0.0) fidelityWeight = fw;
 
     std::vector<StyleEdit> edits;
     std::unordered_map<dom::Element*, std::vector<std::pair<double, double>>> cegisWitnesses;
