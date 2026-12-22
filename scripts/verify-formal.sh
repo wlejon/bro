@@ -214,6 +214,7 @@ run_brass() {
         test_formal_pipeline_tv
         test_formal_regalloc_stackmap_deopt
         test_formal_deopt_and_stackmap_certs
+        test_formal_simd_and_slp_tv
         test_formal_regalloc_and_arm64_tv
         test_formal_mc_and_bytecode_tv
         test_formal_tcb_and_encoder_conformance
