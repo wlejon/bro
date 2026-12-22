@@ -73,6 +73,12 @@ pub fn append(o: gbuffer::Out, motion: vec2<f32>) {
     if (hidden(fc.xy, fc.z)) {
         return;
     }
+    // (What covers nothing and mirrors nothing, a puff's clear edge, adds
+    // nothing: it takes no room from what does.)
+    let mirrors = (o.flags & (gbuffer::UNLIT | gbuffer::FINAL)) == 0u && ((o.flags & gbuffer::DULL) == 0u || o.g3.x > 0.0);
+    if (o.g0.w < 0.0005 && !mirrors) {
+        return;
+    }
     let count_at = heads.len() - 1;
     let i = heads.atomic_add(count_at, 1u) as i32;
     if (i >= nodes.len() / RECORD_WORDS) {

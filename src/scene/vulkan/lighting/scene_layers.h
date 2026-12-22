@@ -91,6 +91,7 @@ private:
     uint32_t use_ = 0;
     uint32_t width_ = 0, height_ = 0;
     uint32_t capacity_ = 0;
+    bool toldFull_ = false;    // the pool at its most dropped records: logged once
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
     VkShaderModule vs_ = VK_NULL_HANDLE;
     VkShaderModule lightFs_ = VK_NULL_HANDLE;

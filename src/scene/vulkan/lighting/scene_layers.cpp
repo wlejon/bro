@@ -128,6 +128,11 @@ bool SceneLayers::begin(VkCommandBuffer cmd, uint32_t width, uint32_t height) {
     const uint32_t taken = mostTaken();
     while (want < taken && want < most) want *= 2;
     want = std::min(want, most);
+    if (taken > most && !toldFull_) {
+        toldFull_ = true;
+        LOG_WARN("SceneLayers: %u blended fragments at %ux%u, room for %u: the last of them are left out", taken,
+                 width, height, most);
+    }
     if (!ensure(width, height, want)) return false;
 
     // (Whatever read the lists last is done with them.)
