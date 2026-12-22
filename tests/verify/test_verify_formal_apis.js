@@ -234,9 +234,9 @@ function scaled_diff(a, b) {
            mathRep.functions[0].ilPassRechecked === true,
            'Math.* + helper verifyLowering(verifyJsAst: true) Stage 1+2 failed: ' + JSON.stringify(mathRep));
 
-    // 2) M36: Pinned pure Math.{imul,abs,min,max,floor,ceil} + pure top-level helper calls
-    //    certify end-to-end across ALL 3 stages (JS AST -> Unopt IL -> Opt IL -> Brass MIR)
-    //    and verify via bro.verify.verifyBundle!
+    // 2) M36+M40: ALL 11/11 pinned pure Math.{imul,clz32,abs,min,max,floor,ceil,trunc,round,sign,fround}
+    //    + pure top-level helper calls certify end-to-end across ALL 3 stages
+    //    (JS AST -> Unopt IL -> Opt IL -> Brass MIR) and verify via bro.verify.verifyBundle!
     const m36BundleDir = path.join(scratchBase, 'm36_math_helper_bundle');
     fs.mkdirSync(m36BundleDir, { recursive: true });
     const m36Src = `
@@ -255,6 +255,21 @@ function scaled_diff(a, b) {
         function m36_ceil_half(b) {
             return Math.ceil((b | 0) * 0.5);
         }
+        function m40_clz32_mix(a) {
+            return Math.clz32(a | 0);
+        }
+        function m40_trunc_half(a) {
+            return Math.trunc((a | 0) * 0.5);
+        }
+        function m40_round_half(a) {
+            return Math.round((a | 0) * 0.5);
+        }
+        function m40_sign_half(a) {
+            return Math.sign((a | 0) * 0.5);
+        }
+        function m40_fround_half(a) {
+            return Math.fround((a | 0) * 0.5);
+        }
     `;
     const m36Rep = bro.verify.verifyLowering(m36Src, {
         verifyJsAst: true,
@@ -263,26 +278,25 @@ function scaled_diff(a, b) {
         domainMax: 500,
         emitBundleDir: m36BundleDir,
     });
-    expect(m36Rep.ok === true && m36Rep.functionsChecked === 5 && m36Rep.functionsCertified === 5,
-           'M36 full 3-stage Math.* + helper verifyLowering failed: ' + JSON.stringify(m36Rep));
+    expect(m36Rep.ok === true && m36Rep.functionsChecked === 10 && m36Rep.functionsCertified === 10,
+           'M36+M40 full 3-stage 11/11 Math.* + helper verifyLowering failed: ' + JSON.stringify(m36Rep));
     for (const f of m36Rep.functions) {
         expect(f.ok === true &&
                f.jsToIlStatus === 'ProvenEquivalent' && f.jsToIlRechecked === true &&
                f.ilPassStatus === 'ProvenEquivalent' && f.ilPassRechecked === true &&
                f.ilMirStatus === 'ProvenEquivalent' && f.ilMirRechecked === true,
-               'M36 3-stage check failed for ' + f.name + ': ' + JSON.stringify(f));
+               'M36+M40 3-stage check failed for ' + f.name + ': ' + JSON.stringify(f));
     }
     const m36Bun = bro.verify.verifyBundle(m36BundleDir);
-    expect(m36Bun.ok === true && m36Bun.entriesVerified === m36Rep.bundleEntries && m36Bun.lratEntries >= 4,
-           'M36 verifyBundle failed: ' + JSON.stringify(m36Bun));
-    expect(m36Bun.entries.some((e) => e.stage === 'bronze_il_to_brass_mir' &&
-                                      typeof e.function === 'string' &&
-                                      e.function.includes('m36_helper_call')),
-           'M36 bundle missing bronze_il_to_brass_mir entry for m36_helper_call');
-    expect(m36Bun.entries.some((e) => e.stage === 'bronze_il_to_brass_mir' &&
-                                      typeof e.function === 'string' &&
-                                      e.function.includes('m36_clamp_minmax')),
-           'M36 bundle missing bronze_il_to_brass_mir entry for m36_clamp_minmax');
+    expect(m36Bun.ok === true && m36Bun.entriesVerified === m36Rep.bundleEntries && m36Bun.lratEntries >= 8,
+           'M36+M40 verifyBundle failed: ' + JSON.stringify(m36Bun));
+    for (const wantFn of ['m36_helper_call', 'm36_clamp_minmax', 'm40_clz32_mix',
+                          'm40_trunc_half', 'm40_round_half', 'm40_sign_half', 'm40_fround_half']) {
+        expect(m36Bun.entries.some((e) => e.stage === 'bronze_il_to_brass_mir' &&
+                                          typeof e.function === 'string' &&
+                                          e.function.includes(wantFn)),
+               'M36+M40 bundle missing bronze_il_to_brass_mir entry for ' + wantFn);
+    }
 
     const missFnRep = bro.verify.verifyLowering(multiSrc, { fn: 'nonexistent_fn' });
     expect(missFnRep.ok === false && typeof missFnRep.error === 'string', 'unknown fn filter should fail');

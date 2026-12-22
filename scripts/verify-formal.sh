@@ -295,6 +295,21 @@ function floor_half(a) {
 function ceil_half(b) {
     return Math.ceil((b | 0) * 0.5);
 }
+function clz32_mix(a) {
+    return Math.clz32(a | 0);
+}
+function trunc_half(a) {
+    return Math.trunc((a | 0) * 0.5);
+}
+function round_half(a) {
+    return Math.round((a | 0) * 0.5);
+}
+function sign_half(a) {
+    return Math.sign((a | 0) * 0.5);
+}
+function fround_half(a) {
+    return Math.fround((a | 0) * 0.5);
+}
 EOF
     "$BRONZE_BUILD/src/cli/bronze" verify-lowering "$js_file" --verify-js-ast --mir-opts \
         --domain=-1000:1000 --emit-proof-bundle="$bundle_dir" >/dev/null || return 1
