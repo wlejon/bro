@@ -37,6 +37,7 @@ namespace {
 
 std::thread::id g_mainThread = std::this_thread::get_id();
 bool g_mainThreadSet = false;
+double g_appViewSliceMs = kAppViewSliceMs;
 
 struct HostCompartmentState {
     Compartment app;
@@ -338,7 +339,7 @@ Compartment* createCompartment(engine::Engine& engine, CompartmentSetup setup) {
     // stall its host page. Its scripts compile on that stack, hence its size.
     if (c->kind == CompartmentKind::AppView) {
         ev::CompartmentOptions opts;
-        opts.sliceMs = kAppViewSliceMs;
+        opts.sliceMs = g_appViewSliceMs;
         opts.stackBytes = size_t{8} << 20;
         opts.name = c->name;
         c->fiber = ev::createCompartment(c->realm, opts);
@@ -358,6 +359,8 @@ Compartment* createCompartment(engine::Engine& engine, CompartmentSetup setup) {
              compartmentKindName(c->kind), c->name.c_str(), c->basePath.c_str());
     return c;
 }
+
+void setAppViewSliceMs(double ms) { g_appViewSliceMs = ms > 0.0 ? ms : kAppViewSliceMs; }
 
 void revokeCompartmentAccess(Compartment* c, const std::string& why) {
     if (!c || c->kind == CompartmentKind::App || c->dying) return;

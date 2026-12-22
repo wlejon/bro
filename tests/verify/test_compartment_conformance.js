@@ -259,11 +259,15 @@ avRe.expose('stopNow', () => {
 avRe.expose('record', (k, v) => { recorded.push({ k, v }); });
 avRe.setAttribute('src', '../child_reentrant');
 avRe.style.cssText = 'display:block;width:200px;height:60px';
+// A stopped app is not resumed once its slice is spent, and the stop alone can
+// outlast the usual one: a long slice, so that its code after the stop runs.
+__host.setAppViewSliceMs(20000);
 document.body.appendChild(avRe);
 flush();
 const reBoot1 = waitUntil(() => messages.find((m) => m && m.tag === 'reentrant_boot'), { step: () => runFrames(1) });
 assert(reBoot1 && reBoot1.hadPrevSecret === false, 'fresh reentrant appview has no prior state');
 assert(reBoot1.preStopRead === 'TOP_SECRET_HOST_DATA', 'reentrant appview had files grant prior to stop');
+__host.setAppViewSliceMs();
 
 avRe.contentWindow.postMessage('trigger_reentrant_stop');
 assert(waitUntil(() => syncStoppedImmediate, { step: () => runFrames(1) }),

@@ -214,6 +214,10 @@ private:
 /// An appview's slice: how long one entry, or one resumption of it, runs
 /// before it yields to the host.
 inline constexpr double kAppViewSliceMs = 8.0;
+/// The slice of the appviews that start from now on, instead of
+/// kAppViewSliceMs (0 or less: that again). For tests of what an app's code
+/// does across a host call that can outlast a slice.
+void setAppViewSliceMs(double ms);
 /// How long the host waits on a sync entry (with what was suspended before
 /// it) before it stops the app.
 inline constexpr double kSyncEntryBudgetMs = 1000.0;

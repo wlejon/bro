@@ -3,6 +3,7 @@
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_class.h"
+#include "bronze_host/host_compartment.h"
 #include "bronze_host/host_context.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_events.h"
@@ -392,6 +393,13 @@ void installHeadlessTestHooks(engine::Engine& engine) {
         scene::SceneGraph* sg = eng->createSceneContext(el);
         if (!sg) return ev::null();
         return createSceneGraphValue(sg, el);
+    });
+
+    // The time slice of the appviews that start after the call; without a
+    // number, the usual one again.
+    host.def("setAppViewSliceMs", 1, [](Value, std::span<const Value> a) -> Value {
+        setAppViewSliceMs(!a.empty() && ev::isNumber(a[0]) ? ev::toDouble(a[0]) : 0.0);
+        return ev::undefined();
     });
 
     // How often the page thread has let the OS in (util/page_pump.h).
