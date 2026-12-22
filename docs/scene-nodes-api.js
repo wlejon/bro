@@ -881,7 +881,9 @@ class SceneNode {
    * `fragment` runs after every material input is gathered and before lighting:
    * `s.base_color`, `s.normal` (world space, renormalised after), `s.metallic`,
    * `s.roughness`, `s.emissive`, `s.alpha` (the material's, and what the
-   * node's `alphaCutoff` is tested against once `fragment` has run), and
+   * node's `alphaCutoff` is tested against once `fragment` has run; how
+   * clear a mesh drawn blended is, while any other covers its pixel whatever
+   * its `alpha`), and
    * `s.leaf` (0): set over 0.5,
    * the surface is lit as a vegetation leaf is (light through it from
    * behind, diffuse wrapped past the terminator, its shadow never darker
