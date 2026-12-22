@@ -54,8 +54,12 @@ bool VulkanFrames::init(VulkanContext& context) {
 void VulkanFrames::shutdown() {
     if (!context_) return;
     VkDevice device = context_->device();
-    if (VulkanQueue* compute = context_->asyncComputeQueue()) compute->waitIdle();
+    if (VulkanQueue* compute = context_->asyncComputeQueue()) {
+        compute->waitIdle();
+        compute->drain();
+    }
     queue().waitIdle();
+    queue().drain();
     frameEndHooks_.clear();
     for (auto& fn : pending_) fn();
     pending_.clear();
@@ -273,8 +277,9 @@ VkCommandBuffer VulkanFrames::beginComputeCommands() {
     ensureFrame();
     Slot& slot = slots_[frameIndex()];
     if (slot.computePool == VK_NULL_HANDLE) return VK_NULL_HANDLE;
-    slot.computeUsed = true;
-    return nextBuffer(slot.computePool, slot.computeBuffers, slot.nextComputeBuffer);
+    VkCommandBuffer cmd = nextBuffer(slot.computePool, slot.computeBuffers, slot.nextComputeBuffer);
+    if (cmd != VK_NULL_HANDLE) slot.computeUsed = true;
+    return cmd;
 }
 
 uint64_t VulkanFrames::submitCompute(VkCommandBuffer cmd, std::vector<SemaphoreWait> waits,
@@ -436,6 +441,8 @@ bool VulkanFrames::reclaimCompleted(bool wait) {
         if (gfxTicket > 0 && !queue().isComplete(gfxTicket)) return false;
         if (compTicket > 0 && compute && !compute->isComplete(compTicket)) return false;
     }
+    if (gfxTicket > 0) queue().waitSubmitted(gfxTicket);
+    if (compTicket > 0 && compute) compute->waitSubmitted(compTicket);
     releaseRetired(true);
     const bool activeSlotInUse = slot.used || slot.computeUsed;
     for (auto& s : slots_) {

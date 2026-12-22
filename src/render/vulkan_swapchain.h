@@ -117,6 +117,14 @@ private:
         VkSemaphore semaphore = VK_NULL_HANDLE;
         uint64_t ticket = 0;  // submission that waited on it; reusable once complete
     };
+    struct RetiredSwapchainObjects {
+        VkDevice device = VK_NULL_HANDLE;
+        std::vector<VkImageView> views;
+        std::vector<VkSemaphore> sems;
+        VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+        void destroy();
+    };
+    std::vector<std::weak_ptr<RetiredSwapchainObjects>> retiredSwapchains_;
 
     bool createSurface();
     bool recreate();

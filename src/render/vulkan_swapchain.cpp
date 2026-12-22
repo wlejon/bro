@@ -96,24 +96,37 @@ bool VulkanSwapchain::init() {
 // fence (VK_EXT_swapchain_maintenance1, not used) nothing says when that wait
 // is done but the present queue going idle. So retiring waits for it, once
 // per resize or recreate, never per frame.
+void VulkanSwapchain::RetiredSwapchainObjects::destroy() {
+    if (device == VK_NULL_HANDLE) return;
+    for (VkImageView v : views) vkDestroyImageView(device, v, nullptr);
+    for (VkSemaphore s : sems) vkDestroySemaphore(device, s, nullptr);
+    if (swapchain != VK_NULL_HANDLE) vkDestroySwapchainKHR(device, swapchain, nullptr);
+    views.clear();
+    sems.clear();
+    swapchain = VK_NULL_HANDLE;
+}
+
 void VulkanSwapchain::retireSwapchainObjects() {
     VkDevice device = context_.device();
-    std::vector<VkImageView> views = std::move(imageViews_);
-    std::vector<VkSemaphore> sems = std::move(presentSemaphores_);
-    VkSwapchainKHR old = swapchain_;
+    auto retired = std::make_shared<RetiredSwapchainObjects>();
+    retired->device = device;
+    retired->views = std::move(imageViews_);
+    retired->sems = std::move(presentSemaphores_);
+    retired->swapchain = swapchain_;
     imageViews_.clear();
     presentSemaphores_.clear();
     images_.clear();
     swapchain_ = VK_NULL_HANDLE;
     pendingPresents_.clear();
-    if (!sems.empty() && device != VK_NULL_HANDLE) {
+    if (!retired->sems.empty() && device != VK_NULL_HANDLE) {
         context_.queue().waitPresentIdle();
     }
-    context_.frames().defer([device, views = std::move(views), sems = std::move(sems), old]() {
-        for (VkImageView v : views) vkDestroyImageView(device, v, nullptr);
-        for (VkSemaphore s : sems) vkDestroySemaphore(device, s, nullptr);
-        if (old != VK_NULL_HANDLE) vkDestroySwapchainKHR(device, old, nullptr);
-    });
+    retiredSwapchains_.erase(
+        std::remove_if(retiredSwapchains_.begin(), retiredSwapchains_.end(),
+                       [](const std::weak_ptr<RetiredSwapchainObjects>& w) { return w.expired(); }),
+        retiredSwapchains_.end());
+    retiredSwapchains_.push_back(retired);
+    context_.frames().defer([retired = std::move(retired)]() { retired->destroy(); });
 }
 
 void VulkanSwapchain::cleanup() {
@@ -122,9 +135,15 @@ void VulkanSwapchain::cleanup() {
         context_.queue().drain();
         context_.queue().waitPresentIdle();
         context_.queue().waitIdle();
-        // Flush any previously retired swapchains deferred in VulkanFrames
-        // before vkDestroySurfaceKHR below (VUID-vkDestroySurfaceKHR-surface-01266).
+        context_.queue().drain();
+        // Flush any previously retired swapchains BEFORE vkDestroySurfaceKHR below
+        // (VUID-vkDestroySurfaceKHR-surface-01266), even if VulkanFrames has an
+        // active frame in use or serial_ == 0 where reclaimCompleted() keeps pending_.
         context_.frames().reclaimCompleted(/*wait=*/true);
+        for (auto& weak : retiredSwapchains_) {
+            if (auto retired = weak.lock()) retired->destroy();
+        }
+        retiredSwapchains_.clear();
         for (VkImageView v : imageViews_) vkDestroyImageView(device, v, nullptr);
         for (VkSemaphore s : presentSemaphores_) vkDestroySemaphore(device, s, nullptr);
         for (auto& slot : acquireSlots_)
@@ -388,6 +407,7 @@ SwapchainResult VulkanSwapchain::acquire(uint32_t& outImageIndex) {
         acquireCursor_ = (acquireCursor_ + 1) % acquireSlots_.size();
         AcquireSlot& slot = acquireSlots_[acquireCursor_];
         context_.queue().wait(slot.ticket);
+        context_.queue().waitSubmitted(slot.ticket);
 
         // Bounded: a window system that stops answering (a Wayland compositor
         // that went away under the window) would otherwise hold the frame
@@ -414,6 +434,7 @@ SwapchainResult VulkanSwapchain::acquire(uint32_t& outImageIndex) {
             LOG_ERROR("VulkanSwapchain: vkAcquireNextImageKHR returned %d", result);
             return SwapchainResult::Error;
         }
+        needsRecreate_ = true;
         if (!recreate()) {
             return swapchain_ == VK_NULL_HANDLE ? SwapchainResult::Error : SwapchainResult::Minimized;
         }
@@ -470,7 +491,35 @@ SwapchainResult VulkanSwapchain::present(uint32_t imageIndex, uint64_t ticket) {
 }
 
 void VulkanSwapchain::abandonAcquire(uint64_t ticket) {
-    if (!acquireSlots_.empty()) acquireSlots_[acquireCursor_].ticket = ticket;
+    if (!acquireSlots_.empty()) {
+        AcquireSlot& slot = acquireSlots_[acquireCursor_];
+        if (ticket == 0 && slot.semaphore != VK_NULL_HANDLE && !context_.queue().isDeviceLost()) {
+            // No submission consumed `slot.semaphore`, which may be signaled by
+            // vkAcquireNextImageKHR (VUID-vkAcquireNextImageKHR-semaphore-01779).
+            // Submit an empty wait batch so the signal is cleanly consumed and
+            // synchronized before the semaphore is ever reused or destroyed.
+            ticket = context_.queue().submit(
+                QueueSubmit{{}, {{slot.semaphore, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0}}, {}});
+        }
+        if (ticket != 0) {
+            slot.ticket = ticket;
+        } else {
+            // Queue could not consume `slot.semaphore` (e.g. device lost): install
+            // a fresh unsignaled binary semaphore and defer old destruction.
+            VkDevice device = context_.device();
+            VkSemaphore oldSem = slot.semaphore;
+            VkSemaphore freshSem = (device != VK_NULL_HANDLE) ? createBinarySemaphore(device) : VK_NULL_HANDLE;
+            if (freshSem != VK_NULL_HANDLE) {
+                slot.semaphore = freshSem;
+                slot.ticket = 0;
+                if (oldSem != VK_NULL_HANDLE) {
+                    context_.frames().defer([device, oldSem]() { vkDestroySemaphore(device, oldSem, nullptr); });
+                }
+            } else {
+                slot.ticket = context_.queue().retireTicket();
+            }
+        }
+    }
     needsRecreate_ = true;
 }
 

@@ -9,6 +9,7 @@
 #include "render/vulkan_context.h"
 #include "render/vulkan_frames.h"
 #include "render/vulkan_queue.h"
+#include "test_vulkan_protocol_model.h"
 
 #include <algorithm>
 #include <cmath>
@@ -42,262 +43,80 @@ struct SimpleMetrics : htmlayout::layout::TextMetrics {
 };
 
 // -----------------------------------------------------------------------------
-// Part 1: Exhaustive State-Space Model Checker for VulkanFrames + VulkanQueue
+// Part 1: Exhaustive State-Space Model Checker for VulkanQueue + VulkanFrames +
+//         VulkanSwapchain (with fault injection & concrete headless Vulkan replay)
 // -----------------------------------------------------------------------------
 
-struct DeferredRes {
-    int id = 0;
-    uint64_t requiredGraphicsTicket = 0;
-    uint64_t requiredComputeTicket = 0;
-    uint64_t requiredPresentTicket = 0;  // if present occurred before frame close, must wait for > present
-};
-
-struct SimSlot {
-    bool used = false;
-    uint64_t ticket = 0;
-    uint64_t computeTicket = 0;
-    uint64_t arenaMinTicket = 0;  // ticket required before this slot's arenas can be reset
-    std::vector<DeferredRes> deferred;
-};
-
-struct SimVulkanState {
-    static constexpr uint32_t kFramesInFlight = 2;
-
-    // VulkanQueue state
-    uint64_t lastTicket = 0;
-    uint64_t completedTicket = 0;
-    bool presentedSince = false;
-    uint64_t lastPresentAfterTicket = 0;
-
-    // Async compute queue state
-    uint64_t computeLastTicket = 0;
-    uint64_t computeCompletedTicket = 0;
-
-    // VulkanFrames state
-    uint64_t serial = 0;
-    SimSlot slots[kFramesInFlight]{};
-    std::vector<DeferredRes> pending;
-    bool hookArmed = false;
-
-    int nextResId = 1;
-    int destroyedCount = 0;
-    bool invariantViolated = false;
-
-    uint32_t frameIndex() const { return static_cast<uint32_t>(serial % kFramesInFlight); }
-
-    uint64_t retireTicket() const {
-        return lastTicket + (presentedSince ? 1 : 0);
-    }
-
-    // An empty batch after a present takes the retire ticket now.
-    uint64_t sealTicket() {
-        if (presentedSince) {
-            ++lastTicket;
-            presentedSince = false;
-        }
-        return lastTicket;
-    }
-
-    bool isComplete(uint64_t t) const { return t <= completedTicket; }
-
-    uint64_t submitGraphics() {
-        if (serial == 0) beginFrame();
-        slots[frameIndex()].used = true;
-        const uint64_t t = ++lastTicket;
-        presentedSince = false;
-        slots[frameIndex()].arenaMinTicket = std::max(slots[frameIndex()].arenaMinTicket, t);
-        return t;
-    }
-
-    uint64_t submitCompute() {
-        if (serial == 0) beginFrame();
-        slots[frameIndex()].used = true;
-        const uint64_t t = ++computeLastTicket;
-        return t;
-    }
-
-    void present() {
-        presentedSince = true;
-        lastPresentAfterTicket = lastTicket;
-    }
-
-    void deferResource() {
-        DeferredRes r;
-        r.id = nextResId++;
-        r.requiredGraphicsTicket = lastTicket;
-        r.requiredComputeTicket = computeLastTicket;
-        r.requiredPresentTicket = presentedSince ? (lastTicket + 1) : lastTicket;
-        pending.push_back(r);
-    }
-
-    void waitGraphics(uint64_t ticket) {
-        if (ticket == 0) return;
-        if (ticket > lastTicket) {
-            // Empty batch submission materializes retireTicket() after a present
-            lastTicket = ticket;
-            presentedSince = false;
-        }
-        completedTicket = std::max(completedTicket, ticket);
-    }
-
-    void waitCompute(uint64_t ticket) {
-        if (ticket == 0) return;
-        computeCompletedTicket = std::max(computeCompletedTicket, ticket);
-    }
-
-    void recycle(SimSlot& slot) {
-        waitGraphics(slot.ticket);
-        waitCompute(slot.computeTicket);
-
-        // Safety Invariant 1: When slot arenas are reset, GPU must have completed
-        // every submission made from this slot in its previous incarnation.
-        if (completedTicket < slot.arenaMinTicket || completedTicket < slot.ticket ||
-            computeCompletedTicket < slot.computeTicket) {
-            invariantViolated = true;
-        }
-
-        // Safety Invariant 2: No deferred resource is ever destroyed before its
-        // graphics, compute, and present tickets have completed on the GPU.
-        for (const auto& r : slot.deferred) {
-            if (completedTicket < r.requiredGraphicsTicket ||
-                completedTicket < r.requiredPresentTicket ||
-                computeCompletedTicket < r.requiredComputeTicket) {
-                invariantViolated = true;
-            }
-            ++destroyedCount;
-        }
-        slot.deferred.clear();
-        slot.used = false;
-        slot.arenaMinTicket = 0;
-    }
-
-    void beginFrame() {
-        if (serial > 0) {
-            if (hookArmed) {
-                hookArmed = false;
-                submitGraphics();
-                deferResource();
-            }
-            SimSlot& closing = slots[frameIndex()];
-            const SimSlot& nextSlot = slots[(serial + 1) % kFramesInFlight];
-            if (!closing.used && !isComplete(nextSlot.ticket)) {
-                return;
-            }
-            closing.ticket = sealTicket();
-            closing.computeTicket = computeLastTicket;
-            for (auto& r : pending) {
-                // Any resource deferred during this frame may also depend on
-                // submissions made later in the same frame before it closed.
-                r.requiredGraphicsTicket = std::max(r.requiredGraphicsTicket, lastTicket);
-                r.requiredComputeTicket = std::max(r.requiredComputeTicket, computeLastTicket);
-                r.requiredPresentTicket = std::max(r.requiredPresentTicket, closing.ticket);
-                closing.deferred.push_back(r);
-            }
-            pending.clear();
-        }
-        ++serial;
-        recycle(slots[frameIndex()]);
-    }
-
-    void shutdown() {
-        waitCompute(computeLastTicket);
-        waitGraphics(retireTicket());
-        hookArmed = false;
-        for (const auto& r : pending) {
-            if (completedTicket < r.requiredGraphicsTicket ||
-                completedTicket < r.requiredPresentTicket ||
-                computeCompletedTicket < r.requiredComputeTicket) {
-                invariantViolated = true;
-            }
-            ++destroyedCount;
-        }
-        pending.clear();
-        for (auto& slot : slots) {
-            for (const auto& r : slot.deferred) {
-                if (completedTicket < r.requiredGraphicsTicket ||
-                    completedTicket < r.requiredPresentTicket ||
-                    computeCompletedTicket < r.requiredComputeTicket) {
-                    invariantViolated = true;
-                }
-                ++destroyedCount;
-            }
-            slot.deferred.clear();
-            slot.used = false;
-        }
-    }
-};
-
 void testVulkanTicketAndFrameArenaModelChecker() {
-    std::cout << "[model-check] Vulkan timeline ticket & frame-arena deferral state space" << std::endl;
+    std::cout << "[model-check] VulkanQueue + VulkanFrames dual-queue lifetime & driver-race protocol" << std::endl;
+    {
+        const vulkan_model::FramesFaults clean{};
+        const auto res = vulkan_model::exploreVulkanFramesModel(clean, /*maxDepth=*/5);
+        CHECK(res.safe);
+        CHECK(res.statesVisited > 50000);
+        CHECK(res.shutdownVerified == res.statesVisited);
+        CHECK(vulkan_model::checkIdleDeferralProgressLiveness(clean));
+        std::cout << "  verified " << res.statesVisited << " VulkanFrames states & shutdown trajectories" << std::endl;
 
-    uint64_t statesVisited = 0;
-    uint64_t shutdownVerified = 0;
-
-    auto explore = [&](auto& self, const SimVulkanState& st, int depth) -> bool {
-        ++statesVisited;
-        if (st.invariantViolated) return false;
-
-        // Check shutdown liveness & safety from EVERY reachable state
+        // Fault injection: every critical synchronization & retirement guard must catch a real bug!
+        auto checkFaultCaught = [&](const char* name, vulkan_model::FramesFaults f) {
+            const auto r = vulkan_model::exploreVulkanFramesModel(f, /*maxDepth=*/5);
+            if (r.safe) {
+                std::cerr << "  FAIL: VulkanFrames fault not caught: " << name << std::endl;
+                ++gFailures;
+            } else {
+                CHECK(!r.trace.empty());
+            }
+        };
+        { vulkan_model::FramesFaults f; f.omit_wait_submitted = true; checkFaultCaught("omit_wait_submitted", f); }
+        { vulkan_model::FramesFaults f; f.omit_shutdown_drain = true; checkFaultCaught("omit_shutdown_drain", f); }
+        { vulkan_model::FramesFaults f; f.omit_reclaim_wait_submitted = true; checkFaultCaught("omit_reclaim_wait_submitted", f); }
+        { vulkan_model::FramesFaults f; f.omit_compute_retire = true; checkFaultCaught("omit_compute_retire", f); }
+        { vulkan_model::FramesFaults f; f.omit_seal_ticket = true; checkFaultCaught("omit_seal_ticket", f); }
+        { vulkan_model::FramesFaults f; f.omit_active_slot_guard_in_reclaim = true; checkFaultCaught("omit_active_slot_guard_in_reclaim", f); }
+        { vulkan_model::FramesFaults f; f.omit_deferred_retire_when_compute_unused = true; checkFaultCaught("omit_deferred_retire_when_compute_unused", f); }
+        // Non-tautological liveness check for idle-frame pending_ guard
         {
-            SimVulkanState shut = st;
-            shut.shutdown();
-            if (shut.invariantViolated) return false;
-            if (shut.destroyedCount != shut.nextResId - 1) return false;
-            ++shutdownVerified;
+            vulkan_model::FramesFaults f;
+            f.omit_pending_empty_check = true;
+            CHECK(!vulkan_model::checkIdleDeferralProgressLiveness(f));
         }
+    }
 
-        if (depth >= 7) return true;
+    std::cout << "[model-check] VulkanSwapchain acquire/present/retire/abandon protocol" << std::endl;
+    {
+        const vulkan_model::SwapchainFaults clean{};
+        const auto res4 = vulkan_model::exploreVulkanSwapchainModel<4>(clean, /*maxDepth=*/7);
+        CHECK(res4.safe);
+        CHECK(res4.statesVisited > 15000);
+        CHECK(res4.shutdownVerified == res4.statesVisited);
+        const auto res2 = vulkan_model::exploreVulkanSwapchainModel<2>(clean, /*maxDepth=*/6);
+        CHECK(res2.safe);
+        CHECK(res2.shutdownVerified == res2.statesVisited);
+        std::cout << "  verified " << (res4.statesVisited + res2.statesVisited)
+                  << " VulkanSwapchain states & cleanup trajectories" << std::endl;
 
-        // Branch 1: beginFrame()
-        {
-            SimVulkanState next = st;
-            next.beginFrame();
-            if (!self(self, next, depth + 1)) return false;
-        }
-        // Branch 2: submitGraphics() + deferResource()
-        {
-            SimVulkanState next = st;
-            next.submitGraphics();
-            next.deferResource();
-            if (!self(self, next, depth + 1)) return false;
-        }
-        // Branch 3: submitCompute() + deferResource()
-        {
-            SimVulkanState next = st;
-            next.submitCompute();
-            next.deferResource();
-            if (!self(self, next, depth + 1)) return false;
-        }
-        // Branch 4: present() + deferResource()
-        {
-            SimVulkanState next = st;
-            next.present();
-            next.deferResource();
-            if (!self(self, next, depth + 1)) return false;
-        }
-        // Branch 5: arm frameEndHook
-        if (!st.hookArmed && st.serial > 0) {
-            SimVulkanState next = st;
-            next.hookArmed = true;
-            if (!self(self, next, depth + 1)) return false;
-        }
-        // Branch 6: GPU advances completedTicket by 1
-        if (st.completedTicket < st.lastTicket) {
-            SimVulkanState next = st;
-            next.completedTicket++;
-            if (!self(self, next, depth + 1)) return false;
-        }
-        return true;
-    };
+        auto checkSwapFault = [&](const char* name, vulkan_model::SwapchainFaults f) {
+            const auto r = vulkan_model::exploreVulkanSwapchainModel<2>(f, /*maxDepth=*/6);
+            if (r.safe) {
+                std::cerr << "  FAIL: VulkanSwapchain fault not caught: " << name << std::endl;
+                ++gFailures;
+            } else {
+                CHECK(!r.trace.empty());
+            }
+        };
+        { vulkan_model::SwapchainFaults f; f.omit_wait_present_idle_on_retire = true; checkSwapFault("omit_wait_present_idle_on_retire", f); }
+        { vulkan_model::SwapchainFaults f; f.omit_acquire_slot_wait = true; checkSwapFault("omit_acquire_slot_wait", f); }
+        { vulkan_model::SwapchainFaults f; f.omit_acquire_wait_submitted = true; checkSwapFault("omit_acquire_wait_submitted", f); }
+        { vulkan_model::SwapchainFaults f; f.omit_abandon_ticket = true; checkSwapFault("omit_abandon_ticket", f); }
+        { vulkan_model::SwapchainFaults f; f.omit_abandon_zero_recreate_sem = true; checkSwapFault("omit_abandon_zero_recreate_sem", f); }
+        { vulkan_model::SwapchainFaults f; f.omit_wait_presented_on_acquire = true; checkSwapFault("omit_wait_presented_on_acquire", f); }
+        { vulkan_model::SwapchainFaults f; f.omit_cleanup_retired_swapchains = true; checkSwapFault("omit_cleanup_retired_swapchains", f); }
+    }
 
-    SimVulkanState initial{};
-    CHECK(explore(explore, initial, 0));
-    CHECK(statesVisited > 20000);
-    CHECK(shutdownVerified == statesVisited);
-    std::cout << "  verified " << statesVisited << " reachable states and shutdown trajectories" << std::endl;
-
-    // Also verify concrete headless VulkanContext + VulkanFrames + VulkanQueue
-    // across multi-frame wraparound, frameEndHooks, and idle-frame coalescing.
+    // Concrete headless VulkanContext + VulkanFrames + VulkanQueue replay across
+    // multi-frame wraparound, frameEndHooks, idle-frame deferrals, async compute,
+    // and reclaimCompleted(wait).
     render::VulkanContextConfig cfg;
     cfg.headless = true;
     render::VulkanContext ctx(cfg);
@@ -324,19 +143,37 @@ void testVulkanTicketAndFrameArenaModelChecker() {
                 CHECK(queue.isComplete(t));
                 ++retiredResources;
             });
+            if (render::VulkanQueue* comp = ctx.asyncComputeQueue()) {
+                if (VkCommandBuffer ccmd = frames.beginComputeCommands()) {
+                    uint64_t ct = frames.submitCompute(ccmd);
+                    CHECK(ct > 0);
+                    frames.defer([&, comp, ct] {
+                        CHECK(comp->isComplete(ct));
+                    });
+                }
+            }
         }
         frames.removeFrameEndHook(hookId);
         // After 6 frames with kFramesInFlight=2, at least 4 frames' deferred callbacks
-        // must have already retired in order, and shutdown() retires the rest.
+        // must have already retired in order.
         CHECK(retiredResources >= 4);
         CHECK(hookCalls == 5);
+
+        // Exercise reclaimCompleted(true) with an idle frame + deferred callback
+        frames.beginFrame();
+        int idleDeferred = 0;
+        frames.defer([&] { ++idleDeferred; });
+        CHECK(frames.reclaimCompleted(/*wait=*/true));
+        CHECK(idleDeferred == 1);
+        CHECK(retiredResources == 6);
+
         frames.shutdown();
         CHECK(retiredResources == 6);
     }
 }
 
 // -----------------------------------------------------------------------------
-// Part 2: Exhaustive State-Space Model Checker for DOM/Layout Dirty-Bit & Epoch
+// Part 2: Deterministic Transition Verification for DOM/Layout Dirty-Bit & Epoch
 // -----------------------------------------------------------------------------
 
 void testDomLayoutDirtyBitStateMachine() {
