@@ -254,7 +254,7 @@ verify_brass_proof_bundle() {
     local base_dir="$1"
     local multi_dir="$base_dir/multi_8tier"
     local loop_dir="$base_dir/loop_inductive"
-    local slp_dir="$base_dir/slp_5tier"
+    local slp_dir="$base_dir/slp_8tier"
 
     # 1) Multi-function 8-tier + GC stack-map proof bundle
     local multi_mir
@@ -279,13 +279,13 @@ verify_brass_proof_bundle() {
         --emit-proof-bundle="$loop_dir" -o /dev/null || return 1
     "$BRASS_BUILD/tools/brass-lrat-check" --bundle --require-lrat "$loop_dir" || return 1
 
-    # 3) SLP SIMD 5-tier (MIR + x64/ARM64 ISel/RA + GC stack-map) proof bundle
+    # 3) SLP SIMD full 8-tier (MIR + x64/ARM64 ISel/RA/MC + Bytecode + GC stack-maps) proof bundle
     local slp_mir
-    slp_mir=$'module @verify_formal_slp\nfunc @slp_add4(%a: ptr, %b: ptr, %out: ptr) -> i32 {\nentry:\n  %a0 = load.i32 %a, 0\n  %a1 = load.i32 %a, 4\n  %a2 = load.i32 %a, 8\n  %a3 = load.i32 %a, 12\n  %b0 = load.i32 %b, 0\n  %b1 = load.i32 %b, 4\n  %b2 = load.i32 %b, 8\n  %b3 = load.i32 %b, 12\n  %s0 = add.i32 %a0, %b0\n  %s1 = add.i32 %a1, %b1\n  %s2 = add.i32 %a2, %b2\n  %s3 = add.i32 %a3, %b3\n  store.i32 %out, 0, %s0\n  store.i32 %out, 4, %s1\n  store.i32 %out, 8, %s2\n  store.i32 %out, 12, %s3\n  %z = iconst.i32 0\n  ret %z\n}\n'
+    slp_mir=$'module @verify_formal_slp\nfunc @slp_fadd4(%a: ptr, %b: ptr, %out: ptr) -> i32 {\nentry:\n  %a0 = load.f32 %a, 0\n  %a1 = load.f32 %a, 4\n  %a2 = load.f32 %a, 8\n  %a3 = load.f32 %a, 12\n  %b0 = load.f32 %b, 0\n  %b1 = load.f32 %b, 4\n  %b2 = load.f32 %b, 8\n  %b3 = load.f32 %b, 12\n  %s0 = add.f32 %a0, %b0\n  %s1 = add.f32 %a1, %b1\n  %s2 = add.f32 %a2, %b2\n  %s3 = add.f32 %a3, %b3\n  store.f32 %out, 0, %s0\n  store.f32 %out, 4, %s1\n  store.f32 %out, 8, %s2\n  store.f32 %out, 12, %s3\n  %z = iconst.i32 0\n  ret %z\n}\n'
     printf "%s" "$slp_mir" | "$BRASS_BUILD/tools/brass-opt" - \
-        --slp --gvn --emit-isel-proof-bundle="$slp_dir" -o /dev/null || return 1
+        --slp --gvn --emit-full-proof-bundle="$slp_dir" -o /dev/null || return 1
     "$BRASS_BUILD/tools/brass-lrat-check" --bundle --require-lrat "$slp_dir" || return 1
-    for stage in mir_end_to_end x64_isel x64_regalloc arm64_isel arm64_regalloc; do
+    for stage in mir_end_to_end x64_isel x64_regalloc x64_emit arm64_isel arm64_regalloc arm64_emit bytecode_emit; do
         if ! grep -Fq "\"stage\": \"$stage\"" "$slp_dir/manifest.json"; then
             echo "missing expected stage '$stage' in $slp_dir/manifest.json" >&2
             return 1
