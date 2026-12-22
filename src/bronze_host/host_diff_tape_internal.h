@@ -15,6 +15,7 @@
 
 #include "embed/embed.h"
 #include "embed/embed_host_class.h"
+#include "embed/embed_options.h"
 
 #include <brokernel/api.h>
 #include <brokernel/brokernel.h>
@@ -268,6 +269,10 @@ bool readStringArray(Value v, std::vector<std::string>& out, const char* errPref
 double readOptDouble(Value opts, const char* key, double fallback);
 int readOptInt(Value opts, const char* key, int fallback);
 bool readOptBool(Value opts, const char* key, bool fallback);
+// The same reads from an options object whose names are declared.
+inline double readOptDouble(const ev::Options& o, const char* key, double fallback) { return o.number(key, fallback); }
+inline int readOptInt(const ev::Options& o, const char* key, int fallback) { return static_cast<int>(o.number(key, fallback)); }
+inline bool readOptBool(const ev::Options& o, const char* key, bool fallback) { return o.flag(key, fallback); }
 DiffTapeState* tapeOf(Value self, const char* fnName);
 
 // `.bk` kernel forward, loss, and VJP backward (host_diff_tape_kernel.cpp).

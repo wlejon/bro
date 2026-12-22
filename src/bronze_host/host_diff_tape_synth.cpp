@@ -41,11 +41,9 @@ struct SynthGraphOpState {
     brotensor::Device dev = brotensor::Device::CPU;
 };
 
-void readOfflineExcitations(Value optsVal, std::vector<broaudio::SynthOfflineExcitation>& out) {
+void readOfflineExcitations(const ev::Options& o, std::vector<broaudio::SynthOfflineExcitation>& out) {
     out.clear();
-    if (!ev::isObject(optsVal)) return;
-    ev::Persistent oP(optsVal);
-    Value exV = ev::getProperty(oP.get(), "excitations");
+    Value exV = o.get("excitations");
     if (!ev::isObject(exV)) return;
     ev::Persistent arr(exV);
     Value lenV = ev::getProperty(arr.get(), "length");
@@ -116,12 +114,14 @@ Value js_tapeSynthGraph(Value self, std::span<const Value> args) {
     opts.trigger.jitter = false;
     opts.chunkFrames = 256;
     if (args.size() >= 4 && ev::isObject(args[3])) {
-        opts.sampleRate = std::max(8000, readOptInt(args[3], "sampleRate", 48000));
-        opts.numSamples = std::max(1, readOptInt(args[3], "numSamples", 4096));
-        opts.trigger.seed = static_cast<uint32_t>(readOptInt(args[3], "seed", 0));
-        opts.trigger.jitter = readOptBool(args[3], "jitter", false);
-        opts.chunkFrames = std::clamp(readOptInt(args[3], "chunkFrames", 256), 32, 1024);
-        readOfflineExcitations(args[3], opts.excitations);
+        const ev::Options o(args[3], "DiffTape.synthGraph",
+                            {"sampleRate", "numSamples", "seed", "jitter", "chunkFrames", "excitations"});
+        opts.sampleRate = std::max(8000, readOptInt(o, "sampleRate", 48000));
+        opts.numSamples = std::max(1, readOptInt(o, "numSamples", 4096));
+        opts.trigger.seed = static_cast<uint32_t>(readOptInt(o, "seed", 0));
+        opts.trigger.jitter = readOptBool(o, "jitter", false);
+        opts.chunkFrames = std::clamp(readOptInt(o, "chunkFrames", 256), 32, 1024);
+        readOfflineExcitations(o, opts.excitations);
     }
 
     std::vector<float> paramVals = paramT->to_host_vector();

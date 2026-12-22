@@ -160,18 +160,21 @@ Value js_tapeEyeCriticLoss(Value self, std::span<const Value> args) {
     if (img->cols < 3) return ev::throwRangeError("DiffTape.eyeCriticLoss: img must have >= 3 channels (RGB/RGBA)");
 
     EyeCriticOpts o;
-    ev::Persistent oP(args[1]);
-    o.width = std::max(1, readOptInt(oP.get(), "width", 16));
-    o.height = std::max(1, readOptInt(oP.get(), "height", 16));
+    const ev::Options oP(args[1], "DiffTape.eyeCriticLoss",
+                         {"width", "height", "targetLuminance", "targetContrast", "targetCoverage", "targetCentroid",
+                          "targetColor", "luminanceWeight", "contrastWeight", "centroidWeight", "coverageWeight",
+                          "colorWeight", "tvWeight"});
+    o.width = std::max(1, readOptInt(oP, "width", 16));
+    o.height = std::max(1, readOptInt(oP, "height", 16));
     if (img->rows != o.width * o.height) {
         return ev::throwRangeError("DiffTape.eyeCriticLoss: img.rows must equal width * height");
     }
     auto readOptF = [&](const char* k, float& dst, bool& flag) {
-        Value v = ev::getProperty(oP.get(), k);
+        Value v = oP.get(k);
         if (ev::isNumber(v)) { dst = static_cast<float>(ev::toDouble(v)); flag = true; }
     };
     auto readW = [&](const char* k, float def) -> float {
-        Value v = ev::getProperty(oP.get(), k);
+        Value v = oP.get(k);
         return ev::isNumber(v) ? static_cast<float>(ev::toDouble(v)) : def;
     };
     readOptF("targetLuminance", o.targetLuma, o.hasLuma);
@@ -183,14 +186,14 @@ Value js_tapeEyeCriticLoss(Value self, std::span<const Value> args) {
     o.wCoverage = readW("coverageWeight", 1.0f);
     o.wColor = readW("colorWeight", 1.0f);
     o.wTv = readW("tvWeight", 0.0f);
-    Value tc = ev::getProperty(oP.get(), "targetCentroid");
+    Value tc = oP.get("targetCentroid");
     if (ev::isObject(tc)) {
         ev::Persistent a(tc);
         o.cx = static_cast<float>(ev::toDouble(ev::getElement(a.get(), 0)));
         o.cy = static_cast<float>(ev::toDouble(ev::getElement(a.get(), 1)));
         o.hasCentroid = true;
     }
-    Value col = ev::getProperty(oP.get(), "targetColor");
+    Value col = oP.get("targetColor");
     if (ev::isObject(col)) {
         ev::Persistent a(col);
         o.cr = static_cast<float>(ev::toDouble(ev::getElement(a.get(), 0)));
@@ -335,14 +338,16 @@ Value js_tapeEarCriticLoss(Value self, std::span<const Value> args) {
     brotensor::Tensor* wave = requireTapeTensor(args[0], "DiffTape.earCriticLoss");
 
     EarCriticOpts o;
-    ev::Persistent oP(args[1]);
-    o.maxBins = std::max(8, readOptInt(oP.get(), "maxBins", 128));
+    const ev::Options oP(args[1], "DiffTape.earCriticLoss",
+                         {"maxBins", "sampleRate", "targetRms", "targetCentroidHz", "targetDecay", "targetFlatness",
+                          "rmsWeight", "centroidWeight", "decayWeight", "flatnessWeight"});
+    o.maxBins = std::max(8, readOptInt(oP, "maxBins", 128));
     auto readOptF = [&](const char* k, float& dst, bool& flag) {
-        Value v = ev::getProperty(oP.get(), k);
+        Value v = oP.get(k);
         if (ev::isNumber(v)) { dst = static_cast<float>(ev::toDouble(v)); flag = true; }
     };
     auto readW = [&](const char* k, float def) -> float {
-        Value v = ev::getProperty(oP.get(), k);
+        Value v = oP.get(k);
         return ev::isNumber(v) ? static_cast<float>(ev::toDouble(v)) : def;
     };
     o.sampleRate = readW("sampleRate", 16000.0f);
@@ -381,11 +386,15 @@ Value runFitGrad(Value tapeVal, Value stepFnVal, Value optsVal) {
     ev::Persistent fnP(stepFnVal);
     int steps = 30;
     double lr = 0.05, minLr = 1e-4, clipNorm = 0.0, targetLoss = -1.0;
+    const char* stepName = "adamStep";
     if (ev::isObject(optsVal)) {
-        ev::Persistent oP(optsVal);
-        steps = std::max(1, readOptInt(oP.get(), "steps", 30));
+        const ev::Options oP(optsVal, "fitGrad", {"steps", "lr", "minLr", "clipGradNorm", "optimizer", "targetLoss"});
+        const std::string optimizer = oP.string("optimizer", "adam");
+        if (optimizer == "sgd") stepName = "sgdStep";
+        else if (optimizer != "adam") return ev::throwTypeError("fitGrad: optimizer is 'adam' or 'sgd', not '" + optimizer + "'");
+        steps = std::max(1, readOptInt(oP, "steps", 30));
         auto rd = [&](const char* k, double def) {
-            Value v = ev::getProperty(oP.get(), k);
+            Value v = oP.get(k);
             return ev::isNumber(v) ? ev::toDouble(v) : def;
         };
         lr = std::max(1e-7, rd("lr", 0.05));
@@ -397,7 +406,7 @@ Value runFitGrad(Value tapeVal, Value stepFnVal, Value optsVal) {
     ev::Persistent beginFn(ev::getProperty(tapeP.get(), "begin"));
     ev::Persistent bwdFn(ev::getProperty(tapeP.get(), "backward"));
     ev::Persistent clipFn(ev::getProperty(tapeP.get(), "clipGradNorm"));
-    ev::Persistent adamFn(ev::getProperty(tapeP.get(), "adamStep"));
+    ev::Persistent optStepFn(ev::getProperty(tapeP.get(), stepName));
 
     std::vector<double> history;
     history.reserve(steps);
@@ -430,7 +439,7 @@ Value runFitGrad(Value tapeVal, Value stepFnVal, Value optsVal) {
         aOpts.set("lr", ev::fromDouble(curLr));
         ev::Persistent aOptsP(aOpts.get());
         Value aArg[1] = {aOptsP.get()};
-        if (ev::CallResult r = ev::call(adamFn.get(), tapeP.get(), aArg); r.thrown) return ev::throwValue(r.value);
+        if (ev::CallResult r = ev::call(optStepFn.get(),tapeP.get(), aArg); r.thrown) return ev::throwValue(r.value);
     }
 
     ev::Persistent histArr(ev::makeArray(static_cast<uint32_t>(history.size())));

@@ -205,14 +205,15 @@ Value js_tapeStepDynamics(Value self, std::span<const Value> args) {
     brotensor::Tensor* torquesT = nullptr;
 
     if (args.size() >= 3 && ev::isObject(args[2])) {
-        ev::Persistent oP(args[2]);
-        steps = std::max(1, readOptInt(oP.get(), "steps", 1));
-        substeps = std::max(1, readOptInt(oP.get(), "substeps", 4));
-        dt = std::max(1e-5f, static_cast<float>(readOptDouble(oP.get(), "dt", 1.0 / 60.0)));
-        reg = std::max(1e-8f, static_cast<float>(readOptDouble(oP.get(), "reg", 1e-6)));
-        restoreAfter = readOptBool(oP.get(), "restoreAfter", false);
-        forcesJs = ev::getProperty(oP.get(), "forces");
-        torquesJs = ev::getProperty(oP.get(), "torques");
+        const ev::Options oP(args[2], "DiffTape.stepDynamics",
+                             {"steps", "substeps", "dt", "reg", "restoreAfter", "forces", "torques"});
+        steps = std::max(1, readOptInt(oP, "steps", 1));
+        substeps = std::max(1, readOptInt(oP, "substeps", 4));
+        dt = std::max(1e-5f, static_cast<float>(readOptDouble(oP, "dt", 1.0 / 60.0)));
+        reg = std::max(1e-8f, static_cast<float>(readOptDouble(oP, "reg", 1e-6)));
+        restoreAfter = readOptBool(oP, "restoreAfter", false);
+        forcesJs = oP.get("forces");
+        torquesJs = oP.get("torques");
         if (!ev::isUndefined(forcesJs) && !ev::isNull(forcesJs)) forcesT = brotensor::api::getTensorFromHandle(forcesJs);
         if (!ev::isUndefined(torquesJs) && !ev::isNull(torquesJs)) torquesT = brotensor::api::getTensorFromHandle(torquesJs);
     }

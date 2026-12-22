@@ -286,6 +286,17 @@ Value js_tapePhysicsRollout(Value self, std::span<const Value> args) {
     brotensor::Tensor* obsT = (args.size() >= 6 && !ev::isNull(args[5]) && !ev::isUndefined(args[5]))
                                   ? brotensor::api::getTensorFromHandle(args[5]) : nullptr;
 
+    if (consT && consT->cols != 4) {
+        return ev::throwRangeError("DiffTape.physicsRollout: constraints must be (C, 4) [i, j, restLen, compliance]");
+    }
+    if (obsT && obsT->cols != 4) {
+        return ev::throwRangeError("DiffTape.physicsRollout: obstacles must be (O, 4) [cx, cy, cz, radius]");
+    }
+    if (obsT && st->recording && obsT->rows > 16) {
+        // xpbd_contact_bwd keeps the state before each obstacle in a fixed array of 16.
+        return ev::throwRangeError("DiffTape.physicsRollout: a recording tape takes at most 16 obstacles");
+    }
+
     std::string kerr;
     const XpbdKernelSet* ks = getXpbdKernels(&kerr);
     if (!ks) return ev::throwError("DiffTape.physicsRollout: " + kerr);
@@ -298,13 +309,15 @@ Value js_tapePhysicsRollout(Value self, std::span<const Value> args) {
     ps->cfg.omega = (ps->C > 1) ? 0.65f : 1.0f;
 
     if (args.size() >= 7 && ev::isObject(args[6])) {
-        ev::Persistent oP(args[6]);
+        const ev::Options oP(args[6], "DiffTape.physicsRollout",
+                             {"steps", "substeps", "xpbdIters", "checkpointStride", "dt", "damping", "contactBeta",
+                              "friction", "omega", "groundY", "gravity"});
         auto ri = [&](const char* k, int def, int lo) {
-            Value v = ev::getProperty(oP.get(), k);
+            Value v = oP.get(k);
             return ev::isNumber(v) ? std::max(lo, static_cast<int>(ev::toDouble(v))) : def;
         };
         auto rf = [&](const char* k, float def) {
-            Value v = ev::getProperty(oP.get(), k);
+            Value v = oP.get(k);
             return ev::isNumber(v) ? static_cast<float>(ev::toDouble(v)) : def;
         };
         ps->cfg.steps = ri("steps", 1, 1);
@@ -315,11 +328,11 @@ Value js_tapePhysicsRollout(Value self, std::span<const Value> args) {
         ps->cfg.damping = std::max(0.0f, rf("damping", 0.05f));
         ps->cfg.contactBeta = std::max(1.0f, rf("contactBeta", 40.0f));
         ps->cfg.friction = std::clamp(rf("friction", 0.2f), 0.0f, 1.0f);
-        Value omV = ev::getProperty(oP.get(), "omega");
+        Value omV = oP.get("omega");
         if (ev::isNumber(omV)) ps->cfg.omega = std::clamp(static_cast<float>(ev::toDouble(omV)), 0.05f, 1.0f);
-        Value gyV = ev::getProperty(oP.get(), "groundY");
+        Value gyV = oP.get("groundY");
         if (ev::isNumber(gyV)) { ps->cfg.hasGround = true; ps->cfg.groundY = static_cast<float>(ev::toDouble(gyV)); }
-        Value grV = ev::getProperty(oP.get(), "gravity");
+        Value grV = oP.get("gravity");
         if (ev::isObject(grV)) {
             ev::Persistent gP(grV);
             ps->cfg.gx = static_cast<float>(ev::toDouble(ev::getElement(gP.get(), 0)));

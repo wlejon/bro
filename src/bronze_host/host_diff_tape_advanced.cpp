@@ -247,7 +247,8 @@ Value js_tapeFixedPoint(Value self, std::span<const Value> args) {
         return ev::throwTypeError("DiffTape.fixedPoint: expects (initTensor, stepFn, opts?)");
     }
     brotensor::Tensor* initT = requireTapeTensor(args[0], "DiffTape.fixedPoint");
-    const Value opts = args.size() >= 3 ? args[2] : ev::undefined();
+    const ev::Options opts(args.size() >= 3 ? args[2] : ev::undefined(), "DiffTape.fixedPoint",
+                           {"maxIters", "tol", "bwdMaxIters", "bwdTol"});
     const int maxIters = std::max(1, readOptInt(opts, "maxIters", 50));
     const double tol = readOptDouble(opts, "tol", 1e-5);
     const int bwdMaxIters = std::max(1, readOptInt(opts, "bwdMaxIters", 40));
@@ -553,7 +554,8 @@ Value js_tapeHvp(Value self, std::span<const Value> args) {
     if (!okP || !okV || pVals.size() != vVals.size() || pVals.empty()) {
         return ev::throwRangeError("DiffTape.hvp: paramsArray and tangentsArray must be equal non-empty arrays");
     }
-    const float eps = static_cast<float>(args.size() >= 4 ? readOptDouble(args[3], "eps", 1e-3) : 1e-3);
+    const ev::Options opts(args.size() >= 4 ? args[3] : ev::undefined(), "DiffTape.hvp", {"eps"});
+    const float eps = static_cast<float>(readOptDouble(opts, "eps", 1e-3));
     ev::Persistent lossFn(args[1]);
 
     std::vector<brotensor::Tensor*> pPtrs;

@@ -506,19 +506,21 @@ Value js_tapeRenderScene(Value self, std::span<const Value> args) {
     std::string mode = "raster";
     std::array<float, 3> bg = {0.02f, 0.02f, 0.03f};
     if (args.size() >= 2 && ev::isObject(args[1])) {
-        ev::Persistent oP(args[1]);
-        W = std::clamp(readOptInt(oP.get(), "width", 32), 1, 2048);
-        H = std::clamp(readOptInt(oP.get(), "height", 32), 1, 2048);
-        spp = std::clamp(readOptInt(oP.get(), "spp", 4), 1, 64);
-        maxBounces = std::clamp(readOptInt(oP.get(), "maxBounces", 2), 1, 8);
-        seed = readOptInt(oP.get(), "seed", 42);
-        sigma = std::max(1e-7f, static_cast<float>(readOptDouble(oP.get(), "sigma", 8e-3)));
-        gamma = std::max(1e-5f, static_cast<float>(readOptDouble(oP.get(), "gamma", 5e-2)));
-        zRef = static_cast<float>(readOptDouble(oP.get(), "zRef", 2.5));
-        ambient = static_cast<float>(readOptDouble(oP.get(), "ambient", 0.15));
-        Value mV = ev::getProperty(oP.get(), "mode");
+        const ev::Options oP(args[1], "DiffTape.renderScene",
+                             {"width", "height", "spp", "maxBounces", "seed", "sigma", "gamma", "zRef", "ambient",
+                              "mode", "background"});
+        W = std::clamp(readOptInt(oP, "width", 32), 1, 2048);
+        H = std::clamp(readOptInt(oP, "height", 32), 1, 2048);
+        spp = std::clamp(readOptInt(oP, "spp", 4), 1, 64);
+        maxBounces = std::clamp(readOptInt(oP, "maxBounces", 2), 1, 8);
+        seed = readOptInt(oP, "seed", 42);
+        sigma = std::max(1e-7f, static_cast<float>(readOptDouble(oP, "sigma", 8e-3)));
+        gamma = std::max(1e-5f, static_cast<float>(readOptDouble(oP, "gamma", 5e-2)));
+        zRef = static_cast<float>(readOptDouble(oP, "zRef", 2.5));
+        ambient = static_cast<float>(readOptDouble(oP, "ambient", 0.15));
+        Value mV = oP.get("mode");
         if (ev::isString(mV)) mode = ev::toUtf8(mV);
-        Value bgV = ev::getProperty(oP.get(), "background");
+        Value bgV = oP.get("background");
         if (ev::isObject(bgV)) {
             ev::Persistent bP(bgV);
             for (int c = 0; c < 3; ++c) {

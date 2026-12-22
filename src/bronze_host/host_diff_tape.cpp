@@ -765,7 +765,7 @@ Value js_tapeBackward(Value self, std::span<const Value>) {
 Value js_tapeAdamStep(Value self, std::span<const Value> args) {
     DiffTapeState* st = tapeOf(self, "DiffTape.adamStep");
     if (rejectWhileCompiling(st, "DiffTape.adamStep")) return ev::undefined();
-    const Value opts = args.empty() ? ev::undefined() : args[0];
+    const ev::Options opts(args.empty() ? ev::undefined() : args[0], "DiffTape.adamStep", {"lr", "beta1", "beta2", "eps"});
     const float lr = static_cast<float>(readOptDouble(opts, "lr", 1e-3));
     const float beta1 = static_cast<float>(readOptDouble(opts, "beta1", 0.9));
     const float beta2 = static_cast<float>(readOptDouble(opts, "beta2", 0.999));
@@ -792,7 +792,7 @@ Value js_tapeAdamStep(Value self, std::span<const Value> args) {
 Value js_tapeSgdStep(Value self, std::span<const Value> args) {
     DiffTapeState* st = tapeOf(self, "DiffTape.sgdStep");
     if (rejectWhileCompiling(st, "DiffTape.sgdStep")) return ev::undefined();
-    const Value opts = args.empty() ? ev::undefined() : args[0];
+    const ev::Options opts(args.empty() ? ev::undefined() : args[0], "DiffTape.sgdStep", {"lr", "momentum"});
     const float lr = static_cast<float>(readOptDouble(opts, "lr", 1e-2));
     const float momentum = static_cast<float>(readOptDouble(opts, "momentum", 0.0));
 

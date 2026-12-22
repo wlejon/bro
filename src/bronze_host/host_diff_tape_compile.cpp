@@ -310,8 +310,9 @@ Value js_tapeCompile(Value self, std::span<const Value> args) {
     bool enableFuse = true;
 
     if (args.size() >= 2 && ev::isObject(args[1])) {
-        ev::Persistent o(args[1]);
-        Value exV = ev::getProperty(o.get(), "exampleInputs");
+        const ev::Options o(args[1], "DiffTape.compile",
+                            {"exampleInputs", "optimizer", "lr", "beta1", "beta2", "eps", "momentum", "fuse"});
+        Value exV = o.get("exampleInputs");
         if (ev::isArray(exV)) {
             const uint32_t n = static_cast<uint32_t>(ev::toDouble(ev::getProperty(exV, "length")));
             for (uint32_t i = 0; i < n; ++i) {
@@ -322,17 +323,17 @@ Value js_tapeCompile(Value self, std::span<const Value> args) {
                 examplePtrs.push_back(t);
             }
         }
-        Value optV = ev::getProperty(o.get(), "optimizer");
+        Value optV = o.get("optimizer");
         if (ev::isString(optV)) optimizer = ev::toUtf8(optV);
         if (optimizer != "adam" && optimizer != "sgd" && optimizer != "none") {
             return ev::throwRangeError("DiffTape.compile: optimizer must be 'adam', 'sgd' or 'none'");
         }
-        lr = static_cast<float>(readOptDouble(o.get(), "lr", 1e-3));
-        beta1 = static_cast<float>(readOptDouble(o.get(), "beta1", 0.9));
-        beta2 = static_cast<float>(readOptDouble(o.get(), "beta2", 0.999));
-        eps = static_cast<float>(readOptDouble(o.get(), "eps", 1e-8));
-        momentum = static_cast<float>(readOptDouble(o.get(), "momentum", 0.0));
-        Value fv = ev::getProperty(o.get(), "fuse");
+        lr = static_cast<float>(readOptDouble(o, "lr", 1e-3));
+        beta1 = static_cast<float>(readOptDouble(o, "beta1", 0.9));
+        beta2 = static_cast<float>(readOptDouble(o, "beta2", 0.999));
+        eps = static_cast<float>(readOptDouble(o, "eps", 1e-8));
+        momentum = static_cast<float>(readOptDouble(o, "momentum", 0.0));
+        Value fv = o.get("fuse");
         if (ev::isBool(fv)) enableFuse = ev::toBool(fv);
     }
 

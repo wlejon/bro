@@ -236,21 +236,23 @@ Value js_tapeFitSplats(Value self, std::span<const Value> args) {
     int maxSplats = 2048;
 
     if (args.size() >= 3 && ev::isObject(args[2])) {
-        ev::Persistent o(args[2]);
-        steps = std::clamp(readOptInt(o.get(), "steps", 120), 1, 5000);
-        baseLr = static_cast<float>(readOptDouble(o.get(), "lr", 0.03));
-        posLr = static_cast<float>(readOptDouble(o.get(), "posLr", -1.0));
-        scaleLr = static_cast<float>(readOptDouble(o.get(), "scaleLr", -1.0));
-        opLr = static_cast<float>(readOptDouble(o.get(), "opacityLr", -1.0));
-        rotLr = static_cast<float>(readOptDouble(o.get(), "rotLr", -1.0));
-        colLr = static_cast<float>(readOptDouble(o.get(), "colorLr", -1.0));
-        densifyInterval = readOptInt(o.get(), "densifyInterval", 25);
-        densifyUntil = readOptInt(o.get(), "densifyUntil", (steps * 3) / 4);
-        gradThresh = static_cast<float>(readOptDouble(o.get(), "gradThresh", 5e-4));
-        splitScale = static_cast<float>(readOptDouble(o.get(), "splitScale", 0.18));
-        minOpacity = static_cast<float>(readOptDouble(o.get(), "minOpacity", 0.02));
-        maxSplats = std::clamp(readOptInt(o.get(), "maxSplats", 2048), 1, 65536);
-        Value nv = ev::getProperty(o.get(), "node");
+        const ev::Options o(args[2], "DiffTape.fitSplats",
+                            {"steps", "lr", "posLr", "scaleLr", "opacityLr", "rotLr", "colorLr", "densifyInterval",
+                             "densifyUntil", "gradThresh", "splitScale", "minOpacity", "maxSplats", "node"});
+        steps = std::clamp(readOptInt(o, "steps", 120), 1, 5000);
+        baseLr = static_cast<float>(readOptDouble(o, "lr", 0.03));
+        posLr = static_cast<float>(readOptDouble(o, "posLr", -1.0));
+        scaleLr = static_cast<float>(readOptDouble(o, "scaleLr", -1.0));
+        opLr = static_cast<float>(readOptDouble(o, "opacityLr", -1.0));
+        rotLr = static_cast<float>(readOptDouble(o, "rotLr", -1.0));
+        colLr = static_cast<float>(readOptDouble(o, "colorLr", -1.0));
+        densifyInterval = readOptInt(o, "densifyInterval", 25);
+        densifyUntil = readOptInt(o, "densifyUntil", (steps * 3) / 4);
+        gradThresh = static_cast<float>(readOptDouble(o, "gradThresh", 5e-4));
+        splitScale = static_cast<float>(readOptDouble(o, "splitScale", 0.18));
+        minOpacity = static_cast<float>(readOptDouble(o, "minOpacity", 0.02));
+        maxSplats = std::clamp(readOptInt(o, "maxSplats", 2048), 1, 65536);
+        Value nv = o.get("node");
         if (auto* sn = unwrapSceneNode(nv); sn && sn->type() == scene::SceneNode::Type::GaussianSplat) {
             liveNode = static_cast<scene::GaussianSplatNode*>(sn);
         }

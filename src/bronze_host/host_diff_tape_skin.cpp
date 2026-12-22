@@ -544,10 +544,10 @@ Value js_tapeSkinMesh(Value self, std::span<const Value> args) {
     bool useDqs = false;
     brotensor::Tensor* bindPosOpt = nullptr;
     if (args.size() >= 6 && ev::isObject(args[5])) {
-        ev::Persistent oP(args[5]);
-        Value mV = ev::getProperty(oP.get(), "mode");
+        const ev::Options oP(args[5], "DiffTape.skinMesh", {"mode", "bindPositions"});
+        Value mV = oP.get("mode");
         if (ev::isString(mV) && ev::toUtf8(mV) == "dqs") useDqs = true;
-        Value bpV = ev::getProperty(oP.get(), "bindPositions");
+        Value bpV = oP.get("bindPositions");
         if (ev::isObject(bpV)) {
             bindPosOpt = brotensor::api::getTensorFromHandle(bpV);
             if (bindPosOpt && (bindPosOpt->rows != B || bindPosOpt->cols != 3)) {

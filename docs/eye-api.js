@@ -291,7 +291,7 @@ bro.eye.fit = function(renderFn, opts) {};
  * @param {DiffTape} tape
  * @param {(tape: DiffTape) => number} stepFn
  * @param {{steps?: number, lr?: number, minLr?: number, clipGradNorm?: number, optimizer?: 'adam'|'sgd', targetLoss?: number}} [opts]
- * @returns {{ok: boolean, steps: number, initialLoss: number, finalLoss: number, bestLoss: number, history: number[]}}
+ * @returns {{converged: boolean, steps: number, initialLoss: number, finalLoss: number, bestLoss: number, history: number[]}}
  */
 bro.eye.fitGrad = function(tape, stepFn, opts) {};
 

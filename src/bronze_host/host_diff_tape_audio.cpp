@@ -496,7 +496,7 @@ Value js_tapeModalSynth(Value self, std::span<const Value> args) {
     if (numSamples < 16 || numSamples > 480000) {
         return ev::throwRangeError("DiffTape.modalSynth: numSamples must be in [16, 480000]");
     }
-    Value opts = args.size() >= 3 ? args[2] : ev::undefined();
+    const ev::Options opts(args.size() >= 3 ? args[2] : ev::undefined(), "DiffTape.modalSynth", {"sampleRate", "contactSec"});
     const float sampleRate = static_cast<float>(std::max(1000.0, readOptDouble(opts, "sampleRate", 48000.0)));
     const float contactSec = static_cast<float>(std::max(1e-5, readOptDouble(opts, "contactSec", 0.0015)));
 
@@ -584,7 +584,8 @@ Value js_tapeAudioPerceptualLoss(Value self, std::span<const Value> args) {
         return ev::throwTypeError("DiffTape.audioPerceptualLoss: matching FP32 waveform tensors (>= 256 samples) required");
     }
 
-    Value opts = args.size() >= 3 ? args[2] : ev::undefined();
+    const ev::Options opts(args.size() >= 3 ? args[2] : ev::undefined(), "DiffTape.audioPerceptualLoss",
+                           {"sampleRate", "envWeight", "barkWeight", "ltasWeight"});
     const float sampleRate = static_cast<float>(std::max(1000.0, readOptDouble(opts, "sampleRate", 48000.0)));
     const float wEnv = static_cast<float>(std::max(0.0, readOptDouble(opts, "envWeight", 0.35)));
     const float wBark = static_cast<float>(std::max(0.0, readOptDouble(opts, "barkWeight", 0.45)));

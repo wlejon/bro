@@ -381,18 +381,20 @@ Value js_tapeRasterizeMesh(Value self, std::span<const Value> args) {
     brotensor::Tensor* texT = nullptr;
 
     if (args.size() >= 6 && ev::isObject(args[5])) {
-        ev::Persistent oP(args[5]);
-        Value wV = ev::getProperty(oP.get(), "width");
-        Value hV = ev::getProperty(oP.get(), "height");
-        Value sV = ev::getProperty(oP.get(), "sigma");
-        Value gV = ev::getProperty(oP.get(), "gamma");
-        Value zrV = ev::getProperty(oP.get(), "zRef");
+        const ev::Options oP(args[5], "DiffTape.rasterizeMesh",
+                             {"width", "height", "sigma", "gamma", "zRef", "background", "uvs", "texture", "texWidth",
+                              "texHeight"});
+        Value wV = oP.get("width");
+        Value hV = oP.get("height");
+        Value sV = oP.get("sigma");
+        Value gV = oP.get("gamma");
+        Value zrV = oP.get("zRef");
         if (ev::isNumber(wV)) W = std::max(1, static_cast<int>(ev::toDouble(wV)));
         if (ev::isNumber(hV)) H = std::max(1, static_cast<int>(ev::toDouble(hV)));
         if (ev::isNumber(sV)) sigma = std::max(1e-7f, static_cast<float>(ev::toDouble(sV)));
         if (ev::isNumber(gV)) gamma = std::max(1e-5f, static_cast<float>(ev::toDouble(gV)));
         if (ev::isNumber(zrV)) zRef = static_cast<float>(ev::toDouble(zrV));
-        Value bgV = ev::getProperty(oP.get(), "background");
+        Value bgV = oP.get("background");
         if (ev::isObject(bgV)) {
             ev::Persistent bP(bgV);
             for (int c = 0; c < 3; ++c) {
@@ -400,12 +402,12 @@ Value js_tapeRasterizeMesh(Value self, std::span<const Value> args) {
                 if (ev::isNumber(cv)) bg[c] = static_cast<float>(ev::toDouble(cv));
             }
         }
-        uvsJs = ev::getProperty(oP.get(), "uvs");
-        texJs = ev::getProperty(oP.get(), "texture");
+        uvsJs = oP.get("uvs");
+        texJs = oP.get("texture");
         uvsT = brotensor::api::getTensorFromHandle(uvsJs);
         texT = brotensor::api::getTensorFromHandle(texJs);
-        Value twV = ev::getProperty(oP.get(), "texWidth");
-        Value thV = ev::getProperty(oP.get(), "texHeight");
+        Value twV = oP.get("texWidth");
+        Value thV = oP.get("texHeight");
         if (ev::isNumber(twV)) texW = std::max(0, static_cast<int>(ev::toDouble(twV)));
         if (ev::isNumber(thV)) texH = std::max(0, static_cast<int>(ev::toDouble(thV)));
     }

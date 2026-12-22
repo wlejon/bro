@@ -68,7 +68,9 @@ Value js_tapeConv2d(Value self, std::span<const Value> args) {
     brotensor::Tensor* X = requireTapeTensor(args[0], "DiffTape.conv2d");
     brotensor::Tensor* Wt = requireTapeTensor(args[1], "DiffTape.conv2d");
     brotensor::Tensor* bias = optTapeTensor(args[2], "DiffTape.conv2d");
-    const Value opts = args[3];
+    const ev::Options opts(args[3], "DiffTape.conv2d",
+                           {"N", "C_in", "cIn", "H", "W", "C_out", "cOut", "kH", "kW", "stride", "strideH", "strideW",
+                            "pad", "padH", "padW", "dilation", "dilH", "dilW", "groups"});
 
     const int N = readOptInt(opts, "N", 1);
     const int C_in = readOptInt(opts, "C_in", readOptInt(opts, "cIn", 1));
@@ -146,7 +148,9 @@ Value js_tapeConvTranspose2d(Value self, std::span<const Value> args) {
     brotensor::Tensor* X = requireTapeTensor(args[0], "DiffTape.convTranspose2d");
     brotensor::Tensor* Wt = requireTapeTensor(args[1], "DiffTape.convTranspose2d");
     brotensor::Tensor* bias = optTapeTensor(args[2], "DiffTape.convTranspose2d");
-    const Value opts = args[3];
+    const ev::Options opts(args[3], "DiffTape.convTranspose2d",
+                           {"N", "C_in", "cIn", "H", "W", "C_out", "cOut", "kH", "kW", "stride", "strideH", "strideW",
+                            "pad", "padH", "padW", "outputPadH", "outputPadW", "dilation", "dilH", "dilW", "groups"});
 
     const int N = readOptInt(opts, "N", 1);
     const int C_in = readOptInt(opts, "C_in", readOptInt(opts, "cIn", 1));
@@ -229,7 +233,9 @@ Value js_tapeConvTranspose1d(Value self, std::span<const Value> args) {
     brotensor::Tensor* X = requireTapeTensor(args[0], "DiffTape.convTranspose1d");
     brotensor::Tensor* Wt = requireTapeTensor(args[1], "DiffTape.convTranspose1d");
     brotensor::Tensor* bias = optTapeTensor(args[2], "DiffTape.convTranspose1d");
-    const Value opts = args[3];
+    const ev::Options opts(args[3], "DiffTape.convTranspose1d",
+                           {"N", "C_in", "cIn", "L", "C_out", "cOut", "kL", "stride", "padding", "pad", "outputPadding",
+                            "dilation", "groups"});
 
     const int N = readOptInt(opts, "N", 1);
     const int C_in = readOptInt(opts, "C_in", readOptInt(opts, "cIn", 1));
@@ -302,7 +308,8 @@ Value js_tapeLayerNorm(Value self, std::span<const Value> args) {
     brotensor::Tensor* X = requireTapeTensor(args[0], "DiffTape.layernorm");
     brotensor::Tensor* gamma = requireTapeTensor(args[1], "DiffTape.layernorm");
     brotensor::Tensor* beta = requireTapeTensor(args[2], "DiffTape.layernorm");
-    const float eps = static_cast<float>(args.size() >= 4 ? readOptDouble(args[3], "eps", 1e-5) : 1e-5);
+    const ev::Options opts(args.size() >= 4 ? args[3] : ev::undefined(), "DiffTape.layernorm", {"eps"});
+    const float eps = static_cast<float>(readOptDouble(opts, "eps", 1e-5));
     try {
         const int xSlot = st->ensureSlot(args[0], X);
         const int gSlot = st->ensureSlot(args[1], gamma);
@@ -358,7 +365,8 @@ Value js_tapeRmsNorm(Value self, std::span<const Value> args) {
     if (args.size() < 2) return ev::throwTypeError("DiffTape.rmsnorm: expects (X, gamma, opts?)");
     brotensor::Tensor* X = requireTapeTensor(args[0], "DiffTape.rmsnorm");
     brotensor::Tensor* gamma = requireTapeTensor(args[1], "DiffTape.rmsnorm");
-    const float eps = static_cast<float>(args.size() >= 3 ? readOptDouble(args[2], "eps", 1e-5) : 1e-5);
+    const ev::Options opts(args.size() >= 3 ? args[2] : ev::undefined(), "DiffTape.rmsnorm", {"eps"});
+    const float eps = static_cast<float>(readOptDouble(opts, "eps", 1e-5));
     try {
         const int xSlot = st->ensureSlot(args[0], X);
         const int gSlot = st->ensureSlot(args[1], gamma);
@@ -403,7 +411,7 @@ Value js_tapeGroupNorm(Value self, std::span<const Value> args) {
     brotensor::Tensor* X = requireTapeTensor(args[0], "DiffTape.groupNorm");
     brotensor::Tensor* gamma = requireTapeTensor(args[1], "DiffTape.groupNorm");
     brotensor::Tensor* beta = requireTapeTensor(args[2], "DiffTape.groupNorm");
-    const Value opts = args[3];
+    const ev::Options opts(args[3], "DiffTape.groupNorm", {"N", "C", "H", "W", "numGroups", "groups", "eps"});
     const int N = readOptInt(opts, "N", 1);
     const int C = readOptInt(opts, "C", 1);
     const int H = readOptInt(opts, "H", 1);
@@ -460,7 +468,7 @@ Value js_tapeBatchNorm(Value self, std::span<const Value> args) {
     brotensor::Tensor* beta = requireTapeTensor(args[2], "DiffTape.batchNorm");
     brotensor::Tensor* runMean = requireTapeTensor(args[3], "DiffTape.batchNorm");
     brotensor::Tensor* runVar = requireTapeTensor(args[4], "DiffTape.batchNorm");
-    const Value opts = args[5];
+    const ev::Options opts(args[5], "DiffTape.batchNorm", {"N", "C", "H", "W", "eps", "momentum"});
     const int N = readOptInt(opts, "N", 1);
     const int C = readOptInt(opts, "C", 1);
     const int H = readOptInt(opts, "H", 1);
@@ -555,7 +563,7 @@ Value js_tapeFlashAttention(Value self, std::span<const Value> args) {
     brotensor::Tensor* Q = requireTapeTensor(args[0], "DiffTape.flashAttention");
     brotensor::Tensor* K = requireTapeTensor(args[1], "DiffTape.flashAttention");
     brotensor::Tensor* V = requireTapeTensor(args[2], "DiffTape.flashAttention");
-    const Value opts = args.size() >= 4 ? args[3] : ev::undefined();
+    const ev::Options opts(args.size() >= 4 ? args[3] : ev::undefined(), "DiffTape.flashAttention", {"numHeads", "causal"});
     const int numHeads = readOptInt(opts, "numHeads", 1);
     const bool causal = readOptBool(opts, "causal", false);
     try {
@@ -605,7 +613,7 @@ Value js_tapeRope(Value self, std::span<const Value> args) {
         return ev::throwTypeError("DiffTape.rope: expects (X, { headDim, numHeads, seqOffset?, thetaBase? })");
     }
     brotensor::Tensor* X = requireTapeTensor(args[0], "DiffTape.rope");
-    const Value opts = args[1];
+    const ev::Options opts(args[1], "DiffTape.rope", {"headDim", "numHeads", "seqOffset", "thetaBase"});
     const int headDim = readOptInt(opts, "headDim", X->cols);
     const int numHeads = readOptInt(opts, "numHeads", 1);
     const int seqOffset = readOptInt(opts, "seqOffset", 0);
@@ -677,7 +685,8 @@ Value js_tapeGeglu(Value self, std::span<const Value> args) {
     if (args.empty()) return ev::throwTypeError("DiffTape.geglu: expects (X, opts?)");
     brotensor::Tensor* X = requireTapeTensor(args[0], "DiffTape.geglu");
     if (X->cols % 2 != 0) return ev::throwRangeError("DiffTape.geglu: X.cols must be even");
-    const bool exact = args.size() >= 2 && readOptBool(args[1], "exact", false);
+    const ev::Options opts(args.size() >= 2 ? args[1] : ev::undefined(), "DiffTape.geglu", {"exact"});
+    const bool exact = readOptBool(opts, "exact", false);
     try {
         const int xSlot = st->ensureSlot(args[0], X);
         const bool reqGrad = st->slots[xSlot].requiresGrad;
@@ -751,7 +760,7 @@ Value js_tapeL2Norm(Value self, std::span<const Value> args) {
     DiffTapeState* st = tapeOf(self, "DiffTape.l2Norm");
     if (args.empty()) return ev::throwTypeError("DiffTape.l2Norm: expects (X, opts?)");
     brotensor::Tensor* X = requireTapeTensor(args[0], "DiffTape.l2Norm");
-    const Value opts = args.size() >= 2 ? args[1] : ev::undefined();
+    const ev::Options opts(args.size() >= 2 ? args[1] : ev::undefined(), "DiffTape.l2Norm", {"headDim", "numHeads", "eps"});
     const int headDim = readOptInt(opts, "headDim", X->cols);
     const int numHeads = readOptInt(opts, "numHeads", 1);
     const float eps = static_cast<float>(readOptDouble(opts, "eps", 1e-6));
@@ -790,14 +799,16 @@ Value js_tapeResblock(Value self, std::span<const Value> args) {
         return ev::throwTypeError("DiffTape.resblock: expects (X, { gamma1, beta1, W1, b1?, tEmbShift?, gamma2, beta2, W2, b2?, Wskip?, bskip? }, opts)");
     }
     brotensor::Tensor* X = requireTapeTensor(args[0], "DiffTape.resblock");
-    ev::Persistent pObj(args[1]);
-    const Value opts = args[2];
+    const ev::Options params(args[1], "DiffTape.resblock",
+                             {"gamma1", "beta1", "W1", "b1", "tEmbShift", "gamma2", "beta2", "W2", "b2", "Wskip", "bskip"});
+    const ev::Options opts(args[2], "DiffTape.resblock",
+                           {"N", "C_in", "cIn", "C_out", "cOut", "H", "W", "numGroups", "groups", "eps"});
     auto reqField = [&](const char* k) -> std::pair<Value, brotensor::Tensor*> {
-        Value v = ev::getProperty(pObj.get(), k);
+        Value v = params.get(k);
         return {v, requireTapeTensor(v, "DiffTape.resblock")};
     };
     auto optField = [&](const char* k) -> std::pair<Value, brotensor::Tensor*> {
-        Value v = ev::getProperty(pObj.get(), k);
+        Value v = params.get(k);
         return {v, optTapeTensor(v, "DiffTape.resblock")};
     };
 

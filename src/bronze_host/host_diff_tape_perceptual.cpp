@@ -300,7 +300,8 @@ Value js_tapePerceptualLoss(Value self, std::span<const Value> args) {
 
     const int nPix = pred->rows;
     const int cols = pred->cols;
-    Value opts = args.size() >= 3 ? args[2] : ev::undefined();
+    const ev::Options opts(args.size() >= 3 ? args[2] : ev::undefined(), "DiffTape.perceptualLoss",
+                           {"width", "height", "inputSpace", "deltaEWeight", "ssimWeight", "exposureWeight", "edgeWeight"});
     int width = static_cast<int>(readOptDouble(opts, "width", 0.0));
     int height = static_cast<int>(readOptDouble(opts, "height", 0.0));
     if (width <= 0 || height <= 0 || width * height != nPix) {
@@ -311,11 +312,7 @@ Value js_tapePerceptualLoss(Value self, std::span<const Value> args) {
         width = height = side;
     }
 
-    int isSrgb = 0;
-    if (ev::isObject(opts)) {
-        Value sp = ev::getProperty(opts, "inputSpace");
-        if (ev::isString(sp) && ev::toUtf8(sp) == "srgb") isSrgb = 1;
-    }
+    const int isSrgb = opts.string("inputSpace") == "srgb" ? 1 : 0;
     const float wDe = static_cast<float>(std::max(0.0, readOptDouble(opts, "deltaEWeight", 0.35)));
     const float wSsim = static_cast<float>(std::max(0.0, readOptDouble(opts, "ssimWeight", 0.35)));
     const float wExp = static_cast<float>(std::max(0.0, readOptDouble(opts, "exposureWeight", 0.15)));

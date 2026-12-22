@@ -223,12 +223,12 @@ Value js_tapeRasterizeVector(Value self, std::span<const Value> args) {
         return ev::throwRangeError("DiffTape.rasterizeVector: shapes must be [S,8] and colors must be [S,4]");
     }
     auto data = std::make_shared<VectorOpData>();
-    ev::Persistent oP(args[2]);
-    data->width = std::max(1, readOptInt(oP.get(), "width", 32));
-    data->height = std::max(1, readOptInt(oP.get(), "height", 32));
-    Value aaV = ev::getProperty(oP.get(), "aaWidth");
+    const ev::Options oP(args[2], "DiffTape.rasterizeVector", {"width", "height", "aaWidth", "background"});
+    data->width = std::max(1, readOptInt(oP, "width", 32));
+    data->height = std::max(1, readOptInt(oP, "height", 32));
+    Value aaV = oP.get("aaWidth");
     if (ev::isNumber(aaV)) data->aaWidth = std::max(1e-4f, static_cast<float>(ev::toDouble(aaV)));
-    Value bgV = ev::getProperty(oP.get(), "background");
+    Value bgV = oP.get("background");
     if (ev::isObject(bgV)) {
         ev::Persistent a(bgV);
         for (int c = 0; c < 4; ++c) {
@@ -459,17 +459,17 @@ Value js_tapeLayoutSolve(Value self, std::span<const Value> args) {
     auto data = std::make_shared<LayoutOpData>();
     data->N = items->rows;
     if (args.size() >= 3 && ev::isObject(args[2])) {
-        ev::Persistent oP(args[2]);
-        Value dir = ev::getProperty(oP.get(), "direction");
+        const ev::Options oP(args[2], "DiffTape.layoutSolve", {"direction", "align", "beta"});
+        Value dir = oP.get("direction");
         if (ev::isString(dir) && ev::toUtf8(dir) == "column") data->isColumn = true;
-        Value al = ev::getProperty(oP.get(), "align");
+        Value al = oP.get("align");
         if (ev::isString(al)) {
             std::string s = ev::toUtf8(al);
             if (s == "start") data->alignMode = 0;
             else if (s == "stretch") data->alignMode = 2;
             else data->alignMode = 1;
         }
-        Value bv = ev::getProperty(oP.get(), "beta");
+        Value bv = oP.get("beta");
         if (ev::isNumber(bv)) data->beta = std::max(1.0f, static_cast<float>(ev::toDouble(bv)));
     }
     try {

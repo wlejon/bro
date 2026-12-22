@@ -336,7 +336,7 @@ class DiffTape {
      * @param {GpuTensor} pbrAttrs - `(V, 6)` FP32 `[albedo.rgb, roughness, metallic, emissive]`
      * @param {GpuTensor} light - `(L, 7)` FP32 `[dir.xyz, color.rgb, ambient]` (1 or more lights)
      * @param {GpuTensor} camera - `(1, 10)` FP32 `[eye.xyz, target.xyz, up.xyz, fovYDeg]`
-     * @param {{width: number, height: number, sigma?: number, gamma?: number, background?: number[], uvs?: GpuTensor, texture?: GpuTensor, texWidth?: number, texHeight?: number}} opts
+     * @param {{width: number, height: number, sigma?: number, gamma?: number, zRef?: number, background?: number[], uvs?: GpuTensor, texture?: GpuTensor, texWidth?: number, texHeight?: number}} opts
      * @returns {GpuTensor} `(height * width, 4)` FP32 linear RGBA image tensor
      */
     rasterizeMesh(verts, indices, pbrAttrs, light, camera, opts) {}
@@ -348,9 +348,9 @@ class DiffTape {
      *
      * @param {GpuTensor} spheres - `(S, 4)` FP32 sphere geometry
      * @param {GpuTensor} materials - `(S, 6)` FP32 material attributes
-     * @param {GpuTensor} light - `(1, 7)` FP32 `[dir.xyz, color.rgb, ambient]`
+     * @param {GpuTensor} light - `(1, 6)` FP32 point light `[position.xyz, color.rgb]`
      * @param {GpuTensor} camera - `(1, 10)` FP32 `[eye.xyz, target.xyz, up.xyz, fovYDeg]`
-     * @param {{width: number, height: number, spp?: number, maxBounces?: number, seed?: number, background?: number[]}} opts
+     * @param {{width: number, height: number, spp?: number, maxBounces?: number, seed?: number, shadowSoftness?: number}} opts
      * @returns {GpuTensor} `(height * width, 4)` FP32 linear RGBA image tensor
      */
     traceRays(spheres, materials, light, camera, opts) {}
@@ -363,10 +363,10 @@ class DiffTape {
      *
      * @param {GpuTensor} verts - `(V, 3)` FP32 world-space vertex positions
      * @param {GpuTensor|Int32Array|number[]} indices - `(F, 3)` triangle indices
-     * @param {GpuTensor} materials - `(F, 6)` or `(V, 6)` FP32 `[albedo.rgb, roughness, metallic, emissive]`
-     * @param {GpuTensor} light - `(1, 7)` FP32 `[dir.xyz, color.rgb, ambient]`
+     * @param {GpuTensor} materials - `(M, 6)` FP32 `[albedo.rgb, roughness, metallic, emissive]`
+     * @param {GpuTensor} light - `(1, 6)` FP32 point light `[position.xyz, color.rgb]`
      * @param {GpuTensor} camera - `(1, 10)` FP32 `[eye.xyz, target.xyz, up.xyz, fovYDeg]`
-     * @param {{width: number, height: number, spp?: number, maxBounces?: number, seed?: number, background?: number[]}} opts
+     * @param {{width: number, height: number, spp?: number, maxBounces?: number, seed?: number, shadowSoftness?: number, triMaterials?: GpuTensor|Int32Array|number[]}} opts - `triMaterials` gives each of the `F` triangles its row of `materials` (default: all row 0)
      * @returns {GpuTensor} `(height * width, 4)` FP32 linear RGBA image tensor
      */
     traceMeshRays(verts, indices, materials, light, camera, opts) {}
@@ -376,15 +376,15 @@ class DiffTape {
      * physics + smooth SDF-contact/friction rollout with $O(\sqrt{T})$ GPU strided
      * checkpointing and exact reverse-mode VJP through `pos0`, `vel0`, `forces`,
      * `constraints` (`(C, 4)` `[i, j, restLen, compliance]`), and `obstacles`
-     * (`(O, 6)` `[type, p0, p1, p2, radius, stiffness]`).
+     * (`(O, 4)` spheres `[cx, cy, cz, radius]`, at most 16 while the tape records).
      *
      * @param {GpuTensor} pos0 - `(N, 3)` FP32 initial positions
      * @param {GpuTensor} vel0 - `(N, 3)` FP32 initial velocities
      * @param {GpuTensor} invMass - `(N, 1)` FP32 inverse masses (0 = pinned)
      * @param {GpuTensor|null} forces - `(N, 3)` or `(steps*N, 3)` FP32 external forces
      * @param {GpuTensor|null} constraints - `(C, 4)` FP32 distance constraints
-     * @param {GpuTensor|null} obstacles - `(O, 6)` FP32 plane/sphere SDF obstacles
-     * @param {{steps?: number, dt?: number, substeps?: number, damping?: number, gravity?: number[], contactSoftness?: number, friction?: number, checkpointStride?: number}} [opts]
+     * @param {GpuTensor|null} obstacles - `(O, 4)` FP32 sphere SDF obstacles; the ground plane is `opts.groundY`
+     * @param {{steps?: number, dt?: number, substeps?: number, damping?: number, gravity?: number[], groundY?: number, contactBeta?: number, friction?: number, xpbdIters?: number, omega?: number, checkpointStride?: number}} [opts] - no ground without `groundY`; a higher `contactBeta` (default 40) is a harder contact
      * @returns {{pos: GpuTensor, vel: GpuTensor, numCheckpoints: number}} final `(N, 3)` position & velocity tensors
      */
     physicsRollout(pos0, vel0, invMass, forces, constraints, obstacles, opts) {}
@@ -410,7 +410,7 @@ class DiffTape {
      * temporal decay slope directly on a mono `(N, 1)` FP32 waveform tensor.
      *
      * @param {GpuTensor} wave - `(N, 1)` or `(1, N)` FP32 mono waveform tensor
-     * @param {{sampleRate?: number, targetRms?: number, targetCentroidHz?: number, targetFlatness?: number, targetDecaySlope?: number, rmsWeight?: number, centroidWeight?: number, flatnessWeight?: number, decayWeight?: number}} [opts]
+     * @param {{sampleRate?: number, targetRms?: number, targetCentroidHz?: number, targetFlatness?: number, targetDecay?: number, maxBins?: number, rmsWeight?: number, centroidWeight?: number, flatnessWeight?: number, decayWeight?: number}} [opts]
      * @returns {number}
      */
     earCriticLoss(wave, opts) {}
@@ -421,8 +421,8 @@ class DiffTape {
      * loss built on this tape (`eyeCriticLoss`, `earCriticLoss`, `perceptualLoss`, etc.).
      *
      * @param {function(DiffTape): number} stepFn
-     * @param {{steps?: number, lr?: number, minLr?: number, clipGradNorm?: number, optimizer?: 'adam'|'sgd', targetLoss?: number}} [opts]
-     * @returns {{ok: boolean, steps: number, initialLoss: number, finalLoss: number, bestLoss: number, history: number[]}}
+     * @param {{steps?: number, lr?: number, minLr?: number, clipGradNorm?: number, optimizer?: 'adam'|'sgd', targetLoss?: number}} [opts] - defaults 30 steps of Adam, lr 0.05
+     * @returns {{converged: boolean, steps: number, initialLoss: number, finalLoss: number, bestLoss: number, history: number[]}}
      */
     fitGrad(stepFn, opts) {}
 
@@ -441,13 +441,14 @@ class DiffTape {
 
     /**
      * Differentiable smooth CSS Flexbox layout solver.
-     * `items` is `(N, 5)` FP32 `[basis, grow, shrink, crossSize, margin]`;
-     * `container` is `(1, 4)` FP32 `[width, height, padding, gap]`.
+     * `items` is `(N, 6)` FP32 `[basisW, basisH, grow, shrink, marginX, marginY]`;
+     * `container` is `(1, 4)` FP32 `[width, height, gap, padding]`. The boxes are
+     * the shapes `rasterizeVector` takes.
      *
-     * @param {GpuTensor} items - `(N, 5)` FP32 flex item styles
+     * @param {GpuTensor} items - `(N, 6)` FP32 flex item styles
      * @param {GpuTensor} container - `(1, 4)` FP32 container geometry
-     * @param {{direction?: 'row'|'column', smoothBeta?: number}} [opts]
-     * @returns {GpuTensor} `(N, 4)` FP32 resolved `[x, y, w, h]` layout boxes
+     * @param {{direction?: 'row'|'column', align?: 'start'|'center'|'stretch', beta?: number}} [opts]
+     * @returns {GpuTensor} `(N, 4)` FP32 resolved `[cx, cy, halfW, halfH]` layout boxes
      */
     layoutSolve(items, container, opts) {}
 
@@ -486,7 +487,7 @@ class DiffTape {
      * (`mode: 'pathtrace'`).
      *
      * @param {Object} scene - live `SceneGraph`
-     * @param {{width: number, height: number, mode?: 'raster'|'pathtrace', sigma?: number, gamma?: number, spp?: number, maxBounces?: number, seed?: number, background?: number[]}} opts
+     * @param {{width: number, height: number, mode?: 'raster'|'pathtrace', sigma?: number, gamma?: number, zRef?: number, ambient?: number, spp?: number, maxBounces?: number, seed?: number, background?: number[]}} opts
      * @returns {GpuTensor} `(height * width, 4)` FP32 linear RGBA image tensor
      */
     renderScene(scene, opts) {}

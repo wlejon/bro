@@ -286,12 +286,14 @@ Value js_tapeSpatializeAudio(Value self, std::span<const Value> args) {
         optsVal = args[4];
     }
 
-    const double sr = std::max(1000.0, readOptDouble(optsVal, "sampleRate", 48000.0));
-    const double speedOfSound = std::max(50.0, readOptDouble(optsVal, "speedOfSound", 343.0));
-    const double headRadius = std::max(0.0, readOptDouble(optsVal, "headRadius", 0.0875));
-    const double refDist = std::max(1e-3, readOptDouble(optsVal, "refDist", 1.0));
-    const double airAbsorp = std::max(0.0, readOptDouble(optsVal, "airAbsorp", 0.08));
-    const double ildStrength = std::clamp(readOptDouble(optsVal, "ildStrength", 0.8), 0.0, 0.99);
+    const ev::Options opts(optsVal, "DiffTape.spatializeAudio",
+                           {"sampleRate", "speedOfSound", "headRadius", "refDist", "airAbsorp", "ildStrength"});
+    const double sr = std::max(1000.0, readOptDouble(opts, "sampleRate", 48000.0));
+    const double speedOfSound = std::max(50.0, readOptDouble(opts, "speedOfSound", 343.0));
+    const double headRadius = std::max(0.0, readOptDouble(opts, "headRadius", 0.0875));
+    const double refDist = std::max(1e-3, readOptDouble(opts, "refDist", 1.0));
+    const double airAbsorp = std::max(0.0, readOptDouble(opts, "airAbsorp", 0.08));
+    const double ildStrength = std::clamp(readOptDouble(opts, "ildStrength", 0.8), 0.0, 0.99);
     const double epsR = 0.05;
 
     // Read only the 3-float geometry vectors (36 bytes); monoWave stays 100% on device.

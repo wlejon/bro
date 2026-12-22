@@ -323,7 +323,7 @@ Value js_tapeMaskedMseLoss(Value self, std::span<const Value> args) {
 
     int maskChannel = -1;
     if (args.size() >= 4 && ev::isObject(args[3])) {
-        const Value mc = ev::getProperty(args[3], "maskChannel");
+        const Value mc = ev::Options(args[3], "DiffTape.maskedMseLoss", {"maskChannel"}).get("maskChannel");
         if (ev::isNumber(mc)) maskChannel = static_cast<int>(ev::toDouble(mc));
     }
     const int rows = pred->rows;
@@ -383,7 +383,7 @@ Value js_tapeCharbonnierLoss(Value self, std::span<const Value> args) {
     double eps = 1e-3;
     if (args.size() >= 3) {
         if (ev::isNumber(args[2])) eps = ev::toDouble(args[2]);
-        else if (ev::isObject(args[2])) eps = readOptDouble(args[2], "eps", 1e-3);
+        else eps = ev::Options(args[2], "DiffTape.charbonnierLoss", {"eps"}).number("eps", 1e-3);
     }
     if (!(eps > 0.0)) eps = 1e-6;
 

@@ -221,9 +221,10 @@ Value js_tapeSnake(Value self, std::span<const Value> args) {
     brotensor::Tensor* X = requireTapeTensor(args[0], "DiffTape.snake");
     brotensor::Tensor* alpha = requireTapeTensor(args[1], "DiffTape.snake");
     brotensor::Tensor* beta = optTensor(args[2], "DiffTape.snake");
-    const int N = readOptInt(args[3], "N", 1);
-    const int C = readOptInt(args[3], "C", 1);
-    const int L = readOptInt(args[3], "L", 1);
+    const ev::Options o(args[3], "DiffTape.snake", {"N", "C", "L"});
+    const int N = readOptInt(o, "N", 1);
+    const int C = readOptInt(o, "C", 1);
+    const int L = readOptInt(o, "L", 1);
     try {
         const int xSlot = st->ensureSlot(args[0], X);
         const int aSlot = st->ensureSlot(args[1], alpha);
@@ -269,7 +270,8 @@ Value js_tapePad2d(Value self, std::span<const Value> args) {
     DiffTapeState* st = tapeOf(self, "DiffTape.pad2d");
     if (args.size() < 2 || !ev::isObject(args[1])) return ev::throwTypeError("DiffTape.pad2d: expects (X, opts)");
     brotensor::Tensor* X = requireTapeTensor(args[0], "DiffTape.pad2d");
-    const Value o = args[1];
+    const ev::Options o(args[1], "DiffTape.pad2d",
+                        {"N", "C", "H", "W", "padTop", "padBottom", "padLeft", "padRight", "mode"});
     const int N = readOptInt(o, "N", 1), C = readOptInt(o, "C", 1);
     const int H = readOptInt(o, "H", 1), W = readOptInt(o, "W", 1);
     const int pT = readOptInt(o, "padTop", 0), pB = readOptInt(o, "padBottom", 0);
@@ -304,7 +306,7 @@ Value js_tapeSlice2d(Value self, std::span<const Value> args) {
     DiffTapeState* st = tapeOf(self, "DiffTape.slice2d");
     if (args.size() < 2 || !ev::isObject(args[1])) return ev::throwTypeError("DiffTape.slice2d: expects (X, opts)");
     brotensor::Tensor* X = requireTapeTensor(args[0], "DiffTape.slice2d");
-    const Value o = args[1];
+    const ev::Options o(args[1], "DiffTape.slice2d", {"N", "C", "H", "W", "h0", "w0", "H_out", "W_out"});
     const int N = readOptInt(o, "N", 1), C = readOptInt(o, "C", 1);
     const int H = readOptInt(o, "H", 1), W = readOptInt(o, "W", 1);
     const int h0 = readOptInt(o, "h0", 0), w0 = readOptInt(o, "w0", 0);
@@ -338,7 +340,7 @@ Value js_tapeInterp2d(Value self, std::span<const Value> args) {
     DiffTapeState* st = tapeOf(self, "DiffTape.interp2d");
     if (args.size() < 2 || !ev::isObject(args[1])) return ev::throwTypeError("DiffTape.interp2d: expects (X, opts)");
     brotensor::Tensor* X = requireTapeTensor(args[0], "DiffTape.interp2d");
-    const Value o = args[1];
+    const ev::Options o(args[1], "DiffTape.interp2d", {"N", "C", "H", "W", "H_in", "W_in", "H_out", "W_out", "mode"});
     const int N = readOptInt(o, "N", 1), C = readOptInt(o, "C", 1);
     const int Hi = readOptInt(o, "H_in", readOptInt(o, "H", 1));
     const int Wi = readOptInt(o, "W_in", readOptInt(o, "W", 1));
@@ -373,7 +375,7 @@ Value js_tapeMaxPool2d(Value self, std::span<const Value> args) {
     DiffTapeState* st = tapeOf(self, "DiffTape.maxPool2d");
     if (args.size() < 2 || !ev::isObject(args[1])) return ev::throwTypeError("DiffTape.maxPool2d: expects (X, opts)");
     brotensor::Tensor* X = requireTapeTensor(args[0], "DiffTape.maxPool2d");
-    const Value o = args[1];
+    const ev::Options o(args[1], "DiffTape.maxPool2d", {"N", "C", "H", "W", "kH", "kW", "strideH", "strideW", "padH", "padW"});
     const int N = readOptInt(o, "N", 1), C = readOptInt(o, "C", 1);
     const int H = readOptInt(o, "H", 1), W = readOptInt(o, "W", 1);
     const int kH = readOptInt(o, "kH", 2), kW = readOptInt(o, "kW", 2);
@@ -411,7 +413,7 @@ Value js_tapeAdaptiveAvgPool2d(Value self, std::span<const Value> args) {
     DiffTapeState* st = tapeOf(self, "DiffTape.adaptiveAvgPool2d");
     if (args.size() < 2 || !ev::isObject(args[1])) return ev::throwTypeError("DiffTape.adaptiveAvgPool2d: expects (X, opts)");
     brotensor::Tensor* X = requireTapeTensor(args[0], "DiffTape.adaptiveAvgPool2d");
-    const Value o = args[1];
+    const ev::Options o(args[1], "DiffTape.adaptiveAvgPool2d", {"N", "C", "H", "W", "H_out", "W_out"});
     const int N = readOptInt(o, "N", 1), C = readOptInt(o, "C", 1);
     const int H = readOptInt(o, "H", 1), W = readOptInt(o, "W", 1);
     const int Ho = readOptInt(o, "H_out", 1), Wo = readOptInt(o, "W_out", 1);
@@ -503,8 +505,9 @@ Value js_tapeNchwToSeq(Value self, std::span<const Value> args) {
     DiffTapeState* st = tapeOf(self, "DiffTape.nchwToSequence");
     if (args.size() < 2 || !ev::isObject(args[1])) return ev::throwTypeError("DiffTape.nchwToSequence: expects (X, { N, C, H, W })");
     brotensor::Tensor* X = requireTapeTensor(args[0], "DiffTape.nchwToSequence");
-    const int N = readOptInt(args[1], "N", 1), C = readOptInt(args[1], "C", 1);
-    const int H = readOptInt(args[1], "H", 1), W = readOptInt(args[1], "W", 1);
+    const ev::Options o(args[1], "DiffTape.nchwToSequence", {"N", "C", "H", "W"});
+    const int N = readOptInt(o, "N", 1), C = readOptInt(o, "C", 1);
+    const int H = readOptInt(o, "H", 1), W = readOptInt(o, "W", 1);
     try {
         const int xSlot = st->ensureSlot(args[0], X);
         const bool reqGrad = st->slots[xSlot].requiresGrad;
@@ -534,8 +537,9 @@ Value js_tapeSeqToNchw(Value self, std::span<const Value> args) {
     DiffTapeState* st = tapeOf(self, "DiffTape.sequenceToNchw");
     if (args.size() < 2 || !ev::isObject(args[1])) return ev::throwTypeError("DiffTape.sequenceToNchw: expects (X, { N, C, H, W })");
     brotensor::Tensor* X = requireTapeTensor(args[0], "DiffTape.sequenceToNchw");
-    const int N = readOptInt(args[1], "N", 1), C = readOptInt(args[1], "C", 1);
-    const int H = readOptInt(args[1], "H", 1), W = readOptInt(args[1], "W", 1);
+    const ev::Options o(args[1], "DiffTape.sequenceToNchw", {"N", "C", "H", "W"});
+    const int N = readOptInt(o, "N", 1), C = readOptInt(o, "C", 1);
+    const int H = readOptInt(o, "H", 1), W = readOptInt(o, "W", 1);
     try {
         const int xSlot = st->ensureSlot(args[0], X);
         const bool reqGrad = st->slots[xSlot].requiresGrad;
@@ -629,7 +633,7 @@ Value js_tapeStft(Value self, std::span<const Value> args) {
     }
     brotensor::Tensor* sig = requireTapeTensor(args[0], "DiffTape.stft");
     brotensor::Tensor* win = requireTapeTensor(args[1], "DiffTape.stft");
-    const Value o = args[2];
+    const ev::Options o(args[2], "DiffTape.stft", {"N", "nFft", "hopLength", "winLength", "center", "normalized"});
     const int N = readOptInt(o, "N", sig->rows);
     const int sigLen = sig->cols;
     const int nFft = readOptInt(o, "nFft", 256);

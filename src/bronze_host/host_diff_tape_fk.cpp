@@ -208,8 +208,8 @@ Value js_tapeSkeletonFk(Value self, std::span<const Value> args) {
     brotensor::Tensor* bindPosT = nullptr;
     ev::Persistent pushNodeP(ev::undefined());
     if (args.size() >= 5 && ev::isObject(args[4])) {
-        ev::Persistent optsP(args[4]);
-        Value rpV = ev::getProperty(optsP.get(), "rootPos");
+        const ev::Options opts(args[4], "DiffTape.skeletonFk", {"rootPos", "bindPositions", "pushToNode"});
+        Value rpV = opts.get("rootPos");
         if (ev::isObject(rpV)) {
             rootPosT = brotensor::api::getTensorFromHandle(rpV);
             if (!rootPosT || rootPosT->rows * rootPosT->cols != 3) {
@@ -217,14 +217,14 @@ Value js_tapeSkeletonFk(Value self, std::span<const Value> args) {
             }
             rootPosJs = rpV;
         }
-        Value bpV = ev::getProperty(optsP.get(), "bindPositions");
+        Value bpV = opts.get("bindPositions");
         if (ev::isObject(bpV)) {
             bindPosT = brotensor::api::getTensorFromHandle(bpV);
             if (!bindPosT || bindPosT->rows != B || bindPosT->cols != 3) {
                 return ev::throwRangeError("DiffTape.skeletonFk: opts.bindPositions must be (B, 3)");
             }
         }
-        Value pnV = ev::getProperty(optsP.get(), "pushToNode");
+        Value pnV = opts.get("pushToNode");
         if (ev::isObject(pnV)) pushNodeP.set(pnV);
     }
 

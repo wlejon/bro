@@ -196,7 +196,8 @@ Value js_tapeCreateLoraAdapter(Value self, std::span<const Value> args) {
     if (inDim <= 0 || outDim <= 0 || rank <= 0) {
         return ev::throwRangeError("DiffTape.createLoraAdapter: inDim, outDim, rank must be > 0");
     }
-    const Value opts = args.size() >= 4 ? args[3] : ev::undefined();
+    const ev::Options opts(args.size() >= 4 ? args[3] : ev::undefined(), "DiffTape.createLoraAdapter",
+                           {"alpha", "initScale", "seed", "register"});
     const float alpha = static_cast<float>(readOptDouble(opts, "alpha", static_cast<double>(rank)));
     const float scale = alpha / static_cast<float>(rank);
     const float initScale = static_cast<float>(readOptDouble(opts, "initScale", 1.0));
@@ -261,7 +262,7 @@ Value js_tapeLoraLinear(Value self, std::span<const Value> args) {
     brotensor::Tensor* loraA = requireTapeTensor(args[2], "DiffTape.loraLinear");
     brotensor::Tensor* loraB = requireTapeTensor(args[3], "DiffTape.loraLinear");
     brotensor::Tensor* X = requireTapeTensor(args[4], "DiffTape.loraLinear");
-    const Value opts = args.size() >= 6 ? args[5] : ev::undefined();
+    const ev::Options opts(args.size() >= 6 ? args[5] : ev::undefined(), "DiffTape.loraLinear", {"alpha", "scale"});
 
     const int rank = loraA->rows;
     if (X->cols != Wbase->cols || loraA->cols != Wbase->cols || loraB->rows != Wbase->rows || loraB->cols != rank) {
@@ -349,7 +350,9 @@ Value js_tapeLoraConv2d(Value self, std::span<const Value> args) {
     brotensor::Tensor* bias = optTapeTensor(args[2], "DiffTape.loraConv2d");
     brotensor::Tensor* loraA = requireTapeTensor(args[3], "DiffTape.loraConv2d");
     brotensor::Tensor* loraB = requireTapeTensor(args[4], "DiffTape.loraConv2d");
-    const Value opts = args[5];
+    const ev::Options opts(args[5], "DiffTape.loraConv2d",
+                           {"N", "C_in", "cIn", "H", "W", "C_out", "cOut", "kH", "kW", "stride", "strideH", "strideW",
+                            "pad", "padH", "padW", "dilation", "dilH", "dilW", "groups", "alpha", "scale"});
 
     const int N = readOptInt(opts, "N", 1);
     const int C_in = readOptInt(opts, "C_in", readOptInt(opts, "cIn", 1));
@@ -599,7 +602,8 @@ Value js_tapeLoraTransformerBlock(Value self, std::span<const Value> args) {
     }
     brotensor::Tensor* X = requireTapeTensor(args[0], "DiffTape.loraTransformerBlock");
     ev::Persistent pObj(args[1]);
-    const Value opts = args.size() >= 3 ? args[2] : ev::undefined();
+    const ev::Options opts(args.size() >= 3 ? args[2] : ev::undefined(), "DiffTape.loraTransformerBlock",
+                           {"numHeads", "headDim", "causal", "rope", "checkpoint", "thetaBase", "eps"});
 
     const int numHeads = readOptInt(opts, "numHeads", 4);
     const int headDim = readOptInt(opts, "headDim", X->cols / std::max(1, numHeads));

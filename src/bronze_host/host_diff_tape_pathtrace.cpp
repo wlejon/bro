@@ -314,11 +314,9 @@ Value executeGpuPathTrace(
     return outJs;
 }
 
-static void parsePtOpts(Value optsVal, int& W, int& H, int& spp, int& maxBounces, int& seed, float& shadowSoft) {
-    if (!ev::isObject(optsVal)) return;
-    ev::Persistent oP(optsVal);
+static void parsePtOpts(const ev::Options& oP, int& W, int& H, int& spp, int& maxBounces, int& seed, float& shadowSoft) {
     auto ri = [&](const char* k, int def, int lo, int hi) {
-        Value v = ev::getProperty(oP.get(), k);
+        Value v = oP.get(k);
         return ev::isNumber(v) ? std::clamp(static_cast<int>(ev::toDouble(v)), lo, hi) : def;
     };
     W = ri("width", W, 1, 2048);
@@ -326,7 +324,7 @@ static void parsePtOpts(Value optsVal, int& W, int& H, int& spp, int& maxBounces
     spp = ri("spp", spp, 1, 128);
     maxBounces = ri("maxBounces", maxBounces, 1, 8);
     seed = ri("seed", seed, 0, 10000000);
-    Value ss = ev::getProperty(oP.get(), "shadowSoftness");
+    Value ss = oP.get("shadowSoftness");
     if (ev::isNumber(ss)) shadowSoft = std::max(1e-3f, static_cast<float>(ev::toDouble(ss)));
 }
 
@@ -348,7 +346,10 @@ Value js_tapeTraceRays(Value self, std::span<const Value> args) {
     }
     int W = 16, H = 16, spp = 4, maxBounces = 2, seed = 42;
     float shadowSoft = 0.12f;
-    if (args.size() >= 5) parsePtOpts(args[4], W, H, spp, maxBounces, seed, shadowSoft);
+    if (args.size() >= 5) {
+        parsePtOpts(ev::Options(args[4], "DiffTape.traceRays", {"width", "height", "spp", "maxBounces", "seed", "shadowSoftness"}),
+                    W, H, spp, maxBounces, seed, shadowSoft);
+    }
 
     return executeGpuPathTrace(*st, args[0], spheresT, ev::undefined(), nullptr, {}, {},
                                args[1], matsT, args[2], lightT, args[3], camT,
@@ -377,9 +378,10 @@ Value js_tapeTraceMeshRays(Value self, std::span<const Value> args) {
     float shadowSoft = 0.12f;
     std::vector<int32_t> triMatHost(idxHost.size() / 3, 0);
     if (args.size() >= 6 && ev::isObject(args[5])) {
-        parsePtOpts(args[5], W, H, spp, maxBounces, seed, shadowSoft);
-        ev::Persistent oP(args[5]);
-        Value tmV = ev::getProperty(oP.get(), "triMaterials");
+        const ev::Options oP(args[5], "DiffTape.traceMeshRays",
+                             {"width", "height", "spp", "maxBounces", "seed", "shadowSoftness", "triMaterials"});
+        parsePtOpts(oP, W, H, spp, maxBounces, seed, shadowSoft);
+        Value tmV = oP.get("triMaterials");
         std::vector<int32_t> parsedTm;
         if (ev::isObject(tmV) && readI32VecPt(tmV, parsedTm) && parsedTm.size() == triMatHost.size()) {
             triMatHost = std::move(parsedTm);

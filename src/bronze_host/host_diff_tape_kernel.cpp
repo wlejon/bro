@@ -129,20 +129,21 @@ Value js_tapeKernel(Value self, std::span<const Value> args) {
     uint32_t maxLoopIters = 256;
     bool subgroupReduceKnobs = true;
     if (args.size() >= 5 && ev::isObject(args[4])) {
-        ev::Persistent opts(args[4]);
-        maxLoopIters = static_cast<uint32_t>(std::clamp(readOptInt(opts.get(), "maxLoopIters", 256), 1, 65536));
-        subgroupReduceKnobs = readOptBool(opts.get(), "subgroupReduceKnobs", true);
-        const Value sv = ev::getProperty(opts.get(), "stores");
+        const ev::Options opts(args[4], "DiffTape.kernel",
+                               {"stores", "knobs", "outShape", "maxLoopIters", "subgroupReduceKnobs"});
+        maxLoopIters = static_cast<uint32_t>(std::clamp(readOptInt(opts, "maxLoopIters", 256), 1, 65536));
+        subgroupReduceKnobs = readOptBool(opts, "subgroupReduceKnobs", true);
+        const Value sv = opts.get("stores");
         if (!ev::isUndefined(sv) && !ev::isNull(sv)) {
             explicitStores = true;
             if (!readStringArray(sv, diffStores, "DiffTape.kernel(opts.stores)")) return ev::undefined();
         }
-        const Value kv = ev::getProperty(opts.get(), "knobs");
+        const Value kv = opts.get("knobs");
         if (!ev::isUndefined(kv) && !ev::isNull(kv)) {
             explicitKnobs = true;
             if (!readStringArray(kv, diffKnobs, "DiffTape.kernel(opts.knobs)")) return ev::undefined();
         }
-        const Value osv = ev::getProperty(opts.get(), "outShape");
+        const Value osv = opts.get("outShape");
         if (!ev::isUndefined(osv) && !ev::isNull(osv)) {
             if (!ev::isObject(osv)) {
                 return ev::throwTypeError("DiffTape.kernel: opts.outShape must be [rows, cols]");
@@ -386,8 +387,9 @@ Value js_tapeKernelLoss(Value self, std::span<const Value> args) {
     uint32_t maxLoopIters = 256;
     bool subgroupReduceKnobs = true;
     if (args.size() >= 5 && ev::isObject(args[4])) {
-        maxLoopIters = static_cast<uint32_t>(std::clamp(readOptInt(args[4], "maxLoopIters", 256), 1, 65536));
-        subgroupReduceKnobs = readOptBool(args[4], "subgroupReduceKnobs", true);
+        const ev::Options opts(args[4], "DiffTape.kernelLoss", {"maxLoopIters", "subgroupReduceKnobs"});
+        maxLoopIters = static_cast<uint32_t>(std::clamp(readOptInt(opts, "maxLoopIters", 256), 1, 65536));
+        subgroupReduceKnobs = readOptBool(opts, "subgroupReduceKnobs", true);
     }
 
     const bool needsVjp = (!diffStores.empty() || !diffKnobs.empty());
