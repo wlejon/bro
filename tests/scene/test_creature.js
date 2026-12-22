@@ -182,6 +182,13 @@ if (!scene) {
     const lifted = bro.eye.gait(c, { steps: 30, dt, step: (k, h) => { c.footRaise(0, 0.05); c.step(h); } });
     c.footRaise(0, 0);
     assert(lifted.legs[0].floatMax === 0 && lifted.ok, `gait: a foot the app holds up is not counted as standing (${lifted.legs[0].floatMax})`);
+    // Stopped, wherever in its stride and out of whichever gait, it sets its feet under it and then leaves them there: it does not tread on the spot.
+    for (const [pace, on] of [[1, 97], [1, 118], [3, 90], [3, 107]]) {
+        c.going = pace; for (let s = 0; s < on; s++) c.step(dt);
+        c.going = 0; for (let s = 0; s < 240; s++) c.step(dt);
+        let up = 0; for (let s = 0; s < 120; s++) { c.step(dt); up += c.feet.filter((f) => f.lifted).length; }
+        assert(up === 0, `stopped from ${pace} m/s after ${on} steps, it stands still (feet up in ${up} of 480)`);
+    }
     const jumpy = bro.eye.gait(c, { steps: 30, dt, step: (k, h) => { c.shift(k === 15 ? 0.3 : 0, 0); c.step(h); } });
     assert(!jumpy.ok && jumpy.popCount > 0, `gait: a jump is seen (${jumpy.popCount} pops, worst ${jumpy.worstBone})`);
     // Sliding while still standing at the end of the watch must also be caught.

@@ -343,7 +343,16 @@ void CreatureRig::stepFeet(float dt) {
         float t = (u - duty) / (1.0f - duty);
         // (Settling its feet under it, stopped, it lifts one at a time: two together, a side's pair,
         // stood it on its other two.)
-        if (!f.lifted && ((settling && legsN > 2 && up > 0) || partnerUp)) { f.fold *= std::max(0.0f, 1.0f - 14.0f * dt); continue; }
+        // (Nor one that is where it belongs: each lifted in its turn while another was up, some foot
+        // was always up, and a horse that had stopped trod on the spot for good.)
+        bool placed = false;
+        if (settling && !f.lifted) {
+            Vec3 home = under(li, 0.0f, 0.0f);
+            home.x += stepX; home.z += stepZ;
+            home = footing(li, home);
+            placed = std::hypot(home.x - f.at.x, home.z - f.at.z) < 0.04f * a.stride[0] && std::fabs(wrapPi(yaw_ - f.yaw)) < 0.15f;
+        }
+        if (!f.lifted && (placed || (settling && legsN > 2 && up > 0) || partnerUp)) { f.fold *= std::max(0.0f, 1.0f - 14.0f * dt); continue; }
         if (!f.lifted) {
             f.lifted = true;
             f.from = f.at;
