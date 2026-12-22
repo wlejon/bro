@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -459,12 +460,12 @@ pub fn splat_raster_bwd(
     d_out_img: read_store<f32, 1>,
     d_proj: rw_store<f32, 1>,
     width: i32,
-    height: i32,
+    first: i32,
+    last_pix: i32,
     tile: i32
 ) {
-    let pix: i32 = g.x();
-    let total: i32 = width * height;
-    if (pix >= total) { return; }
+    let pix: i32 = first + g.x();
+    if (pix >= last_pix) { return; }
 
     let ob: i32 = pix * 4;
     let dL_r: f32 = d_out_img[ob + 0];
@@ -626,6 +627,28 @@ uint32_t nextPow2AtLeast2(uint32_t n) {
     return p;
 }
 
+// The image's rows in bands of about equal work, `starts` being where each
+// tile's list starts. A system stops a dispatch that keeps the GPU from its
+// other work for long (macOS after some tenths of a second, when the screen is
+// waiting), so the backward pass gives it a band at a time.
+std::vector<int> splatBands(std::span<const int32_t> starts, int width, int height, int tile) {
+    constexpr int64_t kMaxAsked = int64_t(1) << 29; // pixels times the splats each asks
+    const int across = (width + tile - 1) / tile;
+    std::vector<int> bands{0};
+    int64_t asked = 0;
+    for (int y = 0; y < height; ++y) {
+        const size_t row = static_cast<size_t>(y / tile) * across;
+        const int64_t here = int64_t(starts[row + across] - starts[row]) * tile;
+        if (asked > 0 && asked + here > kMaxAsked) {
+            bands.push_back(y);
+            asked = 0;
+        }
+        asked += here;
+    }
+    bands.push_back(height);
+    return bands;
+}
+
 // Which splats reach each tile of the image, nearest first, so a pixel asks
 // only those. Tiles grow until the lists fit: wide splats reach every tile.
 bool listSplatsByTile(const SplatKernelSet& ks, SplatRenderOpData& data, brotensor::Device dev, std::string* err) {
@@ -655,6 +678,7 @@ bool listSplatsByTile(const SplatKernelSet& ks, SplatRenderOpData& data, brotens
         starts[tiles] = static_cast<int32_t>(listed);
 
         data.tileSize = tile;
+        data.bands = splatBands(starts, data.width, data.height, tile);
         data.tileStarts = brotensor::Tensor::from_raw_bytes_on(
             dev, starts.data(), tiles + 1, 1, brotensor::Dtype::INT32, starts.size() * sizeof(int32_t));
         brotensor::Tensor cursor = brotensor::Tensor::from_raw_bytes_on(
@@ -874,7 +898,6 @@ bool backwardSplatRenderOp(DiffTapeState& st, const TapeOp& op, std::string* err
     brotensor::Tensor& dOutImg = st.slots[op.outSlot].grad;
     const brotensor::Device dev = splats->device;
     const int nSplats = data.splatCount;
-    const int totalPixels = data.width * data.height;
 
     brotensor::Tensor dProj = brotensor::Tensor::zeros_on(dev, nSplats, 12, brotensor::Dtype::FP32);
     brotensor::Tensor dSplats = brotensor::Tensor::zeros_on(dev, nSplats, 16, brotensor::Dtype::FP32);
@@ -883,13 +906,19 @@ bool backwardSplatRenderOp(DiffTapeState& st, const TapeOp& op, std::string* err
     auto iItem = [](int32_t v) { KernelDispatchItem it; it.scalarArg = brokernel::KernelArg(v); return it; };
 
     // 1. Exact O(1)-register front-to-back transmittance VJP -> dProj
-    const std::array<KernelDispatchItem, 11> bwdRastItems = {
-        tItem(&data.projBuf), tItem(&data.tileStarts), tItem(&data.tileSplats), tItem(&data.camParams),
-        tItem(outImg), tItem(&data.outT), tItem(&dOutImg), tItem(&dProj),
-        iItem(data.width), iItem(data.height), iItem(data.tileSize),
-    };
-    if (!dispatchCompiledKernelOnTensors(*ks->rasterBwd, brokernel::GridShape(static_cast<uint32_t>(totalPixels)), bwdRastItems, false, err)) {
-        return false;
+    for (size_t b = 0; b + 1 < data.bands.size(); ++b) {
+        const int first = data.bands[b] * data.width, last = data.bands[b + 1] * data.width;
+        const std::array<KernelDispatchItem, 12> bwdRastItems = {
+            tItem(&data.projBuf), tItem(&data.tileStarts), tItem(&data.tileSplats), tItem(&data.camParams),
+            tItem(outImg), tItem(&data.outT), tItem(&dOutImg), tItem(&dProj),
+            iItem(data.width), iItem(first), iItem(last), iItem(data.tileSize),
+        };
+        if (!dispatchCompiledKernelOnTensors(*ks->rasterBwd, brokernel::GridShape(static_cast<uint32_t>(last - first)),
+                                             bwdRastItems, false, err)) {
+            return false;
+        }
+        // Each band its own submission: recorded together they would be one.
+        if (data.bands.size() > 2) brotensor::sync(dev);
     }
 
     // 2. Automatically synthesized brokernel VJP of splat_project_fwd -> dSplats

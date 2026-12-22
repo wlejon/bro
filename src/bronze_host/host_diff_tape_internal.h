@@ -116,6 +116,9 @@ struct SplatRenderOpData {
     int tileSize = 0;
     brotensor::Tensor tileStarts;
     brotensor::Tensor tileSplats;
+    // Rows of the image the backward pass takes in one piece: each band's
+    // first row, then the image's height (splatBands).
+    std::vector<int> bands;
     brotensor::Tensor outT;
 };
 

@@ -81,8 +81,19 @@ assert(typeof info.rayTracing === 'boolean' && typeof info.hdr === 'boolean', 'i
 // Mac): a small part of the present, and well under the pass when it runs.
 // A GPU whose timestamps do not advance (macOS CI's paravirtual one writes
 // the same value for all three) times every present at 0: nothing to hold.
+// Other programs' work on the GPU stretches a present now and then: the
+// quickest of several is the present's own time.
+const quickest = () => {
+    let best = null;
+    for (let i = 0; i < 12; i++) {
+        px();
+        const now = perf.presentMs();
+        if (!best || now.picture < best.picture) best = now;
+    }
+    return best;
+};
 px();
-let t = perf.presentMs();
+let t = quickest();
 if (info.gpu && t.total === 0) console.log('SKIP timing: the GPU\'s timestamps do not advance');
 else if (info.gpu) {
     const neutral = t.picture;
@@ -90,7 +101,7 @@ else if (info.gpu) {
            'a neutral present, no picture pass: ' + JSON.stringify(t));
     bro.settings.set('graphics.picture.contrast', 1.3);
     px(); px();
-    t = perf.presentMs();
+    t = quickest();
     assert(t.picture > 2 * neutral && t.total >= t.picture, 'the picture pass timed: ' + JSON.stringify(t) +
            ' (neutral ' + neutral + ')');
     assert(__bro.perf.present > 0, 'and in __bro.perf: ' + __bro.perf.present);
