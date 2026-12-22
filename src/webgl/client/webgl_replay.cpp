@@ -189,8 +189,9 @@ void replayCustom(vk::WebGLVkContext* gl, Op op, const uint8_t* rec, WebGLReplay
                 struct StateGuard {
                     WebGLReplayState& state;
                     GLuint id;
-                    ~StateGuard() { state.queryTouched(id); }
-                } guard{state, id};
+                    bool hasBackend;
+                    ~StateGuard() { state.queryTouched(id, hasBackend); }
+                } guard{state, id, gl != nullptr};
                 if (gl) gl->beginQuery(target, id);
             });
             return;
@@ -199,8 +200,9 @@ void replayCustom(vk::WebGLVkContext* gl, Op op, const uint8_t* rec, WebGLReplay
                 struct StateGuard {
                     WebGLReplayState& state;
                     GLuint id;
-                    ~StateGuard() { state.queryTouched(id); }
-                } guard{state, id};
+                    bool hasBackend;
+                    ~StateGuard() { state.queryTouched(id, hasBackend); }
+                } guard{state, id, gl != nullptr};
                 if (gl) gl->endQuery(target);
             });
             return;
@@ -209,8 +211,9 @@ void replayCustom(vk::WebGLVkContext* gl, Op op, const uint8_t* rec, WebGLReplay
                 struct StateGuard {
                     WebGLReplayState& state;
                     GLuint id;
-                    ~StateGuard() { state.queryTouched(id); }
-                } guard{state, id};
+                    bool hasBackend;
+                    ~StateGuard() { state.queryTouched(id, hasBackend); }
+                } guard{state, id, gl != nullptr};
                 if (gl) gl->queryCounter(id, target);
             });
             return;

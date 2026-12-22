@@ -68,9 +68,16 @@ void WebGLReplayState::createQuery(GLuint id, std::shared_ptr<QuerySlot> slot) {
 
 void WebGLReplayState::deleteQuery(GLuint id) { queries_.erase(id); }
 
-void WebGLReplayState::queryTouched(GLuint id) {
+void WebGLReplayState::queryTouched(GLuint id, bool hasBackend) {
     auto it = queries_.find(id);
-    if (it != queries_.end()) ++it->second.serial;
+    if (it == queries_.end()) return;
+    ++it->second.serial;
+    if (!hasBackend && it->second.slot) {
+        it->second.slot->word.store(queryWord(it->second.serial, QueryStatus::Refused),
+                                    std::memory_order_release);
+        it->second.published = QueryStatus::Refused;
+        it->second.publishedSerial = it->second.serial;
+    }
 }
 
 void WebGLReplayState::publish(vk::WebGLVkContext& gl) {

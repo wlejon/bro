@@ -371,8 +371,6 @@ RollbackSession::RollbackSession(const RollbackConfig& config, TickFn tickFn)
     // Allocate ring buffer with extra headroom so snapshots [currentFrame - maxRollbackFrames .. currentFrame]
     // never alias in the circular table.
     ring_.resize(static_cast<size_t>(maxRollbackFrames_) + 4u);
-    lastConfirmedInput_.assign(playerCount_, 0);
-    hasConfirmedInput_.assign(playerCount_, false);
 
     saveStateSnapshot(0u, currentStateBytes_);
     auto& slot0 = slotFor(0u);
@@ -382,6 +380,9 @@ RollbackSession::RollbackSession(const RollbackConfig& config, TickFn tickFn)
 
 void RollbackSession::setStateBytes(std::span<const uint8_t> bytes) {
     currentStateBytes_.assign(bytes.begin(), bytes.end());
+    if (currentFrame_ == 0u) {
+        initialStateBytes_ = currentStateBytes_;
+    }
     saveStateSnapshot(currentFrame_, currentStateBytes_);
 }
 
@@ -405,7 +406,8 @@ void RollbackSession::saveStateSnapshot(uint32_t frame, const std::vector<uint8_
 
 int32_t RollbackSession::predictedInputFor(uint32_t frame, uint32_t playerId) const noexcept {
     if (playerId >= playerCount_) return 0;
-    // Search backward from `frame` for the most recent confirmed input for `playerId`.
+    // Search backward strictly before `frame` for the most recent confirmed input for `playerId`.
+    // Never leak a confirmed future frame (>= frame) backward as a causal prediction.
     const size_t maxIdx = std::min<size_t>(frame, inputHistory_.size());
     for (size_t k = maxIdx; k > 0; --k) {
         const auto& rec = inputHistory_[k - 1];
@@ -413,10 +415,67 @@ int32_t RollbackSession::predictedInputFor(uint32_t frame, uint32_t playerId) co
             return rec.inputs[playerId];
         }
     }
-    if (hasConfirmedInput_[playerId]) {
-        return lastConfirmedInput_[playerId];
-    }
     return 0;
+}
+
+void RollbackSession::advanceConfirmedPrefix() noexcept {
+    while (confirmedPrefixFrame_ < inputHistory_.size()) {
+        const auto& rec = inputHistory_[confirmedPrefixFrame_];
+        if (rec.confirmed.size() < playerCount_) break;
+        bool allConf = true;
+        for (uint32_t p = 0; p < playerCount_; ++p) {
+            if (!rec.confirmed[p]) {
+                allConf = false;
+                break;
+            }
+        }
+        if (!allConf) break;
+        ++confirmedPrefixFrame_;
+    }
+}
+
+bool RollbackSession::allInputsConfirmedThrough(uint32_t frame) const noexcept {
+    return frame < confirmedPrefixFrame_;
+}
+
+void RollbackSession::verifyPendingPeerChecksums() {
+    advanceConfirmedPrefix();
+    const uint32_t ringSize = static_cast<uint32_t>(ring_.size());
+    for (auto it = pendingPeerChecksums_.begin(); it != pendingPeerChecksums_.end();) {
+        const uint32_t frame = it->first;
+        // Prune checksums whose post-tick snapshot (frame + 1) has already rolled out of the ring.
+        // Comparing against evicted slots would cause false-positive desyncs on correctly predicted
+        // frames and allow unbounded map growth when an early frame is never confirmed.
+        if (currentFrame_ >= ringSize && (frame + 1u) <= (currentFrame_ - ringSize)) {
+            it = pendingPeerChecksums_.erase(it);
+            continue;
+        }
+        if (frame >= currentFrame_ || !allInputsConfirmedThrough(frame)) {
+            ++it;
+            continue;
+        }
+        const auto& snapAtFrame = slotFor(frame);
+        const auto& snapAfterFrame = slotFor(frame + 1u);
+        const bool haveAt = snapAtFrame.valid && snapAtFrame.frame == frame;
+        const bool haveAfter = snapAfterFrame.valid && snapAfterFrame.frame == frame + 1u;
+        if (!haveAt && !haveAfter) {
+            it = pendingPeerChecksums_.erase(it);
+            continue;
+        }
+        for (const std::string& remoteChecksumHex : it->second) {
+            bool matchesFrame = false;
+            if (haveAt && snapAtFrame.checksumHex == remoteChecksumHex) {
+                matchesFrame = true;
+            }
+            if (!matchesFrame && haveAfter && snapAfterFrame.checksumHex == remoteChecksumHex) {
+                matchesFrame = true;
+            }
+            if (!matchesFrame) {
+                desyncDetected_ = true;
+            }
+        }
+        it = pendingPeerChecksums_.erase(it);
+    }
 }
 
 RollbackAdvanceResult RollbackSession::advanceFrameSingle(int32_t localInput) {
@@ -444,11 +503,10 @@ RollbackAdvanceResult RollbackSession::advanceFrame(std::span<const int32_t> pro
         const bool wasProvided = (p < providedInputs.size()) && (p < 32u) && (((providedMask >> p) & 1u) != 0u);
         if (wasProvided) {
             rec.inputs[p] = providedInputs[p];
-            if (p == localPlayerId_) {
-                rec.confirmed[p] = 1u;
-                lastConfirmedInput_[p] = providedInputs[p];
-                hasConfirmedInput_[p] = true;
-            }
+            rec.confirmed[p] = 1u;
+        } else if (p == localPlayerId_) {
+            rec.inputs[p] = 0;
+            rec.confirmed[p] = 1u;
         } else {
             rec.inputs[p] = predictedInputFor(f, p);
         }
@@ -473,6 +531,8 @@ RollbackAdvanceResult RollbackSession::advanceFrame(std::span<const int32_t> pro
         postSnap.inputConfirmed = rec.confirmed;
     }
 
+    verifyPendingPeerChecksums();
+
     RollbackAdvanceResult res;
     res.frame = currentFrame_;
     res.checksum = currentChecksum_;
@@ -495,7 +555,7 @@ RollbackRemoteInputResult RollbackSession::receiveRemoteInput(uint32_t frame,
     }
 
     const uint32_t maxAhead = std::max<uint32_t>(maxRollbackFrames_, 1024u);
-    if (frame > currentFrame_ + maxAhead) {
+    if (frame > currentFrame_ && (frame - currentFrame_) > maxAhead) {
         return out;
     }
 
@@ -508,13 +568,59 @@ RollbackRemoteInputResult RollbackSession::receiveRemoteInput(uint32_t frame,
     const bool wasSimulated = (frame < currentFrame_);
     const int32_t prevSimulatedInput = inputHistory_[frame].inputs[playerId];
 
+    // Confirmed inputs are immutable: a duplicate packet with the same value is
+    // idempotent (still accepting an attached peer checksum), whereas a conflicting
+    // value for an already-confirmed (frame, playerId) flags desync without
+    // corrupting the simulated history.
+    if (inputHistory_[frame].confirmed[playerId]) {
+        if (actualInput != prevSimulatedInput) {
+            desyncDetected_ = true;
+        } else if (!remoteChecksumHex.empty()) {
+            auto& list = pendingPeerChecksums_[frame];
+            if (list.size() < 8u) {
+                list.emplace_back(remoteChecksumHex);
+            }
+            verifyPendingPeerChecksums();
+        }
+        out.currentFrame = currentFrame_;
+        out.currentChecksum = currentChecksumHex_;
+        out.desyncDetected = desyncDetected_;
+        return out;
+    }
+
+    // Determine the earliest simulated frame whose input would change before mutating
+    // `inputHistory_`. If that frame has already been evicted from the rollback ring,
+    // flag unrecoverable desync without corrupting the simulated input log.
+    uint32_t firstChangedFrame = currentFrame_;
+    if (wasSimulated) {
+        if (actualInput != prevSimulatedInput) {
+            firstChangedFrame = frame;
+        } else {
+            for (uint32_t f = frame + 1u; f < currentFrame_; ++f) {
+                if (inputHistory_[f].confirmed[playerId]) break;
+                if (inputHistory_[f].inputs[playerId] != actualInput) {
+                    firstChangedFrame = f;
+                    break;
+                }
+            }
+        }
+    }
+    const bool needRollback = wasSimulated && (firstChangedFrame < currentFrame_);
+    if (needRollback) {
+        const RollbackSnapshot& restoreSnap = slotFor(firstChangedFrame);
+        if (!restoreSnap.valid || restoreSnap.frame != firstChangedFrame) {
+            desyncDetected_ = true;
+            out.currentFrame = currentFrame_;
+            out.currentChecksum = currentChecksumHex_;
+            out.desyncDetected = desyncDetected_;
+            return out;
+        }
+    }
+
     inputHistory_[frame].inputs[playerId] = actualInput;
     inputHistory_[frame].confirmed[playerId] = 1u;
-    lastConfirmedInput_[playerId] = actualInput;
-    hasConfirmedInput_[playerId] = true;
 
     // Propagate updated prediction to subsequent unconfirmed frames for `playerId`.
-    bool anySubsequentChanged = false;
     if (wasSimulated) {
         for (uint32_t f = frame + 1u; f < currentFrame_; ++f) {
             if (inputHistory_[f].confirmed[playerId]) {
@@ -522,33 +628,30 @@ RollbackRemoteInputResult RollbackSession::receiveRemoteInput(uint32_t frame,
             }
             if (inputHistory_[f].inputs[playerId] != actualInput) {
                 inputHistory_[f].inputs[playerId] = actualInput;
-                anySubsequentChanged = true;
             }
         }
     }
 
-    if (wasSimulated && (actualInput != prevSimulatedInput || anySubsequentChanged)) {
-        const RollbackSnapshot& restoreSnap = slotFor(frame);
-        if (restoreSnap.valid && restoreSnap.frame == frame) {
-            currentStateBytes_ = restoreSnap.stateBytes;
-            for (uint32_t f = frame; f < currentFrame_; ++f) {
-                auto& fSnap = slotFor(f);
-                fSnap.inputs = inputHistory_[f].inputs;
-                fSnap.inputConfirmed = inputHistory_[f].confirmed;
+    if (needRollback) {
+        const RollbackSnapshot& restoreSnap = slotFor(firstChangedFrame);
+        currentStateBytes_ = restoreSnap.stateBytes;
+        for (uint32_t f = firstChangedFrame; f < currentFrame_; ++f) {
+            auto& fSnap = slotFor(f);
+            fSnap.inputs = inputHistory_[f].inputs;
+            fSnap.inputConfirmed = inputHistory_[f].confirmed;
 
-                if (tickFn_) {
-                    tickFn_(currentStateBytes_, inputHistory_[f].inputs, f);
-                }
-                saveStateSnapshot(f + 1u, currentStateBytes_);
-                auto& nextSnap = slotFor(f + 1u);
-                nextSnap.inputs = inputHistory_[f].inputs;
-                nextSnap.inputConfirmed = inputHistory_[f].confirmed;
+            if (tickFn_) {
+                tickFn_(currentStateBytes_, inputHistory_[f].inputs, f);
             }
-            out.rolledBack = true;
-            out.framesResimulated = currentFrame_ - frame;
-            rollbackCount_ += 1u;
-            totalFramesResimulated_ += out.framesResimulated;
+            saveStateSnapshot(f + 1u, currentStateBytes_);
+            auto& nextSnap = slotFor(f + 1u);
+            nextSnap.inputs = inputHistory_[f].inputs;
+            nextSnap.inputConfirmed = inputHistory_[f].confirmed;
         }
+        out.rolledBack = true;
+        out.framesResimulated = currentFrame_ - firstChangedFrame;
+        rollbackCount_ += 1u;
+        totalFramesResimulated_ += out.framesResimulated;
     } else if (wasSimulated) {
         auto& fSnap = slotFor(frame);
         if (fSnap.valid && fSnap.frame == frame && playerId < fSnap.inputConfirmed.size()) {
@@ -562,23 +665,13 @@ RollbackRemoteInputResult RollbackSession::receiveRemoteInput(uint32_t frame,
         }
     }
 
-    if (!remoteChecksumHex.empty() && frame <= currentFrame_) {
-        bool matchesFrame = false;
-        const auto& snapAtFrame = slotFor(frame);
-        if (snapAtFrame.valid && snapAtFrame.frame == frame && snapAtFrame.checksumHex == remoteChecksumHex) {
-            matchesFrame = true;
-        }
-        if (!matchesFrame && frame + 1u <= currentFrame_) {
-            const auto& snapAfterFrame = slotFor(frame + 1u);
-            if (snapAfterFrame.valid && snapAfterFrame.frame == frame + 1u &&
-                snapAfterFrame.checksumHex == remoteChecksumHex) {
-                matchesFrame = true;
-            }
-        }
-        if (!matchesFrame) {
-            desyncDetected_ = true;
+    if (!remoteChecksumHex.empty()) {
+        auto& list = pendingPeerChecksums_[frame];
+        if (list.size() < 8u) {
+            list.emplace_back(remoteChecksumHex);
         }
     }
+    verifyPendingPeerChecksums();
 
     out.currentFrame = currentFrame_;
     out.currentChecksum = currentChecksumHex_;
@@ -666,7 +759,7 @@ ReplayVerifyResult RollbackSession::verifyReplay(std::span<const uint8_t> replay
     uint32_t frames = readU32LE(replayBytes, 12);
     uint32_t initSize = readU32LE(replayBytes, 16);
     uint64_t expectedCs = readU64LE(replayBytes, 20);
-    if (version != 1u || players == 0u || players > 32u) return res;
+    if (version != 1u || players == 0u || players > 32u || players != playerCount_) return res;
 
     const size_t headerAndInit = 28u + static_cast<size_t>(initSize);
     const size_t perFrame = static_cast<size_t>(players) * sizeof(uint32_t);

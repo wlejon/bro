@@ -166,10 +166,19 @@ if(BRO_BUILD_TESTS)
     target_include_directories(bro_agent_view_test PRIVATE ${bro_SOURCE_DIR}/src)
     target_compile_features(bro_agent_view_test PRIVATE cxx_std_20)
 
-    # State-space model checker for Vulkan ticket/frame deferral & DOM/Layout dirty bits (#79).
-    add_executable(bro_state_model_test ${bro_SOURCE_DIR}/tests/unit/test_state_machines.cpp)
-    target_include_directories(bro_state_model_test PRIVATE ${bro_SOURCE_DIR}/src)
+    # State-space model checker for Vulkan ticket/frame deferral, DOM/Layout
+    # dirty bits, rollback netcode, WebGL2 ring/channel/thread, and
+    # AppPermissions security boundaries (#79).
+    add_executable(bro_state_model_test
+        ${bro_SOURCE_DIR}/tests/unit/test_state_machines.cpp
+        ${bro_SOURCE_DIR}/tests/unit/test_runtime_protocol_models.cpp
+        ${bro_SOURCE_DIR}/src/net/rollback_session.cpp
+    )
+    target_include_directories(bro_state_model_test PRIVATE
+        ${bro_SOURCE_DIR}/src
+        ${bronze_SOURCE_DIR}/src
+    )
     target_link_libraries(bro_state_model_test PRIVATE
-        bro_dom bro_layout bro_render bro_platform bro_util htmlayout gumbo skia)
+        bro_engine bronze_check htmlayout gumbo skia)
     target_compile_features(bro_state_model_test PRIVATE cxx_std_20)
 endif()

@@ -118,7 +118,9 @@ public:
     void createQuery(GLuint id, std::shared_ptr<QuerySlot> slot);
     void deleteQuery(GLuint id);
     /// A begin, end or queryCounter of the client's on `id` has replayed.
-    void queryTouched(GLuint id);
+    /// When `hasBackend` is false (no Vulkan backend attached), publishes
+    /// QueryStatus::Refused immediately so a waiting client never hangs.
+    void queryTouched(GLuint id, bool hasBackend = true);
     /// Publish what changed: every query not yet Available, or touched.
     /// After each batch of commands and each round trip.
     void publish(vk::WebGLVkContext& gl);

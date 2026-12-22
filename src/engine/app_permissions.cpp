@@ -55,15 +55,44 @@ double epochMs() {
 }
 
 // The canonical form, unfolded: what the store keeps and messages show.
-std::string canonicalDisplay(const std::string& path) {
+// When `okOut` is provided, sets `*okOut = false` if filesystem canonicalization
+// fails with an OS error (so security checks fail closed instead of falling back
+// to lexical normalization).
+std::string canonicalDisplay(const std::string& path, bool* okOut = nullptr) {
     std::error_code ec;
     fs::path p = u8path(path);
     fs::path abs = fs::absolute(p, ec);
-    if (ec) abs = p;
-    fs::path c = fs::weakly_canonical(abs, ec);
-    std::string s = u8str((ec ? abs : c).lexically_normal());
+    if (ec) {
+        if (okOut) *okOut = false;
+        abs = p;
+    }
+    std::error_code canEc;
+    fs::path c = fs::weakly_canonical(abs, canEc);
+    if (canEc && okOut) *okOut = false;
+    std::string s = u8str((canEc ? abs : c).lexically_normal());
     while (s.size() > 1 && s.back() == '/' && !(s.size() == 3 && s[1] == ':')) s.pop_back();
     return s;
+}
+
+#if defined(__APPLE__) || defined(_WIN32)
+std::string asciiLower(std::string_view sv) {
+    std::string out(sv);
+    for (char& c : out) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return out;
+}
+#endif
+
+// On macOS (case-insensitive APFS by default) and Windows (case-insensitive NTFS),
+// compare protected paths and store siblings case-insensitively so non-existent
+// leaves like `GRANTS.JSON` or `GRANTS.JSON.999.tmp` cannot bypass protection.
+std::string protectedCompareForm(const std::string& p) {
+#if defined(__APPLE__) || defined(_WIN32)
+    return asciiLower(p);
+#else
+    return p;
+#endif
 }
 
 bool contains(const std::vector<std::string>& list, std::string_view s) {
@@ -121,25 +150,53 @@ std::unordered_map<std::string, std::string>& dirCache() {
     return *m;
 }
 
-std::string checkedPath(const std::string& path) {
+std::string checkedPath(const std::string& path, bool* okOut = nullptr) {
+    auto fullResolve = [&]() -> std::string {
+        bool ok = true;
+        std::string s = canonicalDisplay(path, &ok);
+        if (okOut) *okOut = ok;
+#ifdef _WIN32
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+#endif
+        return s;
+    };
+#ifdef _WIN32
+    // Windows extended-length/device prefixes (`\\?\`, `\\.\`) must be resolved in full.
+    if (path.rfind("\\\\?\\", 0) == 0 || path.rfind("\\\\.\\", 0) == 0) {
+        return fullResolve();
+    }
+#endif
     std::error_code ec;
     fs::path abs = fs::absolute(u8path(path), ec);
-    if (ec) return canonicalPath(path);
+    if (ec) return fullResolve();
+    // Never collapse `symlink/..` lexically before symlinks are resolved:
+    // on POSIX `dir/link/../secret` resolves `link` first and then ascends
+    // from `link`'s target, whereas `lexically_normal()` would fold `link/..`
+    // away and appear to stay inside `dir`. Resolve in full whenever any `..`
+    // component is present.
+    for (const fs::path& part : abs) {
+        if (part == "..") return fullResolve();
+    }
     abs = abs.lexically_normal();
-    if (!abs.has_filename()) return canonicalPath(path);
+    if (!abs.has_filename()) return fullResolve();
     // Anything but a plain file, a folder or nothing (a link, a junction, a
     // device) is resolved in full.
     const fs::file_type leaf = fs::symlink_status(abs, ec).type();
-    if (leaf != fs::file_type::regular && leaf != fs::file_type::directory && leaf != fs::file_type::not_found)
-        return canonicalPath(path);
-#ifdef __APPLE__
-    // A Mac volume is case- and normalization-insensitive by default, so a
-    // leaf that exists may be spelled otherwise than it is stored:
-    // `GRANTS.JSON` (or `grantſ.json`) opens bro's grants.json, and a check
-    // comparing the spelling would miss the protected file. realpath answers
-    // each existing component's on-disk name, so an existing leaf is resolved
-    // in full; one that does not exist names no file another spelling could.
-    if (leaf != fs::file_type::not_found) return canonicalPath(path);
+    if ((ec && leaf != fs::file_type::not_found) ||
+        (leaf != fs::file_type::regular && leaf != fs::file_type::directory && leaf != fs::file_type::not_found))
+        return fullResolve();
+#if defined(__APPLE__) || defined(_WIN32)
+    // On macOS (case- and normalization-insensitive APFS) and Windows (NTFS 8.3
+    // short names like `GRANTS~1.JSO` and trailing dots/spaces like `apps.`),
+    // any existing leaf is resolved in full to its true on-disk name.
+    if (leaf != fs::file_type::not_found) return fullResolve();
+#endif
+    std::string name = u8str(abs.filename());
+#ifdef _WIN32
+    // Even for non-existent leaves on Windows, resolve in full if the leaf has
+    // an 8.3 tilde or trailing dot/space that NTFS strips on create/open.
+    if (name.find('~') != std::string::npos || (!name.empty() && (name.back() == '.' || name.back() == ' ')))
+        return fullResolve();
 #endif
     const std::string dirKey = u8str(abs.parent_path());
     std::string dir;
@@ -148,15 +205,23 @@ std::string checkedPath(const std::string& path) {
         if (auto it = dirCache().find(dirKey); it != dirCache().end()) dir = it->second;
     }
     if (dir.empty()) {
-        dir = canonicalPath(dirKey);
+        bool dirOk = true;
+        dir = canonicalDisplay(dirKey, &dirOk);
+        if (!dirOk) {
+            if (okOut) *okOut = false;
+            return {};
+        }
+#ifdef _WIN32
+        std::transform(dir.begin(), dir.end(), dir.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+#endif
         std::lock_guard<std::mutex> lock(g_dirCacheMu);
         if (dirCache().size() > 4096) dirCache().clear();
         dirCache()[dirKey] = dir;
     }
-    std::string name = u8str(abs.filename());
 #ifdef _WIN32
     std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
 #endif
+    if (okOut) *okOut = true;
     return dir.empty() || dir.back() == '/' ? dir + name : dir + "/" + name;
 }
 
@@ -317,6 +382,7 @@ void AppPermissions::configure(const PermissionsSetup& setup) {
     bool readOk = true;
     const GrantStoreData store = loadGrantStore(&readOk);
     if (!readOk) stamp = StoreStamp{};  // read again at the first poll
+    clearDirCache();
     std::lock_guard<std::mutex> lock(mu_);
     mainThread_ = std::this_thread::get_id();
     appDir_ = setup.appDir;
@@ -491,20 +557,26 @@ std::string AppPermissions::use(std::string_view cap, const std::string& what, b
                        "it has not been granted yet, and a Worker cannot ask: ask on the main thread first "
                        "(bro.app.requestPermission('" + std::string(cap) + "'))");
     // The dialog is modal; nothing else takes the lock meanwhile but other
-    // threads' checks, which must not wait on the user.
+    // threads' checks, which must not wait on the user. Copy fields needed
+    // while unlocked so concurrent reconfig/workers cannot race on them.
     Asker asker = asker_;
+    const std::string appNameCopy = appName_;
+    const std::string appIdCopy = appId_;
+    const std::string identityCopy = identity_;
+    const std::string appDirCopy = appDir_;
     lock.unlock();
     const Capability* c = findCapability(cap);
-    const std::string question = appName_ + " wants to " + c->summary + " (" + std::string(cap) + ").\n\n" +
+    const std::string question = appNameCopy + " wants to " + c->summary + " (" + std::string(cap) + ").\n\n" +
                                  (what.empty() ? std::string() : "It is trying to: " + what + "\n\n") +
                                  "Allow it? Your answer is remembered for this app.";
     std::optional<bool> answer;
     const AskAnswer hosted = asker ? asker(cap, question, what) : AskAnswer::Unhandled;
     if (hosted == AskAnswer::Allow) answer = true;
     else if (hosted == AskAnswer::Deny) answer = false;
-    else if (hosted == AskAnswer::Pending)
+    else if (hosted == AskAnswer::Pending) {
+        lock.lock();
         return refusal(cap, what, "its host page is asking for it; try again once it is answered");
-    else {
+    } else {
         // The desktop shell's prompt when one serves this session (or this
         // scratch profile), else the platform's dialog. The shell answers
         // allow or deny; what is kept is kept below, for this app's own
@@ -513,10 +585,10 @@ std::string AppPermissions::use(std::string_view cap, const std::string& what, b
         // profile, where the shell is another run of the same test: never the
         // user's desktop, where nobody is waiting for it.
         platform::prompts::Question q;
-        q.appName = appName_;
-        q.appId = appId_;
-        q.identity = identity_;
-        q.dir = appDir_;
+        q.appName = appNameCopy;
+        q.appId = appIdCopy;
+        q.identity = identityCopy;
+        q.dir = appDirCopy;
         q.capability = std::string(cap);
         q.what = what;
         const std::string scratch = scratchProfileHome();
@@ -549,7 +621,7 @@ std::string AppPermissions::use(std::string_view cap, const std::string& what, b
     const std::string refused = *answer ? std::string() : refusal(cap, what, "it was denied");
     lock.unlock();
     persist(cap, d);
-    LOG_INFO("permissions: %s %s %s", appName_.c_str(), *answer ? "was granted" : "was denied", std::string(cap).c_str());
+    LOG_INFO("permissions: %s %s %s", appNameCopy.c_str(), *answer ? "was granted" : "was denied", std::string(cap).c_str());
     return refused;
 }
 
@@ -560,13 +632,21 @@ void AppPermissions::setAsker(Asker asker) {
 
 void AppPermissions::decide(std::string_view cap, bool allow) {
     const Decision d = allow ? Decision::Allow : Decision::Deny;
+    std::string appNameCopy;
     {
         std::lock_guard<std::mutex> lock(mu_);
-        if (!configured_ || !findCapability(cap)) return;
+        const Capability* c = findCapability(cap);
+        if (!configured_ || !c || c->kind == CapabilityKind::Shell || !contains(declared_, cap)) return;
+        const bool wasGranted = judge(cap).state == GrantState::Granted;
         decisions_[std::string(cap)] = d;
+        if (!allow && wasGranted && !contains(everGranted_, cap)) {
+            everGranted_.push_back(std::string(cap));
+        }
+        appNameCopy = appName_;
     }
+    clearDirCache();
     persist(cap, d);
-    LOG_INFO("permissions: %s %s %s (its host page asked)", appName_.c_str(), allow ? "was granted" : "was denied",
+    LOG_INFO("permissions: %s %s %s (its host page asked)", appNameCopy.c_str(), allow ? "was granted" : "was denied",
              std::string(cap).c_str());
 }
 
@@ -584,8 +664,9 @@ bool AppPermissions::underAny(const std::string& p, const std::vector<std::strin
 std::string AppPermissions::checkFs(const std::string& path, bool write, bool mayAsk) {
     // Reject embedded NUL bytes unconditionally: POSIX syscalls truncate at '\0',
     // which would otherwise allow a path like "/granted/dir/..\0" to bypass
-    // lexically_normal() and escape the granted root.
+    // path resolution and escape the granted root.
     if (path.find('\0') != std::string::npos) {
+        std::lock_guard<std::mutex> lock(mu_);
         return refusal("files", path, "path contains an embedded NUL byte");
     }
     {
@@ -593,7 +674,12 @@ std::string AppPermissions::checkFs(const std::string& path, bool write, bool ma
         if (!configured_) return {};
     }
     // Resolved outside the lock: no filesystem call is made holding it.
-    const std::string p = checkedPath(path);
+    bool resolveOk = true;
+    const std::string p = checkedPath(path, &resolveOk);
+    if (!resolveOk || p.empty()) {
+        std::lock_guard<std::mutex> lock(mu_);
+        return refusal("files", path, "path could not be canonicalized safely");
+    }
     // What this write replaces is resolved afresh from now on.
     if (write) forgetDirsUnder(p);
     {
@@ -613,13 +699,17 @@ std::string AppPermissions::checkFs(const std::string& path, bool write, bool ma
                        ": a process's memory is never an app's to access";
         }
         if (write) {
+            const std::string pCmp = protectedCompareForm(p);
+            const std::string storeCmp = protectedCompareForm(storeFile_);
+            const std::string usageCmp = protectedCompareForm(usageFile_);
             const bool storeSibling =
-                (!storeFile_.empty() && p.compare(0, storeFile_.size(), storeFile_) == 0) ||
-                (!usageFile_.empty() && p.compare(0, usageFile_.size(), usageFile_) == 0);
+                (!storeCmp.empty() && pCmp.compare(0, storeCmp.size(), storeCmp) == 0) ||
+                (!usageCmp.empty() && pCmp.compare(0, usageCmp.size(), usageCmp) == 0);
             for (const std::string& r : protected_) {
+                const std::string rCmp = protectedCompareForm(r);
                 // Within one, or above one (removing or renaming an ancestor
                 // takes it along).
-                if (storeSibling || pathWithin(p, r) || pathWithin(r, p))
+                if (storeSibling || pathWithin(pCmp, rCmp) || pathWithin(rCmp, pCmp))
                     return appName_ + " may not write " + canonicalDisplay(path) +
                            ": it is bro's own state (grants, installed apps or the engine), which no app writes";
             }
@@ -758,18 +848,35 @@ void AppPermissions::installChanged(const std::string& actualHash) {
         LOG_WARN("permissions: %s's installed files are not what was installed (%s, recorded %s): "
                  "its permissions are taken back and it asks again",
                  appName_.c_str(), actualHash.c_str(), installHash_.c_str());
+        // Always revoke in memory immediately (even if persisting the cleared store fails
+        // due to a read-only filesystem or disk error), recording previously granted
+        // capabilities in everGranted_ so subsequent uses report PermissionRevoked.
+        for (const std::string& cap : declared_) {
+            if (judge(cap).state == GrantState::Granted && !contains(everGranted_, cap)) {
+                everGranted_.push_back(cap);
+            }
+        }
+        decisions_.clear();
+        picked_.clear();
         installHash_ = actualHash;
         identity = identity_;
     }
+    clearDirCache();
     std::string err;
-    updateGrantStore([&](GrantStoreData& data) {
+    const bool persisted = updateGrantStore([&](GrantStoreData& data) {
         auto it = data.apps.find(identity);
         if (it == data.apps.end()) return;
         it->second.decisions.clear();
         it->second.picked.clear();
         it->second.installHash = actualHash;
     }, &err);
-    reload();
+    if (persisted) {
+        reload();
+    } else {
+        LOG_WARN("permissions: failed to persist revocation after installChanged (%s); "
+                 "permissions remain revoked in memory for this run",
+                 err.c_str());
+    }
 }
 
 void AppPermissions::flushUsage(bool force, double minIntervalMs) {

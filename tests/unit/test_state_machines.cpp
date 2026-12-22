@@ -336,9 +336,14 @@ void testDomLayoutDirtyBitStateMachine() {
 
 }  // namespace
 
+namespace bro {
+int runRuntimeProtocolModelTests();
+}
+
 int main() {
     testVulkanTicketAndFrameArenaModelChecker();
     testDomLayoutDirtyBitStateMachine();
+    gFailures += bro::runRuntimeProtocolModelTests();
 
     if (gFailures > 0) {
         std::cerr << "FAILED: " << gFailures << " check(s)" << std::endl;

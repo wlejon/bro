@@ -33,11 +33,15 @@ WebGLChannel::~WebGLChannel() {
 
 bool WebGLChannel::service() {
     const bool polled = pollRequested.exchange(false, std::memory_order_acquire);
+    const uint64_t readBefore = ring.readPosition();
     const size_t n = ring.consume([this](Op op, const uint8_t* rec) { replayRecord(static_cast<uint16_t>(op), rec); });
-    if (n == 0 && !polled) return false;
+    const bool advanced = ring.readPosition() != readBefore;
+    if (n == 0 && !polled && !advanced) return false;
     // A batch's end: what it changed is published (query status included,
-    // which is what a poll asks for).
-    if (backend_) replay.publish(*backend_);
+    // which is what a poll asks for). Also notify whenever `readPosition()`
+    // advanced over an `Op::Wrap` sentinel (`n == 0 && advanced`), so a
+    // producer blocked in `onRingFull` waiting for read progress cannot hang.
+    if (backend_ && (n > 0 || polled)) replay.publish(*backend_);
     progress.notify();
     return true;
 }

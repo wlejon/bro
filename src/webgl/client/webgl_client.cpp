@@ -31,6 +31,7 @@ WebGLClient::~WebGLClient() {
 
 void WebGLClient::attach(int width, int height) {
     forgetObjects();
+    channel_.backendFailed.store(false, std::memory_order_release);
     encodeSimple(channel_.ring, Op::Attach, rec::kAttach, width, height);
     channel_.ring.publish();
     attached_ = true;

@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <span>
 #include <string>
 #include <string_view>
@@ -173,10 +174,12 @@ public:
     const std::string& currentChecksumHex() const noexcept { return currentChecksumHex_; }
 
     // Advance one frame:
-    // - `localInputs` can provide either 1 input (for `localPlayerId`) or up to
-    //   `playerCount` inputs; any player not in `confirmedMask` whose input for
-    //   `currentFrame` was not already confirmed via `receiveRemoteInput` uses
-    //   input prediction (repeating their last confirmed input, or 0).
+    // - `providedInputs` + `providedMask` supplies confirmed inputs for the
+    //   selected players (and `localPlayerId_` is always confirmed, defaulting
+    //   to 0 if omitted). Any other player whose input for `currentFrame` was
+    //   not already confirmed via `receiveRemoteInput` uses causal input
+    //   prediction (repeating their most recent confirmed input strictly before
+    //   `currentFrame`, or 0).
     RollbackAdvanceResult advanceFrame(std::span<const int32_t> providedInputs,
                                        uint32_t providedMask = 0);
 
@@ -186,12 +189,18 @@ public:
     // Record a confirmed remote (or local) player input for `frame`.
     // If `frame < currentFrame` and `actualInput` differs from the input used
     // when `frame` was simulated, rolls back to `frame` and re-simulates
-    // `frame .. currentFrame - 1`.
+    // `frame .. currentFrame - 1`. Conflicting re-confirmations for an already
+    // confirmed (frame, playerId) or mispredictions on an evicted frame flag
+    // `desyncDetected_` without corrupting the simulated input history.
     RollbackRemoteInputResult receiveRemoteInput(uint32_t frame,
                                                  uint32_t playerId,
                                                  int32_t actualInput,
                                                  std::string_view remoteChecksumHex = {});
 
+    // Immediate snapshot checksum comparison against a retained snapshot at
+    // `frame` (or `frame + 1` for post-tick comparison). Callers should invoke
+    // this on a simulated, converged frame; missing or mismatched snapshots
+    // flag `desyncDetected_`.
     bool verifyPeerChecksum(uint32_t frame, std::string_view remoteChecksumHex);
 
     const RollbackSnapshot* getSnapshot(uint32_t frame) const noexcept;
@@ -211,6 +220,9 @@ private:
 
     int32_t predictedInputFor(uint32_t frame, uint32_t playerId) const noexcept;
     void saveStateSnapshot(uint32_t frame, const std::vector<uint8_t>& bytes);
+    void advanceConfirmedPrefix() noexcept;
+    bool allInputsConfirmedThrough(uint32_t frame) const noexcept;
+    void verifyPendingPeerChecksums();
 
     uint32_t playerCount_ = 2;
     uint32_t localPlayerId_ = 0;
@@ -235,8 +247,10 @@ private:
         std::vector<uint8_t> confirmed;
     };
     std::vector<FrameInputRecord> inputHistory_;
-    std::vector<int32_t> lastConfirmedInput_;
-    std::vector<bool> hasConfirmedInput_;
+    // Monotonic count of leading frames [0 .. confirmedPrefixFrame_ - 1]
+    // whose inputs are confirmed for all players (amortized O(1) lookup).
+    uint32_t confirmedPrefixFrame_ = 0;
+    std::map<uint32_t, std::vector<std::string>> pendingPeerChecksums_;
 };
 
 }  // namespace bro::net
