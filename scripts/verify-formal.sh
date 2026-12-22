@@ -191,8 +191,15 @@ verify_brass_proof_bundle() {
     smoke_mir=$'module @verify_formal_smoke\nfunc @branch_opt(%a: i64, %b: i64) -> i64 {\nbb0:\n  %c0 = iconst.i64 0\n  %x0 = add.i64 %a, %c0\n  %x1 = add.i64 %a, %b\n  %x2 = add.i64 %x0, %b\n  %lt = slt.i64 %x1, %x2\n  br_if %lt, bb1, bb2\nbb1:\n  %d = sub.i64 %x1, %b\n  br bb3(%d)\nbb2:\n  %e = xor.i64 %x2, %a\n  br bb3(%e)\nbb3(%v: i64):\n  ret %v\n}\n'
     printf "%s" "$smoke_mir" | "$BRASS_BUILD/tools/brass-opt" - \
         --gvn --sccp --cfg-simplify --verify-passes --verify-isel --tv --tv-strict \
-        --emit-proof-bundle="$bundle_dir" -o /dev/null || return 1
+        --emit-full-proof-bundle="$bundle_dir" -o /dev/null || return 1
     "$BRASS_BUILD/tools/brass-lrat-check" --bundle --require-lrat "$bundle_dir" || return 1
+    local stage
+    for stage in mir_end_to_end x64_isel x64_regalloc x64_emit arm64_isel arm64_regalloc arm64_emit bytecode_emit; do
+        if ! grep -Fq "\"stage\": \"$stage\"" "$bundle_dir/manifest.json"; then
+            echo "missing expected stage '$stage' in $bundle_dir/manifest.json" >&2
+            return 1
+        fi
+    done
 }
 
 run_brass() {
@@ -227,7 +234,7 @@ run_brass() {
 
     CURRENT_TMPDIR="$(mktemp -d)"
     local bundle_dir="$CURRENT_TMPDIR/proof_bundle"
-    run_step "brass/brass-opt --emit-proof-bundle + C11 TCB" \
+    run_step "brass/brass-opt --emit-full-proof-bundle + C11 TCB" \
         verify_brass_proof_bundle "$bundle_dir"
     rm -rf "$CURRENT_TMPDIR"
     CURRENT_TMPDIR=""
