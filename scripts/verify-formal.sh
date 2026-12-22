@@ -405,10 +405,16 @@ run_htmlayout() {
 run_broaudio() {
     echo "=== broaudio formal gates ($BROAUDIO_BUILD) ==="
     local rt_bin="$BROAUDIO_BUILD/tests/test_rt_protocol_formal"
+    local synth_bin="$BROAUDIO_BUILD/tests/test_synth_verify"
+    local dsp_bin="$BROAUDIO_BUILD/tests/test_verified_dsp_kernel"
     ensure_targets "$BROAUDIO_BUILD" \
         "configure broaudio with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
-        "test_rt_protocol_formal:$rt_bin"
+        "test_rt_protocol_formal:$rt_bin" \
+        "test_synth_verify:$synth_bin" \
+        "test_verified_dsp_kernel:$dsp_bin"
     run_step "broaudio/test_rt_protocol_formal" "$rt_bin"
+    run_step "broaudio/test_synth_verify" "$synth_bin"
+    run_step "broaudio/test_verified_dsp_kernel" "$dsp_bin"
 }
 
 START_MS="$(now_ms)"
