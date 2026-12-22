@@ -369,6 +369,34 @@ EOF
         -- "$bundle_dir" || return 1
 }
 
+verify_bro_production_render_shaders() {
+    local bundle_dir="$1"
+    local shader_dir="$BRO_DIR/src/render/shaders"
+    "$BROKERNEL_BUILD/brokernel-check" --emit-proof-bundle="$bundle_dir" \
+        "$shader_dir/frame_diff.bk" \
+        "$shader_dir/kernel_canvas.bk" \
+        "$shader_dir/rgba_to_nv12.bk" >/dev/null || return 1
+    if [[ ! -f "$bundle_dir/manifest.json" ]]; then
+        echo "missing manifest.json in $bundle_dir" >&2
+        return 1
+    fi
+    local kname
+    for kname in frame_diff_comp blit_rgba8 blit_rgba32f pq_to_p010_comp rgba_to_nv12_comp; do
+        if ! grep -Fq "$kname" "$bundle_dir/manifest.json"; then
+            echo "missing expected production kernel '$kname' in $bundle_dir/manifest.json" >&2
+            return 1
+        fi
+    done
+    if ! grep -Fq '"stage": "gpu_mir_to_spirv"' "$bundle_dir/manifest.json"; then
+        echo "missing gpu_mir_to_spirv stage in $bundle_dir/manifest.json" >&2
+        return 1
+    fi
+    "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$bundle_dir" || return 1
+    "$BRO_BUILD/bro-headless" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
+        -e "const r = bro.verify.verifyBundle(scriptArgs[0]); const req = ['frame_diff_comp','blit_rgba8','blit_rgba32f','pq_to_p010_comp','rgba_to_nv12_comp']; if (!r.ok || r.entriesVerified < 5 || !Array.isArray(r.entries) || r.entries.length !== r.entriesVerified) throw new Error(JSON.stringify(r)); for (const k of req) { if (!r.entries.some(e => e.ok && e.stage === 'gpu_mir_to_spirv' && typeof e.function === 'string' && e.function.includes(k))) throw new Error('missing verified kernel ' + k + ': ' + JSON.stringify(r)); }" \
+        -- "$bundle_dir" || return 1
+}
+
 run_brokernel() {
     echo "=== brokernel formal gates ($BROKERNEL_BUILD) ==="
     local spv_bin="$BROKERNEL_BUILD/tests/test_formal_spirv_proof_bundle"
@@ -389,6 +417,8 @@ run_brokernel() {
     CURRENT_TMPDIR="$(mktemp -d)"
     run_step "brokernel/.bk -> MIR -> SPIR-V bundle + C11 & bro TCB" \
         verify_brokernel_spirv_bundle "$CURRENT_TMPDIR/bundle" "$CURRENT_TMPDIR/smoke.bk"
+    run_step "brokernel/bro production render shaders (5 kernels) + C11 & bro TCB" \
+        verify_bro_production_render_shaders "$CURRENT_TMPDIR/prod_bundle"
     rm -rf "$CURRENT_TMPDIR"
     CURRENT_TMPDIR=""
 }
