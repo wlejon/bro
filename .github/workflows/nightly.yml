@@ -258,9 +258,13 @@ jobs:
           # Metal device for MoltenVK. Where none comes up, say so and move on.
           if OUT="$("$BH" "$APP" -e 0 2>&1)"; then
             "$BH" "$APP" -e "$PROBE"
-          else
+          elif grep -q "Headless Vulkan initialization failed" <<<"$OUT"; then
             echo "::notice::no Vulkan device on this runner; backend probe not run"
             echo "$OUT" | grep -iE "Vulkan|Fatal" | head -5
+          else
+            echo "::error::bro-headless -e 0 failed with a Vulkan device up"
+            echo "$OUT" | tail -20
+            exit 1
           fi
 
       - name: Windows non-Vulkan native & --no-gpu tests
@@ -351,10 +355,14 @@ jobs:
           "$BRO_BIN" --init "$PKG/smokeinit" --template physics
           [ -f "$PKG/smokeinit/bro.json" ] && [ -f "$PKG/smokeinit/index.html" ]
           cd "$PKG"
-          if ./bro-headless smokeinit -e 'advanceTime(64)' >/dev/null 2>&1; then
+          if OUT="$(./bro-headless smokeinit -e 'advanceTime(64)' 2>&1)"; then
             ./bro-headless workshop/games/snake -e 'advanceTime(64)' >/dev/null
-          else
+          elif grep -q "Headless Vulkan initialization failed" <<<"$OUT"; then
             echo "::notice::no Vulkan device on this runner; headless workshop smoke skipped"
+          else
+            echo "::error::the packaged bro-headless failed with a Vulkan device up"
+            echo "$OUT" | tail -20
+            exit 1
           fi
           rm -rf "$PKG/smokeinit"
 

@@ -145,5 +145,8 @@ public:
 
 HostRuntimeBridge& hostRuntimeBridge();
 void setHostRuntimeBridge(HostRuntimeBridge* bridge);
+// False when no JavaScript half was linked in: hostRuntimeBridge() is then a stand-in that
+// does nothing, and an app would run with none of its scripts.
+bool hostRuntimeBridgeRegistered();
 
 } // namespace bro::engine

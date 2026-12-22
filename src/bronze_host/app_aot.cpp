@@ -750,8 +750,6 @@ bool loadAheadAotUnit(engine::Engine& engine, const std::string& execCode, bronz
 }
 
 void beginAotUnitRuns() {
-    // Ensure static embedders do not dead-strip host_runtime_bridge.cpp.
-    (void)&registerHostRuntimeBridge;
     s_runOrdinals.clear();
 }
 

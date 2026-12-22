@@ -231,6 +231,11 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         fprintf(stderr, "Error: no app directory specified\n");
         return 1;
     }
+    if (!hostRuntimeBridgeRegistered()) {
+        fprintf(stderr, "Fatal: %s was linked without bro's JavaScript host (bro_bronze_host's "
+                        "registerHostRuntimeBridge), so no script could run\n", hooks.programName.c_str());
+        return 1;
+    }
 
     {
         auto fileExists = [](const std::string& p) {

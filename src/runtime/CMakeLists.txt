@@ -63,8 +63,13 @@ set(_bro_engine_archives
 set(_bro_optional_core_archives
     bro_tile bro_tilecache brotable bro_terminal bro_a11y bro_compositor bro_dynamics bro_scene
     bro_video bro_eye bro_webp bro_avif broimage brodbus
-    brotensor_core brotensor_cpu brotensor_vulkan brotensor_cuda brotensor_metal brotensor_api
-    bromesh brass)
+    brotensor_core brotensor_api bromesh brass)
+# With static packs brotensor's own interface whole-archives its backends (kept,
+# as static embedders register them through it); naming them here as well would
+# load each twice. With shared packs that interface is stripped below.
+if(BRO_SHARED_PACKS OR WIN32)
+    list(APPEND _bro_optional_core_archives brotensor_cpu brotensor_vulkan brotensor_cuda brotensor_metal)
+endif()
 if(NOT BRO_SHARED_PACKS)
     list(APPEND _bro_optional_core_archives bro_net bro_steam brosoundml brolm)
 endif()

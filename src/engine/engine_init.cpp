@@ -556,6 +556,8 @@ void Engine::Impl::construct(const EngineConfig& config) {
     util::startPumpWatch();
     util::bootMark("window");
     util::notePagePump();
+    if (!hostBridge_ && !hostRuntimeBridgeRegistered())
+        LOG_ERROR("no JavaScript host is linked into this program: no app script will run");
     if (displayMode_ != DisplayMode::Server) hostBridge().startScriptPumpWatchdog();
     // A window whose page thread stops for good is reported and ended.
     if (displayMode_ == DisplayMode::Windowed || displayMode_ == DisplayMode::Drm)

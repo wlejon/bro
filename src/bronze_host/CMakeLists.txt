@@ -423,6 +423,21 @@ target_link_libraries(bro_bronze_host PUBLIC
     broa11y broa11y_api brocas::brocas bro_webp
 )
 
+# host_runtime_bridge.cpp hands the engine its JavaScript half from a static
+# initializer, and nothing else names a symbol in it: a program linking this
+# archive (ffmpeg-bro, helm on Windows) would drop the object and run apps with
+# no scripts at all. Asking for the symbol at the link keeps it.
+if(MSVC)
+    target_link_options(bro_bronze_host INTERFACE
+        "LINKER:/INCLUDE:?registerHostRuntimeBridge@bronze_host@bro@@YAXXZ")
+elseif(APPLE)
+    target_link_options(bro_bronze_host INTERFACE
+        "LINKER:-u,__ZN3bro11bronze_host25registerHostRuntimeBridgeEv")
+else()
+    target_link_options(bro_bronze_host INTERFACE
+        "LINKER:-u,_ZN3bro11bronze_host25registerHostRuntimeBridgeEv")
+endif()
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(bro_bronze_host PUBLIC broseat broseat_api)
 endif()

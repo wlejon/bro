@@ -21,4 +21,8 @@ void setHostRuntimeBridge(HostRuntimeBridge* bridge) {
     g_bridge.store(bridge, std::memory_order_release);
 }
 
+bool hostRuntimeBridgeRegistered() {
+    return g_bridge.load(std::memory_order_acquire) != nullptr;
+}
+
 } // namespace bro::engine
