@@ -13,6 +13,8 @@
 #include "test_direct_real_code_explorer.h"
 #include "test_dom_cascade_oracle.h"
 #include "test_rollback_netcode_oracle.h"
+#include "test_scene_frame_graph_live_vk.h"
+#include "test_scroll_layers_conformance.h"
 #include "test_vulkan_protocol_model.h"
 #include "test_vulkan_real_core_verify.h"
 
@@ -354,6 +356,8 @@ int main() {
     gFailures += bro::vulkan_real_core::runRealVulkan2DFrameCoreTests();
     gFailures += bro::perm_conformance::runAppPermissionsConformanceSuite();
     gFailures += bro::rollback_oracle::runRollbackNetcodeOracle();
+    gFailures += bro::scene_fg_live_vk::runLiveSceneFrameGraphConformance();
+    gFailures += bro::scroll_layers_conformance::runScrollLayerSetConformance();
 
     if (gFailures > 0) {
         std::cerr << "FAILED: " << gFailures << " check(s)" << std::endl;

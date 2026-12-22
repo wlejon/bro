@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -76,6 +77,7 @@ struct FrameGraphVerifyResult {
     size_t sameLayoutBarriers = 0;
     size_t scopeOpens = 0;
     size_t scopeCloses = 0;
+    std::unordered_map<const SceneVkImage*, VkImageLayout> finalLayouts;
     std::vector<FrameGraphHazard> hazards;
 };
 

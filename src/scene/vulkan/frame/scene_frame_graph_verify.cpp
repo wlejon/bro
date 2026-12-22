@@ -137,9 +137,6 @@ FrameGraphVerifyResult verifySceneFrameGraphPlan(
             TrackedImage& st = ensureImage(dd);
             if (!scope.readOnlyDepth) {
                 st.initialized = true;
-                st.hasPendingWrite = true;
-                st.lastWrite = ImageAccess::DepthTarget;
-                st.lastWriterPass = passName;
                 scopeWritableAttachments.insert(dd);
             }
         }
@@ -148,9 +145,6 @@ FrameGraphVerifyResult verifySceneFrameGraphPlan(
             scopeAttachedLayouts[cfg.depth] = kDepth;
             TrackedImage& st = ensureImage(cfg.depth);
             st.initialized = true;
-            st.hasPendingWrite = true;
-            st.lastWrite = ImageAccess::DepthTarget;
-            st.lastWriterPass = passName;
             scopeWritableAttachments.insert(cfg.depth);
         }
         if (scope.gbuffer) {
@@ -160,9 +154,6 @@ FrameGraphVerifyResult verifySceneFrameGraphPlan(
                     scopeAttachedLayouts[gd] = kColor;
                     TrackedImage& st = ensureImage(gd);
                     st.initialized = true;
-                    st.hasPendingWrite = true;
-                    st.lastWrite = ImageAccess::ColorTarget;
-                    st.lastWriterPass = passName;
                     scopeWritableAttachments.insert(gd);
                 }
                 if (cfg.msaa && cfg.gbuffer[i]) {
@@ -170,9 +161,6 @@ FrameGraphVerifyResult verifySceneFrameGraphPlan(
                     scopeAttachedLayouts[cfg.gbuffer[i]] = kColor;
                     TrackedImage& st = ensureImage(cfg.gbuffer[i]);
                     st.initialized = true;
-                    st.hasPendingWrite = true;
-                    st.lastWrite = ImageAccess::ColorTarget;
-                    st.lastWriterPass = passName;
                     scopeWritableAttachments.insert(cfg.gbuffer[i]);
                 }
             }
@@ -182,9 +170,6 @@ FrameGraphVerifyResult verifySceneFrameGraphPlan(
                 scopeAttachedLayouts[hd] = kColor;
                 TrackedImage& st = ensureImage(hd);
                 st.initialized = true;
-                st.hasPendingWrite = true;
-                st.lastWrite = ImageAccess::ColorTarget;
-                st.lastWriterPass = passName;
                 scopeWritableAttachments.insert(hd);
             }
             if (cfg.msaa && cfg.hdr) {
@@ -192,9 +177,6 @@ FrameGraphVerifyResult verifySceneFrameGraphPlan(
                 scopeAttachedLayouts[cfg.hdr] = kColor;
                 TrackedImage& st = ensureImage(cfg.hdr);
                 st.initialized = true;
-                st.hasPendingWrite = true;
-                st.lastWrite = ImageAccess::ColorTarget;
-                st.lastWriterPass = passName;
                 scopeWritableAttachments.insert(cfg.hdr);
             }
         }
@@ -289,6 +271,9 @@ FrameGraphVerifyResult verifySceneFrameGraphPlan(
     }
 
     if (scopeOpen) closeScope();
+    for (const auto& [img, st] : state) {
+        if (img) res.finalLayouts[img] = st.layout;
+    }
     return res;
 }
 

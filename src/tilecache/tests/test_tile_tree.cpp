@@ -2,6 +2,7 @@
 // the draw set's coverage, and eviction.
 
 #include "tilecache/tile_tree.h"
+#include "tile_tree_fuzz_oracle.h"
 
 #include <cmath>
 #include <cstdio>
@@ -557,6 +558,8 @@ int main() {
     testRanges();
     testDetail();
     testLongFlight();
+    bro::tilecache::fuzz_oracle::runTargetedTileTreeConformance(
+        [](bool ok, const std::string& what) { check(ok, what); });
     std::printf("bro_tilecache_test: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
