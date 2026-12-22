@@ -192,31 +192,7 @@ verify_brass_proof_bundle() {
     printf "%s" "$smoke_mir" | "$BRASS_BUILD/tools/brass-opt" - \
         --gvn --sccp --cfg-simplify --verify-passes --verify-isel --tv --tv-strict \
         --emit-proof-bundle="$bundle_dir" -o /dev/null || return 1
-    if [[ ! -f "$bundle_dir/manifest.json" ]]; then
-        echo "missing manifest.json in $bundle_dir" >&2
-        return 1
-    fi
-    local checked=0
-    local cnf lrat
-    shopt -s nullglob
-    for cnf in "$bundle_dir"/*.cnf; do
-        lrat="${cnf%.cnf}.lrat"
-        if [[ ! -f "$lrat" ]]; then
-            echo "missing matching .lrat for $cnf" >&2
-            shopt -u nullglob
-            return 1
-        fi
-        if ! "$BRASS_BUILD/tools/brass-lrat-check" "$cnf" "$lrat"; then
-            shopt -u nullglob
-            return 1
-        fi
-        checked=$((checked + 1))
-    done
-    shopt -u nullglob
-    if [[ "$checked" -eq 0 ]]; then
-        echo "expected at least one .cnf/.lrat proof pair in $bundle_dir" >&2
-        return 1
-    fi
+    "$BRASS_BUILD/tools/brass-lrat-check" --bundle --require-lrat "$bundle_dir" || return 1
 }
 
 run_brass() {
