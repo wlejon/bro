@@ -2,6 +2,7 @@
 
 #include <vulkan/vulkan.h>
 
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -456,6 +457,7 @@ private:
     struct BackgroundStamp {
         uint32_t query = 0;
         uint64_t ticket = 0;
+        std::chrono::steady_clock::time_point waitingSince{};  // done, its stamps not written yet
     };
     VkQueryPool backgroundPool_ = VK_NULL_HANDLE;
     uint32_t backgroundQuery_ = 0;       // the next pair in the ring
@@ -472,6 +474,7 @@ private:
         uint32_t query = 0;
         uint64_t ticket = 0;
         bool background = false;
+        std::chrono::steady_clock::time_point waitingSince{};  // done, its stamps not written yet
     };
     bool timing_ = false;
     VkQueryPool timePool_ = VK_NULL_HANDLE;

@@ -552,11 +552,15 @@ if (bro.kernel.gpu) {
 //   // { ok, dualityProven, nanSafe, raceFree, queriesProven, dualityMethod, nanMethod,
 //   //   raceDetail, domainMin, domainMax, smt2 (with emitSmt2), diagnostic }
 //   // dualityProven and nanSafe hold for active inputs in [domainMin, domainMax] (default [-4, 4]).
-//   const hvpMod = mod.mirHvp('fnName', { gridDim: 1 });
+//   // Hessian-vector product of a scalar function f(x, y): [x, y, vx, vy] in, [Hv_x, Hv_y] out.
+//   const hv = mod.mirHvp('fnName', [x, y, vx, vy]);
+//   // The ops run on what is read from prologueStore and on what is written to epilogueStore.
 //   const fusedMod = mod.fuse('fnName', {
-//     prologue: [{ op: 'silu' }],
-//     epilogue: [{ op: 'mul', scalar: 2.0 }, { op: 'add', scalar: 0.5 }],
+//     fusedName: 'fnNameFused',
+//     prologueStore: 'src', prologueOps: ['silu'],
+//     epilogueStore: 'dst', epilogueOps: [{ op: 'mul', scalar: 2.0 }, { op: 'add', scalar: 0.5 }],
 //   });
+// vjp, verifyAd, fuse, prove and repairKnobs throw a TypeError on an option they do not take.
 
 // ============================================================================
 // 11. Formal SPIR-V Verification & Multi-Target Emission (MSL / PTX)

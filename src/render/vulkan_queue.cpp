@@ -5,6 +5,7 @@
 #include "util/page_pump.h"
 
 #include <algorithm>
+#include <chrono>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -571,6 +572,21 @@ bool VulkanQueue::wait(uint64_t ticket, uint64_t timeoutNs) {
     info.semaphoreCount = 1;
     info.pSemaphores = &timeline_;
     info.pValues = &ticket;
+    // A wait's success is believed once the timeline itself has the ticket. Under MoltenVK a
+    // wait can succeed early after one that timed out (a step of the pumped wait below): short
+    // reads after a 40 ms dispatch returned the bytes of the read before them, four in ten.
+    const auto start = std::chrono::steady_clock::now();
+    const auto waitFor = [&](uint64_t ns) {
+        for (;;) {
+            const VkResult r = vkWaitSemaphores(device_, &info, ns);
+            if (r != VK_SUCCESS || completedTicket() >= ticket) return r;
+            if (isDeviceLost()) return VK_ERROR_DEVICE_LOST;
+            if (timeoutNs != UINT64_MAX &&
+                std::chrono::steady_clock::now() - start >= std::chrono::nanoseconds(timeoutNs))
+                return VK_TIMEOUT;
+            std::this_thread::yield();
+        }
+    };
     VkResult res;
     if (timeoutNs == UINT64_MAX && util::pumpsWhileWaiting()) {
         // The page thread: waited in steps, the window's messages let in
@@ -581,11 +597,11 @@ bool VulkanQueue::wait(uint64_t ticket, uint64_t timeoutNs) {
         const bool script = util::inScriptGpuWait();
         const util::PumpReason reason = script ? util::PumpReason::Interrupt : util::PumpReason::GpuWait;
         if (script && util::msSinceLastPagePump() >= util::kPumpIntervalMs) util::pumpPageThread(reason);
-        while ((res = vkWaitSemaphores(device_, &info, kStepNs)) == VK_TIMEOUT && !isDeviceLost()) {
+        while ((res = waitFor(kStepNs)) == VK_TIMEOUT && !isDeviceLost()) {
             util::pumpPageThread(reason);
         }
     } else {
-        res = vkWaitSemaphores(device_, &info, timeoutNs);
+        res = waitFor(timeoutNs);
     }
     if (res != VK_SUCCESS && res != VK_TIMEOUT) noteFailure("waiting for ticket", res);
     return res == VK_SUCCESS;

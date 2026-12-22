@@ -2,6 +2,7 @@
 #include "render/vulkan_context.h"
 
 #include <algorithm>
+#include <chrono>
 #include <utility>
 #include <vector>
 
@@ -11,6 +12,24 @@ namespace {
 
 constexpr uint32_t kTimedQueries = 4096;
 constexpr uint32_t kSpanQueries = 256;
+constexpr std::chrono::seconds kStampPatience{1};
+
+enum class Stamps { Read, Wait, Lost };
+
+// The pair of stamps at `query`, whose submission is done. MoltenVK writes them once the driver
+// has reported the work, which can be after the timeline says it is complete: Wait until then.
+// `since` is when that wait began; past kStampPatience they are Lost, so that a pair that never
+// comes does not hold up those behind it.
+Stamps readStamps(VkDevice device, VkQueryPool pool, uint32_t query, uint64_t (&stamps)[2],
+                  std::chrono::steady_clock::time_point& since) {
+    const VkResult r = vkGetQueryPoolResults(device, pool, query, 2, sizeof(stamps), stamps, sizeof(uint64_t),
+                                             VK_QUERY_RESULT_64_BIT);
+    if (r == VK_SUCCESS) return Stamps::Read;
+    if (r != VK_NOT_READY) return Stamps::Lost;
+    const auto now = std::chrono::steady_clock::now();
+    if (since == std::chrono::steady_clock::time_point{}) since = now;
+    return now - since < kStampPatience ? Stamps::Wait : Stamps::Lost;
+}
 
 } // namespace
 
@@ -27,8 +46,10 @@ double VulkanCompute::lastBackgroundMs() {
 void VulkanCompute::collectBackgroundStamps() {
     while (!backgroundStamps_.empty() && queueFor(true).isComplete(backgroundStamps_.front().ticket)) {
         uint64_t stamps[2] = {0, 0};
-        if (vkGetQueryPoolResults(context_->device(), backgroundPool_, backgroundStamps_.front().query, 2,
-                                  sizeof(stamps), stamps, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+        BackgroundStamp& b = backgroundStamps_.front();
+        const Stamps got = readStamps(context_->device(), backgroundPool_, b.query, stamps, b.waitingSince);
+        if (got == Stamps::Wait) return;
+        if (got == Stamps::Read) {
             lastBackgroundMs_ =
                 static_cast<double>((stamps[1] - stamps[0]) & owner_->timestampMask) * owner_->timestampNs * 1e-6;
             backgroundMs_ += lastBackgroundMs_;
@@ -117,10 +138,11 @@ void VulkanCompute::setTiming(bool on) {
 void VulkanCompute::collectTimes() {
     while (!timed_.empty() && timed_.front().ticket &&
            queueFor(timed_.front().background).isComplete(timed_.front().ticket)) {
-        const TimedDispatch& t = timed_.front();
+        TimedDispatch& t = timed_.front();
         uint64_t stamps[2] = {0, 0};
-        if (vkGetQueryPoolResults(context_->device(), timePool_, t.query, 2, sizeof(stamps), stamps, sizeof(uint64_t),
-                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+        const Stamps got = readStamps(context_->device(), timePool_, t.query, stamps, t.waitingSince);
+        if (got == Stamps::Wait) return;
+        if (got == Stamps::Read) {
             const double ms =
                 static_cast<double>((stamps[1] - stamps[0]) & owner_->timestampMask) * owner_->timestampNs * 1e-6;
             auto it = std::find_if(times_.begin(), times_.end(), [&](const ComputeTime& c) {
