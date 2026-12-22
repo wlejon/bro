@@ -322,6 +322,14 @@ void runVerifyFormal(const std::vector<VerifyFormalSpec>& specs,
                     proof.smtCertified = proof.proven && certRes.certified;
                     proof.certKind = proof.smtCertified ? bronze::check::certKindTag(certRes.certKind) : "unverified";
                     proof.status = proof.safe ? "PROVEN" : "HAZARD";
+                    if (!proof.safe && proof.witnessArgs.empty()) {
+                        for (const auto& h : proof.hazards) {
+                            if (!h.witnessArgs.empty()) {
+                                proof.witnessArgs = h.witnessArgs;
+                                break;
+                            }
+                        }
+                    }
                 } else if (certRes.outcome.status == brass::verify::SolveOutcome::Sat) {
                     proof.proven = false;
                     proof.smtCertified = false;

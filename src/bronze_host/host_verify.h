@@ -384,4 +384,10 @@ void registerVerifyControlCommand(engine::Engine& engine);
 Value jsVerifyProveLayout(Value, std::span<const Value> args);
 Value jsVerifyRepairLayout(Value, std::span<const Value> args);
 
+// Certified compiler-lowering TV, zero-SAT proof-bundle verification & Vulkan
+// frame-graph hazard verification (host_verify_formal_ext.cpp, host_verify_bundle.cpp)
+Value jsVerifyLowering(Value, std::span<const Value> args);
+Value jsVerifyBundle(Value, std::span<const Value> args);
+Value jsVerifyFrameGraph(Value, std::span<const Value> args);
+
 }  // namespace bro::bronze_host

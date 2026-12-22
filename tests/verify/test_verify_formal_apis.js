@@ -1,0 +1,427 @@
+// Headless verification test for M27 agent-facing formal verification APIs:
+//   - bro.verify.formal (structured counterexamples + SMT certificates)
+//   - bro.verify.verifyLowering (JS -> Bronze IL -> Brass MIR TV + proof bundle export)
+//   - bro.verify.verifyBundle (zero-SAT cryptographic manifest/SHA-256/LRAT verifier)
+//   - bro.verify.verifyFrameGraph (Vulkan 3D SceneFrameGraph hazard verifier)
+//
+// Pass a scratch directory as scriptArgs[0] (or use --sandbox-check to test EACCES without --grant files).
+
+const fs = require('fs');
+const path = require('path');
+
+const sandboxCheck = typeof scriptArgs !== 'undefined' && scriptArgs.includes('--sandbox-check');
+const scratchBase = (typeof scriptArgs !== 'undefined' && scriptArgs.length > 0 && !scriptArgs[0].startsWith('--'))
+    ? scriptArgs[0]
+    : '/tmp/bro_verify_formal_apis_test';
+
+function expect(cond, msg) {
+    if (!cond) throw new Error('ASSERT FAILED: ' + msg);
+}
+
+if (sandboxCheck) {
+    // Verify that without `--grant files`, filesystem-touching formal APIs throw EACCES:
+    //   - writes outside the app's own folders and temp directory are refused;
+    //   - reads inside $HOME outside the app's own folders are refused.
+    const os = require('os');
+    const homeDenied = path.join(os.homedir(), '.bro_verify_sandbox_denied_never_created');
+    let threwWrite = false;
+    try {
+        bro.verify.verifyLowering('function id(x) { return (x | 0); }', {
+            emitBundleDir: homeDenied + '_write',
+        });
+    } catch (e) {
+        threwWrite = (e && e.code === 'EACCES');
+    }
+    expect(threwWrite, 'verifyLowering(emitBundleDir) must throw EACCES without files grant');
+
+    let threwRead = false;
+    try {
+        bro.verify.verifyBundle(homeDenied + '_read');
+    } catch (e) {
+        threwRead = (e && e.code === 'EACCES');
+    }
+    expect(threwRead, 'verifyBundle(dir) must throw EACCES without files grant');
+    // Verify symlink inside temp directory cannot bypass sandbox write gate.
+    const symDir = path.join(scratchBase, 'sandbox_symlink_dir');
+    fs.mkdirSync(symDir, { recursive: true });
+    const symTarget = homeDenied + '_sym_victim';
+    const symNames = [
+        '0_bronze_il_pass_clamp_mix_il_pass_mismatch.cnf',
+        '1_bronze_il_to_brass_mir_clamp_mix_il_mir_mismatch.cnf',
+    ];
+    for (const nm of symNames) {
+        const p = path.join(symDir, nm);
+        try { fs.unlinkSync(p); } catch (_) {}
+        fs.symlinkSync(symTarget, p);
+    }
+    let blockedSym = false;
+    try {
+        const sr = bro.verify.verifyLowering(
+            'function clamp_mix(a, b) { const x = a | 0; const y = b | 0; return x < y ? ((x + y) | 0) : ((x ^ (y >>> 1)) | 0); }',
+            { mirOpts: true, emitBundleDir: symDir }
+        );
+        blockedSym = (sr.ok === false);
+    } catch (e) {
+        blockedSym = (e && e.code === 'EACCES');
+    }
+    expect(blockedSym, 'symlink inside temp emitBundleDir must be blocked without files grant');
+
+    console.log('PASS sandbox EACCES checks');
+} else {
+    // ── 1. bro.verify.formal: proven cert + structured counterexample ────────
+    const provenRep = bro.verify.formal({
+        name: 'linear_cancel',
+        fn: (a, b) => ((a + b) - b) === a,
+        bounds: { a: [-1000, 1000], b: [-1000, 1000] },
+    });
+    expect(provenRep.ok === true, 'expected provenRep.ok === true, got: ' + JSON.stringify(provenRep));
+    expect(provenRep.proofs.length === 1, 'expected 1 proof');
+    expect(provenRep.proofs[0].status === 'PROVEN', 'expected PROVEN status');
+    expect(provenRep.proofs[0].proven === true, 'expected proven === true');
+    expect(provenRep.proofs[0].smtCertified === true, 'expected smtCertified === true');
+    expect(typeof provenRep.proofs[0].certKind === 'string' && provenRep.proofs[0].certKind.length > 0,
+           'expected non-empty certKind');
+    expect(provenRep.proofs[0].counterexample === undefined, 'PROVEN must not carry counterexample');
+
+    const failPred = (qty, discount) => (qty * 10 - discount * 2) >= 0;
+    const cexRep = bro.verify.formal({
+        name: 'pricing_bounds',
+        fn: failPred,
+        bounds: { qty: [1, 50], discount: [0, 100] },
+    });
+    expect(cexRep.ok === false, 'expected cexRep.ok === false');
+    expect(cexRep.proofs[0].status === 'COUNTEREXAMPLE', 'expected COUNTEREXAMPLE status');
+    expect(cexRep.proofs[0].counterexample !== undefined, 'expected structured counterexample object');
+    const cex = cexRep.proofs[0].counterexample;
+    expect(Array.isArray(cex.args) && cex.args.length === 2, 'expected 2 counterexample args');
+    expect(typeof cex.bindings.qty === 'number' && typeof cex.bindings.discount === 'number',
+           'expected named counterexample bindings');
+    expect(typeof cex.summary === 'string' && cex.summary.includes('qty=') && cex.summary.includes('discount='),
+           'expected readable counterexample summary');
+    expect(cex.bindings.qty >= 1 && cex.bindings.qty <= 50, 'counterexample qty inside bounds');
+    expect(cex.bindings.discount >= 0 && cex.bindings.discount <= 100, 'counterexample discount inside bounds');
+    expect(failPred(cex.bindings.qty, cex.bindings.discount) === false,
+           'counterexample must genuinely falsify the JS predicate');
+    expect(cex.args !== cexRep.proofs[0].witnessArgs && cex.bindings !== cexRep.proofs[0].witnessObject,
+           'counterexample args/bindings must not alias witnessArgs/witnessObject');
+
+    // ── 2. bro.verify.verifyLowering + proof bundle export ───────────────────
+    const bundleDir = path.join(scratchBase, 'lowering_bundle');
+    fs.mkdirSync(bundleDir, { recursive: true });
+
+    const multiSrc = `
+function clamp_mix(a, b) {
+    const x = a | 0;
+    const y = b | 0;
+    return x < y ? ((x + y) | 0) : ((x ^ (y >>> 1)) | 0);
+}
+function scaled_diff(a, b) {
+    const x = a | 0;
+    const y = b | 0;
+    return ((x - y) * 3) | 0;
+}
+`;
+    const lowRep = bro.verify.verifyLowering(multiSrc, {
+        mirOpts: true,
+        domainMin: -10000,
+        domainMax: 10000,
+        emitBundleDir: bundleDir,
+    });
+    expect(lowRep.ok === true, 'verifyLowering failed: ' + (lowRep.error || JSON.stringify(lowRep)));
+    expect(lowRep.functionsChecked === 2, 'expected 2 functions checked');
+    expect(lowRep.functionsCertified === 2, 'expected 2 functions certified');
+    expect(lowRep.bundleDir === bundleDir, 'expected bundleDir echoed');
+    expect(lowRep.bundleEntries >= 4, 'expected >= 4 exported VCs');
+    for (const f of lowRep.functions) {
+        expect(f.ok === true, 'function ' + f.name + ' not ok: ' + f.diagnostic);
+        expect(f.ilPassStatus === 'ProvenEquivalent' && f.ilPassRechecked === true, 'ilPass not rechecked');
+        expect(f.ilMirStatus === 'ProvenEquivalent' && f.ilMirRechecked === true, 'ilMir not rechecked');
+    }
+
+    // Function filter + direct JS Function input
+    const fnObjRep = bro.verify.verifyLowering(function abs32(x) {
+        const v = x | 0;
+        return v < 0 ? ((-v) | 0) : v;
+    }, { mirOpts: true });
+    expect(fnObjRep.ok === true && fnObjRep.functionsCertified === 1, 'Function object verifyLowering failed');
+
+    const missFnRep = bro.verify.verifyLowering(multiSrc, { fn: 'nonexistent_fn' });
+    expect(missFnRep.ok === false && typeof missFnRep.error === 'string', 'unknown fn filter should fail');
+
+    // requireLrat: true must reject functions that have any ConstantFalse VC (even when other VCs are LratSatProof).
+    const cfFnRep = bro.verify.verifyLowering(multiSrc, { mirOpts: true, requireLrat: true });
+    expect(cfFnRep.ok === false && cfFnRep.functions.some((f) => !f.ok && /requireLrat/i.test(f.diagnostic)),
+           'requireLrat: true must reject multi-VC function containing ConstantFalse VCs, got: ' + JSON.stringify(cfFnRep));
+
+    // Symlink target inside emitBundleDir must be refused and victim file untouched!
+    const victimPath = path.join(scratchBase, 'victim_untouched.txt');
+    fs.writeFileSync(victimPath, 'SENTINEL_UNTOUCHED');
+    const symBundleDir = path.join(scratchBase, 'symlink_bundle');
+    fs.mkdirSync(symBundleDir, { recursive: true });
+    const origManifestPre = JSON.parse(fs.readFileSync(path.join(bundleDir, 'manifest.json'), 'utf8'));
+    const firstLratPre = origManifestPre.entries.find((e) => e.cert_kind === 'LratSatProof');
+    const symCnfPath = path.join(symBundleDir, firstLratPre.cnf_file);
+    try { fs.unlinkSync(symCnfPath); } catch (_) {}
+    fs.symlinkSync(victimPath, symCnfPath);
+    const symRep = bro.verify.verifyLowering(multiSrc, { mirOpts: true, emitBundleDir: symBundleDir });
+    expect(symRep.ok === false && /symbolic link/i.test(symRep.error || symRep.bundleError || ''),
+           'symlink in emitBundleDir must fail export: ' + JSON.stringify(symRep));
+    expect(fs.readFileSync(victimPath, 'utf8') === 'SENTINEL_UNTOUCHED',
+           'symlink victim file must remain untouched!');
+    expect(!fs.existsSync(path.join(symBundleDir, 'manifest.json')),
+           'failed symlink export must not leave manifest.json behind');
+
+    // ── 3. bro.verify.verifyBundle: valid + tamper / traversal rejections ────
+    const bunOk = bro.verify.verifyBundle(bundleDir, { requireLrat: false });
+    expect(bunOk.ok === true, 'verifyBundle failed: ' + (bunOk.error || JSON.stringify(bunOk)));
+    expect(bunOk.format === 'brass-proof-bundle-v1', 'expected brass-proof-bundle-v1 format');
+    expect(bunOk.entriesVerified === lowRep.bundleEntries, 'expected all entries verified');
+    expect(bunOk.lratEntries >= 1, 'expected >= 1 LratSatProof entry');
+    expect(bunOk.totalProofSteps > 0 && bunOk.totalProofHints > 0, 'expected positive LRAT step/hint counts');
+    for (const ent of bunOk.entries) {
+        expect(ent.ok === true, 'entry failed: ' + ent.error);
+        expect(/^[0-9a-f]{64}$/.test(ent.vcSmt2Sha256), 'invalid vcSmt2Sha256');
+        expect(/^[0-9a-f]{64}$/.test(ent.cnfSha256), 'invalid cnfSha256');
+    }
+
+    const origManifestText = fs.readFileSync(path.join(bundleDir, 'manifest.json'), 'utf8');
+    const manifestObj = JSON.parse(origManifestText);
+    const firstEnt = manifestObj.entries.find((e) => e.cert_kind === 'LratSatProof');
+    expect(firstEnt !== undefined, 'expected at least one LratSatProof entry in manifest');
+    const firstLratIdx = manifestObj.entries.indexOf(firstEnt);
+
+    function makeTempBundle(name, mutator) {
+        const d = path.join(scratchBase, name);
+        fs.mkdirSync(d, { recursive: true });
+        for (const f of fs.readdirSync(bundleDir)) {
+            fs.copyFileSync(path.join(bundleDir, f), path.join(d, f));
+        }
+        mutator(d);
+        return d;
+    }
+
+    // 3.0 Pure LRAT bundle passes requireLrat: true
+    const pureLratDir = makeTempBundle('pure_lrat', (d) => {
+        const m = JSON.parse(origManifestText);
+        m.entries = m.entries.filter((e) => e.cert_kind === 'LratSatProof');
+        fs.writeFileSync(path.join(d, 'manifest.json'), JSON.stringify(m, null, 2));
+    });
+    const rPureLrat = bro.verify.verifyBundle(pureLratDir, { requireLrat: true });
+    expect(rPureLrat.ok === true && rPureLrat.lratEntries >= 1 && rPureLrat.constantFalseEntries === 0,
+           'pure LRAT bundle must pass requireLrat: true, got: ' + JSON.stringify(rPureLrat));
+
+    // 3a. Tampered CNF content -> SHA-256 mismatch
+    const tamperCnfDir = makeTempBundle('tamper_cnf', (d) => {
+        const p = path.join(d, firstEnt.cnf_file);
+        fs.writeFileSync(p, fs.readFileSync(p, 'utf8') + '\nc tampered\n');
+    });
+    const rTamperCnf = bro.verify.verifyBundle(tamperCnfDir);
+    expect(rTamperCnf.ok === false && /cnf_sha256 mismatch/i.test(rTamperCnf.error),
+           'expected cnf_sha256 mismatch, got: ' + JSON.stringify(rTamperCnf));
+
+    // 3b. Tampered LRAT proof -> LRAT verification failure
+    const tamperLratDir = makeTempBundle('tamper_lrat', (d) => {
+        const p = path.join(d, firstEnt.lrat_file);
+        fs.writeFileSync(p, '999999 0 1 0\n');
+    });
+    const rTamperLrat = bro.verify.verifyBundle(tamperLratDir);
+    expect(rTamperLrat.ok === false, 'expected tampered LRAT to fail');
+
+    // 3c. ConstantFalse downgrade rejected under requireLrat: true
+    const cfDir = makeTempBundle('const_false', (d) => {
+        const m = JSON.parse(origManifestText);
+        m.entries = [{
+            stage: 'bronze_il_pass',
+            function: 'clamp_mix',
+            vc: 'mismatch',
+            cert_kind: 'ConstantFalse',
+            cnf_file: '',
+            lrat_file: '',
+            vc_smt2_sha256: firstEnt.vc_smt2_sha256,
+            cnf_sha256: '0'.repeat(64),
+            proof_steps: 0,
+            proof_hints: 0,
+        }];
+        fs.writeFileSync(path.join(d, 'manifest.json'), JSON.stringify(m, null, 2));
+    });
+    expect(bro.verify.verifyBundle(cfDir, { requireLrat: false }).ok === true,
+           'valid ConstantFalse should pass when requireLrat=false');
+    const rCfStrict = bro.verify.verifyBundle(cfDir, { requireLrat: true });
+    expect(rCfStrict.ok === false && /ConstantFalse/i.test(rCfStrict.error),
+           'ConstantFalse must be rejected when requireLrat=true');
+
+    // 3d. Path traversal & Windows reserved device filename rejected
+    const travDir = makeTempBundle('path_traversal', (d) => {
+        const m = JSON.parse(origManifestText);
+        m.entries[firstLratIdx].cnf_file = '../escape.cnf';
+        fs.writeFileSync(path.join(d, 'manifest.json'), JSON.stringify(m, null, 2));
+    });
+    const rTrav = bro.verify.verifyBundle(travDir);
+    expect(rTrav.ok === false && /unsafe/i.test(rTrav.error), 'path traversal must be rejected');
+
+    const dosDir = makeTempBundle('dos_reserved', (d) => {
+        const m = JSON.parse(origManifestText);
+        m.entries[firstLratIdx].cnf_file = 'CON.cnf';
+        fs.writeFileSync(path.join(d, 'manifest.json'), JSON.stringify(m, null, 2));
+    });
+    const rDos = bro.verify.verifyBundle(dosDir);
+    expect(rDos.ok === false && /unsafe/i.test(rDos.error), 'Windows DOS device filename must be rejected');
+
+    // 3e. Unknown extra key in manifest rejected
+    const extraKeyDir = makeTempBundle('extra_key', (d) => {
+        const m = JSON.parse(origManifestText);
+        m.extra = 1;
+        fs.writeFileSync(path.join(d, 'manifest.json'), JSON.stringify(m, null, 2));
+    });
+    const rExtra = bro.verify.verifyBundle(extraKeyDir);
+    expect(rExtra.ok === false && /unknown top-level key/i.test(rExtra.error), 'unknown manifest key must fail');
+
+    // 3f. Huge num_vars CNF (with valid matching SHA-256!) reaches parseDimacsCnf and fails cleanly without OOM
+    const hugeVarsDir = makeTempBundle('huge_vars', (d) => {
+        const crypto = require('crypto');
+        const cnfText = 'p cnf 2147483646 1\n1 0\n';
+        fs.writeFileSync(path.join(d, firstEnt.cnf_file), cnfText);
+        const m = JSON.parse(origManifestText);
+        const e0 = Object.assign({}, m.entries[firstLratIdx]);
+        e0.cnf_sha256 = crypto.createHash('sha256').update(cnfText).digest('hex');
+        m.entries = [e0];
+        fs.writeFileSync(path.join(d, 'manifest.json'), JSON.stringify(m, null, 2));
+    });
+    const rHuge = bro.verify.verifyBundle(hugeVarsDir);
+    expect(rHuge.ok === false && /excessive num_vars/i.test(rHuge.error || ''),
+           'huge num_vars bundle must hit kMaxBundleVars guard, got: ' + JSON.stringify(rHuge));
+
+    // 3g. Strict TypeError validation on malformed options & inputs
+    function expectTypeError(fn, label) {
+        let threw = false;
+        try { fn(); } catch (e) { threw = (e instanceof TypeError) || /TypeError/i.test(String(e)); }
+        expect(threw, 'expected TypeError for ' + label);
+    }
+    expectTypeError(() => bro.verify.verifyBundle(bundleDir, true), 'verifyBundle(dir, true)');
+    expectTypeError(() => bro.verify.verifyBundle(bundleDir, { requireLrat: 1 }), 'verifyBundle requireLrat: 1');
+    expectTypeError(() => bro.verify.verifyLowering(multiSrc, true), 'verifyLowering(src, true)');
+    expectTypeError(() => bro.verify.verifyLowering(multiSrc, { requireLrat: 1 }), 'verifyLowering requireLrat: 1');
+    expectTypeError(() => bro.verify.verifyLowering(multiSrc, { mirOpts: 'true' }), 'verifyLowering mirOpts string');
+    expectTypeError(() => bro.verify.verifyFrameGraph({ length: 1 }), 'verifyFrameGraph non-array passes');
+    expectTypeError(() => bro.verify.verifyFrameGraph([null]), 'verifyFrameGraph null pass');
+    expectTypeError(() => bro.verify.verifyFrameGraph([{ name: 'p', uses: { image: 'a', access: 'sampled' } }]),
+                    'verifyFrameGraph non-array uses');
+    expectTypeError(() => bro.verify.verifyFrameGraph([{ name: 'p', hdr: 'hdr' }]), 'verifyFrameGraph string hdr');
+    expectTypeError(() => bro.verify.verifyFrameGraph([{ name: 'p' }], { emitSameLayoutBarriers: 0 }),
+                    'verifyFrameGraph numeric emitSameLayoutBarriers');
+
+    // ── 4. bro.verify.verifyFrameGraph: valid 3D schedule + all hazards ──────
+    const fgCfg = {
+        msaa: true,
+        asyncComputeActive: true,
+        hdr: 'hdr',
+        hdrMsaa: 'hdrMsaa',
+        depth: 'depth',
+        depthMsaa: 'depthMsaa',
+        gbuffer: ['gb0', 'gb1'],
+        gbufferMsaa: ['gb0Msaa', 'gb1Msaa'],
+        externallyInitialized: ['history'],
+    };
+    const validPasses = [
+        { name: 'Shadow', uses: [{ image: 'shadow', access: 'depthTarget' }] },
+        {
+            name: 'GBuffer',
+            hdr: { gbuffer: true },
+            readsCompute: true,
+            consumesComputeOutput: true,
+            uses: [{ image: 'shadow', access: 'sampled' }],
+        },
+        {
+            name: 'DeferredLight',
+            hdr: { gbuffer: false, readOnlyDepth: false },
+            uses: [
+                { image: 'gb0', access: 'sampled' },
+                { image: 'gb1', access: 'sampled' },
+                { image: 'shadow', access: 'sampled' },
+            ],
+        },
+        {
+            name: 'Transparent',
+            hdr: { gbuffer: false, readOnlyDepth: true },
+            uses: [{ image: 'history', access: 'sampled' }],
+        },
+        {
+            name: 'PostFx',
+            uses: [
+                { image: 'hdr', access: 'sampled' },
+                { image: 'out', access: 'colorTarget' },
+            ],
+        },
+        {
+            name: 'Overlay',
+            uses: [{ image: 'out', access: 'colorTarget' }],
+        },
+    ];
+    const fgValid = bro.verify.verifyFrameGraph(validPasses, fgCfg);
+    expect(fgValid.ok === true, 'valid frame graph failed: ' + JSON.stringify(fgValid));
+    expect(fgValid.passesVerified === validPasses.length, 'passesVerified mismatch');
+    expect(fgValid.hazards.length === 0, 'expected zero hazards on valid schedule');
+    expect(fgValid.layoutTransitions > 0, 'expected layoutTransitions > 0');
+    expect(fgValid.sameLayoutBarriers >= 1, 'expected sameLayoutBarriers >= 1 (PostFx -> Overlay)');
+    expect(fgValid.scopeOpens === 3 && fgValid.scopeCloses === 3, 'expected 3 balanced HdrScopes');
+
+    // 4a. Intra-pass conflict
+    const fgIntra = bro.verify.verifyFrameGraph([
+        {
+            name: 'BadConflict',
+            uses: [
+                { image: 'tex', access: 'colorTarget' },
+                { image: 'tex', access: 'sampled' },
+            ],
+        },
+    ]);
+    expect(fgIntra.ok === false && fgIntra.hazards.some((h) => h.kind === 'intra-pass-conflict' && h.image === 'tex'),
+           'expected intra-pass-conflict');
+
+    // 4b. HdrScope feedback loop
+    const fgFeedback = bro.verify.verifyFrameGraph([
+        { name: 'Init', hdr: true },
+        { name: 'SelfSample', hdr: true, uses: [{ image: 'hdr', access: 'sampled' }] },
+    ], { hdr: 'hdr', depth: 'depth' });
+    expect(fgFeedback.ok === false && fgFeedback.hazards.some((h) => h.kind === 'hdr-scope-feedback'),
+           'expected hdr-scope-feedback');
+
+    // 4c. Layout mismatch with read-only depth scope
+    const fgLayout = bro.verify.verifyFrameGraph([
+        { name: 'Init', hdr: true },
+        { name: 'BadDepthWrite', hdr: { readOnlyDepth: true }, uses: [{ image: 'depth', access: 'depthTarget' }] },
+    ], { hdr: 'hdr', depth: 'depth' });
+    expect(fgLayout.ok === false && fgLayout.hazards.some((h) => h.kind === 'layout-mismatch'),
+           'expected layout-mismatch');
+
+    // 4d. Uninitialized read
+    const fgUninit = bro.verify.verifyFrameGraph([
+        { name: 'ReadUndef', uses: [{ image: 'uninitTex', access: 'sampled' }] },
+    ]);
+    expect(fgUninit.ok === false && fgUninit.hazards.some((h) => h.kind === 'uninitialized-read' && h.image === 'uninitTex'),
+           'expected uninitialized-read');
+
+    // 4e. Missing same-layout barrier (fault injection)
+    const fgBarrier = bro.verify.verifyFrameGraph([
+        { name: 'WriteStorage', uses: [{ image: 'img', access: 'storage' }] },
+        { name: 'ReadStorage', uses: [{ image: 'img', access: 'storage' }] },
+    ], { emitSameLayoutBarriers: false });
+    expect(fgBarrier.ok === false && fgBarrier.hazards.some((h) => h.kind === 'missing-same-layout-barrier'),
+           'expected missing-same-layout-barrier');
+
+    // 4f. Async-compute join hazard
+    const fgAsync = bro.verify.verifyFrameGraph([
+        { name: 'ReadsComputeWithoutJoin', consumesComputeOutput: true },
+    ], { asyncComputeActive: true });
+    expect(fgAsync.ok === false && fgAsync.hazards.some((h) => h.kind === 'async-compute-hazard'),
+           'expected async-compute-hazard');
+
+    // 4g. initialLayouts marks a pre-existing image as initialized without externallyInitialized
+    const fgInitLayout = bro.verify.verifyFrameGraph([
+        { name: 'ReadPreInit', uses: [{ image: 'preInit', access: 'sampled' }] },
+    ], { initialLayouts: { preInit: 'shaderReadOnly' } });
+    expect(fgInitLayout.ok === true && fgInitLayout.hazards.length === 0 && fgInitLayout.layoutTransitions === 0,
+           'initialLayouts pre-initialized image should pass with 0 transitions');
+
+    console.log('PASS bro.verify formal APIs (formal, verifyLowering, verifyBundle, verifyFrameGraph)');
+}

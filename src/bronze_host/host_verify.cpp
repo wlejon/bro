@@ -418,11 +418,30 @@ Value verifyProofToJs(const VerifyFormalProof& fp) {
         ev::Persistent wa(makeInt64JsArray(fp.witnessArgs));
         b.set("witnessArgs", wa.get());
         ObjectBuilder wo;
+        std::ostringstream sum;
+        sum << "(";
         for (size_t i = 0; i < fp.witnessArgs.size(); ++i) {
             const std::string k = i < fp.paramNames.size() ? fp.paramNames[i] : ("arg" + std::to_string(i));
             wo.set(k.c_str(), ev::fromDouble(static_cast<double>(fp.witnessArgs[i])));
+            if (i > 0) sum << ", ";
+            sum << k << "=" << fp.witnessArgs[i];
         }
+        sum << ")";
         b.set("witnessObject", wo.get());
+        if (fp.status == "COUNTEREXAMPLE" || fp.status == "HAZARD") {
+            ObjectBuilder cex;
+            ev::Persistent cexArgs(makeInt64JsArray(fp.witnessArgs));
+            ObjectBuilder cexBindings;
+            for (size_t i = 0; i < fp.witnessArgs.size(); ++i) {
+                const std::string k = i < fp.paramNames.size() ? fp.paramNames[i] : ("arg" + std::to_string(i));
+                cexBindings.set(k.c_str(), ev::fromDouble(static_cast<double>(fp.witnessArgs[i])));
+            }
+            ev::Persistent sm(ev::fromUtf8(sum.str()));
+            cex.set("args", cexArgs.get());
+            cex.set("bindings", cexBindings.get());
+            cex.set("summary", sm.get());
+            b.set("counterexample", cex.get());
+        }
     }
     {
         ev::Persistent hz(hostArrayOf(fp.hazards.size(), [&](size_t i) -> Value {
@@ -731,8 +750,38 @@ std::string verifyReportToJson(const VerifyReport& rep) {
             .key("smtCertified").boolean(fp.smtCertified)
             .key("certKind").string(fp.certKind)
             .key("proofStepsChecked").integer(static_cast<int64_t>(fp.proofStepsChecked))
-            .key("elapsedMs").number(fp.elapsedMs, 2)
-            .endObject();
+            .key("elapsedMs").number(fp.elapsedMs, 2);
+        if (!fp.paramNames.empty()) {
+            j.key("paramNames").beginArray();
+            for (const auto& pn : fp.paramNames) j.string(pn);
+            j.endArray();
+        }
+        if (!fp.witnessArgs.empty()) {
+            j.key("witnessArgs").beginArray();
+            for (int64_t v : fp.witnessArgs) j.integer(v);
+            j.endArray();
+            if (fp.status == "COUNTEREXAMPLE" || fp.status == "HAZARD") {
+                std::ostringstream sum;
+                sum << "(";
+                j.key("counterexample").beginObject();
+                j.key("args").beginArray();
+                for (int64_t v : fp.witnessArgs) j.integer(v);
+                j.endArray();
+                j.key("bindings").beginObject();
+                for (size_t i = 0; i < fp.witnessArgs.size(); ++i) {
+                    const std::string k =
+                        i < fp.paramNames.size() ? fp.paramNames[i] : ("arg" + std::to_string(i));
+                    j.key(k.c_str()).integer(fp.witnessArgs[i]);
+                    if (i > 0) sum << ", ";
+                    sum << k << "=" << fp.witnessArgs[i];
+                }
+                sum << ")";
+                j.endObject();
+                j.key("summary").string(sum.str());
+                j.endObject();
+            }
+        }
+        j.endObject();
     }
     j.endArray();
     if (!rep.sheetPath.empty()) j.key("sheetPath").string(rep.sheetPath);
@@ -780,6 +829,9 @@ Value makeBroVerifyValue() {
     o.def("app", 1, jsVerifyRun);
     o.def("proveLayout", 1, jsVerifyProveLayout);
     o.def("repairLayout", 1, jsVerifyRepairLayout);
+    o.def("verifyLowering", 2, jsVerifyLowering);
+    o.def("verifyBundle", 2, jsVerifyBundle);
+    o.def("verifyFrameGraph", 2, jsVerifyFrameGraph);
     return o.get();
 }
 

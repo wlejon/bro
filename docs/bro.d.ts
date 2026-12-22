@@ -1130,6 +1130,9 @@ declare namespace bro {
     run: any;
     state: any;
     synthesizeInputs: any;
+    verifyBundle: any;
+    verifyFrameGraph: any;
+    verifyLowering: any;
     [key: string]: any;
   };
   export const vfs: {

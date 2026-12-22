@@ -311,6 +311,16 @@ run_bro() {
     run_step "bro/bro_tilecache_test" "$tc_bin"
     run_step "bro/proveLayout <-> htmlayout differential oracle" \
         "$hl_bin" --no-gpu "$BRO_DIR/tests/test_app" "$BRO_DIR/tests/layout/test_verify_layout_differential.js"
+
+    CURRENT_TMPDIR="$(mktemp -d)"
+    run_step "bro/bro.verify formal APIs (lowering+bundle+fg)" \
+        "$hl_bin" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
+        "$BRO_DIR/tests/verify/test_verify_formal_apis.js" -- "$CURRENT_TMPDIR"
+    run_step "bro/bro.verify sandbox EACCES gate" \
+        "$hl_bin" --no-gpu "$BRO_DIR/tests/test_app" \
+        "$BRO_DIR/tests/verify/test_verify_formal_apis.js" -- "$CURRENT_TMPDIR" --sandbox-check
+    rm -rf "$CURRENT_TMPDIR"
+    CURRENT_TMPDIR=""
 }
 
 run_htmlayout() {

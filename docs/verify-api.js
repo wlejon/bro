@@ -96,11 +96,15 @@
  * @property {string} name
  * @property {boolean} proven
  * @property {boolean} safe
+ * @property {boolean} smtCertified                true when backed by an independently verified SMT/LRAT certificate
+ * @property {string} [certKind]                   certificate kind (e.g. 'lrat', 'constant_false', 'simplex_farkas', 'unverified')
+ * @property {number} proofStepsChecked            LRAT/proof steps independently verified (0 when constant-folded)
  * @property {'PROVEN'|'COUNTEREXAMPLE'|'HAZARD'|'UNVERIFIED'|'ERROR'} status
  * @property {string} [error]
  * @property {string[]} paramNames
  * @property {number[]} [witnessArgs]
  * @property {Object<string, number>} [witnessObject]
+ * @property {{args: number[], bindings: Object<string, number>, summary: string}} [counterexample]  structured counterexample when status is 'COUNTEREXAMPLE' or 'HAZARD'
  * @property {Array<{kind: string, message: string, witnessArgs: number[]}>} hazards
  * @property {number[][]} synthesizedInputs
  * @property {boolean} injectedIntoUi              true if counterexample was typed into live UI controls
@@ -382,3 +386,45 @@ bro.verify.proveLayout = function(container, opts) {};
  * @returns {{ok: boolean, proven: boolean, status: 'PROVEN'|'COUNTEREXAMPLE'|'UNSUPPORTED', mode: 'heuristic'|'cegis', iterations: number, initialViolations: number, remainingViolations: number, counterexamplesSeen: number, edits: Array<{selector: string, property: string, before: string, after: string}>, report: Object}}
  */
 bro.verify.repairLayout = function(container, opts) {};
+
+/**
+ * Certify JS -> Bronze IL optimization (`bronze_il_pass`) and Bronze IL -> Brass
+ * MIR lowering (`bronze_il_to_brass_mir`) equivalence with independently
+ * verified LRAT certificates and zero-SAT certificate rechecks.
+ *
+ * Optionally exports an atomic `brass-proof-bundle-v1` directory (`emitBundleDir`)
+ * checkable by `bro.verify.verifyBundle()` and the standalone C11 TCB
+ * `brass-lrat-check --bundle`. Writing a bundle requires the `files` permission.
+ *
+ * @param {Function|string} sourceOrFn
+ * @param {{fn?: string, mirOpts?: boolean, rawNoRewrite?: boolean, domainMin?: number, domainMax?: number, emitBundleDir?: string, requireLrat?: boolean}} [opts]
+ * @returns {{ok: boolean, mirOpts: boolean, rawNoRewrite: boolean, functionsChecked: number, functionsCertified: number, totalProofSteps: number, elapsedMs: number, error?: string, bundleDir?: string, bundleEntries?: number, bundleError?: string, functions: Array<{name: string, ok: boolean, ilPassStatus: string, ilPassCert: string, ilPassRechecked: boolean, ilPassSteps: number, ilMirStatus: string, ilMirCert: string, ilMirRechecked: boolean, ilMirSteps: number, diagnostic?: string, counterexample?: {stage: string, summary: string, args?: number[], bindings?: Object<string, number>}}>}}
+ */
+bro.verify.verifyLowering = function(sourceOrFn, opts) {};
+
+/**
+ * Independently verify a `brass-proof-bundle-v1` proof bundle directory with
+ * ZERO SAT search: enforces strict manifest JSON schema, flat filename
+ * allowlist (rejecting path traversal and reserved DOS device names), single-read
+ * FIPS 180-4 SHA-256 verification of every DIMACS `.cnf`, strict DIMACS/LRAT
+ * parsing, linear-time `verify_lrat_proof` hint verification, and optional
+ * `requireLrat` rejection of `ConstantFalse` entries. Requires `files` read permission.
+ *
+ * @param {string} bundleDir
+ * @param {{requireLrat?: boolean}} [opts]
+ * @returns {{ok: boolean, format: 'brass-proof-bundle-v1', bundleDir: string, requireLrat: boolean, entriesVerified: number, lratEntries: number, constantFalseEntries: number, totalProofSteps: number, totalProofHints: number, elapsedMs: number, error?: string, entries: Array<{stage: string, function: string, vc: string, certKind: string, ok: boolean, proofSteps: number, proofHints: number, vcSmt2Sha256: string, cnfSha256: string, error?: string}>}}
+ */
+bro.verify.verifyBundle = function(bundleDir, opts) {};
+
+/**
+ * Formally verify a Vulkan 3D `SceneFrameGraph` pass schedule without requiring
+ * a physical GPU, proving absence of intra-pass image conflicts, HdrScope
+ * writable-attachment feedback loops, layout mismatches, uninitialized reads,
+ * missing same-layout RAW/WAW barriers, barriers inside dynamic rendering, and
+ * async-compute timeline join hazards.
+ *
+ * @param {Array<{name?: string, uses?: Array<{image: string, access: 'sampled'|'colorTarget'|'depthTarget'|'transferSrc'|'transferDst'|'storage'}>, hdr?: boolean|{gbuffer?: boolean, readOnlyDepth?: boolean}, readsCompute?: boolean, consumesComputeOutput?: boolean}>} passes
+ * @param {{msaa?: boolean, asyncComputeActive?: boolean, emitSameLayoutBarriers?: boolean, hdr?: string, hdrMsaa?: string, depth?: string, depthMsaa?: string, gbuffer?: string[], gbufferMsaa?: string[], externallyInitialized?: string[], initialLayouts?: Object<string, 'undefined'|'shaderReadOnly'|'colorAttachment'|'depthAttachment'|'depthReadOnly'|'transferSrc'|'transferDst'|'general'>}} [opts]
+ * @returns {{ok: boolean, passesVerified: number, layoutTransitions: number, sameLayoutBarriers: number, scopeOpens: number, scopeCloses: number, elapsedMs: number, hazards: Array<{kind: 'intra-pass-conflict'|'hdr-scope-feedback'|'layout-mismatch'|'uninitialized-read'|'missing-same-layout-barrier'|'barrier-inside-render-pass'|'async-compute-hazard', passIndex: number, passName: string, image?: string, detail: string}>}}
+ */
+bro.verify.verifyFrameGraph = function(passes, opts) {};

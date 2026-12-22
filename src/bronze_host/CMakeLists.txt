@@ -190,7 +190,10 @@ set(BRO_BRONZE_HOST_SOURCES
     host_verify.cpp
     host_verify_audit.cpp
     host_verify_audio_audit.cpp
+    host_verify_bundle.cpp
     host_verify_formal.cpp
+    host_verify_formal_ext.cpp
+    host_verify_framegraph.cpp
     host_verify_layout.cpp
     host_verify_layout_cegis.cpp
     host_verify_layout_tree.cpp
