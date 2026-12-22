@@ -193,12 +193,17 @@ bool SceneRayWorld::ensureScratch(SceneGpu& gpu, VkDeviceSize minBytes) {
     return gpu.allocator.createBuffer(alloc, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, scratchBuf_);
 }
 
+uint32_t SceneRayWorld::maxTriCapacity(SceneGpu& gpu) {
+    const uint64_t holds = gpu.device.context().deviceProperties().limits.maxStorageBufferRange / kRtTriBytes;
+    return static_cast<uint32_t>(std::min<uint64_t>(kMaxTriCapacity, holds));
+}
+
 bool SceneRayWorld::ensureTriBuffer(SceneGpu& gpu, VkCommandBuffer cmd, uint32_t neededTris) {
     if (triBuf_.isValid() && neededTris <= triCapacity_) return true;
     uint32_t nextCap = std::max(triCapacity_ ? triCapacity_ * 2u : kInitialTriCapacity, neededTris);
-    if (nextCap > kMaxTriCapacity) {
-        if (neededTris > kMaxTriCapacity) return false;
-        nextCap = kMaxTriCapacity;
+    if (const uint32_t most = maxTriCapacity(gpu); nextCap > most) {
+        if (neededTris > most) return false;
+        nextCap = most;
     }
     SceneVkBuffer nextBuf;
     const VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
@@ -237,8 +242,16 @@ uint32_t SceneRayWorld::allocTriRange(SceneGpu& gpu, VkCommandBuffer cmd, uint32
         if (left) free.emplace(off + triCount, left);
         return off;
     }
-    if (triCursor_ + triCount > kMaxTriCapacity) return UINT32_MAX;
-    if (!ensureTriBuffer(gpu, cmd, triCursor_ + triCount)) return UINT32_MAX;
+    if (!ensureTriBuffer(gpu, cmd, triCursor_ + triCount)) {
+        // (Silent, it was a skin of 430,000 triangles over a fine reef that
+        // threw no shadow, and nothing said why.)
+        if (!saidFull_)
+            LOG_WARN("SceneRayWorld: no room for a mesh of %u triangles (%u held, at most %u): it is left out of "
+                     "what rays meet, and casts no ray-traced shadow",
+                     triCount, triCursor_, maxTriCapacity(gpu));
+        saidFull_ = true;
+        return UINT32_MAX;
+    }
     const uint32_t off = triCursor_;
     triCursor_ += triCount;
     return off;

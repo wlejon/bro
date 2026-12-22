@@ -90,7 +90,8 @@ public:
     // Unified RtTri SSBO arena capacity (grown lazily; rt_common.bk's RtTri).
     static constexpr uint32_t kRtTriBytes = 48u;
     static constexpr uint32_t kInitialTriCapacity = 1048576u;
-    static constexpr uint32_t kMaxTriCapacity = 2097152u;
+    static constexpr uint32_t kMaxTriCapacity = 8388608u;   // (and no more than one storage buffer may hold: maxTriCapacity)
+    static uint32_t maxTriCapacity(SceneGpu& gpu);
 
     // Per-frame TLAS instance cap (keeps build < 0.25 ms on huge instanced foliage worlds).
     static constexpr uint32_t kMaxTlasInstances = 16384u;
@@ -355,6 +356,7 @@ private:
     SceneVkBuffer triBuf_;
     uint32_t triCapacity_ = 0;
     uint32_t triCursor_ = 0;   // the arena's high-water mark
+    bool saidFull_ = false;    // (told once: a mesh found no room in it)
     // The arena's freed ranges (offset → count), coalesced. Shared, so a
     // release still deferred when the arena is torn down lands in a list
     // nothing reads any more.

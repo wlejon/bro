@@ -117,8 +117,10 @@ along the motion.
  * @property {number} [shadowDrawn]   shadow casters drawn this frame (per caster × page view)
  * @property {number} [shadowCulled]  shadow casters culled
  * @property {number} [rtTriArena]  the ray world's triangle arena, its high-water mark (triangles;
- *   2,097,152 at most): a mesh's range is given back once the frames that read it retire, and
- *   reused, so it follows the most the ray world has held at once, not all it ever held
+ *   8,388,608 at most, fewer where one storage buffer holds less): a mesh's range is given back
+ *   once the frames that read it retire, and reused, so it follows the most the ray world has held
+ *   at once, not all it ever held. A mesh that finds no room is left out of what rays meet and casts
+ *   no ray-traced shadow; the log says so once
  * @property {number} [rtTriLive]   of those, the triangles the live BLASes hold
  * @property {number} [shadowPagesNeeded]    shadow pages the newest marking of the depth buffer named
  * @property {number} [shadowPagesResident]  of those, the pages drawn and sampled this frame
