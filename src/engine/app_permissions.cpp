@@ -384,6 +384,7 @@ void AppPermissions::configure(const PermissionsSetup& setup) {
     if (!readOk) stamp = StoreStamp{};  // read again at the first poll
     clearDirCache();
     std::lock_guard<std::mutex> lock(mu_);
+    lockedDenied_ = false;
     mainThread_ = std::this_thread::get_id();
     appDir_ = setup.appDir;
     appId_ = setup.appId;
@@ -472,7 +473,32 @@ void AppPermissions::configure(const PermissionsSetup& setup) {
     LOG_INFO("permissions: %s is %s", appName_.c_str(), identity_.c_str());
 }
 
+void AppPermissions::configureDenied(std::string appName) {
+    std::lock_guard<std::mutex> lock(mu_);
+    mainThread_ = std::this_thread::get_id();
+    configured_ = true;
+    lockedDenied_ = true;
+    devMode_ = false;
+    appName_ = appName.empty() ? std::string("(stopped)") : std::move(appName);
+    appId_.clear();
+    appDir_.clear();
+    identity_.clear();
+    installHash_.clear();
+    declared_.clear();
+    hostGrants_.clear();
+    decisions_.clear();
+    everGranted_.clear();
+    writeRoots_.clear();
+    readRoots_.clear();
+    picked_.clear();
+    protected_.clear();
+    derived_.clear();
+    lastUsed_.clear();
+    asker_ = nullptr;
+}
+
 AppPermissions::Judgement AppPermissions::judge(std::string_view cap) const {
+    if (lockedDenied_) return {GrantState::Denied, "the app was stopped"};
     const Capability* c = findCapability(cap);
     if (!c) return {GrantState::Denied, "there is no such capability"};
     if (contains(hostGrants_, cap)) return {GrantState::Granted, {}};
@@ -636,7 +662,7 @@ void AppPermissions::decide(std::string_view cap, bool allow) {
     {
         std::lock_guard<std::mutex> lock(mu_);
         const Capability* c = findCapability(cap);
-        if (!configured_ || !c || c->kind == CapabilityKind::Shell || !contains(declared_, cap)) return;
+        if (!configured_ || lockedDenied_ || !c || c->kind == CapabilityKind::Shell || !contains(declared_, cap)) return;
         const bool wasGranted = judge(cap).state == GrantState::Granted;
         decisions_[std::string(cap)] = d;
         if (!allow && wasGranted && !contains(everGranted_, cap)) {
@@ -671,6 +697,7 @@ std::string AppPermissions::checkFs(const std::string& path, bool write, bool ma
     }
     {
         std::lock_guard<std::mutex> lock(mu_);
+        if (lockedDenied_) return refusal("files", path, "the app was stopped");
         if (!configured_) return {};
     }
     // Resolved outside the lock: no filesystem call is made holding it.
@@ -740,7 +767,7 @@ std::string AppPermissions::checkFs(const std::string& path, bool write, bool ma
 
 bool AppPermissions::ownsConfChange(std::string_view subject) const {
     std::lock_guard<std::mutex> lock(mu_);
-    if (appId_.empty()) return false;
+    if (lockedDenied_ || appId_.empty()) return false;
     for (std::string_view verb : {std::string_view("set "), std::string_view("reset ")}) {
         if (subject.substr(0, verb.size()) != verb) continue;
         const std::string_view rest = subject.substr(verb.size());
@@ -751,6 +778,14 @@ bool AppPermissions::ownsConfChange(std::string_view subject) const {
 }
 
 std::string AppPermissions::checkEnvRead(const std::string& name, bool mayAsk) {
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (lockedDenied_) {
+            return refusal("env",
+                           name.empty() ? std::string("list the environment variables") : "read $" + name,
+                           "the app was stopped");
+        }
+    }
     if (!name.empty() && envAlwaysVisible(name)) return {};
     return use("env", name.empty() ? std::string("list the environment variables") : "read $" + name, mayAsk);
 }
@@ -767,7 +802,7 @@ void AppPermissions::grantPicked(const std::vector<std::string>& paths) {
     std::string identity, appId, appDir, installHash;
     {
         std::lock_guard<std::mutex> lock(mu_);
-        if (!configured_) return;
+        if (!configured_ || lockedDenied_) return;
         identity = identity_;
         appId = appId_;
         appDir = appDir_;
@@ -800,16 +835,20 @@ void AppPermissions::grantDerivedRead(const std::string& path) {
     if (path.empty()) return;
     const std::string p = checkedPath(path);  // as checkFs compares it
     std::lock_guard<std::mutex> lock(mu_);
-    if (configured_) derived_.insert(p);
+    if (configured_ && !lockedDenied_) derived_.insert(p);
 }
 
 bool AppPermissions::storeChanged() {
     const StoreStamp now = stampStore();
     std::lock_guard<std::mutex> lock(mu_);
-    return configured_ && (now.mtime != store_.mtime || now.size != store_.size);
+    return configured_ && !lockedDenied_ && (now.mtime != store_.mtime || now.size != store_.size);
 }
 
 bool AppPermissions::reload() {
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (lockedDenied_) return false;
+    }
     // Stamped before it is read (see configure); a store caught mid-replace
     // is read again at the next poll, the copy in hand kept meanwhile.
     const StoreStamp stamp = stampStore();

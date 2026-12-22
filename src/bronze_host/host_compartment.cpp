@@ -61,13 +61,25 @@ HostCompartmentState& compState() {
 
 Compartment& appSlot() { return compState().app; }
 
+// Permanently locked-down permissions for stopped/dying compartments so a dead
+// document or unwinding child compartment can NEVER inherit or exercise host
+// processPermissions() or stale prior grants.
+engine::AppPermissions& deniedPermissions() {
+    static engine::AppPermissions* denied = [] {
+        auto* p = new engine::AppPermissions();
+        p->configureDenied("(stopped)");
+        return p;
+    }();
+    return *denied;
+}
+
 Compartment& deadSlot() {
     static Compartment* dead = [] {
         auto* c = new Compartment();
         c->id = UINT64_MAX;
         c->kind = CompartmentKind::Frame;
         c->name = "(stopped)";
-        c->permissions = &engine::processPermissions();
+        c->permissions = &deniedPermissions();
         c->dying = true;
         return c;
     }();
@@ -117,10 +129,14 @@ bool compartmentInUse(const Compartment* c) {
 
 // The permissions resolver (engine/app_permissions.h): the current
 // compartment's grants on the page thread, the Worker's own on its thread.
+// A dying/stopped compartment is locked to deniedPermissions() even while
+// deferred in `dead` awaiting stack unwind.
 engine::AppPermissions* resolvePermissions() {
     if (!onMainThread()) return nullptr;
     Compartment* c = currentCompartment();
-    return c ? c->permissions : nullptr;
+    if (!c) return nullptr;
+    if (c->dying) return &deniedPermissions();
+    return c->permissions;
 }
 
 void finishDestroy(std::unique_ptr<Compartment> owned) {
@@ -392,6 +408,7 @@ void reapDeadCompartments() {
 }
 
 CompartmentScope::CompartmentScope(Compartment* c) {
+    if (!onMainThread()) return;
     if (!c) c = &appSlot();
     if (c->dying || !c->realm) return;
     ok_ = true;

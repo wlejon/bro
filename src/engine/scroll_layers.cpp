@@ -154,11 +154,16 @@ void ScrollLayerSet::setHasNestedScroller(uint32_t elementId) {
 }
 
 bool ScrollLayerSet::scrollTo(dom::Element* scroller, float scrollX, float scrollY, float scale, bool* rasterDue) {
-    if (!scroller) return false;
+    if (!scroller || !std::isfinite(scrollX) || !std::isfinite(scrollY) ||
+        !std::isfinite(scale) || !(scale > 0.0f)) {
+        return false;
+    }
     auto it = layers_.find(scroller->nodeId());
     if (it == layers_.end()) return false;
     Layer& l = *it->second;
     if (l.nestedScroller || l.epoch == 0 || scroller->paintStamp() >= l.epoch) return false;
+    if (l.partsThisPass == 0 || l.parts.empty()) return false;
+    if (scale != l.recordSnapScale) return false;
     for (size_t i = 0; i < l.partsThisPass && i < l.parts.size(); ++i)
         if (!l.parts[i]->reusable) return false;
     const float vx = scrollX + l.viewOffX, vy = scrollY + l.viewOffY;

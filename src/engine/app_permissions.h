@@ -62,6 +62,10 @@ class AppPermissions {
 public:
     /// Settle the app's grants (on the main thread, before any script runs).
     void configure(const PermissionsSetup& setup);
+    /// Lock this instance to permanent fail-closed denial without touching
+    /// disk (used for stopped/dying compartments so they can never write /tmp,
+    /// read outside $HOME, read env vars, or claim conf ownership).
+    void configureDenied(std::string appName = "(stopped)");
 
     GrantState state(std::string_view cap) const;
     bool granted(std::string_view cap) const { return state(cap) == GrantState::Granted; }
@@ -172,6 +176,7 @@ private:
     mutable std::mutex mu_;
     Asker asker_;
     bool configured_ = false;
+    bool lockedDenied_ = false;
     std::thread::id mainThread_;
     std::string identity_, appId_, appName_, appDir_;
     std::string installHash_;   // what grants of an install attach to (install_record.h)

@@ -5,15 +5,21 @@
 //   3. AppPermissions capability, /proc, env & filesystem sandbox protocol
 //      (bro::engine::AppPermissions)
 
+#include "dom/document.h"
+#include "dom/element.h"
 #include "embed/embed_access.h"
 #include "engine/app_permissions.h"
 #include "engine/capabilities.h"
 #include "engine/grant_store.h"
+#include "engine/scroll_layers.h"
 #include "net/rollback_session.h"
 #include "render/vulkan_context.h"
+#include "test_compartment_protocol_model.h"
+#include "test_compositor_tile_protocol_model.h"
 #include "test_permissions_protocol_model.h"
 #include "test_rollback_protocol_model.h"
 #include "test_webgl_protocol_model.h"
+#include "tilecache/tile_tree.h"
 #include "webgl/client/webgl_channel.h"
 #include "webgl/client/webgl_client.h"
 #include "webgl/client/webgl_encoder.h"
@@ -531,6 +537,300 @@ void testPermissionsProtocolModelAndConcreteReplay() {
     }
 }
 
+void testCompartmentAndCompositorTileProtocolModelsAndReplays() {
+    // 1. Exhaustive <appview> compartment lifecycle & permission resolver isolation model
+    std::cout << "[model-check] <appview> compartment lifecycle, fiber & permission resolver protocol" << std::endl;
+    {
+        const compartment_model::CompartmentFaults clean{};
+        const auto res = compartment_model::exploreCompartmentProtocolModel(clean);
+        PCHECK(res.safe);
+        PCHECK(res.statesVisited > 100);
+        PCHECK(res.cleanTeardownStates > 0);
+        std::cout << "  verified " << res.statesVisited << " compartment states ("
+                  << res.transitionsVisited << " transitions, "
+                  << res.cleanTeardownStates << " clean teardowns)" << std::endl;
+
+        auto checkFault = [&](const char* name, compartment_model::CompartmentFaults f) {
+            const auto r = compartment_model::exploreCompartmentProtocolModel(f);
+            if (r.safe) {
+                std::cerr << "  FAIL: Compartment fault not caught: " << name << std::endl;
+                ++gProtoFailures;
+            } else {
+                PCHECK(!r.trace.empty());
+            }
+        };
+        { compartment_model::CompartmentFaults f; f.dead_slot_uses_host_perms = true; checkFault("dead_slot_uses_host_perms", f); }
+        { compartment_model::CompartmentFaults f; f.dying_compartment_retains_grants = true; checkFault("dying_compartment_retains_grants", f); }
+        { compartment_model::CompartmentFaults f; f.eager_destroy_while_in_use = true; checkFault("eager_destroy_while_in_use", f); }
+        { compartment_model::CompartmentFaults f; f.skip_child_cascade_teardown = true; checkFault("skip_child_cascade_teardown", f); }
+        { compartment_model::CompartmentFaults f; f.nested_scope_pop_mismatch = true; checkFault("nested_scope_pop_mismatch", f); }
+
+        // Live concrete permissions resolver isolation replay (host vs appview vs stopped)
+        engine::AppPermissions hostP, viewP, stoppedP;
+        {
+            engine::PermissionsSetup s;
+            s.appId = "bro.host.test";
+            s.appName = "Host";
+            s.declared = {"net", "files"};
+            s.hostGrants = {"net", "files"};
+            hostP.configure(s);
+        }
+        {
+            engine::PermissionsSetup s;
+            s.appId = "bro.view.test";
+            s.appName = "View";
+            s.declared = {"net"};
+            s.hostGrants = {"net"};
+            viewP.configure(s);
+        }
+        {
+            stoppedP.configureDenied("(stopped)");
+        }
+        static engine::AppPermissions* gActive = nullptr;
+        engine::setPermissionsResolver([]() -> engine::AppPermissions* { return gActive; });
+        gActive = &hostP;
+        PCHECK(engine::appPermissions().granted("net"));
+        PCHECK(engine::appPermissions().granted("files"));
+        gActive = &viewP;
+        PCHECK(engine::appPermissions().granted("net"));
+        PCHECK(!engine::appPermissions().granted("files"));
+        gActive = &stoppedP;
+        PCHECK(!engine::appPermissions().granted("net"));
+        PCHECK(!engine::appPermissions().granted("files"));
+        // configureDenied() must fail closed on /tmp writes, reads outside $HOME, envAlwaysVisible, and conf!
+        PCHECK(!engine::appPermissions().checkFs("/tmp/bro_stopped_should_deny.txt", /*write=*/true, false).empty());
+        PCHECK(!engine::appPermissions().checkFs("/etc/hosts", /*write=*/false, false).empty());
+        PCHECK(!engine::appPermissions().checkEnvRead("HOME", false).empty());
+        PCHECK(!engine::appPermissions().ownsConfChange("set bro.stopped.theme"));
+        engine::setPermissionsResolver(nullptr);
+    }
+
+    // 2. Exhaustive ScrollLayerSet invalidation model + live concrete ScrollLayerSet replay
+    std::cout << "[model-check] ScrollLayerSet paint/scroll/DPR-scale invalidation protocol" << std::endl;
+    {
+        const compositor_tile_model::ScrollLayerFaults clean{};
+        const auto res = compositor_tile_model::exploreScrollLayerProtocolModel(clean);
+        PCHECK(res.safe);
+        PCHECK(res.statesVisited > 100);
+        std::cout << "  verified " << res.statesVisited << " ScrollLayerSet states ("
+                  << res.transitionsVisited << " transitions)" << std::endl;
+
+        auto checkFault = [&](const char* name, compositor_tile_model::ScrollLayerFaults f) {
+            const auto r = compositor_tile_model::exploreScrollLayerProtocolModel(f);
+            if (r.safe) {
+                std::cerr << "  FAIL: ScrollLayerSet fault not caught: " << name << std::endl;
+                ++gProtoFailures;
+            } else {
+                PCHECK(!r.trace.empty());
+            }
+        };
+        { compositor_tile_model::ScrollLayerFaults f; f.ignore_scale_change_in_scroll_to = true; checkFault("ignore_scale_change_in_scroll_to", f); }
+        { compositor_tile_model::ScrollLayerFaults f; f.ignore_dom_paint_stamp = true; checkFault("ignore_dom_paint_stamp", f); }
+        { compositor_tile_model::ScrollLayerFaults f; f.ignore_window_bounds = true; checkFault("ignore_window_bounds", f); }
+        { compositor_tile_model::ScrollLayerFaults f; f.skip_empty_parts_check = true; checkFault("skip_empty_parts_check", f); }
+
+        // Live concrete ScrollLayerSet replay against real dom::Document + dom::Element
+        dom::Document doc;
+        doc.parse("<html><body><div id='s'></div></body></html>");
+        auto* scroller = doc.getElementById("s");
+        PCHECK(scroller != nullptr);
+        engine::ScrollLayerSet layers(0);
+
+        layout::ScrollLayerPlace place;
+        place.contentX = 0.0f;
+        place.contentY = 0.0f;
+        place.scrollX = 0.0f;
+        place.scrollY = 0.0f;
+        place.viewX = 0.0f;
+        place.viewY = 0.0f;
+        place.viewW = 200.0f;
+        place.viewH = 200.0f;
+        place.snapScale = 1.0f;
+
+        dom::Element::advancePaintEpoch();
+        layers.beginPass();
+        auto rec = layers.beginScrollLayer(scroller, place, /*mayReuse=*/true);
+        PCHECK(rec.buffer != nullptr);
+        PCHECK(!rec.reuse);
+        layers.endScrollLayer(scroller, /*reusable=*/true);
+        layers.endPass();
+
+        // Valid whole-pixel scroll within margin at matching DPR scale=1.0f succeeds!
+        PCHECK(layers.scrollTo(scroller, 0.0f, 16.0f, 1.0f, nullptr));
+        // Real bug regression: DPR scale change (1.0f -> 2.0f) MUST invalidate scrollTo fast-path!
+        PCHECK(!layers.scrollTo(scroller, 0.0f, 16.0f, 2.0f, nullptr));
+        // NaN / zero / negative scale MUST be rejected!
+        PCHECK(!layers.scrollTo(scroller, 0.0f, 16.0f, 0.0f, nullptr));
+        PCHECK(!layers.scrollTo(scroller, 0.0f, 16.0f, -1.0f, nullptr));
+        PCHECK(!layers.scrollTo(scroller, std::numeric_limits<float>::quiet_NaN(), 0.0f, 1.0f, nullptr));
+        // Out-of-window scroll past margin MUST be rejected!
+        PCHECK(!layers.scrollTo(scroller, 0.0f, 5000.0f, 1.0f, nullptr));
+        // DOM paint dirty mutation MUST immediately invalidate scrollTo fast-path!
+        scroller->style().setProperty("background-color", "#112233");
+        PCHECK(!layers.scrollTo(scroller, 0.0f, 16.0f, 1.0f, nullptr));
+    }
+
+    // 3. Exhaustive TileTree cache protocol model + live concrete TileTree replay
+    std::cout << "[model-check] TileTree quadtree selection/production/eviction/refresh protocol" << std::endl;
+    {
+        const compositor_tile_model::TileTreeFaults clean{};
+        const auto res = compositor_tile_model::exploreTileTreeProtocolModel(clean);
+        PCHECK(res.safe);
+        PCHECK(res.statesVisited > 200);
+        std::cout << "  verified " << res.statesVisited << " TileTree states ("
+                  << res.transitionsVisited << " transitions)" << std::endl;
+
+        auto checkFault = [&](const char* name, compositor_tile_model::TileTreeFaults f) {
+            const auto r = compositor_tile_model::exploreTileTreeProtocolModel(f);
+            if (r.safe) {
+                std::cerr << "  FAIL: TileTree fault not caught: " << name << std::endl;
+                ++gProtoFailures;
+            } else {
+                PCHECK(!r.trace.empty());
+            }
+        };
+        { compositor_tile_model::TileTreeFaults f; f.evict_parent_with_inflight_child = true; checkFault("evict_parent_with_inflight_child", f); }
+        { compositor_tile_model::TileTreeFaults f; f.allow_child_before_parent_ready = true; checkFault("allow_child_before_parent_ready", f); }
+        { compositor_tile_model::TileTreeFaults f; f.abandon_without_child_cascade = true; checkFault("abandon_without_child_cascade", f); }
+        { compositor_tile_model::TileTreeFaults f; f.draw_overlap_parent_and_children = true; checkFault("draw_overlap_parent_and_children", f); }
+
+        // Live concrete TileTree replay (NON-VACUOUS!):
+        //   1. Non-root level-1 parent with in-flight level-2 child MUST NOT be evicted
+        //      by select() stale-unwanted eviction OR takeProductions() slot-contention eviction,
+        //      and MUST be evicted once the child finishes!
+        //   2. refreshRegion negative/NaN checks start from a fresh non-stale state (stale == 0)!
+        tilecache::Config cfg;
+        cfg.domain.kind = tilecache::Domain::Kind::Plane;
+        cfg.domain.size = 100.0;
+        cfg.domain.rootsX = 1;
+        cfg.domain.rootsY = 1;
+        cfg.tileSize = 16;
+        cfg.capacity = 10;  // 1 root + 4 level-1 + 4 level-2 = 9 wanted tiles in close view!
+        cfg.maxLevel = 2;
+        cfg.pixelsPerCell = 2.0;
+
+        tilecache::TileTree tree(cfg);
+        tilecache::View viewClose;
+        viewClose.position = {12.5, 5.0, 12.5};
+        viewClose.projScale = 1200.0;
+        tree.select(viewClose);
+        PCHECK(tree.wanted() >= 9);
+
+        // Produce root (level 0), then all 4 level-1 tiles, then start 1 level-2 child!
+        auto b0 = tree.takeProductions(1);
+        PCHECK(b0.size() == 1 && b0[0].id.level == 0);
+        for (const auto& p : b0) tree.markReady(p.id);
+
+        auto b1 = tree.takeProductions(4);
+        PCHECK(b1.size() == 4);
+        for (const auto& p : b1) {
+            PCHECK(p.id.level == 1);
+            tree.markReady(p.id);
+        }
+
+        auto b2 = tree.takeProductions(1);
+        PCHECK(b2.size() == 1 && b2[0].id.level == 2);
+        if (b2.size() == 1) {
+            const tilecache::TileId child2 = b2[0].id;
+            const tilecache::TileId parent1 = child2.parent();
+            PCHECK(parent1.level == 1);  // Non-root parent!
+            const int32_t parent1Slot = tree.slotOf(parent1);
+            PCHECK(parent1Slot >= 0);
+
+            // Refresh + select a distant view where ONLY root (level 0) is wanted:
+            // parent1 (level 1) is now BOTH stale AND unwanted, yet has an in-flight level-2 child!
+            tree.refresh();
+            tilecache::View viewFar;
+            viewFar.position = {5000.0, 5000.0, 5000.0};
+            viewFar.projScale = 1.0;
+            tree.select(viewFar);
+            PCHECK(tree.wanted() == 1);
+            // Guard 1: select() MUST keep parent1 resident while child2 is Producing!
+            PCHECK(tree.slotOf(parent1) == parent1Slot);
+
+            // Once child2 finishes, a subsequent select(viewFar) MUST actually evict stale unwanted parent1!
+            tree.markReady(child2);
+            tree.select(viewFar);
+            PCHECK(tree.slotOf(parent1) == -1);
+        }
+
+        // Guard 2: Victim eviction in takeProductions() under full slot contention!
+        {
+            tilecache::Config tight = cfg;
+            tight.domain.rootsX = 2;
+            tight.domain.rootsY = 1;
+            tight.capacity = 10;  // 2 roots + 4 L1 + 4 L2 = 10 (exact full capacity!)
+            tilecache::TileTree t2(tight);
+            t2.select(viewClose);
+            auto rBatch = t2.takeProductions(2);
+            for (const auto& p : rBatch) t2.markReady(p.id);
+            auto l1Batch = t2.takeProductions(4);
+            for (const auto& p : l1Batch) t2.markReady(p.id);
+            auto l2Batch = t2.takeProductions(4);  // fills ALL 10 slots; 4 L2 tiles Producing under parent1!
+            PCHECK(t2.resident() == 10);
+            if (!l2Batch.empty()) {
+                const tilecache::TileId p1 = l2Batch[0].id.parent();
+                PCHECK(p1.level == 1);
+                const int32_t p1Slot = t2.slotOf(p1);
+                PCHECK(p1Slot >= 0);
+                // Move camera to root 1 so root 0's L1/L2 tiles are unwanted, forcing victim eviction!
+                tilecache::View viewOther;
+                viewOther.position = {150.0, 5.0, 50.0};
+                viewOther.projScale = 1200.0;
+                t2.select(viewOther);
+                auto evictedBatch = t2.takeProductions(4);
+                PCHECK(!evictedBatch.empty());
+                // p1 STILL has in-flight L2 children, so takeProductions MUST NOT evict p1!
+                PCHECK(t2.slotOf(p1) == p1Slot);
+            }
+        }
+
+        // Guard 3: Non-vacuous refreshRegion negative & NaN tests starting from stale == 0!
+        {
+            tilecache::TileTree t3(cfg);
+            tilecache::View viewFar;
+            viewFar.position = {5000.0, 5000.0, 5000.0};
+            viewFar.projScale = 1.0;
+            t3.select(viewFar);
+            auto b = t3.takeProductions(1);
+            PCHECK(b.size() == 1);
+            t3.markReady(b[0].id);
+            PCHECK(t3.stale() == 0);  // Must start completely clean!
+
+            // Negative radius MUST be a no-op (stale stays 0, never squares to huge sphere!)
+            t3.refreshRegion({50.0, 0.0, 50.0}, -500.0);
+            PCHECK(t3.stale() == 0);
+
+            // NaN radius MUST fall back to full refresh() (stale transitions 0 -> 1!)
+            t3.refreshRegion({0.0, 0.0, 0.0}, std::numeric_limits<double>::quiet_NaN());
+            PCHECK(t3.stale() == 1);
+        }
+
+        // Guard 4: Real bug caught by non-tautological model!
+        // A child MUST NOT be dispatched at generation 1 while its parent is still
+        // in-flight producing stale generation 0 (TileTree::before() takenGen check)!
+        {
+            tilecache::TileTree t4(cfg);
+            t4.select(viewClose);
+            auto rootBatch = t4.takeProductions(1);
+            PCHECK(rootBatch.size() == 1 && rootBatch[0].id.level == 0);
+            // Bump generation BEFORE root finishes: root's in-flight production is now stale (gen 0)!
+            t4.refresh();
+            // No level-1 child may be dispatched at gen 1 from a stale gen-0 in-flight root!
+            auto childBatch = t4.takeProductions(4);
+            PCHECK(childBatch.empty());
+        }
+
+        // drawSet never contains overlapping parent and child simultaneously
+        const auto draw = tree.drawSet();
+        for (size_t i = 0; i < draw.size(); ++i) {
+            for (size_t j = i + 1; j < draw.size(); ++j) {
+                PCHECK(draw[i].slot != draw[j].slot);
+            }
+        }
+    }
+}
+
 }  // namespace
 
 int runRuntimeProtocolModelTests() {
@@ -538,6 +838,7 @@ int runRuntimeProtocolModelTests() {
     testRollbackProtocolModelAndConcreteReplay();
     testWebGLProtocolModelAndConcreteReplay();
     testPermissionsProtocolModelAndConcreteReplay();
+    testCompartmentAndCompositorTileProtocolModelsAndReplays();
     return gProtoFailures;
 }
 

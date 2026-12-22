@@ -397,14 +397,21 @@ uint32_t TileTree::select(const View& view) {
         count += 4;
         for (uint32_t k = 0; k < 4; ++k) offer(ensureChild(i, k));
     }
-    // Out of date and unwanted: evicted. One being produced again keeps its
-    // slot until it lands, and goes on a later select if still unwanted.
+    // Out of date and unwanted: evicted, unless a direct child is still
+    // in-flight producing from this parent's slot. One being produced again
+    // keeps its slot until it lands, and goes on a later select if still unwanted.
+    auto hasInFlightChild = [&](const Node& p) {
+        for (const int32_t c : p.child) {
+            if (c >= 0 && (nodes_[c].state == State::Producing || nodes_[c].again)) return true;
+        }
+        return false;
+    };
     uint32_t dropped = 0;
     if (generation_ > 0) {
         for (const int32_t v : slotNode_) {
             if (v < 0) continue;
             Node& n = nodes_[v];
-            if (stale(n) && !n.again && !wantedNow(n)) {
+            if (stale(n) && !n.again && !wantedNow(n) && !hasInFlightChild(n)) {
                 evict(n);
                 ++stats_.evicted;
                 ++dropped;
@@ -441,6 +448,11 @@ void TileTree::evict(Node& n) {
 void TileTree::refresh() { ++generation_; }
 
 void TileTree::refreshRegion(const Vec3d& center, double radius) {
+    if (std::isnan(center.x) || std::isnan(center.y) || std::isnan(center.z) || std::isnan(radius)) {
+        refresh();
+        return;
+    }
+    if (radius < 0.0) return;
     // A refresh, with every tile clear of the region carried on to the new
     // generation as it stood: current stays current, out of date stays out
     // of date. A tile's descendants lie within its bounds, so a refreshed
@@ -466,8 +478,10 @@ uint32_t TileTree::stale() const {
 
 bool TileTree::before(const Node& p) const {
     // A batch is produced at once (one dispatch over all of it), so a child
-    // cannot read a parent beside it; an earlier batch runs first.
-    if (p.state == State::Producing || p.again) return p.batch != batch_ + 1;
+    // cannot read a parent beside it; an earlier batch runs first, and its
+    // in-flight production must be for the current generation (else a child
+    // would be marked up-to-date after refining from a stale parent).
+    if (p.state == State::Producing || p.again) return p.batch != batch_ + 1 && p.takenGen == generation_;
     return p.state == State::Ready && p.gen == generation_;
 }
 
@@ -528,8 +542,15 @@ std::vector<Production> TileTree::takeProductions(uint32_t n, double budget,
         if (freeSlots_.empty()) {
             if (!victimsChosen) {
                 victimsChosen = true;
+                auto hasInFlightChild = [&](const Node& p) {
+                    for (const int32_t c : p.child) {
+                        if (c >= 0 && (nodes_[c].state == State::Producing || nodes_[c].again)) return true;
+                    }
+                    return false;
+                };
                 for (const int32_t v : slotNode_)
-                    if (v >= 0 && nodes_[v].state == State::Ready && !nodes_[v].again && !wantedNow(nodes_[v]))
+                    if (v >= 0 && nodes_[v].state == State::Ready && !nodes_[v].again &&
+                        !wantedNow(nodes_[v]) && !hasInFlightChild(nodes_[v]))
                         victims.push_back(v);
                 const size_t k = std::min<size_t>(victims.size(), n);
                 std::partial_sort(victims.begin(), victims.begin() + k, victims.end(), [&](int32_t ia, int32_t ib) {
