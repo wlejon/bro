@@ -39,6 +39,10 @@ void CreatureRig::solveLeg(int leg, float dt) {
 
     const Quat body = bodyTurn();
     const Vec3 left = bromath::qrotate(body, kLeft);
+    // (A foot points where it was set down to point while its body turns over it, as far as an ankle
+    // twists: turned with its body, every foot span where it stood, a horse's toes 7 cm round a walked bend.)
+    const Quat twist = about(kUp, drive == Drive::Free ? 0.0f : std::clamp(wrapPi(f.yaw - yaw_), -0.6f, 0.6f));
+    const Vec3 across = bromath::qrotate(twist, left);
     Vec3 rest[4];
     for (size_t k = 0; k < n; ++k) rest[k] = def_.bones[B[k]].rest;
     Vec3 hip = at_[B[0]];
@@ -74,9 +78,9 @@ void CreatureRig::solveLeg(int leg, float dt) {
         f.roll = dt <= 0.0f ? rollTo : f.roll + (rollTo - f.roll) * std::min(1.0f, dt / (rollTo > f.roll ? 0.04f : 0.15f));
         if (f.roll > 1e-4f) {
             // (Its toe as its foot is turned before it rolls, so its foot's bone, rolled, has it there.)
-            const Quat foot = qmul(about(left, -(pitch_ + lean_ + tilt) * L.footLevel + f.fold * L.footFold), body);
+            const Quat foot = qmul(twist, qmul(about(left, -(pitch_ + lean_ + tilt) * L.footLevel + f.fold * L.footFold), body));
             const Vec3 toe = T + bromath::qrotate(foot, toeOf(leg));
-            T = toe + bromath::qrotate(about(left, f.roll), T - toe);
+            T = toe + bromath::qrotate(about(across, f.roll), T - toe);
         }
     }
     const float roll = f.roll;
@@ -135,7 +139,7 @@ void CreatureRig::solveLeg(int leg, float dt) {
     ik[1] = qmul(bromath::qfromTo(bromath::qrotate(body, rest[2] - rest[1]), T2 - knee), body);
     if (n == 4) ik[2] = qmul(bromath::qfromTo(bromath::qrotate(body, rest[3] - rest[2]), T - T2), body);
     // The foot: level with the ground more than with the body, and folding as it lifts.
-    ik[n - 1] = qmul(about(left, -(pitch_ + lean_ + tilt) * L.footLevel + f.fold * L.footFold + roll), body);
+    ik[n - 1] = qmul(twist, qmul(about(left, -(pitch_ + lean_ + tilt) * L.footLevel + f.fold * L.footFold + roll), body));
 
     const float g = f.grounded;
     for (size_t k = 0; k < n; ++k) {

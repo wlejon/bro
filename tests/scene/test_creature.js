@@ -173,6 +173,9 @@ if (!scene) {
     const legStr = gait.legs.map((l) => `${l.leg}: ${l.stances} slip ${l.slipMax.toFixed(4)} sink ${l.sinkMax.toFixed(3)} float ${l.floatMax.toFixed(3)}`).join('; ');
     assert(gait.legs.length === 4 && gait.legs.every((l) => l.stances >= 3), `gait: every leg steps (${legStr})`);
     assert(gait.ok, `gait: its feet keep (${legStr}; ${JSON.stringify(gait.issues)})`);
+    // Round a tight bend at a walk, a standing foot keeps pointing where it was set down: turned with its body, its toe slides round.
+    const bend = bro.eye.gait(c, { steps: 240, dt, step: (k, h) => { c.going = 1; c.turn = 0.8; c.step(h); } });
+    assert(bend.legs.every((l) => l.stances >= 2 && l.slipMax < 0.01), `gait: no foot spins where it stands (${bend.legs.map((l) => `${l.stances} ${l.slipMax.toFixed(4)}`).join('; ')})`);
     // (And it sees a foot that does not: one held up off the ground as it stands.)
     c.going = 0; c.turn = 0;
     for (let s = 0; s < 60; s++) c.step(dt);

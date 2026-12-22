@@ -50,8 +50,9 @@ public:
     struct Foot {
         Vec3 at{0, 0, 0};     // where it stands (on the ground), or is in its swing
         Vec3 from{0, 0, 0};   // where its swing began
+        float yaw = 0.0f;     // which way it points: kept as it stands, brought round to its body's in its swing
         bool lifted = false;
-        float lift = 0.0f;    // m over the ground, in its swing
+        float lift = 0.0f;   // m over the ground, in its swing
         float fold = 0.0f;
         float grounded = 1.0f, groundedTo = 1.0f;   // 1: set on the ground; 0: posed
         float raise = 0.0f;   // m the app holds it up by

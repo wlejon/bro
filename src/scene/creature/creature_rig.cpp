@@ -83,6 +83,7 @@ void CreatureRig::place(float x, float z, float yaw) {
     for (size_t l = 0; l < feet_.size(); ++l) {
         Foot& f = feet_[l];
         f.at = under(static_cast<int>(l), 0.0f, 0.0f);
+        f.yaw = yaw_;
         f.from = f.at;
         f.lifted = f.forced = f.hold = false;
         f.lift = f.fold = f.stretch = f.slid = f.roll = 0.0f;
@@ -196,6 +197,7 @@ void CreatureRig::step(float dt, const Vec3* eye) {
             for (size_t l = 0; l < feet_.size(); ++l) {
                 Foot& f = feet_[l];
                 f.at = under(static_cast<int>(l), 0.0f, 0.0f);
+                f.yaw = yaw_;
                 f.at.y = high_;
                 f.from = f.at;
                 f.lifted = true;

@@ -63,6 +63,9 @@
  * leg's reach comes softly, the foot a few millimetres short of a straight leg
  * rather than the knee snapping straight.
  *
+ * A standing foot points where it was set down to point while the body turns over it, as far
+ * as an ankle twists (0.6 rad), and comes round to the body's way in its next swing.
+ *
  * A swing goes as its gait's phase has it, but never back, never faster nor
  * sooner up to speed than a swing of its pace, and never through the ground:
  * a gait that changes under it (from one to the next, or setting off) does not

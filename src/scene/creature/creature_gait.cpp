@@ -51,6 +51,7 @@ void CreatureRig::move(float dt) {
         for (size_t l = 0; l < feet_.size(); ++l) {
             Foot& f = feet_[l];
             f.at = f.from = under(static_cast<int>(l), 0.0f, 0.0f);
+            f.yaw = yaw_;
             f.lifted = f.forced = f.hold = false;
             f.lift = f.stretch = f.slid = f.roll = 0.0f;
             footfalls_.push_back({static_cast<int>(l), 1, f.at, speed_});
@@ -225,6 +226,8 @@ void CreatureRig::stepFeet(float dt) {
             s = f.swingS + (1.0f - f.swingS) * share;
         }
         f.at = f.at + (to - f.at) * share;
+        // (It comes round to where its body will point halfway through its stance, as its place does.)
+        f.yaw = wrapPi(f.yaw + wrapPi(yaw_ + turn * ahead - f.yaw) * share);
         // (Never through a rise in the ground between where it lifted and where it is set down.)
         f.at.y = std::max(f.at.y, groundAt(f.at.x, f.at.z));
         f.swingS = std::min(s, far > most ? 0.998f : 1.0f);
