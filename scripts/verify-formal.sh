@@ -258,10 +258,14 @@ function clamp_mix(a, b) {
     return x < y ? ((x + y) | 0) : ((x ^ (y >>> 1)) | 0);
 }
 EOF
-    "$BRONZE_BUILD/src/cli/bronze" verify-lowering "$js_file" --mir-opts \
+    "$BRONZE_BUILD/src/cli/bronze" verify-lowering "$js_file" --verify-js-ast --mir-opts \
         --emit-proof-bundle="$bundle_dir" >/dev/null || return 1
     if [[ ! -f "$bundle_dir/manifest.json" ]]; then
         echo "missing manifest.json in $bundle_dir" >&2
+        return 1
+    fi
+    if ! grep -Fq '"stage": "js_ast_to_bronze_il"' "$bundle_dir/manifest.json"; then
+        echo "missing js_ast_to_bronze_il stage in $bundle_dir/manifest.json" >&2
         return 1
     fi
     if ! grep -Fq '"stage": "bronze_il_pass"' "$bundle_dir/manifest.json"; then
