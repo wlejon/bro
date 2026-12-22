@@ -397,6 +397,30 @@ verify_bro_production_render_shaders() {
         -- "$bundle_dir" || return 1
 }
 
+verify_bro_production_scene_shaders() {
+    local bundle_dir="$1"
+    local sh_dir="$BRO_DIR/src/scene/vulkan/shaders"
+    local d1="$bundle_dir/core"
+    local d2="$bundle_dir/rt"
+    mkdir -p "$d1" "$d2"
+    "$BROKERNEL_BUILD/brokernel-check" \
+        -I "$sh_dir/common" -I "$sh_dir/draw" -I "$sh_dir/post" \
+        --emit-proof-bundle="$d1" \
+        "$sh_dir/draw/depth_pyramid.bk" \
+        "$sh_dir/draw/draw_counts.bk" \
+        "$sh_dir/post/gbuffer_export.bk" >/dev/null || return 1
+    "$BROKERNEL_BUILD/brokernel-check" \
+        -I "$sh_dir/common" -I "$sh_dir/rt" \
+        --entry rt_bake_static_tri --entry rt_emit_gpu_instances \
+        --emit-proof-bundle="$d2" \
+        "$sh_dir/rt/rt_bake_vert.bk" >/dev/null || return 1
+    "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$d1" || return 1
+    "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$d2" || return 1
+    "$BRO_BUILD/bro-headless" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
+        -e "const r1 = bro.verify.verifyBundle(scriptArgs[0]); const r2 = bro.verify.verifyBundle(scriptArgs[1]); const chk = (r, req) => { if (!r.ok || r.entriesVerified < req.length || !Array.isArray(r.entries) || r.entries.length !== r.entriesVerified) throw new Error(JSON.stringify(r)); for (const k of req) { if (!r.entries.some(e => e.ok && e.stage === 'gpu_mir_to_spirv' && typeof e.function === 'string' && e.function.includes(k))) throw new Error('missing verified scene kernel ' + k + ': ' + JSON.stringify(r)); } }; chk(r1, ['pyramid_first','pyramid_next','draw_counts','batch_draws','gbuffer_export_comp']); chk(r2, ['rt_bake_static_tri','rt_emit_gpu_instances']); if (r1.entriesVerified < 11 || r1.lratEntries < 6 || r2.entriesVerified < 2) throw new Error('unexpected scene bundle counts: ' + JSON.stringify({r1, r2}));" \
+        -- "$d1" "$d2" || return 1
+}
+
 run_brokernel() {
     echo "=== brokernel formal gates ($BROKERNEL_BUILD) ==="
     local spv_bin="$BROKERNEL_BUILD/tests/test_formal_spirv_proof_bundle"
@@ -419,6 +443,8 @@ run_brokernel() {
         verify_brokernel_spirv_bundle "$CURRENT_TMPDIR/bundle" "$CURRENT_TMPDIR/smoke.bk"
     run_step "brokernel/bro production render shaders (5 kernels) + C11 & bro TCB" \
         verify_bro_production_render_shaders "$CURRENT_TMPDIR/prod_bundle"
+    run_step "brokernel/bro production 3D scene shaders (7 kernels) + C11 & bro TCB" \
+        verify_bro_production_scene_shaders "$CURRENT_TMPDIR/scene_bundle"
     rm -rf "$CURRENT_TMPDIR"
     CURRENT_TMPDIR=""
 }

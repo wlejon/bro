@@ -22,8 +22,9 @@ struct DrawCountUBO {
 const COMMAND_WORDS: u32 = 13u;
 
 fn write(d: u32, n: u32, copies: u32, each: u32) {
-    let whole = n / copies;
-    let rest = n % copies;
+    let c = max(copies, 1u);
+    let whole = copies > 0u ? (n / c) : 0u;
+    let rest = copies > 0u ? (n % c) : 0u;
     commands[d] = copies * each;
     commands[d + 1u] = whole;
     commands[d + 2u] = 0u;
