@@ -315,27 +315,14 @@ else
 fi
 
 # --- Vulkan validation --------------------------------------------------------
-# Homebrew's validation layer manifest names its dylib bare, for dyld to find
-# on its search path, which does not include Homebrew's lib/ — the layer is
-# then listed but fails to load. DYLD_* cannot fix that here: SIP strips it
-# from anything run through /usr/bin/perl (the timeout fallback). Instead hand
-# the loader a copy of the manifest whose library_path is absolute.
-if [[ "$(uname -s)" == "Darwin" && -z "${VK_LAYER_PATH:-}" ]] && command -v brew >/dev/null 2>&1; then
-    BREW_PREFIX="$(brew --prefix)"
-    VK_VAL_MANIFEST="$BREW_PREFIX/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json"
-    VK_VAL_DYLIB="$BREW_PREFIX/lib/libVkLayer_khronos_validation.dylib"
-    if [[ -f "$VK_VAL_MANIFEST" && -f "$VK_VAL_DYLIB" ]]; then
-        VK_LAYER_DIR="$(mktemp -d -t bro-vk-layers)"
-        sed "s|\"library_path\": *\"[^\"]*\"|\"library_path\": \"$VK_VAL_DYLIB\"|" \
-            "$VK_VAL_MANIFEST" > "$VK_LAYER_DIR/VkLayer_khronos_validation.json"
-        export VK_LAYER_PATH="$VK_LAYER_DIR"
-        trap 'rm -rf "$VK_LAYER_DIR"' EXIT
-    fi
-fi
+# On a Mac, a layer path the loader can use.
+source "$SCRIPT_DIR/vk_layer_path.sh"
+if [[ -n "$VK_LAYER_DIR" ]]; then trap 'rm -rf "$VK_LAYER_DIR"' EXIT; fi
 BRO_TEST_VK_VALIDATION="${BRO_TEST_VK_VALIDATION:-auto}"
 if [[ "$BRO_TEST_VK_VALIDATION" != "0" && -n "$VK_DEVICE" ]]; then
     VK_VAL_PROBE=$(BRO_VK_VALIDATION=1 "$BRO" "$TEST_APP" -e "0" 2>&1)
     if [[ "$VK_VAL_PROBE" == *"Validation layers requested, but not available"* ||
+          "$VK_VAL_PROBE" == *"validation layer is installed but would not load"* ||
           "$VK_VAL_PROBE" != *"Vulkan: Initialized successfully"* ]]; then
         if [[ "$BRO_TEST_VK_VALIDATION" == "1" ]]; then
             echo "ERROR: BRO_TEST_VK_VALIDATION=1 but the Vulkan validation layer is not usable:"

@@ -399,6 +399,16 @@ bool VulkanContext::createInstance(bool preloading) {
     }
 
     VkResult res = vkCreateInstance(&createInfo, nullptr, &instance_);
+    if (res == VK_ERROR_LAYER_NOT_PRESENT && config_.enableValidation) {
+        // Listed, but its library would not load (Homebrew's, unless
+        // VK_LAYER_PATH names a manifest with the whole path).
+        LOG_WARN("Vulkan: the validation layer is installed but would not load; going on without it");
+        config_.enableValidation = false;
+        createInfo.enabledLayerCount = 0;
+        createInfo.ppEnabledLayerNames = nullptr;
+        createInfo.pNext = nullptr;
+        res = vkCreateInstance(&createInfo, nullptr, &instance_);
+    }
     if (res != VK_SUCCESS) LOG_ERROR("Vulkan: vkCreateInstance failed (%d)", res);
     instanceExtensions_.assign(extensions.begin(), extensions.end());
     return res == VK_SUCCESS;

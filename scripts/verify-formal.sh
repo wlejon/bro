@@ -35,6 +35,9 @@ cleanup_tmp() {
     if [[ -n "$CURRENT_TMPDIR" && -d "$CURRENT_TMPDIR" ]]; then
         rm -rf "$CURRENT_TMPDIR"
     fi
+    if [[ -n "${VK_LAYER_DIR:-}" && -d "$VK_LAYER_DIR" ]]; then
+        rm -rf "$VK_LAYER_DIR"
+    fi
 }
 trap cleanup_tmp EXIT
 trap 'exit 130' INT
@@ -369,6 +372,8 @@ run_bro() {
         "bro_state_model_test:$sm_bin" \
         "bro_tilecache_test:$tc_bin" \
         "bro-headless:$hl_bin"
+    # Its live Vulkan checks run with the validation layer where there is one.
+    source "$BRO_DIR/tests/vk_layer_path.sh"
     run_step "bro/bro_state_model_test" "$sm_bin"
     run_step "bro/bro_tilecache_test" "$tc_bin"
     run_step "bro/proveLayout <-> htmlayout differential oracle" \

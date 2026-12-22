@@ -161,7 +161,9 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(
             LOG_WARN("[Vulkan %s KNOWN] [%s] %s", typeStr, msgId, msg);
             return VK_FALSE;
         }
-        gErrorCount.fetch_add(1, std::memory_order_relaxed);
+        // The loader's own trouble (a layer or driver it could not load) is
+        // not a finding of the validation layer's.
+        if (std::strcmp(msgId, "Loader Message") != 0) gErrorCount.fetch_add(1, std::memory_order_relaxed);
         LOG_ERROR("[Vulkan %s ERROR] [%s] %s", typeStr, msgId, msg);
     } else if (severity >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) {
         LOG_WARN("[Vulkan %s WARNING] [%s] %s", typeStr, msgId, msg);
