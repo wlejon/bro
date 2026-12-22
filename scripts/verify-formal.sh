@@ -207,6 +207,7 @@ run_brass() {
     local tests=(
         test_formal_proof_core
         test_formal_vc_and_raw_bv
+        test_formal_fp_bitblast
         test_formal_mir_and_bitblast
         test_formal_backend_and_lrat_text
         test_formal_lowering_soundness
