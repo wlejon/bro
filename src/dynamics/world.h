@@ -626,6 +626,17 @@ public:
     bool takeWorldSnapshot(std::vector<std::uint8_t>& out);
     bool restoreWorldSnapshot(const std::uint8_t* data, std::size_t size);
 
+    // Names what differs between two of them, in the order it is stored: "body 3
+    // sim.center" (a body by its id here), "contact 14 manifold 0 point 2.normalImpulse",
+    // "contact 15.setIndex (only in b)". At most `limit` names; `count` is all of them.
+    // False if either cannot be read. Slow: each is restored into a world of its own.
+    struct SnapshotDiff {
+        std::vector<std::string> names;
+        std::size_t count = 0;
+    };
+    static bool diffWorldSnapshots(const std::uint8_t* a, std::size_t sizeA, const std::uint8_t* b,
+                                   std::size_t sizeB, std::size_t limit, SnapshotDiff& out);
+
 private:
     void stepNow(float dt, int substeps);
 

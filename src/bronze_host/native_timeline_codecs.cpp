@@ -674,7 +674,22 @@ void populateTrackDiff(const std::string& kind, const std::vector<uint8_t>& byte
                        const std::vector<uint8_t>& bytesB, ObjectBuilder& entry) {
     if (kind == "dynamics") {
         std::vector<DynBodySnap> sA, sB;
-        if (!decodeDynamics(bytesA, sA) || !decodeDynamics(bytesB, sB)) return;
+        const uint8_t *worldA = nullptr, *worldB = nullptr;
+        size_t sizeA = 0, sizeB = 0;
+        if (!decodeDynamics(bytesA, sA, &worldA, &sizeA) || !decodeDynamics(bytesB, sB, &worldB, &sizeB)) return;
+        // Everything the world holds that differs, by name: what tells two peers' worlds apart
+        // when no pose does.
+        constexpr size_t kMaxNames = 64;
+        bro::dynamics::World::SnapshotDiff world;
+        if (worldA && worldB &&
+            bro::dynamics::World::diffWorldSnapshots(worldA, sizeA, worldB, sizeB, kMaxNames, world)) {
+            ev::Persistent names(ev::makeArray(0));
+            uint32_t n = 0;
+            for (const auto& name : world.names)
+                names.set(ev::setElement(names.get(), n++, ev::fromUtf8(name)));
+            entry.set("changedRecords", names.get());
+            entry.set("changedRecordCount", ev::fromDouble(static_cast<double>(world.count)));
+        }
         std::unordered_map<uint32_t, DynBodySnap> mapA;
         for (const auto& x : sA) mapA[x.id] = x;
         ev::Persistent bodiesArr(ev::makeArray(0));

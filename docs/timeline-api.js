@@ -156,9 +156,16 @@ class Timeline {
      * Compute a structural diff between two commits or branches, including per-body
      * pose/velocity deltas for `dynamics`, per-node property lists for `scene`,
      * and `spawned`/`destroyed`/`modified` IDs for `entities`.
+     *
+     * A `dynamics` track with a full world snapshot also has `changedRecords`: the name of
+     * everything in the world that differs, however little, such as `body 3 sim.center`,
+     * `contact 14 manifold 0 point 2.normalImpulse` or `contact 15.setIndex (only in b)`. So
+     * two frames whose hashes differ say where, when `changedBodies` is empty. The first 64
+     * are listed and `changedRecordCount` is how many there are. Bodies are named by their
+     * `bodyId`; contacts, shapes and joints by Box3D's own index.
      * @param {string} refA
      * @param {string} refB
-     * @returns {{hashA: string, hashB: string, identical: boolean, tracks: Object<string, {kind: string, changed: boolean, hashA: string, hashB: string, changedBodies?: Array<{bodyId: number, posDist: number, velDist: number, rotDiff: number}>, changedNodes?: Array<{id: number, name: string, changedProps: string[]}>, spawned?: string[], destroyed?: string[], modified?: string[], bytesA?: number, bytesB?: number}>}}
+     * @returns {{hashA: string, hashB: string, identical: boolean, tracks: Object<string, {kind: string, changed: boolean, hashA: string, hashB: string, changedBodies?: Array<{bodyId: number, posDist: number, velDist: number, rotDiff: number}>, changedRecords?: string[], changedRecordCount?: number, changedNodes?: Array<{id: number, name: string, changedProps: string[]}>, spawned?: string[], destroyed?: string[], modified?: string[], bytesA?: number, bytesB?: number}>}}
      */
     diff(refA, refB) {}
 

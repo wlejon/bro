@@ -2,7 +2,11 @@
 #include "box3d/diff.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
+#include <string>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace bro::dynamics {
@@ -456,6 +460,87 @@ bool World::restoreWorldSnapshot(const std::uint8_t* data, std::size_t size) {
     impl_->fresh.clear();
     impl_->snapshotDirty = true;
     impl_->staticSnapDirty = true;
+    return true;
+}
+
+namespace {
+
+struct SnapRecord {
+    std::string name;
+    const std::uint8_t* data = nullptr;
+    std::size_t size = 0;
+};
+
+// The records of a takeWorldSnapshot: Box3D's, then one for what this library keeps beside them.
+bool snapshotRecords(const std::uint8_t* data, std::size_t size, std::vector<SnapRecord>& out) {
+    if (!data || size < 4 || std::memcmp(data, "BWR1", 4) != 0) return false;
+    SnapCursor c{data, size, 4};
+    std::uint32_t ver = 0, len = 0, bodyCount = 0;
+    if (!c.u32(ver) || ver != 1u || !c.u32(len) || !c.avail(len)) return false;
+    const std::uint8_t* image = data + c.pos;
+    c.pos += len;
+    const std::size_t tables = c.pos;
+
+    // Box3D's index of each live body, to its id here.
+    std::unordered_map<std::int32_t, std::uint32_t> slotOf;
+    if (!c.u32(bodyCount) || !c.fits(bodyCount, kBodyRecMinBytes)) return false;
+    for (std::uint32_t slot = 0; slot < bodyCount; ++slot) {
+        std::int32_t index1 = 0;
+        std::uint16_t generation = 0;
+        std::uint8_t flags = 0;
+        std::string material;
+        std::uint32_t joints = 0;
+        if (!c.i32(index1) || !c.u16(generation) || !c.u8(flags)) return false;
+        constexpr std::size_t kToMaterial = 1 + 4 + 4 + 1 + 4 + 12 + 4 + 4;
+        if (!c.avail(kToMaterial)) return false;
+        c.pos += kToMaterial;
+        if (!c.str(material) || !c.u32(joints) || !c.fits(joints, 4)) return false;
+        c.pos += std::size_t{joints} * 4;
+        if (flags & 1u) slotOf[index1 - 1] = slot;
+    }
+
+    struct Listing {
+        const std::uint8_t* image;
+        const std::unordered_map<std::int32_t, std::uint32_t>& slotOf;
+        std::vector<SnapRecord>& out;
+    } listing{image, slotOf, out};
+    const auto list = [](const char* name, int offset, int bytes, void* context) {
+        auto& l = *static_cast<Listing*>(context);
+        std::string named = name;
+        if (named == "snapshot header") return;  // a hash of the rest
+        if (named.starts_with("body ") && named.size() > 5 && named[5] >= '0' && named[5] <= '9') {
+            const std::size_t end = named.find_first_not_of("0123456789", 5);
+            const auto it = l.slotOf.find(std::atoi(named.c_str() + 5));
+            const std::string rest = end == std::string::npos ? std::string() : named.substr(end);
+            named = it != l.slotOf.end() ? "body " + std::to_string(it->second) + rest : "Box3D's " + named;
+        }
+        l.out.push_back({std::move(named), l.image + offset, static_cast<std::size_t>(bytes)});
+    };
+    if (!b3VisitSnapshotRecords(image, static_cast<int>(len), list, &listing)) return false;
+    out.push_back({"bro's body and joint tables, gravity and clock", data + tables, size - tables});
+    return true;
+}
+
+} // namespace
+
+bool World::diffWorldSnapshots(const std::uint8_t* a, std::size_t sizeA, const std::uint8_t* b,
+                               std::size_t sizeB, std::size_t limit, SnapshotDiff& out) {
+    out = {};
+    std::vector<SnapRecord> ra, rb;
+    if (!snapshotRecords(a, sizeA, ra) || !snapshotRecords(b, sizeB, rb)) return false;
+    std::unordered_map<std::string_view, const SnapRecord*> inA, inB;
+    for (const auto& r : ra) inA.emplace(r.name, &r);
+    for (const auto& r : rb) inB.emplace(r.name, &r);
+    const auto note = [&](const std::string& name, const char* where) {
+        if (out.count++ < limit) out.names.push_back(name + where);
+    };
+    for (const auto& r : ra) {
+        const auto it = inB.find(r.name);
+        if (it == inB.end()) note(r.name, " (only in a)");
+        else if (it->second->size != r.size || std::memcmp(it->second->data, r.data, r.size) != 0) note(r.name, "");
+    }
+    for (const auto& r : rb)
+        if (!inA.contains(r.name)) note(r.name, " (only in b)");
     return true;
 }
 
