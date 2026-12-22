@@ -207,9 +207,8 @@ function scaled_diff(a, b) {
            anonRep.functions[0].jsToIlRechecked === true,
            'Anonymous Function verifyLowering(verifyJsAst: true) failed: ' + JSON.stringify(anonRep));
 
-    // M34: Pure Math.* intrinsics + pure top-level helper calls via verifyLowering(verifyJsAst: true).
-    // Stage 1 (JS AST == Unopt Bronze IL) and Stage 2 (Unopt IL == Opt IL) both certify & recheck;
-    // Stage 3 (IL -> MIR) remains honestly Unsupported when unspecialized Math.* calls lower to runtime helpers.
+    // M34/M36: Pure Math.* intrinsics + pure top-level helper calls via verifyLowering(verifyJsAst: true).
+    // 1) Unspecialized Math.clz32/trunc/fround certify across Stage 1+2 while Stage 3 stays Unsupported.
     const mathHelperSrc = `
         function mul_mix(x, y) {
             return Math.imul(x | 0, y | 0);
@@ -234,6 +233,56 @@ function scaled_diff(a, b) {
            mathRep.functions[0].ilPassStatus === 'ProvenEquivalent' &&
            mathRep.functions[0].ilPassRechecked === true,
            'Math.* + helper verifyLowering(verifyJsAst: true) Stage 1+2 failed: ' + JSON.stringify(mathRep));
+
+    // 2) M36: Pinned pure Math.{imul,abs,min,max,floor,ceil} + pure top-level helper calls
+    //    certify end-to-end across ALL 3 stages (JS AST -> Unopt IL -> Opt IL -> Brass MIR)
+    //    and verify via bro.verify.verifyBundle!
+    const m36BundleDir = path.join(scratchBase, 'm36_math_helper_bundle');
+    fs.mkdirSync(m36BundleDir, { recursive: true });
+    const m36Src = `
+        function m36_imul(x, y) {
+            return Math.imul(x | 0, y | 0);
+        }
+        function m36_helper_call(a, b) {
+            return (m36_imul(a, b) + m36_imul(b, a)) | 0;
+        }
+        function m36_clamp_minmax(a) {
+            return Math.min(Math.max(Math.abs(a | 0), 0), 100);
+        }
+        function m36_floor_half(a) {
+            return Math.floor((a | 0) * 0.5);
+        }
+        function m36_ceil_half(b) {
+            return Math.ceil((b | 0) * 0.5);
+        }
+    `;
+    const m36Rep = bro.verify.verifyLowering(m36Src, {
+        verifyJsAst: true,
+        mirOpts: true,
+        domainMin: -500,
+        domainMax: 500,
+        emitBundleDir: m36BundleDir,
+    });
+    expect(m36Rep.ok === true && m36Rep.functionsChecked === 5 && m36Rep.functionsCertified === 5,
+           'M36 full 3-stage Math.* + helper verifyLowering failed: ' + JSON.stringify(m36Rep));
+    for (const f of m36Rep.functions) {
+        expect(f.ok === true &&
+               f.jsToIlStatus === 'ProvenEquivalent' && f.jsToIlRechecked === true &&
+               f.ilPassStatus === 'ProvenEquivalent' && f.ilPassRechecked === true &&
+               f.ilMirStatus === 'ProvenEquivalent' && f.ilMirRechecked === true,
+               'M36 3-stage check failed for ' + f.name + ': ' + JSON.stringify(f));
+    }
+    const m36Bun = bro.verify.verifyBundle(m36BundleDir);
+    expect(m36Bun.ok === true && m36Bun.entriesVerified === m36Rep.bundleEntries && m36Bun.lratEntries >= 4,
+           'M36 verifyBundle failed: ' + JSON.stringify(m36Bun));
+    expect(m36Bun.entries.some((e) => e.stage === 'bronze_il_to_brass_mir' &&
+                                      typeof e.function === 'string' &&
+                                      e.function.includes('m36_helper_call')),
+           'M36 bundle missing bronze_il_to_brass_mir entry for m36_helper_call');
+    expect(m36Bun.entries.some((e) => e.stage === 'bronze_il_to_brass_mir' &&
+                                      typeof e.function === 'string' &&
+                                      e.function.includes('m36_clamp_minmax')),
+           'M36 bundle missing bronze_il_to_brass_mir entry for m36_clamp_minmax');
 
     const missFnRep = bro.verify.verifyLowering(multiSrc, { fn: 'nonexistent_fn' });
     expect(missFnRep.ok === false && typeof missFnRep.error === 'string', 'unknown fn filter should fail');

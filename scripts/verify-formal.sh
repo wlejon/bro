@@ -252,14 +252,26 @@ verify_bronze_lowering_bundle() {
     local bundle_dir="$1"
     local js_file="$2"
     cat >"$js_file" <<'EOF'
+function helper_imul(x, y) {
+    return Math.imul(x | 0, y | 0);
+}
 function clamp_mix(a, b) {
     const x = a | 0;
     const y = b | 0;
     return x < y ? ((x + y) | 0) : ((x ^ (y >>> 1)) | 0);
 }
+function math_helper_clamp(a, b) {
+    return helper_imul(a, b) + Math.min(Math.max(Math.abs(a | 0), 0), 100);
+}
+function floor_half(a) {
+    return Math.floor((a | 0) * 0.5);
+}
+function ceil_half(b) {
+    return Math.ceil((b | 0) * 0.5);
+}
 EOF
     "$BRONZE_BUILD/src/cli/bronze" verify-lowering "$js_file" --verify-js-ast --mir-opts \
-        --emit-proof-bundle="$bundle_dir" >/dev/null || return 1
+        --domain=-1000:1000 --emit-proof-bundle="$bundle_dir" >/dev/null || return 1
     if [[ ! -f "$bundle_dir/manifest.json" ]]; then
         echo "missing manifest.json in $bundle_dir" >&2
         return 1
