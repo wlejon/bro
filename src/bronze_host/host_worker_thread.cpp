@@ -466,7 +466,30 @@ void WorkerInstance::threadFunc() {
     opts.classicScript = !moduleScript_;
     // (A blob's script may be one made up for this Worker alone.)
     opts.nativeOnceReused = opts.freedWithThreads = !inlineSource_.empty();
+    // One module map for the script and what it import()s later, as the page has.
+    opts.moduleRegistry = true;
     applyCodeCacheOptions(opts);
+
+    // import() of a path made up as it runs, answered as the page's is (eval.cpp)
+    // with this worker's own mounts and globals. (The hook is this thread's.)
+    ev::setDynamicImportHook([this](Value specifier, const std::string& referrer) {
+        return answerDynamicImport(specifier, referrer, mounts_, [this](const std::string& code, const std::string& standIn) {
+            bronze::eval::EvalOptions o;
+            o.filename = standIn;
+            o.entryResolvesAs = std::filesystem::path(std::u8string(standIn.begin(), standIn.end()));
+            o.hostGlobals = registeredHostGlobals();
+            o.moduleAccessCheck = moduleReadCheck();
+            if (mounts_) {
+                for (const auto& [prefix, target] : mounts_->mounts())
+                    o.moduleRoots.push_back({prefix, std::filesystem::path(target)});
+            }
+            o.retainSource = true;
+            o.shareAcrossThreads = true;
+            o.moduleRegistry = true;
+            applyCodeCacheOptions(o);
+            return bronze::eval::evalScript(code, o);
+        });
+    });
 
     ev::Compartment* comp = nullptr;
     auto runInWorkerComp = [&](const std::function<void()>& fn) -> bool {

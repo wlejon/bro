@@ -4,7 +4,9 @@
 #include "bronze_host/eval_js_scan.h"
 #include "embed/embed.h"
 #include "eval/eval.h"
+#include "util/asset_mounts.h"
 
+#include <functional>
 #include <string>
 
 namespace bro::engine {
@@ -46,6 +48,15 @@ bronze::embed::CallResult evalScriptJitResult(engine::Engine& engine, const std:
                                               bronze::embed::ModuleHandle* moduleHandleOut = nullptr,
                                               bool moduleFile = false, ScriptGoal goal = ScriptGoal::Unit,
                                               bool allowAot = true);
+
+/// Answers an `import()` the compiler could not read, on the page or in a
+/// worker: a promise of the namespace of `specifier` as the module at
+/// `referrerUrl` would import it. `mounts`: this realm's mount prefixes, or
+/// null. `run` compiles and runs the unit that imports it (its text, and the
+/// name it resolves from) with this realm's options.
+using ImportUnitRunner = std::function<bronze::embed::CallResult(const std::string& code, const std::string& standIn)>;
+bronze::Value answerDynamicImport(bronze::Value specifier, const std::string& referrerUrl,
+                                  const util::AssetMounts* mounts, const ImportUnitRunner& run);
 
 /// Reload an ES module file in place inside the current compartment's realm:
 /// invalidates its entry in bronze's module registry, compiles and evaluates

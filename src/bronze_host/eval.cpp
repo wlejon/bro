@@ -307,13 +307,25 @@ Value errorValue(const std::string& message) {
 // that value. The module is evaluated before import() returns; its promise
 // settles as a job, as always.
 Value dynamicImport(Value specifierValue, const std::string& referrerUrl) {
-    ev::Persistent promise(ev::createPromise());
     engine::Engine* activeEngine = hostContext().engine;
     if (!activeEngine) {
+        ev::Persistent promise(ev::createPromise());
         ev::Persistent err(errorValue("import(): no active engine available"));
         ev::rejectPromise(promise.get(), err.get());
         return promise.get();
     }
+    return answerDynamicImport(specifierValue, referrerUrl, &activeEngine->assetMounts(),
+                               [&](const std::string& code, const std::string& standIn) {
+                                   return evalScriptJitResult(*activeEngine, code, standIn, nullptr, false,
+                                                              ScriptGoal::Module);
+                               });
+}
+
+} // namespace
+
+Value answerDynamicImport(Value specifierValue, const std::string& referrerUrl, const util::AssetMounts* mounts,
+                          const ImportUnitRunner& run) {
+    ev::Persistent promise(ev::createPromise());
     const std::string specifier = ev::toUtf8(specifierValue);
     const std::string referrer = referrerPath(referrerUrl);
 
@@ -345,7 +357,7 @@ Value dynamicImport(Value specifierValue, const std::string& referrerUrl) {
         std::filesystem::path sp(std::u8string(specifier.begin(), specifier.end()));
         if (sp.is_absolute()) {
             // Virtual mount prefixes (e.g. /lib/...) resolve through assetMounts.
-            std::string mounted = activeEngine->assetMounts().resolve(specifier);
+            std::string mounted = mounts ? mounts->resolve(specifier) : std::string{};
             if (!mounted.empty()) {
                 resolvedTarget = std::filesystem::path(std::u8string(mounted.begin(), mounted.end())).lexically_normal();
             } else {
@@ -381,7 +393,7 @@ Value dynamicImport(Value specifierValue, const std::string& referrerUrl) {
     // which imports the registry) reaches the referrer's published instance,
     // not this entry, which has the referrer's path and no exports.
     const std::string standIn = referrer.empty() ? referrer : referrer + " import()";
-    auto res = evalScriptJitResult(*activeEngine, code, standIn, nullptr, false, ScriptGoal::Module);
+    auto res = run(code, standIn);
     ev::Persistent value(res.value);
     if (res.thrown) {
         ev::rejectPromise(promise.get(), value.get());
@@ -390,8 +402,6 @@ Value dynamicImport(Value specifierValue, const std::string& referrerUrl) {
     }
     return promise.get();
 }
-
-} // namespace
 
 void installDynamicHooks(engine::Engine& engine) {
     if (!hostContext().engine) hostContext().engine = &engine;
