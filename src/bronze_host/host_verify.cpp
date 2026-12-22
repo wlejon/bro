@@ -401,6 +401,12 @@ Value verifyProofToJs(const VerifyFormalProof& fp) {
     }
     b.set("proven", ev::fromBool(fp.proven));
     b.set("safe", ev::fromBool(fp.safe));
+    b.set("smtCertified", ev::fromBool(fp.smtCertified));
+    if (!fp.certKind.empty()) {
+        ev::Persistent ck(ev::fromUtf8(fp.certKind));
+        b.set("certKind", ck.get());
+    }
+    b.set("proofStepsChecked", ev::fromDouble(static_cast<double>(fp.proofStepsChecked)));
     b.set("injectedIntoUi", ev::fromBool(fp.injectedIntoUi));
     b.set("uiConfirmed", ev::fromBool(fp.uiConfirmed));
     b.set("elapsedMs", ev::fromDouble(fp.elapsedMs));
@@ -713,6 +719,20 @@ std::string verifyReportToJson(const VerifyReport& rep) {
         for (const auto& step : tr) j.string(step);
         j.endArray();
         j.endObject();
+    }
+    j.endArray();
+    j.key("formalProofs").beginArray();
+    for (const auto& fp : rep.formalProofs) {
+        j.beginObject()
+            .key("name").string(fp.name)
+            .key("status").string(fp.status)
+            .key("proven").boolean(fp.proven)
+            .key("safe").boolean(fp.safe)
+            .key("smtCertified").boolean(fp.smtCertified)
+            .key("certKind").string(fp.certKind)
+            .key("proofStepsChecked").integer(static_cast<int64_t>(fp.proofStepsChecked))
+            .key("elapsedMs").number(fp.elapsedMs, 2)
+            .endObject();
     }
     j.endArray();
     if (!rep.sheetPath.empty()) j.key("sheetPath").string(rep.sheetPath);

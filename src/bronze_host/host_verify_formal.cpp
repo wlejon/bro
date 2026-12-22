@@ -1,6 +1,7 @@
 #include "bronze_host/host_verify.h"
 
 #include "bronze_host/host_solve.h"
+#include "check/certified_solve_helper.h"
 #include "check/fuzz_fn.h"
 #include "check/prove_fn.h"
 #include "check/solve_fn.h"
@@ -83,7 +84,7 @@ VerifyAction buildWitnessAction(const VerifyFormalSpec& spec,
 
 // Solve for a concrete assignment inside [domainMin, domainMax] (or per-param bounds)
 // where `wantTrue ? (inv != 0) : (inv == 0)`.
-brass::verify::SolveOutcome solvePredicateWithBounds(
+bronze::check::CertifiedSolveSummary solvePredicateWithBounds(
     const BvConstraintBuilderFn& builder,
     const std::vector<std::string>& paramNames,
     int32_t domainMin,
@@ -130,12 +131,12 @@ brass::verify::SolveOutcome solvePredicateWithBounds(
                               : ctx.make_binary(BVOp::Eq, pred, zero, 1);
     const BVNodeId goal = ctx.make_binary(BVOp::And, domCond, cond, 1);
 
-    SolveOutcome res = solve_nonzero(ctx, goal, 50000);
+    bronze::check::CertifiedSolveSummary res = bronze::check::solveNonzeroCertifiedFirst(ctx, goal, 50000);
     outModel.clear();
-    if (res.status == SolveOutcome::Sat) {
+    if (res.outcome.status == SolveOutcome::Sat) {
         outModel.reserve(varIndices.size());
         for (uint32_t idx : varIndices) {
-            const uint64_t raw = idx < res.model.size() ? res.model[idx] : 0;
+            const uint64_t raw = idx < res.outcome.model.size() ? res.outcome.model[idx] : 0;
             outModel.push_back(sign_extend_bits(raw, 32));
         }
     }
@@ -192,11 +193,11 @@ FormalSynthesisResult synthesizeInputsForFunction(const std::string& fnSource,
         out.paramNames = params;
         const std::unordered_map<std::string, std::pair<int64_t, int64_t>> noBounds;
         std::vector<int64_t> modelFalse, modelTrue;
-        if (solvePredicateWithBounds(builder, params, domainMin, domainMax, noBounds, false, modelFalse).status ==
+        if (solvePredicateWithBounds(builder, params, domainMin, domainMax, noBounds, false, modelFalse).outcome.status ==
             brass::verify::SolveOutcome::Sat) {
             pushTuple(modelFalse);
         }
-        if (solvePredicateWithBounds(builder, params, domainMin, domainMax, noBounds, true, modelTrue).status ==
+        if (solvePredicateWithBounds(builder, params, domainMin, domainMax, noBounds, true, modelTrue).outcome.status ==
             brass::verify::SolveOutcome::Sat) {
             pushTuple(modelTrue);
         }
@@ -270,9 +271,14 @@ void runVerifyFormal(const std::vector<VerifyFormalSpec>& specs,
             } else {
                 const bool eqOk = spec.equivToSource.empty() || prep.equivalent;
                 const bool rtOk = spec.roundTripSource.empty() || prep.roundTripProven;
-                proof.proven = eqOk && rtOk && proof.safe;
+                const bool staticOk = prep.hazardFree && prep.deterministic && prep.proofsValid;
+                if (!staticOk) proof.safe = false;
+                proof.proven = eqOk && rtOk && staticOk && proof.safe;
+                proof.smtCertified = proof.proven && prep.smtProofCertified;
+                proof.certKind = proof.smtCertified ? prep.smtProofCertKind : "unverified";
                 proof.status = proof.proven ? "PROVEN"
-                                            : (!prep.counterexampleArgs.empty() ? "COUNTEREXAMPLE" : "UNVERIFIED");
+                                            : (!prep.counterexampleArgs.empty() ? "COUNTEREXAMPLE"
+                                               : (!staticOk ? "HAZARD" : "UNVERIFIED"));
                 proof.witnessArgs = prep.counterexampleArgs;
                 if (!proof.proven) {
                     VerifyIssue iss;
@@ -308,13 +314,18 @@ void runVerifyFormal(const std::vector<VerifyFormalSpec>& specs,
             } else {
                 proof.paramNames = params;
                 std::vector<int64_t> model;
-                const auto outcome = solvePredicateWithBounds(
+                const auto certRes = solvePredicateWithBounds(
                     builder, params, spec.domainMin, spec.domainMax, spec.bounds, /*wantTrue=*/false, model);
-                if (outcome.status == brass::verify::SolveOutcome::Unsat) {
+                proof.proofStepsChecked = certRes.proofStepsChecked;
+                if (certRes.outcome.status == brass::verify::SolveOutcome::Unsat) {
                     proof.proven = proof.safe;
+                    proof.smtCertified = proof.proven && certRes.certified;
+                    proof.certKind = proof.smtCertified ? bronze::check::certKindTag(certRes.certKind) : "unverified";
                     proof.status = proof.safe ? "PROVEN" : "HAZARD";
-                } else if (outcome.status == brass::verify::SolveOutcome::Sat) {
+                } else if (certRes.outcome.status == brass::verify::SolveOutcome::Sat) {
                     proof.proven = false;
+                    proof.smtCertified = false;
+                    proof.certKind = bronze::check::certKindTag(certRes.certKind);
                     proof.status = "COUNTEREXAMPLE";
                     proof.witnessArgs = model;
                     if (!model.empty() && seenInputs.insert(tupleKey(model)).second) {

@@ -138,6 +138,9 @@ struct VerifyFormalProof {
     std::string name;
     bool proven = false;
     bool safe = true;
+    bool smtCertified = false;
+    std::string certKind;
+    uint64_t proofStepsChecked = 0;
     std::string status = "UNVERIFIED";  // "PROVEN" | "COUNTEREXAMPLE" | "HAZARD" | "UNVERIFIED" | "ERROR"
     std::string error;
     std::vector<std::string> paramNames;
