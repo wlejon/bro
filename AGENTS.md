@@ -27,6 +27,17 @@ Modular capability build: core subsystems (HTML/CSS/JS, 3D scene graph, Box3D dy
 - **Headless & closed-loop verification:** `bro-headless <appdir> <test.js | -e "expr">` (globals: `screenshot()`, `advanceTime(ms)`, `flush()`, `sleep()`, `assert()`, `waitUntil(pred)`; see [docs/headless.md](docs/headless.md)). Tests wait on conditions, never on fixed counts of frames or milliseconds. Use `assert(waitUntil(...))`, or `perf.settle()` for a 3D scene, because a count that suffices on a fast machine fails on a loaded CI runner. Fixed counts are fine for deterministic stepping on the virtual clock, such as physics steps or animation time. Closed-loop tools: **`bro.eye`** ([docs/eye-api.js](docs/eye-api.js), deterministic DOM/visual/3D/motion/lookdev/world critics & CMA-ES `fit`), **`bro.ear`** ([docs/ear-api.js](docs/ear-api.js), deterministic acoustic analysis, spectrograms, cochleagrams & SynthGraph `fit`), and **`bro-ctl`** ([docs/agent-control.md](docs/agent-control.md), [docs/agent-view.md](docs/agent-view.md)). Run `tests/run_tests.sh` (needs bash 4+; on macOS `brew install bash`). Vulkan validation runs wherever installed; errors fail tests unless their VUID is listed in `tests/vk_validation_known.txt`.
 - **Packaging:** `scripts/package-release.sh --build-dir build-release` on Linux/macOS (`--config` is Windows-only).
 
+## Formal Verification Gates (Agent Inner Loop)
+
+Run `scripts/verify-formal.sh` (~3–4 s warm, enforces `BRASS_VERIFY_SAT_PROOFS=1`) whenever modifying core runtime state machines, security boundaries, or compiler siblings:
+
+| If you touched... | Run immediately |
+|---|---|
+| `src/render/` (Vulkan queue/frames/swapchain), `src/dom/`, `src/layout/`, `src/net/rollback*`, `src/webgl/`, `src/engine/app_permissions*`, `src/bronze_host/host_compartment*`, `src/engine/scroll_layers*`, `src/tilecache/` | `cmake --build build-release --target bro_state_model_test bro_tilecache_test -j4 && ./build-release/bro_state_model_test && ./build-release/bro_tilecache_test` |
+| `../brass/` (passes, ISel, regalloc, GC stack maps, deopt/OSR, SMT/proofs) | `scripts/verify-formal.sh --build --repo brass` |
+| `src/bronze_host/host_solve*`, `src/bronze_host/host_verify_formal*`, or `../bronze/src/check/` (`bro.solve`, `bro.verify.formal`, `package_audit`) | `scripts/verify-formal.sh --build --repo bronze` |
+| Cross-repo or pre-commit sanity across `brass` + `bronze` + `bro` | `scripts/verify-formal.sh` (`--build` to rebuild targets first) |
+
 ## Multi-Repo & Dependency Workflow
 - Every ecosystem repo is listed in [docs/ecosystem.md](docs/ecosystem.md) and machine-readable [scripts/repos.txt](scripts/repos.txt), checked out beside `bro` at `../<name>`.
 - **Edit siblings in `../<name>`, never under `<build>/_deps/<name>-src`.**
