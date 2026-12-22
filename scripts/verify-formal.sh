@@ -458,7 +458,8 @@ verify_bro_production_scene_shaders() {
     local sh_dir="$BRO_DIR/src/scene/vulkan/shaders"
     local d1="$bundle_dir/core"
     local d2="$bundle_dir/rt"
-    mkdir -p "$d1" "$d2"
+    local d3="$bundle_dir/splat_sort"
+    mkdir -p "$d1" "$d2" "$d3"
     "$BROKERNEL_BUILD/brokernel-check" \
         -I "$sh_dir/common" -I "$sh_dir/draw" -I "$sh_dir/post" \
         --emit-proof-bundle="$d1" \
@@ -470,11 +471,16 @@ verify_bro_production_scene_shaders() {
         --entry rt_bake_static_tri --entry rt_emit_gpu_instances \
         --emit-proof-bundle="$d2" \
         "$sh_dir/rt/rt_bake_vert.bk" >/dev/null || return 1
+    "$BROKERNEL_BUILD/brokernel-check" \
+        -I "$sh_dir/common" -I "$sh_dir/draw" \
+        --emit-proof-bundle="$d3" \
+        "$sh_dir/draw/gaussian_splat_sort.bk" >/dev/null || return 1
     "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$d1" || return 1
     "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$d2" || return 1
+    "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$d3" || return 1
     "$BRO_BUILD/bro-headless" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
-        -e "const r1 = bro.verify.verifyBundle(scriptArgs[0]); const r2 = bro.verify.verifyBundle(scriptArgs[1]); const chk = (r, req) => { if (!r.ok || r.entriesVerified < req.length || !Array.isArray(r.entries) || r.entries.length !== r.entriesVerified) throw new Error(JSON.stringify(r)); for (const k of req) { if (!r.entries.some(e => e.ok && e.stage === 'gpu_mir_to_spirv' && typeof e.function === 'string' && e.function.includes(k))) throw new Error('missing verified scene kernel ' + k + ': ' + JSON.stringify(r)); } }; chk(r1, ['pyramid_first','pyramid_next','draw_counts','batch_draws','gbuffer_export_comp']); chk(r2, ['rt_bake_static_tri','rt_emit_gpu_instances']); if (r1.entriesVerified < 11 || r1.lratEntries < 6 || r2.entriesVerified < 2) throw new Error('unexpected scene bundle counts: ' + JSON.stringify({r1, r2}));" \
-        -- "$d1" "$d2" || return 1
+        -e "const r1 = bro.verify.verifyBundle(scriptArgs[0]); const r2 = bro.verify.verifyBundle(scriptArgs[1]); const r3 = bro.verify.verifyBundle(scriptArgs[2]); const chk = (r, req) => { if (!r.ok || r.entriesVerified < req.length || !Array.isArray(r.entries) || r.entries.length !== r.entriesVerified) throw new Error(JSON.stringify(r)); for (const k of req) { if (!r.entries.some(e => e.ok && e.stage === 'gpu_mir_to_spirv' && typeof e.function === 'string' && e.function.includes(k))) throw new Error('missing verified scene kernel ' + k + ': ' + JSON.stringify(r)); } }; chk(r1, ['pyramid_first','pyramid_next','draw_counts','batch_draws','gbuffer_export_comp']); chk(r2, ['rt_bake_static_tri','rt_emit_gpu_instances']); chk(r3, ['splat_sort_count','splat_sort_reduce','splat_sort_sums','splat_sort_scan','splat_sort_scatter']); if (r1.entriesVerified < 11 || r1.lratEntries < 6 || r2.entriesVerified < 2 || r3.entriesVerified < 600 || r3.lratEntries < 200) throw new Error('unexpected scene bundle counts: ' + JSON.stringify({r1, r2, r3}));" \
+        -- "$d1" "$d2" "$d3" || return 1
 }
 
 run_brokernel() {
@@ -499,7 +505,7 @@ run_brokernel() {
         verify_brokernel_spirv_bundle "$CURRENT_TMPDIR/bundle" "$CURRENT_TMPDIR/smoke.bk"
     run_step "brokernel/bro production render shaders (5 kernels) + C11 & bro TCB" \
         verify_bro_production_render_shaders "$CURRENT_TMPDIR/prod_bundle"
-    run_step "brokernel/bro production 3D scene shaders (7 kernels) + C11 & bro TCB" \
+    run_step "brokernel/bro production 3D scene shaders (12 kernels) + C11 & bro TCB" \
         verify_bro_production_scene_shaders "$CURRENT_TMPDIR/scene_bundle"
     rm -rf "$CURRENT_TMPDIR"
     CURRENT_TMPDIR=""
