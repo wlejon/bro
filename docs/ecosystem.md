@@ -9,7 +9,7 @@ All repositories are at `github.com/wlejon/<name>` under the MIT license unless 
 ## The layers
 
 ```
-apps          broworkshop · helm (hosts helmapps) · ffmpeg-bro   (tools: broparity)
+apps          broworkshop · creatureworks · helm (hosts helmapps) · ffmpeg-bro   (tools: broparity)
                  │ run on / link (helm adds desktop libs)
 runtime       bro ──────────────────────────────┐
                  │ links                        │ runs all JavaScript through
@@ -87,6 +87,7 @@ Standalone C++20 libraries retained in `bro` for the compositor, Wayland client/
 | Repo | Role | Depends on | Platforms |
 |------|------|------------|-----------|
 | [broworkshop](https://github.com/wlejon/broworkshop) | The launcher and starter apps (games, tools, demos, AI labs) that show what the engine does. Run by bro, not built against it | bro | Windows, Linux, macOS |
+| [creatureworks](https://github.com/wlejon/creatureworks) | Creatures, real and invented, with their motion and sound: built in code, judged by measuring tools, seen in its viewer. The workshop's valley mounts it (`../creatureworks`) | bro, broworkshop (`lib/kit`) | Windows, Linux, macOS |
 | [helmapps](https://github.com/wlejon/helmapps) | The helm desktop's 19 core desktop apps, one bro folder app each (no native code, no build step): `term/`, `files/`, `images/`, `music/`, `monitor/`, `texteditor/`, `remote/`, ... | helm | Windows, Linux, macOS |
 | [helm](https://github.com/wlejon/helm) | The desktop environment shell and desktop app runtime (`helm <app>`), owning the embedded desktop libs in `libs/` and Bronze JS desktop modules in `src/desktop/`. Links `libbro` | bro, brodbus | Windows, Linux, macOS |
 | [ffmpeg-bro](https://github.com/wlejon/ffmpeg-bro) | A GUI for ffmpeg: in-process playback, a timeline, a filtergraph editor, exports. GPLv3: it links bro, and bro never links GPL code | bro | Windows, Linux, macOS |

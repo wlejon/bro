@@ -957,6 +957,13 @@
       "url": "https://github.com/wlejon/broworkshop"
     },
     {
+      "name": "creatureworks",
+      "group": "app",
+      "platforms": "win,linux,mac",
+      "role": "Creatures, real and invented, with their motion and sound: built in code, judged by measuring tools, seen in its viewer. The workshop's valley mounts it (`../creatureworks`)",
+      "url": "https://github.com/wlejon/creatureworks"
+    },
+    {
       "name": "helm",
       "group": "app",
       "platforms": "win,linux,mac",

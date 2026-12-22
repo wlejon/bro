@@ -60,6 +60,7 @@ browl           desktop   dep        public   linux            bronze,brass
 brovideo        desktop   dep        public   win,linux,mac    brodmabuf
 broremote       desktop   dep        public   win,linux        brovideo,brolink,bronze,brass
 broworkshop     app       -          public   win,linux,mac    bro
+creatureworks   app       -          public   win,linux,mac    bro,broworkshop
 helm            app       -          public   win,linux,mac    bro,brodbus
 helmapps        app       -          public   win,linux,mac    helm
 ffmpeg-bro      app       -          public   win,linux,mac    bro
