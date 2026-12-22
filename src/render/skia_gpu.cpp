@@ -443,6 +443,13 @@ void SkiaGpu::retire(VkImage image, VkImageView view, uint64_t allocId) {
 void SkiaGpu::collect() {
     const bool lost = vulkan_.queue().isDeviceLost();
     freeUploadStaging(/*all=*/lost);
+    // Skia lets go of a dropped surface when it looks for finished work, which on its own it
+    // does only as it submits: a page that stopped drawing kept every one it had dropped. Not
+    // waited for: whoever holds the lock is drawing, and will submit.
+    if (context_ && !lost && mutex_.try_lock()) {
+        Lock lock(*this, std::adopt_lock);
+        context_->checkAsyncWorkCompletion();
+    }
     std::vector<Retired> done;
     {
         std::lock_guard<std::mutex> lock(retireMutex_);

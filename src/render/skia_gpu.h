@@ -104,7 +104,7 @@ public:
     void finish(SkSurface* surface) { finish(std::span<SkSurface* const>(&surface, 1)); }
 
     /// Destroy the images whose last use the GPU has finished. Any thread;
-    /// does not take the lock.
+    /// never waits for the lock.
     void collect();
 
     // ---- Uploads ahead of the first draw (gpu_image_upload.h) -------------
