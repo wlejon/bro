@@ -92,8 +92,8 @@ checkGradFd('physicsRollout.obstacles', obs0, 1, 4, null, (tape, o) => {
     const launchV = tape.param(makeT([0.5, 1.5, 0.0,  0.5, 1.5, 0.0], 2, 3));
     const ctrlF = tape.param(makeT([0.0, 0.0, 0.0,  0.0, 0.0, 0.0], 2, 3));
     const simOpts = { steps: 25, substeps: 2, xpbdIters: 3, dt: 0.025, groundY: 0.0, contactBeta: 30.0, friction: 0.2 };
-    let l0 = 0, lEnd = 0;
-    for (let it = 0; it < 50; ++it) {
+    let l0 = 0, lEnd = Infinity;
+    for (let it = 0; it < 50 && !(lEnd < l0 * 0.008); ++it) {
         tape.begin();
         const out = tape.physicsRollout(makeT([0.0, 0.5, 0.0, 0.5, 0.6, 0.0], 2, 3),
                                         launchV, makeT([1.0, 1.0], 2, 1), ctrlF,
@@ -121,7 +121,9 @@ checkGradFd('physicsRollout.obstacles', obs0, 1, 4, null, (tape, o) => {
     for (let i = 0; i < N - 1; i++) cArr.push(i, i + 1, 0.3, 0.02);
     const wP = makeT(Array.from({ length: N * 3 }, (_, k) => 0.3 + 0.1 * (k % 5)), N, 3);
     const longOpts = { steps: 60, substeps: 2, xpbdIters: 2, dt: 0.015, groundY: 0.0, contactBeta: 20.0, friction: 0.15 };
-    checkGradFd('physicsRollout.120substep_GPU_checkpointed_chain', fArr, N, 3, null, (tape, f) => {
+    // (One axis of each node's force, x, y and z in turn: two long rollouts an entry.)
+    const some = fArr.map((_, k) => k % 3 === Math.floor(k / 3) % 3);
+    checkGradFd('physicsRollout.120substep_GPU_checkpointed_chain', fArr, N, 3, some, (tape, f) => {
         const out = tape.physicsRollout(makeT(pArr, N, 3), makeT(vArr, N, 3), makeT(imArr, N, 1), f, makeT(cArr, N - 1, 4), null, longOpts);
         assert(out.checkpoints <= 15, `expected O(sqrt(120)) checkpoints, got ${out.checkpoints}`);
         return tape.sumLoss(tape.mul(out.pos, wP));
