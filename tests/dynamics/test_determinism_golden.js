@@ -91,7 +91,7 @@ function makeArena(localPlayerId) {
         if (frame % 50 === 0) score = { hits: score.hits + (inputs[0] !== 0) + (inputs[1] !== 0), frame };
     };
     const rb = tl.createRollbackSession(tick, { playerCount: 2, localPlayerId, maxRollbackFrames: 32 });
-    return { world, bodies, rb };
+    return { world, bodies, tl, rb };
 }
 
 // Integer-only input stream, the same on every machine.
@@ -132,7 +132,13 @@ for (const l of lines) console.log(l);
 
 assert(st.rollbackCount > 0 && st.confirmedThrough === FRAMES,
     `the late run should roll back and confirm every frame: ${JSON.stringify(st)}`);
-assert(lateMatches, `after ${st.rollbackCount} rollbacks the late run ended at ${late.rb.frameHash(FRAMES)}, the straight run at ${straight.rb.frameHash(FRAMES)}`);
+if (!lateMatches) {
+    // The first frame still held that differs, and what differs in it.
+    const bad = straight.rb.bisectDesync((f) => late.rb.frameHash(f)).firstBadFrame;
+    const phys = straight.tl.diff(straight.rb.frameHash(bad), late.rb.frameHash(bad), late.tl).tracks.phys;
+    assert(false, `after ${st.rollbackCount} rollbacks the late run ended at ${late.rb.frameHash(FRAMES)}, the straight run at `
+        + `${straight.rb.frameHash(FRAMES)}; at frame ${bad} ${phys.changedRecordCount} records differ: ${JSON.stringify(phys.changedRecords)}`);
+}
 const first = lines.findIndex((l, i) => l !== GOLDEN[i]);
 assert(first < 0 && lines.length === GOLDEN.length,
     `differs from the cross-machine golden at line ${first}:\n  got      ${lines[first]}\n  expected ${GOLDEN[first]}`);

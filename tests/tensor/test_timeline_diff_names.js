@@ -43,6 +43,32 @@ const stepped = tl.diff(h2, h3).tracks.phys;
 assert(stepped.changedRecords.includes('world.stepIndex'), `the step is named: ${JSON.stringify(stepped.changedRecords)}`);
 assert(stepped.changedRecords.length === Math.min(64, stepped.changedRecordCount), `${stepped.changedRecords.length} of ${stepped.changedRecordCount}`);
 
+// Two peers, each with its own timeline: the frame they part at, and what is not the same.
+{
+    const peer = (nudgeAt) => {
+        const w = bro.dynamics.createWorld({ gravity: [0, -9.81, 0], workers: 1 });
+        w.addBox({ mass: 0, position: [0, -0.5, 0], half: [20, 0.5, 20], friction: 0.5 });
+        const box = w.addBox({ mass: 2, position: [0, 3, 0], half: [0.45, 0.45, 0.45] });
+        const t = bro.timeline.create();
+        t.trackDynamics('phys', w, [box]);
+        const rb = t.createRollbackSession((inputs, frame) => {
+            if (frame === nudgeAt) w.applyImpulse(box, [1e-7, 0, 0]);
+            w.step(1 / 60, 4);
+        }, { playerCount: 1 });
+        for (let f = 1; f <= 12; f++) rb.advanceFrame(0);
+        return { tl: t, rb, box };
+    };
+    const a = peer(0), b = peer(7);
+    const bad = a.rb.bisectDesync((f) => b.rb.frameHash(f)).firstBadFrame;
+    assert(bad === 7, `they part at frame 7, not ${bad}`);
+    const phys = a.tl.diff(a.rb.frameHash(bad), b.rb.frameHash(bad), b.tl).tracks.phys;
+    assert(phys.changedBodies.length === 0 && phys.changedRecords.includes(`body ${a.box} state.linearVelocity`),
+        `what differs between the peers: ${JSON.stringify(phys)}`);
+    let e = null;
+    try { a.tl.diff(a.rb.frameHash(bad), b.rb.frameHash(bad), {}); } catch (x) { e = x; }
+    assert(e instanceof TypeError, `other must be a Timeline: ${e}`);
+}
+
 // Only looking: the tracked world is where it was.
 assert(tl.checkpoint('after the diffs') && tl.diff(h3, 'main').identical, 'diff() leaves the world alone');
 

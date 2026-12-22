@@ -566,14 +566,20 @@ Value js_tl_diff(Value self, std::span<const Value> a) {
     HostTimeline* tl = unwrapTimeline(self, "Timeline.diff");
     if (!tl) return ev::undefined();
     if (a.size() < 2 || !ev::isString(a[0]) || !ev::isString(a[1])) {
-        return ev::throwTypeError("Timeline.diff(refA, refB): two commit/branch strings required");
+        return ev::throwTypeError("Timeline.diff(refA, refB, other): two commit/branch strings required");
+    }
+    // refB may be another timeline's: a peer's, whose frame is not the same.
+    HostTimeline* tlB = tl;
+    if (a.size() > 2 && !ev::isUndefined(a[2])) {
+        tlB = unwrapTimeline(a[2], "Timeline.diff");
+        if (!tlB) return ev::undefined();
     }
     std::string hashA, hashB;
-    if (!tl->resolveRef(ev::toUtf8(a[0]), hashA) || !tl->resolveRef(ev::toUtf8(a[1]), hashB)) {
+    if (!tl->resolveRef(ev::toUtf8(a[0]), hashA) || !tlB->resolveRef(ev::toUtf8(a[1]), hashB)) {
         return ev::throwError("Timeline.diff: unknown commit or branch");
     }
     const CommitNode& cA = tl->commits.at(hashA);
-    const CommitNode& cB = tl->commits.at(hashB);
+    const CommitNode& cB = tlB->commits.at(hashB);
 
     std::set<std::string> names;
     for (const auto& [k, _] : cA.entries) names.insert(k);
@@ -597,7 +603,7 @@ Value js_tl_diff(Value self, std::span<const Value> a) {
         entry.set("hashB", ev::fromUtf8(hB));
         if (changed && !hA.empty() && !hB.empty()) {
             const auto* bA = tl->getBlob(hA);
-            const auto* bB = tl->getBlob(hB);
+            const auto* bB = tlB->getBlob(hB);
             if (bA && bB) populateTrackDiff(kind, *bA, *bB, entry);
         }
         tracksObj.set(name, entry.get());

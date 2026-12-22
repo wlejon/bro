@@ -162,12 +162,20 @@ class Timeline {
      * `contact 14 manifold 0 point 2.normalImpulse` or `contact 15.setIndex (only in b)`. So
      * two frames whose hashes differ say where, when `changedBodies` is empty. The first 64
      * are listed and `changedRecordCount` is how many there are. Bodies are named by their
-     * `bodyId`; contacts, shapes and joints by Box3D's own index.
+     * `bodyId`; contacts, shapes and joints by Box3D's own index. `changedRecords` is null
+     * when they could not be listed.
+     *
+     * With `other`, `refB` is that timeline's: what differs between two peers in this process.
+     * (A remote peer's frame comes over with `exportDelta` / `applyDelta`.)
+     * @example
+     *   const bad = rbA.bisectDesync((f) => rbB.frameHash(f)).firstBadFrame;
+     *   tlA.diff(rbA.frameHash(bad), rbB.frameHash(bad), tlB).tracks.phys.changedRecords;
      * @param {string} refA
      * @param {string} refB
-     * @returns {{hashA: string, hashB: string, identical: boolean, tracks: Object<string, {kind: string, changed: boolean, hashA: string, hashB: string, changedBodies?: Array<{bodyId: number, posDist: number, velDist: number, rotDiff: number}>, changedRecords?: string[], changedRecordCount?: number, changedNodes?: Array<{id: number, name: string, changedProps: string[]}>, spawned?: string[], destroyed?: string[], modified?: string[], bytesA?: number, bytesB?: number}>}}
+     * @param {Timeline} [other]
+     * @returns {{hashA: string, hashB: string, identical: boolean, tracks: Object<string, {kind: string, changed: boolean, hashA: string, hashB: string, changedBodies?: Array<{bodyId: number, posDist: number, velDist: number, rotDiff: number}>, changedRecords?: string[]|null,changedRecordCount?: number, changedNodes?: Array<{id: number, name: string, changedProps: string[]}>, spawned?: string[], destroyed?: string[], modified?: string[], bytesA?: number, bytesB?: number}>}}
      */
-    diff(refA, refB) {}
+    diff(refA, refB, other) {}
 
     /**
      * Counterfactual branch exploration: for each `{ name, run }` candidate, restores

@@ -76,6 +76,14 @@ function genInput(player, frame) {
     return 0;
 }
 
+// What differs between two peers' worlds, in the first frame still held that does.
+function whatDiffers(x, y) {
+    const bad = x.rb.bisectDesync((f) => y.rb.frameHash(f)).firstBadFrame;
+    if (bad < 0) return 'nothing';
+    const phys = x.tl.diff(x.rb.frameHash(bad), y.rb.frameHash(bad), y.tl).tracks.phys;
+    return `at frame ${bad} ${phys.changedRecordCount} records: ${JSON.stringify(phys.changedRecords)}`;
+}
+
 const TOTAL_FRAMES = 1000;
 const JOIN_FRAME = 500;
 
@@ -138,7 +146,7 @@ for (let f = 1; f <= TOTAL_FRAMES; ++f) {
             peerA.rb.receiveRemoteInput(pkt.frame, pkt.playerId, pkt.input, pkt.hash);
         }
         assert(peerA.rb.frameHash(JOIN_FRAME) === oracle.rb.frameHash(JOIN_FRAME),
-            `peerA diverged before late join at frame ${JOIN_FRAME}`);
+            `peerA diverged before late join at frame ${JOIN_FRAME}: ${whatDiffers(oracle, peerA)}`);
 
         latePeer = makeStackedArenaPeer(1);
         const joinPkt = peerA.rb.exportJoinDelta(latePeer.tl.knownHashes());
@@ -161,7 +169,8 @@ const stL = latePeer.rb.stats();
 assert(stA.rollbackCount >= 40 && stB.rollbackCount >= 40 && stL.rollbackCount >= 20,
     `expected heavy staggered rollbacks: A=${stA.rollbackCount} B=${stB.rollbackCount} L=${stL.rollbackCount}`);
 assert(stA.desyncDetected === false && stB.desyncDetected === false && stL.desyncDetected === false,
-    `desync flagged: A=${stA.desyncDetected} B=${stB.desyncDetected} L=${stL.desyncDetected}`);
+    `desync flagged: A=${stA.desyncDetected} B=${stB.desyncDetected} L=${stL.desyncDetected}; from the oracle, `
+    + `A: ${whatDiffers(oracle, peerA)}; B: ${whatDiffers(oracle, peerB)}; L: ${whatDiffers(oracle, latePeer)}`);
 assert(stA.confirmedThrough === TOTAL_FRAMES && stB.confirmedThrough === TOTAL_FRAMES && stL.confirmedThrough === TOTAL_FRAMES,
     `expected all frames confirmed through ${TOTAL_FRAMES}`);
 

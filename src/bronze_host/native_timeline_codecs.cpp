@@ -682,7 +682,9 @@ void populateTrackDiff(const std::string& kind, const std::vector<uint8_t>& byte
         constexpr size_t kMaxNames = 64;
         bro::dynamics::World::SnapshotDiff world;
         if (worldA && worldB &&
-            bro::dynamics::World::diffWorldSnapshots(worldA, sizeA, worldB, sizeB, kMaxNames, world)) {
+            !bro::dynamics::World::diffWorldSnapshots(worldA, sizeA, worldB, sizeB, kMaxNames, world)) {
+            entry.set("changedRecords", ev::null());  // they could not be listed
+        } else if (worldA && worldB) {
             ev::Persistent names(ev::makeArray(0));
             uint32_t n = 0;
             for (const auto& name : world.names)

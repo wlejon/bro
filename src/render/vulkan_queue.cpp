@@ -575,16 +575,16 @@ bool VulkanQueue::wait(uint64_t ticket, uint64_t timeoutNs) {
     // A wait's success is believed once the timeline itself has the ticket. Under MoltenVK a
     // wait can succeed early after one that timed out (a step of the pumped wait below): short
     // reads after a 40 ms dispatch returned the bytes of the read before them, four in ten.
-    const auto start = std::chrono::steady_clock::now();
+    // (Still no longer than `ns`, so that the page is pumped between steps.)
     const auto waitFor = [&](uint64_t ns) {
+        const auto start = std::chrono::steady_clock::now();
         for (;;) {
             const VkResult r = vkWaitSemaphores(device_, &info, ns);
             if (r != VK_SUCCESS || completedTicket() >= ticket) return r;
             if (isDeviceLost()) return VK_ERROR_DEVICE_LOST;
-            if (timeoutNs != UINT64_MAX &&
-                std::chrono::steady_clock::now() - start >= std::chrono::nanoseconds(timeoutNs))
+            if (ns != UINT64_MAX && std::chrono::steady_clock::now() - start >= std::chrono::nanoseconds(ns))
                 return VK_TIMEOUT;
-            std::this_thread::yield();
+            std::this_thread::sleep_for(std::chrono::microseconds(50));
         }
     };
     VkResult res;
