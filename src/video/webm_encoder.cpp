@@ -378,6 +378,19 @@ bool WebmEncoderImpl::addVideoTrack(std::string* err) {
             if (err) *err = lastErr_;
             return false;
         }
+    } else {
+        // BT.709 at every size: unsaid, a player takes a small picture for
+        // BT.601 and its colours come out shifted.
+        mkvmuxer::Colour colour;
+        colour.set_matrix_coefficients(1);
+        colour.set_range(mkvmuxer::Colour::kBroadcastRange);
+        colour.set_transfer_characteristics(1);
+        colour.set_primaries(1);
+        if (!track->SetColour(colour)) {
+            setErr("SetColour failed");
+            if (err) *err = lastErr_;
+            return false;
+        }
     }
     // default_duration is in nanoseconds.
     track->set_default_duration(static_cast<uint64_t>(1.0e9 / frameRate));

@@ -5,8 +5,8 @@
 namespace bro::video {
 
 // Convert an I420 (YUV 4:2:0 planar) frame to tightly-packed RGBA8.
-// `dst` must have capacity for width*height*4 bytes. Uses BT.601 limited
-// range — the default for VP8/VP9 when no color metadata is present.
+// `dst` must have capacity for width*height*4 bytes. Limited
+// range, by the BT.709 matrix or the BT.601 one: VideoFrame::bt709.
 //
 // CPU conversion path; a GPU shader sampling the three planes directly
 // would be faster for large frames but this keeps the surface area small
@@ -14,7 +14,7 @@ namespace bro::video {
 void i420ToRgba(const uint8_t* y, const uint8_t* u, const uint8_t* v,
                 int strideY, int strideU, int strideV,
                 int width, int height,
-                uint8_t* dst, int dstStride);
+                uint8_t* dst, int dstStride, bool bt709);
 
 // Same conversion, box-filtered down to dstW x dstH on the way out. For
 // thumbnails: converting a 1440p frame in full and then shrinking it costs
@@ -40,6 +40,6 @@ void i420ToRgbaScaled(const uint8_t* y, const uint8_t* u, const uint8_t* v,
                       int strideY, int strideU, int strideV,
                       int srcW, int srcH,
                       uint8_t* dst, int dstStride, int dstW, int dstH,
-                      int rotationDegrees);
+                      int rotationDegrees, bool bt709);
 
 } // namespace bro::video

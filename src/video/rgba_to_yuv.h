@@ -4,11 +4,12 @@
 
 namespace bro::video {
 
-// Convert tightly-packed RGBA8 to I420 (YUV 4:2:0 planar) using BT.601
-// limited range — the inverse of i420ToRgba in yuv_to_rgb.h.
+// Convert tightly-packed RGBA8 to I420 (YUV 4:2:0 planar) using BT.709
+// limited range, the inverse of i420ToRgba(..., bt709 = true) in
+// yuv_to_rgb.h. WebMEncoder says so in the stream and in the track.
 //
 // Width and height must be even. The U and V planes are produced by
-// box-averaging each 2x2 RGB block then applying the BT.601 matrix.
+// box-averaging each 2x2 RGB block then applying the BT.709 matrix.
 // Plane buffers must be sized:
 //   Y: strideY * height
 //   U: strideU * (height/2)

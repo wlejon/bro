@@ -15,13 +15,14 @@ namespace {
 // A decoded picture with planes of its own: the decoder reuses its buffer on
 // the next decode, and the reader holds a picture across calls.
 struct HeldFrame {
-    bool valid = false;
+    bool valid = false, bt709 = false;
     TimeNs pts = 0;
     int w = 0, h = 0, sy = 0, su = 0, sv = 0;
     std::vector<uint8_t> y, u, v;
 
     void copyFrom(const VideoFrame& f) {
         valid = true;
+        bt709 = f.bt709;
         pts = f.pts;
         w = static_cast<int>(f.width);
         h = static_cast<int>(f.height);
@@ -162,7 +163,7 @@ bool VideoFrameReader::frameAt(TimeNs t, int outW, int outH, std::vector<uint8_t
     const int dh = outH > 0 ? outH : height();
     rgba.assign(static_cast<size_t>(dw) * dh * 4, 0);
     i420ToRgbaScaled(f.y.data(), f.u.data(), f.v.data(), f.sy, f.su, f.sv, f.w, f.h,
-                     rgba.data(), dw * 4, dw, dh, rotation());
+                     rgba.data(), dw * 4, dw, dh, rotation(), f.bt709);
     pts = f.pts;
     return true;
 }

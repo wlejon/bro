@@ -63,7 +63,11 @@
 //                   is no software AV1: without a hardware encoder (or on
 //                   macOS) the constructor throws, saying so. An RTX 4090
 //                   encodes 4K60 AV1 faster than real time where 'good' VP9
-//                   manages about 9 fps. The file is still WebM (V_AV1, which
+//                   manages about 9 fps. On fine moving detail (fur at 4K)
+//                   NVIDIA's lets colours drift between keyframes, into
+//                   patches of green and red, at 150 Mb/s too: 'vp9' for a
+//                   film that is kept. Either is BT.709 and says so. The
+//                   file is still WebM (V_AV1, which
 //                   browsers, ffmpeg and players read), but bro's own <video>
 //                   plays VP9 only.
 //   hdr, true: HDR10 (codec 'av1', Windows / Media Foundation; default

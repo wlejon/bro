@@ -162,6 +162,7 @@ private:
         int h = 0;
         TimeNs pts = -1;
         bool valid = false;
+        bool bt709 = false;   // VideoFrame::bt709
         // Which position this picture belongs to. Stamped by the worker
         // from the epoch it last took a seek up at; compared by the caller
         // against the one it last posted. See `seekEpoch_`.

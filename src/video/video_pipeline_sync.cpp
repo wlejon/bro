@@ -462,7 +462,7 @@ void VideoPipeline::refreshRgba() {
     rgba_.resize(ySize * 4);
     const uint8_t* y = cur_.yuv.data();
     i420ToRgba(y, y + ySize, y + ySize + cSize,
-               cur_.w, cw, cw, cur_.w, cur_.h, rgba_.data(), cur_.w * 4);
+               cur_.w, cw, cw, cur_.w, cur_.h, rgba_.data(), cur_.w * 4, cur_.bt709);
 }
 
 /// `advanceTo` with the end-of-stream tail rule off: exactly the pictures whose

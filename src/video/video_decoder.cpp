@@ -71,6 +71,9 @@ public:
         out.strideY = img->stride[VPX_PLANE_Y];
         out.strideU = img->stride[VPX_PLANE_U];
         out.strideV = img->stride[VPX_PLANE_V];
+        out.bt709 = img->cs == VPX_CS_BT_709 ||
+                    (img->cs == VPX_CS_UNKNOWN && codec_ == Codec::VP9 &&
+                     (img->d_h >= 720 || img->d_w >= 1280));
         out.storage.reset();
         needsKey_ = false;
         return true;

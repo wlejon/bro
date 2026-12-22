@@ -26,6 +26,10 @@ struct VideoFrame {
     int strideU = 0;
     int strideV = 0;
 
+    // The YUV matrix: BT.709, else BT.601. What the stream says, or by its
+    // size where it says nothing (709 from 720 lines up, as every player has it).
+    bool bt709 = false;
+
     // Owning buffer. libvpx owns its own output buffer internally, so in
     // practice this stays empty when frames are consumed synchronously
     // before the next decode call. Callers that hand frames to another

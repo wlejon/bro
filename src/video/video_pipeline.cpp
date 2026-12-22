@@ -179,6 +179,7 @@ void VideoPipeline::storeFrame(Picture& dst, const VideoFrame& frame) {
     dst.w = w;
     dst.h = h;
     dst.pts = frame.pts;
+    dst.bt709 = frame.bt709;
     dst.valid = true;
 
     uint8_t* dstY = dst.yuv.data();

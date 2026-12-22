@@ -9,8 +9,8 @@ namespace {
 
 // Saturation by table lookup rather than two compares per component.
 //
-// The BT.601 fixed-point matrix below can produce anything in [-277, 534]
-// after the >>8, so a 1024-entry table offset by 384 covers the range with
+// The fixed-point matrices below can produce anything in [-290, 548] after
+// the >>8, so a 1024-entry table offset by 384 covers the range with
 // room to spare. This matters because the conversion runs on every displayed
 // frame: at 720p it is ~2.8 million lookups, and the branchy std::clamp
 // version was measured at 3.3 ms a frame — a fifth of a 60 Hz budget, and
@@ -34,13 +34,19 @@ inline uint8_t sat(int v) { return kClamp.v[v + 384]; }
 // meaningfully faster than this needs hand-written SIMD, or — better — not
 // doing the conversion on the CPU at all.
 
+// Limited range, times 256: red from V, green from U and V, blue from U.
+struct Matrix { int rv, gu, gv, bu; };
+constexpr Matrix kBt601{409, -100, -208, 516};
+constexpr Matrix kBt709{459, -55, -136, 541};
+
 } // namespace
 
 void i420ToRgba(const uint8_t* y, const uint8_t* u, const uint8_t* v,
                 int strideY, int strideU, int strideV,
                 int width, int height,
-                uint8_t* dst, int dstStride) {
+                uint8_t* dst, int dstStride, bool bt709) {
     if (dstStride <= 0) dstStride = width * 4;
+    const Matrix m = bt709 ? kBt709 : kBt601;
 
     for (int row = 0; row < height; ++row) {
         const uint8_t* yRow = y + static_cast<size_t>(row) * strideY;
@@ -55,9 +61,9 @@ void i420ToRgba(const uint8_t* y, const uint8_t* u, const uint8_t* v,
         for (; col + 1 < width; col += 2) {
             const int ui = uRow[col >> 1] - 128;
             const int vi = vRow[col >> 1] - 128;
-            const int rc =  409 * vi + 128;
-            const int gc = -100 * ui - 208 * vi + 128;
-            const int bc =  516 * ui + 128;
+            const int rc = m.rv * vi + 128;
+            const int gc = m.gu * ui + m.gv * vi + 128;
+            const int bc = m.bu * ui + 128;
 
             const int c0 = 298 * (yRow[col] - 16);
             out[0] = sat((c0 + rc) >> 8);
@@ -77,9 +83,9 @@ void i420ToRgba(const uint8_t* y, const uint8_t* u, const uint8_t* v,
             const int ui = uRow[col >> 1] - 128;
             const int vi = vRow[col >> 1] - 128;
             const int c = 298 * (yRow[col] - 16);
-            out[0] = sat((c + 409 * vi + 128) >> 8);
-            out[1] = sat((c - 100 * ui - 208 * vi + 128) >> 8);
-            out[2] = sat((c + 516 * ui + 128) >> 8);
+            out[0] = sat((c + m.rv * vi + 128) >> 8);
+            out[1] = sat((c + m.gu * ui + m.gv * vi + 128) >> 8);
+            out[2] = sat((c + m.bu * ui + 128) >> 8);
             out[3] = 255;
         }
     }
@@ -89,8 +95,9 @@ void i420ToRgbaScaled(const uint8_t* y, const uint8_t* u, const uint8_t* v,
                       int strideY, int strideU, int strideV,
                       int srcW, int srcH,
                       uint8_t* dst, int dstStride, int dstW, int dstH,
-                      int rotationDegrees) {
+                      int rotationDegrees, bool bt709) {
     if (srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0) return;
+    const Matrix m = bt709 ? kBt709 : kBt601;
     if (dstStride <= 0) dstStride = dstW * 4;
 
     const int rot = ((rotationDegrees % 360) + 360) % 360;
@@ -160,9 +167,9 @@ void i420ToRgbaScaled(const uint8_t* y, const uint8_t* u, const uint8_t* v,
             const int ui = (cN ? uSum / cN : 128) - 128;
             const int vi = (cN ? vSum / cN : 128) - 128;
             const int c = 298 * (yy - 16);
-            out[0] = sat((c + 409 * vi + 128) >> 8);
-            out[1] = sat((c - 100 * ui - 208 * vi + 128) >> 8);
-            out[2] = sat((c + 516 * ui + 128) >> 8);
+            out[0] = sat((c + m.rv * vi + 128) >> 8);
+            out[1] = sat((c + m.gu * ui + m.gv * vi + 128) >> 8);
+            out[2] = sat((c + m.bu * ui + 128) >> 8);
             out[3] = 255;
             out += 4;
         }

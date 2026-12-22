@@ -99,6 +99,9 @@ bool WebmEncoderImpl::initVideoCodec(std::string* err) {
     // and with row-MT by their rows of superblocks too.
     vpx_codec_control(&codec_, VP9E_SET_TILE_COLUMNS, tileColumnsLog2(cfg_.width));
     vpx_codec_control(&codec_, VP9E_SET_ROW_MT, 1);
+    // rgbaToI420's matrix and range, said in the stream itself.
+    vpx_codec_control(&codec_, VP9E_SET_COLOR_SPACE, VPX_CS_BT_709);
+    vpx_codec_control(&codec_, VP9E_SET_COLOR_RANGE, VPX_CR_STUDIO_RANGE);
 
     if (!vpx_img_alloc(&image_, VPX_IMG_FMT_I420, cfg_.width, cfg_.height, 1)) {
         setErr("vpx_img_alloc failed");

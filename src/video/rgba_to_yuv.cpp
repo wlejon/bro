@@ -24,15 +24,15 @@ void rgbaToI420(const uint8_t* rgba, int srcStride,
     const int chromaH = height / 2;
     if (srcStride < width * 4 || strideY < width || strideU < chromaW || strideV < chromaW) return;
 
-    // Y plane: per-pixel BT.601 limited-range luma.
-    // Coefficients * 256 to keep arithmetic in int.
+    // Y plane: per-pixel BT.709 limited-range luma.
+    // Coefficients * 65536: at * 256 a pure colour's zero comes back as 2.
     for (int row = 0; row < height; ++row) {
         const uint8_t* src = rgba + static_cast<size_t>(row) * srcStride;
         uint8_t* dst = y + static_cast<size_t>(row) * strideY;
         for (int col = 0; col < width; ++col) {
             const int r = src[0], g = src[1], b = src[2];
-            // Y = 0.257 R + 0.504 G + 0.098 B + 16
-            const int yi = (66 * r + 129 * g + 25 * b + 128) >> 8;
+            // Y = 0.183 R + 0.614 G + 0.062 B + 16
+            const int yi = (11966 * r + 40254 * g + 4064 * b + 32768) >> 16;
             dst[col] = clip(yi + 16);
             src += 4;
         }
@@ -52,10 +52,10 @@ void rgbaToI420(const uint8_t* rgba, int srcStride,
             const int rAvg = (r0[idx0] + r0[idx1] + r1[idx0] + r1[idx1] + 2) >> 2;
             const int gAvg = (r0[idx0+1] + r0[idx1+1] + r1[idx0+1] + r1[idx1+1] + 2) >> 2;
             const int bAvg = (r0[idx0+2] + r0[idx1+2] + r1[idx0+2] + r1[idx1+2] + 2) >> 2;
-            // U = -0.148 R - 0.291 G + 0.439 B + 128
-            // V =  0.439 R - 0.368 G - 0.071 B + 128
-            const int ui = (-38 * rAvg - 74 * gAvg + 112 * bAvg + 128) >> 8;
-            const int vi = (112 * rAvg - 94 * gAvg - 18 * bAvg + 128) >> 8;
+            // U = -0.101 R - 0.339 G + 0.439 B + 128
+            // V =  0.439 R - 0.399 G - 0.040 B + 128
+            const int ui = (-6596 * rAvg - 22189 * gAvg + 28785 * bAvg + 32768) >> 16;
+            const int vi = (28785 * rAvg - 26145 * gAvg - 2640 * bAvg + 32768) >> 16;
             uOut[col] = clip(ui + 128);
             vOut[col] = clip(vi + 128);
         }
