@@ -240,16 +240,58 @@ run_brass() {
     CURRENT_TMPDIR=""
 }
 
+verify_bronze_lowering_bundle() {
+    local bundle_dir="$1"
+    local js_file="$2"
+    cat >"$js_file" <<'EOF'
+function clamp_mix(a, b) {
+    const x = a | 0;
+    const y = b | 0;
+    return x < y ? ((x + y) | 0) : ((x ^ (y >>> 1)) | 0);
+}
+EOF
+    "$BRONZE_BUILD/src/cli/bronze" verify-lowering "$js_file" --mir-opts \
+        --emit-proof-bundle="$bundle_dir" >/dev/null || return 1
+    if [[ ! -f "$bundle_dir/manifest.json" ]]; then
+        echo "missing manifest.json in $bundle_dir" >&2
+        return 1
+    fi
+    if ! grep -Fq '"stage": "bronze_il_pass"' "$bundle_dir/manifest.json"; then
+        echo "missing bronze_il_pass stage in $bundle_dir/manifest.json" >&2
+        return 1
+    fi
+    if ! grep -Fq '"stage": "bronze_il_to_brass_mir"' "$bundle_dir/manifest.json"; then
+        echo "missing bronze_il_to_brass_mir stage in $bundle_dir/manifest.json" >&2
+        return 1
+    fi
+    if ! grep -Fq '"cert_kind": "LratSatProof"' "$bundle_dir/manifest.json"; then
+        echo "expected at least one LratSatProof entry in $bundle_dir/manifest.json" >&2
+        return 1
+    fi
+    "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$bundle_dir" || return 1
+}
+
 run_bronze() {
     echo "=== bronze formal gates ($BRONZE_BUILD) ==="
     local chk_bin="$BRONZE_BUILD/src/check/bronze_check_tests"
     local tv_bin="$BRONZE_BUILD/src/codegen-brass/bronze_il_mir_tv_tests"
+    local cli_bin="$BRONZE_BUILD/src/cli/bronze"
     ensure_targets "$BRONZE_BUILD" \
         "configure bronze with: cmake --preset dev -DBRONZE_BUILD_TESTS=ON" \
         "bronze_check_tests:$chk_bin" \
-        "bronze_il_mir_tv_tests:$tv_bin"
+        "bronze_il_mir_tv_tests:$tv_bin" \
+        "bronze:$cli_bin"
+    ensure_targets "$BRASS_BUILD" \
+        "configure brass with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
+        "brass-lrat-check:$BRASS_BUILD/tools/brass-lrat-check"
     run_step "bronze/bronze_check_tests" "$chk_bin"
     run_step "bronze/bronze_il_mir_tv_tests" "$tv_bin"
+
+    CURRENT_TMPDIR="$(mktemp -d)"
+    run_step "bronze/verify-lowering + C11 bundle check" \
+        verify_bronze_lowering_bundle "$CURRENT_TMPDIR/bundle" "$CURRENT_TMPDIR/smoke.js"
+    rm -rf "$CURRENT_TMPDIR"
+    CURRENT_TMPDIR=""
 }
 
 run_bro() {
