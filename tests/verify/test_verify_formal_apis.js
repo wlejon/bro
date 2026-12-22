@@ -207,6 +207,34 @@ function scaled_diff(a, b) {
            anonRep.functions[0].jsToIlRechecked === true,
            'Anonymous Function verifyLowering(verifyJsAst: true) failed: ' + JSON.stringify(anonRep));
 
+    // M34: Pure Math.* intrinsics + pure top-level helper calls via verifyLowering(verifyJsAst: true).
+    // Stage 1 (JS AST == Unopt Bronze IL) and Stage 2 (Unopt IL == Opt IL) both certify & recheck;
+    // Stage 3 (IL -> MIR) remains honestly Unsupported when unspecialized Math.* calls lower to runtime helpers.
+    const mathHelperSrc = `
+        function mul_mix(x, y) {
+            return Math.imul(x | 0, y | 0);
+        }
+        function math_and_helper(a, b) {
+            const p = mul_mix(a, b);
+            const c = Math.clz32(p);
+            const m = Math.max(Math.min(Math.abs(a), 100), -100);
+            return ((p + c) | 0) + Math.trunc(Math.floor(Math.ceil(Math.fround(m))));
+        }
+    `;
+    const mathRep = bro.verify.verifyLowering(mathHelperSrc, {
+        fn: 'math_and_helper',
+        verifyJsAst: true,
+        mirOpts: true,
+        domainMin: -500,
+        domainMax: 500,
+    });
+    expect(mathRep.functions.length === 1 &&
+           mathRep.functions[0].jsToIlStatus === 'ProvenEquivalent' &&
+           mathRep.functions[0].jsToIlRechecked === true &&
+           mathRep.functions[0].ilPassStatus === 'ProvenEquivalent' &&
+           mathRep.functions[0].ilPassRechecked === true,
+           'Math.* + helper verifyLowering(verifyJsAst: true) Stage 1+2 failed: ' + JSON.stringify(mathRep));
+
     const missFnRep = bro.verify.verifyLowering(multiSrc, { fn: 'nonexistent_fn' });
     expect(missFnRep.ok === false && typeof missFnRep.error === 'string', 'unknown fn filter should fail');
 
