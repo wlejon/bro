@@ -107,6 +107,8 @@ public:
     /// Replace one instance's 16-float record in place.
     void updateInstance(size_t i, const float* data16);
 
+    /// Room for `count` rows, so growing to them moves none.
+    void reserveInstances(size_t count) { instanceData_.reserve(count * 16); }
     size_t instanceCount() const { return instanceCount_; }
 
     /// Decompose instance `i` into its affine rows: `outRows` receives 12
@@ -213,6 +215,10 @@ public:
     /// foliage so the back face of a leaf card is also visible.
     void setDoubleSided(bool b) { doubleSided_ = b; }
     bool doubleSided() const { return doubleSided_; }
+
+    /// Light through a double-sided surface from behind, 0..1 (MeshNode::subsurface).
+    void setSubsurface(float s) { subsurface_ = s; }
+    float subsurface() const { return subsurface_; }
 
     /// Shade map (see shade_map.h): same contract as MeshNode::setShadeMap.
     void setShadeMap(ShadeMapProvider p) { shadeMap_ = std::move(p); }
@@ -745,6 +751,7 @@ private:
     bool  unlit_ = false;
     float alphaCutoff_ = 0.0f;
     bool  doubleSided_ = false;
+    float subsurface_ = 0.0f;
 
     float depthBiasFactor_ = 0.0f;
     float depthBiasUnits_ = 0.0f;

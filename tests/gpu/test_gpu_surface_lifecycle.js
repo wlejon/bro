@@ -113,7 +113,7 @@ if (!probeGl) {
         let sc = cv.getContext('scene');
         assert(sc, 'scene context created');
         sc.setCamera({ fov: 60, near: 0.1, far: 50, position: [0, 2, 5], target: [0, 0, 0] });
-        sc.createLight({ type: 'directional', direction: [-0.5, -1, -0.5], intensity: 2, castShadows: true });
+        sc.createLight({ type: 'directional', direction: [-0.5, -1, -0.5], intensity: 2, castsShadow: true });
         sc.createMesh({ mesh: Mesh.box(1, 1, 1), color: [0.8, 0.3, 0.2, 1] });
         sc.setBloom({ threshold: 1, intensity: 0.5, radius: 1.5 });
         for (const [w, h] of [[128, 128], [160, 96]]) {

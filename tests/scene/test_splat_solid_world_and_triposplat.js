@@ -29,7 +29,7 @@ if (!scene) {
     scene.setToneMap('linear', 1.0);
     scene.setAmbient(0.25, 0.25, 0.28);
     scene.createLight({
-        kind: 'directional',
+        type: 'directional',
         direction: [-0.3, -0.9, -0.3],
         color: '#fff8ea',
         intensity: 2.5,

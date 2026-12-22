@@ -262,6 +262,7 @@ Value createCreatureValue(Value self, std::span<const Value> args) {
     if (!g) return ev::undefined();
     const Rooted opts(args.empty() ? ev::undefined() : args[0]);
     if (!ev::isObject(opts)) return ev::throwTypeError("createCreature: an options object is required");
+    requireSceneOptions(opts, "createCreature");
     cr::CreatureDef def;
     std::string err;
     if (!readCreatureDef(opts, def, &err)) return ev::throwTypeError("createCreature: " + err);

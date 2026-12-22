@@ -38,7 +38,8 @@ function buildTestScene() {
     const cam = sc.createCamera({
         name: 'mainCam',
         position: [0.1, 0.15, 2.8],
-        rotation: [-0.04, 0.03, 0.0],
+        // (At [-0.04, 0.03, 0] an edge of the cube is within the difference's step of a pixel.)
+        rotation: [-0.04, 0.05, 0.0],
         fov: 0.95 * 180 / Math.PI,
     });
     sc.setActiveCamera(cam);

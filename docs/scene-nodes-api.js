@@ -28,11 +28,11 @@
  * `normals`, `colors`, `uvs`, `tangents`; see MeshGeometry), a Mesh object in
  * `mesh` or `data`, or a primitive named by `mesh`:
  *
- *   'box'      halfW, halfH, halfD (0.5 each)
+ *   'box'      halfW, halfH, halfD (0.5 each; or `width`, `height`, `depth`, the full extents)
  *   'sphere'   radius (0.5), segments (16), rings (12)
  *   'cylinder' radius (0.5), halfHeight (0.5; or `height`, the full extent), segments (16)
  *   'capsule'  radius (0.5), halfHeight (0.5; or `height`), segments (16), rings (8)
- *   'plane'    halfW (5), halfD (5), subdivX (1), subdivZ (1)
+ *   'plane'    halfW (5), halfD (5; or `width`, `depth`), subdivX (1), subdivZ (1)
  *   'torus'    majorRadius (1), minorRadius (0.3), majorSegments (24; or `segments`,
  *              the count around as for a sphere), minorSegments (12)
  *
@@ -135,7 +135,7 @@
  *   no longer than a lock is wide hardly gathers. The shells cast no shadow, are in no probe face and not
  *   in the ray world; a custom shader hook shades them as it shades the mesh.
  * @property {Skeleton} [skeleton]
- * @property {string} [material]
+ * @property {{metallic?: number, roughness?: number}} [material] - and the flat keys of MeshNodeOptions, which win
  * @property {Array<number>} [position]
  * @property {Array<number>} [rotation]
  * @property {Array<number>} [scale]
@@ -145,8 +145,7 @@
 /**
  * @typedef {Object} InstancedMeshNodeOptions
  * @property {Mesh} [mesh]
- * @property {number} [capacity]
- * @property {string} [material]
+ * @property {number} [capacity] - instances to make room for at once, for a node whose count will grow
  * @property {Float32Array} [instances] - 16 floats per instance, stored as
  *   given: a row-major 3x4 affine in floats 0-11 (basis rows at 0-2 / 4-6 /
  *   8-10, translation at 3 / 7 / 11) and an RGBA tint in floats 12-15 (write
@@ -162,6 +161,7 @@
  * @property {number} [alphaCutoff]
  * @property {boolean} [vertexColorTint]
  * @property {boolean} [doubleSided]
+ * @property {number} [subsurface] - 0..1, light through a `doubleSided` surface from behind, as a leaf's
  * @property {boolean} [castsShadow]
  * @property {boolean} [shadowOnly] - Casts its shadow and draws nothing else (`shadowOnly`).
  * @property {'all'|'near'|'far'} [shadowRange] - Which part of its sun shadow it casts (`shadowRange`).

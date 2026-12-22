@@ -542,6 +542,7 @@ bool SceneMeshDrawer::prepareProcedural(SceneFrame& frame, InstancedMeshNode& no
     // so the dappled light moves with the crown.
     if (out.kind == MeshKind::Scatter && !node.hasVegetation()) out.castsShadow = false;
     out.twoSided = node.doubleSided();
+    out.push.extra[1] = node.subsurface();
     out.push.extra[3] = static_cast<float>(std::clamp(node.atlasCols(), 1, 255)) +
                         256.0f * static_cast<float>(std::clamp(node.atlasRows(), 1, 255));
 
@@ -564,6 +565,7 @@ void SceneMeshDrawer::fillInstancedMaterialAndSet(SceneFrame& frame, const Insta
                                                   bool useVertexColor, bool allowUnlit, MeshDraw& out) {
     fillMaterial(frame, node, out);
     out.twoSided = node.doubleSided();
+    out.push.extra[1] = node.subsurface();
     out.push.extra[3] = static_cast<float>(std::clamp(node.effectiveAtlasCols(), 1, 255)) +
                         256.0f * static_cast<float>(std::clamp(node.effectiveAtlasRows(), 1, 255));
 
@@ -672,6 +674,7 @@ bool SceneMeshDrawer::prepare(SceneFrame& frame, InstancedMeshNode& node, MeshDr
     }
     fillMaterial(frame, node, out);
     out.twoSided = node.doubleSided();
+    out.push.extra[1] = node.subsurface();
     out.push.extra[3] = static_cast<float>(std::clamp(node.effectiveAtlasCols(), 1, 255)) +
                         256.0f * static_cast<float>(std::clamp(node.effectiveAtlasRows(), 1, 255));
 

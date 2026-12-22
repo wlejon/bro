@@ -108,6 +108,7 @@ Value createParticles(Value self, std::span<const Value> args) {
     if (!g || !g->root()) return ev::undefined();
 
     const Rooted opts(args.empty() ? ev::undefined() : args[0]);
+    requireSceneOptions(opts, "createParticles");
     auto* node = g->createParticles();
     if (!node) return ev::undefined();
     g->root()->addChild(node);

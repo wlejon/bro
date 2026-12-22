@@ -53,7 +53,7 @@ if (!scene) {
     assert(mesh.billboard === 'full', 'billboard round-trips full');
 
     // --- Shape accessors -----------------------------------------------------
-    const shape = scene.createShape({ type: 'circle', radius: 3 });
+    const shape = scene.createShape({ shape: 'circle', radius: 3 });
     assert(shape.type === 'shape', 'shape node');
     assert(near(shape.radius, 3), 'radius from options, got ' + shape.radius);
     shape.radius = 7;

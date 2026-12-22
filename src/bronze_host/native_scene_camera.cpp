@@ -133,6 +133,7 @@ Value sgCreateCamera(Value self, std::span<const Value> a) {
     const ev::Persistent selfP(self);
     auto* g = unwrapSceneGraph(selfP.get());
     if (!g || !g->root()) return ev::null();
+    if (!a.empty()) requireSceneOptions(a[0], "createCamera");
 
     auto* cam = g->createCamera();
     g->root()->addChild(cam);
@@ -160,17 +161,10 @@ Value sgCreateCamera(Value self, std::span<const Value> a) {
         if (ev::isUndefined(modeV)) modeV = ev::getProperty(opts.get(), "projection");
         if (!ev::isUndefined(modeV)) cam->setPerspective(!isOrthoMode(ev::toUtf8(modeV)));
 
-        std::vector<double> origVec;
-        if (readSceneDoubles(ev::getProperty(opts.get(), "origin"), origVec) && origVec.size() >= 3 &&
-            std::isfinite(origVec[0]) && std::isfinite(origVec[1]) && std::isfinite(origVec[2])) {
-            cam->setOrigin(origVec[0], origVec[1], origVec[2]);
-            cam->rebaseOrigin(g->cameraOrigin());
-        }
-
-        Value eyeV = ev::getProperty(opts.get(), "eye");
-        if (ev::isUndefined(eyeV)) eyeV = ev::getProperty(opts.get(), "position");
+        // Placed as any node is; `eye` is its position, and a quaternion or a target wins over a rotation.
+        applyCommonNodeOpts(cam, opts.get(), g);
         std::vector<double> eyeVec;
-        if (readSceneDoubles(eyeV, eyeVec) && eyeVec.size() >= 3) {
+        if (readSceneDoubles(ev::getProperty(opts.get(), "eye"), eyeVec) && eyeVec.size() >= 3) {
             cam->setPosition(static_cast<float>(eyeVec[0]), static_cast<float>(eyeVec[1]),
                              static_cast<float>(eyeVec[2]));
         }
@@ -196,9 +190,6 @@ Value sgCreateCamera(Value self, std::span<const Value> a) {
                 cam->lookAt(tgt, up);
             }
         }
-
-        Value nameV = ev::getProperty(opts.get(), "name");
-        if (!ev::isUndefined(nameV)) cam->setName(ev::toUtf8(nameV));
 
         Value activeV = ev::getProperty(opts.get(), "active");
         setActive = !ev::isUndefined(activeV) && ev::toBool(activeV);

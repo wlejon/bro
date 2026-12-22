@@ -234,6 +234,7 @@ set(BRO_BRONZE_HOST_SOURCES
     native_scene_lods.cpp
     native_scene_extras.cpp
     native_scene_extras_ops.cpp
+    native_scene_option_names.cpp
     native_scene_attach.cpp
     native_scene_core.cpp
     native_scene_lighting.cpp

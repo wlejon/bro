@@ -568,6 +568,10 @@ void installSceneNodeAnimMethods(ev::ClassBinding<HostSceneNodeCell>& sn);
 void installSceneNodeLightMethods(ev::ClassBinding<HostSceneNodeCell>& sn);
 void installSceneExtraMethods(ev::ClassBinding<HostSceneNodeCell>& sn);
 Value applySceneNodeExtras(Value nodeVal, Value opts);
+// What every node takes: name, place, turn, scale, visibility, origin, shadows.
+void applyCommonNodeOpts(scene::SceneNode* node, Value opts, scene::SceneGraph* g);
+// Throws a TypeError when `opts` has a key the create* method `fn` does not take.
+void requireSceneOptions(Value opts, std::string_view fn);
 /// A splat node's `opaque`: false or nothing, true, or { roughness, metallic }.
 void setSplatOpaque(scene::GaussianSplatNode& node, Value v);
 Value applyInstancedLodMeshes(Value self, Value lodsVal, bool* outFailed = nullptr);

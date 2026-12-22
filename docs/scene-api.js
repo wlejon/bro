@@ -820,9 +820,11 @@ class SceneGraph {
   /**
    * Create a camera NODE and add it to the root. The node's WORLD transform
    * is the view (local -Z forward, +Y up); only projection parameters live
-   * on the node. `name` and `active` (activate it now) are also accepted.
+   * on the node. `active` activates it now, and every node's options are taken
+   * too (`name`, `rotation`, `origin`, ...): a `quaternion` or `target` wins
+   * over a `rotation`.
    *
-   * @param {SceneCameraOptions} [opts]
+   * @param {SceneCameraOptions & SceneNodeOptions & {active?: boolean}} [opts]
    * @returns {SceneNode}
    */
   createCamera(opts) {}

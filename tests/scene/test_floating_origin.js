@@ -37,8 +37,8 @@ if (!scene) {
         color: [0.85, 0.85, 0.85, 1],
         scale: [20, 0.4, 20],
         position: [0, -0.2, 0],
-        castShadow: true,
-        receiveShadow: true,
+        castsShadow: true,
+        receivesShadow: true,
     });
     const pillar = scene.createMesh({
         name: 'pillar',
@@ -46,8 +46,8 @@ if (!scene) {
         color: [0.25, 0.55, 0.9, 1],
         scale: [1.0, 3.0, 1.0],
         position: [1.2345, 1.5, -0.6789],
-        castShadow: true,
-        receiveShadow: true,
+        castsShadow: true,
+        receivesShadow: true,
     });
     shipRoot.addChild(deck);
     shipRoot.addChild(pillar);
@@ -70,7 +70,7 @@ if (!scene) {
         type: 'directional',
         direction: [-0.6, -0.8, -0.3],
         intensity: 3.0,
-        castShadow: true,
+        castsShadow: true,
     });
     const spot = scene.createLight({
         type: 'spot',
@@ -81,7 +81,7 @@ if (!scene) {
         range: 25.0,
         innerAngle: 0.35,
         outerAngle: 0.65,
-        castShadow: true,
+        castsShadow: true,
     });
     scene.setAmbient({ intensity: 0.12 });
 

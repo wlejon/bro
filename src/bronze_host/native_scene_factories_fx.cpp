@@ -43,6 +43,7 @@ Value createShape(Value self, std::span<const Value> args) {
     auto* g = unwrapSceneGraph(self);
     if (!g) return ev::undefined();
     const Rooted opts(args.empty() ? ev::undefined() : args[0]);
+    requireSceneOptions(opts, "createShape");
     auto* node = g->createShape();
     if (ev::isObject(opts)) {
         if (Value v = ev::getProperty(opts, "name"); ev::isString(v)) node->setName(ev::toUtf8(v));
@@ -92,6 +93,7 @@ Value createSprite(Value self, std::span<const Value> args) {
     auto* g = unwrapSceneGraph(self);
     if (!g) return ev::undefined();
     const Rooted opts(args.empty() ? ev::undefined() : args[0]);
+    requireSceneOptions(opts, "createSprite");
     auto* node = g->createSprite();
     if (ev::isObject(opts)) {
         if (Value shV = ev::getProperty(opts, "sheet"); ev::isObject(shV)) {
@@ -152,6 +154,7 @@ Value createParticles3D(Value self, std::span<const Value> args) {
     auto* g = unwrapSceneGraph(self);
     if (!g) return ev::undefined();
     const Rooted opts(args.empty() ? ev::undefined() : args[0]);
+    requireSceneOptions(opts, "createParticles3D");
     auto* node = g->createParticles3D();
     if (ev::isObject(opts)) {
         if (Value v = ev::getProperty(opts, "name"); ev::isString(v)) node->setName(ev::toUtf8(v));
@@ -253,6 +256,7 @@ Value createGaussianSplat(Value self, std::span<const Value> args) {
     auto* g = unwrapSceneGraph(self);
     if (!g || !g->root()) return ev::undefined();
     const Rooted opts(args.empty() ? ev::undefined() : args[0]);
+    requireSceneOptions(opts, "createGaussianSplat");
     auto* node = g->createGaussianSplat();
     g->root()->addChild(node);
 

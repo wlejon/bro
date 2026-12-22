@@ -230,6 +230,7 @@ void applyInstancedOpts(scene::InstancedMeshNode* node, Value optsIn) {
     const Rooted opts(optsIn);
     applyCommonMeshOpts(node, opts);
     optFlag(opts, "doubleSided", [&](bool v) { node->setDoubleSided(v); });
+    optNum(opts, "subsurface", [&](float v) { node->setSubsurface(v); });
     Value acVal = ev::getProperty(opts, "atlasCols");
     Value arVal = ev::getProperty(opts, "atlasRows");
     if (ev::isNumber(acVal) || ev::isNumber(arVal)) {
@@ -269,12 +270,14 @@ void readOrBuildMeshData(Value opts, bromesh::MeshData& meshData) {
         auto countOpt = [&](const char* k, float def) -> int {
             return std::min(satCast<int>(optFloat(opts, k, def)), kMaxPrimitiveAxis);
         };
-        auto halfHeight = [&]() -> float {
-            Value hh = ev::getProperty(opts, "halfHeight");
-            if (ev::isNumber(hh)) return static_cast<float>(ev::toDouble(hh));
-            Value h = ev::getProperty(opts, "height");
-            return ev::isNumber(h) ? static_cast<float>(ev::toDouble(h)) * 0.5f : 0.5f;
+        // A measure given by half (`halfW`) or whole (`width`).
+        auto half = [&](const char* halfKey, const char* wholeKey, float def) -> float {
+            Value hv = ev::getProperty(opts, halfKey);
+            if (ev::isNumber(hv)) return static_cast<float>(ev::toDouble(hv));
+            Value wv = ev::getProperty(opts, wholeKey);
+            return ev::isNumber(wv) ? static_cast<float>(ev::toDouble(wv)) * 0.5f : def;
         };
+        auto halfHeight = [&] { return half("halfHeight", "height", 0.5f); };
         if (meshType == "sphere") {
             meshData = bromesh::sphere(optFloat(opts, "radius", 0.5f), countOpt("segments", 16), countOpt("rings", 12));
         } else if (meshType == "cylinder") {
@@ -282,7 +285,7 @@ void readOrBuildMeshData(Value opts, bromesh::MeshData& meshData) {
         } else if (meshType == "capsule") {
             meshData = bromesh::capsule(optFloat(opts, "radius", 0.5f), halfHeight(), countOpt("segments", 16), countOpt("rings", 8));
         } else if (meshType == "plane") {
-            meshData = bromesh::plane(optFloat(opts, "halfW", 5.0f), optFloat(opts, "halfD", 5.0f),
+            meshData = bromesh::plane(half("halfW", "width", 5.0f), half("halfD", "depth", 5.0f),
                                       countOpt("subdivX", 1), countOpt("subdivZ", 1));
         } else if (meshType == "torus") {
             // `segments` names the count around, as it does for the sphere and cylinder.
@@ -290,7 +293,7 @@ void readOrBuildMeshData(Value opts, bromesh::MeshData& meshData) {
                                       countOpt("majorSegments", static_cast<float>(countOpt("segments", 24))),
                                       countOpt("minorSegments", 12));
         } else {
-            meshData = bromesh::box(optFloat(opts, "halfW", 0.5f), optFloat(opts, "halfH", 0.5f), optFloat(opts, "halfD", 0.5f));
+            meshData = bromesh::box(half("halfW", "width", 0.5f), half("halfH", "height", 0.5f), half("halfD", "depth", 0.5f));
         }
     }
 }
@@ -336,6 +339,7 @@ Value createMesh(Value self, std::span<const Value> args) {
         opts.set(ob.get());
     }
     if (misspeltEmissive(opts)) return ev::throwTypeError(std::string("createMesh") + kMisspeltEmissive);
+    requireSceneOptions(opts, "createMesh");
     auto* node = g->createMesh();
     if (!node) return ev::undefined();
     g->root()->addChild(node);
@@ -374,6 +378,7 @@ Value createVolume(Value self, std::span<const Value> args) {
         ev::toUtf8(ev::getProperty(opts, "module")).empty()) {
         return ev::throwTypeError("createVolume: takes { module, file, modules, uniforms }, a brokernel module defining volume");
     }
+    requireSceneOptions(opts, "createVolume");
     if (!g || !g->root()) return ev::undefined();
     auto* node = g->createMesh();
     if (!node) return ev::undefined();
@@ -386,7 +391,8 @@ Value createVolume(Value self, std::span<const Value> args) {
     return applySceneNodeExtras(wrapSceneNodeValue(node, g), opts);
 }
 
-Value createSkinnedMesh(Value self, std::span<const Value> args) {
+// Its options' names are the caller's to check: createCreature's hold a rig's too.
+Value makeSkinnedMesh(Value self, std::span<const Value> args) {
     auto* g = unwrapSceneGraph(self);
     if (!g || !g->root()) return ev::undefined();
     const Rooted opts(args.empty() ? ev::undefined() : args[0]);
@@ -478,6 +484,7 @@ Value createInstancedMesh(Value self, std::span<const Value> args) {
     if (!g || !g->root()) return ev::undefined();
     const Rooted opts(args.empty() ? ev::undefined() : args[0]);
     if (misspeltEmissive(opts)) return ev::throwTypeError(std::string("createInstancedMesh") + kMisspeltEmissive);
+    requireSceneOptions(opts, "createInstancedMesh");
     auto* node = g->createInstancedMesh();
     g->root()->addChild(node);
     if (ev::isObject(opts)) {
@@ -485,6 +492,7 @@ Value createInstancedMesh(Value self, std::span<const Value> args) {
             if (const auto* srcMesh = bromesh::api::meshDataOf(meshProp)) node->setMesh(*srcMesh);
         }
         applyInstancedOpts(node, opts);
+        optNum(opts, "capacity", [&](float v) { node->reserveInstances(static_cast<size_t>(std::clamp(satCast<int32_t>(v), 0, 1 << 22))); });
         optFlag(opts, "followInstances", [&](bool v) { node->setFollowInstances(v); });
         applyNodeOpts(node, opts, g);
         if (Value instV = ev::getProperty(opts, "instances"); ev::toBool(instV)) {
@@ -519,10 +527,14 @@ Value createInstancedMesh(Value self, std::span<const Value> args) {
     return wrapped.get();
 }
 
+Value createSkinnedMesh(Value self, std::span<const Value> args) {
+    if (!args.empty()) requireSceneOptions(args[0], "createSkinnedMesh");
+    return makeSkinnedMesh(self, args);
+}
 
 }  // namespace
 
-Value createSkinnedMeshValue(Value self, std::span<const Value> args) { return createSkinnedMesh(self, args); }
+Value createSkinnedMeshValue(Value self, std::span<const Value> args) { return makeSkinnedMesh(self, args); }
 
 void installSceneFactoryMethods(ev::ClassBinding<HostSceneGraphCell>& sg) {
     sg.rawMethod("createGeometry", 1, createGeometry)

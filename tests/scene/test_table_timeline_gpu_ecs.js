@@ -27,7 +27,7 @@ bro.tensor.init();
         target: [0, 1.8, 0],
         up: [0, 1, 0],
     });
-    scene.createLight({ kind: 'directional', direction: [-0.4, -1.0, -0.5], color: '#fffaf0', intensity: 2.5 });
+    scene.createLight({ type:'directional', direction: [-0.4, -1.0, -0.5], color: '#fffaf0', intensity: 2.5 });
 
     const boxMesh = Mesh.box(1, 1, 1);
     const instNode = scene.createInstancedMesh({

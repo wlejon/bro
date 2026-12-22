@@ -82,6 +82,7 @@ void applyNodeRotation(scene::SceneNode* node, Value rotV) {
     }
     std::vector<double> r;
     if (!readSceneDoubles(rotV, r)) return;
+    if (!std::all_of(r.begin(), r.end(), [](double d) { return std::isfinite(d); })) return;
     if (r.size() >= 4) {
         node->setRotation(bromath::Quat(static_cast<float>(r[0]), static_cast<float>(r[1]),
                                         static_cast<float>(r[2]), static_cast<float>(r[3])));
@@ -120,7 +121,9 @@ bool readOptFloat(Value opts, const char* k, float& dst) {
     return true;
 }
 
-void applyCommonNodeOpts(scene::SceneNode* node, Value optsIn, scene::SceneGraph* g = nullptr) {
+}  // namespace
+
+void applyCommonNodeOpts(scene::SceneNode* node, Value optsIn, scene::SceneGraph* g) {
     if (!node || !ev::isObject(optsIn)) return;
     const ev::Persistent opts(optsIn);
 
@@ -185,6 +188,8 @@ void applyCommonNodeOpts(scene::SceneNode* node, Value optsIn, scene::SceneGraph
     }
 }
 
+namespace {
+
 void invokeNodeMethod(Value nodeVal, const char* method, Value arg) {
     const ev::Persistent nodeP(nodeVal);
     const ev::Persistent argP(arg);
@@ -205,42 +210,11 @@ Value sgCreateNode(Value self, std::span<const Value> a) {
     std::string name;
     Value optsArg = a.empty() ? ev::undefined() : a[0];
     if (ev::isString(optsArg)) name = ev::toUtf8(optsArg);
+    else requireSceneOptions(optsArg, "createNode");
 
     auto* node = g->createNode(name);
     g->root()->addChild(node);
-    if (ev::isObject(optsArg)) {
-        const ev::Persistent opts(optsArg);
-        Value v = ev::getProperty(opts.get(), "name");
-        if (!ev::isUndefined(v)) node->setName(ev::toUtf8(v));
-        std::vector<double> vec;
-        if (readSceneDoubles(ev::getProperty(opts.get(), "origin"), vec) && vec.size() >= 3 &&
-            std::isfinite(vec[0]) && std::isfinite(vec[1]) && std::isfinite(vec[2])) {
-            node->setOrigin(vec[0], vec[1], vec[2]);
-            node->rebaseOrigin(g->cameraOrigin());
-        }
-        vec.clear();
-        if (readSceneDoubles(ev::getProperty(opts.get(), "position"), vec) && vec.size() >= 3) {
-            node->setPosition(static_cast<float>(vec[0]), static_cast<float>(vec[1]), static_cast<float>(vec[2]));
-        }
-        if (Value rotV = ev::getProperty(opts.get(), "rotation"); ev::isNumber(rotV) && std::isfinite(ev::toDouble(rotV))) {
-            auto e = node->rotationEuler();
-            node->setRotationEuler(e.x, e.y, static_cast<float>(ev::toDouble(rotV)));
-        } else if (readSceneDoubles(rotV, vec)) {
-            if (vec.size() >= 4 && std::isfinite(vec[0]) && std::isfinite(vec[1]) &&
-                std::isfinite(vec[2]) && std::isfinite(vec[3])) {
-                node->setRotation(bromath::Quat(static_cast<float>(vec[0]), static_cast<float>(vec[1]),
-                                                static_cast<float>(vec[2]), static_cast<float>(vec[3])));
-            } else if (vec.size() == 3 && std::isfinite(vec[0]) && std::isfinite(vec[1]) && std::isfinite(vec[2])) {
-                node->setRotationEuler(static_cast<float>(vec[0]), static_cast<float>(vec[1]),
-                                       static_cast<float>(vec[2]));
-            }
-        }
-        if (readSceneDoubles(ev::getProperty(opts.get(), "scale"), vec) && vec.size() >= 3) {
-            node->setScale(static_cast<float>(vec[0]), static_cast<float>(vec[1]), static_cast<float>(vec[2]));
-        }
-        v = ev::getProperty(opts.get(), "visible");
-        if (!ev::isUndefined(v)) node->setVisible(ev::toBool(v));
-    }
+    applyCommonNodeOpts(node, optsArg, g);
     return wrapSceneNodeValue(node, g);
 }
 
@@ -250,6 +224,7 @@ Value sgCreateHtmlNode(Value self, std::span<const Value> a) {
     auto* g = unwrapSceneGraph(selfP.get());
     if (!g || !g->root()) return ev::null();
 
+    requireSceneOptions(optsP.get(), "createHtmlNode");
     auto* node = g->createHtml();
     g->root()->addChild(node);
     // Relative URLs in it (an <img>'s src) resolve as the page's do.
@@ -284,6 +259,7 @@ Value sgCreateLight(Value self, std::span<const Value> a) {
     auto* g = unwrapSceneGraph(selfP.get());
     if (!g || !g->root()) return ev::null();
 
+    requireSceneOptions(optsP.get(), "createLight");
     auto* node = g->createLight();
     g->root()->addChild(node);
     if (ev::isObject(optsP.get())) {
@@ -334,6 +310,7 @@ Value sgCreateDecal(Value self, std::span<const Value> a) {
     auto* g = unwrapSceneGraph(selfP.get());
     if (!g || !g->root()) return ev::null();
 
+    requireSceneOptions(optsP.get(), "createDecal");
     auto* node = g->createDecal();
     g->root()->addChild(node);
     const ev::Persistent nodeVal(wrapSceneNodeValue(node, g));
@@ -382,6 +359,7 @@ Value sgCreateReflectionProbe(Value self, std::span<const Value> a) {
     auto* g = unwrapSceneGraph(selfP.get());
     if (!g || !g->root()) return ev::null();
 
+    requireSceneOptions(optsP.get(), "createReflectionProbe");
     auto* node = g->createReflectionProbe();
     g->root()->addChild(node);
     if (ev::isObject(optsP.get())) {
@@ -414,6 +392,7 @@ Value sgCreateInteriorVolume(Value self, std::span<const Value> a) {
     auto* g = unwrapSceneGraph(selfP.get());
     if (!g || !g->root()) return ev::null();
 
+    requireSceneOptions(optsP.get(), "createInteriorVolume");
     auto* node = g->createInteriorVolume();
     g->root()->addChild(node);
     if (ev::isObject(optsP.get())) {
