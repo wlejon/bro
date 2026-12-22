@@ -314,6 +314,8 @@ EyeLookdevResult captureLookdev(scene::SceneGraph& graph, const EyeLookdevOption
         if (savedCamNode) graph.setActiveCamera(savedCamNode);
         else graph.setCamera(origFov, aspect, origNear, origFar, origEye, origEye + origFwd * 5.0f, origUp);
     }
+    // (And left drawn so: a screenshot next shows the last render.)
+    graph.renderForRead();
 
     if (pBeauty.rgba.empty() || pAlbedo.rgba.empty() || pRough.rgba.empty()) {
         res.ok = false;
@@ -496,6 +498,7 @@ EyeSweepResult captureStateSweep(
     }
 
     graph.renderer().setDebugView(savedDebug);
+    graph.renderForRead();   // left drawn as it is: a screenshot next shows the last render
     res.stateCount = static_cast<int>(res.states.size());
     if (panels.empty()) {
         res.ok = false;

@@ -367,7 +367,10 @@ EyeDiagnoseResult diagnoseScene(scene::SceneGraph& graph, const EyeDiagnoseOptio
     if (hasTranslucent && idTransId >= 0) {
         transIds = capDebug(idTransId, itw, ith);
     }
+    // The scene is left drawn as it is, not as the last of those views: a
+    // screenshot next shows the last render.
     graph.renderer().setDebugView(savedDebug);
+    graph.renderForRead();
 
     if (beauty.empty() || w <= 2 || h <= 2 || aw != w || ah != h || rw != w || rh != h || nw != w || nh != h || iw != w || ih != h) {
         res.ok = false;
