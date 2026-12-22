@@ -154,10 +154,13 @@ void testVulkanTicketAndFrameArenaModelChecker() {
             }
         }
         frames.removeFrameEndHook(hookId);
-        // After 6 frames with kFramesInFlight=2, at least 4 frames' deferred callbacks
-        // must have already retired in order.
-        CHECK(retiredResources >= 4);
+        // Active slot (frame 5) and previous in-flight slot (frame 4) have not been
+        // recycled yet, while earlier frames' async-compute work may still be in flight
+        // in `retired_` until explicitly waited on.
+        CHECK(retiredResources <= 4);
         CHECK(hookCalls == 5);
+        CHECK(frames.reclaimCompleted(/*wait=*/true));
+        CHECK(retiredResources >= 5);
 
         // Exercise reclaimCompleted(true) with an idle frame + deferred callback
         frames.beginFrame();
