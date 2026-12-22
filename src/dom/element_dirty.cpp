@@ -179,7 +179,12 @@ static bool layoutOwnsChildren(const Element* e) {
 
 void Element::markStructureDirty() {
     // A :has() on this element or above (or beside) it can read its children.
-    if (document_) document_->invalidateHasAround(this, /*includeSelf=*/true);
+    // A sibling combinator (.box:empty + .sib, .box:has(...) ~ .sib) can also
+    // read this element's child list from its later siblings.
+    if (document_) {
+        document_->invalidateHasAround(this, /*includeSelf=*/true);
+        if (document_->siblingQualifiers()) markLaterSiblingsDirty();
+    }
     Element* target = this;
     // A <slot> is replaced by the nodes assigned to it, so it has no layout node
     // of its own. Its parent's children are what get rebuilt.

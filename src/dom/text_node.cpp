@@ -73,6 +73,10 @@ void TextNode::noteDataChanged(bool wasEmpty) {
     }
     if (wasEmpty != data_.empty()) {
         e->markDirty();
+        if (Document* doc = e->document()) {
+            doc->invalidateHasAround(e, /*includeSelf=*/false);
+            if (doc->siblingQualifiers()) e->markLaterSiblingsDirty();
+        }
         return;
     }
     e->markLayoutDirty();

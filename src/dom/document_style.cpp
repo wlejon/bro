@@ -43,10 +43,14 @@ void Document::setActiveElement(Element* el) {
     // that can name it could be the subject of (`.vlist:focus-visible
     // .vlist-row.cursor`: the cursor row, not every row). :focus-within
     // re-matches the ancestors, each scoped the same way.
-    auto mark = [this](Element* e) {
+    const bool focusSiblingScope = cascade_.focusAffectsSiblings();
+    auto mark = [this, focusSiblingScope](Element* e) {
         e->markStyleDirty();
-        if (cascade_.focusInvalidatesDescendants(e->tagName(), e->getAttribute("id"), e->getAttribute("class")))
+        if (cascade_.focusInvalidatesDescendants(e->tagName(), e->getAttribute("id"), e->getAttribute("class"))) {
             e->markFocusScopeDirty();
+            if (focusSiblingScope && e->parentElement())
+                e->parentElement()->markFocusScopeDirty();
+        }
     };
     for (Element* e : {focusedElement_, el}) {
         if (!e) continue;
@@ -639,7 +643,7 @@ void Document::resolveStylesRecursive(Element* elem,
         // the sheet forces `inherit` onto a non-inherited property, which makes
         // every parent value an input.
         const std::string& tag = elem->tagName();
-        const bool keyable = !cascade_.usesForcedInherit();
+        const bool keyable = !forcedInherit_;
         StyleShareKey& key = keyScratch_;
         if (keyable) {
             cascade_.styleAttributes(*adapter, key.attributes);
