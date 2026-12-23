@@ -465,7 +465,7 @@ void WorkerInstance::threadFunc() {
     opts.shareAcrossThreads = true;
     opts.classicScript = !moduleScript_;
     // (A blob's script may be one made up for this Worker alone.)
-    opts.nativeOnceReused = opts.freedWithThreads = !inlineSource_.empty();
+    opts.freedWithThreads = !inlineSource_.empty();
     // One module map for the script and what it import()s later, as the page has.
     opts.moduleRegistry = true;
     applyCodeCacheOptions(opts);

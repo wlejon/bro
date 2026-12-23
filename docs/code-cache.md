@@ -1,6 +1,6 @@
 # Code cache
 
-Every script bro compiles in-process (page scripts, headless driver scripts, workers) goes through bronze's on-disk code cache. A launch of an unchanged app loads the compiled IL (`<key>.bzc`), and for persistent page/worker units the companion native shared module (`<key>.mod.{so,dylib,dll}`) compiled in the background on the prior run, skipping parsing, type inference, lowering, and JIT compilation. A Worker made from a blob has its native module built once the same script has come a second time, since such a script is often written for one Worker and never seen again.
+Every script bro compiles in-process (page scripts, headless driver scripts, workers) goes through bronze's on-disk code cache. A launch of an unchanged app loads the compiled IL (`<key>.bzc`), and for persistent page/worker units the companion native shared module (`<key>.mod.{so,dylib,dll}`) compiled in the background on a prior run, skipping parsing, type inference, lowering, and JIT compilation. The native module is built only once a unit comes back unchanged (a cache hit): a large app's takes minutes, and an edit to any of its files or a rebuilt bro throws it away. So an unchanged app runs from IL on its second launch, which builds the module behind it, and from native code once a launch has lasted long enough to finish that build.
 
 ## When an entry misses
 
@@ -26,7 +26,7 @@ An installed app's unit on its first run (no ahead-of-time module yet; [apps.md]
 | `BRO_CODE_CACHE=0` | no cache |
 | `BRO_CODE_CACHE_DIR=<dir>` | another directory |
 | `BRONZE_CODE_CACHE_NATIVE=0` | disable native `.mod` caching (IL `.bzc` only) |
-| `BRONZE_CODE_CACHE_NATIVE_WAIT=1` | build `.mod` synchronously on cache miss (deterministic for tests) |
+| `BRONZE_CODE_CACHE_NATIVE_WAIT=1` | build `.mod` synchronously, on the unit's first cache hit (deterministic for tests) |
 
 ## Kernel cache
 

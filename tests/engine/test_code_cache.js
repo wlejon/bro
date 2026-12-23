@@ -100,11 +100,16 @@ function bootNative(extraEnv) {
     assert(value, 'native cache run printed its value: ' + out.slice(-400));
     return { value: Number(value[1]), out };
 }
+const modFiles = () => fs.existsSync(nativeCacheDir)
+    ? fs.readdirSync(nativeCacheDir).filter((f) => f.endsWith(modExt)) : [];
+// A module is built only for a unit that came back unchanged: none on the
+// first boot, there after the second, run from on the third.
 let nr = bootNative();
 assert(nr.value === 25, 'native cache first boot runs: ' + nr.value);
-const modFiles = fs.existsSync(nativeCacheDir)
-    ? fs.readdirSync(nativeCacheDir).filter((f) => f.endsWith(modExt)) : [];
-assert(modFiles.length >= 1, 'native code-cache emitted ' + modExt + ': ' + JSON.stringify(fs.readdirSync(nativeCacheDir)));
+assert(modFiles().length === 0, 'no native module on a first boot: ' + JSON.stringify(modFiles()));
+nr = bootNative();
+assert(nr.value === 25, 'native cache second boot runs: ' + nr.value);
+assert(modFiles().length >= 1, 'native code-cache emitted ' + modExt + ': ' + JSON.stringify(fs.readdirSync(nativeCacheDir)));
 nr = bootNative();
 assert(nr.value === 25, 'native code-cache hit runs identically: ' + nr.value);
 

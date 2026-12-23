@@ -270,6 +270,10 @@ void configureCodeCache(bronze::eval::EvalOptions& opts) {
     }();
     opts.codeCacheDir = dir;
     opts.codeCacheMaxBytes = uint64_t{512} << 20;
+    // A large app's native module takes minutes to build, and the next edit
+    // of any of its files throws it away: only what came back unchanged gets
+    // one.
+    opts.nativeOnceReused = true;
     configureKernelEsLoader(opts);
 }
 
