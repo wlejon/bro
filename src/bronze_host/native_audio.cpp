@@ -133,7 +133,7 @@ void installWorldAudioApi() {
         }
         auto* ae = eng->audioEngine();
         const auto s = eng->audioTimeline().scheduleForSimTime(ae, clockId, simTime, dist, c);
-        const int sr = ae ? ae->sampleRate() : 44100;
+        const int sr = ae ? ae->sampleRate() : 48000;
         ObjectBuilder o;
         o.set("emitSample", ev::fromDouble(static_cast<double>(s.emitSample)));
         o.set("idealEmitSample", ev::fromDouble(static_cast<double>(s.idealEmitSample)));

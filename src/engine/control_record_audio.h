@@ -56,7 +56,7 @@ struct RecordFrameAudio {
 
 struct RecordAudioAnalysis {
     bool present = false;
-    int sampleRate = 44100;
+    int sampleRate = 48000;
     std::string backend;
     double totalPlayoutLatencyMs = 0.0;
     double deviceLatencyMs = 0.0;

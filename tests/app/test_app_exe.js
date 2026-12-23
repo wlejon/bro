@@ -43,7 +43,7 @@ function run() {
     // Also where bro's grant store is: never the user's own grants.
     baseEnv.BRO_APP_HOME = path.join(scratch, 'home');
     baseEnv.SDL_VIDEODRIVER = 'offscreen';
-    baseEnv.SDL_AUDIODRIVER = 'dummy';
+    baseEnv.BROAUDIO_BACKEND = 'null';
 
     const broCli = (args, extra) =>
         cp.execFileSync(windowed, args, { env: { ...baseEnv, ...(extra || {}) }, encoding: 'utf8', cwd: scratch });

@@ -752,7 +752,7 @@ void Engine::configureHeadlessRealtimeAudio(double simulatedLatencyMs) {
     }
     impl_->audioEngine_ = std::make_unique<broaudio::Engine>();
     broaudio::AudioDeviceConfig cfg = impl_->audioDeviceConfig();
-    cfg.backend = broaudio::AudioBackendKind::Null;
+    cfg.backend = broaudio::AudioApi::Null;
     cfg.periodFrames = 128;
     cfg.simulatedLatencySeconds = simulatedLatencyMs > 0.0 ? simulatedLatencyMs * 1e-3 : 0.0;
     if (!impl_->audioEngine_->init(cfg)) {

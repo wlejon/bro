@@ -332,7 +332,7 @@ int main(int argc, char** argv) {
         socket = "bro-remote-test-w" + id;
         setEnv("BRO_REMOTE_TEST_SOCKET", socket);
         setEnv("BRO_REMOTE_TEST_WINDOWED", "1");
-        setEnv("SDL_AUDIODRIVER", "dummy");
+        setEnv("BROAUDIO_BACKEND", "null");
 #if !defined(_WIN32)
         // Windows drivers have no VK_EXT_headless_surface for SDL's offscreen
         // driver, so there the window is a real (small, brief) one.

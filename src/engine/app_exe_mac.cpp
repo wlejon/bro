@@ -184,6 +184,9 @@ bool writeMacAppBundle(const std::string& appDir, const AppDescriptor& manifest,
           << xmlEscape(manifest.version.empty() ? "1.0.0" : manifest.version) << "</string>\n"
           << "  <key>CFBundleVersion</key><string>"
           << xmlEscape(manifest.version.empty() ? "1" : manifest.version) << "</string>\n"
+          // macOS ends an app that asks for these without saying why.
+          << "  <key>NSMicrophoneUsageDescription</key><string>" << xmlEscape(displayName) << " listens to the microphone.</string>\n"
+          << "  <key>NSAudioCaptureUsageDescription</key><string>" << xmlEscape(displayName) << " listens to what this Mac plays.</string>\n"
           << "  <key>NSHighResolutionCapable</key><true/>\n";
     if (hasIcon) {
         plist << "  <key>CFBundleIconFile</key><string>icon</string>\n";

@@ -481,10 +481,10 @@ run_one_test() {
             WS_ENV=(BRO_WINDOW_SYSTEM=wayland SDL_VIDEODRIVER=)
         fi
         if [[ -n "$TIMEOUT_BIN" ]]; then
-            (cd "$RUN_CWD" && env "${WS_ENV[@]}" SDL_AUDIODRIVER=dummy BRO_CAPTURE_PRESENTS=1 \
+            (cd "$RUN_CWD" && env "${WS_ENV[@]}" BROAUDIO_BACKEND=null BRO_CAPTURE_PRESENTS=1 \
                 "$TIMEOUT_BIN" -k 10 "$TEST_TIMEOUT" "$BIN" --no-splash --grant "$ASK_GRANTS" "$APP" >/dev/null 2>&1)
         else
-            (cd "$RUN_CWD" && env "${WS_ENV[@]}" SDL_AUDIODRIVER=dummy BRO_CAPTURE_PRESENTS=1 \
+            (cd "$RUN_CWD" && env "${WS_ENV[@]}" BROAUDIO_BACKEND=null BRO_CAPTURE_PRESENTS=1 \
                 "$BIN" --no-splash --grant "$ASK_GRANTS" "$APP" >/dev/null 2>&1)
         fi
         STATUS=$?

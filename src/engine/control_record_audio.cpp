@@ -48,7 +48,7 @@ int mapEarMsToFrame(double earMs, const std::vector<double>& frameVblankMs, doub
 void detectAudioOnsets(RecordAudioAnalysis& out,
                        const std::vector<double>& frameVblankMs,
                        double refreshMs) {
-    const int sr = out.sampleRate > 0 ? out.sampleRate : 44100;
+    const int sr = out.sampleRate > 0 ? out.sampleRate : 48000;
     const size_t totalFrames = out.alignedStereo.size() / 2;
     if (totalFrames < 16 || frameVblankMs.empty()) return;
 
@@ -131,7 +131,7 @@ void analyzeAudioQuality(RecordAudioAnalysis& out,
     q.limiterPeakReductionDb = limiterDelta.peakReductionDb;
     q.limiterActiveRatio = limiterDelta.activeRatio();
 
-    const int sr = out.sampleRate > 0 ? out.sampleRate : 44100;
+    const int sr = out.sampleRate > 0 ? out.sampleRate : 48000;
     const size_t totalFrames = out.alignedStereo.size() / 2;
     if (totalFrames == 0) return;
 
@@ -254,7 +254,7 @@ RecordAudioAnalysis analyzeRecordedAudio(const broaudio::MonitorCapture& cap,
                                          double refreshMs,
                                          const std::vector<AvSyncTraceEntry>& allTrace) {
     RecordAudioAnalysis out;
-    out.sampleRate = cap.sampleRate > 0 ? cap.sampleRate : 44100;
+    out.sampleRate = cap.sampleRate > 0 ? cap.sampleRate : 48000;
     out.backend = backend;
     out.totalPlayoutLatencyMs = totalPlayoutLatencyMs;
     out.deviceLatencyMs = cap.deviceLatencySeconds * 1000.0;
@@ -420,7 +420,7 @@ void drawFrameWaveformStrip(SkCanvas* canvas,
     canvas->drawLine(x, midY + 0.50f * halfH, x + w, midY + 0.50f * halfH, ceilGuide);
 
     const size_t totalFrames = audio.alignedStereo.size() / 2;
-    const double sr = static_cast<double>(audio.sampleRate > 0 ? audio.sampleRate : 44100);
+    const double sr = static_cast<double>(audio.sampleRate > 0 ? audio.sampleRate : 48000);
     const double durMs = std::max(0.5, segEndMs - segStartMs);
     bool hasOnset = false;
 

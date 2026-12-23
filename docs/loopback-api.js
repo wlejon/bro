@@ -7,12 +7,11 @@
  * application's audio (and the processes it started), or everything but one
  * application, delivered as bro.mic delivers the microphone: fixed-size
  * chunks, drained to `onChunk` on the main thread once per engine frame. It
- * runs alongside bro.mic (each has its own capture), at the device's own rate
- * unless `targetRate` asks for another, mono.
+ * runs alongside bro.mic (each has its own capture), at 48 kHz
+ * unless `targetRate` asks for another rate, mono.
  *
- * Capture is broaudio's LoopbackCapture: WASAPI process loopback on Windows,
- * CoreAudio process taps on macOS 14.4+, PulseAudio monitors on Linux (the
- * system mix only). Where none is available `supported()` is false and
+ * Capture is broaudio's AudioSystem, on what the platform has: WASAPI on
+ * Windows, CoreAudio process taps on macOS 14.4+, PipeWire on Linux. Where none is available `supported()` is false and
  * `start` throws. It asks the same `mic` grant as the microphone; taking the
  * grant back stops it and `onError` hears a PermissionRevoked Error.
  *
@@ -21,7 +20,7 @@
  * sound itself.
  *
  * @example
- *   // The system mix, 1024-sample chunks at the device's rate
+ *   // The system mix, 1024-sample chunks
  *   bro.loopback.start({
  *     samples: true,
  *     onChunk: (c) => process(c.samples, bro.loopback.rate()),
@@ -46,7 +45,7 @@
  * @typedef {Object} LoopbackStartOptions
  * @property {('system'|LoopbackSource)} [source] - 'system' (the default) or { pid, exclude }.
  * @property {number} [chunkFrames] - Samples per chunk at the delivered rate (default 1024, at most 2^20).
- * @property {number} [targetRate] - Delivered rate in Hz; 0 (the default) is the device's own (see rate()).
+ * @property {number} [targetRate] - Delivered rate in Hz; 0 (the default) is 48000.
  * @property {boolean} [samples] - Deliver each chunk's PCM in `samples` (default false: levels only).
  * @property {Function} [onChunk] - (chunk: MicChunk) => void on the main thread, as bro.mic's.
  * @property {Function} [onError] - (err: Error) => void when the grant is taken back while it runs.
@@ -54,8 +53,8 @@
 
 /**
  * @typedef {Object} LoopbackStats
- * @property {number} [framesDelivered] - Buffers the capture thread received.
- * @property {number} [samplesDelivered] - Samples the capture thread received.
+ * @property {number} [framesDelivered] - Blocks received.
+ * @property {number} [samplesDelivered] - Samples received.
  * @property {number} [rollingPeak] - Rolling peak level in [0, 1].
  * @property {number} [chunkCount] - Chunks published to the ring.
  * @property {number} [dropped] - Chunks lost to a main thread more than the ring behind.

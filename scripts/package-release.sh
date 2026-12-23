@@ -418,6 +418,8 @@ if [[ "$PLATFORM" == "macos" ]]; then
     <key>CFBundleSignature</key>         <string>????</string>
     <key>LSMinimumSystemVersion</key>    <string>11.0</string>
     <key>NSHighResolutionCapable</key>   <true/>
+    <key>NSMicrophoneUsageDescription</key><string>An app running in bro listens to the microphone.</string>
+    <key>NSAudioCaptureUsageDescription</key><string>An app running in bro listens to what this Mac plays.</string>
     <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 </dict>
 </plist>

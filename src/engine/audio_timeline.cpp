@@ -133,7 +133,7 @@ ScheduledExcitationTime AudioTimeline::scheduleForSimTime(broaudio::Engine* audi
     const double effectiveSimTime = simTimeSec - injectedGpuLatencyMs_ * 1e-3;
     const double predictedDispMs = clk ? predictDisplayMs(*clk, effectiveSimTime) : frameDisplayMs_;
 
-    int sampleRate = 44100;
+    int sampleRate = 48000;
     double audioNowSec = 0.0;
     double minEmitSec = 0.0;
     double totalAudioLatSec = 0.0;
