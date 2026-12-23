@@ -183,7 +183,10 @@ sk_sp<SkTypeface> resolveFontFamilyList(std::string_view cssFamily,
         if (auto tfSerif = sk_sp<SkTypeface>(mgr->matchFamilyStyle(serifFallback, style))) return tfSerif;
     }
 #endif
-    return sk_sp<SkTypeface>(mgr->matchFamilyStyle(nullptr, style));
+    if (auto tf = mgr->matchFamilyStyle(nullptr, style)) return tf;
+    // DirectWrite has no null-family default; the legacy lookup picks the
+    // system UI font there.
+    return mgr->legacyMakeTypeface(nullptr, style);
 }
 
 } // namespace bro::render

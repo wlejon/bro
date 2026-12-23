@@ -18,6 +18,7 @@
 
 #include "render/bidi.h"
 #include "render/font_fallback.h"
+#include "render/font_family.h"
 #include "render/shaped_run.h"
 #include "render/system_font_mgr.h"
 
@@ -362,8 +363,7 @@ void checkShapedRunCaretOracle() {
     SkFontMgr* fm = systemFontMgr();
     expect(fm != nullptr, "systemFontMgr() available for ShapedRun oracle");
     if (!fm) return;
-    sk_sp<SkTypeface> tf = fm->matchFamilyStyle("DejaVu Sans", SkFontStyle::Normal());
-    if (!tf) tf = fm->matchFamilyStyle(nullptr, SkFontStyle::Normal());
+    sk_sp<SkTypeface> tf = resolveFontFamilyList("DejaVu Sans", SkFontStyle::Normal(), fm);
     expect(tf != nullptr, "fallback system SkTypeface available for ShapedRun oracle");
     if (!tf) return;
 
