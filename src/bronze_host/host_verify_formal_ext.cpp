@@ -10,6 +10,7 @@
 #include "check/prove_equiv.h"
 #include "check/prove_il_mir_equiv.h"
 #include "check/prove_js_il_equiv.h"
+#include "check/prove_typed_array.h"
 #include "check/solve_fn.h"
 #include "codegen-brass/il2mir/il_translator.h"
 #include "codegen-brass/il_to_brass_ast.h"
@@ -157,6 +158,13 @@ Value jsVerifyLowering(Value, std::span<const Value> args) {
     bool requireLrat = false;
     int32_t domainMin = INT32_MIN;
     int32_t domainMax = INT32_MAX;
+    uint32_t loopUnrollBound = 8;
+    struct RawTaSpec {
+        std::string key;
+        bronze::check::CertifiedTypedArrayKind kind = bronze::check::CertifiedTypedArrayKind::Int32;
+        uint32_t length = 0;
+    };
+    std::vector<RawTaSpec> rawTypedArrays;
 
     if (args.size() > 1 && !ev::isUndefined(args[1]) && !ev::isNull(args[1])) {
         if (!isPlainJsObject(args[1])) {
@@ -164,7 +172,7 @@ Value jsVerifyLowering(Value, std::span<const Value> args) {
         }
         const ev::Options op(args[1], "bro.verify.verifyLowering",
                              {"fn", "verifyJsAst", "mirOpts", "rawNoRewrite", "domainMin", "domainMax",
-                              "emitBundleDir", "requireLrat"});
+                              "loopUnrollBound", "typedArrays", "emitBundleDir", "requireLrat"});
         auto reqBool = [&](const char* k, bool& dst) {
             Value v = op.get(k);
             if (!ev::isUndefined(v)) {
@@ -210,6 +218,72 @@ Value jsVerifyLowering(Value, std::span<const Value> args) {
         reqI32("domainMax", domainMax);
         if (domainMin > domainMax) {
             return ev::throwTypeError("bro.verify.verifyLowering: domainMin must be <= domainMax");
+        }
+        int32_t loopBoundI32 = static_cast<int32_t>(loopUnrollBound);
+        reqI32("loopUnrollBound", loopBoundI32);
+        if (loopBoundI32 < 1 || loopBoundI32 > 64) {
+            return ev::throwTypeError("bro.verify.verifyLowering: opts.loopUnrollBound must be an integer in [1, 64]");
+        }
+        loopUnrollBound = static_cast<uint32_t>(loopBoundI32);
+
+        Value taV = op.get("typedArrays");
+        if (!ev::isUndefined(taV) && !ev::isNull(taV)) {
+            if (!isPlainJsObject(taV)) {
+                return ev::throwTypeError("bro.verify.verifyLowering: opts.typedArrays must be a plain object");
+            }
+            ev::Persistent taObj(taV);
+            // Enumerate own enumerable string keys via native C++ runtime inspection
+            // (immune to user-code Object.keys / Object.prototype overrides).
+            std::vector<std::string> ownKeys;
+            std::vector<std::string_view> seenViews;
+            while (auto nextKey = ev::firstKeyNotIn(taObj.get(), seenViews)) {
+                if (ownKeys.size() >= bronze::check::kMaxCertifiedTypedArrayLength) {
+                    return ev::throwTypeError("bro.verify.verifyLowering: opts.typedArrays exceeds maximum entry count");
+                }
+                ownKeys.push_back(std::move(*nextKey));
+                seenViews.clear();
+                seenViews.reserve(ownKeys.size());
+                for (const auto& s : ownKeys) seenViews.push_back(s);
+            }
+            for (const std::string& key : ownKeys) {
+                Value specV = ev::getProperty(taObj.get(), key);
+                if (!isPlainJsObject(specV)) {
+                    return ev::throwTypeError("bro.verify.verifyLowering: opts.typedArrays['" + key + "'] must be a plain object");
+                }
+                const ev::Options sp(specV, "bro.verify.verifyLowering.typedArrays", {"kind", "length"});
+                const std::string_view onlyLength[] = {"length"};
+                const std::string_view onlyKind[] = {"kind"};
+                const auto hasOwnKind = ev::firstKeyNotIn(specV, onlyLength);
+                const auto hasOwnLen = ev::firstKeyNotIn(specV, onlyKind);
+                if (!hasOwnKind || *hasOwnKind != "kind" || !hasOwnLen || *hasOwnLen != "length") {
+                    return ev::throwTypeError(
+                        "bro.verify.verifyLowering: typedArrays['" + key +
+                        "'] must define own 'kind' and 'length' properties on a plain object");
+                }
+                Value kv = sp.get("kind");
+                Value lv = sp.get("length");
+                if (!ev::isString(kv)) {
+                    return ev::throwTypeError("bro.verify.verifyLowering: typedArrays['" + key + "'].kind must be a string");
+                }
+                const std::string kindStr = ev::toUtf8(kv);
+                bronze::check::CertifiedTypedArrayKind kind{};
+                if (kindStr == "Int32Array") kind = bronze::check::CertifiedTypedArrayKind::Int32;
+                else if (kindStr == "Uint32Array") kind = bronze::check::CertifiedTypedArrayKind::Uint32;
+                else if (kindStr == "Float32Array") kind = bronze::check::CertifiedTypedArrayKind::Float32;
+                else if (kindStr == "Uint8Array") kind = bronze::check::CertifiedTypedArrayKind::Uint8;
+                else {
+                    return ev::throwTypeError("bro.verify.verifyLowering: unsupported TypedArray kind '" + kindStr + "'");
+                }
+                if (!ev::isNumber(lv)) {
+                    return ev::throwTypeError("bro.verify.verifyLowering: typedArrays['" + key + "'].length must be an integer");
+                }
+                const double ld = ev::toDouble(lv);
+                if (!std::isfinite(ld) || std::trunc(ld) != ld || ld < 1.0 ||
+                    ld > static_cast<double>(bronze::check::kMaxCertifiedTypedArrayLength)) {
+                    return ev::throwTypeError("bro.verify.verifyLowering: typedArrays['" + key + "'].length must be in [1, 32]");
+                }
+                rawTypedArrays.push_back(RawTaSpec{key, kind, static_cast<uint32_t>(ld)});
+            }
         }
     }
 
@@ -366,19 +440,65 @@ Value jsVerifyLowering(Value, std::span<const Value> args) {
         topts.verify_lowered_module = true;
         topts.pin_tls_register = true;
         topts.per_thread_module_data = false;
+        topts.key_constants = postMod.keyConstants;
+        topts.ic_site_count = postMod.icSiteCount;
         brass::DiagnosticReporter brassDiag;
         ::il2mir::TranslationResult tr = ::il2mir::translate_bronze_ast(ast, topts, &brassDiag);
         if (!tr.success || !tr.module) {
             return buildResultJs(false, "il2mir translation failed: " + tr.error_message, {}, 0, "");
         }
 
-        bronze::check::CertifiedIlTvOptions tvOpts;
-        tvOpts.floatMode = true;
-        tvOpts.rawNoRewrite = rawNoRewrite;
-        tvOpts.preferLratOnly = true;
-        tvOpts.retainSatProof = true;
-        tvOpts.domainMin = domainMin;
-        tvOpts.domainMax = domainMax;
+        bronze::check::CertifiedIlTvOptions baseTvOpts;
+        baseTvOpts.floatMode = true;
+        baseTvOpts.rawNoRewrite = rawNoRewrite;
+        baseTvOpts.preferLratOnly = true;
+        baseTvOpts.retainSatProof = true;
+        baseTvOpts.domainMin = domainMin;
+        baseTvOpts.domainMax = domainMax;
+        baseTvOpts.loopUnrollBound = loopUnrollBound;
+
+        auto resolveTaSpecs = [&](const bronze::il::Function& fn,
+                                  std::vector<bronze::check::CertifiedTypedArrayParam>& outSpecs,
+                                  std::string& errOut) -> bool {
+            outSpecs.clear();
+            const size_t firstSrc = fn.firstSourceParam();
+            const size_t nSrc = fn.callerParamCount();
+            std::unordered_set<uint32_t> seenIdx;
+            for (const auto& raw : rawTypedArrays) {
+                uint32_t idx = UINT32_MAX;
+                bool isDigits = !raw.key.empty();
+                for (char ch : raw.key) {
+                    if (ch < '0' || ch > '9') { isDigits = false; break; }
+                }
+                if (isDigits) {
+                    if (raw.key.size() > 1 && raw.key[0] == '0') {
+                        errOut = "typedArrays key '" + raw.key + "' must be a canonical index without leading zeros";
+                        return false;
+                    }
+                    try {
+                        const unsigned long parsed = std::stoul(raw.key);
+                        if (parsed < nSrc) idx = static_cast<uint32_t>(parsed);
+                    } catch (...) {}
+                } else {
+                    for (size_t i = 0; i < nSrc; ++i) {
+                        if (fn.params[firstSrc + i].name == raw.key) {
+                            idx = static_cast<uint32_t>(i);
+                            break;
+                        }
+                    }
+                }
+                if (idx == UINT32_MAX) {
+                    errOut = "typedArrays key '" + raw.key + "' does not match any parameter of '" + fn.name + "'";
+                    return false;
+                }
+                if (!seenIdx.insert(idx).second) {
+                    errOut = "duplicate typedArrays contract for parameter index " + std::to_string(idx);
+                    return false;
+                }
+                outSpecs.push_back(bronze::check::CertifiedTypedArrayParam{idx, raw.kind, raw.length});
+            }
+            return true;
+        };
 
         std::unordered_set<std::string> verifiedPostNames;
         bool allOk = true;
@@ -406,6 +526,17 @@ Value jsVerifyLowering(Value, std::span<const Value> args) {
                 allOk = false;
                 records.push_back(std::move(rec));
                 continue;
+            }
+
+            bronze::check::CertifiedIlTvOptions tvOpts = baseTvOpts;
+            if (!rawTypedArrays.empty()) {
+                std::string taErr;
+                if (!resolveTaSpecs(preFn, tvOpts.typedArrayParams, taErr)) {
+                    rec.diagnostic = taErr;
+                    allOk = false;
+                    records.push_back(std::move(rec));
+                    continue;
+                }
             }
 
             brass::verify::CertifiedMirEquivResult jsIlCert;

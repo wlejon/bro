@@ -298,6 +298,112 @@ function scaled_diff(a, b) {
                'M36+M40 bundle missing bronze_il_to_brass_mir entry for ' + wantFn);
     }
 
+    // M46: 3-stage certified JS TypedArrays (Int32Array, Uint8Array, Uint32Array, Float32Array)
+    //      & bounded loops via bro.verify.verifyLowering + verifyBundle.
+    const m46BundleDir = path.join(scratchBase, 'm46_typed_array_bundle');
+    fs.mkdirSync(m46BundleDir, { recursive: true });
+    const m46Src = `
+        function sumI32(arr) {
+            let acc = 0;
+            for (let i = 0; i < arr.length; i++) {
+                acc = (acc + arr[i]) | 0;
+            }
+            return acc;
+        }
+        function xorU8(buf, mask) {
+            const m = mask & 255;
+            for (let i = 0; i < buf.length; i++) {
+                buf[i] = buf[i] ^ m;
+            }
+            return buf[0] + buf[1];
+        }
+        function axpyF32(dst, src) {
+            for (let i = 0; i < dst.length; i++) {
+                dst[i] = dst[i] + src[i];
+            }
+            return dst[0];
+        }
+    `;
+    const m46I32Rep = bro.verify.verifyLowering(m46Src, {
+        fn: 'sumI32',
+        verifyJsAst: true,
+        mirOpts: true,
+        loopUnrollBound: 6,
+        typedArrays: { arr: { kind: 'Int32Array', length: 4 } },
+        emitBundleDir: m46BundleDir,
+    });
+    expect(m46I32Rep.ok === true && m46I32Rep.functionsCertified === 1,
+           'M46 sumI32 verifyLowering failed: ' + JSON.stringify(m46I32Rep));
+    const m46Bun = bro.verify.verifyBundle(m46BundleDir);
+    expect(m46Bun.ok === true && m46Bun.entriesVerified === m46I32Rep.bundleEntries &&
+           m46Bun.entries.some((e) => e.stage === 'js_ast_to_bronze_il') &&
+           m46Bun.entries.some((e) => e.stage === 'bronze_il_pass') &&
+           m46Bun.entries.some((e) => e.stage === 'bronze_il_to_brass_mir'),
+           'M46 verifyBundle failed: ' + JSON.stringify(m46Bun));
+
+    const m46U8Rep = bro.verify.verifyLowering(m46Src, {
+        fn: 'xorU8',
+        verifyJsAst: true,
+        mirOpts: true,
+        loopUnrollBound: 6,
+        domainMin: 0,
+        domainMax: 255,
+        typedArrays: { 0: { kind: 'Uint8Array', length: 4 } },
+    });
+    expect(m46U8Rep.ok === true && m46U8Rep.functionsCertified === 1,
+           'M46 xorU8 verifyLowering failed: ' + JSON.stringify(m46U8Rep));
+
+    const m46F32Rep = bro.verify.verifyLowering(m46Src, {
+        fn: 'axpyF32',
+        verifyJsAst: true,
+        mirOpts: true,
+        loopUnrollBound: 4,
+        typedArrays: {
+            dst: { kind: 'Float32Array', length: 2 },
+            src: { kind: 'Float32Array', length: 2 },
+        },
+    });
+    expect(m46F32Rep.ok === true && m46F32Rep.functionsCertified === 1,
+           'M46 axpyF32 verifyLowering failed: ' + JSON.stringify(m46F32Rep));
+
+    // Negative M46: OOB index must produce Counterexample; unknown param key must fail cleanly.
+    const m46OobRep = bro.verify.verifyLowering('function oobRead(a, idx) { return a[idx]; }', {
+        verifyJsAst: true,
+        domainMin: 0,
+        domainMax: 4,
+        typedArrays: { a: { kind: 'Int32Array', length: 4 } },
+    });
+    expect(m46OobRep.ok === false && m46OobRep.functions[0].jsToIlStatus === 'Counterexample',
+           'M46 OOB read must report Counterexample, got: ' + JSON.stringify(m46OobRep));
+    const m46BadKeyRep = bro.verify.verifyLowering('function f(a) { return a[0]; }', {
+        verifyJsAst: true,
+        typedArrays: { nonexistent: { kind: 'Int32Array', length: 2 } },
+    });
+    expect(m46BadKeyRep.ok === false && /does not match/i.test(m46BadKeyRep.functions[0].diagnostic || ''),
+           'M46 unknown typedArrays key must fail cleanly, got: ' + JSON.stringify(m46BadKeyRep));
+
+    // Leading-zero numeric keys ("00") must be rejected, and Object.prototype pollution must not satisfy kind/length.
+    const m46LeadZeroRep = bro.verify.verifyLowering('function f(a) { return a[0]; }', {
+        verifyJsAst: true,
+        typedArrays: { '00': { kind: 'Int32Array', length: 2 } },
+    });
+    expect(m46LeadZeroRep.ok === false && /leading zeros/i.test(m46LeadZeroRep.functions[0].diagnostic || ''),
+           'M46 leading-zero key must fail cleanly, got: ' + JSON.stringify(m46LeadZeroRep));
+
+    let protoThrew = false;
+    Object.prototype.kind = 'Int32Array';
+    try {
+        bro.verify.verifyLowering('function f(a) { return a[0]; }', {
+            verifyJsAst: true,
+            typedArrays: { a: { length: 2 } },
+        });
+    } catch (e) {
+        protoThrew = true;
+    } finally {
+        delete Object.prototype.kind;
+    }
+    expect(protoThrew, 'Object.prototype.kind pollution must not satisfy typedArrays entry');
+
     const missFnRep = bro.verify.verifyLowering(multiSrc, { fn: 'nonexistent_fn' });
     expect(missFnRep.ok === false && typeof missFnRep.error === 'string', 'unknown fn filter should fail');
 

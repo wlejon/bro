@@ -393,12 +393,18 @@ bro.verify.repairLayout = function(container, opts) {};
  * -> Brass MIR lowering (`bronze_il_to_brass_mir`) equivalence with
  * independently verified LRAT certificates and zero-SAT certificate rechecks.
  *
+ * When `opts.typedArrays` is provided, each entry binds a parameter (by exact
+ * parameter name or canonical non-negative decimal index without leading zeros)
+ * to a disjoint, non-aliasing, non-detached TypedArray backing buffer of fixed
+ * `length` in `[1, 32]`; `opts.loopUnrollBound` bounds symbolic loop unrolling
+ * in `[1, 64]` (default `8`).
+ *
  * Optionally exports an atomic `brass-proof-bundle-v1` directory (`emitBundleDir`)
  * checkable by `bro.verify.verifyBundle()` and the standalone C11 TCB
  * `brass-lrat-check --bundle`. Writing a bundle requires the `files` permission.
  *
  * @param {Function|string} sourceOrFn
- * @param {{fn?: string, verifyJsAst?: boolean, mirOpts?: boolean, rawNoRewrite?: boolean, domainMin?: number, domainMax?: number, emitBundleDir?: string, requireLrat?: boolean}} [opts]
+ * @param {{fn?: string, verifyJsAst?: boolean, mirOpts?: boolean, rawNoRewrite?: boolean, domainMin?: number, domainMax?: number, loopUnrollBound?: number, typedArrays?: Object<string, {kind: 'Int32Array'|'Uint32Array'|'Float32Array'|'Uint8Array', length: number}>, emitBundleDir?: string, requireLrat?: boolean}} [opts]
  * @returns {{ok: boolean, verifyJsAst: boolean, mirOpts: boolean, rawNoRewrite: boolean, functionsChecked: number, functionsCertified: number, totalProofSteps: number, elapsedMs: number, error?: string, bundleDir?: string, bundleEntries?: number, bundleError?: string, functions: Array<{name: string, ok: boolean, jsToIlStatus?: string, jsToIlCert?: string, jsToIlRechecked?: boolean, jsToIlSteps?: number, ilPassStatus: string, ilPassCert: string, ilPassRechecked: boolean, ilPassSteps: number, ilMirStatus: string, ilMirCert: string, ilMirRechecked: boolean, ilMirSteps: number, diagnostic?: string, counterexample?: {stage: string, summary: string, args?: number[], bindings?: Object<string, number>}}>}}
  */
 bro.verify.verifyLowering = function(sourceOrFn, opts) {};

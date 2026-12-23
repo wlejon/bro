@@ -429,6 +429,9 @@ run_bro() {
         "bro_state_model_test:$sm_bin" \
         "bro_tilecache_test:$tc_bin" \
         "bro-headless:$hl_bin" || return 0
+    ensure_targets "brass/build (for bro)" "$BRASS_BUILD" \
+        "configure brass with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
+        "brass-lrat-check:$BRASS_BUILD/tools/brass-lrat-check" || return 0
     # Its live Vulkan checks run with the validation layer where there is one.
     source "$BRO_DIR/tests/vk_layer_path.sh"
     run_step "bro/bro_state_model_test" "$sm_bin"
@@ -440,6 +443,9 @@ run_bro() {
     run_step "bro/bro.verify formal APIs (lowering+bundle+fg)" \
         "$hl_bin" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
         "$BRO_DIR/tests/verify/test_verify_formal_apis.js" -- "$CURRENT_TMPDIR"
+    run_step "bro/TypedArray 3-stage bundle C11 TCB check" \
+        bash -c 'grep -Fq "\"cert_kind\": \"LratSatProof\"" "$1/manifest.json" && "$2" --bundle "$1"' _ \
+        "$CURRENT_TMPDIR/m46_typed_array_bundle" "$BRASS_BUILD/tools/brass-lrat-check"
     run_step "bro/bro.verify sandbox EACCES gate" \
         "$hl_bin" --no-gpu "$BRO_DIR/tests/test_app" \
         "$BRO_DIR/tests/verify/test_verify_formal_apis.js" -- "$CURRENT_TMPDIR" --sandbox-check
