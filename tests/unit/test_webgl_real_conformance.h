@@ -32,7 +32,7 @@ int gWglFailures = 0;
 
 void wglCheck(bool cond, const char* expr, int line) {
     if (!cond) {
-        std::cerr << "  [FAIL] test_webgl_real_conformance.h:" << line << ": " << expr << std::endl;
+        tellFormalFailure("webgl-conformance", expr, __FILE__, line);
         ++gWglFailures;
     }
 }
@@ -487,8 +487,7 @@ inline int runWebGLRealConformance() {
 
     const uint64_t valDelta = render::vulkanValidationErrorCount() - valBefore;
     if (valDelta > 0) {
-        std::cerr << "  [FAIL] test_webgl_real_conformance.h: " << valDelta
-                  << " Vulkan validation error(s) detected" << std::endl;
+        tellFormalFailure("webgl-conformance", std::to_string(valDelta) + " Vulkan validation error(s) detected");
         gWglFailures += static_cast<int>(valDelta);
     }
     return gWglFailures;

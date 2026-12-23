@@ -6,6 +6,7 @@
 
 #include "dom/document.h"
 #include "dom/element.h"
+#include "formal_failure.h"
 #include "render/vulkan_context.h"
 #include "render/vulkan_frames.h"
 #include "render/vulkan_queue.h"
@@ -26,6 +27,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -38,7 +40,7 @@ int gFailures = 0;
 #define CHECK(cond)                                                                   \
     do {                                                                              \
         if (!(cond)) {                                                                \
-            std::cerr << "  FAIL: " #cond " (line " << __LINE__ << ")" << std::endl;  \
+            tellFormalFailure("state-machines", #cond, __FILE__, __LINE__);           \
             ++gFailures;                                                              \
         }                                                                             \
     } while (0)
@@ -73,7 +75,7 @@ void testVulkanTicketAndFrameArenaModelChecker() {
         auto checkFaultCaught = [&](const char* name, vulkan_model::FramesFaults f) {
             const auto r = vulkan_model::exploreVulkanFramesModel(f, /*maxDepth=*/5);
             if (r.safe) {
-                std::cerr << "  FAIL: VulkanFrames fault not caught: " << name << std::endl;
+                tellFormalFailure("state-machines", std::string("VulkanFrames fault not caught: ") + name);
                 ++gFailures;
             } else {
                 CHECK(!r.trace.empty());
@@ -110,7 +112,7 @@ void testVulkanTicketAndFrameArenaModelChecker() {
         auto checkSwapFault = [&](const char* name, vulkan_model::SwapchainFaults f) {
             const auto r = vulkan_model::exploreVulkanSwapchainModel<2>(f, /*maxDepth=*/6);
             if (r.safe) {
-                std::cerr << "  FAIL: VulkanSwapchain fault not caught: " << name << std::endl;
+                tellFormalFailure("state-machines", std::string("VulkanSwapchain fault not caught: ") + name);
                 ++gFailures;
             } else {
                 CHECK(!r.trace.empty());

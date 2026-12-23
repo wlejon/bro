@@ -305,7 +305,7 @@ inline int runDomCascadeInvalidationOracle() {
         ++checks;
         if (!compareElementTreesExact(doc, fresh, diff)) {
             if (failures < 20) {
-                std::cerr << "  FAIL [dom-oracle] " << tag << ": " << diff << std::endl;
+                tellFormalFailure("dom-oracle", std::string(tag) + ": " + diff);
             }
             ++failures;
         }
@@ -584,7 +584,7 @@ inline int runDomCascadeInvalidationOracle() {
         b.resolveStyles(); b.performLayout(800.0f, 600.0f, metrics);
         std::string diff;
         if (compareElementTreesExact(a, b, diff)) {
-            std::cerr << "  FAIL [dom-oracle]: negative sanity check did not detect style mismatch!" << std::endl;
+            tellFormalFailure("dom-oracle", "negative sanity check did not detect style mismatch!");
             ++failures;
         }
     }

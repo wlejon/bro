@@ -4,6 +4,8 @@
 #include "tilecache/tile_tree.h"
 #include "tile_tree_fuzz_oracle.h"
 
+#include <brass/verify/counterexample_line.hpp>
+
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -20,6 +22,7 @@ void check(bool ok, const std::string& what) {
     if (ok) return;
     ++g_failures;
     std::printf("FAIL: %s\n", what.c_str());
+    brass::verify::print_counterexample_line({"check-failure", what, "tilecache"});
 }
 
 // The draw set covers each root once: areas (a tile is 4^-level of its root)

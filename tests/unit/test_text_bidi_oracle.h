@@ -44,7 +44,7 @@ int gFail = 0;
 
 void expect(bool cond, const char* msg) {
     if (!cond) {
-        std::cerr << "FAIL [text_bidi_oracle]: " << msg << std::endl;
+        tellFormalFailure("text_bidi_oracle", msg);
         ++gFail;
     }
 }

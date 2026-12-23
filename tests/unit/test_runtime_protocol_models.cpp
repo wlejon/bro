@@ -12,6 +12,7 @@
 #include "engine/capabilities.h"
 #include "engine/grant_store.h"
 #include "engine/scroll_layers.h"
+#include "formal_failure.h"
 #include "net/rollback_session.h"
 #include "render/vulkan_context.h"
 #include "test_compartment_protocol_model.h"
@@ -53,7 +54,7 @@ int gProtoFailures = 0;
 #define PCHECK(cond)                                                                      \
     do {                                                                                  \
         if (!(cond)) {                                                                    \
-            std::cerr << "  FAIL: " #cond " (" << __FILE__ << ":" << __LINE__ << ")\n";   \
+            tellFormalFailure("protocol-models", #cond, __FILE__, __LINE__);              \
             ++gProtoFailures;                                                             \
         }                                                                                 \
     } while (0)
@@ -107,7 +108,7 @@ void testRollbackProtocolModelAndConcreteReplay() {
             const auto r = rollback_model::exploreRollbackProtocolModel(
                 f, tamperConflict ? 4 : 5, tamperConflict, sched);
             if (r.safe) {
-                std::cerr << "  FAIL: Rollback fault not caught: " << name << std::endl;
+                tellFormalFailure("protocol-models", std::string("Rollback fault not caught: ") + name);
                 ++gProtoFailures;
             } else {
                 PCHECK(!r.trace.empty());
@@ -238,7 +239,7 @@ void testWebGLProtocolModelAndConcreteReplay() {
         auto checkRingFault = [&](const char* name, webgl_model::WebGLProtocolFaults f) {
             const auto r = webgl_model::exploreWebGLRingChannelModel(f, /*maxRecords=*/4);
             if (r.safe) {
-                std::cerr << "  FAIL: WebGL ring fault not caught: " << name << std::endl;
+                tellFormalFailure("protocol-models", std::string("WebGL ring fault not caught: ") + name);
                 ++gProtoFailures;
             } else {
                 PCHECK(!r.trace.empty());
@@ -252,7 +253,7 @@ void testWebGLProtocolModelAndConcreteReplay() {
         auto checkEndFault = [&](const char* name, webgl_model::WebGLProtocolFaults f) {
             const auto r = webgl_model::exploreWebGLEndFrameDoubleBufferModel(f, /*maxFrames=*/7);
             if (r.safe) {
-                std::cerr << "  FAIL: WebGL endFrame fault not caught: " << name << std::endl;
+                tellFormalFailure("protocol-models", std::string("WebGL endFrame fault not caught: ") + name);
                 ++gProtoFailures;
             } else {
                 PCHECK(!r.trace.empty());
@@ -383,7 +384,7 @@ void testPermissionsProtocolModelAndConcreteReplay() {
         auto checkFault = [&](const char* name, permissions_model::PermissionsFaults f) {
             const auto r = permissions_model::explorePermissionsProtocolModel(f);
             if (r.safe) {
-                std::cerr << "  FAIL: Permissions fault not caught: " << name << std::endl;
+                tellFormalFailure("protocol-models", std::string("Permissions fault not caught: ") + name);
                 ++gProtoFailures;
             }
         };
@@ -553,7 +554,7 @@ void testCompartmentAndCompositorTileProtocolModelsAndReplays() {
         auto checkFault = [&](const char* name, compartment_model::CompartmentFaults f) {
             const auto r = compartment_model::exploreCompartmentProtocolModel(f);
             if (r.safe) {
-                std::cerr << "  FAIL: Compartment fault not caught: " << name << std::endl;
+                tellFormalFailure("protocol-models", std::string("Compartment fault not caught: ") + name);
                 ++gProtoFailures;
             } else {
                 PCHECK(!r.trace.empty());
@@ -618,7 +619,7 @@ void testCompartmentAndCompositorTileProtocolModelsAndReplays() {
         auto checkFault = [&](const char* name, compositor_tile_model::ScrollLayerFaults f) {
             const auto r = compositor_tile_model::exploreScrollLayerProtocolModel(f);
             if (r.safe) {
-                std::cerr << "  FAIL: ScrollLayerSet fault not caught: " << name << std::endl;
+                tellFormalFailure("protocol-models", std::string("ScrollLayerSet fault not caught: ") + name);
                 ++gProtoFailures;
             } else {
                 PCHECK(!r.trace.empty());
@@ -683,7 +684,7 @@ void testCompartmentAndCompositorTileProtocolModelsAndReplays() {
         auto checkFault = [&](const char* name, compositor_tile_model::TileTreeFaults f) {
             const auto r = compositor_tile_model::exploreTileTreeProtocolModel(f);
             if (r.safe) {
-                std::cerr << "  FAIL: TileTree fault not caught: " << name << std::endl;
+                tellFormalFailure("protocol-models", std::string("TileTree fault not caught: ") + name);
                 ++gProtoFailures;
             } else {
                 PCHECK(!r.trace.empty());

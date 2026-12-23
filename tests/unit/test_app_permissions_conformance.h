@@ -44,7 +44,7 @@ int gPermFailures = 0;
 #define PCHECK(cond)                                                                         \
     do {                                                                                     \
         if (!(cond)) {                                                                       \
-            std::cerr << "  FAIL [perm-conformance]: " #cond " (line " << __LINE__ << ")\n"; \
+            tellFormalFailure("perm-conformance", #cond, __FILE__, __LINE__);                \
             ++gPermFailures;                                                                 \
         }                                                                                    \
     } while (0)

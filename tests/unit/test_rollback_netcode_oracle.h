@@ -38,7 +38,7 @@ int gRbFailures = 0;
 #define RCHECK(cond)                                                                         \
     do {                                                                                     \
         if (!(cond)) {                                                                       \
-            std::cerr << "  FAIL [rollback-oracle]: " #cond " (line " << __LINE__ << ")\n"; \
+            tellFormalFailure("rollback-oracle", #cond, __FILE__, __LINE__);                 \
             ++gRbFailures;                                                                   \
         }                                                                                    \
     } while (0)

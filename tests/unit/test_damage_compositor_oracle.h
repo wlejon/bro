@@ -54,7 +54,7 @@ int gFail = 0;
 
 void expect(bool cond, const char* msg) {
     if (!cond) {
-        std::cerr << "FAIL [damage_compositor_oracle]: " << msg << std::endl;
+        tellFormalFailure("damage_compositor_oracle", msg);
         ++gFail;
     }
 }
@@ -213,9 +213,10 @@ ParityOutcome verifyIncrementalMatchesFull(
         for (std::size_t i = 0; i + 3 < incPixels.size(); i += 4) {
             if (std::memcmp(incPixels.data() + i, refPixels.data() + i, 4) != 0) ++diffPixels;
         }
-        std::cerr << "FAIL [damage_compositor_oracle]: " << label
-                  << " (scale=" << scale << ", partial=" << out.ranPartial
-                  << "): " << diffPixels << " differing pixels vs full repaint" << std::endl;
+        std::ostringstream what;
+        what << label << " (scale=" << scale << ", partial=" << out.ranPartial
+             << "): " << diffPixels << " differing pixels vs full repaint";
+        tellFormalFailure("damage_compositor_oracle", what.str());
         ++gFail;
     }
     return out;

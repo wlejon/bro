@@ -19,7 +19,8 @@ RESULT_NAMES=()
 RESULT_STATUSES=()
 RESULT_DURATIONS=()
 RESULT_ERRORS=()
-RESULT_LOG_FILES=()
+# Per result, its counterexamples as JSON objects with commas between, or "".
+RESULT_COUNTEREXAMPLES=()
 
 log_info() {
     if [[ "$JSON_OUT" -eq 1 ]]; then
@@ -41,6 +42,33 @@ json_escape_bash() {
     # LC_ALL=C prevents BSD/macOS tr from failing on truncated/non-UTF-8 byte sequences.
     s="$(printf '%s' "$s" | LC_ALL=C tr -d '\001-\037')"
     printf '"%s"' "$s"
+}
+
+# A failed gate that told of no counterexample itself.
+gate_failure_json() {
+    printf '{"gate":%s,"source":"log","kind":"gate-failure","summary":%s}' \
+        "$(json_escape_bash "$1")" "$(json_escape_bash "$2")"
+}
+
+# What the failed gate $1 told of in its output, the file $2: each different line
+# of `FORMAL_COUNTEREXAMPLE_JSON: {"kind":"...","summary":"...",...}`, the first 32
+# of them (whoever fails prints them: brass/verify/counterexample_line.hpp in C++,
+# console.error in JS). From a program that prints none, the first line that
+# speaks of a failure, or else its last.
+counterexamples_of() {
+    local gate="$1" log="$2" line out=""
+    local head
+    head="{\"gate\":$(json_escape_bash "$gate"),\"source\":\"structured\","
+    while IFS= read -r line; do
+        out+="${out:+,}$head$line"
+    done < <(LC_ALL=C grep -a -o 'FORMAL_COUNTEREXAMPLE_JSON: {"kind":".*}' "$log" |
+        LC_ALL=C sed 's/^FORMAL_COUNTEREXAMPLE_JSON: {//' | LC_ALL=C awk '!seen[$0]++ && ++n <= 32')
+    if [[ -z "$out" ]]; then
+        line="$(LC_ALL=C grep -a -m1 -E 'ASSERTION FAILED|FAIL|ERROR|[Ee]rror:|[Ff]ailed|missing' "$log" || true)"
+        if [[ -z "$line" ]]; then line="$(LC_ALL=C awk 'NF { last = $0 } END { print last }' "$log")"; fi
+        out="$(gate_failure_json "$gate" "${line:0:500}")"
+    fi
+    printf '%s' "$out"
 }
 
 is_virtual_module_bk() {
@@ -390,42 +418,6 @@ emit_json_string_array_bash() {
     printf ']'
 }
 
-emit_json_report_python() {
-    local total_ms="$1"; shift
-    CURRENT_TMP="$(mktemp)"
-    local payload_file="$CURRENT_TMP"
-    local s
-    # Serialize arrays into a NUL-separated stream decoded with UTF-8 replacement
-    # so truncated multibyte sequences never produce invalid lone UTF-16 surrogates.
-    {
-        printf '%s\0' "${#SELECTED_REPOS[@]}"
-        for s in ${SELECTED_REPOS[@]+"${SELECTED_REPOS[@]}"}; do printf '%s\0' "$s"; done
-        printf '%s\0' "${#CHANGED_REASONS[@]}"
-        for s in ${CHANGED_REASONS[@]+"${CHANGED_REASONS[@]}"}; do printf '%s\0' "$s"; done
-        printf '%s\0' "${#CHANGED_WARNINGS[@]}"
-        for s in ${CHANGED_WARNINGS[@]+"${CHANGED_WARNINGS[@]}"}; do printf '%s\0' "$s"; done
-        printf '%s\0' "${#EXTRA_BK_SHADERS[@]}"
-        for s in ${EXTRA_BK_SHADERS[@]+"${EXTRA_BK_SHADERS[@]}"}; do printf '%s\0' "$s"; done
-        printf '%s\0' "${#FAILED_NAMES[@]}"
-        for s in ${FAILED_NAMES[@]+"${FAILED_NAMES[@]}"}; do printf '%s\0' "$s"; done
-        printf '%s\0' "${#RESULT_NAMES[@]}"
-        local i
-        for ((i = 0; i < ${#RESULT_NAMES[@]}; ++i)); do
-            printf '%s\0%s\0%s\0%s\0%s\0' \
-                "${RESULT_NAMES[$i]}" "${RESULT_STATUSES[$i]}" \
-                "${RESULT_DURATIONS[$i]}" "${RESULT_ERRORS[$i]}" \
-                "${RESULT_LOG_FILES[$i]}"
-        done
-    } >"$payload_file"
-
-    local rc=0
-    python3 "$SCRIPT_DIR/verify_formal_extract.py" \
-        "$total_ms" "$TOTAL_PASSED" "$TOTAL_FAILED" "$CHANGED_MODE" "$DRY_RUN" "$SEL_DOCS_CHECK" "$payload_file" || rc=$?
-    rm -f "$payload_file"
-    CURRENT_TMP=""
-    return "$rc"
-}
-
 emit_json_report() {
     local total_ms="$1"
     SELECTED_REPOS=()
@@ -435,15 +427,6 @@ emit_json_report() {
     [[ "$SEL_BROKERNEL" -eq 1 ]] && SELECTED_REPOS+=(brokernel)
     [[ "$SEL_HTMLAYOUT" -eq 1 ]] && SELECTED_REPOS+=(htmlayout)
     [[ "$SEL_BROAUDIO" -eq 1 ]]  && SELECTED_REPOS+=(broaudio)
-
-    if command -v python3 >/dev/null 2>&1 && [[ -f "$SCRIPT_DIR/verify_formal_extract.py" ]]; then
-        if emit_json_report_python "$total_ms"; then
-            return 0
-        fi
-    fi
-    if [[ "$TOTAL_FAILED" -gt 0 ]]; then
-        CHANGED_WARNINGS+=("structured counterexample extraction unavailable (python3 or verify_formal_extract.py missing/failed)")
-    fi
 
     local ok_str="true"
     if [[ "$TOTAL_FAILED" -gt 0 ]]; then ok_str="false"; fi
@@ -472,16 +455,18 @@ emit_json_report() {
     printf ',"extraBkShaders":'
     emit_json_string_array_bash ${EXTRA_BK_SHADERS[@]+"${EXTRA_BK_SHADERS[@]}"}
     printf ',"results":['
-    local i
+    local i every=""
     for ((i = 0; i < ${#RESULT_NAMES[@]}; ++i)); do
         if [[ "$i" -gt 0 ]]; then printf ','; fi
-        printf '{"name":%s,"status":%s,"durationMs":%d,"error":%s,"counterexamples":[]}' \
+        printf '{"name":%s,"status":%s,"durationMs":%d,"error":%s,"counterexamples":[%s]}' \
             "$(json_escape_bash "${RESULT_NAMES[$i]}")" \
             "$(json_escape_bash "${RESULT_STATUSES[$i]}")" \
             "${RESULT_DURATIONS[$i]}" \
-            "$(json_escape_bash "${RESULT_ERRORS[$i]}")"
+            "$(json_escape_bash "${RESULT_ERRORS[$i]}")" \
+            "${RESULT_COUNTEREXAMPLES[$i]}"
+        if [[ -n "${RESULT_COUNTEREXAMPLES[$i]}" ]]; then every+="${every:+,}${RESULT_COUNTEREXAMPLES[$i]}"; fi
     done
     printf '],"failedGates":'
     emit_json_string_array_bash ${FAILED_NAMES[@]+"${FAILED_NAMES[@]}"}
-    printf ',"counterexamples":[]}\n'
+    printf ',"counterexamples":[%s]}\n' "$every"
 }

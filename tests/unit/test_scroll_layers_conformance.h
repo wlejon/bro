@@ -40,7 +40,7 @@ inline int runScrollLayerSetConformance() {
     int failures = 0;
     auto chk = [&](bool cond, const char* expr, int line) {
         if (!cond) {
-            std::cerr << "  FAIL [scroll-layers]: " << expr << " (line " << line << ")" << std::endl;
+            tellFormalFailure("scroll-layers", expr, __FILE__, line);
             ++failures;
         }
     };

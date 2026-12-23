@@ -31,7 +31,6 @@ HTMLAYOUT_BUILD=""
 BROAUDIO_BUILD=""
 CURRENT_TMP=""
 CURRENT_TMPDIR=""
-VF_STEP_LOGS_DIR=""
 
 # shellcheck source=scripts/verify_formal_changed.sh
 source "$SCRIPT_DIR/verify_formal_changed.sh"
@@ -42,9 +41,6 @@ cleanup_tmp() {
     fi
     if [[ -n "$CURRENT_TMPDIR" && -d "$CURRENT_TMPDIR" ]]; then
         rm -rf "$CURRENT_TMPDIR"
-    fi
-    if [[ -n "$VF_STEP_LOGS_DIR" && -d "$VF_STEP_LOGS_DIR" ]]; then
-        rm -rf "$VF_STEP_LOGS_DIR"
     fi
     if [[ -n "${VK_LAYER_DIR:-}" && -d "$VK_LAYER_DIR" ]]; then
         rm -rf "$VK_LAYER_DIR"
@@ -147,31 +143,21 @@ TOTAL_PASSED=0
 TOTAL_FAILED=0
 FAILED_NAMES=()
 
-# Portable millisecond clock: GNU date supports %s%3N, whereas BSD/macOS date
-# prints literal '...3N' with exit 0 — validate purely numeric output first!
+# Milliseconds: bash 5's own clock, else GNU date's %3N (BSD/macOS date prints
+# a literal '...3N' for it, with exit 0), else whole seconds.
 now_ms() {
+    if [[ -n "${EPOCHREALTIME:-}" ]]; then
+        local us="${EPOCHREALTIME/[.,]/}"
+        echo "${us%???}"
+        return 0
+    fi
     local v=""
     v="$(date +%s%3N 2>/dev/null || true)"
     if [[ "$v" =~ ^[0-9]+$ ]]; then
         echo "$v"
         return 0
     fi
-    if command -v python3 >/dev/null 2>&1; then
-        python3 -c 'import time; print(int(time.time() * 1000))'
-        return 0
-    fi
     echo $(( $(date +%s) * 1000 ))
-}
-
-SAVED_STEP_LOG=""
-
-save_failed_step_log() {
-    local src="$1"
-    if [[ -z "$VF_STEP_LOGS_DIR" ]]; then
-        VF_STEP_LOGS_DIR="$(mktemp -d)"
-    fi
-    SAVED_STEP_LOG="$VF_STEP_LOGS_DIR/fail_${#RESULT_NAMES[@]}.log"
-    cp "$src" "$SAVED_STEP_LOG"
 }
 
 run_step() {
@@ -188,21 +174,20 @@ run_step() {
         RESULT_STATUSES+=("pass")
         RESULT_DURATIONS+=("$dt")
         RESULT_ERRORS+=("")
-        RESULT_LOG_FILES+=("")
+        RESULT_COUNTEREXAMPLES+=("")
     else
         t1="$(now_ms)"
         dt=$((t1 - t0))
         log_info "$(printf "  [FAIL] %-50s (%d ms)" "$label" "$dt")"
         sed 's/^/         /' "$CURRENT_TMP" >&2
         err_excerpt="$(head -c 4000 "$CURRENT_TMP" || true)"
-        save_failed_step_log "$CURRENT_TMP"
         TOTAL_FAILED=$((TOTAL_FAILED + 1))
         FAILED_NAMES+=("$label")
         RESULT_NAMES+=("$label")
         RESULT_STATUSES+=("fail")
         RESULT_DURATIONS+=("$dt")
         RESULT_ERRORS+=("$err_excerpt")
-        RESULT_LOG_FILES+=("$SAVED_STEP_LOG")
+        RESULT_COUNTEREXAMPLES+=("$(counterexamples_of "$label" "$CURRENT_TMP")")
     fi
     rm -f "$CURRENT_TMP"
     CURRENT_TMP=""
@@ -236,7 +221,7 @@ ensure_targets() {
             RESULT_STATUSES+=("fail")
             RESULT_DURATIONS+=(0)
             RESULT_ERRORS+=("$msg")
-            RESULT_LOG_FILES+=("")
+            RESULT_COUNTEREXAMPLES+=("$(gate_failure_json "$label" "$msg")")
             return 1
         fi
         CURRENT_TMP="$(mktemp)"
@@ -255,7 +240,7 @@ ensure_targets() {
             cat "$CURRENT_TMP" >&2
             if [[ -n "$hint" ]]; then echo "  hint: $hint" >&2; fi
             err_excerpt="$(head -c 4000 "$CURRENT_TMP" || true)"
-            save_failed_step_log "$CURRENT_TMP"
+            RESULT_COUNTEREXAMPLES+=("$(counterexamples_of "$label" "$CURRENT_TMP")")
             rm -f "$CURRENT_TMP"
             CURRENT_TMP=""
             TOTAL_FAILED=$((TOTAL_FAILED + 1))
@@ -264,7 +249,6 @@ ensure_targets() {
             RESULT_STATUSES+=("fail")
             RESULT_DURATIONS+=("$dt")
             RESULT_ERRORS+=("$err_excerpt")
-            RESULT_LOG_FILES+=("$SAVED_STEP_LOG")
             return 1
         fi
     fi
@@ -449,6 +433,7 @@ run_bro() {
         "configure bro with: cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release" \
         "bro_state_model_test:$sm_bin" \
         "bro_tilecache_test:$tc_bin" \
+        "bronze:$BRO_BUILD/bronze" \
         "bro-headless:$hl_bin" || return 0
     ensure_targets "brass/build (for bro)" "$BRASS_BUILD" \
         "configure brass with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
@@ -477,7 +462,7 @@ run_bro() {
         "$hl_bin" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
         "$BRO_DIR/tests/verify/test_event_loop_gc_conformance.js"
     run_step "bro/verify-formal --changed & --json self-test" \
-        bash "$BRO_DIR/tests/verify/test_verify_formal_changed.sh"
+        env BRONZE="$BRO_BUILD/bronze" bash "$BRO_DIR/tests/verify/test_verify_formal_changed.sh"
     rm -rf "$CURRENT_TMPDIR"
     CURRENT_TMPDIR=""
 }
@@ -723,7 +708,12 @@ END_MS="$(now_ms)"
 TOTAL_MS=$((END_MS - START_MS))
 
 if [[ "$JSON_OUT" -eq 1 ]]; then
-    emit_json_report "$TOTAL_MS"
+    # (JSON is UTF-8, whatever bytes a gate printed; iconv says 1 when it drops some.)
+    if command -v iconv >/dev/null 2>&1; then
+        emit_json_report "$TOTAL_MS" | { iconv -c -f UTF-8 -t UTF-8 || true; }
+    else
+        emit_json_report "$TOTAL_MS"
+    fi
 else
     echo "============================================================"
     printf "verify-formal: %d passed, %d failed (BRASS_VERIFY_SAT_PROOFS=1, %d ms)\n" \

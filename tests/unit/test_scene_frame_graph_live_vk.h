@@ -180,7 +180,7 @@ inline int runLiveSceneFrameGraphConformance() {
     int failures = 0;
     auto chk = [&](bool cond, const char* expr, int line) {
         if (!cond) {
-            std::cerr << "  FAIL [scene-fg-live-vk]: " << expr << " (line " << line << ")" << std::endl;
+            tellFormalFailure("scene-fg-live-vk", expr, __FILE__, line);
             ++failures;
         }
     };

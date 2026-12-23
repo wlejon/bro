@@ -26,7 +26,7 @@ int gFail = 0;
 
 void expect(bool cond, const char* msg) {
     if (!cond) {
-        std::cerr << "FAIL [physics_oracle]: " << msg << std::endl;
+        tellFormalFailure("physics_oracle", msg);
         ++gFail;
     }
 }

@@ -50,7 +50,7 @@ int gDirectFailures = 0;
 #define Dcheck(cond)                                                                       \
     do {                                                                                   \
         if (!(cond)) {                                                                     \
-            std::cerr << "  FAIL [direct-explorer]: " #cond " (line " << __LINE__ << ")\n"; \
+            tellFormalFailure("direct-explorer", #cond, __FILE__, __LINE__);               \
             ++gDirectFailures;                                                             \
         }                                                                                  \
     } while (0)

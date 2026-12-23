@@ -37,7 +37,7 @@ inline int runRealVulkan2DFrameCoreTests() {
     auto chk = [&](bool cond, const char* expr, int line) {
         if (!cond) {
             std::lock_guard<std::mutex> lk(logMu);
-            std::cerr << "  FAIL [vulkan-real-core]: " << expr << " (line " << line << ")" << std::endl;
+            tellFormalFailure("vulkan-real-core", expr, __FILE__, line);
             failures.fetch_add(1, std::memory_order_relaxed);
         }
     };
