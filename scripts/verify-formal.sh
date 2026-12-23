@@ -557,6 +557,45 @@ verify_bro_production_scene_shaders() {
         -- "$d1" "$d2" "$d3" "$d4" || return 1
 }
 
+verify_bro_production_graphics_shaders() {
+    local bundle_dir="$1"
+    local r_dir="$BRO_DIR/src/render/shaders"
+    local sh_dir="$BRO_DIR/src/scene/vulkan/shaders"
+    local d1="$bundle_dir/present"
+    local d2="$bundle_dir/draw_sky"
+    local d3="$bundle_dir/postfx"
+    mkdir -p "$d1" "$d2" "$d3"
+    "$BROKERNEL_BUILD/brokernel-check" \
+        --entry present_quad_vert --entry present_overlay_frag --entry present_picture_frag \
+        --emit-proof-bundle="$d1" \
+        "$r_dir/present.bk" >/dev/null || return 1
+    "$BROKERNEL_BUILD/brokernel-check" \
+        -I "$sh_dir/common" -I "$sh_dir" \
+        --entry billboard_vert --entry billboard_frag \
+        --entry decal_vert --entry decal_frag \
+        --entry gaussian_splat_vert --entry gaussian_splat_frag \
+        --entry gaussian_splat_comp_vert --entry gaussian_splat_comp_frag \
+        --entry sky_vert --entry skybox_frag --entry starfield_frag \
+        --emit-proof-bundle="$d2" \
+        "$sh_dir/draw/billboard.bk" \
+        "$sh_dir/draw/decal.bk" \
+        "$sh_dir/draw/gaussian_splat.bk" \
+        "$sh_dir/lighting/sky.bk" >/dev/null || return 1
+    "$BROKERNEL_BUILD/brokernel-check" \
+        -I "$sh_dir/common" -I "$sh_dir" \
+        --entry postfx_vert --entry bloom_bright_frag --entry blur_frag \
+        --entry tilt_composite_frag --entry dof_half_frag --entry dof_gather_frag \
+        --entry dof_frag --entry ssao_frag --entry ao_blur_frag \
+        --emit-proof-bundle="$d3" \
+        "$sh_dir/post/postfx.bk" >/dev/null || return 1
+    "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$d1" || return 1
+    "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$d2" || return 1
+    "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$d3" || return 1
+    "$BRO_BUILD/bro-headless" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
+        -e "const r1 = bro.verify.verifyBundle(scriptArgs[0]); const r2 = bro.verify.verifyBundle(scriptArgs[1]); const r3 = bro.verify.verifyBundle(scriptArgs[2]); const chk = (r, req) => { if (!r.ok || r.entriesVerified < req.length || !Array.isArray(r.entries) || r.entries.length !== r.entriesVerified) throw new Error(JSON.stringify(r)); for (const k of req) { if (!r.entries.some(e => e.ok && e.stage === 'gpu_mir_to_spirv' && typeof e.function === 'string' && (e.function === k || e.function.endsWith(':' + k)))) throw new Error('missing verified graphics shader ' + k + ': ' + JSON.stringify(r)); } }; chk(r1, ['present_quad_vert','present_overlay_frag','present_picture_frag']); chk(r2, ['billboard_vert','billboard_frag','decal_vert','decal_frag','gaussian_splat_vert','gaussian_splat_frag','gaussian_splat_comp_vert','gaussian_splat_comp_frag','sky_vert','skybox_frag','starfield_frag']); chk(r3, ['postfx_vert','bloom_bright_frag','blur_frag','tilt_composite_frag','dof_half_frag','dof_gather_frag','dof_frag','ssao_frag','ao_blur_frag']); if (r1.entriesVerified < 3 || r2.entriesVerified < 16 || r3.entriesVerified < 9) throw new Error('unexpected graphics bundle counts: ' + JSON.stringify({r1, r2, r3}));" \
+        -- "$d1" "$d2" "$d3" || return 1
+}
+
 run_brokernel() {
     log_info "=== brokernel formal gates ($BROKERNEL_BUILD) ==="
     local spv_bin="$BROKERNEL_BUILD/tests/test_formal_spirv_proof_bundle"
@@ -581,6 +620,8 @@ run_brokernel() {
         verify_bro_production_render_shaders "$CURRENT_TMPDIR/prod_bundle"
     run_step "brokernel/bro production 3D scene shaders (17 kernels) + C11 & bro TCB" \
         verify_bro_production_scene_shaders "$CURRENT_TMPDIR/scene_bundle"
+    run_step "brokernel/bro production graphics shaders (23 vert/frag) + C11 & bro TCB" \
+        verify_bro_production_graphics_shaders "$CURRENT_TMPDIR/gfx_bundle"
     rm -rf "$CURRENT_TMPDIR"
     CURRENT_TMPDIR=""
 }
