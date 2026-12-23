@@ -75,15 +75,16 @@ Value makeQueueMicrotask() {
                 return ev::undefined();
             }
             ev::Persistent thenFn(then);
-            Value reaction = ev::makeFunction(
+            ev::Persistent reaction(ev::makeFunction(
                 [cb](Value, std::span<const Value>) mutable {
                     ev::CallResult r = ev::call(cb.get(), ev::undefined(), {});
                     if (r.thrown) reportBronzeError("queueMicrotask", r.value);
                     return ev::undefined();
                 },
-                1);
+                1));
+            Value arg = reaction.get();
             ev::CallResult r =
-                ev::call(thenFn.get(), p.get(), std::span<const Value>(&reaction, 1));
+                ev::call(thenFn.get(), p.get(), std::span<const Value>(&arg, 1));
             if (r.thrown) reportBronzeError("queueMicrotask", r.value);
             return ev::undefined();
         },

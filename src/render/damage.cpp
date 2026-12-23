@@ -256,6 +256,9 @@ struct Walker {
                     }
                 } else if constexpr (std::is_same_v<T, Cmd_ClipSvgPath>) {
                     cur.pathClip = true;
+                } else if constexpr (std::is_same_v<T, Cmd_ResetClip>) {
+                    restore();
+                    save();
                 } else if constexpr (std::is_same_v<T, Cmd_Restore>) {
                     restore();
                 } else if constexpr (std::is_same_v<T, Cmd_Translate>) {
@@ -293,6 +296,11 @@ bool isStateCommand(const DrawCommand& c) {
 
 bool isBreak(const DrawCommand& c) {
     return std::holds_alternative<Cmd_LayerBreak>(c) || std::holds_alternative<Cmd_SurfaceBreak>(c);
+}
+
+bool isClipCommand(const DrawCommand& c) {
+    return std::holds_alternative<Cmd_SetClip>(c) || std::holds_alternative<Cmd_SetClipRRect>(c) ||
+           std::holds_alternative<Cmd_SetClipPolygon>(c) || std::holds_alternative<Cmd_ClipSvgPath>(c);
 }
 
 SkRect pointsBounds(std::span<const PointF> pts) {
@@ -337,7 +345,8 @@ bool commandBounds(const CommandBuffer& buf, const DrawCommand& cmd, SkRect& r) 
                 if (c.inset) {
                     rect(c.x, c.y, c.w, c.h, 0);
                 } else {
-                    rect(c.x + c.offsetX, c.y + c.offsetY, c.w, c.h, std::fabs(c.spread) + 2.0f * c.blur);
+                    rect(c.x + c.offsetX, c.y + c.offsetY, c.w, c.h,
+                         std::fabs(c.spread) + 2.0f * std::max(0.0f, c.blur));
                     r.join(SkRect::MakeXYWH(c.x, c.y, c.w, c.h).makeSorted());
                 }
             } else if constexpr (std::is_same_v<T, Cmd_DrawText>) {
@@ -345,7 +354,8 @@ bool commandBounds(const CommandBuffer& buf, const DrawCommand& cmd, SkRect& r) 
                     c.blobIndex != CommandBuffer::kNoTextBlob ? buf.textBlobAt(c.blobIndex) : nullptr;
                 if (!blob) { ok = false; return; }
                 r = blob->bounds().makeOffset(c.x, c.y);
-                r.outset(2.0f * c.blur, 2.0f * c.blur);
+                const float blurPad = 2.0f * std::max(0.0f, c.blur);
+                r.outset(blurPad, blurPad);
             } else if constexpr (std::is_same_v<T, Cmd_DrawLine>) {
                 r = SkRect::MakeLTRB(c.x1, c.y1, c.x2, c.y2).makeSorted();
                 r.outset(c.thickness, c.thickness);
@@ -418,6 +428,7 @@ bool spanBounds(const CommandBuffer& buf, SkRect& out) {
     SkRect acc = SkRect::MakeEmpty();
     bool bounded = true;
     for (const auto& cmd : buf.commands()) {
+        if (std::holds_alternative<Cmd_SaveLayerMask>(cmd)) { bounded = false; break; }
         if (isStateCommand(cmd)) { w.apply(buf, cmd); continue; }
         if (isBreak(cmd)) continue;
         SkRect local, dev;
@@ -471,6 +482,8 @@ bool isTransformCommand(const DrawCommand& c) {
 void drain(const CommandBuffer& buf, size_t i, Walker w, Damage& d) {
     const auto& cmds = buf.commands();
     for (; i < cmds.size() && !d.full; ++i) {
+        // SaveLayerMask (kDstIn) erases pixels outside its children's bounds across the whole surface/clip.
+        if (std::holds_alternative<Cmd_SaveLayerMask>(cmds[i])) { d.setFull(); return; }
         if (isStateCommand(cmds[i])) w.apply(buf, cmds[i]);
         else damageCommand(buf, cmds[i], w, d);
     }
@@ -486,6 +499,9 @@ void diffLevel(const CommandBuffer& ob, Walker ow, const CommandBuffer& nb, Walk
             const DrawCommand& b = nc[j];
             if (sameCommand(ob, a, nb, b)) {
                 if (isStateCommand(a)) {
+                    // An identical clip command applied under different transforms clips
+                    // different regions; break and drain both sides conservatively.
+                    if (isClipCommand(a) && !sameMatrix(ow.cur.m, nw.cur.m)) break;
                     ow.apply(ob, a);
                     nw.apply(nb, b);
                 } else if (!sameState(ow, nw)) {
@@ -518,10 +534,10 @@ void diffLevel(const CommandBuffer& ob, Walker ow, const CommandBuffer& nb, Walk
                 // element a little further on the other side, past spans
                 // only (no state between), and damage what lies between:
                 // the rest still lines up, rather than all of it damaged.
-                const uint32_t oa = sa ? sa->ownerId() : 0, onb = sb ? sb->ownerId() : 0;
+                const uint64_t oa = sa ? sa->ownerId() : 0, onb = sb ? sb->ownerId() : 0;
                 if (oa != 0 && onb != 0) {
                     constexpr size_t kLook = 16;
-                    auto ownerAt = [](const CommandBuffer& buf, const DrawCommand& c) -> uint32_t {
+                    auto ownerAt = [](const CommandBuffer& buf, const DrawCommand& c) -> uint64_t {
                         if (!std::holds_alternative<Cmd_ReplaySpan>(c)) return 0;
                         const CommandBuffer* s = buf.spanAt(std::get<Cmd_ReplaySpan>(c).index);
                         return s ? s->ownerId() : 0;
@@ -571,6 +587,8 @@ bool commandBufferBounds(const CommandBuffer& buf, SkRect& out) { return spanBou
 // reaches the area is walked into, so what is joined is the draws that do.
 bool coverLevel(const CommandBuffer& buf, Walker w, const SkRect& area, SkRect& out) {
     for (const auto& cmd : buf.commands()) {
+        // SaveLayerMask (kDstIn) modifies pixels outside its children's bounds across the whole surface/clip.
+        if (std::holds_alternative<Cmd_SaveLayerMask>(cmd)) return false;
         if (isStateCommand(cmd)) { w.apply(buf, cmd); continue; }
         if (isBreak(cmd)) continue;
         SkRect local, dev;

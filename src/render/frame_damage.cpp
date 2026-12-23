@@ -52,9 +52,12 @@ void tileFlagsToRects(const uint32_t* flags, uint32_t tilesX, uint32_t tilesY, u
     done.insert(done.end(), open.begin(), open.end());
     if (done.empty()) return;
 
-    const auto toRect = [&](uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) {
-        const uint32_t px0 = x0 * kDamageTile, py0 = y0 * kDamageTile;
-        const uint32_t px1 = std::min(x1 * kDamageTile, width), py1 = std::min(y1 * kDamageTile, height);
+    const auto toRect = [&](uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) -> DamageRect {
+        const uint32_t px0 = std::min(x0 * kDamageTile, width);
+        const uint32_t py0 = std::min(y0 * kDamageTile, height);
+        const uint32_t px1 = std::min(x1 * kDamageTile, width);
+        const uint32_t py1 = std::min(y1 * kDamageTile, height);
+        if (px0 >= px1 || py0 >= py1) return DamageRect{0, 0, 0, 0};
         return DamageRect{px0, py0, px1 - px0, py1 - py0};
     };
     if (done.size() > kMaxDamageRects) {
@@ -65,17 +68,21 @@ void tileFlagsToRects(const uint32_t* flags, uint32_t tilesX, uint32_t tilesY, u
             x1 = std::max(x1, r.x1);
             y1 = std::max(y1, r.y1);
         }
-        out.push_back(toRect(x0, y0, x1, y1));
+        const DamageRect bb = toRect(x0, y0, x1, y1);
+        if (bb.width > 0 && bb.height > 0) out.push_back(bb);
         return;
     }
     out.reserve(done.size());
-    for (const Run& r : done) out.push_back(toRect(r.x0, r.y0, r.x1, r.y1));
+    for (const Run& r : done) {
+        const DamageRect dr = toRect(r.x0, r.y0, r.x1, r.y1);
+        if (dr.width > 0 && dr.height > 0) out.push_back(dr);
+    }
 }
 
 void diffFrames(const uint8_t* older, const uint8_t* newer, uint32_t width, uint32_t height, size_t stride,
                 std::vector<DamageRect>& out) {
     out.clear();
-    if (!older || !newer || width == 0 || height == 0) return;
+    if (!older || !newer || width == 0 || height == 0 || stride < static_cast<size_t>(width) * 4) return;
     const uint32_t tilesX = (width + kDamageTile - 1) / kDamageTile;
     const uint32_t tilesY = (height + kDamageTile - 1) / kDamageTile;
     std::vector<uint32_t> flags(static_cast<size_t>(tilesX) * tilesY, 0);

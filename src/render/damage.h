@@ -21,6 +21,7 @@
 #include <include/core/SkRect.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -41,7 +42,12 @@ struct Damage {
     std::vector<Rect> rects;
 
     void addRect(float ax0, float ay0, float ax1, float ay1) {
-        if (full || !(ax1 > ax0 && ay1 > ay0)) return;
+        if (full) return;
+        if (!std::isfinite(ax0) || !std::isfinite(ay0) || !std::isfinite(ax1) || !std::isfinite(ay1)) {
+            setFull();
+            return;
+        }
+        if (!(ax1 > ax0 && ay1 > ay0)) return;
         if (empty) {
             x0 = ax0; y0 = ay0; x1 = ax1; y1 = ay1;
             empty = false;

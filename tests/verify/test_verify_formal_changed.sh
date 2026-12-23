@@ -133,6 +133,16 @@ out="$("$VF" --changed --dry-run --json)"
 check_json "$out" "d['selectedRepos'] == ['bro']"
 rm -f "$TMP_ROOT/bro/src/engine/capabilities.cpp"
 
+# M47 & M48 routed paths: src/dynamics/*, engine_compositor*, dom_globals*, host_gc*, host_timers*, observers.js
+mkdir -p "$TMP_ROOT/bro/src/dynamics" "$TMP_ROOT/bro/src/bronze_host/js"
+for f in src/dynamics/world.cpp src/engine/engine_compositor.cpp src/bronze_host/dom_globals.cpp \
+         src/bronze_host/host_gc.cpp src/bronze_host/host_node_sweep.cpp src/bronze_host/js/observers.js; do
+    echo "// edit" > "$TMP_ROOT/bro/$f"
+    out="$("$VF" --changed --dry-run --json)"
+    check_json "$out" "d['selectedRepos'] == ['bro']"
+    rm -f "$TMP_ROOT/bro/$f"
+done
+
 echo "# cmake" > "$TMP_ROOT/bro/src/bronze_host/CMakeLists.txt"
 out="$("$VF" --changed --dry-run --json)"
 check_json "$out" "d['selectedRepos'] == ['bro']"

@@ -68,12 +68,22 @@ is_certified_prod_bk() {
     case "$rel" in
         src/render/shaders/frame_diff.bk|\
         src/render/shaders/kernel_canvas.bk|\
+        src/render/shaders/present.bk|\
         src/render/shaders/rgba_to_nv12.bk|\
+        src/scene/vulkan/shaders/draw/billboard.bk|\
+        src/scene/vulkan/shaders/draw/decal.bk|\
         src/scene/vulkan/shaders/draw/depth_pyramid.bk|\
         src/scene/vulkan/shaders/draw/draw_counts.bk|\
+        src/scene/vulkan/shaders/draw/gaussian_splat.bk|\
+        src/scene/vulkan/shaders/draw/gaussian_splat_density.bk|\
         src/scene/vulkan/shaders/draw/gaussian_splat_sort.bk|\
+        src/scene/vulkan/shaders/lighting/atmosphere_tables.bk|\
+        src/scene/vulkan/shaders/lighting/bounce.bk|\
+        src/scene/vulkan/shaders/lighting/sky.bk|\
         src/scene/vulkan/shaders/post/gbuffer_export.bk|\
-        src/scene/vulkan/shaders/rt/rt_bake_vert.bk)
+        src/scene/vulkan/shaders/post/postfx.bk|\
+        src/scene/vulkan/shaders/rt/rt_bake_vert.bk|\
+        src/scene/vulkan/shaders/rt/rt_gi.bk)
             return 0 ;;
         *)
             return 1 ;;
@@ -187,10 +197,15 @@ route_changed_file() {
                     SEL_BRO=1; SEL_BRONZE=1
                     targets=(bro bronze) ;;
                 src/render/*|src/scene/vulkan/frame/*|src/dom/*|src/layout/*|\
-                src/net/rollback*|src/webgl/*|\
+                src/dynamics/*|src/net/rollback*|src/webgl/*|\
                 src/engine/app_permissions*|src/engine/capabilities*|\
                 src/engine/grant_store*|src/engine/permissions_cli*|\
-                src/engine/scroll_layers*|src/tilecache/*|\
+                src/engine/scroll_layers*|src/engine/engine_compositor*|\
+                src/engine/engine_frame*|src/engine/engine_memory*|src/tilecache/*|\
+                src/bronze_host/dom_globals*|src/bronze_host/host_timers*|\
+                src/bronze_host/host_platform*|src/bronze_host/host_gc*|\
+                src/bronze_host/host_node_sweep*|src/bronze_host/host_observer_hooks*|\
+                src/bronze_host/js/observers.js|\
                 src/bronze_host/host_compartment*|src/bronze_host/host_membrane*|\
                 src/bronze_host/host_rejection_events*|src/bronze_host/native_paths*|\
                 src/bronze_host/host_permissions*|src/bronze_host/host_permission_prompts*|\

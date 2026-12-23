@@ -244,16 +244,45 @@ void Engine::Impl::replayAppLayers(render::SkiaRenderer* renderer,
         else if (!history || !history->since(held->baseGen, baseGen, damage)) damage.setFull();
     }
     if (damage.full && held) raster_.pageWholeHistory.fetch_add(1, std::memory_order_relaxed);
+    // Clamp a CSS-scaled rect to [0, surfW] x [0, surfH] BEFORE 16px grid alignment and
+    // outset so huge/saturated float coordinates never trigger signed int32 overflow.
+    auto clampAlignToGrid = [&](const SkRect& devRect, int outsetPx, SkIRect& outRect) -> bool {
+        if (!std::isfinite(devRect.fLeft) || !std::isfinite(devRect.fTop) ||
+            !std::isfinite(devRect.fRight) || !std::isfinite(devRect.fBottom)) {
+            return false;
+        }
+        const double l = std::floor(static_cast<double>(devRect.fLeft)) - outsetPx;
+        const double t = std::floor(static_cast<double>(devRect.fTop)) - outsetPx;
+        const double r = std::ceil(static_cast<double>(devRect.fRight)) + outsetPx;
+        const double b = std::ceil(static_cast<double>(devRect.fBottom)) + outsetPx;
+        if (r <= 0.0 || b <= 0.0 || l >= static_cast<double>(surfW) || t >= static_cast<double>(surfH)) {
+            outRect = SkIRect::MakeEmpty();
+            return true;
+        }
+        const int64_t cl = std::clamp<int64_t>(static_cast<int64_t>(std::max<double>(0.0, l)), 0, surfW);
+        const int64_t ct = std::clamp<int64_t>(static_cast<int64_t>(std::max<double>(0.0, t)), 0, surfH);
+        const int64_t cr = std::clamp<int64_t>(static_cast<int64_t>(std::min<double>(static_cast<double>(surfW), r)), 0, surfW);
+        const int64_t cb = std::clamp<int64_t>(static_cast<int64_t>(std::min<double>(static_cast<double>(surfH), b)), 0, surfH);
+        constexpr int64_t kGrid = 16;
+        const int64_t gl = cl & ~(kGrid - 1);
+        const int64_t gt = ct & ~(kGrid - 1);
+        const int64_t gr = std::min<int64_t>(surfW, (cr + kGrid - 1) & ~(kGrid - 1));
+        const int64_t gb = std::min<int64_t>(surfH, (cb + kGrid - 1) & ~(kGrid - 1));
+        if (gr <= gl || gb <= gt) {
+            outRect = SkIRect::MakeEmpty();
+            return true;
+        }
+        outRect = SkIRect::MakeLTRB(static_cast<int>(gl), static_cast<int>(gt),
+                                    static_cast<int>(gr), static_cast<int>(gb));
+        return true;
+    };
+
     SkIRect clip = SkIRect::MakeEmpty();
     if (!damage.full && !damage.empty) {
-        clip = SkRect::MakeLTRB(damage.x0 * scale, damage.y0 * scale, damage.x1 * scale, damage.y1 * scale)
-                   .roundOut();
-        // Rounded out to a 16 px grid, so a damage that moves by a pixel or
-        // two between passes keeps the same rect (and the same scratch size).
-        constexpr int kGrid = 16;
-        clip.setLTRB(clip.fLeft & ~(kGrid - 1), clip.fTop & ~(kGrid - 1),
-                     (clip.fRight + kGrid - 1) & ~(kGrid - 1), (clip.fBottom + kGrid - 1) & ~(kGrid - 1));
-        if (!clip.intersect(SkIRect::MakeWH(surfW, surfH))) damage = render::Damage{};
+        const SkRect devClip = SkRect::MakeLTRB(damage.x0 * scale, damage.y0 * scale,
+                                                damage.x1 * scale, damage.y1 * scale);
+        if (!clampAlignToGrid(devClip, 0, clip)) damage.setFull();
+        else if (clip.isEmpty()) damage = render::Damage{};
     }
     // What a partial pass draws: the damage and everything that reaches it,
     // whole, with the clips it is under that are not rects (render::
@@ -273,18 +302,19 @@ void Engine::Impl::replayAppLayers(render::SkiaRenderer* renderer,
             damage.setFull();
             raster_.pageWholeCover.fetch_add(1, std::memory_order_relaxed);
         } else {
-            area = SkRect::MakeLTRB(cover.fLeft * scale, cover.fTop * scale, cover.fRight * scale,
-                                    cover.fBottom * scale)
-                       .roundOut()
-                       .makeOutset(2, 2);
-            area.join(clip);
-            constexpr int kGrid = 16;
-            area.setLTRB(area.fLeft & ~(kGrid - 1), area.fTop & ~(kGrid - 1), (area.fRight + kGrid - 1) & ~(kGrid - 1),
-                         (area.fBottom + kGrid - 1) & ~(kGrid - 1));
-            if (!area.intersect(SkIRect::MakeWH(surfW, surfH)) ||
-                static_cast<int64_t>(area.width()) * area.height() * 10 > static_cast<int64_t>(surfW) * surfH * 6) {
+            const SkRect devCover = SkRect::MakeLTRB(cover.fLeft * scale, cover.fTop * scale,
+                                                     cover.fRight * scale, cover.fBottom * scale);
+            if (!clampAlignToGrid(devCover, 2, area)) {
                 damage.setFull();
-                raster_.pageWholeArea.fetch_add(1, std::memory_order_relaxed);
+                raster_.pageWholeCover.fetch_add(1, std::memory_order_relaxed);
+            } else {
+                area.join(clip);
+                if (area.isEmpty() ||
+                    static_cast<int64_t>(area.width()) * area.height() * 10 >
+                        static_cast<int64_t>(surfW) * surfH * 6) {
+                    damage.setFull();
+                    raster_.pageWholeArea.fetch_add(1, std::memory_order_relaxed);
+                }
             }
         }
     }

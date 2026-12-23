@@ -452,6 +452,9 @@ run_bro() {
     run_step "bro/HostCompartment real isolation & teardown" \
         "$hl_bin" --no-gpu --grant files --grant spawn "$BRO_DIR/tests/test_app" \
         "$BRO_DIR/tests/verify/test_compartment_conformance.js"
+    run_step "bro/Event-loop, fibers & GC-stress rooting oracle" \
+        "$hl_bin" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
+        "$BRO_DIR/tests/verify/test_event_loop_gc_conformance.js"
     run_step "bro/verify-formal --changed & --json self-test" \
         bash "$BRO_DIR/tests/verify/test_verify_formal_changed.sh"
     rm -rf "$CURRENT_TMPDIR"

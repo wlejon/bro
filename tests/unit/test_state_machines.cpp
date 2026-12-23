@@ -18,6 +18,7 @@
 #include "test_webgl_real_conformance.h"
 #include "test_physics_determinism_oracle.h"
 #include "test_text_bidi_oracle.h"
+#include "test_damage_compositor_oracle.h"
 #include "test_vulkan_protocol_model.h"
 #include "test_vulkan_real_core_verify.h"
 
@@ -364,6 +365,7 @@ int main() {
     gFailures += bro::webgl_conformance::runWebGLRealConformance();
     gFailures += bro::physics_oracle::runPhysicsDeterminismOracle();
     gFailures += bro::text_bidi_oracle::runTextAndBidiOracle();
+    gFailures += bro::damage_compositor_oracle::runDamageCompositorOracle();
 
     if (gFailures > 0) {
         std::cerr << "FAILED: " << gFailures << " check(s)" << std::endl;
