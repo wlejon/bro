@@ -15,6 +15,10 @@ function makeEl(tag, styles, text) {
 
 const kTol = 0.75;
 
+function emitFormalCex(obj) {
+    console.error('FORMAL_COUNTEREXAMPLE_JSON: ' + JSON.stringify(obj));
+}
+
 // What the live layout gets wrong at container width W.
 function liveFailures(c, W, opts) {
     c.style.width = W + 'px';
@@ -234,6 +238,16 @@ for (const tc of cases) {
 
     if (rep.status === 'PROVEN') {
         ++proven;
+        if (sampled.length > 0) {
+            emitFormalCex({
+                kind: 'layout-false-proven',
+                caseName: tc.name,
+                range: tc.range,
+                counterexampleWidth: sampled[0].W,
+                liveFailures: sampled.slice(0, 3).map((s) => ({ width: s.W, kinds: s.f.map((x) => x.kind) })),
+                summary: `${tc.name}: PROVEN, but live layout fails at W=${sampled[0].W}`,
+            });
+        }
         assert(sampled.length === 0,
             `${tc.name}: PROVEN, but live layout fails at ${JSON.stringify(sampled.slice(0, 3).map((s) => [s.W, s.f.map((x) => [x.kind, x.width])]))}`);
     } else if (rep.status === 'COUNTEREXAMPLE') {
@@ -243,9 +257,28 @@ for (const tc of cases) {
             const want = v.kind === 'min-width' ? 'min-width' : 'overflow';
             if (v.kind === 'min-width') {
                 const el = items[v.itemIndex];
+                if (!live.some((x) => x.kind === want && x.el === el)) {
+                    emitFormalCex({
+                        kind: 'layout-spurious-counterexample',
+                        caseName: tc.name,
+                        violationKind: v.kind,
+                        counterexampleWidth: v.counterexampleWidth,
+                        itemIndex: v.itemIndex,
+                        summary: `${tc.name}: counterexample ${v.message} does not happen live`,
+                    });
+                }
                 assert(live.some((x) => x.kind === want && x.el === el),
                     `${tc.name}: counterexample ${v.message} does not happen live: ${JSON.stringify(live.map((x) => [x.kind, items.indexOf(x.el), x.width]))}`);
             } else {
+                if (!live.some((x) => x.kind === want)) {
+                    emitFormalCex({
+                        kind: 'layout-spurious-counterexample',
+                        caseName: tc.name,
+                        violationKind: v.kind,
+                        counterexampleWidth: v.counterexampleWidth,
+                        summary: `${tc.name}: counterexample ${v.message} does not happen live`,
+                    });
+                }
                 assert(live.some((x) => x.kind === want),
                     `${tc.name}: counterexample ${v.message} does not happen live`);
             }
@@ -295,11 +328,29 @@ for (const tc of cases) {
         }
         if (rep.status === 'PROVEN') {
             ++proven;
+            if (sampled.length > 0) {
+                emitFormalCex({
+                    kind: 'layout-false-proven',
+                    caseName: tc.name,
+                    counterexampleWidth: sampled[0][0],
+                    counterexampleFontScale: sampled[0][1],
+                    summary: `${tc.name}: PROVEN, but live layout fails at W=${sampled[0][0]} F=${sampled[0][1]}`,
+                });
+            }
             assert(sampled.length === 0, `${tc.name}: PROVEN, but live layout fails at ${JSON.stringify(sampled.slice(0, 3))}`);
         } else if (rep.status === 'COUNTEREXAMPLE') {
             ++refuted;
             for (const v of rep.violations) {
                 const live = at(v.counterexampleWidth, v.counterexampleFontScale);
+                if (live.length === 0) {
+                    emitFormalCex({
+                        kind: 'layout-spurious-counterexample',
+                        caseName: tc.name,
+                        counterexampleWidth: v.counterexampleWidth,
+                        counterexampleFontScale: v.counterexampleFontScale,
+                        summary: `${tc.name}: counterexample ${v.message} does not happen live`,
+                    });
+                }
                 assert(live.length > 0, `${tc.name}: counterexample ${v.message} does not happen live`);
             }
         } else {
@@ -616,6 +667,15 @@ expectUnsupported('mixed content under font scaling', () => {
         const before = bro.verify.proveLayout(el, rc.opts);
         assert(before.status === 'COUNTEREXAMPLE', `${rc.name}: expected initial COUNTEREXAMPLE, got ${before.status}`);
         const rep = bro.verify.repairLayout(el, rc.opts);
+        if (!(rep.proven === true && rep.remainingViolations === 0)) {
+            emitFormalCex({
+                kind: 'layout-repair-incomplete',
+                caseName: rc.name,
+                remainingViolations: rep.remainingViolations,
+                iterations: rep.iterations,
+                summary: `${rc.name}: repairLayout did not reach PROVEN (remaining=${rep.remainingViolations})`,
+            });
+        }
         assert(rep.proven === true && rep.remainingViolations === 0,
             `${rc.name}: repairLayout must reach PROVEN, got ${JSON.stringify(rep)}`);
         const after = bro.verify.proveLayout(el, rc.opts);
@@ -623,6 +683,15 @@ expectUnsupported('mixed content under font scaling', () => {
         for (let k = 0; k <= 40; ++k) {
             const W = rc.opts.widthRange[0] + (rc.opts.widthRange[1] - rc.opts.widthRange[0]) * k / 40;
             const live = liveFailures(el, W, rc.opts);
+            if (live.length > 0) {
+                emitFormalCex({
+                    kind: 'layout-repaired-live-failure',
+                    caseName: rc.name,
+                    counterexampleWidth: W,
+                    liveKinds: live.map((x) => x.kind),
+                    summary: `${rc.name}: repaired layout failed live at W=${W}`,
+                });
+            }
             assert(live.length === 0, `${rc.name}: repaired layout failed live at W=${W}: ${JSON.stringify(live.map((x) => x.kind))}`);
         }
         document.body.removeChild(el);

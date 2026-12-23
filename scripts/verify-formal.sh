@@ -31,6 +31,7 @@ HTMLAYOUT_BUILD=""
 BROAUDIO_BUILD=""
 CURRENT_TMP=""
 CURRENT_TMPDIR=""
+VF_STEP_LOGS_DIR=""
 
 # shellcheck source=scripts/verify_formal_changed.sh
 source "$SCRIPT_DIR/verify_formal_changed.sh"
@@ -41,6 +42,9 @@ cleanup_tmp() {
     fi
     if [[ -n "$CURRENT_TMPDIR" && -d "$CURRENT_TMPDIR" ]]; then
         rm -rf "$CURRENT_TMPDIR"
+    fi
+    if [[ -n "$VF_STEP_LOGS_DIR" && -d "$VF_STEP_LOGS_DIR" ]]; then
+        rm -rf "$VF_STEP_LOGS_DIR"
     fi
     if [[ -n "${VK_LAYER_DIR:-}" && -d "$VK_LAYER_DIR" ]]; then
         rm -rf "$VK_LAYER_DIR"
@@ -159,6 +163,17 @@ now_ms() {
     echo $(( $(date +%s) * 1000 ))
 }
 
+SAVED_STEP_LOG=""
+
+save_failed_step_log() {
+    local src="$1"
+    if [[ -z "$VF_STEP_LOGS_DIR" ]]; then
+        VF_STEP_LOGS_DIR="$(mktemp -d)"
+    fi
+    SAVED_STEP_LOG="$VF_STEP_LOGS_DIR/fail_${#RESULT_NAMES[@]}.log"
+    cp "$src" "$SAVED_STEP_LOG"
+}
+
 run_step() {
     local label="$1"; shift
     local t0 t1 dt err_excerpt
@@ -173,18 +188,21 @@ run_step() {
         RESULT_STATUSES+=("pass")
         RESULT_DURATIONS+=("$dt")
         RESULT_ERRORS+=("")
+        RESULT_LOG_FILES+=("")
     else
         t1="$(now_ms)"
         dt=$((t1 - t0))
         log_info "$(printf "  [FAIL] %-50s (%d ms)" "$label" "$dt")"
         sed 's/^/         /' "$CURRENT_TMP" >&2
         err_excerpt="$(head -c 4000 "$CURRENT_TMP" || true)"
+        save_failed_step_log "$CURRENT_TMP"
         TOTAL_FAILED=$((TOTAL_FAILED + 1))
         FAILED_NAMES+=("$label")
         RESULT_NAMES+=("$label")
         RESULT_STATUSES+=("fail")
         RESULT_DURATIONS+=("$dt")
         RESULT_ERRORS+=("$err_excerpt")
+        RESULT_LOG_FILES+=("$SAVED_STEP_LOG")
     fi
     rm -f "$CURRENT_TMP"
     CURRENT_TMP=""
@@ -218,6 +236,7 @@ ensure_targets() {
             RESULT_STATUSES+=("fail")
             RESULT_DURATIONS+=(0)
             RESULT_ERRORS+=("$msg")
+            RESULT_LOG_FILES+=("")
             return 1
         fi
         CURRENT_TMP="$(mktemp)"
@@ -236,6 +255,7 @@ ensure_targets() {
             cat "$CURRENT_TMP" >&2
             if [[ -n "$hint" ]]; then echo "  hint: $hint" >&2; fi
             err_excerpt="$(head -c 4000 "$CURRENT_TMP" || true)"
+            save_failed_step_log "$CURRENT_TMP"
             rm -f "$CURRENT_TMP"
             CURRENT_TMP=""
             TOTAL_FAILED=$((TOTAL_FAILED + 1))
@@ -244,6 +264,7 @@ ensure_targets() {
             RESULT_STATUSES+=("fail")
             RESULT_DURATIONS+=("$dt")
             RESULT_ERRORS+=("$err_excerpt")
+            RESULT_LOG_FILES+=("$SAVED_STEP_LOG")
             return 1
         fi
     fi
@@ -372,7 +393,7 @@ function fround_half(a) {
 }
 EOF
     "$BRONZE_BUILD/src/cli/bronze" verify-lowering "$js_file" --verify-js-ast --mir-opts \
-        --domain=-1000:1000 --emit-proof-bundle="$bundle_dir" >/dev/null || return 1
+        --domain=-1000:1000 --emit-proof-bundle="$bundle_dir" || return 1
     if [[ ! -f "$bundle_dir/manifest.json" ]]; then
         echo "missing manifest.json in $bundle_dir" >&2
         return 1
@@ -494,7 +515,7 @@ EOF
     fi
     "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$bundle_dir" || return 1
     "$BRO_BUILD/bro-headless" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
-        -e "const r = bro.verify.verifyBundle(scriptArgs[0]); if (!r.ok || r.lratEntries < 1) throw new Error(JSON.stringify(r));" \
+        -e "const r = bro.verify.verifyBundle(scriptArgs[0]); if (!r.ok || r.lratEntries < 1) { console.error('FORMAL_COUNTEREXAMPLE_JSON: ' + JSON.stringify({kind:'bundle-verify-failure', bundle:scriptArgs[0], error:r.error || 'lratEntries < 1', failedEntries:(r.entries||[]).filter(e=>!e.ok).slice(0,8), summary:r.error || ('verifyBundle failed on ' + scriptArgs[0])})); throw new Error('verifyBundle failed: ' + (r.error || 'lratEntries < 1')); }" \
         -- "$bundle_dir" || return 1
 }
 
@@ -522,7 +543,7 @@ verify_bro_production_render_shaders() {
     fi
     "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$bundle_dir" || return 1
     "$BRO_BUILD/bro-headless" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
-        -e "const r = bro.verify.verifyBundle(scriptArgs[0]); const req = ['frame_diff_comp','blit_rgba8','blit_rgba32f','pq_to_p010_comp','rgba_to_nv12_comp']; if (!r.ok || r.entriesVerified < 5 || !Array.isArray(r.entries) || r.entries.length !== r.entriesVerified) throw new Error(JSON.stringify(r)); for (const k of req) { if (!r.entries.some(e => e.ok && e.stage === 'gpu_mir_to_spirv' && typeof e.function === 'string' && e.function.includes(k))) throw new Error('missing verified kernel ' + k + ': ' + JSON.stringify(r)); }" \
+        -e "const r = bro.verify.verifyBundle(scriptArgs[0]); const req = ['frame_diff_comp','blit_rgba8','blit_rgba32f','pq_to_p010_comp','rgba_to_nv12_comp']; const fail = (msg, extra) => { console.error('FORMAL_COUNTEREXAMPLE_JSON: ' + JSON.stringify(Object.assign({kind:'shader-bundle-failure', summary:msg}, extra))); throw new Error(msg); }; if (!r.ok || r.entriesVerified < 5 || !Array.isArray(r.entries) || r.entries.length !== r.entriesVerified) fail(r.error || 'render shader bundle verification failed', {failedEntries:(r.entries||[]).filter(e=>!e.ok).slice(0,8)}); for (const k of req) { if (!r.entries.some(e => e.ok && e.stage === 'gpu_mir_to_spirv' && typeof e.function === 'string' && e.function.includes(k))) fail('missing verified kernel ' + k, {kernel:k}); }" \
         -- "$bundle_dir" || return 1
 }
 
@@ -562,7 +583,7 @@ verify_bro_production_scene_shaders() {
     "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$d3" || return 1
     "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$d4" || return 1
     "$BRO_BUILD/bro-headless" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
-        -e "const r1 = bro.verify.verifyBundle(scriptArgs[0]); const r2 = bro.verify.verifyBundle(scriptArgs[1]); const r3 = bro.verify.verifyBundle(scriptArgs[2]); const r4 = bro.verify.verifyBundle(scriptArgs[3]); const chk = (r, req) => { if (!r.ok || r.entriesVerified < req.length || !Array.isArray(r.entries) || r.entries.length !== r.entriesVerified) throw new Error(JSON.stringify(r)); for (const k of req) { if (!r.entries.some(e => e.ok && e.stage === 'gpu_mir_to_spirv' && typeof e.function === 'string' && e.function.includes(k))) throw new Error('missing verified scene kernel ' + k + ': ' + JSON.stringify(r)); } }; chk(r1, ['pyramid_first','pyramid_next','draw_counts','batch_draws','gbuffer_export_comp']); chk(r2, ['rt_bake_static_tri','rt_bake_skinned','rt_emit_gpu_instances']); chk(r3, ['splat_sort_count','splat_sort_reduce','splat_sort_sums','splat_sort_scan','splat_sort_scatter']); chk(r4, ['atmosphere_transmittance','bounce_gather','splat_bounds_reduce','rt_gi_cache_resolve']); if (r1.entriesVerified < 11 || r1.lratEntries < 6 || r2.entriesVerified < 30 || r3.entriesVerified < 600 || r3.lratEntries < 200 || r4.entriesVerified < 100 || r4.lratEntries < 60) throw new Error('unexpected scene bundle counts: ' + JSON.stringify({r1, r2, r3, r4}));" \
+        -e "const r1 = bro.verify.verifyBundle(scriptArgs[0]); const r2 = bro.verify.verifyBundle(scriptArgs[1]); const r3 = bro.verify.verifyBundle(scriptArgs[2]); const r4 = bro.verify.verifyBundle(scriptArgs[3]); const fail = (msg, extra) => { console.error('FORMAL_COUNTEREXAMPLE_JSON: ' + JSON.stringify(Object.assign({kind:'scene-shader-bundle-failure', summary:msg}, extra))); throw new Error(msg); }; const chk = (r, req, tag) => { if (!r.ok || r.entriesVerified < req.length || !Array.isArray(r.entries) || r.entries.length !== r.entriesVerified) fail(tag + ': ' + (r.error || 'bundle verify failed'), {bundle:tag, failedEntries:(r.entries||[]).filter(e=>!e.ok).slice(0,8)}); for (const k of req) { if (!r.entries.some(e => e.ok && e.stage === 'gpu_mir_to_spirv' && typeof e.function === 'string' && e.function.includes(k))) fail('missing verified scene kernel ' + k, {bundle:tag, kernel:k}); } }; chk(r1, ['pyramid_first','pyramid_next','draw_counts','batch_draws','gbuffer_export_comp'], 'core'); chk(r2, ['rt_bake_static_tri','rt_bake_skinned','rt_emit_gpu_instances'], 'rt'); chk(r3, ['splat_sort_count','splat_sort_reduce','splat_sort_sums','splat_sort_scan','splat_sort_scatter'], 'splat_sort'); chk(r4, ['atmosphere_transmittance','bounce_gather','splat_bounds_reduce','rt_gi_cache_resolve'], 'm44_scene'); if (r1.entriesVerified < 11 || r1.lratEntries < 6 || r2.entriesVerified < 30 || r3.entriesVerified < 600 || r3.lratEntries < 200 || r4.entriesVerified < 100 || r4.lratEntries < 60) fail('unexpected scene bundle counts', {counts:{r1:r1.entriesVerified, r2:r2.entriesVerified, r3:r3.entriesVerified, r4:r4.entriesVerified}});" \
         -- "$d1" "$d2" "$d3" "$d4" || return 1
 }
 
@@ -601,7 +622,7 @@ verify_bro_production_graphics_shaders() {
     "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$d2" || return 1
     "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$d3" || return 1
     "$BRO_BUILD/bro-headless" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
-        -e "const r1 = bro.verify.verifyBundle(scriptArgs[0]); const r2 = bro.verify.verifyBundle(scriptArgs[1]); const r3 = bro.verify.verifyBundle(scriptArgs[2]); const chk = (r, req) => { if (!r.ok || r.entriesVerified < req.length || !Array.isArray(r.entries) || r.entries.length !== r.entriesVerified) throw new Error(JSON.stringify(r)); for (const k of req) { if (!r.entries.some(e => e.ok && e.stage === 'gpu_mir_to_spirv' && typeof e.function === 'string' && (e.function === k || e.function.endsWith(':' + k)))) throw new Error('missing verified graphics shader ' + k + ': ' + JSON.stringify(r)); } }; chk(r1, ['present_quad_vert','present_overlay_frag','present_picture_frag']); chk(r2, ['billboard_vert','billboard_frag','decal_vert','decal_frag','gaussian_splat_vert','gaussian_splat_frag','gaussian_splat_comp_vert','gaussian_splat_comp_frag','sky_vert','skybox_frag','starfield_frag']); chk(r3, ['postfx_vert','bloom_bright_frag','blur_frag','tilt_composite_frag','dof_half_frag','dof_gather_frag','dof_frag','ssao_frag','ao_blur_frag']); if (r1.entriesVerified < 3 || r2.entriesVerified < 16 || r3.entriesVerified < 9) throw new Error('unexpected graphics bundle counts: ' + JSON.stringify({r1, r2, r3}));" \
+        -e "const r1 = bro.verify.verifyBundle(scriptArgs[0]); const r2 = bro.verify.verifyBundle(scriptArgs[1]); const r3 = bro.verify.verifyBundle(scriptArgs[2]); const fail = (msg, extra) => { console.error('FORMAL_COUNTEREXAMPLE_JSON: ' + JSON.stringify(Object.assign({kind:'graphics-shader-bundle-failure', summary:msg}, extra))); throw new Error(msg); }; const chk = (r, req, tag) => { if (!r.ok || r.entriesVerified < req.length || !Array.isArray(r.entries) || r.entries.length !== r.entriesVerified) fail(tag + ': ' + (r.error || 'bundle verify failed'), {bundle:tag, failedEntries:(r.entries||[]).filter(e=>!e.ok).slice(0,8)}); for (const k of req) { if (!r.entries.some(e => e.ok && e.stage === 'gpu_mir_to_spirv' && typeof e.function === 'string' && (e.function === k || e.function.endsWith(':' + k)))) fail('missing verified graphics shader ' + k, {bundle:tag, kernel:k}); } }; chk(r1, ['present_quad_vert','present_overlay_frag','present_picture_frag'], 'present'); chk(r2, ['billboard_vert','billboard_frag','decal_vert','decal_frag','gaussian_splat_vert','gaussian_splat_frag','gaussian_splat_comp_vert','gaussian_splat_comp_frag','sky_vert','skybox_frag','starfield_frag'], 'draw_sky'); chk(r3, ['postfx_vert','bloom_bright_frag','blur_frag','tilt_composite_frag','dof_half_frag','dof_gather_frag','dof_frag','ssao_frag','ao_blur_frag'], 'postfx'); if (r1.entriesVerified < 3 || r2.entriesVerified < 16 || r3.entriesVerified < 9) fail('unexpected graphics bundle counts', {counts:{r1:r1.entriesVerified, r2:r2.entriesVerified, r3:r3.entriesVerified}});" \
         -- "$d1" "$d2" "$d3" || return 1
 }
 

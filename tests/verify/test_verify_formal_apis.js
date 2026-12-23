@@ -14,8 +14,12 @@ const scratchBase = (typeof scriptArgs !== 'undefined' && scriptArgs.length > 0 
     ? scriptArgs[0]
     : '/tmp/bro_verify_formal_apis_test';
 
-function expect(cond, msg) {
-    if (!cond) throw new Error('ASSERT FAILED: ' + msg);
+function expect(cond, msg, details) {
+    if (!cond) {
+        const cex = Object.assign({ kind: 'formal-api-failure', summary: msg }, details || {});
+        console.error('FORMAL_COUNTEREXAMPLE_JSON: ' + JSON.stringify(cex));
+        throw new Error('ASSERT FAILED: ' + msg);
+    }
 }
 
 if (sandboxCheck) {

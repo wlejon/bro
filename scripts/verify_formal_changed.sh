@@ -19,6 +19,7 @@ RESULT_NAMES=()
 RESULT_STATUSES=()
 RESULT_DURATIONS=()
 RESULT_ERRORS=()
+RESULT_LOG_FILES=()
 
 log_info() {
     if [[ "$JSON_OUT" -eq 1 ]]; then
@@ -391,8 +392,8 @@ emit_json_string_array_bash() {
 
 emit_json_report_python() {
     local total_ms="$1"; shift
-    local payload_file
-    payload_file="$(mktemp)"
+    CURRENT_TMP="$(mktemp)"
+    local payload_file="$CURRENT_TMP"
     local s
     # Serialize arrays into a NUL-separated stream decoded with UTF-8 replacement
     # so truncated multibyte sequences never produce invalid lone UTF-16 surrogates.
@@ -410,64 +411,19 @@ emit_json_report_python() {
         printf '%s\0' "${#RESULT_NAMES[@]}"
         local i
         for ((i = 0; i < ${#RESULT_NAMES[@]}; ++i)); do
-            printf '%s\0%s\0%s\0%s\0' \
+            printf '%s\0%s\0%s\0%s\0%s\0' \
                 "${RESULT_NAMES[$i]}" "${RESULT_STATUSES[$i]}" \
-                "${RESULT_DURATIONS[$i]}" "${RESULT_ERRORS[$i]}"
+                "${RESULT_DURATIONS[$i]}" "${RESULT_ERRORS[$i]}" \
+                "${RESULT_LOG_FILES[$i]}"
         done
     } >"$payload_file"
 
-    python3 - "$total_ms" "$TOTAL_PASSED" "$TOTAL_FAILED" "$CHANGED_MODE" "$DRY_RUN" "$SEL_DOCS_CHECK" "$payload_file" <<'PY'
-import json, sys
-
-total_ms, passed, failed, changed_mode, dry_run, docs_check = (int(x) for x in sys.argv[1:7])
-raw = open(sys.argv[7], "rb").read()
-parts = raw.split(b"\x00")
-pos = 0
-
-def next_str():
-    global pos
-    b = parts[pos]
-    pos += 1
-    return b.decode("utf-8", "replace")
-
-def next_list():
-    n = int(next_str())
-    return [next_str() for _ in range(n)]
-
-selected_repos = next_list()
-reasons = next_list()
-warnings = next_list()
-extra_bk = next_list()
-failed_gates = next_list()
-n_res = int(next_str())
-results = []
-for _ in range(n_res):
-    results.append({
-        "name": next_str(),
-        "status": next_str(),
-        "durationMs": int(next_str()),
-        "error": next_str(),
-    })
-
-report = {
-    "ok": failed == 0,
-    "mode": "changed" if changed_mode else "repo",
-    "dryRun": bool(dry_run),
-    "satProofsVerified": True,
-    "passed": passed,
-    "failed": failed,
-    "durationMs": total_ms,
-    "selectedRepos": selected_repos,
-    "runDocsCheck": bool(docs_check),
-    "reasons": reasons,
-    "warnings": warnings,
-    "extraBkShaders": extra_bk,
-    "results": results,
-    "failedGates": failed_gates,
-}
-sys.stdout.write(json.dumps(report, ensure_ascii=False) + "\n")
-PY
+    local rc=0
+    python3 "$SCRIPT_DIR/verify_formal_extract.py" \
+        "$total_ms" "$TOTAL_PASSED" "$TOTAL_FAILED" "$CHANGED_MODE" "$DRY_RUN" "$SEL_DOCS_CHECK" "$payload_file" || rc=$?
     rm -f "$payload_file"
+    CURRENT_TMP=""
+    return "$rc"
 }
 
 emit_json_report() {
@@ -480,9 +436,13 @@ emit_json_report() {
     [[ "$SEL_HTMLAYOUT" -eq 1 ]] && SELECTED_REPOS+=(htmlayout)
     [[ "$SEL_BROAUDIO" -eq 1 ]]  && SELECTED_REPOS+=(broaudio)
 
-    if command -v python3 >/dev/null 2>&1; then
-        emit_json_report_python "$total_ms"
-        return 0
+    if command -v python3 >/dev/null 2>&1 && [[ -f "$SCRIPT_DIR/verify_formal_extract.py" ]]; then
+        if emit_json_report_python "$total_ms"; then
+            return 0
+        fi
+    fi
+    if [[ "$TOTAL_FAILED" -gt 0 ]]; then
+        CHANGED_WARNINGS+=("structured counterexample extraction unavailable (python3 or verify_formal_extract.py missing/failed)")
     fi
 
     local ok_str="true"
@@ -515,7 +475,7 @@ emit_json_report() {
     local i
     for ((i = 0; i < ${#RESULT_NAMES[@]}; ++i)); do
         if [[ "$i" -gt 0 ]]; then printf ','; fi
-        printf '{"name":%s,"status":%s,"durationMs":%d,"error":%s}' \
+        printf '{"name":%s,"status":%s,"durationMs":%d,"error":%s,"counterexamples":[]}' \
             "$(json_escape_bash "${RESULT_NAMES[$i]}")" \
             "$(json_escape_bash "${RESULT_STATUSES[$i]}")" \
             "${RESULT_DURATIONS[$i]}" \
@@ -523,5 +483,5 @@ emit_json_report() {
     done
     printf '],"failedGates":'
     emit_json_string_array_bash ${FAILED_NAMES[@]+"${FAILED_NAMES[@]}"}
-    printf '}\n'
+    printf ',"counterexamples":[]}\n'
 }
