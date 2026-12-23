@@ -45,4 +45,9 @@ assert(ok.status === 0, 'a script that settles and cancels its report passes, ex
        ok.status + '\n--- child output ---\n' + ok.out);
 assert(ok.out.includes('FIXTURE_RESUMED 42'), 'it ran to its end:\n' + ok.out);
 
+const unlimited = run('settles_cleanly.js', { BRO_SCRIPT_SETTLE_MS: '0' });
+assert(unlimited.status === 0, 'BRO_SCRIPT_SETTLE_MS=0 disables timeout, exited ' +
+       unlimited.status + '\n--- child output ---\n' + unlimited.out);
+assert(unlimited.out.includes('FIXTURE_RESUMED 42'), 'it ran to its end with unlimited settle:\n' + unlimited.out);
+
 console.log('script rejection verdicts OK');

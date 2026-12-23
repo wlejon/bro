@@ -969,7 +969,7 @@ For deterministic frames, a script or page may override `Math.random` and `Date.
 
 A script file with top-level `await` runs as an ES module with the same globals (`require` included). Script files and `-e` expressions run in their own top-level lexical scope (surviving `location.reload()`; assign `window.x` to expose values immediately to the page). Use `require('fs')`, never `import ... from 'node:fs'` (see `docs/brokit-api.js`).
 
-While a top-level `await` is pending, the runner pumps timers, rAF, host tasks, worker messages, and microtasks at 60 Hz virtual time (paced no faster than wall clock so worker/network threads complete). Unsettled top-level awaits time out after 30 s (`BRO_SCRIPT_SETTLE_MS`). A script's `import "/app/main.js"` shares the page's module instance and waits for any pending page top-level `await` first.
+While a top-level `await` is pending, the runner pumps timers, rAF, host tasks, worker messages, and microtasks at 60 Hz virtual time (paced no faster than wall clock so worker/network threads complete). Unsettled top-level awaits time out after 30 s (`BRO_SCRIPT_SETTLE_MS`; set `0` for no timeout, e.g. long-running headless services). A script's `import "/app/main.js"` shares the page's module instance and waits for any pending page top-level `await` first.
 
 To wait synchronously for work to finish, use `waitUntil(pred [, timeoutMs | options])`. It runs frames until `pred()` returns a truthy value, and then returns that value. If `timeoutMs` of wall time passes first (30000 by default), it returns `false`.
 

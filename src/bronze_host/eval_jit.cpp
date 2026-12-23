@@ -38,6 +38,7 @@
 #include <fstream>
 #include <cstdlib>
 #include <future>
+#include <limits>
 #include <thread>
 #include <vector>
 
@@ -112,8 +113,12 @@ void settleRejections() {
 double scriptSettleLimitMs() {
     double limitMs = 30000.0;
     if (const char* env = std::getenv("BRO_SCRIPT_SETTLE_MS")) {
-        const double v = std::atof(env);
-        if (v > 0.0) limitMs = v;
+        char* end = nullptr;
+        const double v = std::strtod(env, &end);
+        if (end && end != env) {
+            if (v == 0.0) return std::numeric_limits<double>::infinity();
+            if (v > 0.0) limitMs = v;
+        }
     }
     return limitMs;
 }

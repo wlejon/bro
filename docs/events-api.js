@@ -493,7 +493,8 @@ window.addEventListener('error', (e) => {
 //
 // Headless: a driver script's top-level await that rejects, or that never
 // settles (the script is pumped frame by frame until it reaches its end,
-// BRO_SCRIPT_SETTLE_MS wall-clock ms at most, default 30000), fails the run.
+// BRO_SCRIPT_SETTLE_MS wall-clock ms at most, default 30000, 0 for unlimited),
+// fails the run.
 
 window.addEventListener('unhandledrejection', (e) => {
   // e instanceof PromiseRejectionEvent; e.promise, e.reason
