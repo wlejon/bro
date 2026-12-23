@@ -382,16 +382,10 @@ void checkOverlapPairs(Ctx& x, double gap, bool vertical) {
 
 }  // namespace
 
-void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int depth,
-                          ContainerModel& cm, LayoutProveReport& rep) {
-    cm = extractContainerModel(root, cfg);
-    if (rep.display.empty()) rep.display = cm.display;
+void proveSingleContainerModel(ContainerModel& cm, const LayoutProveConfig& cfg, int depth,
+                               LayoutProveReport& rep) {
     const int N = static_cast<int>(cm.items.size());
-    rep.checkedItems += N;
-    rep.checkedContainers += 1;
-    if (depth == 0) proveContrastSubtree(root, cfg, rep.violations);
-
-    Ctx x{cm, cfg, depth, rep, buildVerifySelector(root), {}, {}, false};
+    Ctx x{cm, cfg, depth, rep, buildVerifySelector(cm.root), {}, {}, false};
     if (!cm.unsupported.empty()) {
         x.undecided(-1, "container", cm.unsupported);
         for (auto& it : cm.items) it.derivedWMin = it.derivedWMax = 0.0;  // nothing nested is proved under it
@@ -579,13 +573,16 @@ void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int 
             }
         }
     } else {
-        // Grid: column c is at least its base (its items' largest minimum contribution), and at
-        // least its fr share of what the fixed tracks, the gaps and the other fr columns' bases leave.
+        // Grid: column c is at least its base (colBase for auto-min fr, or explicit minPx for
+        // minmax(Mpx, Nfr)), and shares what the fixed tracks, gaps, and other fr floors leave.
         const size_t C = std::max<size_t>(1, cm.colTracks.size());
         const double gaps = C > 1 ? cm.colGap * static_cast<double>(C - 1) : 0.0;
         double sumFr = 0.0, fixedSum = 0.0;
         for (const auto& t : cm.colTracks) (t.isFr ? sumFr : fixedSum) += t.value;
         auto colBase = [&cm, C](size_t c, double W, double F) {
+            if (c < cm.colTracks.size() && cm.colTracks[c].isFr && !cm.colTracks[c].minIsAuto) {
+                return std::max(0.0, cm.colTracks[c].minPx);
+            }
             double b = 0.0;
             for (size_t i = c; i < cm.items.size(); i += C) b = std::max(b, gridContribution(cm.items[i], W, F));
             return b;
@@ -621,11 +618,11 @@ void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int 
         if (giveUpIfTruncated()) return;
         for (int i = 0; i < N; ++i) {
             const size_t c = static_cast<size_t>(i) % C;
-            const bool fixed = !cm.colTracks[c].isFr;
+            const bool clampAutoMin = !cm.colTracks[c].isFr || !cm.colTracks[c].minIsAuto;
             const double lowT = trackLow[c], highT = trackHigh[c];
             // An item's width does not fall as its track widens.
-            lower[i] = [&cm, i, lowT, fixed](double W, double F) { return gridItemWidth(cm.items[i], lowT, fixed, W, F); };
-            upper[i] = [&cm, i, highT, fixed](double W, double F) { return gridItemWidth(cm.items[i], highT, fixed, W, F); };
+            lower[i] = [&cm, i, lowT, clampAutoMin](double W, double F) { return gridItemWidth(cm.items[i], lowT, clampAutoMin, W, F); };
+            upper[i] = [&cm, i, highT, clampAutoMin](double W, double F) { return gridItemWidth(cm.items[i], highT, clampAutoMin, W, F); };
         }
         if (cfg.checkOverflow) {
             const auto [excess, at] = x.maxOver([&](double W, double F) {
@@ -637,13 +634,14 @@ void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int 
                 const auto [W, F] = x.pts[at];
                 const int last = static_cast<int>(std::min<size_t>(C, cm.items.size())) - 1;
                 x.violation("overflow", last, -1, W, F, avail.at(W, F) + excess, avail.at(W, F),
-                            x.cSel + fmt(" grid columns need %.1fpx more than its width=%.1fpx at fontScale=%.2f: the fr columns cannot go below their content",
+                            x.cSel + fmt(" grid columns need %.1fpx more than its width=%.1fpx at fontScale=%.2f: the fr columns cannot go below their minimum",
                                          excess, W, F));
             }
             for (int i = 0; i < N; ++i) {
                 const size_t c = static_cast<size_t>(i) % C;
                 const auto& it = cm.items[i];
                 const bool fixed = !cm.colTracks[c].isFr;
+                const bool explicitMinFr = cm.colTracks[c].isFr && !cm.colTracks[c].minIsAuto;
                 if (fixed) {
                     const double track = cm.colTracks[c].value;
                     const auto [over, at2] = x.maxOver([&](double W, double F) {
@@ -661,6 +659,37 @@ void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int 
                         x.violation("overflow", i, -1, W, F, track + over, track,
                                     it.selector + fmt(" overflows its %.1fpx grid column (by %.1fpx)", track, over));
                     }
+                } else if ((explicitMinFr || (it.scrollContainer && !it.stretch)) && !itemCanHaveNegMarginX(it, cfg)) {
+                    // On minmax(Mpx, Nfr) or an unstretched scrollContainer item on a 1fr track,
+                    // itemWidth(track) - track is non-increasing in track, so checking at trackLow[c]
+                    // is a sound universal upper bound on track overflow.
+                    const double lowT = trackLow[c];
+                    const bool clampMin = explicitMinFr;
+                    const auto [boundOver, _atB] = x.maxOver([&](double W, double F) {
+                        const double mL = it.autoML ? 0.0 : it.mLeftLin.at(W, F);
+                        const double mR = it.autoMR ? 0.0 : it.mRightLin.at(W, F);
+                        return gridItemWidth(it, lowT, clampMin, W, F) + mL + mR - lowT;
+                    });
+                    (void)_atB;
+                    if (boundOver > kTol) {
+                        bool found = false;
+                        for (size_t p = 0; p < x.pts.size() && p < kMaxExact; ++p) {
+                            const auto [W, F] = x.pts[p];
+                            const double track = gridTracksAt(cm, W, F)[c];
+                            const double mL = it.autoML ? 0.0 : it.mLeftLin.at(W, F);
+                            const double mR = it.autoMR ? 0.0 : it.mRightLin.at(W, F);
+                            const double over = gridItemWidth(it, track, clampMin, W, F) + mL + mR - track;
+                            if (over > kTol) {
+                                x.violation("overflow", i, -1, W, F, track + over, track,
+                                            it.selector + fmt(" overflows its grid column at width=%.1fpx fontScale=%.2f (by %.1fpx)", W, F, over));
+                                found = true;
+                                break;
+                            }
+                        }
+                        if (!found && !(x.monotone && x.widths.size() == x.pts.size())) {
+                            x.undecided(i, "overflow", "fr grid item overflow could not be universally bounded");
+                        }
+                    }
                 } else if (itemCanHaveNegMarginX(it, cfg)) {
                     // On an fr track, negative margins can pull a border box past track/container edges
                     // (or stretch an auto-width item wider than its track). Check exact tracks at x.pts
@@ -672,7 +701,7 @@ void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int 
                         const double track = trs[c];
                         const double mL = it.autoML ? 0.0 : it.mLeftLin.at(W, F);
                         const double mR = it.autoMR ? 0.0 : it.mRightLin.at(W, F);
-                        const double iw = gridItemWidth(it, track, false, W, F);
+                        const double iw = gridItemWidth(it, track, explicitMinFr, W, F);
                         const double outerW = iw + mL + mR;
                         const double alignOff = crossAlignOffset(it.crossAlign, it.autoML, it.autoMR, track - outerW);
                         const double bxL = alignOff + mL;
@@ -732,6 +761,67 @@ void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int 
         it.derivedWMin = std::max(0.0, it.derivedWMin);
         it.derivedWMax = std::max(it.derivedWMin, it.derivedWMax);
     }
+}
+
+void proveSingleContainer(dom::Element* root, const LayoutProveConfig& cfg, int depth,
+                          ContainerModel& cm, LayoutProveReport& rep) {
+    cm = extractContainerModel(root, cfg);
+    if (rep.display.empty()) rep.display = cm.display;
+    const int N = static_cast<int>(cm.items.size());
+    rep.checkedItems += N;
+    rep.checkedContainers += 1;
+    if (depth == 0) proveContrastSubtree(root, cfg, rep.violations);
+
+    if (cm.display == "grid" && cm.autoRepeatGrid && cm.unsupported.empty() && N > 0) {
+        const double patPx = cm.autoRepeatTrack.isFr ? cm.autoRepeatTrack.minPx : cm.autoRepeatTrack.value;
+        const double denom = patPx + cm.colGap;
+        auto rawColsAt = [&](double W) -> int {
+            const double av = cm.avail().at(W, 1.0);
+            return std::max(1, static_cast<int>(std::floor((av + cm.colGap) / denom)));
+        };
+        const int kMin = rawColsAt(cfg.widthMin);
+        const int kMax = rawColsAt(cfg.widthMax);
+        if (kMax > 64 || (kMax - kMin) > 64) {
+            cm.unsupported = "auto-fill / auto-fit produces more than 64 column regimes";
+            rep.unsupported.push_back({buildVerifySelector(root), "container", cm.unsupported});
+            for (auto& it : cm.items) it.derivedWMin = it.derivedWMax = 0.0;
+            return;
+        }
+        for (auto& it : cm.items) { it.derivedWMin = kInf; it.derivedWMax = 0.0; }
+        for (int k = kMin; k <= kMax; ++k) {
+            const double lo = (k == kMin)
+                ? cfg.widthMin
+                : std::max(cfg.widthMin, cm.inset + k * patPx + (k - 1) * cm.colGap);
+            const double hi = (k == kMax)
+                ? cfg.widthMax
+                : std::min(cfg.widthMax, cm.inset + (k + 1) * patPx + k * cm.colGap - 0.01);
+            if (hi < lo - 1e-6) continue;
+            const int effK = cm.autoRepeatFit ? std::max(1, std::min(k, N)) : k;
+            ContainerModel subCm = cm;
+            subCm.autoRepeatGrid = false;
+            subCm.colTracks.assign(static_cast<size_t>(effK), cm.autoRepeatTrack);
+            LayoutProveConfig subCfg = cfg;
+            subCfg.widthMin = lo;
+            subCfg.widthMax = std::max(lo, hi);
+            proveSingleContainerModel(subCm, subCfg, depth, rep);
+            if (!subCm.unsupported.empty()) {
+                cm.unsupported = subCm.unsupported;
+                for (auto& it : cm.items) it.derivedWMin = it.derivedWMax = 0.0;
+                return;
+            }
+            for (size_t i = 0; i < cm.items.size(); ++i) {
+                cm.items[i].derivedWMin = std::min(cm.items[i].derivedWMin, subCm.items[i].derivedWMin);
+                cm.items[i].derivedWMax = std::max(cm.items[i].derivedWMax, subCm.items[i].derivedWMax);
+            }
+        }
+        for (auto& it : cm.items) {
+            if (!std::isfinite(it.derivedWMin)) it.derivedWMin = 0.0;
+            it.derivedWMax = std::max(it.derivedWMin, it.derivedWMax);
+        }
+        return;
+    }
+
+    proveSingleContainerModel(cm, cfg, depth, rep);
 }
 
 }  // namespace bro::bronze_host::verify_layout_detail

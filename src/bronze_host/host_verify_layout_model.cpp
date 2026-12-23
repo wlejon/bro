@@ -10,6 +10,7 @@
 #include "dom/layout_node_adapter.h"
 #include "dom/text_node.h"
 #include "engine/engine.h"
+#include "layout/flex_items.h"
 #include "layout/formatting_context.h"
 #include "layout/skia_text_metrics.h"
 
@@ -212,10 +213,14 @@ private:
     }
 };
 
-bool parseLinearLength(const std::string& raw, Lin avail, Lin& out, bool& percent) {
+bool parseLinearLength(const std::string& raw, Lin avail, Lin& out, bool& dependsOnW, bool& rawHasPercent) {
     if (raw.rfind("calc(", 0) == 0 && raw.size() >= 6 && raw.back() == ')') {
+        bool calcPct = false;
         CalcParser p(raw.substr(5, raw.size() - 6), avail);
-        return p.parse(out, percent);
+        if (!p.parse(out, calcPct)) return false;
+        if (calcPct) rawHasPercent = true;
+        if (calcPct && std::abs(out.w) > 1e-12) dependsOnW = true;
+        return true;
     }
     char* end = nullptr;
     const double v = std::strtod(raw.c_str(), &end);
@@ -227,7 +232,8 @@ bool parseLinearLength(const std::string& raw, Lin avail, Lin& out, bool& percen
     }
     if (unit == "%") {
         out = (v / 100.0) * avail;
-        percent = true;
+        rawHasPercent = true;
+        if (std::abs(out.w) > 1e-12) dependsOnW = true;
         return true;
     }
     return false;
@@ -238,80 +244,28 @@ enum class LenKind { Auto, Value, Unsupported };
 // A width-like value as a border-box Lin: px, a percentage of the content box of the container
 // (avail), linear calc(...), or the intrinsic keywords. `autoWord` is the value's auto ("auto", "none", "normal").
 LenKind parseWidthValue(const std::string& raw, const char* autoWord, bool borderBox, Lin pbXLin,
-                        Lin avail, Lin minC, Lin maxC, Lin& out, bool& percent) {
+                        Lin avail, Lin minC, Lin maxC, Lin& out, bool& dependsOnW, bool& rawHasPercent) {
     if (raw.empty() || raw == autoWord) return LenKind::Auto;
     if (raw == "min-content") { out = minC; return LenKind::Value; }
     if (raw == "max-content") { out = maxC; return LenKind::Value; }
     Lin box;
-    if (!parseLinearLength(raw, avail, box, percent)) return LenKind::Unsupported;
+    if (!parseLinearLength(raw, avail, box, dependsOnW, rawHasPercent)) return LenKind::Unsupported;
     out = borderBox ? box : (box + pbXLin);
     return LenKind::Value;
 }
 
-bool parseItemMargin(const dom::Element* el, const char* prop, Lin avail, Lin& out, bool& percent) {
+bool parseItemMargin(const dom::Element* el, const char* prop, Lin avail, Lin& out,
+                     bool& dependsOnW, bool& rawHasPercent) {
     const std::string raw = compStyle(el, prop);
     if (raw.empty() || raw == "auto") { out = constLin(0.0); return true; }
-    return parseLinearLength(raw, avail, out, percent);
+    return parseLinearLength(raw, avail, out, dependsOnW, rawHasPercent);
 }
 
 bool parseItemPadding(const dom::Element* el, const char* prop, double liveFallback,
-                      Lin avail, Lin& out, bool& percent) {
+                      Lin avail, Lin& out, bool& dependsOnW, bool& rawHasPercent) {
     const std::string raw = compStyle(el, prop);
     if (raw.empty()) { out = constLin(liveFallback); return true; }
-    return parseLinearLength(raw, avail, out, percent);
-}
-
-// grid-template-columns as px and fr tracks, with repeat(<count>, ...) expanded.
-bool parseTracks(const std::string& raw, std::vector<GridTrackSpec>& out, std::string& why) {
-    out.clear();
-    if (raw.empty() || raw == "none") return true;
-    std::vector<std::string> toks;
-    {
-        std::string cur;
-        int paren = 0;
-        for (char ch : raw) {
-            if (ch == '(') ++paren;
-            if (ch == ')') --paren;
-            if (std::isspace(static_cast<unsigned char>(ch)) && paren == 0) {
-                if (!cur.empty()) toks.push_back(cur);
-                cur.clear();
-            } else {
-                cur.push_back(ch);
-            }
-        }
-        if (!cur.empty()) toks.push_back(cur);
-    }
-    auto one = [&](const std::string& t) -> bool {
-        char* end = nullptr;
-        const double v = std::strtod(t.c_str(), &end);
-        if (end == t.c_str() || !std::isfinite(v) || v < 0.0) return false;
-        const std::string unit(end);
-        if (unit == "fr") { out.push_back({true, v}); return true; }
-        if (unit == "px") { out.push_back({false, v}); return true; }
-        return false;
-    };
-    for (const std::string& t : toks) {
-        if (t.rfind("repeat(", 0) == 0 && t.back() == ')') {
-            const std::string inner = t.substr(7, t.size() - 8);
-            const size_t comma = inner.find(',');
-            if (comma == std::string::npos) { why = "grid track '" + t + "'"; return false; }
-            char* end = nullptr;
-            const long n = std::strtol(inner.c_str(), &end, 10);
-            if (end == inner.c_str() || n < 1 || n > 64) { why = "grid track '" + t + "' (auto-fill / auto-fit)"; return false; }
-            std::istringstream iss(inner.substr(comma + 1));
-            std::vector<std::string> sub;
-            std::string s;
-            while (iss >> s) sub.push_back(s);
-            for (long k = 0; k < n; ++k) {
-                for (const std::string& st : sub) {
-                    if (!one(st)) { why = "grid track '" + st + "'"; return false; }
-                }
-            }
-            continue;
-        }
-        if (!one(t)) { why = "grid track '" + t + "' (only px and fr tracks are modelled)"; return false; }
-    }
-    return true;
+    return parseLinearLength(raw, avail, out, dependsOnW, rawHasPercent);
 }
 
 bool isPlacedExplicitly(const dom::Element* el) {
@@ -447,8 +401,9 @@ std::vector<double> layoutWidthsAt(const ContainerModel& cm, double W, double F,
         const std::vector<double> tracks = gridTracksAt(cm, W, F);
         const size_t C = std::max<size_t>(1, tracks.size());
         for (size_t i = 0; i < n; ++i) {
-            const bool fixed = (i % C) < cm.colTracks.size() && !cm.colTracks[i % C].isFr;
-            w[i] = gridItemWidth(cm.items[i], tracks[i % C], fixed, W, F);
+            const bool clampAutoMin = (i % C) < cm.colTracks.size() &&
+                                      (!cm.colTracks[i % C].isFr || !cm.colTracks[i % C].minIsAuto);
+            w[i] = gridItemWidth(cm.items[i], tracks[i % C], clampAutoMin, W, F);
         }
         return w;
     }
@@ -499,19 +454,24 @@ double gridContribution(const FlexItemModel& it, double W, double F) {
            it.mLeftLin.at(W, F) + it.mRightLin.at(W, F);
 }
 
-// CSS Grid 12.7 for px and fr column tracks: an fr track (minmax(auto, <n>fr)) is at least the
-// largest minimum contribution of its items, and shares what the fixed tracks and gaps leave.
+// CSS Grid 12.7 for px, fr, and minmax(px|auto, fr) column tracks.
 std::vector<double> gridTracksAt(const ContainerModel& cm, double W, double F, std::vector<double>* baseOut) {
     const size_t C = std::max<size_t>(1, cm.colTracks.size());
     std::vector<double> base(C, 0.0), width(C, 0.0);
     std::vector<bool> flexible(C, false);
+    for (size_t c = 0; c < C; ++c) {
+        const GridTrackSpec t = c < cm.colTracks.size() ? cm.colTracks[c] : GridTrackSpec{true, true, 0.0, 1.0};
+        if (t.isFr && !t.minIsAuto) base[c] = std::max(0.0, t.minPx);
+    }
     for (size_t i = 0; i < cm.items.size(); ++i) {
-        base[i % C] = std::max(base[i % C], gridContribution(cm.items[i], W, F));
+        const size_t c = i % C;
+        const bool minIsAuto = c >= cm.colTracks.size() || !cm.colTracks[c].isFr || cm.colTracks[c].minIsAuto;
+        if (minIsAuto) base[c] = std::max(base[c], gridContribution(cm.items[i], W, F));
     }
     double leftover = cm.avail().at(W, F) - (C > 1 ? cm.colGap * static_cast<double>(C - 1) : 0.0);
     double sumFr = 0.0;
     for (size_t c = 0; c < C; ++c) {
-        const GridTrackSpec t = c < cm.colTracks.size() ? cm.colTracks[c] : GridTrackSpec{true, 1.0};
+        const GridTrackSpec t = c < cm.colTracks.size() ? cm.colTracks[c] : GridTrackSpec{true, true, 0.0, 1.0};
         if (t.isFr) {
             flexible[c] = true;
             sumFr += t.value;
@@ -550,8 +510,11 @@ std::vector<double> gridTracksAt(const ContainerModel& cm, double W, double F, s
 
 double gridItemWidth(const FlexItemModel& it, double track, bool fixedTrack, double W, double F) {
     const double room = track - it.mLeftLin.at(W, F) - it.mRightLin.at(W, F);
+    if (it.isAnonymousText) {
+        return std::min(it.maxContent.at(W, F), std::max(0.0, room));
+    }
     double lo = loAt(it, true, W, F);
-    // In a fixed track the content-based minimum is held to the track (CSS Grid 6.6).
+    // In a fixed or explicit-min track the content-based minimum is held to the track (CSS Grid 6.6).
     if (fixedTrack && it.minAuto) lo = std::max(it.pbXLin.at(W, F), std::min(lo, room));
     const double hi = hiAt(it, W, F);
     if (!it.widthAuto) return clampSize(it.widthSpec.at(W, F), lo, hi);
@@ -667,24 +630,122 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
     cm.rowGap = gapPx("row-gap");
     if (cm.display == "grid") {
         std::string why;
-        if (!parseTracks(compStyle(root, "grid-template-columns"), cm.colTracks, why)) unsupported(why);
+        if (!parseGridTracks(compStyle(root, "grid-template-columns"), cm, why)) unsupported(why);
         const std::string flow = compStyle(root, "grid-auto-flow");
         if (!flow.empty() && flow != "row") unsupported("grid-auto-flow " + flow);
-        if (cm.colTracks.empty()) cm.colTracks.push_back({true, 1.0});
+        if (cm.colTracks.empty() && !cm.autoRepeatGrid) cm.colTracks.push_back({true, true, 0.0, 1.0});
     }
     const std::string alignItems = compStyle(root, "align-items");
     const Lin avail = cm.avail();
+    auto* eng = hostEngine();
+    dom::Document* doc = root->document();
+    htmlayout::layout::LayoutNode* rootLayoutNode =
+        (eng && doc && doc->layoutRoot()) ? findLayoutNode(doc->layoutRoot(), root) : nullptr;
 
     std::vector<std::pair<int, FlexItemModel>> ordered;
     size_t gridItemIdx = 0;
     for (dom::Node* ch : root->childNodes()) {
         if (ch->nodeType() == dom::NodeType::Text) {
-            for (char c : static_cast<const dom::TextNode*>(ch)->data()) {
-                if (!std::isspace(static_cast<unsigned char>(c))) {
-                    unsupported("text directly inside the container (an anonymous item)");
-                    break;
+            auto* txt = static_cast<dom::TextNode*>(ch);
+            bool nonWs = false;
+            for (char c : txt->data()) {
+                if (!std::isspace(static_cast<unsigned char>(c))) { nonWs = true; break; }
+            }
+            if (!nonWs) continue;
+            // Anonymous flex/grid text item (htmlayout::layout::measureTextItem).
+            htmlayout::layout::LayoutNode* tNode = nullptr;
+            if (rootLayoutNode) {
+                for (auto* lc : rootLayoutNode->children()) {
+                    auto* ad = static_cast<dom::LayoutNodeAdapter*>(lc);
+                    if (ad->isTextNode() && ad->textNodePtr() == txt) { tNode = lc; break; }
                 }
             }
+            if (!tNode || !eng || !eng->textMetrics()) {
+                unsupported("text directly inside the container (an anonymous item)");
+                continue;
+            }
+            const float fontSize = static_cast<float>(std::max(1.0, parsePx(compStyle(root, "font-size"), 16.0)));
+            const auto savedRect = tNode->box.contentRect;
+            float widestWord = 0.0f;
+            const bool measured = htmlayout::layout::measureTextItem(
+                rootLayoutNode, tNode, fontSize, *eng->textMetrics(), &widestWord);
+            const double textW = static_cast<double>(tNode->box.contentRect.width);
+            tNode->box.contentRect = savedRect;
+            if (!measured || !std::isfinite(textW) || !std::isfinite(widestWord)) {
+                unsupported("text directly inside the container (an anonymous item)");
+                continue;
+            }
+            if (cfg.fontScaleMax - cfg.fontScaleMin > 1e-9) {
+                for (const char* sp : {"letter-spacing", "word-spacing"}) {
+                    const std::string sv = compStyle(root, sp);
+                    if (!sv.empty() && sv != "normal" && parsePx(sv, 0.0) != 0.0) {
+                        unsupported("anonymous text with non-zero " + std::string(sp) + " under font scaling");
+                        break;
+                    }
+                }
+            }
+            FlexItemModel it;
+            it.el = nullptr;
+            it.isAnonymousText = true;
+            it.liveWidth = static_cast<double>(savedRect.width);
+            it.selector = buildVerifySelector(root) + " > #text";
+            it.scalesWithFont = true;
+            it.minContent = Lin{0.0, 0.0, static_cast<double>(widestWord)};
+            it.maxContent = Lin{0.0, 0.0, textW};
+            if (cm.display == "flex" && !cm.isColumn) {
+                it.base = it.maxContent;
+                it.widthAuto = true;
+                it.minAuto = false;
+                it.minSpec = it.minContent;
+                it.grow = 0.0;
+                it.shrink = 1.0;
+            } else if (cm.display == "flex") {
+                const std::string rootW = compStyle(root, "width");
+                const bool stretches = (alignItems.empty() || alignItems == "normal" ||
+                                        alignItems == "stretch" || alignItems == "legacy") &&
+                                       (rootW.empty() || rootW == "auto");
+                it.base = it.maxContent;
+                it.crossAlign = alignItems;
+                it.minAuto = true;
+                if (stretches) {
+                    it.widthAuto = true;
+                    it.stretch = true;
+                } else {
+                    it.widthAuto = false;
+                    it.widthSpec = it.maxContent;
+                    it.stretch = false;
+                }
+            } else {
+                it.base = it.maxContent;
+                it.widthAuto = true;
+                it.minAuto = true;
+                it.stretch = false;
+            }
+            // Populate unbreakable text width for checkTextOverflow (column flex never wraps text items in htmlayout).
+            const std::string ow = compStyle(root, "overflow-wrap");
+            const std::string wb = compStyle(root, "word-break");
+            std::string ovx = compStyle(root, "overflow-x");
+            if (ovx.empty()) ovx = compStyle(root, "overflow");
+            const bool clipsWithEllipsis =
+                compStyle(root, "text-overflow") == "ellipsis" && !ovx.empty() && ovx != "visible";
+            const bool scrollable = (ovx == "auto" || ovx == "scroll");
+            const bool breaksWords = (ow == "break-word" || ow == "anywhere" || wb == "break-all");
+            const std::string ws = compStyle(root, "white-space");
+            const bool unbreakableLine = (ws == "nowrap" || ws == "pre") || (cm.display == "flex" && cm.isColumn);
+            if (!scrollable && !clipsWithEllipsis && (unbreakableLine || !breaksWords)) {
+                const double runW = unbreakableLine ? textW : static_cast<double>(widestWord);
+                if (runW > 0.5) {
+                    it.hasWordMetrics = true;
+                    it.wordWAtFMin = runW * cfg.fontScaleMin;
+                    it.wordWAtFMax = runW * cfg.fontScaleMax;
+                    it.word = Lin{0.0, 0.0, runW};
+                }
+            }
+            it.basis = it.base.at(rb.contentRect.width + cm.inset, 1.0);
+            it.minW = it.minAuto ? 0.0 : it.minSpec.at(rb.contentRect.width + cm.inset, 1.0);
+            it.maxW = 1e6;
+            ++gridItemIdx;
+            ordered.emplace_back(0, std::move(it));
             continue;
         }
         if (ch->nodeType() != dom::NodeType::Element) continue;
@@ -705,26 +766,34 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
         // against its grid track (column) width, NOT the grid container width.
         Lin itemAvail = avail;
         bool gridFixedTrack = false;
-        if (cm.display == "grid" && !cm.colTracks.empty()) {
-            const size_t col = gridItemIdx % cm.colTracks.size();
-            if (!cm.colTracks[col].isFr) {
-                itemAvail = constLin(cm.colTracks[col].value);
-                gridFixedTrack = true;
+        if (cm.display == "grid") {
+            if (cm.autoRepeatGrid) {
+                if (!cm.autoRepeatTrack.isFr) {
+                    itemAvail = constLin(cm.autoRepeatTrack.value);
+                    gridFixedTrack = true;
+                }
+            } else if (!cm.colTracks.empty()) {
+                const size_t col = gridItemIdx % cm.colTracks.size();
+                if (!cm.colTracks[col].isFr) {
+                    itemAvail = constLin(cm.colTracks[col].value);
+                    gridFixedTrack = true;
+                }
             }
         }
         ++gridItemIdx;
-        bool itemUsedPct = false;
-        if (!parseItemMargin(cel, "margin-left", itemAvail, it.mLeftLin, itemUsedPct)) {
+        bool itemDependsOnW = false;
+        bool itemRawPct = false;
+        if (!parseItemMargin(cel, "margin-left", itemAvail, it.mLeftLin, itemDependsOnW, itemRawPct)) {
             unsupported("margin-left: " + compStyle(cel, "margin-left") + " on " + it.selector);
         }
-        if (!parseItemMargin(cel, "margin-right", itemAvail, it.mRightLin, itemUsedPct)) {
+        if (!parseItemMargin(cel, "margin-right", itemAvail, it.mRightLin, itemDependsOnW, itemRawPct)) {
             unsupported("margin-right: " + compStyle(cel, "margin-right") + " on " + it.selector);
         }
         Lin pLeftLin, pRightLin;
-        if (!parseItemPadding(cel, "padding-left", cb.padding.left, itemAvail, pLeftLin, itemUsedPct)) {
+        if (!parseItemPadding(cel, "padding-left", cb.padding.left, itemAvail, pLeftLin, itemDependsOnW, itemRawPct)) {
             unsupported("padding-left: " + compStyle(cel, "padding-left") + " on " + it.selector);
         }
-        if (!parseItemPadding(cel, "padding-right", cb.padding.right, itemAvail, pRightLin, itemUsedPct)) {
+        if (!parseItemPadding(cel, "padding-right", cb.padding.right, itemAvail, pRightLin, itemDependsOnW, itemRawPct)) {
             unsupported("padding-right: " + compStyle(cel, "padding-right") + " on " + it.selector);
         }
         it.pbXLin = pLeftLin + pRightLin + constLin(cb.border.left + cb.border.right);
@@ -753,7 +822,7 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
         auto value = [&](const char* prop, const char* autoWord, Lin& out) -> LenKind {
             const std::string raw = compStyle(cel, prop);
             const LenKind k = parseWidthValue(raw, autoWord, borderBox, it.pbXLin, itemAvail, it.minContent,
-                                              it.maxContent, out, itemUsedPct);
+                                              it.maxContent, out, itemDependsOnW, itemRawPct);
             if (k == LenKind::Unsupported) unsupported(std::string(prop) + ": " + raw + " on " + it.selector);
             return k;
         };
@@ -783,12 +852,10 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
             const bool autoMargin = it.autoML || it.autoMR;
             it.stretch = (as.empty() || as == "normal" || as == "stretch" || as == "legacy") && !autoMargin;
         }
-        if (itemUsedPct) {
-            if (cm.display == "grid" && !gridFixedTrack) {
-                unsupported("percentage width/margin/padding on grid item in fr track (" + it.selector + ")");
-            } else if (cm.display != "grid") {
-                cm.hasPercent = true;
-            }
+        if (itemRawPct && cm.display == "grid" && !gridFixedTrack) {
+            unsupported("percentage width/margin/padding on grid item in fr track (" + it.selector + ")");
+        } else if (itemDependsOnW && cm.display != "grid") {
+            cm.hasPercent = true;
         }
 
         measureElementWordBounds(cel, cfg, it);
@@ -811,12 +878,37 @@ ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig
     for (auto& [o, it] : ordered) cm.items.push_back(std::move(it));
     if (cm.items.size() > 64) unsupported("more than 64 items");
 
+    if (cm.display == "grid" && cm.autoRepeatGrid && cm.unsupported.empty()) {
+        const double patPx = cm.autoRepeatTrack.isFr ? cm.autoRepeatTrack.minPx : cm.autoRepeatTrack.value;
+        const double curAvail = rb.contentRect.width;
+        const double denom = patPx + cm.colGap;
+        int k = (patPx > 0.0 && denom > 0.0)
+            ? std::max(1, static_cast<int>(std::floor((curAvail + cm.colGap) / denom)))
+            : 1;
+        if (cm.autoRepeatFit && !cm.items.empty()) {
+            k = std::min(k, static_cast<int>(cm.items.size()));
+        }
+        k = std::clamp(k, 1, 64);
+        cm.colTracks.assign(static_cast<size_t>(k), cm.autoRepeatTrack);
+    }
+
     // The model at the container's current width must give the widths and margins the engine laid out:
     // anything it misreads (placement or sizes computed style does not show) shows here.
     if (cm.unsupported.empty() && !cm.items.empty()) {
         const double W0 = rb.contentRect.width + cm.inset;
         const std::vector<double> w = layoutWidthsAt(cm, W0, 1.0);
         for (size_t i = 0; i < cm.items.size(); ++i) {
+            if (cm.items[i].isAnonymousText) {
+                const double live = cm.items[i].liveWidth;
+                if (std::abs(live - w[i]) > 1.0) {
+                    char buf[160];
+                    std::snprintf(buf, sizeof(buf), " is %.1fpx wide at the current width %.1fpx, and the model gives %.1fpx",
+                                  live, W0, w[i]);
+                    unsupported(cm.items[i].selector + buf);
+                    break;
+                }
+                continue;
+            }
             const auto& cb = cm.items[i].el->layoutBox();
             const double live = cb.contentRect.width + cb.padding.left + cb.padding.right +
                                 cb.border.left + cb.border.right;

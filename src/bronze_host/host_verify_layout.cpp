@@ -207,12 +207,12 @@ bool repairOneContainer(dom::Element* container, const LayoutProveConfig& cfg,
 
     // 1. Repair negative-margin overlaps
     for (const auto& v : cViols) {
-        if (v.kind == "overlap" && v.element) {
-            if (parsePx(compStyle(v.element, "margin-left"), 0.0) < 0.0) {
+        if (v.kind == "overlap") {
+            if (v.element && parsePx(compStyle(v.element, "margin-left"), 0.0) < 0.0) {
                 applyInlineEdit(v.element, "margin-left", "0px", edits);
                 changed = true;
             }
-            if (v.itemIndex >= 0 && v.itemIndex < N &&
+            if (v.itemIndex >= 0 && v.itemIndex < N && cm.items[v.itemIndex].el &&
                 parsePx(compStyle(cm.items[v.itemIndex].el, "margin-right"), 0.0) < 0.0) {
                 applyInlineEdit(cm.items[v.itemIndex].el, "margin-right", "0px", edits);
                 changed = true;
@@ -253,6 +253,7 @@ bool repairOneContainer(dom::Element* container, const LayoutProveConfig& cfg,
                 double sumBasis = 0.0;
                 for (int i = 0; i < N; ++i) sumBasis += cm.items[i].basis;
                 for (int i = 0; i < N; ++i) {
+                    if (!cm.items[i].el) continue;
                     if (cm.items[i].shrink <= 1e-6) {
                         applyInlineEdit(cm.items[i].el, "flex-shrink", "1", edits);
                         changed = true;
@@ -268,6 +269,7 @@ bool repairOneContainer(dom::Element* container, const LayoutProveConfig& cfg,
                 if (!changed && !cm.flexWrap && sumBasis > budget) {
                     const double scale = (budget * 0.98) / sumBasis;
                     for (int i = 0; i < N; ++i) {
+                        if (!cm.items[i].el) continue;
                         const double nb = std::max(cfg.minItemWidth, cm.items[i].basis * scale);
                         applyInlineEdit(cm.items[i].el, "flex-basis", fmtPx(nb), edits);
                         changed = true;
@@ -282,6 +284,7 @@ bool repairOneContainer(dom::Element* container, const LayoutProveConfig& cfg,
                     std::vector<double> weights(N, 1.0);
                     for (int i = 0; i < N; ++i) { weights[i] = std::max(1.0, cm.items[i].basis); sumWeight += weights[i]; }
                     for (int i = 0; i < N; ++i) {
+                        if (!cm.items[i].el) continue;
                         const double targetB = reqPer + surplus * (weights[i] / sumWeight);
                         applyInlineEdit(cm.items[i].el, "flex-basis", fmtPx(targetB), edits);
                         applyInlineEdit(cm.items[i].el, "flex-shrink", "1", edits);

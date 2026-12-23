@@ -384,8 +384,8 @@ expectUnsupported('explicit grid column', () =>
 expectUnsupported('grid span', () =>
     withChildren({ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr' }, [{ gridColumn: 'span 2' }, {}, {}]));
 expectUnsupported('percent container padding', () => withChildren({ display: 'flex', padding: '0 5%' }, [{ flex: '0 0 100px' }]));
-expectUnsupported('auto-fill tracks', () =>
-    withChildren({ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, 100px)' }, [{}, {}]));
+expectUnsupported('multi-track auto-fill tracks', () =>
+    withChildren({ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, 100px 50px)' }, [{}, {}]));
 expectUnsupported('mixed content under font scaling', () => {
     const c = makeEl('div', { display: 'flex' });
     const item = makeEl('div', { flex: '1 1 0' }, 'Label');
@@ -640,6 +640,194 @@ expectUnsupported('mixed content under font scaling', () => {
     assert(liveFailures(negCol, repNegCol.violations[0].counterexampleWidth, {}).length > 0,
         'column negative marginLeft counterexample overflows live');
     document.body.removeChild(negCol);
+
+    // [Real-app dogfooding regressions]
+    // 1. repeat(auto-fill / auto-fit, minmax(Mpx, 1fr)) and minmax(0, 1fr)
+    {
+        const afOk = withChildren({ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: '12px', width: '600px', boxSizing: 'border-box' }, [
+            {}, {}, {}, {},
+        ]);
+        document.body.appendChild(afOk);
+        const repAfOk = bro.verify.proveLayout(afOk, { widthRange: [200, 900], checkMedia: false });
+        assert(repAfOk.status === 'PROVEN', `auto-fill minmax(180px, 1fr) must PROVEN for [200,900], got ${JSON.stringify(repAfOk)}`);
+        for (const W of [200, 350, 372, 373, 564, 565, 900]) {
+            assert(liveFailures(afOk, W, {}).length === 0, `auto-fill live failure at W=${W}`);
+        }
+        const repAfBad = bro.verify.proveLayout(afOk, { widthRange: [120, 900], checkMedia: false });
+        assert(repAfBad.status === 'COUNTEREXAMPLE', `auto-fill minmax(180px, 1fr) must refute at W=120, got ${JSON.stringify(repAfBad)}`);
+        assert(liveFailures(afOk, repAfBad.violations[0].counterexampleWidth, {}).length > 0, 'auto-fill counterexample overflows live');
+        document.body.removeChild(afOk);
+
+        const mm0 = withChildren({ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px', width: '600px', boxSizing: 'border-box' }, [
+            { text: 'Supercalifragilistic' },
+            { text: 'Short' },
+        ]);
+        document.body.appendChild(mm0);
+        const repMm0 = bro.verify.proveLayout(mm0, { widthRange: [200, 800], checkTextOverflow: false, checkMedia: false });
+        assert(repMm0.status === 'PROVEN', `repeat(2, minmax(0, 1fr)) must PROVEN, got ${JSON.stringify(repMm0)}`);
+        for (const W of [200, 400, 800]) {
+            assert(liveFailures(mm0, W, {}).length === 0, `minmax(0, 1fr) live failure at W=${W}`);
+        }
+        document.body.removeChild(mm0);
+
+        const mm0Bad = withChildren({ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px', width: '600px', boxSizing: 'border-box' }, [
+            { minWidth: '220px' },
+            {},
+        ]);
+        document.body.appendChild(mm0Bad);
+        const repMm0Bad = bro.verify.proveLayout(mm0Bad, { widthRange: [300, 800], checkMedia: false });
+        assert(repMm0Bad.status === 'COUNTEREXAMPLE', `minmax(0, 1fr) with min-width:220px child must refute at 300px, got ${JSON.stringify(repMm0Bad)}`);
+        document.body.removeChild(mm0Bad);
+        console.log('  [PASS] grid minmax(0, 1fr) & repeat(auto-fill, minmax(180px, 1fr)) differential');
+    }
+
+    // 2. Anonymous text flex item (e.g. inline-flex button with icon + text node)
+    {
+        const btn = makeEl('button', { display: 'inline-flex', gap: '6px', padding: '0 8px', boxSizing: 'border-box', width: '240px' });
+        btn.appendChild(makeEl('span', { flexShrink: '0', width: '16px', height: '16px' }));
+        btn.appendChild(document.createTextNode('Supercalifragilistic'));
+        document.body.appendChild(btn);
+        const repOk = bro.verify.proveLayout(btn, { widthRange: [260, 500], checkMedia: false });
+        assert(repOk.status === 'PROVEN', `anonymous text flex button must PROVEN at [260,500], got ${JSON.stringify(repOk)}`);
+        const repBad = bro.verify.proveLayout(btn, { widthRange: [60, 500], checkMedia: false });
+        assert(repBad.status === 'COUNTEREXAMPLE', `anonymous text flex button must refute at 60px, got ${JSON.stringify(repBad)}`);
+        document.body.removeChild(btn);
+        console.log('  [PASS] anonymous text flex item differential');
+    }
+
+    // 3. flex: 1 (0% basis) stays monotone; text-overflow: ellipsis + overflow: hidden does not false-alarm
+    {
+        const bar = makeEl('div', { display: 'flex', gap: '8px', width: '600px', boxSizing: 'border-box' });
+        const lbl = makeEl('span', { flex: '1', minWidth: '0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+            'VeryLongUnbreakableFilenameThatTruncatesWithEllipsis.tar.gz');
+        const btn = makeEl('span', { flex: '0 0 60px' }, 'OK');
+        bar.appendChild(lbl);
+        bar.appendChild(btn);
+        document.body.appendChild(bar);
+        const rep = bro.verify.proveLayout(bar, { widthRange: [200, 800], checkMedia: false });
+        assert(rep.status === 'PROVEN', `flex:1 + ellipsis statusbar must PROVEN, got ${JSON.stringify(rep)}`);
+        document.body.removeChild(bar);
+        console.log('  [PASS] flex:1 (0% basis) monotonicity + ellipsis truncation');
+    }
+
+    // 4. Block root with position: absolute inset-0 full-bleed flex child traverses nested containers
+    {
+        const host = makeEl('div', { display: 'block', position: 'relative', width: '800px', height: '200px', boxSizing: 'border-box' });
+        const frame = makeEl('div', { position: 'absolute', left: '0px', right: '0px', top: '0px', bottom: '0px', display: 'flex', flexDirection: 'column' });
+        const row = withChildren({ display: 'flex', gap: '8px' }, [{ flex: '0 0 250px' }, { flex: '0 0 250px' }]);
+        frame.appendChild(row);
+        host.appendChild(frame);
+        document.body.appendChild(host);
+        const rep = bro.verify.proveLayout(host, { widthRange: [360, 900], recursive: true, checkMedia: false });
+        assert(rep.status === 'COUNTEREXAMPLE' && rep.checkedContainers >= 2,
+            `block root with inset-0 frame must traverse nested row and find overflow, got ${JSON.stringify(rep)}`);
+        const repNoRec = bro.verify.proveLayout(host, { widthRange: [360, 900], recursive: false, checkMedia: false });
+        assert(repNoRec.status === 'UNSUPPORTED', `non-flex/grid root with recursive:false must be UNSUPPORTED, got ${JSON.stringify(repNoRec)}`);
+        document.body.removeChild(host);
+        console.log('  [PASS] block root + position:absolute inset-0 traversal');
+    }
+
+    // 5. Adversarial Reviewer L soundness regressions (CRITICAL-1..4, MAJOR-1..4)
+    {
+        // [C1a] position:fixed inside fixed-width parent must be UNSUPPORTED (never false PROVEN)
+        const fixedWrap = makeEl('div', { display: 'block', width: '1280px' });
+        const fixedBar = withChildren({ position: 'fixed', left: '0px', right: '0px', display: 'flex' }, [
+            { flex: '0 0 500px' }, { flex: '0 0 500px' },
+        ]);
+        fixedWrap.appendChild(fixedBar);
+        document.body.appendChild(fixedWrap);
+        const repFixed = bro.verify.proveLayout(fixedWrap, { widthRange: [320, 1440], recursive: true, checkMedia: false });
+        assert(repFixed.status === 'UNSUPPORTED', `position:fixed inside fixed-width block must be UNSUPPORTED, got ${JSON.stringify(repFixed)}`);
+        document.body.removeChild(fixedWrap);
+
+        // [C1b] position:absolute inside position:static parent must be UNSUPPORTED
+        const staticWrap = makeEl('div', { display: 'block', position: 'static', width: '1280px' });
+        const absBar = withChildren({ position: 'absolute', left: '0px', right: '0px', display: 'flex' }, [
+            { flex: '0 0 500px' }, { flex: '0 0 500px' },
+        ]);
+        staticWrap.appendChild(absBar);
+        document.body.appendChild(staticWrap);
+        const repStaticAbs = bro.verify.proveLayout(staticWrap, { widthRange: [320, 1440], recursive: true, checkMedia: false });
+        assert(repStaticAbs.status === 'UNSUPPORTED', `position:absolute inside static block must be UNSUPPORTED, got ${JSON.stringify(repStaticAbs)}`);
+        document.body.removeChild(staticWrap);
+
+        // [C2a] Anonymous text in column flex (both definite-width and auto-width stretched) & white-space:nowrap row flex
+        const colTxt = makeEl('div', { display: 'flex', flexDirection: 'column', width: '400px' }, 'Supercalifragilisticexpialidocious');
+        document.body.appendChild(colTxt);
+        const repColTxt = bro.verify.proveLayout(colTxt, { widthRange: [50, 400], checkMedia: false });
+        assert(repColTxt.status === 'COUNTEREXAMPLE' && repColTxt.violations.some((v) => v.kind === 'overflow'),
+            `column flex (definite width) anonymous text must catch overflow at 50px, got ${JSON.stringify(repColTxt)}`);
+        document.body.removeChild(colTxt);
+
+        const colTxtAuto = makeEl('div', { display: 'flex', flexDirection: 'column' }, 'Supercalifragilisticexpialidocious');
+        document.body.appendChild(colTxtAuto);
+        const repColTxtAuto = bro.verify.proveLayout(colTxtAuto, { widthRange: [50, 400], checkMedia: false });
+        assert(repColTxtAuto.status === 'COUNTEREXAMPLE' && repColTxtAuto.violations.some((v) => v.kind === 'text-overflow'),
+            `column flex (auto width stretched) anonymous text must catch text-overflow at 50px, got ${JSON.stringify(repColTxtAuto)}`);
+        document.body.removeChild(colTxtAuto);
+
+        const nwTxt = makeEl('div', { display: 'flex', whiteSpace: 'nowrap', width: '400px' }, 'Alpha Beta Gamma Delta Epsilon Zeta');
+        document.body.appendChild(nwTxt);
+        const repNwTxt = bro.verify.proveLayout(nwTxt, { widthRange: [80, 400], checkMedia: false });
+        assert(repNwTxt.status === 'COUNTEREXAMPLE' && repNwTxt.violations.some((v) => v.kind === 'text-overflow'),
+            `white-space:nowrap anonymous text must catch text-overflow at 80px, got ${JSON.stringify(repNwTxt)}`);
+        document.body.removeChild(nwTxt);
+
+        // [C2b] Anonymous text in grid matches htmlayout width and catches narrow-track text-overflow
+        const gTxt = makeEl('div', { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', width: '600px' });
+        gTxt.appendChild(document.createTextNode('Supercalifragilistic'));
+        gTxt.appendChild(makeEl('div', { height: '20px' }, 'ok'));
+        document.body.appendChild(gTxt);
+        const repGTxt = bro.verify.proveLayout(gTxt, { widthRange: [80, 600], checkMedia: false });
+        assert(repGTxt.status === 'COUNTEREXAMPLE', `grid anonymous text must catch text-overflow at 80px, got ${JSON.stringify(repGTxt)}`);
+        document.body.removeChild(gTxt);
+
+        // [C3] width:0% on grid item in 1fr track must remain UNSUPPORTED (not false PROVEN)
+        const g0 = makeEl('div', { display: 'grid', gridTemplateColumns: '1fr 1fr', width: '600px' });
+        g0.appendChild(makeEl('div', { width: '0%', height: '20px' }, 'Supercalifragilisticexpialidocious'));
+        g0.appendChild(makeEl('div', { width: '100px', height: '20px' }));
+        document.body.appendChild(g0);
+        const repG0 = bro.verify.proveLayout(g0, { widthRange: [200, 600], checkTextOverflow: false, checkMedia: false });
+        assert(repG0.status === 'UNSUPPORTED', `width:0% in 1fr grid track must be UNSUPPORTED, got ${JSON.stringify(repG0)}`);
+        document.body.removeChild(g0);
+
+        // [C4a] Block root with % padding must be UNSUPPORTED (never false PROVEN)
+        const pctBlk = makeEl('div', { display: 'block', padding: '0 25%', width: '200px' });
+        pctBlk.appendChild(withChildren({ display: 'flex' }, [{ flex: '0 0 250px' }]));
+        document.body.appendChild(pctBlk);
+        const repPctBlk = bro.verify.proveLayout(pctBlk, { widthRange: [400, 600], recursive: true, checkMedia: false });
+        assert(repPctBlk.status === 'UNSUPPORTED', `block root with % padding must be UNSUPPORTED, got ${JSON.stringify(repPctBlk)}`);
+        document.body.removeChild(pctBlk);
+
+        // [C4b] Plain block root with zero flex/grid containers must be UNSUPPORTED (never vacuous PROVEN)
+        const emptyBlk = makeEl('div', { display: 'block', width: '400px' });
+        emptyBlk.appendChild(makeEl('div', { width: '600px', height: '20px' }));
+        document.body.appendChild(emptyBlk);
+        const repEmptyBlk = bro.verify.proveLayout(emptyBlk, { widthRange: [300, 600], recursive: true, checkMedia: false });
+        assert(repEmptyBlk.status === 'UNSUPPORTED', `plain block with 0 flex/grid containers must be UNSUPPORTED, got ${JSON.stringify(repEmptyBlk)}`);
+        document.body.removeChild(emptyBlk);
+
+        // [M1] minmax(300px, 200px) & [M2] minmax(100px, 0fr) must be UNSUPPORTED; auto-fit N < k PROVEN
+        const invMm = withChildren({ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 200px))', width: '300px' }, [{}, {}]);
+        document.body.appendChild(invMm);
+        assert(bro.verify.proveLayout(invMm, { widthRange: [300, 600], checkMedia: false }).status === 'UNSUPPORTED', 'minmax(300px,200px) must be UNSUPPORTED');
+        document.body.removeChild(invMm);
+
+        const zeroFr = withChildren({ display: 'grid', gridTemplateColumns: 'minmax(100px, 0fr)', width: '300px' }, [{}]);
+        document.body.appendChild(zeroFr);
+        assert(bro.verify.proveLayout(zeroFr, { widthRange: [100, 300], checkMedia: false }).status === 'UNSUPPORTED', '0fr must be UNSUPPORTED');
+        document.body.removeChild(zeroFr);
+
+        const afit = withChildren({ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', width: '900px' }, [{}, {}]);
+        document.body.appendChild(afit);
+        const repAfit = bro.verify.proveLayout(afit, { widthRange: [200, 900], checkMedia: false });
+        assert(repAfit.status === 'PROVEN', `auto-fit N=2 < k=5 must PROVEN, got ${JSON.stringify(repAfit)}`);
+        for (const W of [200, 308, 309, 600, 900]) {
+            assert(liveFailures(afit, W, {}).length === 0, `auto-fit live failure at W=${W}`);
+        }
+        document.body.removeChild(afit);
+        console.log('  [PASS] Adversarial Reviewer L soundness regressions (C1-C4, M1-M4)');
+    }
 
     // [M25] Live CEGIS repairLayout conformance: every repaired container must verify PROVEN
     //       AND produce 0/41 live htmlayout failures across the entire width range!

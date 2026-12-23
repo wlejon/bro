@@ -75,6 +75,8 @@ struct LayoutUnsupported {
 
 struct FlexItemModel {
     dom::Element* el = nullptr;
+    bool isAnonymousText = false;
+    double liveWidth = -1.0;        // laid-out border-box width for anonymous text items
     std::string selector;
     // Border-box sizes as functions of (W, F). Content widths scale with F when the item holds
     // text; padding and border do not.
@@ -114,7 +116,9 @@ struct FlexItemModel {
 
 struct GridTrackSpec {
     bool isFr = false;
-    double value = 0.0;   // px, or the fr factor
+    bool minIsAuto = true;  // for fr tracks: true = minmax(auto, Nfr), false = minmax(minPx, Nfr)
+    double minPx = 0.0;     // explicit px minimum when !minIsAuto
+    double value = 0.0;     // px, or the fr factor
 };
 
 struct ContainerModel {
@@ -130,6 +134,9 @@ struct ContainerModel {
     bool hasPercent = false;  // some size depends on W other than through the available width
     std::vector<FlexItemModel> items;   // in visual order (CSS `order`)
     std::vector<GridTrackSpec> colTracks;
+    bool autoRepeatGrid = false;        // repeat(auto-fill|auto-fit, <single track>)
+    bool autoRepeatFit = false;         // true = auto-fit (collapses empty tracks)
+    GridTrackSpec autoRepeatTrack;
     std::string unsupported;  // why the container is outside the model ("" when inside it)
     Lin avail() const { return {-inset, 1.0, 0.0}; }
 };
@@ -163,9 +170,13 @@ std::string compStyle(const dom::Element* el, const char* prop);
 double parsePx(const std::string& raw, double fallback = 0.0);
 bool hasDirectText(const dom::Element* el);
 bool isFlexOrGrid(const dom::Element* el);
+void proveContrastSubtree(dom::Element* el, const LayoutProveConfig& cfg, std::vector<LayoutViolation>& out);
 void applyInlineEdit(dom::Element* el, const std::string& prop, const std::string& value,
                      std::vector<StyleEdit>& edits);
 std::string fmtPx(double v);
+
+// ---- CSS track parsing (host_verify_layout_tree.cpp) -------------------------
+bool parseGridTracks(const std::string& raw, ContainerModel& cm, std::string& why);
 
 // ---- the model at one point (host_verify_layout_model.cpp) -------------------
 ContainerModel extractContainerModel(dom::Element* root, const LayoutProveConfig& cfg);

@@ -117,7 +117,8 @@ double evalWitnessLoss(const ContainerModel& cm,
             if (over > 0.0) loss += over * over;
             for (int i = 0; i < N; ++i) {
                 const int c = i % C;
-                const double iw = gridItemWidth(cm.items[i], tracks[c], !cm.colTracks[c].isFr, W, F);
+                const bool clampAutoMin = !cm.colTracks[c].isFr || !cm.colTracks[c].minIsAuto;
+                const double iw = gridItemWidth(cm.items[i], tracks[c], clampAutoMin, W, F);
                 if (cfg.minItemWidth > 0.0) {
                     const double def = cfg.minItemWidth + margin - iw;
                     if (def > 0.0) loss += def * def;
@@ -215,7 +216,7 @@ bool repairContainerCegis(dom::Element* container,
     }
 
     const int N = static_cast<int>(base.items.size());
-    if (base.display == "grid" && !base.colTracks.empty()) {
+    if (base.display == "grid" && !base.colTracks.empty() && !base.autoRepeatGrid) {
         for (int c = 0; c < static_cast<int>(base.colTracks.size()); ++c) {
             const auto& t = base.colTracks[c];
             if (t.isFr) {
@@ -226,6 +227,7 @@ bool repairContainerCegis(dom::Element* container,
             }
         }
         for (int i = 0; i < N; ++i) {
+            if (!base.items[i].el) continue;
             const double floorNow = loAt(base.items[i], true, cfg.widthMin, cfg.fontScaleMax);
             if (!base.items[i].minAuto || floorNow > std::max(1.0, cfg.minItemWidth)) {
                 const double initMin = base.items[i].minAuto ? floorNow : base.items[i].minW;
@@ -235,6 +237,7 @@ bool repairContainerCegis(dom::Element* container,
     } else if (base.display == "flex" && base.isColumn) {
         for (int i = 0; i < N; ++i) {
             const auto& it = base.items[i];
+            if (!it.el) continue;
             const bool borderBox = compStyle(it.el, "box-sizing") == "border-box";
             const double minBox = borderBox ? 0.0 : it.pbX;
             if (!it.widthAuto && std::abs(it.widthSpec.w) < 1e-9) {
@@ -254,6 +257,7 @@ bool repairContainerCegis(dom::Element* container,
     } else if (base.display == "flex" && !base.isColumn) {
         for (int i = 0; i < N; ++i) {
             const auto& it = base.items[i];
+            if (!it.el) continue;
             const bool borderBox = compStyle(it.el, "box-sizing") == "border-box";
             const double minBox = borderBox ? 0.0 : it.pbX;
             const double curBasis = it.basis;
@@ -368,7 +372,7 @@ bool repairContainerCegis(dom::Element* container,
                 }
                 break;
             case ParamKind::FlexBasis:
-                if (p.index >= 0 && p.index < N) {
+                if (p.index >= 0 && p.index < N && base.items[p.index].el) {
                     const auto& it = base.items[p.index];
                     const bool borderBox = compStyle(it.el, "box-sizing") == "border-box";
                     const double cssVal = borderBox ? p.val : std::max(0.0, p.val - it.pbX);
@@ -377,7 +381,7 @@ bool repairContainerCegis(dom::Element* container,
                 }
                 break;
             case ParamKind::ItemWidth:
-                if (p.index >= 0 && p.index < N) {
+                if (p.index >= 0 && p.index < N && base.items[p.index].el) {
                     const auto& it = base.items[p.index];
                     const bool borderBox = compStyle(it.el, "box-sizing") == "border-box";
                     const double cssVal = borderBox ? p.val : std::max(0.0, p.val - it.pbX);
@@ -386,7 +390,7 @@ bool repairContainerCegis(dom::Element* container,
                 }
                 break;
             case ParamKind::ItemMinW:
-                if (p.index >= 0 && p.index < N) {
+                if (p.index >= 0 && p.index < N && base.items[p.index].el) {
                     const auto& it = base.items[p.index];
                     const bool borderBox = compStyle(it.el, "box-sizing") == "border-box";
                     const double cssVal = borderBox ? p.val : std::max(0.0, p.val - it.pbX);
@@ -395,7 +399,7 @@ bool repairContainerCegis(dom::Element* container,
                 }
                 break;
             case ParamKind::ItemShrink:
-                if (p.index >= 0 && p.index < N) {
+                if (p.index >= 0 && p.index < N && base.items[p.index].el) {
                     applyInlineEdit(base.items[p.index].el, "flex-shrink", fmtNum2(p.val), edits);
                     changed = true;
                 }
@@ -407,8 +411,13 @@ bool repairContainerCegis(dom::Element* container,
         std::ostringstream oss;
         for (size_t c = 0; c < finalTracks.size(); ++c) {
             if (c > 0) oss << " ";
-            if (finalTracks[c].isFr) oss << fmtNum2(finalTracks[c].value) << "fr";
-            else oss << fmtPx(finalTracks[c].value);
+            if (finalTracks[c].isFr && !finalTracks[c].minIsAuto) {
+                oss << "minmax(" << fmtPx(finalTracks[c].minPx) << ", " << fmtNum2(finalTracks[c].value) << "fr)";
+            } else if (finalTracks[c].isFr) {
+                oss << fmtNum2(finalTracks[c].value) << "fr";
+            } else {
+                oss << fmtPx(finalTracks[c].value);
+            }
         }
         applyInlineEdit(container, "grid-template-columns", oss.str(), edits);
         changed = true;
