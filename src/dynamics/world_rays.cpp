@@ -36,6 +36,7 @@ bool rayAabbSlab(const float o[3], const float d[3], float maxT,
 }  // namespace
 
 RayHit World::raycast(const float origin[3], const float dir[3], float maxDistance, std::uint32_t mask) const {
+    if (!finite3f(origin) || !finite3f(dir) || !std::isfinite(maxDistance) || !(maxDistance > 0.0f)) return {};
     const double o[3] = {origin[0], origin[1], origin[2]};
     const double d[3] = {dir[0], dir[1], dir[2]};
     const RayHitD h = raycastD(o, d, static_cast<double>(maxDistance), mask);
@@ -57,8 +58,9 @@ RayHit World::raycast(const float origin[3], const float dir[3], float maxDistan
 
 RayHitD World::raycastD(const double origin[3], const double dir[3], double maxDistance, std::uint32_t mask) const {
     RayHitD out;
-    const double len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
-    if (!(len > 1e-12) || !(maxDistance > 0.0)) return out;
+    if (!finite3d(origin) || !finite3d(dir) || !std::isfinite(maxDistance) || !(maxDistance > 0.0)) return out;
+    const double len = std::hypot(dir[0], std::hypot(dir[1], dir[2]));
+    if (!std::isfinite(len) || !(len > 1e-12)) return out;
     const double inv = 1.0 / len;
     const double u[3] = {dir[0] * inv, dir[1] * inv, dir[2] * inv};
     out.distance = maxDistance;

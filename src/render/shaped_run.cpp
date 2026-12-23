@@ -422,7 +422,13 @@ ShapedRun::CaretPositions ShapedRun::byteOffsetToX(std::size_t byteOffset,
             out.primary = {leadingEdge(i), true};
             return out;
         }
-        out.primary = {width(spacing), false};
+        // Past the end of the text: trailing edge of the last cluster in logical
+        // order (right side for LTR, left side for RTL).
+        std::size_t lastLogical = 0;
+        for (std::size_t i = 1; i < clusters_.size(); ++i) {
+            if (clusters_[i].byteEnd > clusters_[lastLogical].byteEnd) lastLogical = i;
+        }
+        out.primary = {trailingEdge(lastLogical), false};
         return out;
     }
 
@@ -432,8 +438,17 @@ ShapedRun::CaretPositions ShapedRun::byteOffsetToX(std::size_t byteOffset,
     if (!haveBefore) { out.primary = fromAfter;  return out; }
     if (!haveAfter)  { out.primary = fromBefore; return out; }
 
-    // Both exist. Same x means unidirectional text and one answer.
-    if (fromAfter.x == fromBefore.x) { out.primary = fromAfter; return out; }
+    // Both exist. Visually adjacent clusters in the same direction are one
+    // unidirectional boundary (even when letter-spacing inserts a gap between
+    // them), never a bidi split. Zero-width boundaries at the same x also
+    // collapse to one caret.
+    const bool sameDirAdjacent =
+        (clusters_[before].rtl == clusters_[after].rtl) &&
+        (clusters_[before].rtl ? (before == after + 1) : (after == before + 1));
+    if (sameDirAdjacent || std::fabs(fromAfter.x - fromBefore.x) < 1e-4f) {
+        out.primary = fromAfter;
+        return out;
+    }
 
     // A genuine direction boundary. `primary` stays the leading edge of the
     // run starting here — selection geometry derives its rect edges from
@@ -450,20 +465,40 @@ ShapedRun::CaretPositions ShapedRun::byteOffsetToX(std::size_t byteOffset,
 
 std::size_t ShapedRun::xToByteOffset(float x, Spacing spacing) const {
     if (clusters_.empty()) return 0;
+    if (std::isnan(x)) {
+        const Cluster& first = clusters_.front();
+        return first.rtl ? first.byteEnd : first.byteStart;
+    }
+    if (std::isinf(x)) {
+        if (x < 0.0f) {
+            const Cluster& first = clusters_.front();
+            return first.rtl ? first.byteEnd : first.byteStart;
+        }
+        const Cluster& last = clusters_.back();
+        return last.rtl ? last.byteStart : last.byteEnd;
+    }
     std::size_t best = 0;
     float bestDist = std::numeric_limits<float>::max();
-    auto consider = [&](float edgeX, std::size_t byteOff) {
+    bool bestContains = false;
+    auto consider = [&](float edgeX, std::size_t byteOff, bool contains) {
         const float d = std::fabs(x - edgeX);
-        if (d < bestDist) { bestDist = d; best = byteOff; }
+        if (d < bestDist || (d == bestDist && contains && !bestContains)) {
+            bestDist = d;
+            best = byteOff;
+            bestContains = contains;
+        }
     };
     forEachClusterPen(spacing, [&](std::size_t idx, float penX, float) {
         const Cluster& c = clusters_[idx];
         const float advance = c.advance + (c.isWordSep ? spacing.word : 0.0f);
+        const bool contains = advance > 0.0f && x > penX && x < penX + advance;
         // Both edges of every cluster are candidate caret sites; snapping to
         // the nearest one is what keeps a caret out of the middle of a
-        // ligature.
-        consider(penX, c.rtl ? c.byteEnd : c.byteStart);
-        consider(penX + advance, c.rtl ? c.byteStart : c.byteEnd);
+        // ligature. When `x` lies strictly inside a cluster, prefer that
+        // cluster's edges on an exact tie so an adjacent opposite-direction
+        // run cannot hijack hits inside a bidi neighbor.
+        consider(penX, c.rtl ? c.byteEnd : c.byteStart, contains);
+        consider(penX + advance, c.rtl ? c.byteStart : c.byteEnd, contains);
     });
     return best;
 }

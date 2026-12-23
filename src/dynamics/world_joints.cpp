@@ -17,7 +17,19 @@ float revoluteSpringCap(float maxEffort) {
 
 std::uint32_t World::addJoint(const JointDesc& d) {
     const bool wa = d.a == kWorld, wb = d.b == kWorld;
-    if ((!wa && !hasBody(d.a)) || (!wb && !hasBody(d.b)) || d.a == d.b) return kWorld;
+    if ((!wa && !impl_->hasValidBody(d.a)) || (!wb && !impl_->hasValidBody(d.b)) || d.a == d.b) return kWorld;
+    const bool anchorAOk = d.hasAnchorD ? finite3d(d.anchorD) : finite3f(d.anchor);
+    const bool anchorBOk = d.hasAnchorBD ? finite3d(d.anchorBD) : (!d.hasAnchorB || finite3f(d.anchorB));
+    const bool axisBOk = !d.hasAxisB || finite3f(d.axisB);
+    if (!anchorAOk || !anchorBOk || !finite3f(d.axis) || !axisBOk ||
+        !std::isfinite(d.lower) || !std::isfinite(d.upper) ||
+        !std::isfinite(d.motorSpeed) || !std::isfinite(d.maxMotorEffort) ||
+        !std::isfinite(d.target) || !std::isfinite(d.hertz) || !std::isfinite(d.damping) ||
+        !std::isfinite(d.maxSpringEffort) || !std::isfinite(d.maxSpringPush) ||
+        !std::isfinite(d.breakForce) || !std::isfinite(d.breakTorque) ||
+        !std::isfinite(d.holdHertz) || !std::isfinite(d.holdDamping)) {
+        return kWorld;
+    }
     const b3BodyId ida = wa ? impl_->ground : impl_->bodies[d.a].id;
     const b3BodyId idb = wb ? impl_->ground : impl_->bodies[d.b].id;
     // Joint reference orientation depends on Box3D convention:
@@ -216,7 +228,7 @@ void World::jointLoad(std::uint32_t joint, float force[3], float torque[3]) cons
 }
 
 void World::setJointMotor(std::uint32_t joint, float speed, float maxEffort, bool enabled) {
-    if (!hasJoint(joint)) return;
+    if (!hasJoint(joint) || !std::isfinite(speed) || !std::isfinite(maxEffort)) return;
     const JointRec& r = impl_->joints[joint];
     const float effort = std::max(0.0f, maxEffort);
     bool changed = false;
@@ -259,7 +271,10 @@ void World::setJointMotor(std::uint32_t joint, float speed, float maxEffort, boo
 }
 
 void World::setJointTarget(std::uint32_t joint, float target, float hertz, float damping, float maxEffort, bool enabled) {
-    if (!hasJoint(joint)) return;
+    if (!hasJoint(joint) || !std::isfinite(target) || !std::isfinite(hertz) ||
+        !std::isfinite(damping) || !std::isfinite(maxEffort)) {
+        return;
+    }
     const JointRec& r = impl_->joints[joint];
     const float hz = std::max(0.0f, hertz);
     const float dr = std::max(0.0f, damping);
@@ -325,13 +340,13 @@ void World::setJointTarget(std::uint32_t joint, float target, float hertz, float
 }
 
 void World::setJointRotation(std::uint32_t joint, const float rotation[4], float hertz, float damping, float maxTorque, bool enabled) {
-    if (!hasJoint(joint)) return;
+    if (!hasJoint(joint) || !finiteQuat4f(rotation) ||
+        !std::isfinite(hertz) || !std::isfinite(damping) || !std::isfinite(maxTorque)) {
+        return;
+    }
     const JointRec& r = impl_->joints[joint];
     if (r.kind != JointKind::Ball) return;
-    b3Quat d{{rotation[0], rotation[1], rotation[2]}, rotation[3]};
-    const float len = std::sqrt(d.v.x * d.v.x + d.v.y * d.v.y + d.v.z * d.v.z + d.s * d.s);
-    if (!(len > 1e-6f)) return;
-    d.v.x /= len; d.v.y /= len; d.v.z /= len; d.s /= len;
+    const b3Quat d = normalizedQuat(rotation);
     // b turned by d in a's frame is the joint frame turned by fa^-1 d fa (the frames matched
     // at the making).
     const b3Quat fa = b3Joint_GetLocalFrameA(r.id).q;
@@ -346,7 +361,7 @@ void World::setJointRotation(std::uint32_t joint, const float rotation[4], float
 }
 
 void World::setJointLimits(std::uint32_t joint, float lower, float upper, bool enabled) {
-    if (!hasJoint(joint)) return;
+    if (!hasJoint(joint) || !std::isfinite(lower) || !std::isfinite(upper)) return;
     const JointRec& r = impl_->joints[joint];
     const float lo = std::min(lower, upper);
     const float hi = std::max(lower, upper);

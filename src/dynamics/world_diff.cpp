@@ -28,7 +28,17 @@ World::DiffStepPtr World::diffCaptureStep(const std::uint32_t* bodies, std::size
     join();
     DiffStepPtr rec(new DiffStepRecord());
     b3DiffStepTrace_Init(&rec->trace);
-    if (!bodies || bodyCount == 0) return rec;
+    if (!bodies || bodyCount == 0 || !std::isfinite(dt) || !(dt > 0.0f)) return rec;
+    if (forcesOpt) {
+        for (std::size_t i = 0; i < bodyCount * 3; ++i) {
+            if (!std::isfinite(forcesOpt[i])) return rec;
+        }
+    }
+    if (torquesOpt) {
+        for (std::size_t i = 0; i < bodyCount * 3; ++i) {
+            if (!std::isfinite(torquesOpt[i])) return rec;
+        }
+    }
 
     std::vector<b3BodyId> ids(bodyCount, b3_nullBodyId);
     for (std::size_t i = 0; i < bodyCount; ++i) {
@@ -361,6 +371,8 @@ bool World::restoreWorldSnapshot(const std::uint8_t* data, std::size_t size) {
             r.shape = static_cast<BodyShape>(shapeU8);
             for (int k = 0; k < 3; ++k) if (!c.f32(r.localHalf[k])) return false;
             if (!c.f32(r.localRadius) || !c.f32(r.localHalfHeight) || !c.str(r.material)) return false;
+            if (!std::isfinite(r.extentSize) || !world_detail::finite3f(r.localHalf) ||
+                !std::isfinite(r.localRadius) || !std::isfinite(r.localHalfHeight)) return false;
             std::uint32_t jn = 0;
             if (!c.u32(jn) || !c.fits(jn, 4)) return false;
             r.joints.resize(jn);
@@ -395,6 +407,8 @@ bool World::restoreWorldSnapshot(const std::uint8_t* data, std::size_t size) {
         for (int k = 0; k < 3; ++k) if (!c.f32(parsedGravity[k])) return false;
         if (!c.u64(parsedSteps) || !c.f32(parsedLastDt) || !c.f64(parsedSimTime)) return false;
         if (c.pos != size) return false;
+        if (!world_detail::finite3f(parsedGravity) || !std::isfinite(parsedLastDt) || !(parsedLastDt > 0.0f) ||
+            !std::isfinite(parsedSimTime)) return false;
         if (!tablesConsistent(parsedBodies, parsedFreeBodies, parsedBodyCount,
                               parsedJoints, parsedFreeJoints, parsedJointCount)) return false;
     }

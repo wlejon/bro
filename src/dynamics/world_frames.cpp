@@ -148,6 +148,38 @@ void evalZoneGravity(const GravityZoneDesc& d, const double point[3], double out
     out[2] = rPerp[2] * w2;
 }
 
+inline bool finiteFrameStateD(const FrameStateD& s) noexcept {
+    const bool qFin = std::isfinite(s.q[0]) && std::isfinite(s.q[1]) &&
+                      std::isfinite(s.q[2]) && std::isfinite(s.q[3]);
+    const double qn2 = qFin ? (s.q[0] * s.q[0] + s.q[1] * s.q[1] + s.q[2] * s.q[2] + s.q[3] * s.q[3]) : 0.0;
+    return world_detail::finite3d(s.p) && qFin && std::isfinite(qn2) && qn2 > 1e-12 &&
+           world_detail::finite3d(s.v) && world_detail::finite3d(s.w) &&
+           world_detail::finite3d(s.a) && world_detail::finite3d(s.alpha) &&
+           world_detail::finite3d(s.extGravity);
+}
+
+inline bool finiteFrameCoupling(const FrameCoupling& c) noexcept {
+    return std::isfinite(c.linearScale) && c.linearScale >= 0.0f &&
+           std::isfinite(c.angularScale) && c.angularScale >= 0.0f &&
+           std::isfinite(c.coriolisScale) && c.coriolisScale >= 0.0f &&
+           std::isfinite(c.maxLinearAcc) && c.maxLinearAcc >= 0.0f &&
+           std::isfinite(c.maxAngularAcc) && c.maxAngularAcc >= 0.0f &&
+           std::isfinite(c.maxCentrifugalAcc) && c.maxCentrifugalAcc >= 0.0f &&
+           std::isfinite(c.wakeAccThreshold) && c.wakeAccThreshold >= 0.0f;
+}
+
+inline bool finiteGravityZoneDesc(const GravityZoneDesc& d) noexcept {
+    return world_detail::finite3d(d.center) && world_detail::finiteQuat4f(d.rotation) &&
+           world_detail::finite3f(d.half) && d.half[0] >= 0.0f && d.half[1] >= 0.0f && d.half[2] >= 0.0f &&
+           std::isfinite(d.outerRadius) && d.outerRadius >= 0.0 &&
+           std::isfinite(d.innerRadius) && d.innerRadius >= 0.0 &&
+           std::isfinite(d.halfHeight) && d.halfHeight >= 0.0f &&
+           std::isfinite(d.falloff) && d.falloff >= 0.0f &&
+           world_detail::finite3f(d.gravity) &&
+           std::isfinite(d.surfaceGravity) && std::isfinite(d.surfaceRadius) && d.surfaceRadius >= 0.0 &&
+           std::isfinite(d.omega) && std::isfinite(d.inertialScale);
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -163,11 +195,13 @@ bool ReferenceFrame::setParent(std::shared_ptr<ReferenceFrame> parent) {
 }
 
 void ReferenceFrame::setState(const FrameStateD& s) noexcept {
+    if (!finiteFrameStateD(s)) return;
     state_ = s;
     qNormD(state_.q);
 }
 
 void ReferenceFrame::advanceState(const FrameStateD& next, double dt, bool deriveAcc) noexcept {
+    if (!finiteFrameStateD(next) || !std::isfinite(dt)) return;
     FrameStateD s = next;
     qNormD(s.q);
     if (deriveAcc && dt > 1e-6) {
@@ -430,12 +464,16 @@ void ReferenceFrame::transformRay(const ReferenceFrame* from, const ReferenceFra
 // ---------------------------------------------------------------------------
 
 void World::applyImpulseD(std::uint32_t body, const float impulse[3], const double at[3]) {
-    if (!hasBody(body)) return;
+    if (!impl_->hasValidBody(body) || !world_detail::finite3f(impulse) || !world_detail::finite3d(at)) {
+        return;
+    }
     b3Body_ApplyLinearImpulse(impl_->bodies[body].id, world_detail::v3(impulse), b3Pos{at[0], at[1], at[2]}, true);
 }
 
 void World::applyForceD(std::uint32_t body, const float force[3], const double at[3]) {
-    if (!hasBody(body)) return;
+    if (!impl_->hasValidBody(body) || !world_detail::finite3f(force) || !world_detail::finite3d(at)) {
+        return;
+    }
     b3Body_ApplyForce(impl_->bodies[body].id, world_detail::v3(force), b3Pos{at[0], at[1], at[2]}, true);
 }
 
@@ -458,13 +496,15 @@ void World::setFrame(std::shared_ptr<ReferenceFrame> frame) {
 
 void World::setFrame(std::shared_ptr<ReferenceFrame> frame, const FrameCoupling& coupling) {
     impl_->frame = std::move(frame);
-    impl_->coupling = coupling;
+    if (finiteFrameCoupling(coupling)) impl_->coupling = coupling;
     impl_->hadPrevInertial = false;
 }
 
 std::shared_ptr<ReferenceFrame> World::frame() const { return impl_->frame; }
 
-void World::setFrameCoupling(const FrameCoupling& coupling) { impl_->coupling = coupling; }
+void World::setFrameCoupling(const FrameCoupling& coupling) {
+    if (finiteFrameCoupling(coupling)) impl_->coupling = coupling;
+}
 
 FrameCoupling World::frameCoupling() const { return impl_->coupling; }
 
@@ -479,6 +519,7 @@ void World::Impl::wakeDynamicBodiesInZone(const GravityZoneDesc& d) {
 }
 
 std::uint32_t World::addGravityZone(const GravityZoneDesc& d) {
+    if (!finiteGravityZoneDesc(d)) return 0;
     GravityZoneRec rec;
     rec.id = impl_->nextZoneId++;
     rec.desc = d;
@@ -489,6 +530,7 @@ std::uint32_t World::addGravityZone(const GravityZoneDesc& d) {
 }
 
 void World::updateGravityZone(std::uint32_t zone, const GravityZoneDesc& d) {
+    if (!finiteGravityZoneDesc(d)) return;
     for (GravityZoneRec& r : impl_->gravityZones) {
         if (r.alive && r.id == zone) {
             impl_->wakeDynamicBodiesInZone(r.desc);
@@ -708,7 +750,8 @@ void World::Impl::applyFrameAndGravityForces(float /*dt*/) {
             static_cast<float>(totalAcc[1] * m),
             static_cast<float>(totalAcc[2] * m),
         };
-        if (force.x != 0.0f || force.y != 0.0f || force.z != 0.0f) {
+        if (std::isfinite(force.x) && std::isfinite(force.y) && std::isfinite(force.z) &&
+            (force.x != 0.0f || force.y != 0.0f || force.z != 0.0f)) {
             b3Body_ApplyForceToCenter(rec.id, force, /*wake=*/false);
         }
     }
@@ -761,6 +804,7 @@ std::uint32_t World::transferBody(std::uint32_t body, World& targetWorld,
     b3BodyId dstId;
     const bool fixed = (btype == b3_staticBody);
     const std::uint32_t dstSlot = targetWorld.impl_->add(d, dstId, fixed);
+    if (dstSlot == kWorld) return kWorld;
     bool attachedAny = false;
     for (b3ShapeId s : shapes) {
         b3ShapeDef sd = b3DefaultShapeDef();

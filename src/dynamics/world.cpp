@@ -25,7 +25,9 @@ void World::setWarmStarting(bool enable) {
 }
 
 void World::setContactRecycleDistance(float distance) {
-    if (impl_) b3World_SetContactRecycleDistance(impl_->world, distance);
+    if (impl_ && std::isfinite(distance) && distance >= 0.0f) {
+        b3World_SetContactRecycleDistance(impl_->world, distance);
+    }
 }
 
 World::~World() {
@@ -47,6 +49,7 @@ World::~World() {
 }
 
 void World::setGravity(float x, float y, float z) {
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return;
     impl_->baseGravity[0] = x;
     impl_->baseGravity[1] = y;
     impl_->baseGravity[2] = z;
@@ -57,13 +60,20 @@ int World::autoWorkerCount() noexcept {
     return std::clamp<int>(static_cast<int>(hw / 2u), 2, 12);
 }
 
-void World::setMaxSpeed(float speed) { b3World_SetMaximumLinearSpeed(impl_->world, speed); }
+void World::setMaxSpeed(float speed) {
+    if (!std::isfinite(speed) || !(speed > 0.0f)) return;
+    b3World_SetMaximumLinearSpeed(impl_->world, speed);
+}
 void World::setContactHertz(float hertz) {
+    if (!std::isfinite(hertz)) return;
     // (Damping and push-out speed stay Box3D's defaults.)
     const b3WorldDef d = b3DefaultWorldDef();
     b3World_SetContactTuning(impl_->world, hertz > 0.0f ? hertz : d.contactHertz, d.contactDampingRatio, d.contactSpeed);
 }
-void World::setHitSpeed(float speed) { b3World_SetHitEventThreshold(impl_->world, speed); }
+void World::setHitSpeed(float speed) {
+    if (!std::isfinite(speed) || speed < 0.0f) return;
+    b3World_SetHitEventThreshold(impl_->world, speed);
+}
 void World::setWorkers(int workers) {
     const int next = workers <= 0 ? autoWorkerCount() : std::clamp(workers, 1, 16);
     if (next != impl_->workerCount) {
@@ -74,10 +84,15 @@ void World::setWorkers(int workers) {
 }
 
 std::uint32_t World::addCapsule(const BodyDesc& d, float radius, float halfHeight) {
-    if (!(radius > 0.0f) || !(halfHeight >= 0.0f)) return kWorld;
+    if (!finiteBodyDesc(d) || !std::isfinite(radius) || !std::isfinite(halfHeight) ||
+        !(radius > 0.0f) || !(halfHeight >= 0.0f)) {
+        return kWorld;
+    }
+    const float volume = 3.14159265f * radius * radius * (2.0f * halfHeight + 1.33333333f * radius);
+    if (!finiteDensity(d.mass, volume)) return kWorld;
     b3BodyId id;
     const std::uint32_t slot = impl_->add(d, id);
-    const float volume = 3.14159265f * radius * radius * (2.0f * halfHeight + 1.33333333f * radius);
+    if (slot == kWorld) return kWorld;
     const b3ShapeDef sd = impl_->shape(d, volume);
     const b3Capsule c{b3Vec3{0, -halfHeight, 0}, b3Vec3{0, halfHeight, 0}, radius};
     b3CreateCapsuleShape(id, &sd, &c);
@@ -90,13 +105,25 @@ std::uint32_t World::addCapsule(const BodyDesc& d, float radius, float halfHeigh
 }
 
 std::uint32_t World::addHull(const BodyDesc& d, const float* xyz, int points) {
-    if (!xyz || points < 4) return kWorld;
+    if (!finiteBodyDesc(d) || !xyz || points < 4) return kWorld;
     std::vector<b3Vec3> pts(static_cast<std::size_t>(points));
-    for (int i = 0; i < points; i++) pts[static_cast<std::size_t>(i)] = v3(xyz + 3 * static_cast<std::size_t>(i));
+    for (int i = 0; i < points; i++) {
+        const float* p = xyz + 3 * static_cast<std::size_t>(i);
+        if (!finite3f(p)) return kWorld;
+        pts[static_cast<std::size_t>(i)] = v3(p);
+    }
     b3HullData* hull = b3CreateHull(pts.data(), points, points);
     if (!hull) return kWorld;
+    if (!finiteDensity(d.mass, hull->volume)) {
+        b3DestroyHull(hull);
+        return kWorld;
+    }
     b3BodyId id;
     const std::uint32_t slot = impl_->add(d, id);
+    if (slot == kWorld) {
+        b3DestroyHull(hull);
+        return kWorld;
+    }
     const b3ShapeDef sd = impl_->shape(d, hull->volume);
     b3CreateHullShape(id, &sd, hull);
     float mn[3] = {FLT_MAX, FLT_MAX, FLT_MAX}, mx[3] = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
@@ -114,9 +141,13 @@ std::uint32_t World::addHull(const BodyDesc& d, const float* xyz, int points) {
 
 std::uint32_t World::addMesh(const BodyDesc& d, const float* xyz, int vertices, const std::int32_t* indices,
                              int triangles) {
-    if (!xyz || !indices || vertices < 3 || triangles < 1) return kWorld;
+    if (!finiteBodyDesc(d) || !xyz || !indices || vertices < 3 || triangles < 1) return kWorld;
     std::vector<b3Vec3> verts(static_cast<std::size_t>(vertices));
-    for (int i = 0; i < vertices; i++) verts[static_cast<std::size_t>(i)] = v3(xyz + 3 * static_cast<std::size_t>(i));
+    for (int i = 0; i < vertices; i++) {
+        const float* p = xyz + 3 * static_cast<std::size_t>(i);
+        if (!finite3f(p)) return kWorld;
+        verts[static_cast<std::size_t>(i)] = v3(p);
+    }
     std::vector<std::int32_t> idx(indices, indices + 3 * static_cast<std::size_t>(triangles));
     for (std::int32_t i : idx) {
         if (i < 0 || i >= vertices) return kWorld;
@@ -131,6 +162,10 @@ std::uint32_t World::addMesh(const BodyDesc& d, const float* xyz, int vertices, 
     if (!mesh) return kWorld;
     b3BodyId id;
     const std::uint32_t slot = impl_->add(d, id, true);
+    if (slot == kWorld) {
+        b3DestroyMesh(mesh);
+        return kWorld;
+    }
     const b3ShapeDef sd = impl_->shape(d, 0.0f);
     b3CreateMeshShape(id, &sd, mesh, b3Vec3{1, 1, 1});
     impl_->bodies[slot].mesh = mesh;
@@ -149,12 +184,16 @@ std::uint32_t World::addMesh(const BodyDesc& d, const float* xyz, int vertices, 
 
 std::uint32_t World::addHeightField(const BodyDesc& d, const float* heights, int countX, int countZ,
                                     const float scale[3], float minH, float maxH) {
-    if (!heights || countX < 2 || countZ < 2 || !(scale[0] > 0.0f) || !(scale[1] > 0.0f) || !(scale[2] > 0.0f) ||
-        maxH < minH) {
+    if (!finiteBodyDesc(d) || !heights || countX < 2 || countZ < 2 || !finite3f(scale) ||
+        !(scale[0] > 0.0f) || !(scale[1] > 0.0f) || !(scale[2] > 0.0f) ||
+        !std::isfinite(minH) || !std::isfinite(maxH) || maxH < minH) {
         return kWorld;
     }
     const std::size_t n = static_cast<std::size_t>(countX) * static_cast<std::size_t>(countZ);
     std::vector<float> copy(heights, heights + n);
+    for (float h : copy) {
+        if (!std::isfinite(h)) return kWorld;
+    }
     b3HeightFieldDef hfd = {};
     hfd.heights = copy.data();
     hfd.materialIndices = nullptr;
@@ -168,6 +207,10 @@ std::uint32_t World::addHeightField(const BodyDesc& d, const float* heights, int
     if (!hf) return kWorld;
     b3BodyId id;
     const std::uint32_t slot = impl_->add(d, id, true);
+    if (slot == kWorld) {
+        b3DestroyHeightField(hf);
+        return kWorld;
+    }
     BodyDesc sdDesc = d;
     sdDesc.events = false;
     const b3ShapeDef sd = impl_->shape(sdDesc, 0.0f);
@@ -180,9 +223,16 @@ std::uint32_t World::addHeightField(const BodyDesc& d, const float* heights, int
 }
 
 std::uint32_t World::addBox(const BodyDesc& d, const float half[3]) {
+    if (!finiteBodyDesc(d) || !finite3f(half) ||
+        !(half[0] > 0.0f) || !(half[1] > 0.0f) || !(half[2] > 0.0f)) {
+        return kWorld;
+    }
+    const float volume = 8.0f * half[0] * half[1] * half[2];
+    if (!finiteDensity(d.mass, volume)) return kWorld;
     b3BodyId id;
     const std::uint32_t slot = impl_->add(d, id);
-    const b3ShapeDef sd = impl_->shape(d, 8.0f * half[0] * half[1] * half[2]);
+    if (slot == kWorld) return kWorld;
+    const b3ShapeDef sd = impl_->shape(d, volume);
     const b3BoxHull hull = b3MakeBoxHull(half[0], half[1], half[2]);
     b3CreateHullShape(id, &sd, &hull.base);
     classifyBoxShape(half, impl_->bodies[slot].shape, impl_->bodies[slot].extentSize);
@@ -194,13 +244,24 @@ std::uint32_t World::addBox(const BodyDesc& d, const float half[3]) {
 }
 
 std::uint32_t World::addBoxes(const BodyDesc& d, const Part* parts, int count) {
-    if (count < 1) return kWorld;
+    if (!parts || count < 1) return kWorld;
     bool massless = true;
-    for (int i = 0; i < count; i++) massless = massless && !(parts[i].mass > 0.0f);
+    for (int i = 0; i < count; i++) {
+        const Part& p = parts[i];
+        if (!finite3f(p.h) || !(p.h[0] > 0.0f) || !(p.h[1] > 0.0f) || !(p.h[2] > 0.0f) ||
+            !finite3f(p.c) || !finiteQuat4f(p.q) || !std::isfinite(p.mass) || p.mass < 0.0f) {
+            return kWorld;
+        }
+        const float volume = 8.0f * p.h[0] * p.h[1] * p.h[2];
+        if (!finiteDensity(p.mass, volume)) return kWorld;
+        massless = massless && !(p.mass > 0.0f);
+    }
     BodyDesc whole = d;
     whole.mass = massless ? 0.0f : 1.0f;
+    if (!finiteBodyDesc(whole)) return kWorld;
     b3BodyId id;
     const std::uint32_t slot = impl_->add(whole, id);
+    if (slot == kWorld) return kWorld;
     b3ShapeDef sd = impl_->shape(d, 0.0f);
     sd.updateBodyMass = false;
     for (int i = 0; i < count; i++) {
@@ -209,7 +270,7 @@ std::uint32_t World::addBoxes(const BodyDesc& d, const Part* parts, int count) {
         sd.density = p.mass > 0.0f && volume > 0.0f ? p.mass / volume : 0.0f;
         b3Transform at;
         at.p = v3(p.c);
-        at.q = quat(p.q);
+        at.q = normalizedQuat(p.q);
         const b3BoxHull hull = b3MakeTransformedBoxHull(p.h[0], p.h[1], p.h[2], at);
         b3CreateHullShape(id, &sd, &hull.base);
     }
@@ -355,10 +416,13 @@ Structure* World::structure(std::uint32_t structure) const {
 }
 
 std::uint32_t World::addSphere(const BodyDesc& d, float radius) {
-    if (!(radius > 0.0f)) return kWorld;
+    if (!finiteBodyDesc(d) || !std::isfinite(radius) || !(radius > 0.0f)) return kWorld;
+    const float volume = 4.18879020f * radius * radius * radius;
+    if (!finiteDensity(d.mass, volume)) return kWorld;
     b3BodyId id;
     const std::uint32_t slot = impl_->add(d, id);
-    const b3ShapeDef sd = impl_->shape(d, 4.18879020f * radius * radius * radius);
+    if (slot == kWorld) return kWorld;
+    const b3ShapeDef sd = impl_->shape(d, volume);
     const b3Sphere s{b3Vec3{0, 0, 0}, radius};
     b3CreateSphereShape(id, &sd, &s);
     impl_->bodies[slot].shape = BodyShape::Sphere;
@@ -394,11 +458,13 @@ void World::removeBody(std::uint32_t body) {
 
 void World::step(float dt, int substeps) {
     join();
+    if (!std::isfinite(dt) || !(dt > 0.0f)) return;
     stepNow(dt, substeps);
 }
 
 void World::stepAsync(float dt, int substeps) {
     join();
+    if (!std::isfinite(dt) || !(dt > 0.0f)) return;
     Impl& s = *impl_;
     if (!s.stepper.joinable()) {
         s.stepper = std::thread([&s, this] {
@@ -573,11 +639,12 @@ PoseD World::poseD(std::uint32_t body) const {
 }
 
 void World::setPose(std::uint32_t body, const Pose& pose) {
-    if (!impl_->hasValidBody(body)) return;
-    b3Body_SetTransform(impl_->bodies[body].id, b3Pos{pose.p[0], pose.p[1], pose.p[2]}, quat(pose.q));
+    if (!impl_->hasValidBody(body) || !finitePose(pose)) return;
+    const b3Quat q = normalizedQuat(pose.q);
+    b3Body_SetTransform(impl_->bodies[body].id, b3Pos{pose.p[0], pose.p[1], pose.p[2]}, q);
     PoseD pd;
     pd.p[0] = pose.p[0]; pd.p[1] = pose.p[1]; pd.p[2] = pose.p[2];
-    for (int k = 0; k < 4; ++k) pd.q[k] = pose.q[k];
+    pd.q[0] = q.v.x; pd.q[1] = q.v.y; pd.q[2] = q.v.z; pd.q[3] = q.s;
     impl_->bodies[body].prevPose = pd;
     impl_->bodies[body].currPose = pd;
     impl_->snapshotDirty = true;
@@ -585,10 +652,13 @@ void World::setPose(std::uint32_t body, const Pose& pose) {
 }
 
 void World::setPoseD(std::uint32_t body, const PoseD& pose) {
-    if (!impl_->hasValidBody(body)) return;
-    b3Body_SetTransform(impl_->bodies[body].id, b3Pos{pose.p[0], pose.p[1], pose.p[2]}, quat(pose.q));
-    impl_->bodies[body].prevPose = pose;
-    impl_->bodies[body].currPose = pose;
+    if (!impl_->hasValidBody(body) || !finitePoseD(pose)) return;
+    const b3Quat q = normalizedQuat(pose.q);
+    b3Body_SetTransform(impl_->bodies[body].id, b3Pos{pose.p[0], pose.p[1], pose.p[2]}, q);
+    PoseD norm = pose;
+    norm.q[0] = q.v.x; norm.q[1] = q.v.y; norm.q[2] = q.v.z; norm.q[3] = q.s;
+    impl_->bodies[body].prevPose = norm;
+    impl_->bodies[body].currPose = norm;
     impl_->snapshotDirty = true;
     if (impl_->bodies[body].fixed) impl_->staticSnapDirty = true;
 }
@@ -604,41 +674,41 @@ void World::velocity(std::uint32_t body, float linear[3], float angular[3]) cons
 }
 
 void World::setVelocity(std::uint32_t body, const float linear[3], const float angular[3]) {
-    if (!impl_->hasValidBody(body)) return;
+    if (!impl_->hasValidBody(body) || !finite3f(linear) || !finite3f(angular)) return;
     b3Body_SetLinearVelocity(impl_->bodies[body].id, v3(linear));
     b3Body_SetAngularVelocity(impl_->bodies[body].id, v3(angular));
 }
 
 void World::applyImpulse(std::uint32_t body, const float impulse[3], const float at[3]) {
-    if (!impl_->hasValidBody(body)) return;
+    if (!impl_->hasValidBody(body) || !finite3f(impulse) || !finite3f(at)) return;
     b3Body_ApplyLinearImpulse(impl_->bodies[body].id, v3(impulse), b3Pos{at[0], at[1], at[2]}, true);
 }
 
 void World::applyForce(std::uint32_t body, const float force[3], const float at[3]) {
-    if (!impl_->hasValidBody(body)) return;
+    if (!impl_->hasValidBody(body) || !finite3f(force) || !finite3f(at)) return;
     b3Body_ApplyForce(impl_->bodies[body].id, v3(force), b3Pos{at[0], at[1], at[2]}, true);
 }
 
 void World::applyTorque(std::uint32_t body, const float torque[3]) {
-    if (!impl_->hasValidBody(body)) return;
+    if (!impl_->hasValidBody(body) || !finite3f(torque)) return;
     b3Body_ApplyTorque(impl_->bodies[body].id, v3(torque), true);
 }
 
 float World::mass(std::uint32_t body) const { return impl_->hasValidBody(body) ? b3Body_GetMass(impl_->bodies[body].id) : 0.0f; }
 
 void World::moveTo(std::uint32_t body, const Pose& pose, float dt) {
-    if (!impl_->hasValidBody(body) || !(dt > 0.0f)) return;
+    if (!impl_->hasValidBody(body) || !finitePose(pose) || !std::isfinite(dt) || !(dt > 0.0f)) return;
     b3WorldTransform t;
     t.p = b3Pos{pose.p[0], pose.p[1], pose.p[2]};
-    t.q = quat(pose.q);
+    t.q = normalizedQuat(pose.q);
     b3Body_SetTargetTransform(impl_->bodies[body].id, t, dt, true);
 }
 
 void World::moveToD(std::uint32_t body, const PoseD& pose, float dt) {
-    if (!impl_->hasValidBody(body) || !(dt > 0.0f)) return;
+    if (!impl_->hasValidBody(body) || !finitePoseD(pose) || !std::isfinite(dt) || !(dt > 0.0f)) return;
     b3WorldTransform t;
     t.p = b3Pos{pose.p[0], pose.p[1], pose.p[2]};
-    t.q = quat(pose.q);
+    t.q = normalizedQuat(pose.q);
     b3Body_SetTargetTransform(impl_->bodies[body].id, t, dt, true);
 }
 

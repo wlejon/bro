@@ -56,9 +56,14 @@ void capsuleSweptBounds(const double pos[3], const Capsule& c, const double tran
     }
 }
 
+inline bool finiteCapsule(const Capsule& c) noexcept {
+    return finite3f(c.a) && finite3f(c.b) && std::isfinite(c.radius) && c.radius > 0.0f;
+}
+
 }  // namespace
 
 std::vector<MoverPlane> World::collideCapsule(const float position[3], const Capsule& c, std::uint32_t mask) const {
+    if (!finite3f(position) || !finiteCapsule(c)) return {};
     const double p[3] = {position[0], position[1], position[2]};
     const auto res = collideCapsuleD(p, c, mask);
     std::vector<MoverPlane> out;
@@ -76,6 +81,7 @@ std::vector<MoverPlane> World::collideCapsule(const float position[3], const Cap
 }
 
 std::vector<MoverPlaneD> World::collideCapsuleD(const double position[3], const Capsule& c, std::uint32_t mask) const {
+    if (!finite3d(position) || !finiteCapsule(c)) return {};
     if (!impl_->fields.empty() || !impl_->instanceTables.empty() || !impl_->structures.empty()) {
         double mn[3], mx[3];
         capsuleSweptBounds(position, c, nullptr, 0.25, mn, mx);
@@ -93,6 +99,7 @@ std::vector<MoverPlaneD> World::collideCapsuleD(const double position[3], const 
 
 MoveResult World::moveCapsule(const float position[3], const Capsule& c, const float translation[3],
                               const float velocity[3], std::uint32_t mask, int iterations) const {
+    if (!finite3f(position) || !finiteCapsule(c) || !finite3f(translation) || !finite3f(velocity)) return {};
     const double p[3] = {position[0], position[1], position[2]};
     const double tr[3] = {translation[0], translation[1], translation[2]};
     const MoveResultD r = moveCapsuleD(p, c, tr, velocity, mask, iterations);
@@ -118,6 +125,7 @@ MoveResult World::moveCapsule(const float position[3], const Capsule& c, const f
 
 MoveResultD World::moveCapsuleD(const double position[3], const Capsule& c, const double translation[3],
                                 const float velocity[3], std::uint32_t mask, int iterations) const {
+    if (!finite3d(position) || !finiteCapsule(c) || !finite3d(translation) || !finite3f(velocity)) return {};
     if (!impl_->fields.empty() || !impl_->instanceTables.empty() || !impl_->structures.empty()) {
         double mn[3], mx[3];
         capsuleSweptBounds(position, c, translation, 0.5, mn, mx);

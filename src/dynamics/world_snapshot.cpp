@@ -291,8 +291,10 @@ void writeRowFromDualPose(const PoseD& prev, const PoseD& curr, bool awake, floa
 RayHitD raycastWorldSnap(const WorldSnapshot& snap, const double origin[3], const double dir[3],
                          double maxDistance, std::uint32_t mask) noexcept {
     RayHitD out;
-    const double len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
-    if (!(len > 1e-12) || !(maxDistance > 0.0)) return out;
+    if (!world_detail::finite3d(origin) || !world_detail::finite3d(dir) ||
+        !std::isfinite(maxDistance) || !(maxDistance > 0.0)) return out;
+    const double len = std::hypot(dir[0], std::hypot(dir[1], dir[2]));
+    if (!std::isfinite(len) || !(len > 1e-12)) return out;
     const double inv = 1.0 / len;
     const double u[3] = {dir[0] * inv, dir[1] * inv, dir[2] * inv};
     const double invD[3] = {

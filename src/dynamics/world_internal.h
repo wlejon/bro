@@ -29,6 +29,52 @@ namespace world_detail {
 inline b3Vec3 v3(const float* p) { return b3Vec3{p[0], p[1], p[2]}; }
 inline b3Quat quat(const float* q) { return b3Quat{{q[0], q[1], q[2]}, q[3]}; }
 
+inline bool finite3f(const float v[3]) noexcept {
+    return v && std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+}
+
+inline bool finite3d(const double v[3]) noexcept {
+    return v && std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+}
+
+inline bool finiteQuat4f(const float q[4]) noexcept {
+    if (!q || !std::isfinite(q[0]) || !std::isfinite(q[1]) || !std::isfinite(q[2]) || !std::isfinite(q[3])) {
+        return false;
+    }
+    const double n2 = static_cast<double>(q[0]) * q[0] + static_cast<double>(q[1]) * q[1] +
+                      static_cast<double>(q[2]) * q[2] + static_cast<double>(q[3]) * q[3];
+    return std::isfinite(n2) && n2 > 1e-12;
+}
+
+inline b3Quat normalizedQuat(const float q[4]) noexcept {
+    const double n2 = static_cast<double>(q[0]) * q[0] + static_cast<double>(q[1]) * q[1] +
+                      static_cast<double>(q[2]) * q[2] + static_cast<double>(q[3]) * q[3];
+    if (!std::isfinite(n2) || n2 <= 1e-12) return b3Quat_identity;
+    const double inv = 1.0 / std::sqrt(n2);
+    return b3Quat{{static_cast<float>(q[0] * inv), static_cast<float>(q[1] * inv), static_cast<float>(q[2] * inv)},
+                  static_cast<float>(q[3] * inv)};
+}
+
+inline bool finitePose(const Pose& p) noexcept { return finite3f(p.p) && finiteQuat4f(p.q); }
+inline bool finitePoseD(const PoseD& p) noexcept { return finite3d(p.p) && finiteQuat4f(p.q); }
+
+inline bool finiteBodyDesc(const BodyDesc& d) noexcept {
+    const bool posOk = d.hasPosD ? (finite3d(d.posD) && finiteQuat4f(d.pose.q)) : finitePose(d.pose);
+    return posOk && std::isfinite(d.mass) && d.mass >= 0.0f &&
+           std::isfinite(d.friction) && d.friction >= 0.0f &&
+           std::isfinite(d.restitution) && d.restitution >= 0.0f &&
+           finite3f(d.velocity) && finite3f(d.angular) &&
+           std::isfinite(d.linearDamping) && d.linearDamping >= 0.0f &&
+           std::isfinite(d.angularDamping) && d.angularDamping >= 0.0f &&
+           std::isfinite(d.gravityScale) &&
+           std::isfinite(d.sleepThreshold) && d.sleepThreshold >= 0.0f;
+}
+
+inline bool finiteDensity(float mass, float volume) noexcept {
+    if (!(mass > 0.0f)) return true;
+    return std::isfinite(volume) && volume > 0.0f && std::isfinite(mass / volume);
+}
+
 inline Pose poseOf(const b3WorldTransform& t) {
     Pose p;
     p.p[0] = static_cast<float>(t.p.x);
@@ -357,7 +403,7 @@ struct World::Impl {
         bd.type = fixed ? b3_staticBody : d.kinematic ? b3_kinematicBody : b3_dynamicBody;
         bd.position = d.hasPosD ? b3Pos{d.posD[0], d.posD[1], d.posD[2]}
                                 : b3Pos{d.pose.p[0], d.pose.p[1], d.pose.p[2]};
-        bd.rotation = world_detail::quat(d.pose.q);
+        bd.rotation = world_detail::normalizedQuat(d.pose.q);
         bd.linearVelocity = world_detail::v3(d.velocity);
         bd.angularVelocity = world_detail::v3(d.angular);
         bd.linearDamping = d.linearDamping;
@@ -366,7 +412,8 @@ struct World::Impl {
         bd.isBullet = d.bullet;
         if (d.sleepThreshold > 0.0f) bd.sleepThreshold = d.sleepThreshold;
         std::uint32_t slot;
-        if (!freeBodies.empty()) {
+        const bool reused = !freeBodies.empty();
+        if (reused) {
             slot = freeBodies.back();
             freeBodies.pop_back();
         } else {
@@ -375,6 +422,11 @@ struct World::Impl {
         }
         bd.userData = world_detail::tag(slot);
         out = b3CreateBody(world, &bd);
+        if (!b3Body_IsValid(out)) {
+            if (reused) freeBodies.push_back(slot);
+            else bodies.pop_back();
+            return kWorld;
+        }
         bodies[slot].id = out;
         bodies[slot].alive = true;
         bodies[slot].fixed = fixed;
@@ -429,7 +481,8 @@ struct World::Impl {
 
     b3ShapeDef shape(const BodyDesc& d, float volume) const {
         b3ShapeDef sd = b3DefaultShapeDef();
-        sd.density = d.mass > 0.0f && volume > 0.0f ? d.mass / volume : 0.0f;
+        const float dens = (d.mass > 0.0f && volume > 0.0f) ? (d.mass / volume) : 0.0f;
+        sd.density = std::isfinite(dens) ? dens : 0.0f;
         sd.baseMaterial.friction = d.friction;
         sd.baseMaterial.restitution = d.restitution;
         sd.filter.categoryBits = d.layers;

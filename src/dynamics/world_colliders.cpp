@@ -156,8 +156,9 @@ std::size_t World::applyImpulsesBatch(const float* rows, std::size_t rowCount,
 
 bool World::updateHeightField(std::uint32_t body, const float* heights, int countX, int countZ,
                               const float scale[3], float minH, float maxH) {
-    if (!hasBody(body) || !heights || countX < 2 || countZ < 2 ||
-        !(scale[0] > 0.0f) || !(scale[1] > 0.0f) || !(scale[2] > 0.0f) || maxH < minH) {
+    if (!impl_->hasValidBody(body) || !heights || countX < 2 || countZ < 2 || !finite3f(scale) ||
+        !(scale[0] > 0.0f) || !(scale[1] > 0.0f) || !(scale[2] > 0.0f) ||
+        !std::isfinite(minH) || !std::isfinite(maxH) || maxH < minH) {
         return false;
     }
     BodyRec& rec = impl_->bodies[body];
@@ -165,6 +166,9 @@ bool World::updateHeightField(std::uint32_t body, const float* heights, int coun
 
     const std::size_t n = static_cast<std::size_t>(countX) * static_cast<std::size_t>(countZ);
     std::vector<float> copy(heights, heights + n);
+    for (float h : copy) {
+        if (!std::isfinite(h)) return false;
+    }
     b3HeightFieldDef hfd = {};
     hfd.heights = copy.data();
     hfd.materialIndices = nullptr;
