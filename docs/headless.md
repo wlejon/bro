@@ -19,7 +19,7 @@ Scripts and `-e` expressions are compiled in-process by bronze and run against t
 
 | Flag | Description |
 |------|-------------|
-| `--audio`, `--real-audio` | Open the real audio device and mic (PipeWire, WASAPI or CoreAudio; `BROAUDIO_BACKEND=null` runs without one)|sdl\|null` overrides). Off by default: headless runs the DSP graph with no device attached, so a test never claims the machine's sound hardware. |
+| `--audio`, `--real-audio` | Open the real audio device and mic (PipeWire, WASAPI or CoreAudio; `BROAUDIO_BACKEND=null` runs without one). Off by default: headless runs the DSP graph with no device attached, so a test never claims the machine's sound hardware. |
 | `--width N` | Viewport width in pixels (default: 1920) |
 | `--height N` | Viewport height in pixels (default: 1080) |
 | `--device-scale-factor S` | Render as a HiDPI display with `S` device px per CSS px (default 1): `devicePixelRatio`, `@media (resolution)` and every captured frame follow, layout and input stay in CSS px. Same as calling `setDeviceScaleFactor(S)` first. |
