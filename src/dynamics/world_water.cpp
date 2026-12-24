@@ -1,6 +1,7 @@
 // What water does to the bodies in it: it presses on what of a body's skin is under it, and drags on it, by
 // each part of the skin alone. So what floats, how deep and which way up, how it rolls, how hard it is to
 // push and which way it slips easily all come of its shape. And the waves on that water.
+#include "water_math.h"
 #include "world_internal.h"
 
 #include <algorithm>
@@ -14,6 +15,7 @@
 namespace bro::dynamics {
 
 using namespace thin_detail;
+using namespace water;
 using world_detail::BodyRec;
 
 namespace {
@@ -25,27 +27,8 @@ constexpr double kMakes = 1.5;                // of the speed of a wave as long 
 constexpr double kGoes = 0.5;                 // of how thick it is: the water that goes with it
 constexpr double kStill = 0.01;                // m/s^2: less than this from rest, it may sleep
 constexpr double kFine = 3;                   // parts, at least, to the length of a skin
+constexpr double kSeam = 0.005;               // of a skin's reach: how far apart its rims may be and still be one
 constexpr std::size_t kMostFaces = 4000;
-
-// The same on every machine, which the library's are not.
-double sineOf(double a) {
-    constexpr double pi = 3.141592653589793;
-    a -= 2 * pi * std::round(a / (2 * pi));
-    if (a > pi / 2) a = pi - a;
-    else if (a < -pi / 2) a = -pi - a;
-    double s = 0;
-    for (int i = 9; i > 0; i--) s = 1 - s * a * a / ((2.0 * i) * (2.0 * i + 1));
-    return a * s;
-}
-double cosineOf(double a) { return sineOf(a + 1.5707963267948966); }
-double fadeOf(double a) {   // e^-a, a >= 0
-    if (a > 40) return 0;
-    double e = 1;
-    a /= 64;
-    for (int i = 8; i > 0; i--) e = 1 - e * a / i;
-    for (int i = 0; i < 6; i++) e *= e;
-    return e;
-}
 
 struct Faces {
     std::vector<D3> p;
@@ -152,12 +135,50 @@ WaterSkin skinOf(Faces f) {
     return s;
 }
 
+// Its rims, where it is open: each edge that one face alone has, closed to the middle of those it goes on with.
+void close(WaterSkin& s) {
+    std::map<std::pair<std::int32_t, std::int32_t>, int> edges;
+    for (std::size_t i = 0; i < s.t.size(); i += 3) for (std::size_t e = 0; e < 3; e++) edges[{s.t[i + e], s.t[i + (e + 1) % 3]}]++;
+    std::map<std::int32_t, std::int32_t> on;   // the other way round, as a face beside it would have it
+    for (const auto& [e, n] : edges) if (!edges.contains({e.second, e.first})) on[e.second] = e.first;
+    while (!on.empty()) {
+        std::vector<std::int32_t> rim;
+        for (auto it = on.begin(); it != on.end(); it = on.find(rim.back())) {
+            if (rim.empty()) rim.push_back(it->first);
+            rim.push_back(it->second);
+            on.erase(it);
+        }
+        if (rim.front() != rim.back() || rim.size() < 4) continue;
+        rim.pop_back();
+        D3 middle;
+        for (const std::int32_t i : rim) middle += s.p[static_cast<std::size_t>(i)] * (1.0 / static_cast<double>(rim.size()));
+        const auto m = static_cast<std::int32_t>(s.p.size() + s.lids.size());
+        s.lids.push_back(middle);
+        for (std::size_t i = 0; i < rim.size(); i++) s.lid.insert(s.lid.end(), {rim[i], rim[(i + 1) % rim.size()], m});
+        for (std::size_t i = 0; i < rim.size(); i++) s.rim.insert(s.rim.end(), {rim[i], rim[(i + 1) % rim.size()]});
+    }
+    if (s.rim.empty()) return;
+    std::vector<bool> touched(s.p.size(), false);
+    for (const std::int32_t i : s.rim) touched[static_cast<std::size_t>(i)] = true;
+    std::vector<bool> in(s.t.size() / 3, false);
+    for (bool more = true; more;) {
+        more = false;
+        for (std::size_t i = 0; i < in.size(); i++) {
+            const std::int32_t* t = &s.t[3 * i];
+            if (in[i] || !(touched[static_cast<std::size_t>(t[0])] || touched[static_cast<std::size_t>(t[1])] || touched[static_cast<std::size_t>(t[2])])) continue;
+            in[i] = more = true;
+            for (int e = 0; e < 3; e++) touched[static_cast<std::size_t>(t[e])] = true;
+            s.room.insert(s.room.end(), {t[0], t[1], t[2]});
+        }
+    }
+}
+
 struct Six {
     double a[6][7] = {};
     void add(const double (&w)[6], double by) {
         for (int i = 0; i < 6; i++) for (int j = 0; j < 6; j++) a[i][j] += w[i] * w[j] * by;
     }
-    // (Whole and positive, as what weighs and what drags are.)
+    // (By its middle row by row: what weighs and what drags is far the most of it.)
     void solve(double (&x)[6]) {
         for (int i = 0; i < 6; i++)
             for (int j = i + 1; j < 6; j++) {
@@ -181,21 +202,23 @@ struct Given {
 // the water gives it that (or what is light would be thrown by its own drag). Of the step's push Box3D's
 // `parts` of it move the body by less than all: pressed as it is so much of a step on, `ahead`, it bobs neither
 // more nor less for that.
-Given giveOf(const Sea& sea, const WaterSkin& skin, b3BodyId id, D3 gravity, double g, double dt, int parts) {
+Given giveOf(const Sea& sea, WaterSkin& skin, b3BodyId id, D3 gravity, double g, double dt, int parts) {
     const double ahead = dt * (parts - 1) / (2.0 * parts);
     Given out;
     const b3Pos c = b3Body_GetWorldCenter(id);
     const D3 at{c.x, c.y, c.z}, v = of(b3Body_GetLinearVelocity(id)), spin = of(b3Body_GetAngularVelocity(id));
     const b3WorldTransform to = b3Body_GetTransform(id);
-    if (at.y - skin.reach - length(at - D3{to.p.x, to.p.y, to.p.z}) > sea.highest()) return out;
+    if (!(skin.held > 0) && at.y - skin.reach - length(at - D3{to.p.x, to.p.y, to.p.z}) > sea.highest()) return out;
+    const bool runs = holds(sea, skin, id, at, g, dt);
+    const double held = skin.held * sea.water.density;
 
     struct At { D3 r, flow; double deep = 0, p = 0; };
     thread_local std::vector<At> its;
-    its.resize(skin.p.size());
+    its.resize(skin.p.size() + skin.lids.size());
     bool wet = false, dry = false;
     const double rho = sea.water.density;
     for (std::size_t i = 0; i < its.size(); i++) {
-        const b3Vec3 turned = b3RotateVector(to.q, toB3(skin.p[i]));
+        const b3Vec3 turned = b3RotateVector(to.q, toB3(i < skin.p.size() ? skin.p[i] : skin.lids[i - skin.p.size()]));
         const D3 x{to.p.x + turned.x, to.p.y + turned.y, to.p.z + turned.z};
         its[i].r = x - at;
         const D3 then = x + (v + cross(spin, its[i].r)) * ahead;
@@ -205,16 +228,19 @@ Given giveOf(const Sea& sea, const WaterSkin& skin, b3BodyId id, D3 gravity, dou
         its[i].flow = s.flow;
         (its[i].deep > 0 ? wet : dry) = true;
     }
-    if (!wet) return out;
+    if (!wet && !(held > 0)) return out;
 
     Six m, goes;
     D3 force, torque;
     double area = 0, up = 0;
-    const double wide = std::max(1e-3, 0.5 * skin.reach), makes = kMakes * std::sqrt(g * wide) * rho;
-    for (std::size_t i = 0; i < skin.t.size(); i += 3) {
+    const double wide = std::max(1e-3, 0.5 * skin.reach), makes = sea.wakes.any() ? 0 : kMakes * std::sqrt(g * wide) * rho;   // (or it makes them in truth)
+    // (Water over an open rim presses there as well: on what is in it, and by that on it.)
+    for (std::size_t i = 0; i < skin.t.size() + skin.lid.size(); i += 3) {
+        const bool lid = i >= skin.t.size();
+        const std::int32_t* const t = lid ? &skin.lid[i - skin.t.size()] : &skin.t[i];
         const At* q[3];
         int under = 0;
-        for (std::size_t e = 0; e < 3; e++) q[e] = &its[static_cast<std::size_t>(skin.t[i + e])], under += q[e]->deep > 0;
+        for (std::size_t e = 0; e < 3; e++) q[e] = &its[static_cast<std::size_t>(t[e])], under += q[e]->deep > 0;
         if (!under) continue;
         // What of it is under water: a triangle, or four corners.
         struct Corner { D3 r; double p; } k[4];
@@ -239,7 +265,7 @@ Given giveOf(const Sea& sea, const WaterSkin& skin, b3BodyId id, D3 gravity, dou
             middle += (k[0].r + k[e].r + k[e + 1].r) * (half / 3);
             size += half;
         }
-        if (size < 1e-12) continue;
+        if (lid || size < 1e-12) continue;
         const D3 un = whole * (1 / std::max(1e-30, length(whole))), r = middle * (1 / size);
         const D3 u = (q[0]->flow + q[1]->flow + q[2]->flow) * (1.0 / 3) - v - cross(spin, r);
         const double by = dot(u, un), fast = length(u), h = 0.5 * rho * size;
@@ -256,14 +282,27 @@ Given giveOf(const Sea& sea, const WaterSkin& skin, b3BodyId id, D3 gravity, dou
         const D3 turn = cross(r, un), tilt = cross(r, D3{0, 1, 0});
         const double w[6] = {un.x, un.y, un.z, turn.x, turn.y, turn.z};
         m.add(w, dt * (square + slope));
+        // (What a slope gives along itself goes with what it gives across: were it not less as that is by the
+        // step's end, what tumbles would draw speed from it.)
+        if (fast > 1e-9) {
+            const D3 on = along * (-2 * slope * by / (fast * fast)), turns = cross(r, on);
+            const double gives[6] = {on.x, on.y, on.z, turns.x, turns.y, turns.z};
+            for (int a = 0; a < 6; a++) for (int b = 0; b < 6; b++) m.a[a][b] += dt * gives[a] * w[b];
+        }
         m.add({0, 1, 0, tilt.x, tilt.y, tilt.z}, dt * (heaves + 0.25 * dt * rho * g * size * std::max(0.0, -un.y)));
         goes.add(w, size);
         area += size;
         // (Its skin's own: small, and the same every way.)
         for (int e = 0; e < 3; e++) m.a[e][e] += dt * skims;
     }
-    if (!(area > 0)) return out;
-    const double thick = 3 * std::max(0.0, up) / (rho * g * area);
+    if (!(area > 0) && !(held > 0)) return out;
+    const double thick = area > 0 ? 3 * std::max(0.0, up) / (rho * g * area) : 0;
+    // What it holds goes with it, and weighs where it lies.
+    force += gravity * held;
+    torque += cross(skin.lies, gravity * held);
+    m.add({1, 0, 0, 0, skin.lies.z, -skin.lies.y}, held);
+    m.add({0, 1, 0, -skin.lies.z, 0, skin.lies.x}, held);
+    m.add({0, 0, 1, skin.lies.y, -skin.lies.x, 0}, held);
     const double mass = b3Body_GetMass(id);
     const b3Matrix3 i = b3Body_GetWorldInverseRotationalInertia(id);
     const S3 inverse{i.cx.x, i.cy.x, i.cz.x, i.cy.y, i.cz.y, i.cz.z};
@@ -284,7 +323,7 @@ Given giveOf(const Sea& sea, const WaterSkin& skin, b3BodyId id, D3 gravity, dou
     out.torque = inertia * D3{x[3], x[4], x[5]} * (1 / dt);
     // (Slow is not still: what bobs is slow at each end of it.)
     const D3 left = out.force * (1 / mass) + gravity, rolls = inverse * out.torque;
-    out.settles = dry && length(left) + skin.reach * length(rolls) > kStill;
+    out.settles = runs || (dry && length(left) + skin.reach * length(rolls) > kStill);
     out.any = std::isfinite(dot(out.force, out.force) + dot(out.torque, out.torque));
     return out;
 }
@@ -294,16 +333,20 @@ Given giveOf(const Sea& sea, const WaterSkin& skin, b3BodyId id, D3 gravity, dou
 double Sea::highest() const {
     double h = water.height;
     for (const Wave& w : waves) h += w.half;
+    if (wakes.any()) h += 1;   // (more than any of theirs)
     return h;
 }
 
-Sea::Place Sea::at(D3 x) const {
+Sea::Place Sea::at(D3 x, bool bodies) const {
     Place p;
     p.height = water.height;
     p.flow = of(water.flow);
     for (const Wave& w : waves) p.height += w.half * cosineOf(w.k * (w.x * x.x + w.z * x.z) - w.turn);
+    const double made = bodies ? wakes.at(x.x, x.z).height : 0;   // (as long as a hull is wide, or some)
+    p.height += made;
     const double deep = std::max(0.0, p.height - x.y);
     p.presses = p.height - x.y;
+    if (made != 0) p.presses -= made * (1 - fadeOf(deep / (8 * wakes.cell)));
     for (const Wave& w : waves) {
         // It goes down as far as it is long: the water under it rides round, less and less.
         const double a = w.k * (w.x * x.x + w.z * x.z) - w.turn, fade = fadeOf(w.k * deep), c = cosineOf(a), speed = w.half * w.omega * fade;
@@ -311,6 +354,21 @@ Sea::Place Sea::at(D3 x) const {
         p.flow += D3{w.x * speed * c, speed * sineOf(a), w.z * speed * c};
     }
     return p;
+}
+
+D3 Sea::surface(double x, double z, double apart) const {
+    D3 s{0, water.height, 0};
+    for (const Wave& w : waves) {
+        const double shows = std::clamp((2 * 3.141592653589793 / (w.k * apart) - 2) / 2, 0.0, 1.0);
+        if (!(shows > 0)) continue;
+        const double a = w.k * (w.x * x + w.z * z) - w.turn, down = -w.half * shows * w.k * sineOf(a);
+        s += {w.x * down, w.half * shows * cosineOf(a), w.z * down};
+    }
+    if (const double shows = std::clamp(2 - apart / (2 * std::max(1e-9, wakes.cell)), 0.0, 1.0); wakes.any() && shows > 0) {
+        const Wakes::Place p = wakes.at(x, z);
+        s += D3{p.x, p.height, p.z} * shows;
+    }
+    return s;
 }
 
 void Sea::set(const World::Water& to, double g) {
@@ -328,6 +386,8 @@ void Sea::set(const World::Water& to, double g) {
         a.phase = w.phase;
         waves.push_back(a);
     }
+    if (any() && to.wakes.size > 0) wakes.set(to.wakes.size, to.wakes.cell, to.wakes.at[0], to.wakes.at[1]);
+    else wakes.clear();
     turnTo(time);
 }
 
@@ -377,6 +437,34 @@ bool World::setSkin(std::uint32_t body, const float* xyz, std::size_t points, co
         f.t.insert(f.t.end(), {t[0], t[1], t[2]});
         for (int e = 0; e < 3; e++) edges[std::minmax(t[e], t[(e + 1) % 3])]++;
     }
+    // (Sides that end a hair apart were meant to meet: a seam lets nothing in.)
+    double reach = 0;
+    for (const std::int32_t i : f.t) reach = std::max(reach, length(f.p[static_cast<std::size_t>(i)]));
+    std::vector<std::int32_t> rims, to(points);
+    for (std::size_t i = 0; i < points; i++) to[i] = static_cast<std::int32_t>(i);
+    for (const auto& [e, n] : edges) if (n == 1) rims.insert(rims.end(), {e.first, e.second});
+    std::sort(rims.begin(), rims.end());
+    rims.erase(std::unique(rims.begin(), rims.end()), rims.end());
+    bool seams = false;
+    for (std::size_t i = 0; i < rims.size(); i++)
+        for (std::size_t j = 0; j < i; j++) {
+            const auto a = static_cast<std::size_t>(rims[i]), b = static_cast<std::size_t>(rims[j]);
+            if (to[b] != rims[j] || length(f.p[a] - f.p[b]) > kSeam * reach) continue;
+            to[a] = rims[j];
+            seams = true;
+            break;
+        }
+    if (seams) {
+        std::vector<std::int32_t> t;
+        edges.clear();
+        for (std::size_t i = 0; i < f.t.size(); i += 3) {
+            const std::int32_t k[3] = {to[static_cast<std::size_t>(f.t[i])], to[static_cast<std::size_t>(f.t[i + 1])], to[static_cast<std::size_t>(f.t[i + 2])]};
+            if (k[0] == k[1] || k[1] == k[2] || k[2] == k[0]) continue;
+            t.insert(t.end(), {k[0], k[1], k[2]});
+            for (int e = 0; e < 3; e++) edges[std::minmax(k[e], k[(e + 1) % 3])]++;
+        }
+        f.t = std::move(t);
+    }
     D3 rim;
     int open = 0;
     for (const auto& [e, n] : edges)
@@ -387,6 +475,7 @@ bool World::setSkin(std::uint32_t body, const float* xyz, std::size_t points, co
     if (volume < 0) for (std::size_t i = 0; i < f.t.size(); i += 3) std::swap(f.t[i + 1], f.t[i + 2]);
     WaterSkin made = skinOf(std::move(f));
     made.given = true;
+    close(made);
     made.body = impl_->bodies[body].id;
     s.skins[body] = std::move(made);
     b3Body_SetAwake(s.bodies[body].id, true);
@@ -415,11 +504,47 @@ const WaterSkin* World::Impl::skinFor(std::uint32_t slot) {
     return &(skins[slot] = std::move(s));
 }
 
+// The waves of what floats in the square, asleep or not, and of what is moved through it.
+void World::Impl::makeWakes(double dt, double g) {
+    Wakes& to = sea.wakes;
+    double x = sea.water.wakes.at[0], z = sea.water.wakes.at[1];
+    if (const std::uint32_t slot = sea.water.wakes.follow; slot < bodies.size() && bodies[slot].alive && b3Body_IsValid(bodies[slot].id)) {
+        const b3Pos p = b3Body_GetPosition(bodies[slot].id);
+        x = p.x;
+        z = p.z;
+    }
+    to.goTo(x, z);
+    to.lift();
+    std::vector<D3> at;
+    std::vector<double> deep;
+    for (std::uint32_t slot = 0; slot < bodies.size(); slot++) {
+        const BodyRec& r = bodies[slot];
+        if (!r.alive || r.fixed || !b3Body_IsValid(r.id) || b3Body_GetType(r.id) == b3_staticBody) continue;
+        if (!skins.contains(slot) && b3Body_ComputeAABB(r.id).lowerBound.y > sea.highest()) continue;
+        const WaterSkin& skin = *skinFor(slot);
+        const b3WorldTransform is = b3Body_GetTransform(r.id);
+        if (is.p.y - skin.reach > sea.highest()) continue;
+        at.resize(skin.p.size() + skin.lids.size());
+        deep.resize(at.size());
+        for (std::size_t i = 0; i < at.size(); i++) {
+            const b3Vec3 v = b3RotateVector(is.q, toB3(i < skin.p.size() ? skin.p[i] : skin.lids[i - skin.p.size()]));
+            at[i] = {is.p.x + v.x, is.p.y + v.y, is.p.z + v.z};
+            deep[i] = sea.at(at[i], false).height - at[i].y;
+        }
+        for (const auto* faces : {&skin.t, &skin.lid})
+            for (std::size_t i = 0; i < faces->size(); i += 3) {
+                const auto a = static_cast<std::size_t>((*faces)[i]), b = static_cast<std::size_t>((*faces)[i + 1]), c = static_cast<std::size_t>((*faces)[i + 2]);
+                if (deep[a] > 0 || deep[b] > 0 || deep[c] > 0) to.press({at[a], at[b], at[c]}, {deep[a], deep[b], deep[c]}, std::max(1e-3, skin.reach));
+            }
+    }
+    to.step(dt, g, fanout());
+}
+
 void World::Impl::applyWater(const World& self, float dt, int parts) {
     sea.turnTo(simTime);
     if (!sea.any() || !(dt > 0)) return;
     const bool still = sea.still();
-    struct One { b3BodyId id; const WaterSkin* skin; D3 gravity; Given given; };
+    struct One { b3BodyId id; WaterSkin* skin; D3 gravity; Given given; };
     std::vector<One> in;
     std::vector<std::uint32_t> slots;
     const double top = sea.highest();
@@ -443,6 +568,7 @@ void World::Impl::applyWater(const World& self, float dt, int parts) {
         in.push_back(o);
     }
     const double g = std::abs(static_cast<double>(baseGravity[1]));
+    if (sea.wakes.any()) makeWakes(dt, g);
     const auto one = [&](std::size_t i) { in[i].given = giveOf(sea, *in[i].skin, in[i].id, in[i].gravity, g, dt, std::max(1, parts)); };
     if (in.size() < 8) for (std::size_t i = 0; i < in.size(); i++) one(i);
     else fanout().run(in.size(), one);

@@ -4089,6 +4089,7 @@ declare class World {
   setSkin(...args: any[]): any;
   setVelocity(...args: any[]): any;
   setWater(...args: any[]): any;
+  setWaterIn(...args: any[]): any;
   setWorkers(...args: any[]): any;
   showContacts(...args: any[]): any;
   snapshotStats(...args: any[]): any;
@@ -4112,6 +4113,8 @@ declare class World {
   warnings(...args: any[]): any;
   waterHeight(...args: any[]): any;
   waterHeights(...args: any[]): any;
+  waterIn(...args: any[]): any;
+  waterMesh(...args: any[]): any;
   [key: string]: any;
 }
 declare class XMLSerializer {

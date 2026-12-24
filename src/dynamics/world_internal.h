@@ -317,6 +317,7 @@ struct World::Impl {
     std::unordered_map<std::uint32_t, WaterSkin> skins;  // by body: what of it meets the water
     const WaterSkin* skinFor(std::uint32_t slot);
     void applyWater(const World& self, float dt, int parts);  // before Box3D's step (world_water.cpp)
+    void makeWakes(double dt, double g);
     std::vector<b3BodyId> afloat;                        // and those kept from sleeping through it
     void letSleep() {
         for (b3BodyId id : afloat) if (b3Body_IsValid(id)) b3Body_EnableSleep(id, true);

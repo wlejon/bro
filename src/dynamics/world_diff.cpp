@@ -386,6 +386,20 @@ bool World::takeWorldSnapshot(std::vector<std::uint8_t>& out) {
     wF32(out, impl_->lastDt);
     wF64(out, impl_->simTime);
     writeThin(out, impl_->thin);
+    std::vector<std::uint32_t> holding;
+    for (std::uint32_t slot = 0; slot < impl_->bodies.size(); slot++) if (waterIn(slot) > 0) holding.push_back(slot);
+    const Wakes& wakes = impl_->sea.wakes;
+    if (holding.empty() && !wakes.any()) return true;
+    wU32(out, static_cast<std::uint32_t>(holding.size()));
+    for (const std::uint32_t slot : holding) wU32(out, slot), wF64(out, impl_->skins.at(slot).held), wF64(out, impl_->skins.at(slot).level);
+    wU32(out, static_cast<std::uint32_t>(wakes.n));
+    if (wakes.any()) {
+        wF64(out, wakes.cell);
+        wF64(out, static_cast<double>(wakes.fromX));
+        wF64(out, static_cast<double>(wakes.fromZ));
+        wU8(out, wakes.lies);
+        for (const auto* f : {&wakes.rises, &wakes.runs, &wakes.pressed}) for (const float v : *f) wF32(out, v);
+    }
     return true;
 }
 
@@ -410,6 +424,9 @@ bool World::restoreWorldSnapshot(const std::uint8_t* data, std::size_t size) {
     float parsedLastDt = 1.0f / 60.0f;
     double parsedSimTime = 0.0;
     std::size_t thinAt = 0;
+    struct Holding { std::uint32_t body = 0; double held = 0, level = 0; };
+    std::vector<Holding> holding;
+    Wakes wakes;
 
     if (isEnvelope) {
         SnapCursor c{data, size, 4};
@@ -473,7 +490,32 @@ bool World::restoreWorldSnapshot(const std::uint8_t* data, std::size_t size) {
         for (int k = 0; k < 3; ++k) if (!c.f32(parsedGravity[k])) return false;
         if (!c.u64(parsedSteps) || !c.f32(parsedLastDt) || !c.f64(parsedSimTime)) return false;
         thinAt = c.pos;
-        if (!readThin(data, size, c.pos, impl_->thin, parsedBodies, false) || c.pos != size) return false;
+        if (!readThin(data, size, c.pos, impl_->thin, parsedBodies, false)) return false;
+        std::uint32_t hCount = 0;
+        const bool wet = c.pos != size;   // (what no water does anything in ends here)
+        if (wet && !c.u32(hCount)) return false;
+        if (!c.fits(hCount, 20)) return false;
+        holding.resize(hCount);
+        for (Holding& one : holding)
+            if (!c.u32(one.body) || !c.f64(one.held) || !c.f64(one.level) || !std::isfinite(one.level) || !std::isfinite(one.held) || one.held < 0) return false;
+        std::uint32_t side = 0;
+        if ((wet && !c.u32(side)) || side > 1024) return false;
+        if (side) {
+            double fromX = 0, fromZ = 0;
+            std::uint8_t lies = 0;
+            const std::size_t all = static_cast<std::size_t>(side) * side;
+            if (!c.f64(wakes.cell) || !c.f64(fromX) || !c.f64(fromZ) || !c.u8(lies) || !c.fits(static_cast<std::uint32_t>(3 * all), 4)) return false;
+            if (!(wakes.cell > 0) || !(std::abs(fromX) < 1e15) || !(std::abs(fromZ) < 1e15) || (side & (side - 1)) || side < 16) return false;
+            wakes.n = static_cast<int>(side);
+            wakes.fromX = static_cast<std::int64_t>(fromX);
+            wakes.fromZ = static_cast<std::int64_t>(fromZ);
+            wakes.lies = lies != 0;
+            for (auto* f : {&wakes.rises, &wakes.runs, &wakes.pressed}) {
+                f->resize(all);
+                for (float& v : *f) if (!c.f32(v) || !std::isfinite(v)) return false;
+            }
+        }
+        if (c.pos != size) return false;
         if (!world_detail::finite3f(parsedGravity) || !std::isfinite(parsedLastDt) || !(parsedLastDt > 0.0f) ||
             !std::isfinite(parsedSimTime)) return false;
         if (!tablesConsistent(parsedBodies, parsedFreeBodies, parsedBodyCount,
@@ -503,6 +545,11 @@ bool World::restoreWorldSnapshot(const std::uint8_t* data, std::size_t size) {
         impl_->simTime = parsedSimTime;
         impl_->sea.turnTo(parsedSimTime);
         readThin(data, size, thinAt, impl_->thin, impl_->bodies, true);
+        // (Those of a world whose water has none, or another square, are not for it.)
+        if (Wakes& now = impl_->sea.wakes; now.n == wakes.n && now.cell == wakes.cell) now = std::move(wakes);
+        for (auto& [slot, skin] : impl_->skins) skin.held = skin.level = 0;
+        for (const Holding& one : holding)
+            if (const auto it = impl_->skins.find(one.body); it != impl_->skins.end()) it->second.held = one.held, it->second.level = one.level;
     }
 
     // Re-attach engine slot userData pointers (scrubbed inside Box3D snapshots) and refresh caches.

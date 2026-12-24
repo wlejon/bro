@@ -42,6 +42,23 @@ void HostDynamicsWorld::setWater(ev::Value o) {
             all += w.length + w.height + w.toward[0] + w.toward[1] + w.phase;
             water.waves.push_back(w);
         }
+        ev::Persistent wakes(ev::getProperty(op.get(), "wakes"));
+        if (!ev::isUndefined(wakes.get()) && !ev::isNull(wakes.get())) {
+            if (!ev::isObject(wakes.get())) ev::throwTypeError("bro.dynamics: setWater: wakes is { size, cell, at, follow }");
+            water.wakes.size = readNumProp(wakes.get(), "size", 64);
+            water.wakes.cell = readNumProp(wakes.get(), "cell", water.wakes.cell);
+            const double follow = readNumProp(wakes.get(), "follow", -1);
+            if (follow >= 0) water.wakes.follow = static_cast<std::uint32_t>(follow);
+            if (const ev::Value a = ev::getProperty(wakes.get(), "at"); !ev::isUndefined(a)) {
+                const std::vector<float> xz = readF32List(a, "setWater");
+                if (xz.size() != 2) ev::throwRangeError("bro.dynamics: setWater: wakes: at is [x, z]");
+                water.wakes.at[0] = xz[0];
+                water.wakes.at[1] = xz[1];
+            }
+            if (!(water.wakes.size > 0) || !(water.wakes.cell > 0) || water.wakes.size / water.wakes.cell > 1024)
+                ev::throwRangeError("bro.dynamics: setWater: wakes: size and cell are over 0, the size at most 1024 cells");
+            all += water.wakes.size + water.wakes.cell + water.wakes.at[0] + water.wakes.at[1];
+        }
         if (!std::isfinite(all) || !(water.density > 0) || !std::isfinite(water.density))
             ev::throwRangeError("bro.dynamics: setWater: its numbers are finite, density over 0");
     }
@@ -59,6 +76,47 @@ ev::Value HostDynamicsWorld::waterHeights(ev::Value places) {
     std::vector<float> out(xz.size() / 2);
     if (const World* w = worldOf(worldId)) for (std::size_t i = 0; i < out.size(); i++) out[i] = static_cast<float>(w->waterHeight(xz[2 * i], xz[2 * i + 1]));
     return makeF32Array(out);
+}
+
+double HostDynamicsWorld::waterIn(int32_t body) {
+    const World* w = worldOf(worldId);
+    if (w && (body < 0 || !w->hasBody(static_cast<std::uint32_t>(body)))) ev::throwRangeError("bro.dynamics: waterIn: there is no such body");
+    return w ? w->waterIn(static_cast<std::uint32_t>(body)) : 0;
+}
+
+void HostDynamicsWorld::setWaterIn(int32_t body, double volume) {
+    World* w = worldOf(worldId);
+    if (!w) return;
+    if (body < 0 || !w->hasBody(static_cast<std::uint32_t>(body))) ev::throwRangeError("bro.dynamics: setWaterIn: there is no such body");
+    if (!(volume >= 0) || !std::isfinite(volume)) ev::throwRangeError("bro.dynamics: setWaterIn: the volume is in m^3, 0 or more");
+    if (!w->setWaterIn(static_cast<std::uint32_t>(body), volume)) ev::throwRangeError("bro.dynamics: setWaterIn: the body has no skin that is open (setSkin)");
+}
+
+ev::Value HostDynamicsWorld::waterMesh(ev::Value o) {
+    double at[2] = {0, 0}, size = 200, cell = 0.3;
+    if (!ev::isNull(o) && !ev::isUndefined(o)) {
+        if (!ev::isObject(o)) ev::throwTypeError("bro.dynamics: waterMesh: { at: [x, z], size, cell }");
+        ev::Persistent op(o);
+        size = readNumProp(op.get(), "size", size);
+        cell = readNumProp(op.get(), "cell", cell);
+        if (const ev::Value a = ev::getProperty(op.get(), "at"); !ev::isUndefined(a)) {
+            const std::vector<float> xz = readF32List(a, "waterMesh");
+            if (xz.size() != 2) ev::throwRangeError("bro.dynamics: waterMesh: at is [x, z]");
+            at[0] = xz[0];
+            at[1] = xz[1];
+        }
+    }
+    if (!(size > 0) || !(cell > 0) || !std::isfinite(at[0] + at[1] + size + cell) || size / cell > 1e5)
+        ev::throwRangeError("bro.dynamics: waterMesh: size and cell are over 0, the size at most 100000 cells");
+    World::WaterMesh mesh;
+    if (World* w = worldOf(worldId)) mesh = w->waterMesh(at[0], at[1], size, cell);
+    ev::ObjectBuilder out;
+    out.set("positions", makeF32Array(mesh.positions));
+    out.set("normals", makeF32Array(mesh.normals));
+    ev::Value faces = ev::createTypedArray(ev::elements::Uint32, static_cast<std::uint32_t>(mesh.indices.size()));
+    if (!mesh.indices.empty()) ev::fillTypedArray(faces, {reinterpret_cast<const std::uint8_t*>(mesh.indices.data()), mesh.indices.size() * sizeof(std::uint32_t)});
+    out.set("indices", faces);
+    return out.build();
 }
 
 void HostDynamicsWorld::setSkin(int32_t body, ev::Value mesh) {
