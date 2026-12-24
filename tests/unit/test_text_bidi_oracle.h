@@ -20,11 +20,7 @@
 #include "render/font_fallback.h"
 #include "render/font_family.h"
 #include "render/shaped_run.h"
-#include "render/system_font_mgr.h"
 
-#include <include/core/SkFont.h>
-#include <include/core/SkFontStyle.h>
-#include <include/core/SkTypeface.h>
 
 #include <algorithm>
 #include <cmath>
@@ -360,39 +356,32 @@ void checkBidiParagraphOracle() {
 
 void checkShapedRunCaretOracle() {
     using namespace render;
-    SkFontMgr* fm = systemFontMgr();
-    expect(fm != nullptr, "systemFontMgr() available for ShapedRun oracle");
-    if (!fm) return;
-    sk_sp<SkTypeface> tf = resolveFontFamilyList("DejaVu Sans", SkFontStyle::Normal(), fm);
-    expect(tf != nullptr, "fallback system SkTypeface available for ShapedRun oracle");
-    if (!tf) return;
-
-    SkFont font(tf, 18.0f);
-    SkString familySk;
-    tf->getFamilyName(&familySk);
-    const std::string family = familySk.isEmpty() ? "sans-serif" : std::string(familySk.c_str(), familySk.size());
+    const gfx::Font font = resolveFont("DejaVu Sans", 18.0f, {}, nullptr);
+    expect(font.face != nullptr, "a face available for ShapedRun oracle");
+    if (!font.face) return;
+    const std::string family = font.face->family().empty() ? "sans-serif" : font.face->family();
     TextShapingEngine engine;
     FontFallbackCache fallback;
 
     // Edge cases: empty string returns nullptr; malformed UTF-8 shapes safely; Ligatures separates cache keys.
-    expect(engine.shape("", font, family, SkFontStyle::Normal(), fm, fallback, TextDirection::LTR) == nullptr,
+    expect(engine.shape("", font, family, {}, fallback, TextDirection::LTR) == nullptr,
            "TextShapingEngine::shape('') returns nullptr");
     {
         const std::string badUtf8("abc\xFF\xFE\xD7\xA9\x80" "123", 11);
-        const ShapedRun* badRun = engine.shape(badUtf8, font, family, SkFontStyle::Normal(), fm, fallback,
+        const ShapedRun* badRun = engine.shape(badUtf8, font, family, {}, fallback,
                                                TextDirection::LTR);
         expect(badRun != nullptr && std::isfinite(badRun->width()),
                "TextShapingEngine shapes malformed UTF-8 safely with finite width");
     }
     {
         const uint64_t m0 = engine.misses();
-        const ShapedRun* ligOn = engine.shape("office fluffy first", font, family, SkFontStyle::Normal(), fm, fallback,
+        const ShapedRun* ligOn = engine.shape("office fluffy first", font, family, {}, fallback,
                                               TextDirection::LTR, TextShapingEngine::Ligatures::Normal);
         const uint64_t m1 = engine.misses();
-        const ShapedRun* ligNoCommon = engine.shape("office fluffy first", font, family, SkFontStyle::Normal(), fm,
+        const ShapedRun* ligNoCommon = engine.shape("office fluffy first", font, family, {},
                                                     fallback, TextDirection::LTR, TextShapingEngine::Ligatures::NoCommon);
         const uint64_t m2 = engine.misses();
-        const ShapedRun* ligOff = engine.shape("office fluffy first", font, family, SkFontStyle::Normal(), fm, fallback,
+        const ShapedRun* ligOff = engine.shape("office fluffy first", font, family, {}, fallback,
                                                TextDirection::LTR, TextShapingEngine::Ligatures::None);
         const uint64_t m3 = engine.misses();
         expect(ligOn != nullptr && ligNoCommon != nullptr && ligOff != nullptr &&
@@ -423,24 +412,20 @@ void checkShapedRunCaretOracle() {
     for (const std::string& txt : texts) {
         for (TextDirection dir : dirs) {
             const uint64_t missesBefore = engine.misses();
-            const ShapedRun* run = engine.shape(txt, font, family, SkFontStyle::Normal(), fm, fallback, dir);
+            const ShapedRun* run = engine.shape(txt, font, family, {}, fallback, dir);
             expect(run != nullptr && !run->empty(), "TextShapingEngine produced non-empty ShapedRun");
             if (!run || run->empty()) continue;
 
             // Shaping the exact same input again must hit the cache (no extra miss).
             const uint64_t hitsBefore = engine.hits();
-            const ShapedRun* run2 = engine.shape(txt, font, family, SkFontStyle::Normal(), fm, fallback, dir);
+            const ShapedRun* run2 = engine.shape(txt, font, family, {}, fallback, dir);
             expect(run2 == run && engine.hits() == hitsBefore + 1 && engine.misses() <= missesBefore + 1,
                    "TextShapingEngine cache hit returns identical ShapedRun");
 
-            const SkRect bounds = run->bounds();
-            const SkRect ink = run->inkBounds();
-            expect(std::isfinite(bounds.fLeft) && std::isfinite(bounds.fRight) &&
-                   std::isfinite(bounds.fTop) && std::isfinite(bounds.fBottom),
+            const gfx::Rect bounds = run->bounds();
+            expect(std::isfinite(bounds.left) && std::isfinite(bounds.right) &&
+                   std::isfinite(bounds.top) && std::isfinite(bounds.bottom),
                    "ShapedRun bounds finite");
-            expect(std::isfinite(ink.fLeft) && std::isfinite(ink.fRight) &&
-                   std::isfinite(ink.fTop) && std::isfinite(ink.fBottom),
-                   "ShapedRun inkBounds finite");
 
             for (const Spacing& sp : spacings) {
                 const float w = run->width(sp);

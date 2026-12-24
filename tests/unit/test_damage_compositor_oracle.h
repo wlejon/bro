@@ -1,14 +1,14 @@
 #pragma once
 
 // M48 Track 4B: Real-code Incremental Damage-Rect Compositor Differential Oracle:
-//   1. Real CommandBuffer + RecordingRenderer + diffDamage + coveringBounds + DamageHistory
-//      + CommandReplayer + SkiaRenderer (1x & 2x HiDPI):
+//   1. Real CommandBuffer + RecordingRenderer + diffDamage + DamageHistory
+//      + CommandReplayer + SurfaceRenderer (1x & 2x HiDPI):
 //      Proves pixel-for-pixel equality (RGBA8 memcmp == 0) between incremental partial-damage
-//      replay (exact Engine::replayAppLayers protocol: overflow-safe 16px-grid clamp/align,
-//      coveringBounds scratch, putSurfaceRect) and fresh full-frame replay across:
+//      replay (exact Engine::replayAppLayers protocol: overflow-safe 16px-grid clamp/align),
+//      and fresh full-frame replay across:
 //        - Axis-aligned edits with unchanged siblings + identical-buffer empty damage
 //        - Transforms (Translate, Scale, Rotate, Concat) & Concat4x4 perspective full fallback
-//        - Clips (SetClip, SetClipRRect, SetClipPolygon, ClipSvgPath fallback, clip-under-
+//        - Clips (SetClip, SetClipRRect, SetClipPolygon, ClipSvgPath, clip-under-
 //          transform-change regression [C1a], Cmd_ResetClip regression [C1b])
 //        - Layers (SaveLayerAlpha, SaveLayerWithBlend, SaveLayerMask kDstIn regression [C2],
 //          SaveLayerWithFilter blur/drop-shadow, SaveLayerWithSvgFilter, DrawBackdropFilter)
@@ -29,12 +29,8 @@
 #include "render/command_replayer.h"
 #include "render/damage.h"
 #include "render/frame_damage.h"
-#include "render/pixel_convert.h"
 #include "render/recording_renderer.h"
-#include "render/skia_backend.h"
-
-#include <include/core/SkImage.h>
-#include <include/core/SkPixmap.h>
+#include "render/surface_renderer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -65,28 +61,25 @@ Color rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a = 255) {
     return Color{r / 255.0f, g / 255.0f, b / 255.0f, a / 255.0f};
 }
 
-std::vector<uint8_t> readSurfaceRgba(const sk_sp<SkSurface>& surf) {
-    if (!surf) return {};
-    sk_sp<SkImage> img = surf->makeImageSnapshot();
-    if (!img) return {};
-    SkPixmap pm;
-    if (!img->peekPixels(&pm)) return {};
-    return render::pixmapToRgba(pm);
+std::vector<uint8_t> readSurfaceRgba(const render::LayerSurface& surf) {
+    std::vector<uint8_t> out;
+    if (surf.bitmap) out.assign(surf.bitmap->data(), surf.bitmap->data() + surf.bitmap->bytes());
+    return out;
 }
 
 // Mirrors Engine::replayAppLayers overflow-safe clamp + 16px grid alignment
 // (src/engine/engine_compositor.cpp:250-290).
-bool clampAlignToGrid(const SkRect& devRect, int outsetPx, int surfW, int surfH, SkIRect& outRect) {
-    if (!std::isfinite(devRect.fLeft) || !std::isfinite(devRect.fTop) ||
-        !std::isfinite(devRect.fRight) || !std::isfinite(devRect.fBottom)) {
+bool clampAlignToGrid(const gfx::Rect& devRect, int outsetPx, int surfW, int surfH, gfx::IRect& outRect) {
+    if (!std::isfinite(devRect.left) || !std::isfinite(devRect.top) ||
+        !std::isfinite(devRect.right) || !std::isfinite(devRect.bottom)) {
         return false;
     }
-    const double l = std::floor(static_cast<double>(devRect.fLeft)) - outsetPx;
-    const double t = std::floor(static_cast<double>(devRect.fTop)) - outsetPx;
-    const double r = std::ceil(static_cast<double>(devRect.fRight)) + outsetPx;
-    const double b = std::ceil(static_cast<double>(devRect.fBottom)) + outsetPx;
+    const double l = std::floor(static_cast<double>(devRect.left)) - outsetPx;
+    const double t = std::floor(static_cast<double>(devRect.top)) - outsetPx;
+    const double r = std::ceil(static_cast<double>(devRect.right)) + outsetPx;
+    const double b = std::ceil(static_cast<double>(devRect.bottom)) + outsetPx;
     if (r <= 0.0 || b <= 0.0 || l >= static_cast<double>(surfW) || t >= static_cast<double>(surfH)) {
-        outRect = SkIRect::MakeEmpty();
+        outRect = {};
         return true;
     }
     const int64_t cl = std::clamp<int64_t>(static_cast<int64_t>(std::max<double>(0.0, l)), 0, surfW);
@@ -99,11 +92,10 @@ bool clampAlignToGrid(const SkRect& devRect, int outsetPx, int surfW, int surfH,
     const int64_t gr = std::min<int64_t>(surfW, (cr + kGrid - 1) & ~(kGrid - 1));
     const int64_t gb = std::min<int64_t>(surfH, (cb + kGrid - 1) & ~(kGrid - 1));
     if (gr <= gl || gb <= gt) {
-        outRect = SkIRect::MakeEmpty();
+        outRect = {};
         return true;
     }
-    outRect = SkIRect::MakeLTRB(static_cast<int>(gl), static_cast<int>(gt),
-                                static_cast<int>(gr), static_cast<int>(gb));
+    outRect = {static_cast<int>(gl), static_cast<int>(gt), static_cast<int>(gr), static_cast<int>(gb)};
     return true;
 }
 
@@ -111,11 +103,10 @@ struct ParityOutcome {
     bool ranPartial = false;
     bool damageFull = false;
     bool damageEmpty = false;
-    bool coverFallback = false;
 };
 
 ParityOutcome verifyIncrementalMatchesFull(
-    render::SkiaRenderer& renderer,
+    render::SurfaceRenderer& renderer,
     const render::CommandBuffer& older,
     const render::CommandBuffer& newer,
     int cssW, int cssH, float scale,
@@ -129,26 +120,25 @@ ParityOutcome verifyIncrementalMatchesFull(
     renderer.beginFrame(surfW, surfH);
 
     auto pool = renderer.createLayerSurface(surfW, surfH);
-    auto scratch = renderer.createLayerSurface(surfW, surfH);
     auto ref = renderer.createLayerSurface(surfW, surfH);
-    expect(pool.surface && scratch.surface && ref.surface, "createLayerSurface succeeded");
-    if (!pool.surface || !scratch.surface || !ref.surface) {
+    expect(pool && ref, "createLayerSurface succeeded");
+    if (!pool || !ref) {
         renderer.endFrame();
         return out;
     }
 
-    auto replayInto = [&](const sk_sp<SkSurface>& target, const render::CommandBuffer& buf,
-                          const SkIRect* dmg = nullptr) {
+    auto replayInto = [&](const render::LayerSurface& target, const render::CommandBuffer& buf,
+                          const gfx::IRect* dmg = nullptr) {
         auto prev = renderer.switchSurface(target, dmg);
         render::CommandReplayer rep(&renderer);
         rep.replay(buf);
         renderer.switchSurface(prev);
     };
 
-    replayInto(pool.surface, older);
-    const std::vector<uint8_t> olderPixels = readSurfaceRgba(pool.surface);
-    replayInto(ref.surface, newer);
-    const std::vector<uint8_t> refPixels = readSurfaceRgba(ref.surface);
+    replayInto(pool, older);
+    const std::vector<uint8_t> olderPixels = readSurfaceRgba(pool);
+    replayInto(ref, newer);
+    const std::vector<uint8_t> refPixels = readSurfaceRgba(ref);
     expect(!olderPixels.empty() && olderPixels.size() == refPixels.size(), "valid RGBA readback");
 
     if (requireMutationVisible) {
@@ -160,53 +150,23 @@ ParityOutcome verifyIncrementalMatchesFull(
     out.damageFull = damage.full;
     out.damageEmpty = damage.empty;
 
-    SkIRect clip = SkIRect::MakeEmpty();
+    gfx::IRect clip;
     if (!damage.full && !damage.empty) {
-        const SkRect devClip = SkRect::MakeLTRB(damage.x0 * scale, damage.y0 * scale,
-                                                damage.x1 * scale, damage.y1 * scale);
+        const gfx::Rect devClip{damage.x0 * scale, damage.y0 * scale, damage.x1 * scale, damage.y1 * scale};
         if (!clampAlignToGrid(devClip, 0, surfW, surfH, clip)) damage.setFull();
-        else if (clip.isEmpty()) damage = render::Damage{};
-    }
-
-    SkIRect area = clip;
-    if (!damage.full && !damage.empty) {
-        const SkRect cssClip = SkRect::MakeLTRB(clip.fLeft / scale, clip.fTop / scale,
-                                                clip.fRight / scale, clip.fBottom / scale);
-        SkRect cover;
-        if (!render::coveringBounds(newer, cssClip, cover)) {
-            damage.setFull();
-            out.coverFallback = true;
-        } else {
-            const SkRect devCover = SkRect::MakeLTRB(cover.fLeft * scale, cover.fTop * scale,
-                                                     cover.fRight * scale, cover.fBottom * scale);
-            if (!clampAlignToGrid(devCover, 2, surfW, surfH, area)) {
-                damage.setFull();
-                out.coverFallback = true;
-            } else {
-                area.join(clip);
-                if (area.isEmpty() ||
-                    static_cast<int64_t>(area.width()) * area.height() * 10 >
-                        static_cast<int64_t>(surfW) * surfH * 6) {
-                    damage.setFull();
-                }
-            }
-        }
+        else if (clip.empty()) damage = render::Damage{};
     }
 
     if (!damage.full && !damage.empty) {
         out.ranPartial = true;
-        auto prev = renderer.switchSurface(scratch.surface, &area);
-        render::CommandReplayer rep(&renderer);
-        rep.replay(newer);
-        renderer.putSurfaceRect(scratch.surface, {0, 0}, pool.surface, clip);
-        renderer.switchSurface(prev);
+        replayInto(pool, newer, &clip);
     } else if (damage.full) {
-        replayInto(pool.surface, newer);
+        replayInto(pool, newer);
     }
 
     renderer.endFrame();
 
-    const std::vector<uint8_t> incPixels = readSurfaceRgba(pool.surface);
+    const std::vector<uint8_t> incPixels = readSurfaceRgba(pool);
     if (incPixels.size() != refPixels.size() ||
         std::memcmp(incPixels.data(), refPixels.data(), refPixels.size()) != 0) {
         std::size_t diffPixels = 0;
@@ -223,7 +183,7 @@ ParityOutcome verifyIncrementalMatchesFull(
 }
 
 template <typename Fn>
-render::CommandBuffer recordBuf(render::SkiaRenderer& measure, Fn&& fn) {
+render::CommandBuffer recordBuf(render::SurfaceRenderer& measure, Fn&& fn) {
     render::CommandBuffer buf;
     render::RecordingRenderer rec(&buf, &measure);
     fn(rec, buf);
@@ -232,7 +192,7 @@ render::CommandBuffer recordBuf(render::SkiaRenderer& measure, Fn&& fn) {
 
 template <typename Fn>
 std::shared_ptr<const render::CommandBuffer> makeSpan(
-    render::SkiaRenderer& measure, uint64_t ownerId, Fn&& fn) {
+    render::SurfaceRenderer& measure, uint64_t ownerId, Fn&& fn) {
     auto sp = std::make_shared<render::CommandBuffer>();
     sp->setOwnerId(ownerId);
     render::RecordingRenderer rec(sp.get(), &measure);
@@ -241,7 +201,7 @@ std::shared_ptr<const render::CommandBuffer> makeSpan(
 }
 
 void checkIncrementalDamageParity() {
-    render::SkiaRenderer renderer;
+    render::SurfaceRenderer renderer;
     constexpr int kW = 256;
     constexpr int kH = 256;
 
@@ -357,8 +317,8 @@ void checkIncrementalDamageParity() {
             };
             expect(verifyIncrementalMatchesFull(
                        renderer, paintSvgClip(rgba(200, 40, 40)),
-                       paintSvgClip(rgba(40, 40, 200)), kW, kH, scale, "S3 inside ClipSvgPath").coverFallback,
-                   "S3 ClipSvgPath triggers coveringBounds fallback");
+                       paintSvgClip(rgba(40, 40, 200)), kW, kH, scale, "S3 inside ClipSvgPath").ranPartial,
+                   "S3 ClipSvgPath runs partial pass");
 
             // C1a regression: identical SetClip applied under differing Translate + inverse Translate!
             auto clipUnderTransform = [&](float dx) {
@@ -411,8 +371,8 @@ void checkIncrementalDamageParity() {
             const auto oAlpha = verifyIncrementalMatchesFull(
                 renderer, paintOpacity(160, rgba(40, 90, 210)),
                 paintOpacity(210, rgba(40, 180, 90)), kW, kH, scale, "S4 SaveLayerAlpha");
-            expect(!oAlpha.damageFull && oAlpha.coverFallback,
-                   "S4 SaveLayerAlpha produces bounded damage and safe coveringBounds fallback");
+            expect(!oAlpha.damageFull && oAlpha.ranPartial,
+                   "S4 SaveLayerAlpha produces bounded damage and runs partial pass");
 
             // SaveLayerWithBlend (Multiply)
             auto paintBlend = [&](Color c) {
@@ -427,8 +387,8 @@ void checkIncrementalDamageParity() {
             const auto oBlend = verifyIncrementalMatchesFull(
                 renderer, paintBlend(rgba(200, 60, 80)), paintBlend(rgba(60, 120, 220)),
                 kW, kH, scale, "S4 SaveLayerWithBlend");
-            expect(!oBlend.damageFull && oBlend.coverFallback,
-                   "S4 SaveLayerWithBlend triggers safe coveringBounds fallback");
+            expect(!oBlend.damageFull && oBlend.ranPartial,
+                   "S4 SaveLayerWithBlend runs partial pass");
 
             // C2 regression: SaveLayerMask (kDstIn) erases outside its children -> MUST damage full canvas!
             auto paintMask = [&](bool withMask) {
@@ -466,8 +426,8 @@ void checkIncrementalDamageParity() {
             const auto ofilt = verifyIncrementalMatchesFull(
                 renderer, paintFilter(rgba(220, 60, 40)), paintFilter(rgba(40, 120, 220)),
                 kW, kH, scale, "S4 SaveLayerWithFilter");
-            expect(!ofilt.damageFull && !ofilt.damageEmpty && ofilt.coverFallback,
-                   "S4 SaveLayerWithFilter produces bounded filter damage and safe coveringBounds fallback");
+            expect(!ofilt.damageFull && !ofilt.damageEmpty && ofilt.ranPartial,
+                   "S4 SaveLayerWithFilter produces bounded filter damage and runs partial pass");
             const render::Damage fd = render::diffDamage(paintFilter(rgba(220, 60, 40)),
                                                          paintFilter(rgba(40, 120, 220)));
             expect(!fd.full && !fd.empty && fd.x0 <= 92.0f && fd.x1 >= 208.0f &&
@@ -492,7 +452,7 @@ void checkIncrementalDamageParity() {
             const auto oSvgF = verifyIncrementalMatchesFull(
                 renderer, paintSvgFilt(rgba(200, 40, 90)), paintSvgFilt(rgba(40, 160, 90)),
                 kW, kH, scale, "S4 SaveLayerWithSvgFilter");
-            expect(!oSvgF.damageFull && oSvgF.coverFallback, "S4 SaveLayerWithSvgFilter falls back safely");
+            expect(!oSvgF.damageFull && oSvgF.ranPartial, "S4 SaveLayerWithSvgFilter runs partial pass");
 
             // BackdropFilter
             render::CssFilterParams bd[1]{};
@@ -682,7 +642,7 @@ void checkIncrementalDamageParity() {
 }
 
 void checkDamageHistoryAndRectMerging() {
-    render::SkiaRenderer renderer;
+    render::SurfaceRenderer renderer;
     constexpr int kW = 256;
     constexpr int kH = 256;
 
@@ -716,34 +676,28 @@ void checkDamageHistoryAndRectMerging() {
     renderer.setDeviceScale(1.0f);
     renderer.beginFrame(kW, kH);
     auto pool = renderer.createLayerSurface(kW, kH);
-    auto scratch = renderer.createLayerSurface(kW, kH);
     auto ref = renderer.createLayerSurface(kW, kH);
     {
-        auto prev = renderer.switchSurface(pool.surface);
+        auto prev = renderer.switchSurface(pool);
         render::CommandReplayer(&renderer).replay(g1);
         renderer.switchSurface(prev);
     }
     {
-        auto prev = renderer.switchSurface(ref.surface);
+        auto prev = renderer.switchSurface(ref);
         render::CommandReplayer(&renderer).replay(g4);
         renderer.switchSurface(prev);
     }
-    SkIRect clip, area;
-    expect(clampAlignToGrid(SkRect::MakeLTRB(acc.x0, acc.y0, acc.x1, acc.y1), 0, kW, kH, clip) && !clip.isEmpty(),
+    gfx::IRect clip;
+    expect(clampAlignToGrid(gfx::Rect{acc.x0, acc.y0, acc.x1, acc.y1}, 0, kW, kH, clip) && !clip.empty(),
            "history clip valid");
-    SkRect cover;
-    expect(render::coveringBounds(g4, SkRect::Make(clip), cover), "coveringBounds succeeds for g4");
-    expect(clampAlignToGrid(cover, 2, kW, kH, area), "history cover area valid");
-    area.join(clip);
     {
-        auto prev = renderer.switchSurface(scratch.surface, &area);
+        auto prev = renderer.switchSurface(pool, &clip);
         render::CommandReplayer(&renderer).replay(g4);
-        renderer.putSurfaceRect(scratch.surface, {0, 0}, pool.surface, clip);
         renderer.switchSurface(prev);
     }
     renderer.endFrame();
-    const auto pPool = readSurfaceRgba(pool.surface);
-    const auto pRef = readSurfaceRgba(ref.surface);
+    const auto pPool = readSurfaceRgba(pool);
+    const auto pRef = readSurfaceRgba(ref);
     expect(pPool.size() == pRef.size() && std::memcmp(pPool.data(), pRef.data(), pRef.size()) == 0,
            "DamageHistory multi-gen incremental replay (g1->g4) is pixel-exact vs fresh g4");
 
@@ -929,7 +883,7 @@ void checkCpuFrameDamageOracle() {
 }  // namespace
 
 inline int runDamageCompositorOracle() {
-    std::cout << "[damage-compositor-oracle] Real diffDamage/coveringBounds/DamageHistory/diffFrames pixel-exact parity"
+    std::cout << "[damage-compositor-oracle] Real diffDamage/DamageHistory/diffFrames pixel-exact parity"
               << std::endl;
     gFail = 0;
     checkIncrementalDamageParity();

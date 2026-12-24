@@ -19,7 +19,7 @@ namespace bro::scene { class SceneGraph; class HtmlNode; struct CullStats; }
 namespace bro::canvas { class CanvasScene; }
 namespace bro::platform { class Window; class EventLoop; }
 namespace bro::dom { class Document; class Element; class Event; class MouseEvent; class TextNode; }
-namespace bro::layout { class DrawTraversal; class SkiaTextMetrics; }
+namespace bro::layout { class DrawTraversal; class ShapedTextMetrics; }
 
 namespace bro::engine {
 

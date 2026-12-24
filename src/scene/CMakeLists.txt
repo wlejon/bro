@@ -250,14 +250,14 @@ endif()
 
 if(BRO_BUILD_TESTS)
     add_executable(bro_vulkan_scene_test tests/test_vulkan_scene_core.cpp)
-    target_link_libraries(bro_vulkan_scene_test PRIVATE bro_scene bro_render bro_platform bro_util skia Vulkan::Vulkan)
+    target_link_libraries(bro_vulkan_scene_test PRIVATE bro_scene bro_render bro_platform bro_util Vulkan::Vulkan)
     target_include_directories(bro_vulkan_scene_test PRIVATE ${bro_SOURCE_DIR}/src ${VK_GEN_DIR})
 
     add_executable(bro_vulkan_scene_passes_test tests/test_vulkan_scene_passes.cpp)
     # A real SceneGraph pulls in the DOM, whose style code calls back into the
     # engine's animation managers, so bro_engine is named again after bro_dom.
     target_link_libraries(bro_vulkan_scene_passes_test PRIVATE bro_scene bro_engine bro_dom bro_engine
-                          bro_render bro_platform bro_util skia Vulkan::Vulkan)
+                          bro_render bro_platform bro_util Vulkan::Vulkan)
     target_include_directories(bro_vulkan_scene_passes_test PRIVATE ${bro_SOURCE_DIR}/src ${VK_GEN_DIR})
 
     # The world service's policy (ranking, budget from slack, cost learning),
@@ -278,18 +278,18 @@ if(BRO_BUILD_TESTS)
     # scattering brute force, multiple scattering by iterated orders).
     add_executable(bro_atmosphere_test tests/test_atmosphere.cpp tests/atmosphere_reference.cpp)
     target_link_libraries(bro_atmosphere_test PRIVATE bro_scene bro_engine bro_dom bro_engine
-                          bro_render bro_platform bro_util skia Vulkan::Vulkan)
+                          bro_render bro_platform bro_util Vulkan::Vulkan)
     target_include_directories(bro_atmosphere_test PRIVATE ${bro_SOURCE_DIR}/src ${VK_GEN_DIR})
 
     # Live GPU SDF sphere-tracing, cone-traced soft shadows, ambient occlusion,
     # and SPIR-V 1.5 compute shader formal verification.
     add_executable(bro_sdf_gpu_tracer_test tests/test_sdf_gpu_tracer.cpp)
     target_link_libraries(bro_sdf_gpu_tracer_test PRIVATE bro_scene bro_engine bro_dom bro_engine
-                          bro_render bro_platform bro_util bromesh bromath brass skia Vulkan::Vulkan)
+                          bro_render bro_platform bro_util bromesh bromath brass Vulkan::Vulkan)
     target_include_directories(bro_sdf_gpu_tracer_test PRIVATE ${bro_SOURCE_DIR}/src ${VK_GEN_DIR})
 
     add_executable(bro_voxel_dag_test tests/test_voxel_dag.cpp)
     target_link_libraries(bro_voxel_dag_test PRIVATE bro_scene bro_engine bro_dom bro_engine
-                          bro_render bro_platform bro_util bromesh bromath brass brokernel skia Vulkan::Vulkan)
+                          bro_render bro_platform bro_util bromesh bromath brass brokernel Vulkan::Vulkan)
     target_include_directories(bro_voxel_dag_test PRIVATE ${bro_SOURCE_DIR}/src ${VK_GEN_DIR})
 endif()

@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-namespace bro::layout { class SkiaTextMetrics; }
+namespace bro::layout { class ShapedTextMetrics; }
 
 namespace bro::engine {
 
@@ -59,7 +59,7 @@ public:
     // Hand the shown panels' canvases' commands to the raster thread.
     void stageCanvases();
     // Restyle and lay out the shown panels that changed.
-    void layout(layout::SkiaTextMetrics& metrics);
+    void layout(layout::ShapedTextMetrics& metrics);
     // The viewport changed: every built panel follows it, and hears
     // __onResize.
     void resize(int w, int h);

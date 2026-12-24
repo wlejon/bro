@@ -1,12 +1,12 @@
 #pragma once
 
 #include "engine/published_frame.h"
+#include "render/surface.h"
 #include "engine/mouse_dispatch_state.h"
 #include "engine/sub_doc_animations.h"
 #include "dom/document.h"
 #include "dom/node_handle.h"
 #include "render/command_buffer.h"
-#include "render/skia_image.h"
 
 #include <cstdint>
 #include <memory>

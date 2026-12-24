@@ -5,16 +5,6 @@
 #include "canvas/canvas_scene.h"
 #include "render/filter_chain.h"
 #include "render/font_family.h"
-#include "render/system_font_mgr.h"
-
-#include <include/core/SkBlendMode.h>
-#include <include/core/SkFontMetrics.h>
-#include <include/core/SkFontMgr.h>
-#include <include/core/SkFontStyle.h>
-#include <include/core/SkSamplingOptions.h>
-#include <include/effects/SkDashPathEffect.h>
-#include <include/effects/SkImageFilters.h>
-
 #include <algorithm>
 #include <cmath>
 
@@ -25,53 +15,56 @@ namespace bro::canvas {
 // ---------------------------------------------------------------------------
 
 void CanvasScene::setFillColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
-    state_.fillPaint.setColor(SkColorSetARGB(a, r, g, b));
+    state_.fillPaint.color = gfx::Color::rgba8(r, g, b, a);
     // Canvas 2D spec: assigning a solid color to fillStyle replaces any
     // gradient/pattern shader that was previously there.
-    state_.fillPaint.setShader(nullptr);
+    state_.fillPaint.shader = nullptr;
     state_.fillPattern.reset();
 }
 
+static void bytesOf(const gfx::Color& c, uint8_t& r, uint8_t& g, uint8_t& b, uint8_t& a) {
+    auto byte = [](float v) { return static_cast<uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+    r = byte(c.r); g = byte(c.g); b = byte(c.b); a = byte(c.a);
+}
+
 void CanvasScene::getFillColor(uint8_t& r, uint8_t& g, uint8_t& b, uint8_t& a) const {
-    SkColor c = state_.fillPaint.getColor();
-    a = SkColorGetA(c); r = SkColorGetR(c); g = SkColorGetG(c); b = SkColorGetB(c);
+    bytesOf(state_.fillPaint.color, r, g, b, a);
 }
 
 void CanvasScene::setStrokeColor(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
-    state_.strokePaint.setColor(SkColorSetARGB(a, r, g, b));
-    state_.strokePaint.setShader(nullptr);
+    state_.strokePaint.color = gfx::Color::rgba8(r, g, b, a);
+    state_.strokePaint.shader = nullptr;
     state_.strokePattern.reset();
 }
 
 void CanvasScene::getStrokeColor(uint8_t& r, uint8_t& g, uint8_t& b, uint8_t& a) const {
-    SkColor c = state_.strokePaint.getColor();
-    a = SkColorGetA(c); r = SkColorGetR(c); g = SkColorGetG(c); b = SkColorGetB(c);
+    bytesOf(state_.strokePaint.color, r, g, b, a);
 }
 
-void CanvasScene::setFillShader(sk_sp<SkShader> shader) {
-    state_.fillPaint.setShader(std::move(shader));
+void CanvasScene::setFillShader(gfx::ShaderRef shader) {
+    state_.fillPaint.shader = std::move(shader);
     state_.fillPattern.reset();
 }
 
-void CanvasScene::setStrokeShader(sk_sp<SkShader> shader) {
-    state_.strokePaint.setShader(std::move(shader));
+void CanvasScene::setStrokeShader(gfx::ShaderRef shader) {
+    state_.strokePaint.shader = std::move(shader);
     state_.strokePattern.reset();
 }
 
 void CanvasScene::setFillPattern(std::shared_ptr<CanvasPatternData> pattern) {
-    state_.fillPaint.setShader(nullptr);
+    state_.fillPaint.shader = nullptr;
     state_.fillPattern = std::move(pattern);
 }
 
 void CanvasScene::setStrokePattern(std::shared_ptr<CanvasPatternData> pattern) {
-    state_.strokePaint.setShader(nullptr);
+    state_.strokePaint.shader = nullptr;
     state_.strokePattern = std::move(pattern);
 }
 
 void CanvasScene::setLineWidth(float w) {
     if (!std::isfinite(w) || w <= 0.0f) return;
     state_.lineWidthVal = w;
-    state_.strokePaint.setStrokeWidth(w);
+    state_.strokePaint.stroke->width = w;
 }
 
 float CanvasScene::lineWidth() const { return state_.lineWidthVal; }
@@ -85,16 +78,14 @@ float CanvasScene::globalAlpha() const { return state_.globalAlphaVal; }
 
 void CanvasScene::setLineCap(int cap) {
     state_.lineCapVal = cap;
-    static const SkPaint::Cap caps[] = { SkPaint::kButt_Cap, SkPaint::kRound_Cap, SkPaint::kSquare_Cap };
-    if (cap >= 0 && cap <= 2) state_.strokePaint.setStrokeCap(caps[cap]);
+    if (cap >= 0 && cap <= 2) state_.strokePaint.stroke->cap = static_cast<gfx::Stroke::Cap>(cap);
 }
 
 int CanvasScene::lineCap() const { return state_.lineCapVal; }
 
 void CanvasScene::setLineJoin(int join) {
     state_.lineJoinVal = join;
-    static const SkPaint::Join joins[] = { SkPaint::kMiter_Join, SkPaint::kRound_Join, SkPaint::kBevel_Join };
-    if (join >= 0 && join <= 2) state_.strokePaint.setStrokeJoin(joins[join]);
+    if (join >= 0 && join <= 2) state_.strokePaint.stroke->join = static_cast<gfx::Stroke::Join>(join);
 }
 
 int CanvasScene::lineJoin() const { return state_.lineJoinVal; }
@@ -102,40 +93,40 @@ int CanvasScene::lineJoin() const { return state_.lineJoinVal; }
 void CanvasScene::setMiterLimit(float limit) {
     if (!std::isfinite(limit) || limit <= 0.0f) return;
     state_.miterLimitVal = limit;
-    state_.strokePaint.setStrokeMiter(limit);
+    state_.strokePaint.stroke->miterLimit = limit;
 }
 
 float CanvasScene::miterLimit() const { return state_.miterLimitVal; }
 
-static SkBlendMode blendModeFromOp(int op) {
+static gfx::Blend blendModeFromOp(int op) {
     switch (op) {
-    case 0:  return SkBlendMode::kSrcOver;
-    case 1:  return SkBlendMode::kSrcIn;
-    case 2:  return SkBlendMode::kSrcOut;
-    case 3:  return SkBlendMode::kSrcATop;
-    case 4:  return SkBlendMode::kDstOver;
-    case 5:  return SkBlendMode::kDstIn;
-    case 6:  return SkBlendMode::kDstOut;
-    case 7:  return SkBlendMode::kDstATop;
-    case 8:  return SkBlendMode::kLighten;
-    case 9:  return SkBlendMode::kDarken;
-    case 10: return SkBlendMode::kXor;
-    case 11: return SkBlendMode::kPlus;
-    case 12: return SkBlendMode::kMultiply;
-    case 13: return SkBlendMode::kScreen;
-    case 14: return SkBlendMode::kOverlay;
-    case 15: return SkBlendMode::kColorDodge;
-    case 16: return SkBlendMode::kColorBurn;
-    case 17: return SkBlendMode::kHardLight;
-    case 18: return SkBlendMode::kSoftLight;
-    case 19: return SkBlendMode::kDifference;
-    case 20: return SkBlendMode::kExclusion;
-    case 21: return SkBlendMode::kSrc;
-    case 22: return SkBlendMode::kHue;
-    case 23: return SkBlendMode::kSaturation;
-    case 24: return SkBlendMode::kColor;
-    case 25: return SkBlendMode::kLuminosity;
-    default: return SkBlendMode::kSrcOver;
+    case 0:  return gfx::Blend::SrcOver;
+    case 1:  return gfx::Blend::SrcIn;
+    case 2:  return gfx::Blend::SrcOut;
+    case 3:  return gfx::Blend::SrcATop;
+    case 4:  return gfx::Blend::DstOver;
+    case 5:  return gfx::Blend::DstIn;
+    case 6:  return gfx::Blend::DstOut;
+    case 7:  return gfx::Blend::DstATop;
+    case 8:  return gfx::Blend::Lighten;
+    case 9:  return gfx::Blend::Darken;
+    case 10: return gfx::Blend::Xor;
+    case 11: return gfx::Blend::Plus;
+    case 12: return gfx::Blend::Multiply;
+    case 13: return gfx::Blend::Screen;
+    case 14: return gfx::Blend::Overlay;
+    case 15: return gfx::Blend::ColorDodge;
+    case 16: return gfx::Blend::ColorBurn;
+    case 17: return gfx::Blend::HardLight;
+    case 18: return gfx::Blend::SoftLight;
+    case 19: return gfx::Blend::Difference;
+    case 20: return gfx::Blend::Exclusion;
+    case 21: return gfx::Blend::Src;
+    case 22: return gfx::Blend::Hue;
+    case 23: return gfx::Blend::Saturation;
+    case 24: return gfx::Blend::Color;
+    case 25: return gfx::Blend::Luminosity;
+    default: return gfx::Blend::SrcOver;
     }
 }
 
@@ -194,7 +185,7 @@ bool CanvasScene::setFilter(const std::string& filter, FilterColor currentColor,
     state_.filterStr = filter;
     // "none" parses to an empty list, and an empty chain is a null filter, so
     // a filter that does nothing costs a draw nothing.
-    state_.filter = list.empty() ? nullptr : render::BuildSkImageFilterChain(list);
+    state_.filter = list.empty() ? nullptr : render::cssFilter(list);
     return true;
 }
 
@@ -202,10 +193,13 @@ bool CanvasScene::setFilter(const std::string& filter, FilterColor currentColor,
 // Font management
 // ---------------------------------------------------------------------------
 
-SkFontMgr* CanvasScene::ensureFontMgr() {
-    if (fontMgr_) return fontMgr_.get();
-    fontMgr_ = sk_ref_sp(render::systemFontMgr());
-    return fontMgr_.get();
+void CanvasScene::refreshFont() {
+    if (!renderer_ || renderer_->fontGeneration() == fontGeneration_) return;
+    fontGeneration_ = renderer_->fontGeneration();
+    fontCache_.clear();
+    fallbackCache_.clear();
+    shaper_.clear();
+    applyFont();
 }
 
 void CanvasScene::applyFont() {
@@ -218,34 +212,16 @@ void CanvasScene::applyFont() {
         return;
     }
 
-    auto pf = parseCSSFont(fontStr);
-
-    SkFontStyle style(
-        pf.weight,
-        SkFontStyle::kNormal_Width,
-        pf.italic ? SkFontStyle::kItalic_Slant : SkFontStyle::kUpright_Slant);
-
-    // font-family is a comma-separated fallback list (e.g. "system-ui,
-    // -apple-system, Segoe UI, sans-serif") — resolve it the same way every
-    // other text path does (bro::render::resolveFontFamilyList), so a
-    // multi-family list can't silently resolve to no glyphs.
-    sk_sp<SkTypeface> tf = bro::render::resolveFontFamilyList(pf.family, style, ensureFontMgr());
-
-    SkFont f(tf, pf.size);
-    f.setEdging(SkFont::Edging::kSubpixelAntiAlias);
-    // Subpixel advances, for the same reason the renderers set it: HarfBuzz
-    // asks the SkFont for each glyph's width and rounds to a whole pixel
-    // unless the font opts in, which quantizes every advance and drifts a
-    // string's measured width away from what the font specifies.
-    f.setSubpixel(true);
-#if !defined(_WIN32) && !defined(__APPLE__)
-    f.setHinting(SkFontHinting::kSlight);
-#endif
+    const auto pf = parseCSSFont(fontStr);
+    const gfx::FontStyle style{pf.weight, pf.italic};
+    // The page's faces, then the installed ones, as for all other text.
+    const render::FontFaces faces = renderer_ ? renderer_->fontFaces() : nullptr;
+    const gfx::Font font = render::resolveFont(pf.family, pf.size, style, faces.get());
 
     static constexpr size_t kMaxFontCache = 256;
     if (fontCache_.size() >= kMaxFontCache) fontCache_.clear();
-    fontCache_[fontStr] = {tf, f, pf.family, style};
-    font_ = f;
+    fontCache_[fontStr] = {font, pf.family, style};
+    font_ = font;
     fontFamily_ = pf.family;
     fontStyle_ = style;
 }
@@ -262,8 +238,7 @@ render::TextDirection CanvasScene::baseDirection() const {
 
 const render::ShapedRun* CanvasScene::shapeCurrent(std::string_view text) {
     if (text.empty()) return nullptr;
-    return shaper_.shape(text, font_, fontFamily_, fontStyle_,
-                         ensureFontMgr(), fallbackCache_, baseDirection());
+    return shaper_.shape(text, font_, fontFamily_, fontStyle_, fallbackCache_, baseDirection());
 }
 
 // ---------------------------------------------------------------------------
@@ -279,64 +254,70 @@ bool CanvasScene::drawIsLayered() const {
     return state_.filter || shadowActive();
 }
 
-sk_sp<SkImageFilter> CanvasScene::shadowFilter() const {
+gfx::FilterRef CanvasScene::shadowFilter() const {
     if (!shadowActive()) return nullptr;
     const float sigma = state_.shadowBlurVal / 2.0f;
-    const SkColor color = SkColorSetARGB(state_.shadowA, state_.shadowR, state_.shadowG, state_.shadowB);
-    // The filter's output is what the shadow is cast from, so it is the
-    // shadow's input; null means the draw itself.
-    return SkImageFilters::DropShadowOnly(state_.shadowOX, state_.shadowOY, sigma, sigma,
-                                          color, state_.filter);
+    auto f = std::make_shared<gfx::Filter>();
+    f->kind = gfx::Filter::Kind::Shadow;
+    f->p = {state_.shadowOX, state_.shadowOY, sigma, sigma};
+    f->color = gfx::Color::rgba8(state_.shadowR, state_.shadowG, state_.shadowB, state_.shadowA);
+    f->only = true;
+    // The filter's output is what the shadow is cast from; without one, the
+    // draw itself.
+    if (state_.filter) f->in = {state_.filter};
+    return f;
 }
 
 float CanvasScene::drawAlpha() const {
     return drawIsLayered() ? 1.0f : state_.globalAlphaVal;
 }
 
-SkBlendMode CanvasScene::drawBlend() const {
-    return drawIsLayered() ? SkBlendMode::kSrcOver : blendModeFromOp(state_.compositeOp);
+gfx::Blend CanvasScene::drawBlend() const {
+    return drawIsLayered() ? gfx::Blend::SrcOver : blendModeFromOp(state_.compositeOp);
 }
 
 // imageSmoothingQuality follows what Chromium maps its three levels to:
 // `low` is bilinear, `medium` adds mipmaps (so a large downscale averages
 // rather than aliasing), `high` is a cubic resampler. With smoothing off the
 // quality is irrelevant: nearest neighbour.
-SkSamplingOptions CanvasScene::imageSampling() const {
-    if (!state_.imgSmooth) {
-        return SkSamplingOptions(SkFilterMode::kNearest, SkMipmapMode::kNone);
-    }
+gfx::Sampling CanvasScene::imageSampling() const {
+    using Filter = gfx::Sampling::Filter;
+    if (!state_.imgSmooth) return {Filter::Nearest, false};
     switch (state_.smoothQuality) {
-    case 2:  return SkSamplingOptions(SkCubicResampler::Mitchell());
-    case 1:  return SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kLinear);
-    default: return SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone);
+    case 2:  return {Filter::Cubic, false};
+    case 1:  return {Filter::Linear, true};
+    default: return {Filter::Linear, false};
     }
 }
 
-void CanvasScene::applyPattern(SkPaint& p, const std::shared_ptr<CanvasPatternData>& pat) const {
+void CanvasScene::applyPattern(gfx::Paint& p, const std::shared_ptr<CanvasPatternData>& pat) const {
     if (!pat || !pat->image) return;
-    p.setShader(pat->image->makeShader(pat->tileX, pat->tileY, imageSampling(), &pat->transform));
+    p.shader = gfx::Shader::picture(pat->image, pat->tileX, pat->tileY, imageSampling(), pat->transform);
 }
 
-SkPaint CanvasScene::makeFillPaint() const {
-    SkPaint p = state_.fillPaint;
+gfx::Paint CanvasScene::makeFillPaint() const {
+    gfx::Paint p = state_.fillPaint;
     applyPattern(p, state_.fillPattern);
-    // Skia multiplies the paint's color alpha into the shader output. The
-    // Canvas 2D spec says a gradient/pattern carries its own colors and only
-    // globalAlpha modulates them — but setFillShader leaves whatever alpha
-    // the previous `fillStyle = "rgba(...)"` assignment baked into the
-    // paint color, which would silently dim the first gradient draw after
-    // any low-alpha solid fill.
-    if (p.getShader()) p.setAlphaf(drawAlpha());
-    else               p.setAlphaf(p.getAlphaf() * drawAlpha());
-    p.setBlendMode(drawBlend());
+    // A gradient or pattern has colors of its own, which only globalAlpha
+    // changes: not the alpha of the fillStyle before it.
+    p.color.a = (p.shader ? 1.0f : p.color.a) * drawAlpha();
+    p.blend = drawBlend();
     return p;
 }
 
-SkPaint CanvasScene::makeImagePaint() const {
-    SkPaint p;
-    p.setAlphaf(drawAlpha());
-    p.setBlendMode(drawBlend());
+gfx::Paint CanvasScene::makeImagePaint() const {
+    gfx::Paint p;
+    p.color.a = drawAlpha();
+    p.blend = drawBlend();
+    p.smooth = false;
     return p;
+}
+
+void CanvasScene::changed() {
+    dirty_ = true;
+    snapshotValid_ = false;
+    snapshotPremulValid_ = false;
+    snapshotImage_.reset();
 }
 
 void CanvasScene::recordDraw(CanvasCmd&& cmd) {
@@ -347,25 +328,22 @@ void CanvasScene::recordDraw(CanvasCmd&& cmd) {
         cmd.layerBlend = blendModeFromOp(state_.compositeOp);
     }
     commands_.push_back(std::move(cmd));
-    dirty_ = true;
-    snapshotValid_ = false;
-    snapshotPremulValid_ = false;
-    snapshotImageValid_ = false;
+    changed();
 }
 
-SkPaint CanvasScene::makeStrokePaint() const {
-    SkPaint p = state_.strokePaint;
+gfx::Paint CanvasScene::makeStrokePaint() const {
+    gfx::Paint p = state_.strokePaint;
     applyPattern(p, state_.strokePattern);
-    if (p.getShader()) p.setAlphaf(drawAlpha());
-    else               p.setAlphaf(p.getAlphaf() * drawAlpha());
-    p.setBlendMode(drawBlend());
-    if (!state_.lineDash.empty()) {
+    p.color.a = (p.shader ? 1.0f : p.color.a) * drawAlpha();
+    p.blend = drawBlend();
+    float length = 0;
+    for (float d : state_.lineDash) length += d;
+    if (length > 0 && std::isfinite(length)) {
         // HTML5 spec: odd-length segment arrays are doubled.
-        std::vector<float> segs = state_.lineDash;
-        if (segs.size() % 2 == 1) segs.insert(segs.end(), state_.lineDash.begin(), state_.lineDash.end());
-        p.setPathEffect(SkDashPathEffect::Make(
-            SkSpan<const SkScalar>(segs.data(), segs.size()),
-            state_.lineDashOffset));
+        std::vector<float>& dash = p.stroke->dash;
+        dash = state_.lineDash;
+        if (dash.size() % 2 == 1) dash.insert(dash.end(), state_.lineDash.begin(), state_.lineDash.end());
+        p.stroke->dashOffset = state_.lineDashOffset;
     }
     return p;
 }
@@ -405,7 +383,7 @@ float CanvasScene::adjustTextX(float x, float textWidth) const {
 // The em box, normalized: the font's OS/2 typographic ascender and descender
 // scaled so they sum to the font size.
 //
-// This is not the same as SkFontMetrics' fAscent/fDescent, which come from hhea
+// This is not the same as the ascent and descent of FontMetrics, which come from hhea
 // and describe the font's LINE box — for Arial that is 0.905em of ascent, well
 // above the em square. `top`, `middle` and `bottom` name the em box, not the
 // line box, so using hhea for them put text about 4px off at 32px versus every
@@ -414,19 +392,14 @@ float CanvasScene::adjustTextX(float x, float textWidth) const {
 // Falls back to the hhea ratio when the face has no usable OS/2 table, which
 // keeps a bitmap or synthesized face from collapsing to zero.
 bool CanvasScene::typoMetrics(float& ascent, float& descent) const {
-    const SkTypeface* tf = font_.getTypeface();
-    const float size = font_.getSize();
-    if (tf) {
+    const float size = font_.size;
+    if (font_.face) {
         // OS/2: sTypoAscender is at byte 68, sTypoDescender at 70, both int16
         // in font design units. A table shorter than that is not version 0.
-        constexpr SkFourByteTag kOS2 = SkSetFourByteTag('O', 'S', '/', '2');
-        uint8_t buf[74];
-        const size_t n = tf->getTableData(kOS2, 0, sizeof(buf), buf);
-        const int upem = tf->getUnitsPerEm();
-        if (n >= 72 && upem > 0) {
-            auto be16 = [&](size_t off) -> int16_t {
-                return static_cast<int16_t>((buf[off] << 8) | buf[off + 1]);
-            };
+        constexpr uint32_t kOS2 = 'O' << 24 | 'S' << 16 | '/' << 8 | '2';
+        const std::vector<uint8_t> os2 = font_.face->table(kOS2);
+        if (os2.size() >= 72) {
+            auto be16 = [&](size_t off) { return static_cast<int16_t>((os2[off] << 8) | os2[off + 1]); };
             const int asc = be16(68);
             const int desc = be16(70);   // negative below the baseline
             const float span = static_cast<float>(asc) - static_cast<float>(desc);
@@ -437,25 +410,22 @@ bool CanvasScene::typoMetrics(float& ascent, float& descent) const {
             }
         }
     }
-    SkFontMetrics fm;
-    font_.getMetrics(&fm);
-    const float span = (-fm.fAscent) + fm.fDescent;
+    const gfx::FontMetrics fm = font_.metrics();
+    const float span = fm.descent - fm.ascent;
     if (span <= 0.0f) { ascent = size * 0.8f; descent = size * 0.2f; return false; }
-    ascent = size * (-fm.fAscent) / span;
+    ascent = size * (-fm.ascent) / span;
     descent = size - ascent;
     return false;
 }
 
 float CanvasScene::adjustTextY(float y) const {
-    SkFontMetrics metrics;
-    font_.getMetrics(&metrics);
     float emAsc = 0.0f, emDesc = 0.0f;
     typoMetrics(emAsc, emDesc);
     switch (state_.textBaselineVal) {
     case 1: return y + emAsc;                              // top of the em box
-    case 2: return y + emAsc - font_.getSize() / 2.0f;     // middle of it
+    case 2: return y + emAsc - font_.size / 2.0f;     // middle of it
     case 3: return y - emDesc;                             // bottom of it
-    case 4: return y - metrics.fAscent * 0.8f;    // hanging (approximation)
+    case 4: return y - font_.metrics().ascent * 0.8f;    // hanging (approximation)
     case 5: return y - emDesc;                    // ideographic ≈ bottom
     default: return y;                             // alphabetic (baseline)
     }
@@ -467,10 +437,10 @@ float CanvasScene::adjustTextY(float y) const {
 
 // fillText and strokeText differ only in which paint they build. Both shape
 // here, on the JS thread, and record the resulting blob: replay then
-// replays glyphs without shaping, and without re-deriving font fallback for
-// every frame the way drawSimpleText did.
+// replays glyphs without shaping.
 void CanvasScene::recordText(bool stroke, const std::string& text, float x, float y, float maxWidth) {
     if (text.empty()) return;
+    refreshFont();
     std::string utf8Scratch;
     std::string_view t = render::ensureValidUtf8(text, utf8Scratch);
 
@@ -478,15 +448,11 @@ void CanvasScene::recordText(bool stroke, const std::string& text, float x, floa
     cmd.type = stroke ? CanvasCmd::kStrokeText : CanvasCmd::kFillText;
     cmd.paint = stroke ? makeStrokePaint() : makeFillPaint();
 
-    float tw = 0.0f;
-    if (const render::ShapedRun* run = shapeCurrent(t)) {
-        tw = run->width();
-        cmd.blob = run->makeBlob();
-    } else {
-        // Shaping produced nothing (empty after validation): measure the
-        // raw string so the replay path still has something to draw.
-        tw = font_.measureText(t.data(), t.size(), SkTextEncoding::kUTF8);
-    }
+    const render::ShapedRun* run = shapeCurrent(t);
+    if (!run) return;
+    const float tw = run->width();
+    cmd.blob = run->makeBlob();
+    if (!cmd.blob) return;
 
     if (maxWidth > 0.0f && tw > maxWidth) {
         cmd.p[0] = adjustTextX(0.0f, tw);
@@ -499,8 +465,6 @@ void CanvasScene::recordText(bool stroke, const std::string& text, float x, floa
         cmd.p[2] = 1.0f;
         cmd.p[3] = 0.0f;
     }
-    cmd.text = std::string(t);
-    cmd.font = font_;
     recordDraw(std::move(cmd));
 }
 
@@ -513,16 +477,16 @@ void CanvasScene::strokeText(const std::string& text, float x, float y, float ma
 }
 
 CanvasTextMetrics CanvasScene::measureText(const std::string& text) {
-    SkFontMetrics fm;
-    font_.getMetrics(&fm);
+    refreshFont();
+    const gfx::FontMetrics fm = font_.metrics();
     std::string utf8Scratch;
     std::string_view t = render::ensureValidUtf8(text, utf8Scratch);
 
     CanvasTextMetrics m;
-    SkRect ink = SkRect::MakeEmpty();
+    gfx::Rect ink;
     if (const render::ShapedRun* run = shapeCurrent(t)) {
         m.width = run->width();
-        ink = run->inkBounds();
+        ink = run->bounds();
     }
 
     // Everything below is relative to the alignment point. `anchorX` is where
@@ -533,15 +497,14 @@ CanvasTextMetrics CanvasScene::measureText(const std::string& text) {
     const float anchorX = adjustTextX(0.0f, m.width);
     const float baseOff = adjustTextY(0.0f);
 
-    m.actualLeft  = -(ink.fLeft + anchorX);
-    m.actualRight = ink.fRight + anchorX;
-    // Skia's glyph bounds are y-down from the baseline: fTop is negative for
-    // ink above it. Ascent is reported positive upward, hence the negation.
-    m.actualAscent  = -(baseOff + ink.fTop);
-    m.actualDescent = baseOff + ink.fBottom;
+    m.actualLeft  = -(ink.left + anchorX);
+    m.actualRight = ink.right + anchorX;
+    // The ink is y-down from the baseline: its top is negative for ink above it. Ascent is reported positive upward, hence the negation.
+    m.actualAscent  = -(baseOff + ink.top);
+    m.actualDescent = baseOff + ink.bottom;
 
-    m.fontAscent  = -(baseOff + fm.fAscent);
-    m.fontDescent = baseOff + fm.fDescent;
+    m.fontAscent  = -(baseOff + fm.ascent);
+    m.fontDescent = baseOff + fm.descent;
 
     // The em square, from the face's OS/2 typographic metrics — the same
     // quantity `textBaseline: top` and `bottom` name, so these agree with
@@ -555,8 +518,8 @@ CanvasTextMetrics CanvasScene::measureText(const std::string& text) {
     // No face here exposes a BASE table, so the hanging and ideographic
     // baselines use the conventional fractions of the ascent and descent that
     // browsers fall back to for fonts without one.
-    m.hangingBaseline     = -baseOff + 0.8f * (-fm.fAscent);
-    m.ideographicBaseline = -baseOff - fm.fDescent;
+    m.hangingBaseline     = -baseOff + 0.8f * (-fm.ascent);
+    m.ideographicBaseline = -baseOff - fm.descent;
     return m;
 }
 

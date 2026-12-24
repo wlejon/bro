@@ -35,14 +35,14 @@
 #include <string>
 #include <vector>
 
+namespace bro::gfx { class Gpu; }
 namespace bro::render {
 struct PresentFrame; struct PresentImage;
 class VulkanContext; class VulkanSwapchain; class VulkanPresenter;
-class SkiaGpu;
 enum class ReadbackFormat : uint8_t;
 }
 namespace bro::a11y { class AccessibilityBridge; }
-namespace bro::layout { class ElRemoteView; class SkiaTextMetrics; }
+namespace bro::layout { class ElRemoteView; class ShapedTextMetrics; }
 
 namespace bro::engine {
 
@@ -97,7 +97,7 @@ public:
     /// Headless: render as a display with `scale` device px per CSS px.
     void setDeviceScaleFactor(float scale);
     render::VulkanContext* vulkanContext() const;
-    render::SkiaGpu* skiaGpu() const;
+    gfx::Gpu* gpu() const;
     render::VulkanPresenter* vulkanPresenter() const;
     std::string effectiveColorScheme() const;
     /// The viewer asks for less motion (graphics.comfort.reduceMotion, as the
@@ -803,7 +803,6 @@ public:
     // damage could not be bounded (cover: a path clip, a layer), or it
     // reached most of the surface (area).
     uint64_t pageWholeHistory() const;
-    uint64_t pageWholeCover() const;
     uint64_t pageWholeArea() const;
     uint64_t rasterPassCount() const;
     double rasterPassMsTotal() const;
@@ -847,7 +846,7 @@ public:
     void setServerTickRate(double hz);
     double serverUptime() const;
 
-    layout::SkiaTextMetrics* textMetrics() const;
+    layout::ShapedTextMetrics* textMetrics() const;
     float docContentOffsetY() const;
 
     /// Deepest element at a point in document space, or the document element

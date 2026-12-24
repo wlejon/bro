@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "render/surface_renderer.h"
 #include "engine/engine_impl.h"
 #include "engine/inspector.h"
 #include "engine/replaced_elements.h"
@@ -15,25 +16,17 @@
 #include "layout/box.h"
 #include "layout/draw_traversal.h"
 #include "layout/element_ref_adapter.h"
-#include "layout/skia_text_metrics.h"
+#include "layout/shaped_text_metrics.h"
 #include "platform/window.h"
 #include "render/command_buffer.h"
 #include "render/command_replayer.h"
 #include "render/recording_renderer.h"
 #include "render/pixel_convert.h"
-#include "render/skia_backend.h"
 #include "webgl/webgl2_context.h"
 
 #include "scene/scene_graph.h"
 #include "scene/scene_renderer.h"
 
-#include <include/core/SkCanvas.h>
-#include <include/core/SkData.h>
-#include <include/core/SkImage.h>
-#include <include/core/SkPaint.h>
-#include <include/core/SkRect.h>
-#include <include/core/SkSamplingOptions.h>
-#include <include/core/SkSurface.h>
 
 #include <algorithm>
 #include <cmath>
@@ -182,10 +175,10 @@ bool Engine::Impl::absorbLayerScroll(dom::Element* e, float scrollLeft, float sc
 
 namespace {
 
-// The UILayer for an HTML layer surface: its GPU image.
+// The UILayer for an HTML layer surface: its texture.
 UILayer htmlLayerOf(const render::LayerSurface& s) {
     HtmlLayer html;
-    html.image = s.image;
+    html.image = s.texture;
     UILayer layer;
     layer.content = std::move(html);
     return layer;
@@ -203,9 +196,9 @@ render::Damage Engine::Impl::recordDamage(const render::CommandBuffer& older,
     return render::diffDamage(older, newer);
 }
 
-void Engine::Impl::replayAppLayers(render::SkiaRenderer* renderer,
+void Engine::Impl::replayAppLayers(render::SurfaceRenderer* renderer,
                              const render::CommandBuffer& buffer,
-                             std::vector<render::SkiaRenderer::LayerSurface>& pool,
+                             std::vector<render::LayerSurface>& pool,
                              int& poolW, int& poolH,
                              int surfW, int surfH,
                              std::vector<UILayer>& outLayers,
@@ -229,7 +222,7 @@ void Engine::Impl::replayAppLayers(render::SkiaRenderer* renderer,
     }
 
     int htmlLayerIdx = 0;
-    sk_sp<SkSurface> origSurface = sk_ref_sp(renderer->surface());
+    const render::LayerSurface origSurface = renderer->surface();
 
     // What of the base this pool copy has to draw again. Its surfaces are
     // drawn only here, so when it holds an earlier recording at this scale,
@@ -244,19 +237,16 @@ void Engine::Impl::replayAppLayers(render::SkiaRenderer* renderer,
         else if (!history || !history->since(held->baseGen, baseGen, damage)) damage.setFull();
     }
     if (damage.full && held) raster_.pageWholeHistory.fetch_add(1, std::memory_order_relaxed);
-    // Clamp a CSS-scaled rect to [0, surfW] x [0, surfH] BEFORE 16px grid alignment and
-    // outset so huge/saturated float coordinates never trigger signed int32 overflow.
-    auto clampAlignToGrid = [&](const SkRect& devRect, int outsetPx, SkIRect& outRect) -> bool {
-        if (!std::isfinite(devRect.fLeft) || !std::isfinite(devRect.fTop) ||
-            !std::isfinite(devRect.fRight) || !std::isfinite(devRect.fBottom)) {
-            return false;
-        }
-        const double l = std::floor(static_cast<double>(devRect.fLeft)) - outsetPx;
-        const double t = std::floor(static_cast<double>(devRect.fTop)) - outsetPx;
-        const double r = std::ceil(static_cast<double>(devRect.fRight)) + outsetPx;
-        const double b = std::ceil(static_cast<double>(devRect.fBottom)) + outsetPx;
+    // Clamp a CSS-scaled rect to [0, surfW] x [0, surfH] BEFORE 16px grid alignment
+    // so huge/saturated float coordinates never trigger signed int32 overflow.
+    auto clampAlignToGrid = [&](const gfx::Rect& devRect, gfx::IRect& outRect) -> bool {
+        if (!devRect.finite()) return false;
+        const double l = std::floor(static_cast<double>(devRect.left));
+        const double t = std::floor(static_cast<double>(devRect.top));
+        const double r = std::ceil(static_cast<double>(devRect.right));
+        const double b = std::ceil(static_cast<double>(devRect.bottom));
         if (r <= 0.0 || b <= 0.0 || l >= static_cast<double>(surfW) || t >= static_cast<double>(surfH)) {
-            outRect = SkIRect::MakeEmpty();
+            outRect = gfx::IRect{};
             return true;
         }
         const int64_t cl = std::clamp<int64_t>(static_cast<int64_t>(std::max<double>(0.0, l)), 0, surfW);
@@ -269,53 +259,22 @@ void Engine::Impl::replayAppLayers(render::SkiaRenderer* renderer,
         const int64_t gr = std::min<int64_t>(surfW, (cr + kGrid - 1) & ~(kGrid - 1));
         const int64_t gb = std::min<int64_t>(surfH, (cb + kGrid - 1) & ~(kGrid - 1));
         if (gr <= gl || gb <= gt) {
-            outRect = SkIRect::MakeEmpty();
+            outRect = gfx::IRect{};
             return true;
         }
-        outRect = SkIRect::MakeLTRB(static_cast<int>(gl), static_cast<int>(gt),
-                                    static_cast<int>(gr), static_cast<int>(gb));
+        outRect = {static_cast<int>(gl), static_cast<int>(gt), static_cast<int>(gr), static_cast<int>(gb)};
         return true;
     };
 
-    SkIRect clip = SkIRect::MakeEmpty();
+    gfx::IRect clip;
     if (!damage.full && !damage.empty) {
-        const SkRect devClip = SkRect::MakeLTRB(damage.x0 * scale, damage.y0 * scale,
-                                                damage.x1 * scale, damage.y1 * scale);
-        if (!clampAlignToGrid(devClip, 0, clip)) damage.setFull();
-        else if (clip.isEmpty()) damage = render::Damage{};
-    }
-    // What a partial pass draws: the damage and everything that reaches it,
-    // whole, with the clips it is under that are not rects (render::
-    // coveringBounds), on the same 16 px grid. Drawn into a scratch that
-    // size, nothing that touches the damage is cut by the scratch's edge
-    // (the CPU antialiases a cut path otherwise), nor a rounded clip over
-    // it (Ganesh draws under one by what cuts it), and the scratch sits a
-    // multiple of 16 device px from the pool's corner (a gradient's dither
-    // and the GPU's 2x2-quad derivatives line up). What cannot be bounded,
-    // or most of the surface, is a whole pass.
-    SkIRect area = clip;
-    if (!damage.full && !damage.empty) {
-        const SkRect cssClip = SkRect::MakeLTRB(clip.fLeft / scale, clip.fTop / scale, clip.fRight / scale,
-                                                clip.fBottom / scale);
-        SkRect cover;
-        if (!render::coveringBounds(buffer, cssClip, cover)) {
+        if (!clampAlignToGrid({damage.x0 * scale, damage.y0 * scale, damage.x1 * scale, damage.y1 * scale}, clip)) {
             damage.setFull();
-            raster_.pageWholeCover.fetch_add(1, std::memory_order_relaxed);
-        } else {
-            const SkRect devCover = SkRect::MakeLTRB(cover.fLeft * scale, cover.fTop * scale,
-                                                     cover.fRight * scale, cover.fBottom * scale);
-            if (!clampAlignToGrid(devCover, 2, area)) {
-                damage.setFull();
-                raster_.pageWholeCover.fetch_add(1, std::memory_order_relaxed);
-            } else {
-                area.join(clip);
-                if (area.isEmpty() ||
-                    static_cast<int64_t>(area.width()) * area.height() * 10 >
-                        static_cast<int64_t>(surfW) * surfH * 6) {
-                    damage.setFull();
-                    raster_.pageWholeArea.fetch_add(1, std::memory_order_relaxed);
-                }
-            }
+        } else if (clip.empty()) {
+            damage = render::Damage{};
+        } else if (static_cast<int64_t>(clip.width()) * clip.height() * 10 > static_cast<int64_t>(surfW) * surfH * 6) {
+            damage.setFull();  // most of the surface
+            raster_.pageWholeArea.fetch_add(1, std::memory_order_relaxed);
         }
     }
     if (!damage.full && damage.empty) {
@@ -323,33 +282,12 @@ void Engine::Impl::replayAppLayers(render::SkiaRenderer* renderer,
         htmlLayerIdx = held->htmlLayerIdx;
         held->baseGen = baseGen;
     } else {
-    // A partial pass draws each HTML surface's area (above) into a scratch
-    // surface of its own, then puts the damage rect back into the pool's
-    // surface pixel for pixel. Drawn under a clip in place, the pixels along
-    // the clip's edge came out antialiased differently from a whole pass
-    // and stayed so, kept by every pass after.
+    // A partial pass draws only the damage, in place: what it does not cover
+    // keeps the pixels it has (SurfaceRenderer::switchSurface).
     const bool partialPass = !damage.full;
     if (held) held->baseGen = 0;
     bool structureChanged = false;  // a surface new to the pool: the pass has to be whole
-    auto enterHtml = [&](int k) {
-        if (!partialPass) {
-            renderer->switchSurface(pool[k].surface);
-            return;
-        }
-        // The pool surface's own size, drawn under a clip to the area: its
-        // device places, and the device it rasters against (the GPU maps
-        // positions through the target's size), are exactly the pool's.
-        auto& temps = held->scratch;
-        if (static_cast<int>(temps.size()) <= k) temps.resize(k + 1);
-        auto& t = temps[k];
-        if (!t.surface || t.surface->width() != surfW || t.surface->height() != surfH)
-            t = renderer->createLayerSurface(surfW, surfH);
-        renderer->switchSurface(t.surface, &area);
-    };
-    auto leaveHtml = [&](int k) {
-        if (!partialPass) return;
-        renderer->putSurfaceRect(held->scratch[k].surface, {0, 0}, pool[k].surface, clip);
-    };
+    auto enterHtml = [&](int k) { renderer->switchSurface(pool[k], partialPass ? &clip : nullptr); };
     enterHtml(0);
 
     render::CommandReplayer replayer(renderer);
@@ -371,7 +309,6 @@ void Engine::Impl::replayAppLayers(render::SkiaRenderer* renderer,
             pool.push_back(renderer->createLayerSurface(surfW, surfH));
             if (partialPass) structureChanged = true;
         }
-        leaveHtml(prevIdx);
         enterHtml(htmlLayerIdx);
 
         if (prevIdx == 0 || replayer.draws() != drawsAtSwitch) outLayers.push_back(htmlLayerOf(pool[prevIdx]));
@@ -380,7 +317,6 @@ void Engine::Impl::replayAppLayers(render::SkiaRenderer* renderer,
     });
 
     replayer.replay(buffer);
-    leaveHtml(htmlLayerIdx);
 
     // Capture the trailing HTML layer.
     renderer->switchSurface(origSurface);
@@ -397,40 +333,31 @@ void Engine::Impl::replayAppLayers(render::SkiaRenderer* renderer,
     if (partialPass && ScrollLayerSet::verifyPartial()) {
         // A check for tests (setScrollLayerVerify): the same recording whole,
         // split at the same breaks, beside the pool; every pixel the same.
-        std::vector<render::SkiaRenderer::LayerSurface> whole;
+        std::vector<render::LayerSurface> whole;
         whole.push_back(renderer->createLayerSurface(surfW, surfH));
-        renderer->switchSurface(whole[0].surface);
+        renderer->switchSurface(whole[0]);
         render::CommandReplayer wr(renderer);
         wr.setLayerBreakHandler([&](const render::LayerSource&, const render::LayerQuad&) {
             whole.push_back(renderer->createLayerSurface(surfW, surfH));
-            renderer->switchSurface(whole.back().surface);
+            renderer->switchSurface(whole.back());
         });
         wr.replay(buffer);
         renderer->switchSurface(origSurface);
-        const SkImageInfo info = SkImageInfo::MakeN32Premul(surfW, surfH);
-        std::vector<uint32_t> a(static_cast<size_t>(surfW) * surfH), b(a.size());
-        render::SkiaGpu::Lock lock = renderer->skiaGpu() ? renderer->skiaGpu()->lock() : render::SkiaGpu::Lock{};
-        for (size_t k = 0; k < whole.size() && k <= static_cast<size_t>(htmlLayerIdx); ++k) {
-            if (!whole[k].surface || !pool[k].surface) continue;
-            if (!pool[k].surface->readPixels(info, a.data(), surfW * 4, 0, 0) ||
-                !whole[k].surface->readPixels(info, b.data(), surfW * 4, 0, 0))
-                continue;
-            // Allow ±1 LSB per channel: under a partial-pass clip rect, Ganesh's
-            // GrQuadUtils::CropToRect crops full-screen gradient quads to `area`,
-            // shifting hardware barycentric interpolation (e.g. AMD RDNA over
-            // non-power-of-two heights) by ~1 ULP in float32 across .5/255 boundaries.
-            auto differ = [](uint32_t x, uint32_t y) {
-                if (x == y) return false;
-                for (int s = 0; s < 32; s += 8) {
-                    const int d = static_cast<int>((x >> s) & 0xffu) - static_cast<int>((y >> s) & 0xffu);
-                    if (d < -1 || d > 1) return true;
+        // Read once the frame's drawing has been submitted.
+        std::vector<render::LayerSurface> drawn(pool.begin(), pool.begin() + htmlLayerIdx + 1);
+        renderer->afterSubmit([this, gpu = renderer->gpu(), drawn = std::move(drawn), whole = std::move(whole)] {
+            for (size_t k = 0; k < whole.size() && k < drawn.size(); ++k) {
+                std::vector<uint32_t> a(size_t(whole[k].width()) * size_t(whole[k].height())), b(a.size());
+                if (drawn[k].width() != whole[k].width() || drawn[k].height() != whole[k].height() ||
+                    !render::readSurface(gpu, drawn[k], reinterpret_cast<uint8_t*>(a.data())) ||
+                    !render::readSurface(gpu, whole[k], reinterpret_cast<uint8_t*>(b.data()))) {
+                    continue;
                 }
-                return false;
-            };
-            uint64_t n = 0;
-            for (size_t i = 0; i < a.size(); ++i) n += differ(a[i], b[i]);
-            raster_.pagePartialMismatch.fetch_add(n, std::memory_order_relaxed);
-        }
+                uint64_t n = 0;
+                for (size_t i = 0; i < a.size(); ++i) n += a[i] != b[i];
+                raster_.pagePartialMismatch.fetch_add(n, std::memory_order_relaxed);
+            }
+        });
     }
     if (htmlLayerIdx == 0 || replayer.draws() != drawsAtSwitch) outLayers.push_back(htmlLayerOf(pool[htmlLayerIdx]));
     if (held) {
@@ -450,7 +377,7 @@ void Engine::Impl::replayAppLayers(render::SkiaRenderer* renderer,
         while (promotedIdx >= static_cast<int>(pool.size())) {
             pool.push_back(renderer->createLayerSurface(surfW, surfH));
         }
-        renderer->switchSurface(pool[promotedIdx].surface);
+        renderer->switchSurface(pool[promotedIdx]);
         render::CommandReplayer promotedReplayer(renderer);
         // A canvas/WebGL element inside a promoted subtree would emit a break;
         // capability-1 promoted layers are plain CSS subtrees, so swallow any
@@ -463,7 +390,7 @@ void Engine::Impl::replayAppLayers(render::SkiaRenderer* renderer,
     }
 }
 
-void Engine::Impl::replayPlacedPromoted(render::SkiaRenderer* renderer, LayerBuffer& slot, HtmlPoolState& held,
+void Engine::Impl::replayPlacedPromoted(render::SurfaceRenderer* renderer, LayerBuffer& slot, HtmlPoolState& held,
                                   int surfW, int surfH, float scale) {
     for (auto& [id, h] : held.placed) h.seen = false;
     uint64_t piece = 0;
@@ -476,7 +403,7 @@ void Engine::Impl::replayPlacedPromoted(render::SkiaRenderer* renderer, LayerBuf
         h.seen = true;
         // What it paints at rest is the same frame to frame while it
         // animates: the surface stands unless the recording drew otherwise.
-        bool same = h.surface.surface && h.scale == scale;
+        bool same = h.surface && h.scale == scale;
         if (same) {
             const render::Damage d = recordDamage(h.commands, rec.commands);
             same = !d.full && d.empty;
@@ -484,23 +411,19 @@ void Engine::Impl::replayPlacedPromoted(render::SkiaRenderer* renderer, LayerBuf
         if (!same) {
             // A surface the size of what it paints (all of the page's when
             // that cannot be bounded: a layer inside it), on whole pixels.
-            const SkIRect page = SkIRect::MakeWH(surfW, surfH);
-            SkIRect b = page;
-            SkRect cover;
-            if (render::coveringBounds(rec.commands, SkRect::MakeWH(surfW / scale, surfH / scale), cover)) {
-                b = SkRect::MakeLTRB(cover.fLeft * scale, cover.fTop * scale, cover.fRight * scale,
-                                     cover.fBottom * scale)
-                        .roundOut()
-                        .makeOutset(2, 2);
-                if (!b.intersect(page)) b.setEmpty();
+            const gfx::IRect page{0, 0, surfW, surfH};
+            gfx::IRect b = page;
+            gfx::Rect cover;
+            if (render::commandBufferBounds(rec.commands, cover)) {
+                cover = cover.intersect({0, 0, surfW / scale, surfH / scale});
+                b = gfx::Rect{cover.left * scale, cover.top * scale, cover.right * scale, cover.bottom * scale}
+                        .roundOut().outset(2).intersect(page);
+                if (cover.empty()) b = {};
             }
             h.scale = 0.0f;
-            if (b.isEmpty()) continue;
-            if (!h.surface.surface || h.surface.surface->width() != b.width() ||
-                h.surface.surface->height() != b.height())
-                h.surface = renderer->createLayerSurface(b.width(), b.height());
-            sk_sp<SkSurface> orig = sk_ref_sp(renderer->surface());
-            renderer->switchSurface(h.surface.surface, nullptr, {b.fLeft, b.fTop});
+            if (b.empty()) continue;
+            renderer->fitLayerSurface(h.surface, b.width(), b.height());
+            const render::LayerSurface orig = renderer->switchSurface(h.surface, nullptr, b.left, b.top);
             render::CommandReplayer replayer(renderer);
             replayer.setLayerBreakHandler([](const render::LayerSource&, const render::LayerQuad&) {});
             replayer.replay(rec.commands);
@@ -512,11 +435,11 @@ void Engine::Impl::replayPlacedPromoted(render::SkiaRenderer* renderer, LayerBuf
             h.bounds = b;
             if (rec.placed) raster_.placedRasters.fetch_add(1, std::memory_order_relaxed);
         }
-        if (!h.surface.image) continue;
+        if (!h.surface.texture) continue;
         UILayer layer = htmlLayerOf(h.surface);
         HtmlLayer& html = std::get<HtmlLayer>(layer.content);
-        html.originX = h.bounds.fLeft;
-        html.originY = h.bounds.fTop;
+        html.originX = h.bounds.left;
+        html.originY = h.bounds.top;
         html.place = rec.place;
         slot.appLayers.push_back(std::move(layer));
     }
@@ -553,9 +476,9 @@ void Engine::Impl::recordSystemPanelLayers(render::CommandBuffer& outBuffer,
     systemPanels_->clearDirty();
 }
 
-void Engine::Impl::replaySystemPanelLayers(render::SkiaRenderer* renderer,
+void Engine::Impl::replaySystemPanelLayers(render::SurfaceRenderer* renderer,
                                      const render::CommandBuffer& buffer,
-                                     std::vector<render::SkiaRenderer::LayerSurface>& pool,
+                                     std::vector<render::LayerSurface>& pool,
                                      int& poolW, int& poolH,
                                      int vpW, int vpH,
                                      std::vector<UILayer>& outLayers) {
@@ -577,7 +500,7 @@ void Engine::Impl::replaySystemPanelLayers(render::SkiaRenderer* renderer,
     size_t panelIdx = 0;
     ensurePoolAt(panelIdx);
     renderer->fitLayerSurface(pool[panelIdx], vpW, vpH);
-    auto origSurface = renderer->switchSurface(pool[panelIdx].surface);
+    auto origSurface = renderer->switchSurface(pool[panelIdx]);
 
     render::CommandReplayer replayer(renderer);
     replayer.setSurfaceBreakHandler([&]() {
@@ -587,21 +510,14 @@ void Engine::Impl::replaySystemPanelLayers(render::SkiaRenderer* renderer,
         panelIdx++;
         ensurePoolAt(panelIdx);
         renderer->fitLayerSurface(pool[panelIdx], vpW, vpH);
-        renderer->switchSurface(pool[panelIdx].surface);
+        renderer->switchSurface(pool[panelIdx]);
     });
     replayer.setBlitCanvasInlineHandler(
         [&](void* scenePtr, float x, float y, float w, float h) {
             auto* scene = static_cast<canvas::CanvasScene*>(scenePtr);
             if (!scene || w <= 0 || h <= 0) return;
-            // The canvas's own surface is drawn and snapshotted directly.
-            render::SkiaGpu::Lock lock = renderer->skiaGpu() ? renderer->skiaGpu()->lock() : render::SkiaGpu::Lock{};
             scene->flushStaged();
-            auto img = scene->displayImage();
-            if (!img) return;
-            auto* c = renderer->getCanvas();
-            if (!c) return;
-            SkRect dst = SkRect::MakeXYWH(x, y, w, h);
-            c->drawImageRect(img, dst, SkSamplingOptions(SkFilterMode::kLinear));
+            drawCanvasInline(*renderer, *scene, x, y, w, h);
             scene->clearDirty();
         });
 
@@ -636,15 +552,8 @@ void Engine::Impl::recordIframeLayers() {
 // Raster thread: replay each iframe sub-document's command buffer into a box-
 // sized layer surface, and publish a snapshot of it on the IframeDoc for the
 // app compositor to draw at the <iframe> element's box.
-void Engine::Impl::replayIframeLayers(render::SkiaRenderer* renderer) {
+void Engine::Impl::replayIframeLayers(render::SurfaceRenderer* renderer) {
     if (!renderer) return;
-    // Whoever replays the sub-docs OWNS their surfaces — the raster thread
-    // windowed, the main thread headless (screenshot() replays inline, there
-    // being no raster thread). So this is exactly the right place to release the
-    // ones orphaned since the last replay: nothing else can be drawing into
-    // them. Ahead of the empty check, or churn that removed
-    // the last iframe would leave its surface queued forever.
-    drainLayerSurfaceFrees(renderer);
     for (auto& d : iframes_->docs()) replaySubDoc(d->subDoc(), renderer);
 }
 
@@ -673,7 +582,7 @@ void Engine::Impl::recordWindowHostLayers() {
 // WindowHost::published, which WindowHosts::present() presents on that host's
 // window. It walks the raster hosts, never all(), which script may be
 // appending to meanwhile.
-void Engine::Impl::replayWindowHostLayers(render::SkiaRenderer* renderer) {
+void Engine::Impl::replayWindowHostLayers(render::SurfaceRenderer* renderer) {
     if (!renderer) return;
     const float appScale = renderer->deviceScale();
     for (WindowHost* h : windowHosts_->rasterHosts()) {
@@ -689,7 +598,7 @@ void Engine::Impl::replayWindowHostLayers(render::SkiaRenderer* renderer) {
 // frame or two, so the first look after a write returns the OLD view — this
 // brings the sub-doc fully current on the calling (main) thread: quiesce the
 // raster worker, apply any queued reload(), re-record at the element's CURRENT
-// box, and render with the main-thread Skia renderer into a throwaway surface.
+// box, and render with the main-thread renderer into a throwaway surface.
 // Result: look()==reload()+capture() returns the just-written app on the FIRST
 // call, and a resized preview is captured at its new size — no rAF timing games.
 std::vector<uint8_t> Engine::captureIframe(dom::Element* el, int& outW, int& outH) {
@@ -697,8 +606,8 @@ std::vector<uint8_t> Engine::captureIframe(dom::Element* el, int& outW, int& out
     outH = 0;
     if (!el) return {};
 
-    auto* skia = dynamic_cast<render::SkiaRenderer*>(impl_->renderer_.get());
-    if (!skia || !impl_->recordingRenderer_ || !impl_->drawTraversal_) return {};
+    auto* surfaces = dynamic_cast<render::SurfaceRenderer*>(impl_->renderer_.get());
+    if (!surfaces || !impl_->recordingRenderer_ || !impl_->drawTraversal_) return {};
 
     impl_->quiesceRasterForCapture();
     impl_->iframes_->processPendingReloads();
@@ -706,7 +615,7 @@ std::vector<uint8_t> Engine::captureIframe(dom::Element* el, int& outW, int& out
 
     IframeDoc* d = impl_->iframes_->forElement(el);
     if (!d) return {};
-    return captureSubDoc(d->subDoc(), skia, outW, outH);
+    return captureSubDoc(d->subDoc(), surfaces, outW, outH);
 }
 
 // The same "look" for a secondary window host, keyed by host id: quiesce the
@@ -719,14 +628,14 @@ std::vector<uint8_t> Engine::captureWindowHost(uint64_t id, int& outW, int& outH
     WindowHost* h = impl_->windowHosts_->byId(id);
     if (!h || !h->document) return {};
 
-    auto* skia = dynamic_cast<render::SkiaRenderer*>(impl_->renderer_.get());
-    if (!skia || !impl_->recordingRenderer_ || !impl_->drawTraversal_) return {};
+    auto* surfaces = dynamic_cast<render::SurfaceRenderer*>(impl_->renderer_.get());
+    if (!surfaces || !impl_->recordingRenderer_ || !impl_->drawTraversal_) return {};
 
     impl_->quiesceRasterForCapture();
     impl_->windowHosts_->syncBox(*h);
     recordSubDoc(h->subDoc(), impl_->recordingRenderer_.get(),
                  impl_->drawTraversal_.get(), *impl_->textMetrics_);
-    return captureSubDoc(h->subDoc(), skia, outW, outH);
+    return captureSubDoc(h->subDoc(), surfaces, outW, outH);
 }
 
 // Wait until the raster worker is neither Requested nor Busy, so it is not

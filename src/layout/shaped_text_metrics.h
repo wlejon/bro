@@ -17,9 +17,9 @@ namespace bro::layout {
 // Implements htmlayout::layout::TextMetrics by building a render::FontRef from
 // the layout-supplied family/size/weight and forwarding to the Renderer.
 // The renderer caches by descriptor internally — no separate handle table.
-class SkiaTextMetrics : public htmlayout::layout::TextMetrics {
+class ShapedTextMetrics : public htmlayout::layout::TextMetrics {
 public:
-    explicit SkiaTextMetrics(render::Renderer* renderer)
+    explicit ShapedTextMetrics(render::Renderer* renderer)
         : renderer_(renderer) {}
 
     float measureWidth(std::string_view text,
@@ -34,12 +34,12 @@ public:
                      float fontSize,
                      std::string_view fontWeight) override {
         // Empty-text measureText returns just the font's vertical metrics —
-        // the renderer pulls these straight from SkFontMetrics, no glyph
+        // the renderer pulls these straight from the font, no glyph
         // shaping needed.
         auto tm = measure("", fontFamily, fontSize, fontWeight);
         // CSS line-height: normal = ascent + descent + leading, with each
         // component rounded to an integer independently — Blink rounds
-        // SkFontMetrics fAscent/fDescent/fLeading per component in
+        // the ascent, descent and leading per component in
         // SimpleFontData::PlatformInit, so 16px Arial is 14 + 3 + 1 = 18,
         // not round(14.48 + 3.39 + 0.52) (which happens to agree) — the
         // per-component form is exact for all sizes.
@@ -62,8 +62,8 @@ public:
                  float fontSize,
                  std::string_view fontWeight) override {
         auto tm = measure("", fontFamily, fontSize, fontWeight);
-        // Blink rounds the font ascent to an integer (SkScalarRoundToScalar
-        // on -fAscent); baselines land on integral offsets from the line top.
+        // Blink rounds the font ascent to an integer;
+        // baselines land on integral offsets from the line top.
         float a = std::round(tm.ascent);
         // Fall back to the interface default's 80% heuristic if the backend
         // gave nothing usable.
@@ -75,7 +75,7 @@ public:
                   float fontSize,
                   std::string_view fontWeight) override {
         auto tm = measure("", fontFamily, fontSize, fontWeight);
-        // Real x-height from SkFontMetrics (unrounded, matching Blink).
+        // Real x-height from the font (unrounded, matching Blink).
         // Fonts that don't report one fall back to the CSS 0.5em ratio.
         return tm.xHeight > 0 ? tm.xHeight : 0.5f * fontSize;
     }

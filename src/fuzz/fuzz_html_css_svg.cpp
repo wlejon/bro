@@ -6,7 +6,7 @@
 
 #include "dom/document.h"
 #include "layout/draw_traversal.h"
-#include "layout/skia_text_metrics.h"
+#include "layout/shaped_text_metrics.h"
 #include "layout/svg_geometry.h"
 #include "layout/svg_paint.h"
 #include "render/raster_renderer.h"
@@ -46,7 +46,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     const uint8_t mode = data[0] % 3u;
 
     auto& raster = sharedRaster();
-    bro::layout::SkiaTextMetrics metrics(&raster);
+    bro::layout::ShapedTextMetrics metrics(&raster);
 
     if (mode == 0) {
         // Split payload into CSS + HTML and run full parse -> cascade -> layout.

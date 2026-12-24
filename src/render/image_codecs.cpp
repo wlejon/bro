@@ -1,7 +1,6 @@
 #include "render/image_codecs.h"
 
 #include "render/svg_image.h"
-#include "render/webp_image.h"
 #include "render/avif_av1.h"
 
 #include "broimage/codec.h"
@@ -52,7 +51,6 @@ bool svgDecode(const uint8_t* d, std::size_t n, broimage::Image& out, std::strin
 void registerImageCodecs() {
     static std::once_flag once;
     std::call_once(once, [] {
-        registerWebPCodec();
         // AVIF: broimage reads the HEIF container; dav1d decodes the AV1.
         // (HEIC needs nothing here: broimage hands it to the OS.)
         registerAvifDecoder();

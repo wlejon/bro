@@ -1,10 +1,6 @@
 // WebP decoding.
 //
-// The pinned pre-built Skia carries no libwebp, so SkCodec rejects .webp on
-// Windows while a hand-built Linux/macOS Skia accepts it. bro therefore
-// decodes WebP itself (libwebp's decoder, compiled from the Skia source
-// bundle — see third_party/skia/skia_modules.cmake). The point of these tests
-// is that the format works the same everywhere, so they assert decoded
+// broimage decodes it. These tests assert decoded
 // *pixels*, not merely that a load succeeded: a decoder wired up with the
 // wrong channel order or a dropped alpha channel would still report a
 // successful load and the right dimensions.

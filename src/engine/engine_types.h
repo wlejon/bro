@@ -2,6 +2,7 @@
 
 #include "dom/node_handle.h"
 #include "engine/dom_undo_sel.h"
+#include "gfx/font.h"
 #include <bromath/color.h>
 #include <cstddef>
 #include <cstdint>
@@ -17,14 +18,11 @@ namespace bro::engine {
 /// Insets reserved by engine UI around the app document.
 struct ContentInsets { int top = 0, right = 0, bottom = 0, left = 0; };
 
-/// Loaded custom font data, registered on the raster thread's renderer
+/// A face the page brought: its sheets' @font-face, or a script's
+/// (document.fonts.add).
 struct LoadedFont {
     std::string family;
-    // The file's bytes, one copy shared by every renderer the face is
-    // registered on (render::Renderer::FontBytes).
-    std::shared_ptr<const void> keep;
-    const void* data = nullptr;
-    size_t size = 0;
+    gfx::FaceRef face;
     int weight;
     bool italic;
     // The @font-face rule's sources, which tell it from another rule for the

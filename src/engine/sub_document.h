@@ -4,6 +4,7 @@
 #pragma once
 
 #include "engine/engine.h"
+#include "render/surface.h"
 #include "engine/app_loader.h"
 #include "engine/sub_doc_animations.h"
 
@@ -59,7 +60,7 @@ void runSubDocScripts(SubDocRef d, const SubDocSource& src, Engine* engine, bool
 /// Replaced elements + the first style/layout pass at the box size.
 void finishSubDocLoad(SubDocRef d, const SubDocSource& src,
                       render::Renderer* renderer, const std::function<broaudio::Engine*()>& audio,
-                      layout::SkiaTextMetrics& metrics);
+                      layout::ShapedTextMetrics& metrics);
 
 /// Log a clear warning for each <iframe> in a sub-document that cannot host one.
 void warnNestedIframes(SubDocRef d, const char* what);
@@ -70,14 +71,18 @@ bool tickSubDoc(SubDocRef d, double nowMs);
 /// Main thread: style + lay the sub-document out at its box, stage its canvas
 /// commands, and record its paint into `cmdBuffer`.
 void recordSubDoc(SubDocRef d, render::RecordingRenderer* rec,
-                  layout::DrawTraversal* traversal, layout::SkiaTextMetrics& metrics);
+                  layout::DrawTraversal* traversal, layout::ShapedTextMetrics& metrics);
 
 /// Raster thread: replay `cmdBuffer` into a box-sized surface and publish it
 /// (a GPU image once `renderer` has submitted it, at endFrame).
-void replaySubDoc(SubDocRef d, render::SkiaRenderer* renderer);
+void replaySubDoc(SubDocRef d, render::SurfaceRenderer* renderer);
+
+/// Draw a canvas where it lies in a sub-document or panel (one surface, its
+/// canvases drawn into it), at what it shows now.
+void drawCanvasInline(render::SurfaceRenderer& renderer, canvas::CanvasScene& scene, float x, float y, float w, float h);
 
 /// Synchronous main-thread capture: replay `cmdBuffer` into a throwaway surface.
-std::vector<uint8_t> captureSubDoc(SubDocRef d, render::SkiaRenderer* skia,
+std::vector<uint8_t> captureSubDoc(SubDocRef d, render::SurfaceRenderer* surfaces,
                                    int& outW, int& outH);
 
 /// Tear one sub-document down.

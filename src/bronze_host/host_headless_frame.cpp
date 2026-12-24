@@ -300,7 +300,7 @@ void installHeadlessFrame(engine::Engine& engine) {
             engine.flush();
             cs->flush();
             // The canvas's bitmap: its surface, or the ImageBitmap it adopted.
-            if (!cs->surface() && !cs->displayImage()) return ev::throwError("screenshotCanvas: no surface");
+            if (!cs->displayImage()) return ev::throwError("screenshotCanvas: no surface");
             int w = cs->width();
             int h = cs->height();
             if (w <= 0 || h <= 0) return ev::throwError("screenshotCanvas: zero-size canvas");
@@ -557,8 +557,6 @@ void installHeadlessFrame(engine::Engine& engine) {
                                        ev::fromDouble(static_cast<double>(engine.placedRasters()))));
                 pt.set(ev::setProperty(pt.get(), "pageWholeHistory",
                                        ev::fromDouble(static_cast<double>(engine.pageWholeHistory()))));
-                pt.set(ev::setProperty(pt.get(), "pageWholeCover",
-                                       ev::fromDouble(static_cast<double>(engine.pageWholeCover()))));
                 pt.set(ev::setProperty(pt.get(), "pageWholeArea",
                                        ev::fromDouble(static_cast<double>(engine.pageWholeArea()))));
                 pt.set(ev::setProperty(pt.get(), "recorded", ev::fromDouble(static_cast<double>(pc.recorded))));

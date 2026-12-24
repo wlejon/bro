@@ -27,7 +27,6 @@
 #include "render/renderer.h"
 #include "render/raster_renderer.h"
 #include "render/recording_renderer.h"
-#include "render/skia_backend.h"
 
 #include "audio_inference/audio_inference.h"
 #include "engine/scene_audio_sync.h"
@@ -48,7 +47,7 @@
 #include <cstring>
 #include "layout/draw_traversal.h"
 #include "layout/element_ref_adapter.h"
-#include "layout/skia_text_metrics.h"
+#include "layout/shaped_text_metrics.h"
 #include "layout/el_input.h"
 #include "layout/el_textarea.h"
 #include "layout/el_select.h"
@@ -58,10 +57,6 @@
 #include "util/log.h"
 #include "util/time.h"
 
-#include <include/core/SkCanvas.h>
-#include <include/core/SkImage.h>
-#include <include/core/SkPaint.h>
-#include <include/core/SkSurface.h>
 
 #include <algorithm>
 #include <bit>

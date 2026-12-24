@@ -137,7 +137,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
                 "                  viewport; default: 1)\n"
                 "  --real-audio    Enable real audio output\n"
                 "  --audio         Enable real audio output\n"
-                "  --no-gpu        Skip Vulkan, Skia GPU, and hidden window initialization\n"
+                "  --no-gpu        Skip Vulkan and hidden window initialization\n"
                 "                  (fast pure-CPU mode; bro.kernel.gpu === false)\n"
                 "  --script-log <path>\n"
                 "                  Write script console.* output and uncaught errors to <path>\n"

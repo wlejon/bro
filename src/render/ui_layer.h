@@ -5,18 +5,14 @@
 
 #include "render/command_buffer.h"
 #include "render/layer_source.h"
-#include "render/skia_image.h"
-
-#include <include/core/SkImage.h>
-#include <vulkan/vulkan.h>
+#include "gfx/gpu.h"
 
 namespace bro::render {
 
-/// An HTML layer: the GPU image of a Skia surface from one of the raster
-/// thread's pools. The layer covers the whole pass (content space for the
+/// An HTML layer: a surface's texture, from one of the raster thread's pools. The layer covers the whole pass (content space for the
 /// app document).
 struct HtmlLayer {
-    SkiaImageRef image;
+    gfx::TextureRef image;
     // A promoted element painted untransformed: where its image's corner is
     // at rest (device px), and how it is placed from there (CSS px).
     int originX = 0, originY = 0;
@@ -26,7 +22,7 @@ struct HtmlLayer {
 /// A CPU-composited Wayland client surface (wl_shm: GTK3 portals, software
 /// clients). Drawn into the frame segment at its exact stacking position.
 struct ShmClientLayer {
-    sk_sp<SkImage> image;
+    gfx::ImageRef image;
     uint64_t key = 0;
 };
 

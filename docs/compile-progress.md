@@ -83,8 +83,7 @@ and dispatches no events. It does not begin a frame slot, because the
 interrupted frame's recording holds that slot's arenas. It reads the
 window's size first, so a window resized mid-script gets a splash laid out
 at the new size; the page itself is resized at the next frame. It is skipped
-while the page's layout runs on its worker, or when the interrupted code
-holds the Skia context.
+while the page's layout runs on its worker.
 
 While the splash is up, the scene's graphics pipelines are built off the
 frame thread even for an app that has not asked for that

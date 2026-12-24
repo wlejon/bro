@@ -10,8 +10,8 @@
 // publishes (WebGLWaitWord: a publish costs a fence and a load while the
 // thread is awake, a futex wake only while it sleeps).
 //
-// Deadlock rules: the WebGL thread never waits for a JS thread and never
-// takes the Skia lock; it only waits for the GPU (the backend's readbacks
+// Deadlock rules: the WebGL thread never waits for a JS thread; it only
+// waits for the GPU (the backend's readbacks
 // and finish) and for VulkanQueue's lock. A client waits for the WebGL
 // thread only at its sync points (round trips, a publication not made yet,
 // a full ring or blob budget, the context's teardown).

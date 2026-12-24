@@ -118,7 +118,7 @@ void DrawTraversal::drawText(dom::Node* textNode, dom::Element* parent,
     render::FontRef fontRef = getFontRef(parent);
 
     // Pull vertical metrics straight from the renderer (empty-text measureText
-    // returns just font metrics, no glyph shaping). Match SkiaTextMetrics::ascent()
+    // returns just font metrics, no glyph shaping). Match ShapedTextMetrics::ascent()
     // rounding so fractional line-height baselines align with layout.
     auto baseMetrics = renderer_->measureText("", fontRef);
     float ascent  = std::round(baseMetrics.ascent);

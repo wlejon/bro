@@ -5,6 +5,7 @@
 
 #include "embed/embed.h"
 #include "bronze_host/host_class.h"
+#include "gfx/paint.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -12,8 +13,6 @@
 #include <string>
 #include <vector>
 
-#include <include/core/SkImage.h>
-#include <include/core/SkRefCnt.h>
 
 #include <functional>
 
@@ -64,10 +63,8 @@ struct HostImage {
     bool complete = false;  // the load settled, either way
     bool ok = false;        // ... and it settled as a success
     const uint8_t* rgba() const;  // null without pixels
-    // The pixels as a Skia image (no copy), made once per picture.
-    sk_sp<SkImage> skImage() const;
-    mutable sk_sp<SkImage> skImage_;
-    mutable const render::DecodedImage* skImageOf_ = nullptr;
+    // The pixels to draw (no copy); null without.
+    gfx::ImageRef picture() const;
 };
 const HostImage* hostImageOf(Value v);
 

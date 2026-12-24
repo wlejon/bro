@@ -1,5 +1,6 @@
 // Engine canvas/scene/font/GPU subsystem initialization (split from engine_init.cpp).
 #include "engine/engine.h"
+#include "render/surface_renderer.h"
 #include "engine/engine_impl.h"
 #include "engine/app_loader.h"
 #include "engine/gizmo.h"
@@ -8,7 +9,6 @@
 #include "dom/element_geometry.h"
 #include "layout/box.h"
 #include "render/renderer.h"
-#include "render/skia_backend.h"
 #include "render/vulkan_context.h"
 #include "canvas/canvas_scene.h"
 #include "webgl/webgl2_context.h"
@@ -16,7 +16,6 @@
 #include "scene/scene_graph.h"
 #include "util/log.h"
 #include "util/subresource_access.h"
-#include <include/core/SkData.h>
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
@@ -65,9 +64,9 @@ canvas::CanvasScene* Engine::createCanvasContext(dom::Element* canvas) {
 
     // A canvas in a sub-document (secondary window, <iframe>, system panel)
     // is parked in THAT document's list, unbound: those documents composite
-    // by blitting the scene inline from their own draw path, which hands the
-    // scene the Skia context it should raster on at blit time (sub_document.cpp
-    // replayBufferWithInlineCanvas, system_panels.cpp drawSystemPanelDoc). No
+    // by drawing the scene inline from their own draw path, with the renderer it
+    // is to raster with (sub_document.cpp replayBufferWithInlineCanvas,
+    // system_panels.cpp drawSystemPanelDoc). No
     // composited layer names it, so it is not in the compositor's registry:
     // its document's list owns it, and it goes with that list.
     dom::Document* doc = canvas->document();
@@ -301,14 +300,17 @@ void Engine::Impl::resetMenuBarDefaults() {
 
 namespace bro::engine {
 
-// Skia's GPU context on the engine's device. Null when Skia cannot run on the
-// device, which the caller makes fatal: every layer is drawn on the GPU.
-render::SkiaGpu* Engine::Impl::createSkiaGpu() {
-    if (!vulkanContext_) return nullptr;
-    auto gpu = std::make_unique<render::SkiaGpu>(*vulkanContext_);
-    if (!gpu->init()) return nullptr;
-    skiaGpu_ = std::move(gpu);
-    return skiaGpu_.get();
+// Drawing on the engine's device. False when the device cannot, which the
+// caller makes fatal: every layer is drawn on the GPU.
+bool Engine::Impl::createGpu() {
+    if (vulkanContext_) gpu_ = gfx::Gpu::make(*vulkanContext_);
+    return gpu_ != nullptr;
+}
+
+std::unique_ptr<render::SurfaceRenderer> Engine::Impl::makeSurfaceRenderer() {
+    auto renderer = std::make_unique<render::SurfaceRenderer>();
+    renderer->setGpu(gpu_.get());
+    return renderer;
 }
 
 } // namespace bro::engine

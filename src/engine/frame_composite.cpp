@@ -1,10 +1,7 @@
 #include "engine/frame_composite.h"
+#include "gfx/canvas.h"
 
-#include "render/pixel_convert.h"
-
-#include <include/core/SkCanvas.h>
-#include <include/core/SkPixmap.h>
-#include <include/core/SkSurface.h>
+#include "gfx/cpu.h"
 
 #include <algorithm>
 #include <bit>
@@ -13,8 +10,8 @@ namespace bro::engine {
 
 namespace {
 
-render::PresentPixels layerOf(SkSurface* surface) {
-    return surface ? render::VulkanPresenter::surfaceLayer(surface) : render::PresentPixels{};
+render::PresentPixels layerOf(const render::Bitmap& b) {
+    return {b.data(), uint32_t(b.width()), uint32_t(b.height()), uint32_t(b.stride()), false};
 }
 
 }  // namespace
@@ -29,9 +26,9 @@ void FrameComposite::begin(int w, int h, bool transparent) {
         h_ = h;
     }
     transparent_ = transparent;
-    segmentUsed_.clear();
+    for (auto& s : segments_) s->used = false;
     images_.clear();
-    skiaImages_.clear();
+    textures_.clear();
     directImage_ = SIZE_MAX;
     key_ = 0x84222325cbf29ce4ull;
     volatile_ = false;
@@ -41,34 +38,34 @@ void FrameComposite::begin(int w, int h, bool transparent) {
 // The bottom segment is the frame's base and starts opaque black, so every
 // frame (and every capture) is opaque; the ones above GPU images start
 // transparent.
-SkCanvas* FrameComposite::segmentCanvas() {
+gfx::Canvas* FrameComposite::segmentCanvas() {
+    if (w_ <= 0 || h_ <= 0) return nullptr;
     const size_t index = images_.size();
-    while (segments_.size() <= index)
-        segments_.push_back(SkSurfaces::Raster(SkImageInfo::MakeN32Premul(w_, h_)));
-    if (segmentUsed_.size() <= index) segmentUsed_.resize(index + 1, false);
-    SkSurface* surface = segments_[index].get();
-    if (!surface) return nullptr;
-    if (!segmentUsed_[index]) {
-        surface->getCanvas()->clear(index == 0 && !transparent_ ? SK_ColorBLACK : SK_ColorTRANSPARENT);
-        segmentUsed_[index] = true;
+    while (segments_.size() <= index) segments_.push_back(std::make_unique<Segment>(w_, h_));
+    Segment& s = *segments_[index];
+    if (!s.used) {
+        s.list.clear();
+        s.canvas.listCleared();
+        s.canvas.clear(index == 0 && !transparent_ ? gfx::Color{0, 0, 0, 1} : gfx::Color{0, 0, 0, 0});
+        s.used = true;
     }
-    return surface->getCanvas();
+    return &s.canvas;
 }
 
 render::PresentImage& FrameComposite::place(VkImage image, VkImageLayout layout, uint32_t w, uint32_t h,
-                                            const SkRect& dst, const SkIRect* clip) {
+                                            const gfx::Rect& dst, const gfx::IRect* clip) {
     render::PresentImage& out = images_.emplace_back();
     out.image = image;
     out.layout = layout;
     out.width = w;
     out.height = h;
-    out.dstX = dst.left();
-    out.dstY = dst.top();
+    out.dstX = dst.left;
+    out.dstY = dst.top;
     out.dstW = dst.width();
     out.dstH = dst.height();
     if (clip) {
         out.clipped = true;
-        out.clip = {{clip->left(), clip->top()},
+        out.clip = {{clip->left, clip->top},
                     {static_cast<uint32_t>(std::max(0, clip->width())),
                      static_cast<uint32_t>(std::max(0, clip->height()))}};
     }
@@ -103,7 +100,7 @@ void FrameComposite::markDirectCandidate(const render::DmabufLayerSource& src) {
 int FrameComposite::directBlocker() const {
     if (directImage_ == SIZE_MAX) return -1;
     if (directImage_ + 1 != images_.size()) return 1;
-    if (directImage_ + 1 < segmentUsed_.size() && segmentUsed_[directImage_ + 1]) return 2;
+    if (segmentUsed(directImage_ + 1)) return 2;
     return 0;
 }
 
@@ -111,13 +108,12 @@ int FrameComposite::directBlocker() const {
 // after it above, over transparency, at the composite's size.
 render::PresentFrame FrameComposite::describe() {
     render::PresentFrame frame;
-    auto segmentUsed = [&](size_t i) {
-        return i < segmentUsed_.size() && segmentUsed_[i] && i < segments_.size();
-    };
-    if (segmentUsed(0)) frame.below = layerOf(segments_[0].get());
+    for (auto& s : segments_)
+        if (s->used) gfx::draw(s->list, s->pixels.pixels());
+    if (segmentUsed(0)) frame.below = layerOf(segments_[0]->pixels);
     frame.images = std::move(images_);
     for (size_t i = 0; i < frame.images.size(); ++i)
-        if (segmentUsed(i + 1)) frame.images[i].above = layerOf(segments_[i + 1].get());
+        if (segmentUsed(i + 1)) frame.images[i].above = layerOf(segments_[i + 1]->pixels);
     frame.clearColor[0] = frame.clearColor[1] = frame.clearColor[2] = 0.0f;
     // Opaque black under everything; nothing under a transparent window's
     // page, whose premultiplied alpha the desktop composites.
@@ -125,20 +121,20 @@ render::PresentFrame FrameComposite::describe() {
     frame.width = static_cast<uint32_t>(std::max(0, w_));
     frame.height = static_cast<uint32_t>(std::max(0, h_));
     images_.clear();
-    segmentUsed_.clear();
+    for (auto& s : segments_) s->used = false;
     return frame;
 }
 
 void FrameComposite::drop() {
     images_.clear();
-    segmentUsed_.clear();
-    skiaImages_.clear();
+    for (auto& s : segments_) s->used = false;
+    textures_.clear();
 }
 
 std::vector<uint8_t> FrameComposite::basePixels() const {
-    SkPixmap pm;
-    if (segments_.empty() || !segments_[0] || !segments_[0]->peekPixels(&pm)) return {};
-    return render::pixmapToRgba(pm);
+    if (segments_.empty()) return {};
+    const render::Bitmap& b = segments_[0]->pixels;
+    return {b.data(), b.data() + b.bytes()};
 }
 
 } // namespace bro::engine

@@ -1,6 +1,6 @@
 // __host.memory([sizes]): where the process's committed memory is, by who
 // holds it. A leak hunt starts by asking which of these grows — the C/C++
-// heaps (and, within them, which block sizes), the JavaScript heap, Skia's
+// heaps (and, within them, which block sizes), the JavaScript heap, the drawing
 // caches, or memory committed outside every heap (GPU drivers, the JS heap's
 // own reservation, anything that calls VirtualAlloc itself) — rather than by
 // guessing at a cache.
@@ -17,10 +17,9 @@
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_builder.h"
 #include "embed/embed.h"
+#include "gfx/gpu.h"
 #include "render/image_store.h"
-#include "render/skia_gpu.h"
 
-#include <include/core/SkGraphics.h>
 
 #include <brotensor/runtime.h>
 #if defined(BROTENSOR_HAS_VULKAN)
@@ -262,8 +261,6 @@ Value hostMemoryBreakdown(bool sizes) {
 #endif
     const bronze::embed::RuntimeTelemetry tel = bronze::embed::getRuntimeTelemetry();
     out.set("jsHeapCommitted", num(tel.heapCommittedBytes));
-    out.set("skiaFontCache", num(SkGraphics::GetFontCacheUsed()));
-    out.set("skiaResourceCache", num(SkGraphics::GetResourceCacheTotalBytesUsed()));
     // The decoded-image store (<img>, CSS images, createImageBitmap(blob)):
     // what its cache holds, and the budget past which it evicts.
     {
@@ -274,25 +271,19 @@ Value hostMemoryBreakdown(bool sizes) {
         images.set("budgetBytes", num(store.budgetBytes()));
         out.set("imageStore", images.get());
     }
-    // GPU memory: Ganesh's resource cache and the device pool. Device-only
-    // memory is not the process's; host-visible pool memory is (mapped).
-    const render::SkiaGpu::MemoryStats g = render::SkiaGpu::targetMemoryStats();
-    if (g.valid) {
+    // GPU memory: what drawing holds, and the device pool. Device-only memory
+    // is not the process's; host-visible pool memory is (mapped).
+    if (const auto g = gfx::Gpu::firstMemory()) {
         ObjectBuilder gpu;
-        gpu.set("ganeshBytes", num(g.ganeshBytes));
-        gpu.set("ganeshPurgeableBytes", num(g.ganeshPurgeableBytes));
-        gpu.set("ganeshLimit", num(g.ganeshLimit));
-        gpu.set("ganeshAllocatorBytes", num(g.ganeshVmaAllocated));
-        gpu.set("ganeshAllocatorUsedBytes", num(g.ganeshVmaUsed));
-        gpu.set("ganeshCount", num(static_cast<uint64_t>(g.ganeshCount)));
-        gpu.set("poolHostVisibleBytes", num(g.poolHostVisibleBytes));
-        gpu.set("poolDeviceOnlyBytes", num(g.poolDeviceOnlyBytes));
-        gpu.set("poolAllocations", num(g.poolAllocations));
-        gpu.set("poolBlocks", num(g.poolBlocks));
-        gpu.set("poolDedicated", num(g.poolDedicated));
-        gpu.set("uploadTexturesLive", num(g.uploadsLive));
-        gpu.set("uploadCopyQueue", ev::fromBool(g.uploadCopyQueue));
-        gpu.set("uploadCopyPath", ev::fromUtf8(g.uploadCopyQueue ? "queue" : "bands"));
+        gpu.set("textureBytes", num(g->textures));
+        gpu.set("pictureBytes", num(g->pictures));
+        gpu.set("bufferBytes", num(g->buffers));
+        gpu.set("texturesLive", num(static_cast<uint64_t>(g->live)));
+        gpu.set("poolHostVisibleBytes", num(g->poolHostVisible));
+        gpu.set("poolDeviceOnlyBytes", num(g->poolDeviceOnly));
+        gpu.set("poolAllocations", num(g->poolAllocations));
+        gpu.set("poolBlocks", num(g->poolBlocks));
+        gpu.set("poolDedicated", num(g->poolDedicated));
         out.set("gpu", gpu.get());
     }
 #if defined(BROTENSOR_HAS_VULKAN)

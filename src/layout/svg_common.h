@@ -4,8 +4,7 @@
 #include <string_view>
 #include <vector>
 
-#include <include/core/SkMatrix.h>
-#include <include/core/SkRect.h>
+#include "gfx/geometry.h"
 
 #include <bromath/color.h>
 
@@ -38,17 +37,17 @@ std::vector<float> parseNumberList(const std::string& s);
 bool isNonRendered(const std::string& tag);
 
 // SVG `transform` attribute list → matrix (operations compose left-to-right).
-SkMatrix parseTransformList(const std::string& s);
+gfx::Matrix parseTransformList(const std::string& s);
 
 // viewBox + preserveAspectRatio → viewport transform (user units → CSS px
 // within the viewport). Identity when there is no usable viewBox.
-SkMatrix viewportMatrix(float vpW, float vpH,
+gfx::Matrix viewportMatrix(float vpW, float vpH,
                         const std::string& viewBox, const std::string& par);
 
 // The element's own transform contribution when mapping its geometry into the
 // parent's user space: the `transform` attribute, plus x/y translation and the
 // nested viewport transform for inner <svg> elements. `tag` must be lowercased.
-SkMatrix ownTransform(const dom::Element* el, const std::string& tag);
+gfx::Matrix ownTransform(const dom::Element* el, const std::string& tag);
 
 // Depth-first search for a descendant (or self) with a matching id attribute.
 const dom::Element* findById(const dom::Element* root, const std::string& id);
@@ -61,7 +60,7 @@ std::string shapeToPathData(const dom::Element* el, float vpW = 0.0f, float vpH 
 
 // Tight fill bounding box of a path 'd' string (geometry only, no stroke).
 // Returns false when the path has no points.
-bool pathBounds(const std::string& d, SkRect& out);
+bool pathBounds(const std::string& d, gfx::Rect& out);
 
 // A computed-style value, or `fallback` (the SVG property's initial value)
 // when the cascade left it unset. Inside a <use> instance (UseInstanceScope)

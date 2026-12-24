@@ -1,4 +1,5 @@
 #include "engine/engine_impl.h"
+#include "gfx/gpu.h"
 
 namespace bro::engine {
 
@@ -10,7 +11,7 @@ int Engine::framePixelWidth() const { return impl_->deviceScale_.drawableW; }
 int Engine::framePixelHeight() const { return impl_->deviceScale_.drawableH; }
 
 render::VulkanContext* Engine::vulkanContext() const { return impl_->vulkanContext_.get(); }
-render::SkiaGpu* Engine::skiaGpu() const { return impl_->skiaGpu_.get(); }
+gfx::Gpu* Engine::gpu() const { return impl_->gpu_.get(); }
 render::VulkanPresenter* Engine::vulkanPresenter() const { return impl_->vulkanPresenter_.get(); }
 
 float Engine::pointerX() const { return impl_->input_.lastMouseX; }
@@ -184,9 +185,6 @@ uint64_t Engine::placedRasters() const {
 uint64_t Engine::pageWholeHistory() const {
     return impl_->raster_.pageWholeHistory.load(std::memory_order_relaxed);
 }
-uint64_t Engine::pageWholeCover() const {
-    return impl_->raster_.pageWholeCover.load(std::memory_order_relaxed);
-}
 uint64_t Engine::pageWholeArea() const {
     return impl_->raster_.pageWholeArea.load(std::memory_order_relaxed);
 }
@@ -222,7 +220,7 @@ void Engine::setServerTickRate(double hz) {
     }
 }
 
-layout::SkiaTextMetrics* Engine::textMetrics() const { return impl_->textMetrics_.get(); }
+layout::ShapedTextMetrics* Engine::textMetrics() const { return impl_->textMetrics_.get(); }
 HostRuntimeBridge& Engine::hostBridge() const { return impl_->hostBridge(); }
 
 } // namespace bro::engine

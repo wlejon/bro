@@ -11,9 +11,6 @@
 #include <string>
 #include <string_view>
 
-#include <include/core/SkImageInfo.h>
-#include <include/core/SkSurface.h>
-
 namespace bro::render {
 
 namespace {
@@ -175,14 +172,11 @@ bool rasterizeSvgMarkup(const char* data, size_t len, int reqW, int reqH,
     raster->clear(bromath::Color{0, 0, 0, 0});
     const bool ok = painter(raster.get(), data, len, static_cast<float>(w), static_cast<float>(h));
     raster->endFrame();
-    if (!ok || !raster->surface()) return false;
+    if (!ok) return false;
 
-    // Read back un-premultiplied, so the buffer matches what the bitmap
-    // decoders produce.
-    std::vector<uint8_t> pixels(static_cast<size_t>(w) * static_cast<size_t>(h) * 4, 0);
-    const SkImageInfo readInfo = SkImageInfo::Make(w, h, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
-    if (!raster->surface()->readPixels(readInfo, pixels.data(), static_cast<size_t>(w) * 4, 0, 0))
-        return false;
+    // Not multiplied by alpha, as the bitmap decoders have it.
+    std::vector<uint8_t> pixels = raster->capturePixels();
+    gfx::unpremultiply(pixels.data(), pixels.data(), pixels.size() / 4);
     outW = w;
     outH = h;
     outPixels = std::move(pixels);

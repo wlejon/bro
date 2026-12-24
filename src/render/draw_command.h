@@ -30,7 +30,7 @@ struct Cmd_DrawBoxShadowRadii { float x, y, w, h; Radii r; float offsetX, offset
 // font against its own renderer at replay time — fonts are never shared
 // across renderers.
 struct Cmd_DrawText {
-    // Shaped path: `blobIndex` names a pre-shaped SkTextBlob in the buffer's
+    // Shaped path: `blobIndex` names a pre-shaped TextBlob in the buffer's
     // blob table and the replayer just draws it — no shaping, no font
     // fallback, no re-measure on the raster thread. The string/font fields
     // stay as the fallback for backends with no shaper.
@@ -51,11 +51,7 @@ struct Cmd_DrawText {
 };
 
 struct Cmd_DrawLine        { float x1, y1, x2, y2; bromath::Color color; float thickness; };
-struct Cmd_DrawImage       { uint32_t dataOffset, dataLen; float x, y, w, h; uint64_t imageId; };  // arena: encoded bytes
-struct Cmd_DrawPixelsRGBA  { uint32_t pixelsOffset; int srcW, srcH, stride; float x, y, w, h; }; // arena: rgba8
-// Shared pixels by reference: `index` names an entry of the buffer's
-// SharedPixels table (CommandBuffer::pushSharedPixels), which keeps them alive.
-struct Cmd_DrawSharedPixels { uint32_t index; float sx, sy, sw, sh, x, y, w, h; ImageSampling sampling; };
+struct Cmd_DrawPicture { uint32_t index; float sx, sy, sw, sh, x, y, w, h; ImageSampling sampling; };
 struct Cmd_DrawCircle      { float cx, cy, r; bromath::Color fill; bromath::Color stroke; float strokeWidth; };
 struct Cmd_DrawEllipse     { float cx, cy, rx, ry; bromath::Color fill; bromath::Color stroke; float strokeWidth; };
 struct Cmd_DrawPath        { uint32_t pathOffset, pathLen; bromath::Color fill; bromath::Color stroke; float strokeWidth; }; // arena: char[] (svg path)
@@ -165,9 +161,7 @@ using DrawCommand = std::variant<
     Cmd_DrawBoxShadowRadii,
     Cmd_DrawText,
     Cmd_DrawLine,
-    Cmd_DrawImage,
-    Cmd_DrawPixelsRGBA,
-    Cmd_DrawSharedPixels,
+    Cmd_DrawPicture,
     Cmd_DrawCircle,
     Cmd_DrawEllipse,
     Cmd_DrawPath,

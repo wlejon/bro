@@ -1,7 +1,7 @@
 #pragma once
 
 #include "bronze_host/host_document.h"
-#include <include/core/SkImage.h>
+#include "gfx/gpu.h"
 #include <memory>
 #include <span>
 #include <string>
@@ -9,7 +9,7 @@
 
 namespace bro::engine { class Engine; }
 namespace bro::dom { class Element; class Node; }
-namespace bro::render { struct DecodedImage; class GpuImageUpload; }
+namespace bro::render { struct DecodedImage; }
 
 namespace bro::bronze_host {
 
@@ -21,12 +21,11 @@ namespace bro::bronze_host {
 // a clone (structured clone, createImageBitmap(bitmap) uncropped) shares it,
 // a transfer moves the reference, and nothing on the page thread copies it.
 // In the page realm a big bitmap also starts its texture upload the moment it
-// exists (render/gpu_image_upload.h), so the frame that first draws it finds
+// exists (gfx::Gpu::preload), so the frame that first draws it finds
 // the texture made.
 struct HostImageBitmap {
-    sk_sp<SkImage> image;  // raster, over `pixels` (no copy)
     std::shared_ptr<const render::DecodedImage> pixels;  // straight-alpha RGBA8, width*height*4
-    std::shared_ptr<render::GpuImageUpload> upload;      // page realm, big bitmaps only
+    gfx::PreloadRef upload;      // page realm, big bitmaps only
     int width = 0;
     int height = 0;
     bool closed = false;
@@ -37,6 +36,7 @@ struct HostImageBitmap {
 
     ~HostImageBitmap();
     const uint8_t* rgba() const;  // null when closed / empty
+    gfx::ImageRef image() const;  // the pixels to draw (no copy); null likewise
     // close(), a transfer, transferFromImageBitmap: detached, and everything
     // it held let go now rather than when the wrapper is collected.
     void detach();
@@ -44,17 +44,16 @@ struct HostImageBitmap {
 
 const HostImageBitmap* hostImageBitmapOf(Value v);
 HostImageBitmap* hostImageBitmapOfMut(Value v);
-Value wrapHostImageBitmap(sk_sp<SkImage> img);
 Value wrapHostImageBitmap(const uint8_t* rgba, int w, int h);
 // Over `pixels` as they are: a transferred bitmap arriving, or a bitmap whose
 // pixels were made for it. No copy. `upload`: the texture upload its sender
 // started (startTransferUpload), adopted in the page realm.
 Value wrapHostImageBitmap(std::shared_ptr<const render::DecodedImage> pixels,
-                          std::shared_ptr<render::GpuImageUpload> upload = nullptr);
+                          gfx::PreloadRef upload = nullptr);
 // A bitmap about to be transferred out of a worker: a big one starts its
 // texture upload now, so it overlaps the message's hop to the page. Its own
 // upload when it has one; null on the page thread or for a small bitmap.
-std::shared_ptr<render::GpuImageUpload> startTransferUpload(const HostImageBitmap& bmp);
+gfx::PreloadRef startTransferUpload(const HostImageBitmap& bmp);
 void installImageBitmapGlobals();
 
 // ImageData helpers

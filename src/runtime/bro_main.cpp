@@ -220,7 +220,7 @@ static void printUsage() {
         "       bro --dev-mode on|off\n"
         "\n"
         "Loads index.html from the given directory and runs it in a\n"
-        "GPU-accelerated window (Skia + Vulkan). Everything after the\n"
+        "GPU-accelerated window (Vulkan). Everything after the\n"
         "directory is the app's (bro.app.argv), apart from the flags below\n"
         "before a `--`. An installed app can be named by its id. See docs/apps.md.\n"
         "\n"

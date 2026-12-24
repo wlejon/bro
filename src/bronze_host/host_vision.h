@@ -9,7 +9,7 @@
 //
 //   1. ImageBitmaps. `image` (and BiRefNet's `matte`) come back as
 //      engine-minted ImageBitmaps a program can hand straight to
-//      drawImage/texImage2D. An ImageBitmap is an SkImage behind a bro
+//      drawImage/texImage2D. An ImageBitmap is an picture behind a bro
 //      host class (host_imagebitmap.cpp), so the sibling returns the pixel
 //      planes as typed arrays and says in as many words that the caller
 //      rasterizes. bro is that caller. Every wrapped op keeps the sibling's

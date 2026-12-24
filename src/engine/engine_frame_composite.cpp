@@ -5,6 +5,8 @@
 // pixels for a capture.
 
 #include "engine/engine.h"
+#include "gfx/gpu.h"
+#include "gfx/canvas.h"
 #include "engine/engine_impl.h"
 #include "engine/app_runtime.h"
 #include "engine/frame_composite.h"
@@ -18,7 +20,6 @@
 #include "dom/element.h"
 #include "platform/window.h"
 #include "render/kernel_canvas.h"
-#include "render/pixel_convert.h"
 #include "render/vulkan_compute.h"
 #include "render/vulkan_context.h"
 #include "render/vulkan_presenter.h"
@@ -35,13 +36,6 @@
 #include "render/kms_direct_presenter.h"
 #endif
 
-#include <include/core/SkCanvas.h>
-#include <include/core/SkImage.h>
-#include <include/core/SkPaint.h>
-#include <include/core/SkPixmap.h>
-#include <include/core/SkRect.h>
-#include <include/core/SkSamplingOptions.h>
-#include <include/core/SkSurface.h>
 
 #include <algorithm>
 #include <bit>
@@ -58,21 +52,22 @@ namespace {
 struct LayerPlacement {
     float sx = 1.0f, sy = 1.0f, oy = 0.0f;
 
-    SkRect dst(const render::LayerQuad& q) const {
-        return SkRect::MakeXYWH(q.x * sx, (q.y + oy) * sy, q.w * sx, q.h * sy);
+    gfx::Rect dst(const render::LayerQuad& q) const {
+        return gfx::Rect::xywh(q.x * sx, (q.y + oy) * sy, q.w * sx, q.h * sy);
     }
     // The layer's clip, when it has one.
-    bool clip(const render::LayerQuad& q, SkRect& out) const {
+    bool clip(const render::LayerQuad& q, gfx::Rect& out) const {
         if (!q.clipped()) return false;
-        out = SkRect::MakeXYWH(q.clipX * sx, (q.clipY + oy) * sy, q.clipW * sx, q.clipH * sy);
+        out = gfx::Rect::xywh(q.clipX * sx, (q.clipY + oy) * sy, q.clipW * sx, q.clipH * sy);
         return true;
     }
-    void draw(SkCanvas* canvas, const sk_sp<SkImage>& img, const render::LayerQuad& q) const {
+    void draw(gfx::Canvas* canvas, const gfx::ImageRef& img, const render::LayerQuad& q) const {
         if (!img) return;
         canvas->save();
-        SkRect c;
-        if (clip(q, c)) canvas->clipRect(c, SkClipOp::kIntersect, true);
-        canvas->drawImageRect(img, dst(q), SkSamplingOptions(SkFilterMode::kLinear));
+        gfx::Rect c;
+        if (clip(q, c)) canvas->clipRect(c, true);
+        canvas->drawImage(img, gfx::Rect::xywh(0, 0, float(img->width()), float(img->height())), dst(q),
+                          {gfx::Sampling::Filter::Linear, false});
         canvas->restore();
     }
 };
@@ -116,9 +111,9 @@ void Engine::Impl::beginGpuFrame() {
 
 // Size this frame's composite; forget last frame's layers. The CPU segments
 // are made and cleared only once a CPU layer is drawn into them: a frame of
-// GPU layers alone (Skia on the GPU) has none.
+// GPU layers alone has none.
 void Engine::Impl::beginFrameComposite() {
-    if (skiaGpu_) skiaGpu_->collect();
+    if (gpu_) gpu_->collect();
     const int fbW = deviceScale_.drawableW > 0 ? deviceScale_.drawableW : viewportWidth_;
     const int fbH = deviceScale_.drawableH > 0 ? deviceScale_.drawableH : viewportHeight_;
     composite_->begin(fbW, fbH, transparentFrames());
@@ -138,21 +133,15 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
     // A GPU layer's image goes to the presenter, placed and clipped where the
     // layer sits; the CPU layers after it composite into the next segment.
     // A clip rounds out to whole pixels, or with `nearestClip` to the pixels
-    // whose centres it holds, as an aliased Skia clip does (a scroll layer's: the
-    // scroller's clip, which clips what it paints in place that way).
-    auto place = [&](VkImage image, VkImageLayout layout, uint32_t w, uint32_t h, const SkRect& dst,
+    // whose centres it holds, as a clip that is not smoothed does (a scroll
+    // layer's: the scroller's clip, which clips what it paints in place so).
+    auto place = [&](VkImage image, VkImageLayout layout, uint32_t w, uint32_t h, const gfx::Rect& dst,
                      const render::LayerQuad* quad, bool nearestClip = false) -> render::PresentImage& {
-        SkRect clip;
+        gfx::Rect clip;
         if (!quad || !at.clip(*quad, clip)) return fc.place(image, layout, w, h, dst, nullptr);
-        // Aliased, Skia keeps a pixel whose centre is inside the clip: an
-        // edge at 280.5 keeps pixel 279, not 280 (round() would). That is how
-        // Ganesh clips an unantialiased rect painting in place; a scissored
-        // draw (text) it rounds half up instead, so at an edge on exactly
-        // half a device pixel a row or column of those can differ from
-        // painting in place.
+        // An edge at 280.5 keeps pixel 279, not 280.
         auto centre = [](float v) { return static_cast<int>(std::ceil(v - 0.5f)); };
-        const SkIRect r = nearestClip ? SkIRect::MakeLTRB(centre(clip.left()), centre(clip.top()),
-                                                          centre(clip.right()), centre(clip.bottom()))
+        const gfx::IRect r = nearestClip ? gfx::IRect{centre(clip.left), centre(clip.top), centre(clip.right), centre(clip.bottom)}
                                       : clip.roundOut();
         return fc.place(image, layout, w, h, dst, &r);
     };
@@ -165,13 +154,13 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
         out.pq = img.pq;
         fc.addKey(img.pq);
     };
-    // A Skia GPU image, sampled where it is; kept alive until the frame has
+    // A texture, sampled where it is; kept alive until the frame has
     // been submitted.
-    auto placeSkiaImage = [&](const render::SkiaImageRef& image, const SkRect& dst, const render::LayerQuad* quad,
+    auto placeTexture = [&](const gfx::TextureRef& image, const gfx::Rect& dst, const render::LayerQuad* quad,
                               bool nearestClip = false) -> render::PresentImage& {
-        render::PresentImage& out = place(image->image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, image->width,
-                                          image->height, dst, quad, nearestClip);
-        out.view = image->view;
+        render::PresentImage& out = place(image->image(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                          uint32_t(image->width()), uint32_t(image->height()), dst, quad, nearestClip);
+        out.view = image->view();
         fc.keepAlive(image);
         return out;
     };
@@ -184,13 +173,13 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
                 // promoted element scaled and moved there, at its opacity.
                 if (!html.image) return;
                 const render::LayerPlacement& p = html.place;
-                const float w = static_cast<float>(html.image->width), h = static_cast<float>(html.image->height);
+                const float w = static_cast<float>(html.image->width()), h = static_cast<float>(html.image->height());
                 // (Its ancestors' clips, the compositor's.)
                 render::LayerQuad clip;
                 clip.clipX = p.clipX, clip.clipY = p.clipY, clip.clipW = p.clipW, clip.clipH = p.clipH;
-                render::PresentImage& out = placeSkiaImage(
+                render::PresentImage& out = placeTexture(
                     html.image,
-                    SkRect::MakeXYWH(html.originX * p.sx + p.tx * at.sx, (at.oy + p.ty) * at.sy + html.originY * p.sy,
+                    gfx::Rect::xywh(html.originX * p.sx + p.tx * at.sx, (at.oy + p.ty) * at.sy + html.originY * p.sy,
                                      w * p.sx, h * p.sy),
                     clip.clipped() ? &clip : nullptr);
                 if (p.alpha < 1.0f) {
@@ -202,7 +191,7 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
                 if (!src.image) return;
                 fc.addKey(src.key);
                 for (float f : {quad.x, quad.y, quad.w, quad.h}) fc.addKey(std::bit_cast<uint32_t>(f));
-                if (SkCanvas* canvas = fc.segmentCanvas()) at.draw(canvas, src.image, quad);
+                if (gfx::Canvas* canvas = fc.segmentCanvas()) at.draw(canvas, src.image, quad);
             },
             [&](const render::ScrollLayerSource& src) {
                 // A scroller's content: its window's picture where the
@@ -224,15 +213,15 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
                     const float along = (a == 0 ? quad.y : quad.x) +
                                         (t.scrollRange > 0.0f ? (scroll / t.scrollRange) * t.thumbRange : 0.0f);
                     auto thumbDst = [&](int w, int h) {
-                        return a == 0 ? SkRect::MakeXYWH(std::round(quad.x * at.sx - t.phase),
+                        return a == 0 ? gfx::Rect::xywh(std::round(quad.x * at.sx - t.phase),
                                                          std::round(along * at.sy) + std::round(at.oy * at.sy),
                                                          float(w), float(h))
-                                      : SkRect::MakeXYWH(std::round(along * at.sx),
+                                      : gfx::Rect::xywh(std::round(along * at.sx),
                                                          std::round((quad.y + at.oy) * at.sy - t.phase), float(w),
                                                          float(h));
                     };
                     const ScrollLayerSet::Picture& pic = t.picture;
-                    if (pic.gpu) placeSkiaImage(pic.gpu, thumbDst(int(pic.gpu->width), int(pic.gpu->height)), nullptr);
+                    if (pic.gpu) placeTexture(pic.gpu, thumbDst(int(pic.gpu->width()), int(pic.gpu->height())), nullptr);
                     return;
                 }
                 // The content, or a piece: a run of its positioned
@@ -245,17 +234,17 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
                 // lands a whole device pixel left of and above that. Its clip
                 // is aliased, as painting in place clips.
                 auto dstFor = [&](int w, int h) {
-                    return SkRect::MakeXYWH(
+                    return gfx::Rect::xywh(
                         std::round((quad.x + s.winX - s.scrollX) * at.sx - s.phaseX),
                         std::round((quad.y + at.oy + s.winY - s.scrollY) * at.sy - s.phaseY), float(w), float(h));
                 };
-                if (pic.gpu) placeSkiaImage(pic.gpu, dstFor(int(pic.gpu->width), int(pic.gpu->height)), &quad, true);
+                if (pic.gpu) placeTexture(pic.gpu, dstFor(int(pic.gpu->width()), int(pic.gpu->height())), &quad, true);
             },
             [&](const render::IframeLayerSource& src) {
                 IframeDoc* d = iframes_->byId(src.docId);
                 if (!d) return;
                 fc.addKey(d->published.generation());
-                if (render::SkiaImageRef image = d->published.gpu()) placeSkiaImage(image, at.dst(quad), &quad);
+                if (gfx::TextureRef image = d->published.gpu()) placeTexture(image, at.dst(quad), &quad);
             },
             [&](const render::TerminalLayerSource& src) {
                 const PublishedFrame* p = terminalLayers_ ? terminalLayers_->published(src.layerId) : nullptr;
@@ -264,11 +253,11 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
                 // Pixel for pixel at a whole device-pixel origin, so the
                 // glyphs stay as crisp as they were rasterized.
                 auto dstFor = [&](int w, int h) {
-                    const SkRect d = at.dst(quad);
-                    return SkRect::MakeXYWH(std::round(d.left()), std::round(d.top()), float(w), float(h));
+                    const gfx::Rect d = at.dst(quad);
+                    return gfx::Rect::xywh(std::round(d.left), std::round(d.top), float(w), float(h));
                 };
-                if (render::SkiaImageRef image = p->gpu())
-                    placeSkiaImage(image, dstFor(int(image->width), int(image->height)), &quad);
+                if (gfx::TextureRef image = p->gpu())
+                    placeTexture(image, dstFor(int(image->width()), int(image->height())), &quad);
             },
             [&](const render::RemoteViewLayerSource& src) {
                 // A remote screen, letterboxed inside the content box (its
@@ -292,9 +281,9 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
                 canvas::CanvasScene* cs = canvasScenes_.byId(src.sceneId);
                 if (!cs) return;
                 fc.addKey(cs->contentGeneration());
-                if (render::SkiaImageRef image = cs->gpuImage()) placeSkiaImage(image, at.dst(quad), &quad);
-                else if (sk_sp<SkImage> img = cs->displayImage())  // a CPU surface, or an adopted bitmap
-                    if (SkCanvas* canvas = fc.segmentCanvas()) at.draw(canvas, img, quad);
+                if (const gfx::TextureRef& texture = cs->surface().texture) placeTexture(texture, at.dst(quad), &quad);
+                else if (const gfx::ImageRef img = cs->displayImage())  // in memory
+                    if (gfx::Canvas* canvas = fc.segmentCanvas()) at.draw(canvas, img, quad);
             },
             [&](const render::SceneLayerSource& src) {
                 fc.markVolatile();  // rendered every frame
@@ -314,10 +303,10 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
                     }
                     for (const scene::SceneGraph::ScreenHtml& s : sg.graph->screenHtml()) {
                         if (!s.image) continue;
-                        const SkRect dst = SkRect::MakeXYWH(std::round((quad.x + s.x) * at.sx),
+                        const gfx::Rect dst = gfx::Rect::xywh(std::round((quad.x + s.x) * at.sx),
                                                             std::round((quad.y + at.oy + s.y) * at.sy),
-                                                            float(s.image->width), float(s.image->height));
-                        render::PresentImage& out = placeSkiaImage(s.image, dst, &box);
+                                                            float(s.image->width()), float(s.image->height()));
+                        render::PresentImage& out = placeTexture(s.image, dst, &box);
                         if (s.alpha < 1.0f) out.alpha = s.alpha;
                     }
                     return;
@@ -350,7 +339,7 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
                 // Placed like any other image; whether the frame can be shown
                 // as this buffer alone is decided once the frame is complete
                 // (presentDirectScanout: nothing may be drawn over it).
-                const SkRect dst = at.dst(quad);
+                const gfx::Rect dst = at.dst(quad);
                 place(buf->image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, buf->width, buf->height, dst, &quad).view = buf->view;
                 fc.markDirectCandidate(src);
 #else

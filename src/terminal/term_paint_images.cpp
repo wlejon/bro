@@ -2,6 +2,8 @@
 
 #include "terminal/term_paint.h"
 
+#include "gfx/paint.h"
+
 namespace bro::terminal {
 
 TermPainter::ImageRect TermPainter::imageRect(const bropty::FrameImage& im, float x, float y, const CellMetrics& m) {
@@ -18,14 +20,9 @@ void TermPainter::drawImages(render::Renderer* r, const bropty::Frame& f, bropty
         if (im.plane != plane || !im.pixels || im.pixels->width == 0 || im.pixels->height == 0) continue;
         const bropty::ImagePixels& px = *im.pixels;
         if (px.rgba.size() / 4 / px.width < px.height) continue;
-        render::SharedPixels sp;
-        sp.id = px.serial;
-        sp.width = int(px.width);
-        sp.height = int(px.height);
-        sp.rgba = px.rgba.data();
-        sp.owner = im.pixels;
         const ImageRect d = imageRect(im, x, y, m);
-        r->drawSharedPixels(sp, im.src_x, im.src_y, im.src_w, im.src_h, d.x, d.y, d.w, d.h);
+        r->drawPicture(gfx::Image::wrap(px.rgba.data(), int(px.width), int(px.height), false, im.pixels, px.serial), im.src_x,
+                       im.src_y, im.src_w, im.src_h, d.x, d.y, d.w, d.h);
     }
 }
 

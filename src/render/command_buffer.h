@@ -11,8 +11,8 @@
 #include <string_view>
 #include <vector>
 
-#include <include/core/SkRefCnt.h>
-#include <include/core/SkTextBlob.h>
+#include "gfx/paint.h"
+#include "render/text_blob.h"
 
 namespace bro::render {
 
@@ -29,7 +29,7 @@ public:
         cmds_.clear();
         arena_.clear();
         blobs_.clear();
-        pixels_.clear();
+        pictures_.clear();
         spans_.clear();
         ownerId_ = 0;
         hasBackdrop_ = false;
@@ -147,25 +147,25 @@ public:
         return {offset, static_cast<uint32_t>(items.size())};
     }
 
-    // Shaped text is recorded as an SkTextBlob rather than as a string, so the
+    // Shaped text is recorded as a TextBlob rather than as a string, so the
     // raster thread replays glyphs instead of re-shaping (see
     // RecordingRenderer::drawTextEx). Blobs are immutable and refcounted, so
     // holding them here is safe across the record/replay thread boundary; the
     // arena can't store them because it is raw POD bytes. The refs live until
     // the buffer is recycled for the next recording.
-    uint32_t pushTextBlob(sk_sp<SkTextBlob> blob) {
+    uint32_t pushTextBlob(TextBlobRef blob) {
         blobs_.push_back(std::move(blob));
         return static_cast<uint32_t>(blobs_.size() - 1);
     }
 
     static constexpr uint32_t kNoTextBlob = 0xFFFFFFFFu;
 
-    // Shared pixels (Renderer::drawSharedPixels) are held by reference, like
-    // text blobs: the entry keeps its owner alive until the buffer is cleared,
+    // Pictures (Renderer::drawPicture) are held by reference, like text
+    // blobs: the entry keeps its pixels alive until the buffer is cleared,
     // so a replay on another thread reads them however long it takes.
-    uint32_t pushSharedPixels(const SharedPixels& px) {
-        pixels_.push_back(px);
-        return static_cast<uint32_t>(pixels_.size() - 1);
+    uint32_t pushPicture(gfx::ImageRef picture) {
+        pictures_.push_back(std::move(picture));
+        return static_cast<uint32_t>(pictures_.size() - 1);
     }
 
     // A span recorded into a buffer of its own (Cmd_ReplaySpan), held by
@@ -183,11 +183,12 @@ public:
         return index < spans_.size() ? spans_[index].get() : nullptr;
     }
 
-    const SkTextBlob* textBlobAt(uint32_t index) const {
+    const TextBlob* textBlobAt(uint32_t index) const {
         return index < blobs_.size() ? blobs_[index].get() : nullptr;
     }
-    const SharedPixels* sharedPixelsAt(uint32_t index) const {
-        return index < pixels_.size() ? &pixels_[index] : nullptr;
+    const gfx::ImageRef& pictureAt(uint32_t index) const {
+        static const gfx::ImageRef none;
+        return index < pictures_.size() ? pictures_[index] : none;
     }
 
     const std::vector<DrawCommand>& commands() const { return cmds_; }
@@ -274,8 +275,8 @@ private:
 
     std::vector<DrawCommand>       cmds_;
     std::vector<std::byte>         arena_;
-    std::vector<sk_sp<SkTextBlob>> blobs_;
-    std::vector<SharedPixels>      pixels_;
+    std::vector<TextBlobRef>       blobs_;
+    std::vector<gfx::ImageRef>     pictures_;
     std::vector<std::shared_ptr<const CommandBuffer>> spans_;
     uint64_t ownerId_ = 0;
     bool hasBackdrop_ = false;

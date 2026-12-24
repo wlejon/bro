@@ -35,7 +35,7 @@ bool DrawTraversal::drawBorderImage(const PaintBox& pb, float x, float y, float 
     const float imgW = static_cast<float>(pic->width);
     const float imgH = static_cast<float>(pic->height);
     if (imgW <= 0 || imgH <= 0) return false;
-    const render::SharedPixels pixels = render::sharedPixelsOf(pic);
+    const gfx::ImageRef pixels = render::pictureOf(pic);
     const render::ImageSampling sampling = styleImageSampling(style);
 
     auto& box = pb.box;
@@ -180,7 +180,7 @@ bool DrawTraversal::drawBorderImage(const PaintBox& pb, float x, float y, float 
     auto drawRegion = [&](float sx, float sy, float sw, float sh,
                           float dx, float dy, float dw, float dh) {
         if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
-        renderer_->drawSharedPixels(pixels, sx, sy, sw, sh, dx, dy, dw, dh, sampling);
+        renderer_->drawPicture(pixels, sx, sy, sw, sh, dx, dy, dw, dh, sampling);
     };
 
     // Tile positions along one axis for a repeat mode. `ideal` is the tile

@@ -227,8 +227,8 @@ and every megabyte named:
 - `mir`: the compiled script functions' MIR bodies still held, and how many
   were built and released. An idle window releases every body whose code
   exists; a tier-up or a deopt builds one again.
-- `skia` / `ganesh`: the glyph cache, Ganesh's resource cache against its
-  budget, the device memory pool.
+- `drawing`: the textures, pictures and buffers 2D drawing holds, and the
+  device memory pool.
 - `images`: the decoded-image store and its decoder threads.
 - `subsystems`: which of audio, audio inference, net and Steam are
   running; an app that never uses one should see it `off`.

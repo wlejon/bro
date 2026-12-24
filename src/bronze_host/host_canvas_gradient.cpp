@@ -4,12 +4,10 @@
 #include "canvas/canvas2d.h"
 #include "util/string_utils.h"
 
-#include <include/core/SkColor.h>
-#include <include/core/SkPoint.h>
-#include <include/core/SkTileMode.h>
-#include <include/effects/SkGradient.h>
-
+#include <algorithm>
 #include <cmath>
+#include <memory>
+#include <utility>
 
 namespace bro::bronze_host {
 
@@ -34,47 +32,26 @@ void decorateCanvasGradientProto(ObjectBuilder& b) {
         // black (HTML, addColorStop).
         const bool current = util::toLower(util::trim(color)) == "currentcolor";
         if (!current && !canvas::parseCSSColor(color, r, gc, b_col, a_col)) return ev::undefined();
-        uint32_t argb = (static_cast<uint32_t>(a_col) << 24) |
-                        (static_cast<uint32_t>(r)     << 16) |
-                        (static_cast<uint32_t>(gc)    << 8)  |
-                         static_cast<uint32_t>(b_col);
-        g->stops.emplace_back(static_cast<float>(offset), argb);
+        g->stops.push_back({static_cast<float>(offset), gfx::Color::rgba8(r, gc, b_col, a_col)});
         return ev::undefined();
     });
 }
 
 }  // namespace
 
-sk_sp<SkShader> HostCanvasGradient::buildShader() const {
+gfx::ShaderRef HostCanvasGradient::buildShader() const {
     if (stops.empty()) return nullptr;
-
-    std::vector<SkColor4f> colors;
-    std::vector<float> positions;
-    colors.reserve(stops.size() + 1);
-    positions.reserve(stops.size() + 1);
-    for (const auto& [off, argb] : stops) {
-        colors.push_back(SkColor4f::FromColor(static_cast<SkColor>(argb)));
-        positions.push_back(off);
-    }
-    if (colors.size() == 1) {
-        colors.push_back(colors[0]);
-        positions.push_back(positions[0]);
-    }
-
-    SkGradient::Colors c(
-        SkSpan<const SkColor4f>(colors.data(),    colors.size()),
-        SkSpan<const float>    (positions.data(), positions.size()),
-        SkTileMode::kClamp);
-    SkGradient grad(c, SkGradient::Interpolation{});
-
-    if (kind == kLinear) {
-        SkPoint pts[2] = { {p[0], p[1]}, {p[2], p[3]} };
-        return SkShaders::LinearGradient(pts, grad);
-    }
-    return SkShaders::TwoPointConicalGradient(
-        { p[0], p[1] }, p[2],
-        { p[3], p[4] }, p[5],
-        grad);
+    // By offset, those at one offset in the order they were added.
+    std::vector<gfx::GradientStop> sorted = stops;
+    std::stable_sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.at < b.at; });
+    // Colours mix before alpha is multiplied in, as canvas gradients do.
+    std::shared_ptr<const gfx::Shader> made =
+        kind == kLinear ? gfx::Shader::linear({p[0], p[1]}, {p[2], p[3]}, std::move(sorted))
+                        : gfx::Shader::radial({p[0], p[1]}, p[2], {p[3], p[4]}, p[5], std::move(sorted));
+    if (!made) return nullptr;
+    auto straight = std::make_shared<gfx::Shader>(*made);
+    straight->straightMix = true;
+    return straight;
 }
 
 void installCanvasGradientClass() {

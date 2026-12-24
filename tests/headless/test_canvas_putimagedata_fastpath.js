@@ -1,9 +1,9 @@
 // Test the 2D-canvas streaming putImageData fast path. When a frame's
 // canvas command buffer consists only of putImageData ops, CanvasScene
-// short-circuits the SkCanvas replay and writes pixels directly to the
-// surface via SkSurface::writePixels. We can't observe that bypass from
+// skips the replay and writes the pixels straight to the
+// surface. We can't observe that bypass from
 // JS, but we CAN verify the visible result is correct — same as the
-// regular Skia replay would produce.
+// regular replay would produce.
 
 const W = 16, H = 16;
 document.getElementById('root').innerHTML =
@@ -39,9 +39,9 @@ assertArrayEqual(pix(W-1, H-1), [(W-1)*16, (H-1)*16, 0, 255], 'BR');
 
 // ----- Coalesced: two putImageData calls in one frame; the last wins -----
 // First call writes red; second writes blue over the same rectangle. The
-// fast path skips the covered one, so the surface ends up blue. The regular
-// Skia replay would produce the same result since putImageData uses kSrc
-// blend mode.
+// fast path skips the covered one, so the surface ends up blue.
+// A regular replay would produce the same result since putImageData replaces
+// what is there.
 const red  = ctx.createImageData(W, H);
 const blue = ctx.createImageData(W, H);
 for (let i = 0; i < W * H; i++) {

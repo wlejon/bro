@@ -3,9 +3,7 @@
 #include <string>
 #include <vector>
 
-#include <include/core/SkContourMeasure.h>
-#include <include/core/SkRect.h>
-#include <include/core/SkRefCnt.h>
+#include "gfx/path.h"
 
 #include "render/bidi.h"
 
@@ -32,14 +30,14 @@ struct SvgFont {
 };
 
 // The render font of SVG text: FontRef::geometric, so it is measured, drawn
-// and outlined unhinted (glyphs as geometry, as Skia's SVG module draws them),
+// and outlined unhinted (glyphs as geometry),
 // never with the grid-fitted font of HTML text. Hinted advances would place a
 // run's drawn glyphs apart from its outlines, which textPath, clip paths and
 // paint-server text use.
 render::FontRef svgFontRef(const SvgFont& f);
 
 // Abstract text measurement. Both implementations ultimately call the same
-// Skia/DirectWrite backend, so advances and vertical metrics agree.
+// font backend, so advances and vertical metrics agree.
 struct SvgTextMeasurer {
     virtual ~SvgTextMeasurer() = default;
     // Advance width of `text` at `f`, in user units. `dir` is the base
@@ -92,13 +90,13 @@ struct SvgTextRun {
 class SvgPathMeasure {
 public:
     explicit SvgPathMeasure(const std::string& d);
-    bool valid() const { return measure_ != nullptr; }
-    float length() const;
+    bool valid() const { return measure_.length() > 0; }
+    float length() const { return measure_.length(); }
     // False when `dist` is off either end (that glyph is not rendered).
-    bool place(float dist, SkPoint& pos, SkVector& tangent) const;
+    bool place(float dist, gfx::Point& pos, gfx::Point& tangent) const;
 
 private:
-    sk_sp<SkContourMeasure> measure_;
+    gfx::PathMeasure measure_;
 };
 
 // Lay out a <text> element into anchored, positioned runs.
@@ -110,6 +108,6 @@ std::vector<SvgTextRun> layoutSvgText(const dom::Element* textEl,
 // when it is a <tspan>. Returns false if `el` is not within a <text> or
 // contributes no runs.
 bool svgTextElementBounds(const dom::Element* el, SvgTextMeasurer& m,
-                          SkRect& out);
+                          gfx::Rect& out);
 
 } // namespace bro::layout

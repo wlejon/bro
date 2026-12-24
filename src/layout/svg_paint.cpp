@@ -10,20 +10,13 @@
 #include "layout/css_shadow.h"
 #include "layout/draw_traversal_internal.h"   // parseCSSFilter
 #include "layout/layout_node_adapter.h"
-#include "layout/skia_text_metrics.h"
+#include "layout/shaped_text_metrics.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "render/image_store.h"
 #include "render/renderer.h"
 #include "render/shaped_run.h"
 
-#include <include/core/SkMatrix.h>
-#include <include/core/SkPath.h>
-#include <include/core/SkPathBuilder.h>
-#include <include/core/SkRect.h>
-#include <include/core/SkString.h>
-#include <include/pathops/SkPathOps.h>
-#include <include/utils/SkParsePath.h>
 
 #include <algorithm>
 #include <cmath>
@@ -39,10 +32,10 @@ using render::StrokeStyle;
 
 namespace {
 
-void applyMatrix(render::Renderer* r, const SkMatrix& m) {
+void applyMatrix(render::Renderer* r, const gfx::Matrix& m) {
     if (m.isIdentity()) return;
-    r->concat(m.getScaleX(), m.getSkewY(), m.getSkewX(),
-              m.getScaleY(), m.getTranslateX(), m.getTranslateY());
+    r->concat(m.a, m.b, m.c,
+              m.d, m.e, m.f);
 }
 
 uint8_t toByte(float a) {
@@ -50,7 +43,7 @@ uint8_t toByte(float a) {
     return static_cast<uint8_t>(std::lround(std::clamp(a, 0.0f, 1.0f) * 255.0f));
 }
 
-std::string toD(const SkPath& p) { return std::string(SkParsePath::ToSVGString(p).c_str()); }
+std::string toD(const gfx::Path& p) { return gfx::toSvgPath(p); }
 
 StrokeStyle::Cap parseCap(const std::string& s) {
     if (s == "round") return StrokeStyle::Cap::Round;
@@ -102,8 +95,8 @@ bool displayNone(const dom::Element* el) {
 
 // A <use>'s target with how it is instantiated: a symbol or svg becomes a
 // viewport of the use's width/height.
-SkMatrix useTransform(const dom::Element* use, const dom::Element* target) {
-    SkMatrix m = SkMatrix::Translate(attrFloat(use, "x"), attrFloat(use, "y"));
+gfx::Matrix useTransform(const dom::Element* use, const dom::Element* target) {
+    gfx::Matrix m = gfx::Matrix::translate(attrFloat(use, "x"), attrFloat(use, "y"));
     const std::string ttag = lower(target->tagName());
     if (ttag == "symbol" || ttag == "svg") {
         float w = attrFloat(use, "width", -1.0f), h = attrFloat(use, "height", -1.0f);
@@ -111,7 +104,7 @@ SkMatrix useTransform(const dom::Element* use, const dom::Element* target) {
         if (h < 0) h = attrFloat(target, "height", 100.0f);
         const std::string& vb = attrOf(target, "viewBox");
         if (w > 0 && h > 0 && !vb.empty())
-            m.preConcat(viewportMatrix(w, h, vb, attrOf(target, "preserveAspectRatio")));
+            m = m * viewportMatrix(w, h, vb, attrOf(target, "preserveAspectRatio"));
     }
     return m;
 }
@@ -122,56 +115,56 @@ render::FontRef fontRefOf(const SvgTextRun& run) { return svgFontRef(run.font); 
 
 // The glyph outlines of a run, in the <text> element's user space: along the
 // baseline, or each cluster placed and rotated onto the run's textPath.
-SkPath runOutline(render::Renderer* r, const SvgTextRun& run) {
-    SkPathBuilder b;
+gfx::Path runOutline(render::Renderer* r, const SvgTextRun& run) {
+    gfx::Path b;
     const render::ShapedRun* shaped = r->shapeText(run.text, fontRefOf(run), false, run.direction);
-    if (!shaped) return b.detach();
+    if (!shaped) return b;
     const auto clusters = shaped->clusterOutlines();
     if (run.pathD.empty()) {
-        for (const auto& c : clusters) b.addPath(c.path, run.x + c.x, run.baseline);
-        return b.detach();
+        for (const auto& c : clusters) b.addPath(c.path, gfx::Matrix::translate(run.x + c.x, run.baseline));
+        return b;
     }
     SvgPathMeasure pm(run.pathD);
     for (const auto& c : clusters) {
         const float mid = run.x + c.x + c.advance * 0.5f;
-        SkPoint pos;
-        SkVector tan;
+        gfx::Point pos;
+        gfx::Point tan;
         if (!pm.place(mid, pos, tan)) continue;
-        SkMatrix m = SkMatrix::Translate(pos.fX, pos.fY);
-        m.preRotate(std::atan2(tan.fY, tan.fX) * 57.29577951f);
-        m.preTranslate(-c.advance * 0.5f, run.baseline);
+        gfx::Matrix m = gfx::Matrix::translate(pos.x, pos.y);
+        m = m * gfx::Matrix::rotate(std::atan2(tan.y, tan.x) * 57.29577951f * 0.017453292519943295f);
+        m = m * gfx::Matrix::translate(-c.advance * 0.5f, run.baseline);
         b.addPath(c.path, m);
     }
-    return b.detach();
+    return b;
 }
 
 } // namespace
 
-SkRect svgObjectBounds(SvgPaintCtx& ctx, const dom::Element* el) {
+gfx::Rect svgObjectBounds(SvgPaintCtx& ctx, const dom::Element* el) {
     if (!el || ctx.depth > SvgPaintCtx::kMaxDepth || ctx.visited >= SvgPaintCtx::kMaxVisits)
-        return SkRect::MakeEmpty();
+        return gfx::Rect{};
     ++ctx.visited;
     const std::string tag = lower(el->tagName());
     if (isGroupTag(tag)) {
-        SkRect r = SkRect::MakeEmpty();
+        gfx::Rect r;
         ++ctx.depth;
         for (const dom::Element* c : el->children()) {
             const std::string ctag = lower(c->tagName());
             if (isNonRendered(ctag) || displayNone(c)) continue;
-            SkRect cb = svgObjectBounds(ctx, c);
-            if (cb.isEmpty()) continue;
-            ownTransform(c, ctag).mapRect(&cb);
-            r.join(cb);
+            gfx::Rect cb = svgObjectBounds(ctx, c);
+            if (cb.empty()) continue;
+            cb = ownTransform(c, ctag).map(cb);
+            r = r.join(cb);
         }
         --ctx.depth;
         return r;
     }
     if (tag == "use") {
         const dom::Element* target = hrefTarget(el, ctx.root);
-        if (!target) return SkRect::MakeEmpty();
+        if (!target) return gfx::Rect{};
         if (std::find(ctx.activeUse.begin(), ctx.activeUse.end(), el) != ctx.activeUse.end() ||
             std::find(ctx.activeUse.begin(), ctx.activeUse.end(), target) != ctx.activeUse.end()) {
-            return SkRect::MakeEmpty();
+            return gfx::Rect{};
         }
         ctx.activeUse.push_back(el);
         struct PopGuard {
@@ -179,35 +172,35 @@ SkRect svgObjectBounds(SvgPaintCtx& ctx, const dom::Element* el) {
             ~PopGuard() { s.pop_back(); }
         } pop{ctx.activeUse};
         ++ctx.depth;
-        SkRect tb;
+        gfx::Rect tb;
         const std::string ttag = lower(target->tagName());
         if (ttag == "symbol") {
-            tb = SkRect::MakeEmpty();
+            tb = gfx::Rect{};
             for (const dom::Element* c : target->children()) {
-                SkRect cb = svgObjectBounds(ctx, c);
-                if (cb.isEmpty()) continue;
-                ownTransform(c, lower(c->tagName())).mapRect(&cb);
-                tb.join(cb);
+                gfx::Rect cb = svgObjectBounds(ctx, c);
+                if (cb.empty()) continue;
+                cb = ownTransform(c, lower(c->tagName())).map(cb);
+                tb = tb.join(cb);
             }
         } else {
             tb = svgObjectBounds(ctx, target);
-            ownTransform(target, ttag).mapRect(&tb);
+            tb = ownTransform(target, ttag).map(tb);
         }
         --ctx.depth;
-        useTransform(el, target).mapRect(&tb);
+        tb = useTransform(el, target).map(tb);
         return tb;
     }
     if (tag == "text") {
         RendererTextMeasurer meas(ctx.r);
-        SkRect tb;
-        return svgTextElementBounds(el, meas, tb) ? tb : SkRect::MakeEmpty();
+        gfx::Rect tb;
+        return svgTextElementBounds(el, meas, tb) ? tb : gfx::Rect{};
     }
     if (tag == "image" || tag == "foreignobject") {
-        return SkRect::MakeXYWH(attrFloat(el, "x"), attrFloat(el, "y"),
+        return gfx::Rect::xywh(attrFloat(el, "x"), attrFloat(el, "y"),
                                 attrFloat(el, "width", styleFloat(el, "width", 0.0f)),
                                 attrFloat(el, "height", styleFloat(el, "height", 0.0f)));
     }
-    SkRect b = SkRect::MakeEmpty();
+    gfx::Rect b;
     pathBounds(shapeToPathData(el, ctx.vpW, ctx.vpH), b);
     return b;
 }
@@ -218,16 +211,16 @@ namespace {
 
 // Add a clipPath child's geometry (a shape, text, or a <use> of either) to
 // `out` under `m`.
-void addClipGeometry(SvgPaintCtx& ctx, const dom::Element* c, const SkMatrix& m, SkPathBuilder& out,
+void addClipGeometry(SvgPaintCtx& ctx, const dom::Element* c, const gfx::Matrix& m, gfx::Path& out,
                      int depth) {
     if (depth > 4 || displayNone(c) || isHidden(c)) return;
     const std::string tag = lower(c->tagName());
-    SkMatrix cm = m;
-    cm.preConcat(parseTransformList(attrOf(c, "transform")));
+    gfx::Matrix cm = m;
+    cm = cm * parseTransformList(attrOf(c, "transform"));
     if (tag == "use") {
         const dom::Element* target = hrefTarget(c, ctx.root);
         if (!target) return;
-        cm.preConcat(SkMatrix::Translate(attrFloat(c, "x"), attrFloat(c, "y")));
+        cm = cm * gfx::Matrix::translate(attrFloat(c, "x"), attrFloat(c, "y"));
         addClipGeometry(ctx, target, cm, out, depth + 1);
         return;
     }
@@ -239,30 +232,29 @@ void addClipGeometry(SvgPaintCtx& ctx, const dom::Element* c, const SkMatrix& m,
     }
     const std::string d = shapeToPathData(c, ctx.vpW, ctx.vpH);
     if (d.empty()) return;
-    auto p = SkParsePath::FromSVGString(d.c_str());
+    std::optional<gfx::Path> p = gfx::parseSvgPath(d);
     if (!p) return;
-    if (styleOr(c, "clip-rule", "nonzero") == "evenodd") p->setFillType(SkPathFillType::kEvenOdd);
     // Union of the children: each simplified to its own fill rule first so
     // the combined path can be filled nonzero.
-    if (p->getFillType() == SkPathFillType::kEvenOdd) {
-        SkPath simple;
-        if (Simplify(*p, &simple)) *p = simple;
+    if (styleOr(c, "clip-rule", "nonzero") == "evenodd") {
+        p->rule = gfx::FillRule::EvenOdd;
+        *p = gfx::simplified(*p);
     }
-    out.addPath(p->makeTransform(cm));
+    out.addPath(*p, cm);
 }
 
 // Resolve a computed clip-path into a path in the clipped element's local
 // frame. False when there is no (resolvable) clip. `outD` is the clip as path
 // data: the one child's own when the clip is a single untransformed shape
 // (kept as written, arcs included), else `out` serialized.
-bool resolveClip(SvgPaintCtx& ctx, const dom::Element* el, SkPath& out, std::string& outD,
+bool resolveClip(SvgPaintCtx& ctx, const dom::Element* el, gfx::Path& out, std::string& outD,
                  PathFillRule& outRule) {
     const std::string ref = urlRef(styleOr(el, "clip-path", "none"));
     if (ref.empty()) return false;
     const dom::Element* clipEl = findById(ctx.root, ref);
     if (!clipEl || lower(clipEl->tagName()) != "clippath") return false;
 
-    SkMatrix base = parseTransformList(attrOf(clipEl, "transform"));
+    gfx::Matrix base = parseTransformList(attrOf(clipEl, "transform"));
     outRule = PathFillRule::NonZero;
     const bool obbUnits = attrOf(clipEl, "clipPathUnits") == "objectBoundingBox";
     if (!obbUnits && base.isIdentity()) {
@@ -277,24 +269,21 @@ bool resolveClip(SvgPaintCtx& ctx, const dom::Element* el, SkPath& out, std::str
             const std::string tag = lower(only->tagName());
             if (tag != "use" && tag != "text") {
                 outD = shapeToPathData(only, ctx.vpW, ctx.vpH);
-                if (outD.empty() || !SkParsePath::FromSVGString(outD.c_str(), &out)) {
-                    out = SkPath();
-                    return true;   // a clip with no geometry clips everything away
-                }
+                // No geometry: everything is clipped away.
+                out = gfx::parseSvgPath(outD).value_or(gfx::Path{});
+                if (out.empty()) return true;
                 if (styleOr(only, "clip-rule", "nonzero") == "evenodd") outRule = PathFillRule::EvenOdd;
                 return true;
             }
         }
     }
     if (obbUnits) {
-        SkRect bb = svgObjectBounds(ctx, el);
-        if (bb.isEmpty()) { out = SkPath(); return true; }   // clips everything away
-        base.preConcat(SkMatrix::MakeAll(bb.width(), 0, bb.fLeft, 0, bb.height(), bb.fTop, 0, 0, 1));
+        gfx::Rect bb = svgObjectBounds(ctx, el);
+        if (bb.empty()) { out = {}; return true; }   // clips everything away
+        base = base * gfx::Matrix{bb.width(), 0, 0, bb.height(), bb.left, bb.top};
     }
-    SkPathBuilder builder;
-    for (const dom::Element* c : clipEl->children()) addClipGeometry(ctx, c, base, builder, 0);
-    out = builder.detach();
-    out.setFillType(SkPathFillType::kWinding);
+    out = {};
+    for (const dom::Element* c : clipEl->children()) addClipGeometry(ctx, c, base, out, 0);
     outD = toD(out);
     return true;
 }
@@ -307,11 +296,13 @@ void paintShape(SvgPaintCtx& ctx, const dom::Element* el, const std::string& d) 
     const std::string strokeV = styleOr(el, "stroke", "none");
     // The geometry is parsed only for what needs it: a paint server's
     // bounding box or a pattern's area. Solid paint records the data as is.
-    SkPath path;
-    SkRect bbox = SkRect::MakeEmpty();
+    gfx::Path path;
+    gfx::Rect bbox;
     if (fillV.find("url(") != std::string::npos || strokeV.find("url(") != std::string::npos) {
-        if (!SkParsePath::FromSVGString(d.c_str(), &path)) return;
-        bbox = path.computeTightBounds();
+        std::optional<gfx::Path> parsed = gfx::parseSvgPath(d);
+        if (!parsed) return;
+        path = std::move(*parsed);
+        bbox = path.bounds();
     }
     const bromath::Color cur = currentColorOf(el);
     SvgPaint fill = resolveSvgPaint(ctx, fillV, styleFloat(el, "fill-opacity", 1.0f), bbox, cur);
@@ -329,7 +320,7 @@ void paintShape(SvgPaintCtx& ctx, const dom::Element* el, const std::string& d) 
 void paintText(SvgPaintCtx& ctx, const dom::Element* textEl) {
     RendererTextMeasurer meas(ctx.r);
     std::vector<SvgTextRun> runs = layoutSvgText(textEl, meas);
-    SkRect textBox = SkRect::MakeEmpty();
+    gfx::Rect textBox;
     bool haveBox = false;
     for (const auto& run : runs) {
         if (run.text.empty() || isHidden(run.styleEl)) continue;
@@ -363,7 +354,7 @@ void paintText(SvgPaintCtx& ctx, const dom::Element* textEl) {
                                parseDash(styleOr(s, "stroke-dasharray", "none")));
             continue;
         }
-        SkPath outline = runOutline(ctx.r, run);
+        gfx::Path outline = runOutline(ctx.r, run);
         paintSvgGeometry(ctx, outline, PathFillRule::NonZero, fill, stroke, strokeStyleOf(s),
                          parseDash(styleOr(s, "stroke-dasharray", "none")), textBox);
     }
@@ -371,13 +362,13 @@ void paintText(SvgPaintCtx& ctx, const dom::Element* textEl) {
 
 // ---- markers -------------------------------------------------------------------
 
-SkVector unitVec(SkVector v) {
+gfx::Point unitVec(gfx::Point v) {
     float len = v.length();
-    return len < 1e-4f ? SkVector{0, 0} : SkVector{v.fX / len, v.fY / len};
+    return len < 1e-4f ? gfx::Point{0, 0} : gfx::Point{v.x / len, v.y / len};
 }
 
 // First of up to three candidate directions with non-degenerate length.
-SkVector nonzeroDir(SkVector a, SkVector b, SkVector c) {
+gfx::Point nonzeroDir(gfx::Point a, gfx::Point b, gfx::Point c) {
     if (a.length() > 1e-4f) return a;
     if (b.length() > 1e-4f) return b;
     return c;
@@ -386,58 +377,49 @@ SkVector nonzeroDir(SkVector a, SkVector b, SkVector c) {
 // A marker vertex: position plus incoming/outgoing unit tangents (either may be
 // zero at path ends). Markers sit at every path command endpoint.
 struct MarkerPt {
-    SkPoint p{0, 0};
-    SkVector in{0, 0};
-    SkVector out{0, 0};
+    gfx::Point p{0, 0};
+    gfx::Point in{0, 0};
+    gfx::Point out{0, 0};
 };
 
 std::vector<MarkerPt> markerVertices(const std::string& d) {
     std::vector<MarkerPt> out;
-    SkPath path;
-    if (!SkParsePath::FromSVGString(d.c_str(), &path)) return out;
-    SkPath::Iter it(path, false);
-    SkPoint pts[4];
-    MarkerPt cur;
-    bool have = false;
-    SkPoint subStart{0, 0};
-    auto flush = [&]() { if (have) { out.push_back(cur); have = false; } };
-    for (SkPath::Verb v = it.next(pts); v != SkPath::kDone_Verb; v = it.next(pts)) {
+    const std::optional<gfx::Path> path = gfx::parseSvgPath(d);
+    if (!path) return out;
+    gfx::Point start;   // of the contour
+    // On to `to`, leaving the vertex before it by `leave` and arriving by `arrive`.
+    auto step = [&](gfx::Point to, gfx::Point leave, gfx::Point arrive) {
+        if (!out.empty()) out.back().out = unitVec(leave);
+        out.push_back({to, unitVec(arrive), {}});
+    };
+    size_t k = 0;
+    for (gfx::Path::Verb v : path->verbs()) {
+        const gfx::Point from = out.empty() ? start : out.back().p;
+        const gfx::Point* p = path->points().data() + k;
         switch (v) {
-        case SkPath::kMove_Verb:
-            flush();
-            cur = MarkerPt{}; cur.p = pts[0]; have = true; subStart = pts[0];
+        case gfx::Path::Verb::Move:
+            start = p[0];
+            out.push_back({p[0], {}, {}});
+            k += 1;
             break;
-        case SkPath::kLine_Verb: {
-            SkVector d0 = unitVec(pts[1] - pts[0]);
-            cur.out = d0; flush();
-            cur = MarkerPt{}; cur.p = pts[1]; cur.in = d0; have = true;
+        case gfx::Path::Verb::Line:
+            step(p[0], p[0] - from, p[0] - from);
+            k += 1;
             break;
-        }
-        case SkPath::kQuad_Verb:
-        case SkPath::kConic_Verb: {
-            SkVector s = unitVec(nonzeroDir(pts[1] - pts[0], pts[2] - pts[0], pts[2] - pts[0]));
-            SkVector e = unitVec(nonzeroDir(pts[2] - pts[1], pts[2] - pts[0], pts[2] - pts[0]));
-            cur.out = s; flush();
-            cur = MarkerPt{}; cur.p = pts[2]; cur.in = e; have = true;
+        case gfx::Path::Verb::Quad:
+            step(p[1], nonzeroDir(p[0] - from, p[1] - from, p[1] - from), nonzeroDir(p[1] - p[0], p[1] - from, p[1] - from));
+            k += 2;
             break;
-        }
-        case SkPath::kCubic_Verb: {
-            SkVector s = unitVec(nonzeroDir(pts[1] - pts[0], pts[2] - pts[0], pts[3] - pts[0]));
-            SkVector e = unitVec(nonzeroDir(pts[3] - pts[2], pts[3] - pts[1], pts[3] - pts[0]));
-            cur.out = s; flush();
-            cur = MarkerPt{}; cur.p = pts[3]; cur.in = e; have = true;
+        case gfx::Path::Verb::Cubic:
+            step(p[2], nonzeroDir(p[0] - from, p[1] - from, p[2] - from),
+                 nonzeroDir(p[2] - p[1], p[2] - p[0], p[2] - from));
+            k += 3;
             break;
-        }
-        case SkPath::kClose_Verb: {
-            SkVector d0 = unitVec(subStart - cur.p);
-            cur.out = d0; flush();
-            cur = MarkerPt{}; cur.p = subStart; cur.in = d0; have = true;
+        case gfx::Path::Verb::Close:
+            step(start, start - from, start - from);
             break;
-        }
-        default: break;
         }
     }
-    flush();
     return out;
 }
 
@@ -457,19 +439,19 @@ float parseAngleDeg(const std::string& s) {
 
 // role: 0=start, 1=mid, 2=end. Returns the auto-orient angle in degrees.
 float autoAngleDeg(const MarkerPt& m, int role) {
-    SkVector dir{0, 0};
+    gfx::Point dir{0, 0};
     if (role == 0)      dir = m.out.length() > 0 ? m.out : m.in;
     else if (role == 2) dir = m.in.length() > 0 ? m.in : m.out;
     else {  // mid: bisector of incoming/outgoing
         if (m.in.length() == 0)       dir = m.out;
         else if (m.out.length() == 0) dir = m.in;
         else {
-            dir = unitVec(SkVector{m.in.fX + m.out.fX, m.in.fY + m.out.fY});
+            dir = unitVec(gfx::Point{m.in.x + m.out.x, m.in.y + m.out.y});
             if (dir.length() == 0) dir = m.out;  // exact reversal → keep travel dir
         }
     }
     if (dir.length() == 0) return 0.0f;
-    return std::atan2(dir.fY, dir.fX) * 57.29577951f;
+    return std::atan2(dir.y, dir.x) * 57.29577951f;
 }
 
 std::string trimStr(const std::string& s) {
@@ -505,18 +487,18 @@ void paintMarker(SvgPaintCtx& ctx, const dom::Element* mk, const MarkerPt& v, in
 
     // viewBox → marker viewport (markerWidth × markerHeight); identity when absent
     // (refX/refY then in marker units directly).
-    SkMatrix content = viewportMatrix(mw, mh, attrOf(mk, "viewBox"), attrOf(mk, "preserveAspectRatio"));
-    SkPoint refVp = content.mapPoint({attrFloat(mk, "refX", 0.0f), attrFloat(mk, "refY", 0.0f)});
+    gfx::Matrix content = viewportMatrix(mw, mh, attrOf(mk, "viewBox"), attrOf(mk, "preserveAspectRatio"));
+    gfx::Point refVp = content.map(gfx::Point{attrFloat(mk, "refX", 0.0f), attrFloat(mk, "refY", 0.0f)});
 
     std::string units = attrOf(mk, "markerUnits");
     bool strokeUnits = units.empty() || units == "strokeWidth";
 
     // Place the marker viewport at the vertex: translate → rotate → (strokeWidth
     // scale) → align refX/refY onto the vertex.
-    SkMatrix place = SkMatrix::Translate(v.p.fX, v.p.fY);
-    place.preRotate(angleDeg);
-    if (strokeUnits) place.preScale(strokeW, strokeW);
-    place.preTranslate(-refVp.fX, -refVp.fY);
+    gfx::Matrix place = gfx::Matrix::translate(v.p.x, v.p.y);
+    place = place * gfx::Matrix::rotate(angleDeg * 0.017453292519943295f);
+    if (strokeUnits) place = place * gfx::Matrix::scale(strokeW, strokeW);
+    place = place * gfx::Matrix::translate(-refVp.x, -refVp.y);
 
     render::Renderer* r = ctx.r;
     r->save();
@@ -562,7 +544,7 @@ const dom::Element* resolveMask(SvgPaintCtx& ctx, const dom::Element* el) {
 
 // Inside the element's group layer, after its content: the mask's content
 // drawn into a mask layer, which keeps the content where the mask is.
-void paintMaskLayer(SvgPaintCtx& ctx, const dom::Element* mask, const SkRect& bbox) {
+void paintMaskLayer(SvgPaintCtx& ctx, const dom::Element* mask, const gfx::Rect& bbox) {
     render::Renderer* r = ctx.r;
     std::string type = attrOf(mask, "mask-type");
     if (type.empty()) type = styleOr(mask, "mask-type", "luminance");
@@ -580,15 +562,15 @@ void paintMaskLayer(SvgPaintCtx& ctx, const dom::Element* mask, const SkRect& bb
         if (obb) return (size ? 0.0f : bbStart) + (pct ? f / 100.0f : f) * bbSize;
         return pct ? f / 100.0f * vp : f;
     };
-    const float mx = len("x", "-10%", bbox.fLeft, bbox.width(), ctx.vpW, false);
-    const float my = len("y", "-10%", bbox.fTop, bbox.height(), ctx.vpH, false);
+    const float mx = len("x", "-10%", bbox.left, bbox.width(), ctx.vpW, false);
+    const float my = len("y", "-10%", bbox.top, bbox.height(), ctx.vpH, false);
     const float mw = len("width", "120%", 0, bbox.width(), ctx.vpW, true);
     const float mh = len("height", "120%", 0, bbox.height(), ctx.vpH, true);
-    const bool empty = !(mw > 0) || !(mh > 0) || (obb && bbox.isEmpty());
+    const bool empty = !(mw > 0) || !(mh > 0) || (obb && bbox.empty());
     if (!empty && ctx.depth < SvgPaintCtx::kMaxDepth) {
         r->setClip(mx, my, mw, mh);
         if (attrOf(mask, "maskContentUnits") == "objectBoundingBox")
-            r->concat(bbox.width(), 0, 0, bbox.height(), bbox.fLeft, bbox.fTop);
+            r->concat(bbox.width(), 0, 0, bbox.height(), bbox.left, bbox.top);
         ++ctx.depth;
         for (const dom::Element* c : mask->children()) svgPaintNode(ctx, c);
         --ctx.depth;
@@ -620,9 +602,9 @@ void paintImage(SvgPaintCtx& ctx, const dom::Element* el) {
         // preserveAspectRatio fits the picture into the viewport like a viewBox.
         char vb[96];
         std::snprintf(vb, sizeof vb, "0 0 %g %g", iw, ih);
-        SkMatrix m = viewportMatrix(w, h, vb, attrOf(el, "preserveAspectRatio"));
-        const SkRect dst = m.mapRect(SkRect::MakeWH(iw, ih)).makeOffset(x, y);
-        r->drawSharedPixels(render::sharedPixelsOf(img), 0, 0, iw, ih, dst.fLeft, dst.fTop, dst.width(),
+        gfx::Matrix m = viewportMatrix(w, h, vb, attrOf(el, "preserveAspectRatio"));
+        const gfx::Rect dst = m.map(gfx::Rect{0, 0, iw, ih}).offset(x, y);
+        r->drawPicture(render::pictureOf(img), 0, 0, iw, ih, dst.left, dst.top, dst.width(),
                             dst.height());
     }
     r->restore();
@@ -637,7 +619,7 @@ void paintForeignObject(SvgPaintCtx& ctx, const dom::Element* el) {
     if (!std::isfinite(w) || !std::isfinite(h) || w <= 0.0f || h <= 0.0f) return;
 
     dom::Element* fo = const_cast<dom::Element*>(el);
-    SkiaTextMetrics metrics(ctx.r);
+    ShapedTextMetrics metrics(ctx.r);
     auto layoutRoot = LayoutNodeAdapter::buildTree(fo);
     htmlayout::layout::Viewport vp{w, h};
     htmlayout::layout::layoutTree(layoutRoot.get(), vp, metrics);
@@ -749,20 +731,20 @@ void svgPaintNode(SvgPaintCtx& ctx, const dom::Element* el) {
     // Filter: an SVG <filter> by url(), else CSS filter functions.
     std::vector<render::SvgFilterPrimitive> prims;
     std::vector<float> fdata;
-    SkRect region = SkRect::MakeEmpty();
+    gfx::Rect region;
     std::vector<render::CssFilterParams> cssFilters;
     const std::string filterV = styleOr(el, "filter", "none");
     bool svgFilter = false;
-    SkRect bbox = SkRect::MakeEmpty();
+    gfx::Rect bbox;
     bool haveBox = false;
-    auto box = [&]() -> const SkRect& {
+    auto box = [&]() -> const gfx::Rect& {
         if (!haveBox) { bbox = svgObjectBounds(ctx, el); haveBox = true; }
         return bbox;
     };
     if (filterV != "none") {
         if (filterV.rfind("url(", 0) == 0) {
             svgFilter = buildSvgFilter(ctx, el, box(), prims, fdata, region);
-            if (svgFilter && region.isEmpty()) return;   // nothing survives the filter
+            if (svgFilter && region.empty()) return;   // nothing survives the filter
         } else {
             CssLengthContext lengths;
             lengths.fontSize = styleFloat(el, "font-size", 16.0f);
@@ -775,11 +757,11 @@ void svgPaintNode(SvgPaintCtx& ctx, const dom::Element* el) {
     r->save();
     applyMatrix(r, ownTransform(el, tag));
 
-    SkPath clip;
+    gfx::Path clip;
     std::string clipD;
     PathFillRule clipRule = PathFillRule::NonZero;
     if (resolveClip(ctx, el, clip, clipD, clipRule)) {
-        if (clip.isEmpty()) { r->restore(); return; }   // clipped away entirely
+        if (clip.empty()) { r->restore(); return; }   // clipped away entirely
         r->clipSvgPath(clipD, clipRule);
     }
 
@@ -787,10 +769,10 @@ void svgPaintNode(SvgPaintCtx& ctx, const dom::Element* el) {
     const bool group = op < 0.999f || mask;
     if (group) r->saveLayerAlpha(toByte(op));
     if (svgFilter) {
-        r->saveLayerWithSvgFilter(prims, fdata, region.fLeft, region.fTop, region.width(), region.height());
+        r->saveLayerWithSvgFilter(prims, fdata, region.left, region.top, region.width(), region.height());
     } else if (!cssFilters.empty()) {
-        const SkRect& b = box();
-        r->saveLayerWithFilter(cssFilters, b.fLeft, b.fTop, b.width(), b.height());
+        const gfx::Rect& b = box();
+        r->saveLayerWithFilter(cssFilters, b.left, b.top, b.width(), b.height());
     }
 
     paintContent(ctx, el, tag);

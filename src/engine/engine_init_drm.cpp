@@ -96,11 +96,8 @@ void Engine::Impl::initDrm(const EngineConfig& config) {
         }
     });
 
-    render::SkiaGpu* skiaGpu = createSkiaGpu();
-    if (!skiaGpu) throw std::runtime_error("DRM Skia initialization failed (no Ganesh context on the device)");
-    auto skia = std::make_unique<render::SkiaRenderer>();
-    skia->setGpu(skiaGpu);
-    renderer_ = std::move(skia);
+    if (!createGpu()) throw std::runtime_error("Drawing on the GPU cannot be set up on this device");
+    renderer_ = makeSurfaceRenderer();
 
     LOG_INFO("Engine: DRM display mode initialized (%ux%u)", viewportWidth_, viewportHeight_);
     installScreenCaptureSignal();

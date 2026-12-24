@@ -48,7 +48,7 @@ ElVideo::~ElVideo() {
 
 void ElVideo::invalidateCachedFrame() {
     drawnFrame_.reset();
-    drawnFrameId_ = 0;
+    drawnPicture_.reset();
 }
 
 void ElVideo::unload() {
@@ -748,15 +748,8 @@ void ElVideo::draw(render::Renderer* renderer,
         const int frameH = pipeline_->frameHeight();
         if (drawnFrame_ != pipeline_->currentI420()) {
             drawnFrame_ = pipeline_->currentI420();
-            drawnFrameId_ = render::newPixelsId();
+            drawnPicture_ = gfx::Image::video(drawnFrame_->data(), frameW, frameH, pipeline_->currentIsBt709(), drawnFrame_);
         }
-        render::SharedPixels sharedPx;
-        sharedPx.id = drawnFrameId_;
-        sharedPx.width = frameW;
-        sharedPx.height = frameH;
-        sharedPx.i420 = drawnFrame_->data();
-        sharedPx.bt709 = pipeline_->currentIsBt709();
-        sharedPx.owner = drawnFrame_;
 
         // The picture is fitted at the size it is *shown*, which is the
         // decoded frame size swapped at a quarter turn. Fitting at the frame's
@@ -808,11 +801,11 @@ void ElVideo::draw(render::Renderer* renderer,
             renderer->save();
             renderer->translate(cx, cy);
             renderer->rotate(static_cast<float>(rot));
-            renderer->drawSharedPixels(sharedPx, 0.0f, 0.0f, srcW, srcH,
+            renderer->drawPicture(drawnPicture_, 0.0f, 0.0f, srcW, srcH,
                                        -bw * 0.5f, -bh * 0.5f, bw, bh);
             renderer->restore();
         } else {
-            renderer->drawSharedPixels(sharedPx, 0.0f, 0.0f, srcW, srcH,
+            renderer->drawPicture(drawnPicture_, 0.0f, 0.0f, srcW, srcH,
                                        dx, dy, dw, dh);
         }
         if (needClip) renderer->restore();

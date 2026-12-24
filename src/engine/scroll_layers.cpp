@@ -1,11 +1,10 @@
 #include "engine/scroll_layers.h"
+#include "render/surface_renderer.h"
 
 #include "dom/element.h"
 #include "render/command_replayer.h"
 #include "render/damage.h"
 
-#include <include/core/SkPixmap.h>
-#include <include/core/SkSurface.h>
 
 #include <algorithm>
 #include <cmath>
@@ -27,7 +26,7 @@ std::atomic<bool> g_verifyPartial{false};
 // (on whole device pixels, antialiased). An open edge stays out past the
 // surface (not at the window, whose edge has the layer's phase): the clip
 // is cut to the surface's whole pixels.
-void clipToFixed(render::SkiaRenderer* r, float x0, float y0, float x1, float y1) {
+void clipToFixed(render::SurfaceRenderer* r, float x0, float y0, float x1, float y1) {
     const float open = ScrollLayerSet::kOpen;
     if (x0 <= -open && y0 <= -open && x1 >= open && y1 >= open) return;
     r->setClip(x0, y0, x1 - x0, y1 - y0);
@@ -200,7 +199,7 @@ void ScrollLayerSet::endPass() {
     }
 }
 
-void ScrollLayerSet::replay(render::SkiaRenderer* renderer) {
+void ScrollLayerSet::replay(render::SurfaceRenderer* renderer) {
     if (!renderer) return;
     for (auto& [id, lp] : layers_) {
         Layer& l = *lp;
@@ -268,7 +267,7 @@ void ScrollLayerSet::replay(render::SkiaRenderer* renderer) {
             if (!p.surface) continue;
             // Rastered whole: a raster in place would cost a recording of its
             // own per surface and a put-back, about what the whole layer does.
-            auto prev = renderer->switchSurface(p.surface.surface);
+            auto prev = renderer->switchSurface(p.surface);
             renderer->translate(px / s - l.winX, py / s - l.winY);
             if (i == 0) clipToFixed(renderer, l.fixX0, l.fixY0, l.fixX1, l.fixY1);
             render::CommandReplayer replayer(renderer);
@@ -278,7 +277,7 @@ void ScrollLayerSet::replay(render::SkiaRenderer* renderer) {
             rasters_.fetch_add(1, std::memory_order_relaxed);
             // As an iframe's: the GPU image once submitted (the next raster
             // draws into the other surface).
-            up.pictures[i].gpu = p.surface.image;
+            up.pictures[i].gpu = p.surface.texture;
             std::swap(p.surface, p.spare);
             submitted = true;
         }
@@ -320,13 +319,13 @@ void ScrollLayerSet::replay(render::SkiaRenderer* renderer) {
             renderer->fitLayerSurface(surf, std::max(1, static_cast<int>(std::ceil(tw))),
                                       std::max(1, static_cast<int>(std::ceil(th))));
             if (!surf) continue;
-            auto prev = renderer->switchSurface(surf.surface);
+            auto prev = renderer->switchSurface(surf);
             renderer->fillRect(a == 0 ? ts.phase / s : 0.0f, a == 0 ? 0.0f : ts.phase / s, t.w, t.h, t.color);
             renderer->switchSurface(prev);
             l.rasterThumb[a] = t;
             l.rasterThumbScale[a] = s;
             up.thumbDrawn[a] = true;
-            ts.picture.gpu = surf.image;
+            ts.picture.gpu = surf.texture;
             std::swap(l.thumbSurface[a], l.thumbSpare[a]);
             submitted = true;
         }

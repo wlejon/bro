@@ -7,8 +7,6 @@
 #include <map>
 #include <vector>
 
-class SkSurface;
-
 namespace bro::render {
 
 class VulkanDmabufImporter;
@@ -29,7 +27,7 @@ struct PresentPixels {
 };
 
 /// A GPU image of a PresentFrame (a 3D scene's output, a WebGL canvas, a
-/// Skia layer), drawn into `dst` in target pixels — scaled when the sizes
+/// HTML layer), drawn into `dst` in target pixels — scaled when the sizes
 /// differ — and cut to `clip`; then `above`, the CPU layer of everything
 /// composited after it, at the target's top-left.
 ///
@@ -151,18 +149,11 @@ public:
     /// buffer in the same submission.
     bool present(const PresentFrame& frame);
 
-    /// Convenience wrappers over present(): a surface or pixels as the whole
-    /// frame, or an image with an optional surface over it.
-    bool presentSurface(SkSurface* surface);
+    /// Convenience wrappers over present(): pixels, or an image, as the whole frame.
     bool presentPixels(const void* pixels, uint32_t width, uint32_t height,
                        uint32_t stride = 0, bool isBgra = false);
     bool presentImage(VkImage image, uint32_t width, uint32_t height,
-                      VkImageLayout currentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                      SkSurface* overlaySurface = nullptr);
-
-    /// The pixels of an 8-bit RGBA/BGRA surface as a PresentPixels layer
-    /// (empty for any other kind of surface).
-    static PresentPixels surfaceLayer(SkSurface* surface);
+                      VkImageLayout currentLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
     /// Windowed: also copy each presented swapchain image into the readback
     /// buffer, in the frame's own submission, so readbackPixels() returns

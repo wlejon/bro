@@ -28,7 +28,7 @@
 #include "layout/el_input.h"
 #include "layout/el_textarea.h"
 #include "layout/selection_geometry.h"
-#include "layout/skia_text_metrics.h"
+#include "layout/shaped_text_metrics.h"
 
 #include <algorithm>
 #include <string>

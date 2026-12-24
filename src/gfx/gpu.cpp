@@ -10,8 +10,10 @@
 #include "draw.bk.src.h"
 #include "filter.bk.src.h"
 #include "smaller.bk.src.h"
+#include "video.bk.src.h"
 
 #include <cstring>
+#include <utility>
 
 namespace bro::gfx {
 
@@ -47,15 +49,16 @@ VkPipelineColorBlendAttachmentState blendOf(GpuMix mix) {
 
 bool GpuCore::init() {
     VkDevice device = vulkan->device();
-    const struct { const char* text; const char* file; const char* entry; } sources[6] = {
+    const struct { const char* text; const char* file; const char* entry; } sources[7] = {
         {kBkDrawSrc, "draw.bk", "draw_vert"},
         {kBkDrawSrc, "draw.bk", "draw_frag"},
         {kBkDrawSrc, "draw.bk", "mix_frag"},
         {kBkFilterSrc, "filter.bk", "filter_frag"},
         {kBkSmallerSrc, "smaller.bk", "smaller_frag"},
+        {kBkVideoSrc, "video.bk", "video_frag"},
         {kBkSmallerSrc, "smaller.bk", "smaller_vert"},
     };
-    for (int k = 0; k < 6; ++k) {
+    for (int k = 0; k < 7; ++k) {
         std::string err;
         const render::KernelShader shader = render::compileKernelShader(sources[k].text, sources[k].file, sources[k].entry, &err);
         if (!shader) {
@@ -110,11 +113,12 @@ bool GpuCore::init() {
     }
     std::memcpy(from.mapped, clear, 4);
     bufferBytes += size_t(from.size);
-    uploads.push_back({none, from});
+    uploads.push_back({.texture = none, .from = from});
     return pipeline(GpuStage::Draw, GpuMix::Over, VK_FORMAT_R8G8B8A8_UNORM) != VK_NULL_HANDLE;
 }
 
 void GpuCore::shutdown() {
+    stopUploads();
     vulkan->queue().waitIdle();
     std::vector<std::shared_ptr<Texture>> gone;
     {
@@ -122,6 +126,7 @@ void GpuCore::shutdown() {
         for (Upload& u : uploads) {
             vulkan->destroyBuffer(u.from.buffer, u.from.alloc);
             gone.push_back(std::move(u.texture));
+            gone.push_back(std::move(u.planes));
         }
         uploads.clear();
         for (Spare& s : spares) gone.push_back(std::move(s.texture));
@@ -166,7 +171,7 @@ VkPipeline GpuCore::pipeline(GpuStage stage, GpuMix mix, VkFormat format) {
     VkPipeline& out = pipelines[{stage, mix, format}];
     if (out != VK_NULL_HANDLE) return out;
     VkPipelineShaderStageCreateInfo s[2]{};
-    const int at[2] = {stage == GpuStage::Smaller ? 5 : 0, 1 + int(stage)};
+    const int at[2] = {stage >= GpuStage::Smaller ? 6 : 0, 1 + int(stage)};
     for (int k = 0; k < 2; ++k) {
         s[k].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         s[k].stage = k ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT;
@@ -461,6 +466,7 @@ std::unique_ptr<Gpu> Gpu::make(render::VulkanContext& vulkan) {
         LOG_ERROR("gfx: this device cannot be drawn with");
         return nullptr;
     }
+    out->core_->takeUploads();
     return out;
 }
 
@@ -508,13 +514,73 @@ uint64_t Gpu::draw(std::span<const Part> parts) {
     for (const Part& p : parts) frame.add(*p.list, p.to, p.only);
     if (frame.passes.empty()) return 0;
     std::unique_ptr<GpuCore::Slot> s;
+    std::vector<TextureRef> chains;   // of what the targets held before
     {
         std::lock_guard lock(core_->mutex);
+        for (const Part& p : parts)
+            if (p.to && p.to->chain_) chains.push_back(std::exchange(p.to->chain_, nullptr));
         s = core_->slot();
     }
     if (!s) return 0;
     core_->record(*s, frame);
     return core_->submit(std::move(s));
+}
+
+uint64_t Gpu::write(const TextureRef& to, std::span<const Write> writes) {
+    if (!to || to->image() == VK_NULL_HANDLE) return 0;
+    collect();
+    const IRect whole{0, 0, to->width(), to->height()};
+    size_t bytes = 0;
+    for (const Write& w : writes) {
+        const IRect r = w.to.intersect(whole);
+        if (!r.empty()) bytes += size_t(r.width()) * size_t(r.height()) * 4;
+    }
+    GpuCore::Buffer from;
+    if (bytes == 0 || !core_->buffer(from, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
+        return 0;
+    }
+    std::unique_ptr<GpuCore::Slot> s;
+    TextureRef chain;   // of what it held before
+    {
+        std::lock_guard lock(core_->mutex);
+        core_->bufferBytes += size_t(from.size);
+        chain.swap(to->chain_);
+        s = core_->slot();
+    }
+    uint64_t ticket = 0;
+    if (s) {
+        constexpr VkImageLayout kTo = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        const VkImageSubresourceRange all = render::colorRange();
+        render::cmdTransitionImage(s->cmd, to->image(), all, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kTo);
+        uint8_t* p = static_cast<uint8_t*>(from.mapped);
+        size_t at = 0;
+        IRect written;   // since the last barrier
+        for (const Write& w : writes) {
+            const IRect r = w.to.intersect(whole);
+            if (r.empty()) continue;
+            const size_t row = size_t(r.width()) * 4;
+            const uint8_t* rgba = w.rgba + size_t(r.top - w.to.top) * w.stride + size_t(r.left - w.to.left) * 4;
+            for (int y = 0; y < r.height(); ++y) std::memcpy(p + at + size_t(y) * row, rgba + size_t(y) * w.stride, row);
+            if (!written.intersect(r).empty()) {
+                render::cmdTransitionImage(s->cmd, to->image(), all, kTo, kTo);
+                written = {};
+            }
+            written = written.join(r);
+            VkBufferImageCopy copy{};
+            copy.bufferOffset = at;
+            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.imageOffset = {r.left, r.top, 0};
+            copy.imageExtent = {uint32_t(r.width()), uint32_t(r.height()), 1};
+            vkCmdCopyBufferToImage(s->cmd, from.buffer, to->image(), kTo, 1, &copy);
+            at += row * size_t(r.height());
+        }
+        render::cmdTransitionImage(s->cmd, to->image(), all, kTo, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        ticket = core_->submit(std::move(s));
+    }
+    std::lock_guard lock(core_->mutex);
+    core_->retire(VK_NULL_HANDLE, VK_NULL_HANDLE, 0, from);
+    return ticket;
 }
 
 TextureRef Gpu::copy(const Texture& from, const IRect& r) {

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "render/skia_image.h"
+#include "gfx/gpu.h"
 
 #include <mutex>
 
@@ -14,7 +14,7 @@ namespace bro::engine {
 /// surface, so the image the compositor holds is never redrawn underneath it.
 class PublishedFrame {
 public:
-    void publish(render::SkiaImageRef image) {
+    void publish(gfx::TextureRef image) {
         std::lock_guard<std::mutex> lock(mutex_);
         gpu_ = std::move(image);
         ++generation_;
@@ -26,7 +26,7 @@ public:
         return generation_;
     }
     /// The GPU image (null before the first frame).
-    render::SkiaImageRef gpu() const {
+    gfx::TextureRef gpu() const {
         std::lock_guard<std::mutex> lock(mutex_);
         return gpu_;
     }
@@ -39,7 +39,7 @@ public:
 private:
     mutable std::mutex mutex_;
     uint64_t generation_ = 0;
-    render::SkiaImageRef gpu_;
+    gfx::TextureRef gpu_;
 };
 
 /// What a sub-document's command buffer was last recorded under, so a frame

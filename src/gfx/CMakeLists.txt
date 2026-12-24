@@ -20,7 +20,7 @@ add_library(bro_gfx STATIC
     image_file.cpp
 )
 target_include_directories(bro_gfx PUBLIC ${bro_SOURCE_DIR}/src)
-target_link_libraries(bro_gfx PRIVATE skia_harfbuzz broimage::broimage)
+target_link_libraries(bro_gfx PRIVATE skia_harfbuzz broimage::broimage bro_util)
 
 # The system's fonts.
 if(WIN32)
@@ -42,7 +42,7 @@ find_package(Vulkan REQUIRED)
 set(GFX_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated_bk")
 file(MAKE_DIRECTORY "${GFX_GEN_DIR}")
 set(GFX_BK_HEADERS "")
-foreach(_pair "draw:kBkDrawSrc" "filter:kBkFilterSrc" "smaller:kBkSmallerSrc")
+foreach(_pair "draw:kBkDrawSrc" "filter:kBkFilterSrc" "smaller:kBkSmallerSrc" "video:kBkVideoSrc")
     string(REPLACE ":" ";" _pair "${_pair}")
     list(GET _pair 0 _bk)
     list(GET _pair 1 _var)
@@ -62,6 +62,7 @@ add_library(bro_gfx_gpu STATIC
     gpu_compile.cpp
     gpu_filter.cpp
     gpu_textures.cpp
+    gpu_upload.cpp
     ${GFX_BK_HEADERS}
 )
 target_include_directories(bro_gfx_gpu PRIVATE ${GFX_GEN_DIR})

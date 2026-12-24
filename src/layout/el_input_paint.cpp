@@ -378,7 +378,7 @@ float ElInput::rangeTrackHeight(float h) {
 
 void ElInput::drawRange_(float x, float y, float w, float h) {
     float trackH = rangeTrackHeight(h);
-    float trackY = y + (h - trackH) / 2;
+    float trackY = std::round(y + (h - trackH) / 2);   // sharp edges
     float thumbR = rangeThumbRadius(h);
     float trackPad = thumbR;
 

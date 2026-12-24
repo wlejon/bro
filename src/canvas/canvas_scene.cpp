@@ -6,63 +6,21 @@
 #include "canvas/canvas_scene.h"
 #include "canvas/canvas_path.h"
 
-#include <include/core/SkColorSpace.h>
-#include <include/core/SkData.h>
-#include <include/core/SkImage.h>
-#include <include/core/SkImageInfo.h>
-#include <include/core/SkPixmap.h>
-#include <include/core/SkSurface.h>
-#include <include/core/SkBlendMode.h>
-#include <include/core/SkPathBuilder.h>
-#include <include/core/SkRRect.h>
-
 #include <cmath>
 #include <cstring>
 #include <algorithm>
 #include <limits>
 #include <vector>
 
-#ifndef M_PI
-#define M_PI 3.14159265358979323846
-#endif
-
 namespace bro::canvas {
 
 namespace {
 
-// ImageData is unpremultiplied and the surface premultiplied. The GPU converts
-// in a shader with its own rounding (128 at alpha 128 comes back 127), so a
-// GPU surface moves premultiplied bytes and the conversion runs on the CPU,
-// the same SkConvertPixels the raster surface uses: put/get round trips are
-// byte-identical either way.
+constexpr uint64_t kMaxPixels = 1ull << 28;   // about 1 GiB
+bool usable(int w, int h) { return w > 0 && h > 0 && uint64_t(w) * uint64_t(h) <= kMaxPixels; }
 
-// Reads `info` (unpremul) at (x, y) into dst. Pixels off the surface are left
-// as dst had them.
-bool readUnpremul(SkSurface* surface, const SkImageInfo& info, void* dst,
-                  size_t rowBytes, int x, int y) {
-    if (!surface->recordingContext())
-        return surface->readPixels(info, dst, rowBytes, x, y);
-    SkImageInfo premul = info.makeAlphaType(kPremul_SkAlphaType);
-    std::vector<uint8_t> tmp(premul.computeByteSize(rowBytes));
-    if (x != 0 || y != 0 || info.width() != surface->width() || info.height() != surface->height()) {
-        SkPixmap(info, dst, rowBytes).readPixels(premul, tmp.data(), rowBytes);
-    }
-    if (!surface->readPixels(premul, tmp.data(), rowBytes, x, y)) return false;
-    return SkPixmap(premul, tmp.data(), rowBytes).readPixels(info, dst, rowBytes);
-}
-
-// The image putImageData writes: premultiplied up front when the surface it
-// lands on is a GPU one.
-sk_sp<SkImage> putImageSource(const uint8_t* data, int w, int h, bool gpuSurface) {
-    auto info = SkImageInfo::Make(w, h, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
-    const size_t rowBytes = static_cast<size_t>(w) * 4;
-    if (!gpuSurface)
-        return SkImages::RasterFromData(info, SkData::MakeWithCopy(data, rowBytes * h), rowBytes);
-    SkImageInfo premul = info.makeAlphaType(kPremul_SkAlphaType);
-    sk_sp<SkData> out = SkData::MakeUninitialized(rowBytes * h);
-    if (!SkPixmap(info, data, rowBytes).readPixels(premul, out->writable_data(), rowBytes))
-        return nullptr;
-    return SkImages::RasterFromData(premul, std::move(out), rowBytes);
+gfx::FillRule ruleOf(const std::string& name) {
+    return name == "evenodd" ? gfx::FillRule::EvenOdd : gfx::FillRule::NonZero;
 }
 
 } // namespace
@@ -72,17 +30,9 @@ sk_sp<SkImage> putImageSource(const uint8_t* data, int w, int h, bool gpuSurface
 // ---------------------------------------------------------------------------
 
 CanvasScene::State CanvasScene::defaultState() {
-    // Black fill and stroke, the one piece of the default state the member
-    // initializers cannot spell. Everything else is State's own defaults.
+    // Black fill and stroke. Everything else is State's own defaults.
     State s;
-    s.fillPaint.setAntiAlias(true);
-    s.fillPaint.setStyle(SkPaint::kFill_Style);
-    s.fillPaint.setColor(SK_ColorBLACK);
-
-    s.strokePaint.setAntiAlias(true);
-    s.strokePaint.setStyle(SkPaint::kStroke_Style);
-    s.strokePaint.setColor(SK_ColorBLACK);
-    s.strokePaint.setStrokeWidth(1.0f);
+    s.strokePaint.stroke = gfx::Stroke{.miterLimit = s.miterLimitVal};
     return s;
 }
 
@@ -98,10 +48,10 @@ CanvasScene::~CanvasScene() {
 
 void CanvasScene::cleanup() {
     std::lock_guard<std::recursive_mutex> sl(sceneMu_);
-    auto lock = lockGpu();
-    surface_.reset();
+    dropSurface();
     adopted_.reset();
-    surfWidth_ = surfHeight_ = 0;
+    adoptedUpload_.reset();
+    snapshotImage_.reset();
     fontCache_.clear();
     shaper_.clear();
 }
@@ -140,57 +90,47 @@ bool CanvasScene::isOrphaned() const {
     return detachedCb_ && backingElementAlive() && detachedCb_(detachedUd_);
 }
 
+void CanvasScene::dropSurface() {
+    surface_.reset();
+    canvas_.reset();
+    list_.clear();
+    surfWidth_ = surfHeight_ = 0;
+}
+
 void CanvasScene::ensureSurface(int w, int h, bool forceRaster, bool checkOrphaned) {
     std::lock_guard<std::recursive_mutex> sl(sceneMu_);
-    static constexpr uint64_t kMaxSurfacePixels = 1ull << 28; // 256M pixels (~1 GiB RGBA8)
-    if (w <= 0 || h <= 0 ||
-        static_cast<uint64_t>(w) * static_cast<uint64_t>(h) > kMaxSurfacePixels) {
-        surface_.reset();
-        surfWidth_ = 0;
-        surfHeight_ = 0;
+    if (!usable(w, h)) {
+        dropSurface();
         return;
     }
     if (surface_ && surfWidth_ == w && surfHeight_ == h) return;
 
-    auto lock = lockGpu();
-    snapshotValid_ = false;
-    snapshotPremulValid_ = false;
-    snapshotImageValid_ = false;
-    snapshotImage_.reset();
-
+    dropSurface();
     surfWidth_ = w;
     surfHeight_ = h;
     const bool useRaster = !gpu() || preferRaster_ || forceRaster || (checkOrphaned && isOrphaned());
     gpuRefused_ = false;
-    if (!useRaster) surface_ = gpu()->makeSurface(w, h);
+    if (!useRaster) surface_ = render::LayerSurface::make(gpu(), w, h);
     // Refused on the GPU (past the device's image size: a 23232 px wide strip
     // of a mix on a 16384 px Apple GPU): the canvas draws in memory instead,
     // as a browser's oversize canvas does, rather than drawing nothing.
     if (!useRaster && !surface_) gpuRefused_ = true;
-    if (useRaster || gpuRefused_) surface_ = render::LayerSurface(
-        SkSurfaces::Raster(SkImageInfo::Make(w, h, kRGBA_8888_SkColorType, kPremul_SkAlphaType)), nullptr);
-
-    // Clear to transparent (canvas default)
-    if (surface_) {
-        // The drawing state's clip and transform live one save level above
-        // the SkCanvas's base, so that kReset can drop a clip() made outside
-        // any save() by restoring to the base and opening the level again —
-        // SkCanvas has no other way to take a clip back.
-        unfinished_ = surface_.isGpu();
-        surface_.surface->getCanvas()->save();
-        surface_.surface->getCanvas()->clear(SK_ColorTRANSPARENT);
-        dirty_ = true;
-        snapshotValid_ = false;
-        snapshotPremulValid_ = false;
-        snapshotImageValid_ = false;
-    }
+    if (!surface_) surface_ = render::LayerSurface::make(nullptr, w, h);
+    changed();
 }
 
-SkCanvas* CanvasScene::skCanvas(bool forceRaster, bool checkOrphaned) {
-    int w = queryLayoutWidth();
-    int h = queryLayoutHeight();
-    ensureSurface(w, h, forceRaster, checkOrphaned);
-    return surface_ ? surface_.surface->getCanvas() : nullptr;
+bool CanvasScene::prepareCanvas(bool forceRaster, bool checkOrphaned) {
+    ensureSurface(queryLayoutWidth(), queryLayoutHeight(), forceRaster, checkOrphaned);
+    if (!surface_) return false;
+    if (!canvas_) {
+        canvas_ = std::make_unique<gfx::Canvas>(list_, surfWidth_, surfHeight_);
+        // The drawing state's clip and transform live one save level above the
+        // canvas's base, so that kReset can drop a clip() made outside any
+        // save() by restoring to the base and opening the level again: there is
+        // no other way to take a clip back.
+        canvas_->save();
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -218,10 +158,7 @@ void CanvasScene::clearRect(float x, float y, float w, float h) {
     cmd.type = CanvasCmd::kClearRect;
     cmd.p[0] = x; cmd.p[1] = y; cmd.p[2] = w; cmd.p[3] = h;
     commands_.push_back(std::move(cmd));
-    dirty_ = true;
-    snapshotValid_ = false;
-    snapshotPremulValid_ = false;
-    snapshotImageValid_ = false;
+    changed();
 }
 
 // ---------------------------------------------------------------------------
@@ -229,39 +166,39 @@ void CanvasScene::clearRect(float x, float y, float w, float h) {
 // ---------------------------------------------------------------------------
 
 void CanvasScene::beginPath() {
-    pathBuilder_.reset();
+    path_.clear();
 }
 
 void CanvasScene::moveTo(float x, float y) {
-    pathBuilder_.moveTo(x, y);
+    path_.moveTo(x, y);
 }
 
 void CanvasScene::lineTo(float x, float y) {
-    openedAt(pathBuilder_, x, y).lineTo(x, y);
+    openedAt(path_, x, y).lineTo(x, y);
 }
 
 void CanvasScene::polyline(const float* coords, int numPoints) {
     if (!coords || numPoints < 1 || numPoints > (std::numeric_limits<int>::max() / 2)) return;
-    pathBuilder_.moveTo(coords[0], coords[1]);
+    path_.moveTo(coords[0], coords[1]);
     for (int i = 1; i < numPoints; ++i) {
         const size_t idx = static_cast<size_t>(i) * 2;
-        pathBuilder_.lineTo(coords[idx], coords[idx + 1]);
+        path_.lineTo(coords[idx], coords[idx + 1]);
     }
 }
 
 void CanvasScene::closePath() {
-    pathBuilder_.close();
+    path_.close();
 }
 
 void CanvasScene::stroke() {
     CanvasCmd cmd;
     cmd.type = CanvasCmd::kStrokePath;
     cmd.paint = makeStrokePaint();
-    cmd.path = pathBuilder_.snapshot();
+    cmd.path = path_;
     recordDraw(std::move(cmd));
 }
 
-void CanvasScene::stroke(const SkPath& path) {
+void CanvasScene::stroke(const gfx::Path& path) {
     CanvasCmd cmd;
     cmd.type = CanvasCmd::kStrokePath;
     cmd.paint = makeStrokePaint();
@@ -273,176 +210,79 @@ void CanvasScene::fill(const std::string& fillRule) {
     CanvasCmd cmd;
     cmd.type = CanvasCmd::kFillPath;
     cmd.paint = makeFillPaint();
-    cmd.path = pathBuilder_.snapshot();
-    if (fillRule == "evenodd") {
-        cmd.path.setFillType(SkPathFillType::kEvenOdd);
-    } else {
-        cmd.path.setFillType(SkPathFillType::kWinding);
-    }
+    cmd.path = path_;
+    cmd.path.rule = ruleOf(fillRule);
     recordDraw(std::move(cmd));
 }
 
-void CanvasScene::fill(const SkPath& path, const std::string& fillRule) {
+void CanvasScene::fill(const gfx::Path& path, const std::string& fillRule) {
     CanvasCmd cmd;
     cmd.type = CanvasCmd::kFillPath;
     cmd.paint = makeFillPaint();
     cmd.path = path;
-    if (fillRule == "evenodd") {
-        cmd.path.setFillType(SkPathFillType::kEvenOdd);
-    } else {
-        cmd.path.setFillType(SkPathFillType::kWinding);
-    }
+    cmd.path.rule = ruleOf(fillRule);
     recordDraw(std::move(cmd));
 }
 
 void CanvasScene::clip(const std::string& fillRule) {
     CanvasCmd cmd;
     cmd.type = CanvasCmd::kClipPath;
-    cmd.path = pathBuilder_.snapshot();
-    if (fillRule == "evenodd") {
-        cmd.path.setFillType(SkPathFillType::kEvenOdd);
-    } else {
-        cmd.path.setFillType(SkPathFillType::kWinding);
-    }
+    cmd.path = path_;
+    cmd.path.rule = ruleOf(fillRule);
     commands_.push_back(std::move(cmd));
 }
 
-void CanvasScene::clip(const SkPath& path, const std::string& fillRule) {
+void CanvasScene::clip(const gfx::Path& path, const std::string& fillRule) {
     CanvasCmd cmd;
     cmd.type = CanvasCmd::kClipPath;
     cmd.path = path;
-    if (fillRule == "evenodd") {
-        cmd.path.setFillType(SkPathFillType::kEvenOdd);
-    } else {
-        cmd.path.setFillType(SkPathFillType::kWinding);
-    }
+    cmd.path.rule = ruleOf(fillRule);
     commands_.push_back(std::move(cmd));
 }
 
 void CanvasScene::arc(float cx, float cy, float radius, float startAngle, float endAngle, bool acw) {
     if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(radius) ||
         !std::isfinite(startAngle) || !std::isfinite(endAngle)) return;
-    float startDeg = startAngle * 180.0f / static_cast<float>(M_PI);
-    float endDeg = endAngle * 180.0f / static_cast<float>(M_PI);
-
-    float sweep = endDeg - startDeg;
-    if (!acw && sweep >= 360.0f) {
-        sweep = 360.0f;
-    } else if (acw && sweep <= -360.0f) {
-        sweep = -360.0f;
-    } else {
-        sweep = std::fmod(sweep, 360.0f);
-        if (acw && sweep > 0.0f) sweep -= 360.0f;
-        else if (!acw && sweep < 0.0f) sweep += 360.0f;
-    }
-
-    SkRect oval = SkRect::MakeXYWH(cx - radius, cy - radius, radius * 2, radius * 2);
-
-    // Line from current point to start of arc (or moveTo if no current point)
-    float sx = cx + radius * std::cos(startAngle);
-    float sy = cy + radius * std::sin(startAngle);
-
-    openedAt(pathBuilder_, sx, sy).lineTo(sx, sy);
-
-    // Skia treats exactly ±360° sweep as degenerate (start==end).
-    // For full circles, use addOval instead.
-    if (std::abs(sweep) >= 360.0f) {
-        pathBuilder_.addOval(oval, acw ? SkPathDirection::kCCW : SkPathDirection::kCW);
-    } else {
-        pathBuilder_.arcTo(oval, startDeg, sweep, false);
-    }
+    addArc(path_, cx, cy, radius, startAngle, endAngle, acw);
 }
 
 void CanvasScene::arcTo(float x1, float y1, float x2, float y2, float radius) {
-    openedAt(pathBuilder_, x1, y1).arcTo(SkPoint::Make(x1, y1), SkPoint::Make(x2, y2), radius);
+    openedAt(path_, x1, y1).arcTo({x1, y1}, {x2, y2}, radius);
 }
 
 void CanvasScene::bezierCurveTo(float cp1x, float cp1y, float cp2x, float cp2y, float x, float y) {
-    openedAt(pathBuilder_, cp1x, cp1y).cubicTo(cp1x, cp1y, cp2x, cp2y, x, y);
+    openedAt(path_, cp1x, cp1y).cubicTo({cp1x, cp1y}, {cp2x, cp2y}, {x, y});
 }
 
 void CanvasScene::quadraticCurveTo(float cpx, float cpy, float x, float y) {
-    openedAt(pathBuilder_, cpx, cpy).quadTo(cpx, cpy, x, y);
+    openedAt(path_, cpx, cpy).quadTo({cpx, cpy}, {x, y});
 }
 
 void CanvasScene::ellipse(float cx, float cy, float rx, float ry, float rotation,
                           float startAngle, float endAngle, bool acw) {
     if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(rx) || !std::isfinite(ry) ||
         !std::isfinite(rotation) || !std::isfinite(startAngle) || !std::isfinite(endAngle)) return;
-    float startDeg = startAngle * 180.0f / static_cast<float>(M_PI);
-    float endDeg = endAngle * 180.0f / static_cast<float>(M_PI);
-    float sweep = endDeg - startDeg;
-    if (!acw && sweep >= 360.0f) {
-        sweep = 360.0f;
-    } else if (acw && sweep <= -360.0f) {
-        sweep = -360.0f;
-    } else {
-        sweep = std::fmod(sweep, 360.0f);
-        if (acw && sweep > 0.0f) sweep -= 360.0f;
-        else if (!acw && sweep < 0.0f) sweep += 360.0f;
-    }
-
-    // Build a temporary path for the ellipse arc, then transform and extend
-    // the current subpath (Canvas 2D spec: lineTo start point if subpath open).
-    SkPathBuilder tmp;
-    SkRect oval = SkRect::MakeXYWH(-rx, -ry, rx * 2, ry * 2);
-    float sx = rx * std::cos(startAngle);
-    float sy = ry * std::sin(startAngle);
-    tmp.moveTo(sx, sy);
-    // Skia treats exactly ±360° sweep as degenerate; split full ellipses into
-    // two 180° arcs from startAngle so the start/end point matches startAngle.
-    if (std::abs(sweep) >= 360.0f) {
-        const float half = acw ? -180.0f : 180.0f;
-        tmp.arcTo(oval, startDeg, half, false);
-        tmp.arcTo(oval, startDeg + half, half, false);
-    } else {
-        tmp.arcTo(oval, startDeg, sweep, false);
-    }
-
-    SkPath tmpPath = tmp.detach();
-    SkMatrix mat;
-    mat.setRotate(rotation * 180.0f / static_cast<float>(M_PI));
-    mat.postTranslate(cx, cy);
-    tmpPath = tmpPath.makeTransform(mat);
-
-    const float cosR = std::cos(rotation), sinR = std::sin(rotation);
-    const float wsx = cx + sx * cosR - sy * sinR;
-    const float wsy = cy + sx * sinR + sy * cosR;
-    openedAt(pathBuilder_, wsx, wsy).lineTo(wsx, wsy);
-    pathBuilder_.addPath(tmpPath, SkPath::kExtend_AddPathMode);
+    addEllipse(path_, cx, cy, rx, ry, rotation, startAngle, endAngle, acw);
 }
 
 void CanvasScene::rect(float x, float y, float w, float h) {
-    pathBuilder_.addRect(SkRect::MakeXYWH(x, y, w, h));
+    path_.addRect(gfx::Rect::xywh(x, y, w, h));
 }
 
-void CanvasScene::roundRect(float x, float y, float w, float h, const SkVector radii[4]) {
-    SkRRect rrect;
-    SkRect r = SkRect::MakeXYWH(x, y, w, h).makeSorted();
-    rrect.setRectRadii(r, radii);
-    pathBuilder_.addRRect(rrect);
+void CanvasScene::roundRect(float x, float y, float w, float h, const gfx::Point (&radii)[4]) {
+    path_.addRRect(gfx::RRect::make(gfx::Rect::xywh(x, y, w, h).sorted(), radii));
 }
 
 // Expects (x, y) already mapped into path space by the caller (host_canvas2d.cpp
 // applies the inverse CTM before calling here).
 bool CanvasScene::isPointInPath(float x, float y, const std::string& fillRule) {
-    SkPath p = pathBuilder_.snapshot();
-    if (fillRule == "evenodd") {
-        p.setFillType(SkPathFillType::kEvenOdd);
-    } else {
-        p.setFillType(SkPathFillType::kWinding);
-    }
-    return p.contains(x, y);
+    return isPointInPath(path_, x, y, fillRule);
 }
 
-bool CanvasScene::isPointInPath(const SkPath& path, float x, float y, const std::string& fillRule) {
-    SkPath p = path;
-    if (fillRule == "evenodd") {
-        p.setFillType(SkPathFillType::kEvenOdd);
-    } else {
-        p.setFillType(SkPathFillType::kWinding);
-    }
-    return p.contains(x, y);
+bool CanvasScene::isPointInPath(const gfx::Path& path, float x, float y, const std::string& fillRule) {
+    gfx::Path p = path;
+    p.rule = ruleOf(fillRule);
+    return p.contains({x, y});
 }
 
 // ---------------------------------------------------------------------------
@@ -481,7 +321,7 @@ void CanvasScene::translate(float tx, float ty) {
 void CanvasScene::rotate(float angle) {
     CanvasCmd cmd;
     cmd.type = CanvasCmd::kRotate;
-    cmd.p[0] = angle * 180.0f / static_cast<float>(M_PI);
+    cmd.p[0] = angle;
     commands_.push_back(std::move(cmd));
 }
 
@@ -521,25 +361,9 @@ void CanvasScene::transform(float a, float b, float c, float d, float e, float f
 void CanvasScene::drawImage(const void* rgbaData, int imgW, int imgH,
                             float sx, float sy, float sw, float sh,
                             float dx, float dy, float dw, float dh) {
-    if (!rgbaData || imgW <= 0 || imgH <= 0 ||
-        static_cast<uint64_t>(imgW) * static_cast<uint64_t>(imgH) > (1ull << 28))
-        return;
-
-    const size_t rowBytes = static_cast<size_t>(imgW) * 4;
-    const size_t totalBytes = rowBytes * static_cast<size_t>(imgH);
-    auto info = SkImageInfo::Make(imgW, imgH, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
-    sk_sp<SkData> data = SkData::MakeWithCopy(rgbaData, totalBytes);
-    auto img = SkImages::RasterFromData(info, data, rowBytes);
-    if (!img) return;
-
-    CanvasCmd cmd;
-    cmd.type = CanvasCmd::kDrawImage;
-    cmd.paint = makeImagePaint();
-    cmd.img = std::move(img);
-    cmd.src = SkRect::MakeXYWH(sx, sy, sw, sh);
-    cmd.dst = SkRect::MakeXYWH(dx, dy, dw, dh);
-    cmd.samp = imageSampling();
-    recordDraw(std::move(cmd));
+    if (!rgbaData || !usable(imgW, imgH)) return;
+    drawImage(gfx::Image::copy(static_cast<const uint8_t*>(rgbaData), imgW, imgH, static_cast<size_t>(imgW) * 4, false),
+              sx, sy, sw, sh, dx, dy, dw, dh);
 }
 
 // ---------------------------------------------------------------------------
@@ -547,137 +371,110 @@ void CanvasScene::drawImage(const void* rgbaData, int imgW, int imgH,
 // ---------------------------------------------------------------------------
 
 std::vector<uint8_t> CanvasScene::getImageData(int x, int y, int w, int h) {
-    if (w <= 0 || h <= 0 ||
-        static_cast<uint64_t>(w) * static_cast<uint64_t>(h) > (1ull << 28))
-        return {};
-    const size_t rowBytes = static_cast<size_t>(w) * 4;
-    std::vector<uint8_t> pixels(rowBytes * static_cast<size_t>(h), 0);
-
+    if (!usable(w, h)) return {};
+    std::vector<uint8_t> pixels(static_cast<size_t>(w) * static_cast<size_t>(h) * 4, 0);
+    constexpr int kFar = 1 << 30;
     flushCommands();
     std::lock_guard<std::recursive_mutex> sl(sceneMu_);
-    auto lock = lockGpu();
-    auto info = SkImageInfo::Make(w, h, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
-    readCanvasPixels(info, pixels.data(), rowBytes, x, y);
+    if (x > -kFar && x < kFar && y > -kFar && y < kFar) readCanvas(gfx::IRect::xywh(x, y, w, h), false, pixels.data());
     return pixels;
 }
 
-bool CanvasScene::readCanvasPixels(const SkImageInfo& info, void* dst, size_t rowBytes, int x, int y) {
-    if (adopted_) {
-        // Premultiplied on the GPU, converted here, as readUnpremul does.
-        GrDirectContext* ctx = nullptr;
-        if (adopted_->isTextureBacked()) {
-            render::SkiaGpu* g = gpu();
-            if (!g) return false;
-            ctx = g->context();
-        }
-        SkImageInfo premul = info.makeAlphaType(kPremul_SkAlphaType);
-        std::vector<uint8_t> tmp(premul.computeByteSize(rowBytes));
-        SkPixmap(info, dst, rowBytes).readPixels(premul, tmp.data(), rowBytes);
-        if (!adopted_->readPixels(ctx, premul, tmp.data(), rowBytes, x, y)) return false;
-        return SkPixmap(premul, tmp.data(), rowBytes).readPixels(info, dst, rowBytes);
+bool CanvasScene::readCanvas(const gfx::IRect& r, bool premultiplied, uint8_t* rgba) const {
+    if (!adopted_ && !surface_) return false;
+    const int w = adopted_ ? adopted_->width() : surface_.width(), h = adopted_ ? adopted_->height() : surface_.height();
+    const gfx::IRect in = r.intersect({0, 0, w, h});
+    if (in.empty()) return true;
+    const size_t stride = static_cast<size_t>(r.width()) * 4, row = static_cast<size_t>(in.width()) * 4;
+    uint8_t* const to = rgba + static_cast<size_t>(in.top - r.top) * stride + static_cast<size_t>(in.left - r.left) * 4;
+
+    const uint8_t* from = nullptr;   // the first pixel of `in`
+    size_t fromStride = static_cast<size_t>(w) * 4;
+    bool fromPremultiplied = true;
+    if (adopted_ && adopted_->pixels()) {
+        from = adopted_->pixels();
+        fromPremultiplied = adopted_->premultiplied();
+    } else if (!adopted_ && surface_.bitmap) {
+        from = surface_.bitmap->data();
+    } else {
+        const gfx::TextureRef& texture = adopted_ ? adopted_->texture() : surface_.texture;
+        if (!texture || !gpu() || !gpu()->read(*texture, in, to, stride)) return false;
     }
-    if (!surface_) return false;
-    unfinished_ = surface_.isGpu();  // the readback moves the image out of its sampled layout
-    return readUnpremul(surface_.surface.get(), info, dst, rowBytes, x, y);
+    if (from) from += static_cast<size_t>(in.top) * fromStride + static_cast<size_t>(in.left) * 4;
+    for (int y = 0; y < in.height(); ++y) {
+        uint8_t* const t = to + static_cast<size_t>(y) * stride;
+        const uint8_t* const f = from ? from + static_cast<size_t>(y) * fromStride : t;
+        if (premultiplied && !fromPremultiplied) gfx::premultiply(f, t, static_cast<size_t>(in.width()));
+        else if (!premultiplied && fromPremultiplied) gfx::unpremultiply(f, t, static_cast<size_t>(in.width()));
+        else if (f != t) std::memcpy(t, f, row);
+    }
+    return true;
 }
 
-sk_sp<SkImage> CanvasScene::displayImage() const {
+gfx::ImageRef CanvasScene::displayImage() const {
     if (adopted_) return adopted_;
-    return surface_ ? surface_.surface->makeImageSnapshot() : nullptr;
+    if (surface_.texture) return gfx::Image::of(surface_.texture, surfWidth_, surfHeight_);
+    const render::BitmapRef& b = surface_.bitmap;
+    return b ? gfx::Image::wrap(b->data(), b->width(), b->height(), true, b) : nullptr;
 }
 
-void CanvasScene::drawImage(sk_sp<SkImage> img,
+void CanvasScene::drawImage(gfx::ImageRef img,
                             float sx, float sy, float sw, float sh,
                             float dx, float dy, float dw, float dh,
-                            std::shared_ptr<render::GpuImageUpload> upload) {
+                            gfx::PreloadRef upload) {
     if (!img) return;
     CanvasCmd cmd;
     cmd.type = CanvasCmd::kDrawImage;
     cmd.paint = makeImagePaint();
     cmd.img = std::move(img);
-    cmd.src = SkRect::MakeXYWH(sx, sy, sw, sh);
-    cmd.dst = SkRect::MakeXYWH(dx, dy, dw, dh);
+    cmd.src = gfx::Rect::xywh(sx, sy, sw, sh);
+    cmd.dst = gfx::Rect::xywh(dx, dy, dw, dh);
     cmd.samp = imageSampling();
     if (gpu()) cmd.upload = std::move(upload);
     recordDraw(std::move(cmd));
 }
 
-void CanvasScene::putImage(sk_sp<SkImage> img, std::shared_ptr<render::GpuImageUpload> upload) {
+void CanvasScene::putImage(gfx::ImageRef img, gfx::PreloadRef upload) {
     if (!img) return;
     CanvasCmd cmd;
     cmd.type = CanvasCmd::kAdoptImage;
-    cmd.paint.setBlendMode(SkBlendMode::kSrc);
     cmd.img = std::move(img);
     if (gpu()) cmd.upload = std::move(upload);
     commands_.push_back(std::move(cmd));
-    dirty_ = true;
-    snapshotValid_ = false;
-    snapshotPremulValid_ = false;
-    snapshotImageValid_ = false;
+    changed();
 }
 
-sk_sp<SkImage> CanvasScene::snapshotImage() {
-    if (snapshotImageValid_ && snapshotImage_) return snapshotImage_;
-
-    int w = queryLayoutWidth();
-    int h = queryLayoutHeight();
-    if (w <= 0 || h <= 0 ||
-        static_cast<uint64_t>(w) * static_cast<uint64_t>(h) > (1ull << 28))
-        return nullptr;
-
-    // A copy of the pixels, so the image stays what the canvas showed when it
-    // was taken (and is a CPU image any thread may drop). An undrawn canvas
-    // gets its (transparent) surface made to read from.
+gfx::ImageRef CanvasScene::snapshotImage() {
+    if (snapshotImage_ && commands_.empty()) return snapshotImage_;
+    // An undrawn canvas gets its (transparent) surface made to copy.
     flushCommands();
     std::lock_guard<std::recursive_mutex> sl(sceneMu_);
-    auto lock = lockGpu();
-    if (!surface_ && !adopted_) skCanvas();
-    const size_t rowBytes = static_cast<size_t>(w) * 4;
-    auto info = SkImageInfo::Make(w, h, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
-    snapshot_.assign(rowBytes * static_cast<size_t>(h), 0);
-    if (!readCanvasPixels(info, snapshot_.data(), rowBytes, 0, 0)) {
-        snapshot_.clear();
-        snapshotValid_ = false;
-        snapshotImageValid_ = false;
-        return nullptr;
+    if (adopted_) return snapshotImage_ = adopted_;
+    if (!prepareCanvas()) return nullptr;
+    if (surface_.isGpu()) {
+        snapshotImage_ = gfx::Image::of(gpu()->copy(*surface_.texture, {0, 0, surfWidth_, surfHeight_}), surfWidth_, surfHeight_);
+    } else {
+        const render::Bitmap& b = *surface_.bitmap;
+        snapshotImage_ = gfx::Image::copy(b.data(), b.width(), b.height(), b.stride(), true);
     }
-    snapshotW_ = w;
-    snapshotH_ = h;
-    snapshotValid_ = true;
-    auto data = SkData::MakeWithCopy(snapshot_.data(), snapshot_.size());
-    snapshotImage_ = SkImages::RasterFromData(info, data, rowBytes);
-    snapshotImageValid_ = static_cast<bool>(snapshotImage_);
     return snapshotImage_;
 }
 
 const uint8_t* CanvasScene::snapshotPixels(int w, int h) {
     if (isOrphaned()) preferRaster_ = true;
-    if (snapshotValid_ && snapshotW_ == w && snapshotH_ == h && !snapshot_.empty()) {
-        return snapshot_.data();
-    }
-    if (w <= 0 || h <= 0 ||
-        static_cast<uint64_t>(w) * static_cast<uint64_t>(h) > (1ull << 28)) {
-        snapshotValid_ = false;
-        return nullptr;
-    }
+    if (snapshotValid_ && snapshotW_ == w && snapshotH_ == h && !snapshot_.empty()) return snapshot_.data();
+    snapshotValid_ = false;
+    if (!usable(w, h)) return nullptr;
 
     // A canvas nothing has drawn to yet has no surface
     // (flushCommands creates it only for a command); its bitmap is still
     // transparent black of its size, so make the surface to read that from.
     flushCommands();
     std::lock_guard<std::recursive_mutex> sl(sceneMu_);
-    auto lock = lockGpu();
-    if (!surface_ && !adopted_) skCanvas();
-    if (!surface_ && !adopted_) {
-        snapshotValid_ = false;
-        return nullptr;
-    }
-    const size_t rowBytes = static_cast<size_t>(w) * 4;
-    auto info = SkImageInfo::Make(w, h, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
-    snapshot_.assign(rowBytes * static_cast<size_t>(h), 0);
-    if (!readCanvasPixels(info, snapshot_.data(), rowBytes, 0, 0)) {
+    if (!adopted_) prepareCanvas();
+    snapshot_.assign(static_cast<size_t>(w) * static_cast<size_t>(h) * 4, 0);
+    if (!readCanvas({0, 0, w, h}, false, snapshot_.data())) {
         snapshot_.clear();
-        snapshotValid_ = false;
         return nullptr;
     }
     snapshotW_ = w;
@@ -688,51 +485,21 @@ const uint8_t* CanvasScene::snapshotPixels(int w, int h) {
 
 const uint8_t* CanvasScene::snapshotPremulPixels(int w, int h) {
     if (isOrphaned()) preferRaster_ = true;
-    if (w <= 0 || h <= 0 ||
-        static_cast<uint64_t>(w) * static_cast<uint64_t>(h) > (1ull << 28)) {
+    if (!usable(w, h)) {
         snapshotPremulValid_ = false;
         return nullptr;
     }
     flushCommands();
     std::lock_guard<std::recursive_mutex> sl(sceneMu_);
-    auto lock = lockGpu();
-    if (!surface_ && !adopted_) skCanvas();
-    if (!surface_ && !adopted_) {
-        snapshotPremulValid_ = false;
-        return nullptr;
-    }
-    if (!adopted_ && surface_ && !surface_.isGpu()) {
-        SkPixmap pm;
-        if (surface_.surface->peekPixels(&pm) &&
-            pm.colorType() == kRGBA_8888_SkColorType &&
-            pm.alphaType() == kPremul_SkAlphaType &&
-            pm.width() == w && pm.height() == h &&
-            pm.rowBytes() == static_cast<size_t>(w) * 4) {
-            return static_cast<const uint8_t*>(pm.addr());
-        }
-    }
+    if (!adopted_) prepareCanvas();
+    if (!adopted_ && surface_.bitmap && surface_.width() == w && surface_.height() == h) return surface_.bitmap->data();
     if (snapshotPremulValid_ && snapshotPremulW_ == w && snapshotPremulH_ == h && !snapshotPremul_.empty()) {
         return snapshotPremul_.data();
     }
-    auto info = SkImageInfo::Make(w, h, kRGBA_8888_SkColorType, kPremul_SkAlphaType);
-    const size_t rowBytes = static_cast<size_t>(w) * 4;
-    snapshotPremul_.assign(rowBytes * static_cast<size_t>(h), 0);
-    bool ok = false;
-    if (adopted_) {
-        GrDirectContext* ctx = nullptr;
-        if (adopted_->isTextureBacked()) {
-            render::SkiaGpu* g = gpu();
-            if (!g) return nullptr;
-            ctx = g->context();
-        }
-        ok = adopted_->readPixels(ctx, info, snapshotPremul_.data(), rowBytes, 0, 0);
-    } else if (surface_) {
-        unfinished_ = surface_.isGpu();
-        ok = surface_.surface->readPixels(info, snapshotPremul_.data(), rowBytes, 0, 0);
-    }
-    if (!ok) {
+    snapshotPremulValid_ = false;
+    snapshotPremul_.assign(static_cast<size_t>(w) * static_cast<size_t>(h) * 4, 0);
+    if (!readCanvas({0, 0, w, h}, true, snapshotPremul_.data())) {
         snapshotPremul_.clear();
-        snapshotPremulValid_ = false;
         return nullptr;
     }
     snapshotPremulW_ = w;
@@ -747,9 +514,7 @@ void CanvasScene::putImageData(const uint8_t* data, int w, int h, int dx, int dy
 
 void CanvasScene::putImageData(const uint8_t* data, int w, int h, int dx, int dy,
                                int dirtyX, int dirtyY, int dirtyWidth, int dirtyHeight) {
-    static constexpr uint64_t kMaxImageDataPixels = 1ull << 28;
-    if (!data || w <= 0 || h <= 0 ||
-        static_cast<uint64_t>(w) * static_cast<uint64_t>(h) > kMaxImageDataPixels) return;
+    if (!data || !usable(w, h)) return;
 
     // The dirty rectangle is a script's four numbers: clamp it in 64 bits, so
     // an edge near INT_MAX cannot overflow on the way into [0, w] x [0, h].
@@ -766,28 +531,22 @@ void CanvasScene::putImageData(const uint8_t* data, int w, int h, int dx, int dy
     dirtyWidth = static_cast<int>(rw);
     dirtyHeight = static_cast<int>(rh);
 
-    auto img = putImageSource(data, w, h, gpu() != nullptr);
-    if (!img) return;
+    // Only the dirty part, multiplied by alpha as the bitmap is.
+    const size_t row = static_cast<size_t>(dirtyWidth) * 4;
+    auto own = std::make_shared_for_overwrite<uint8_t[]>(row * static_cast<size_t>(dirtyHeight));
+    for (int y = 0; y < dirtyHeight; ++y) {
+        const size_t from = (static_cast<size_t>(dirtyY + y) * static_cast<size_t>(w) + static_cast<size_t>(dirtyX)) * 4;
+        gfx::premultiply(data + from, own.get() + row * static_cast<size_t>(y), static_cast<size_t>(dirtyWidth));
+    }
+    const uint8_t* const rgba = own.get();
 
-    // putImageData ignores transforms and compositing — write directly
     CanvasCmd cmd;
     cmd.type = CanvasCmd::kPutImageData;
-    cmd.paint.setBlendMode(SkBlendMode::kSrc);
-    cmd.img = std::move(img);
-    cmd.p[0] = static_cast<float>(dx);
-    cmd.p[1] = static_cast<float>(dy);
-    if (dirtyX != 0 || dirtyY != 0 || dirtyWidth != w || dirtyHeight != h) {
-        cmd.src = SkRect::MakeXYWH(static_cast<float>(dirtyX), static_cast<float>(dirtyY),
-                                  static_cast<float>(dirtyWidth), static_cast<float>(dirtyHeight));
-        cmd.dst = SkRect::MakeXYWH(static_cast<float>(static_cast<int64_t>(dx) + dirtyX),
-                                  static_cast<float>(static_cast<int64_t>(dy) + dirtyY),
-                                  static_cast<float>(dirtyWidth), static_cast<float>(dirtyHeight));
-    }
+    cmd.img = gfx::Image::wrap(rgba, dirtyWidth, dirtyHeight, true, std::move(own));
+    cmd.p[0] = static_cast<float>(static_cast<int64_t>(dx) + dirtyX);
+    cmd.p[1] = static_cast<float>(static_cast<int64_t>(dy) + dirtyY);
     commands_.push_back(std::move(cmd));
-    dirty_ = true;
-    snapshotValid_ = false;
-    snapshotPremulValid_ = false;
-    snapshotImageValid_ = false;
+    changed();
 }
 
 // ---------------------------------------------------------------------------
@@ -797,20 +556,17 @@ void CanvasScene::putImageData(const uint8_t* data, int w, int h, int dx, int dy
 void CanvasScene::reset() {
     // Nothing recorded before a reset can show through it, so drop it here
     // rather than replay it only to clear it: the kReset below restores the
-    // SkCanvas to its base level, which undoes any save or clip those
+    // canvas to its base level, which undoes any save or clip those
     // commands (or earlier frames) left behind.
     commands_.clear();
     CanvasCmd cmd;
     cmd.type = CanvasCmd::kReset;
     commands_.push_back(std::move(cmd));
-    dirty_ = true;
-    snapshotValid_ = false;
-    snapshotPremulValid_ = false;
-    snapshotImageValid_ = false;
+    changed();
 
     state_ = defaultState();
     stateStack_.clear();
-    pathBuilder_.reset();
+    path_.clear();
     applyFont();
     if (resetHook_) resetHook_();
 }

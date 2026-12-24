@@ -2,6 +2,7 @@
 // drawing them, the menu actions, and the splash's frame pump.
 
 #include "engine/system_panels.h"
+#include "render/surface_renderer.h"
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
 #include "engine/inspector.h"
@@ -20,9 +21,8 @@
 #include "platform/window_system.h"
 #include "render/renderer.h"
 #include "render/recording_renderer.h"
-#include "render/skia_backend.h"
 #include "layout/draw_traversal.h"
-#include "layout/skia_text_metrics.h"
+#include "layout/shaped_text_metrics.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/element_geometry.h"
@@ -34,14 +34,9 @@
 #include "scene/scene_renderer.h"
 #include "util/boot_trace.h"
 #include "engine/layout_pipeline.h"
-#include "render/skia_gpu.h"
 #include "render/vulkan_context.h"
 #include "render/vulkan_frames.h"
 
-#include <include/core/SkCanvas.h>
-#include <include/core/SkImage.h>
-#include <include/core/SkSamplingOptions.h>
-#include <include/core/SkSurface.h>
 
 #include "util/exe_dir.h"
 #include "util/log.h"
@@ -448,7 +443,7 @@ void SystemPanels::stageCanvases() {
     }
 }
 
-void SystemPanels::layout(layout::SkiaTextMetrics& metrics) {
+void SystemPanels::layout(layout::ShapedTextMetrics& metrics) {
     const float vpW = static_cast<float>(engine_.viewportWidth());
     const float vpH = static_cast<float>(engine_.viewportHeight());
     for (auto& doc : docs_) {
@@ -529,24 +524,24 @@ void Engine::onMenuChanged() {
 
 void Engine::Impl::renderSplashImmediate(bool advanceFrame) {
     if (!renderer_ || !window_) return;
-    auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get());
-    if (!skia) return;
+    auto* surfaces = dynamic_cast<render::SurfaceRenderer*>(renderer_.get());
+    if (!surfaces) return;
 
     render::CommandBuffer sysCmds;
     recordSystemPanelLayers(sysCmds, viewportWidth_, viewportHeight_);
 
     if (advanceFrame) beginGpuFrame();
-    skia->beginFrame(viewportWidth_, viewportHeight_);
-    skia->setDeviceScale(deviceScale_.render);
+    surfaces->beginFrame(viewportWidth_, viewportHeight_);
+    surfaces->setDeviceScale(deviceScale_.render);
     std::vector<UILayer> systemLayers;
-    replaySystemPanelLayers(skia, sysCmds,
+    replaySystemPanelLayers(surfaces, sysCmds,
                             raster_.screenshotSystemPool, raster_.screenshotSystemPoolW,
                             raster_.screenshotSystemPoolH,
                             deviceScale_.toDevice(viewportWidth_),
                             deviceScale_.toDevice(viewportHeight_),
                             systemLayers);
-    skia->setDeviceScale(1.0f);
-    skia->endFrame();
+    surfaces->setDeviceScale(1.0f);
+    surfaces->endFrame();
 
     beginFrameComposite();
     compositeLayers(systemLayers);
@@ -582,9 +577,6 @@ void Engine::presentBusySplash(bool advanceFrame) {
     // The page's layout pass may be on its worker, with the text metrics and
     // the recording renderer the panels lay out and record with.
     if (impl_->layoutPipeline_ && !impl_->layoutPipeline_->isIdle()) return;
-    // Not from inside a call into the Skia context (it would be re-entered
-    // mid-operation); nothing waits holding it, so this is a guard.
-    if (impl_->skiaGpu_ && impl_->skiaGpu_->heldByThisThread()) return;
     const double now = util::currentTimeMs();
     if (now - impl_->lastBusySplashMs_ < 15.0) return;
     impl_->lastBusySplashMs_ = now;
@@ -652,10 +644,10 @@ void Engine::Impl::drawSystemPanelDoc(render::Renderer* renderer,
         scene->flushStaged();
         auto img = scene->displayImage();
         if (!img) return;
-        auto* c = renderer->getCanvas();
+        auto* c = renderer->canvas();
         if (!c) return;
-        SkRect dst = SkRect::MakeXYWH(x, y, w, h);
-        c->drawImageRect(img, dst, SkSamplingOptions(SkFilterMode::kLinear));
+        c->drawImage(img, gfx::Rect::xywh(0, 0, float(img->width()), float(img->height())),
+                     gfx::Rect::xywh(x, y, w, h), {gfx::Sampling::Filter::Linear, false});
         scene->clearDirty();
     });
 

@@ -1,31 +1,13 @@
 #include "render/bidi.h"
 
-#include <algorithm>
-#include <cstring>
+#include "render/bidi_levels.h"
 
-// The ONE translation unit in bro that sees an ICU header. Everything ICU
-// declares here is renamed to a `_skia` suffix by the defines the build sets on
-// this file's target — see third_party/skia/skia_modules.cmake.
-#include <unicode/ubidi.h>
-#include <unicode/utypes.h>
+#include <algorithm>
+#include <numeric>
 
 namespace bro::render::bidi {
 
 namespace {
-
-// --- UTF-8/UTF-16 conversion --------------------------------------------
-//
-// ICU's bidi works on UTF-16; every layer above bro::render speaks UTF-8. Both
-// conversions have to carry an index map, because a resolved level lands on a
-// UTF-16 unit and has to be reported against a UTF-8 byte.
-
-struct Utf16Text {
-    std::vector<uint16_t>    units;
-    // utf8Of[i] = byte offset in the source UTF-8 of the character that
-    // produced UTF-16 unit i. Both units of a surrogate pair map to the same
-    // byte offset, which is what makes the level lookup below a plain index.
-    std::vector<std::size_t> utf8Of;
-};
 
 // Decode one UTF-8 sequence. Returns the codepoint and advances `i`. Malformed
 // bytes decode as U+FFFD and consume one byte, so this can never loop forever
@@ -57,28 +39,6 @@ uint32_t nextUtf8(std::string_view s, std::size_t& i) {
     }
     i += need + 1;
     return cp;
-}
-
-Utf16Text toUtf16(std::string_view utf8) {
-    Utf16Text out;
-    out.units.reserve(utf8.size());
-    out.utf8Of.reserve(utf8.size());
-    std::size_t i = 0;
-    while (i < utf8.size()) {
-        const std::size_t byteStart = i;
-        const uint32_t cp = nextUtf8(utf8, i);
-        if (cp >= 0x10000) {
-            const uint32_t v = cp - 0x10000;
-            out.units.push_back(static_cast<uint16_t>(0xD800 + (v >> 10)));
-            out.utf8Of.push_back(byteStart);
-            out.units.push_back(static_cast<uint16_t>(0xDC00 + (v & 0x3FF)));
-            out.utf8Of.push_back(byteStart);
-        } else {
-            out.units.push_back(static_cast<uint16_t>(cp));
-            out.utf8Of.push_back(byteStart);
-        }
-    }
-    return out;
 }
 
 // Characters rule L1 resets to the paragraph level when they trail a line:
@@ -184,9 +144,8 @@ Paragraph resolveParagraph(std::string_view utf8, BaseDirection base, Override o
     out.paragraphLevel = (base == BaseDirection::RTL) ? 1 : 0;
     if (utf8.empty()) return out;
 
-    // Nothing here can resolve to anything but level 0 under an LTR base, and
-    // ICU would agree at the cost of two allocations and a UTF-16 conversion.
-    // Text is overwhelmingly this case, so it is worth naming.
+    // Nothing here can resolve to anything but level 0 under an LTR base, as
+    // almost all text is.
     if (base != BaseDirection::RTL && ov == Override::Normal && isTriviallyLtr(utf8)) {
         out.levels.assign(utf8.size(), 0);
         out.resettableToParagraph.assign(utf8.size(), false);
@@ -201,93 +160,30 @@ Paragraph resolveParagraph(std::string_view utf8, BaseDirection base, Override o
         return out;
     }
 
-    const Utf16Text u16 = toUtf16(utf8);
-    if (u16.units.empty()) return out;
-
-    UErrorCode status = U_ZERO_ERROR;
-    UBiDi* bidi = ubidi_openSized(static_cast<int32_t>(u16.units.size()), 0, &status);
-    if (U_FAILURE(status) || !bidi) {
-        if (bidi) ubidi_close(bidi);
-        out.levels.assign(utf8.size(), out.paragraphLevel);
-        out.resettableToParagraph.assign(utf8.size(), false);
-        return out;
+    // Levels are resolved on characters and told by the byte.
+    std::vector<uint32_t> text;
+    std::vector<std::size_t> starts;
+    text.reserve(utf8.size()), starts.reserve(utf8.size() + 1);
+    for (std::size_t i = 0; i < utf8.size();) {
+        starts.push_back(i);
+        text.push_back(nextUtf8(utf8, i));
     }
+    starts.push_back(utf8.size());
 
-    UBiDiLevel paraLevel;
-    switch (base) {
-        case BaseDirection::RTL:  paraLevel = 1; break;
-        case BaseDirection::Auto: paraLevel = UBIDI_DEFAULT_LTR; break;
-        default:                  paraLevel = 0; break;
-    }
+    std::vector<Level> levels;
+    const int asked = base == BaseDirection::Auto ? kAutoLevel : base == BaseDirection::RTL ? 1 : 0;
+    out.paragraphLevel = static_cast<Level>(resolveLevels(text, asked, levels));
+    // Rule X6 for every character: none has a level but the paragraph's.
+    if (ov == Override::Override) levels.assign(text.size(), out.paragraphLevel);
 
-    // `unicode-bidi: bidi-override` is rule X6: force every character to the
-    // base level whatever its own class says. ICU expresses that as a
-    // per-character embedding-levels array with the UBIDI_LEVEL_OVERRIDE bit
-    // set — which is exactly X6 and not an approximation of it.
-    std::vector<UBiDiLevel> embedding;
-    if (ov == Override::Override) {
-        // An overriding paragraph must know its own level up front; Auto's
-        // answer comes from P2/P3, so run that first on the unoverridden text.
-        UBiDiLevel effective = paraLevel;
-        if (paraLevel == UBIDI_DEFAULT_LTR) {
-            UErrorCode probeStatus = U_ZERO_ERROR;
-            ubidi_setPara(bidi, reinterpret_cast<const UChar*>(u16.units.data()),
-                          static_cast<int32_t>(u16.units.size()),
-                          UBIDI_DEFAULT_LTR, nullptr, &probeStatus);
-            effective = U_SUCCESS(probeStatus) ? ubidi_getParaLevel(bidi) : 0;
-        }
-        embedding.assign(u16.units.size(),
-                         static_cast<UBiDiLevel>(effective | UBIDI_LEVEL_OVERRIDE));
-        paraLevel = effective;
-    }
-
-    ubidi_setPara(bidi, reinterpret_cast<const UChar*>(u16.units.data()),
-                  static_cast<int32_t>(u16.units.size()), paraLevel,
-                  embedding.empty() ? nullptr : embedding.data(), &status);
-    if (U_FAILURE(status)) {
-        ubidi_close(bidi);
-        out.levels.assign(utf8.size(), out.paragraphLevel);
-        out.resettableToParagraph.assign(utf8.size(), false);
-        return out;
-    }
-
-    out.paragraphLevel = static_cast<Level>(ubidi_getParaLevel(bidi));
-
-    const UBiDiLevel* levels16 = ubidi_getLevels(bidi, &status);
-    if (U_FAILURE(status) || !levels16) {
-        ubidi_close(bidi);
-        out.levels.assign(utf8.size(), out.paragraphLevel);
-        out.resettableToParagraph.assign(utf8.size(), false);
-        return out;
-    }
-
-    // Project UTF-16 levels back onto UTF-8 bytes. Each UTF-16 unit names the
-    // byte its character starts at; filling forward from there gives every byte
-    // of a multi-byte character its character's level.
-    out.levels.assign(utf8.size(), out.paragraphLevel);
+    out.levels.assign(utf8.size(), 0);
     out.resettableToParagraph.assign(utf8.size(), false);
-    for (std::size_t k = 0; k < u16.units.size(); ++k) {
-        const std::size_t byteStart = u16.utf8Of[k];
-        std::size_t byteEnd = utf8.size();
-        for (std::size_t j = k + 1; j < u16.units.size(); ++j) {
-            if (u16.utf8Of[j] != byteStart) { byteEnd = u16.utf8Of[j]; break; }
-        }
-        for (std::size_t b = byteStart; b < byteEnd; ++b) {
-            out.levels[b] = static_cast<Level>(levels16[k]);
+    for (std::size_t c = 0; c < text.size(); ++c) {
+        for (std::size_t b = starts[c]; b < starts[c + 1]; ++b) {
+            out.levels[b] = levels[c];
+            out.resettableToParagraph[b] = isL1Resettable(text[c]);
         }
     }
-
-    std::size_t i = 0;
-    while (i < utf8.size()) {
-        const std::size_t s = i;
-        const uint32_t cp = nextUtf8(utf8, i);
-        if (isL1Resettable(cp)) {
-            for (std::size_t k = s; k < i; ++k) out.resettableToParagraph[k] = true;
-        }
-    }
-
-    ubidi_close(bidi);
-
     out.uniform = true;
     for (Level l : out.levels) {
         if (l != out.levels[0]) { out.uniform = false; break; }
@@ -297,9 +193,20 @@ Paragraph resolveParagraph(std::string_view utf8, BaseDirection base, Override o
 
 std::vector<int32_t> reorderVisual(const std::vector<Level>& runLevels) {
     std::vector<int32_t> out(runLevels.size());
+    std::iota(out.begin(), out.end(), 0);
     if (runLevels.empty()) return out;
-    ubidi_reorderVisual(runLevels.data(), static_cast<int32_t>(runLevels.size()),
-                        out.data());
+    const auto [least, most] = std::minmax_element(runLevels.begin(), runLevels.end());
+    // From the highest level to the lowest odd one, every stretch at that
+    // level or above turned round.
+    for (int l = *most; l >= (*least | 1); --l) {
+        for (std::size_t i = 0; i < out.size();) {
+            if (runLevels[i] < l) { ++i; continue; }
+            std::size_t e = i;
+            while (e < out.size() && runLevels[e] >= l) ++e;
+            std::reverse(out.begin() + i, out.begin() + e);
+            i = e;
+        }
+    }
     return out;
 }
 

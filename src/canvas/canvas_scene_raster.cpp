@@ -1,22 +1,32 @@
-// CanvasScene's raster side: command replay onto the SkSurface (GPU or CPU),
-// and the per-frame rasterize the compositor calls. The recording API that fills the
+// CanvasScene's raster side: command replay onto the surface (GPU or CPU), and
+// the per-frame rasterize the compositor calls. The recording API that fills the
 // command buffer lives in canvas_scene.cpp and canvas_scene_state.cpp.
 
 #include "canvas/canvas_scene.h"
 #include "util/log.h"
 #include "util/time.h"
 
-#include <include/core/SkData.h>
-#include <include/core/SkImage.h>
-#include <include/core/SkImageInfo.h>
-#include <include/core/SkM44.h>
-#include <include/core/SkPixmap.h>
-
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <iterator>
 
 namespace bro::canvas {
+
+namespace {
+
+constexpr gfx::Sampling kNearest{gfx::Sampling::Filter::Nearest, false};
+
+gfx::Matrix matrixOf(const float (&p)[6]) { return {p[0], p[1], p[2], p[3], p[4], p[5]}; }
+
+gfx::Paint replacing() {
+    gfx::Paint p;
+    p.blend = gfx::Blend::Src;
+    p.smooth = false;
+    return p;
+}
+
+}  // namespace
 
 void CanvasScene::stageCommandsForRaster() {
     std::lock_guard<std::recursive_mutex> sl(sceneMu_);
@@ -32,238 +42,200 @@ void CanvasScene::stageCommandsForRaster() {
     }
 }
 
-// Streaming-buffer canvas fast path. When a frame's command buffer consists
-// only of putImageData calls, the SkCanvas replay (paint setup, transform
-// save/restore, draw-image submission) is pure overhead: each put replaces
-// its rectangle's pixels, so they go straight to the surface as bulk pixel
-// copies via SkSurface::writePixels, in order, with no draw pipeline
-// activity. A put a later one covers whole is skipped, so the dominant
-// pattern (one buffer put over the same rectangle each frame: noise fields,
-// audio waveforms, spectrograms, voxel mini-maps) is one copy. Puts into
-// different rectangles (strips side by side) are each written: taking only
-// the last lost the others.
-//
-// Conservative check: every command must be kPutImageData with readable
-// pixels and on the surface. If any other op is present (paths, text,
-// transforms, clears, etc.) we fall back to the regular replay; partial-region
-// writes are handled correctly by writePixels' offset args.
-//
-// Returns true if the fast path consumed the commands; the caller should
-// then clear the buffer and return without running the normal replay.
-static bool tryStreamingPutImageDataFastPath(SkSurface* surface,
-                                             std::vector<CanvasCmd>& cmds)
-{
-    if (!surface || cmds.empty()) return false;
-    const int sw = surface->width();
-    const int sh = surface->height();
-    std::vector<SkPixmap> pms(cmds.size());
-    std::vector<SkIRect> rects(cmds.size());
-    for (size_t i = 0; i < cmds.size(); ++i) {
-        const CanvasCmd& cmd = cmds[i];
-        if (cmd.type != CanvasCmd::kPutImageData || !cmd.src.isEmpty() || !cmd.img) return false;
-        if (!cmd.img->peekPixels(&pms[i])) return false;
-        if (!std::isfinite(cmd.p[0]) || !std::isfinite(cmd.p[1]) ||
-            cmd.p[0] < -1e7f || cmd.p[0] > 1e7f || cmd.p[1] < -1e7f || cmd.p[1] > 1e7f)
-            return false;
-        const int dx = static_cast<int>(cmd.p[0]);
-        const int dy = static_cast<int>(cmd.p[1]);
-        // writePixels will clip silently to the surface, but reject obviously
-        // bad offsets so we do not mask an engine bug with an empty write.
-        if (static_cast<int64_t>(dx) + pms[i].width() <= 0 ||
-            static_cast<int64_t>(dy) + pms[i].height() <= 0 ||
-            dx >= sw || dy >= sh)
-            return false;
-        rects[i] = SkIRect::MakeXYWH(dx, dy, pms[i].width(), pms[i].height());
-    }
-    for (size_t i = 0; i < cmds.size(); ++i) {
-        bool covered = false;
-        for (size_t j = i + 1; j < cmds.size() && !covered; ++j) covered = rects[j].contains(rects[i]);
-        if (!covered) surface->writePixels(pms[i], rects[i].x(), rects[i].y());
-    }
-    return true;
+// ---------------------------------------------------------------------------
+// Onto the surface
+// ---------------------------------------------------------------------------
+
+// What was drawn since the last time, onto the surface. canvas_ goes on with the
+// transform, clip and saves it has.
+void CanvasScene::drawList() {
+    if (list_.empty()) return;
+    if (surface_.isGpu()) gpu()->draw(list_, surface_.texture);
+    else if (surface_) gfx::draw(list_, surface_.bitmap->pixels());
+    list_.clear();
+    canvas_->listCleared();
 }
 
-void CanvasScene::replayOne(SkCanvas* c, CanvasCmd& cmd) {
+// putImageData's pixels replace the surface's: copied, not drawn, so they are
+// the very bytes. A run of them goes in one submission, without those a later
+// one covers whole: a buffer put over the same rectangle several times a frame
+// is one copy.
+void CanvasScene::writePuts() {
+    if (puts_.empty()) return;
+    constexpr size_t kMost = 64;   // compared each with each
+    if (puts_.size() <= kMost) {
+        for (size_t k = 0; k < puts_.size(); ++k)
+            for (size_t j = k + 1; j < puts_.size(); ++j)
+                if (puts_[j].to.contains(puts_[k].to)) { puts_[k].to = {}; break; }
+        std::erase_if(puts_, [](const gfx::Gpu::Write& w) { return w.to.empty(); });
+    }
+    if (surface_.isGpu()) {
+        gpu()->write(surface_.texture, puts_);
+    } else if (surface_) {
+        const gfx::Pixels to = surface_.bitmap->pixels();
+        for (const gfx::Gpu::Write& w : puts_)
+            for (int y = 0; y < w.to.height(); ++y)
+                std::memcpy(to.pixel(w.to.left, w.to.top + y), w.rgba + size_t(y) * w.stride, size_t(w.to.width()) * 4);
+    }
+    puts_.clear();
+}
+
+void CanvasScene::put(const CanvasCmd& cmd) {
+    const gfx::ImageRef& img = cmd.img;
+    if (!img || !img->pixels() || !std::isfinite(cmd.p[0]) || !std::isfinite(cmd.p[1])) return;
+    const int64_t dx = std::llround(cmd.p[0]), dy = std::llround(cmd.p[1]);
+    constexpr int64_t kFar = 1 << 29;
+    if (std::abs(dx) > kFar || std::abs(dy) > kFar) return;
+    const gfx::IRect to = gfx::IRect::xywh(int(dx), int(dy), img->width(), img->height()).intersect({0, 0, surface_.width(), surface_.height()});
+    if (to.empty()) return;
+    drawList();
+    const size_t stride = size_t(img->width()) * 4;
+    puts_.push_back({img->pixels() + size_t(to.top - int(dy)) * stride + size_t(to.left - int(dx)) * 4, stride, to});
+}
+
+// A picture that is only on the GPU (a snapshot of another canvas), for a
+// surface in memory.
+gfx::ImageRef CanvasScene::drawable(const gfx::ImageRef& img) const {
+    if (!img || surface_.isGpu() || img->pixels() || !img->texture()) return img;
+    const int w = img->width(), h = img->height();
+    std::vector<uint8_t> rgba(size_t(w) * size_t(h) * 4);
+    if (!gpu() || !gpu()->read(*img->texture(), {0, 0, w, h}, rgba.data(), size_t(w) * 4)) return nullptr;
+    return gfx::Image::copy(rgba.data(), w, h, size_t(w) * 4, true);
+}
+
+void CanvasScene::replayOne(CanvasCmd& cmd) {
+    gfx::Canvas& c = *canvas_;
+    if (!surface_.isGpu() && cmd.paint.shader && cmd.paint.shader->image) {
+        const gfx::ImageRef img = drawable(cmd.paint.shader->image);
+        if (img != cmd.paint.shader->image) {
+            auto own = std::make_shared<gfx::Shader>(*cmd.paint.shader);
+            own->image = img;
+            cmd.paint.shader = std::move(own);
+        }
+    }
     switch (cmd.type) {
     case CanvasCmd::kFillRect:
     case CanvasCmd::kStrokeRect:
-        c->drawRect(SkRect::MakeXYWH(cmd.p[0], cmd.p[1], cmd.p[2], cmd.p[3]), cmd.paint);
+        c.drawRect(gfx::Rect::xywh(cmd.p[0], cmd.p[1], cmd.p[2], cmd.p[3]).sorted(), cmd.paint);
         break;
     case CanvasCmd::kClearRect: {
-        SkPaint clr;
-        clr.setBlendMode(SkBlendMode::kClear);
-        c->drawRect(SkRect::MakeXYWH(cmd.p[0], cmd.p[1], cmd.p[2], cmd.p[3]), clr);
+        gfx::Paint clear;
+        clear.blend = gfx::Blend::Clear;
+        clear.smooth = false;
+        c.drawRect(gfx::Rect::xywh(cmd.p[0], cmd.p[1], cmd.p[2], cmd.p[3]).sorted(), clear);
         break;
     }
     case CanvasCmd::kStrokePath:
     case CanvasCmd::kFillPath:
-        c->drawPath(cmd.path, cmd.paint);
+        c.drawPath(cmd.path, cmd.paint);
         break;
     case CanvasCmd::kClipPath:
-        c->clipPath(cmd.path, true);
+        c.clipPath(cmd.path);
         break;
     case CanvasCmd::kFillText:
     case CanvasCmd::kStrokeText: {
-        bool scaled = cmd.p[2] > 0.0f && cmd.p[2] < 1.0f;
+        const bool scaled = cmd.p[2] > 0.0f && cmd.p[2] < 1.0f;
         if (scaled) {
-            c->save();
-            c->translate(cmd.p[3], 0.0f);
-            c->scale(cmd.p[2], 1.0f);
+            c.save();
+            c.translate(cmd.p[3], 0.0f);
+            c.scale(cmd.p[2], 1.0f);
         }
         // Shaped at record time; this thread only replays glyphs.
-        if (cmd.blob) c->drawTextBlob(cmd.blob, cmd.p[0], cmd.p[1], cmd.paint);
-        else c->drawSimpleText(cmd.text.data(), cmd.text.size(), SkTextEncoding::kUTF8,
-                               cmd.p[0], cmd.p[1], cmd.font, cmd.paint);
-        if (scaled) {
-            c->restore();
-        }
+        render::drawTextBlob(c, *cmd.blob, cmd.p[0], cmd.p[1], cmd.paint);
+        if (scaled) c.restore();
         break;
     }
     case CanvasCmd::kDrawImage:
-        c->drawImageRect(cmd.img, cmd.src, cmd.dst, cmd.samp, &cmd.paint,
-                         SkCanvas::kStrict_SrcRectConstraint);
+        c.drawImage(drawable(cmd.img), cmd.src, cmd.dst, cmd.samp, cmd.paint, /*within=*/true);
         break;
-    case CanvasCmd::kPutImageData: {
-        // Canvas 2D spec: putImageData bypasses transforms, clipping regions,
-        // globalAlpha, globalCompositeOperation, shadows, and filters.
-        // SkCanvas::writePixels writes directly to the backing device, ignoring
-        // both the active clip and matrix, without disturbing the save stack.
-        SkPixmap pm;
-        if (cmd.img && cmd.img->peekPixels(&pm)) {
-            if (!cmd.src.isEmpty()) {
-                SkPixmap sub;
-                const SkIRect srcR = cmd.src.round();
-                if (std::isfinite(cmd.dst.x()) && std::isfinite(cmd.dst.y()) &&
-                    pm.extractSubset(&sub, srcR)) {
-                    c->writePixels(sub.info(), sub.addr(), sub.rowBytes(),
-                                   static_cast<int>(std::lround(cmd.dst.x())),
-                                   static_cast<int>(std::lround(cmd.dst.y())));
-                }
-            } else if (std::isfinite(cmd.p[0]) && std::isfinite(cmd.p[1])) {
-                c->writePixels(pm.info(), pm.addr(), pm.rowBytes(),
-                               static_cast<int>(std::lround(cmd.p[0])),
-                               static_cast<int>(std::lround(cmd.p[1])));
-            }
-            break;
-        }
-        [[fallthrough]];
-    }
+    case CanvasCmd::kPutImageData:
+        // Past the transform, the clip, globalAlpha, the composite operation,
+        // shadows and filters, as the spec has it.
+        put(cmd);
+        break;
     case CanvasCmd::kAdoptImage:
-        c->save();
-        c->resetMatrix();
-        if (!cmd.src.isEmpty()) {
-            c->drawImageRect(cmd.img, cmd.src, cmd.dst, cmd.samp, &cmd.paint,
-                             SkCanvas::kStrict_SrcRectConstraint);
-        } else {
-            c->drawImage(cmd.img, cmd.p[0], cmd.p[1], cmd.samp, &cmd.paint);
-        }
-        c->restore();
+        c.save();
+        c.setMatrix({});
+        c.drawImage(drawable(cmd.img), 0, 0, replacing());
+        c.restore();
         break;
-    case CanvasCmd::kSave:    c->save(); break;
+    case CanvasCmd::kSave:    c.save(); break;
     case CanvasCmd::kRestore:
-        // Never below the drawing state's own level (see ensureSurface). A
+        // Never below the drawing state's own level (see startCanvas). A
         // surface recreated by a layout resize starts without the saves that
         // were open on the old one, so a later restore can find none.
-        if (c->getSaveCount() > 2) c->restore();
+        if (c.saveCount() > 2) c.restore();
         break;
-    case CanvasCmd::kTranslate: c->translate(cmd.p[0], cmd.p[1]); break;
-    case CanvasCmd::kRotate:    c->rotate(cmd.p[0]); break;
-    case CanvasCmd::kScale:     c->scale(cmd.p[0], cmd.p[1]); break;
-    case CanvasCmd::kSetTransform: {
-        c->resetMatrix();
-        SkMatrix m;
-        m.setAll(cmd.p[0], cmd.p[2], cmd.p[4], cmd.p[1], cmd.p[3], cmd.p[5], 0, 0, 1);
-        c->concat(m);
-        break;
-    }
-    case CanvasCmd::kResetTransform:
-        c->resetMatrix();
-        break;
-    case CanvasCmd::kConcatTransform: {
-        SkMatrix m;
-        m.setAll(cmd.p[0], cmd.p[2], cmd.p[4], cmd.p[1], cmd.p[3], cmd.p[5], 0, 0, 1);
-        c->concat(m);
-        break;
-    }
+    case CanvasCmd::kTranslate: c.translate(cmd.p[0], cmd.p[1]); break;
+    case CanvasCmd::kRotate:    c.concat(gfx::Matrix::rotate(cmd.p[0])); break;
+    case CanvasCmd::kScale:     c.scale(cmd.p[0], cmd.p[1]); break;
+    case CanvasCmd::kSetTransform:    c.setMatrix(matrixOf(cmd.p)); break;
+    case CanvasCmd::kResetTransform:  c.setMatrix({}); break;
+    case CanvasCmd::kConcatTransform: c.concat(matrixOf(cmd.p)); break;
     case CanvasCmd::kReset:
         // The recorded save()s and clip()s die with the state stack, and the
-        // transform goes back to the identity: restoring to the SkCanvas's
-        // base level drops every one of them, including a clip made outside
-        // any save(), which lives on the level ensureSurface opened above the
-        // base — reopened here for the next one.
-        c->restoreToCount(1);
-        c->save();
-        c->clear(SK_ColorTRANSPARENT);
+        // transform goes back to the identity: restoring to the canvas's base
+        // drops every one of them, including a clip made outside any save(),
+        // which lives on the level startCanvas opened above the base, reopened
+        // here for the next one.
+        c.restoreToCount(1);
+        c.save();
+        c.clear();
         break;
     }
 }
 
-void CanvasScene::replayThroughFilter(SkCanvas* c, CanvasCmd& cmd, const SkM44& ctm,
-                                      const sk_sp<SkImageFilter>& filter) {
+void CanvasScene::replayThroughFilter(CanvasCmd& cmd, const gfx::FilterRef& filter) {
     // The layer is opened under the identity matrix so the filter's lengths
     // (a blur radius, a shadow or drop-shadow offset) are canvas pixels and not
     // scaled by the current transform; the draw itself then runs under the
-    // transform it was recorded with. The layer paint carries globalAlpha and
-    // the composite op, which the spec applies after the filter.
-    c->save();
-    c->resetMatrix();
-    SkPaint layer;
-    layer.setImageFilter(filter);
-    layer.setAlphaf(cmd.layerAlpha);
-    layer.setBlendMode(cmd.layerBlend);
-    c->saveLayer(nullptr, &layer);
-    c->setMatrix(ctm);
-    replayOne(c, cmd);
-    c->restore();
-    c->restore();
+    // transform it was recorded with. The layer carries globalAlpha and the
+    // composite op, which the spec applies after the filter.
+    gfx::Canvas& c = *canvas_;
+    const gfx::Matrix drawn = c.matrix();
+    c.save();
+    c.setMatrix({});
+    gfx::Layer layer;
+    layer.alpha = cmd.layerAlpha;
+    layer.blend = cmd.layerBlend;
+    layer.filter = filter;
+    c.saveLayer(layer);
+    c.setMatrix(drawn);
+    replayOne(cmd);
+    c.restore();
+    c.restore();
 }
 
-void CanvasScene::replayCommands(SkCanvas* c, std::vector<CanvasCmd>& cmds) {
-    for (auto& cmd : cmds) {
-        if (!cmd.filter && !cmd.shadow) {
-            replayOne(c, cmd);
-            continue;
-        }
-        const SkM44 ctm = c->getLocalToDevice();
-        // The spec's drawing model: the shadow (of the filtered image, when
-        // there is a filter) is composited first, with globalAlpha and the
-        // composite op of its own, and then the shape is, with the same two.
-        if (cmd.shadow) replayThroughFilter(c, cmd, ctm, cmd.shadow);
-        if (cmd.filter) {
-            replayThroughFilter(c, cmd, ctm, cmd.filter);
-        } else {
-            // Shadow but no filter: the shape needs no layer, so globalAlpha
-            // and the composite op go back onto its own paint — exactly the
-            // paint an unshadowed draw would have carried.
-            const SkPaint recorded = cmd.paint;
-            cmd.paint.setAlphaf(recorded.getAlphaf() * cmd.layerAlpha);
-            cmd.paint.setBlendMode(cmd.layerBlend);
-            replayOne(c, cmd);
-            cmd.paint = recorded;
-        }
-    }
-}
-
-void CanvasScene::readyUploads(std::vector<CanvasCmd>& cmds) {
-    // A draw recorded before its texture was submitted (a bitmap drawn in the
-    // frame it arrived, a replay that may not defer) waits for the rest of
-    // the staging write and the copy, or runs an upload nothing has started
-    // yet — never for the graphics ticket (render/gpu_image_upload.h). A
-    // failed upload leaves the raster image.
-    for (CanvasCmd& cmd : cmds)
-        if (cmd.upload && !cmd.upload->ensureSubmitted()) cmd.upload.reset();
-}
-
-void CanvasScene::adoptUploads(std::vector<CanvasCmd>& cmds) {
-    render::SkiaGpu* g = gpu();
+void CanvasScene::replayCommands(std::vector<CanvasCmd>& cmds) {
     for (CanvasCmd& cmd : cmds) {
-        if (!cmd.upload) continue;
-        if (g) {
-            if (sk_sp<SkImage> tex = cmd.upload->image(*g)) cmd.img = std::move(tex);
+        if (!cmd.filter && !cmd.shadow) {
+            replayOne(cmd);
+        } else {
+            // The spec's drawing model: the shadow (of the filtered image, when
+            // there is a filter) is composited first, with globalAlpha and the
+            // composite op of its own, and then the shape is, with the same two.
+            if (cmd.shadow) replayThroughFilter(cmd, cmd.shadow);
+            if (cmd.filter) {
+                replayThroughFilter(cmd, cmd.filter);
+            } else {
+                // Shadow but no filter: the shape needs no layer, so globalAlpha
+                // and the composite op go back onto its own paint, exactly the
+                // paint an unshadowed draw would have carried.
+                cmd.paint.color.a *= cmd.layerAlpha;
+                cmd.paint.blend = cmd.layerBlend;
+                replayOne(cmd);
+            }
         }
-        cmd.upload.reset();
+        // Pixels put before this was drawn go first.
+        if (!list_.empty()) writePuts();
     }
+    writePuts();
+    drawList();
 }
+
+// ---------------------------------------------------------------------------
+// Adopted images
+// ---------------------------------------------------------------------------
 
 // An ImageBitmap shown through a bitmaprenderer (putImage after a reset) is
 // adopted as it is rather than drawn: the canvas's own surface would be the
@@ -278,42 +250,28 @@ bool CanvasScene::adoptsImage(const std::vector<CanvasCmd>& cmds) {
 
 bool CanvasScene::adoptImage(std::vector<CanvasCmd>& cmds) {
     if (!adoptsImage(cmds)) return false;
-    CanvasCmd& last = cmds.back();
-    if (render::SkiaGpu* g = gpu(); g && last.upload) {
-        if (sk_sp<SkImage> tex = last.upload->image(*g)) last.img = std::move(tex);
-    }
-    adopted_ = std::move(last.img);
+    adopted_ = std::move(cmds.back().img);
+    adoptedUpload_ = std::move(cmds.back().upload);
     cmds.clear();
-    surface_.reset();
-    surfWidth_ = surfHeight_ = 0;
-    unfinished_ = false;
-    dirty_ = true;
-    snapshotValid_ = false;
-    snapshotPremulValid_ = false;
-    snapshotImageValid_ = false;
+    dropSurface();
+    changed();
     return adopted_ != nullptr;
 }
 
 void CanvasScene::releaseAdopted(const std::vector<CanvasCmd>& cmds, bool forceRaster, bool checkOrphaned) {
     if (!adopted_) return;
-    sk_sp<SkImage> was = std::move(adopted_);
+    const gfx::ImageRef was = std::exchange(adopted_, nullptr);
+    adoptedUpload_.reset();
     // surface_ was the image drawn at the size it showed at (showAdopted).
-    surface_.reset();
-    surfWidth_ = surfHeight_ = 0;
-    SkCanvas* c = skCanvas(forceRaster, checkOrphaned);
-    if (c && (cmds.empty() || cmds.front().type != CanvasCmd::kReset)) {
-        c->save();
-        c->resetMatrix();
-        SkPaint paint;
-        paint.setBlendMode(SkBlendMode::kSrc);
-        c->drawImage(was, 0, 0, SkSamplingOptions(), &paint);
-        c->restore();
+    dropSurface();
+    if (prepareCanvas(forceRaster, checkOrphaned) && (cmds.empty() || cmds.front().type != CanvasCmd::kReset)) {
+        canvas_->drawImage(drawable(was), 0, 0, replacing());
+        drawList();
     }
 }
 
 void CanvasScene::showAdopted(float cssW, float cssH, bool fresh) {
-    render::SkiaGpu* g = gpu();
-    if (!adopted_ || !g) return;  // a CPU canvas composites the raster image itself
+    if (!adopted_ || !gpu()) return;  // a CPU canvas composites the image itself
     const float scale = renderer_ ? renderer_->deviceScale() : 1.0f;
     auto fit = [scale](float css, int full) {
         if (css <= 0.0f) return full;
@@ -323,20 +281,33 @@ void CanvasScene::showAdopted(float cssW, float cssH, bool fresh) {
     const int h = fit(cssH, adopted_->height());
     std::lock_guard<std::recursive_mutex> sl(sceneMu_);
     if (!fresh && surface_ && surfWidth_ == w && surfHeight_ == h) return;
-    auto lock = g->lock();
     if (!surface_ || surfWidth_ != w || surfHeight_ != h) {
-        surface_ = g->makeSurface(w, h);
+        surface_ = render::LayerSurface::make(gpu(), w, h);
         surfWidth_ = w;
         surfHeight_ = h;
         if (!fresh) ++contentGeneration_;
     }
     if (!surface_) return;
-    SkCanvas* c = surface_.surface->getCanvas();
-    SkPaint paint;
-    paint.setBlendMode(SkBlendMode::kSrc);
-    c->drawImageRect(adopted_, SkRect::MakeIWH(w, h), SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kLinear),
-                     &paint);
-    g->finish(surface_.surface.get());
+    gfx::DisplayList list;
+    gfx::Canvas c(list, w, h);
+    c.drawImage(adopted_, {0, 0, float(adopted_->width()), float(adopted_->height())}, {0, 0, float(w), float(h)},
+                {gfx::Sampling::Filter::Linear, true}, replacing());
+    gpu()->draw(list, surface_.texture);
+}
+
+// ---------------------------------------------------------------------------
+// Command buffer replay
+// ---------------------------------------------------------------------------
+
+void CanvasScene::replay(std::vector<CanvasCmd>& cmds, bool forceRaster, bool checkOrphaned) {
+    std::lock_guard<std::recursive_mutex> sl(sceneMu_);
+    if (adoptImage(cmds)) return;
+    releaseAdopted(cmds, forceRaster, checkOrphaned);
+    if (prepareCanvas(forceRaster, checkOrphaned)) {
+        replayCommands(cmds);
+        changed();
+    }
+    cmds.clear();
 }
 
 void CanvasScene::flushStagedCommands() {
@@ -346,65 +317,11 @@ void CanvasScene::flushStagedCommands() {
         if (stagedCommands_.empty()) return;
         std::swap(cmds, stagedCommands_);
     }
-
-    readyUploads(cmds);
-    std::lock_guard<std::recursive_mutex> sl(sceneMu_);
-    auto lock = lockGpu();
-    const bool rasterOnly = stagedRasterOnly_.load(std::memory_order_acquire);
-    if (adoptImage(cmds)) return;
-    releaseAdopted(cmds, rasterOnly, false);
-    adoptUploads(cmds);
-    unfinished_ = surface_.isGpu();
-    if (tryStreamingPutImageDataFastPath(surface_.surface.get(), cmds)) {
-        dirty_ = true;
-        snapshotValid_ = false;
-        snapshotPremulValid_ = false;
-        snapshotImageValid_ = false;
-        return;
-    }
-
-    auto* c = skCanvas(rasterOnly, false);
-    if (!c) return;
-
-    replayCommands(c, cmds);
-    dirty_ = true;
-    snapshotValid_ = false;
-    snapshotPremulValid_ = false;
-    snapshotImageValid_ = false;
+    replay(cmds, stagedRasterOnly_.load(std::memory_order_acquire), false);
 }
 
-// ---------------------------------------------------------------------------
-// Command buffer replay
-// ---------------------------------------------------------------------------
-
 void CanvasScene::flushCommands() {
-    if (commands_.empty()) return;
-
-    readyUploads(commands_);
-    std::lock_guard<std::recursive_mutex> sl(sceneMu_);
-    auto lock = lockGpu();
-    if (adoptImage(commands_)) return;
-    releaseAdopted(commands_);
-    adoptUploads(commands_);
-    unfinished_ = surface_.isGpu();
-    if (tryStreamingPutImageDataFastPath(surface_.surface.get(), commands_)) {
-        commands_.clear();
-        dirty_ = true;
-        snapshotValid_ = false;
-        snapshotPremulValid_ = false;
-        snapshotImageValid_ = false;
-        return;
-    }
-
-    auto* c = skCanvas();
-    if (!c) { commands_.clear(); return; }
-
-    replayCommands(c, commands_);
-    commands_.clear();
-    dirty_ = true;
-    snapshotValid_ = false;
-    snapshotPremulValid_ = false;
-    snapshotImageValid_ = false;
+    if (!commands_.empty()) replay(commands_, false, true);
 }
 
 // ---------------------------------------------------------------------------
@@ -437,13 +354,11 @@ void CanvasScene::rasterize(bool mayDefer) {
     int canvasH = queryLayoutHeight();
     if (canvasW <= 0 || canvasH <= 0) return;
 
-    // A texture still being staged: show this canvas as it was for now
+    // A texture still being uploaded: show this canvas as it was for now
     // rather than wait in the frame (see the header).
     if (mayDefer) {
-        const bool pending = std::any_of(commands_.begin(), commands_.end(), [](const CanvasCmd& cmd) {
-            return cmd.upload && cmd.upload->state() != render::GpuImageUpload::State::Submitted &&
-                   cmd.upload->state() != render::GpuImageUpload::State::Failed;
-        });
+        const bool pending = std::any_of(commands_.begin(), commands_.end(),
+                                         [](const CanvasCmd& cmd) { return cmd.upload && !cmd.upload->settled(); });
         if (pending) {
             const double now = util::currentTimeMs();
             if (uploadDeferSinceMs_ == 0) uploadDeferSinceMs_ = now;
@@ -462,24 +377,22 @@ void CanvasScene::rasterize(bool mayDefer) {
         dirty_ = false;
         return;
     }
-    // A canvas drawn while detached kept a raster surface; once attached to
-    // the DOM for compositing, upgrade it to a GPU surface in-place.
+    // A canvas drawn while detached kept its surface in memory; once attached
+    // to the DOM for compositing, it goes on from there on the GPU.
     if (!orphaned && surface_ && !surface_.isGpu() && gpu() &&
         !(gpuRefused_ && surfWidth_ == canvasW && surfHeight_ == canvasH)) {
         std::lock_guard<std::recursive_mutex> sl(sceneMu_);
-        auto lock = lockGpu();
-        sk_sp<SkImage> prev = surface_.surface->makeImageSnapshot();
         preferRaster_ = false;
-        surface_.reset();
-        surfWidth_ = surfHeight_ = 0;
-        ensureSurface(canvasW, canvasH);
-        if (surface_ && prev) {
-            SkCanvas* c = surface_.surface->getCanvas();
-            SkPaint paint;
-            paint.setBlendMode(SkBlendMode::kSrc);
-            c->drawImage(prev, 0, 0, SkSamplingOptions(), &paint);
-            unfinished_ = true;
-            dirty_ = true;
+        if (surfWidth_ == canvasW && surfHeight_ == canvasH) {
+            render::LayerSurface there = render::LayerSurface::make(gpu(), canvasW, canvasH);
+            if (there) {
+                const gfx::Gpu::Write all{surface_.bitmap->data(), surface_.bitmap->stride(), {0, 0, canvasW, canvasH}};
+                gpu()->write(there.texture, {&all, 1});
+                surface_ = std::move(there);
+                dirty_ = true;
+            } else {
+                gpuRefused_ = true;
+            }
         }
     }
     ensureSurface(canvasW, canvasH);
@@ -489,17 +402,6 @@ void CanvasScene::rasterize(bool mayDefer) {
     rasterizedH_ = canvasH;
     flushCommands();
     dirty_ = false;
-
-    // On the GPU, leave what was drawn (or read back) ready for the
-    // compositor to sample.
-    if (unfinished_) {
-        if (render::SkiaGpu* g = gpu()) {
-            std::lock_guard<std::recursive_mutex> sl(sceneMu_);
-            auto lock = g->lock();
-            g->finish(surface_.surface.get());
-        }
-        unfinished_ = false;
-    }
 }
 
 } // namespace bro::canvas

@@ -637,7 +637,7 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
     // Canvas/WebGL/scene/iframe elements: a layer break, so the compositor
     // interleaves their separately composited layers with the HTML in
     // document order. Their content isn't drawn through renderer_, so it
-    // picks up neither the CTM concat above nor the Skia clip stack: the quad
+    // picks up neither the CTM concat above nor the clip stack: the quad
     // is the content box projected through the element's own ancestor
     // transforms (the math getBoundingClientRect() uses, so a zoomed/panned
     // ancestor positions it), plus the pass's root offset (document scroll;

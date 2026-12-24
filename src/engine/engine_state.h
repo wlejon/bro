@@ -4,6 +4,7 @@
 // Private to src/engine/ (fenced off from external modules via CMake).
 
 #include "dom/node_handle.h"
+#include "render/surface.h"
 #include "engine/drag_drop.h"
 #include "engine/engine.h"
 #include "engine/frame_stats.h"
@@ -14,7 +15,6 @@
 #include "engine/ui_layer.h"
 #include "render/command_buffer.h"
 #include "render/damage.h"
-#include "render/skia_image.h"
 
 #include <atomic>
 #include <cstdint>
@@ -101,14 +101,12 @@ struct EngineRasterState {
         float scale = 0.0f;
         int htmlLayerIdx = 0;
         std::vector<UILayer> layers;
-        // A partial pass's scratch surfaces, one per HTML surface it redraws.
-        std::vector<render::LayerSurface> scratch;
         // Each promoted element the compositor places, by node id: a surface
         // the size of what it paints, where that is (device px), the
         // recording it holds and at what scale.
         struct Placed {
             render::LayerSurface surface;
-            SkIRect bounds = SkIRect::MakeEmpty();
+            gfx::IRect bounds;
             render::CommandBuffer commands;
             float scale = 0.0f;
             bool seen = false;
@@ -155,12 +153,11 @@ struct EngineRasterState {
     HtmlPoolState capturePoolState[2];
     std::vector<render::LayerSurface> screenshotSystemPool;
     int screenshotSystemPoolW = 0, screenshotSystemPoolH = 0;
-    std::vector<render::LayerSurface> layerSurfaceFrees;
 
     PassTimes layoutPassTimes, rasterPassTimes;
     std::atomic<uint64_t> passes{0}, us{0};
     std::atomic<uint64_t> pagePartialMismatch{0}, pagePartialRasters{0};
-    std::atomic<uint64_t> pageWholeHistory{0}, pageWholeCover{0}, pageWholeArea{0};
+    std::atomic<uint64_t> pageWholeHistory{0}, pageWholeArea{0};
     std::atomic<uint64_t> placedLayers{0}, placedRasters{0};
 };
 

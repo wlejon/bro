@@ -99,7 +99,7 @@ void RecordingRenderer::drawTextEx(std::string_view text, float x, float y,
     // font fallback, where before it re-did the fallback split for every draw.
     if (const ShapedRun* run = measureRenderer_->shapeText(text, font, letterSpacing != 0.0f,
                                                            direction)) {
-        if (sk_sp<SkTextBlob> blob = run->makeBlob(Spacing{letterSpacing, wordSpacing})) {
+        if (TextBlobRef blob = run->makeBlob(Spacing{letterSpacing, wordSpacing})) {
             cmd.blobIndex = buffer_->pushTextBlob(std::move(blob));
         }
     }
@@ -134,11 +134,9 @@ TextMetrics RecordingRenderer::measureText(std::string_view text, FontRef font,
     return measureRenderer_->measureText(text, font, direction);
 }
 
-bool RecordingRenderer::registerCustomFont(const std::string& family, const FontBytes& bytes,
-                                           int weight, bool italic) {
-    bool ok = measureRenderer_->registerCustomFont(family, bytes, weight, italic);
-    if (ok) noteFontRegistered();
-    return ok;
+void RecordingRenderer::setFontFaces(FontFaces faces) {
+    measureRenderer_->setFontFaces(std::move(faces));
+    noteFontFaces();
 }
 
 void RecordingRenderer::drawLine(float x1, float y1, float x2, float y2,
@@ -147,42 +145,14 @@ void RecordingRenderer::drawLine(float x1, float y1, float x2, float y2,
     buffer_->append(Cmd_DrawLine{x1, y1, x2, y2, color, thickness});
 }
 
-void RecordingRenderer::drawImage(const void* data, size_t len,
-                                  float x, float y, float w, float h,
-                                  uint64_t imageId) {
-    if (!buffer_) { measureRenderer_->drawImage(data, len, x, y, w, h, imageId); return; }
-    Cmd_DrawImage cmd{};
-    cmd.dataOffset = buffer_->pushBytes(data, len);
-    cmd.dataLen = static_cast<uint32_t>(len);
-    cmd.x = x; cmd.y = y; cmd.w = w; cmd.h = h;
-    cmd.imageId = imageId;
-    buffer_->append(cmd);
-}
-
-void RecordingRenderer::drawPixelsRGBA(const uint8_t* rgba,
-                                       int srcW, int srcH, int stride,
-                                       float x, float y, float w, float h) {
+void RecordingRenderer::drawPicture(const gfx::ImageRef& picture, float sx, float sy, float sw, float sh,
+                                    float x, float y, float w, float h,
+                                    ImageSampling sampling) {
     if (!buffer_) {
-        measureRenderer_->drawPixelsRGBA(rgba, srcW, srcH, stride, x, y, w, h);
+        measureRenderer_->drawPicture(picture, sx, sy, sw, sh, x, y, w, h, sampling);
         return;
     }
-    Cmd_DrawPixelsRGBA cmd{};
-    const size_t bytes = static_cast<size_t>(srcH) * static_cast<size_t>(stride);
-    cmd.pixelsOffset = buffer_->pushBytes(rgba, bytes);
-    cmd.srcW = srcW; cmd.srcH = srcH; cmd.stride = stride;
-    cmd.x = x; cmd.y = y; cmd.w = w; cmd.h = h;
-    buffer_->append(cmd);
-}
-
-void RecordingRenderer::drawSharedPixels(const SharedPixels& px, float sx, float sy, float sw, float sh,
-                                         float x, float y, float w, float h,
-                                         ImageSampling sampling) {
-    if (!buffer_) {
-        measureRenderer_->drawSharedPixels(px, sx, sy, sw, sh, x, y, w, h, sampling);
-        return;
-    }
-    if (!px.data() || px.width <= 0 || px.height <= 0) return;
-    buffer_->append(Cmd_DrawSharedPixels{buffer_->pushSharedPixels(px), sx, sy, sw, sh, x, y, w, h, sampling});
+    if (picture) buffer_->append(Cmd_DrawPicture{buffer_->pushPicture(picture), sx, sy, sw, sh, x, y, w, h, sampling});
 }
 
 void RecordingRenderer::drawCircle(float cx, float cy, float r,
@@ -279,7 +249,7 @@ void RecordingRenderer::drawSvgText(std::string_view text, float x, float y, Fon
     // Shaped at record time, as drawTextEx does.
     const ShapedRun* run = measureRenderer_->shapeText(text, font, false, direction);
     if (!run) return;
-    sk_sp<SkTextBlob> blob = run->makeBlob(Spacing{});
+    TextBlobRef blob = run->makeBlob(Spacing{});
     if (!blob) return;
     Cmd_DrawSvgText cmd{};
     cmd.blobIndex = buffer_->pushTextBlob(std::move(blob));

@@ -15,10 +15,10 @@ namespace bro::render {
 //      into the buffer's arena so it is self-contained.
 //   2. Passthrough mode (buffer == null): every call forwards to
 //      `measureRenderer` directly. Used by the headless CPU path which
-//      shares one DrawTraversal but sometimes paints straight to a Skia
+//      shares one DrawTraversal but sometimes paints straight to a
 //      surface without going through record/replay.
 //
-// Query calls (measureText, registerCustomFont) always delegate to
+// Query calls (measureText, setFontFaces) always delegate to
 // `measureRenderer` — DrawTraversal needs real font metrics to lay out text.
 //
 // Each Cmd_DrawText embeds the full font descriptor (family/size/weight/
@@ -77,18 +77,13 @@ public:
                     float wordSpacing = 0.0f,
                     TextDirection direction = TextDirection::LTR) override;
 
-    bool registerCustomFont(const std::string& family, const FontBytes& bytes,
-                            int weight, bool italic) override;
+    void setFontFaces(FontFaces faces) override;
+    FontFaces fontFaces() const override { return measureRenderer_ ? measureRenderer_->fontFaces() : nullptr; }
 
     void drawLine(float x1, float y1, float x2, float y2, bromath::Color color, float thickness) override;
-    void drawImage(const void* data, size_t len, float x, float y, float w, float h,
-                   uint64_t imageId = 0) override;
-    void drawPixelsRGBA(const uint8_t* rgba,
-                        int srcW, int srcH, int stride,
-                        float x, float y, float w, float h) override;
-    void drawSharedPixels(const SharedPixels& px, float sx, float sy, float sw, float sh,
-                          float x, float y, float w, float h,
-                          ImageSampling sampling = ImageSampling::Smooth) override;
+    void drawPicture(const gfx::ImageRef& picture, float sx, float sy, float sw, float sh,
+                     float x, float y, float w, float h,
+                     ImageSampling sampling = ImageSampling::Smooth) override;
 
     void drawCircle(float cx, float cy, float r,
                     bromath::Color fill, bromath::Color stroke, float strokeWidth) override;

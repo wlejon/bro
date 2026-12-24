@@ -3,10 +3,7 @@
 #include "layout/svg_text.h"
 #include "dom/element.h"
 
-#include <include/core/SkMatrix.h>
-#include <include/core/SkPath.h>
-#include <include/core/SkRect.h>
-#include <include/utils/SkParsePath.h>
+#include "gfx/path.h"
 
 #include <algorithm>
 #include <cctype>
@@ -33,7 +30,7 @@ using svgcommon::findById;
 namespace {
 
 // Min/max join that keeps degenerate (zero-width/height) geometry such as
-// horizontal/vertical lines — SkRect::join discards "empty" rects, which
+// horizontal/vertical lines — Rect::join discards "empty" rects, which
 // would drop them.
 struct FillBounds {
     bool valid = false;
@@ -43,7 +40,7 @@ struct FillBounds {
         l = std::min(l, x0); t = std::min(t, y0);
         r = std::max(r, x1); b = std::max(b, y1);
     }
-    void joinRect(const SkRect& rc) { join(rc.fLeft, rc.fTop, rc.fRight, rc.fBottom); }
+    void joinRect(const gfx::Rect& rc) { join(rc.left, rc.top, rc.right, rc.bottom); }
 };
 
 // Fill (object) bounding box of `el` in its own user space — geometry only,
@@ -63,7 +60,7 @@ bool localFillBoundsImpl(const dom::Element* el, const dom::Element* idScope,
 
     if (tag == "text" || tag == "tspan" || tag == "textpath") {
         if (!meas) return false;   // no font backend → no measurable box
-        SkRect tb;
+        gfx::Rect tb;
         if (!svgTextElementBounds(el, *meas, tb)) return false;
         out.joinRect(tb);
         return true;
@@ -113,10 +110,9 @@ bool localFillBoundsImpl(const dom::Element* el, const dom::Element* idScope,
     if (tag == "path") {
         const std::string& d = attrOf(el, "d");
         if (d.empty()) return false;
-        SkPath path;
-        if (!SkParsePath::FromSVGString(d.c_str(), &path) || path.countPoints() == 0)
-            return false;
-        out.joinRect(path.computeTightBounds());
+        const std::optional<gfx::Path> path = gfx::parseSvgPath(d);
+        if (!path || path->empty()) return false;
+        out.joinRect(path->bounds());
         return true;
     }
     if (tag == "use") {
@@ -142,8 +138,8 @@ bool localFillBoundsImpl(const dom::Element* el, const dom::Element* idScope,
                 if (isNonRendered(ctag)) continue;
                 FillBounds c1;
                 if (!localFillBoundsImpl(child, idScope, meas, c1, depth + 1, activeUse, visited, vpW, vpH)) continue;
-                SkRect mapped = ownTransform(child, ctag)
-                                    .mapRect(SkRect::MakeLTRB(c1.l, c1.t, c1.r, c1.b));
+                gfx::Rect mapped = ownTransform(child, ctag)
+                                    .map(gfx::Rect{c1.l, c1.t, c1.r, c1.b});
                 cb.joinRect(mapped);
                 any = true;
             }
@@ -151,18 +147,18 @@ bool localFillBoundsImpl(const dom::Element* el, const dom::Element* idScope,
             float uw = attrFloat(el, "width", -1.0f);
             float uh = attrFloat(el, "height", -1.0f);
             const std::string& vb = attrOf(target, "viewBox");
-            SkMatrix m = SkMatrix::I();
+            gfx::Matrix m;
             if (uw > 0 && uh > 0 && !vb.empty())
                 m = viewportMatrix(uw, uh, vb, attrOf(target, "preserveAspectRatio"));
-            m.postTranslate(attrFloat(el, "x"), attrFloat(el, "y"));
-            out.joinRect(m.mapRect(SkRect::MakeLTRB(cb.l, cb.t, cb.r, cb.b)));
+            m = gfx::Matrix::translate(attrFloat(el, "x"), attrFloat(el, "y")) * m;
+            out.joinRect(m.map(gfx::Rect{cb.l, cb.t, cb.r, cb.b}));
             return true;
         }
         FillBounds tb;
         if (!localFillBoundsImpl(target, idScope, meas, tb, depth + 1, activeUse, visited, vpW, vpH)) return false;
-        SkMatrix m = ownTransform(target, ttag);
-        m.postTranslate(attrFloat(el, "x"), attrFloat(el, "y"));
-        SkRect mapped = m.mapRect(SkRect::MakeLTRB(tb.l, tb.t, tb.r, tb.b));
+        gfx::Matrix m = ownTransform(target, ttag);
+        m = gfx::Matrix::translate(attrFloat(el, "x"), attrFloat(el, "y")) * m;
+        gfx::Rect mapped = m.map(gfx::Rect{tb.l, tb.t, tb.r, tb.b});
         out.joinRect(mapped);
         return true;
     }
@@ -176,8 +172,8 @@ bool localFillBoundsImpl(const dom::Element* el, const dom::Element* idScope,
             if (it != cs.end() && it->second == "none") continue;
             FillBounds cb;
             if (!localFillBoundsImpl(child, idScope, meas, cb, depth + 1, activeUse, visited, vpW, vpH)) continue;
-            SkRect mapped = ownTransform(child, ctag)
-                                .mapRect(SkRect::MakeLTRB(cb.l, cb.t, cb.r, cb.b));
+            gfx::Rect mapped = ownTransform(child, ctag)
+                                .map(gfx::Rect{cb.l, cb.t, cb.r, cb.b});
             out.joinRect(mapped);
             any = true;
         }
@@ -237,23 +233,23 @@ bool svgChildBoundingClientRect(const dom::Element* el, dom::AbsoluteRect& out,
 
     // CTM: viewport(viewBox) ∘ ancestor transforms ∘ el's own transform.
     auto& box = svgRoot->layoutBox();
-    SkMatrix ctm = viewportMatrix(box.contentRect.width, box.contentRect.height,
+    gfx::Matrix ctm = viewportMatrix(box.contentRect.width, box.contentRect.height,
                                   attrOf(svgRoot, "viewBox"),
                                   attrOf(svgRoot, "preserveAspectRatio"));
     std::vector<const dom::Element*> chain;
     for (const dom::Element* p = el; p != svgRoot; p = p->parentElement())
         chain.push_back(p);
     for (auto it = chain.rbegin(); it != chain.rend(); ++it)
-        ctm.preConcat(ownTransform(*it, lower((*it)->tagName())));
+        ctm = ctm * ownTransform(*it, lower((*it)->tagName()));
 
-    SkRect mapped = ctm.mapRect(SkRect::MakeLTRB(fb.l, fb.t, fb.r, fb.b));
+    gfx::Rect mapped = ctm.map(gfx::Rect{fb.l, fb.t, fb.r, fb.b});
 
     // Offset by the svg's content-box position and project through any CSS
     // transforms on its ancestor chain.
     dom::AbsoluteFrame frame = dom::computeAbsoluteFrame(svgRoot);
     out = dom::projectRectThroughAncestors(svgRoot,
-                                           frame.ox + mapped.fLeft,
-                                           frame.oy + mapped.fTop,
+                                           frame.ox + mapped.left,
+                                           frame.oy + mapped.top,
                                            mapped.width(), mapped.height());
     return true;
 }
@@ -294,22 +290,22 @@ bool svgElementCTM(const dom::Element* el, bool screen, double out[6]) {
     const dom::Element* svgRoot = outermostSvg(el);
     if (!svgRoot) return false;
     auto& box = svgRoot->layoutBox();
-    SkMatrix ctm = viewportMatrix(box.contentRect.width, box.contentRect.height,
+    gfx::Matrix ctm = viewportMatrix(box.contentRect.width, box.contentRect.height,
                                   attrOf(svgRoot, "viewBox"), attrOf(svgRoot, "preserveAspectRatio"));
     std::vector<const dom::Element*> chain;
     for (const dom::Element* p = el; p && p != svgRoot; p = p->parentElement()) chain.push_back(p);
     for (auto it = chain.rbegin(); it != chain.rend(); ++it)
-        ctm.preConcat(ownTransform(*it, lower((*it)->tagName())));
+        ctm = ctm * ownTransform(*it, lower((*it)->tagName()));
     if (screen) {
         dom::AbsoluteFrame frame = dom::computeAbsoluteFrame(svgRoot);
-        ctm.postTranslate(frame.ox, frame.oy);
+        ctm = gfx::Matrix::translate(frame.ox, frame.oy) * ctm;
     }
-    out[0] = ctm.getScaleX();
-    out[1] = ctm.getSkewY();
-    out[2] = ctm.getSkewX();
-    out[3] = ctm.getScaleY();
-    out[4] = ctm.getTranslateX();
-    out[5] = ctm.getTranslateY();
+    out[0] = ctm.a;
+    out[1] = ctm.b;
+    out[2] = ctm.c;
+    out[3] = ctm.d;
+    out[4] = ctm.e;
+    out[5] = ctm.f;
     return true;
 }
 

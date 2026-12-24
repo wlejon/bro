@@ -20,7 +20,7 @@
 
 namespace bro::layout {
 
-class SkiaTextMetrics;
+class ShapedTextMetrics;
 
 // `prop` is the CSS spelling ("background-color", not "backgroundColor").
 // `metrics` may be null: only line-height resolution consults it, and it falls
@@ -32,10 +32,10 @@ class SkiaTextMetrics;
 // binding layers already have the document handy and the engine's flush is
 // theirs to schedule (Engine::flushLayoutForRead).
 std::string computedProperty(dom::Element* el, const std::string& prop,
-                             SkiaTextMetrics* metrics);
+                             ShapedTextMetrics* metrics);
 
 // A shorthand's resolved value, serialized from its longhands as Chromium does
 // (computed_shorthand.cpp); false when `prop` is not one it serializes.
-bool computedShorthand(dom::Element* el, const std::string& prop, SkiaTextMetrics* metrics, std::string& out);
+bool computedShorthand(dom::Element* el, const std::string& prop, ShapedTextMetrics* metrics, std::string& out);
 
 }  // namespace bro::layout

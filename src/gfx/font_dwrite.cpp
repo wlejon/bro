@@ -313,23 +313,14 @@ FaceRef matchCharacter(const std::string& family, FontStyle style, char32_t c) {
     GetUserDefaultLocaleName(locale, LOCALE_NAME_MAX_LENGTH);
     asked->locale = locale;
     sys().factory->CreateNumberSubstitution(DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE, locale, TRUE, &asked->numbers);
-    DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT(style.weight);
-    DWRITE_FONT_STYLE lean = slant(style);
     ComPtr<IDWriteFont> font;
-    // A face that is really there rather than one made bold or slanted.
-    for (int tries = 0; tries < 3; ++tries) {
-        UINT32 length = 0;
-        FLOAT scale = 1;
-        font.Reset();
-        if (FAILED(sys().fallback->MapCharacters(asked.Get(), 0, UINT32(asked->text.size()), sys().fonts.Get(),
-                                                 wide(family).c_str(), weight, lean, DWRITE_FONT_STRETCH_NORMAL, &length,
-                                                 &font, &scale)) || !font) {
-            return nullptr;
-        }
-        const DWRITE_FONT_SIMULATIONS made = font->GetSimulations();
-        if (made & DWRITE_FONT_SIMULATIONS_BOLD) weight = DWRITE_FONT_WEIGHT_REGULAR;
-        else if (made & DWRITE_FONT_SIMULATIONS_OBLIQUE) lean = DWRITE_FONT_STYLE_NORMAL;
-        else break;
+    UINT32 length = 0;
+    FLOAT scale = 1;
+    // One made bold or slanted, where no such face has the character.
+    if (FAILED(sys().fallback->MapCharacters(asked.Get(), 0, UINT32(asked->text.size()), sys().fonts.Get(),
+                                             wide(family).c_str(), DWRITE_FONT_WEIGHT(style.weight), slant(style),
+                                             DWRITE_FONT_STRETCH_NORMAL, &length, &font, &scale)) || !font) {
+        return nullptr;
     }
     return faceOf(font.Get());
 }

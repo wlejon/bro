@@ -207,7 +207,7 @@
  * world units wide, rastered on the CPU, lit and post-processed with the
  * scene.
  *
- * Screen (`screen: true`): a HUD element. It is rastered by Skia on the GPU
+ * Screen (`screen: true`): a HUD element. It is rastered on the GPU
  * at the display's device scale, and the compositor places it over the
  * scene's image, after its post-process, at the screen point its anchor
  * projects to: the box's (`anchorX`, `anchorY`) fraction stands there, moved

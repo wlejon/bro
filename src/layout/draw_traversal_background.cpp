@@ -114,12 +114,12 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w
                 auto pic = paintImage(url, styleImageOriented(style), pb.elem);
                 if (pic && (pic->isSvg ? !pic->svgMarkup.empty() : !pic->rgba.empty())) {
                     const render::ImageSampling sampling = styleImageSampling(style);
-                    const render::SharedPixels px = render::sharedPixelsOf(pic);
+                    const gfx::ImageRef px = render::pictureOf(pic);
                     auto drawTile = [&](float tx, float ty, float tw, float th) {
                         if (pic->isSvg)
                             paintSvgImage(renderer_, *pic, tx, ty, tw, th);
                         else
-                            renderer_->drawSharedPixels(px, 0, 0, static_cast<float>(pic->width),
+                            renderer_->drawPicture(px, 0, 0, static_cast<float>(pic->width),
                                                         static_cast<float>(pic->height), tx, ty, tw, th, sampling);
                     };
                     float imgW = static_cast<float>(pic->width);
@@ -535,7 +535,7 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w
                 }
 
                 // CSS: stop offsets are non-decreasing; clamp each up to the max
-                // seen so far (Skia also requires sorted positions).
+                // seen so far.
                 {
                     float maxSoFar = 0.0f;
                     bool firstStop = true;
@@ -546,9 +546,9 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w
                     }
                 }
 
-                // repeating-*-gradient is handed directly to Skia with
-                // SkTileMode::kRepeat (rescaling endpoints/sweep to the stop
-                // period in skia_paint_helpers.cpp) so hard stop transitions
+                // repeating-*-gradient is one repeating shader, its
+                // endpoints or sweep scaled to the stops' period
+                // (render/paint_helpers.h), so hard stop transitions
                 // stay crisp without manual stop-tiling seams.
 
                 if (stops.size() >= 2) {

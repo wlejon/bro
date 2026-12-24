@@ -1,16 +1,12 @@
 #include "scene/nodes/html_node.h"
+#include "render/surface_renderer.h"
 #include "dom/document.h"
 #include "dom/element.h"
-#include "render/skia_backend.h"
 #include "layout/draw_traversal.h"
 #include "layout/image_loading.h"
-#include "layout/skia_text_metrics.h"
+#include "layout/shaped_text_metrics.h"
 #include "util/log.h"
 
-#include <include/core/SkSurface.h>
-#include <include/core/SkCanvas.h>
-#include <include/core/SkColor.h>
-#include <include/core/SkImageInfo.h>
 
 #include <algorithm>
 #include <cmath>
@@ -135,7 +131,7 @@ void HtmlNode::loadImages() {
     walk(walk, root_);
 }
 
-void HtmlNode::materializePending(render::SkiaRenderer* renderer, float deviceScale,
+void HtmlNode::materializePending(render::SurfaceRenderer* renderer, float deviceScale,
                                   const std::shared_ptr<const htmlayout::css::Stylesheet>& sheet,
                                   uint64_t sheetGeneration) {
     if (!doc_ || !renderer) return;
@@ -149,7 +145,7 @@ void HtmlNode::materializePending(render::SkiaRenderer* renderer, float deviceSc
     if (!isHtmlDirty()) return;
 
     loadImages();
-    layout::SkiaTextMetrics metrics(renderer);
+    layout::ShapedTextMetrics metrics(renderer);
     doc_->resolveStyles();
     if (fit_) {
         // The root's border box (at 0,0), and what its content overflows it
@@ -177,17 +173,17 @@ void HtmlNode::materializePending(render::SkiaRenderer* renderer, float deviceSc
     bumpChangeGeneration();
 }
 
-void HtmlNode::rasterScreen(render::SkiaRenderer* renderer, float deviceScale, float w, float h) {
-    if (!renderer->skiaGpu()) return;
+void HtmlNode::rasterScreen(render::SurfaceRenderer* renderer, float deviceScale, float w, float h) {
+    if (!renderer->gpu()) return;
     const float s = deviceScale > 0.0f ? deviceScale : 1.0f;
     const int pw = std::max(1, (int)std::ceil(w * s)), ph = std::max(1, (int)std::ceil(h * s));
     // Drawn into the spare while the compositor may still hold the last
     // image; the two swap after.
     renderer->fitLayerSurface(spare_, pw, ph);
-    if (!spare_.surface) return;
+    if (!spare_) return;
     const float prevScale = renderer->deviceScale();
     renderer->setDeviceScale(s);
-    sk_sp<SkSurface> prev = renderer->switchSurface(spare_.surface);
+    const render::LayerSurface prev = renderer->switchSurface(spare_);
     {
         layout::DrawTraversal dt(renderer);
         dt.setBasePath(doc_->basePath());
@@ -197,27 +193,20 @@ void HtmlNode::rasterScreen(render::SkiaRenderer* renderer, float deviceScale, f
     // Switching away finishes it (outside a frame): ready to sample.
     renderer->switchSurface(prev);
     renderer->setDeviceScale(prevScale);
-    image_ = spare_.image;
+    image_ = spare_.texture;
     imageScale_ = s;
     std::swap(surface_, spare_);
 }
 
-void HtmlNode::rasterWorld(render::SkiaRenderer* renderer, int w, int h) {
-    // CPU-backed SkSurface. We read the pixels back for the scene renderer
-    // to upload rather than using a GPU-backed surface, to keep this
-    // independent of which GPU context the caller's renderer owns.
-    SkImageInfo info = SkImageInfo::MakeN32Premul(w, h);
-    sk_sp<SkSurface> cpuSurface = SkSurfaces::Raster(info);
-    if (!cpuSurface) {
-        LOG_ERROR("HtmlNode: failed to create CPU SkSurface (%dx%d)", w, h);
-        return;
-    }
-    cpuSurface->getCanvas()->clear(SK_ColorTRANSPARENT);
+void HtmlNode::rasterWorld(render::SurfaceRenderer* renderer, int w, int h) {
+    // In memory: the scene renderer uploads the pixels itself.
+    render::LayerSurface pixels = render::LayerSurface::make(nullptr, w, h);
+    if (!pixels) return;
 
     // Hand the caller's renderer our surface for this draw pass, then restore.
     const float prevScale = renderer->deviceScale();
     renderer->setDeviceScale(1.0f);
-    sk_sp<SkSurface> prev = renderer->switchSurface(cpuSurface);
+    const render::LayerSurface prev = renderer->switchSurface(pixels);
     {
         layout::DrawTraversal dt(renderer);
         dt.setBasePath(doc_->basePath());
@@ -227,17 +216,8 @@ void HtmlNode::rasterWorld(render::SkiaRenderer* renderer, int w, int h) {
     renderer->switchSurface(prev);
     renderer->setDeviceScale(prevScale);
 
-    // Read out premultiplied RGBA. The billboard fragment shader expects
-    // premultiplied, so RGBA8 + premul data needs no format conversion.
-    const size_t rowBytes = (size_t)w * 4u;
-    std::vector<uint8_t> buf((size_t)h * rowBytes);
-    SkImageInfo readInfo = SkImageInfo::Make(w, h, kRGBA_8888_SkColorType,
-                                             kPremul_SkAlphaType);
-    if (!cpuSurface->readPixels(readInfo, buf.data(), rowBytes, 0, 0)) {
-        LOG_ERROR("HtmlNode: readPixels failed");
-        return;
-    }
-    texture_.adopt(w, h, std::move(buf));
+    // Colours multiplied by alpha, as the billboard shader takes them.
+    texture_.adopt(w, h, std::vector<uint8_t>(pixels.bitmap->data(), pixels.bitmap->data() + pixels.bitmap->bytes()));
 }
 
 } // namespace bro::scene

@@ -1,6 +1,6 @@
 #pragma once
 // One frame's composite, as it is built and presented: the GPU images the
-// presenter draws in place (3D scenes, WebGL canvases, Skia's GPU layers,
+// presenter draws in place (3D scenes, WebGL canvases, HTML and canvas layers,
 // client buffers), the CPU segments that CPU-drawn layers composite into
 // between them, the client buffer the frame could be scanned out as, and the
 // frame's key, which says whether it shows anything the last presented frame
@@ -12,19 +12,16 @@
 // engine_frame_composite.cpp); this holds the result.
 
 #include "render/layer_source.h"
-#include "render/skia_image.h"
+#include "render/surface.h"
 #include "render/vulkan_presenter.h"
+#include "gfx/canvas.h"
 
-#include <include/core/SkRect.h>
-#include <include/core/SkRefCnt.h>
 #include <vulkan/vulkan.h>
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
-
-class SkCanvas;
-class SkSurface;
 
 namespace bro::engine {
 
@@ -46,14 +43,14 @@ public:
 
     // The segment the next CPU layer composites into: the one above the last
     // GPU image, cleared the first time it is drawn into this frame.
-    SkCanvas* segmentCanvas();
+    gfx::Canvas* segmentCanvas();
 
     // Place a GPU image at `dst` (device px), clipped to `clip` when given.
     // Its placement goes into the key.
     render::PresentImage& place(VkImage image, VkImageLayout layout, uint32_t w, uint32_t h,
-                                const SkRect& dst, const SkIRect* clip);
-    // A Skia GPU image placed this frame, kept alive until it is submitted.
-    void keepAlive(render::SkiaImageRef image) { skiaImages_.push_back(std::move(image)); }
+                                const gfx::Rect& dst, const gfx::IRect* clip);
+    // A texture placed this frame, kept alive until it is submitted.
+    void keepAlive(gfx::TextureRef texture) { textures_.push_back(std::move(texture)); }
     bool hasImages() const { return !images_.empty(); }
 
     // The image just placed is client buffer `src`: the frame may be shown as
@@ -81,8 +78,8 @@ public:
     // The frame was not composited by the presenter (held, scanned out):
     // its images go.
     void drop();
-    // The submission that sampled the Skia images is recorded.
-    void releaseSubmitted() { skiaImages_.clear(); }
+    // The submission that sampled the textures is recorded.
+    void releaseSubmitted() { textures_.clear(); }
 
     // The CPU composite (the base segment) as RGBA8, premultiplied as it was
     // drawn; empty without one.
@@ -91,10 +88,19 @@ public:
 private:
     int w_ = 0, h_ = 0;
     bool transparent_ = false;
-    std::vector<sk_sp<SkSurface>> segments_;
-    std::vector<bool> segmentUsed_;
+    // The CPU layers between two GPU images: recorded, and drawn when the
+    // frame is described.
+    struct Segment {
+        Segment(int w, int h) : pixels(w, h), canvas(list, w, h) {}
+        render::Bitmap pixels;
+        gfx::DisplayList list;
+        gfx::Canvas canvas;
+        bool used = false;
+    };
+    bool segmentUsed(size_t i) const { return i < segments_.size() && segments_[i]->used; }
+    std::vector<std::unique_ptr<Segment>> segments_;
     std::vector<render::PresentImage> images_;
-    std::vector<render::SkiaImageRef> skiaImages_;
+    std::vector<gfx::TextureRef> textures_;
     size_t directImage_ = SIZE_MAX;
     render::DmabufLayerSource directSrc_;
     render::LayerQuad directQuad_;

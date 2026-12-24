@@ -182,7 +182,7 @@ void installCanvas2DTransformMethods(ev::ClassBinding<HostCanvas2DCell>& cls) {
         }
         bool in = false;
         if (path) {
-            in = cs->isPointInPath(path->snapshot(), static_cast<float>(localX),
+            in = cs->isPointInPath(path->path, static_cast<float>(localX),
                                    static_cast<float>(localY), fillRule);
         } else {
             in = cs->isPointInPath(static_cast<float>(localX),

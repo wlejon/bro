@@ -62,10 +62,10 @@ target_link_libraries(bro_webgl PRIVATE brass)
 
 if(BRO_BUILD_TESTS)
     add_executable(bro_vulkan_webgl_test tests/test_webgl_vulkan.cpp)
-    target_link_libraries(bro_vulkan_webgl_test PRIVATE bro_webgl bro_render bro_platform bro_util skia Vulkan::Vulkan)
+    target_link_libraries(bro_vulkan_webgl_test PRIVATE bro_webgl bro_render bro_platform bro_util Vulkan::Vulkan)
     target_include_directories(bro_vulkan_webgl_test PRIVATE ${bro_SOURCE_DIR}/src)
 
     add_executable(bro_webgl_ring_test tests/test_webgl_ring.cpp)
-    target_link_libraries(bro_webgl_ring_test PRIVATE bro_webgl bro_render bro_platform bro_util skia Vulkan::Vulkan)
+    target_link_libraries(bro_webgl_ring_test PRIVATE bro_webgl bro_render bro_platform bro_util Vulkan::Vulkan)
     target_include_directories(bro_webgl_ring_test PRIVATE ${bro_SOURCE_DIR}/src)
 endif()

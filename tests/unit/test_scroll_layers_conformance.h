@@ -1,9 +1,9 @@
 #pragma once
 
-// Direct Real-Code ScrollLayerSet + SkiaRenderer Lifecycle Conformance Suite:
+// Direct Real-Code ScrollLayerSet + SurfaceRenderer Lifecycle Conformance Suite:
 // Exercises the REAL production bro::engine::ScrollLayerSet end-to-end with a
-// real SkiaRenderer (backed by headless SkiaGpu/Vulkan when available, else
-// CPU Skia):
+// real SurfaceRenderer (on a headless Vulkan device when available, else in
+// memory):
 //   1. Content + multi-piece recording, real replay() + afterSubmit publication,
 //      Shown parts, empty-command null-picture contract, rasters() & generation.
 //   2. evenPhase [0, 2) parity, even vs odd device-pixel scrollTo (rasterDue),
@@ -21,8 +21,7 @@
 #include "dom/element.h"
 #include "engine/scroll_layers.h"
 #include "render/recording_renderer.h"
-#include "render/skia_backend.h"
-#include "render/skia_gpu.h"
+#include "render/surface_renderer.h"
 #include "render/vulkan_context.h"
 #include "render/vulkan_debug.h"
 
@@ -36,7 +35,7 @@
 namespace bro::scroll_layers_conformance {
 
 inline int runScrollLayerSetConformance() {
-    std::cout << "[scroll-layers] Real ScrollLayerSet + SkiaRenderer lifecycle & parity conformance" << std::endl;
+    std::cout << "[scroll-layers] Real ScrollLayerSet + SurfaceRenderer lifecycle & parity conformance" << std::endl;
     int failures = 0;
     auto chk = [&](bool cond, const char* expr, int line) {
         if (!cond) {
@@ -64,7 +63,7 @@ inline int runScrollLayerSetConformance() {
         }
     }
 
-    // 2. Stand up real headless VulkanContext + SkiaGpu + SkiaRenderer (0 validation errors).
+    // 2. Stand up real headless VulkanContext + gfx::Gpu + SurfaceRenderer (0 validation errors).
     render::VulkanContextConfig vkCfg;
     vkCfg.headless = true;
     vkCfg.enableValidation = !render::getAvailableValidationLayers().empty();
@@ -73,12 +72,12 @@ inline int runScrollLayerSetConformance() {
 
     {
         render::VulkanContext vkCtx(vkCfg);
-        std::unique_ptr<render::SkiaGpu> skiaGpu;
-        render::SkiaRenderer renderer;
+        std::unique_ptr<gfx::Gpu> gpu;
+        render::SurfaceRenderer renderer;
         if (vkCtx.init()) {
-            skiaGpu = std::make_unique<render::SkiaGpu>(vkCtx);
-            if (skiaGpu->init()) {
-                renderer.setGpu(skiaGpu.get());
+            gpu = gfx::Gpu::make(vkCtx);
+            if (gpu) {
+                renderer.setGpu(gpu.get());
                 gpuActive = true;
             }
         }
@@ -368,7 +367,7 @@ inline int runScrollLayerSetConformance() {
 
     const uint32_t valErrorsAfter = render::vulkanValidationErrorCount();
     SL_CHECK(valErrorsAfter == valErrorsBefore);
-    std::cout << "  verified real ScrollLayerSet + SkiaRenderer (gpu=" << (gpuActive ? "Vulkan" : "CPU")
+    std::cout << "  verified real ScrollLayerSet + SurfaceRenderer (gpu=" << (gpuActive ? "Vulkan" : "CPU")
               << ", validation errors=" << (valErrorsAfter - valErrorsBefore) << ")" << std::endl;
 
 #undef SL_CHECK

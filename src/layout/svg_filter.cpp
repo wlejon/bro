@@ -1,5 +1,5 @@
 // SVG <filter> → render::SvgFilterPrimitive graph, resolved to the filtered
-// element's user space. The backend builds the Skia image filters from it
+// element's user space. The backend builds its image filters from it
 // (render/filter_chain.h, BuildSvgFilterGraph).
 
 #include "layout/svg_paint_internal.h"
@@ -10,8 +10,6 @@
 #include "render/image_store.h"
 #include "render/raster_renderer.h"
 
-#include <include/core/SkImageInfo.h>
-#include <include/core/SkSurface.h>
 
 #include <algorithm>
 #include <cmath>
@@ -140,9 +138,9 @@ bool packRgbaToFloats(const uint8_t* rgba, int w, int h,
 
 } // namespace
 
-bool buildSvgFilter(const SvgPaintCtx& ctx, const dom::Element* el, const SkRect& bbox,
+bool buildSvgFilter(const SvgPaintCtx& ctx, const dom::Element* el, const gfx::Rect& bbox,
                     std::vector<SvgFilterPrimitive>& prims, std::vector<float>& data,
-                    SkRect& region) {
+                    gfx::Rect& region) {
     const std::string ref = urlRef(styleOr(el, "filter", "none"));
     if (ref.empty()) return false;
     const dom::Element* filter = findById(ctx.root, ref);
@@ -160,17 +158,17 @@ bool buildSvgFilter(const SvgPaintCtx& ctx, const dom::Element* el, const SkRect
         if (obb) return bbStart + (pct ? f / 100.0f : f) * bbSize;
         return pct ? f / 100.0f * vp : f;
     };
-    const float rx = regionLen("x", "-10%", bbox.fLeft, bbox.width(), ctx.vpW);
-    const float ry = regionLen("y", "-10%", bbox.fTop, bbox.height(), ctx.vpH);
+    const float rx = regionLen("x", "-10%", bbox.left, bbox.width(), ctx.vpW);
+    const float ry = regionLen("y", "-10%", bbox.top, bbox.height(), ctx.vpH);
     const float rw = regionLen("width", "120%", 0, bbox.width(), ctx.vpW);
     const float rh = regionLen("height", "120%", 0, bbox.height(), ctx.vpH);
-    region = SkRect::MakeXYWH(rx, ry, rw, rh);
+    region = gfx::Rect::xywh(rx, ry, rw, rh);
     prims.clear();
     data.clear();
     // An objectBoundingBox filter on geometry with no area has no region:
     // the element is not rendered.
-    if (obb && (bbox.width() <= 0 || bbox.height() <= 0)) { region = SkRect::MakeEmpty(); return true; }
-    if (!(rw > 0) || !(rh > 0)) { region = SkRect::MakeEmpty(); return true; }
+    if (obb && (bbox.width() <= 0 || bbox.height() <= 0)) { region = gfx::Rect{}; return true; }
+    if (!(rw > 0) || !(rh > 0)) { region = gfx::Rect{}; return true; }
 
     const bool primObb = attrOf(filter, "primitiveUnits") == "objectBoundingBox";
     // A length in primitive units, along x / y.
@@ -209,7 +207,7 @@ bool buildSvgFilter(const SvgPaintCtx& ctx, const dom::Element* el, const SkRect
         p.linearRGB = space != "sRGB";
 
         // Subregion: the filter region, narrowed by any x/y/width/height.
-        float sx = region.fLeft, sy = region.fTop, sw = region.width(), sh = region.height();
+        float sx = region.left, sy = region.top, sw = region.width(), sh = region.height();
         auto sub = [&](const char* n, float& out, float bbStart, float bbSize, float vp, bool isSize) {
             const std::string& v = attrOf(fe, n);
             if (v.empty()) return;
@@ -220,8 +218,8 @@ bool buildSvgFilter(const SvgPaintCtx& ctx, const dom::Element* el, const SkRect
             if (primObb) out = (isSize ? 0.0f : bbStart) + (pct ? f / 100.0f : f) * bbSize;
             else out = pct ? f / 100.0f * vp : f;
         };
-        sub("x", sx, bbox.fLeft, bbox.width(), ctx.vpW, false);
-        sub("y", sy, bbox.fTop, bbox.height(), ctx.vpH, false);
+        sub("x", sx, bbox.left, bbox.width(), ctx.vpW, false);
+        sub("y", sy, bbox.top, bbox.height(), ctx.vpH, false);
         sub("width", sw, 0, bbox.width(), ctx.vpW, true);
         sub("height", sh, 0, bbox.height(), ctx.vpH, true);
         p.x = sx; p.y = sy; p.w = sw; p.h = sh;
@@ -374,21 +372,18 @@ bool buildSvgFilter(const SvgPaintCtx& ctx, const dom::Element* el, const SkRect
                 if (ttag == "symbol") {
                     const std::string& vb = attrOf(target, "viewBox");
                     if (!vb.empty()) {
-                        SkMatrix vm = viewportMatrix(p.w, p.h, vb, attrOf(target, "preserveAspectRatio"));
-                        rr.concat(vm.getScaleX(), vm.getSkewY(), vm.getSkewX(),
-                                  vm.getScaleY(), vm.getTranslateX(), vm.getTranslateY());
+                        gfx::Matrix vm = viewportMatrix(p.w, p.h, vb, attrOf(target, "preserveAspectRatio"));
+                        rr.concat(vm.a, vm.b, vm.c,
+                                  vm.d, vm.e, vm.f);
                     }
                     for (const dom::Element* c : target->children()) svgPaintNode(subCtx, c);
                 } else {
                     svgPaintNode(subCtx, target);
                 }
                 rr.endFrame();
-                if (rr.surface()) {
-                    std::vector<uint8_t> px(static_cast<size_t>(rw) * static_cast<size_t>(rh) * 4, 0);
-                    const SkImageInfo info = SkImageInfo::Make(rw, rh, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
-                    if (rr.surface()->readPixels(info, px.data(), static_cast<size_t>(rw) * 4, 0, 0))
-                        packRgbaToFloats(px.data(), rw, rh, p, data, p.x, p.y, p.w, p.h);
-                }
+                std::vector<uint8_t> px = rr.capturePixels();
+                gfx::unpremultiply(px.data(), px.data(), px.size() / 4);
+                if (!px.empty()) packRgbaToFloats(px.data(), rw, rh, p, data, p.x, p.y, p.w, p.h);
             } else if (!target && ctx.images && *ctx.images && validBox) {
                 const std::string& href = hrefOf(fe);
                 std::shared_ptr<const render::DecodedImage> img = href.empty() ? nullptr : (*ctx.images)(href);
@@ -401,21 +396,17 @@ bool buildSvgFilter(const SvgPaintCtx& ctx, const dom::Element* el, const SkRect
                         rr.clear(bromath::Color{0, 0, 0, 0});
                         paintSvgImage(&rr, *img, 0, 0, static_cast<float>(rw), static_cast<float>(rh));
                         rr.endFrame();
-                        if (rr.surface()) {
-                            std::vector<uint8_t> px(static_cast<size_t>(rw) * static_cast<size_t>(rh) * 4, 0);
-                            const SkImageInfo info = SkImageInfo::Make(rw, rh, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
-                            if (rr.surface()->readPixels(info, px.data(), static_cast<size_t>(rw) * 4, 0, 0))
-                                packRgbaToFloats(px.data(), rw, rh, p, data, p.x, p.y, p.w, p.h);
-                        }
+                        std::vector<uint8_t> px = rr.capturePixels();
+                        gfx::unpremultiply(px.data(), px.data(), px.size() / 4);
+                        if (!px.empty()) packRgbaToFloats(px.data(), rw, rh, p, data, p.x, p.y, p.w, p.h);
                     } else if (!img->rgba.empty() && img->width > 0 && img->height > 0) {
                         char vb[96];
                         std::snprintf(vb, sizeof vb, "0 0 %d %d", img->width, img->height);
-                        SkMatrix m = viewportMatrix(p.w, p.h, vb, attrOf(fe, "preserveAspectRatio"));
-                        const SkRect dst = m.mapRect(SkRect::MakeWH(static_cast<float>(img->width),
-                                                                    static_cast<float>(img->height)))
-                                            .makeOffset(p.x, p.y);
+                        gfx::Matrix m = viewportMatrix(p.w, p.h, vb, attrOf(fe, "preserveAspectRatio"));
+                        const gfx::Rect dst = m.map(gfx::Rect{0, 0, static_cast<float>(img->width), static_cast<float>(img->height)})
+                                            .offset(p.x, p.y);
                         packRgbaToFloats(img->rgba.data(), img->width, img->height, p, data,
-                                         dst.fLeft, dst.fTop, dst.width(), dst.height());
+                                         dst.left, dst.top, dst.width(), dst.height());
                     }
                 }
             }

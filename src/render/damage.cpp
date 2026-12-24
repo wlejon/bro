@@ -3,16 +3,13 @@
 #include "render/damage.h"
 #include "render/draw_command.h"
 
-#include <include/core/SkM44.h>
-#include <include/core/SkMatrix.h>
-#include <include/core/SkPath.h>
-#include <include/core/SkRect.h>
-#include <include/core/SkTextBlob.h>
-#include <include/utils/SkParsePath.h>
+#include "gfx/path.h"
+#include "render/text_blob.h"
 
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -86,18 +83,10 @@ bool sameCommand(const CommandBuffer& A, const DrawCommand& a, const CommandBuff
                        eqArena(A, x.textOffset, x.textLen, B, y.textOffset, y.textLen, 1) &&
                        eqArena(A, x.familyOffset, x.familyLen, B, y.familyOffset, y.familyLen, 1) &&
                        eqArena(A, x.featuresOffset, x.featuresLen, B, y.featuresOffset, y.featuresLen, 1);
-            } else if constexpr (std::is_same_v<T, Cmd_DrawImage>) {
-                return x.x == y.x && x.y == y.y && x.w == y.w && x.h == y.h && x.imageId == y.imageId &&
-                       (x.imageId != 0 || eqArena(A, x.dataOffset, x.dataLen, B, y.dataOffset, y.dataLen, 1));
-            } else if constexpr (std::is_same_v<T, Cmd_DrawPixelsRGBA>) {
-                return x.srcW == y.srcW && x.srcH == y.srcH && x.stride == y.stride && x.x == y.x && x.y == y.y &&
-                       x.w == y.w && x.h == y.h &&
-                       eqMem(A.bytesAt(x.pixelsOffset), B.bytesAt(y.pixelsOffset),
-                             static_cast<size_t>(x.srcH) * static_cast<size_t>(x.stride));
-            } else if constexpr (std::is_same_v<T, Cmd_DrawSharedPixels>) {
-                const SharedPixels* pa = A.sharedPixelsAt(x.index);
-                const SharedPixels* pb = B.sharedPixelsAt(y.index);
-                return pa && pb && pa->id == pb->id && pa->data() == pb->data() && x.sx == y.sx && x.sy == y.sy &&
+            } else if constexpr (std::is_same_v<T, Cmd_DrawPicture>) {
+                const gfx::ImageRef& pa = A.pictureAt(x.index);
+                const gfx::ImageRef& pb = B.pictureAt(y.index);
+                return pa && pb && pa->id() == pb->id() && x.sx == y.sx && x.sy == y.sy &&
                        x.sw == y.sw && x.sh == y.sh && x.x == y.x && x.y == y.y && x.w == y.w && x.h == y.h &&
                        x.sampling == y.sampling;
             } else if constexpr (std::is_same_v<T, Cmd_DrawPath>) {
@@ -180,15 +169,10 @@ bool sameCommand(const CommandBuffer& A, const DrawCommand& a, const CommandBuff
 // The transform a walk is at, and the filter layer it is inside (whose whole
 // bounds a change inside it damages: blur and drop shadow reach out of it).
 struct State {
-    SkMatrix m;               // identity
+    gfx::Matrix m;
     bool perspective = false;
     bool inFilter = false;
-    bool inLayer = false;     // under a saveLayer of any kind
-    SkRect filterBounds = SkRect::MakeEmpty();
-    // The clips in effect that are not rects (rounded, polygons), their
-    // bounds joined; a path clip's are not known (coveringBounds).
-    SkRect shapeClips = SkRect::MakeEmpty();
-    bool pathClip = false;
+    gfx::Rect filterBounds;
 };
 
 struct Walker {
@@ -213,19 +197,16 @@ struct Walker {
                                      std::is_same_v<T, Cmd_SaveLayerWithBlend> ||
                                      std::is_same_v<T, Cmd_SaveLayerMask>) {
                     save();
-                    cur.inLayer = true;
                 } else if constexpr (std::is_same_v<T, Cmd_SaveLayerWithSvgFilter>) {
                     save();
-                    cur.inLayer = true;
                     if (!cur.inFilter) {
                         // An SVG filter's output is clipped to its region,
                         // which the traversal resolved: nothing reaches past it.
                         cur.inFilter = true;
-                        cur.filterBounds = cur.m.mapRect(SkRect::MakeXYWH(c.x, c.y, c.w, c.h).makeSorted());
+                        cur.filterBounds = cur.m.map(gfx::Rect::xywh(c.x, c.y, c.w, c.h).sorted());
                     }
                 } else if constexpr (std::is_same_v<T, Cmd_SaveLayerWithFilter>) {
                     save();
-                    cur.inLayer = true;
                     if (!cur.inFilter) {
                         cur.inFilter = true;
                         // A blur or a drop shadow's offset can reach past the
@@ -236,45 +217,27 @@ struct Walker {
                             if (f.kind == CssFilterParams::DropShadow)
                                 reach += std::max(std::fabs(f.dx), std::fabs(f.dy)) + 3.0f * std::fabs(f.blur);
                         }
-                        SkRect local = SkRect::MakeXYWH(c.x, c.y, c.w, c.h).makeSorted();
-                        local.outset(reach, reach);
-                        cur.filterBounds = cur.m.mapRect(local);
+                        gfx::Rect local = gfx::Rect::xywh(c.x, c.y, c.w, c.h).sorted();
+                        local = local.outset(reach, reach);
+                        cur.filterBounds = cur.m.map(local);
                     }
-                } else if constexpr (std::is_same_v<T, Cmd_SetClipRRect>) {
-                    cur.shapeClips.join(cur.m.mapRect(SkRect::MakeXYWH(c.x, c.y, c.w, c.h).makeSorted()));
-                } else if constexpr (std::is_same_v<T, Cmd_SetClipPolygon>) {
-                    const auto pts = buf.spanAt<PointF>(c.pointsOffset, c.pointsLen);
-                    if (!pts.empty()) {
-                        SkRect b = SkRect::MakeLTRB(pts[0].x, pts[0].y, pts[0].x, pts[0].y);
-                        for (const PointF& pt : pts) {
-                            b.fLeft = std::min(b.fLeft, pt.x);
-                            b.fTop = std::min(b.fTop, pt.y);
-                            b.fRight = std::max(b.fRight, pt.x);
-                            b.fBottom = std::max(b.fBottom, pt.y);
-                        }
-                        cur.shapeClips.join(cur.m.mapRect(b));
-                    }
-                } else if constexpr (std::is_same_v<T, Cmd_ClipSvgPath>) {
-                    cur.pathClip = true;
                 } else if constexpr (std::is_same_v<T, Cmd_ResetClip>) {
                     restore();
                     save();
                 } else if constexpr (std::is_same_v<T, Cmd_Restore>) {
                     restore();
                 } else if constexpr (std::is_same_v<T, Cmd_Translate>) {
-                    cur.m.preTranslate(c.dx, c.dy);
+                    cur.m = cur.m * gfx::Matrix::translate(c.dx, c.dy);
                 } else if constexpr (std::is_same_v<T, Cmd_Scale>) {
-                    cur.m.preScale(c.sx, c.sy);
+                    cur.m = cur.m * gfx::Matrix::scale(c.sx, c.sy);
                 } else if constexpr (std::is_same_v<T, Cmd_Rotate>) {
-                    cur.m.preRotate(c.degrees);
+                    cur.m = cur.m * gfx::Matrix::rotate(c.degrees * 0.017453292519943295f);
                 } else if constexpr (std::is_same_v<T, Cmd_Concat>) {
-                    SkMatrix t = SkMatrix::MakeAll(c.a, c.c, c.e, c.b, c.d, c.f, 0, 0, 1);
-                    cur.m.preConcat(t);
+                    cur.m = cur.m * gfx::Matrix{c.a, c.b, c.c, c.d, c.e, c.f};
                 } else if constexpr (std::is_same_v<T, Cmd_Concat4x4>) {
-                    const SkM44 m44 = SkM44::ColMajor(c.m);
-                    const SkMatrix t = m44.asM33();
-                    if (t.hasPerspective()) cur.perspective = true;
-                    cur.m.preConcat(t);
+                    const gfx::Matrix t = gfx::Matrix::from4x4(c.m);
+                    if (t.perspective()) cur.perspective = true;
+                    cur.m = cur.m * t;
                 }
             },
             cmd);
@@ -303,36 +266,35 @@ bool isClipCommand(const DrawCommand& c) {
            std::holds_alternative<Cmd_SetClipPolygon>(c) || std::holds_alternative<Cmd_ClipSvgPath>(c);
 }
 
-SkRect pointsBounds(std::span<const PointF> pts) {
-    if (pts.empty()) return SkRect::MakeEmpty();
-    SkRect r = SkRect::MakeLTRB(pts[0].x, pts[0].y, pts[0].x, pts[0].y);
+gfx::Rect pointsBounds(std::span<const PointF> pts) {
+    if (pts.empty()) return gfx::Rect{};
+    gfx::Rect r = gfx::Rect{pts[0].x, pts[0].y, pts[0].x, pts[0].y};
     for (const auto& p : pts) {
-        r.fLeft = std::min(r.fLeft, p.x);
-        r.fTop = std::min(r.fTop, p.y);
-        r.fRight = std::max(r.fRight, p.x);
-        r.fBottom = std::max(r.fBottom, p.y);
+        r.left = std::min(r.left, p.x);
+        r.top = std::min(r.top, p.y);
+        r.right = std::max(r.right, p.x);
+        r.bottom = std::max(r.bottom, p.y);
     }
     return r;
 }
 
-SkRect pathBounds(std::string_view d, bool& ok) {
-    SkPath path;
-    std::string s(d);
-    if (!SkParsePath::FromSVGString(s.c_str(), &path)) { ok = false; return SkRect::MakeEmpty(); }
-    return path.getBounds();
+gfx::Rect pathBounds(std::string_view d, bool& ok) {
+    const std::optional<gfx::Path> path = gfx::parseSvgPath(d);
+    if (!path) { ok = false; return {}; }
+    return path->controlBounds();
 }
 
-bool spanBounds(const CommandBuffer& buf, SkRect& out);
+bool spanBounds(const CommandBuffer& buf, gfx::Rect& out);
 
 // A draw command's bounds in the space it is recorded in. False: unbounded.
-bool commandBounds(const CommandBuffer& buf, const DrawCommand& cmd, SkRect& r) {
+bool commandBounds(const CommandBuffer& buf, const DrawCommand& cmd, gfx::Rect& r) {
     bool ok = true;
     std::visit(
         [&](const auto& c) {
             using T = std::decay_t<decltype(c)>;
             auto rect = [&](float x, float y, float w, float h, float outset) {
-                r = SkRect::MakeXYWH(x, y, w, h).makeSorted();
-                r.outset(outset, outset);
+                r = gfx::Rect::xywh(x, y, w, h).sorted();
+                r = r.outset(outset, outset);
             };
             if constexpr (std::is_same_v<T, Cmd_FillRect> || std::is_same_v<T, Cmd_FillRoundRect> ||
                           std::is_same_v<T, Cmd_FillRoundRectRadii>) {
@@ -347,20 +309,19 @@ bool commandBounds(const CommandBuffer& buf, const DrawCommand& cmd, SkRect& r) 
                 } else {
                     rect(c.x + c.offsetX, c.y + c.offsetY, c.w, c.h,
                          std::fabs(c.spread) + 2.0f * std::max(0.0f, c.blur));
-                    r.join(SkRect::MakeXYWH(c.x, c.y, c.w, c.h).makeSorted());
+                    r = r.join(gfx::Rect::xywh(c.x, c.y, c.w, c.h).sorted());
                 }
             } else if constexpr (std::is_same_v<T, Cmd_DrawText>) {
-                const SkTextBlob* blob =
+                const TextBlob* blob =
                     c.blobIndex != CommandBuffer::kNoTextBlob ? buf.textBlobAt(c.blobIndex) : nullptr;
                 if (!blob) { ok = false; return; }
-                r = blob->bounds().makeOffset(c.x, c.y);
+                r = blob->bounds.offset(c.x, c.y);
                 const float blurPad = 2.0f * std::max(0.0f, c.blur);
-                r.outset(blurPad, blurPad);
+                r = r.outset(blurPad, blurPad);
             } else if constexpr (std::is_same_v<T, Cmd_DrawLine>) {
-                r = SkRect::MakeLTRB(c.x1, c.y1, c.x2, c.y2).makeSorted();
-                r.outset(c.thickness, c.thickness);
-            } else if constexpr (std::is_same_v<T, Cmd_DrawImage> || std::is_same_v<T, Cmd_DrawPixelsRGBA> ||
-                                 std::is_same_v<T, Cmd_DrawSharedPixels>) {
+                r = gfx::Rect{c.x1, c.y1, c.x2, c.y2}.sorted();
+                r = r.outset(c.thickness, c.thickness);
+            } else if constexpr (std::is_same_v<T, Cmd_DrawPicture>) {
                 rect(c.x, c.y, c.w, c.h, 0);
             } else if constexpr (std::is_same_v<T, Cmd_DrawCircle>) {
                 rect(c.cx - c.r, c.cy - c.r, 2 * c.r, 2 * c.r, c.strokeWidth);
@@ -368,13 +329,13 @@ bool commandBounds(const CommandBuffer& buf, const DrawCommand& cmd, SkRect& r) 
                 rect(c.cx - c.rx, c.cy - c.ry, 2 * c.rx, 2 * c.ry, c.strokeWidth);
             } else if constexpr (std::is_same_v<T, Cmd_DrawPath>) {
                 r = pathBounds(buf.stringAt(c.pathOffset, c.pathLen), ok);
-                r.outset(2.0f * c.strokeWidth, 2.0f * c.strokeWidth);
+                r = r.outset(2.0f * c.strokeWidth, 2.0f * c.strokeWidth);
             } else if constexpr (std::is_same_v<T, Cmd_DrawPolygon>) {
                 r = pointsBounds(buf.spanAt<PointF>(c.pointsOffset, c.pointsLen));
-                r.outset(2.0f * c.strokeWidth, 2.0f * c.strokeWidth);
+                r = r.outset(2.0f * c.strokeWidth, 2.0f * c.strokeWidth);
             } else if constexpr (std::is_same_v<T, Cmd_DrawPolyline>) {
                 r = pointsBounds(buf.spanAt<PointF>(c.pointsOffset, c.pointsLen));
-                r.outset(2.0f * c.strokeWidth, 2.0f * c.strokeWidth);
+                r = r.outset(2.0f * c.strokeWidth, 2.0f * c.strokeWidth);
             } else if constexpr (std::is_same_v<T, Cmd_DrawSvgPath>) {
                 r = pathBounds(buf.stringAt(c.pathOffset, c.pathLen), ok);
                 if (!ok) return;
@@ -382,20 +343,20 @@ bool commandBounds(const CommandBuffer& buf, const DrawCommand& cmd, SkRect& r) 
                 // the stroke's miter can reach out by half its width times
                 // the limit.
                 const float reach = c.strokeStyle.width * std::max(1.0f, c.strokeStyle.miterLimit);
-                r.outset(reach, reach);
+                r = r.outset(reach, reach);
             } else if constexpr (std::is_same_v<T, Cmd_DrawSvgText>) {
-                const SkTextBlob* blob = buf.textBlobAt(c.blobIndex);
+                const TextBlob* blob = buf.textBlobAt(c.blobIndex);
                 if (!blob) { ok = false; return; }
-                r = blob->bounds().makeOffset(c.x, c.y);
+                r = blob->bounds.offset(c.x, c.y);
                 const float reach = c.strokeStyle.width * std::max(1.0f, c.strokeStyle.miterLimit);
-                r.outset(reach + 1.0f, reach + 1.0f);
+                r = r.outset(reach + 1.0f, reach + 1.0f);
             } else if constexpr (std::is_same_v<T, Cmd_FillLinearGradient> ||
                                  std::is_same_v<T, Cmd_FillRadialGradient> ||
                                  std::is_same_v<T, Cmd_FillConicGradient>) {
                 rect(c.x, c.y, c.w, c.h, 0);
             } else if constexpr (std::is_same_v<T, Cmd_ReplaySpan>) {
                 const CommandBuffer* span = buf.spanAt(c.index);
-                if (!span) { r = SkRect::MakeEmpty(); return; }
+                if (!span) { r = gfx::Rect{}; return; }
                 ok = spanBounds(*span, r);
             } else {
                 // A clear, a backdrop filter, an inline canvas: everywhere.
@@ -407,43 +368,43 @@ bool commandBounds(const CommandBuffer& buf, const DrawCommand& cmd, SkRect& r) 
 }
 
 // Map `local` (drawn under `w`) into the space the walk started in.
-bool mapped(const Walker& w, const SkRect& local, SkRect& out) {
+bool mapped(const Walker& w, const gfx::Rect& local, gfx::Rect& out) {
     if (w.cur.perspective) return false;
     if (w.cur.inFilter) {
         out = w.cur.filterBounds;
         return true;
     }
-    out = w.cur.m.mapRect(local);
+    out = w.cur.m.map(local);
     return true;
 }
 
 // A buffer's bounds in its own space (memoized on the buffer).
-bool spanBounds(const CommandBuffer& buf, SkRect& out) {
+bool spanBounds(const CommandBuffer& buf, gfx::Rect& out) {
     if (buf.boundsState_ == 2) return false;
     if (buf.boundsState_ == 1) {
-        out = SkRect::MakeLTRB(buf.boundsLTRB_[0], buf.boundsLTRB_[1], buf.boundsLTRB_[2], buf.boundsLTRB_[3]);
+        out = gfx::Rect{buf.boundsLTRB_[0], buf.boundsLTRB_[1], buf.boundsLTRB_[2], buf.boundsLTRB_[3]};
         return true;
     }
     Walker w;
-    SkRect acc = SkRect::MakeEmpty();
+    gfx::Rect acc;
     bool bounded = true;
     for (const auto& cmd : buf.commands()) {
         if (std::holds_alternative<Cmd_SaveLayerMask>(cmd)) { bounded = false; break; }
         if (isStateCommand(cmd)) { w.apply(buf, cmd); continue; }
         if (isBreak(cmd)) continue;
-        SkRect local, dev;
+        gfx::Rect local, dev;
         if (!commandBounds(buf, cmd, local) || !mapped(w, local, dev)) { bounded = false; break; }
-        acc.join(dev);
+        acc = acc.join(dev);
     }
     if (!bounded) {
         buf.boundsState_ = 2;
         return false;
     }
     buf.boundsState_ = 1;
-    buf.boundsLTRB_[0] = acc.fLeft;
-    buf.boundsLTRB_[1] = acc.fTop;
-    buf.boundsLTRB_[2] = acc.fRight;
-    buf.boundsLTRB_[3] = acc.fBottom;
+    buf.boundsLTRB_[0] = acc.left;
+    buf.boundsLTRB_[1] = acc.top;
+    buf.boundsLTRB_[2] = acc.right;
+    buf.boundsLTRB_[3] = acc.bottom;
     out = acc;
     return true;
 }
@@ -451,18 +412,18 @@ bool spanBounds(const CommandBuffer& buf, SkRect& out) {
 void damageCommand(const CommandBuffer& buf, const DrawCommand& cmd, const Walker& w, Damage& d) {
     if (d.full) return;
     if (isBreak(cmd)) { d.setFull(); return; }
-    SkRect local, dev;
+    gfx::Rect local, dev;
     if (!commandBounds(buf, cmd, local) || !mapped(w, local, dev)) { d.setFull(); return; }
-    if (dev.isEmpty()) return;
-    d.addRect(dev.fLeft - kPad, dev.fTop - kPad, dev.fRight + kPad, dev.fBottom + kPad);
+    if (dev.empty()) return;
+    d.addRect(dev.left - kPad, dev.top - kPad, dev.right + kPad, dev.bottom + kPad);
 }
 
 // The same transform, to a thousandth of a unit: one reached through other
 // steps (a translate and its inverse round a moved span) is the same place.
-bool sameMatrix(const SkMatrix& a, const SkMatrix& b) {
-    for (int k = 0; k < 9; ++k)
-        if (std::fabs(a[k] - b[k]) > 1e-3f) return false;
-    return true;
+bool sameMatrix(const gfx::Matrix& a, const gfx::Matrix& b) {
+    auto near = [](float x, float y) { return std::fabs(x - y) <= 1e-3f; };
+    return near(a.a, b.a) && near(a.b, b.b) && near(a.c, b.c) && near(a.d, b.d) && near(a.e, b.e) && near(a.f, b.f) &&
+           near(a.g, b.g) && near(a.h, b.h) && near(a.i, b.i);
 }
 
 bool sameState(const Walker& a, const Walker& b) {
@@ -581,54 +542,7 @@ void diffLevel(const CommandBuffer& ob, Walker ow, const CommandBuffer& nb, Walk
 
 }  // namespace
 
-bool commandBufferBounds(const CommandBuffer& buf, SkRect& out) { return spanBounds(buf, out); }
-
-// coveringBounds over one level, from the walk's state at it: a span that
-// reaches the area is walked into, so what is joined is the draws that do.
-bool coverLevel(const CommandBuffer& buf, Walker w, const SkRect& area, SkRect& out) {
-    for (const auto& cmd : buf.commands()) {
-        // SaveLayerMask (kDstIn) modifies pixels outside its children's bounds across the whole surface/clip.
-        if (std::holds_alternative<Cmd_SaveLayerMask>(cmd)) return false;
-        if (isStateCommand(cmd)) { w.apply(buf, cmd); continue; }
-        if (isBreak(cmd)) continue;
-        SkRect local, dev;
-        if (!commandBounds(buf, cmd, local) || !mapped(w, local, dev)) return false;
-        if (!SkRect::Intersects(dev, area)) continue;
-        if (const auto* rs = std::get_if<Cmd_ReplaySpan>(&cmd)) {
-            const CommandBuffer* span = buf.spanAt(rs->index);
-            if (span && !coverLevel(*span, w, area, out)) return false;
-            continue;
-        }
-        // A layer's device is the clip it opens under, and what is drawn in
-        // it rasters against that device (a gradient's dither, a glyph's
-        // and a rounded edge's antialiasing): under another clip, a pixel
-        // or two comes out otherwise.
-        if (w.cur.inLayer) return false;
-        // A fill of an axis-aligned rect without antialiasing (a background,
-        // a gradient) covers the same pixels however a clip cuts it: the
-        // page's background reaches every damage and need not be drawn
-        // whole. Under a rotation or a skew it is a path, whose edges the
-        // CPU clips geometrically, stepping them otherwise.
-        const bool cutSafe = w.cur.m.rectStaysRect() &&
-                             (std::holds_alternative<Cmd_FillRect>(cmd) ||
-                              std::holds_alternative<Cmd_FillLinearGradient>(cmd) ||
-                              std::holds_alternative<Cmd_FillRadialGradient>(cmd) ||
-                              std::holds_alternative<Cmd_FillConicGradient>(cmd));
-        if (!cutSafe) out.join(dev);
-        // And the rounded clips it is drawn under, whole: Ganesh draws under
-        // one by what else the clip holds (a rect cutting it, or none) and
-        // the surface's edge, which a smaller surface or a clip cutting it
-        // would change.
-        if (w.cur.pathClip) return false;
-        out.join(w.cur.shapeClips);
-    }
-    return true;
-}
-
-bool coveringBounds(const CommandBuffer& buf, const SkRect& area, SkRect& out) {
-    out = area;
-    return coverLevel(buf, Walker{}, area, out);
-}
+bool commandBufferBounds(const CommandBuffer& buf, gfx::Rect& out) { return spanBounds(buf, out); }
 
 Damage diffDamage(const CommandBuffer& older, const CommandBuffer& newer) {
     Damage d;

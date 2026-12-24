@@ -1,4 +1,5 @@
 #include "bronze_host/host_canvas2d.h"
+#include "gfx/gpu.h"
 #include "bronze_host/host_canvas2d_matrix.h"
 #include "bronze_host/host_canvas_gradient.h"
 #include "bronze_host/host_canvas_pattern.h"
@@ -20,7 +21,6 @@
 #include "layout/computed_style.h"
 #include "layout/el_video.h"
 #include "render/image_store.h"
-#include "render/skia_gpu.h"
 #include "util/string_utils.h"
 
 #include <cmath>
@@ -633,48 +633,27 @@ void installCanvas2DContextClass() {
         if (!cs || a.empty()) return ev::undefined();
         const Rooted src(a[0]);
 
-        const uint8_t* rgba = nullptr;
-        int imgW = 0, imgH = 0;
-        sk_sp<SkImage> skImg;
-        std::shared_ptr<render::GpuImageUpload> upload;
-
+        gfx::ImageRef img;
+        gfx::PreloadRef upload;
         if (auto* bmp = hostImageBitmapOfMut(src)) {
             if (bmp->closed) return ev::undefined();
-            if (bmp->image) {
-                skImg = bmp->image;
-                upload = bmp->upload;
-                imgW = bmp->width;
-                imgH = bmp->height;
-            } else if (bmp->rgba()) {
-                rgba = bmp->rgba();
-                imgW = bmp->width;
-                imgH = bmp->height;
-            }
-        } else if (const HostImage* img = hostImageOf(src)) {
-            if (img && img->ok && (skImg = img->skImage())) {
-                imgW = skImg->width();
-                imgH = skImg->height();
-                if (img->pixels) upload = render::SkiaGpu::findOnTarget(img->pixels->id);
+            img = bmp->image();
+            upload = bmp->upload;
+        } else if (const HostImage* el = hostImageOf(src)) {
+            if (el->ok && (img = el->picture()) && int64_t(img->width()) * img->height() >= gfx::kWorthPreloading) {
+                upload = gfx::Gpu::preload(img);
             }
         } else if (dom::Element* srcEl = hostElementOf(src)) {
             if (auto* srcCs = static_cast<canvas::CanvasScene*>(srcEl->canvasScene())) {
-                skImg = srcCs->snapshotImage();
-                if (skImg) {
-                    imgW = skImg->width();
-                    imgH = skImg->height();
-                }
+                img = srcCs->snapshotImage();
             } else if (auto* vc = srcEl->videoControl()) {
                 int vw = 0, vh = 0;
                 const uint8_t* px = vc->currentFrameRgba(&vw, &vh);
-                if (px && vw > 0 && vh > 0) {
-                    rgba = px;
-                    imgW = vw;
-                    imgH = vh;
-                }
+                if (px && vw > 0 && vh > 0) img = gfx::Image::copy(px, vw, vh, static_cast<size_t>(vw) * 4, false);
             }
         }
-
-        if (!rgba && !skImg) return ev::undefined();
+        if (!img) return ev::undefined();
+        const int imgW = img->width(), imgH = img->height();
 
         float sx = 0, sy = 0, sw = static_cast<float>(imgW), sh = static_cast<float>(imgH);
         float dx = 0, dy = 0, dw = static_cast<float>(imgW), dh = static_cast<float>(imgH);
@@ -698,11 +677,7 @@ void installCanvas2DContextClass() {
             dy = static_cast<float>(ev::toDouble(a[2]));
         }
 
-        if (skImg) {
-            cs->drawImage(skImg, sx, sy, sw, sh, dx, dy, dw, dh, std::move(upload));
-        } else {
-            cs->drawImage(rgba, imgW, imgH, sx, sy, sw, sh, dx, dy, dw, dh);
-        }
+        cs->drawImage(std::move(img), sx, sy, sw, sh, dx, dy, dw, dh, std::move(upload));
         return ev::undefined();
     });
 

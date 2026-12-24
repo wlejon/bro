@@ -23,14 +23,12 @@
 #include "dom/event.h"
 #include "layout/box.h"
 #include "layout/element_ref_adapter.h"
-#include "layout/skia_text_metrics.h"
+#include "layout/shaped_text_metrics.h"
 #include "audio_inference/audio_inference.h"
 #include "platform/desktop_platform.h"
 #include "platform/event_loop.h"
 #include "platform/window.h"
 #include "engine/host_runtime_bridge.h"
-#include "render/skia_backend.h"
-#include "render/skia_gpu.h"
 
 #include <broaudio/engine.h>
 #include "scene/scene_graph.h"
@@ -423,7 +421,7 @@ void Engine::Impl::windowedFrame(bool modal) {
 
         if (canvasScenes_.hasParked() && framePresenter_->isRasterIdle()) {
             canvasScenes_.releaseParked();
-            if (skiaGpu_) skiaGpu_->collect();
+            if (gpu_) gpu_->collect();
         }
         {
             const double t = util::currentTimeMs();

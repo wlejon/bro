@@ -5,7 +5,7 @@
  * CanvasRenderingContext2D - 2D Canvas Graphics Context
  * =============================================================================
  *
- * High-performance 2D drawing context backed by Skia graphics engine.
+ * High-performance 2D drawing context.
  * Supports path drawing, gradients, text measurement, image rendering,
  * and pixel buffer manipulation.
  * @example

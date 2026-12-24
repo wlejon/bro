@@ -62,7 +62,7 @@ set(_bro_engine_archives
     bro_canvas bro_webgl bro_audio_inference bro_engine bro_bronze_host bro_bronze_js)
 set(_bro_optional_core_archives
     bro_tile bro_tilecache brotable bro_terminal bro_a11y bro_compositor bro_dynamics bro_scene
-    bro_video bro_eye bro_webp bro_avif broimage brodbus
+    bro_video bro_eye bro_avif broimage brodbus
     brotensor_core brotensor_api bromesh brass)
 # With static packs brotensor's own interface whole-archives its backends (kept,
 # as static embedders register them through it); naming them here as well would
@@ -111,9 +111,9 @@ else()
     # or OpenSSL libcrypto) never suffers ELF symbol interposition across ABI
     # versions, while bro and its ecosystem siblings stay exported.
     set(_bro_hidden_third_party_libs
-        libopus.a libvpx.a libdav1d.a libwebm.a libwebp_decode.a
+        libopus.a libvpx.a libdav1d.a libwebm.a
         libssl.a libcrypto.a libcurl.a libsqlite3.a
-        libskia.a libskia_harfbuzz.a libskia_icu_bidi.a libskia_shaper.a
+        libharfbuzz.a
         libminiz.a libllhttp.a liblibremidi.a
         libdraco.a libmeshoptimizer.a libosqpstatic.a
         libRecast.a libDetour.a libDetourTileCache.a

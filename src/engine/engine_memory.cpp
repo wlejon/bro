@@ -11,11 +11,10 @@
 #include "engine/host_runtime_bridge.h"
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
+#include "gfx/gpu.h"
 #include "render/image_store.h"
-#include "render/skia_gpu.h"
 #include "util/exe_dir.h"
 
-#include <include/core/SkGraphics.h>
 
 #include <algorithm>
 #include <cctype>
@@ -369,15 +368,11 @@ std::string Engine::memoryReport(bool detail) {
     out += "mir       function bodies held " + mb(static_cast<double>(bodies.liveBytes)) + "  built " +
            std::to_string(bodies.built) + "  released " + std::to_string(bodies.released) + "\n";
 
-    out += "skia      glyph cache " + mb(static_cast<double>(SkGraphics::GetFontCacheUsed())) + " of " +
-           mb(static_cast<double>(SkGraphics::GetFontCacheLimit())) + "  cpu resource cache " +
-           mb(static_cast<double>(SkGraphics::GetResourceCacheTotalBytesUsed())) + "\n";
-    const render::SkiaGpu::MemoryStats g = render::SkiaGpu::targetMemoryStats();
-    if (g.valid)
-        out += "ganesh    resources " + mb(static_cast<double>(g.ganeshBytes)) + " (purgeable " +
-               mb(static_cast<double>(g.ganeshPurgeableBytes)) + ") of " + mb(static_cast<double>(g.ganeshLimit)) +
-               "  device pool host-visible " + mb(static_cast<double>(g.poolHostVisibleBytes)) + "  device-only " +
-               mb(static_cast<double>(g.poolDeviceOnlyBytes)) + "\n";
+    if (const auto g = gfx::Gpu::firstMemory())
+        out += "drawing   textures " + mb(static_cast<double>(g->textures)) + " (" + std::to_string(g->live) + ")  pictures " +
+               mb(static_cast<double>(g->pictures)) + "  buffers " + mb(static_cast<double>(g->buffers)) +
+               "  device pool host-visible " + mb(static_cast<double>(g->poolHostVisible)) + "  device-only " +
+               mb(static_cast<double>(g->poolDeviceOnly)) + "\n";
     {
         render::ImageStore& store = render::ImageStore::instance();
         out += "images    " + std::to_string(store.cachedCount()) + " decoded, " +

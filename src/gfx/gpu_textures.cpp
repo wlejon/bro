@@ -15,12 +15,13 @@ using namespace std::chrono_literals;
 
 namespace {
 
-constexpr uint64_t kWithLevels = uint64_t(1) << 63;
 // How long what nobody draws with is kept.
 constexpr auto kIdle = 2s;
+// And a video's frame, of which there is another every few ms.
+constexpr auto kIdleVideo = 100ms;
 
 size_t bytesOf(const Texture& t) {
-    const size_t texel = t.format() == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : 4;
+    const size_t texel = t.format() == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : t.format() == VK_FORMAT_R8_UNORM ? 1 : 4;
     const size_t base = size_t(t.width()) * size_t(t.height()) * texel;
     return t.levels() > 1 ? base * 4 / 3 : base;
 }
@@ -31,24 +32,17 @@ uint32_t levelsFor(int w, int h) {
     return n;
 }
 
-void premultiply(const uint8_t* from, uint8_t* to, size_t pixels) {
-    for (size_t k = 0; k < pixels; ++k, from += 4, to += 4) {
-        uint32_t v;
-        std::memcpy(&v, from, 4);
-        const uint32_t a = v >> 24;
-        if (a != 255) {
-            // Two channels at a time, each (c a + 127) / 255.
-            uint32_t rb = (v & 0xff00ff) * a + 0x800080;
-            uint32_t g = ((v >> 8) & 0xff) * a + 0x80;
-            rb = ((rb + ((rb >> 8) & 0xff00ff)) >> 8) & 0xff00ff;
-            g = ((g + (g >> 8)) >> 8) & 0xff;
-            v = rb | g << 8 | a << 24;
-        }
-        std::memcpy(to, &v, 4);
-    }
-}
-
 } // namespace
+
+void copyRows(VkCommandBuffer cmd, VkBuffer from, const Texture& to, int row, int rows) {
+    const VkDeviceSize texel = to.format() == VK_FORMAT_R8_UNORM ? 1 : 4;
+    VkBufferImageCopy copy{};
+    copy.bufferOffset = VkDeviceSize(row) * VkDeviceSize(to.width()) * texel;
+    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.imageOffset = {0, row, 0};
+    copy.imageExtent = {uint32_t(to.width()), uint32_t(rows), 1};
+    vkCmdCopyBufferToImage(cmd, from, to.image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+}
 
 Texture::~Texture() {
     if (!core_) return;
@@ -122,7 +116,8 @@ TextureRef GpuCore::takeSpare(VkFormat format, int width, int height) {
         auto up = [](int v) { return (v + 63) & ~63; };
         const int most = int(vulkan->deviceProperties().limits.maxImageDimension2D);
         auto t = make(std::min(up(width), std::max(width, most)), std::min(up(height), std::max(height, most)), format, 1,
-                      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+                      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                          VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT);
         if (!t) return nullptr;
         spares.push_back({std::move(t), {}});
         best = &spares.back();
@@ -174,44 +169,134 @@ TextureRef GpuCore::textureOf(const Image& image, bool mipmaps) {
         t->chain_ = out;
         return out;
     }
-    if (!image.pixels()) return nullptr;
+    if (!image.i420() && !image.pixels()) return nullptr;
     std::unique_lock lock(mutex);
-    for (uint64_t key : {image.id() | kWithLevels, image.id()}) {
-        if (key == image.id() && mipmaps) break;
-        auto it = pictures.find(key);
+    uint64_t key = image.id() | (mipmaps ? kWithLevels : 0);
+    for (uint64_t k : {image.id() | kWithLevels, image.id()}) {
+        if (k == image.id() && mipmaps) break;
+        auto it = pictures.find(k);
         if (it == pictures.end()) continue;
+        if (it->second.state == Picture::State::Asked) {   // not begun: sooner done here than waited for
+            key = k;
+            break;
+        }
         made.wait(lock, [&] {
-            it = pictures.find(key);
-            return it == pictures.end() || !it->second.making;
+            it = pictures.find(k);
+            return it == pictures.end() || it->second.state != Picture::State::Making;
         });
         if (it == pictures.end()) break;
-        it->second.used = Clock::now();
+        it->second.used = std::max(it->second.used, Clock::now());
         return it->second.texture;
     }
-    const uint64_t key = image.id() | (mipmaps ? kWithLevels : 0);
-    pictures[key] = {nullptr, true, Clock::now()};
-    const uint32_t levels = mipmaps ? levelsFor(image.width(), image.height()) : 1;
-    auto t = make(image.width(), image.height(), VK_FORMAT_R8G8B8A8_UNORM, levels,
-                  VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                      (levels > 1 ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0));
-    if (!t) LOG_ERROR("gfx: no texture for a %dx%d picture", image.width(), image.height());
-    // The pixels are copied without the lock: a big picture takes a while.
+    const bool video = image.i420() != nullptr;
+    pictures[key] = {nullptr, Picture::State::Making, Clock::now(), video, image.owner(), image.owner() != nullptr};
     lock.unlock();
-    Buffer from;
-    const size_t pixels = size_t(image.width()) * size_t(image.height());
-    if (t && buffer(from, pixels * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
-        if (image.premultiplied()) std::memcpy(from.mapped, image.pixels(), pixels * 4);
-        else premultiply(image.pixels(), static_cast<uint8_t*>(from.mapped), pixels);
-    } else {
-        t.reset();
-    }
+    auto t = makePicture(image, key & kWithLevels ? levelsFor(image.width(), image.height()) : 1, false);
     lock.lock();
-    bufferBytes += size_t(from.size);
-    if (t) uploads.push_back({t, from});
-    pictures[key] = {t, false, Clock::now()};
+    pictures[key] = {t, Picture::State::Done, Clock::now(), video, image.owner(), image.owner() != nullptr};
     made.notify_all();
     return t;
+}
+
+// The picture's texture, its pixels on the way to it: to be there before what
+// is submitted next, or (`ahead`) copied by now, beside the frames.
+std::shared_ptr<Texture> GpuCore::makePicture(const Image& image, uint32_t levels, bool ahead) {
+    const int w = image.width(), h = image.height();
+    const uint8_t* const i420 = image.i420();
+    const int cw = (w + 1) / 2, ch = (h + 1) / 2;   // of a video's U and V
+    constexpr VkImageUsageFlags kCopied =
+        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    Upload u;
+    {
+        std::lock_guard lock(mutex);
+        u.texture = make(w, h, VK_FORMAT_R8G8B8A8_UNORM, levels,
+                         kCopied | (levels > 1 || i420 ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0));
+        if (i420) u.planes = make(2 * cw, h + ch, VK_FORMAT_R8_UNORM, 1, kCopied);
+    }
+    if (!u.texture || (i420 && !u.planes)) {
+        LOG_ERROR("gfx: no texture for a %dx%d picture", w, h);
+        return nullptr;
+    }
+    // The pixels are copied without the lock: a big picture takes a while.
+    const size_t pixels = size_t(w) * size_t(h);
+    const size_t bytes = i420 ? size_t(2 * cw) * size_t(h + ch) : pixels * 4;
+    if (!buffer(u.from, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
+        return nullptr;
+    }
+    uint8_t* to = static_cast<uint8_t*>(u.from.mapped);
+    if (i420) {
+        u.bt709 = image.bt709();
+        const size_t row = size_t(2 * cw);
+        for (int y = 0; y < h; ++y) std::memcpy(to + row * size_t(y), i420 + size_t(w) * size_t(y), size_t(w));
+        to += row * size_t(h);
+        for (const uint8_t* plane : {i420 + pixels, i420 + pixels + size_t(cw) * size_t(ch)}) {
+            for (int y = 0; y < ch; ++y) std::memcpy(to + row * size_t(y), plane + size_t(cw) * size_t(y), size_t(cw));
+            to += cw;
+        }
+    } else if (image.premultiplied()) {
+        std::memcpy(to, image.pixels(), bytes);
+    } else {
+        premultiply(image.pixels(), to, pixels);
+    }
+    {
+        std::lock_guard lock(mutex);
+        bufferBytes += size_t(u.from.size);
+    }
+    auto t = u.texture;
+    if (ahead && !copyAhead(u)) return nullptr;
+    std::lock_guard lock(mutex);
+    uploads.push_back(std::move(u));
+    if (ahead) flushUploads();
+    return t;
+}
+
+// One pass over all of a level.
+void GpuCore::over(Slot& s, VkPipeline p, VkImageView to, int width, int height, VkDescriptorSet from,
+                   const float (&push)[4]) {
+    vkCmdBindPipeline(s.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
+    vkCmdBindDescriptorSets(s.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, 1, &from, 0, nullptr);
+    VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    color.imageView = to;
+    color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    rendering.renderArea = {{0, 0}, {uint32_t(width), uint32_t(height)}};
+    rendering.layerCount = 1;
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachments = &color;
+    vkCmdBeginRendering(s.cmd, &rendering);
+    const VkViewport viewport{0, 0, float(width), float(height), 0, 1};
+    vkCmdSetViewport(s.cmd, 0, 1, &viewport);
+    vkCmdSetScissor(s.cmd, 0, 1, &rendering.renderArea);
+    vkCmdPushConstants(s.cmd, layout, kStages, 0, sizeof push, push);
+    vkCmdDraw(s.cmd, 3, 1, 0, 0);
+    vkCmdEndRendering(s.cmd);
+}
+
+// A video's planes, just copied, to the colours of the first level, which is
+// left as a copy to it would leave it.
+bool GpuCore::fromPlanes(Slot& s, const Upload& u) {
+    const Texture& t = *u.texture;
+    render::cmdTransitionImage(s.cmd, u.planes->image(), render::colorRange(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    const VkPipeline p = pipeline(GpuStage::Video, GpuMix::Replace, t.format());
+    VkImageView view = VK_NULL_HANDLE;
+    VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    info.image = t.image();
+    info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    info.format = t.format();
+    info.subresourceRange = render::colorRange();
+    if (p == VK_NULL_HANDLE || vkCreateImageView(vulkan->device(), &info, nullptr, &view) != VK_SUCCESS) return false;
+    s.views.push_back(view);
+    render::cmdTransitionImage(s.cmd, t.image(), render::colorRange(), VK_IMAGE_LAYOUT_UNDEFINED,
+                               VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    over(s, p, view, t.width(), t.height(), images(s, u.planes->view(), u.planes->view()),
+         {float(t.width()), float(t.height()), u.bt709 ? 1.0f : 0.0f, 0});
+    render::cmdTransitionImage(s.cmd, t.image(), render::colorRange(), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    return true;
 }
 
 // The levels below the first, each half the one above (shaders/smaller.bk).
@@ -238,31 +323,11 @@ void GpuCore::smaller(Slot& s, const Texture& t) {
         return;
     }
     render::cmdTransitionImage(s.cmd, t.image(), level(0), kCopied, kRead);
-    vkCmdBindPipeline(s.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
     int w = t.width(), h = t.height();
     for (uint32_t k = 1; k < t.levels(); ++k) {
         const int nw = std::max(1, w / 2), nh = std::max(1, h / 2);
         render::cmdTransitionImage(s.cmd, t.image(), level(k), VK_IMAGE_LAYOUT_UNDEFINED, kDrawn);
-        const VkDescriptorSet from = images(s, views[k - 1], views[k - 1]);
-        vkCmdBindDescriptorSets(s.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, 1, &from, 0, nullptr);
-        VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-        color.imageView = views[k];
-        color.imageLayout = kDrawn;
-        color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
-        rendering.renderArea = {{0, 0}, {uint32_t(nw), uint32_t(nh)}};
-        rendering.layerCount = 1;
-        rendering.colorAttachmentCount = 1;
-        rendering.pColorAttachments = &color;
-        vkCmdBeginRendering(s.cmd, &rendering);
-        const VkViewport viewport{0, 0, float(nw), float(nh), 0, 1};
-        vkCmdSetViewport(s.cmd, 0, 1, &viewport);
-        vkCmdSetScissor(s.cmd, 0, 1, &rendering.renderArea);
-        const float push[4] = {float(nw), float(nh), float(w), float(h)};
-        vkCmdPushConstants(s.cmd, layout, kStages, 0, sizeof push, push);
-        vkCmdDraw(s.cmd, 3, 1, 0, 0);
-        vkCmdEndRendering(s.cmd);
+        over(s, p, views[k], nw, nh, images(s, views[k - 1], views[k - 1]), {float(nw), float(nh), float(w), float(h)});
         render::cmdTransitionImage(s.cmd, t.image(), level(k), kDrawn, kRead);
         w = nw, h = nh;
     }
@@ -272,23 +337,47 @@ uint64_t GpuCore::flushUploads() {
     if (uploads.empty()) return 0;
     std::unique_ptr<Slot> s = slot();
     if (!s) return 0;
+    render::QueueSubmit batch;
     for (const Upload& u : uploads) {
         const Texture& t = *u.texture;
-        render::cmdTransitionImage(s->cmd, t.image(), render::colorRange(t.levels()), VK_IMAGE_LAYOUT_UNDEFINED,
-                                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        VkBufferImageCopy copy{};
-        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        copy.imageExtent = {uint32_t(t.width()), uint32_t(t.height()), 1};
-        vkCmdCopyBufferToImage(s->cmd, u.from.buffer, t.image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+        const Texture& to = u.planes ? *u.planes : t;
+        constexpr VkImageLayout kTo = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        if (u.copied) {
+            // From the upload queue's family to this one's, as copyAhead() let
+            // it go. The semaphore is signalled by now; it puts the two in order.
+            render::ImageBarrier b;
+            b.image = to.image();
+            b.range = render::colorRange(to.levels());
+            b.oldLayout = b.newLayout = kTo;
+            b.srcQueueFamily = uint32_t(vulkan->queueFamilies().transferFamily);
+            b.dstQueueFamily = uint32_t(vulkan->queueFamilies().graphicsFamily);
+            b.srcStages = b.dstStages = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            b.dstAccess = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+            render::cmdImageBarrier(s->cmd, b);
+            render::SemaphoreWait done;
+            done.semaphore = vulkan->uploadQueue()->timeline();
+            done.stages = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            done.value = u.copied;
+            batch.waits.push_back(done);
+        } else {
+            if (u.row == 0) {
+                render::cmdTransitionImage(s->cmd, to.image(), render::colorRange(to.levels()), VK_IMAGE_LAYOUT_UNDEFINED, kTo);
+            }
+            copyRows(s->cmd, u.from.buffer, to, u.row, to.height() - u.row);
+        }
+        if (u.planes && !fromPlanes(*s, u)) {
+            LOG_ERROR("gfx: a video's frame cannot be drawn");
+            render::cmdTransitionImage(s->cmd, t.image(), render::colorRange(t.levels()), VK_IMAGE_LAYOUT_UNDEFINED, kTo);
+        }
         smaller(*s, t);
     }
     vkEndCommandBuffer(s->cmd);
-    render::QueueSubmit batch;
     batch.commandBuffers.push_back(s->cmd);
     s->ticket = vulkan->queue().submit(batch);
     const uint64_t ticket = s->ticket;
     slots.push_back(std::move(s));
-    for (const Upload& u : uploads) retire(VK_NULL_HANDLE, VK_NULL_HANDLE, 0, u.from);
+    for (const Upload& u : uploads)
+        if (u.from.buffer != VK_NULL_HANDLE) retire(VK_NULL_HANDLE, VK_NULL_HANDLE, 0, u.from);
     uploads.clear();
     return ticket;
 }
@@ -304,17 +393,27 @@ void GpuCore::collect() {
     });
 }
 
-Gpu::Memory Gpu::memory() const {
-    Memory m;
-    std::lock_guard lock(core_->mutex);
-    for (const Texture* t : core_->live) m.textures += bytesOf(*t);
-    for (const auto& [id, p] : core_->pictures)
+Gpu::Memory GpuCore::memory() {
+    Gpu::Memory m;
+    std::lock_guard lock(mutex);
+    if (!vulkan) return m;
+    for (const Texture* t : live) m.textures += bytesOf(*t);
+    for (const auto& [id, p] : pictures)
         if (p.texture) m.pictures += bytesOf(*p.texture);
     m.textures -= std::min(m.textures, m.pictures);
-    m.buffers = core_->bufferBytes;
-    m.live = int(core_->live.size());
+    m.buffers = bufferBytes;
+    m.live = int(live.size());
+    const render::VulkanAllocatorStats pool = vulkan->memoryPool().stats();
+    m.poolHostVisible = pool.hostVisibleBytes;
+    m.poolDeviceOnly = pool.deviceOnlyBytes;
+    m.poolAllocations = pool.activeAllocationCount;
+    m.poolBlocks = pool.activeBlockCount;
+    m.poolDedicated = pool.dedicatedAllocationCount;
+    m.uploadQueue = vulkan->uploadQueue() != nullptr;
     return m;
 }
+
+Gpu::Memory Gpu::memory() const { return core_->memory(); }
 
 void Gpu::collect() {
     // What goes takes the lock itself on its way out.
@@ -324,7 +423,7 @@ void Gpu::collect() {
         std::lock_guard lock(core_->mutex);
         core_->collect();
         const auto now = GpuCore::Clock::now();
-        if (now - core_->swept < 250ms) return;
+        if (now - core_->swept < 100ms) return;
         core_->swept = now;
         std::erase_if(core_->spares, [&](GpuCore::Spare& s) {
             if (s.texture.use_count() != 1 || now - s.used < kIdle) return false;
@@ -332,7 +431,13 @@ void Gpu::collect() {
             return true;
         });
         std::erase_if(core_->pictures, [&](auto& e) {
-            if (e.second.making || now - e.second.used < kIdle) return false;
+            const GpuCore::Picture& p = e.second;
+            const bool over = p.owned && p.owner.expired();
+            // One somebody holds (a Preload) is wanted.
+            if (p.state != GpuCore::Picture::State::Done || p.texture.use_count() > 1 ||
+                (!over && now - p.used < (p.video ? kIdleVideo : kIdle))) {
+                return false;
+            }
             gone.push_back(std::move(e.second.texture));
             return true;
         });

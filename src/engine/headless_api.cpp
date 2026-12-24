@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "render/surface_renderer.h"
 #include "engine/engine_impl.h"
 #include "a11y/a11y_bridge.h"
 #include "engine/audio_timeline.h"
@@ -17,8 +18,6 @@
 
 #include "render/renderer.h"
 #include "render/raster_renderer.h"
-#include "render/skia_backend.h"
-#include "render/skia_gpu.h"
 #include "render/command_buffer.h"
 #include "render/vulkan_context.h"
 #include "render/vulkan_presenter.h"
@@ -29,7 +28,7 @@
 #include "layout/draw_traversal.h"
 #include "layout/element_ref_adapter.h"
 #include "layout/image_loading.h"
-#include "layout/skia_text_metrics.h"
+#include "layout/shaped_text_metrics.h"
 #include "canvas/canvas_scene.h"
 #include "scene/scene_graph.h"
 #include "webgl/webgl2_context.h"
@@ -37,10 +36,6 @@
 #include <broaudio/engine.h>
 #include "broimage/encode.h"
 
-#include <include/core/SkCanvas.h>
-#include <include/core/SkImage.h>
-#include <include/core/SkPaint.h>
-#include <include/core/SkSurface.h>
 
 #include <algorithm>
 #include <cmath>
@@ -194,10 +189,10 @@ void Engine::flush() {
 
     // As in a windowed frame, a canvas drawing a texture whose upload is not
     // in yet keeps what it showed rather than wait for the copy
-    // (render/gpu_image_upload.h); capturePixels and readbacks never defer.
+    // (gfx::Gpu::preload); capturePixels and readbacks never defer.
     for (auto& cs : impl_->canvasScenes_.all()) cs->rasterize(/*mayDefer=*/true);
     impl_->canvasScenes_.dropGone(impl_->document_.get());
-    if (impl_->skiaGpu_) impl_->skiaGpu_->collect();
+    if (impl_->gpu_) impl_->gpu_->collect();
 
     // Headless has no present: the first flush after the page loaded is its
     // first frame (the page laid out and its canvases drawn), for startup
@@ -348,8 +343,8 @@ std::string Engine::eval(const std::string& code) {
 }
 
 // The composited frame in device px (RGBA8): the same layer pipeline a
-// windowed frame takes — record, replay into layer surfaces (Skia on the GPU,
-// or on the CPU without one), composite — rendered on demand.
+// windowed frame takes — record, replay into layer surfaces (on the GPU, or
+// in memory without one), composite — rendered on demand.
 std::vector<uint8_t> Engine::capturePixels() { return impl_->capturePixelsImpl(nullptr); }
 
 std::vector<uint8_t> Engine::captureHeld(uint64_t& held, bool video) {
@@ -386,8 +381,8 @@ void Engine::dropHeldCapture(uint64_t held) {
 
 std::vector<uint8_t> Engine::Impl::capturePixelsImpl(uint64_t* held) {
     if (!document_) return {};
-    auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get());
-    if (!skia) return {};
+    auto* surfaces = dynamic_cast<render::SurfaceRenderer*>(renderer_.get());
+    if (!surfaces) return {};
     // The frame read back holds the pictures it paints: where a frame paints
     // the gap for an image still decoding, this paint waits for it. (The
     // load itself settles at a frame, as it does in a window.)
@@ -427,7 +422,7 @@ std::vector<uint8_t> Engine::Impl::capturePixelsImpl(uint64_t* held) {
         cs->rasterize();
     }
     canvasScenes_.dropGone(document_.get());
-    if (skiaGpu_) skiaGpu_->collect();
+    if (gpu_) gpu_->collect();
 
     if (systemPanels_->anyVisible()) {
         systemPanels_->tick(clock_.virtualNow());
@@ -457,7 +452,7 @@ std::vector<uint8_t> Engine::Impl::capturePixelsImpl(uint64_t* held) {
     syncDatalist();
     tickTitleTooltip();
     updateSelectionSnapshot();
-    skia->beginFrame(w, h);
+    surfaces->beginFrame(w, h);
     recordAppLayers(appCmds, w, h,
                     insetTop, engine_.contentRight(), engine_.contentBottom(), scrollY_, nullptr, false,
                     incremental ? &raster_.captureScrollLayers : nullptr);
@@ -468,27 +463,27 @@ std::vector<uint8_t> Engine::Impl::capturePixelsImpl(uint64_t* held) {
     recordSystemPanelLayers(sysCmds, w, h);
     recordIframeLayers();
     if (terminalLayers_) terminalLayers_->record(deviceScale_.render);
-    skia->setDeviceScale(deviceScale_.render);
+    surfaces->setDeviceScale(deviceScale_.render);
     if (incremental) {
         const int k = raster_.captureNext;
         raster_.captureNext ^= 1;
-        replayAppLayers(skia, appCmds, raster_.capturePool[k], raster_.capturePoolW[k], raster_.capturePoolH[k],
+        replayAppLayers(surfaces, appCmds, raster_.capturePool[k], raster_.capturePoolW[k], raster_.capturePoolH[k],
                         deviceScale_.toDevice(cw), deviceScale_.toDevice(ch), appLayers, nullptr,
                         &raster_.capturePoolState[k], raster_.captureGeneration, deviceScale_.render, &raster_.captureDamage);
-        raster_.captureScrollLayers.replay(skia);
+        raster_.captureScrollLayers.replay(surfaces);
     } else {
-        replayAppLayers(skia, appCmds,
+        replayAppLayers(surfaces, appCmds,
                         raster_.screenshotHtmlPool, raster_.screenshotHtmlPoolW, raster_.screenshotHtmlPoolH,
                         deviceScale_.toDevice(cw), deviceScale_.toDevice(ch), appLayers);
     }
-    replaySystemPanelLayers(skia, sysCmds,
+    replaySystemPanelLayers(surfaces, sysCmds,
                             raster_.screenshotSystemPool, raster_.screenshotSystemPoolW,
                             raster_.screenshotSystemPoolH,
                             fw, fh, systemLayers);
-    replayIframeLayers(skia);
-    if (terminalLayers_) terminalLayers_->replay(skia);
-    skia->setDeviceScale(1.0f);
-    skia->endFrame();
+    replayIframeLayers(surfaces);
+    if (terminalLayers_) terminalLayers_->replay(surfaces);
+    surfaces->setDeviceScale(1.0f);
+    surfaces->endFrame();
 
     beginFrameComposite();
     if (drmCtx_) drmCtx_->clientLayersComposited = false;

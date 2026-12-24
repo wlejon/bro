@@ -10,8 +10,8 @@
 #include <string>
 #include <vector>
 
-class SkCanvas;
-class SkFont;
+namespace bro::gfx { class Canvas; }
+namespace bro::render { class Lettering; }
 
 namespace bro::util { class JsonOut; }
 
@@ -90,7 +90,7 @@ bool writeStereoWav16(const std::string& path, const std::vector<float>& stereo,
 // Draws a synchronized ear-arrival stereo oscilloscope strip (L cyan, R amber,
 // RMS envelope, magenta onset markers, and red/yellow distortion indicators)
 // for [segStartMs, segEndMs).
-void drawFrameWaveformStrip(SkCanvas* canvas,
+void drawFrameWaveformStrip(gfx::Canvas& canvas,
                             float x,
                             float y,
                             float w,
@@ -99,7 +99,7 @@ void drawFrameWaveformStrip(SkCanvas* canvas,
                             const RecordFrameAudio* frameAudio,
                             double segStartMs,
                             double segEndMs,
-                            const SkFont& font);
+                            render::Lettering& font);
 
 // Emits top-level `"audio"` (including `"quality"`) and `"avSyncTrace"` fields.
 void appendAudioJson(util::JsonOut& j, const RecordAudioAnalysis& audio);

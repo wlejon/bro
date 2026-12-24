@@ -10,9 +10,6 @@
 #include "render/kms_direct_presenter.h"
 #endif
 
-#include <include/core/SkColorType.h>
-#include <include/core/SkPixmap.h>
-#include <include/core/SkSurface.h>
 
 #include <algorithm>
 #include <cmath>
@@ -52,22 +49,6 @@ void transferWriteBarrier(VkCommandBuffer cmd, VkImage image) {
 }
 
 } // namespace
-
-PresentPixels VulkanPresenter::surfaceLayer(SkSurface* surface) {
-    PresentPixels layer;
-    SkPixmap pixmap;
-    if (!surface || !surface->peekPixels(&pixmap)) return layer;
-    if (pixmap.colorType() != kBGRA_8888_SkColorType && pixmap.colorType() != kRGBA_8888_SkColorType) {
-        LOG_ERROR("VulkanPresenter: unsupported surface color type %d", pixmap.colorType());
-        return layer;
-    }
-    layer.pixels = pixmap.addr();
-    layer.width = static_cast<uint32_t>(pixmap.width());
-    layer.height = static_cast<uint32_t>(pixmap.height());
-    layer.stride = static_cast<uint32_t>(pixmap.rowBytes());
-    layer.bgra = pixmap.colorType() == kBGRA_8888_SkColorType;
-    return layer;
-}
 
 VulkanPresenter::VulkanPresenter(VulkanContext& context, VulkanSwapchain& swapchain)
     : context_(context), swapchain_(&swapchain)
@@ -907,12 +888,6 @@ void VulkanPresenter::dropHeldReadback(uint64_t id) {
     context_.frames().defer([ctx, buf, alloc]() { ctx->destroyBuffer(buf, alloc); });
 }
 
-bool VulkanPresenter::presentSurface(SkSurface* surface) {
-    PresentFrame frame;
-    frame.below = surfaceLayer(surface);
-    return present(frame);
-}
-
 bool VulkanPresenter::presentPixels(const void* pixels, uint32_t width, uint32_t height,
                                     uint32_t stride, bool isBgra) {
     PresentFrame frame;
@@ -921,10 +896,9 @@ bool VulkanPresenter::presentPixels(const void* pixels, uint32_t width, uint32_t
 }
 
 bool VulkanPresenter::presentImage(VkImage image, uint32_t width, uint32_t height,
-                                   VkImageLayout currentLayout, SkSurface* overlaySurface) {
+                                   VkImageLayout currentLayout) {
     PresentFrame frame;
-    PresentImage& layer = frame.images.emplace_back(PresentImage::at1to1(image, currentLayout, width, height));
-    if (overlaySurface) layer.above = surfaceLayer(overlaySurface);
+    frame.images.push_back(PresentImage::at1to1(image, currentLayout, width, height));
     return present(frame);
 }
 

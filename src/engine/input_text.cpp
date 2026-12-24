@@ -17,7 +17,7 @@
 #include "layout/el_terminal.h"
 #include "layout/key_handle_result.h"
 #include "layout/selection_geometry.h"
-#include "layout/skia_text_metrics.h"
+#include "layout/shaped_text_metrics.h"
 #include "util/time.h"
 #include "platform/window.h"
 

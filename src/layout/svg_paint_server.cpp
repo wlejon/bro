@@ -5,13 +5,6 @@
 #include "layout/svg_common.h"
 #include "dom/element.h"
 
-#include <include/core/SkMatrix.h>
-#include <include/core/SkPaint.h>
-#include <include/core/SkPathBuilder.h>
-#include <include/core/SkPathUtils.h>
-#include <include/core/SkString.h>
-#include <include/effects/SkDashPathEffect.h>
-#include <include/utils/SkParsePath.h>
 
 #include <algorithm>
 #include <cmath>
@@ -77,7 +70,7 @@ void collectStops(const dom::Element* grad, const bromath::Color& cur, std::vect
     }
 }
 
-bool buildGradient(const SvgPaintCtx& ctx, const dom::Element* grad, const SkRect& bbox,
+bool buildGradient(const SvgPaintCtx& ctx, const dom::Element* grad, const gfx::Rect& bbox,
                    const bromath::Color& cur, SvgPaint& out) {
     const dom::Element* root = ctx.root;
     const std::string gtag = lower(grad->tagName());
@@ -108,10 +101,10 @@ bool buildGradient(const SvgPaintCtx& ctx, const dom::Element* grad, const SkRec
 
     // objectBoundingBox: the gradient is defined in the unit square and mapped
     // onto the box by the transform, so a radial one stretches with it.
-    SkMatrix m = SkMatrix::I();
-    if (obb) m = SkMatrix::MakeAll(bbox.width(), 0, bbox.fLeft, 0, bbox.height(), bbox.fTop, 0, 0, 1);
+    gfx::Matrix m;
+    if (obb) m = gfx::Matrix{bbox.width(), 0, 0, bbox.height(), bbox.left, bbox.top};
     const std::string& gt = attr("gradientTransform");
-    if (!gt.empty()) m.preConcat(parseTransformList(gt));
+    if (!gt.empty()) m = m * parseTransformList(gt);
 
     // A coordinate: in objectBoundingBox units a fraction ("50%" = 0.5); in
     // userSpaceOnUse a percentage is of the viewport's width, height or
@@ -149,9 +142,9 @@ bool buildGradient(const SvgPaintCtx& ctx, const dom::Element* grad, const SkRec
             out.paint.focal[1] = attr("fy").empty() ? cy : len("fy", "50%");
         }
     }
-    out.paint.transform[0] = m.getScaleX(); out.paint.transform[1] = m.getSkewY();
-    out.paint.transform[2] = m.getSkewX();  out.paint.transform[3] = m.getScaleY();
-    out.paint.transform[4] = m.getTranslateX(); out.paint.transform[5] = m.getTranslateY();
+    out.paint.transform[0] = m.a; out.paint.transform[1] = m.b;
+    out.paint.transform[2] = m.c;  out.paint.transform[3] = m.d;
+    out.paint.transform[4] = m.e; out.paint.transform[5] = m.f;
     out.kind = SvgPaint::Kind::Gradient;
     return true;
 }
@@ -162,17 +155,17 @@ std::string trim(const std::string& s) {
     return s.substr(a, s.find_last_not_of(" \t\n\r") - a + 1);
 }
 
-void applyMatrix(render::Renderer* r, const SkMatrix& m) {
+void applyMatrix(render::Renderer* r, const gfx::Matrix& m) {
     if (m.isIdentity()) return;
-    r->concat(m.getScaleX(), m.getSkewY(), m.getSkewX(), m.getScaleY(), m.getTranslateX(), m.getTranslateY());
+    r->concat(m.a, m.b, m.c, m.d, m.e, m.f);
 }
 
-std::string toD(const SkPath& p) { return std::string(SkParsePath::ToSVGString(p).c_str()); }
+std::string toD(const gfx::Path& p) { return gfx::toSvgPath(p); }
 
 } // namespace
 
 SvgPaint resolveSvgPaint(const SvgPaintCtx& ctx, const std::string& value, float opacity,
-                         const SkRect& bbox, const bromath::Color& cur) {
+                         const gfx::Rect& bbox, const bromath::Color& cur) {
     SvgPaint res;
     const std::string v = trim(value);
     const float op = std::clamp(opacity, 0.0f, 1.0f);
@@ -217,9 +210,9 @@ SvgPaint resolveSvgPaint(const SvgPaintCtx& ctx, const std::string& value, float
     return res;
 }
 
-void paintPatternArea(SvgPaintCtx& ctx, const dom::Element* pattern, const SkPath& area,
-                      const SkRect& bbox, float opacity) {
-    if (!pattern || area.isEmpty() || opacity <= 0.0f || ctx.depth >= SvgPaintCtx::kMaxDepth) return;
+void paintPatternArea(SvgPaintCtx& ctx, const dom::Element* pattern, const gfx::Path& area,
+                      const gfx::Rect& bbox, float opacity) {
+    if (!pattern || area.empty() || opacity <= 0.0f || ctx.depth >= SvgPaintCtx::kMaxDepth) return;
     const dom::Element* root = ctx.root;
     auto attr = [&](const char* n) -> const std::string& { return inheritedAttr(pattern, root, n); };
     auto num = [&](const char* n, float def) {
@@ -235,8 +228,8 @@ void paintPatternArea(SvgPaintCtx& ctx, const dom::Element* pattern, const SkPat
     const bool obb = units.empty() || units == "objectBoundingBox";
     float px = num("x", 0), py = num("y", 0), pw = num("width", 0), ph = num("height", 0);
     if (obb) {
-        px = bbox.fLeft + px * bbox.width();
-        py = bbox.fTop + py * bbox.height();
+        px = bbox.left + px * bbox.width();
+        py = bbox.top + py * bbox.height();
         pw *= bbox.width();
         ph *= bbox.height();
     }
@@ -244,26 +237,27 @@ void paintPatternArea(SvgPaintCtx& ctx, const dom::Element* pattern, const SkPat
 
     const dom::Element* content = contentSource(pattern, root, nullptr);
     const std::string& vb = attr("viewBox");
-    SkMatrix contentM = SkMatrix::I();
+    gfx::Matrix contentM;
     if (!vb.empty()) {
         contentM = viewportMatrix(pw, ph, vb, attr("preserveAspectRatio"));
     } else if (attr("patternContentUnits") == "objectBoundingBox") {
-        contentM = SkMatrix::MakeAll(bbox.width(), 0, 0, 0, bbox.height(), 0, 0, 0, 1);
+        contentM = gfx::Matrix{bbox.width(), 0, 0, bbox.height(), 0, 0};
     }
     const std::string& ptStr = attr("patternTransform");
-    SkMatrix pt = ptStr.empty() ? SkMatrix::I() : parseTransformList(ptStr);
+    gfx::Matrix pt = ptStr.empty() ? gfx::Matrix{} : parseTransformList(ptStr);
 
     // The tiles that can reach the area: its bounds in pattern space.
-    SkMatrix inv;
-    if (!pt.invert(&inv)) return;
-    const SkRect cover = inv.mapRect(area.getBounds());
+    bool invertible = false;
+    const gfx::Matrix inv = pt.inverse(&invertible);
+    if (!invertible) return;
+    const gfx::Rect cover = inv.map(area.controlBounds());
     if (!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pw) || !std::isfinite(ph) ||
-        pw <= 0.0f || ph <= 0.0f || !cover.isFinite())
+        pw <= 0.0f || ph <= 0.0f || !cover.finite())
         return;
-    const double dI0 = std::floor((cover.fLeft - px) / pw);
-    const double dI1 = std::ceil((cover.fRight - px) / pw);
-    const double dJ0 = std::floor((cover.fTop - py) / ph);
-    const double dJ1 = std::ceil((cover.fBottom - py) / ph);
+    const double dI0 = std::floor((cover.left - px) / pw);
+    const double dI1 = std::ceil((cover.right - px) / pw);
+    const double dJ0 = std::floor((cover.top - py) / ph);
+    const double dJ1 = std::ceil((cover.bottom - py) / ph);
     if (!std::isfinite(dI0) || !std::isfinite(dI1) || !std::isfinite(dJ0) || !std::isfinite(dJ1)) return;
     constexpr double kMaxIndexSpan = 1e6;
     const double clampedI1 = std::min(dI1, dI0 + kMaxIndexSpan);
@@ -278,9 +272,8 @@ void paintPatternArea(SvgPaintCtx& ctx, const dom::Element* pattern, const SkPat
 
     render::Renderer* r = ctx.r;
     r->save();
-    SkPath clip = area;
-    r->clipSvgPath(toD(clip), clip.getFillType() == SkPathFillType::kEvenOdd ? render::PathFillRule::EvenOdd
-                                                                               : render::PathFillRule::NonZero);
+    r->clipSvgPath(toD(area), area.rule == gfx::FillRule::EvenOdd ? render::PathFillRule::EvenOdd
+                                                                  : render::PathFillRule::NonZero);
     const float safeOp = std::isfinite(opacity) ? std::clamp(opacity, 0.0f, 1.0f) : 1.0f;
     const bool layer = safeOp < 0.999f;
     if (layer) r->saveLayerAlpha(static_cast<uint8_t>(std::lround(safeOp * 255.0f)));
@@ -304,20 +297,19 @@ void paintPatternArea(SvgPaintCtx& ctx, const dom::Element* pattern, const SkPat
     r->restore();
 }
 
-void paintSvgGeometry(SvgPaintCtx& ctx, const SkPath& path, render::PathFillRule rule,
+void paintSvgGeometry(SvgPaintCtx& ctx, const gfx::Path& path, render::PathFillRule rule,
                       const SvgPaint& fill, const SvgPaint& stroke,
                       const render::StrokeStyle& ss, const std::vector<float>& dash,
-                      const SkRect& bbox, const std::string* d) {
-    if (!d && path.isEmpty()) return;
+                      const gfx::Rect& bbox, const std::string* d) {
+    if (!d && path.empty()) return;
     auto direct = [](const SvgPaint& p) {
         return p.kind == SvgPaint::Kind::Solid || p.kind == SvgPaint::Kind::Gradient;
     };
     const bool hasStroke = stroke.kind != SvgPaint::Kind::None && ss.width > 0;
 
     if (fill.kind == SvgPaint::Kind::Pattern) {
-        SkPath area = path;
-        area.setFillType(rule == render::PathFillRule::EvenOdd ? SkPathFillType::kEvenOdd
-                                                                : SkPathFillType::kWinding);
+        gfx::Path area = path;
+        area.rule = rule == render::PathFillRule::EvenOdd ? gfx::FillRule::EvenOdd : gfx::FillRule::NonZero;
         paintPatternArea(ctx, fill.pattern, area, bbox, fill.opacity);
     }
     const bool fillD = direct(fill);
@@ -333,20 +325,20 @@ void paintSvgGeometry(SvgPaintCtx& ctx, const SkPath& path, render::PathFillRule
     }
     if (hasStroke && stroke.kind == SvgPaint::Kind::Pattern) {
         // The stroke's outline as an area.
-        SkPaint p;
-        p.setStyle(SkPaint::kStroke_Style);
-        p.setStrokeWidth(ss.width);
-        p.setStrokeMiter(ss.miterLimit);
-        p.setStrokeCap(ss.cap == render::StrokeStyle::Cap::Round    ? SkPaint::kRound_Cap
-                       : ss.cap == render::StrokeStyle::Cap::Square ? SkPaint::kSquare_Cap
-                                                                    : SkPaint::kButt_Cap);
-        p.setStrokeJoin(ss.join == render::StrokeStyle::Join::Round   ? SkPaint::kRound_Join
-                        : ss.join == render::StrokeStyle::Join::Bevel ? SkPaint::kBevel_Join
-                                                                      : SkPaint::kMiter_Join);
-        if (dash.size() >= 2)
-            p.setPathEffect(SkDashPathEffect::Make(SkSpan(dash.data(), dash.size()), ss.dashOffset));
-        SkPath outline = skpathutils::FillPathWithPaint(path, p);
-        outline.setFillType(SkPathFillType::kWinding);
+        gfx::Stroke s;
+        s.width = ss.width;
+        s.miterLimit = ss.miterLimit;
+        s.cap = ss.cap == render::StrokeStyle::Cap::Round    ? gfx::Stroke::Cap::Round
+                : ss.cap == render::StrokeStyle::Cap::Square ? gfx::Stroke::Cap::Square
+                                                             : gfx::Stroke::Cap::Butt;
+        s.join = ss.join == render::StrokeStyle::Join::Round   ? gfx::Stroke::Join::Round
+                 : ss.join == render::StrokeStyle::Join::Bevel ? gfx::Stroke::Join::Bevel
+                                                               : gfx::Stroke::Join::Miter;
+        if (dash.size() >= 2) {
+            s.dash = dash;
+            s.dashOffset = ss.dashOffset;
+        }
+        const gfx::Path outline = gfx::strokeOutline(path, s);
         paintPatternArea(ctx, stroke.pattern, outline, bbox, stroke.opacity);
     }
 }

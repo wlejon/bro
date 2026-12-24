@@ -150,9 +150,6 @@ target_link_libraries(bro_engine PRIVATE brokit_api)
 bro_pch(bro_engine)
 # The agent view asks the apps' control endpoints for their views (brolink IPC).
 target_link_libraries(bro_engine PRIVATE brolink)
-# <img> intrinsic sizing probes WebP headers too, so the engine needs the same
-# decoder the two image paths use (render/webp_image.h).
-target_link_libraries(bro_engine PRIVATE bro_webp)
 
 if(BRO_BUILD_TESTS)
     # The reload preflight alone: it needs the manifest reader and nothing
@@ -182,6 +179,6 @@ if(BRO_BUILD_TESTS)
         ${bronze_SOURCE_DIR}/src
     )
     target_link_libraries(bro_state_model_test PRIVATE
-        bro_engine bro_tilecache bronze_check htmlayout skia)
+        bro_engine bro_tilecache bronze_check htmlayout)
     target_compile_features(bro_state_model_test PRIVATE cxx_std_20)
 endif()

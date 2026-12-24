@@ -1,36 +1,14 @@
 #include "render/shaped_run.h"
 
 #include "render/font_fallback.h"
-#include "util/log.h"
+#include "render/hb_font.h"
+
+#include <hb.h>
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <limits>
 #include <vector>
-
-#include <include/core/SkMatrix.h>
-#include <include/core/SkPathBuilder.h>
-#include <include/core/SkTextBlob.h>
-#include <optional>
-
-#ifdef __APPLE__
-#include <CoreText/CoreText.h>
-#include <include/ports/SkTypeface_mac.h>
-#else
-#include <include/core/SkCanvas.h>
-#include <include/core/SkPaint.h>
-#include <include/core/SkPixmap.h>
-#include <include/core/SkSurface.h>
-#include <mutex>
-#include <unordered_map>
-#endif
-
-#include <modules/skshaper/include/SkShaper.h>
-#include <modules/skshaper/include/SkShaper_harfbuzz.h>
-#include <modules/skshaper/include/SkShaper_skunicode.h>
-#include <modules/skunicode/include/SkUnicode.h>
-#include <modules/skunicode/include/SkUnicode_bidi.h>
 
 namespace bro::render {
 
@@ -65,11 +43,12 @@ void ShapedRun::reorderRunsVisually() {
     // relative to its own origin (its first glyph sits at the run's pen), so
     // rebasing is a single subtract-then-add per glyph.
     const std::size_t n = glyphs_.size();
-    std::vector<SkGlyphID> g;   g.reserve(n);
-    std::vector<SkPoint>   p;   p.reserve(n);
-    std::vector<SkPoint>   o;   o.reserve(n);
+    std::vector<uint16_t> g;   g.reserve(n);
+    std::vector<gfx::Point>   p;   p.reserve(n);
+    std::vector<gfx::Point>   o;   o.reserve(n);
     std::vector<float>     a;   a.reserve(n);
     std::vector<uint32_t>  c;   c.reserve(n);
+    std::vector<gfx::Rect> ink; ink.reserve(n);
     std::vector<GlyphRun>  nr;  nr.reserve(runs_.size());
 
     float pen = 0.0f;
@@ -78,15 +57,16 @@ void ShapedRun::reorderRunsVisually() {
         const GlyphRun& r = runs_[static_cast<std::size_t>(logical)];
         GlyphRun placed = r;
         placed.first = g.size();
-        const float origin = r.count ? positions_[r.first].fX : 0.0f;
+        const float origin = r.count ? positions_[r.first].x : 0.0f;
         float advance = 0.0f;
         for (std::size_t k = 0; k < r.count; ++k) {
             const std::size_t s = r.first + k;
             g.push_back(glyphs_[s]);
-            p.push_back(SkPoint{positions_[s].fX - origin + pen, positions_[s].fY});
+            p.push_back(gfx::Point{positions_[s].x - origin + pen, positions_[s].y});
             o.push_back(offsets_[s]);
             a.push_back(advances_[s]);
             c.push_back(glyphClusters_[s]);
+            ink.push_back(ink_[s]);
             advance += advances_[s];
         }
         nr.push_back(placed);
@@ -98,6 +78,7 @@ void ShapedRun::reorderRunsVisually() {
     offsets_       = std::move(o);
     advances_      = std::move(a);
     glyphClusters_ = std::move(c);
+    ink_           = std::move(ink);
     runs_          = std::move(nr);
 }
 
@@ -106,15 +87,15 @@ void ShapedRun::expandTabs() {
     constexpr float kTabSize = 8.0f;
     float shift = 0.0f;
     for (const auto& r : runs_) {
-        const SkGlyphID space = r.font.unicharToGlyph(' ');
-        const float spaceAdv = r.font.getWidth(space);
+        const uint16_t space = r.font.glyph(U' ');
+        const float spaceAdv = r.font.advance(space);
         const float stop = spaceAdv * kTabSize;
         for (std::size_t k = 0; k < r.count; ++k) {
             const std::size_t g = r.first + k;
-            positions_[g].fX += shift;
+            positions_[g].x += shift;
             const uint32_t byte = glyphClusters_[g];
             if (byte >= text_.size() || text_[byte] != '\t' || stop <= 0.0f) continue;
-            const float x = positions_[g].fX;
+            const float x = positions_[g].x;
             float next = (std::floor(x / stop) + 1.0f) * stop;
             // A tab narrower than half a space jumps to the following stop.
             if (next - x < spaceAdv * 0.5f) next += stop;
@@ -122,7 +103,8 @@ void ShapedRun::expandTabs() {
             shift += adv - advances_[g];
             advances_[g] = adv;
             glyphs_[g] = space;
-            offsets_[g] = SkPoint{0.0f, 0.0f};
+            offsets_[g] = gfx::Point{0.0f, 0.0f};
+            ink_[g] = {};
         }
     }
     naturalWidth_ += shift;
@@ -130,7 +112,7 @@ void ShapedRun::expandTabs() {
 
 void ShapedRun::finalize() {
     clusters_.clear();
-    bounds_ = SkRect::MakeEmpty();
+    bounds_ = {};
     if (glyphs_.empty()) return;
 
     // Group consecutive glyphs sharing a cluster value. Glyphs arrive in
@@ -173,170 +155,10 @@ void ShapedRun::finalize() {
         c.isWordSep = (c.byteEnd - c.byteStart == 1) && text_[c.byteStart] == ' ';
     }
 
-    // Ink bounds: union of glyph boxes at their natural draw positions.
-    std::vector<SkRect> rects;
-    for (const auto& r : runs_) {
-        if (r.count == 0) continue;
-        rects.resize(r.count);
-        r.font.getBounds(SkSpan<const SkGlyphID>(glyphs_.data() + r.first, r.count),
-                         SkSpan<SkRect>(rects.data(), r.count), nullptr);
-        for (std::size_t k = 0; k < r.count; ++k) {
-            const SkPoint p = positions_[r.first + k] + offsets_[r.first + k];
-            SkRect b = rects[k].makeOffset(p.fX, p.fY);
-            bounds_.join(b);
-        }
+    for (std::size_t i = 0; i < glyphs_.size(); ++i) {
+        const gfx::Point p = positions_[i] + offsets_[i];
+        bounds_ = bounds_.join(ink_[i].offset(p.x, p.y));
     }
-}
-
-namespace {
-
-// Ink box of a glyph with no outline (a colour bitmap: sbix, CBDT, PNG-in-
-// OpenType, or COLR layers). Skia only exposes such a glyph's MASK bounds,
-// and how far those overshoot the ink is up to the platform scaler:
-//   - CoreText rounds its bounds out to whole pixels and then outsets them by
-//     one more pixel for LCD smoothing, so Apple Color Emoji at 48 px reports
-//     a 51 px box around a 48 px bitmap. CoreText's own glyph bounds are the
-//     rectangle it draws the bitmap into, fractional and unpadded, so ask it.
-//   - FreeType (CBDT/sbix) and DirectWrite (COLR/PNG) round the scaled bitmap
-//     or layer bounds out to whole pixels, and the layer bounds of a COLR
-//     glyph (Segoe UI Emoji) are not its ink either: at 64 px the mask box
-//     stands two pixels above the drawn emoji. Nothing cheaper answers the
-//     ink there, so the glyph is drawn once into a scratch mask and the lit
-//     pixels are its box, cached per face, glyph and size.
-#ifndef __APPLE__
-struct InkKey {
-    uint32_t face;
-    SkGlyphID glyph;
-    float size, scaleX, skewX;
-    SkFontHinting hinting;
-    bool operator==(const InkKey& o) const {
-        return face == o.face && glyph == o.glyph && size == o.size &&
-               scaleX == o.scaleX && skewX == o.skewX && hinting == o.hinting;
-    }
-};
-struct InkKeyHash {
-    size_t operator()(const InkKey& k) const {
-        size_t h = std::hash<uint32_t>()(k.face) * 31u + k.glyph;
-        h = h * 31u + std::hash<float>()(k.size);
-        h = h * 31u + std::hash<float>()(k.scaleX);
-        h = h * 31u + std::hash<float>()(k.skewX);
-        return h * 31u + static_cast<size_t>(k.hinting);
-    }
-};
-
-SkRect rasterInkBounds(const SkFont& font, SkGlyphID glyph, const SkRect& mask) {
-    if (mask.isEmpty()) return mask;
-    const InkKey key{font.getTypeface() ? font.getTypeface()->uniqueID() : 0u, glyph,
-                     font.getSize(), font.getScaleX(), font.getSkewX(), font.getHinting()};
-    static std::mutex lock;
-    static std::unordered_map<InkKey, SkRect, InkKeyHash> cache;
-    {
-        std::lock_guard<std::mutex> g(lock);
-        auto it = cache.find(key);
-        if (it != cache.end()) return it->second;
-    }
-    constexpr int kPad = 2;
-    const int left = static_cast<int>(std::floor(mask.fLeft)) - kPad;
-    const int top = static_cast<int>(std::floor(mask.fTop)) - kPad;
-    const int w = static_cast<int>(std::ceil(mask.fRight)) + kPad - left;
-    const int h = static_cast<int>(std::ceil(mask.fBottom)) + kPad - top;
-    if (w <= 0 || h <= 0 || w > 4096 || h > 4096) return mask;
-    sk_sp<SkSurface> surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(w, h));
-    if (!surface) return mask;
-    SkCanvas* canvas = surface->getCanvas();
-    canvas->clear(SK_ColorTRANSPARENT);
-    SkPaint paint;
-    paint.setColor(SK_ColorBLACK);
-    canvas->drawSimpleText(&glyph, sizeof(glyph), SkTextEncoding::kGlyphID,
-                           static_cast<float>(-left), static_cast<float>(-top), font, paint);
-    SkPixmap px;
-    if (!surface->peekPixels(&px)) return mask;
-    int x0 = w, x1 = -1, y0 = h, y1 = -1;
-    for (int y = 0; y < h; ++y) {
-        const uint32_t* row = px.addr32(0, y);
-        for (int x = 0; x < w; ++x) {
-            if ((row[x] >> 24) == 0) continue;
-            x0 = std::min(x0, x);
-            x1 = std::max(x1, x);
-            y0 = std::min(y0, y);
-            y1 = std::max(y1, y);
-        }
-    }
-    const SkRect ink = x1 < 0 ? SkRect::MakeEmpty()
-                              : SkRect::MakeLTRB(static_cast<float>(x0 + left),
-                                                 static_cast<float>(y0 + top),
-                                                 static_cast<float>(x1 + 1 + left),
-                                                 static_cast<float>(y1 + 1 + top));
-    std::lock_guard<std::mutex> g(lock);
-    if (cache.size() >= 1024) cache.clear();
-    cache.emplace(key, ink);
-    return ink;
-}
-#endif
-
-SkRect bitmapGlyphBounds(const SkFont& font, SkGlyphID glyph) {
-#ifdef __APPLE__
-    if (CTFontRef base = SkTypeface_GetCTFontRef(font.getTypeface())) {
-        CTFontRef sized = CTFontCreateCopyWithAttributes(
-            base, static_cast<CGFloat>(font.getSize()), nullptr, nullptr);
-        if (sized) {
-            const CGGlyph cg = glyph;
-            CGRect r = CTFontGetBoundingRectsForGlyphs(
-                sized, kCTFontOrientationHorizontal, &cg, nullptr, 1);
-            CFRelease(sized);
-            if (!CGRectIsEmpty(r) && !CGRectIsNull(r)) {
-                // CG is y-up from the baseline; glyph space is y-down. The
-                // horizontal scale and faux-italic skew are the same text
-                // matrix Skia hands CoreText when it draws.
-                const SkRect up = SkRect::MakeXYWH(
-                    static_cast<float>(r.origin.x),
-                    -static_cast<float>(r.origin.y + r.size.height),
-                    static_cast<float>(r.size.width),
-                    static_cast<float>(r.size.height));
-                return SkMatrix::MakeAll(font.getScaleX(), font.getSkewX(), 0,
-                                         0, 1, 0, 0, 0, 1).mapRect(up);
-            }
-        }
-    }
-    return font.getBounds(glyph, nullptr);
-#else
-    return rasterInkBounds(font, glyph, font.getBounds(glyph, nullptr));
-#endif
-}
-
-} // namespace
-
-SkRect ShapedRun::inkBounds() const {
-    struct Ctx {
-        const ShapedRun* run;
-        const GlyphRun*  r;
-        std::size_t      k;
-        SkRect           ink;
-    } ctx{this, nullptr, 0, SkRect::MakeEmpty()};
-    for (const auto& r : runs_) {
-        if (r.count == 0) continue;
-        ctx.r = &r;
-        ctx.k = 0;
-        // getPaths visits the glyphs in order, one callback each, with the
-        // path in glyph space and the matrix that scales it to the font size.
-        r.font.getPaths(
-            SkSpan<const SkGlyphID>(glyphs_.data() + r.first, r.count),
-            [](const SkPath* path, const SkMatrix& mx, void* p) {
-                auto& c = *static_cast<Ctx*>(p);
-                const std::size_t gi = c.r->first + c.k++;
-                SkRect b;
-                if (path) {
-                    if (path->isEmpty()) return;
-                    b = mx.mapRect(path->getBounds());
-                } else {
-                    b = bitmapGlyphBounds(c.r->font, c.run->glyphs_[gi]);
-                }
-                const SkPoint at = c.run->positions_[gi] + c.run->offsets_[gi];
-                c.ink.join(b.makeOffset(at.fX, at.fY));
-            },
-            &ctx);
-    }
-    return ctx.ink;
 }
 
 // Visit clusters in visual order with the pen x that `spacing` puts them at.
@@ -349,7 +171,7 @@ void ShapedRun::forEachClusterPen(Spacing spacing, Fn&& fn) const {
     const std::size_t n = clusters_.size();
     for (std::size_t i = 0; i < n; ++i) {
         const Cluster& c = clusters_[i];
-        const float penX = positions_[c.glyphFirst].fX + extra;
+        const float penX = positions_[c.glyphFirst].x + extra;
         fn(i, penX, extra);
         if (c.isWordSep) extra += spacing.word;
         if (i + 1 != n)  extra += spacing.letter;
@@ -525,7 +347,7 @@ std::vector<ShapedRun::ClusterInfo> ShapedRun::clusterList(Spacing spacing) cons
     return out;
 }
 
-sk_sp<SkTextBlob> ShapedRun::makeBlob(Spacing spacing) const {
+TextBlobRef ShapedRun::makeBlob(Spacing spacing) const {
     if (glyphs_.empty()) return nullptr;
 
     // Per-glyph x shift induced by spacing: constant within a cluster.
@@ -537,18 +359,24 @@ sk_sp<SkTextBlob> ShapedRun::makeBlob(Spacing spacing) const {
         });
     }
 
-    SkTextBlobBuilder builder;
+    auto blob = std::make_shared<TextBlob>();
+    blob->runs.reserve(runs_.size());
     for (const auto& r : runs_) {
         if (r.count == 0) continue;
-        const auto& buf = builder.allocRunPos(r.font, static_cast<int>(r.count));
-        std::memcpy(buf.glyphs, glyphs_.data() + r.first, r.count * sizeof(SkGlyphID));
-        for (std::size_t k = 0; k < r.count; ++k) {
-            const std::size_t g = r.first + k;
-            buf.points()[k] = SkPoint{positions_[g].fX + shift[g] + offsets_[g].fX,
-                                      positions_[g].fY + offsets_[g].fY};
+        TextBlob::Run& run = blob->runs.emplace_back();
+        run.font = r.font;
+        run.glyphs.assign(glyphs_.begin() + static_cast<std::ptrdiff_t>(r.first),
+                          glyphs_.begin() + static_cast<std::ptrdiff_t>(r.first + r.count));
+        run.at.reserve(r.count);
+        for (std::size_t g = r.first; g < r.first + r.count; ++g) {
+            const gfx::Point p{positions_[g].x + shift[g] + offsets_[g].x, positions_[g].y + offsets_[g].y};
+            run.at.push_back(p);
+            blob->bounds = blob->bounds.join(ink_[g].offset(p.x, p.y));
         }
     }
-    return builder.make();
+    // A mask fitted to whole pixels reaches a little beyond the outline.
+    if (!blob->bounds.empty()) blob->bounds = blob->bounds.outset(1, 1);
+    return blob;
 }
 
 std::vector<ShapedRun::ClusterOutline> ShapedRun::clusterOutlines(Spacing spacing) const {
@@ -564,16 +392,14 @@ std::vector<ShapedRun::ClusterOutline> ShapedRun::clusterOutlines(Spacing spacin
         ClusterOutline co;
         co.x = penX;
         co.advance = c.advance + (c.isWordSep ? spacing.word : 0.0f);
-        const float natural = positions_[c.glyphFirst].fX;
-        SkPathBuilder b;
+        const float natural = positions_[c.glyphFirst].x;
         for (uint32_t k = 0; k < c.glyphCount; ++k) {
             const std::size_t g = c.glyphFirst + k;
             if (g >= glyphs_.size() || runOf[g] >= runs_.size()) continue;
-            std::optional<SkPath> gp = runs_[runOf[g]].font.getPath(glyphs_[g]);
-            if (!gp || gp->isEmpty()) continue;
-            b.addPath(*gp, positions_[g].fX - natural + offsets_[g].fX, positions_[g].fY + offsets_[g].fY);
+            const gfx::Path p = runs_[runOf[g]].font.outline(glyphs_[g]);
+            co.path.addPath(p, gfx::Matrix::translate(positions_[g].x - natural + offsets_[g].x,
+                                                      positions_[g].y + offsets_[g].y));
         }
-        co.path = b.detach();
         out.push_back(std::move(co));
     });
     return out;
@@ -585,60 +411,14 @@ std::vector<ShapedRun::ClusterOutline> ShapedRun::clusterOutlines(Spacing spacin
 
 namespace {
 
-// Collects SkShaper output straight into a ShapedRun's flat arrays. The
-// alternative (SkTextBlobBuilderRunHandler) throws away the cluster map, which
-// is the entire reason this layer exists.
-class ShapedRunHandler final : public SkShaper::RunHandler {
-public:
-    explicit ShapedRunHandler(ShapedRun::Builder& out) : out_(out) {}
+hb_feature_t wholeRun(hb_tag_t tag, uint32_t value) {
+    return {tag, value, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END};
+}
 
-    void beginLine() override {}
-    void runInfo(const RunInfo&) override {}
-    void commitRunInfo() override {}
-
-    Buffer runBuffer(const RunInfo& info) override {
-        first_ = out_.glyphs().size();
-        count_ = info.glyphCount;
-        out_.grow(count_);
-        out_.addRun(info.fFont, first_, count_, info.fBidiLevel);
-        return Buffer{out_.glyphs().data() + first_,
-                      out_.positions().data() + first_,
-                      out_.offsets().data() + first_,
-                      out_.clusters().data() + first_,
-                      pen_};
-    }
-
-    void commitRunBuffer(const RunInfo& info) override {
-        // With `offsets` supplied, positions[] hold pen positions and the
-        // difference between consecutive ones is the advance — see
-        // SkShaper_harfbuzz.cpp's emit(), which branches on buffer.offsets.
-        auto& pos = out_.positions();
-        auto& adv = out_.advances();
-        const float runEndX = pen_.fX + info.fAdvance.fX;
-        for (std::size_t k = 0; k < count_; ++k) {
-            const std::size_t g = first_ + k;
-            const float next = (k + 1 < count_) ? pos[g + 1].fX : runEndX;
-            adv[g] = next - pos[g].fX;
-        }
-        pen_ += info.fAdvance;
-    }
-
-    void commitLine() override {}
-
-    SkPoint pen() const { return pen_; }
-
-private:
-    ShapedRun::Builder& out_;
-    SkPoint     pen_{0, 0};
-    std::size_t first_ = 0;
-    std::size_t count_ = 0;
-};
-
-// FontRef::features ("tnum=1,zero=1", htmlayout's canonical form) as shaper
+// FontRef::features ("tnum=1,zero=1", htmlayout's canonical form) as
 // features spanning the whole run. An entry that is not `tttt=<digits>` is
 // skipped; the producer never writes one.
-void appendCssFeatures(std::string_view list, std::size_t textLen,
-                       std::vector<SkShaper::Feature>& out) {
+void appendCssFeatures(std::string_view list, std::vector<hb_feature_t>& out) {
     while (!list.empty()) {
         const std::size_t comma = list.find(',');
         const std::string_view entry = list.substr(0, comma);
@@ -651,9 +431,41 @@ void appendCssFeatures(std::string_view list, std::size_t textLen,
             value = value * 10u + static_cast<uint32_t>(c - '0');
         }
         if (!ok) continue;
-        out.push_back({SkSetFourByteTag(entry[0], entry[1], entry[2], entry[3]),
-                       value, 0, textLen});
+        out.push_back(wholeRun(HB_TAG(entry[0], entry[1], entry[2], entry[3]), value));
     }
+}
+
+struct ScriptRun {
+    std::size_t end;
+    hb_script_t script;
+};
+
+// `utf8` (well formed) in runs of one script. What belongs to no script or to
+// its neighbour's (spaces, digits, marks) goes with the text before it, or at
+// the start with what follows.
+std::vector<ScriptRun> scriptRuns(std::string_view utf8) {
+    hb_unicode_funcs_t* const unicode = hb_unicode_funcs_get_default();
+    const auto weak = [](hb_script_t s) { return s == HB_SCRIPT_COMMON || s == HB_SCRIPT_INHERITED; };
+    std::vector<ScriptRun> out;
+    hb_script_t now = HB_SCRIPT_COMMON;
+    for (std::size_t i = 0; i < utf8.size();) {
+        const auto lead = static_cast<unsigned char>(utf8[i]);
+        const std::size_t n = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+        uint32_t c = n == 1 ? lead : lead & (0x7Fu >> n);
+        for (std::size_t k = 1; k < n && i + k < utf8.size(); ++k) c = c << 6 | (static_cast<unsigned char>(utf8[i + k]) & 0x3Fu);
+        const hb_script_t s = hb_unicode_script(unicode, c);
+        if (!weak(s) && s != now) {
+            if (weak(now)) {
+                now = s;
+            } else {
+                out.push_back({i, now});
+                now = s;
+            }
+        }
+        i += n;
+    }
+    out.push_back({utf8.size(), weak(now) ? HB_SCRIPT_COMMON : now});
+    return out;
 }
 
 }  // namespace
@@ -678,64 +490,45 @@ std::size_t TextShapingEngine::KeyHash::operator()(const Key& k) const noexcept 
     return h;
 }
 
-TextShapingEngine::TextShapingEngine() = default;
-TextShapingEngine::~TextShapingEngine() = default;
-
-void TextShapingEngine::clear() { cache_.clear(); }
-
-bool TextShapingEngine::ensureShaper() {
-    if (shaperTried_) return shaper_ != nullptr;
-    shaperTried_ = true;
-    // Bidi-only SkUnicode: ShapeDontWrapOrReorder never asks for a break
-    // iterator (it neither wraps nor reorders), so the hardcoded property
-    // tables plus the ICU bidi subset are all it needs.
-    unicode_ = SkUnicodes::Bidi::Make();
-    if (!unicode_) {
-        LOG_ERROR("SkUnicode bidi factory unavailable: no text is drawn");
-        return false;
-    }
-    shaper_ = SkShapers::HB::ShapeDontWrapOrReorder(unicode_, nullptr);
-    if (!shaper_) {
-        LOG_ERROR("HarfBuzz shaper unavailable: no text is drawn");
-        return false;
-    }
-    return true;
-}
-
-class CachedFontRunIterator final : public SkShaper::FontRunIterator {
-public:
-    CachedFontRunIterator(std::vector<TextRun> runs, const SkFont& primary, std::size_t utf8Bytes)
-        : runs_(std::move(runs)), fallbackPrimary_(primary), utf8Bytes_(utf8Bytes) {}
-
-    void consume() override {
-        if (nextIdx_ < runs_.size()) {
-            currentFont_ = &runs_[nextIdx_].font;
-            currentEnd_ = runs_[nextIdx_].start + runs_[nextIdx_].length;
-            ++nextIdx_;
-        } else {
-            currentFont_ = &fallbackPrimary_;
-            currentEnd_ = utf8Bytes_;
+struct TextShapingEngine::Fonts {
+    struct Same {
+        bool operator()(const gfx::Font& a, const gfx::Font& b) const {
+            return a.face == b.face && a.size == b.size && a.scaleX == b.scaleX && a.skewX == b.skewX &&
+                   a.bold == b.bold && a.hint == b.hint;
         }
+    };
+    struct Hash {
+        std::size_t operator()(const gfx::Font& f) const {
+            return std::hash<const void*>{}(f.face.get()) * 31 + std::hash<float>{}(f.size) * 7 +
+                   static_cast<std::size_t>(f.hint) * 2 + static_cast<std::size_t>(f.bold);
+        }
+    };
+    static constexpr std::size_t kMost = 512;
+    std::unordered_map<gfx::Font, std::unique_ptr<HbFont>, Hash, Same> made;
+    hb_buffer_t* buffer = hb_buffer_create();
+    std::vector<hb_feature_t> features;
+
+    ~Fonts() { hb_buffer_destroy(buffer); }
+
+    HbFont& of(const gfx::Font& font) {
+        auto& slot = made[font];
+        if (!slot) slot = std::make_unique<HbFont>(font);
+        return *slot;
     }
-
-    std::size_t endOfCurrentRun() const override { return currentEnd_; }
-    bool atEnd() const override { return currentEnd_ >= utf8Bytes_; }
-    const SkFont& currentFont() const override { return *currentFont_; }
-
-private:
-    std::vector<TextRun> runs_;
-    SkFont fallbackPrimary_;
-    const SkFont* currentFont_ = &fallbackPrimary_;
-    std::size_t nextIdx_ = 0;
-    std::size_t currentEnd_ = 0;
-    std::size_t utf8Bytes_ = 0;
 };
 
+TextShapingEngine::TextShapingEngine() : fonts_(std::make_unique<Fonts>()) {}
+TextShapingEngine::~TextShapingEngine() = default;
+
+void TextShapingEngine::clear() {
+    cache_.clear();
+    fonts_->made.clear();
+}
+
 const ShapedRun* TextShapingEngine::shape(std::string_view utf8,
-                                          const SkFont& primary,
+                                          const gfx::Font& primary,
                                           std::string_view family,
-                                          SkFontStyle style,
-                                          SkFontMgr* fontMgr,
+                                          gfx::FontStyle style,
                                           FontFallbackCache& fallback,
                                           TextDirection direction,
                                           Ligatures ligatures,
@@ -745,10 +538,8 @@ const ShapedRun* TextShapingEngine::shape(std::string_view utf8,
     std::string scratch;
     utf8 = ensureValidUtf8(utf8, scratch);
 
-    Key key{std::string(utf8), std::string(family), primary.getSize(),
-            style.weight(), style.slant() != SkFontStyle::kUpright_Slant,
-            direction, ligatures, std::string(cssFeatures),
-            primary.getHinting() == SkFontHinting::kNone && primary.isLinearMetrics()};
+    Key key{std::string(utf8), std::string(family), primary.size, style.weight, style.italic,
+            direction, ligatures, std::string(cssFeatures), primary.hint == gfx::Hint::None};
     if (auto it = cache_.find(key); it != cache_.end()) {
         ++hits_;
         return it->second.get();
@@ -756,57 +547,125 @@ const ShapedRun* TextShapingEngine::shape(std::string_view utf8,
     ++misses_;
 
     auto run = std::make_unique<ShapedRun>();
-    ShapedRun::Builder b(*run);
-    b.setText(utf8);
-    b.setBaseDirection(direction);
+    run->text_.assign(utf8);
+    run->baseDirection_ = direction;
+    shapeInto(*run, primary, style, fallback, ligatures, cssFeatures);
+    run->expandTabs();
+    // Rule L2 before the clusters are found: they are taken in the order the
+    // glyphs are stored, which is the visual one only then.
+    run->reorderRunsVisually();
+    run->finalize();
 
-    if (ensureShaper()) {
-        // Split on font coverage using the renderer-wide FontFallbackCache so
-        // repeated glyph fallbacks across DOM nodes (e.g. a Unicode grid) hit
-        // cached typefaces instead of re-querying the system font manager per run.
-        auto language = SkShaper::MakeStdLanguageRunIterator(utf8.data(), utf8.size());
-        CachedFontRunIterator fontRuns(
-            splitTextForFallback(utf8, primary, fontMgr, style, fallback),
-            primary, utf8.size());
-        auto scriptRuns = SkShapers::HB::ScriptRunIterator(utf8.data(), utf8.size());
-        auto bidiRuns = SkShapers::unicode::BidiRunIterator(
-            unicode_, utf8.data(), utf8.size(),
-            direction == TextDirection::RTL ? 1 : 0);
-        // CSS letter-spacing separates characters; a ligature has fused
-        // several characters into one glyph with no seam to put space in.
-        // Browsers resolve that by turning ligatures off, which also keeps the
-        // drawn extent equal to the layout box (which counts characters).
-        // A terminal's grid (Ligatures::None) also turns off what coding
-        // fonts build their ligatures from: contextual alternates and the
-        // discretionary / historical sets.
-        std::vector<SkShaper::Feature> features;
-        if (ligatures != Ligatures::Normal) {
-            features.push_back({SkSetFourByteTag('l','i','g','a'), 0, 0, utf8.size()});
-            features.push_back({SkSetFourByteTag('c','l','i','g'), 0, 0, utf8.size()});
-        }
-        if (ligatures == Ligatures::None) {
-            features.push_back({SkSetFourByteTag('c','a','l','t'), 0, 0, utf8.size()});
-            features.push_back({SkSetFourByteTag('d','l','i','g'), 0, 0, utf8.size()});
-            features.push_back({SkSetFourByteTag('h','l','i','g'), 0, 0, utf8.size()});
-        }
-        // CSS-selected features (font-variant-numeric / font-feature-settings)
-        // last, so an explicit setting of a tag above wins as later features
-        // do in HarfBuzz.
-        appendCssFeatures(cssFeatures, utf8.size(), features);
-        if (language && scriptRuns && bidiRuns) {
-            ShapedRunHandler handler(b);
-            shaper_->shape(utf8.data(), utf8.size(), fontRuns, *bidiRuns, *scriptRuns,
-                           *language, features.empty() ? nullptr : features.data(),
-                           features.size(), std::numeric_limits<SkScalar>::max(), &handler);
-            b.setNaturalWidth(handler.pen().fX);
-        }
-    }
-
-    b.finish();
     ShapedRun* raw = run.get();
     if (cache_.size() >= kMaxEntries) cache_.clear();
     cache_.emplace(std::move(key), std::move(run));
     return raw;
+}
+
+void TextShapingEngine::shapeInto(ShapedRun& run, const gfx::Font& primary, gfx::FontStyle style,
+                                  FontFallbackCache& fallback, Ligatures ligatures, std::string_view cssFeatures) {
+    const std::string_view utf8 = run.text_;
+    // Split on font coverage using the caller's FontFallbackCache, so repeated
+    // fallbacks across DOM nodes (e.g. a Unicode grid) find their faces again
+    // instead of asking the system per run.
+    const std::vector<TextRun> fonts = splitTextForFallback(utf8, primary, style, fallback);
+    if (fonts.empty()) return;
+
+    std::vector<bidi::LevelRun> levels;
+    if (run.baseDirection_ == TextDirection::LTR && bidi::isTriviallyLtr(utf8)) {
+        levels.push_back({0, utf8.size(), 0});
+    } else {
+        levels = bidi::resolveParagraph(utf8, run.baseDirection_ == TextDirection::RTL ? bidi::BaseDirection::RTL
+                                                                                      : bidi::BaseDirection::LTR)
+                     .runs();
+        if (levels.empty()) levels.push_back({0, utf8.size(), 0});
+    }
+    const std::vector<ScriptRun> scripts = scriptRuns(utf8);
+
+    // CSS letter-spacing separates characters; a ligature has fused several
+    // characters into one glyph with no seam to put space in. Browsers resolve
+    // that by turning ligatures off, which also keeps the drawn extent equal to
+    // the layout box (which counts characters). A terminal's grid
+    // (Ligatures::None) also turns off what coding fonts build their ligatures
+    // from: contextual alternates and the discretionary / historical sets.
+    std::vector<hb_feature_t>& features = fonts_->features;
+    features.clear();
+    if (ligatures != Ligatures::Normal) {
+        features.push_back(wholeRun(HB_TAG('l', 'i', 'g', 'a'), 0));
+        features.push_back(wholeRun(HB_TAG('c', 'l', 'i', 'g'), 0));
+    }
+    if (ligatures == Ligatures::None) {
+        features.push_back(wholeRun(HB_TAG('c', 'a', 'l', 't'), 0));
+        features.push_back(wholeRun(HB_TAG('d', 'l', 'i', 'g'), 0));
+        features.push_back(wholeRun(HB_TAG('h', 'l', 'i', 'g'), 0));
+    }
+    // CSS-selected features (font-variant-numeric / font-feature-settings)
+    // last, so an explicit setting of a tag above wins as later features
+    // do in HarfBuzz.
+    appendCssFeatures(cssFeatures, features);
+
+    if (fonts_->made.size() > Fonts::kMost) fonts_->made.clear();
+    hb_buffer_t* const buffer = fonts_->buffer;
+    static const hb_language_t language = hb_language_from_string("und", -1);
+    float pen = 0;
+    std::size_t f = 0, l = 0, s = 0;
+    for (std::size_t at = 0; at < utf8.size();) {
+        while (f + 1 < fonts.size() && fonts[f].start + fonts[f].length <= at) ++f;
+        while (l + 1 < levels.size() && levels[l].end <= at) ++l;
+        while (s + 1 < scripts.size() && scripts[s].end <= at) ++s;
+        std::size_t end = utf8.size();
+        for (std::size_t e : {fonts[f].start + fonts[f].length, levels[l].end, scripts[s].end})
+            if (e > at) end = std::min(end, e);
+
+        HbFont& font = fonts_->of(fonts[f].font);
+        if (!font.get()) return;
+        hb_buffer_clear_contents(buffer);
+        hb_buffer_set_content_type(buffer, HB_BUFFER_CONTENT_TYPE_UNICODE);
+        hb_buffer_set_cluster_level(buffer, HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS);
+        // The whole text, for what lies either side of the part to shape to
+        // join it; clusters are places in the whole.
+        hb_buffer_add_utf8(buffer, utf8.data(), static_cast<int>(utf8.size()), static_cast<unsigned>(at),
+                           static_cast<int>(end - at));
+        hb_buffer_set_direction(buffer, levels[l].isRtl() ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
+        hb_buffer_set_script(buffer, scripts[s].script);
+        hb_buffer_set_language(buffer, language);
+        hb_buffer_guess_segment_properties(buffer);
+        hb_shape(font.get(), buffer, features.data(), static_cast<unsigned>(features.size()));
+
+        unsigned count = 0;
+        const hb_glyph_info_t* info = hb_buffer_get_glyph_infos(buffer, &count);
+        const hb_glyph_position_t* place = hb_buffer_get_glyph_positions(buffer, &count);
+        constexpr float kUnit = 1.0f / 65536.0f;
+        run.runs_.push_back({fonts[f].font, run.glyphs_.size(), count, levels[l].level});
+        for (unsigned k = 0; k < count; ++k) {
+            const auto glyph = static_cast<uint16_t>(info[k].codepoint);
+            const float advance = static_cast<float>(place[k].x_advance) * kUnit;
+            run.glyphs_.push_back(glyph);
+            run.positions_.push_back({pen, 0});
+            run.offsets_.push_back({static_cast<float>(place[k].x_offset) * kUnit,
+                                    static_cast<float>(-place[k].y_offset) * kUnit});
+            run.advances_.push_back(advance);
+            run.glyphClusters_.push_back(info[k].cluster);
+            run.ink_.push_back(font.ink(glyph));
+            pen += advance;
+        }
+        at = end;
+    }
+    run.naturalWidth_ = pen;
+}
+
+// ===========================================================================
+// Drawing
+// ===========================================================================
+
+void drawTextBlob(gfx::Canvas& canvas, const TextBlob& blob, float x, float y, const gfx::Paint& paint) {
+    if (blob.runs.empty()) return;
+    std::vector<gfx::Point> at;
+    for (const TextBlob::Run& run : blob.runs) {
+        at.clear();
+        for (const gfx::Point& p : run.at) at.push_back({p.x + x, p.y + y});
+        gfx::drawGlyphs(canvas, run.font, run.glyphs, at, paint);
+    }
 }
 
 } // namespace bro::render

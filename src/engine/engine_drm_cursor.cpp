@@ -5,7 +5,9 @@
 // plane, or a driver that refuses the plane, falls back to drawing the
 // cursor into the frame (renderAndPresentFrame).
 #include "engine/engine.h"
+#include "gfx/canvas.h"
 #include "engine/engine_impl.h"
+#include "render/drawing.h"
 #include "engine/frame_composite.h"
 #include "render/software_cursor.h"
 #include "render/vulkan_presenter.h"
@@ -15,12 +17,6 @@
 
 #include "compositor/wayland_compositor.h"
 
-#include <include/core/SkCanvas.h>
-#include <include/core/SkImage.h>
-#include <include/core/SkImageInfo.h>
-#include <include/core/SkPixmap.h>
-#include <include/core/SkSamplingOptions.h>
-#include <include/core/SkSurface.h>
 
 #include <algorithm>
 #include <cmath>
@@ -68,21 +64,14 @@ bool Engine::Impl::drmPlaceHardwareCursor() {
                     drmCtx_->hwCursorFits = kms->setCursorImage(cur.bgra->data(), static_cast<uint32_t>(w),
                                                         static_cast<uint32_t>(h), static_cast<uint32_t>(w) * 4);
                 } else {
-                    const SkImageInfo src =
-                        SkImageInfo::Make(cur.pixelW, cur.pixelH, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
-                    sk_sp<SkImage> image = SkImages::RasterFromPixmapCopy(
-                        SkPixmap(src, cur.bgra->data(), static_cast<size_t>(cur.pixelW) * 4));
-                    const SkImageInfo dst = SkImageInfo::Make(w, h, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
-                    sk_sp<SkSurface> surface = SkSurfaces::Raster(dst);
-                    if (image && surface) {
-                        surface->getCanvas()->clear(SK_ColorTRANSPARENT);
-                        surface->getCanvas()->drawImageRect(image, SkRect::MakeWH(float(w), float(h)),
-                                                            SkSamplingOptions(SkFilterMode::kLinear), nullptr);
-                        std::vector<uint8_t> px(static_cast<size_t>(w) * h * 4);
-                        if (surface->readPixels(dst, px.data(), static_cast<size_t>(w) * 4, 0, 0))
-                            drmCtx_->hwCursorFits = kms->setCursorImage(px.data(), static_cast<uint32_t>(w),
+                    render::Drawing drawing(w, h);
+                    drawing.canvas().drawImage(render::pictureOfBgra(cur.bgra->data(), cur.pixelW, cur.pixelH),
+                                               gfx::Rect::xywh(0, 0, float(cur.pixelW), float(cur.pixelH)),
+                                               gfx::Rect::xywh(0, 0, float(w), float(h)),
+                                               {gfx::Sampling::Filter::Linear, false});
+                    const std::vector<uint8_t> px = render::bgraOf(*drawing.finish());
+                    drmCtx_->hwCursorFits = kms->setCursorImage(px.data(), static_cast<uint32_t>(w),
                                                                 static_cast<uint32_t>(h), static_cast<uint32_t>(w) * 4);
-                    }
                 }
             }
         }
@@ -113,34 +102,28 @@ bool Engine::Impl::drmPlaceHardwareCursor() {
         // any cursor, then cut to what it covers: the hotspot is wherever
         // that leaves it.
         constexpr int kCanvas = 512, kHot = kCanvas / 2;
-        const SkImageInfo info = SkImageInfo::Make(kCanvas, kCanvas, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
-        sk_sp<SkSurface> surface = SkSurfaces::Raster(info);
-        if (surface) {
-            surface->getCanvas()->clear(SK_ColorTRANSPARENT);
-            render::drawSoftwareCursor(surface->getCanvas(), kHot, kHot, shape, scale);
-            std::vector<uint8_t> px(static_cast<size_t>(kCanvas) * kCanvas * 4);
-            if (surface->readPixels(info, px.data(), kCanvas * 4, 0, 0)) {
-                int left = kCanvas, top = kCanvas, right = -1, bottom = -1;
-                for (int y = 0; y < kCanvas; ++y) {
-                    const uint8_t* row = px.data() + static_cast<size_t>(y) * kCanvas * 4;
-                    for (int x = 0; x < kCanvas; ++x) {
-                        if (!row[x * 4 + 3]) continue;
-                        left = std::min(left, x);
-                        right = std::max(right, x);
-                        top = std::min(top, y);
-                        bottom = std::max(bottom, y);
-                    }
-                }
-                if (right >= left) {
-                    const uint32_t w = static_cast<uint32_t>(right - left + 1);
-                    const uint32_t h = static_cast<uint32_t>(bottom - top + 1);
-                    if (w <= kms->cursorWidth() && h <= kms->cursorHeight()) {
-                        const uint8_t* origin = px.data() + (static_cast<size_t>(top) * kCanvas + left) * 4;
-                        drmCtx_->hwCursorFits = kms->setCursorImage(origin, w, h, kCanvas * 4);
-                        drmCtx_->hwCursorHotX = kHot - left;
-                        drmCtx_->hwCursorHotY = kHot - top;
-                    }
-                }
+        render::Drawing drawing(kCanvas, kCanvas);
+        render::drawSoftwareCursor(drawing.canvas(), kHot, kHot, shape, scale);
+        const std::vector<uint8_t> px = render::bgraOf(*drawing.finish());
+        int left = kCanvas, top = kCanvas, right = -1, bottom = -1;
+        for (int y = 0; y < kCanvas; ++y) {
+            const uint8_t* row = px.data() + static_cast<size_t>(y) * kCanvas * 4;
+            for (int x = 0; x < kCanvas; ++x) {
+                if (!row[x * 4 + 3]) continue;
+                left = std::min(left, x);
+                right = std::max(right, x);
+                top = std::min(top, y);
+                bottom = std::max(bottom, y);
+            }
+        }
+        if (right >= left) {
+            const uint32_t w = static_cast<uint32_t>(right - left + 1);
+            const uint32_t h = static_cast<uint32_t>(bottom - top + 1);
+            if (w <= kms->cursorWidth() && h <= kms->cursorHeight()) {
+                const uint8_t* origin = px.data() + (static_cast<size_t>(top) * kCanvas + left) * 4;
+                drmCtx_->hwCursorFits = kms->setCursorImage(origin, w, h, kCanvas * 4);
+                drmCtx_->hwCursorHotX = kHot - left;
+                drmCtx_->hwCursorHotY = kHot - top;
             }
         }
     }
@@ -169,21 +152,18 @@ void Engine::Impl::compositeDragIcon() {
     // The shell's own drag (startShellDrag): its label at the pointer.
     if (auto& ctx = *drmCtx_; ctx.shellDrag != 0) {
         if (ctx.shellDragIcon.empty() || ctx.shellDragIconW <= 0 || ctx.shellDragIconH <= 0) return;
-        SkCanvas* canvas = composite_->segmentCanvas();
+        gfx::Canvas* canvas = composite_->segmentCanvas();
         if (!canvas) return;
-        const SkImageInfo info =
-            SkImageInfo::Make(ctx.shellDragIconW, ctx.shellDragIconH, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
-        sk_sp<SkImage> image = SkImages::RasterFromPixmapCopy(
-            SkPixmap(info, ctx.shellDragIcon.data(), static_cast<size_t>(ctx.shellDragIconW) * 4));
+        const gfx::ImageRef image =
+            render::pictureOfBgra(ctx.shellDragIcon.data(), ctx.shellDragIconW, ctx.shellDragIconH);
         if (!image) return;
         const float x = input_.lastMouseX - static_cast<float>(ctx.shellDragHotX);
         const float y = input_.lastMouseY - static_cast<float>(ctx.shellDragHotY);
         composite_->addKey(0x5d4au ^ ctx.shellDrag);
         composite_->addKey(static_cast<uint64_t>(std::lround(x)) << 32 ^ static_cast<uint32_t>(std::lround(y)));
-        canvas->drawImageRect(image,
-                              SkRect::MakeXYWH(x * sx, y * sy, static_cast<float>(ctx.shellDragIconW) * sx,
-                                               static_cast<float>(ctx.shellDragIconH) * sy),
-                              SkSamplingOptions(SkFilterMode::kLinear), nullptr);
+        canvas->drawImage(image, gfx::Rect::xywh(0, 0, float(image->width()), float(image->height())),
+                      gfx::Rect::xywh(x * sx, y * sy, static_cast<float>(ctx.shellDragIconW) * sx, static_cast<float>(ctx.shellDragIconH) * sy),
+                      {gfx::Sampling::Filter::Linear, false});
         return;
     }
     std::vector<engine::UILayer> layers;
@@ -206,16 +186,14 @@ void Engine::Impl::compositeDragIcon() {
         return;
     }
     if (!icon.bgra || icon.pixelW <= 0 || icon.pixelH <= 0) return;
-    SkCanvas* canvas = composite_->segmentCanvas();
+    gfx::Canvas* canvas = composite_->segmentCanvas();
     if (!canvas) return;
     composite_->addKey(icon.key);
-    const SkImageInfo info =
-        SkImageInfo::Make(icon.pixelW, icon.pixelH, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
-    sk_sp<SkImage> image =
-        SkImages::RasterFromPixmapCopy(SkPixmap(info, icon.bgra->data(), static_cast<size_t>(icon.pixelW) * 4));
+    const gfx::ImageRef image = render::pictureOfBgra(icon.bgra->data(), icon.pixelW, icon.pixelH);
     if (!image) return;
-    canvas->drawImageRect(image, SkRect::MakeXYWH(icon.x * sx, icon.y * sy, icon.w * sx, icon.h * sy),
-                          SkSamplingOptions(SkFilterMode::kLinear), nullptr);
+    canvas->drawImage(image, gfx::Rect::xywh(0, 0, float(image->width()), float(image->height())),
+                      gfx::Rect::xywh(icon.x * sx, icon.y * sy, icon.w * sx, icon.h * sy),
+                      {gfx::Sampling::Filter::Linear, false});
 }
 
 // A client's cursor picture drawn into the frame, its hotspot on the
@@ -226,19 +204,18 @@ bool Engine::Impl::drawClientCursorIntoFrame() {
     if (!input_.cursorVisible || input_.lockedElement.get()) return false;
     compositor::WaylandCompositor::CursorPixels cur;
     if (!clientCursor(drmCtx_.get(), engine_.isShellApp(), cur)) return false;
-    SkCanvas* canvas = composite_->segmentCanvas();
+    gfx::Canvas* canvas = composite_->segmentCanvas();
     if (!canvas) return false;
-    const SkImageInfo info = SkImageInfo::Make(cur.pixelW, cur.pixelH, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
-    sk_sp<SkImage> image =
-        SkImages::RasterFromPixmapCopy(SkPixmap(info, cur.bgra->data(), static_cast<size_t>(cur.pixelW) * 4));
+    const gfx::ImageRef image = render::pictureOfBgra(cur.bgra->data(), cur.pixelW, cur.pixelH);
     if (!image) return false;
     const float sx = composite_->scaleX(viewportWidth_);
     const float sy = composite_->scaleY(viewportHeight_);
     const float x = input_.lastMouseX - cur.hotX, y = input_.lastMouseY - cur.hotY;
     composite_->addKey(0xc0c5u ^ cur.key);
     composite_->addKey(static_cast<uint64_t>(std::lround(x * 16.0f)) << 32 ^ static_cast<uint32_t>(std::lround(y * 16.0f)));
-    canvas->drawImageRect(image, SkRect::MakeXYWH(x * sx, y * sy, cur.w * sx, cur.h * sy),
-                          SkSamplingOptions(SkFilterMode::kNearest), nullptr);
+    canvas->drawImage(image, gfx::Rect::xywh(0, 0, float(image->width()), float(image->height())),
+                      gfx::Rect::xywh(x * sx, y * sy, cur.w * sx, cur.h * sy),
+                      {gfx::Sampling::Filter::Nearest, false});
     return true;
 }
 

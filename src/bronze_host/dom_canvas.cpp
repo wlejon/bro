@@ -247,12 +247,12 @@ Value makeBitmapRendererContextValue(const ev::Persistent& canvasRoot, dom::Elem
             return ev::throwValue(hostMakeDomError("InvalidStateError",
                 "ImageBitmapRenderingContext.transferFromImageBitmap: the ImageBitmap is detached"));
         }
-        if (scene && bmp->width > 0 && bmp->height > 0 && bmp->image) {
+        if (scene && bmp->width > 0 && bmp->height > 0 && bmp->image()) {
             scene->setIntrinsicSize(bmp->width, bmp->height);
             scene->reset();
             // The bitmap's own image, not a copy of its pixels; on the GPU the
             // replay copies from its texture, uploading since it arrived.
-            scene->putImage(bmp->image, bmp->upload);
+            scene->putImage(bmp->image(), bmp->upload);
         }
         bmp->detach();
         return ev::undefined();

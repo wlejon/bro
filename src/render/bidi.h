@@ -23,10 +23,7 @@
 // resolveParagraph() reports which bytes are L1-resettable so the caller can
 // apply it without re-deriving character classes.
 //
-// This is backed by ICU's UAX#9 subset — the same 14 source files Skia vendors
-// for SkUnicode, not the 30 MB ICU blob. Nothing about that leaks through this
-// header: no ICU type appears below, so exactly one translation unit in bro
-// includes an ICU header.
+// Nothing about how leaks through this header: render/bidi_levels.h.
 // -----------------------------------------------------------------------------
 
 #include <cstddef>

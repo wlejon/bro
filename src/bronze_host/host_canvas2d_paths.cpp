@@ -11,7 +11,7 @@ namespace bro::bronze_host {
 
 namespace {
 
-bool parseSingleRadius(Value v, SkVector& out, std::string& err) {
+bool parseSingleRadius(Value v, gfx::Point& out, std::string& err) {
     if (ev::isNumber(v)) {
         double d = ev::toDouble(v);
         if (d < 0.0) {
@@ -19,7 +19,7 @@ bool parseSingleRadius(Value v, SkVector& out, std::string& err) {
             return false;
         }
         float f = static_cast<float>(d);
-        out.set(f, f);
+        out = {f, f};
         return true;
     }
     if (ev::isObject(v)) {
@@ -33,22 +33,22 @@ bool parseSingleRadius(Value v, SkVector& out, std::string& err) {
             err = "Failed to execute 'roundRect': radius must be non-negative";
             return false;
         }
-        out.set(static_cast<float>(xd), static_cast<float>(yd));
+        out = {static_cast<float>(xd), static_cast<float>(yd)};
         return true;
     }
-    out.set(0.0f, 0.0f);
+    out = {0.0f, 0.0f};
     return true;
 }
 
 }  // namespace
 
-bool parseRoundRectRadii(Value v, SkVector radii[4], std::string& err) {
+bool parseRoundRectRadii(Value v, gfx::Point (&radii)[4], std::string& err) {
     if (ev::isUndefined(v) || ev::isNull(v)) {
-        for (int i = 0; i < 4; ++i) radii[i].set(0.0f, 0.0f);
+        for (int i = 0; i < 4; ++i) radii[i] = {0.0f, 0.0f};
         return true;
     }
     if (ev::isNumber(v)) {
-        SkVector r;
+        gfx::Point r;
         if (!parseSingleRadius(v, r, err)) return false;
         for (int i = 0; i < 4; ++i) radii[i] = r;
         return true;
@@ -62,7 +62,7 @@ bool parseRoundRectRadii(Value v, SkVector radii[4], std::string& err) {
                 err = "Failed to execute 'roundRect': 1 to 4 radii required";
                 return false;
             }
-            SkVector items[4];
+            gfx::Point items[4];
             for (int i = 0; i < len; ++i) {
                 Value itemVal = ev::getElement(obj.get(), static_cast<uint32_t>(i));
                 if (!parseSingleRadius(itemVal, items[i], err)) return false;
@@ -87,13 +87,13 @@ bool parseRoundRectRadii(Value v, SkVector radii[4], std::string& err) {
             }
             return true;
         } else {
-            SkVector r;
+            gfx::Point r;
             if (!parseSingleRadius(obj.get(), r, err)) return false;
             for (int i = 0; i < 4; ++i) radii[i] = r;
             return true;
         }
     }
-    for (int i = 0; i < 4; ++i) radii[i].set(0.0f, 0.0f);
+    for (int i = 0; i < 4; ++i) radii[i] = {0.0f, 0.0f};
     return true;
 }
 
@@ -217,7 +217,7 @@ void installCanvas2DPaths(ev::ClassBinding<HostCanvas2DCell>& cls) {
             std::string fillRule = "nonzero";
             if (path) {
                 if (a.size() > 1 && ev::isString(a[1])) fillRule = ev::toUtf8(a[1]);
-                cs->fill(path->snapshot(), fillRule);
+                cs->fill(path->path, fillRule);
             } else {
                 if (!a.empty() && ev::isString(a[0])) fillRule = ev::toUtf8(a[0]);
                 cs->fill(fillRule);
@@ -232,7 +232,7 @@ void installCanvas2DPaths(ev::ClassBinding<HostCanvas2DCell>& cls) {
         if (auto* cs = cell->scene()) {
             HostCanvasPath2D* path = !a.empty() ? hostCanvasPath2DOf(a[0]) : nullptr;
             if (path) {
-                cs->stroke(path->snapshot());
+                cs->stroke(path->path);
             } else {
                 cs->stroke();
             }
@@ -248,7 +248,7 @@ void installCanvas2DPaths(ev::ClassBinding<HostCanvas2DCell>& cls) {
             std::string fillRule = "nonzero";
             if (path) {
                 if (a.size() > 1 && ev::isString(a[1])) fillRule = ev::toUtf8(a[1]);
-                cs->clip(path->snapshot(), fillRule);
+                cs->clip(path->path, fillRule);
             } else {
                 if (!a.empty() && ev::isString(a[0])) fillRule = ev::toUtf8(a[0]);
                 cs->clip(fillRule);
@@ -274,7 +274,7 @@ void installCanvas2DPaths(ev::ClassBinding<HostCanvas2DCell>& cls) {
         float y = static_cast<float>(ev::toDouble(a[1]));
         float w = static_cast<float>(ev::toDouble(a[2]));
         float h = static_cast<float>(ev::toDouble(a[3]));
-        SkVector radii[4];
+        gfx::Point radii[4];
         std::string err;
         Value rVal = a.size() > 4 ? a[4] : ev::undefined();
         if (!parseRoundRectRadii(rVal, radii, err)) {

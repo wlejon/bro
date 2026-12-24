@@ -4,6 +4,7 @@
 // never from engine.h or external modules (bronze_host, eye, runtime).
 
 #include "engine/engine.h"
+#include "gfx/gpu.h"
 #include "engine/engine_state.h"
 #include "engine/host_runtime_bridge.h"
 #include "engine/engine_drm.h"
@@ -43,12 +44,11 @@
 #include "render/command_buffer.h"
 #include "render/damage.h"
 #include "render/recording_renderer.h"
-#include "render/skia_backend.h"
-#include "render/skia_image.h"
+#include "render/surface_renderer.h"
 #include "render/vulkan_context.h"
 #include "render/vulkan_presenter.h"
 #include "render/vulkan_swapchain.h"
-#include "layout/skia_text_metrics.h"
+#include "layout/shaped_text_metrics.h"
 #include "platform/event_loop.h"
 #include <broaudio/engine.h>
 
@@ -88,21 +88,22 @@ struct Engine::Impl {
     std::unique_ptr<render::VulkanSwapchain> vulkanSwapchain_;
     std::unique_ptr<render::VulkanPresenter> vulkanPresenter_;
     std::unique_ptr<DrmPlatformContext> drmCtx_;
-    std::unique_ptr<render::SkiaGpu> skiaGpu_;
+    std::unique_ptr<gfx::Gpu> gpu_;
     std::unique_ptr<dom::Document> document_;
     std::unique_ptr<a11y::AccessibilityBridge> a11yBridge_;
     dom::TransitionManager transitionManager_;
     dom::AnimationManager animationManager_;
     dom::WebAnimationManager webAnimationManager_;
     std::vector<LoadedFont> loadedFonts_;
-    mutable std::mutex loadedFontsMu_;
+    render::FontFaces fontFaces_;   // loadedFonts_ as the renderers take them
+    mutable std::mutex loadedFontsMu_;   // over fontFaces_
     std::atomic<uint64_t> loadedFontsEpoch_{0};
     std::unordered_set<std::string> failedFonts_;   // @font-face rules none of whose sources loaded
     uint64_t nextFontId_ = 1;
     uint64_t fontsCascadeGeneration_ = 0;   // the cascade loadCustomFonts() last ran on
     std::unique_ptr<render::RecordingRenderer> recordingRenderer_;
     std::unique_ptr<layout::DrawTraversal> drawTraversal_;
-    std::unique_ptr<layout::SkiaTextMetrics> textMetrics_;
+    std::unique_ptr<layout::ShapedTextMetrics> textMetrics_;
     std::unique_ptr<platform::EventLoop> eventLoop_;
     bool running_ = false;
     bool appReloading_ = false;
@@ -236,7 +237,6 @@ struct Engine::Impl {
     void construct(const EngineConfig& config);
     void teardown();
     void removeModalEventWatch();
-    void queueLayerSurfaceFree(render::LayerSurface&& surf);
     FramePresenter::Snapshot buildRasterSnapshot() const;
     bool transparentFrames() const { return graphicsConfig_.transparent && (displayMode_ == DisplayMode::Windowed || displayMode_ == DisplayMode::Headless); }
     const ScrollLayerSet* scrollLayerSet(uint32_t pass) const { return pass == 0 ? &raster_.baseScrollLayers : &raster_.captureScrollLayers; }
@@ -328,10 +328,10 @@ struct Engine::Impl {
                          const std::unordered_set<dom::Element*>* promotedSet = nullptr,
                          bool promotedOnly = false,
                          ScrollLayerSet* scrollLayers = nullptr);
-    void replayPlacedPromoted(render::SkiaRenderer* renderer, LayerBuffer& slot, HtmlPoolState& held,
+    void replayPlacedPromoted(render::SurfaceRenderer* renderer, LayerBuffer& slot, HtmlPoolState& held,
                               int surfW, int surfH, float scale);
     render::Damage recordDamage(const render::CommandBuffer& older, const render::CommandBuffer& newer) const;
-    void replayAppLayers(render::SkiaRenderer* renderer,
+    void replayAppLayers(render::SurfaceRenderer* renderer,
                          const render::CommandBuffer& buffer,
                          std::vector<render::LayerSurface>& pool,
                          int& poolW, int& poolH,
@@ -342,7 +342,7 @@ struct Engine::Impl {
                          const render::DamageHistory* history = nullptr);
     void recordSystemPanelLayers(render::CommandBuffer& outBuffer,
                                  int vpW, int vpH);
-    void replaySystemPanelLayers(render::SkiaRenderer* renderer,
+    void replaySystemPanelLayers(render::SurfaceRenderer* renderer,
                                  const render::CommandBuffer& buffer,
                                  std::vector<render::LayerSurface>& pool,
                                  int& poolW, int& poolH,
@@ -382,9 +382,8 @@ struct Engine::Impl {
     bool systemHandleMouseUp(float x, float y, int button);
     void drainDocumentFrees();
     void recordIframeLayers();
-    void replayIframeLayers(render::SkiaRenderer* renderer);
+    void replayIframeLayers(render::SurfaceRenderer* renderer);
     void quiesceRasterForCapture();
-    void drainLayerSurfaceFrees(render::SkiaRenderer* renderer);
     dom::Element* iframeHitTest(IframeDoc* dp, float localX, float localY);
     bool iframeHandleMouseDown(dom::Element* frameEl, float docX, float docY,
                                int button, float movementX, float movementY, int mod);
@@ -443,7 +442,8 @@ struct Engine::Impl {
     void finishShellDrags();
     bool drawClientCursorIntoFrame();
     void releaseClientWindowFrames();
-    render::SkiaGpu* createSkiaGpu();
+    bool createGpu();
+    std::unique_ptr<render::SurfaceRenderer> makeSurfaceRenderer();
     OverlayContext overlayContextNow() const;
     void markOverlayLayerDirty(OverlayContext ctx);
     bool updateDeviceScale();
@@ -459,7 +459,7 @@ struct Engine::Impl {
     void pruneDetachedSceneGraphs();
     void clearSceneGraphs();
     void recordWindowHostLayers();
-    void replayWindowHostLayers(render::SkiaRenderer* renderer);
+    void replayWindowHostLayers(render::SurfaceRenderer* renderer);
     dom::Element* windowHostHitTest(WindowHost& h, float x, float y);
     ControlContext windowHostControlContext(WindowHost& h);
     void windowHostDispatch(WindowHost& h, dom::Element* el, dom::Event& evt);

@@ -36,7 +36,7 @@
 #include <vector>
 
 namespace bro::dom { class Element; }
-namespace bro::render { class CommandBuffer; class SkiaRenderer; }
+namespace bro::render { class CommandBuffer; class SurfaceRenderer; }
 
 namespace bro::layout {
 

@@ -14,7 +14,6 @@
 #include "dom/event_dispatch.h"
 #include "layout/el_terminal.h"
 #include "layout/element_ref_adapter.h"
-#include "render/skia_backend.h"
 #include "engine/gizmo.h"
 #include "scene/scene_graph.h"
 #include "webgl/webgl2_context.h"
@@ -240,22 +239,12 @@ void Engine::Impl::performAppReload() {
 
     gpuCanvases_->clear();
 
-    for (auto& d : iframes_->docs())
-        if (d) {
-            queueLayerSurfaceFree(std::move(d->surface));
-            queueLayerSurfaceFree(std::move(d->spare));
-        }
     iframes_->reset();
 
     windowHosts_->destroyAll();
     // The new page declares its own settings again (bro.settings.declare).
     if (settings_) settings_->clearDeclared();
     captions_.clear();   // and captions its own sounds
-    if (displayMode_ == DisplayMode::Headless) {
-        if (auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get()))
-            drainLayerSurfaceFrees(skia);
-    }
-
     layout::ElementRefAdapter::clearCache();
     transitionManager_.clearAll();
     animationManager_.clearAll();

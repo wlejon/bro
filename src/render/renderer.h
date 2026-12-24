@@ -14,15 +14,20 @@
 // so this costs nothing but an enum.
 #include "render/bidi.h"
 
-class SkCanvas;
-class SkSurface;
-class SkTextBlob;
+namespace bro::gfx {
+class Canvas;
+class Gpu;
+class Image;
+using ImageRef = std::shared_ptr<const Image>;
+}
 
 namespace bro::render {
 
 class TextShapingEngine;
-class SkiaGpu;
 class ShapedRun;
+struct TextBlob;
+struct CustomFontFace;
+using FontFaces = std::shared_ptr<const std::vector<CustomFontFace>>;
 
 // Color is bromath::Color — linear-float RGBA in [0,1]. Per-namespace alias
 // would be a header-level `using` (banned). Spell `bromath::Color` everywhere
@@ -33,8 +38,8 @@ struct TextMetrics {
     float height = 0.0f;
     float ascent = 0.0f;   // distance from baseline to top (positive value)
     float descent = 0.0f;  // distance from baseline to bottom (positive value)
-    float leading = 0.0f;  // recommended extra line gap (SkFontMetrics::fLeading)
-    float xHeight = 0.0f;  // height of lowercase 'x' (SkFontMetrics::fXHeight); 0 if unknown
+    float leading = 0.0f;  // recommended extra line gap 
+    float xHeight = 0.0f;  // height of lowercase 'x'; 0 if unknown
 };
 
 // Derived font line metrics for text layout and vertical centering.
@@ -67,7 +72,7 @@ struct PointF {
 };
 
 // Per-corner border radii (CSS border-radius). Each corner has independent
-// horizontal (x) and vertical (y) radii. Order matches SkRRect corner enum:
+// horizontal (x) and vertical (y) radii. Order:
 // [0]=top-left, [1]=top-right, [2]=bottom-right, [3]=bottom-left.
 struct Radii {
     float x[4] = {0, 0, 0, 0};
@@ -85,7 +90,7 @@ struct ColorStop {
 
 // Value-typed font reference — replaces the opaque `uint64_t font_handle` that
 // drawText/measureText used to take. Each renderer caches by content
-// internally, so the same FontRef across calls hits the same cached SkFont
+// internally, so the same FontRef across calls hits the same cached font
 // without needing a per-renderer handle to be threaded through layout. The
 // `family` view must outlive the call but does not need to outlive the
 // returned cache entry — renderer implementations copy the family into their
@@ -114,8 +119,7 @@ struct FontRef {
 // CSS filter primitive — a single function in a `filter:` chain. The list is
 // applied in order to produce the final image filter. Backends are responsible
 // for translating these descriptors into their native filter representation
-// (e.g. SkImageFilter on Skia backends). DrawTraversal records descriptors
-// only; it does not construct backend filter objects.
+// (render/filter_chain.h). DrawTraversal records descriptors only.
 struct CssFilterParams {
     enum Kind {
         Blur,         // a = sigma (px)
@@ -137,8 +141,7 @@ struct CssFilterParams {
     bromath::Color shadowColor = {0, 0, 0, 1};
 };
 
-// CSS mix-blend-mode values. Backends map these to their native blend modes
-// (e.g. SkBlendMode on Skia backends). `Normal` is plain source-over.
+// CSS mix-blend-mode values. `Normal` is plain source-over.
 enum class BlendMode {
     Normal,
     Multiply,
@@ -250,24 +253,6 @@ struct SvgFilterPrimitive {
 // high-quality); Pixelated is nearest-neighbour (pixelated, crisp-edges).
 enum class ImageSampling : uint8_t { Smooth, Pixelated };
 
-// Immutable pixels drawn by reference (Renderer::drawSharedPixels):
-// a recording keeps `owner`, never a copy, and a backend uploads them once
-// per `id` and reuses the texture until they stop being drawn. `id` must be
-// process-unique for these exact pixels (a new buffer, a new id). They are RGBA8,
-// or a video frame's planes, which a GPU backend converts on the GPU.
-struct SharedPixels {
-    uint64_t id = 0;
-    int width = 0, height = 0;
-    const uint8_t* rgba = nullptr;  // width * height * 4, rows packed, straight alpha
-    // In place of `rgba`: Y at full size, then U and V at half (rounded up), rows
-    // packed, limited range, by the BT.709 matrix or the BT.601 one.
-    const uint8_t* i420 = nullptr;
-    bool bt709 = false;
-    std::shared_ptr<const void> owner;  // keeps the pixels alive
-
-    const uint8_t* data() const { return i420 ? i420 : rgba; }
-};
-
 class Renderer {
 public:
     virtual ~Renderer() = default;
@@ -341,29 +326,15 @@ public:
         drawText(text, x, y, font, color, direction);
     }
 
-    // A font file's bytes, shared rather than copied: every renderer that
-    // registers the face (the UI, layout and raster renderers) holds `keep`,
-    // which owns the memory `data` points into (typically a read-only file
-    // mapping, so the pages are shared with the page cache and other processes).
-    struct FontBytes {
-        std::shared_ptr<const void> keep;
-        const void* data = nullptr;
-        size_t size = 0;
-    };
+    /// The page's faces (@font-face, FontFace), which a FontRef's family names
+    /// before any installed one: all of them, in place of those given before.
+    virtual void setFontFaces(FontFaces /*faces*/) {}
+    virtual FontFaces fontFaces() const { return nullptr; }
 
-    // Register a custom font from file data (for @font-face support).
-    // Returns true on success. The font will be used when a FontRef matches
-    // the given family name, weight, and style.
-    virtual bool registerCustomFont(const std::string& family, const FontBytes& bytes,
-                                    int weight, bool italic) {
-        (void)family; (void)bytes; (void)weight; (void)italic;
-        return false;
-    }
-
-    // Bumped whenever a custom font is registered. The same FontRef can resolve
+    // Bumped whenever the faces change. The same FontRef can resolve
     // to a different face across that event, so anything holding on to a
     // measurement taken from this renderer keys on the generation and throws the
-    // measurement away when it moves. See layout::SkiaTextMetrics.
+    // measurement away when it moves. See layout::ShapedTextMetrics.
     uint64_t fontGeneration() const { return fontGeneration_; }
 
     // Shape `text` in `font` and return the cached run, or null if this
@@ -387,34 +358,20 @@ public:
     // (x, y). `blur` > 0 renders a text-shadow halo. Returns false if this
     // backend can't draw blobs, in which case the caller re-draws from the
     // source string. This is the replay path for recorded text.
-    virtual bool drawTextBlob(const SkTextBlob* /*blob*/, float /*x*/, float /*y*/,
+    virtual bool drawTextBlob(const TextBlob* /*blob*/, float /*x*/, float /*y*/,
                               bromath::Color /*color*/, float /*blur*/) {
         return false;
     }
 
     virtual void drawLine(float x1, float y1, float x2, float y2, bromath::Color color, float thickness) = 0;
 
-    // Draw an encoded image (PNG/JPEG/etc) into the rect (x, y, w, h).
-    // `imageId` is a stable, process-unique id for the source: backends that
-    // cache decoded images key on it so the bytes are decoded exactly once
-    // rather than on every frame. Pass 0 for one-off images that should not be
-    // retained (the bytes are then decoded fresh on each call).
-    virtual void drawImage(const void* data, size_t len, float x, float y, float w, float h,
-                           uint64_t imageId = 0) = 0;
-
-    // Draw a raw RGBA8 buffer. Unlike drawImage(), no codec decode happens —
-    // `rgba` must be tightly-packed or use `stride` for row padding. Used by
-    // video playback where decoding PNG/JPEG per frame would be absurd.
-    // Default implementation is a no-op so backends can adopt incrementally.
-    virtual void drawPixelsRGBA(const uint8_t* /*rgba*/,
-                                int /*srcW*/, int /*srcH*/, int /*stride*/,
-                                float /*x*/, float /*y*/, float /*w*/, float /*h*/) {}
-
-    // Draw the source rect (sx, sy, sw, sh) of shared pixels into the rect
+    // Draw the source rect (sx, sy, sw, sh) of a picture into the rect
     // (x, y, w, h), filtered by `sampling`, never sampling outside a source
     // rect smaller than the image (so pieces of one image drawn side by side
-    // meet without seams).
-    virtual void drawSharedPixels(const SharedPixels& /*px*/, float /*sx*/, float /*sy*/, float /*sw*/,
+    // meet without seams). A recording keeps the picture, never a copy; one
+    // video frame or one decoded image is one gfx::Image however often it is
+    // drawn, and the GPU keeps its texture for as long as it is.
+    virtual void drawPicture(const gfx::ImageRef& /*picture*/, float /*sx*/, float /*sy*/, float /*sw*/,
                                   float /*sh*/, float /*x*/, float /*y*/, float /*w*/, float /*h*/,
                                   ImageSampling /*sampling*/ = ImageSampling::Smooth) {}
 
@@ -460,7 +417,7 @@ public:
         if (fill.kind == GradientPaint::Kind::Solid) drawText(text, x, y, font, fill.color, direction);
     }
     // The recorded form of drawSvgText: glyphs shaped at record time.
-    virtual void drawSvgTextBlob(const SkTextBlob* /*blob*/, float /*x*/, float /*y*/,
+    virtual void drawSvgTextBlob(const TextBlob* /*blob*/, float /*x*/, float /*y*/,
                                  const GradientPaint& /*fill*/, std::span<const ColorStop> /*fillStops*/,
                                  const GradientPaint& /*stroke*/, std::span<const ColorStop> /*strokeStops*/,
                                  const StrokeStyle& /*strokeStyle*/, std::span<const float> /*dash*/) {}
@@ -568,12 +525,11 @@ public:
     virtual void beginFrame(int width, int height) = 0;
     virtual void endFrame() = 0;
 
-    // Screenshot support — access the underlying Skia surface/canvas.
-    virtual SkCanvas* getCanvas() const { return nullptr; }
-    virtual SkSurface* surface() const { return nullptr; }
-    /// The GPU Skia context this renderer draws with, if it draws on the GPU.
-    /// Canvases created against the renderer draw on it too.
-    virtual SkiaGpu* skiaGpu() const { return nullptr; }
+    /// What it draws on now, for whatever draws there itself; null between surfaces.
+    virtual gfx::Canvas* canvas() { return nullptr; }
+    /// What it draws with, if that is the GPU. Canvases created against the
+    /// renderer draw with it too.
+    virtual gfx::Gpu* gpu() const { return nullptr; }
     /// Device pixels per CSS px of the surfaces it draws (HiDPI); 1 where it
     /// has no such scale.
     virtual float deviceScale() const { return 1.0f; }
@@ -583,8 +539,8 @@ public:
     virtual std::vector<uint8_t> capturePixels() { return {}; }
 
 protected:
-    // Implementations call this from registerCustomFont() on success.
-    void noteFontRegistered() { ++fontGeneration_; }
+    // Implementations call this from setFontFaces().
+    void noteFontFaces() { ++fontGeneration_; }
 
 private:
     uint64_t fontGeneration_ = 0;

@@ -9,7 +9,7 @@
 #include "css/properties.h"
 #include "css/transform.h"
 #include "layout/formatting_context.h"
-#include "layout/skia_text_metrics.h"
+#include "layout/shaped_text_metrics.h"
 #include "util/string_utils.h"
 
 #include <cctype>
@@ -168,7 +168,7 @@ std::string resolvedTransform(dom::Element* el, const std::string& value) {
 }  // namespace
 
 std::string computedProperty(dom::Element* el, const std::string& prop,
-                             SkiaTextMetrics* metrics) {
+                             ShapedTextMetrics* metrics) {
     if (!el) return "";
     auto& style = el->computedStyle();
     // A custom property an ancestor declared is not in this element's map; it
@@ -413,7 +413,7 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
         float fontSize = htmlayout::layout::resolveLength(fs, 16.0f, 16.0f);
         if (fontSize <= 0) fontSize = 16.0f;
 
-        SkiaTextMetrics* tm = metrics;
+        ShapedTextMetrics* tm = metrics;
 
         std::string ff, fw;
         auto ffIt = style.find("font-family");

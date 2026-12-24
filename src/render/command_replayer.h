@@ -12,7 +12,7 @@ namespace bro::render {
 
 // Replay a CommandBuffer against a live `Renderer`. Layer-break commands are
 // not handed to the renderer — they are passed to a callback so the engine
-// compositor can flush the current Skia surface, push a Canvas/WebGL UILayer,
+// compositor can flush the current surface, push a Canvas/WebGL UILayer,
 // and start a fresh surface for subsequent HTML commands.
 //
 // Each Cmd_DrawText embeds the full font descriptor (family/size/weight/

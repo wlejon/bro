@@ -1,9 +1,8 @@
 #include "engine/control_record_audio.h"
+#include "gfx/canvas.h"
+#include "render/drawing.h"
 #include "util/json_out.h"
 
-#include <include/core/SkCanvas.h>
-#include <include/core/SkFont.h>
-#include <include/core/SkPaint.h>
 
 #include <algorithm>
 #include <cmath>
@@ -384,7 +383,7 @@ bool writeStereoWav16(const std::string& path, const std::vector<float>& stereo,
     return static_cast<bool>(out);
 }
 
-void drawFrameWaveformStrip(SkCanvas* canvas,
+void drawFrameWaveformStrip(gfx::Canvas& canvas,
                             float x,
                             float y,
                             float w,
@@ -393,31 +392,31 @@ void drawFrameWaveformStrip(SkCanvas* canvas,
                             const RecordFrameAudio* frameAudio,
                             double segStartMs,
                             double segEndMs,
-                            const SkFont& font) {
-    if (!canvas || w < 4.0f || h < 8.0f) return;
+                            render::Lettering& font) {
+    if (w < 4.0f || h < 8.0f) return;
 
     const bool frameDcBad = frameAudio && std::fabs(frameAudio->dc) >= 0.025f;
     const bool frameDistorted = frameAudio && (frameAudio->clipped || frameAudio->limiting ||
                                                frameAudio->glitches > 0 || frameDcBad);
 
-    SkPaint bg;
-    bg.setColor(frameDistorted ? SkColorSetRGB(36, 14, 18) : SkColorSetRGB(14, 16, 22));
-    canvas->drawRect(SkRect::MakeXYWH(x, y, w, h), bg);
+    gfx::Paint bg;
+    bg.color = frameDistorted ? gfx::Color::rgba8(36, 14, 18, 255) : gfx::Color::rgba8(14, 16, 22, 255);
+    canvas.drawRect(gfx::Rect::xywh(x, y, w, h), bg);
 
     const float midY = y + h * 0.5f;
     const float halfH = (h - 6.0f) * 0.5f;
 
-    SkPaint axis;
-    axis.setColor(SkColorSetRGB(45, 52, 66));
-    axis.setStrokeWidth(1.0f);
-    canvas->drawLine(x, midY, x + w, midY, axis);
+    gfx::Paint axis;
+    axis.color = gfx::Color::rgba8(45, 52, 66, 255);
+    axis.stroke = gfx::Stroke{.width = 1.0f};
+    canvas.drawLine({x, midY}, {x + w, midY}, axis);
 
     // Subtle limiter-ceiling guide lines at ±0.50 (-6 dBFS).
-    SkPaint ceilGuide;
-    ceilGuide.setColor(SkColorSetARGB(55, 255, 80, 70));
-    ceilGuide.setStrokeWidth(1.0f);
-    canvas->drawLine(x, midY - 0.50f * halfH, x + w, midY - 0.50f * halfH, ceilGuide);
-    canvas->drawLine(x, midY + 0.50f * halfH, x + w, midY + 0.50f * halfH, ceilGuide);
+    gfx::Paint ceilGuide;
+    ceilGuide.color = gfx::Color::rgba8(255, 80, 70, 55);
+    ceilGuide.stroke = gfx::Stroke{.width = 1.0f};
+    canvas.drawLine({x, midY - 0.50f * halfH}, {x + w, midY - 0.50f * halfH}, ceilGuide);
+    canvas.drawLine({x, midY + 0.50f * halfH}, {x + w, midY + 0.50f * halfH}, ceilGuide);
 
     const size_t totalFrames = audio.alignedStereo.size() / 2;
     const double sr = static_cast<double>(audio.sampleRate > 0 ? audio.sampleRate : 48000);
@@ -429,21 +428,21 @@ void drawFrameWaveformStrip(SkCanvas* canvas,
         const double fEnd = (segEndMs - audio.startMs) * 1e-3 * sr;
         const int cols = std::max(1, static_cast<int>(std::floor(w)));
 
-        SkPaint envPaint;
-        envPaint.setColor(SkColorSetARGB(70, 80, 210, 255));
-        envPaint.setStrokeWidth(1.0f);
+        gfx::Paint envPaint;
+        envPaint.color = gfx::Color::rgba8(80, 210, 255, 70);
+        envPaint.stroke = gfx::Stroke{.width = 1.0f};
 
-        SkPaint leftPaint;
-        leftPaint.setColor(SkColorSetRGB(70, 230, 255));
-        leftPaint.setStrokeWidth(1.0f);
+        gfx::Paint leftPaint;
+        leftPaint.color = gfx::Color::rgba8(70, 230, 255, 255);
+        leftPaint.stroke = gfx::Stroke{.width = 1.0f};
 
-        SkPaint rightPaint;
-        rightPaint.setColor(SkColorSetARGB(180, 255, 175, 70));
-        rightPaint.setStrokeWidth(1.0f);
+        gfx::Paint rightPaint;
+        rightPaint.color = gfx::Color::rgba8(255, 175, 70, 180);
+        rightPaint.stroke = gfx::Stroke{.width = 1.0f};
 
-        SkPaint distPaint;
-        distPaint.setColor(SkColorSetRGB(255, 65, 55));
-        distPaint.setStrokeWidth(1.0f);
+        gfx::Paint distPaint;
+        distPaint.color = gfx::Color::rgba8(255, 65, 55, 255);
+        distPaint.stroke = gfx::Stroke{.width = 1.0f};
 
         for (int col = 0; col < cols; ++col) {
             const double c0 = fStart + (fEnd - fStart) * (static_cast<double>(col) / cols);
@@ -471,14 +470,14 @@ void drawFrameWaveformStrip(SkCanvas* canvas,
             const float px = x + static_cast<float>(col) + 0.5f;
             if (rms > 1e-4f) {
                 const float eh = std::min(halfH, rms * halfH * 1.4f);
-                canvas->drawLine(px, midY - eh, px, midY + eh, envPaint);
+                canvas.drawLine({px, midY - eh}, {px, midY + eh}, envPaint);
             }
             const float yL0 = midY - maxL * halfH;
             const float yL1 = midY - minL * halfH;
-            if (std::fabs(yL1 - yL0) > 0.3f) canvas->drawLine(px, yL0, px, yL1, colHot ? distPaint : leftPaint);
+            if (std::fabs(yL1 - yL0) > 0.3f) canvas.drawLine({px, yL0}, {px, yL1}, colHot ? distPaint : leftPaint);
             const float yR0 = midY - maxR * halfH;
             const float yR1 = midY - minR * halfH;
-            if (std::fabs(yR1 - yR0) > 0.3f) canvas->drawLine(px, yR0, px, yR1, colHot ? distPaint : rightPaint);
+            if (std::fabs(yR1 - yR0) > 0.3f) canvas.drawLine({px, yR0}, {px, yR1}, colHot ? distPaint : rightPaint);
         }
 
         // Yellow glitch ticks for tail discontinuities inside this frame.
@@ -487,10 +486,10 @@ void drawFrameWaveformStrip(SkCanvas* canvas,
             if (gEar < segStartMs || gEar >= segEndMs) continue;
             const float frac = static_cast<float>((gEar - segStartMs) / durMs);
             const float gx = x + std::clamp(frac, 0.0f, 1.0f) * w;
-            SkPaint gp;
-            gp.setColor(SkColorSetRGB(255, 220, 40));
-            gp.setStrokeWidth(2.0f);
-            canvas->drawLine(gx, y + 1.0f, gx, y + h - 1.0f, gp);
+            gfx::Paint gp;
+            gp.color = gfx::Color::rgba8(255, 220, 40, 255);
+            gp.stroke = gfx::Stroke{.width = 2.0f};
+            canvas.drawLine({gx, y + 1.0f}, {gx, y + h - 1.0f}, gp);
         }
 
         // Magenta vertical onset cursors + timestamp badge.
@@ -499,36 +498,34 @@ void drawFrameWaveformStrip(SkCanvas* canvas,
             hasOnset = true;
             const float frac = static_cast<float>((on.earMs - segStartMs) / durMs);
             const float ox = x + std::clamp(frac, 0.0f, 1.0f) * w;
-            SkPaint marker;
-            marker.setColor(SkColorSetRGB(255, 70, 210));
-            marker.setStrokeWidth(2.0f);
-            canvas->drawLine(ox, y + 1.0f, ox, y + h - 1.0f, marker);
+            gfx::Paint marker;
+            marker.color = gfx::Color::rgba8(255, 70, 210, 255);
+            marker.stroke = gfx::Stroke{.width = 2.0f};
+            canvas.drawLine({ox, y + 1.0f}, {ox, y + h - 1.0f}, marker);
 
             char badge[48];
             std::snprintf(badge, sizeof(badge), "^+%.1fms", on.tMs);
-            SkPaint txt;
-            txt.setColor(SkColorSetRGB(255, 130, 235));
-            txt.setAntiAlias(true);
+            gfx::Paint txt;
+            txt.color = gfx::Color::rgba8(255, 130, 235, 255);
             const float tx = (ox + 68.0f < x + w) ? (ox + 3.0f) : std::max(x + 2.0f, ox - 68.0f);
-            canvas->drawString(badge, tx, y + 12.0f, font, txt);
+            font.draw(canvas, badge, tx, y + 12.0f, txt.color);
         }
     }
 
     if (frameDistorted) {
         const char* tag = frameAudio->clipped ? "CLIP" : (frameDcBad ? "DC!" :
                           (frameAudio->glitches > 0 ? "GLITCH" : "LIM!"));
-        SkPaint dt;
-        dt.setColor(SkColorSetRGB(255, 90, 75));
-        dt.setAntiAlias(true);
-        canvas->drawString(tag, x + w - 46.0f, y + h - 4.0f, font, dt);
+        gfx::Paint dt;
+        dt.color = gfx::Color::rgba8(255, 90, 75, 255);
+        font.draw(canvas, tag, x + w - 46.0f, y + h - 4.0f, dt.color);
     }
 
-    SkPaint border;
-    border.setStyle(SkPaint::kStroke_Style);
-    border.setStrokeWidth((hasOnset || frameDistorted) ? 2.0f : 1.0f);
-    border.setColor(frameDistorted ? SkColorSetRGB(255, 65, 55)
-                                   : (hasOnset ? SkColorSetRGB(255, 70, 210) : SkColorSetRGB(42, 48, 60)));
-    canvas->drawRect(SkRect::MakeXYWH(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f), border);
+    gfx::Paint border;
+    border.stroke = gfx::Stroke{};
+    border.stroke->width = (hasOnset || frameDistorted) ? 2.0f : 1.0f;
+    border.color = frameDistorted ? gfx::Color::rgba8(255, 65, 55, 255)
+                                   : (hasOnset ? gfx::Color::rgba8(255, 70, 210, 255) : gfx::Color::rgba8(42, 48, 60, 255));
+    canvas.drawRect(gfx::Rect::xywh(x + 0.5f, y + 0.5f, w - 1.0f, h - 1.0f), border);
 }
 
 void appendAudioJson(util::JsonOut& j, const RecordAudioAnalysis& audio) {

@@ -1,7 +1,6 @@
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
 #include "a11y/a11y_bridge.h"
-#include "render/skia_gpu.h"
 #include "engine/frame_presenter.h"
 #include "engine/layout_pipeline.h"
 #include "engine/terminal_layers.h"
@@ -13,9 +12,8 @@
 #include "dom/text_node.h"
 #include "layout/draw_traversal.h"
 #include "layout/element_ref_adapter.h"
-#include "layout/skia_text_metrics.h"
+#include "layout/shaped_text_metrics.h"
 #include "platform/window.h"
-#include "render/skia_backend.h"
 #include "util/log.h"
 #include "util/time.h"
 
@@ -259,7 +257,7 @@ void Engine::Impl::runLayoutPass(const LayoutPassSnapshot& snap) {
 // ---------------------------------------------------------------------------
 // Raster thread — owns the layer surface pools and replays into them the
 // command buffers the main thread recorded; never reads the DOM. With a
-// SkiaGpu the surfaces are GPU images the main thread composites in place.
+// GPU the surfaces are GPU images the main thread composites in place.
 // Signals the main thread via FramePresenter.
 // ---------------------------------------------------------------------------
 
@@ -267,31 +265,16 @@ void Engine::Impl::rasterThreadFunc() {
     raster_.ready.store(true, std::memory_order_release);
     raster_.ready.notify_one();
 
-    // Per-thread Skia renderer, on the shared GPU context when there is one.
-    // It records each layer without the context lock (the main thread's
-    // canvases use the context meanwhile) and locks only to apply it.
-    auto rasterRenderer = std::make_unique<render::SkiaRenderer>();
-    render::SkiaGpu* gpu = skiaGpu_.get();
-    rasterRenderer->setGpu(gpu);
-    // The page's custom fonts, registered on this renderer when the set
-    // changes (loadedFontsEpoch_), the first pass included.
-    bool fontsSynced = false;
-    uint64_t syncedFontsEpoch = 0;
-    std::unordered_set<uint64_t> registered;   // by LoadedFont::id
+    // This thread's renderer, on the shared GPU where there is one.
+    auto rasterRenderer = makeSurfaceRenderer();
+    // The page's own fonts, taken when they change (loadedFontsEpoch_), the
+    // first pass included.
+    uint64_t syncedFontsEpoch = ~uint64_t{0};
     auto syncFonts = [&] {
-        if (fontsSynced && loadedFontsEpoch_.load(std::memory_order_acquire) == syncedFontsEpoch) return;
-        std::vector<LoadedFont> fontsCopy;
-        {
-            std::lock_guard<std::mutex> flk(loadedFontsMu_);
-            syncedFontsEpoch = loadedFontsEpoch_.load(std::memory_order_acquire);
-            fontsCopy = loadedFonts_;
-        }
-        fontsSynced = true;
-        for (auto& font : fontsCopy) {
-            if (!registered.insert(font.id).second) continue;
-            rasterRenderer->registerCustomFont(font.family, {font.keep, font.data, font.size},
-                                               font.weight, font.italic);
-        }
+        if (loadedFontsEpoch_.load(std::memory_order_acquire) == syncedFontsEpoch) return;
+        std::lock_guard<std::mutex> flk(loadedFontsMu_);
+        syncedFontsEpoch = loadedFontsEpoch_.load(std::memory_order_acquire);
+        rasterRenderer->setFontFaces(fontFaces_);
     };
     syncFonts();
 
@@ -315,7 +298,7 @@ void Engine::Impl::rasterThreadFunc() {
         backBuf.appLayers.clear();
         backBuf.systemLayers.clear();
 
-        if (gpu) gpu->collect();
+        if (gpu_) gpu_->collect();
         rasterRenderer->beginFrame(snap.vpWidth, snap.vpHeight);
 
         // App layer surfaces are content-sized (viewport minus engine
@@ -395,7 +378,6 @@ void Engine::Impl::rasterThreadFunc() {
         h->surfW = h->surfH = 0;
         h->published.clear();
     }
-    drainLayerSurfaceFrees(rasterRenderer.get());
     if (terminalLayers_) terminalLayers_->releaseAll();
 
     rasterRenderer.reset();

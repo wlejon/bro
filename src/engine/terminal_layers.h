@@ -13,7 +13,7 @@
 // compositor, through PublishedFrame's lock.
 
 #include "engine/published_frame.h"
-#include "render/skia_image.h"
+#include "render/surface.h"
 
 #include <cstdint>
 #include <memory>
@@ -21,7 +21,7 @@
 #include <vector>
 
 namespace bro::layout { struct TermLayer; }
-namespace bro::render { class SkiaRenderer; }
+namespace bro::render { class SurfaceRenderer; }
 
 namespace bro::engine {
 
@@ -36,7 +36,7 @@ public:
     void record(float scale);
     // Replay the recordings made since the last replay into their surfaces
     // and publish them. Unchanged terminals keep their published image.
-    void replay(render::SkiaRenderer* renderer);
+    void replay(render::SurfaceRenderer* renderer);
     // The image to composite for a layer id (null: none yet / gone).
     const PublishedFrame* published(uint64_t id) const;
     // Surfaces released (raster thread teardown).

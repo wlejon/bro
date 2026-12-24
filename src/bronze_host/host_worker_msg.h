@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bronze_host/host_globals_internal.h"
+#include "gfx/gpu.h"
 #include <memory>
 #include <span>
 #include <string>
@@ -22,9 +23,9 @@ struct SerializedImage {
     int height = 0;
     std::shared_ptr<const render::DecodedImage> pixels;
     // A big bitmap transferred out of a worker starts its texture upload as
-    // it is posted (render/gpu_image_upload.h), so the copy overlaps the hop
+    // it is posted (gfx::Gpu::preload), so the copy overlaps the hop
     // to the page; the page's bitmap adopts it.
-    std::shared_ptr<render::GpuImageUpload> upload;
+    gfx::PreloadRef upload;
 };
 
 // A malloc'd block of ArrayBuffer bytes the message owns until a reader

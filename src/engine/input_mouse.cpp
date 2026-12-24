@@ -25,7 +25,7 @@
 #include "layout/el_remote_view.h"
 #include "layout/layout_node_adapter.h"
 #include "layout/selection_geometry.h"
-#include "layout/skia_text_metrics.h"
+#include "layout/shaped_text_metrics.h"
 #include "platform/keys.h"
 #include "platform/window.h"
 #include "util/time.h"

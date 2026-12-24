@@ -1,10 +1,10 @@
 #pragma once
 
 #include "scene/graph_liveness.h"
+#include "gfx/gpu.h"
 #include "scene/nodes/shared_geometry.h"
 #include "scene/scene_node.h"
 #include "scene/scene_renderer.h"
-#include "render/skia_image.h"
 
 #include <algorithm>
 #include <array>
@@ -14,7 +14,7 @@
 #include <vector>
 
 namespace bro::canvas { class CanvasScene; }
-namespace bro::render { class SkiaRenderer; }
+namespace bro::render { class SurfaceRenderer; }
 namespace brogameagent { class World; }
 namespace htmlayout::css { struct Stylesheet; }
 
@@ -397,7 +397,7 @@ public:
     /// order over the scene's image.
     struct ScreenHtml {
         HtmlNode* node = nullptr;
-        render::SkiaImageRef image;
+        gfx::TextureRef image;
         float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
         float depth = 0.0f;
         float alpha = 1.0f;
@@ -673,7 +673,7 @@ public:
     /// the main thread before scene render so the detached Documents stay
     /// serialized with JS mutations. `deviceScale`: the display's device
     /// pixels per CSS px, which screen nodes raster at.
-    void materializeHtmlNodes(render::SkiaRenderer* renderer, float deviceScale);
+    void materializeHtmlNodes(render::SurfaceRenderer* renderer, float deviceScale);
 
     /// True if any HtmlNode's DOM subtree is dirty. Read on main thread to
     /// force a frame when only scene-graph HTML content has changed.

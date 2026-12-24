@@ -3,31 +3,21 @@
 #include "render/renderer.h"
 #include "render/font_fallback.h"
 #include "render/font_family.h"
-#include "render/image_cache.h"
 #include "render/shaped_run.h"
 
-#include <include/core/SkCanvas.h>
-#include <include/core/SkFont.h>
-#include <include/core/SkFontMgr.h>
-#include <include/core/SkFontStyle.h>
-#include <include/core/SkSurface.h>
-#include <include/core/SkTypeface.h>
+#include "gfx/canvas.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
-#include <vector>
 
 namespace bro::render {
 
-/// Shared Skia-canvas implementation for SkiaRenderer (GPU/DDL) and
-/// RasterRenderer (CPU). Subclasses manage surface lifecycle, clipping
-/// precision, and GPU texture caching.
-class SkiaCanvasRenderer : public Renderer {
+/// Drawing on a gfx::Canvas: what SurfaceRenderer and RasterRenderer share.
+/// They say what the display list it writes is for, and draw it.
+class CanvasRenderer : public Renderer {
 public:
-    SkiaCanvasRenderer() = default;
-    ~SkiaCanvasRenderer() override;
-
     void clear(bromath::Color color) override;
 
     void drawRect(float x, float y, float w, float h, bromath::Color color) override;
@@ -55,13 +45,9 @@ public:
                             TextDirection direction = TextDirection::LTR) override;
 
     void drawLine(float x1, float y1, float x2, float y2, bromath::Color color, float thickness) override;
-    void drawImage(const void* data, size_t len, float x, float y, float w, float h,
-                   uint64_t imageId) override;
-    void drawPixelsRGBA(const uint8_t* rgba, int srcW, int srcH, int stride,
-                        float x, float y, float w, float h) override;
-    void drawSharedPixels(const SharedPixels& px, float sx, float sy, float sw, float sh,
-                          float x, float y, float w, float h,
-                          ImageSampling sampling = ImageSampling::Smooth) override;
+    void drawPicture(const gfx::ImageRef& picture, float sx, float sy, float sw, float sh,
+                     float x, float y, float w, float h,
+                     ImageSampling sampling = ImageSampling::Smooth) override;
 
     void drawCircle(float cx, float cy, float r,
                     bromath::Color fill, bromath::Color stroke, float strokeWidth) override;
@@ -81,7 +67,7 @@ public:
                      const GradientPaint& fill, std::span<const ColorStop> fillStops,
                      const GradientPaint& stroke, std::span<const ColorStop> strokeStops,
                      const StrokeStyle& strokeStyle, std::span<const float> dash) override;
-    void drawSvgTextBlob(const SkTextBlob* blob, float x, float y,
+    void drawSvgTextBlob(const TextBlob* blob, float x, float y,
                          const GradientPaint& fill, std::span<const ColorStop> fillStops,
                          const GradientPaint& stroke, std::span<const ColorStop> strokeStops,
                          const StrokeStyle& strokeStyle, std::span<const float> dash) override;
@@ -112,8 +98,8 @@ public:
                             float x, float y, float w, float h, const Radii& r,
                             float opacity) override;
 
-    bool registerCustomFont(const std::string& family, const FontBytes& bytes,
-                            int weight, bool italic) override;
+    void setFontFaces(FontFaces faces) override;
+    FontFaces fontFaces() const override { return faces_; }
 
     void setClip(float x, float y, float w, float h) override;
     void resetClip() override;
@@ -133,21 +119,22 @@ public:
                                bool disableLigatures = false,
                                TextDirection direction = TextDirection::LTR) override;
     TextShapingEngine* textEngine() override { return &shaper_; }
-    bool drawTextBlob(const SkTextBlob* blob, float x, float y,
+    bool drawTextBlob(const TextBlob* blob, float x, float y,
                       bromath::Color color, float blur) override;
 
-    SkCanvas* getCanvas() const override { return canvas_; }
-    SkSurface* surface() const override { return surface_.get(); }
+    gfx::Canvas* canvas() override { return canvas_ ? &*canvas_ : nullptr; }
 
 protected:
-    static SkColor toSkColor(bromath::Color c);
-    virtual bool useShadowNinePatch() const { return false; }
+    /// Draw into `list`, which is to be empty, until finishCanvas().
+    void startCanvas(std::unique_ptr<gfx::DisplayList> list, int width, int height);
+    /// Every save undone; the list drawn into, or null when there was none.
+    std::unique_ptr<gfx::DisplayList> finishCanvas();
 
-    struct FontEntry {
-        sk_sp<SkTypeface> typeface;
-        std::unique_ptr<SkFont> font;
-        SkFontStyle style;
-    };
+    std::optional<gfx::Canvas> canvas_;
+    // The save count restore()/resetClip() stop at: 2 while a damage clip is held.
+    int minSaveCount_ = 1;
+
+private:
     struct FontKey {
         std::string family;
         float size;
@@ -170,26 +157,17 @@ protected:
         }
     };
 
-    const FontEntry* getOrCreateFont(FontRef font);
-    SkFontMgr* ensureFontMgr();
+    const gfx::Font& fontFor(const FontRef& font);
+    void fillAndStroke(const gfx::Path& path, bromath::Color fill, bromath::Color stroke, float strokeWidth);
+    void boxShadow(const gfx::RRect& box, float offsetX, float offsetY, float blur, float spread,
+                   bromath::Color color, bool inset);
 
-    sk_sp<SkSurface> surface_;
-    SkCanvas* canvas_ = nullptr;
-    // The save count restore()/resetClip() stop at: 2 while a damage clip is held.
-    int minSaveCount_ = 1;
-
-    // Decoded-image cache — see DecodedImageCache. Swept once per beginFrame().
-    DecodedImageCache imageCache_;
-
-    std::unordered_map<FontKey, FontEntry, FontKeyHash> fonts_;
-    sk_sp<SkFontMgr> fontMgr_;
+    std::unique_ptr<gfx::DisplayList> list_;
+    std::unordered_map<FontKey, gfx::Font, FontKeyHash> fonts_;
+    // Private and unshared: that is what keeps the data plane lock-free here.
     FontFallbackCache fallbackCache_;
-    // Private and unshared, on the same footing as fonts_/fallbackCache_ —
-    // that is what keeps the data plane lock-free here.
     TextShapingEngine shaper_;
-    // Custom font typefaces registered via @font-face
-    // (one entry per face; getOrCreateFont runs CSS font matching over them).
-    std::vector<CustomFontFace> customFonts_;
+    FontFaces faces_;
 };
 
 } // namespace bro::render

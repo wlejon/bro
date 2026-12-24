@@ -11,9 +11,6 @@
 #include "engine/engine.h"
 #include "layout/el_video.h"
 
-#include <include/core/SkData.h>
-#include <include/core/SkImage.h>
-#include <include/core/SkImageInfo.h>
 
 #include <cmath>
 #include <cstdlib>
@@ -33,7 +30,7 @@ void hostCanvasPatternDtor(void* p) {
 // member missing from the dictionary takes its identity default; when both
 // spellings are present they must agree (the spec's "validate and fixup").
 // Returns false (and throws) on a non-finite or contradictory member.
-bool readMatrix2DInit(Value initIn, SkMatrix& out) {
+bool readMatrix2DInit(Value initIn, gfx::Matrix& out) {
     const Rooted init(initIn);
     double v[6] = {1, 0, 0, 1, 0, 0};
     static const char* kShort[6] = {"a", "b", "c", "d", "e", "f"};
@@ -60,9 +57,8 @@ bool readMatrix2DInit(Value initIn, SkMatrix& out) {
         ev::throwTypeError("CanvasPattern.setTransform: argument is not a DOMMatrix2DInit");
         return false;
     }
-    out.setAll(static_cast<float>(v[0]), static_cast<float>(v[2]), static_cast<float>(v[4]),
-               static_cast<float>(v[1]), static_cast<float>(v[3]), static_cast<float>(v[5]),
-               0, 0, 1);
+    out = {static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]),
+           static_cast<float>(v[3]), static_cast<float>(v[4]), static_cast<float>(v[5])};
     return true;
 }
 
@@ -70,7 +66,7 @@ void decorateCanvasPatternProto(ObjectBuilder& b) {
     b.def("setTransform", 0, [](Value self, std::span<const Value> a) {
         auto* p = hostCanvasPatternOf(self);
         if (!p || !p->data) return ev::undefined();
-        SkMatrix m;
+        gfx::Matrix m;
         if (!readMatrix2DInit(a.empty() ? ev::undefined() : a[0], m)) return ev::undefined();
         p->data->transform = m;
         return ev::undefined();
@@ -82,18 +78,16 @@ void installCanvasPatternClass() {
     g_canvasPatternClass.install("CanvasPattern", 0, nullptr, decorateCanvasPatternProto);
 }
 
-sk_sp<SkImage> imageFromRgba(const uint8_t* rgba, int w, int h) {
+gfx::ImageRef imageFromRgba(const uint8_t* rgba, int w, int h) {
     if (!rgba || w <= 0 || h <= 0) return nullptr;
-    auto info = SkImageInfo::Make(w, h, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
-    auto data = SkData::MakeWithCopy(rgba, static_cast<size_t>(w) * h * 4);
-    return SkImages::RasterFromData(info, data, static_cast<size_t>(w) * 4);
+    return gfx::Image::copy(rgba, w, h, static_cast<size_t>(w) * 4, false);
 }
 
 // What createPattern's image argument resolves to. `bad` is the spec's
 // "not usable yet" answer, which makes createPattern return null; a thrown
 // error has already been raised when `threw` is set.
 struct PatternSource {
-    sk_sp<SkImage> image;
+    gfx::ImageRef image;
     bool bad = false;
     bool threw = false;
 };
@@ -108,7 +102,7 @@ PatternSource resolvePatternSource(Value srcIn) {
             out.threw = true;
             return out;
         }
-        out.image = bmp->image ? bmp->image : imageFromRgba(bmp->rgba(), bmp->width, bmp->height);
+        out.image = bmp->image();
         if (!out.image) out.bad = true;
         return out;
     }
@@ -121,7 +115,7 @@ PatternSource resolvePatternSource(Value srcIn) {
             out.threw = true;
             return out;
         }
-        out.image = img->skImage();
+        out.image = img->picture();
         if (!out.image) out.bad = true;
         return out;
     }
@@ -141,7 +135,7 @@ PatternSource resolvePatternSource(Value srcIn) {
             if (!el->canvasScene()) {
                 if (auto* eng = hostEngine()) eng->createCanvasContext(el);
             }
-            // The snapshot is a raster copy, so the pattern keeps the canvas as
+            // The snapshot is a copy, so the pattern keeps the canvas as
             // it was at createPattern time, as the spec requires, whatever is
             // drawn on the canvas afterwards.
             if (auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene())) {
@@ -183,16 +177,16 @@ Value createCanvasPatternValue(std::span<const Value> a) {
 
     // Repetition first: a bad one is a SyntaxError even when the image would
     // have answered null. null and "" both mean "repeat".
-    SkTileMode tx = SkTileMode::kRepeat, ty = SkTileMode::kRepeat;
+    gfx::Tile tx = gfx::Tile::Repeat, ty = gfx::Tile::Repeat;
     if (a.size() >= 2 && !ev::isNull(a[1]) && !ev::isUndefined(a[1])) {
         std::string rep = ev::toUtf8(a[1]);
         if (rep.empty() || rep == "repeat") {
         } else if (rep == "repeat-x") {
-            ty = SkTileMode::kDecal;
+            ty = gfx::Tile::None;
         } else if (rep == "repeat-y") {
-            tx = SkTileMode::kDecal;
+            tx = gfx::Tile::None;
         } else if (rep == "no-repeat") {
-            tx = ty = SkTileMode::kDecal;
+            tx = ty = gfx::Tile::None;
         } else {
             return ev::throwValue(hostMakeDomError("SyntaxError",
                 "createPattern: '" + rep + "' is not a valid repetition"));

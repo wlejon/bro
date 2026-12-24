@@ -4,8 +4,6 @@
 #include "dom/text_node.h"
 #include "render/renderer.h"
 
-#include <include/core/SkMatrix.h>
-#include <include/utils/SkParsePath.h>
 
 #include <algorithm>
 #include <cctype>
@@ -21,18 +19,10 @@ using svgcommon::attrFloat;
 using svgcommon::styleOr;
 using svgcommon::styleFloat;
 
-SvgPathMeasure::SvgPathMeasure(const std::string& d) {
-    auto path = SkParsePath::FromSVGString(d.c_str());
-    if (!path) return;
-    SkContourMeasureIter it(*path, /*forceClosed=*/false);
-    measure_ = it.next();
-}
+SvgPathMeasure::SvgPathMeasure(const std::string& d) : measure_(gfx::parseSvgPath(d).value_or(gfx::Path{})) {}
 
-float SvgPathMeasure::length() const { return measure_ ? measure_->length() : 0.0f; }
-
-bool SvgPathMeasure::place(float dist, SkPoint& pos, SkVector& tangent) const {
-    if (!measure_ || dist < 0.0f || dist > measure_->length()) return false;
-    return measure_->getPosTan(dist, &pos, &tangent);
+bool SvgPathMeasure::place(float dist, gfx::Point& pos, gfx::Point& tangent) const {
+    return dist >= 0.0f && dist <= measure_.length() && measure_.at(dist, pos, tangent);
 }
 
 namespace {
@@ -393,7 +383,7 @@ std::vector<SvgTextRun> layoutSvgText(const dom::Element* textEl, SvgTextMeasure
     return std::move(st.runs);
 }
 
-bool svgTextElementBounds(const dom::Element* el, SvgTextMeasurer& m, SkRect& out) {
+bool svgTextElementBounds(const dom::Element* el, SvgTextMeasurer& m, gfx::Rect& out) {
     if (!el) return false;
     const dom::Element* root = textRootOf(el);
     if (!root) return false;
@@ -417,12 +407,12 @@ bool svgTextElementBounds(const dom::Element* el, SvgTextMeasurer& m, SkRect& ou
             float pl = 0, pt = 0, pr = 0, pb = 0;
             for (int k = 0; k <= n; ++k) {
                 const float along = run.x + run.width * static_cast<float>(k) / static_cast<float>(n);
-                SkPoint pos;
-                SkVector tan;
+                gfx::Point pos;
+                gfx::Point tan;
                 if (!pm.place(along, pos, tan)) continue;
-                const SkVector nrm{-tan.fY, tan.fX};
+                const gfx::Point nrm{-tan.y, tan.x};
                 for (float across : {run.baseline - run.ascent, run.baseline + run.descent}) {
-                    const float px = pos.fX + nrm.fX * across, py = pos.fY + nrm.fY * across;
+                    const float px = pos.x + nrm.x * across, py = pos.y + nrm.y * across;
                     if (!placed) { pl = pr = px; pt = pb = py; placed = true; }
                     pl = std::min(pl, px); pr = std::max(pr, px);
                     pt = std::min(pt, py); pb = std::max(pb, py);
@@ -438,7 +428,7 @@ bool svgTextElementBounds(const dom::Element* el, SvgTextMeasurer& m, SkRect& ou
         }
     }
     if (!any) return false;
-    out = SkRect::MakeLTRB(l, t, r, b);
+    out = gfx::Rect{l, t, r, b};
     return true;
 }
 

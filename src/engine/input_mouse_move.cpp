@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "render/surface_renderer.h"
 #include "engine/engine_impl.h"
 #include "engine/inspector.h"
 #include "engine/input_common.h"
@@ -21,12 +22,11 @@
 #include "layout/el_textarea.h"
 #include "layout/layout_node_adapter.h"
 #include "layout/selection_geometry.h"
-#include "layout/skia_text_metrics.h"
+#include "layout/shaped_text_metrics.h"
 #include "platform/keys.h"
 #include "platform/window.h"
 
 #include "layout/draw_traversal.h"
-#include "render/skia_backend.h"
 #include "scene/scene_graph.h"
 #include "scene/nodes/html_node.h"
 
@@ -514,13 +514,13 @@ bool Engine::Impl::elementAbsoluteOrigin(dom::Element* el, float& outX, float& o
 }
 
 void Engine::Impl::materializeSceneHtml() {
-    auto* skia = dynamic_cast<render::SkiaRenderer*>(renderer_.get());
-    if (!skia || sceneGraphs_.empty()) return;
+    auto* surfaces = dynamic_cast<render::SurfaceRenderer*>(renderer_.get());
+    if (!surfaces || sceneGraphs_.empty()) return;
     // Their documents match :hover against the node element under the
     // pointer; the page's own target is put back after.
     layout::ElementRefAdapter::setHoveredElement(input_.hoveredHtmlElement.get());
     for (auto& sg : sceneGraphs_)
-        if (sg.graph) sg.graph->materializeHtmlNodes(skia, deviceScale_.render);
+        if (sg.graph) sg.graph->materializeHtmlNodes(surfaces, deviceScale_.render);
     layout::ElementRefAdapter::setHoveredElement(input_.hoveredElement.get());
 }
 

@@ -1,7 +1,6 @@
 #pragma once
 
-// The image formats bro decodes that broimage does not carry — WebP
-// (libwebp from the Skia source bundle, render/webp_image.h), SVG (bro's own
+// The image formats bro decodes that broimage does not carry — SVG (bro's own
 // SVG painter, render/svg_image.h) and AVIF's AV1 decoder (dav1d,
 // render/avif_av1.h; broimage reads the HEIF container) — registered with broimage
 // (broimage/codec.h), so every broimage entry point reads them: `bro.image`

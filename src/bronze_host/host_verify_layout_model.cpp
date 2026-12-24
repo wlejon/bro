@@ -12,7 +12,7 @@
 #include "engine/engine.h"
 #include "layout/flex_items.h"
 #include "layout/formatting_context.h"
-#include "layout/skia_text_metrics.h"
+#include "layout/shaped_text_metrics.h"
 
 #include <algorithm>
 #include <cctype>

@@ -18,7 +18,6 @@
 #include "scene/nodes/skinned_mesh_node.h"
 #include "scene/nodes/sprite_node.h"
 #include "canvas/canvas_scene.h"
-#include "render/skia_backend.h"
 #include "dom/document.h"
 #include "util/log.h"
 #include "scene/depth_policy.h"

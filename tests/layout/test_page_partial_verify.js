@@ -1,10 +1,6 @@
 // The page's own partial raster (Engine::replayAppLayers) is its whole
-// raster, pixel for pixel: it draws the damage and everything that reaches it
-// whole, with the rounded clips over them (render::coveringBounds), in a
-// scratch the pool surface's size, and puts back the damage. In a scratch
-// only the area's size (at the area's corner) rounded edges came out a level
-// apart on the GPU (278 pixels here: the GPU maps positions through the
-// target's size). Runs tests/layout/page_partial_verify.js in a child
+// raster, pixel for pixel: what it draws in the damage is what a whole one has
+// there. Runs tests/layout/page_partial_verify.js in a child
 // bro-headless at 1280x800.
 
 const cp = require('child_process');

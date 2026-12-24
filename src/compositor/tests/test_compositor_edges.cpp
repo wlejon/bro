@@ -8,7 +8,6 @@
 #include "render/layer_source.h"
 #include "render/ui_layer.h"
 
-#include <include/core/SkPixmap.h>
 
 #include <algorithm>
 #include <csignal>
@@ -261,10 +260,8 @@ int main() {
         const auto* shm = std::get_if<render::ShmClientLayer>(&layers[i].content);
         CHECK(shm != nullptr && shm->image != nullptr);
         if (shm && shm->image) {
-            SkPixmap pm;
-            if (shm->image->peekPixels(&pm) && pm.width() > 0 && pm.height() > 0) {
-                const uint32_t px = *pm.addr32(0, 0);
-                // BGRA premul for ARGB 0xFF112233 is 0xFF112233 in little-endian uint32.
+            if (const uint8_t* p = shm->image->pixels(); p && shm->image->width() > 0 && shm->image->height() > 0) {
+                const uint32_t px = uint32_t(p[3]) << 24 | uint32_t(p[0]) << 16 | uint32_t(p[1]) << 8 | p[2];   // ARGB
                 if (px == 0xFF112233u) {
                     CHECK(leased[i].monitorId == mon1);
                     sawMon1 = true;

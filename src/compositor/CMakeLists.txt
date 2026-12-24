@@ -36,7 +36,6 @@ if(BRO_BUILD_TESTS AND _bro_wayland_server)
         bro_render
         bro_platform
         bro_util
-        skia
         Vulkan::Vulkan
         brocompositor
     )
@@ -98,7 +97,6 @@ if(BRO_BUILD_TESTS AND _bro_wayland_server)
         bro_compositor
         bro_render
         bro_util
-        skia
         brocompositor
     )
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

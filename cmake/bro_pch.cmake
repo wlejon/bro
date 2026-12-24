@@ -1,7 +1,7 @@
 # Precompiled headers for the targets whose sources spend most of their
 # compile time parsing headers (bro_pch(<target> [extra headers...])).
 #
-# Only headers that change rarely go in: the C++ standard library, Skia,
+# Only headers that change rarely go in: the C++ standard library,
 # Vulkan and htmlayout's cascade, plus a target's extras. An edit to any of
 # them rebuilds the header and then every source of the target, so a header
 # bro edits often stays out.
@@ -12,7 +12,7 @@
 # source (CMakeLists.txt); clang leaves the header's timestamp out of it, and
 # GCC names it in its preprocessed output, which is what ccache hashes.
 
-option(BRO_PCH "Precompile the standard library, Skia and Vulkan headers for the larger targets" ON)
+option(BRO_PCH "Precompile the standard library and Vulkan headers for the larger targets" ON)
 
 set(_bro_pch_on ${BRO_PCH})
 if(_bro_pch_on AND CMAKE_CXX_COMPILER_LAUNCHER)
@@ -29,7 +29,6 @@ set(BRO_PCH_STABLE_HEADERS
     <functional> <future> <map> <memory> <mutex> <optional> <set> <span>
     <string> <string_view> <thread> <unordered_map> <unordered_set> <utility>
     <variant> <vector>
-    <include/core/SkCanvas.h> <include/core/SkSurface.h>
     <vulkan/vulkan.h>
     <css/cascade.h>)
 

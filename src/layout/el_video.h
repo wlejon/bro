@@ -155,7 +155,7 @@ private:
     // The planes draw() last handed the renderer, and the id they went under:
     // a picture keeps its id for as long as it is the one shown.
     std::shared_ptr<const std::vector<uint8_t>> drawnFrame_;
-    uint64_t drawnFrameId_ = 0;
+    gfx::ImageRef drawnPicture_;
     void invalidateCachedFrame();
 
     int intrinsicWidth_ = 300;

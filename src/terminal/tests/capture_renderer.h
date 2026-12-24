@@ -4,6 +4,7 @@
 // calls the terminal painter makes (fills, strokes, text, lines, paths), with
 // fixed font metrics so the oracle knows exactly where every cell is.
 
+#include "gfx/paint.h"
 #include "render/renderer.h"
 
 #include <string>
@@ -49,18 +50,17 @@ public:
     render::TextMetrics measureText(std::string_view text, render::FontRef font,
                                     render::TextDirection direction = render::TextDirection::LTR) override;
     void drawLine(float x1, float y1, float x2, float y2, bromath::Color color, float thickness) override;
-    void drawImage(const void*, size_t, float, float, float, float, uint64_t = 0) override {}
-    void drawSharedPixels(const render::SharedPixels& px, float sx, float sy, float sw, float sh, float x, float y,
+    void drawPicture(const gfx::ImageRef& px, float sx, float sy, float sw, float sh, float x, float y,
                           float w, float h,
                           render::ImageSampling = render::ImageSampling::Smooth) override {
         Op op;
         op.kind = Op::Image;
         op.x = x, op.y = y, op.w = w, op.h = h;
         op.sx = sx, op.sy = sy, op.sw = sw, op.sh = sh;
-        op.pixelsId = px.id;
-        op.pixels = px.rgba;
-        op.pixelsW = px.width;
-        op.pixelsH = px.height;
+        op.pixelsId = px->id();
+        op.pixels = px->pixels();
+        op.pixelsW = px->width();
+        op.pixelsH = px->height();
         ops.push_back(std::move(op));
     }
     void drawCircle(float, float, float, bromath::Color, bromath::Color, float) override {}

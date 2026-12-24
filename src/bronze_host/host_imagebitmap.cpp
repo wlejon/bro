@@ -1,4 +1,5 @@
 #include "bronze_host/host_globals_internal.h"
+#include "gfx/gpu.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_class.h"
 #include "bronze_host/host_element.h"
@@ -7,15 +8,10 @@
 #include "canvas/canvas_scene.h"
 #include "dom/element.h"
 #include "engine/engine.h"
-#include "render/gpu_image_upload.h"
 #include "render/image_store.h"
-#include "render/shared_pixels_image.h"
-#include "render/skia_gpu.h"
 #include "webgl/webgl2_context.h"
 #include "broimage/decode.h"
 #include <api/api.h>
-#include <include/core/SkData.h>
-#include <include/core/SkImageInfo.h>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -45,8 +41,8 @@ static void hostImageBitmapDtor(void* p) {
     delete static_cast<HostImageBitmap*>(p);
 }
 
-static Value makeBitmapValue(std::shared_ptr<const render::DecodedImage> px, sk_sp<SkImage> image = nullptr,
-                             std::shared_ptr<render::GpuImageUpload> upload = nullptr);
+static Value makeBitmapValue(std::shared_ptr<const render::DecodedImage> px,
+                             gfx::PreloadRef upload = nullptr);
 
 // The bitmap's pixels as a crop of `rgba` (srcW x srcH), copied: the source
 // is mutable (an ImageData, a canvas) or is about to go (a decode buffer).
@@ -77,7 +73,7 @@ static std::shared_ptr<const render::DecodedImage> buildBitmap(
         return shared;
 
     auto out = std::make_shared<render::DecodedImage>();
-    out->id = render::newPixelsId();
+    out->id = gfx::Image::newId();
     out->width = sw;
     out->height = sh;
     out->rgba.resize(static_cast<size_t>(sw) * sh * 4);
@@ -93,26 +89,21 @@ static std::shared_ptr<const render::DecodedImage> buildBitmap(
     return out;
 }
 
-// The one place a bitmap is made. The raster image is a view of the pixels
-// (no copy). In the page realm a big bitmap starts its texture upload now —
+// The one place a bitmap is made. In the page realm a big bitmap starts its texture upload now —
 // staging written and copy submitted on the uploader thread — so the frame
-// that first draws it does not pay it (render/gpu_image_upload.h). A worker's
+// that first draws it does not pay it (gfx::Gpu::preload). A worker's
 // bitmaps do not: they are on their way to the page.
 static bool wantsEagerUpload(const render::DecodedImage& px) {
-    return int64_t(px.width) * px.height >= render::kEagerUploadMinPixels;
+    return int64_t(px.width) * px.height >= gfx::kWorthPreloading;
 }
 
-static Value makeBitmapValue(std::shared_ptr<const render::DecodedImage> px, sk_sp<SkImage> image,
-                             std::shared_ptr<render::GpuImageUpload> upload) {
+static Value makeBitmapValue(std::shared_ptr<const render::DecodedImage> px, gfx::PreloadRef upload) {
     auto* bmp = new HostImageBitmap();
     if (px && !px->rgba.empty() && px->width > 0 && px->height > 0) {
-        const render::SharedPixels shared = render::sharedPixelsOf(px);
         bmp->width = px->width;
         bmp->height = px->height;
-        bmp->image = image ? std::move(image) : render::makeSharedPixelsImage(shared);
         if (onHostImageMainThread() && wantsEagerUpload(*px)) {
-            if (upload && upload->pixelsId() == px->id) bmp->upload = std::move(upload);
-            else bmp->upload = render::SkiaGpu::uploadToTarget(shared);
+            bmp->upload = upload ? std::move(upload) : gfx::Gpu::preload(render::pictureOf(px));
         }
         bmp->pixels = std::move(px);
         // A handle is a few words of heap over megabytes of pixels: counted,
@@ -141,7 +132,6 @@ void HostImageBitmap::detach() {
     closed = true;
     width = 0;
     height = 0;
-    image = nullptr;
     // Let the pixels and the texture go now, not when the wrapper is
     // collected: a page that closes its bitmaps allocates too little JS to
     // bring a collection round for a long time (an image viewer: a full-size
@@ -149,6 +139,10 @@ void HostImageBitmap::detach() {
     // with it.
     pixels.reset();
     upload.reset();
+}
+
+gfx::ImageRef HostImageBitmap::image() const {
+    return rgba() ? render::pictureOf(pixels) : nullptr;
 }
 
 const HostImageBitmap* hostImageBitmapOf(Value v) {
@@ -159,20 +153,6 @@ HostImageBitmap* hostImageBitmapOfMut(Value v) {
     return static_cast<HostImageBitmap*>(g_imageBitmapClass.unwrap(v));
 }
 
-Value wrapHostImageBitmap(sk_sp<SkImage> img) {
-    const int w = img ? img->width() : 0;
-    const int h = img ? img->height() : 0;
-    if (w <= 0 || h <= 0) return makeBitmapValue(nullptr);
-    auto px = std::make_shared<render::DecodedImage>();
-    px->id = render::newPixelsId();
-    px->width = w;
-    px->height = h;
-    px->rgba.resize(static_cast<size_t>(w) * h * 4);
-    SkImageInfo info = SkImageInfo::Make(w, h, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType);
-    img->readPixels(nullptr, info, px->rgba.data(), static_cast<size_t>(w) * 4, 0, 0);
-    return makeBitmapValue(std::move(px), std::move(img));
-}
-
 Value wrapHostImageBitmap(const uint8_t* rgba, int w, int h) {
     if (!rgba || w <= 0 || h <= 0) return makeBitmapValue(nullptr);
     std::string err;
@@ -180,14 +160,14 @@ Value wrapHostImageBitmap(const uint8_t* rgba, int w, int h) {
 }
 
 Value wrapHostImageBitmap(std::shared_ptr<const render::DecodedImage> pixels,
-                          std::shared_ptr<render::GpuImageUpload> upload) {
-    return makeBitmapValue(std::move(pixels), nullptr, std::move(upload));
+                          gfx::PreloadRef upload) {
+    return makeBitmapValue(std::move(pixels), std::move(upload));
 }
 
-std::shared_ptr<render::GpuImageUpload> startTransferUpload(const HostImageBitmap& bmp) {
+gfx::PreloadRef startTransferUpload(const HostImageBitmap& bmp) {
     if (bmp.upload) return bmp.upload;
     if (onHostImageMainThread() || !bmp.pixels || !wantsEagerUpload(*bmp.pixels)) return nullptr;
-    return render::SkiaGpu::uploadToTarget(render::sharedPixelsOf(bmp.pixels));
+    return gfx::Gpu::preload(render::pictureOf(bmp.pixels));
 }
 
 Value makeImageDataValue(int width, int height, Value dataArr) {

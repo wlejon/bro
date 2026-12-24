@@ -3,11 +3,9 @@
 // software clients).
 
 #include "compositor/wayland_compositor.h"
+#include "render/drawing.h"
 #include "render/layer_source.h"
 #include "render/ui_layer.h"
-
-#include <include/core/SkImageInfo.h>
-#include <include/core/SkPixmap.h>
 
 #include <algorithm>
 #include <cerrno>
@@ -163,18 +161,15 @@ void WaylandCompositor::appendSurfaceNode(const brocompositor::wl::SurfaceNode& 
                 surface->release(*frameOpt);
                 return;
             }
-            const SkImageInfo info = SkImageInfo::Make(static_cast<int>(imgOpt->width),
-                                                       static_cast<int>(imgOpt->height),
-                                                       kBGRA_8888_SkColorType, kPremul_SkAlphaType);
-            sk_sp<SkImage> skImg = SkImages::RasterFromPixmapCopy(
-                SkPixmap(info, pixels.data(), static_cast<size_t>(imgOpt->width) * 4));
-            if (!skImg) {
+            gfx::ImageRef image = render::pictureOfBgra(pixels.data(), static_cast<int>(imgOpt->width),
+                                                        static_cast<int>(imgOpt->height));
+            if (!image) {
                 surface->release(*frameOpt);
                 return;
             }
             entry.imageId = frameOpt->image_id;
             entry.sequence = frameOpt->sequence;
-            entry.image = std::move(skImg);
+            entry.image = std::move(image);
         }
 
         render::UILayer layer = buildClientQuad(node, baseX, baseY, imgOpt->width, imgOpt->height, scaleX, scaleY);

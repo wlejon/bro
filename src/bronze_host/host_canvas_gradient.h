@@ -1,7 +1,7 @@
 #pragma once
 
 #include "bronze_host/host_class.h"
-#include <include/core/SkShader.h>
+#include "gfx/paint.h"
 #include <vector>
 #include <utility>
 #include <cstdint>
@@ -12,9 +12,9 @@ struct HostCanvasGradient {
     enum Kind : uint8_t { kLinear = 0, kRadial = 1 };
     Kind kind = kLinear;
     float p[6] = {};
-    std::vector<std::pair<float, uint32_t>> stops;
+    std::vector<gfx::GradientStop> stops;   // in the order added
 
-    sk_sp<SkShader> buildShader() const;
+    gfx::ShaderRef buildShader() const;
 };
 
 HostCanvasGradient* hostCanvasGradientOf(Value v);

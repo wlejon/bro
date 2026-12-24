@@ -8,20 +8,12 @@
 // and the effect that application took. Where the window system cannot
 // carry it, the drag stays inside the page as before.
 #include "engine/engine.h"
+#include "gfx/canvas.h"
 #include "engine/engine_impl.h"
 #include "dom/drag_data_store.h"
 #include "platform/window.h"
-#include "render/system_font_mgr.h"
+#include "render/drawing.h"
 
-#include <include/core/SkCanvas.h>
-#include <include/core/SkFont.h>
-#include <include/core/SkFontMetrics.h>
-#include <include/core/SkFontMgr.h>
-#include <include/core/SkImageInfo.h>
-#include <include/core/SkPaint.h>
-#include <include/core/SkRRect.h>
-#include <include/core/SkSurface.h>
-#include <include/core/SkTypeface.h>
 
 #include <algorithm>
 #include <cctype>
@@ -76,48 +68,25 @@ std::string dragLabel(const dom::DragDataStore& store) {
 
 // A rounded label with `text`, premultiplied BGRA.
 void renderDragIcon(const std::string& text, platform::DragSource& out) {
-    sk_sp<SkTypeface> face;
-    if (SkFontMgr* mgr = render::systemFontMgr()) {
-        face = mgr->matchFamilyStyle("sans-serif", SkFontStyle());
-        if (!face) face = mgr->legacyMakeTypeface(nullptr, SkFontStyle());
-    }
-    SkFont font(face, 13.0f);
-    font.setEdging(SkFont::Edging::kAntiAlias);
-    const std::string label = text.empty() ? std::string(" ") : text;
-    const float textW = font.measureText(label.data(), label.size(), SkTextEncoding::kUTF8);
-    SkFontMetrics m;
-    font.getMetrics(&m);
+    render::Lettering font("sans-serif", 13.0f);
+    const gfx::FontMetrics m = font.metrics();
     const int padX = 10, h = 26;
-    const int w = std::clamp(static_cast<int>(std::ceil(textW)) + 2 * padX, 24, 360);
-    const SkImageInfo info = SkImageInfo::Make(w, h, kBGRA_8888_SkColorType, kPremul_SkAlphaType);
-    sk_sp<SkSurface> surface = SkSurfaces::Raster(info);
-    if (!surface) return;
-    SkCanvas* c = surface->getCanvas();
-    c->clear(SK_ColorTRANSPARENT);
-    SkPaint bg;
-    bg.setAntiAlias(true);
-    bg.setColor(SkColorSetARGB(230, 32, 40, 52));
-    c->drawRRect(SkRRect::MakeRectXY(SkRect::MakeWH(static_cast<float>(w), static_cast<float>(h)), 6, 6), bg);
-    SkPaint border;
-    border.setAntiAlias(true);
-    border.setStyle(SkPaint::kStroke_Style);
-    border.setColor(SkColorSetARGB(160, 120, 160, 220));
-    c->drawRRect(SkRRect::MakeRectXY(SkRect::MakeXYWH(0.5f, 0.5f, w - 1.0f, h - 1.0f), 6, 6), border);
-    SkPaint fg;
-    fg.setAntiAlias(true);
-    fg.setColor(SK_ColorWHITE);
-    const float baseline = (h - (m.fDescent - m.fAscent)) / 2.0f - m.fAscent;
-    c->save();
-    c->clipRect(SkRect::MakeXYWH(static_cast<float>(padX - 2), 0, static_cast<float>(w - 2 * padX + 4),
-                                 static_cast<float>(h)));
-    c->drawSimpleText(label.data(), label.size(), SkTextEncoding::kUTF8, static_cast<float>(padX), baseline,
-                      font, fg);
-    c->restore();
-    out.iconBgra.resize(static_cast<size_t>(w) * h * 4);
-    if (!surface->readPixels(info, out.iconBgra.data(), static_cast<size_t>(w) * 4, 0, 0)) {
-        out.iconBgra.clear();
-        return;
-    }
+    const int w = std::clamp(static_cast<int>(std::ceil(font.width(text))) + 2 * padX, 24, 360);
+    render::Drawing icon(w, h);
+    gfx::Canvas& c = icon.canvas();
+    gfx::Paint bg;
+    bg.color = gfx::Color::rgba8(32, 40, 52, 230);
+    c.drawRRect(gfx::RRect::make({0, 0, static_cast<float>(w), static_cast<float>(h)}, 6, 6), bg);
+    gfx::Paint border;
+    border.stroke = gfx::Stroke{};
+    border.color = gfx::Color::rgba8(120, 160, 220, 160);
+    c.drawRRect(gfx::RRect::make({0.5f, 0.5f, w - 0.5f, h - 0.5f}, 6, 6), border);
+    const float baseline = (h - (m.descent - m.ascent)) / 2.0f - m.ascent;
+    c.save();
+    c.clipRect({static_cast<float>(padX - 2), 0, static_cast<float>(w - padX + 2), static_cast<float>(h)});
+    font.draw(c, text, static_cast<float>(padX), baseline, {1, 1, 1, 1});
+    c.restore();
+    out.iconBgra = render::bgraOf(*icon.finish());
     out.iconWidth = w;
     out.iconHeight = h;
     // Below and to the right of the pointer, clear of the cursor.

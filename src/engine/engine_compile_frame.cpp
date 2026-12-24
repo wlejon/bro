@@ -10,6 +10,7 @@
 // the event loop; a busy page's pump leaves the events queued).
 
 #include "engine/engine.h"
+#include "render/surface_renderer.h"
 #include "engine/engine_impl.h"
 #include "engine/layout_pipeline.h"
 #include "engine/splash_status.h"
@@ -20,7 +21,6 @@
 #include "platform/window.h"
 #include "platform/window_system.h"
 #include "render/recording_renderer.h"
-#include "render/skia_backend.h"
 #include "util/page_pump.h"
 #include "util/time.h"
 
@@ -74,8 +74,8 @@ void Engine::drawBootFrame() {
     // Not between a layout pass and the frame's claim of it; at boot there
     // is no pipeline yet.
     if (impl_->layoutPipeline_ && !impl_->layoutPipeline_->isIdle()) return;
-    auto* skia = dynamic_cast<render::SkiaRenderer*>(impl_->renderer_.get());
-    if (!skia || !impl_->document_ || !impl_->document_->documentElement()) return;
+    auto* surfaces = dynamic_cast<render::SurfaceRenderer*>(impl_->renderer_.get());
+    if (!surfaces || !impl_->document_ || !impl_->document_->documentElement()) return;
 
     // The markup's CSS animations and transitions run through the boot: the
     // engine's clock goes on by the time since the last boot frame (a long
@@ -113,14 +113,14 @@ void Engine::drawBootFrame() {
     impl_->recordSystemPanelLayers(sysCmds, w, h);
 
     impl_->beginGpuFrame();
-    skia->beginFrame(w, h);
-    skia->setDeviceScale(impl_->deviceScale_.render);
-    impl_->replayAppLayers(skia, appCmds, impl_->raster_.screenshotHtmlPool, impl_->raster_.screenshotHtmlPoolW, impl_->raster_.screenshotHtmlPoolH,
+    surfaces->beginFrame(w, h);
+    surfaces->setDeviceScale(impl_->deviceScale_.render);
+    impl_->replayAppLayers(surfaces, appCmds, impl_->raster_.screenshotHtmlPool, impl_->raster_.screenshotHtmlPoolW, impl_->raster_.screenshotHtmlPoolH,
                     impl_->deviceScale_.toDevice(cw), impl_->deviceScale_.toDevice(ch), appLayers);
-    impl_->replaySystemPanelLayers(skia, sysCmds, impl_->raster_.screenshotSystemPool, impl_->raster_.screenshotSystemPoolW, impl_->raster_.screenshotSystemPoolH,
+    impl_->replaySystemPanelLayers(surfaces, sysCmds, impl_->raster_.screenshotSystemPool, impl_->raster_.screenshotSystemPoolW, impl_->raster_.screenshotSystemPoolH,
                             impl_->deviceScale_.toDevice(w), impl_->deviceScale_.toDevice(h), systemLayers);
-    skia->setDeviceScale(1.0f);
-    skia->endFrame();
+    surfaces->setDeviceScale(1.0f);
+    surfaces->endFrame();
 
     impl_->beginFrameComposite();
     if (impl_->drmCtx_) impl_->drmCtx_->clientLayersComposited = false;

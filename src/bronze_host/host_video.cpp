@@ -257,7 +257,7 @@ std::vector<uint8_t> canvasPixels(Value elValue, int wantW, int wantH,
     }
     cs->flush();
     // The canvas's bitmap: its surface, or the ImageBitmap it adopted.
-    if (!cs->surface() && !cs->displayImage()) {
+    if (!cs->displayImage()) {
         kind = Refusal::Internal;
         err = "addCanvasFrame: the canvas has no surface yet";
         return {};

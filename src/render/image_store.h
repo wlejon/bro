@@ -28,7 +28,7 @@
 // they go when the last holder lets go. A pending request is never evicted.
 
 #include "render/animated_image.h"
-#include "render/renderer.h"  // SharedPixels
+#include "gfx/paint.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -59,7 +59,8 @@ struct DecodedImage {
     // whether it was applied to `rgba`.
     int orientation = 1;
     bool oriented = false;
-    // Process-unique id for these pixels (SharedPixels::id).
+    // These pixels' own (gfx::Image::newId): pictureOf() is the same picture
+    // whenever it is asked for, so the GPU keeps one texture for it.
     uint64_t id = 0;
     // An animated GIF / WebP shown by an <img> or a CSS image: `rgba` is its
     // first frame, and this its other frames, timeline and repaints
@@ -71,18 +72,13 @@ struct DecodedImage {
     }
 };
 
-// A process-unique id for a new buffer of pixels (DecodedImage::id): what an
-// ImageBitmap's pixels made outside the store are named by.
-uint64_t newPixelsId();
-
-// The pixels of `img` as SharedPixels, kept alive by the image itself: a
-// recording or a texture upload may outlive the caller's reference.
-SharedPixels sharedPixelsOf(const std::shared_ptr<const DecodedImage>& img);
+// The pixels of `img` as a picture, which keeps `img`: a recording or a
+// texture upload may outlive the caller's reference. Null when it has none.
+gfx::ImageRef pictureOf(const std::shared_ptr<const DecodedImage>& img);
 
 // Decode encoded bytes into `out`: SVG (markup kept, rasterized at its
 // intrinsic size), a format registered with broimage (WebP:
-// render/image_codecs.h), then Skia's codecs, then broimage (stb and its
-// own). When `orient` is set the EXIF orientation is applied. `animate`: an
+// render/image_codecs.h), then broimage's own. When `orient` is set the EXIF orientation is applied. `animate`: an
 // animated GIF / WebP keeps its frames (`out.animation`, its first frame in
 // `rgba`) — what an <img> or a CSS image shows; otherwise it is its first
 // frame. Any thread.

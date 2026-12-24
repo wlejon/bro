@@ -2,8 +2,7 @@
 #include "dom/element.h"
 #include "layout/draw_traversal.h"   // DrawTraversal::tryParseColor
 
-#include <include/core/SkPath.h>
-#include <include/utils/SkParsePath.h>
+#include "gfx/path.h"
 
 #include <algorithm>
 #include <cctype>
@@ -71,8 +70,8 @@ bool isNonRendered(const std::string& tag) {
     return tag.rfind("fe", 0) == 0; // feGaussianBlur, feOffset, ...
 }
 
-SkMatrix parseTransformList(const std::string& s) {
-    SkMatrix total = SkMatrix::I();
+gfx::Matrix parseTransformList(const std::string& s) {
+    gfx::Matrix total;
     const char* p = s.c_str();
     while (*p) {
         while (*p && !std::isalpha(static_cast<unsigned char>(*p))) ++p;
@@ -88,33 +87,31 @@ SkMatrix parseTransformList(const std::string& s) {
         std::vector<float> a = parseNumberList(std::string(argStart, static_cast<size_t>(p - argStart)));
         if (*p) ++p; // past ')'
 
-        SkMatrix m = SkMatrix::I();
+        gfx::Matrix m;
         if (name == "translate" && !a.empty()) {
-            m = SkMatrix::Translate(a[0], a.size() > 1 ? a[1] : 0.0f);
+            m = gfx::Matrix::translate(a[0], a.size() > 1 ? a[1] : 0.0f);
         } else if (name == "scale" && !a.empty()) {
-            m = SkMatrix::Scale(a[0], a.size() > 1 ? a[1] : a[0]);
+            m = gfx::Matrix::scale(a[0], a.size() > 1 ? a[1] : a[0]);
         } else if (name == "rotate" && !a.empty()) {
-            if (a.size() >= 3) m = SkMatrix::RotateDeg(a[0], {a[1], a[2]});
-            else               m = SkMatrix::RotateDeg(a[0]);
+            if (a.size() >= 3) m = gfx::Matrix::translate(a[1], a[2]) * gfx::Matrix::rotate(a[0] * 0.017453292519943295f) * gfx::Matrix::translate(-a[1], -a[2]);
+            else               m = gfx::Matrix::rotate(a[0] * 0.017453292519943295f);
         } else if (name == "skewx" && !a.empty()) {
-            m.setSkewX(std::tan(a[0] * 3.14159265358979323846f / 180.0f));
+            m.c = std::tan(a[0] * 3.14159265358979323846f / 180.0f);
         } else if (name == "skewy" && !a.empty()) {
-            m.setSkewY(std::tan(a[0] * 3.14159265358979323846f / 180.0f));
+            m.b = std::tan(a[0] * 3.14159265358979323846f / 180.0f);
         } else if (name == "matrix" && a.size() >= 6) {
-            m = SkMatrix::MakeAll(a[0], a[2], a[4],
-                                  a[1], a[3], a[5],
-                                  0, 0, 1);
+            m = gfx::Matrix{a[0], a[1], a[2], a[3], a[4], a[5]};
         }
-        total.preConcat(m);
+        total = total * m;
     }
     return total;
 }
 
-SkMatrix viewportMatrix(float vpW, float vpH,
+gfx::Matrix viewportMatrix(float vpW, float vpH,
                         const std::string& viewBox, const std::string& par) {
-    if (viewBox.empty() || vpW <= 0 || vpH <= 0) return SkMatrix::I();
+    if (viewBox.empty() || vpW <= 0 || vpH <= 0) return gfx::Matrix{};
     std::vector<float> vb = parseNumberList(viewBox);
-    if (vb.size() < 4 || vb[2] <= 0 || vb[3] <= 0) return SkMatrix::I();
+    if (vb.size() < 4 || vb[2] <= 0 || vb[3] <= 0) return gfx::Matrix{};
 
     std::string align = "xmidymid";
     bool slice = false;
@@ -147,20 +144,18 @@ SkMatrix viewportMatrix(float vpW, float vpH,
     }
     float tx = (vpW - vb[2] * sx) * (align == "none" ? 0.0f : ax) - vb[0] * sx;
     float ty = (vpH - vb[3] * sy) * (align == "none" ? 0.0f : ay) - vb[1] * sy;
-    return SkMatrix::MakeAll(sx, 0, tx,
-                             0, sy, ty,
-                             0, 0, 1);
+    return gfx::Matrix{sx, 0, 0, sy, tx, ty};
 }
 
-SkMatrix ownTransform(const dom::Element* el, const std::string& tag) {
-    SkMatrix m = parseTransformList(attrOf(el, "transform"));
+gfx::Matrix ownTransform(const dom::Element* el, const std::string& tag) {
+    gfx::Matrix m = parseTransformList(attrOf(el, "transform"));
     if (tag == "svg") {
-        m.preConcat(SkMatrix::Translate(attrFloat(el, "x"), attrFloat(el, "y")));
+        m = m * gfx::Matrix::translate(attrFloat(el, "x"), attrFloat(el, "y"));
         float w = attrFloat(el, "width", -1.0f);
         float h = attrFloat(el, "height", -1.0f);
         if (w > 0 && h > 0)
-            m.preConcat(viewportMatrix(w, h, attrOf(el, "viewBox"),
-                                       attrOf(el, "preserveAspectRatio")));
+            m = m * viewportMatrix(w, h, attrOf(el, "viewBox"),
+                                       attrOf(el, "preserveAspectRatio"));
     }
     return m;
 }
@@ -211,7 +206,7 @@ std::string shapeToPathData(const dom::Element* el, float vpW, float vpH) {
         if (r <= 0) return "";
         float cx = attrLength(el, "cx", vpW), cy = attrLength(el, "cy", vpH);
         // SVG-2 canonical circle path: start at (cx+r, cy) and sweep clockwise
-        // through four quarter arcs, matching Blink/Skia addOval so that
+        // through four quarter arcs, matching Blink so that
         // stroke-dasharray phases align with Chromium.
         std::snprintf(buf, sizeof(buf),
             "M%g %gA%g %g 0 0 1 %g %gA%g %g 0 0 1 %g %gA%g %g 0 0 1 %g %gA%g %g 0 0 1 %g %gZ",
@@ -258,11 +253,11 @@ std::string shapeToPathData(const dom::Element* el, float vpW, float vpH) {
     return "";
 }
 
-bool pathBounds(const std::string& d, SkRect& out) {
+bool pathBounds(const std::string& d, gfx::Rect& out) {
     if (d.empty()) return false;
-    auto p = SkParsePath::FromSVGString(d.c_str());
-    if (!p || p->countPoints() == 0) return false;
-    out = p->computeTightBounds();
+    const std::optional<gfx::Path> p = gfx::parseSvgPath(d);
+    if (!p || p->empty()) return false;
+    out = p->bounds();
     return true;
 }
 

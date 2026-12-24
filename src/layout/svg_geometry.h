@@ -10,7 +10,7 @@ namespace bro::layout {
 /// getBoundingClientRect() geometry for elements inside an <svg> subtree.
 ///
 /// SVG children are not part of the CSS layout tree (the <svg> element is a
-/// replaced element rendered by the Skia SVG module), so they have no layout
+/// replaced element), so they have no layout
 /// boxes. This computes their client rect the way Chromium does: the fill
 /// (object) bounding box of the element's geometry — tight curve bounds for
 /// paths, unions of child boxes for containers — mapped through the SVG

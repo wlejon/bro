@@ -2,9 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <vector>
-
-class SkPixmap;
 
 namespace bro::render {
 
@@ -17,9 +14,5 @@ void copyPixels32(void* dst, size_t dstStride, const void* src, size_t srcStride
 /// target: VulkanPresenter::setHdr) carried to RGBA8 sRGB, SDR white at 203
 /// nits, what is brighter clipped: what an SDR reader of an HDR image sees.
 void pqHalfToRgba8(uint8_t* dst, const void* src, size_t pixels);
-
-/// A tightly packed RGBA8 copy of an 8-bit RGBA or BGRA pixmap (empty for any
-/// other color type).
-std::vector<uint8_t> pixmapToRgba(const SkPixmap& pixmap);
 
 } // namespace bro::render

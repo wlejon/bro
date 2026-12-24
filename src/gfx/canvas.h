@@ -39,6 +39,10 @@ public:
     int saveCount() const { return static_cast<int>(stack_.size()) + 1; }
     void restoreToCount(int count);
 
+    /// The list has been drawn and cleared: what follows goes on it afresh, with
+    /// the transform, clip and saves as they are. Not inside a layer.
+    void listCleared() { clipListed_ = false; }
+
     const Matrix& matrix() const { return now_.matrix; }
     void setMatrix(const Matrix& m) { now_.matrix = m; }
     void concat(const Matrix& m) { now_.matrix = now_.matrix * m; }

@@ -14,7 +14,7 @@ function run() {
 var r = run('mem');
 assert(r.ok, 'mem succeeds: ' + r.payload);
 var text = r.payload;
-['process', 'threads', 'js ', 'skia', 'images', 'subsystems'].forEach(function(k) {
+['process', 'threads', 'js ', 'drawing', 'images', 'subsystems'].forEach(function(k) {
     assert(text.indexOf(k) >= 0, 'mem reports ' + k + ':\n' + text);
 });
 

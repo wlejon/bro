@@ -30,19 +30,9 @@
 #include <unordered_map>
 #include <vector>
 
-#include <include/core/SkFont.h>
-#include <include/core/SkFontMgr.h>
-#include <include/core/SkFontStyle.h>
-#include <include/core/SkPath.h>
-#include <include/core/SkPoint.h>
-#include <include/core/SkRect.h>
-#include <include/core/SkRefCnt.h>
-#include <include/core/SkTextBlob.h>
 
 #include "render/bidi.h"
-
-class SkShaper;
-class SkUnicode;
+#include "render/text_blob.h"
 
 namespace bro::render {
 
@@ -102,7 +92,7 @@ public:
     // what draws as a tofu box.
     std::size_t missingGlyphCount() const {
         std::size_t n = 0;
-        for (SkGlyphID g : glyphs_) n += (g == 0);
+        for (uint16_t g : glyphs_) n += (g == 0);
         return n;
     }
     std::string_view text()  const { return text_; }
@@ -119,19 +109,10 @@ public:
     // layout box and centered text is not dragged leftward.
     float width(Spacing spacing = {}) const;
 
-    // Union of glyph bounding boxes at natural positions (no spacing) —
-    // the ink extent, used for TextMetrics::height.
-    const SkRect& bounds() const { return bounds_; }
-
-    // The exact ink extent: the union of the glyph OUTLINES at natural
-    // positions. bounds() is mask bounds — whole pixels, padded for
-    // antialiasing by an amount each platform scaler picks (CoreText's pad
-    // puts "Hello" 2 px below the baseline at 40 px) — which is fine for a
-    // size hint and wrong for canvas TextMetrics, whose actualBoundingBox*
-    // is the ink itself. A glyph with no outline (a colour bitmap) measures
-    // the rectangle its image is drawn into where the platform exposes it
-    // (CoreText), else its mask box. Computed on demand, not per shaped run.
-    SkRect inkBounds() const;
+    // Where the glyphs leave a mark at their natural positions (no spacing),
+    // relative to the origin of the run: outlines exactly, a glyph with
+    // colours of its own by the pixels it lights.
+    const gfx::Rect& bounds() const { return bounds_; }
 
     // --- byte-domain queries: the only sanctioned way out of glyph space ---
 
@@ -183,10 +164,9 @@ public:
 
     // --- rendering ---
 
-    /// Build an immutable, refcounted text blob positioned relative to the run
-    /// origin. Safe to hand to another thread (this is how RecordingRenderer
+    /// The glyphs in place, relative to the run's origin. Safe to hand to another thread (this is how RecordingRenderer
     /// gets shaping off the raster thread entirely). Returns null when empty.
-    sk_sp<SkTextBlob> makeBlob(Spacing spacing = {}) const;
+    TextBlobRef makeBlob(Spacing spacing = {}) const;
 
     /// The glyph outlines, one entry per cluster in visual order: the
     /// cluster's glyphs as one path relative to its own pen position, with
@@ -194,55 +174,18 @@ public:
     /// stroke or a paint server, glyphs placed along a textPath) goes through
     /// this; glyphs with no outline (colour bitmaps) contribute nothing.
     struct ClusterOutline {
-        SkPath path;
+        gfx::Path path;
         float  x = 0.0f;
         float  advance = 0.0f;
     };
     std::vector<ClusterOutline> clusterOutlines(Spacing spacing = {}) const;
 
-    // Write access for the shaping code only. Everything a shaping backend
-    // needs to fill in, and nothing a consumer can reach — glyph arrays stay
-    // private even inside bro::render.
-    class Builder {
-    public:
-        explicit Builder(ShapedRun& r) : r_(r) {}
-        void setText(std::string_view t) { r_.text_.assign(t); }
-        void setNaturalWidth(float w) { r_.naturalWidth_ = w; }
-        void grow(std::size_t n) {
-            const std::size_t sz = r_.glyphs_.size() + n;
-            r_.glyphs_.resize(sz);
-            r_.positions_.resize(sz);
-            r_.offsets_.resize(sz);
-            r_.advances_.resize(sz);
-            r_.glyphClusters_.resize(sz);
-        }
-        void addRun(const SkFont& f, std::size_t first, std::size_t count, uint8_t level) {
-            r_.runs_.push_back(GlyphRun{f, first, count, level});
-        }
-        std::vector<SkGlyphID>& glyphs()    { return r_.glyphs_; }
-        std::vector<SkPoint>&   positions() { return r_.positions_; }
-        std::vector<SkPoint>&   offsets()   { return r_.offsets_; }
-        std::vector<float>&     advances()  { return r_.advances_; }
-        std::vector<uint32_t>&  clusters()  { return r_.glyphClusters_; }
-        void setBaseDirection(TextDirection d) { r_.baseDirection_ = d; }
-        // Rule L2, then derive the cluster table. Reordering must happen
-        // FIRST: finalize() groups clusters by walking the glyph arrays in
-        // storage order and calling that visual order, which is only true once
-        // the runs have been permuted into it.
-        void finish() { r_.expandTabs(); r_.reorderRunsVisually(); r_.finalize(); }
-
-    private:
-        ShapedRun& r_;
-    };
-
 private:
-    friend class Builder;
     friend class TextShapingEngine;
 
-    // A maximal span of glyphs sharing one typeface and one bidi level —
-    // the unit SkTextBlobBuilder wants.
+    // A maximal span of glyphs of one font and one bidi level.
     struct GlyphRun {
-        SkFont      font;
+        gfx::Font      font;
         std::size_t first = 0;
         std::size_t count = 0;
         uint8_t     bidiLevel = 0;
@@ -265,9 +208,8 @@ private:
     template <typename Fn>
     void forEachClusterPen(Spacing spacing, Fn&& fn) const;
 
-    // Rule L2 over this run's glyph runs. The shaper emits runs in LOGICAL
-    // order (SkShapers::HB::ShapeDontWrapOrReorder is named for exactly this)
-    // and lays them out left to right, so an RTL sequence spanning more than
+    // Rule L2 over this run's glyph runs. Runs are shaped in LOGICAL
+    // order and laid out left to right, so an RTL sequence spanning more than
     // one run — two scripts, two fonts, a number inside Arabic — comes out
     // backwards until this permutes them and re-runs the pen.
     //
@@ -288,18 +230,19 @@ private:
     void expandTabs();
 
     // Finish construction: derive cluster table + bounds from the flat glyph
-    // arrays the shaping callback filled in.
+    // arrays the shaping filled in.
     void finalize();
 
     std::string            text_;
-    std::vector<SkGlyphID> glyphs_;
-    std::vector<SkPoint>   positions_;  // per-glyph pen position (no spacing)
-    std::vector<SkPoint>   offsets_;    // per-glyph draw offset from the pen
+    std::vector<uint16_t> glyphs_;
+    std::vector<gfx::Point>   positions_;  // per-glyph pen position (no spacing)
+    std::vector<gfx::Point>   offsets_;    // per-glyph draw offset from the pen
     std::vector<float>     advances_;   // per-glyph x advance
     std::vector<uint32_t>  glyphClusters_;  // per-glyph source byte offset
+    std::vector<gfx::Rect> ink_;        // per-glyph mark, about its own origin
     std::vector<GlyphRun>  runs_;
     std::vector<Cluster>   clusters_;
-    SkRect                 bounds_ = SkRect::MakeEmpty();
+    gfx::Rect                 bounds_;
     float                  naturalWidth_ = 0.0f;
     TextDirection          baseDirection_ = TextDirection::LTR;
     bool                   hasRtl_ = false;
@@ -314,7 +257,7 @@ private:
 //
 // Caching here is frame-budget correctness, not optimization. Text measurement
 // was already the dominant cost of a layout pass before shaping existed (see
-// layout/skia_text_metrics.h) and a HarfBuzz call is an order of magnitude
+// layout/shaped_text_metrics.h) and a HarfBuzz call is an order of magnitude
 // more expensive than the 1:1 codepoint mapping it replaces.
 // -----------------------------------------------------------------------------
 class TextShapingEngine {
@@ -349,10 +292,9 @@ public:
     /// empty (nearly all text) shapes and caches exactly as without it.
     enum class Ligatures : uint8_t { Normal, NoCommon, None };
     const ShapedRun* shape(std::string_view utf8,
-                           const SkFont& primary,
+                           const gfx::Font& primary,
                            std::string_view family,
-                           SkFontStyle style,
-                           SkFontMgr* fontMgr,
+                           gfx::FontStyle style,
                            FontFallbackCache& fallback,
                            TextDirection direction = TextDirection::LTR,
                            Ligatures ligatures = Ligatures::Normal,
@@ -406,10 +348,10 @@ private:
     uint64_t hits_ = 0;
     uint64_t misses_ = 0;
 
-    sk_sp<SkUnicode>          unicode_;
-    std::unique_ptr<SkShaper> shaper_;
-    bool                      shaperTried_ = false;
-    bool ensureShaper();
+    struct Fonts;  // as HarfBuzz sees them, and its buffer
+    std::unique_ptr<Fonts> fonts_;
+    void shapeInto(ShapedRun& run, const gfx::Font& primary, gfx::FontStyle style, FontFallbackCache& fallback,
+                   Ligatures ligatures, std::string_view cssFeatures);
 };
 
 } // namespace bro::render

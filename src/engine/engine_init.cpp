@@ -57,11 +57,9 @@
 #include "render/renderer.h"
 #include "render/raster_renderer.h"
 #include "render/recording_renderer.h"
-#include "render/skia_backend.h"
-#include <include/core/SkData.h>
 #include "render/bidi.h"
 #include "render/kernel_shader.h"
-#include "render/system_font_mgr.h"
+#include "render/system_fonts.h"
 
 #include "engine/host_runtime_bridge.h"
 #include "engine/source_watcher.h"
@@ -80,7 +78,7 @@
 #include "dom/event.h"
 #include "layout/draw_traversal.h"
 #include "layout/element_ref_adapter.h"
-#include "layout/skia_text_metrics.h"
+#include "layout/shaped_text_metrics.h"
 #include "util/log.h"
 #include "util/time.h"
 
@@ -251,8 +249,8 @@ void Engine::Impl::construct(const EngineConfig& config) {
 
     // The system font collection can take most of a second to build on some
     // machines; start it now so it overlaps window creation and page compile
-    // rather than stalling the first layout (render/system_font_mgr.h).
-    if (displayMode_ != DisplayMode::Server) render::prewarmSystemFontMgr();
+    // rather than stalling the first layout (render/system_fonts.h).
+    if (displayMode_ != DisplayMode::Server) render::prewarmSystemFonts();
 
     // The corner status panel in every window; in headless only with the
     // splash (--splash), so screenshots stay clean by default.
@@ -389,7 +387,7 @@ void Engine::Impl::construct(const EngineConfig& config) {
 
     // Graphics initialization.
     // - Headless: an offscreen VulkanContext + presenter (no surface).
-    // - Windowed: a platform::Window and SkiaRenderer, presented through a
+    // - Windowed: a platform::Window and SurfaceRenderer, presented through a
     //   VulkanSwapchain + VulkanPresenter.
     // - Server: never initializes graphics.
     // Headless never reaches the desktop: tray, notifications, taskbar
@@ -416,7 +414,6 @@ void Engine::Impl::construct(const EngineConfig& config) {
     GraphicsStartup gfxTiming;
     gfxTiming.startAtMs = sinceStartMs();
     const double gfxStart = util::currentTimeMs();
-    render::SkiaGpu* headlessSkiaGpu = nullptr;
     std::string gpuInitError;
     std::thread gpuInit;
     double gpuMs = 0.0, gpuReadyAt = -1.0, windowDoneAt = -1.0;
@@ -432,9 +429,9 @@ void Engine::Impl::construct(const EngineConfig& config) {
         } else {
         // The offscreen device needs no window, so it comes up on a thread
         // while this one installs the host globals and starts the page's compile. Nothing
-        // else touches the context, the presenter or skiaGpu_ until the join.
+        // else touches the context, the presenter or gpu_ until the join.
         {
-            gpuInit = std::thread([this, &headlessSkiaGpu, &gpuInitError, &gpuMs, &gpuReadyAt, &gpuInitDone] {
+            gpuInit = std::thread([this, &gpuInitError, &gpuMs, &gpuReadyAt, &gpuInitDone] {
                 const double t0 = util::currentTimeMs();
                 struct Timed {
                     double t0;
@@ -460,8 +457,7 @@ void Engine::Impl::construct(const EngineConfig& config) {
                         gpuInitError = "Headless VulkanPresenter initialization failed (render::VulkanPresenter::init returned false)";
                         return;
                     }
-                    headlessSkiaGpu = createSkiaGpu();
-                    if (!headlessSkiaGpu) gpuInitError = "Headless Skia initialization failed (no Ganesh context on the device)";
+                    if (!createGpu()) gpuInitError = "Drawing on the GPU cannot be set up on this device";
                 } catch (const std::exception& e) {
                     gpuInitError = std::string("Headless Vulkan initialization failed: ") + e.what();
                 }
@@ -583,9 +579,7 @@ void Engine::Impl::construct(const EngineConfig& config) {
         if (!gpuInitError.empty()) throw std::runtime_error(gpuInitError);
         scene::SceneRenderer::setDefaultVulkanContext(vulkanContext_.get());
         LOG_INFO("Engine: Headless Vulkan initialized successfully");
-        auto skia = std::make_unique<render::SkiaRenderer>();
-        skia->setGpu(headlessSkiaGpu);
-        renderer_ = std::move(skia);
+        renderer_ = makeSurfaceRenderer();
         }
     } else if (displayMode_ == DisplayMode::Windowed) {
         // The device is chosen against the window's surface (VulkanContext::
@@ -608,11 +602,8 @@ void Engine::Impl::construct(const EngineConfig& config) {
             }
             vulkanPresenter_->setCapturePresents(capturePresentsRequested());
             scene::SceneRenderer::setDefaultVulkanContext(vulkanContext_.get());
-            render::SkiaGpu* skiaGpu = createSkiaGpu();
-            if (!skiaGpu) throw std::runtime_error("Windowed Skia initialization failed (no Ganesh context on the device)");
-            auto skia = std::make_unique<render::SkiaRenderer>();
-            skia->setGpu(skiaGpu);
-            renderer_ = std::move(skia);
+            if (!createGpu()) throw std::runtime_error("Drawing on the GPU cannot be set up on this device");
+            renderer_ = makeSurfaceRenderer();
             gpuMs += util::currentTimeMs() - gpuStart;
             gpuReadyAt = sinceStartMs();
             util::bootMark("gpu ready");
@@ -703,7 +694,7 @@ void Engine::Impl::construct(const EngineConfig& config) {
 
     recordingRenderer_ = std::make_unique<render::RecordingRenderer>(nullptr, renderer_.get());
     drawTraversal_ = std::make_unique<layout::DrawTraversal>(recordingRenderer_.get());
-    textMetrics_ = std::make_unique<layout::SkiaTextMetrics>(renderer_.get());
+    textMetrics_ = std::make_unique<layout::ShapedTextMetrics>(renderer_.get());
 
     if (displayMode_ == DisplayMode::Windowed) {
         eventLoop_ = platform::windowSystem().createEventLoop();

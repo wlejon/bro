@@ -576,10 +576,9 @@ run_one_test() {
 
     # The engine fails fast when Vulkan initialization fails: say so loud and clear.
     if [[ "$OUTPUT" == *"Headless Vulkan initialization failed"* ||
-          "$OUTPUT" == *"Headless Skia initialization failed"* ||
           "$OUTPUT" == *"Vulkan initialization failed"* ]]; then
         echo "  FAIL  $REL  (NO GPU — Vulkan init failed)"
-        echo "$OUTPUT" | grep -iE "Vulkan|Window system|Skia|Fatal" | head -5 | sed 's/^/        /'
+        echo "$OUTPUT" | grep -iE "Vulkan|Window system|Fatal" | head -5 | sed 's/^/        /'
         return 1
     fi
 

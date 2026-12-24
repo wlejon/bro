@@ -1,7 +1,6 @@
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
 #include "scene/scene_graph.h"
-#include "render/skia_gpu.h"
 #include "engine/audio_timeline.h"  // ~Engine destroys audioTimeline_
 #include "engine/audio_emitter_manager.h"  // ~Engine destroys worldAudio_
 #include "engine/control.h"
@@ -40,10 +39,9 @@
 #include "layout/box.h"
 #include "layout/el_terminal.h"
 #include "layout/element_ref_adapter.h"
-#include "layout/skia_text_metrics.h"
+#include "layout/shaped_text_metrics.h"
 #include "render/kernel_shader.h"
-#include "render/system_font_mgr.h"
-#include "render/skia_backend.h"
+#include "render/system_fonts.h"
 #include "render/recording_renderer.h"
 #include "scene/scene_graph.h"
 #include "scene/scene_renderer.h"
@@ -164,7 +162,7 @@ void Engine::Impl::teardown() {
     stopHangWatchdog();
     engine_.removePagePump();
     scene::SceneRenderer::waitForBuiltinShaders();
-    render::waitForSystemFontMgr();
+    render::waitForSystemFonts();
     render::flushKernelCache();
     platform::Dialogs::setWindow(nullptr);
     if (platform::desktop::desktopShellKeyboard()) {
@@ -204,7 +202,6 @@ void Engine::Impl::teardown() {
             d->published.clear();
         }
     }
-    drainLayerSurfaceFrees(dynamic_cast<render::SkiaRenderer*>(renderer_.get()));
     if (terminalLayers_) terminalLayers_->releaseAll();  // before the GPU context goes
 
     menuBar_.releaseHandlers();
@@ -249,12 +246,12 @@ void Engine::Impl::teardown() {
     engine_.unloadAppModules();
     hostBridge().hostCollectGarbage();
 
-    // Skia's context goes once nothing draws with it or holds one of its
-    // surface images (the layer lists in the frame presenter do), and before
+    // The drawing GPU goes once nothing draws with it or holds one of its
+    // textures (the layer lists in the frame presenter do), and before
     // the device it lives on.
     if (composite_) composite_->releaseSubmitted();
     framePresenter_.reset();
-    skiaGpu_.reset();
+    gpu_.reset();
 
     // The Vulkan device goes last: scene graphs, WebGL contexts and anything
     // a final GC finalized above release their Vulkan objects into it. Then

@@ -1,15 +1,15 @@
 #pragma once
 
 #include "scene/scene_node.h"
+#include "render/surface.h"
 
-#include "render/skia_image.h"
 #include "scene/texture_source.h"
 
 #include <memory>
 #include <string>
 
 namespace bro::dom { class Document; class Element; }
-namespace bro::render { class SkiaRenderer; }
+namespace bro::render { class SurfaceRenderer; }
 namespace htmlayout::css { struct Stylesheet; }
 
 namespace bro::scene {
@@ -21,7 +21,7 @@ namespace bro::scene {
 ///    by the scene's billboard pass as a camera-facing quad in the world,
 ///    layoutWidth / pxPerUnit world units wide, lit and post-processed with
 ///    the rest of the scene.
-///  * Screen: rasterized by Skia on the GPU at the display's device scale and
+///  * Screen: rasterized on the GPU at the display's device scale and
 ///    placed by the compositor over the scene's image, after its post-process,
 ///    at the screen point its anchor projects to that frame (the box's
 ///    (anchorX, anchorY) fraction on it, moved by `offset` CSS px), pixel for
@@ -101,8 +101,8 @@ public:
     /// into texture(), a screen node's into image() at `deviceScale`. `sheet`
     /// (the scene's shared stylesheet, may be null) is adopted by the
     /// document when `sheetGeneration` moves. Must run on the main thread
-    /// with a Skia renderer registered on it.
-    void materializePending(render::SkiaRenderer* renderer, float deviceScale,
+    /// with a renderer registered on it.
+    void materializePending(render::SurfaceRenderer* renderer, float deviceScale,
                             const std::shared_ptr<const htmlayout::css::Stylesheet>& sheet,
                             uint64_t sheetGeneration);
 
@@ -111,13 +111,13 @@ public:
 
     /// A screen node's last raster, device px (null before the first), and
     /// the device scale it was drawn at.
-    const render::SkiaImageRef& image() const { return image_; }
+    const gfx::TextureRef& image() const { return image_; }
     float imageScale() const { return imageScale_; }
 
 private:
     void loadImages();
-    void rasterWorld(render::SkiaRenderer* renderer, int w, int h);
-    void rasterScreen(render::SkiaRenderer* renderer, float deviceScale, float w, float h);
+    void rasterWorld(render::SurfaceRenderer* renderer, int w, int h);
+    void rasterScreen(render::SurfaceRenderer* renderer, float deviceScale, float w, float h);
 
     std::unique_ptr<dom::Document> doc_;
     dom::Element* root_ = nullptr;
@@ -142,7 +142,7 @@ private:
     NodeTexture texture_;
 
     render::LayerSurface surface_, spare_;
-    render::SkiaImageRef image_;
+    gfx::TextureRef image_;
     float imageScale_ = 1.0f;
 };
 

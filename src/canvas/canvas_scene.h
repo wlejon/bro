@@ -4,7 +4,7 @@
 #include "render/font_fallback.h"
 #include "render/renderer.h"
 #include "render/shaped_run.h"
-#include "render/skia_gpu.h"
+#include "render/surface.h"
 
 #include <atomic>
 #include <functional>
@@ -14,22 +14,7 @@
 #include <vector>
 #include <unordered_map>
 
-#include <include/core/SkCanvas.h>
-#include <include/core/SkFont.h>
-#include <include/core/SkImage.h>
-#include <include/core/SkImageFilter.h>
-#include <include/core/SkM44.h>
-#include <include/core/SkMatrix.h>
-#include <include/core/SkPaint.h>
-#include <include/core/SkPath.h>
-#include <include/core/SkPathBuilder.h>
-#include <include/core/SkShader.h>
-#include <include/core/SkSurface.h>
-#include <include/core/SkTileMode.h>
-#include <include/core/SkTypeface.h>
-
 namespace bro::canvas {
-
 
 /// Deferred canvas command — recorded during JS, replayed during rasterize().
 struct CanvasCmd {
@@ -47,55 +32,50 @@ struct CanvasCmd {
         kAdoptImage
     };
     Type type;
-    SkPaint paint;
-    SkPath path;
+    gfx::Paint paint;
+    gfx::Path path;
     float p[6] = {};
-    std::string text;
-    SkFont font;
     // Text commands carry an already-shaped blob. Shaping happens on the JS
     // thread when the command is recorded, against the scene's own shaper, so
     // the canvas worker replays glyphs and never touches a shaping cache that
-    // belongs to another thread. `text` and `font` are kept as the fallback
-    // for the case where shaping produced nothing.
-    sk_sp<SkTextBlob> blob;
-    sk_sp<SkImage> img;
-    SkRect src{}, dst{};
-    SkSamplingOptions samp;
-    // ctx.filter, resolved to an immutable SkImageFilter on the JS thread when
+    // belongs to another thread.
+    render::TextBlobRef blob;
+    gfx::ImageRef img;
+    gfx::Rect src{}, dst{};
+    gfx::Sampling samp;
+    // ctx.filter, resolved to an immutable filter on the JS thread when
     // the draw was recorded. Non-null means the replay draws this command into
     // a layer that the filter is applied to on restore.
-    sk_sp<SkImageFilter> filter;
-    // The canvas shadow, as a shadow-only image filter (offset, blur, colour,
+    gfx::FilterRef filter;
+    // The canvas shadow, as a shadow-only filter (offset, blur, colour,
     // and `filter` as its input, since the spec shadows the filtered image).
     // Non-null means the replay first draws the command into a layer this
     // filter turns into just the shadow, composited on its own, and then
     // draws the command itself.
-    sk_sp<SkImageFilter> shadow;
+    gfx::FilterRef shadow;
     // Set when `filter` or `shadow` is: globalAlpha and the composite
     // operation then ride here rather than on `paint`, because the spec
     // applies them after the filter, and separately to the shadow and to the
     // shape.
     float layerAlpha = 1.0f;
-    SkBlendMode layerBlend = SkBlendMode::kSrcOver;
-    // An image command whose source has a texture uploading ahead of its
-    // first draw (an ImageBitmap, a big <img>): at replay `img` becomes that
-    // texture, and stays the raster image if the upload failed or the
-    // surface is on the CPU. See render/gpu_image_upload.h.
-    std::shared_ptr<render::GpuImageUpload> upload;
+    gfx::Blend layerBlend = gfx::Blend::SrcOver;
+    // An image command whose picture is on its way to the GPU ahead of its first
+    // draw (an ImageBitmap, a big <img>).
+    gfx::PreloadRef upload;
 };
 
 /// The state behind a CanvasPattern: an immutable image snapshot, the
-/// repetition as a pair of tile modes (kDecal for a non-repeating axis), and
+/// repetition as a pair of tile modes (None for a non-repeating axis), and
 /// the pattern transform. Shared between the JS CanvasPattern object and every
 /// canvas state whose fill/stroke style names it, because setTransform() after
 /// assignment must reach the next draw. Only ever read and written on the JS
 /// thread: the shader is built when a draw is recorded, and replay sees
 /// only that shader.
 struct CanvasPatternData {
-    sk_sp<SkImage> image;
-    SkTileMode tileX = SkTileMode::kRepeat;
-    SkTileMode tileY = SkTileMode::kRepeat;
-    SkMatrix transform;  // identity
+    gfx::ImageRef image;
+    gfx::Tile tileX = gfx::Tile::Repeat;
+    gfx::Tile tileY = gfx::Tile::Repeat;
+    gfx::Matrix transform;
 };
 
 /// Canvas2D TextMetrics. Every distance is measured from the *alignment point*
@@ -125,13 +105,11 @@ struct CanvasTextMetrics {
     float ideographicBaseline = 0.0f;
 };
 
-/// Per-canvas Skia-backed renderer.  Each CanvasScene owns an SkSurface:
-/// a GPU one on its renderer's SkiaGpu when it has one, else CPU raster.
-/// Draw operations are recorded into a command buffer during JS execution and
-/// replayed onto the SkCanvas during rasterize(), keeping Skia rendering cost
-/// out of the JS phase.  The engine composites the surface — its GPU image in
-/// place, or its pixels. Every method that reaches a GPU surface takes the
-/// SkiaGpu lock itself.
+/// A canvas's 2D context and its bitmap: on its renderer's GPU when it has one,
+/// else in memory. Draw operations are recorded into a command buffer during JS
+/// execution and replayed onto the bitmap during rasterize(), keeping the cost
+/// of drawing out of the JS phase. The engine composites the surface: its
+/// texture in place, or its pixels.
 class CanvasScene {
 public:
     explicit CanvasScene(render::Renderer* renderer);
@@ -170,10 +148,9 @@ public:
     render::Renderer* renderer() const { return renderer_; }
     int width() const { return queryLayoutWidth(); }
     int height() const { return queryLayoutHeight(); }
-    SkSurface* surface() const { return surface_.surface.get(); }
-    /// The GPU surface's image, ready to sample after rasterize() (null for
-    /// a CPU surface).
-    render::SkiaImageRef gpuImage() const { return surface_.image; }
+    /// The canvas's bitmap, or an adopted image drawn at the size it shows at;
+    /// ready to sample after rasterize(). Empty before anything was drawn.
+    const render::LayerSurface& surface() const { return surface_; }
 
     /// Set the canvas's intrinsic bitmap size (HTML canvas.width/height).
     /// When non-zero, takes precedence over layout-derived size — the surface
@@ -207,16 +184,16 @@ public:
     // Setting a solid color via setFillColor/setStrokeColor also clears
     // any shader (matches the Canvas 2D spec — fillStyle = "red" replaces
     // the previous gradient).
-    void setFillShader(sk_sp<SkShader> shader);
-    void setStrokeShader(sk_sp<SkShader> shader);
+    void setFillShader(gfx::ShaderRef shader);
+    void setStrokeShader(gfx::ShaderRef shader);
 
     // CanvasPattern styles. The shader is built per draw from the pattern's
     // current transform and the current image-smoothing state, so neither is
     // frozen at assignment time. Setting a color or a gradient clears it.
     void setFillPattern(std::shared_ptr<CanvasPatternData> pattern);
     void setStrokePattern(std::shared_ptr<CanvasPatternData> pattern);
-    bool hasFillShader() const   { return static_cast<bool>(state_.fillPaint.getShader()); }
-    bool hasStrokeShader() const { return static_cast<bool>(state_.strokePaint.getShader()); }
+    bool hasFillShader() const   { return static_cast<bool>(state_.fillPaint.shader); }
+    bool hasStrokeShader() const { return static_cast<bool>(state_.strokePaint.shader); }
 
     void setLineWidth(float w);
     float lineWidth() const;
@@ -303,11 +280,11 @@ public:
     void polyline(const float* coords, int numPoints);  // batch [x0,y0,x1,y1,...]
     void closePath();
     void stroke();
-    void stroke(const SkPath& path);
+    void stroke(const gfx::Path& path);
     void fill(const std::string& fillRule = "nonzero");
-    void fill(const SkPath& path, const std::string& fillRule = "nonzero");
+    void fill(const gfx::Path& path, const std::string& fillRule = "nonzero");
     void clip(const std::string& fillRule = "nonzero");
-    void clip(const SkPath& path, const std::string& fillRule = "nonzero");
+    void clip(const gfx::Path& path, const std::string& fillRule = "nonzero");
     void arc(float cx, float cy, float radius, float startAngle, float endAngle, bool acw);
     void arcTo(float x1, float y1, float x2, float y2, float radius);
     void bezierCurveTo(float cp1x, float cp1y, float cp2x, float cp2y, float x, float y);
@@ -315,9 +292,9 @@ public:
     void ellipse(float cx, float cy, float rx, float ry, float rotation,
                  float startAngle, float endAngle, bool acw);
     void rect(float x, float y, float w, float h);
-    void roundRect(float x, float y, float w, float h, const SkVector radii[4]);
+    void roundRect(float x, float y, float w, float h, const gfx::Point (&radii)[4]);
     bool isPointInPath(float x, float y, const std::string& fillRule = "nonzero");
-    bool isPointInPath(const SkPath& path, float x, float y, const std::string& fillRule = "nonzero");
+    bool isPointInPath(const gfx::Path& path, float x, float y, const std::string& fillRule = "nonzero");
 
     // --- Transform ---
 
@@ -336,16 +313,14 @@ public:
                    float sx, float sy, float sw, float sh,
                    float dx, float dy, float dw, float dh);
 
-    /// Overload for the canvas-as-CanvasImageSource fast path. Avoids the
-    /// per-call rgba copy + SkImage allocation that the rgbaData overload
-    /// pays — instead the caller provides an already-built SkImage (typically
-    /// one shared across many blits, e.g. the snapshot of a sprite atlas).
-    /// `upload`, when given, is `img`'s texture uploading ahead of the draw:
-    /// the replay samples it instead (CanvasCmd::upload).
-    void drawImage(sk_sp<SkImage> img,
+    /// The same of a picture that is there already, often one shared across
+    /// many blits (the snapshot of a sprite atlas), with no copy of its pixels.
+    /// `upload`, when given, is it on its way to the GPU: a frame that would
+    /// wait for that shows the canvas as it was (rasterize's mayDefer).
+    void drawImage(gfx::ImageRef img,
                    float sx, float sy, float sw, float sh,
                    float dx, float dy, float dw, float dh,
-                   std::shared_ptr<render::GpuImageUpload> upload = nullptr);
+                   gfx::PreloadRef upload = nullptr);
 
     /// The whole bitmap becomes `img` (w x h, the canvas's size), as
     /// putImageData at (0, 0) would make it, without reading its pixels on
@@ -353,12 +328,12 @@ public:
     /// After a reset with nothing else drawn, the canvas adopts the image (its
     /// texture, with `upload`) instead of making a surface and copying it in:
     /// the compositor, the readbacks and drawImage(canvas) read it as it is.
-    void putImage(sk_sp<SkImage> img, std::shared_ptr<render::GpuImageUpload> upload);
+    void putImage(gfx::ImageRef img, gfx::PreloadRef upload);
 
-    /// What the canvas shows, as an image: the adopted one (putImage), else a
-    /// snapshot of the surface; null with neither. The caller holds the Skia
-    /// lock.
-    sk_sp<SkImage> displayImage() const;
+    /// What the canvas shows, as an image: the adopted one (putImage), else
+    /// the surface itself, not a copy: good until the canvas is drawn on again.
+    /// Null with neither.
+    gfx::ImageRef displayImage() const;
 
     // --- Pixel manipulation ---
 
@@ -376,15 +351,14 @@ public:
     /// Re-reads from the surface only when the cache is stale. Lets a scene
     /// be used as a sprite atlas without paying a GPU readback per blit.
     const uint8_t* snapshotPixels(int w, int h);
-    /// Cached premultiplied RGBA8888 pixel snapshot of (0,0,w,h). Zero-copy
-    /// when the backing surface is already raster RGBA8888 Premul.
+    /// The same with its colours multiplied by alpha; no copy when the surface
+    /// is in memory.
     const uint8_t* snapshotPremulPixels(int w, int h);
 
-    /// Cached SkImage snapshot of the surface — the canvas-source fast path
-    /// for drawImage(<canvas>). Stays alive (and Skia sees a single image
-    /// across many blits) until any new draw command lands, the surface
-    /// resizes, or reset() runs. Returns null when there's no surface yet.
-    sk_sp<SkImage> snapshotImage();
+    /// A copy of the canvas as it is now, for drawImage(<canvas>) and patterns:
+    /// on the GPU when the canvas is. The same image until something is drawn,
+    /// the surface resizes or reset() runs. Null when there is no surface.
+    gfx::ImageRef snapshotImage();
 
     // --- Reset ---
 
@@ -423,10 +397,9 @@ public:
         h = static_cast<float>(surfHeight_);
     }
 
-    /// Flush any pending deferred commands onto the backing SkSurface.
+    /// Flush any pending deferred commands onto the surface.
     /// Used by the main-thread system-panel layer-break callback (headless),
-    /// which snapshots this surface and blits it straight onto the enclosing
-    /// panel's target Skia canvas. Safe no-op if there are no pending commands.
+    /// which draws this surface straight onto the enclosing panel's. Safe no-op if there are no pending commands.
     void flush() { flushCommands(); }
 
     /// Main thread: move recorded commands into the staged buffer so the
@@ -435,7 +408,7 @@ public:
     /// only be called when the raster thread is idle.
     void stageCommandsForRaster();
 
-    /// Raster thread: replay staged commands onto the backing SkSurface.
+    /// Raster thread: replay staged commands onto the surface.
     /// Counterpart to stageCommandsForRaster(). Safe no-op if nothing staged.
     void flushStaged() { flushStagedCommands(); }
 
@@ -492,64 +465,66 @@ public:
     }
 
 private:
-    /// Replay all deferred commands onto the Skia canvas.
+    /// Replay all deferred commands onto the surface.
     void flushCommands();
     /// Replay staged commands (raster thread path).
     void flushStagedCommands();
-    /// Commands drawing an uploading texture: bring each upload to its
-    /// submission (before the GPU lock is taken), then, under it, swap the
-    /// texture in for the raster image.
-    static void readyUploads(std::vector<CanvasCmd>& cmds);
-    void adoptUploads(std::vector<CanvasCmd>& cmds);
+    void replay(std::vector<CanvasCmd>& cmds, bool forceRaster, bool checkOrphaned);
     /// `cmds` is resets and putImages, a putImage last: the canvas adopts
-    /// that image (its texture once uploaded), drops its surface and the
-    /// commands, and answers true. The caller holds the Skia lock.
+    /// that image, drops its surface and the commands, and answers true.
     bool adoptImage(std::vector<CanvasCmd>& cmds);
     static bool adoptsImage(const std::vector<CanvasCmd>& cmds);
     /// Before commands draw on the surface again: the surface made at the
     /// canvas's size, the adopted image drawn into it unless `cmds` start
-    /// with a reset, and the adoption dropped. The caller holds the lock.
-    void releaseAdopted(const std::vector<CanvasCmd>& cmds, bool forceRaster = false, bool checkOrphaned = true);
+    /// with a reset, and the adoption dropped.
+    void releaseAdopted(const std::vector<CanvasCmd>& cmds, bool forceRaster, bool checkOrphaned);
     /// On the GPU: surface_ becomes the adopted image drawn (mipmapped) at
     /// the size it shows at, cssW x cssH at the device scale, no larger than
     /// the image, for the compositor to sample as any canvas. Redrawn when
     /// that size changes or a new image was adopted (`fresh`).
     void showAdopted(float cssW, float cssH, bool fresh);
-    /// Read (x, y, info's size) of the canvas, unpremultiplied: the adopted
-    /// image or the surface. False with neither. The caller holds the lock.
-    bool readCanvasPixels(const SkImageInfo& info, void* dst, size_t rowBytes, int x, int y);
+    /// Read `r` of the canvas (the adopted image, or the surface): what lies
+    /// outside it is left as `rgba` had it. False with nothing to read.
+    bool readCanvas(const gfx::IRect& r, bool premultiplied, uint8_t* rgba) const;
 
     int queryLayoutWidth() const;
     int queryLayoutHeight() const;
-    SkCanvas* skCanvas(bool forceRaster = false, bool checkOrphaned = true);
-    SkPaint makeFillPaint() const;
-    SkPaint makeStrokePaint() const;
+    /// surface_ and canvas_ at the canvas's size. False when they cannot be.
+    bool prepareCanvas(bool forceRaster = false, bool checkOrphaned = true);
+    void dropSurface();
+    gfx::Paint makeFillPaint() const;
+    gfx::Paint makeStrokePaint() const;
     // The paint for a drawImage: globalAlpha and the composite op, unless a
     // filter or a shadow moves both onto the replay layer.
-    SkPaint makeImagePaint() const;
+    gfx::Paint makeImagePaint() const;
     // True while a draw has to be replayed through layers: a filter is set,
     // or a shadow would be drawn.
     bool drawIsLayered() const;
     bool shadowActive() const;
-    // The shadow-only image filter for the current shadow state, or null.
-    sk_sp<SkImageFilter> shadowFilter() const;
+    // The shadow-only filter for the current shadow state, or null.
+    gfx::FilterRef shadowFilter() const;
     // The alpha multiplier and blend mode a draw's own paint carries — 1 and
     // source-over while the draw is layered, since the layers apply them.
     float drawAlpha() const;
-    SkBlendMode drawBlend() const;
-    // imageSmoothingEnabled + imageSmoothingQuality as Skia sampling.
-    SkSamplingOptions imageSampling() const;
-    void applyPattern(SkPaint& p, const std::shared_ptr<CanvasPatternData>& pat) const;
+    gfx::Blend drawBlend() const;
+    // imageSmoothingEnabled + imageSmoothingQuality.
+    gfx::Sampling imageSampling() const;
+    void applyPattern(gfx::Paint& p, const std::shared_ptr<CanvasPatternData>& pat) const;
     // Every drawing command funnels through here: stamps the current filter
     // onto the command and marks the canvas dirty.
     void recordDraw(CanvasCmd&& cmd);
+    // The pixels changed: what was read back or copied of them is out of date.
+    void changed();
     // One replay loop for both the inline and the worker path.
-    static void replayCommands(SkCanvas* c, std::vector<CanvasCmd>& cmds);
-    static void replayOne(SkCanvas* c, CanvasCmd& cmd);
+    void replayCommands(std::vector<CanvasCmd>& cmds);
+    void replayOne(CanvasCmd& cmd);
     // Replay `cmd` into a layer `filter` is applied to, opened under the
     // identity matrix so the filter's lengths are canvas pixels.
-    static void replayThroughFilter(SkCanvas* c, CanvasCmd& cmd, const SkM44& ctm,
-                                    const sk_sp<SkImageFilter>& filter);
+    void replayThroughFilter(CanvasCmd& cmd, const gfx::FilterRef& filter);
+    void drawList();
+    void put(const CanvasCmd& cmd);
+    void writePuts();
+    gfx::ImageRef drawable(const gfx::ImageRef& img) const;
     void applyFont();
     float adjustTextX(float x, float textWidth) const;
     float adjustTextY(float y) const;
@@ -570,26 +545,24 @@ private:
     float viewportScrollY_ = 0;
     bool gone_ = false;
 
-    // Skia surface (RGBA premul): GPU on the renderer's SkiaGpu, else raster.
-    // On the GPU, unfinished_ marks a surface drawn (or read) since the last
-    // finish, which rasterize() leaves ready to sample again.
     bool isOrphaned() const;
 
     render::LayerSurface surface_;
     int surfWidth_ = 0, surfHeight_ = 0;
-    bool unfinished_ = false;
+    // Written by canvas_, which keeps the transform, clip and saves from one
+    // replay to the next, and emptied onto the surface at the end of each.
+    gfx::DisplayList list_;
+    std::unique_ptr<gfx::Canvas> canvas_;
+    std::vector<gfx::Gpu::Write> puts_;
     bool preferRaster_ = false;
     // The GPU refused a surface of this size (past the device's image limit):
     // the canvas stays in memory at it rather than asking again every frame.
     bool gpuRefused_ = false;
     // An ImageBitmap the canvas shows as it is, in place of surface_
-    // (putImage, adoptImage): the texture once uploaded, else the raster.
-    sk_sp<SkImage> adopted_;
-    render::SkiaGpu* gpu() const { return renderer_ ? renderer_->skiaGpu() : nullptr; }
-    render::SkiaGpu::Lock lockGpu() const {
-        render::SkiaGpu* g = gpu();
-        return g ? g->lock() : render::SkiaGpu::Lock();
-    }
+    // (putImage, adoptImage).
+    gfx::ImageRef adopted_;
+    gfx::PreloadRef adoptedUpload_;   // keeps its texture
+    gfx::Gpu* gpu() const { return renderer_ ? renderer_->gpu() : nullptr; }
 
     // Snapshot cache for drawImage(<canvas>) sources — see snapshotPixels()
     // and snapshotImage(). Invalidated whenever a new draw command lands,
@@ -600,8 +573,7 @@ private:
     std::vector<uint8_t> snapshotPremul_;
     int snapshotPremulW_ = 0, snapshotPremulH_ = 0;
     bool snapshotPremulValid_ = false;
-    sk_sp<SkImage> snapshotImage_;
-    bool snapshotImageValid_ = false;
+    gfx::ImageRef snapshotImage_;
 
     // Intrinsic bitmap size set via canvas.width / canvas.height attribute.
     // When non-zero, overrides layout-derived sizing. Atomic because the
@@ -623,14 +595,14 @@ private:
     // Everything save()/restore() carries and reset() puts back. The clip and
     // the transform are the exception: they live in the recorded command
     // stream, as kSave/kRestore/kClipPath and the transform commands the
-    // SkCanvas replays.
+    // replay follows.
     struct State {
-        SkPaint fillPaint;
-        SkPaint strokePaint;
+        gfx::Paint fillPaint;
+        gfx::Paint strokePaint;
         float lineWidthVal = 1.0f;
         float globalAlphaVal = 1.0f;
-        int lineCapVal = 0;    // SkPaint::kButt_Cap
-        int lineJoinVal = 0;   // SkPaint::kMiter_Join
+        int lineCapVal = 0;    // butt
+        int lineJoinVal = 0;   // miter
         float miterLimitVal = 10.0f;
         int compositeOp = 0;   // source-over
         std::string fontStr = "16px sans-serif";
@@ -647,7 +619,7 @@ private:
         std::shared_ptr<CanvasPatternData> fillPattern;
         std::shared_ptr<CanvasPatternData> strokePattern;
         std::string filterStr = "none";
-        sk_sp<SkImageFilter> filter;
+        gfx::FilterRef filter;
     };
 
     static State defaultState();
@@ -659,34 +631,34 @@ private:
     // Deferred command buffer — recorded during JS, replayed during rasterize()
     std::vector<CanvasCmd> commands_;
 
-    // Current path (built incrementally, snapshot()'d for drawing)
-    SkPathBuilder pathBuilder_;
+    // Current path
+    gfx::Path path_;
 
     // Current font, resolved from state_.fontStr by applyFont().
-    SkFont font_;
+    gfx::Font font_;
 
-    // Font cache (CSS string -> SkFont). The parsed family and style ride
+    // Font cache (CSS string -> font). The parsed family and style ride
     // along because the shaper needs what was *asked for*, not just what was
     // resolved: font fallback for a codepoint the chosen face lacks is driven
     // by the requested family list and style.
     struct FontCacheEntry {
-        sk_sp<SkTypeface> typeface;
-        SkFont font;
+        gfx::Font font;
         std::string family;
-        SkFontStyle style;
+        gfx::FontStyle style;
     };
     std::unordered_map<std::string, FontCacheEntry> fontCache_;
+    uint64_t fontGeneration_ = 0;   // of the renderer's faces the cache was made with
     std::string fontFamily_ = "sans-serif";
-    SkFontStyle fontStyle_;
+    gfx::FontStyle fontStyle_;
 
     // Shaping state, owned by this scene and touched only from the JS thread
     // that records commands — the same thread-affine-by-ownership rule the
     // renderers follow for their own shapers. The canvas worker only ever
-    // replays an SkTextBlob, which is immutable and refcounted.
-    sk_sp<SkFontMgr> fontMgr_;
+    // replays a TextBlob, which never changes.
     render::FontFallbackCache fallbackCache_;
     render::TextShapingEngine shaper_;
-    SkFontMgr* ensureFontMgr();
+    // font_ again, when the page's faces have changed since it was resolved.
+    void refreshFont();
     // Shape `text` with the current font against the current direction, or
     // null when there is nothing to draw. The pointer belongs to shaper_ and
     // dies at the next shape() that misses — use it and drop it.

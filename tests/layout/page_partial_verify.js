@@ -63,11 +63,6 @@ const partial = p1.pagePartialRasters - p0.pagePartialRasters;
 const apart = p1.pagePartialMismatch - p0.pagePartialMismatch;
 const whole = (k) => p1[k] - p0[k];
 console.log(`PAGE_PARTIAL partial=${partial} apart=${apart} of ${p1.rasterPasses - p0.rasterPasses} passes; ` +
-            `whole: history=${whole('pageWholeHistory')} cover=${whole('pageWholeCover')} area=${whole('pageWholeArea')}`);
+            `whole: history=${whole('pageWholeHistory')} area=${whole('pageWholeArea')}`);
 assert(partial >= 20, `a cell toggled draws only what reaches it (${partial} partial passes)`);
 assert(apart === 0, `every partial pass of the page is its whole raster, pixel for pixel (${apart} apart)`);
-// A faded cell is its fill at the faded alpha, and the faded vignette its
-// gradient at it, no layer: a toggle under them is bounded like any other (a
-// layer's device is the clip it opens under, and a damage reaching into one
-// made the pass whole).
-assert(whole('pageWholeCover') === 0, `a toggle under faded fills is a partial pass (${whole('pageWholeCover')} whole for a layer)`);

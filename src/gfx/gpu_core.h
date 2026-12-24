@@ -6,12 +6,16 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <deque>
 #include <map>
+#include <thread>
 #include <unordered_set>
 
 namespace bro::gfx {
 
 constexpr VkShaderStageFlags kStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;   // of the push constants and the data
+
+constexpr uint64_t kWithLevels = uint64_t(1) << 63;   // in the key of a picture that has its smaller levels
 
 struct GpuCore : std::enable_shared_from_this<GpuCore> {
     using Clock = std::chrono::steady_clock;
@@ -43,9 +47,13 @@ struct GpuCore : std::enable_shared_from_this<GpuCore> {
         uint64_t ticket;
     };
     struct Picture {
-        std::shared_ptr<Texture> texture;   // null: being made, or it could not be
-        bool making = false;
+        enum class State : uint8_t { Asked, Making, Done };   // Asked: whoever wants it first makes it
+        std::shared_ptr<Texture> texture;   // null: not Done, or it could not be made
+        State state = State::Done;
         Clock::time_point used;
+        bool video = false;
+        std::weak_ptr<const void> owner;    // of the pixels: with them gone, nobody will ask again
+        bool owned = false;
     };
     struct Spare {
         std::shared_ptr<Texture> texture;   // in use while anyone else holds it
@@ -54,6 +62,10 @@ struct GpuCore : std::enable_shared_from_this<GpuCore> {
     struct Upload {
         std::shared_ptr<Texture> texture;
         Buffer from;
+        int row = 0;                        // those before it are there already
+        uint64_t copied = 0;                // by the upload queue, which has let go of it: its ticket
+        std::shared_ptr<Texture> planes;    // a video's, from which `texture` is drawn
+        bool bt709 = false;
     };
 
     explicit GpuCore(render::VulkanContext& v) : vulkan(&v) {}
@@ -69,10 +81,14 @@ struct GpuCore : std::enable_shared_from_this<GpuCore> {
     std::unique_ptr<Slot> slot();
     uint64_t flushUploads();
     void smaller(Slot& s, const Texture& t);
+    bool fromPlanes(Slot& s, const Upload& u);
+    void over(Slot& s, VkPipeline p, VkImageView to, int width, int height, VkDescriptorSet from, const float (&push)[4]);
     VkPipeline pipeline(GpuStage stage, GpuMix mix, VkFormat format);
 
     // Without it.
     TextureRef textureOf(const Image& image, bool mipmaps);
+    std::shared_ptr<Texture> makePicture(const Image& image, uint32_t levels, bool ahead);
+    bool copyAhead(Upload& u);
     uint64_t submit(std::unique_ptr<Slot> s);
     void record(Slot& s, const GpuFrame& frame);
     bool fill(Slot& s, const GpuFrame& frame, VkDeviceSize& wordsAt);
@@ -90,14 +106,28 @@ struct GpuCore : std::enable_shared_from_this<GpuCore> {
     std::unordered_map<uint64_t, Picture> pictures;   // by the image's id, with levels: its top bit set
     std::vector<Upload> uploads;                      // to be recorded before the next submission
     std::map<std::tuple<GpuStage, GpuMix, VkFormat>, VkPipeline> pipelines;
-    VkShaderModule stages[6] = {};                    // vertex, then as GpuStage, then Smaller's own vertex
-    std::string entries[6];
+    VkShaderModule stages[7] = {};                    // vertex, then as GpuStage, then that of Smaller and Video
+    std::string entries[7];
     VkDescriptorSetLayout dataLayout = VK_NULL_HANDLE, imageLayout = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     std::shared_ptr<Texture> none;                    // bound where a draw reads no image
     bool writesData = false;                          // the CPU can write the GPU's own memory
     size_t bufferBytes = 0;
     Clock::time_point swept{};
+
+    // Uploads ahead of the drawing (gpu_upload.cpp).
+    void takeUploads();
+    void stopUploads();
+    void uploadLoop();
+    PreloadRef preload(ImageRef image);
+    Gpu::Memory memory();
+    std::thread uploader;
+    std::condition_variable_any asked;
+    std::deque<std::shared_ptr<Preload>> preloads;   // under `mutex`, as is
+    bool stop = false;
 };
+
+/// Rows of a picture whose buffer holds all of it, to its first level.
+void copyRows(VkCommandBuffer cmd, VkBuffer from, const Texture& to, int row, int rows);
 
 } // namespace bro::gfx

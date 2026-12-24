@@ -1,7 +1,7 @@
 #include "render/command_replayer.h"
 #include "render/damage.h"
 
-#include <include/core/SkCanvas.h>
+#include "gfx/canvas.h"
 
 #include <algorithm>
 #include <variant>
@@ -108,17 +108,8 @@ void CommandReplayer::replay(const CommandBuffer& buffer) {
 
             } else if constexpr (std::is_same_v<T, Cmd_DrawLine>) {
                 dst_->drawLine(c.x1, c.y1, c.x2, c.y2, c.color, c.thickness);
-            } else if constexpr (std::is_same_v<T, Cmd_DrawImage>) {
-                dst_->drawImage(buffer.bytesAt(c.dataOffset), c.dataLen,
-                                c.x, c.y, c.w, c.h, c.imageId);
-            } else if constexpr (std::is_same_v<T, Cmd_DrawPixelsRGBA>) {
-                dst_->drawPixelsRGBA(reinterpret_cast<const uint8_t*>(
-                                         buffer.bytesAt(c.pixelsOffset)),
-                                     c.srcW, c.srcH, c.stride,
-                                     c.x, c.y, c.w, c.h);
-            } else if constexpr (std::is_same_v<T, Cmd_DrawSharedPixels>) {
-                if (const SharedPixels* px = buffer.sharedPixelsAt(c.index))
-                    dst_->drawSharedPixels(*px, c.sx, c.sy, c.sw, c.sh, c.x, c.y, c.w, c.h, c.sampling);
+            } else if constexpr (std::is_same_v<T, Cmd_DrawPicture>) {
+                dst_->drawPicture(buffer.pictureAt(c.index), c.sx, c.sy, c.sw, c.sh, c.x, c.y, c.w, c.h, c.sampling);
 
             } else if constexpr (std::is_same_v<T, Cmd_DrawCircle>) {
                 dst_->drawCircle(c.cx, c.cy, c.r, c.fill, c.stroke, c.strokeWidth);
@@ -287,9 +278,9 @@ void CommandReplayer::replay(const CommandBuffer& buffer) {
                 // In place: its saves, clips and breaks are this replay's.
                 if (const CommandBuffer* span = buffer.spanAt(c.index)) {
                     if (cullSpans_) {
-                        SkRect b;
-                        SkCanvas* canvas = dst_->getCanvas();
-                        if (canvas && commandBufferBounds(*span, b) && canvas->quickReject(b)) return;
+                        gfx::Rect b;
+                        const gfx::Canvas* canvas = dst_->canvas();
+                        if (canvas && commandBufferBounds(*span, b) && canvas->culls(b)) return;
                     }
                     replay(*span);
                 }

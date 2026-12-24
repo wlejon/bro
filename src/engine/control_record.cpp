@@ -23,6 +23,7 @@
 // measured against the refresh period rather than counted.
 
 #include "broaudio/engine.h"
+#include "gfx/canvas.h"
 #include "engine/audio_timeline.h"
 #include "engine/control.h"
 #include "engine/control_helpers.h"
@@ -31,7 +32,8 @@
 #include "engine/engine_impl.h"
 #include "engine/frame_trace.h"
 #include "platform/window.h"
-#include "render/system_font_mgr.h"
+#include "render/drawing.h"
+#include "render/pixel_convert.h"
 #include "render/vulkan_presenter.h"
 #include "util/json_out.h"
 #include "util/log.h"
@@ -44,12 +46,6 @@
 
 #include "broimage/encode.h"
 
-#include <include/core/SkCanvas.h>
-#include <include/core/SkFont.h>
-#include <include/core/SkImage.h>
-#include <include/core/SkPaint.h>
-#include <include/core/SkPixmap.h>
-#include <include/core/SkSurface.h>
 
 #include <algorithm>
 #include <atomic>
@@ -183,8 +179,24 @@ bool isStall(const std::vector<CapturedFrame>& F, size_t i) {
 // The contact sheet: up to `count` frames from `first`, 6 to a row, each
 // cropped to `crop` (the region that moved), with a synchronized ear-arrival
 // stereo oscilloscope strip directly underneath each frame when audio was captured.
+// The frame at the recording's size, as BGRA.
+bool scaledToBgra(const uint8_t* rgba, uint32_t w, uint32_t h, uint8_t* bgra, uint32_t toW, uint32_t toH) {
+    const uint8_t* from = rgba;
+    render::BitmapRef scaled;
+    if (w != toW || h != toH) {
+        render::Drawing d(static_cast<int>(toW), static_cast<int>(toH));
+        d.canvas().drawImage(gfx::Image::wrap(rgba, static_cast<int>(w), static_cast<int>(h), true, nullptr),
+                             gfx::Rect::xywh(0, 0, float(w), float(h)), gfx::Rect::xywh(0, 0, float(toW), float(toH)),
+                             {gfx::Sampling::Filter::Linear, false});
+        scaled = d.finish();
+        from = scaled->data();
+    }
+    render::copyPixels32(bgra, size_t(toW) * 4, from, size_t(toW) * 4, toW, toH, true);
+    return true;
+}
+
 bool writeContactSheet(const Recording& r, const RecordAudioAnalysis& audio, double refreshMs,
-                       size_t first, size_t count, SkIRect crop, const std::string& path) {
+                       size_t first, size_t count, gfx::IRect crop, const std::string& path) {
     const int cols = 6;
     const int tw = 300;
     const int th = static_cast<int>(std::lround(tw * double(crop.height()) / crop.width()));
@@ -194,44 +206,31 @@ bool writeContactSheet(const Recording& r, const RecordAudioAnalysis& audio, dou
     const int tileH = label + th + waveGap + waveH;
     const int rows = static_cast<int>((count + cols - 1) / cols);
     const int W = cols * (tw + 6) + 6, H = rows * (tileH + 6) + 6;
-    sk_sp<SkSurface> surf = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(W, H));
-    if (!surf) return false;
-    SkCanvas* c = surf->getCanvas();
-    c->clear(SkColorSetRGB(24, 24, 28));
-    sk_sp<SkTypeface> tf;
-    if (SkFontMgr* mgr = render::systemFontMgr()) tf = mgr->matchFamilyStyle("monospace", SkFontStyle());
-    SkFont font(tf, 13);
-    SkFont waveFont(tf, 11);
-    SkPaint text;
-    text.setColor(SK_ColorWHITE);
-    text.setAntiAlias(true);
+    render::Drawing sheet(W, H);
+    gfx::Canvas& c = sheet.canvas();
+    c.clear(gfx::Color::rgba8(24, 24, 28, 255));
+    render::Lettering font("monospace", 13), waveFont("monospace", 11);
     const double effRefresh = refreshMs > 0.5 ? refreshMs : (1000.0 / 60.0);
     for (size_t k = 0; k < count; ++k) {
         const size_t idx = first + k;
         const CapturedFrame& f = r.frames[idx];
         const int col = static_cast<int>(k % cols), row = static_cast<int>(k / cols);
         const float x = 6 + col * (tw + 6.0f), y = 6 + row * (tileH + 6.0f);
-        SkImageInfo info = SkImageInfo::Make(r.width, r.height, kRGBA_8888_SkColorType, kOpaque_SkAlphaType);
-        SkPixmap pm(info, f.rgba.data(), r.width * 4);
-        sk_sp<SkImage> img = SkImages::RasterFromPixmapCopy(pm);
-        if (img)
-            c->drawImageRect(img, SkRect::Make(crop), SkRect::MakeXYWH(x, y + label, tw, th),
-                             SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone), nullptr,
-                             SkCanvas::kStrict_SrcRectConstraint);
+        c.drawImage(gfx::Image::wrap(f.rgba.data(), int(r.width), int(r.height), true, nullptr), gfx::Rect::of(crop),
+                    gfx::Rect::xywh(x, y + label, tw, th), {gfx::Sampling::Filter::Linear, false}, {}, true);
         const bool repeat = isStall(r.frames, idx);
         const bool late = f.gap > 1;
         if (repeat || late) {
-            SkPaint border;
-            border.setStyle(SkPaint::kStroke_Style);
-            border.setStrokeWidth(3);
-            border.setColor(repeat ? SkColorSetRGB(240, 60, 60) : SkColorSetRGB(250, 180, 40));
-            c->drawRect(SkRect::MakeXYWH(x + 1.5f, y + label + 1.5f, tw - 3, th - 3), border);
+            gfx::Paint border;
+            border.stroke = gfx::Stroke{.width = 3};
+            border.color = repeat ? gfx::Color::rgba8(240, 60, 60, 255) : gfx::Color::rgba8(250, 180, 40, 255);
+            c.drawRect(gfx::Rect::xywh(x + 1.5f, y + label + 1.5f, tw - 3, th - 3), border);
         }
         char buf[96];
         const double t = f.vblankMs - r.frames[0].vblankMs;
         std::snprintf(buf, sizeof(buf), "#%zu +%.1fms%s%s", idx, t,
                       late ? (std::string(" gap ") + std::to_string(f.gap)).c_str() : "", repeat ? " STALL" : "");
-        c->drawString(buf, x, y + 13, font, text);
+        font.draw(c, buf, x, y + 13, {1, 1, 1, 1});
         if (audio.present) {
             const double segStart = f.vblankMs;
             const double segEnd = (idx + 1 < r.frames.size()) ? r.frames[idx + 1].vblankMs : (segStart + effRefresh);
@@ -240,25 +239,8 @@ bool writeContactSheet(const Recording& r, const RecordAudioAnalysis& audio, dou
                                    audio, fa, segStart, segEnd, waveFont);
         }
     }
-    SkPixmap out;
-    if (!surf->peekPixels(&out)) return false;
-    // N32 is BGRA on little-endian Linux; encode wants RGBA.
-    std::vector<uint8_t> rgba(static_cast<size_t>(W) * H * 4);
-    for (int yy = 0; yy < H; ++yy) {
-        const uint8_t* src = static_cast<const uint8_t*>(out.addr(0, yy));
-        uint8_t* dst = rgba.data() + static_cast<size_t>(yy) * W * 4;
-        for (int xx = 0; xx < W; ++xx) {
-            if (out.colorType() == kBGRA_8888_SkColorType) {
-                dst[xx * 4 + 0] = src[xx * 4 + 2];
-                dst[xx * 4 + 1] = src[xx * 4 + 1];
-                dst[xx * 4 + 2] = src[xx * 4 + 0];
-            } else {
-                std::copy(src + xx * 4, src + xx * 4 + 3, dst + xx * 4);
-            }
-            dst[xx * 4 + 3] = 255;
-        }
-    }
-    return broimage::encode_png_file(path, rgba.data(), W, H, 4);
+    const render::BitmapRef& out = sheet.finish();
+    return broimage::encode_png_file(path, out->data(), W, H, 4);
 }
 
 // Off the engine thread: everything that is files.
@@ -349,19 +331,21 @@ void writeRecording(std::shared_ptr<Recording> r, double refreshMs, std::string 
         if (!haveFirst || cand < first) first = cand;
     }
     const size_t count = std::min<size_t>(48, F.size() - first);
-    SkIRect crop = SkIRect::MakeEmpty();
+    gfx::IRect crop;
     for (size_t i = first; i < first + count; ++i)
-        if (F[i].bx1 > F[i].bx0) crop.join(SkIRect::MakeLTRB(F[i].bx0, F[i].by0, F[i].bx1, F[i].by1));
-    if (crop.isEmpty() || crop.width() * crop.height() > static_cast<int>(w * h) * 3 / 4) {
-        crop = SkIRect::MakeWH(static_cast<int>(w), static_cast<int>(h));
+        if (F[i].bx1 > F[i].bx0) crop = crop.join({F[i].bx0, F[i].by0, F[i].bx1, F[i].by1});
+    const gfx::IRect whole{0, 0, static_cast<int>(w), static_cast<int>(h)};
+    if (crop.empty() || crop.width() * crop.height() > static_cast<int>(w * h) * 3 / 4) {
+        crop = whole;
     } else {
-        crop.outset(24, 24);
-        if (!crop.intersect(SkIRect::MakeWH(static_cast<int>(w), static_cast<int>(h))))
-            crop = SkIRect::MakeWH(static_cast<int>(w), static_cast<int>(h));
+        crop = crop.outset(24).intersect(whole);
         // Not narrower than 16:9 tall strips need: at least a third of the width.
-        if (crop.width() < static_cast<int>(w) / 3) crop.outset((static_cast<int>(w) / 3 - crop.width()) / 2, 0);
-        if (!crop.intersect(SkIRect::MakeWH(static_cast<int>(w), static_cast<int>(h))))
-            crop = SkIRect::MakeWH(static_cast<int>(w), static_cast<int>(h));
+        if (const int more = (whole.width() / 3 - crop.width()) / 2; more > 0) {
+            crop.left -= more;
+            crop.right += more;
+        }
+        crop = crop.intersect(whole);
+        if (crop.empty()) crop = whole;
     }
     if (count) writeContactSheet(*r, audio, refreshMs, first, count, crop, (fs::path(r->dir) / "contact.png").string());
 
@@ -375,7 +359,7 @@ void writeRecording(std::shared_ptr<Recording> r, double refreshMs, std::string 
         j.key("startMs").number(F.empty() ? 0 : F.front().vblankMs);
         j.key("truncated").boolean(r->overflow);
         j.key("contactSheetFirst").integer(static_cast<int64_t>(first));
-        j.key("contactSheetCrop").beginArray().integer(crop.x()).integer(crop.y()).integer(crop.width());
+        j.key("contactSheetCrop").beginArray().integer(crop.left).integer(crop.top).integer(crop.width());
         j.integer(crop.height()).endArray();
         j.key("frames").beginArray();
         for (size_t i = 0; i < F.size(); ++i) {
@@ -529,13 +513,7 @@ void recordWindowed(ControlServer& s, Engine& e, const ControlCallPtr& call, dou
             if (p->readbackPixels(rgba, w, h) && w && h) {
                 CapturedFrame f;
                 f.rgba.resize(static_cast<size_t>(r->width) * r->height * 4);
-                const SkPixmap src(SkImageInfo::Make(static_cast<int>(w), static_cast<int>(h), kRGBA_8888_SkColorType,
-                                                     kUnpremul_SkAlphaType),
-                                   rgba.data(), static_cast<size_t>(w) * 4);
-                const SkPixmap dst(SkImageInfo::Make(static_cast<int>(r->width), static_cast<int>(r->height),
-                                                     kBGRA_8888_SkColorType, kUnpremul_SkAlphaType),
-                                   f.rgba.data(), static_cast<size_t>(r->width) * 4);
-                if (src.scalePixels(dst, SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone))) {
+                if (scaledToBgra(rgba.data(), w, h, f.rgba.data(), r->width, r->height)) {
                     const double presMs = e.frameTrace().lastPresentationMs();
                     f.vblankMs = (presMs > r->lastVblankMs && presMs >= r->startMs - 50.0)
                                      ? presMs
@@ -677,13 +655,7 @@ void captureInlineAvFrame(Engine& e, double vblankMs) {
     if (!p->readbackPixels(rgba, w, h) || !w || !h) return;
     CapturedFrame f;
     f.rgba.resize(static_cast<size_t>(r->width) * r->height * 4);
-    const SkPixmap src(SkImageInfo::Make(static_cast<int>(w), static_cast<int>(h), kRGBA_8888_SkColorType,
-                                         kUnpremul_SkAlphaType),
-                       rgba.data(), static_cast<size_t>(w) * 4);
-    const SkPixmap dst(SkImageInfo::Make(static_cast<int>(r->width), static_cast<int>(r->height),
-                                         kBGRA_8888_SkColorType, kUnpremul_SkAlphaType),
-                       f.rgba.data(), static_cast<size_t>(r->width) * 4);
-    if (!src.scalePixels(dst, SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone))) return;
+    if (!scaledToBgra(rgba.data(), w, h, f.rgba.data(), r->width, r->height)) return;
     f.vblankMs = vblankMs;
     f.frame = e.frameNumber();
     r->frames.push_back(std::move(f));

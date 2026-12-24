@@ -31,9 +31,9 @@
 // was published, whichever thread published it.
 
 #include "engine/published_frame.h"
+#include "render/surface.h"
 #include "layout/scroll_layer.h"
 #include "render/command_buffer.h"
-#include "render/skia_backend.h"
 
 #include <bromath/color.h>
 
@@ -44,6 +44,8 @@
 #include <mutex>
 #include <unordered_map>
 #include <vector>
+
+namespace bro::render { class SurfaceRenderer; }
 
 namespace bro::engine {
 
@@ -110,14 +112,14 @@ public:
     // Raster thread: each part whose recording changed, or all of a layer's
     // when its phase or scale did, its window into its surface, and its
     // thumbs; every layer's Shown published.
-    void replay(render::SkiaRenderer* renderer);
+    void replay(render::SurfaceRenderer* renderer);
 
     // What the compositor draws for a scroller: a picture per part (null for
     // a part that paints nothing), the window they hold (content space) and
     // the phase they were rastered at, the scroll to place them by, and its
     // thumbs.
     struct Picture {
-        render::SkiaImageRef gpu;
+        gfx::TextureRef gpu;
     };
     struct ThumbShown {
         Picture picture;

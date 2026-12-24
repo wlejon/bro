@@ -12,7 +12,7 @@
 // Window and monitor snapshots are brocompositor's platform-neutral types; the
 // Wayland server behind them is Linux-only.
 #include <brocompositor/events.h>
-#include <include/core/SkImage.h>
+#include "gfx/paint.h"
 
 #if BRO_HAVE_WAYLAND_SERVER
 #include <brocompositor/linux/server.h>
@@ -239,7 +239,7 @@ private:
     struct ShmSurfaceCache {
         uint64_t imageId = 0;
         uint64_t sequence = 0;
-        sk_sp<SkImage> image;
+        gfx::ImageRef image;
     };
 
     void appendSurfaceNode(const brocompositor::wl::SurfaceNode& node, float baseX, float baseY,

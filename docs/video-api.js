@@ -152,7 +152,7 @@ for (let i = 0; i < 60; i++) {
 // enc.addCanvasFrame(canvasElement)
 // -----------------------------------------------------------------------------
 //
-// Snapshot the canvas's underlying Skia surface (preserves alpha, no
+// Snapshot the canvas's surface (preserves alpha, no
 // framebuffer flatten) and encode it. Same pixel-source path as the
 // headless screenshotCanvas helper.
 //

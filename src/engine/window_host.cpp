@@ -21,6 +21,7 @@
 // down without racing the raster thread.
 
 #include "engine/window_host.h"
+#include "gfx/gpu.h"
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
 #include "engine/config_loader.h"
@@ -42,10 +43,6 @@
 
 #include <exception>
 
-#include <include/core/SkCanvas.h>
-#include <include/core/SkColor.h>
-#include <include/core/SkPixmap.h>
-#include <include/core/SkSurface.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -138,11 +135,11 @@ void WindowHosts::close(uint64_t id) {
 }
 
 // Document first (frees DOM state the raster thread replays), then the
-// surfaces into the owning context's free list. The window goes with the host.
+// surfaces. The window goes with the host.
 void WindowHosts::release(WindowHost& h) {
     teardownDoc(h);
-    engine_.impl().queueLayerSurfaceFree(std::move(h.surface));
-    engine_.impl().queueLayerSurfaceFree(std::move(h.spare));
+    h.surface.reset();
+    h.spare.reset();
     h.surfW = h.surfH = 0;
     h.published.clear();
 }
@@ -314,10 +311,11 @@ void WindowHosts::present() {
         // The published frame is sampled in place over the clear color — in
         // device px at the host's render scale, like the drawable: 1:1.
         render::PresentFrame frame;
-        if (render::SkiaImageRef image = h->published.gpu()) {
+        if (gfx::TextureRef image = h->published.gpu()) {
             render::PresentImage& layer = frame.images.emplace_back(render::PresentImage::at1to1(
-                image->image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, image->width, image->height));
-            layer.view = image->view;
+                image->image(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, uint32_t(image->width()),
+                uint32_t(image->height())));
+            layer.view = image->view();
         }
         std::copy(std::begin(h->clearColor), std::end(h->clearColor), std::begin(frame.clearColor));
         h->presenter->present(frame);

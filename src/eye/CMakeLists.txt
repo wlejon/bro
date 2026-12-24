@@ -76,7 +76,7 @@ if(BRO_BUILD_TESTS)
     # Compiles the eye_structure sources directly, like bro_eye_test above.
     target_link_libraries(bro_eye_structure_test PRIVATE
         bro_scene bro_engine bro_dom bro_engine
-        bro_render bro_platform bro_util bromesh bromath brass skia Vulkan::Vulkan)
+        bro_render bro_platform bro_util bromesh bromath brass Vulkan::Vulkan)
     target_compile_features(bro_eye_structure_test PRIVATE cxx_std_20)
     if(MSVC)
         target_compile_options(bro_eye_structure_test PRIVATE /MP /permissive- /utf-8)

@@ -20,7 +20,7 @@
 //
 // Images (bropty::Frame::images) are placed in cells, so they land on the
 // same grid as the text at any cell size or device scale; their pixels are
-// drawn by reference (render::SharedPixels), uploaded once per buffer.
+// drawn by reference (gfx::Image), uploaded once per buffer.
 //
 // Rows are prepared once per content: each frame row carries a serial that
 // changes whenever its content does (bropty's copy-on-write snapshot), and

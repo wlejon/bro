@@ -17,7 +17,6 @@
 #include "engine/scene_audio_sync.h"
 #include "engine/splash_status.h"
 #include "platform/desktop_hotkeys.h"
-#include "render/skia_gpu.h"
 #include "render/vulkan_presenter.h"
 #ifdef __linux__
 #include "platform/drm_input.h"
@@ -133,7 +132,7 @@ void Engine::Impl::drmFrame() {
     if (framePresenter_->consumeIfReady()) traceRasterConsumed();
     if (canvasScenes_.hasParked() && framePresenter_->isRasterIdle()) {
         canvasScenes_.releaseParked();
-        if (skiaGpu_) skiaGpu_->collect();
+        if (gpu_) gpu_->collect();
     }
 
     t = util::currentTimeMs();

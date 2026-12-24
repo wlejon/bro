@@ -156,7 +156,7 @@ void DrawTraversal::paintReplacedContent(dom::Element* elem,
                     if (pic->isSvg) {
                         paintSvgImage(renderer_, *pic, dx, dy, dw, dh);
                     } else {
-                        renderer_->drawSharedPixels(render::sharedPixelsOf(pic), 0, 0, imgW, imgH,
+                        renderer_->drawPicture(render::pictureOf(pic), 0, 0, imgW, imgH,
                                                     dx, dy, dw, dh, styleImageSampling(style));
                     }
                     if (needClip) renderer_->restore();

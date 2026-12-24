@@ -1,8 +1,6 @@
 #include "render/font_family.h"
-#include "render/system_font_mgr.h"
+#include "render/system_fonts.h"
 
-#include <include/core/SkFont.h>
-#include <include/core/SkFontTypes.h>
 
 #include <cctype>
 #include <chrono>
@@ -41,10 +39,6 @@ const char* resolveGenericFamily(const std::string& name) {
     return nullptr;
 }
 
-} // namespace
-
-namespace {
-
 bool equalsIgnoreAsciiCase(std::string_view a, std::string_view b) {
     if (a.size() != b.size()) return false;
     for (size_t i = 0; i < a.size(); ++i) {
@@ -75,20 +69,18 @@ int weightRank(int desired, int face) {
 
 } // namespace
 
-CustomFontMatch matchCustomFontFace(const std::vector<CustomFontFace>& faces,
-                                    std::string_view family,
-                                    int weight, bool italic) {
+CustomFontMatch matchCustomFontFace(const FontFaceList& faces, std::string_view family, int weight, bool italic) {
     CustomFontMatch best;
     bool bestStyleMatches = false;
     int bestRank = 0;
     for (const auto& f : faces) {
-        if (!f.typeface || !equalsIgnoreAsciiCase(f.family, family)) continue;
+        if (!f.face || !equalsIgnoreAsciiCase(f.family, family)) continue;
         const bool styleMatches = f.italic == italic;
         const int rank = weightRank(weight, f.weight);
         // Style narrows first: a face of the wanted style beats any weight
         // of the other style.
         if (!best.face || (styleMatches && !bestStyleMatches) ||
-            (styleMatches == bestStyleMatches && rank < bestRank)) {
+            (styleMatches == bestStyleMatches && rank <= bestRank)) {
             best.face = &f;
             bestStyleMatches = styleMatches;
             bestRank = rank;
@@ -99,18 +91,6 @@ CustomFontMatch matchCustomFontFace(const std::vector<CustomFontFace>& faces,
         best.syntheticItalic = italic && !best.face->italic;
     }
     return best;
-}
-
-void applyFontSynthesis(SkFont& font, const CustomFontMatch& match) {
-    if (match.syntheticBold) font.setEmbolden(true);
-    // Skia's (and Blink's) synthetic oblique: a 1/4 horizontal skew.
-    if (match.syntheticItalic) font.setSkewX(-0.25f);
-}
-
-void applyGeometricOutlines(SkFont& font) {
-    font.setHinting(SkFontHinting::kNone);
-    font.setLinearMetrics(true);
-    font.setBaselineSnap(false);
 }
 
 // The name a browser tries when a family is not installed (Blink's
@@ -129,64 +109,69 @@ static const char* alternateFamilyName(const std::string& name) {
     return nullptr;
 }
 
-sk_sp<SkTypeface> resolveFontFamilyList(std::string_view cssFamily,
-                                         SkFontStyle style,
-                                         SkFontMgr* mgr) {
-    static const std::vector<CustomFontFace> kNone;
-    return resolveFontFamilyList(cssFamily, style, mgr, kNone, nullptr);
+static gfx::FaceRef installed(const std::string& name, gfx::FontStyle style) {
+    const auto t0 = std::chrono::steady_clock::now();
+    gfx::FaceRef face = gfx::matchFamily(name, style);
+    noteFontLookup("matchFamily", name.c_str(), -1,
+                   std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    return face;
 }
 
-sk_sp<SkTypeface> resolveFontFamilyList(std::string_view cssFamily,
-                                         SkFontStyle style,
-                                         SkFontMgr* mgr,
-                                         const std::vector<CustomFontFace>& faces,
-                                         CustomFontMatch* match) {
-    if (match) *match = {};
-    if (!mgr) return nullptr;
-
-    // CSS font-family is comma-separated — try each name in order.
+static gfx::FaceRef installedFace(std::string_view cssFamily, gfx::FontStyle style, const FontFaceList* faces,
+                                  CustomFontMatch& match) {
     std::istringstream stream{std::string(cssFamily)};
     std::string name;
     while (std::getline(stream, name, ',')) {
         while (!name.empty() && (name.front() == ' ' || name.front() == '\'' || name.front() == '"')) name.erase(name.begin());
         while (!name.empty() && (name.back() == ' ' || name.back() == '\'' || name.back() == '"')) name.pop_back();
         if (name.empty()) continue;
-        if (!faces.empty()) {
-            CustomFontMatch m = matchCustomFontFace(
-                faces, name, style.weight(), style.slant() != SkFontStyle::kUpright_Slant);
-            if (m.face) {
-                if (match) *match = m;
-                return m.face->typeface;
-            }
+        if (faces) {
+            match = matchCustomFontFace(*faces, name, style.weight, style.italic);
+            if (match.face) return match.face->face;
         }
         if (const char* resolved = resolveGenericFamily(name)) {
-            if (auto tf = sk_sp<SkTypeface>(mgr->matchFamilyStyle(resolved, style))) return tf;
+            if (auto face = installed(resolved, style)) return face;
         }
-        const auto t0 = std::chrono::steady_clock::now();
-        auto tf = sk_sp<SkTypeface>(mgr->matchFamilyStyle(name.c_str(), style));
-        noteFontLookup("matchFamilyStyle", name.c_str(), -1,
-                       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
-        if (tf) return tf;
+        if (auto face = installed(name, style)) return face;
 #if !defined(_WIN32) && !defined(__APPLE__)
         if (name == "monospace") {
-            if (auto tfMono = sk_sp<SkTypeface>(mgr->matchFamilyStyle("Liberation Mono", style))) return tfMono;
+            if (auto face = installed("Liberation Mono", style)) return face;
         }
 #endif
         if (const char* alternate = alternateFamilyName(name))
-            if (auto tfAlt = sk_sp<SkTypeface>(mgr->matchFamilyStyle(alternate, style))) return tfAlt;
+            if (auto face = installed(alternate, style)) return face;
     }
 #if !defined(_WIN32) && !defined(__APPLE__)
     // Blink/Chromium falls back to the UA default serif face (Liberation Serif
     // on Linux) when no family in the CSS list is installed, rather than
-    // FontConfig's generic sans default.
-    if (const char* serifFallback = resolveGenericFamily("serif")) {
-        if (auto tfSerif = sk_sp<SkTypeface>(mgr->matchFamilyStyle(serifFallback, style))) return tfSerif;
+    // fontconfig's generic sans default.
+    if (const char* serif = resolveGenericFamily("serif")) {
+        if (auto face = installed(serif, style)) return face;
     }
 #endif
-    if (auto tf = mgr->matchFamilyStyle(nullptr, style)) return tf;
-    // DirectWrite has no null-family default; the legacy lookup picks the
-    // system UI font there.
-    return mgr->legacyMakeTypeface(nullptr, style);
+    return gfx::matchDefault(style);
+}
+
+gfx::Font resolveFont(std::string_view cssFamily, float size, gfx::FontStyle style, const FontFaceList* faces,
+                      bool geometric) {
+    CustomFontMatch match;
+    gfx::Font font;
+    font.face = installedFace(cssFamily, style, faces, match);
+    font.size = size;
+    font.bold = match.syntheticBold;
+    // The slant browsers synthesize: a quarter of the height.
+    if (match.syntheticItalic) font.skewX = -0.25f;
+#if !defined(_WIN32) && !defined(__APPLE__)
+    // What is installed follows fontconfig's slight hinting; a page's own faces
+    // are hinted in full, as Chromium has them.
+    font.hint = match.face ? gfx::Hint::Full : gfx::Hint::Slight;
+#else
+    font.hint = gfx::Hint::Full;
+#endif
+    // Outlines and advances as the face has them, so that drawn glyphs, their
+    // widths and their paths all agree.
+    if (geometric) font.hint = gfx::Hint::None;
+    return font;
 }
 
 } // namespace bro::render

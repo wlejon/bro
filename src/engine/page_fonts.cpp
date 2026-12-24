@@ -1,22 +1,28 @@
 // The page's fonts: its sheets' @font-face faces and the ones a script made
-// (document.fonts.add), registered on every renderer. A renderer's faces are only
-// ever added to, and of two with the same family, weight and style it draws the first.
+// (document.fonts.add), handed as one set to every renderer. Of two with the same
+// family, weight and style the first is drawn.
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
 #include "engine/app_loader.h"
 
 #include "dom/document.h"
-#include "render/system_font_mgr.h"
+#include "gfx/font.h"
+#include "render/font_family.h"
+#include "render/font_generation.h"
 #include "render/renderer.h"
 #include "util/log.h"
 #include "util/subresource_access.h"
 
-#include "include/core/SkData.h"
 
 #include <algorithm>
 #include <cstring>
 #ifdef _WIN32
 #include <fstream>
+#else
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace bro::engine {
@@ -33,6 +39,14 @@ std::string keyOf(const htmlayout::css::FontFaceRule& ff) {
     std::string key = ff.family + '\n' + std::to_string(ff.weight) + (ff.italic ? "i\n" : "\n") + ff.baseUrl;
     for (const std::string& src : sourcesOf(ff)) key += '\n' + src;
     return key;
+}
+
+// The face in a font file's bytes, which are copied; null when they are none.
+gfx::FaceRef faceOf(const uint8_t* data, size_t size) {
+    if (!data || !size) return nullptr;
+    auto owned = std::make_shared<std::vector<uint8_t>>(data, data + size);
+    const void* at = owned->data();
+    return gfx::loadFace(std::move(owned), at, size);
 }
 
 } // namespace
@@ -90,16 +104,15 @@ void Engine::Impl::setLoadedFonts(std::vector<LoadedFont> next) {
     if (std::equal(next.begin(), next.end(), loadedFonts_.begin(), loadedFonts_.end(),
                    [](const LoadedFont& a, const LoadedFont& b) { return a.id == b.id; }))
         return;
-    if (renderer_)
-        for (const LoadedFont& lf : next) {
-            const bool known = std::any_of(loadedFonts_.begin(), loadedFonts_.end(), [&](const LoadedFont& had) { return had.id == lf.id; });
-            if (!known) renderer_->registerCustomFont(lf.family, {lf.keep, lf.data, lf.size}, lf.weight, lf.italic);
-        }
+    auto faces = std::make_shared<render::FontFaceList>();
+    for (const LoadedFont& lf : next) faces->push_back({lf.family, lf.weight, lf.italic, lf.face});
+    loadedFonts_ = std::move(next);
     {
         std::lock_guard<std::mutex> flk(loadedFontsMu_);
-        loadedFonts_ = std::move(next);
+        fontFaces_ = std::move(faces);
         loadedFontsEpoch_.fetch_add(1, std::memory_order_release);
     }
+    if (renderer_) renderer_->setFontFaces(fontFaces_);
     // Text everywhere may be another size now.
     if (document_) document_->markDirty();
 }
@@ -109,22 +122,16 @@ const std::vector<LoadedFont>& Engine::loadedFonts() const {
 }
 
 bool Engine::readableFont(const uint8_t* data, size_t size) {
-    if (!data || !size) return false;
-    auto owned = std::make_shared<std::vector<uint8_t>>(data, data + size);
-    const void* at = owned->data();
-    return render::makeTypefaceFromBytes(std::move(owned), at, size) != nullptr;
+    return faceOf(data, size) != nullptr;
 }
 
 uint64_t Engine::addFontFace(const std::string& family, int weight, bool italic, const uint8_t* data, size_t size) {
-    if (!readableFont(data, size)) return 0;
-    auto owned = std::make_shared<std::vector<uint8_t>>(data, data + size);
     LoadedFont font;
+    font.face = faceOf(data, size);
+    if (!font.face) return 0;
     font.family = family;
     font.weight = weight;
     font.italic = italic;
-    font.data = owned->data();
-    font.size = size;
-    font.keep = std::move(owned);
     font.id = impl_->nextFontId_++;
     const uint64_t id = font.id;
     std::vector<LoadedFont> next = impl_->loadedFonts_;
@@ -142,33 +149,42 @@ bool Engine::Impl::readFontFace(const htmlayout::css::FontFaceRule& ff, const st
         return false;
     }
 
-    // One copy of the bytes, shared by the UI, layout and raster
-    // renderers. Mapped read-only where a mapping does not lock the file
-    // (it would block saving the font during hot reload on Windows), so
-    // its pages are page cache, shared with every process using the font.
+    // Mapped read-only where a mapping does not lock the file (it would block
+    // saving the font during hot reload on Windows), so its pages are page
+    // cache, shared with every process using the font.
+    std::shared_ptr<const void> keep;
+    const void* data = nullptr;
+    size_t size = 0;
 #ifdef _WIN32
-    sk_sp<SkData> bytes;
-    {
-        std::ifstream file(path, std::ios::binary | std::ios::ate);
-        if (file.is_open()) {
-            const auto size = static_cast<size_t>(file.tellg());
-            file.seekg(0, std::ios::beg);
-            auto owned = SkData::MakeUninitialized(size);
-            if (file.read(static_cast<char*>(owned->writable_data()), static_cast<std::streamsize>(size)))
-                bytes = std::move(owned);
+    if (std::ifstream file(path, std::ios::binary | std::ios::ate); file.is_open()) {
+        auto owned = std::make_shared<std::vector<char>>(static_cast<size_t>(file.tellg()));
+        file.seekg(0, std::ios::beg);
+        if (file.read(owned->data(), static_cast<std::streamsize>(owned->size()))) {
+            data = owned->data();
+            size = owned->size();
+            keep = std::move(owned);
         }
     }
 #else
-    sk_sp<SkData> bytes = SkData::MakeFromFileName(path.c_str());
+    if (const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC); fd >= 0) {
+        struct stat st {};
+        if (::fstat(fd, &st) == 0 && st.st_size > 0) {
+            void* const at = ::mmap(nullptr, static_cast<size_t>(st.st_size), PROT_READ, MAP_PRIVATE, fd, 0);
+            if (at != MAP_FAILED) {
+                data = at;
+                size = static_cast<size_t>(st.st_size);
+                keep = std::shared_ptr<const void>(at, [size](const void* p) { ::munmap(const_cast<void*>(p), size); });
+            }
+        }
+        ::close(fd);
+    }
 #endif
-    if (!bytes || bytes->size() == 0) {
+    if (!size) {
         LOG_WARN("Failed to load @font-face '%s' from '%s'", ff.family.c_str(), path.c_str());
         return false;
     }
-    const void* data = bytes->data();
-    const size_t size = bytes->size();
-    std::shared_ptr<const void> keep(data, [bytes](const void*) mutable { bytes.reset(); });
-    if (!render::makeTypefaceFromBytes(keep, data, size)) {
+    out.face = gfx::loadFace(std::move(keep), data, size);
+    if (!out.face) {
         LOG_WARN("@font-face '%s': '%s' is not a font the renderer reads", ff.family.c_str(), path.c_str());
         return false;
     }
@@ -176,9 +192,6 @@ bool Engine::Impl::readFontFace(const htmlayout::css::FontFaceRule& ff, const st
     out.family = ff.family;
     out.weight = ff.weight;
     out.italic = ff.italic;
-    out.keep = std::move(keep);
-    out.data = data;
-    out.size = size;
     return true;
 }
 

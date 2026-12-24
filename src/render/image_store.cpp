@@ -1,5 +1,6 @@
 #include "render/image_store.h"
-#include "render/skia_gpu.h"
+
+#include "gfx/gpu.h"
 
 #include "render/svg_image.h"
 #include "util/log.h"
@@ -10,9 +11,6 @@
 #include "broimage/codec.h"
 #include "broimage/decode.h"
 
-#include <include/codec/SkCodec.h>
-#include <include/core/SkData.h>
-#include <include/core/SkImageInfo.h>
 
 #include <algorithm>
 #include <chrono>
@@ -26,18 +24,7 @@
 
 namespace bro::render {
 
-uint64_t newPixelsId() {
-    // Shares no range with anything else that mints SharedPixels ids: those
-    // count up from 1, these from the top bit.
-    static std::atomic<uint64_t> counter{1};
-    return (uint64_t(1) << 62) | counter.fetch_add(1, std::memory_order_relaxed);
-}
-
 namespace {
-
-uint64_t nextPixelsId() {
-    return newPixelsId();
-}
 
 void orientInPlace(DecodedImage& out, int orientation) {
     if (orientation <= 1 || orientation > 8 || out.rgba.empty()) return;
@@ -57,49 +44,18 @@ int exifOrientationOf(const uint8_t* bytes, size_t len) {
     return (o >= 1 && o <= 8) ? o : 1;
 }
 
-// Skia's codecs, straight into RGBA8 unpremultiplied. Whether this pinned
-// Skia carries a given codec differs by platform; broimage is the fallback.
-bool decodeWithSkCodec(const uint8_t* bytes, size_t len, DecodedImage& out) {
-    sk_sp<SkData> data = SkData::MakeWithoutCopy(bytes, len);
-    std::unique_ptr<SkCodec> codec = SkCodec::MakeFromData(data);
-    if (!codec) return false;
-    const SkImageInfo src = codec->getInfo();
-    constexpr int kMaxDecodeDim = 16384;
-    constexpr size_t kMaxDecodePixels = size_t{16384} * 16384;
-    if (src.width() <= 0 || src.height() <= 0 ||
-        src.width() > kMaxDecodeDim || src.height() > kMaxDecodeDim ||
-        static_cast<size_t>(src.width()) * static_cast<size_t>(src.height()) > kMaxDecodePixels) {
-        return false;
-    }
-    const SkImageInfo info = SkImageInfo::Make(src.width(), src.height(), kRGBA_8888_SkColorType,
-                                               kUnpremul_SkAlphaType);
-    std::vector<uint8_t> px(static_cast<size_t>(src.width()) * src.height() * 4);
-    const SkCodec::Result r = codec->getPixels(info, px.data(), static_cast<size_t>(src.width()) * 4);
-    if (r != SkCodec::kSuccess && r != SkCodec::kIncompleteInput) return false;
-    out.width = src.width();
-    out.height = src.height();
-    out.rgba = std::move(px);
-    return true;
-}
-
 }  // namespace
 
-SharedPixels sharedPixelsOf(const std::shared_ptr<const DecodedImage>& img) {
-    SharedPixels px;
-    if (!img || img->rgba.empty() || img->width <= 0 || img->height <= 0) return px;
-    px.id = img->id;
-    px.width = img->width;
-    px.height = img->height;
-    px.rgba = img->rgba.data();
-    px.owner = img;
-    return px;
+gfx::ImageRef pictureOf(const std::shared_ptr<const DecodedImage>& img) {
+    if (!img || img->rgba.empty()) return nullptr;
+    return gfx::Image::wrap(img->rgba.data(), img->width, img->height, false, img, img->id);
 }
 
 bool decodeImageData(const uint8_t* bytes, size_t len, bool orient, DecodedImage& out,
                      std::string& err, bool animate) {
     registerImageCodecs();
     out = DecodedImage{};
-    out.id = nextPixelsId();
+    out.id = gfx::Image::newId();
     if (!bytes || len == 0) {
         err = "empty image data";
         return false;
@@ -142,14 +98,12 @@ bool decodeImageData(const uint8_t* bytes, size_t len, bool orient, DecodedImage
             out.animation = AnimatedImage::make(std::move(dec));
             if (out.animation) return true;  // no EXIF turn: animations play as stored
             out = DecodedImage{};
-            out.id = nextPixelsId();
+            out.id = gfx::Image::newId();
         }
     }
 
     bool ok = false;
-    // A format registered with broimage (WebP) through its codec, first, on
-    // every platform: a Skia built with libwebp would otherwise take the
-    // bytes on one OS and not another.
+    // A format registered with broimage through its codec, first.
     if (const broimage::Codec* codec = broimage::find_registered_codec(bytes, len)) {
         broimage::Image decoded;
         if (codec->decode(bytes, len, decoded, nullptr) && !decoded.pixels.empty()) {
@@ -159,7 +113,6 @@ bool decodeImageData(const uint8_t* bytes, size_t len, bool orient, DecodedImage
             ok = true;
         }
     }
-    if (!ok) ok = decodeWithSkCodec(bytes, len, out);
     if (!ok) {
         broimage::Image decoded;
         std::string decErr;
@@ -199,7 +152,6 @@ bool probeImageData(const uint8_t* bytes, size_t len, bool orient, int& width, i
         return true;
     }
     int w = 0, h = 0, c = 0;
-    // WebP through its registered codec, like every other format here.
     if (!broimage::probe_dimensions_memory(bytes, len, &w, &h, &c)) return false;
     orientation = exifOrientationOf(bytes, len);
     if (orient && orientation >= 5) std::swap(w, h);
@@ -357,15 +309,15 @@ void ImageStore::run(const std::shared_ptr<ImageRequest>& req, ImageWork work) {
         err = e.what();
         ok = false;
     }
-    if (ok && img->id == 0) img->id = nextPixelsId();
+    if (ok && img->id == 0) img->id = gfx::Image::newId();
     // A big picture an element will show starts its texture upload now, off
     // the page thread, so the frame that first paints it finds the texture
-    // (gpu_image_upload.h). Queued before the request settles, so a painter
+    // (Gpu::preload). Queued before the request settles, so a painter
     // that sees it Ready finds the upload too. Not for createImageBitmap's
     // keyless requests: the bitmap made of them starts its own.
     if (ok && !req->key_.empty() && !img->isSvg &&
-        int64_t(img->width) * img->height >= kEagerUploadMinPixels)
-        SkiaGpu::preloadOnTarget(sharedPixelsOf(img));
+        int64_t(img->width) * img->height >= gfx::kWorthPreloading)
+        gfx::Gpu::preload(pictureOf(img));
     {
         std::lock_guard<std::mutex> lk(req->mu_);
         if (ok) {

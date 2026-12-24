@@ -417,7 +417,7 @@ static void parseCornerRadius(const std::string& val, float boxW, float boxH,
 render::Radii getRadii(const htmlayout::css::ComputedStyle& style,
                               float boxW, float boxH) {
     render::Radii r;
-    // Order: TL, TR, BR, BL — matches SkRRect::Corner enum
+    // Order: TL, TR, BR, BL — as gfx::RRect has them
     const char* props[4] = {
         "border-top-left-radius",
         "border-top-right-radius",

@@ -1,4 +1,6 @@
 #include "engine/engine_impl.h"
+#include "render/surface_renderer.h"
+#include "gfx/canvas.h"
 // Shared sub-document core — see sub_document.h for why this is a set of free
 // functions over a SubDocRef view rather than a common base struct.
 
@@ -17,13 +19,12 @@
 #include "layout/box.h"
 #include "layout/element_ref_adapter.h"
 #include "layout/draw_traversal.h"
-#include "layout/skia_text_metrics.h"
+#include "layout/shaped_text_metrics.h"
 #include "render/renderer.h"
 #include "render/command_buffer.h"
 #include "engine/device_scale.h"
 #include "render/command_replayer.h"
 #include "render/recording_renderer.h"
-#include "render/skia_backend.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/node.h"
@@ -32,10 +33,6 @@
 #include "dom/event_dispatch.h"
 #include "canvas/canvas_scene.h"
 
-#include <include/core/SkCanvas.h>
-#include <include/core/SkImage.h>
-#include <include/core/SkSamplingOptions.h>
-#include <include/core/SkSurface.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -43,22 +40,6 @@
 namespace fs = std::filesystem;
 
 namespace bro::engine {
-
-// Main thread, raster-idle only. An iframe's or window host's surface belongs
-// to the raster thread's GPU context; it is released there.
-void Engine::Impl::queueLayerSurfaceFree(render::LayerSurface&& surf) {
-    if (!surf.surface) return;
-    raster_.layerSurfaceFrees.push_back(std::move(surf));
-}
-
-// Raster thread.
-void Engine::Impl::drainLayerSurfaceFrees(render::SkiaRenderer* renderer) {
-    if (raster_.layerSurfaceFrees.empty()) return;
-    if (renderer) {
-        for (auto& s : raster_.layerSurfaceFrees) renderer->releaseLayerSurface(s);
-    }
-    raster_.layerSurfaceFrees.clear();
-}
 
 dom::WebAnimationManager& Engine::webAnimationManagerFor(const dom::Document* doc) {
     if (doc && doc != impl_->document_.get()) {
@@ -217,7 +198,7 @@ void runSubDocScripts(SubDocRef d, const SubDocSource& src, Engine* engine, bool
 
 void finishSubDocLoad(SubDocRef d, const SubDocSource& src,
                       render::Renderer* renderer, const std::function<broaudio::Engine*()>& audio,
-                      layout::SkiaTextMetrics& metrics) {
+                      layout::ShapedTextMetrics& metrics) {
     bro::engine::ensureReplacedElements(d.document->documentElement(), renderer, audio);
     d.document->resolveStyles();
     d.document->performLayout(static_cast<float>(d.boxW),
@@ -265,7 +246,7 @@ bool tickSubDoc(SubDocRef d, double /*nowMs*/) {
 }
 
 void recordSubDoc(SubDocRef d, render::RecordingRenderer* rec,
-                  layout::DrawTraversal* traversal, layout::SkiaTextMetrics& metrics) {
+                  layout::DrawTraversal* traversal, layout::ShapedTextMetrics& metrics) {
     // Nothing in it changed since it was last recorded (its document is
     // clean, no canvas in it drew, the same box and hover): the recording
     // stands, and replaySubDoc keeps the frame it published. Every record
@@ -314,28 +295,29 @@ void recordSubDoc(SubDocRef d, render::RecordingRenderer* rec,
     d.recorded.hovered = d.hoveredElement.get();
 }
 
-static void replayBufferWithInlineCanvas(render::SkiaRenderer* renderer,
+void drawCanvasInline(render::SurfaceRenderer& renderer, canvas::CanvasScene& scene, float x, float y, float w, float h) {
+    const gfx::ImageRef img = scene.displayImage();
+    gfx::Canvas* const c = renderer.canvas();
+    if (!img || !c) return;
+    c->drawImage(img, gfx::Rect::xywh(0, 0, float(img->width()), float(img->height())), gfx::Rect::xywh(x, y, w, h),
+                 {gfx::Sampling::Filter::Linear, false});
+}
+
+static void replayBufferWithInlineCanvas(render::SurfaceRenderer* renderer,
                                          const render::CommandBuffer& buffer) {
     render::CommandReplayer replayer(renderer);
     replayer.setBlitCanvasInlineHandler(
         [&](void* scenePtr, float x, float y, float w, float h) {
             auto* scene = static_cast<canvas::CanvasScene*>(scenePtr);
             if (!scene || w <= 0 || h <= 0) return;
-            // The canvas's own surface is drawn and snapshotted directly.
-            render::SkiaGpu::Lock lock = renderer->skiaGpu() ? renderer->skiaGpu()->lock() : render::SkiaGpu::Lock{};
             scene->flushStaged();
-            auto img = scene->displayImage();
-            if (!img) return;
-            auto* c = renderer->getCanvas();
-            if (!c) return;
-            c->drawImageRect(img, SkRect::MakeXYWH(x, y, w, h),
-                             SkSamplingOptions(SkFilterMode::kLinear));
+            drawCanvasInline(*renderer, *scene, x, y, w, h);
             scene->clearDirty();
         });
     replayer.replay(buffer);
 }
 
-void replaySubDoc(SubDocRef d, render::SkiaRenderer* renderer) {
+void replaySubDoc(SubDocRef d, render::SurfaceRenderer* renderer) {
     if (d.cmdBuffer.commandCount() == 0) { d.published.clear(); return; }
     // The surface is in device px at the renderer's current scale; the box
     // (and the compositor quad sampling it) stay in CSS px.
@@ -351,46 +333,38 @@ void replaySubDoc(SubDocRef d, render::SkiaRenderer* renderer) {
     d.recorded.needsReplay = false;
     renderer->fitLayerSurface(d.surface, bw, bh);
     if (!d.surface) { d.published.clear(); return; }
-    auto prev = renderer->switchSurface(d.surface.surface);
+    auto prev = renderer->switchSurface(d.surface);
     replayBufferWithInlineCanvas(renderer, d.cmdBuffer);
     renderer->switchSurface(prev);
     // The compositor reads what is published, never the surface being drawn:
     // the GPU image once the frame's work is submitted.
-    renderer->afterSubmit([&published = d.published, image = d.surface.image]() mutable {
+    renderer->afterSubmit([&published = d.published, image = d.surface.texture]() mutable {
         published.publish(std::move(image));
     });
     std::swap(d.surface, d.spare);
 }
 
-std::vector<uint8_t> captureSubDoc(SubDocRef d, render::SkiaRenderer* skia,
+std::vector<uint8_t> captureSubDoc(SubDocRef d, render::SurfaceRenderer* surfaces,
                                    int& outW, int& outH) {
     outW = 0;
     outH = 0;
     if (d.cmdBuffer.commandCount() == 0) return {};
     int w = std::max(1, d.boxW), h = std::max(1, d.boxH);
 
-    render::LayerSurface surf = skia->createLayerSurface(w, h);
-    if (!surf.surface) return {};
+    render::LayerSurface surf = surfaces->createLayerSurface(w, h);
+    if (!surf) return {};
     // capture() hands back CSS-px pixels whatever the display scale.
-    const float prevScale = skia->deviceScale();
-    skia->setDeviceScale(1.0f);
-    auto prev = skia->switchSurface(surf.surface);
-    if (auto* c = skia->getCanvas()) c->clear(SK_ColorTRANSPARENT);
+    const float prevScale = surfaces->deviceScale();
+    surfaces->setDeviceScale(1.0f);
+    auto prev = surfaces->switchSurface(surf);
 
-    replayBufferWithInlineCanvas(skia, d.cmdBuffer);
+    replayBufferWithInlineCanvas(surfaces, d.cmdBuffer);
     // Switching away applies (on the GPU, also finishes) what was drawn.
-    skia->switchSurface(prev);
-    skia->setDeviceScale(prevScale);
+    surfaces->switchSurface(prev);
+    surfaces->setDeviceScale(prevScale);
 
     std::vector<uint8_t> pixels(static_cast<size_t>(w) * h * 4);
-    SkImageInfo info = SkImageInfo::Make(w, h, kRGBA_8888_SkColorType, kPremul_SkAlphaType);
-    {
-        render::SkiaGpu::Lock lock = skia->skiaGpu() ? skia->skiaGpu()->lock() : render::SkiaGpu::Lock{};
-        if (!surf.surface->readPixels(info, pixels.data(), w * 4, 0, 0)) pixels.clear();
-    }
-    skia->releaseLayerSurface(surf);
-
-    if (pixels.empty()) return {};
+    if (!render::readSurface(surfaces->gpu(), surf, pixels.data())) return {};
     outW = w;
     outH = h;
     return pixels;

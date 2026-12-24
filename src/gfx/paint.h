@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <vector>
@@ -49,32 +50,52 @@ class Texture;   // an image on the GPU (gfx/gpu.h)
 class Image {
 public:
     /// RGBA8, rows packed, its colours multiplied by alpha or not as
-    /// `premultiplied` says; `owner` keeps them.
+    /// `premultiplied` says; `owner` keeps them. `id` is for pixels that are
+    /// wrapped more than once: newId()'s, the same each time.
     static std::shared_ptr<const Image> wrap(const uint8_t* rgba, int width, int height, bool premultiplied,
-                                             std::shared_ptr<const void> owner);
+                                             std::shared_ptr<const void> owner, uint64_t id = 0);
     static std::shared_ptr<const Image> copy(const uint8_t* rgba, int width, int height, size_t stride,
                                              bool premultiplied);
+    /// A video's frame: Y at full size, then U and V at half (rounded up), rows
+    /// packed, of limited range, by BT.709's matrix or BT.601's.
+    static std::shared_ptr<const Image> video(const uint8_t* i420, int width, int height, bool bt709,
+                                              std::shared_ptr<const void> owner);
     static std::shared_ptr<const Image> of(std::shared_ptr<const Texture> texture, int width, int height);
 
     int width() const { return width_; }
     int height() const { return height_; }
     /// Of these pixels alone, in this process.
     uint64_t id() const { return id_; }
-    /// Null for one that is only on the GPU.
-    const uint8_t* pixels() const { return pixels_; }
+    static uint64_t newId();
+    /// Null for one that is only on the GPU. A video's are worked out when
+    /// first asked for, which takes a while.
+    const uint8_t* pixels() const { return i420_ ? converted() : pixels_; }
+    const uint8_t* i420() const { return i420_; }
+    bool bt709() const { return bt709_; }
     bool premultiplied() const { return premultiplied_; }
     const std::shared_ptr<const Texture>& texture() const { return texture_; }
+    const std::shared_ptr<const void>& owner() const { return owner_; }
 
 private:
     Image() = default;
+    const uint8_t* converted() const;
     uint64_t id_ = 0;
     int width_ = 0, height_ = 0;
     bool premultiplied_ = true;
     const uint8_t* pixels_ = nullptr;
+    const uint8_t* i420_ = nullptr;
+    bool bt709_ = false;
+    mutable std::once_flag once_;
+    mutable std::unique_ptr<uint8_t[]> rgba_;
     std::shared_ptr<const void> owner_;
     std::shared_ptr<const Texture> texture_;
 };
 using ImageRef = std::shared_ptr<const Image>;
+
+/// RGBA8 colours multiplied by alpha, and divided by it again: what is divided
+/// and then multiplied comes back as it was.
+void premultiply(const uint8_t* from, uint8_t* to, size_t pixels);
+void unpremultiply(const uint8_t* from, uint8_t* to, size_t pixels);
 
 struct GradientStop {
     float at;

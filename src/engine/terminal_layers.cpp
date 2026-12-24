@@ -1,10 +1,10 @@
 #include "engine/terminal_layers.h"
+#include "render/surface_renderer.h"
 
 #include "engine/device_scale.h"
 #include "layout/el_terminal.h"
 #include "layout/term_layer.h"
 #include "render/command_replayer.h"
-#include "render/skia_backend.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -40,7 +40,7 @@ void TerminalLayers::record(float scale) {
     }
 }
 
-void TerminalLayers::replay(render::SkiaRenderer* renderer) {
+void TerminalLayers::replay(render::SurfaceRenderer* renderer) {
     if (!renderer) return;
     retired_.clear();
     for (auto& [id, e] : entries_) {
@@ -66,14 +66,14 @@ void TerminalLayers::replay(render::SkiaRenderer* renderer) {
             e->published.clear();
             continue;
         }
-        auto prev = renderer->switchSurface(e->surface.surface);
+        auto prev = renderer->switchSurface(e->surface);
         render::CommandReplayer replayer(renderer);
         replayer.replay(layer.commands);
         renderer->switchSurface(prev);
         ++replays_;
         // The compositor reads what is published, never the surface being
         // drawn: the GPU image once the frame is submitted.
-        renderer->afterSubmit([&published = e->published, image = e->surface.image]() mutable {
+        renderer->afterSubmit([&published = e->published, image = e->surface.texture]() mutable {
             published.publish(std::move(image));
         });
         std::swap(e->surface, e->spare);

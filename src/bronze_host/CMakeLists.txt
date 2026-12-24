@@ -425,7 +425,7 @@ target_link_libraries(bro_bronze_host PUBLIC
     brokernel brokernel_api brotable_api bro_tilecache brotensor_api
     bromesh_api brothemes brothemes_api
     brosearch brosearch_api brodisplays brodisplays_api brocompositor brocompositor_api
-    broa11y broa11y_api brocas::brocas bro_webp
+    broa11y broa11y_api brocas::brocas
 )
 
 # host_runtime_bridge.cpp hands the engine its JavaScript half from a static

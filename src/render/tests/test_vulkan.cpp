@@ -1,12 +1,13 @@
 // bro_vulkan_test: the shared GPU frame/submission core (VulkanQueue,
-// VulkanFrames), the presenter's offscreen composite + readback, Skia's
-// Ganesh-Vulkan context on the shared device (SkiaGpu), the render module's
-// brokernel stages, the persisted pipeline cache, and — where a display is
+// VulkanFrames), the presenter's offscreen composite + readback,
+// drawing on the shared device (gfx::Gpu), the render module's brokernel
+// stages, the persisted pipeline cache, and — where a display is
 // available — the swapchain following its window. Run with
 // BRO_VK_VALIDATION=1 to also fail on any validation error.
 
+#include "gfx/canvas.h"
 #include "render/kernel_shader.h"
-#include "render/skia_gpu.h"
+#include "render/surface.h"
 #include "render/vulkan_context.h"
 #include "render/vulkan_debug.h"
 #include "render/vulkan_presenter.h"
@@ -15,14 +16,8 @@
 #include "platform/window.h"
 #include "platform/window_system.h"
 
-#include <include/core/SkCanvas.h>
-#include <include/core/SkColor.h>
-#include <include/core/SkImageInfo.h>
-#include <include/core/SkPaint.h>
-#include <include/core/SkRect.h>
-#include <include/core/SkSurface.h>
-
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -241,6 +236,21 @@ TestImage makeClearedImage(render::VulkanContext& ctx, uint32_t w, uint32_t h, V
     return t;
 }
 
+// RGBA pixels: `all` everywhere, `corner` in the first n x n.
+std::vector<uint8_t> pixelsOf(std::array<uint8_t, 4> all, std::array<uint8_t, 4> corner = {}, int n = 0) {
+    std::vector<uint8_t> out;
+    for (int i = 0; i < 64 * 64; ++i) {
+        const auto& c = i % 64 < n && i / 64 < n ? corner : all;
+        out.insert(out.end(), c.begin(), c.end());
+    }
+    return out;
+}
+render::PresentPixels layerOf(const std::vector<uint8_t>& p) {
+    render::PresentPixels l;
+    l.pixels = p.data(), l.width = l.height = 64, l.stride = 64 * 4;
+    return l;
+}
+
 void testPresenterOffscreen(render::VulkanContext& ctx) {
     std::cout << "[presenter] offscreen composite + readback" << std::endl;
     render::VulkanPresenter presenter(ctx);
@@ -249,14 +259,10 @@ void testPresenterOffscreen(render::VulkanContext& ctx) {
     uint32_t w = 0, h = 0;
     CHECK(!presenter.readbackPixels(out, w, h));  // nothing presented yet
 
-    // CPU pixels only, N32 (BGRA): red with a green top-left quarter.
+    // CPU pixels only, BGRA: red with a green top-left quarter.
     ctx.frames().beginFrame();
-    auto surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(64, 64));
-    surface->getCanvas()->clear(SK_ColorRED);
-    SkPaint green;
-    green.setColor(SK_ColorGREEN);
-    surface->getCanvas()->drawRect(SkRect::MakeXYWH(0, 0, 32, 32), green);
-    CHECK(presenter.presentSurface(surface.get()));
+    const auto quartered = pixelsOf({0, 0, 255, 255}, {0, 255, 0, 255}, 32);
+    CHECK(presenter.presentPixels(quartered.data(), 64, 64, 64 * 4, true));
     CHECK(presenter.readbackPixels(out, w, h));
     CHECK(w == 64 && h == 64);
     if (w == 64 && h == 64) {
@@ -270,12 +276,7 @@ void testPresenterOffscreen(render::VulkanContext& ctx) {
     // half-transparent red premultiplied pixel blends; the rest of the layer
     // is transparent; outside the image is the clear color.
     TestImage blue = makeClearedImage(ctx, 48, 48, {{0.0f, 0.0f, 1.0f, 1.0f}});
-    auto above = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(64, 64));
-    above->getCanvas()->clear(SK_ColorTRANSPARENT);
-    SkPaint halfRed;
-    halfRed.setColor(SkColorSetARGB(128, 255, 0, 0));
-    halfRed.setBlendMode(SkBlendMode::kSrc);
-    above->getCanvas()->drawRect(SkRect::MakeXYWH(0, 0, 8, 8), halfRed);
+    const auto above = pixelsOf({}, {128, 0, 0, 128}, 8);
 
     // Present twice in one frame: the second must not reuse (and overwrite)
     // the first's in-flight layer texture.
@@ -283,7 +284,7 @@ void testPresenterOffscreen(render::VulkanContext& ctx) {
     render::PresentFrame frame;
     frame.images.push_back(
         render::PresentImage::at1to1(blue.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 48, 48));
-    frame.images[0].above = render::VulkanPresenter::surfaceLayer(above.get());
+    frame.images[0].above = layerOf(above);
     frame.clearColor[0] = 0.0f; frame.clearColor[1] = 1.0f; frame.clearColor[2] = 0.0f; frame.clearColor[3] = 1.0f;
     CHECK(presenter.present(frame));
     CHECK(presenter.present(frame));
@@ -301,11 +302,10 @@ void testPresenterOffscreen(render::VulkanContext& ctx) {
     // All three layers: a half-transparent (premultiplied) image blends over
     // the opaque white layer below it, and the layer above over both.
     TestImage halfBlue = makeClearedImage(ctx, 48, 48, {{0.0f, 0.0f, 0.5f, 0.5f}});
-    auto below = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(64, 64));
-    below->getCanvas()->clear(SK_ColorWHITE);
+    const auto below = pixelsOf({255, 255, 255, 255});
     ctx.frames().beginFrame();
     frame.images[0].image = halfBlue.image;
-    frame.below = render::VulkanPresenter::surfaceLayer(below.get());
+    frame.below = layerOf(below);
     CHECK(presenter.present(frame));
     CHECK(presenter.readbackPixels(out, w, h));
     if (w == 64 && h == 64) {
@@ -322,7 +322,7 @@ void testPresenterOffscreen(render::VulkanContext& ctx) {
     // half, then the half-blue one at (40,40), past the frame's edge.
     ctx.frames().beginFrame();
     render::PresentFrame placed;
-    placed.below = render::VulkanPresenter::surfaceLayer(below.get());
+    placed.below = layerOf(below);
     render::PresentImage& squeezed = placed.images.emplace_back(
         render::PresentImage::at1to1(blue.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 48, 48));
     squeezed.dstX = squeezed.dstY = 8.0f;
@@ -445,43 +445,41 @@ void testSwapchain() {
     ctx.queue().waitIdle();
 }
 
-void testSkiaGpu(render::VulkanContext& ctx) {
-    std::cout << "[skia gpu] Ganesh on the shared device, images sampled in place" << std::endl;
-    render::SkiaGpu gpu(ctx);
-    CHECK(gpu.init());
-    if (!gpu.context()) return;
+void testDrawing(render::VulkanContext& ctx) {
+    std::cout << "[drawing] on the shared device, textures sampled in place" << std::endl;
+    const std::unique_ptr<gfx::Gpu> gpu = gfx::Gpu::make(ctx);
+    CHECK(gpu != nullptr);
+    if (!gpu) return;
     render::VulkanQueue& queue = ctx.queue();
 
-    // Skia's own submission goes through VulkanQueue and takes a ticket.
-    const uint64_t before = queue.lastSubmittedTicket();
-    render::LayerSurface surf = gpu.makeSurface(64, 64);
-    CHECK(surf.isGpu() && surf.image->view != VK_NULL_HANDLE);
-    if (!surf.isGpu()) return;
-    CHECK(queue.lastSubmittedTicket() > before);
+    const gfx::TextureRef surf = gpu->target(64, 64);
+    CHECK(surf && surf->view() != VK_NULL_HANDLE);
+    if (!surf) return;
+    const auto solid = [](float r, float g, float b, float a, gfx::Blend blend = gfx::Blend::SrcOver) {
+        gfx::Paint p;
+        p.color = {r, g, b, a};
+        p.blend = blend;
+        return p;
+    };
     {
-        auto lock = gpu.lock();
-        SkCanvas* c = surf.surface->getCanvas();
-        c->clear(SK_ColorRED);
-        SkPaint blue;
-        blue.setColor(SK_ColorBLUE);
-        c->drawRect(SkRect::MakeXYWH(32, 0, 32, 64), blue);
-        SkPaint halfGreen;  // premultiplied (0, 128, 0, 128) once drawn with kSrc
-        halfGreen.setColor(SkColorSetARGB(128, 0, 255, 0));
-        halfGreen.setBlendMode(SkBlendMode::kSrc);
-        c->drawRect(SkRect::MakeXYWH(0, 48, 16, 16), halfGreen);
+        gfx::DisplayList list;
+        gfx::Canvas c(list, 64, 64);
+        c.drawRect({0, 0, 64, 64}, solid(1, 0, 0, 1));
+        c.drawRect({32, 0, 64, 64}, solid(0, 0, 1, 1));
+        c.drawRect({0, 48, 16, 64}, solid(0, 1, 0, 128 / 255.0f, gfx::Blend::Src));
+        // The submission goes through VulkanQueue and takes a ticket.
+        const uint64_t before = queue.lastSubmittedTicket();
+        CHECK(gpu->draw(list, surf) > before);
     }
-    const uint64_t drawn = queue.lastSubmittedTicket();
-    gpu.finish(surf.surface.get());
-    CHECK(queue.lastSubmittedTicket() > drawn);
 
-    // The presenter samples the image where Skia left it: no copy, no readback.
+    // The presenter samples the texture where it is: no copy, no readback.
     render::VulkanPresenter presenter(ctx);
     CHECK(presenter.init());
     ctx.frames().beginFrame();
     render::PresentFrame frame;
-    render::PresentImage& img = frame.images.emplace_back(render::PresentImage::at1to1(
-        surf.image->image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 64, 64));
-    img.view = surf.image->view;
+    render::PresentImage& img = frame.images.emplace_back(
+        render::PresentImage::at1to1(surf->image(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 64, 64));
+    img.view = surf->view();
     frame.clearColor[0] = 1.0f; frame.clearColor[1] = 1.0f; frame.clearColor[2] = 1.0f; frame.clearColor[3] = 1.0f;
     CHECK(presenter.present(frame));
     std::vector<uint8_t> out;
@@ -497,20 +495,23 @@ void testSkiaGpu(render::VulkanContext& ctx) {
         CHECK(near(green[0], 127) && green[1] == 255 && near(green[2], 127) && green[3] == 255);
     }
 
-    // A readback through Skia (getImageData, capture) sees the same pixels,
-    // and the surface draws again after the presenter sampled it.
+    // Read back (getImageData, capture) it holds the same pixels, and it is
+    // drawn on again after the presenter sampled it.
+    const auto fill = [&](gfx::Gpu& g, const gfx::TextureRef& to, float r, float gr, float b) {
+        gfx::DisplayList list;
+        gfx::Canvas c(list, to->width(), to->height());
+        c.drawRect({0, 0, float(to->width()), float(to->height())}, solid(r, gr, b, 1));
+        g.draw(list, to);
+    };
     {
-        auto lock = gpu.lock();
         std::vector<uint8_t> pixels(64 * 64 * 4);
-        SkImageInfo info = SkImageInfo::Make(64, 64, kRGBA_8888_SkColorType, kPremul_SkAlphaType);
-        CHECK(surf.surface->readPixels(info, pixels.data(), 64 * 4, 0, 0));
+        CHECK(gpu->read(*surf, {0, 0, 64, 64}, pixels.data(), 64 * 4));
         const uint8_t* blue = px(pixels, 64, 48, 8);
         CHECK(blue[0] == 0 && blue[1] == 0 && blue[2] == 255 && blue[3] == 255);
         const uint8_t* green = px(pixels, 64, 8, 56);
         CHECK(green[0] == 0 && near(green[1], 128) && green[2] == 0 && near(green[3], 128));
-        surf.surface->getCanvas()->clear(SK_ColorGREEN);
     }
-    gpu.finish(surf.surface.get());
+    fill(*gpu, surf, 0, 1, 0);
     ctx.frames().beginFrame();
     CHECK(presenter.present(frame));
     CHECK(presenter.readbackPixels(out, w, h));
@@ -519,39 +520,24 @@ void testSkiaGpu(render::VulkanContext& ctx) {
         CHECK(green[0] == 0 && green[1] == 255 && green[2] == 0);
     }
 
-    // Two threads draw on the one context, each under the lock, each into its
-    // own surface (the raster thread's layers and a main-thread canvas).
-    render::LayerSurface other;
+    // Two threads draw with the one Gpu, each on its own texture (the raster
+    // thread's layers and a main-thread canvas).
+    gfx::TextureRef other;
     std::thread worker([&] {
-        other = gpu.makeSurface(32, 32);
-        for (int i = 0; i < 50 && other; ++i) {
-            auto lock = gpu.lock();
-            other.surface->getCanvas()->clear(SkColorSetARGB(255, 0, 0, static_cast<U8CPU>(i * 5)));
-            gpu.finish(other.surface.get());
-        }
+        other = gpu->target(32, 32);
+        for (int i = 0; i < 50 && other; ++i) fill(*gpu, other, 0, 0, i * 5 / 255.0f);
     });
-    for (int i = 0; i < 50; ++i) {
-        auto lock = gpu.lock();
-        surf.surface->getCanvas()->clear(SkColorSetARGB(255, static_cast<U8CPU>(i * 5), 0, 0));
-        gpu.finish(surf.surface.get());
-    }
+    for (int i = 0; i < 50; ++i) fill(*gpu, surf, i * 5 / 255.0f, 0, 0);
     worker.join();
-    CHECK(other.isGpu());
-    if (other.isGpu()) {
-        auto lock = gpu.lock();
+    CHECK(other != nullptr);
+    if (other) {
         uint8_t a[4] = {}, b[4] = {};
-        SkImageInfo one = SkImageInfo::Make(1, 1, kRGBA_8888_SkColorType, kPremul_SkAlphaType);
-        CHECK(surf.surface->readPixels(one, a, 4, 10, 10));
-        CHECK(other.surface->readPixels(one, b, 4, 10, 10));
+        CHECK(gpu->read(*surf, {10, 10, 11, 11}, a, 4));
+        CHECK(gpu->read(*other, {10, 10, 11, 11}, b, 4));
         CHECK(a[0] == 245 && a[2] == 0 && b[0] == 0 && b[2] == 245);
     }
-
-    // Dropped surfaces are destroyed once the GPU is done with them.
-    surf.reset();
-    other.reset();
-    frame.images.clear();
     queue.waitIdle();
-    gpu.collect();
+    gpu->collect();
 }
 
 } // namespace
@@ -585,7 +571,7 @@ int main() {
         testQueueAndFrames(ctx);
         testQueueThreads(ctx);
         testPresenterOffscreen(ctx);  // builds the presenter's blend pipeline
-        testSkiaGpu(ctx);
+        testDrawing(ctx);
     }
     if (!cacheFile.empty() && !fs::exists(cacheFile)) {
         // Not written: the driver's cache data failed the header check

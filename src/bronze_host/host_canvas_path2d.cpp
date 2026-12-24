@@ -1,18 +1,9 @@
-// MSVC's <cmath> only defines M_PI under _USE_MATH_DEFINES, and it has to be
-// set before the first include that pulls <math.h> in.
-#ifndef _USE_MATH_DEFINES
-#define _USE_MATH_DEFINES
-#endif
-
 #include "bronze_host/host_canvas_path2d.h"
 #include "bronze_host/host_canvas2d_paths.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_compartment.h"
 #include "embed/embed_bind.h"
-#include <include/core/SkMatrix.h>
-#include <include/core/SkRect.h>
-#include <include/utils/SkParsePath.h>
-#include <cmath>
+#include <utility>
 
 namespace bro::bronze_host {
 
@@ -27,72 +18,24 @@ void path2dDtor(void* p) {
 } // namespace
 
 void HostCanvasPath2D::arc(float cx, float cy, float radius, float startAngle, float endAngle, bool acw) noexcept {
-    float startDeg = startAngle * 180.0f / static_cast<float>(M_PI);
-    float endDeg = endAngle * 180.0f / static_cast<float>(M_PI);
-
-    float sweep = endDeg - startDeg;
-    if (acw && sweep > 0) sweep -= 360.0f;
-    else if (!acw && sweep < 0) sweep += 360.0f;
-
-    SkRect oval = SkRect::MakeXYWH(cx - radius, cy - radius, radius * 2, radius * 2);
-
-    float sx = cx + radius * std::cos(startAngle);
-    float sy = cy + radius * std::sin(startAngle);
-
-    canvas::openedAt(builder, sx, sy).lineTo(sx, sy);
-
-    if (std::abs(sweep) >= 360.0f) {
-        builder.addOval(oval, acw ? SkPathDirection::kCCW : SkPathDirection::kCW);
-    } else {
-        builder.arcTo(oval, startDeg, sweep, false);
-    }
+    canvas::addArc(path, cx, cy, radius, startAngle, endAngle, acw);
 }
 
 void HostCanvasPath2D::arcTo(float x1, float y1, float x2, float y2, float radius) noexcept {
-    canvas::openedAt(builder, x1, y1).arcTo(SkPoint::Make(x1, y1), SkPoint::Make(x2, y2), radius);
+    canvas::openedAt(path, x1, y1).arcTo({x1, y1}, {x2, y2}, radius);
 }
 
 void HostCanvasPath2D::ellipse(float cx, float cy, float rx, float ry, float rotation,
                               float startAngle, float endAngle, bool acw) noexcept {
-    float startDeg = startAngle * 180.0f / static_cast<float>(M_PI);
-    float endDeg = endAngle * 180.0f / static_cast<float>(M_PI);
-    float sweep = endDeg - startDeg;
-    if (acw && sweep > 0) sweep -= 360.0f;
-    else if (!acw && sweep < 0) sweep += 360.0f;
-
-    SkPathBuilder tmp;
-    SkRect oval = SkRect::MakeXYWH(-rx, -ry, rx * 2, ry * 2);
-    float sx = rx * std::cos(startAngle);
-    float sy = ry * std::sin(startAngle);
-    tmp.moveTo(sx, sy);
-    if (std::abs(sweep) >= 360.0f) {
-        tmp.addOval(oval, acw ? SkPathDirection::kCCW : SkPathDirection::kCW);
-    } else {
-        tmp.arcTo(oval, startDeg, sweep, false);
-    }
-
-    SkPath tmpPath = tmp.detach();
-    SkMatrix mat;
-    mat.setRotate(rotation * 180.0f / static_cast<float>(M_PI));
-    mat.postTranslate(cx, cy);
-    tmpPath = tmpPath.makeTransform(mat);
-
-    builder.addPath(tmpPath);
+    canvas::addEllipse(path, cx, cy, rx, ry, rotation, startAngle, endAngle, acw);
 }
 
 void HostCanvasPath2D::rect(float x, float y, float w, float h) noexcept {
-    builder.addRect(SkRect::MakeXYWH(x, y, w, h));
+    path.addRect(gfx::Rect::xywh(x, y, w, h));
 }
 
-void HostCanvasPath2D::roundRect(float x, float y, float w, float h, const SkVector radii[4]) {
-    SkRRect rrect;
-    SkRect r = SkRect::MakeXYWH(x, y, w, h).makeSorted();
-    rrect.setRectRadii(r, radii);
-    builder.addRRect(rrect);
-}
-
-void HostCanvasPath2D::addPath(const SkPath& p) {
-    builder.addPath(p);
+void HostCanvasPath2D::roundRect(float x, float y, float w, float h, const gfx::Point (&radii)[4]) {
+    path.addRRect(gfx::RRect::make(gfx::Rect::xywh(x, y, w, h).sorted(), radii));
 }
 
 HostCanvasPath2D* hostCanvasPath2DOf(Value v) {
@@ -104,9 +47,8 @@ Value makePath2DValue() {
     return g_path2DClass.make(p, path2dDtor);
 }
 
-Value makePath2DValue(const SkPath& path) {
-    auto* p = new HostCanvasPath2D();
-    p->builder.addPath(path);
+Value makePath2DValue(gfx::Path path) {
+    auto* p = new HostCanvasPath2D{std::move(path)};
     return g_path2DClass.make(p, path2dDtor);
 }
 
@@ -118,13 +60,9 @@ void installPath2DClass() {
             auto* p = new HostCanvasPath2D();
             if (!a.empty()) {
                 if (HostCanvasPath2D* other = hostCanvasPath2DOf(a[0])) {
-                    p->builder.addPath(other->snapshot());
+                    p->path = other->path;
                 } else if (ev::isString(a[0])) {
-                    std::string d = ev::toUtf8(a[0]);
-                    SkPath svgPath;
-                    if (SkParsePath::FromSVGString(d.c_str(), &svgPath)) {
-                        p->builder.addPath(svgPath);
-                    }
+                    if (auto svg = gfx::parseSvgPath(ev::toUtf8(a[0]))) p->path = std::move(*svg);
                 }
             }
             return g_path2DClass.make(p, path2dDtor);
@@ -146,7 +84,7 @@ void installPath2DClass() {
                     float y = static_cast<float>(ev::toDouble(a[1]));
                     float w = static_cast<float>(ev::toDouble(a[2]));
                     float h = static_cast<float>(ev::toDouble(a[3]));
-                    SkVector radii[4];
+                    gfx::Point radii[4];
                     std::string err;
                     Value rVal = a.size() > 4 ? a[4] : ev::undefined();
                     if (!parseRoundRectRadii(rVal, radii, err)) {
@@ -161,7 +99,7 @@ void installPath2DClass() {
                 if (auto* p = hostCanvasPath2DOf(self)) {
                     if (!a.empty()) {
                         if (auto* other = hostCanvasPath2DOf(a[0])) {
-                            SkPath src = other->snapshot();
+                            gfx::Path src = other->path;
                             if (a.size() > 1 && ev::isObject(a[1])) {
                                 const Value& m = a[1];  // the rooted slot, current across the reads
                                 // A DOMMatrix2DInit: a..f, or m11.. when a member is absent.
@@ -176,11 +114,9 @@ void installPath2DClass() {
                                 float md = member("d", "m22", 1);
                                 float me = member("e", "m41", 0);
                                 float mf = member("f", "m42", 0);
-                                SkMatrix skMat;
-                                skMat.setAll(ma, mc, me, mb, md, mf, 0, 0, 1);
-                                src = src.makeTransform(skMat);
+                                src = src.transformed({ma, mb, mc, md, me, mf});
                             }
-                            p->addPath(src);
+                            p->path.addPath(src);
                         }
                     }
                 }

@@ -9,13 +9,14 @@
 // geometry, reload/stop/start, and the load event on the host element.
 
 #include "engine/iframe.h"
+#include "render/surface.h"
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
 #include "engine/sub_document.h"
 #include "engine/app_loader.h"
 #include "util/log.h"
 #include "layout/box.h"
-#include "layout/skia_text_metrics.h"
+#include "layout/shaped_text_metrics.h"
 #include "layout/element_ref_adapter.h"
 #include "render/renderer.h"
 #include "dom/document.h"
@@ -97,11 +98,6 @@ void Iframes::sync() {
             ++it;
             continue;
         }
-        // Hand the GPU surface to its owning context before the IframeDoc
-        // (and with it the surface) is destroyed on this thread: erasing it
-        // here would free it off its thread (Engine::queueLayerSurfaceFree).
-        engine_.impl().queueLayerSurfaceFree(std::move((*it)->surface));
-        engine_.impl().queueLayerSurfaceFree(std::move((*it)->spare));
         teardown(it->get());
         it = docs_.erase(it);
     }
@@ -158,7 +154,7 @@ void Iframes::syncBox(IframeDoc& d) {
     // pending; matchMedia delivery is gated on that pending flag, so a headless
     // flush() (which never records iframe layers) would otherwise never see the
     // change events. resolveStyles() consumes the flag.
-    if (layout::SkiaTextMetrics* metrics = engine_.textMetrics()) {
+    if (layout::ShapedTextMetrics* metrics = engine_.textMetrics()) {
         layout::ElementRefAdapter::setHoveredElement(d.hoveredElement.get());
         d.document->resolveStyles();
         d.document->performLayout(static_cast<float>(w), static_cast<float>(h), *metrics);
@@ -292,13 +288,12 @@ void Iframes::processPendingReloads() {
         // of a previous failure for this element.
         loadFailed_.erase(id);
         // Salvage the existing layer surface across the reload: the raster
-        // thread may be the one drawing into it, so it is not released here.
-        // The rebuilt sub-doc gets it (replayIframeLayers resizes it if the
+        // thread may be the one drawing into it. The rebuilt sub-doc gets it (replayIframeLayers resizes it if the
         // box changed), and keeping its published frame means the preview
         // shows the old frame until the new one paints instead of flashing.
         render::LayerSurface salvaged, salvagedSpare;
         int salvagedW = 0, salvagedH = 0;
-        render::SkiaImageRef salvagedGpuFrame;
+        gfx::TextureRef salvagedGpuFrame;
         bool haveSalvage = false;
         for (auto it = docs_.begin(); it != docs_.end(); ++it) {
             if ((*it)->element.get() != el) continue;
@@ -321,18 +316,12 @@ void Iframes::processPendingReloads() {
             if (!forElement(el)) loadFailed_[id] = src;
         }
         if (!haveSalvage) continue;
-        // The surface goes to the rebuilt sub-doc, or, without one, back to
-        // the raster thread to destroy: dropping it here would release a Skia
-        // GPU surface off its thread.
         if (IframeDoc* nd = src.empty() ? nullptr : forElement(el)) {
             nd->surface = std::move(salvaged);
             nd->spare = std::move(salvagedSpare);
             nd->surfW = salvagedW;
             nd->surfH = salvagedH;
             if (salvagedGpuFrame) nd->published.publish(std::move(salvagedGpuFrame));
-        } else {
-            engine_.impl().queueLayerSurfaceFree(std::move(salvaged));
-            engine_.impl().queueLayerSurfaceFree(std::move(salvagedSpare));
         }
     }
 }

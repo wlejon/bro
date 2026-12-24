@@ -1,56 +1,32 @@
 #include "render/raster_renderer.h"
-#include "render/pixel_convert.h"
 
 #include "broimage/encode.h"
-
-#include <include/core/SkImage.h>
-#include <include/core/SkImageInfo.h>
-#include <include/core/SkPixmap.h>
 
 namespace bro::render {
 
 void RasterRenderer::beginFrame(int width, int height) {
+    finishCanvas();
     if (width <= 0 || height <= 0) {
-        surface_.reset();
-        canvas_ = nullptr;
+        bitmap_.reset();
         return;
     }
-    if (!surface_ || surface_->width() != width || surface_->height() != height) {
-        surface_ = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(width, height));
-    }
-    canvas_ = surface_ ? surface_->getCanvas() : nullptr;
-    if (canvas_) canvas_->save();
-
-    imageCache_.beginFrame();
+    if (!bitmap_ || bitmap_->width() != width || bitmap_->height() != height)
+        bitmap_ = std::make_shared<Bitmap>(width, height);
+    startCanvas(std::make_unique<gfx::DisplayList>(), width, height);
+    canvas_->save();
 }
 
 void RasterRenderer::endFrame() {
-    if (canvas_) canvas_->restore();
-    canvas_ = nullptr;
+    if (const auto list = finishCanvas()) gfx::draw(*list, bitmap_->pixels());
 }
 
 bool RasterRenderer::saveScreenshot(const std::string& path) {
-    if (!surface_) return false;
-    sk_sp<SkImage> image = surface_->makeImageSnapshot();
-    if (!image) return false;
-    SkPixmap pixmap;
-    if (!image->peekPixels(&pixmap)) return false;
-
-    const int w = pixmap.width(), h = pixmap.height();
-    std::vector<uint8_t> rgba = pixmapToRgba(pixmap);
-    if (rgba.empty()) return false;
-
-    return broimage::encode_png_file(path, rgba.data(), w, h, 4);
+    return bitmap_ && broimage::encode_png_file(path, bitmap_->data(), bitmap_->width(), bitmap_->height(), 4);
 }
 
 std::vector<uint8_t> RasterRenderer::capturePixels() {
-    if (!surface_) return {};
-    sk_sp<SkImage> image = surface_->makeImageSnapshot();
-    if (!image) return {};
-    SkPixmap pixmap;
-    if (!image->peekPixels(&pixmap)) return {};
-
-    return pixmapToRgba(pixmap);
+    if (!bitmap_) return {};
+    return {bitmap_->data(), bitmap_->data() + bitmap_->bytes()};
 }
 
 } // namespace bro::render

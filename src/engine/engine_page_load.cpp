@@ -12,7 +12,7 @@
 #include "dom/event_dispatch.h"
 #include "layout/draw_traversal.h"
 #include "layout/element_ref_adapter.h"
-#include "layout/skia_text_metrics.h"
+#include "layout/shaped_text_metrics.h"
 #include "platform/desktop_platform.h"
 #include "platform/window.h"
 #include "util/asset_path.h"

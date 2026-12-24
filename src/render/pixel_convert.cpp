@@ -1,7 +1,5 @@
 #include "render/pixel_convert.h"
 
-#include <include/core/SkPixmap.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -107,17 +105,6 @@ void copyPixels32(void* dst, size_t dstStride, const void* src, size_t srcStride
             rd += 4;
         }
     }
-}
-
-std::vector<uint8_t> pixmapToRgba(const SkPixmap& pixmap) {
-    const bool bgra = pixmap.colorType() == kBGRA_8888_SkColorType;
-    if (!bgra && pixmap.colorType() != kRGBA_8888_SkColorType) return {};
-    const auto w = static_cast<uint32_t>(pixmap.width());
-    const auto h = static_cast<uint32_t>(pixmap.height());
-    std::vector<uint8_t> rgba(static_cast<size_t>(w) * h * 4);
-    copyPixels32(rgba.data(), static_cast<size_t>(w) * 4, pixmap.addr(), pixmap.rowBytes(),
-                 w, h, bgra);
-    return rgba;
 }
 
 } // namespace bro::render

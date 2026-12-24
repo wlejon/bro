@@ -79,9 +79,10 @@ struct Rect {
     IRect roundOut() const {
         return {toInt(std::floor(left)), toInt(std::floor(top)), toInt(std::ceil(right)), toInt(std::ceil(bottom))};
     }
+    /// The pixels whose centres are in it, the left and top edges with it.
     IRect round() const {
-        return {toInt(std::floor(left + 0.5f)), toInt(std::floor(top + 0.5f)), toInt(std::floor(right + 0.5f)),
-                toInt(std::floor(bottom + 0.5f))};
+        return {toInt(std::ceil(left - 0.5f)), toInt(std::ceil(top - 0.5f)), toInt(std::ceil(right - 0.5f)),
+                toInt(std::ceil(bottom - 0.5f))};
     }
 
 private:

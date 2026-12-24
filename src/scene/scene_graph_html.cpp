@@ -3,9 +3,9 @@
 // from the camera it drew with), the stylesheet they share, and picking.
 
 #include "scene/scene_graph.h"
+#include "render/surface_renderer.h"
 #include "scene/nodes/html_node.h"
 #include "scene/nodes/sprite_node.h"
-#include "render/skia_backend.h"
 
 #include "css/parser.h"
 
@@ -164,7 +164,7 @@ void SceneGraph::pickHtmlNodes(float canvasLocalX, float canvasLocalY,
 // so layout of the detached Documents stays serialized with JS mutations.
 // ---------------------------------------------------------------------------
 
-void SceneGraph::materializeHtmlNodes(render::SkiaRenderer* renderer, float deviceScale) {
+void SceneGraph::materializeHtmlNodes(render::SurfaceRenderer* renderer, float deviceScale) {
     if (!renderer) return;
     for (auto& [id, node] : nodes_) {
         if (node->type() == SceneNode::Type::Html) {

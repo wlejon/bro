@@ -1,15 +1,7 @@
 # --- Bidi (UAX #9) ---
-#
-# Its own target for one reason: bidi.cpp is the only file in bro that includes
-# an ICU header, and ICU's headers only declare the symbols the vendored subset
-# actually exports when a specific set of renaming macros is defined. Confining
-# both the include path and those macros to a one-file target keeps them out of
-# every other translation unit, where they would be inert at best and confusing
-# at worst.
-add_library(bro_bidi STATIC bidi.cpp)
+add_library(bro_bidi STATIC bidi.cpp bidi_levels.cpp)
 target_include_directories(bro_bidi PUBLIC ${bro_SOURCE_DIR}/src)
 target_link_libraries(bro_bidi PUBLIC bro_util)
-target_link_libraries(bro_bidi PRIVATE skia_icu_bidi_api)
 
 # --- The render module's GPU stages (brokernel) ---
 #
@@ -71,14 +63,9 @@ endif()
 # --- Render library ---
 
 add_library(bro_render STATIC
-    skia_canvas_renderer.cpp
-    skia_backend.cpp
-    shared_pixels_image.cpp
-    skia_paint_helpers.cpp
-    shadow_ninepatch.cpp
-    skia_gpu.cpp
-    skia_gpu_upload.cpp
-    skia_persistent_cache.cpp
+    canvas_renderer.cpp
+    surface_renderer.cpp
+    paint_helpers.cpp
     vulkan_swapchain.cpp
     vulkan_presenter.cpp
     vulkan_presenter_blend.cpp
@@ -90,13 +77,14 @@ add_library(bro_render STATIC
     raster_renderer.cpp
     font_fallback.cpp
     font_family.cpp
-    system_font_mgr.cpp
+    system_fonts.cpp
+    hb_font.cpp
     shaped_run.cpp
+    drawing.cpp
     filter_chain.cpp
     recording_renderer.cpp
     command_replayer.cpp
     damage.cpp
-    image_cache.cpp
     image_store.cpp
     image_source.cpp
     image_codecs.cpp
@@ -113,19 +101,8 @@ if(WIN32)
 endif()
 target_include_directories(bro_render PUBLIC ${bro_SOURCE_DIR}/src)
 target_include_directories(bro_render PRIVATE ${RENDER_GEN_DIR})
-target_link_libraries(bro_render PUBLIC bro_vulkan bro_platform skia skia_shaper bro_util bro_bidi broimage::broimage Vulkan::Vulkan)
-target_link_libraries(bro_render PRIVATE brokernel)
-
-# WebP decoding. Its own small library rather than a part of bro_render,
-# because bro has two independent image entry points that must agree — the
-# renderer's draw path (image_cache.cpp, here) and `new Image()` (bronze_host's
-# host_image.cpp) — and neither of those links the other. See
-# webp_image.h for the full why, and skia_modules.cmake for why libwebp is
-# compiled from the Skia source bundle rather than pulled from vcpkg.
-add_library(bro_webp STATIC webp_image.cpp)
-target_include_directories(bro_webp PUBLIC ${bro_SOURCE_DIR}/src)
-target_link_libraries(bro_webp PRIVATE webp_decode broimage::broimage)
-target_link_libraries(bro_render PRIVATE bro_webp)
+target_link_libraries(bro_render PUBLIC bro_vulkan bro_gfx bro_gfx_gpu bro_platform bro_util bro_bidi broimage::broimage Vulkan::Vulkan)
+target_link_libraries(bro_render PRIVATE brokernel skia_harfbuzz)
 
 # AVIF's AV1 decode: dav1d (BSD-2) from vcpkg, registered with broimage,
 # which reads the HEIF container and converts the YUV itself. vcpkg's dav1d
@@ -159,28 +136,27 @@ endif()
 
 if(BRO_BUILD_TESTS)
     add_executable(bro_vulkan_test tests/test_vulkan.cpp)
-    target_link_libraries(bro_vulkan_test PRIVATE bro_render bro_platform bro_util skia Vulkan::Vulkan)
+    target_link_libraries(bro_vulkan_test PRIVATE bro_render bro_platform bro_util Vulkan::Vulkan)
     target_include_directories(bro_vulkan_test PRIVATE ${bro_SOURCE_DIR}/src)
 
+    add_executable(bro_bidi_test tests/test_bidi.cpp)
+    target_link_libraries(bro_bidi_test PRIVATE bro_bidi)
+
     add_executable(bro_software_cursor_test tests/test_software_cursor.cpp)
-    target_link_libraries(bro_software_cursor_test PRIVATE bro_render bro_platform bro_util skia Vulkan::Vulkan)
+    target_link_libraries(bro_software_cursor_test PRIVATE bro_render bro_platform bro_util Vulkan::Vulkan)
     target_include_directories(bro_software_cursor_test PRIVATE ${bro_SOURCE_DIR}/src)
 
-    add_executable(bro_shadow_ninepatch_test tests/test_shadow_ninepatch.cpp)
-    target_link_libraries(bro_shadow_ninepatch_test PRIVATE bro_render bro_platform bro_util skia Vulkan::Vulkan)
-    target_include_directories(bro_shadow_ninepatch_test PRIVATE ${bro_SOURCE_DIR}/src)
-
     add_executable(bro_frame_damage_test tests/test_frame_damage.cpp)
-    target_link_libraries(bro_frame_damage_test PRIVATE bro_render bro_platform bro_util skia Vulkan::Vulkan)
+    target_link_libraries(bro_frame_damage_test PRIVATE bro_render bro_platform bro_util Vulkan::Vulkan)
     target_include_directories(bro_frame_damage_test PRIVATE ${bro_SOURCE_DIR}/src)
 
     add_executable(bro_pci_link_test tests/test_pci_link.cpp)
-    target_link_libraries(bro_pci_link_test PRIVATE bro_render bro_platform bro_util skia Vulkan::Vulkan)
+    target_link_libraries(bro_pci_link_test PRIVATE bro_render bro_platform bro_util Vulkan::Vulkan)
     target_include_directories(bro_pci_link_test PRIVATE ${bro_SOURCE_DIR}/src)
 
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_executable(bro_vulkan_dmabuf_test tests/test_dmabuf_presenter.cpp)
-        target_link_libraries(bro_vulkan_dmabuf_test PRIVATE bro_render bro_platform bro_util skia Vulkan::Vulkan brodmabuf::brodmabuf)
+        target_link_libraries(bro_vulkan_dmabuf_test PRIVATE bro_render bro_platform bro_util Vulkan::Vulkan brodmabuf::brodmabuf)
         target_include_directories(bro_vulkan_dmabuf_test PRIVATE ${bro_SOURCE_DIR}/src)
     endif()
 endif()

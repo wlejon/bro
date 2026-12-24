@@ -33,7 +33,6 @@
 #include "layout/image_loading.h"
 #include "render/animated_image.h"
 #include "render/image_store.h"
-#include "render/shared_pixels_image.h"
 #include "util/log.h"
 
 #include <memory>
@@ -52,13 +51,8 @@ const uint8_t* HostImage::rgba() const {
     return (pixels && !pixels->rgba.empty()) ? pixels->rgba.data() : nullptr;
 }
 
-sk_sp<SkImage> HostImage::skImage() const {
-    if (!rgba()) return nullptr;
-    if (!skImage_ || skImageOf_ != pixels.get()) {
-        skImage_ = render::makeSharedPixelsImage(render::sharedPixelsOf(pixels));
-        skImageOf_ = pixels.get();
-    }
-    return skImage_;
+gfx::ImageRef HostImage::picture() const {
+    return rgba() ? render::pictureOf(pixels) : nullptr;
 }
 
 // The image behind a value, refreshed from its element's load. There is one

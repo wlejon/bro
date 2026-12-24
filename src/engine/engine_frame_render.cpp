@@ -1,4 +1,5 @@
 #include "engine/engine.h"
+#include "gfx/canvas.h"
 #include "engine/engine_impl.h"
 #include "engine/frame_composite.h"
 #include "engine/frame_trace.h"
@@ -290,10 +291,10 @@ void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double w
                    !input_.lockedElement.get() && !drawClientCursorIntoFrame()) {
             const std::string shape = engine_.screenCursorShape();
             if (shape != "none") {
-                if (SkCanvas* canvas = composite_->segmentCanvas()) {
+                if (gfx::Canvas* canvas = composite_->segmentCanvas()) {
                     const float sx = composite_->scaleX(viewportWidth_);
                     const float sy = composite_->scaleY(viewportHeight_);
-                    render::drawSoftwareCursor(canvas, input_.lastMouseX * sx, input_.lastMouseY * sy, shape, deviceScale_.render);
+                    render::drawSoftwareCursor(*canvas, input_.lastMouseX * sx, input_.lastMouseY * sy, shape, deviceScale_.render);
                     composite_->addKey(std::hash<std::string>{}(shape));
                     composite_->addKey(static_cast<uint64_t>(std::lround(input_.lastMouseX * sx)) << 32 ^
                                 static_cast<uint32_t>(std::lround(input_.lastMouseY * sy)));
