@@ -6,6 +6,7 @@ add_library(bro_video STATIC
     media_backend.cpp
     media_clock.cpp
     webm_demuxer.cpp
+    mp4_demuxer.cpp
     camera_feed.cpp
     video_decoder.cpp
     vulkan_decoder.cpp
@@ -78,6 +79,11 @@ if(BRO_BUILD_TESTS)
     # fake backends, since the built-in can't demonstrate any of that alone.
     add_executable(bro_mediabackendtest tools/media_backend_test.cpp)
     target_link_libraries(bro_mediabackendtest PRIVATE bro_video)
+
+    # The MP4 reader against what ffprobe says of the same files.
+    add_executable(bro_mp4_test tools/mp4_test.cpp)
+    target_link_libraries(bro_mp4_test PRIVATE bro_video)
+    target_compile_definitions(bro_mp4_test PRIVATE BRO_MP4_FIXTURES="${bro_SOURCE_DIR}/tests/video/mp4")
 
     # A stream of H.264 or H.265 with start codes, decoded by the GPU to raw
     # I420: what to hold beside another decoder's, byte for byte.

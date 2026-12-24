@@ -21,34 +21,32 @@ namespace bro::video {
 
 namespace {
 
-// Open through the registry, highest priority first, and hand back the
-// backend that claimed the file along with its source.
+// A file, the first track of the kind asked for that something here decodes,
+// and what decodes it: by the registry, highest priority first.
 struct Opened {
-    MediaBackend backend;
     std::unique_ptr<MediaSource> source;
+    TrackInfo track;
+    std::unique_ptr<VideoDecoder> video;
+    std::unique_ptr<AudioDecoder> audio;
     explicit operator bool() const { return source != nullptr; }
 };
 
 Opened openAny(const std::string& path, TrackKind want) {
     for (const auto& backend : mediaBackends()) {
         if (!backend.open) continue;
-        auto source = backend.open(path);
-        if (!source) continue;
-        for (const auto& t : source->tracks()) {
+        Opened opened;
+        opened.source = backend.open(path);
+        if (!opened.source) continue;
+        for (const auto& t : opened.source->tracks()) {
             if (t.kind != want) continue;
-            return Opened{backend, std::move(source)};
+            if (want == TrackKind::Video && backend.makeVideoDecoder) opened.video = backend.makeVideoDecoder(t);
+            if (want == TrackKind::Audio && backend.makeAudioDecoder) opened.audio = backend.makeAudioDecoder(t);
+            if (!opened.video && !opened.audio) continue;
+            opened.track = t;
+            return opened;
         }
-        // Opened, but nothing of the kind we need — a backend further down
-        // the list will not do better with the same container.
-        return Opened{};
     }
-    return Opened{};
-}
-
-const TrackInfo* firstTrack(const MediaSource& src, TrackKind kind) {
-    for (const auto& t : src.tracks())
-        if (t.kind == kind) return &t;
-    return nullptr;
+    return {};
 }
 
 // Clamp a window to a file of `duration` and say whether anything is left.
@@ -168,13 +166,8 @@ bool analyzeAudioPeaks(const std::string& path, int buckets, AudioPeaks& out,
 #else
     if (!opened) return false;
 #endif
-    const TrackInfo* track = firstTrack(*opened.source, TrackKind::Audio);
-    if (!track) return false;
-
-    auto dec = opened.backend.makeAudioDecoder
-                   ? opened.backend.makeAudioDecoder(*track)
-                   : nullptr;
-    if (!dec) return false;
+    const TrackInfo* track = &opened.track;
+    const auto& dec = opened.audio;
 
     TimeNs duration = track->durationNs;
     if (duration <= 0) {
@@ -312,10 +305,8 @@ bool decodeAudioTrack(const std::string& path, AudioPcm& out) {
         return false;
 #endif
     }
-    const TrackInfo* track = firstTrack(*opened.source, TrackKind::Audio);
-    if (!track) return false;
-    auto dec = opened.backend.makeAudioDecoder ? opened.backend.makeAudioDecoder(*track) : nullptr;
-    if (!dec) return false;
+    const TrackInfo* track = &opened.track;
+    const auto& dec = opened.audio;
     opened.source->setActiveTracks({track->id});
     out.sampleRate = track->sampleRate;
     out.channels = track->channels;
@@ -338,13 +329,9 @@ bool grabThumbnails(const std::string& path, int count, int height,
 
     Opened opened = openAny(path, TrackKind::Video);
     if (!opened) return false;
-    const TrackInfo* track = firstTrack(*opened.source, TrackKind::Video);
-    if (!track || !track->width || !track->height) return false;
-
-    auto dec = opened.backend.makeVideoDecoder
-                   ? opened.backend.makeVideoDecoder(*track)
-                   : nullptr;
-    if (!dec) return false;
+    const TrackInfo* track = &opened.track;
+    if (!track->width || !track->height) return false;
+    const auto& dec = opened.video;
 
     // **The video track's own duration, not the container's.** They differ: a
     // recording routinely stops the audio a fraction of a second after the last

@@ -1,6 +1,10 @@
 #include "video/audio_decoder.h"
 
+#include "video/media_source.h"
+
 #include <opus/opus.h>
+
+#include <bit>
 
 namespace bro::video {
 
@@ -59,10 +63,55 @@ private:
     OpusDecoder* dec_ = nullptr;
 };
 
+class PcmDecoder final : public AudioDecoder {
+public:
+    PcmDecoder(PcmFormat format, uint32_t sampleRate, uint32_t channels)
+        : format_(format), sampleRate_(sampleRate), channels_(channels) {}
+
+    bool decode(const MediaPacket& pkt, AudioFrame& out) override {
+        if (!pkt.data) return false;
+        const size_t each = format_.bits / 8u, n = pkt.data->size() / (each * channels_) * channels_;
+        out.sampleRate = sampleRate_;
+        out.channels = channels_;
+        out.pts = pkt.pts;
+        out.samples.resize(n);
+        const uint8_t* p = pkt.data->data();
+        for (size_t i = 0; i < n; ++i, p += each) {
+            uint64_t v = 0;   // its bytes, the first of them highest
+            for (size_t b = 0; b < each; ++b) v = v << 8 | p[format_.bigEndian ? b : each - 1 - b];
+            if (format_.floats) {
+                out.samples[i] = each == 4 ? std::bit_cast<float>(static_cast<uint32_t>(v))
+                                           : static_cast<float>(std::bit_cast<double>(v));
+            } else {
+                uint32_t top = static_cast<uint32_t>(v << (32 - format_.bits));
+                if (format_.offset) top ^= 0x80000000u;
+                out.samples[i] = static_cast<float>(static_cast<int32_t>(top)) * (1.0f / 2147483648.0f);
+            }
+        }
+        return n > 0;
+    }
+
+private:
+    PcmFormat format_;
+    uint32_t sampleRate_, channels_;
+};
+
 } // namespace
 
 std::unique_ptr<AudioDecoder> createOpusDecoder(uint32_t sampleRate, uint32_t channels) {
     return std::make_unique<OpusAudioDecoder>(sampleRate, channels);
+}
+
+std::unique_ptr<AudioDecoder> createAudioDecoder(const TrackInfo& track) {
+    switch (track.codec) {
+        case Codec::Opus: return createOpusDecoder(track.sampleRate, track.channels);
+        case Codec::PCM: {
+            const PcmFormat format = PcmFormat::from(track.codecPrivate);
+            if (!format.valid() || track.channels == 0) return nullptr;
+            return std::make_unique<PcmDecoder>(format, track.sampleRate, track.channels);
+        }
+        default: return nullptr;
+    }
 }
 
 } // namespace bro::video

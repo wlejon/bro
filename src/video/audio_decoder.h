@@ -48,4 +48,24 @@ public:
 // container; sampleRate must be one of {8k,12k,16k,24k,48k}.
 std::unique_ptr<AudioDecoder> createOpusDecoder(uint32_t sampleRate, uint32_t channels);
 
+/// How PCM is written: a PCM track's codecPrivate, as two bytes.
+struct PcmFormat {
+    uint8_t bits = 16;         // 8, 16, 24 or 32; 32 or 64 of floats
+    bool floats = false;
+    bool bigEndian = false;
+    bool offset = false;       // unsigned, silence in the middle
+
+    bool valid() const { return floats ? bits == 32 || bits == 64 : bits == 8 || bits == 16 || bits == 24 || bits == 32; }
+    std::vector<uint8_t> bytes() const { return {bits, static_cast<uint8_t>((floats ? 1 : 0) | (bigEndian ? 2 : 0) | (offset ? 4 : 0))}; }
+    static PcmFormat from(const std::vector<uint8_t>& b) {
+        if (b.size() < 2) return {};
+        return {b[0], (b[1] & 1) != 0, (b[1] & 2) != 0, (b[1] & 4) != 0};
+    }
+};
+
+/// What decodes a file's track, or null when nothing here does. A container's
+/// backend gives the track's codecPrivate as the file has it.
+struct TrackInfo;
+std::unique_ptr<AudioDecoder> createAudioDecoder(const TrackInfo& track);
+
 } // namespace bro::video

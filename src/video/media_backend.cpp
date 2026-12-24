@@ -1,5 +1,7 @@
 #include "video/media_backend.h"
 
+#include "util/log.h"
+#include "video/mp4_demuxer.h"
 #include "video/webm_demuxer.h"
 
 #include <algorithm>
@@ -19,7 +21,7 @@ std::vector<MediaBackend>& registry() {
     return r;
 }
 
-// The built-in WebM/VP9/Opus backend, registered lazily on first access
+// The built-in backends, registered lazily on first access
 // rather than from a static initializer. Order across translation units is
 // unspecified for static init, so a host registering at startup could
 // otherwise land either side of the built-in depending on link order.
@@ -36,14 +38,23 @@ void ensureBuiltinsLocked() {
         if (!demux->open(path)) return nullptr;
         return demux;
     };
-    webm.makeVideoDecoder = [](const TrackInfo& t) -> std::unique_ptr<VideoDecoder> {
-        return createVideoDecoder(t);
-    };
-    webm.makeAudioDecoder = [](const TrackInfo& t) -> std::unique_ptr<AudioDecoder> {
-        if (t.codec != Codec::Opus) return nullptr;
-        return createOpusDecoder(t.sampleRate, t.channels);
-    };
+    webm.makeVideoDecoder = createVideoDecoder;
+    webm.makeAudioDecoder = createAudioDecoder;
     registry().push_back(std::move(webm));
+
+    MediaBackend mp4;
+    mp4.name = "mp4";
+    mp4.priority = 0;
+    mp4.open = [](const std::string& path) -> std::unique_ptr<MediaSource> {
+        auto demux = std::make_unique<Mp4Demuxer>();
+        const bool open = demux->open(path);
+        if (!demux->lastError().empty()) LOG_WARN("mp4: '%s': %s", path.c_str(), demux->lastError().c_str());
+        if (!open) return nullptr;
+        return demux;
+    };
+    mp4.makeVideoDecoder = createVideoDecoder;
+    mp4.makeAudioDecoder = createAudioDecoder;
+    registry().push_back(std::move(mp4));
 }
 
 } // namespace
