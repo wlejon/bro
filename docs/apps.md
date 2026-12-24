@@ -150,6 +150,10 @@ no running process is writing is deleted, except the newest five, kept for a
 look after a crash. (The anonymous `bro.log` / `bro-<pid>.log` in a working
 directory follow the same rule.)
 
+When bro's output was sent to a file or a pipe (`bro app > out.txt`,
+`bro app 2>&1 | grep WARN`), what goes to the log goes there as well, up to 50
+ms later. A terminal gets nothing; read the log.
+
 ## Crash reports
 
 A windowed bro arms the crash handler (`util/crash_handler.h`) before

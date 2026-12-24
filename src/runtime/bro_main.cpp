@@ -2,6 +2,7 @@
 // (runtime_mains.h). Compiled into libbro; the executables are entry.cpp's
 // one-line callers.
 
+#include "runtime/log_echo.h"
 #include "runtime/runtime_mains.h"
 
 #include "engine/engine.h"
@@ -405,8 +406,14 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
     // installed app's id; with no argument the executable's own directory is
     // probed. Shared with bro-headless, bro-server and any host application
     // that links bro_engine — see engine/launcher.h.
+    keepLaunchersOutput();
+    [[maybe_unused]] bool echoed = false;
+    const struct EchoAll {
+        ~EchoAll() { finishLogEcho(); }
+    } echoAll;
     if (!bro::engine::resolveLaunchTarget(target, config)) {
-        redirectLogToFile();
+        echoLog(redirectLogToFile());
+        if (!target.empty()) fprintf(stderr, "bro: no app at '%s': neither a directory with an index.html or a bro.json, nor an installed app's id\n\n", target.c_str());
         printUsage();
         return 1;
     }
@@ -546,6 +553,7 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
             if (!kept.empty()) LOG_WARN("The last run did not exit cleanly; its log is kept at %s", kept.c_str());
         }
         if (!logFile.empty()) logFile = bro::engine::absolutePath(logFile);
+        if (!logFile.empty()) echoed = echoLog(logFile);
         bro::engine::setCurrentAppLogFile(logFile);
     }
 
@@ -589,7 +597,7 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
     } catch (const std::exception& e) {
         LOG_ERROR("Fatal: %s", e.what());
 #ifndef _WIN32
-        if (g_launcherStderr >= 0) dprintf(g_launcherStderr, "bro: %s\n", e.what());
+        if (g_launcherStderr >= 0 && !echoed) dprintf(g_launcherStderr, "bro: %s\n", e.what());
 #endif
         exitCode = 1;
         fatal = true;

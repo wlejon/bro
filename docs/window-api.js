@@ -570,7 +570,8 @@ bro.window.captureScreen({ display: 'all' });
  *   commit on the Alt keyup. DRM and the Windows desktop shell (there, while another
  *   application has the foreground, the held keys are swallowed and delivered to the
  *   document instead).
- * @returns {number} hotkey ID (> 0) on success, 0 on failure
+ * @returns {number} hotkey ID (> 0) on success, 0 when it can never fire: another program
+ *   holds the chord, or the system has no such hotkey
  */
 bro.window.registerGlobalHotkey = function(accelerator, callback, options) {};
 

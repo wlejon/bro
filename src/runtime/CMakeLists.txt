@@ -21,6 +21,7 @@
 set(BRO_RUNTIME_SOURCES
     entry.cpp
     bro_main.cpp
+    log_echo.cpp
     headless_main.cpp
     server_main.cpp
     app_exe_main.cpp

@@ -198,12 +198,15 @@ uint32_t registerGlobalHotkey(
 #ifdef _WIN32
     // The desktop shell's keyboard hook matches every key itself.
     if (!isHeadless() && window && !desktopShellKeyboard()) {
+        // A key Windows has no such hotkey of (a modifier alone), or a chord
+        // another program holds: it would never fire.
         HWND hwnd = hwndOf(window);
-        entry.hwnd = hwnd;
         UINT fsModifiers = 0, vk = 0;
-        if (parseWinModifiersAndKey(norm, fsModifiers, vk)) {
-            RegisterHotKey(hwnd, static_cast<int>(id), fsModifiers, vk);
+        if (!parseWinModifiersAndKey(norm, fsModifiers, vk) ||
+            !RegisterHotKey(hwnd, static_cast<int>(id), fsModifiers, vk)) {
+            return 0;
         }
+        entry.hwnd = hwnd;
     }
 #elif defined(__APPLE__)
     (void)window;

@@ -57,8 +57,9 @@ std::string callingLine() {
     return line;
 }
 
-// Whether the script making the call writes `name` as a property anywhere:
-// `name:`, or `name` between commas or braces.
+// Whether the script making the call writes `name` as a property anywhere
+// (`name:`, or `name` between commas or braces), and never reads it itself
+// (`it.name`): an object with something of the script's own in it, passed whole.
 bool spelledOut(const std::string& line, const std::string& name) {
     static thread_local std::pair<std::string, std::string> last;
     std::string path = line.substr(0, line.rfind(':'));
@@ -74,6 +75,7 @@ bool spelledOut(const std::string& line, const std::string& name) {
     if (text.empty()) return path.find('/') == std::string::npos && path.find('\\') == std::string::npos;
     const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '$'; };
     const auto space = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+    bool written = false;
     for (size_t at = text.find(name); at != std::string::npos; at = text.find(name, at + 1)) {
         size_t before = at, after = at + name.size();
         if ((before && word(text[before - 1])) || (after < text.size() && word(text[after]))) continue;
@@ -81,9 +83,11 @@ bool spelledOut(const std::string& line, const std::string& name) {
         while (before && space(text[before - 1])) --before;
         while (after < text.size() && space(text[after])) ++after;
         const char b = before ? text[before - 1] : ' ', a = after < text.size() ? text[after] : ' ';
-        if ((b == '{' || b == ',') && (a == ':' || a == ',' || a == '}')) return true;
+        if ((b == '{' || b == ',') && (a == ':' || a == ',' || a == '}')) written = true;
+        const bool set = a == '=' && after + 1 < text.size() && text[after + 1] != '=';
+        if (b == '.' && (before < 2 || text[before - 2] != '.') && !set) return false;
     }
-    return false;
+    return written;
 }
 
 void warn(const ev::UnreadOptions& u, const std::string& name, const std::string& line) {
