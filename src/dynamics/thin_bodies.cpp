@@ -127,6 +127,29 @@ S3 ThinSolve::massOf(const Point& p) const {
     return S3{x.x, y.x, z.x, y.y, z.y, z.z}.inverse() * hh;
 }
 
+// Each body goes from where its step found it to where that left it, by `n` substeps: with its speeds changing
+// evenly, and what that leaves it short of its place made up smoothly between. (A motor or a blow gives a body its
+// speed at once. Taken as evenly given, it would begin beside where it was, and pull at what is held on it there.)
+void ThinSolve::ways(int n) {
+    for (const ThinSolver::Carry& c : t.carried) {
+        const std::int32_t i = bodyOf(c.body);
+        if (i < 0) continue;
+        Body& b = bodies[static_cast<std::size_t>(i)];
+        if (!(b.mass > 0)) continue;
+        b.gain = b.vel - of(b3Vec3{c.vel[0], c.vel[1], c.vel[2]});
+        b.whirl = b.spin - of(b3Vec3{c.spin[0], c.spin[1], c.spin[2]});
+        b.dvel = b.gain * -1.0;
+        b.dspin = b.whirl * -1.0;
+        const b3Quat was{{c.turned[0], c.turned[1], c.turned[2]}, c.turned[3]}, by = b3MulQuat(was, b3Conjugate(b.end.q));
+        const double sine = length(of(by.v)), angle = 2 * std::atan2(sine, std::abs(static_cast<double>(by.s))) * (by.s < 0 ? -1 : 1);
+        b.off = of(c.at) - b.center + b.vel * T;
+        b.turn = (sine > 1e-9 ? of(by.v) * (angle / sine) : of(by.v) * 2.0) + b.spin * T;
+        const double evenly = T * (n - 1.0) / (2.0 * n);   // (what `gain` takes back of itself, substep by substep)
+        b.aside = b.gain * evenly - b.off;
+        b.askew = b.whirl * evenly - b.turn;
+    }
+}
+
 // A held point to where its body has it.
 void ThinSolve::carry(Point& p) {
     const Body& b = bodies[static_cast<std::size_t>(p.body)];

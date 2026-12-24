@@ -46,3 +46,45 @@ for (const [kind, more] of [['weld', {}], ['hinge', { axis: [0, 0, 1], lower: 0,
     }
     w.destroy();
 }
+
+// --- a rope held in the middle of a boom's end comes out through its underside, and is not caught there ---
+{
+    const most = [-3, 3].map((swing) => {
+        const w = D.createWorld(), up = 0.96, L = 18;
+        const boom = w.addBox({ position: [0, 40 - Math.sin(up) * L, -Math.cos(up) * L], rotation: [Math.sin(-up / 2), 0, 0, Math.cos(-up / 2)], half: [0.6, 0.6, L], mass: 0 });
+        const load = w.addBox({ position: [0, 25.6, 0], half: [0.35, 0.4, 0.35], mass: 2400 });
+        const rope = w.addThin({ points: line([0, 26, 0], [0, 40, 0], 28), radius: 0.016, mass: 126, bend: 20 });
+        rope.hold(0, { body: load });
+        rope.hold(28, { body: boom });
+        w.setVelocity(load, [0, 0, swing]);
+        let pull = 0;
+        for (let i = 0; i < 600; i++) {
+            rope.haul(-0.3 * Math.min(1, i / 120));
+            w.step(1 / 60, 8);
+            pull = Math.max(pull, rope.pulls()[0]);
+        }
+        w.destroy();
+        return pull;
+    });
+    near(most[0] / most[1], 1, 0.005, 'swung toward the boom it pulls as swung away from it');
+}
+
+// --- a light spreader on the rope, a heavy box locked to it: they go up as one ---
+{
+    const w = D.createWorld();
+    w.addBox({ position: [0, -1, 0], half: [20, 1, 20], mass: 0 });
+    const box = w.addBox({ position: [0, 1.3, 0], half: [3, 1.3, 1.2], mass: 12700 });
+    const spreader = w.addBox({ position: [0, 2.72, 0], half: [3, 0.12, 1.2], mass: 1800 });
+    w.addJoint({ kind: 'weld', a: spreader, b: box, anchor: [0, 2.6, 0] });
+    const rope = w.addThin({ points: line([0, 2.84, 0], [0, 12.84, 0], 20), radius: 0.016, mass: 90 });
+    rope.hold(0, { body: spreader });
+    rope.hold(20);
+    for (let i = 0; i < 480; i++) {
+        rope.haul(Math.min(0.5, i / 240));
+        w.step(1 / 60, 8);
+        near(w.pose(spreader)[1] - w.pose(box)[1], 1.42, 0.002, 'the lock holds');
+        if (i > 200) near(rope.pulls()[0] / (14500 * 9.81), 1, 0.005, 'the rope pulls with both');
+    }
+    assert(w.pose(box)[1] > 4, 'it is up');
+    w.destroy();
+}

@@ -65,7 +65,7 @@ void met(Near& c, std::int32_t body, b3ShapeId shape, const b3PlaneResult* res, 
     for (const Thin::Hold& g : c.k->holds) {
         if (g.body != b.slot) continue;
         holds = true;
-        const double by = 4 * a.radius + 2 * c.k->edges.front().rest;
+        const double by = g.through + 4 * a.radius + 2 * c.k->edges.front().rest;
         for (std::int32_t i : {c.a, c.b}) if (i >= 0 && c.k->restDistance2(i - c.o, g.point) < by * by) return;
     }
     for (int i = 0; i < count; i++) {
@@ -204,6 +204,22 @@ void ThinSolve::nearBodies() {
             }
         });
     }
+}
+
+// How far along a cord from where a body holds it, either way, it is inside that body: held in the middle of a
+// beam's end it goes down through the beam, and is not to be caught on it where it comes out.
+double ThinSolve::through(const Thin& k, std::size_t o, const Thin::Hold& g, const Body& b) const {
+    if (k.sheet() || !b3Body_IsValid(b.id)) return 0;
+    const b3Vec3 zero{0, 0, 0};
+    const b3ShapeProxy proxy{&zero, 1, 0};
+    double far = 0;
+    for (const std::int32_t way : {-1, 1})
+        for (std::int32_t i = g.point + way; i >= 0 && i < static_cast<std::int32_t>(k.count()); i += way) {
+            const D3 x = pt[o + static_cast<std::size_t>(i)].x;
+            if (!b3Body_OverlapShape(b.id, b3Pos{x.x, x.y, x.z}, &proxy, b3DefaultQueryFilter(), b.end)) break;
+            far = std::max(far, std::sqrt(k.restDistance2(i, g.point)));
+        }
+    return far;
 }
 
 // A point that was pushed into a body is not told of its surface any more: it goes back out the way it came.

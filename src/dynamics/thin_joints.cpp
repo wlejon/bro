@@ -31,6 +31,12 @@ Row times(const Six& s, const Row& v) {
     return o;
 }
 
+Six times(const Six& s, const Six& t) {
+    Six o;
+    for (std::size_t i = 0; i < 6; i++) for (std::size_t j = 0; j < 6; j++) for (std::size_t k = 0; k < 6; k++) o.a[i][j] += s.a[i][k] * t.a[k][j];
+    return o;
+}
+
 D3 centreOf(b3BodyId id) {
     const b3Pos c = b3Body_GetWorldCenter(id);
     return {c.x, c.y, c.z};
@@ -41,6 +47,7 @@ struct Chain {
     const std::vector<world_detail::JointRec>& joints;
     double mass, turns;               // of the body it is about
     std::vector<std::uint32_t> seen;
+    std::vector<std::pair<std::uint32_t, Six>> others;   // how each goes as the first one does
 
     // The ways the joint lets its bodies go to each other, as they move the centre `c`.
     static std::vector<Row> freedoms(const world_detail::JointRec& j, D3 c) {
@@ -72,8 +79,10 @@ struct Chain {
         }
     }
 
-    // `s` less what goes free along `ways`.
-    static void loosen(Six& s, const std::vector<Row>& ways) {
+    // `s` less what goes free along `ways`, and `goes` the way it then does.
+    static void loosen(Six& s, Six& goes, const std::vector<Row>& ways) {
+        Six kept;
+        for (std::size_t e = 0; e < 6; e++) kept.a[e][e] = 1;
         for (std::size_t k = 0; k < ways.size(); k++) {
             // (One at a time: what the first leaves is what the next is taken from.)
             const Row by = times(s, ways[k]);
@@ -81,7 +90,11 @@ struct Chain {
             for (std::size_t i = 0; i < 6; i++) all += by[i] * ways[k][i], most = std::max(most, std::abs(by[i] * ways[k][i]));
             if (!(all > 1e-12 * most) || !(all > 0)) continue;
             for (std::size_t i = 0; i < 6; i++) for (std::size_t j = 0; j < 6; j++) s.a[i][j] -= by[i] * by[j] / all;
+            Six p;
+            for (std::size_t i = 0; i < 6; i++) for (std::size_t j = 0; j < 6; j++) p.a[i][j] = (i == j ? 1.0 : 0.0) - ways[k][i] * by[j] / all;
+            kept = times(kept, p);
         }
+        goes = times(kept, goes);
     }
 
     // How the body resists about its own centre, with all it is jointed to but by `from`.
@@ -112,15 +125,21 @@ struct Chain {
             const b3BodyId its = B3_ID_EQUALS(b3Joint_GetBodyA(j.id), r.id) ? b3Joint_GetBodyB(j.id) : b3Joint_GetBodyA(j.id);
             const bool known = other < bodies.size() && bodies[other].alive;
             Six more;
+            const std::size_t before = others.size();
             if (known) more = about(other, at);
             else for (std::size_t e = 0; e < 3; e++) more.a[e][e] = kFixed * mass, more.a[3 + e][3 + e] = kFixed * turns;
             const D3 c = known ? centreOf(its) : centre;
-            loosen(more, freedoms(j, c));
+            Six goes;
             // As this body feels it, whose turning carries that centre round.
             const D3 arm = c - centre;
             const D3 e[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
             Row go[6];
             for (std::size_t k = 0; k < 3; k++) go[k] = row(e[k], {}), go[3 + k] = row(cross(e[k], arm), e[k]);
+            for (std::size_t a = 0; a < 6; a++) for (std::size_t k = 0; k < 6; k++) goes.a[k][a] = go[a][k];
+            loosen(more, goes, freedoms(j, c));
+            // (Those come with it that it brought, by what it does itself.)
+            for (std::size_t k = before; k < others.size(); k++) others[k].second = times(others[k].second, goes);
+            if (known && b3Body_GetType(its) == b3_dynamicBody) others.emplace_back(other, goes);
             for (std::size_t a = 0; a < 6; a++) {
                 const Row by = times(more, go[a]);
                 for (std::size_t b = 0; b < 6; b++) for (std::size_t k = 0; k < 6; k++) s.a[b][a] += go[b][k] * by[k];
@@ -159,9 +178,44 @@ Six Six::inverse() const {
 void ThinSolve::onJoints(Body& b, const world_detail::BodyRec& r) const {
     if (std::none_of(r.joints.begin(), r.joints.end(), [&](std::uint32_t j) { return Chain::holds(w.joints[j]); })) return;
     const double turns = std::max({b.inertia.xx, b.inertia.yy, b.inertia.zz, b.mass * b.size * b.size});
-    b.whole = Chain{w.bodies, w.joints, b.mass, turns, {}}.about(b.slot, 0xffffffffu);
+    Chain chain{w.bodies, w.joints, b.mass, turns, {}, {}};
+    b.whole = chain.about(b.slot, 0xffffffffu);
+    b.others = std::move(chain.others);
     b.gives = b.whole.inverse();
     b.jointed = true;
+}
+
+// A body gone so far and turned about its centre, and its speeds.
+void ThinSolve::place(std::uint32_t slot, D3 center, D3 go, D3 turn, D3 vel, D3 spin) const {
+    world_detail::BodyRec& r = w.bodies[slot];
+    const b3WorldTransform was = b3Body_GetTransform(r.id);
+    const D3 arm = D3{was.p.x, was.p.y, was.p.z} - center, to = center + go + arm + turnedBy(turn, arm);
+    b3Matrix3 axes = b3MakeMatrixFromQuat(was.q);
+    for (b3Vec3* c : {&axes.cx, &axes.cy, &axes.cz}) *c = toB3(of(*c) + turnedBy(turn, of(*c)));
+    b3Body_SetAwake(r.id, true);
+    b3Body_SetLinearVelocity(r.id, toB3(vel));
+    b3Body_SetAngularVelocity(r.id, toB3(spin));
+    b3Body_SetTransform(r.id, b3Pos{to.x, to.y, to.z}, b3NormalizeQuat(b3MakeQuatFromMatrix(&axes)));
+    const b3WorldTransform end = b3Body_GetTransform(r.id);
+    r.currPose.p[0] = end.p.x; r.currPose.p[1] = end.p.y; r.currPose.p[2] = end.p.z;
+    r.currPose.q[0] = end.q.v.x; r.currPose.q[1] = end.q.v.y; r.currPose.q[2] = end.q.v.z; r.currPose.q[3] = end.q.s;
+    world_detail::put(r.linVel, b3Body_GetLinearVelocity(r.id));
+    world_detail::put(r.angVel, b3Body_GetAngularVelocity(r.id));
+}
+
+// What was done to each body in its step, done to those it is jointed to as well: else the joint would have to
+// pull them after it, and it back.
+void ThinSolve::takeAlong(std::vector<std::uint32_t>& shifted) const {
+    for (const Body& b : bodies)
+        for (const auto& [slot, goes] : b.others) {
+            D3 go, turn, vel, spin;
+            goes.of(b.off, b.turn, go, turn);
+            goes.of(b.dvel, b.dspin, vel, spin);
+            if (dot(vel, vel) + dot(spin, spin) == 0) continue;
+            const b3BodyId id = w.bodies[slot].id;
+            place(slot, centreOf(id), go, turn, of(b3Body_GetLinearVelocity(id)) + vel, of(b3Body_GetAngularVelocity(id)) + spin);
+            shifted.push_back(slot);
+        }
 }
 
 }  // namespace bro::dynamics

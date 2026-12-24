@@ -847,7 +847,8 @@ class Thin {
      *
      * Points come and go before the last: `count` changes, so draw the rope from `positions()` each
      * frame, and the drum's end is `count - 1`; every other point keeps its number. It stops by itself
-     * when all but two edges are in, or where the cord has parted. Set a heavy load going over some tenths
+     * when all but two edges are in, or where the cord has parted. It comes to `speed` evenly over the
+     * next step. Set a heavy load going over some tenths
      * of a second, as a winch does: at once, it takes many times its weight.
      *
      * Throws for a sheet, a `closed` cord and one that keeps its shape.

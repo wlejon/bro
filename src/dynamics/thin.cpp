@@ -123,17 +123,20 @@ constexpr double kShort = 0.25;   // of an edge as made, about: how short the la
 constexpr double kRoom = 0.75;    // and how long it is to be, before what the next step takes, and again as much at most
 }  // namespace
 
-void Thin::haul(double seconds) {
-    if (hauls == 0) return;
+// (`share`: how much of the step is over with this substep.)
+void Thin::haul(double seconds, double share) {
+    if (hauls == 0 && hauled == 0) return;
     Edge& e = edges.back();
     // (Where it has parted nothing more comes in but its end.)
     const double each = made_ / (static_cast<double>(desc.points.size()) / 3 - 1), least = std::min(e.rest, kShort * each);
-    e.rest = std::max(least, e.rest - hauls * seconds);
+    e.rest = std::max(least, e.rest - (hauled + (hauls - hauled) * share) * seconds);
     wound_ = true;
 }
 
 bool Thin::rewind(double seconds) {
-    if (hauls == 0) return false;
+    const bool still = hauls == 0 && hauled == 0;
+    hauled = hauls;
+    if (still) return false;
     const double each = made_ / (static_cast<double>(desc.points.size()) / 3 - 1), takes = std::max(0.0, hauls) * seconds;
     bool any = false;
     const auto end = [&](std::ptrdiff_t by) {   // (what holds its last point holds it still)
@@ -306,6 +309,7 @@ void Thin::write(std::vector<std::uint8_t>& out) const {
     put(out, v.data(), v.size() * sizeof(double));
     if (wound_) {
         put(out, &hauls, sizeof hauls);
+        put(out, &hauled, sizeof hauled);
         for (const Edge& e : edges) put(out, &e.rest, sizeof e.rest);
     }
     if (tears()) {
@@ -352,10 +356,10 @@ bool Thin::read(const std::uint8_t* data, std::size_t size, std::size_t& pos, bo
     if (!get(nx.data(), nx.size() * sizeof(double)) || !get(nv.data(), nv.size() * sizeof(double))) return false;
     for (const auto* list : {&nx, &nv}) for (double p : *list) if (!std::isfinite(p)) return false;
     std::vector<Edge> ne = edges;
-    double nh0 = 0;
+    double nh0 = 0, nh1 = 0;
     if (wound || wound_) {
         ne.assign(head[1], {});
-        if (wound && (!get(&nh0, sizeof nh0) || !std::isfinite(nh0))) return false;
+        if (wound && (!get(&nh0, sizeof nh0) || !std::isfinite(nh0) || !get(&nh1, sizeof nh1) || !std::isfinite(nh1))) return false;
         for (std::size_t i = 0; i < ne.size(); i++) {
             Edge& e = ne[i];
             e.a = static_cast<std::int32_t>(i);
@@ -409,6 +413,7 @@ bool Thin::read(const std::uint8_t* data, std::size_t size, std::size_t& pos, bo
         if (wound || wound_) {
             wound_ = wound;
             hauls = nh0;
+            hauled = nh1;
             if (wind.size() > 3) wind.resize(x.size(), 0.0f);
             span();
         }

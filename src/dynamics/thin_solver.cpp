@@ -94,6 +94,7 @@ void ThinSolve::gather() {
                 if (b3Body_IsValid(b.id)) {
                     const b3Pos c = b3Body_GetWorldPoint(b.id, toB3(of(g.at)));
                     p.r = D3{c.x, c.y, c.z} - b.center;
+                    g.through = through(*k, o, g, b);
                 }
             }
         }
@@ -140,14 +141,6 @@ void ThinSolve::gather() {
         Body& b = bodies[static_cast<std::size_t>(i)];
         b.force = of(c.force);
         b.torque = of(c.torque);
-        if (!(b.mass > 0)) continue;
-        // It came by its speed over the whole step, not at its start.
-        b.gain = b.vel - D3{c.vel[0], c.vel[1], c.vel[2]};
-        b.whirl = b.spin - D3{c.spin[0], c.spin[1], c.spin[2]};
-        b.dvel = b.gain * -1.0;
-        b.dspin = b.whirl * -1.0;
-        b.off = b.gain * (T / 2);
-        b.turn = b.whirl * (T / 2);
     }
 }
 
@@ -583,6 +576,7 @@ void ThinSolve::solve() {
     for (auto& k : t.things) if (k) for (Thin::Edge& e : k->edges) e.pull = 0;
     const int n = std::max(1, static_cast<int>(std::ceil(T * t.rate - 1e-3)));
     h = T / n;
+    ways(n);
     rows();
     // What pulls each of them down (or wherever), taken once.
     std::vector<D3> g(pt.size(), D3{w.baseGravity[0], w.baseGravity[1], w.baseGravity[2]});
@@ -608,7 +602,7 @@ void ThinSolve::solve() {
     };
     for (int s = 0; s < n; s++) {
         left = T - s * h;
-        for (auto& k : t.things) if (k) k->haul(h);
+        for (auto& k : t.things) if (k) k->haul(h, (s + 0.5) / n);
         near();
         if (s == 0) doubtful();
         colours();
@@ -626,8 +620,9 @@ void ThinSolve::solve() {
             b.giveBy(b.force * -h, b.torque * -h, go, turn);
             b.dvel += b.gain * (1.0 / n) + go;
             b.dspin += b.whirl * (1.0 / n) + turn;
-            b.off += b.dvel * h;
-            b.turn += b.dspin * h;
+            const double u = (s + 0.5) / n, some = u * (1 - u) / (n / 6.0 + 1 / (12.0 * n));   // (all of them, 1)
+            b.off += b.dvel * h + b.aside * some;
+            b.turn += b.dspin * h + b.askew * some;
         }
         const double share = (s + 1.0) / n;
         each(pt.size(), [&](std::size_t i) {
@@ -723,24 +718,16 @@ void ThinSolve::finish() {
         if (!(b.mass > 0) || !b3Body_IsValid(b.id)) continue;
         const bool now = dot(b.push, b.push) + dot(b.twist, b.twist) > 0;
         if (!now && dot(b.force, b.force) + dot(b.torque, b.torque) == 0) continue;
-        b3Body_SetAwake(b.id, true);
-        b3Body_SetLinearVelocity(b.id, toB3(b.vel + b.dvel));
-        b3Body_SetAngularVelocity(b.id, toB3(b.spin + b.dspin));
         // Where they had it, not only how fast: a load hangs where its rope is.
-        const b3WorldTransform to = poseNow(b);
-        b3Body_SetTransform(b.id, to.p, to.q);
-        const b3WorldTransform end = b3Body_GetTransform(b.id);
-        BodyRec& r = w.bodies[b.slot];
-        r.currPose.p[0] = end.p.x; r.currPose.p[1] = end.p.y; r.currPose.p[2] = end.p.z;
-        r.currPose.q[0] = end.q.v.x; r.currPose.q[1] = end.q.v.y; r.currPose.q[2] = end.q.v.z; r.currPose.q[3] = end.q.s;
-        put(r.linVel, b3Body_GetLinearVelocity(b.id));
-        put(r.angVel, b3Body_GetAngularVelocity(b.id));
+        place(b.slot, b.center, b.off, b.turn, b.vel + b.dvel, b.spin + b.dspin);
         shifted.push_back(b.slot);
         if (!now) continue;
         // (Half of the last guess and half of what it came to: a load that swings does not ring.)
         const D3 f = (b.push * (1 / T) + b.force) * 0.5, m = (b.twist * (1 / T) + b.torque) * 0.5;
         t.carried.push_back({b.slot, {f.x, f.y, f.z}, {m.x, m.y, m.z}});
     }
+    takeAlong(shifted);
+    std::sort(shifted.begin(), shifted.end());
     for (Moved& m : w.moved)
         if (std::binary_search(shifted.begin(), shifted.end(), m.body)) m.pose = poseOf(b3Body_GetTransform(w.bodies[m.body].id));
     tell();
@@ -793,6 +780,10 @@ void World::Impl::carryThin() {
         if (!hasValidBody(c.body)) continue;
         put(c.vel, b3Body_GetLinearVelocity(bodies[c.body].id));
         put(c.spin, b3Body_GetAngularVelocity(bodies[c.body].id));
+        const b3Pos at = b3Body_GetWorldCenter(bodies[c.body].id);
+        const b3Quat q = b3Body_GetRotation(bodies[c.body].id);
+        c.at[0] = at.x; c.at[1] = at.y; c.at[2] = at.z;
+        c.turned[0] = q.v.x; c.turned[1] = q.v.y; c.turned[2] = q.v.z; c.turned[3] = q.s;
         // (What falls asleep in the step to come has no speed after it, and what the step gave it would be lost.)
         c.sleeps = b3Body_IsSleepEnabled(bodies[c.body].id);
         b3Body_EnableSleep(bodies[c.body].id, false);

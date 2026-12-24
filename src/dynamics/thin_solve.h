@@ -45,6 +45,7 @@ struct Body {
     D3 push, twist;                   // all they gave it (N s, about its centre)
     D3 force, torque;                 // what was carried through its step
     D3 gain, whirl;                   // what its step changed of its speeds
+    D3 aside, askew;                  // how far its way there was from that of speeds that changed evenly
     D3 pressed, wrung;                // by what touches it, in this substep (N, N m)
     std::int32_t touches = 0;
     b3WorldTransform end = b3WorldTransform_identity;  // where its step took it
@@ -54,6 +55,7 @@ struct Body {
     D3 seen;                          // its turn, when what is near was last looked for
     bool jointed = false;             // it resists with what it is jointed to (thin_joints.cpp): by `whole`, and gives by `gives`
     Six whole, gives;
+    std::vector<std::pair<std::uint32_t, Six>> others;   // those, by slot, and how each goes and turns as this one does
     // What a force and a torque about its centre do to its speeds, and what it takes to do that.
     void giveBy(D3 f, D3 m, D3& go, D3& turn) const {
         if (jointed) return gives.of(f, m, go, turn);
@@ -198,6 +200,7 @@ struct ThinSolve {
     // What is near the same one does not touch there: it could not but be in one another. Empty: no such place.
     std::vector<std::int32_t> knotOf;
     void ties();
+    double through(const Thin& k, std::size_t o, const Thin::Hold& g, const Body& b) const;
     std::size_t thingOf(std::int32_t i) const { return static_cast<std::size_t>(std::upper_bound(base.begin(), base.end(), i) - base.begin()) - 1; }
     std::vector<Contact> contacts;
     std::vector<std::int32_t> ofPoint, first;  // the contacts of each point: ofPoint[first[i] .. first[i + 1]]
@@ -257,6 +260,7 @@ struct ThinSolve {
     D3 placeOf(const Body& b) const { return b.center + b.off - b.vel * left; }
     D3 turnOf(const Body& b) const { return b.turn - b.spin * left; }
     b3WorldTransform poseNow(const Body& b) const;
+    void ways(int n);
     // A contact's place on its body's surface, now.
     D3 surfaceOf(const Contact& c) const {
         const Body& b = bodies[static_cast<std::size_t>(c.body)];
@@ -361,6 +365,8 @@ struct ThinSolve {
     void carry(Point& p);
     void stir(std::size_t thing, std::int32_t i);   // a point has moved: what that is felt by is awake
     void onJoints(Body& b, const world_detail::BodyRec& r) const;   // thin_joints.cpp
+    void takeAlong(std::vector<std::uint32_t>& shifted) const;
+    void place(std::uint32_t slot, D3 center, D3 go, D3 turn, D3 vel, D3 spin) const;
     void stirBy(Body& b, const std::vector<std::int32_t>& by);
     void pushBody(Body& b, D3 r, D3 force);
     void cord(Thin& k, std::size_t thing, std::size_t from, std::size_t n, bool ring);
