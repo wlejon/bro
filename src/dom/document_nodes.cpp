@@ -356,9 +356,8 @@ void Document::freeUnlessRetained(Node* root) {
     // Unparented directly, as releaseChildrenPreservingElements does — nobody
     // observes a node the host has never seen, so there is no removal to
     // report.
-    std::vector<Node*> kids = root->childNodes();
+    std::vector<Node*> kids = root->takeChildren();
     for (Node* k : kids) k->setParent(nullptr);
-    root->childNodes().clear();
     for (Node* k : kids) freeUnlessRetained(k);
     freeNode(root);
 }

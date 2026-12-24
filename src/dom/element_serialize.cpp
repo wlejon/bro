@@ -65,7 +65,7 @@ void Element::setTextContent(const std::string& text) {
         });
     } else {
         for (auto* child : children_) child->setParent(nullptr);
-        children_.clear();
+        children_.edit().clear();
     }
 
     markDirty();
@@ -98,11 +98,11 @@ void Element::setInnerHTML(const std::string& html) {
         document_->replaceAllChildren(this, [&] { document_->parseInnerHTML(this, html); });
         return;
     }
-    auto oldKids = children_;
+    auto oldKids = children_.nodes();
     for (auto& child : oldKids) {
         child->setParent(nullptr);
     }
-    children_.clear();
+    children_.edit().clear();
     markDirty();
 }
 
@@ -118,7 +118,7 @@ void Element::setOuterHTML(const std::string& html) {
     for (auto* child : newChildren) {
         child->setParent(nullptr);
     }
-    tempContainer->childNodes().clear();
+    tempContainer->takeChildren();
 
     for (auto* child : newChildren) {
         parent_->insertBefore(child, this);

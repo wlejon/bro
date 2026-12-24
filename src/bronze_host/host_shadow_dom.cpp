@@ -179,7 +179,7 @@ void decorateShadowRootProto(ObjectBuilder& b) {
                 child->setParent(nullptr);
                 if (doc) doc->freeNode(child);
             }
-            st->shadowRoot->childNodes().clear();
+            st->shadowRoot->takeChildren();
             st->shadowRoot->invalidateSlots();
             if (hadChildren && st->shadowRoot->host()) st->shadowRoot->host()->markStructureDirty();
             Value v = argAt(a, 0);

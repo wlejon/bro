@@ -238,8 +238,25 @@ Value makeLiveNodeListOver(std::function<const std::vector<dom::Node*>*()> list)
     return makeHostProxy(std::move(traps));
 }
 
-Value makeLiveCollection(std::function<std::vector<dom::Element*>()> items, CollectionKind kind) {
-    auto src = std::make_shared<std::function<std::vector<dom::Element*>()>>(std::move(items));
+Value makeLiveCollection(std::function<std::vector<dom::Element*>()> items, CollectionKind kind,
+                         std::function<uint64_t()> version) {
+    // What `items` answered, asked again when `version` has moved (or at every
+    // read, without one).
+    struct Source {
+        std::function<std::vector<dom::Element*>()> items;
+        std::function<uint64_t()> version;
+        std::vector<dom::Element*> els;
+        uint64_t at = 0;
+        bool read = false;
+        const std::vector<dom::Element*>& operator()() {
+            const uint64_t now = version ? version() : 0;
+            if (!version || !read || now != at) els = items();
+            read = true;
+            at = now;
+            return els;
+        }
+    };
+    auto src = std::make_shared<Source>(Source{std::move(items), std::move(version)});
     HostProxyTraps traps;
     traps.proto = collectionClass(kind).prototype();
     traps.get = [src, kind](const std::string& key, Value& out) -> bool {
@@ -247,7 +264,7 @@ Value makeLiveCollection(std::function<std::vector<dom::Element*>()> items, Coll
             out = ev::fromDouble(static_cast<double>((*src)().size()));
             return true;
         }
-        std::vector<dom::Element*> els = (*src)();
+        const std::vector<dom::Element*>& els = (*src)();
         size_t idx = 0;
         if (indexKey(key, idx)) {
             out = idx < els.size() ? hostElementValue(els[idx]) : ev::undefined();
@@ -284,7 +301,7 @@ Value makeLiveCollection(std::function<std::vector<dom::Element*>()> items, Coll
     };
     traps.has = [src, kind](const std::string& key) -> bool {
         if (key == "length") return true;
-        std::vector<dom::Element*> els = (*src)();
+        const std::vector<dom::Element*>& els = (*src)();
         size_t idx = 0;
         if (indexKey(key, idx)) return idx < els.size();
         if (kind == CollectionKind::RadioNodes) return key == "value";
@@ -294,7 +311,7 @@ Value makeLiveCollection(std::function<std::vector<dom::Element*>()> items, Coll
     };
     traps.ownKeys = [src]() { return indexKeys((*src)().size()); };
     traps.item = [src](uint32_t i, Value& out) {
-        const std::vector<dom::Element*> els = (*src)();
+        const std::vector<dom::Element*>& els = (*src)();
         if (i >= els.size()) return false;
         out = hostElementValue(els[i]);
         return true;
@@ -351,6 +368,9 @@ Value hostChildrenCollection(HostNodeState* st) {
             for (dom::Node* n : ref->node->childNodes())
                 if (n->nodeType() == dom::NodeType::Element) out.push_back(static_cast<dom::Element*>(n));
             return out;
+        }, CollectionKind::HTMLCollection, [ref]() -> uint64_t {
+            // (Never the number of a list: the node may go, and leave none.)
+            return ref->node ? ref->node->childListVersion() : ~uint64_t{0};
         }));
     }
     return st->childrenObj.get();
