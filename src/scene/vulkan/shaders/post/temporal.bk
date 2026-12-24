@@ -123,6 +123,8 @@ fn sample_catmull_rom(tex: sampler2d<vec4<f32>>, uv: vec2<f32>, size: vec2<f32>)
     var m2: vec3<f32> = vec3<f32>(0.0);
     var lo: vec3<f32> = vec3<f32>(1e9);
     var hi: vec3<f32> = vec3<f32>(-1e9);
+    var alo: f32 = 1.0;
+    var ahi: f32 = 0.0;
     // The nearest surface about it: an edge is found again where what is in
     // front of it was.
     var depth: f32 = -1.0;
@@ -142,6 +144,8 @@ fn sample_catmull_rom(tex: sampler2d<vec4<f32>>, uv: vec2<f32>, size: vec2<f32>)
             m2 += c * c;
             lo = min(lo, c);
             hi = max(hi, c);
+            alo = min(alo, s.w);
+            ahi = max(ahi, s.w);
             let z = u_depth.fetch(q, 0).x;
             if (z > depth) {
                 depth = z;
@@ -219,7 +223,9 @@ fn sample_catmull_rom(tex: sampler2d<vec4<f32>>, uv: vec2<f32>, size: vec2<f32>)
             if (restless) { worth = min(worth, RESTLESS_HELD); }
             let mine = max(near_weight, 0.04);
             color = (kept * worth + now.xyz * mine) / (worth + mine);
-            alpha = (clamp(before.w, 0.0, 1.0) * worth + now.w * mine) / (worth + mine);
+            // (Held to what is about it as the colours are: over a clear background a
+            // thing that moves leaves no veil where it was.)
+            alpha = (clamp(before.w, max(alo, 0.0), min(max(ahi, 0.0), 1.0)) * worth + now.w * mine) / (worth + mine);
             held = min(worth + mine, ubo.output.z);
         }
     }
