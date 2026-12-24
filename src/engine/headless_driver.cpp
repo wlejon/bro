@@ -21,12 +21,15 @@ using bro::engine::findAncestorProjectRoot;
 #include "util/interrupt.h"
 #include "util/log.h"
 
+#include <charconv>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <random>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -71,6 +74,42 @@ std::string& headlessSettingsPath() {
 std::string& headlessSharedSettingsPath() {
     static std::string path;
     return path;
+}
+
+std::string envText(const char* name) {
+    const char* v = std::getenv(name);
+    return v ? v : "";
+}
+
+// 2026-12-31 (UTC, as Date reads one), or 2026-12-31T23:59[:50[.5]], which is
+// local time unless a Z follows.
+bool parseRunDate(const std::string& text, double& ms) {
+    int y = 0, mo = 0, d = 0, h = 0, mi = 0, used = 0;
+    double s = 0.0;
+    if (std::sscanf(text.c_str(), "%4d-%2d-%2d%n", &y, &mo, &d, &used) != 3) return false;
+    std::string rest = text.substr(static_cast<size_t>(used));
+    bool utc = rest.empty();
+    if (!rest.empty()) {
+        if (rest.back() == 'Z') { utc = true; rest.pop_back(); }
+        int a = 0, b = 0;
+        if (std::sscanf(rest.c_str(), "T%2d:%2d%n", &h, &mi, &a) != 2) return false;
+        if (static_cast<size_t>(a) != rest.size() &&
+            (std::sscanf(rest.c_str() + a, ":%lf%n", &s, &b) != 1 || static_cast<size_t>(a + b) != rest.size())) return false;
+    }
+    const std::chrono::year_month_day day{std::chrono::year(y), std::chrono::month(static_cast<unsigned>(mo)),
+                                          std::chrono::day(static_cast<unsigned>(d))};
+    if (!day.ok() || h < 0 || h > 23 || mi < 0 || mi > 59 || !(s >= 0.0 && s < 60.0)) return false;
+    if (utc) {
+        ms = std::chrono::sys_days(day).time_since_epoch().count() * 86400000.0 + h * 3600000.0 + mi * 60000.0 + s * 1000.0;
+        return true;
+    }
+    std::tm local{};
+    local.tm_year = y - 1900; local.tm_mon = mo - 1; local.tm_mday = d;
+    local.tm_hour = h; local.tm_min = mi; local.tm_isdst = -1;
+    const std::time_t t = std::mktime(&local);
+    if (t == static_cast<std::time_t>(-1)) return false;
+    ms = static_cast<double>(t) * 1000.0 + s * 1000.0;
+    return true;
 }
 
 } // namespace
@@ -148,6 +187,9 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         if (!against.empty()) return compareBuilds(against, rest, rounds, compareOut);
     }
 
+    // What makes this run repeatable (docs/headless.md "The same run again").
+    std::string seedText = envText("BRO_SEED"), dateText = envText("BRO_DATE");
+
     bool passThrough = false;
     for (int i = 1; i < argc; ++i) {
         if (passThrough) {
@@ -175,6 +217,10 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
                 "                  Run the rest of the command line in the build at\n"
                 "                  <build> and in this one, and say what differs: each\n"
                 "                  picture taken, each line printed, the time\n"
+                "  --seed N        Math.random gives the numbers of seed N; without it a run\n"
+                "                  takes a new one, logs it, and names it if it fails\n"
+                "  --date <when>   Date starts at <when> (2026-12-31T23:59:50, or with Z)\n"
+                "                  and moves with the frame clock\n"
                 "  --splash        Show splash screen during load\n"
                 "  --no-splash     Skip splash screen\n"
                 "  -e <expr>       Evaluate JavaScript and print its value (a string as\n"
@@ -217,6 +263,10 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
             scriptLogPath = argv[++i];
         } else if (strncmp(argv[i], "--script-log=", 13) == 0) {
             scriptLogPath = argv[i] + 13;
+        } else if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
+            seedText = argv[++i];
+        } else if (strcmp(argv[i], "--date") == 0 && i + 1 < argc) {
+            dateText = argv[++i];
         } else if (strcmp(argv[i], "--splash") == 0) {
             cliSplash = 1;
         } else if (strcmp(argv[i], "--no-splash") == 0) {
@@ -255,6 +305,22 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         fprintf(stderr, "Error: no app directory specified\n");
         return 1;
     }
+    uint64_t seed = 0;
+    if (seedText.empty()) {
+        seed = std::random_device{}();
+    } else {
+        const auto [end, bad] = std::from_chars(seedText.data(), seedText.data() + seedText.size(), seed);
+        if (bad != std::errc() || end != seedText.data() + seedText.size()) {
+            fprintf(stderr, "Error: --seed takes a whole number, not '%s'\n", seedText.c_str());
+            return 1;
+        }
+    }
+    double dateMs = 0.0;
+    if (!dateText.empty() && !parseRunDate(dateText, dateMs)) {
+        fprintf(stderr, "Error: --date takes 2026-12-31, or 2026-12-31T23:59:50 with an optional Z, not '%s'\n",
+                dateText.c_str());
+        return 1;
+    }
     if (!hostRuntimeBridgeRegistered()) {
         fprintf(stderr, "Fatal: %s was linked without bro's JavaScript host (bro_bronze_host's "
                         "registerHostRuntimeBridge), so no script could run\n", hooks.programName.c_str());
@@ -288,6 +354,9 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
 
     hostRuntimeBridge().setScriptArgs(scriptArgs);
     hostRuntimeBridge().setScriptLogPath(scriptLogPath);
+    hostRuntimeBridge().seedRandom(seed);
+    if (!dateText.empty()) hostRuntimeBridge().startDateAt(dateMs);
+    if (seedText.empty()) LOG_INFO("random seed %llu (--seed gives this run's numbers again)", static_cast<unsigned long long>(seed));
     hostRuntimeBridge().clearTestFailure();
 
     int exitCode = 0;
@@ -510,6 +579,10 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         fprintf(stderr, "Vulkan validation: %u error(s)\n", errors);
         exitCode = 1;
     }
+
+    if (seedText.empty() && exitCode != 0 && exitCode != 77)
+        fprintf(stderr, "This run's random seed was %llu: --seed %llu gives the same numbers again\n",
+                static_cast<unsigned long long>(seed), static_cast<unsigned long long>(seed));
 
     // _exit skips every destructor: the single-instance socket goes by hand.
     releaseSingleInstance();

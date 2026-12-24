@@ -126,7 +126,13 @@ dom::Element* rootScrollerElement();
 // window.scrollY: the root scroller's offset.
 float rootScrollY();
 // window.scrollTo(_, y): move the root scroller.
-void scrollRootTo(float y);
+void scrollRootTo(float y, bool smooth = false);
+// Whether a scroll of `el` (null: the viewport) takes time: what `options`
+// says of `behavior`, else the scroller's CSS scroll-behavior. Never for a
+// person who asked for reduced motion.
+bool scrollIsSmooth(Value options, dom::Element* el);
+// Scroll `el` to (left, top), at once or over the next frames.
+void scrollElementTo(dom::Element* el, double left, double top, bool smooth);
 // Element.getClientRects(): one border box per line fragment for an inline
 // element, the border box otherwise, none for display:none/contents. Same
 // coordinate space as borderBoxOf.

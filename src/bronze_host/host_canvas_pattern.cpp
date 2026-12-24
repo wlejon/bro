@@ -1,4 +1,5 @@
 #include "bronze_host/host_canvas_pattern.h"
+#include "bronze_host/host_offscreen_canvas.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_globals_internal.h"
@@ -116,6 +117,11 @@ PatternSource resolvePatternSource(Value srcIn) {
             return out;
         }
         out.image = img->picture();
+        if (!out.image) out.bad = true;
+        return out;
+    }
+    if (offscreenCanvasOf(src)) {
+        if (canvas::CanvasScene* off = offscreenSceneOf(src)) out.image = off->snapshotImage();
         if (!out.image) out.bad = true;
         return out;
     }

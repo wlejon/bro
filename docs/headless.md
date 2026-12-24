@@ -67,6 +67,14 @@ too small, facing away, or there and the color of what is behind it. They look
 at the state and then at pixels, drawn with it and without it
 ([eye-api.js](eye-api.js)).
 
+### Which value went wrong first
+
+`bro.eye.watch({ speed: () => ship.speed, x: [ship, 'x'] })` reads each value
+every frame. Its `report()` lists what went wrong, the earliest first: a value
+that stopped being finite, jumped, wrapped, chattered, ran away, stopped or
+changed type, with the frame, and for an `[object, 'property']` the line that
+wrote it ([eye-api.js](eye-api.js)).
+
 ### Where a style comes from
 
 `bro.eye.style(element, 'color')` gives the CSS declaration that won, with its
@@ -1076,7 +1084,16 @@ Unless `--no-gpu` is passed (drawn by the CPU, no 3D/WebGL), headless renders on
 
 Time does not advance automatically in headless mode. `advanceTime(ms)` steps in 16 ms (~60 fps) increments (what is left at the end goes in one step up to 17 ms, so `advanceTime(1000 / 60)` is one frame), ticking `setTimeout`/`setInterval`, `requestAnimationFrame`, JS microtasks, `brokit` fetch requests, worker threads, dirty DOM layout, periodic GC (~1 s virtual), and the audio DSP pipeline. Virtual time initializes from the wall clock at engine startup.
 
-For deterministic frames, a script or page may override `Math.random` and `Date.now` per realm (`Math.random = seededGenerator; Date.now = () => t;`); all other JS builtins remain frozen by Bronze lockdown.
+### The same run again
+
+The frame clock is virtual, so a run's frames and `performance.now()` are the same each time. Two things are not, and each has an option:
+
+- **`--seed N`** makes `Math.random` give the same numbers, in the page and in each Worker. A run without it takes a new seed, logs it, and prints it when the run fails: `This run's random seed was 2718281: --seed 2718281 gives the same numbers again`. So a failure that comes once in twenty runs can be had again.
+- **`--date <when>`** starts `Date` at a moment, and moves it with the frame clock: `--date 2026-12-31T23:59:50` (local time; with a `Z`, UTC). For what a page does at midnight, at a change of year, or as a clock goes forward.
+
+`BRO_SEED` and `BRO_DATE` do the same from the environment. `--against` gives both builds one seed and one date. `crypto.getRandomValues` and `randomUUID` stay random, and work that ends in real time (a worker's answer, a file read, the GPU) may still come a frame sooner or later.
+
+A script or page may also override `Math.random` and `Date.now` per realm (`Math.random = seededGenerator; Date.now = () => t;`); all other JS builtins remain frozen by Bronze lockdown.
 
 ### Waiting in scripts: await, or pump
 

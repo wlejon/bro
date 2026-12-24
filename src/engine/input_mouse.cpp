@@ -1,5 +1,6 @@
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
+#include "engine/host_runtime_bridge.h"
 #include "engine/game_input.h"
 #include "engine/inspector.h"
 #include "engine/input_common.h"
@@ -207,6 +208,7 @@ void Engine::handleMouseDown(float x, float y, int button) {
                 impl_->elementScrollbar_.beginDrag(along, em);
                 impl_->input_.scrollbarDragTarget.assign(impl_->document_.get(), hitElem);
             } else if (pageElementScrollbar(hitElem, impl_->elementScrollbar_, em, along)) {
+                impl_->noteUserScroll(hitElem);
                 impl_->dispatchScrollEvent(hitElem);
             }
             impl_->markAppBaseDirty();
@@ -226,6 +228,7 @@ void Engine::handleMouseDown(float x, float y, int button) {
         // A locked pointer has no place on the page: its buttons go to the
         // element that holds the lock, as its motion does.
         dom::Element* target = locked ? locked : hitTest(docX, docY);
+        hostRuntimeBridge().dismissPopovers(impl_->document_.get(), target);
         if (target && target->iframeDoc() &&
             impl_->iframeHandleMouseDown(target, docX, docY, button,
                                   movX, movY, mod)) {

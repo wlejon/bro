@@ -339,6 +339,7 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
         impl_->setViewportScrollY(std::clamp(
             impl_->viewportScrollbar_.updateDrag(y, impl_->documentHeight_, vh, m),
             0.0f, maxScroll));
+        impl_->noteUserScroll(nullptr);
         impl_->uiDirty_ = true;
         impl_->input_.lastMouseX = x;
         impl_->input_.lastMouseY = y;
@@ -356,6 +357,7 @@ void Engine::handleMouseMove(float x, float y, float xrel, float yrel) {
                     impl_->input_.scrollbarDragSystemDoc->document->markDirty();
                 impl_->systemPanels_->markDirty();
             } else {
+                impl_->noteUserScroll(elem);
                 impl_->dispatchScrollEvent(elem);
                 impl_->markAppBaseDirty();
             }

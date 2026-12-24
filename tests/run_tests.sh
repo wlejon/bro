@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Test runner for bro integration tests.
-# Usage: ./tests/run_tests.sh [filter]
-#   filter: optional substring to match test file paths (e.g. "dom" or "click")
+# Usage: ./tests/run_tests.sh [filter...]
+#   filter: substrings of test file paths (e.g. "dom/" "click"); a test that
+#   matches any of them runs, and one that matches no test is an error
 #
 # Discovers all tests/*/test_*.js files, runs each via bro-headless, and reports
 # pass/fail with a summary. The JS tests are the default run; BRO_TEST_JS=0
@@ -226,7 +227,7 @@ if [[ -n "$NEWER" ]]; then
     echo "      cmake --build build --config Release"
     echo ""
     echo "  To run anyway (you are asserting the binary is correct):"
-    echo "      BRO_ALLOW_STALE=1 $0 ${FILTER:-}"
+    echo "      BRO_ALLOW_STALE=1 $0 $*"
     echo ""
     if [[ "${BRO_ALLOW_STALE:-}" != "1" ]]; then
         exit 1
@@ -235,7 +236,7 @@ if [[ -n "$NEWER" ]]; then
     echo ""
 fi
 
-FILTER="${1:-}"
+FILTERS=("$@")
 
 # Per-test timeout so one hung test can't wedge the whole suite (or CI).
 # Override with BRO_TEST_TIMEOUT (seconds). Uses coreutils `timeout` when
@@ -347,9 +348,9 @@ fi
 # run); a filter that names a .js file or a test_* stem overrides that, because
 # such a filter can match nothing else.
 BRO_TEST_JS="${BRO_TEST_JS:-1}"
-if [[ -n "${FILTER:-}" && ( "$FILTER" == *".js" || "$FILTER" == *".ts" || "$FILTER" == *"test_"* ) ]]; then
-    BRO_TEST_JS=1
-fi
+for f in "${FILTERS[@]}"; do
+    if [[ "$f" == *".js" || "$f" == *".ts" || "$f" == *"test_"* ]]; then BRO_TEST_JS=1; fi
+done
 
 # bro's C++ test binaries, built beside bro-headless (src/*/CMakeLists.txt,
 # BRO_BUILD_TESTS). Listed by name so a renamed or dropped one is noticed here.
@@ -636,6 +637,7 @@ run_one_test() {
 
 FILTERED_FILES=()
 FILTERED_RELS=()
+declare -A FILTER_HIT=()
 for TEST_FILE in "${TEST_FILES[@]}"; do
     if [[ "$TEST_FILE" == bronze:* ]]; then
         REL="bronze_host/${TEST_FILE#bronze:}"
@@ -646,11 +648,21 @@ for TEST_FILE in "${TEST_FILES[@]}"; do
     else
         REL="${TEST_FILE#$SCRIPT_DIR/}"
     fi
-    if [[ -n "$FILTER" && "$REL" != *"$FILTER"* && "$TEST_FILE" != *"$FILTER"* ]]; then
-        continue
+    if (( ${#FILTERS[@]} )); then
+        HIT=0
+        for f in "${FILTERS[@]}"; do
+            if [[ "$REL" == *"$f"* || "$TEST_FILE" == *"$f"* ]]; then HIT=1; FILTER_HIT["$f"]=1; fi
+        done
+        (( HIT )) || continue
     fi
     FILTERED_FILES+=("$TEST_FILE")
     FILTERED_RELS+=("$REL")
+done
+for f in "${FILTERS[@]}"; do
+    if [[ -z "${FILTER_HIT[$f]:-}" ]]; then
+        echo "ERROR: no test matches '$f'" >&2
+        exit 2
+    fi
 done
 
 # Group key = first path component (the tests/<dir>/). Sorted input keeps

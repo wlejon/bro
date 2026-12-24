@@ -9,6 +9,7 @@
 #include "dom/document_types.h"
 #include "dom/shadow_root.h"
 #include "dom/scroll_absorber.h"
+#include "dom/scroll_motion.h"
 #include "css/cascade.h"
 #include "layout/box.h"
 #include <thread>
@@ -241,9 +242,21 @@ public:
     // Bumped by every element scroll that moves (Element::setScrollTopValue /
     // Left) and the viewport's: what is under a still pointer may have
     // changed (engine recheckHover).
-    void noteScrolled() { ++scrollGeneration_; }
+    /// `e` (null: the viewport) moved from (x, y).
+    void noteScrolled(Element* e, float x, float y) {
+        ++scrollGeneration_;
+        if (scrollMotion_) scrollMotion_->noteMoved(e, x, y);
+    }
+    // Smooth scrolls, snapping and scrollend (dom/scroll_motion.h): only in
+    // the document an engine moves on each frame. In another, null, and a
+    // scroll is where it was sent at once.
+    void enableScrollMotion() { scrollMotion_ = std::make_unique<ScrollMotion>(*this); }
+    ScrollMotion* scrollMotion() { return scrollMotion_.get(); }
     uint64_t scrollGeneration() const { return scrollGeneration_; }
-    void forgetScrolled(Element* e) { scrolled_.erase(e); }
+    void forgetScrolled(Element* e) {
+        scrolled_.erase(e);
+        if (scrollMotion_) scrollMotion_->forget(e);
+    }
 
     // Who may take an element's scroll with no paint (dom/scroll_absorber.h).
     void setScrollAbsorber(ScrollAbsorber* a) { scrollAbsorber_ = a; }
@@ -329,8 +342,7 @@ public:
     // An ordered set of elements painted above the whole document, each over
     // its own ::backdrop, in insertion order (last = topmost), regardless of
     // z-index, stacking contexts or ancestor overflow clipping; hit testing
-    // tries them first, topmost first. A modal dialog is one client, and
-    // Fullscreen and popovers are the others the mechanism is shaped for.
+    // tries them first, topmost first. A modal dialog and a popover are in it.
     //
     // `modal` marks an entry that makes everything outside it inert: the
     // topmost modal entry is the "blocking element" — it matches :modal, only
@@ -344,10 +356,16 @@ public:
         Element* element = nullptr;
         bool modal = false;
         std::string requiredAttribute;
+        // An open popover (:popover-open); the button that opened it, and
+        // what had focus before. Read the two only after ownsNode.
+        bool popover = false;
+        Element* invoker = nullptr;
+        Element* focusBefore = nullptr;
     };
     // Append (moving it to the top when already present). Marks the document
     // dirty: the element's :modal state and its paint order change.
     void addToTopLayer(Element* el, bool modal, std::string requiredAttribute = {});
+    void addPopover(Element* el, Element* invoker, Element* focusBefore);
     // False when `el` was not in the top layer.
     bool removeFromTopLayer(Element* el);
     bool isInTopLayer(const Element* el) const;
@@ -719,6 +737,7 @@ private:
     // so the pointers never outlive it.
     std::unordered_map<size_t, std::vector<Element*>> styleDonors_;
     std::unordered_set<Element*> scrolled_;  // noteScrollOffset
+    std::unique_ptr<ScrollMotion> scrollMotion_;
     uint64_t scrollGeneration_ = 0;
     ScrollAbsorber* scrollAbsorber_ = nullptr;
     std::unordered_set<Element*> scrollContainers_;  // noteScrollContainer

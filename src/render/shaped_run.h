@@ -227,7 +227,7 @@ private:
     // one run from the line's start in the common case (a code block's text
     // node); a run that begins mid-line (after a highlighted span) measures
     // from its own start.
-    void expandTabs();
+    void expandTabs(std::string_view cssFeatures);
 
     // Finish construction: derive cluster table + bounds from the flat glyph
     // arrays the shaping filled in.

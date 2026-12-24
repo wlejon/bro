@@ -41,7 +41,7 @@ namespace {
 
 // GlobalEventHandlers: the types the window and the document both carry.
 constexpr const char* kGlobalHandlerTypes[] = {
-    "abort", "animationend", "animationiteration", "animationstart", "auxclick", "blur", "cancel",
+    "abort", "animationend", "animationiteration", "animationstart", "auxclick", "beforetoggle", "blur", "cancel",
     "change", "click", "close", "contextmenu", "copy", "cut", "dblclick", "drag", "dragend",
     "dragenter", "dragleave", "dragover", "dragstart", "drop", "focus", "gotpointercapture", "input",
     "invalid", "keydown", "keypress", "keyup", "load", "lostpointercapture", "mousedown",

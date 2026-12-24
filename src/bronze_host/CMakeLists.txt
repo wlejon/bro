@@ -111,6 +111,9 @@ set(BRO_BRONZE_HOST_SOURCES
     host_control_ctl.cpp
     host_control_loop.cpp
     host_script_log.cpp
+    host_repeatable.cpp
+    host_popover.cpp
+    host_offscreen_canvas.cpp
     host_headless_test_hooks.cpp
     host_mem_probe.cpp
     host_touch.cpp

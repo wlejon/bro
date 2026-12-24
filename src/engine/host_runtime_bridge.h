@@ -122,6 +122,10 @@ public:
 
     // DOM / window / panel / splash notifications
     virtual void hostFocusElement(dom::Element*) {}
+    /// A button's popovertarget or commandfor (host_popover.h); false when it has neither.
+    virtual bool runButtonCommand(dom::Element*) { return false; }
+    /// A press on an element (null: on none) closes the popovers it is outside of.
+    virtual void dismissPopovers(dom::Document*, dom::Element*) {}
     virtual bool runAnchorDownload(dom::Element*) { return false; }
     virtual void hostFollowHyperlink(dom::Element*) {}
     virtual void dispatchWindowFocus(bool) {}
@@ -136,6 +140,11 @@ public:
     // Headless test & script state
     virtual void setScriptArgs(const std::vector<std::string>&) {}
     virtual void setScriptLogPath(const std::string&) {}
+    /// Math.random starts from this, on this thread and in every Worker made.
+    virtual void seedRandom(uint64_t) {}
+    /// Date starts at this many ms since 1970 and moves as performance.now()
+    /// does.
+    virtual void startDateAt(double) {}
     virtual bool hasTestFailure() { return false; }
     virtual void clearTestFailure() {}
     virtual void setTestFailure(bool) {}

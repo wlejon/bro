@@ -286,6 +286,13 @@ public:
         return false;
     }
 
+    bool isPopoverOpen() const override {
+        if (!elem_ || !elem_->document()) return false;
+        for (const auto& e : elem_->document()->topLayer())
+            if (e.element == elem_) return e.popover;
+        return false;
+    }
+
     void* scope() const override {
         if (!elem_) return nullptr;
         return static_cast<void*>(elem_->containingShadowRoot());

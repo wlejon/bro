@@ -66,6 +66,7 @@ bool Engine::Impl::windowIdle() const {
     if (!framePresenter_ || !framePresenter_->isRasterIdle()) return false;
     if (vulkanPresenter_ && vulkanPresenter_->flashSettling()) return false;  // presents still owed
     if (wheelResidualY_ != 0.0f) return false;
+    if (document_ && document_->scrollMotion() && document_->scrollMotion()->active()) return false;
     if (clickThrough_.inputRegionStale) return false;  // a click-through region still to catch up
     if (control_ && control_->hasTickers()) return false;  // input timelines, recordings
     // Script with work for the very next frame: a requestAnimationFrame

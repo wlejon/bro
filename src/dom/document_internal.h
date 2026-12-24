@@ -69,6 +69,7 @@ inline uint8_t propFlags(const std::string& p) {
             "z-index", "user-select", "-webkit-user-select",
             "caret-color", "accent-color", "fill", "stroke", "stroke-width",
             "clip-path", "mask", "mask-image", "mask-size", "mask-position", "mask-repeat",
+            "scroll-behavior", "scroll-snap-type", "scroll-snap-align", "scroll-snap-stop",
             "scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left",
             "scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left",
             "will-change", "-webkit-text-fill-color",

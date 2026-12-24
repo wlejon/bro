@@ -415,6 +415,20 @@ bool Writer::handle(uint32_t m) {
         out_.u32(idx);
         return true;
     }
+    if (offscreenCanvasOf(val)) {
+        std::string why = "OffscreenCanvas must be listed in the transferList";
+        OffscreenTransfer moved;
+        if (isTransferred(val, transfers_)) why = takeOffscreenCanvas(val, moved);
+        if (!why.empty()) {
+            ev::throwTypeError("postMessage: " + why);
+            return false;
+        }
+        const uint32_t idx = static_cast<uint32_t>(msg_.offscreens.size());
+        msg_.offscreens.push_back(std::move(moved));
+        out_.u8(kTransferOffscreen);
+        out_.u32(idx);
+        return true;
+    }
     // A Mesh is TRANSFERABLE and never cloned: its MeshData moves across by
     // pointer and the sender's handle is left empty, the way a transferred
     // ArrayBuffer is detached. Cloning one silently would copy what is often
@@ -612,6 +626,7 @@ bool serializeMessage(Value val, std::span<const Value> transfers, Message& out,
     out.buffers.clear();
     out.sharedBuffers.clear();
     out.transferredImages.clear();
+    out.offscreens.clear();
     out.sharedSnapshots.clear();
     out.transferredMeshes.clear();
     out.transferredTensors.clear();

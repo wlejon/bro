@@ -354,6 +354,30 @@ dialog:modal {
     visibility: visible;
 }
 
+[popover]:not(:popover-open):not(dialog[open]) {
+    display: none;
+}
+
+dialog:popover-open {
+    display: block;
+}
+
+[popover] {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: fit-content;
+    height: fit-content;
+    margin: auto;
+    border: solid;
+    padding: 0.25em;
+    overflow: auto;
+    background-color: white;
+    color: black;
+}
+
 /* The box painted under every top-layer element, over the rest of the page
    (CSS Position 4 §backdrop). Only a modal dialog gets a visible one. */
 ::backdrop {

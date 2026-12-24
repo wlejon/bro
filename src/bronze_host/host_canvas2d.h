@@ -33,6 +33,7 @@ struct Canvas2DCustomStyles {
 
 struct HostCanvas2DCell {
     dom::Element* el = nullptr;
+    std::shared_ptr<canvas::CanvasScene> own;   // an OffscreenCanvas's; else el's
     std::shared_ptr<Canvas2DTransformTracker> tracker;
     std::shared_ptr<Canvas2DCustomStyles> styles;
 
@@ -92,7 +93,8 @@ inline HostCanvas2DCell* unwrapCanvas2D(bronze::embed::Value v) noexcept {
 }
 
 void installCanvas2DContextClass();
-bronze::embed::Value makeCanvas2DContextValue(bronze::embed::Value canvasVal, dom::Element* el = nullptr);
+bronze::embed::Value makeCanvas2DContextValue(bronze::embed::Value canvasVal, dom::Element* el = nullptr,
+                                              std::shared_ptr<canvas::CanvasScene> own = nullptr);
 canvas::CanvasScene* liveCanvasSceneFor(dom::Element* el);
 dom::Element* liveCanvasElementFor(dom::Element* el);
 
