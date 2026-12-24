@@ -75,7 +75,7 @@ function makeArena() {
         if (k === 0) return;
         const fx = k === 1 ? 2.6 : k === -1 ? -2.6 : k === 2 ? 1.8 : -1.8;
         const fz = k === 2 ? 1.4 * zSign : k === -2 ? -1.4 * zSign : 0;
-        world.applyImpulse(body, [fx, 0, fz]);
+        world.applyImpulse(body, [fx, 0, fz], [0, 0, 0]);
     };
     const tick = (inputs, frame) => {
         push(p0, inputs[0] | 0, 1);

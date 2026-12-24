@@ -189,6 +189,8 @@ void ThinSolve::nearBodies() {
         gatherAll(k->count(), 32, contacts, [&](std::size_t from, std::size_t to, std::vector<Contact>& out) {
             for (std::size_t i = from; i < to; i++) if (!pt[static_cast<std::size_t>(o) + i].held) ask(o + static_cast<std::int32_t>(i), kNone, o + static_cast<std::int32_t>(i), out);
         });
+        if (left > T - 0.5 * h)
+            for (const Thin::Hold& g : k->holds) ask(o + g.point, kNone, o + g.point, heldIn);
         // (What is longer between two points than it is thick can have something between them.)
         gatherAll(k->edges.size(), 64, contacts, [&](std::size_t from, std::size_t to, std::vector<Contact>& out) {
             for (std::size_t i = from; i < to; i++) {

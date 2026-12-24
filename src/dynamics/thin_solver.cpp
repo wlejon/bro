@@ -717,6 +717,7 @@ void ThinSolve::solve() {
     for (int s = 0; s < n; s++) {
         left = T - s * h;
         near();
+        if (s == 0) doubtful();
         colours();
         awake.resize(pt.size());
         onBody.assign(bodies.size(), {});
@@ -840,6 +841,7 @@ void ThinSolve::finish() {
     for (Moved& m : w.moved)
         if (std::binary_search(shifted.begin(), shifted.end(), m.body)) m.pose = poseOf(b3Body_GetTransform(w.bodies[m.body].id));
     tell();
+    strained();
 }
 
 void ThinSolve::tell() {

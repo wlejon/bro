@@ -8,6 +8,7 @@ add_library(bro_dynamics STATIC
     world_sdf.cpp
     world_rays.cpp
     world_contacts.cpp
+    world_warnings.cpp
     world_instances.cpp
     world_colliders.cpp
     world_frames.cpp

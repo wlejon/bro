@@ -9,6 +9,7 @@
 #include "engine/audio_dynamics_bridge.h"
 #include "engine/audio_emitter_manager.h"
 #include "engine/engine.h"
+#include "util/log.h"
 #include "embed/embed_object_builder.h"
 #include "embed/embed_typed_array.h"
 
@@ -18,6 +19,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace ev = bronze::embed;
@@ -60,11 +62,21 @@ bro::dynamics::World* worldInFlightOf(int32_t id) noexcept {
     return t[static_cast<std::size_t>(id)].get();
 }
 
+// Each of a world's warnings to the log, once.
+thread_local std::unordered_map<int32_t, std::size_t> t_said;
+void sayWarnings(int32_t id, const World& w) noexcept {
+    const auto& all = w.warnings();
+    if (all.empty()) return;
+    std::size_t& n = t_said[id];
+    for (; n < all.size(); n++) LOG_WARN("bro.dynamics: %s", all[n].text.c_str());
+}
+
 bro::dynamics::World* worldOf(int32_t id) noexcept {
     World* w = worldInFlightOf(id);
     if (w) {
         w->join();
         followKernelFields(id, *w);
+        sayWarnings(id, *w);
     }
     return w;
 }
@@ -256,6 +268,7 @@ void HostDynamicsWorld::destroy() noexcept {
     }
     forgetKernelFields(worldId);
     forgetVoxelColliders(worldId);
+    t_said.erase(worldId);
     shown.reset();
     shownIn.reset();
     worldId = -1;
@@ -311,6 +324,7 @@ void HostDynamicsWorld::step(double dt, double substeps) noexcept {
         const float stepDt = (!std::isfinite(dt) || dt <= 0.0) ? (1.0f / 60.0f) : static_cast<float>(dt);
         const int stepSub = (!std::isfinite(substeps) || substeps < 1.0) ? 4 : satCast<int>(substeps);
         w->step(stepDt, stepSub);
+        sayWarnings(worldId, *w);
     }
 }
 
@@ -339,12 +353,17 @@ ev::Value HostDynamicsWorld::pose(int32_t body) {
     return makeF32Array(v);
 }
 
+static void wrongPose(const char* what) {
+    ev::throwTypeError(std::string("bro.dynamics: ") + what + ": a pose is [x, y, z, qx, qy, qz, qw]");
+}
+
 void HostDynamicsWorld::setPose(int32_t body, ev::Value poseVal) {
     World* w = worldOf(worldId);
-    if (!w || !ev::isObject(poseVal)) return;
+    if (!w) return;
+    if (!ev::isObject(poseVal)) wrongPose("setPose");
     ev::Persistent vp(poseVal);
     const uint32_t len = static_cast<uint32_t>(std::max(0.0, ev::toDouble(ev::getProperty(vp.get(), "length"))));
-    if (len < 7) return;
+    if (len < 7) wrongPose("setPose");
     bro::dynamics::PoseD p;
     for (int i = 0; i < 3; ++i) p.p[i] = ev::toDouble(ev::getElement(vp.get(), i));
     for (int i = 0; i < 4; ++i) p.q[i] = static_cast<float>(ev::toDouble(ev::getElement(vp.get(), 3 + i)));
@@ -365,22 +384,31 @@ void HostDynamicsWorld::setVelocity(int32_t body, ev::Value linear, std::optiona
     if (World* w = worldOf(worldId)) w->setVelocity(rawId(body), v, v + 3);
 }
 
-void HostDynamicsWorld::applyImpulse(int32_t body, ev::Value impulse, ev::Value at) {
-    ev::Persistent impP(impulse), atP(at);
-    float imp[3] = {0, 0, 0};
-    double pt[3] = {0, 0, 0};
-    readVec3(impP.get(), imp);
-    readVec3d(atP.get(), pt);
-    if (World* w = worldOf(worldId)) w->applyImpulseD(rawId(body), imp, pt);
+// What pushes a body, and where: at its centre of mass when that is left out.
+static void readPush(World* w, int32_t body, const char* what, ev::Value push, std::optional<ev::Value> at, float out[3], double where[3]) {
+    ev::Persistent pushP(push), atP(at.value_or(ev::undefined()));
+    if (!readVec3(pushP.get(), out)) ev::throwTypeError(std::string("bro.dynamics: ") + what + ": what it pushes with is [x, y, z]");
+    if (ev::isUndefined(atP.get()) || ev::isNull(atP.get())) {
+        if (w) w->centerD(rawId(body), where);
+    } else if (!readVec3d(atP.get(), where)) {
+        ev::throwTypeError(std::string("bro.dynamics: ") + what + ": where it pushes is [x, y, z], or left out for the body's centre");
+    }
 }
 
-void HostDynamicsWorld::applyForce(int32_t body, ev::Value force, ev::Value at) {
-    ev::Persistent fP(force), atP(at);
+void HostDynamicsWorld::applyImpulse(int32_t body, ev::Value impulse, std::optional<ev::Value> at) {
+    World* w = worldOf(worldId);
+    float imp[3] = {0, 0, 0};
+    double pt[3] = {0, 0, 0};
+    readPush(w, body, "applyImpulse", impulse, at, imp, pt);
+    if (w) w->applyImpulseD(rawId(body), imp, pt);
+}
+
+void HostDynamicsWorld::applyForce(int32_t body, ev::Value force, std::optional<ev::Value> at) {
+    World* w = worldOf(worldId);
     float f[3] = {0, 0, 0};
     double pt[3] = {0, 0, 0};
-    readVec3(fP.get(), f);
-    readVec3d(atP.get(), pt);
-    if (World* w = worldOf(worldId)) w->applyForceD(rawId(body), f, pt);
+    readPush(w, body, "applyForce", force, at, f, pt);
+    if (w) w->applyForceD(rawId(body), f, pt);
 }
 
 void HostDynamicsWorld::applyTorque(int32_t body, ev::Value torque) {
@@ -401,7 +429,7 @@ void HostDynamicsWorld::moveTo(int32_t body, ev::Value poseVal, std::optional<do
     bro::dynamics::PoseD p;
     if (ev::isTypedArray(pv.get())) {
         const auto info = ev::typedArrayInfo(pv.get());
-        if (!info.data || info.elementCount < 7) return;
+        if (!info.data || info.elementCount < 7) wrongPose("moveTo");
         if (info.elementKind == ev::elements::Float64) {
             const auto* src = reinterpret_cast<const double*>(info.data);
             for (int i = 0; i < 3; ++i) p.p[i] = src[i];
@@ -411,15 +439,15 @@ void HostDynamicsWorld::moveTo(int32_t body, ev::Value poseVal, std::optional<do
             for (int i = 0; i < 3; ++i) p.p[i] = src[i];
             for (int i = 0; i < 4; ++i) p.q[i] = src[3 + i];
         } else {
-            return;
+            wrongPose("moveTo");
         }
     } else if (ev::isObject(pv.get())) {
         const double len = ev::toDouble(ev::getProperty(pv.get(), "length"));
-        if (!(len >= 7.0)) return;
+        if (!(len >= 7.0)) wrongPose("moveTo");
         for (int i = 0; i < 3; ++i) p.p[i] = ev::toDouble(ev::getElement(pv.get(), i));
         for (int i = 0; i < 4; ++i) p.q[i] = static_cast<float>(ev::toDouble(ev::getElement(pv.get(), 3 + i)));
     } else {
-        return;
+        wrongPose("moveTo");
     }
     w->moveToD(rawId(body), p, static_cast<float>(dt.value_or(1.0 / 60.0)));
 }
@@ -596,6 +624,7 @@ void installDynamicsApi(ev::Value broRoot) {
         .method<&W::touched>("touched")
         .method<&W::hits>("hits")
         .method<&W::contacts>("contacts")
+        .method<&W::warnings>("warnings")
         .method<&W::showContacts>("showContacts")
         .method<&W::raycast>("raycast")
         .method<&W::raycastBatch>("raycastBatch")

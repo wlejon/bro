@@ -310,6 +310,14 @@ struct ContactPoint {
     float gap = 0;                  // m between their surfaces, less than 0 within each other
 };
 
+// Something asked of a world that it cannot do, or that will not come out as it was meant.
+struct Warning {
+    std::string kind, text;
+    std::uint32_t body = kWorld, thin = kWorld;  // what it is of
+    int times = 1;
+    double how = 0;                              // how bad: the text tells of the worst
+};
+
 class Structure;
 class Thin;
 struct ThinDesc;
@@ -463,6 +471,8 @@ public:
     void contacts(std::vector<ContactPoint>& out) const;
     void contactsOf(std::uint32_t body, std::vector<ContactPoint>& out) const;
     void contactsOfThin(std::uint32_t thin, std::vector<ContactPoint>& out) const;
+    // What it was asked that does not work out, each kind once a body or thin thing.
+    const std::vector<Warning>& warnings() const;
     // Active contact pairs for awake bodies (normal force, tangential slide and rolling speed).
     void activeContacts(std::vector<ContactState>& out) const;
     // Per-body acoustic material tag and geometric shape info.

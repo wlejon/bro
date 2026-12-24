@@ -464,16 +464,12 @@ void ReferenceFrame::transformRay(const ReferenceFrame* from, const ReferenceFra
 // ---------------------------------------------------------------------------
 
 void World::applyImpulseD(std::uint32_t body, const float impulse[3], const double at[3]) {
-    if (!impl_->hasValidBody(body) || !world_detail::finite3f(impulse) || !world_detail::finite3d(at)) {
-        return;
-    }
+    if (!impl_->can("applyImpulse", body, world_detail::finite3f(impulse) && world_detail::finite3d(at), true)) return;
     b3Body_ApplyLinearImpulse(impl_->bodies[body].id, world_detail::v3(impulse), b3Pos{at[0], at[1], at[2]}, true);
 }
 
 void World::applyForceD(std::uint32_t body, const float force[3], const double at[3]) {
-    if (!impl_->hasValidBody(body) || !world_detail::finite3f(force) || !world_detail::finite3d(at)) {
-        return;
-    }
+    if (!impl_->can("applyForce", body, world_detail::finite3f(force) && world_detail::finite3d(at), true)) return;
     b3Body_ApplyForce(impl_->bodies[body].id, world_detail::v3(force), b3Pos{at[0], at[1], at[2]}, true);
 }
 

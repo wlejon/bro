@@ -4030,9 +4030,7 @@ declare class World {
   addStructure(...args: any[]): any;
   addThin(...args: any[]): any;
   applyForce(...args: any[]): any;
-  applyForceD(...args: any[]): any;
   applyImpulse(...args: any[]): any;
-  applyImpulseD(...args: any[]): any;
   applyImpulsesBatch(...args: any[]): any;
   applyTorque(...args: any[]): any;
   awakeInstanceOverlaps(...args: any[]): any;
@@ -4101,6 +4099,7 @@ declare class World {
   updateKernelField(...args: any[]): any;
   velocity(...args: any[]): any;
   wake(...args: any[]): any;
+  warnings(...args: any[]): any;
   [key: string]: any;
 }
 declare class XMLSerializer {

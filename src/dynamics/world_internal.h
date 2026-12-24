@@ -389,6 +389,11 @@ struct World::Impl {
         return stops;
     }
 
+    // (world_warnings.cpp)
+    std::vector<Warning> warned;
+    void warn(const char* kind, std::uint32_t body, std::uint32_t thin, double how, std::string text);
+    bool can(const char* what, std::uint32_t body, bool sound, bool pushes);
+    void sent(std::uint32_t body, const b3WorldTransform& to, float dt);
     bool hasValidBody(std::uint32_t body) const noexcept {
         return body < bodies.size() && bodies[body].alive && b3Body_IsValid(bodies[body].id);
     }

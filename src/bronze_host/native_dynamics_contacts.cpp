@@ -88,6 +88,21 @@ ev::Value HostDynamicsWorld::contacts(std::optional<ev::Value> of) {
     });
 }
 
+ev::Value HostDynamicsWorld::warnings() {
+    const World* w = worldOf(worldId);
+    if (!w) return makeEmptyArray();
+    return ev::hostArrayOf(w->warnings().size(), [&](std::size_t i) {
+        const bro::dynamics::Warning& g = w->warnings()[i];
+        ev::ObjectBuilder o;
+        o.set("kind", g.kind);
+        o.set("text", g.text);
+        if (g.body != bro::dynamics::kWorld) o.set("body", static_cast<double>(g.body));
+        if (g.thin != bro::dynamics::kWorld) o.set("thin", static_cast<double>(g.thin));
+        o.set("times", static_cast<double>(g.times));
+        return o.build();
+    });
+}
+
 ev::Value HostDynamicsWorld::showContacts(ev::Value scene, std::optional<ev::Value> options) {
     if (!ev::isObject(scene)) ev::throwTypeError("bro.dynamics: showContacts: a scene to show them in comes first");
     ev::Persistent into(scene), opts(options ? *options : ev::undefined());

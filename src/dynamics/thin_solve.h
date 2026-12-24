@@ -211,6 +211,9 @@ struct ThinSolve {
     std::vector<std::uint8_t> colour; // by point
     void solve();
     void tell();   // World::contacts
+    void doubtful();  // World::warnings, as a step begins and as it ends
+    void strained();
+    std::vector<Contact> heldIn;      // what held points met as the step began
     bool sheetPoint(Thin& k, std::size_t thing, std::size_t i);  // whether it moved
     void nearSelf();
     void pairs();

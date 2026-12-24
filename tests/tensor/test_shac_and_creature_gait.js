@@ -17,7 +17,7 @@
     });
     const witness = world.addSphere({ radius: 0.25, position: [4.0, 5.0, 0.0], mass: 1.0 });
     // Put box in sliding contact so Box3D sliding-friction analytical gradient is active
-    world.applyImpulse(box, [0.5, 0.0, 0.0]);
+    world.applyImpulse(box, [0.5, 0.0, 0.0], [0, 0, 0]);
     world.step(1 / 60, 2);
     const witnessBefore = Array.from(world.pose(witness));
     const boxBefore = Array.from(world.pose(box));

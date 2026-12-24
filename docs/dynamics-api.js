@@ -307,17 +307,11 @@ class World {
     velocity(body) {}
     setVelocity(body, linear, angular) {}
 
-    /** An impulse (N s) at a point of the world; wakes the body. */
+    /** An impulse (N s) at a point of the world, or at its centre of mass when `at` is left out; wakes the body. */
     applyImpulse(body, impulse, at) {}
 
-    /** Double-precision `applyImpulse` for planetary/orbital coordinates (`at` in f64). */
-    applyImpulseD(body, impulse, at) {}
-
-    /** A force (N) at a point of the world, for the next step; wakes the body. */
+    /** A force (N) at a point of the world, or at its centre of mass when `at` is left out, for the next step; wakes the body. */
     applyForce(body, force, at) {}
-
-    /** Double-precision `applyForce` for planetary/orbital coordinates (`at` in f64). */
-    applyForceD(body, force, at) {}
 
     /** A torque (N m, world axes) for the next step; wakes the body. */
     applyTorque(body, torque) {}
@@ -427,6 +421,21 @@ class World {
      * @returns {Float32Array}
      */
     hits() {}
+
+    /**
+     * What this world was asked that does not work out, so that it is not first seen as something
+     * flying off later. Each goes to the log too, once. Each kind is there once a body or Thin, with
+     * how many `times`, and `text` tells of the worst of them:
+     * - a pose, push or speed for a body that is not there, is not finite, or cannot be moved so
+     *   (a force on a kinematic body, anything on a fixed one): `kind` is the method;
+     * - 'moveTo turn', 'moveTo far': more than 1 rad in a step, or farther than it is wide;
+     * - 'hold far': a held point led faster than 15 m/s;
+     * - 'held inside', 'begins inside': a rope's or cloth's point within a body;
+     * - 'stretched': one that does not stretch, 1.15 of its length or more: held too far apart, or
+     *   round something too wide for it.
+     * @returns {Array<{kind: string, text: string, body?: number, thin?: number, times: number}>}
+     */
+    warnings() {}
 
     /**
      * What presses on what, as the last step left it: where to look first when something slides,

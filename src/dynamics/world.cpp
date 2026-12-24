@@ -644,7 +644,7 @@ PoseD World::poseD(std::uint32_t body) const {
 }
 
 void World::setPose(std::uint32_t body, const Pose& pose) {
-    if (!impl_->hasValidBody(body) || !finitePose(pose)) return;
+    if (!impl_->can("setPose", body, finitePose(pose), false)) return;
     const b3Quat q = normalizedQuat(pose.q);
     b3Body_SetTransform(impl_->bodies[body].id, b3Pos{pose.p[0], pose.p[1], pose.p[2]}, q);
     PoseD pd;
@@ -657,7 +657,7 @@ void World::setPose(std::uint32_t body, const Pose& pose) {
 }
 
 void World::setPoseD(std::uint32_t body, const PoseD& pose) {
-    if (!impl_->hasValidBody(body) || !finitePoseD(pose)) return;
+    if (!impl_->can("setPose", body, finitePoseD(pose), false)) return;
     const b3Quat q = normalizedQuat(pose.q);
     b3Body_SetTransform(impl_->bodies[body].id, b3Pos{pose.p[0], pose.p[1], pose.p[2]}, q);
     PoseD norm = pose;
@@ -679,41 +679,43 @@ void World::velocity(std::uint32_t body, float linear[3], float angular[3]) cons
 }
 
 void World::setVelocity(std::uint32_t body, const float linear[3], const float angular[3]) {
-    if (!impl_->hasValidBody(body) || !finite3f(linear) || !finite3f(angular)) return;
+    if (!impl_->can("setVelocity", body, finite3f(linear) && finite3f(angular), false)) return;
     b3Body_SetLinearVelocity(impl_->bodies[body].id, v3(linear));
     b3Body_SetAngularVelocity(impl_->bodies[body].id, v3(angular));
 }
 
 void World::applyImpulse(std::uint32_t body, const float impulse[3], const float at[3]) {
-    if (!impl_->hasValidBody(body) || !finite3f(impulse) || !finite3f(at)) return;
+    if (!impl_->can("applyImpulse", body, finite3f(impulse) && finite3f(at), true)) return;
     b3Body_ApplyLinearImpulse(impl_->bodies[body].id, v3(impulse), b3Pos{at[0], at[1], at[2]}, true);
 }
 
 void World::applyForce(std::uint32_t body, const float force[3], const float at[3]) {
-    if (!impl_->hasValidBody(body) || !finite3f(force) || !finite3f(at)) return;
+    if (!impl_->can("applyForce", body, finite3f(force) && finite3f(at), true)) return;
     b3Body_ApplyForce(impl_->bodies[body].id, v3(force), b3Pos{at[0], at[1], at[2]}, true);
 }
 
 void World::applyTorque(std::uint32_t body, const float torque[3]) {
-    if (!impl_->hasValidBody(body) || !finite3f(torque)) return;
+    if (!impl_->can("applyTorque", body, finite3f(torque), true)) return;
     b3Body_ApplyTorque(impl_->bodies[body].id, v3(torque), true);
 }
 
 float World::mass(std::uint32_t body) const { return impl_->hasValidBody(body) ? b3Body_GetMass(impl_->bodies[body].id) : 0.0f; }
 
 void World::moveTo(std::uint32_t body, const Pose& pose, float dt) {
-    if (!impl_->hasValidBody(body) || !finitePose(pose) || !std::isfinite(dt) || !(dt > 0.0f)) return;
+    if (!impl_->can("moveTo", body, finitePose(pose) && std::isfinite(dt) && dt > 0.0f, false)) return;
     b3WorldTransform t;
     t.p = b3Pos{pose.p[0], pose.p[1], pose.p[2]};
     t.q = normalizedQuat(pose.q);
+    impl_->sent(body, t, dt);
     b3Body_SetTargetTransform(impl_->bodies[body].id, t, dt, true);
 }
 
 void World::moveToD(std::uint32_t body, const PoseD& pose, float dt) {
-    if (!impl_->hasValidBody(body) || !finitePoseD(pose) || !std::isfinite(dt) || !(dt > 0.0f)) return;
+    if (!impl_->can("moveTo", body, finitePoseD(pose) && std::isfinite(dt) && dt > 0.0f, false)) return;
     b3WorldTransform t;
     t.p = b3Pos{pose.p[0], pose.p[1], pose.p[2]};
     t.q = normalizedQuat(pose.q);
+    impl_->sent(body, t, dt);
     b3Body_SetTargetTransform(impl_->bodies[body].id, t, dt, true);
 }
 

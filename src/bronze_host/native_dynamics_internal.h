@@ -202,8 +202,8 @@ struct HostDynamicsWorld {
     bronze::embed::Value velocity(int32_t body);
     void setVelocity(int32_t body, bronze::embed::Value linear,
                      std::optional<bronze::embed::Value> angular);
-    void applyImpulse(int32_t body, bronze::embed::Value impulse, bronze::embed::Value at);
-    void applyForce(int32_t body, bronze::embed::Value force, bronze::embed::Value at);
+    void applyImpulse(int32_t body, bronze::embed::Value impulse, std::optional<bronze::embed::Value> at);
+    void applyForce(int32_t body, bronze::embed::Value force, std::optional<bronze::embed::Value> at);
     void applyTorque(int32_t body, bronze::embed::Value torque);
     double mass(int32_t body) noexcept;
     void moveTo(int32_t body, bronze::embed::Value poseVal, std::optional<double> dt);
@@ -287,6 +287,7 @@ struct HostDynamicsWorld {
     bronze::embed::Value thinRateGet() noexcept { return bronze::embed::undefined(); }
     void thinRateSet(double hertz) noexcept;
     // (native_dynamics_contacts.cpp)
+    bronze::embed::Value warnings();
     bronze::embed::Value contacts(std::optional<bronze::embed::Value> of);
     bronze::embed::Value showContacts(bronze::embed::Value scene, std::optional<bronze::embed::Value> options);
     std::shared_ptr<bronze::embed::Persistent> shown, shownIn;   // the node, and the scene it is in

@@ -59,6 +59,7 @@ public:
     };
     // A point held: on a body (at its place there), or in the world, carried from `from` to `at`
     // over the next step.
+    bool begun = false;   // a step of it has been taken
     struct Hold {
         std::int32_t point = 0;
         std::uint32_t body = 0xffffffffu;
