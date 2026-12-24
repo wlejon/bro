@@ -63,6 +63,13 @@ const ir = document.getElementById('inp').getBoundingClientRect();
 const tar = document.getElementById('ta').getBoundingClientRect();
 assert(Math.abs(ir.height - Math.round(ir.height)) < 0.01,
        'input height should use integer-rounded line metrics, got ' + ir.height);
-assert(tar.width >= 190, 'textarea cols=20 width should use ceil(charW)+16 gutter, got ' + tar.width);
+// One character of the textarea's own font, whichever monospace this machine has.
+const probe = document.createElement("span");
+probe.style.cssText = "font-family:monospace;font-size:14px;white-space:pre";
+probe.textContent = "0".repeat(20);
+root.appendChild(probe);
+flush();
+const wantW = 20 * Math.ceil(probe.getBoundingClientRect().width / 20 - 0.001) + 16;
+assert(tar.width >= wantW, "textarea cols=20 width should use ceil(charW)+16 gutter (" + wantW + "), got " + tar.width);
 
 root.innerHTML = '';

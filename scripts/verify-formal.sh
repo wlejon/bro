@@ -115,6 +115,16 @@ if ! [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
     exit 2
 fi
 
+# Where a build directory has a program: under Release/ with .exe when Visual
+# Studio made it.
+exe_in() {
+    local path="$1/$2"
+    if grep -q "^CMAKE_GENERATOR:INTERNAL=Visual Studio" "$1/CMakeCache.txt" 2>/dev/null; then
+        path="$(dirname "$path")/Release/$(basename "$path").exe"
+    fi
+    echo "$path"
+}
+
 pick_build_dir() {
     local override="$1"; shift
     if [[ -n "$override" ]]; then
@@ -225,7 +235,7 @@ ensure_targets() {
             return 1
         fi
         CURRENT_TMP="$(mktemp)"
-        if cmake --build "$build_dir" --target "${targets[@]}" -j "$JOBS" >"$CURRENT_TMP" 2>&1; then
+        if cmake --build "$build_dir" --config Release --target "${targets[@]}" -j "$JOBS" >"$CURRENT_TMP" 2>&1; then
             if [[ "$JSON_OUT" -eq 1 ]]; then
                 cat "$CURRENT_TMP" >&2
             else
@@ -264,10 +274,10 @@ verify_brass_proof_bundle() {
     # 1) Multi-function 8-tier + GC stack-map proof bundle
     local multi_mir
     multi_mir=$'module @verify_formal_multi\nfunc @arith_fold(%a: i64, %b: i64) -> i64 {\nbb0:\n  %c0 = iconst.i64 0\n  %x0 = add.i64 %a, %c0\n  %x1 = sub.i64 %x0, %b\n  %x2 = add.i64 %x1, %b\n  ret %x2\n}\nfunc @branch_opt(%a: i64, %b: i64) -> i64 {\nbb0:\n  %c0 = iconst.i64 0\n  %x0 = add.i64 %a, %c0\n  %x1 = add.i64 %a, %b\n  %x2 = add.i64 %x0, %b\n  %lt = slt.i64 %x1, %x2\n  br_if %lt, bb1, bb2\nbb1:\n  %d = sub.i64 %x1, %b\n  br bb3(%d)\nbb2:\n  %e = xor.i64 %x2, %a\n  br bb3(%e)\nbb3(%v: i64):\n  ret %v\n}\nfunc @mem_rle(%p: ptr, %v: i64) -> i64 {\nbb0:\n  store.i64 %p, 0, %v\n  %r1 = load.i64 %p, 0\n  %r2 = add.i64 %r1, %v\n  ret %r2\n}\n'
-    printf "%s" "$multi_mir" | "$BRASS_BUILD/tools/brass-opt" - \
+    printf "%s" "$multi_mir" | "$(exe_in "$BRASS_BUILD" "tools/brass-opt")" - \
         --gvn --sccp --cfg-simplify --verify-passes --verify-isel --tv --tv-strict \
         --emit-full-proof-bundle="$multi_dir" -o /dev/null || return 1
-    "$BRASS_BUILD/tools/brass-lrat-check" --bundle --require-lrat "$multi_dir" || return 1
+    "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" --bundle --require-lrat "$multi_dir" || return 1
     local stage
     for stage in mir_end_to_end x64_isel x64_regalloc x64_emit arm64_isel arm64_regalloc arm64_emit bytecode_emit; do
         if ! grep -Fq "\"stage\": \"$stage\"" "$multi_dir/manifest.json"; then
@@ -279,17 +289,17 @@ verify_brass_proof_bundle() {
     # 2) Inductive loop optimization proof bundle
     local loop_mir
     loop_mir=$'module @verify_formal_loop\nfunc @sum_loop(%n: i64) -> i64 {\nentry:\n  %z = iconst.i64 0\n  br header(%z, %z)\nheader(%i: i64, %acc: i64):\n  %cond = slt.i64 %i, %n\n  br_if %cond, body, exit\nbody:\n  %c0 = iconst.i64 0\n  %i0 = add.i64 %i, %c0\n  %acc2 = add.i64 %acc, %i0\n  %one = iconst.i64 1\n  %i2 = add.i64 %i, %one\n  br header(%i2, %acc2)\nexit:\n  ret %acc\n}\n'
-    printf "%s" "$loop_mir" | "$BRASS_BUILD/tools/brass-opt" - \
+    printf "%s" "$loop_mir" | "$(exe_in "$BRASS_BUILD" "tools/brass-opt")" - \
         --gvn --sccp --cfg-simplify --tv --tv-strict \
         --emit-proof-bundle="$loop_dir" -o /dev/null || return 1
-    "$BRASS_BUILD/tools/brass-lrat-check" --bundle --require-lrat "$loop_dir" || return 1
+    "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" --bundle --require-lrat "$loop_dir" || return 1
 
     # 3) SLP SIMD full 8-tier (MIR + x64/ARM64 ISel/RA/MC + Bytecode + GC stack-maps) proof bundle
     local slp_mir
     slp_mir=$'module @verify_formal_slp\nfunc @slp_fadd4(%a: ptr, %b: ptr, %out: ptr) -> i32 {\nentry:\n  %a0 = load.f32 %a, 0\n  %a1 = load.f32 %a, 4\n  %a2 = load.f32 %a, 8\n  %a3 = load.f32 %a, 12\n  %b0 = load.f32 %b, 0\n  %b1 = load.f32 %b, 4\n  %b2 = load.f32 %b, 8\n  %b3 = load.f32 %b, 12\n  %s0 = add.f32 %a0, %b0\n  %s1 = add.f32 %a1, %b1\n  %s2 = add.f32 %a2, %b2\n  %s3 = add.f32 %a3, %b3\n  store.f32 %out, 0, %s0\n  store.f32 %out, 4, %s1\n  store.f32 %out, 8, %s2\n  store.f32 %out, 12, %s3\n  %z = iconst.i32 0\n  ret %z\n}\n'
-    printf "%s" "$slp_mir" | "$BRASS_BUILD/tools/brass-opt" - \
+    printf "%s" "$slp_mir" | "$(exe_in "$BRASS_BUILD" "tools/brass-opt")" - \
         --slp --gvn --emit-full-proof-bundle="$slp_dir" -o /dev/null || return 1
-    "$BRASS_BUILD/tools/brass-lrat-check" --bundle --require-lrat "$slp_dir" || return 1
+    "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" --bundle --require-lrat "$slp_dir" || return 1
     for stage in mir_end_to_end x64_isel x64_regalloc x64_emit arm64_isel arm64_regalloc arm64_emit bytecode_emit; do
         if ! grep -Fq "\"stage\": \"$stage\"" "$slp_dir/manifest.json"; then
             echo "missing expected stage '$stage' in $slp_dir/manifest.json" >&2
@@ -317,18 +327,18 @@ run_brass() {
         test_gc_protocol_model
     )
     local specs=(
-        "brass-opt:$BRASS_BUILD/tools/brass-opt"
-        "brass-lrat-check:$BRASS_BUILD/tools/brass-lrat-check"
+        "brass-opt:$(exe_in "$BRASS_BUILD" "tools/brass-opt")"
+        "brass-lrat-check:$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")"
     )
     for t in "${tests[@]}"; do
-        specs+=("$t:$BRASS_BUILD/tests/$t")
+        specs+=("$t:$(exe_in "$BRASS_BUILD" "tests/$t")")
     done
     ensure_targets "brass/build" "$BRASS_BUILD" \
         "configure brass with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
         "${specs[@]}" || return 0
 
     for t in "${tests[@]}"; do
-        run_step "brass/$t" "$BRASS_BUILD/tests/$t"
+        run_step "brass/$t" "$(exe_in "$BRASS_BUILD" "tests/$t")"
     done
 
     CURRENT_TMPDIR="$(mktemp -d)"
@@ -376,7 +386,7 @@ function fround_half(a) {
     return Math.fround((a | 0) * 0.5);
 }
 EOF
-    "$BRONZE_BUILD/src/cli/bronze" verify-lowering "$js_file" --verify-js-ast --mir-opts \
+    "$(exe_in "$BRONZE_BUILD" "src/cli/bronze")" verify-lowering "$js_file" --verify-js-ast --mir-opts \
         --domain=-1000:1000 --emit-proof-bundle="$bundle_dir" || return 1
     if [[ ! -f "$bundle_dir/manifest.json" ]]; then
         echo "missing manifest.json in $bundle_dir" >&2
@@ -398,14 +408,14 @@ EOF
         echo "expected at least one LratSatProof entry in $bundle_dir/manifest.json" >&2
         return 1
     fi
-    "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$bundle_dir" || return 1
+    "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" --bundle "$bundle_dir" || return 1
 }
 
 run_bronze() {
     log_info "=== bronze formal gates ($BRONZE_BUILD) ==="
-    local chk_bin="$BRONZE_BUILD/src/check/bronze_check_tests"
-    local tv_bin="$BRONZE_BUILD/src/codegen-brass/bronze_il_mir_tv_tests"
-    local cli_bin="$BRONZE_BUILD/src/cli/bronze"
+    local chk_bin="$(exe_in "$BRONZE_BUILD" src/check/bronze_check_tests)"
+    local tv_bin="$(exe_in "$BRONZE_BUILD" src/codegen-brass/bronze_il_mir_tv_tests)"
+    local cli_bin="$(exe_in "$BRONZE_BUILD" src/cli/bronze)"
     ensure_targets "bronze/build" "$BRONZE_BUILD" \
         "configure bronze with: cmake --preset dev -DBRONZE_BUILD_TESTS=ON" \
         "bronze_check_tests:$chk_bin" \
@@ -413,7 +423,7 @@ run_bronze() {
         "bronze:$cli_bin" || return 0
     ensure_targets "brass/build (for bronze)" "$BRASS_BUILD" \
         "configure brass with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
-        "brass-lrat-check:$BRASS_BUILD/tools/brass-lrat-check" || return 0
+        "brass-lrat-check:$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" || return 0
     run_step "bronze/bronze_check_tests" "$chk_bin"
     run_step "bronze/bronze_il_mir_tv_tests" "$tv_bin"
 
@@ -426,18 +436,18 @@ run_bronze() {
 
 run_bro() {
     log_info "=== bro formal gates ($BRO_BUILD) ==="
-    local sm_bin="$BRO_BUILD/bro_state_model_test"
-    local tc_bin="$BRO_BUILD/bro_tilecache_test"
-    local hl_bin="$BRO_BUILD/bro-headless"
+    local sm_bin="$(exe_in "$BRO_BUILD" bro_state_model_test)"
+    local tc_bin="$(exe_in "$BRO_BUILD" bro_tilecache_test)"
+    local hl_bin="$(exe_in "$BRO_BUILD" bro-headless)"
     ensure_targets "bro/build" "$BRO_BUILD" \
         "configure bro with: cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release" \
         "bro_state_model_test:$sm_bin" \
         "bro_tilecache_test:$tc_bin" \
-        "bronze:$BRO_BUILD/bronze" \
+        "bronze:$(exe_in "$BRO_BUILD" bronze)" \
         "bro-headless:$hl_bin" || return 0
     ensure_targets "brass/build (for bro)" "$BRASS_BUILD" \
         "configure brass with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
-        "brass-lrat-check:$BRASS_BUILD/tools/brass-lrat-check" || return 0
+        "brass-lrat-check:$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" || return 0
     # Its live Vulkan checks run with the validation layer where there is one.
     source "$BRO_DIR/tests/vk_layer_path.sh"
     run_step "bro/bro_state_model_test" "$sm_bin"
@@ -451,7 +461,7 @@ run_bro() {
         "$BRO_DIR/tests/verify/test_verify_formal_apis.js" -- "$CURRENT_TMPDIR"
     run_step "bro/TypedArray 3-stage bundle C11 TCB check" \
         bash -c 'grep -Fq "\"cert_kind\": \"LratSatProof\"" "$1/manifest.json" && "$2" --bundle "$1"' _ \
-        "$CURRENT_TMPDIR/m46_typed_array_bundle" "$BRASS_BUILD/tools/brass-lrat-check"
+        "$CURRENT_TMPDIR/m46_typed_array_bundle" "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")"
     run_step "bro/bro.verify sandbox EACCES gate" \
         "$hl_bin" --no-gpu "$BRO_DIR/tests/test_app" \
         "$BRO_DIR/tests/verify/test_verify_formal_apis.js" -- "$CURRENT_TMPDIR" --sandbox-check
@@ -462,7 +472,7 @@ run_bro() {
         "$hl_bin" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
         "$BRO_DIR/tests/verify/test_event_loop_gc_conformance.js"
     run_step "bro/verify-formal --changed & --json self-test" \
-        env BRONZE="$BRO_BUILD/bronze" bash "$BRO_DIR/tests/verify/test_verify_formal_changed.sh"
+        env BRONZE="$(exe_in "$BRO_BUILD" "bronze")" bash "$BRO_DIR/tests/verify/test_verify_formal_changed.sh"
     rm -rf "$CURRENT_TMPDIR"
     CURRENT_TMPDIR=""
 }
@@ -481,7 +491,7 @@ shared var tile: array<f32, 64>;
     out[i] = tile[lid] * 0.5 + tile[63 - lid] * 0.5;
 }
 EOF
-    "$BROKERNEL_BUILD/brokernel-check" --emit-proof-bundle="$bundle_dir" "$bk_file" >/dev/null || return 1
+    "$(exe_in "$BROKERNEL_BUILD" "brokernel-check")" --emit-proof-bundle="$bundle_dir" "$bk_file" >/dev/null || return 1
     if [[ ! -f "$bundle_dir/manifest.json" ]]; then
         echo "missing manifest.json in $bundle_dir" >&2
         return 1
@@ -498,8 +508,8 @@ EOF
         echo "expected at least one LratSatProof entry in $bundle_dir/manifest.json" >&2
         return 1
     fi
-    "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$bundle_dir" || return 1
-    "$BRO_BUILD/bro-headless" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
+    "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" --bundle "$bundle_dir" || return 1
+    "$(exe_in "$BRO_BUILD" "bro-headless")" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
         -e "const r = bro.verify.verifyBundle(scriptArgs[0]); if (!r.ok || r.lratEntries < 1) { console.error('FORMAL_COUNTEREXAMPLE_JSON: ' + JSON.stringify({kind:'bundle-verify-failure', bundle:scriptArgs[0], error:r.error || 'lratEntries < 1', failedEntries:(r.entries||[]).filter(e=>!e.ok).slice(0,8), summary:r.error || ('verifyBundle failed on ' + scriptArgs[0])})); throw new Error('verifyBundle failed: ' + (r.error || 'lratEntries < 1')); }" \
         -- "$bundle_dir" || return 1
 }
@@ -507,7 +517,7 @@ EOF
 verify_bro_production_render_shaders() {
     local bundle_dir="$1"
     local shader_dir="$BRO_DIR/src/render/shaders"
-    "$BROKERNEL_BUILD/brokernel-check" --emit-proof-bundle="$bundle_dir" \
+    "$(exe_in "$BROKERNEL_BUILD" "brokernel-check")" --emit-proof-bundle="$bundle_dir" \
         "$shader_dir/frame_diff.bk" \
         "$shader_dir/kernel_canvas.bk" \
         "$shader_dir/rgba_to_nv12.bk" >/dev/null || return 1
@@ -526,8 +536,8 @@ verify_bro_production_render_shaders() {
         echo "missing gpu_mir_to_spirv stage in $bundle_dir/manifest.json" >&2
         return 1
     fi
-    "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$bundle_dir" || return 1
-    "$BRO_BUILD/bro-headless" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
+    "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" --bundle "$bundle_dir" || return 1
+    "$(exe_in "$BRO_BUILD" "bro-headless")" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
         -e "const r = bro.verify.verifyBundle(scriptArgs[0]); const req = ['frame_diff_comp','blit_rgba8','blit_rgba32f','pq_to_p010_comp','rgba_to_nv12_comp']; const fail = (msg, extra) => { console.error('FORMAL_COUNTEREXAMPLE_JSON: ' + JSON.stringify(Object.assign({kind:'shader-bundle-failure', summary:msg}, extra))); throw new Error(msg); }; if (!r.ok || r.entriesVerified < 5 || !Array.isArray(r.entries) || r.entries.length !== r.entriesVerified) fail(r.error || 'render shader bundle verification failed', {failedEntries:(r.entries||[]).filter(e=>!e.ok).slice(0,8)}); for (const k of req) { if (!r.entries.some(e => e.ok && e.stage === 'gpu_mir_to_spirv' && typeof e.function === 'string' && e.function.includes(k))) fail('missing verified kernel ' + k, {kernel:k}); }" \
         -- "$bundle_dir" || return 1
 }
@@ -540,21 +550,21 @@ verify_bro_production_scene_shaders() {
     local d3="$bundle_dir/splat_sort"
     local d4="$bundle_dir/m44_scene"
     mkdir -p "$d1" "$d2" "$d3" "$d4"
-    "$BROKERNEL_BUILD/brokernel-check" \
+    "$(exe_in "$BROKERNEL_BUILD" "brokernel-check")" \
         -I "$sh_dir/common" -I "$sh_dir/draw" -I "$sh_dir/post" \
         --emit-proof-bundle="$d1" \
         "$sh_dir/draw/depth_pyramid.bk" \
         "$sh_dir/draw/draw_counts.bk" \
         "$sh_dir/post/gbuffer_export.bk" >/dev/null || return 1
-    "$BROKERNEL_BUILD/brokernel-check" \
+    "$(exe_in "$BROKERNEL_BUILD" "brokernel-check")" \
         -I "$sh_dir/common" -I "$sh_dir/rt" \
         --emit-proof-bundle="$d2" \
         "$sh_dir/rt/rt_bake_vert.bk" >/dev/null || return 1
-    "$BROKERNEL_BUILD/brokernel-check" \
+    "$(exe_in "$BROKERNEL_BUILD" "brokernel-check")" \
         -I "$sh_dir/common" -I "$sh_dir/draw" \
         --emit-proof-bundle="$d3" \
         "$sh_dir/draw/gaussian_splat_sort.bk" >/dev/null || return 1
-    "$BROKERNEL_BUILD/brokernel-check" \
+    "$(exe_in "$BROKERNEL_BUILD" "brokernel-check")" \
         -I "$sh_dir/common" -I "$sh_dir/draw" -I "$sh_dir/lighting" -I "$sh_dir/rt" \
         --entry atmosphere_transmittance --entry bounce_gather \
         --entry splat_bounds_reduce --entry rt_gi_cache_resolve \
@@ -563,11 +573,11 @@ verify_bro_production_scene_shaders() {
         "$sh_dir/lighting/bounce.bk" \
         "$sh_dir/draw/gaussian_splat_density.bk" \
         "$sh_dir/rt/rt_gi.bk" >/dev/null || return 1
-    "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$d1" || return 1
-    "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$d2" || return 1
-    "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$d3" || return 1
-    "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$d4" || return 1
-    "$BRO_BUILD/bro-headless" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
+    "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" --bundle "$d1" || return 1
+    "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" --bundle "$d2" || return 1
+    "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" --bundle "$d3" || return 1
+    "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" --bundle "$d4" || return 1
+    "$(exe_in "$BRO_BUILD" "bro-headless")" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
         -e "const r1 = bro.verify.verifyBundle(scriptArgs[0]); const r2 = bro.verify.verifyBundle(scriptArgs[1]); const r3 = bro.verify.verifyBundle(scriptArgs[2]); const r4 = bro.verify.verifyBundle(scriptArgs[3]); const fail = (msg, extra) => { console.error('FORMAL_COUNTEREXAMPLE_JSON: ' + JSON.stringify(Object.assign({kind:'scene-shader-bundle-failure', summary:msg}, extra))); throw new Error(msg); }; const chk = (r, req, tag) => { if (!r.ok || r.entriesVerified < req.length || !Array.isArray(r.entries) || r.entries.length !== r.entriesVerified) fail(tag + ': ' + (r.error || 'bundle verify failed'), {bundle:tag, failedEntries:(r.entries||[]).filter(e=>!e.ok).slice(0,8)}); for (const k of req) { if (!r.entries.some(e => e.ok && e.stage === 'gpu_mir_to_spirv' && typeof e.function === 'string' && e.function.includes(k))) fail('missing verified scene kernel ' + k, {bundle:tag, kernel:k}); } }; chk(r1, ['pyramid_first','pyramid_next','draw_counts','batch_draws','gbuffer_export_comp'], 'core'); chk(r2, ['rt_bake_static_tri','rt_bake_skinned','rt_emit_gpu_instances'], 'rt'); chk(r3, ['splat_sort_count','splat_sort_reduce','splat_sort_sums','splat_sort_scan','splat_sort_scatter'], 'splat_sort'); chk(r4, ['atmosphere_transmittance','bounce_gather','splat_bounds_reduce','rt_gi_cache_resolve'], 'm44_scene'); if (r1.entriesVerified < 11 || r1.lratEntries < 6 || r2.entriesVerified < 30 || r3.entriesVerified < 600 || r3.lratEntries < 200 || r4.entriesVerified < 100 || r4.lratEntries < 60) fail('unexpected scene bundle counts', {counts:{r1:r1.entriesVerified, r2:r2.entriesVerified, r3:r3.entriesVerified, r4:r4.entriesVerified}});" \
         -- "$d1" "$d2" "$d3" "$d4" || return 1
 }
@@ -580,11 +590,11 @@ verify_bro_production_graphics_shaders() {
     local d2="$bundle_dir/draw_sky"
     local d3="$bundle_dir/postfx"
     mkdir -p "$d1" "$d2" "$d3"
-    "$BROKERNEL_BUILD/brokernel-check" \
+    "$(exe_in "$BROKERNEL_BUILD" "brokernel-check")" \
         --entry present_quad_vert --entry present_overlay_frag --entry present_picture_frag \
         --emit-proof-bundle="$d1" \
         "$r_dir/present.bk" >/dev/null || return 1
-    "$BROKERNEL_BUILD/brokernel-check" \
+    "$(exe_in "$BROKERNEL_BUILD" "brokernel-check")" \
         -I "$sh_dir/common" -I "$sh_dir" \
         --entry billboard_vert --entry billboard_frag \
         --entry decal_vert --entry decal_frag \
@@ -596,35 +606,35 @@ verify_bro_production_graphics_shaders() {
         "$sh_dir/draw/decal.bk" \
         "$sh_dir/draw/gaussian_splat.bk" \
         "$sh_dir/lighting/sky.bk" >/dev/null || return 1
-    "$BROKERNEL_BUILD/brokernel-check" \
+    "$(exe_in "$BROKERNEL_BUILD" "brokernel-check")" \
         -I "$sh_dir/common" -I "$sh_dir" \
         --entry postfx_vert --entry bloom_bright_frag --entry blur_frag \
         --entry tilt_composite_frag --entry dof_half_frag --entry dof_gather_frag \
         --entry dof_frag --entry ssao_frag --entry ao_blur_frag \
         --emit-proof-bundle="$d3" \
         "$sh_dir/post/postfx.bk" >/dev/null || return 1
-    "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$d1" || return 1
-    "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$d2" || return 1
-    "$BRASS_BUILD/tools/brass-lrat-check" --bundle "$d3" || return 1
-    "$BRO_BUILD/bro-headless" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
+    "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" --bundle "$d1" || return 1
+    "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" --bundle "$d2" || return 1
+    "$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" --bundle "$d3" || return 1
+    "$(exe_in "$BRO_BUILD" "bro-headless")" --no-gpu --grant files "$BRO_DIR/tests/test_app" \
         -e "const r1 = bro.verify.verifyBundle(scriptArgs[0]); const r2 = bro.verify.verifyBundle(scriptArgs[1]); const r3 = bro.verify.verifyBundle(scriptArgs[2]); const fail = (msg, extra) => { console.error('FORMAL_COUNTEREXAMPLE_JSON: ' + JSON.stringify(Object.assign({kind:'graphics-shader-bundle-failure', summary:msg}, extra))); throw new Error(msg); }; const chk = (r, req, tag) => { if (!r.ok || r.entriesVerified < req.length || !Array.isArray(r.entries) || r.entries.length !== r.entriesVerified) fail(tag + ': ' + (r.error || 'bundle verify failed'), {bundle:tag, failedEntries:(r.entries||[]).filter(e=>!e.ok).slice(0,8)}); for (const k of req) { if (!r.entries.some(e => e.ok && e.stage === 'gpu_mir_to_spirv' && typeof e.function === 'string' && (e.function === k || e.function.endsWith(':' + k)))) fail('missing verified graphics shader ' + k, {bundle:tag, kernel:k}); } }; chk(r1, ['present_quad_vert','present_overlay_frag','present_picture_frag'], 'present'); chk(r2, ['billboard_vert','billboard_frag','decal_vert','decal_frag','gaussian_splat_vert','gaussian_splat_frag','gaussian_splat_comp_vert','gaussian_splat_comp_frag','sky_vert','skybox_frag','starfield_frag'], 'draw_sky'); chk(r3, ['postfx_vert','bloom_bright_frag','blur_frag','tilt_composite_frag','dof_half_frag','dof_gather_frag','dof_frag','ssao_frag','ao_blur_frag'], 'postfx'); if (r1.entriesVerified < 3 || r2.entriesVerified < 16 || r3.entriesVerified < 9) fail('unexpected graphics bundle counts', {counts:{r1:r1.entriesVerified, r2:r2.entriesVerified, r3:r3.entriesVerified}});" \
         -- "$d1" "$d2" "$d3" || return 1
 }
 
 run_brokernel() {
     log_info "=== brokernel formal gates ($BROKERNEL_BUILD) ==="
-    local spv_bin="$BROKERNEL_BUILD/tests/test_formal_spirv_proof_bundle"
-    local chk_bin="$BROKERNEL_BUILD/brokernel-check"
+    local spv_bin="$(exe_in "$BROKERNEL_BUILD" tests/test_formal_spirv_proof_bundle)"
+    local chk_bin="$(exe_in "$BROKERNEL_BUILD" brokernel-check)"
     ensure_targets "brokernel/build" "$BROKERNEL_BUILD" \
         "configure brokernel with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
         "test_formal_spirv_proof_bundle:$spv_bin" \
         "brokernel-check:$chk_bin" || return 0
     ensure_targets "brass/build (for brokernel)" "$BRASS_BUILD" \
         "configure brass with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
-        "brass-lrat-check:$BRASS_BUILD/tools/brass-lrat-check" || return 0
+        "brass-lrat-check:$(exe_in "$BRASS_BUILD" "tools/brass-lrat-check")" || return 0
     ensure_targets "bro/build (for brokernel)" "$BRO_BUILD" \
         "configure bro with: cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release" \
-        "bro-headless:$BRO_BUILD/bro-headless" || return 0
+        "bro-headless:$(exe_in "$BRO_BUILD" "bro-headless")" || return 0
 
     run_step "brokernel/test_formal_spirv_proof_bundle" "$spv_bin"
 
@@ -643,7 +653,7 @@ run_brokernel() {
 
 run_htmlayout() {
     log_info "=== htmlayout formal gates ($HTMLAYOUT_BUILD) ==="
-    local ora_bin="$HTMLAYOUT_BUILD/tests/htmlayout_incremental_oracle_test"
+    local ora_bin="$(exe_in "$HTMLAYOUT_BUILD" tests/htmlayout_incremental_oracle_test)"
     ensure_targets "htmlayout/build" "$HTMLAYOUT_BUILD" \
         "configure htmlayout with: cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release" \
         "htmlayout_incremental_oracle_test:$ora_bin" || return 0
@@ -652,9 +662,9 @@ run_htmlayout() {
 
 run_broaudio() {
     log_info "=== broaudio formal gates ($BROAUDIO_BUILD) ==="
-    local rt_bin="$BROAUDIO_BUILD/tests/test_rt_protocol_formal"
-    local synth_bin="$BROAUDIO_BUILD/tests/test_synth_verify"
-    local dsp_bin="$BROAUDIO_BUILD/tests/test_verified_dsp_kernel"
+    local rt_bin="$(exe_in "$BROAUDIO_BUILD" tests/test_rt_protocol_formal)"
+    local synth_bin="$(exe_in "$BROAUDIO_BUILD" tests/test_synth_verify)"
+    local dsp_bin="$(exe_in "$BROAUDIO_BUILD" tests/test_verified_dsp_kernel)"
     ensure_targets "broaudio/build" "$BROAUDIO_BUILD" \
         "configure broaudio with: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release" \
         "test_rt_protocol_formal:$rt_bin" \
