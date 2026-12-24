@@ -1,11 +1,5 @@
 // bro.net.disconnect(peer, reason): the application reason code travels to the
-// peer, whose ondisconnect receives it. The port's wrapper dropped the second
-// argument, so every kick arrived as reason 0 — indistinguishable from a
-// network drop.
-//
-// GNS carries application codes in its App range (1000..1999); anything else
-// is rewritten to the generic app code on the wire, so the test uses one
-// inside the range.
+// peer, whose ondisconnect receives it.
 
 if (!bro.net || bro.net.available === false) {
     skipTest('net unavailable');

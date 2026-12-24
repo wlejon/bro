@@ -234,11 +234,9 @@ if(NOT TARGET box3d)
     bro_dependency(box3d TARGET box3d)
 endif()
 
-# --- GameNetworkingSockets (via vcpkg; only required for the `net` pack) ---
+# --- OpenSSL (via vcpkg; the cryptography of the `net` pack) ---
 if("net" IN_LIST BRO_ENABLED_PACKS)
     find_package(OpenSSL REQUIRED GLOBAL)
-    find_package(Protobuf CONFIG REQUIRED)
-    find_package(GameNetworkingSockets CONFIG REQUIRED)
 endif()
 
 # --- Skia (pre-built, optional) ---

@@ -153,8 +153,7 @@ bro_define_pack(net
         "${_bro_pack_root}/host_steam.cpp"
     LIBS bro_net bro_steam bro_bronze_js_net
     EXCLUDE_LIBS
-        libGameNetworkingSockets_s.a libprotobuf.a libprotobuf-lite.a
-        libutf8_validity.a libssl.a libcrypto.a
+        libssl.a libcrypto.a
 )
 
 if(NOT APPLE)

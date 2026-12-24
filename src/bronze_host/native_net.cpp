@@ -1,4 +1,4 @@
-// `bro.net` (docs/net-api.js) over GameNetworkingSockets (`net::NetService`).
+// `bro.net` (docs/net-api.js) over `net::NetService`.
 
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_bro_namespaces.h"
@@ -15,8 +15,6 @@
 #include "net/net_service.h"
 #include "runtime/typed_array.h"
 #include "util/log.h"
-
-#include <steam/isteamnetworkingutils.h>
 
 #include <algorithm>
 #include <cmath>
@@ -474,15 +472,9 @@ Value netGetPeerAddressFn(Value /*self*/, std::span<const Value> args) {
         ev::throwTypeError("bro.net.getPeerAddress: peerId is required");
     }
     const uint32_t peerId = toPeerId(args[0]);
-    auto* sockets = SteamNetworkingSockets();
-    if (!sockets) return ev::fromUtf8("");
-    SteamNetConnectionInfo_t info;
-    if (!sockets->GetConnectionInfo(static_cast<HSteamNetConnection>(peerId), &info)) {
-        return ev::fromUtf8("");
-    }
-    char buf[128];
-    info.m_addrRemote.ToString(buf, sizeof(buf), true);
-    return ev::fromUtf8(buf);
+    auto* sub = getNetSubscriber();
+    net::ConnectionStats st;
+    return ev::fromUtf8(sub && sub->getConnectionStats(peerId, st) ? st.address : "");
 }
 
 Value buildStatsObj(float ping, float loss, float sent, float recv) {
@@ -545,18 +537,14 @@ Value netSetPeerSimulatedLossFn(Value /*self*/, std::span<const Value> args) {
     const double chance = ev::toDouble(args[1]);
     const double latencyMin = ev::toDouble(args[2]);
     const double latencyMax = ev::toDouble(args[3]);
-    auto* utils = SteamNetworkingUtils();
-    if (!utils) return ev::undefined();
-    const HSteamNetConnection conn = static_cast<HSteamNetConnection>(peerId);
-    const float lossPct = static_cast<float>(chance <= 1.0 && chance > 0.0 ? chance * 100.0 : chance);
-    if (conn == k_HSteamNetConnection_Invalid) return ev::undefined();
-    utils->SetConnectionConfigValueFloat(conn, k_ESteamNetworkingConfig_FakePacketLoss_Send, lossPct);
-    utils->SetConnectionConfigValueFloat(conn, k_ESteamNetworkingConfig_FakePacketLoss_Recv, lossPct);
-    if (latencyMin > 0.0 || latencyMax > 0.0) {
-        const int32_t lagMs = static_cast<int32_t>(latencyMin);
-        utils->SetConnectionConfigValueInt32(conn, k_ESteamNetworkingConfig_FakePacketLag_Send, lagMs);
-        utils->SetConnectionConfigValueInt32(conn, k_ESteamNetworkingConfig_FakePacketLag_Recv, lagMs);
-    }
+    auto* sub = getNetSubscriber();
+    if (!sub) return ev::undefined();
+    const auto micros = [](double ms) { return static_cast<net::Micros>(std::clamp(std::isfinite(ms) ? ms : 0.0, 0.0, 10'000.0) * 1000); };
+    net::SimulatedNetwork network;
+    network.loss = static_cast<float>(std::isfinite(chance) ? std::clamp(chance, 0.0, 1.0) : 0.0);
+    network.delayLeast = micros(latencyMin);
+    network.delayMost = std::max(network.delayLeast, micros(latencyMax));
+    sub->simulate(peerId, network);
     return ev::undefined();
 }
 

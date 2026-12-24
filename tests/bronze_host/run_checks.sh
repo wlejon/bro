@@ -278,7 +278,7 @@ check_aigame() {
         --diff-head 30
 }
 
-# The networking surface (host_net.cpp): bro.net over GNS, WebSocket, the
+# The networking surface (host_net.cpp): bro.net, WebSocket, the
 # remote fetch/XHR transport.
 check_net() {
     bh_run_check bronze_host_net \

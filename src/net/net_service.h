@@ -1,31 +1,22 @@
 #pragma once
 
 #include <atomic>
-#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <thread>
 #include <unordered_map>
 #include <vector>
 
-#include <steam/isteamnetworkingsockets.h>
-#include <steam/steamnetworkingtypes.h>
+#include "net/link.h"
+#include "net/udp_socket.h"
 
 namespace bro::net {
-
-/// Number of GNS lanes configured on every connection (both directions, both
-/// ends configure their own send side). Channels map 1:1 onto lanes; the JS
-/// binding clamps `channel` to [0, kNetLaneCount-1]. Fixed at connection
-/// setup because GNS forbids reducing the lane count later and reconfiguring
-/// restarts bandwidth balancing. 8 is the ceiling GNS recommends ("3 or so is
-/// fine; >8 is a lot" — lane bookkeeping is linear in lane count). All lanes
-/// share equal priority and weight: channels exist to eliminate head-of-line
-/// blocking between unrelated streams, not to prioritize one over another.
-inline constexpr int kNetLaneCount = 8;
 
 /// Received message from a remote peer.
 struct NetworkMessage {
@@ -34,29 +25,19 @@ struct NetworkMessage {
     int channel = 0;
 };
 
-/// Per-send options (subscriber thread → service thread, carried on the
-/// command). channel must already be clamped to [0, kNetLaneCount-1].
-struct SendOptions {
-    bool reliable = true;
-    int channel = 0;
-    bool nodelay = false;  // flush immediately (NoNagle); unreliable+nodelay
-                           // additionally drops instead of buffering (NoDelay)
-};
-
 /// Connection statistics snapshot.
 struct ConnectionStats {
     float ping = 0.0f;
     float packetLoss = 0.0f;
     float bytesPerSecSent = 0.0f;
     float bytesPerSecRecv = 0.0f;
+    std::string address;  // the peer's
 };
 
-/// Per-connection info visible to subscribers.
-struct ConnectionInfo {
-    uint32_t handle = 0;
-    std::string remoteAddress;
-    int64_t userData = 0;
-    int state = 0; // ESteamNetworkingConnectionState
+/// A worse network than there is, for one connection, in both directions.
+struct SimulatedNetwork {
+    float loss = 0;  // 0..1
+    Micros delayLeast = 0, delayMost = 0;
 };
 
 class NetService;
@@ -73,6 +54,7 @@ struct NetCommand {
         Send,          // conn, data, reliable
         Broadcast,     // data, reliable
         Disconnect,    // conn, reason
+        Simulate,      // conn, simulated
         CloseHost,
     };
     Type type;
@@ -81,6 +63,7 @@ struct NetCommand {
     uint32_t connection = 0;
     int reason = 0;
     SendOptions send;                             // Send/Broadcast
+    SimulatedNetwork simulated;
     std::string address;
     std::vector<uint8_t> data;
     class NetSubscriber* subscriberPtr = nullptr; // Register/Unregister
@@ -101,7 +84,7 @@ struct NetEvent {
     bool success = false;
     uint32_t connection = 0;
     int reason = 0;
-    int channel = 0;   // Message: lane the message arrived on
+    int channel = 0;   // Message
     std::vector<uint8_t> data;
 };
 
@@ -166,6 +149,7 @@ public:
     bool send(uint32_t conn, std::vector<uint8_t>&& data, const SendOptions& opts);
     void broadcast(std::vector<uint8_t>&& data, const SendOptions& opts);
     void disconnect(uint32_t conn, int reason = 0);
+    void simulate(uint32_t conn, const SimulatedNetwork& network);
     void closeHost();
 
     /// Drain event queue and fire callbacks. Call once per frame.
@@ -175,8 +159,7 @@ public:
     /// subscriber's own thread (the queue consumer).
     bool hasQueuedEvents() const { return !events_.empty(); }
 
-    /// Real-time connection stats. Uses the GNS interface directly — safe
-    /// because ISteamNetworkingSockets is documented thread-safe for reads.
+    /// As they were a moment ago. False when there is no such connection.
     bool getConnectionStats(uint32_t conn, ConnectionStats& out) const;
 
     // Callbacks — bindings set these. Fire on the subscriber's thread
@@ -216,11 +199,11 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// NetService — owns GNS on a dedicated thread.
+// NetService — the connections, on a thread of their own.
 //
-// Construct once per process (Engine owns it). Subscribers are created and
-// destroyed by JS bindings as contexts come and go. GNS init happens on the
-// service thread at startup.
+// Subscribers are created and destroyed by the JS bindings as contexts come
+// and go. The thread sleeps until a datagram, a command or a connection's own
+// time comes; with no connections it does not wake at all.
 // ---------------------------------------------------------------------------
 class NetService {
 public:
@@ -236,53 +219,67 @@ public:
     NetSubscriber* createSubscriber();
 
     /// Release a subscriber. After this call the pointer is invalid; the
-    /// service thread will tear down any sockets/connections it owns and
-    /// free the subscriber asynchronously. Safe to call from any thread, but
-    /// do not call poll() on the subscriber after this.
+    /// service thread will close the connections it owns and free the
+    /// subscriber asynchronously. Safe to call from any thread, but do not
+    /// call poll() on the subscriber after this.
     void destroySubscriber(NetSubscriber* sub);
 
-    /// Real-time stats (thread-safe read through GNS).
     bool getConnectionStats(uint32_t conn, ConnectionStats& out) const;
 
 private:
     friend class NetSubscriber;
+    struct Endpoint;
+    struct Connection;
 
-    void threadMain();
     void postCommand(NetCommand* cmd);
+
+    // --- The service thread's ---
+    void threadMain();
+    void handleCommand(NetCommand& cmd);
     void postEventTo(uint32_t subscriberId, NetEvent* ev);
     void flushOverflow();
 
-    // Called from the service thread only.
-    void handleCommand(NetCommand& cmd);
-    static void statusCallback(SteamNetConnectionStatusChangedCallback_t* info);
-    void onStatus(SteamNetConnectionStatusChangedCallback_t* info);
+    void host(uint32_t subscriberId, uint16_t port);
+    void connect(uint32_t subscriberId, const std::string& address);
+    Connection& addConnection(Endpoint& endpoint, const NetAddress& peer, uint32_t owner);
+    void closeOwned(uint32_t subscriberId);
+    void receiveAll(Endpoint& endpoint, Micros now);
+    void arrived(Endpoint& endpoint, const NetAddress& from, std::span<uint8_t> datagram, Micros now);
+    void greet(Endpoint& endpoint, const NetAddress& from, std::span<const uint8_t> datagram, Micros now);
+    void take(Connection& c, const NetAddress& from, std::span<uint8_t> datagram, Micros now);
+    void send(Connection& c, std::span<const uint8_t> datagram, Micros now);
+    bool delayed(Connection& c, const NetAddress& from, bool out, std::span<const uint8_t> datagram, Micros now);
+    void releaseDelayed(Micros now);
+    void deliver(Connection& c);
+    void dial(Connection& c, Micros now);
+    void pump(Connection& c, Micros now);
+    void forget(Micros now);
+    void publish(Micros now);
+    Micros nextWake(Micros now) const;
 
-    // --- Service-thread-only state (never touched from other threads) ---
-    ISteamNetworkingSockets* sockets_ = nullptr;
-    std::unordered_map<uint32_t, NetSubscriber*> subscribers_; // id → subscriber
-    std::unordered_map<uint32_t, uint32_t> connectionOwner_;       // conn → subscriberId
-    std::unordered_map<HSteamListenSocket, uint32_t> listenOwner_; // socket → subscriberId
-    std::unordered_map<uint32_t, HSteamListenSocket> subscriberListen_;
-    std::unordered_map<uint32_t, HSteamNetPollGroup> subscriberPollGroup_;
+    std::unordered_map<uint32_t, NetSubscriber*> subscribers_;  // by id
+    std::vector<std::unique_ptr<Endpoint>> endpoints_;
+    std::unordered_map<uint32_t, std::unique_ptr<Connection>> connections_;  // by id
+    struct Delayed {
+        uint32_t connection;
+        bool out;
+        NetAddress from;
+        std::vector<uint8_t> datagram;
+    };
+    std::multimap<Micros, Delayed> delayed_;
+    Micros publishedAt_ = 0;
+    bool dirty_ = false;  // the published numbers are out of date
 
-    // --- Command ingress + lifecycle (guarded by m_) ---
-    //
-    // Producers (any thread) lock, push, notify. The service thread swaps the
-    // queue out under the lock and processes outside it. m_ also guards
-    // sockets_ for OUTSIDE readers (getConnectionStats from any thread) —
-    // including across shutdown, where GameNetworkingSockets_Kill() runs
-    // under the lock so an in-flight stats call can never race it. The
-    // service thread itself is the only writer and reads sockets_ freely.
-    mutable std::mutex m_;
-    std::condition_variable cv_;
+    // --- Shared ---
+    std::mutex m_;  // guards the commands and running_
     std::deque<std::unique_ptr<NetCommand>> cmdQueue_;
-    bool running_ = false;
+    bool running_ = true;
+    mutable std::mutex statsMutex_;
+    std::unordered_map<uint32_t, ConnectionStats> stats_;
 
-    std::thread thread_;
+    NetWaiter waiter_;
     std::atomic<uint32_t> nextSubscriberId_{1};
-
-    // One service per process; the GNS C callback routes through this.
-    static NetService* s_instance;
+    std::thread thread_;  // last: it uses the rest
 };
 
 } // namespace bro::net

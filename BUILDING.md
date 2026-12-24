@@ -11,9 +11,8 @@ cmake --build build --config Release      # Windows (Visual Studio multi-config)
 ```
 
 That's it. **Skia downloads itself** (prebuilt, from the repo's GitHub releases),
-**vcpkg** provides the external C/C++ ports (`gamenetworkingsockets`, `libvpx`,
-`libwebm`, `opus`, `dav1d`, `recastnavigation`, and `libjpeg-turbo` on Windows,
-plus transitives such as `protobuf`), and the build
+**vcpkg** provides the external C/C++ ports (`openssl`, `libvpx`,
+`libwebm`, `opus`, `dav1d`, `recastnavigation`, and `libjpeg-turbo` on Windows), and the build
 includes the full runtime and on-device AI tower (pure-C++ CUDA + Vulkan JIT on
 Linux/Windows, Metal on macOS).
 
@@ -54,8 +53,8 @@ bronze invalidates every module already built against it.
 ## Prerequisites
 
 Dependency versions are **pinned** by the `vcpkg.json` manifest at the repo
-root: its `builtin-baseline` locks every port (and transitives such as protobuf,
-openssl, and abseil) to one microsoft/vcpkg commit, so every machine and CI
+root: its `builtin-baseline` locks every port (and its
+transitives) to one microsoft/vcpkg commit, so every machine and CI
 build identical dependencies. When the vcpkg toolchain is active, the deps
 install automatically into `<build>/vcpkg_installed` at configure time, with no
 manual `vcpkg install` step. Your vcpkg clone must contain the baseline
@@ -112,7 +111,6 @@ pipelines persist in `<user cache dir>/pipeline-cache/` beside the code cache
 - `brew install cmake ninja bash pkg-config molten-vk vulkan-loader vulkan-headers`
   - **CMake** 3.24+ and **Ninja** for building
   - **bash 4+** for `tests/run_tests.sh` (system bash 3.2 lacks `mapfile`)
-  - **pkg-config** is used by vcpkg's abseil port while building GameNetworkingSockets
   - **MoltenVK** + the **Khronos Vulkan loader**: Vulkan on macOS is MoltenVK
     over Metal (bro enables `VK_KHR_portability_enumeration` /
     `portability_subset`). The LunarG macOS SDK works too. A packaged bro
@@ -124,7 +122,7 @@ pipelines persist in `<user cache dir>/pipeline-cache/` beside the code cache
 On Apple Silicon machines provisioned via Migration Assistant from an Intel Mac,
 verify Homebrew is the native arm64 build at `/opt/homebrew`. A leftover Intel
 brew at `/usr/local` runs under Rosetta and its cmake defaults to the `x64-osx`
-vcpkg triplet, which won't match an arm64 GameNetworkingSockets install. The
+vcpkg triplet, which won't match the arm64 packages. The
 top-level `CMakeLists.txt` detects arm64 hardware via `sysctl` and forces
 `arm64-osx` / `-arch arm64` as a defense, but a native brew removes the whole
 class of problem.

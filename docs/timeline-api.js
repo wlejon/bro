@@ -304,7 +304,7 @@ class Timeline {
     /**
      * Create a networked rollback multiplayer session wrapping
      * `createRollbackSession(tickFn, opts)` with a binary wire protocol (`BTR1`)
-     * over `bro.net` (GameNetworkingSockets UDP) or a custom `{ send(peerId, bytes, opts) }`
+     * over `bro.net` (UDP) or a custom `{ send(peerId, bytes, opts) }`
      * transport. Handles redundant sliding-window input bundles, RTT-adaptive
      * input delay (`inputDelayMin`..`inputDelayMax`), rolling confirmed BLAKE3
      * frame-hash verification, automatic authoritative resync on persistent

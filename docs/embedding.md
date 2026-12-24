@@ -56,7 +56,7 @@ Embedders only pay for the optional packs they use (`flora`, `lm`, `soundml`,
 
 - **Subproject / static builds**: pass `OPTIONS BRO_PACKS=soundml\;lm BRO_SHARED_PACKS=OFF`
   to `bro_dependency(bro ...)` so unused packs (and dependencies like
-  `GameNetworkingSockets` when `net` is omitted) are neither fetched nor compiled.
+  `openssl` when `net` is omitted) are neither fetched nor compiled.
 - **Prebuilt `libbro` (`-Dbro_DIR=<bro build>`)**: `bro-config.cmake` exports
   `bro::libbro` (lean core) plus sidecar targets (`brolm::brolm` → `bro::ext_lm`,
   `brosoundml::brosoundml` → `bro::ext_soundml`). Link only the packs your C++

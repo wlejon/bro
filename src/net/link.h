@@ -37,6 +37,7 @@ inline constexpr size_t kMaxReliable = 16u << 20;  // bytes in one message
 inline constexpr size_t kMaxUnreliable = 1u << 20;
 inline constexpr int kReasonTimeout = 4001;        // nothing heard; other reasons are the app's
 inline constexpr int kReasonProtocol = 4002;       // the peer broke the protocol
+inline constexpr int kReasonFull = 4003;           // the host takes no more
 
 // The first byte of a datagram.
 enum class PacketType : uint8_t { Hello = 1, Retry = 2, Accept = 3, Refuse = 4, Data = 5 };
@@ -140,6 +141,7 @@ public:
     /// The next message that arrived. Until they are taken, the peer's
     /// reliable ones are held back.
     std::optional<LinkMessage> receive();
+    bool waiting() const { return !inbox_.empty(); }  // something to receive
     /// Says goodbye, once the reliable messages sent before have arrived (or
     /// half a second has gone by). Nothing more is received.
     void close(int reason, Micros now);

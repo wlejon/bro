@@ -13,7 +13,7 @@ Core rendering, DOM/CSS, audio, terminal, desktop-substrate, 3D scene/dynamics/g
 | `soundml` | `brosoundml`, `bro.{stt,tts,diar,rave,music,wake,kws,sense,gesture,listen}`, `bro.ear.loadClap` | `lm` | All |
 | `vision` | `brovisionml`, `bro.vision`, `bro.vision.wildlife`, `__host.visionProbe` | - | All |
 | `diffusion` | `brodiffusion`, `bro.diffusion`, `bro.triposplat`, `bro.motion` | `lm`, `vision` | All |
-| `net` | `bro_net` (`GameNetworkingSockets`), `bro_steam`, `bro.net`, `bro.steam` | - | All |
+| `net` | `bro_net` (OpenSSL), `bro_steam`, `bro.net`, `bro.steam` | - | All |
 | `remote` | `broremote`, `bro.remote`, `<remoteview>` | - | Linux & Windows |
 | `wl` | `browl`, `bro.wl` | - | Linux only |
 

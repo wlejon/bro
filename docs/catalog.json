@@ -499,7 +499,7 @@
         },
         {
           "file": "net-api.js",
-          "desc": "bro.net: game networking via GNS"
+          "desc": "bro.net: game networking over UDP"
         },
         {
           "file": "net-sync-api.js",

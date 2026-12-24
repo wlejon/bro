@@ -159,8 +159,8 @@ jobs:
 
       # Persist vcpkg's built-package archives across runs. The pinned manifest
       # keeps package ABIs stable, so after one warm run the configure-time dep
-      # install restores zips in seconds instead of building protobuf/openssl/
-      # GNS from source (15-30 min). The key hashes vcpkg.json, configuration,
+      # install restores zips in seconds instead of building openssl
+      # and the rest from source. The key hashes vcpkg.json, configuration,
       # and local ports so the Actions cache is not churned on every run.
       - name: vcpkg binary cache
         uses: actions/cache@v6
@@ -170,7 +170,7 @@ jobs:
           restore-keys: |
             vcpkg-bin-${{ matrix.triplet }}-
 
-      # Dependencies (gamenetworkingsockets, libvpx, libwebm, opus,
+      # Dependencies (openssl, libvpx, libwebm, opus,
       # recastnavigation + transitives) come from vcpkg.json, pinned by its
       # builtin-baseline; the vcpkg toolchain installs them during CMake
       # configure. Clone vcpkg at that same commit so tool + ports + scripts

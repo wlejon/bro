@@ -1,4 +1,4 @@
-// Channels (GNS lanes) + structured-value messaging + wire-format robustness.
+// Channels + structured-value messaging + wire-format robustness.
 //
 // Single-context self-connect (same pattern as tests/net_roundtrip.js): this
 // context hosts and connects to itself, so one subscriber owns both ends of

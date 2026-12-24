@@ -5,21 +5,33 @@
  * bro.net & bro.net.sync - Game Networking and Replication System
  * =============================================================================
  *
- * Low-level UDP game networking backed by GameNetworkingSockets, with raw
- * binary packets, structured clone messaging, and multi-channel delivery.
- * Includes bro.net.sync high-level multiplayer state replication and RPCs.
+ * Low-level UDP networking for games, voice and other live data: raw binary
+ * packets, structured clone messaging, and eight channels that do not hold
+ * each other up. Reliable messages arrive whole and in order within their
+ * channel; unreliable ones arrive whole or not at all, and never twice. The
+ * sending rate follows the bandwidth it measures, so a file on one channel
+ * leaves the latency of a voice on another alone.
+ *
+ * Every connection is encrypted with keys of its own: nobody on the way can
+ * read, change or add anything. They do not say who the peer is; an app that
+ * must know checks that itself.
+ *
+ * One message holds up to 16 MB when reliable, 1 MB when not.
+ * * Includes bro.net.sync high-level multiplayer state replication and RPCs.
  * @typedef {Object} NetStats
- * @property {number} [ping]
- * @property {number} [packetLoss]
- * @property {number} [bytesSent]
- * @property {number} [bytesRecv]
+ * @property {number} [ping] - Round trip, in milliseconds
+ * @property {number} [packetLoss] - 0..1, of what this side sent lately
+ * @property {number} [bytesSent] - Per second
+ * @property {number} [bytesRecv] - Per second
  */
 
 /**
  * @typedef {Object} NetSendOptions
  * @property {boolean} [reliable=true]
- * @property {number} [channel=0]
- * @property {boolean} [nodelay=false]
+ * @property {number} [channel=0] - 0..7
+ * @property {boolean} [nodelay=false] - Send at once instead of waiting up to a
+ *   millisecond for more to share the packet. An unreliable one also goes ahead of
+ *   everything else, and is dropped when the network is full: for voice and input.
  */
 
 // ── Namespaces ───────────────────────────────────────────────────────────────
@@ -55,7 +67,7 @@ bro.net.onmessage;
 bro.net.onMessage;
 
 /**
- * Initialize the GameNetworkingSockets subsystem explicitly (also initialized lazily on host/connect).
+ * Start the networking subsystem explicitly (host and connect start it too).
  * @returns {boolean}
  */
 bro.net.init = function() {};
@@ -110,9 +122,13 @@ bro.net.connect = function(address, port, callback) {};
 
 /**
  * Closes the connection to one peer. `reason` is the application-defined
- * disconnect code the peer's ondisconnect receives (0 when omitted), the
- * same number GameNetworkingSockets carries on the wire: a wrapper that
- * dropped it left every kick indistinguishable from a network drop.
+ * disconnect code (a 32-bit integer) the peer's ondisconnect receives, 0 when
+ * omitted. Reliable messages sent before it still arrive, if they can within
+ * half a second.
+ *
+ * ondisconnect also gets reasons that no app sent: 4001 when nothing was heard
+ * for ten seconds (or nobody answered connect), 4002 when the peer speaks
+ * another protocol, 4003 when the host is full.
  *
  * @param {number} peerId
  * @param {number} [reason=0]
@@ -149,9 +165,8 @@ bro.net.broadcastClone = function(value, options) {};
 
 /**
  * The live connection ids, the same numbers onconnect / onmessage hand
- * out. A connection id is a full unsigned 32-bit GameNetworkingSockets
- * handle: as `sequence<long>` the top-bit ids came back negative and no
- * longer compared equal to the id an event delivered.
+ * out. A connection id is an unsigned 32-bit number, and each side has its
+ * own for the same connection.
  * @returns {Array<number>}
  */
 bro.net.peers = function() {};
@@ -178,10 +193,12 @@ bro.net.stats = function(peerId) {};
 bro.net.getPeerStats = function(peerId) {};
 
 /**
+ * Make the network to one peer worse than it is, for testing. Applies to what
+ * this side sends and to what it receives.
  * @param {number} peerId
- * @param {number} chance
- * @param {number} latencyMin
- * @param {number} latencyMax
+ * @param {number} chance - 0..1, of losing a packet
+ * @param {number} latencyMin - Milliseconds added, each way
+ * @param {number} latencyMax - Each packet gets between the two, so they may overtake each other
  */
 bro.net.setPeerSimulatedLoss = function(peerId, chance, latencyMin, latencyMax) {};
 

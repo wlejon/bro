@@ -163,7 +163,7 @@ const API_GROUPS = [
     ['ai-nn-api.js', 'bro.ai.game.nn: circuits, nets, ops, WeightsHandle'],
     ['ai-learn-api.js', 'bro.ai.game.learn: replay buffers, trainers, inference'],
     ['ai-game-tools.js', 'bro.ai.game.grid: observation windows, tapes, GridTrainer'],
-    ['net-api.js', 'bro.net: game networking via GNS'],
+    ['net-api.js', 'bro.net: game networking over UDP'],
     ['net-sync-api.js', 'bro.net.sync: replication + RPCs (host-star)'],
   ]],
   ['Native shell & tools', [

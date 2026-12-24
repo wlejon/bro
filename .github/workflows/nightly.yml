@@ -166,7 +166,7 @@ jobs:
           restore-keys: |
             vcpkg-bin-${{ matrix.triplet }}-
 
-      # Dependencies (gamenetworkingsockets, libvpx, libwebm, opus,
+      # Dependencies (openssl, libvpx, libwebm, opus,
       # recastnavigation + transitives) come from vcpkg.json, pinned by its
       # builtin-baseline; the vcpkg toolchain installs them during CMake
       # configure. Clone vcpkg at that same commit so tool + ports + scripts

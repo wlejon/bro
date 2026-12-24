@@ -2,11 +2,9 @@
 // the peer sends far more of them than the service->JS event ring can hold.
 //
 // The ring is 1024 slots. This sends 3000 reliable messages while the host is
-// deliberately not polling, so the backlog cannot fit. The service thread used
-// to pull messages out of GNS regardless and delete the ones that didn't fit —
-// once out of GNS they are gone, so those were lost for good while the sender
-// still counted them as delivered. It now only pulls what the ring can hold and
-// leaves the rest in GNS, which is what makes this test pass.
+// deliberately not polling, so the backlog cannot fit. The service takes no
+// more from the connection than the ring can hold, and the connection lets the
+// sender send no more than it has room for, so nothing is lost.
 //
 // Each payload is its own index, so "nothing was lost" is checked exactly
 // rather than by count alone.

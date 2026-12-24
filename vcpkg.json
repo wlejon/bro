@@ -1,11 +1,10 @@
 {
-  "$comment": "builtin-baseline pins every port (and its transitives: protobuf, openssl, abseil, ...) to the versions at that microsoft/vcpkg commit, so local and CI build identical dependencies. CI clones vcpkg at this same commit (VCPKG_COMMIT in .github/workflows) — keep the two in sync when bumping. With the vcpkg toolchain active, these install automatically into <build>/vcpkg_installed at configure time.",
+  "$comment": "builtin-baseline pins every port (and its transitives) to the versions at that microsoft/vcpkg commit, so local and CI build identical dependencies. CI clones vcpkg at this same commit (VCPKG_COMMIT in .github/workflows) — keep the two in sync when bumping. With the vcpkg toolchain active, these install automatically into <build>/vcpkg_installed at configure time.",
   "name": "bro",
   "version": "0.1.0",
   "builtin-baseline": "0b88aacde46a853151730fbe7d0b7ee45f4b6864",
   "dependencies": [
     "dav1d",
-    "gamenetworkingsockets",
     {
       "$comment": "broimage's JPEG decoder. Windows only: on Linux and macOS it is the system's (or Homebrew's) libjpeg-turbo, the one Skia links, so the process holds one libjpeg with one ABI (Arch's is jpeg8, vcpkg's jpeg62).",
       "name": "libjpeg-turbo",
@@ -13,6 +12,7 @@
     },
     "libvpx",
     "libwebm",
+    "openssl",
     "opus",
     "recastnavigation"
   ]
