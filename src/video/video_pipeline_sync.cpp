@@ -19,6 +19,10 @@ static constexpr auto kWaitCeiling = std::chrono::seconds(5);
 // for `kWaitCeiling` on every frame.
 static constexpr auto kFrameWait = std::chrono::milliseconds(100);
 
+// A playing clock slaved to the sound that has read the same for this long has
+// stopped: the device takes samples in blocks of ten milliseconds or so.
+static constexpr auto kClockStopped = std::chrono::milliseconds(60);
+
 // How many pictures the worker may run ahead of the moment being shown, and
 // what that is in time when the file will not say its frame rate.
 //
@@ -64,17 +68,28 @@ bool VideoPipeline::decodedThrough(TimeNs pts) const {
     if (made < 0) return false;
     // Nothing more is coming, so what has been made is the whole answer: a wait
     // for a picture past the end of the file would never end.
-    if (endOfStream_.load(std::memory_order_relaxed)) return true;
+    if (isOver()) return true;
     return made >= pts;
+}
+
+/// The worker has made the last picture of the stretch being shown.
+bool VideoPipeline::isOver() const {
+    return epochsOver_.load(std::memory_order_acquire) > epoch_.load(std::memory_order_relaxed);
+}
+
+/// And this thread has taken it: what the ring still holds, if anything, is the
+/// next round. Asked by the ring's consumer, as `popCurrent` is.
+bool VideoPipeline::allHandedOver() const {
+    if (!isOver()) return false;
+    const Picture* next = decodedQueue_.peek();
+    return !next || next->epoch > epoch_.load(std::memory_order_relaxed);
 }
 
 bool VideoPipeline::isEnded() const {
     std::lock_guard<std::recursive_mutex> lk(callerMu_);
     return pendingSeekPts_.load(std::memory_order_relaxed) < 0 &&
            !workerSeeking_.load(std::memory_order_acquire) &&
-           endOfStream_.load(std::memory_order_relaxed) &&
-           decodedQueue_.sizeApprox() == 0 &&
-           staged_.empty();
+           allHandedOver() && staged_.empty();
 }
 
 void VideoPipeline::play() { std::lock_guard<std::recursive_mutex> lk(callerMu_); if (clock_) clock_->setPlaying(true); }
@@ -126,34 +141,65 @@ void VideoPipeline::postSeek(TimeNs pts, bool near) {
         recycleCaller(std::move(oldFrame));
     }
 
-    // Un-ended here rather than in `performWorkerSeek`, which also does it: a
-    // seek is a promise that more pictures are coming, and `isEnded()` is read
-    // on THIS thread on the line after the ask. The worker sets the flag and
-    // the caller clears it, so the window between them belonged to whichever
-    // ran first — seeking back from the end reported `ended` until the worker
-    // got round to the request, which is an element that will not play again
-    // and a transport that has to be pressed twice.
-    endOfStream_ = false;
-
     // Before the request is posted, so that nothing can read "a picture for that
     // moment has been made" between the two and get the answer for the position
     // being left — see `decodedThroughNs_`. The worker clears it again as it
     // takes the seek up.
     decodedThroughNs_.store(-1, std::memory_order_relaxed);
 
-    // Before the request, so a worker that takes it up sees the epoch its
-    // pictures are to carry. Anything still stamped with the old one was
-    // made for the position being left and is dropped on the way out of
-    // the ring — see `popCurrent`.
-    seekEpoch_.fetch_add(1, std::memory_order_release);
+    // A new stretch, which the worker is told of with the request. Anything
+    // still stamped with a number below it was made for the position being left
+    // and is dropped on the way out of the ring — see `popCurrent`.
+    //
+    // It is not over from this line on, whatever the worker says of the one it
+    // is in: a seek is a promise that more pictures are coming, and `isEnded()`
+    // is read on THIS thread on the line after the ask. An element that still
+    // said `ended` there would not play again.
+    const uint64_t epoch = epoch_.load(std::memory_order_relaxed) + 2;
+    epoch_.store(epoch, std::memory_order_release);
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
         pendingSeekNear_ = near;
+        pendingSeekEpoch_ = epoch;
         pendingSeekPts_ = pts;
     }
     cvWorker_.notify_one();
     if (clock_) clock_->seekTo(pts);
+}
+
+void VideoPipeline::setLooping(bool on) {
+    if (looping_.exchange(on, std::memory_order_relaxed) != on) cvWorker_.notify_one();
+}
+
+bool VideoPipeline::loopBack(bool carry) {
+    std::lock_guard<std::recursive_mutex> lk(callerMu_);
+    if (!vdec_ || !workerRunning_ || duration_ <= 0 || !looping_ || !isEnded()) return false;
+    const uint64_t next = epoch_.load(std::memory_order_relaxed) + 1;
+    const auto deadline = std::chrono::steady_clock::now() + kFrameWait;
+    while (!decodedQueue_.peek()) {
+        // A round with no picture in it, or a worker that is not coming.
+        if (epochsOver_.load(std::memory_order_acquire) > next && !decodedQueue_.peek()) return false;
+        if (std::chrono::steady_clock::now() > deadline) return false;
+        std::unique_lock<std::mutex> lock(mutex_);
+        cvWorker_.notify_one();
+        cvCaller_.wait_for(lock, std::chrono::milliseconds(1));
+    }
+
+    // What the clock has run past the end is time already played of the next
+    // round: dropped, every round would be that much late. More than a moment is
+    // a page that stood still, and it goes on from the start.
+    const TimeNs now = clock_ ? clock_->nowNs() : 0;
+    const TimeNs past = carry && now > duration_ && now - duration_ < 50 * 1000000LL ? now - duration_ : 0;
+    // The ceiling before the number: the worker takes its pictures for as far on
+    // as a round until it sees the number change.
+    decodeCeiling_.store(static_cast<int64_t>(past) + leadNs(), std::memory_order_relaxed);
+    epoch_.store(next, std::memory_order_release);
+    if (clock_) clock_->seekTo(past);
+    recycleCaller(std::move(cur_));
+    pendingTarget_ = past;
+    advanceTo(past);
+    return true;
 }
 
 TimeNs VideoPipeline::seekNear(TimeNs pts) {
@@ -297,9 +343,7 @@ void VideoPipeline::drainThrough(TimeNs pts, std::chrono::milliseconds budget) {
             // Nothing more is coming: the answer is what has arrived. Checked
             // before `have` so that a wait at the end of the file ends on the
             // EOF rather than on the deadline.
-            if (endOfStream_.load(std::memory_order_relaxed) &&
-                decodedQueue_.sizeApprox() == 0)
-                return;
+            if (allHandedOver()) return;
             if (have && !atEnd) return;
         }
         if (std::chrono::steady_clock::now() > deadline) return;
@@ -424,10 +468,12 @@ bool VideoPipeline::stepFrame(int direction) {
 /// picture stamped with an older epoch was made for a position that has
 /// since been left: it is recycled rather than staged, and rather than
 /// emptied out from under this thread by the worker, which is what used to
-/// happen. See `seekEpoch_`.
+/// happen. One stamped with the next is the round to come, and stays where it
+/// is. See `epoch_`.
 bool VideoPipeline::popCurrent(Picture& out) {
-    const uint32_t want = seekEpoch_.load(std::memory_order_acquire);
-    while (decodedQueue_.tryPop(out)) {
+    const uint64_t want = epoch_.load(std::memory_order_relaxed);
+    for (const Picture* head; (head = decodedQueue_.peek()) && head->epoch <= want;) {
+        decodedQueue_.tryPop(out);
         if (out.epoch == want) return true;
         // Never shown, so it is not where the pipeline last was either:
         // `recycleCaller` reads `valid` to answer that.
@@ -514,11 +560,9 @@ bool VideoPipeline::advanceTo(TimeNs nowNs) {
         soundPos_ = nowNs < 0 ? 0 : nowNs;
         if (duration_ > 0 && soundPos_ >= duration_) {
             soundPos_ = duration_;
-            drained_ = true;
-            endOfStream_ = true;
+            epochsOver_ = epoch_ + 1;
         } else {
-            drained_ = false;
-            endOfStream_ = false;
+            epochsOver_ = epoch_.load();
         }
         return false;
     }
@@ -535,8 +579,10 @@ bool VideoPipeline::advanceTo(TimeNs nowNs) {
 
     bool changed = false;
 
-    // **Once the source is over, what is left staged is due.** Holding those
-    // back until the clock reaches them assumes a clock that goes on moving,
+    // **Once the source is over, what is left staged is due** as soon as the clock
+    // has stopped. Not before: the worker is some pictures ahead when it finds the
+    // end, and showing them all at once skips to the last one and stands there.
+    // But waiting for the clock to reach them assumes one that goes on moving,
     // and an audio-slaved one stops when the sound does — the sound of a file
     // stops with the file, so the last picture and the clock ended up each
     // waiting for the other and the element never reported `ended`. Measured
@@ -544,8 +590,14 @@ bool VideoPipeline::advanceTo(TimeNs nowNs) {
     // staged, and playback never finished. `tail` is deliberately not what a
     // frame step uses (see `presentNext`): stepping is one picture at a time
     // whether or not the file has ended.
-    const bool tail = endOfStream_.load(std::memory_order_relaxed) &&
-                      decodedQueue_.sizeApprox() == 0 && presentTail_;
+    const auto host = std::chrono::steady_clock::now();
+    if (nowNs != advancedTo_) {
+        advancedTo_ = nowNs;
+        advancedToSince_ = host;
+    }
+    const bool stopped = clock_ && !clock_->runsPastEnd() && clock_->isPlaying() &&
+                         host - advancedToSince_ > kClockStopped;
+    const bool tail = presentTail_ && stopped && allHandedOver();
 
     // Otherwise one rule, and it is the seek contract as well: the picture shown
     // at an instant is the last one at or before it. A seek is `seekTo(t)`

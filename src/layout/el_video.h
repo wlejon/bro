@@ -224,7 +224,7 @@ private:
     bool openStreamingAudio(const std::string& resolvedPath, OpenedSource opened);
     void closeStreamingAudio();
     void pumpStreamingAudio();
-    void restartStreamingAudio(double fromSeconds);
+    void restartStreamingAudio(double fromSeconds, bool seekPicture = true);
 
     /// Start the sound at `fromSeconds`, or hold it until the picture is there.
     void armAudio(double fromSeconds);
@@ -237,7 +237,7 @@ private:
 
     /// Shared tail of seekTo()/stepFrame(): put the sound back where the
     /// picture now is, or note that it owes us a move once playback resumes.
-    void reanchorAudio(double seconds, bool deferAudio);
+    void reanchorAudio(double seconds, bool deferAudio, bool seekPicture = true);
 
     void openAudioTrack(const std::string& resolvedPath);
     void startAudioPlayback(double fromSeconds);

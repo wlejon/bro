@@ -26,6 +26,11 @@ public:
     virtual void setPlaying(bool playing) = 0;
     virtual bool isPlaying() const = 0;
 
+    // Whether a playing clock goes on past the end of the media by itself. One
+    // slaved to the sound does not: it stops when the sound does, which may be
+    // before the last picture is due.
+    virtual bool runsPastEnd() const { return false; }
+
     // Jump to a point in the stream. For file clocks this is cheap; for
     // network clocks the implementation may ignore or translate it.
     virtual void seekTo(TimeNs pts) = 0;
@@ -42,6 +47,7 @@ public:
 class FileClock final : public MediaClock {
 public:
     TimeNs nowNs() const override;
+    bool runsPastEnd() const override { return true; }
     void setPlaying(bool playing) override;
     bool isPlaying() const override;
     void seekTo(TimeNs pts) override;

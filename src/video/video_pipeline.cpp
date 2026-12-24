@@ -69,9 +69,9 @@ bool VideoPipeline::adoptSource(const MediaBackend& backend,
     while (decodedQueue_.tryPop(stale)) {}
     while (recycleQueue_.tryPop(stale)) {}
     workerPool_.clear();
-    workerEpoch_ = seekEpoch_.load(std::memory_order_relaxed);
+    workerEpoch_ = epoch_.load(std::memory_order_relaxed);
+    epochsOver_ = workerEpoch_;
     drained_ = false;
-    endOfStream_ = false;
     pendingSeekPts_ = -1;
     pendingTarget_ = -1;
     lastPts_ = -1;
@@ -197,7 +197,20 @@ void VideoPipeline::storeFrame(Picture& dst, const VideoFrame& frame) {
     }
 }
 
-void VideoPipeline::performWorkerSeek(TimeNs target, bool near) {
+/// The worker's own way back to the start of the file, once it has read it out
+/// and the element loops. No seek: nothing is dropped, and nobody waits.
+void VideoPipeline::beginNextRound() {
+    ++workerEpoch_;
+    source_->seekTo(0);
+    vdec_->flush();
+    if (adec_) adec_->flush();
+    drained_ = false;
+    // `decodedThroughNs_` stands until the first picture of this round is made:
+    // until then the round before it is still the answer.
+    workerNewestPts_ = -1;
+}
+
+void VideoPipeline::performWorkerSeek(TimeNs target, bool near, uint64_t epoch) {
     if (!source_ || !vdec_) return;
 
     workerSeeking_ = true;
@@ -207,8 +220,8 @@ void VideoPipeline::performWorkerSeek(TimeNs target, bool near) {
     // made, so nothing this seek produces can be taken for the position
     // being left — and nothing already in the ring can be taken for this
     // one. The ring is deliberately NOT emptied here: it has a single
-    // consumer and this is not that thread. See `seekEpoch_`.
-    workerEpoch_ = seekEpoch_.load(std::memory_order_acquire);
+    // consumer and this is not that thread. See `epoch_`.
+    workerEpoch_ = epoch;
     while (!workerStaged_.empty()) {
         recycleWorker(std::move(workerStaged_.front()));
         workerStaged_.pop_front();
@@ -218,7 +231,6 @@ void VideoPipeline::performWorkerSeek(TimeNs target, bool near) {
     if (vdec_) vdec_->flush();
     if (adec_) adec_->flush();
     drained_ = false;
-    endOfStream_ = false;
     workerNewestPts_ = -1;   // the pictures after this one are a new position
     decodedThroughNs_.store(-1, std::memory_order_relaxed);
 
@@ -309,7 +321,7 @@ bool VideoPipeline::pumpOneWorker(bool* changed) {
             if (collectFramesWorker() && changed) *changed = true;
             return true;
         }
-        endOfStream_ = true;
+        epochsOver_.store(workerEpoch_ + 1, std::memory_order_release);
         return false;
     }
     if (pkt.trackId != videoTrackId_) return true;
@@ -331,14 +343,16 @@ void VideoPipeline::workerLoop() {
         // never spuriously reports seeking.
         bool seekNearTarget = false;
         int64_t seekTarget = -1;
+        uint64_t seekEpoch = 0;
         if (pendingSeekPts_.load(std::memory_order_acquire) >= 0) {
             workerSeeking_.store(true, std::memory_order_release);
             std::lock_guard<std::mutex> lock(mutex_);
             seekTarget = pendingSeekPts_.exchange(-1);
             seekNearTarget = pendingSeekNear_.exchange(false);
+            seekEpoch = pendingSeekEpoch_;
         }
         if (seekTarget >= 0) {
-            performWorkerSeek(static_cast<TimeNs>(seekTarget), seekNearTarget);
+            performWorkerSeek(static_cast<TimeNs>(seekTarget), seekNearTarget, seekEpoch);
             workerSeeking_.store(false, std::memory_order_release);
             cvCaller_.notify_all();
             continue;
@@ -362,13 +376,22 @@ void VideoPipeline::workerLoop() {
 
         // Ahead of what has been asked for is a reason to stop, exactly as a
         // full ring is: see `decodeCeiling_` for what reads that as a signal.
+        // A picture of the next round is as far on as the whole of this one.
+        const uint64_t shown = epoch_.load(std::memory_order_acquire);
+        const TimeNs before = workerEpoch_ == shown + 1 ? duration_ : 0;
         const bool aheadEnough =
             workerNewestPts_ >= 0 &&
-            workerNewestPts_ > decodeCeiling_.load(std::memory_order_relaxed);
+            before + workerNewestPts_ > decodeCeiling_.load(std::memory_order_relaxed);
+        const bool over = epochsOver_.load(std::memory_order_relaxed) > workerEpoch_;
+        if (over && workerStaged_.empty() && workerEpoch_ == shown && duration_ > 0 &&
+            looping_.load(std::memory_order_relaxed)) {
+            beginNextRound();
+            continue;
+        }
 
         if (workerStaged_.empty() && !aheadEnough &&
             decodedQueue_.sizeApprox() < decodedQueue_.capacity() &&
-            !endOfStream_.load(std::memory_order_relaxed)) {
+            !over) {
             bool changed = false;
             pumpOneWorker(&changed);
             cvCaller_.notify_all();

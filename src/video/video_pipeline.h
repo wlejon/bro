@@ -58,6 +58,19 @@ public:
     // itself with no video track). What `HTMLMediaElement.fastSeek` is.
     TimeNs seekNear(TimeNs pts);
 
+    // Playing round and round. While it is on, the worker that has read the file
+    // to its end goes on from the start, as far ahead of the screen as anywhere
+    // else in the file, and what it makes waits in the ring until `loopBack`.
+    // Turned off, or after a seek, those pictures are never shown.
+    void setLooping(bool on);
+    // From the end of the media back to its start, taking up the pictures made
+    // ahead. Waits for the first of them if the worker has not got to it. False,
+    // with nothing done, when there is no next round to take up (not looping,
+    // not at the end, no length, no picture in it): then it is a `seekTo(0)`.
+    // `carry`: what the clock has run past the end is taken into the new round;
+    // not for a file whose sound begins again from its first sample.
+    bool loopBack(bool carry);
+
     // Move exactly one picture forward (direction > 0) or back (direction < 0).
     // Blocks/synchronizes until exact frame step is complete.
     bool stepFrame(int direction);
@@ -171,10 +184,9 @@ private:
         TimeNs pts = -1;
         bool valid = false;
         bool bt709 = false;   // VideoFrame::bt709
-        // Which position this picture belongs to. Stamped by the worker
-        // from the epoch it last took a seek up at; compared by the caller
-        // against the one it last posted. See `seekEpoch_`.
-        uint32_t epoch = 0;
+        // Which stretch of playing this picture belongs to, stamped by the
+        // worker. See `epoch_`.
+        uint64_t epoch = 0;
     };
 
     void startWorker();
@@ -183,7 +195,10 @@ private:
 
     bool pumpOneWorker(bool* changed);
     bool collectFramesWorker();
-    void performWorkerSeek(TimeNs target, bool near);
+    void performWorkerSeek(TimeNs target, bool near, uint64_t epoch);
+    void beginNextRound();
+    bool isOver() const;
+    bool allHandedOver() const;
     void postSeek(TimeNs pts, bool near);
     void drainThrough(TimeNs pts, std::chrono::milliseconds budget);
     void allowDecodeThrough(TimeNs from);
@@ -229,6 +244,10 @@ private:
     // smallest positive gap between two pictures this pipeline has staged. See
     // `frameIntervalNs`, which is the only reader.
     TimeNs seenIntervalNs_ = -1;
+    // The moment last advanced to, and since when (host time) it has been that
+    // one: whether a clock slaved to the sound has stopped with it. See advanceTo.
+    TimeNs advancedTo_ = -1;
+    std::chrono::steady_clock::time_point advancedToSince_{};
     // Whether an advance may hand over everything left staged once the source
     // is over — see advanceTo. Off only for the duration of a frame step.
     bool presentTail_ = true;
@@ -256,6 +275,7 @@ private:
     // The pending seek is a `seekNear`: the first picture after the source's
     // keyframe seek is the landing, and nothing before the target is pruned.
     std::atomic<bool> pendingSeekNear_{false};
+    uint64_t pendingSeekEpoch_ = 0;   // the stretch it begins; under mutex_
     std::atomic<bool> workerSeeking_{false};
     std::atomic<bool> flushRequested_{false};
     std::atomic<bool> workerIdle_{false};
@@ -286,8 +306,16 @@ private:
     // by the worker as it takes one up: the pictures on either side of a seek
     // belong to different positions, so one must never answer for the other.
     std::atomic<int64_t> decodedThroughNs_{-1};
-    // **Which position the pictures in the ring belong to.**
+    // **Which stretch of playing the pictures in the ring belong to.**
     //
+    // A number that only grows: a seek raises it by two, going round to the
+    // start by one. The worker is in the caller's stretch or, looping, in the
+    // round after it (`epoch_ + 1`), never further, so a seek's number is one
+    // that nothing has been stamped with. A picture of the next round stays in
+    // the ring, behind all of this one's, until `loopBack`; one of a stretch
+    // that has been left is recycled as it comes out.
+    //
+    // Why pictures are stamped at all:
     // `decodedQueue_` is a single-producer single-consumer ring and the
     // consumer is this thread. The worker used to empty it itself at the
     // top of `performWorkerSeek`, to be rid of the pictures it had pushed
@@ -303,12 +331,16 @@ private:
     // picture that silently went missing, which is the frame a back step
     // was looking for. Roughly one run in thirty, either way.
     //
-    // So the worker no longer pops: it stamps. The caller raises the epoch
-    // before posting a seek, the worker adopts it as it takes the seek up,
-    // and a popped picture whose stamp is not the current one belongs to a
-    // position that has been left and is recycled instead of staged. The
-    // ring keeps one consumer, and no lock joins the per-frame path.
-    std::atomic<uint32_t> seekEpoch_{0};
+    // So the worker no longer pops: it stamps, and the ring keeps one
+    // consumer, and no lock joins the per-frame path.
+    //
+    // Written by the caller.
+    std::atomic<uint64_t> epoch_{0};
+    // Every stretch before this number has been made to its end: the worker has
+    // read the file out and pushed the last picture. Written by the worker (by
+    // the caller for a file with no picture, which has none).
+    std::atomic<uint64_t> epochsOver_{0};
+    std::atomic<bool> looping_{false};
 
     // Worker thread internal state
     std::vector<Picture> workerPool_;
@@ -320,14 +352,12 @@ private:
     // ran, because collectFramesWorker pushed into the ring and the seek's loop
     // only ever saw the overflow.
     bool workerInSeek_ = false;
-    // The epoch the worker stamps pictures with: `seekEpoch_` as it stood
-    // when this worker took its last seek up. Worker-thread only.
-    uint32_t workerEpoch_ = 0;
+    // The stretch the worker is making pictures for. Worker-thread only.
+    uint64_t workerEpoch_ = 0;
     // The newest picture the worker has produced, so it can tell whether it is
     // already past `decodeCeiling_`. Worker-thread only.
     TimeNs workerNewestPts_ = -1;
     bool drained_ = false;
-    std::atomic<bool> endOfStream_{false};
 
     // Bounded queues between worker and caller
     SpscRing<Picture> decodedQueue_{32};

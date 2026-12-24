@@ -269,7 +269,8 @@ void ElVideo::pumpStreamingAudio() {
 // Seek: drop everything queued and re-anchor the decoder at the new position.
 // The ring has no seek of its own, so it is torn down and rebuilt — cheaper
 // than it sounds, and the alternative is half a second of stale audio.
-void ElVideo::restartStreamingAudio(double fromSeconds) {
+// `seekPicture` false: the picture is there already (a loop's next round).
+void ElVideo::restartStreamingAudio(double fromSeconds, bool seekPicture) {
     if (!audioEngine_ || audioStreamId_ < 0 || !audioSource_ || !audioStreamDec_) return;
 
     const bool wasPlaying = pipeline_ && pipeline_->isPlaying();
@@ -288,7 +289,7 @@ void ElVideo::restartStreamingAudio(double fromSeconds) {
     audioEngine_->setPlaybackRate(audioStreamId_, static_cast<float>(playbackRate_));
 
     updateClockSelection();
-    if (pipeline_) {
+    if (pipeline_ && seekPicture) {
         pipeline_->seekTo(static_cast<bro::video::TimeNs>(fromSeconds * 1e9));
     }
 
@@ -534,7 +535,7 @@ int ElVideo::stepFrame(int frames) {
 }
 
 // Shared tail of every deliberate jump in the timeline.
-void ElVideo::reanchorAudio(double seconds, bool deferAudio) {
+void ElVideo::reanchorAudio(double seconds, bool deferAudio, bool seekPicture) {
     // Seek can move playback away from the end; let ended fire again if the
     // stream is re-played past its tail, and force the next timeupdate.
     endedFired_ = false;
@@ -550,7 +551,7 @@ void ElVideo::reanchorAudio(double seconds, bool deferAudio) {
     dropAudioGate();
     if (audioStreamId_ >= 0) {
         if (deferAudio) audioSeekPending_ = seconds;
-        else restartStreamingAudio(seconds);
+        else restartStreamingAudio(seconds, seekPicture);
     } else if (pipeline_->isPlaying() && audioClipId_ >= 0) {
         // `armAudio` rather than `startAudioPlayback`: the predecoded route has
         // the same head start over the picture, for the same reason.
@@ -615,6 +616,9 @@ bool ElVideo::isEnded() const {
     // it has been seen.
     if (pipeline_->clockNs() >= durationNs) return true;
     if (!pipeline_->hasVideo()) return false;
+    // A clock that will reach the length is waited for: the last picture is due
+    // its time as any other is, and a loop would cut it short.
+    if (pipeline_->isPlaying() && pipeline_->clock()->runsPastEnd()) return false;
     const double fps = pipeline_->frameRate();
     const auto frame = fps > 0.0 ? static_cast<bro::video::TimeNs>(1e9 / fps) : 0;
     return pipeline_->currentPts() + frame >= durationNs;
@@ -917,12 +921,16 @@ void ElVideo::pumpEvents(bool advanceClock) {
         }
     }
 
+    // Told before the end, for the worker to go on into the next round.
+    const bool looping = loop_ || elem_->hasAttribute("loop");
+    pipeline_->setLooping(looping);
     if (!endedFired_ && isEnded() && isReady()) {
         endedFired_ = true;
-        if (loop_ || elem_->hasAttribute("loop")) {
+        if (looping) {
             if (audioStreamId_ < 0) stopAudioPlayback();
             pipeline_->play();
-            seekTo(0.0);
+            if (pipeline_->loopBack(audioStreamId_ < 0 && audioClipId_ < 0)) reanchorAudio(0.0, false, false);
+            else seekTo(0.0);
         } else {
             pipeline_->pause();
             stopAudioPlayback();
