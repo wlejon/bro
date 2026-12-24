@@ -88,6 +88,13 @@ public:
     const Hold* held(std::int32_t point) const;
     // Parts a cord between point `edge` and the next.
     bool cut(std::int32_t edge);
+    // A cord whose last point is where it is wound on: taken in there at `hauls` m/s, or paid out (less than 0).
+    bool winds() const { return !sheet() && !desc.closed && !desc.keepShape; }
+    // So much time of it: its last edge grows shorter or longer, no shorter than it can be.
+    void haul(double seconds);
+    // Its last point's neighbour taken out, or others put in before it, so that the last edge has room for
+    // another `seconds` of it and is no longer than need be. Whether any was.
+    bool rewind(double seconds);
     // A sheet, where the pull across it over the last step was more than it holds: points part there, each
     // piece of it with one of its own, the new ones after all the others. Whether any did.
     bool tear();
@@ -112,10 +119,14 @@ public:
     std::vector<float> wind;        // m/s: three for all of it, or three a point
     std::vector<std::int32_t> source;  // a sheet's: the point as made that each is, or was torn from
     std::vector<double> inward;     // m: a sheet's point from its nearest edge, as made
+    double hauls = 0;
     std::uint32_t torn = 0;         // how many times its triangles have come to have other points
 
 private:
     void weave();
+    void span();                    // a cord's bends, masses and length, by its edges' own
+    bool wound_ = false;            // it has been hauled: its edges are not as `desc.points` has them
+    double made_ = 0;               // m: how long it was made, of desc.mass
     void margins();                 // thin_air.cpp
     // It in other pieces: each point torn from one of those it was made with. Null when they do not fit it.
     std::unique_ptr<Thin> pieced(const std::vector<std::int32_t>& from, const std::vector<std::int32_t>& triangles, const std::vector<Edge>& its) const;

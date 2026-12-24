@@ -100,7 +100,7 @@ bool heldNatively(dom::Node* n, HostNodeState* st) {
     if (auto* el = dynamic_cast<dom::Element*>(n)) {
         if (el->queuedEventTasks() > 0 || layout::imageLoadInFlight(el)) return true;
         if (layout::ElVideo* v = el->videoControl()) {
-            if (v->isPlaying()) return true;
+            if (v->isPlaying() || v->hasPendingEvents()) return true;
         }
         // A <terminal> whose child still runs: its `exit` event is still due.
         if (layout::ElTerminal* t = el->terminalControl()) {

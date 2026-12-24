@@ -192,6 +192,19 @@ bool HostDynamicsThin::cut(int32_t edge) noexcept {
     return t && t->cut(edge);
 }
 
+void HostDynamicsThin::haul(double speed) {
+    Thin* t = get();
+    if (!t) return;
+    if (!std::isfinite(speed)) ev::throwRangeError("bro.dynamics: Thin.haul: a speed is a number (m/s)");
+    if (!t->winds()) ev::throwRangeError("bro.dynamics: Thin.haul: only a cord that is not closed and keeps no shape is wound in");
+    t->hauls = speed;
+}
+
+double HostDynamicsThin::lengthGet() const noexcept {
+    const Thin* t = get();
+    return t && !t->sheet() ? t->length() : 0;
+}
+
 ev::Value HostDynamicsThin::triangles() {
     const Thin* t = get();
     return makeI32Array(t ? t->desc.triangles : std::vector<std::int32_t>{});
@@ -223,6 +236,8 @@ void installDynamicsThinClass() {
         .method<&T::setWind>("setWind")
         .method<&T::pulls>("pulls")
         .method<&T::cut>("cut")
+        .method<&T::haul>("haul")
+        .prop<&T::lengthGet>("length")
         .method<&T::triangles>("triangles")
         .method<&T::sources>("sources")
         .prop<&T::tornGet>("torn")

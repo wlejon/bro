@@ -136,6 +136,8 @@ struct HostDynamicsThin {
     void setWind(bronze::embed::Value wind);
     bronze::embed::Value pulls(std::optional<bronze::embed::Value> out);
     bool cut(int32_t edge) noexcept;
+    void haul(double speed);
+    [[nodiscard]] double lengthGet() const noexcept;
     bronze::embed::Value triangles();
     bronze::embed::Value sources();
     double tornGet() const noexcept;

@@ -1397,6 +1397,7 @@ declare class AudioContext {
   createDelay(...args: any[]): any;
   createDynamicsCompressor(...args: any[]): any;
   createGain(...args: any[]): any;
+  createMediaElementSource(...args: any[]): any;
   createMediaStreamSource(...args: any[]): any;
   createMidiInput(...args: any[]): any;
   createModMatrix(...args: any[]): any;
@@ -3607,9 +3608,11 @@ declare class Thin {
   count(...args: any[]): any;
   cut(...args: any[]): any;
   destroy(...args: any[]): any;
+  haul(...args: any[]): any;
   hold(...args: any[]): any;
   id(...args: any[]): any;
   lead(...args: any[]): any;
+  length(...args: any[]): any;
   letGo(...args: any[]): any;
   place(...args: any[]): any;
   positions(...args: any[]): any;

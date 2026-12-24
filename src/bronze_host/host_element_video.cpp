@@ -8,7 +8,6 @@
 
 #include "bronze_host/host_url_reflect.h"
 #include "bronze_host/host_element_video.h"
-#include "bronze_host/host_media.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_node.h"
@@ -89,6 +88,23 @@ static Value buildTimeRanges(double duration, bool present) {
 
 } // namespace
 
+std::shared_ptr<broaudio::MediaElementOutput> mediaElementOutputOf(Value element) {
+    auto* v = getVideoControl(getElement(element), true);
+    return v ? v->graphOutput() : nullptr;
+}
+
+bool setMediaSource(dom::Element* el, const std::string& src) {
+    if (!el || (el->tagName() != "VIDEO" && el->tagName() != "video" && el->tagName() != "AUDIO" && el->tagName() != "audio")) return false;
+    // Once the element has a control, Element::setAttribute starts the load of
+    // a changed value; a control made here, or the same value again, needs telling.
+    const bool hadControl = el->videoControl() != nullptr;
+    const bool same = el->hasAttribute("src") && el->getAttribute("src") == src;
+    el->setAttribute("src", src);
+    auto* v = getVideoControl(el, true);
+    if (v && !src.empty() && (!hadControl || same)) v->load(src);
+    return true;
+}
+
 void decorateMediaProto(ObjectBuilder& b) {
     // Methods
     b.def("play", 0, [](Value self, std::span<const Value>) -> Value {
@@ -101,29 +117,25 @@ void decorateMediaProto(ObjectBuilder& b) {
             return p.get();
         };
         if (!el) return reject("The element has no supported sources.");
-        std::string src = el->getAttribute("src");
-        if (src.empty()) {
-            for (auto* kid : el->childNodes()) {
-                if (auto* kel = dynamic_cast<dom::Element*>(kid)) {
-                    if (kel->tagName() == "SOURCE" || kel->tagName() == "source") {
-                        std::string ksrc = kel->getAttribute("src");
-                        if (!ksrc.empty()) {
-                            src = ksrc;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
+        const std::string src = layout::ElVideo::sourceOf(el);
         if (src.empty()) return reject("The element has no supported sources.");
         auto* v = getVideoControl(el, true);
         if (!v) return reject("Failed to create media pipeline.");
         // A source the last load could not open stays unplayable until the
         // next load; retrying it here would fire a second `error`.
+        if (v->isFetching()) {
+            if (!v->isPlaying()) {
+                v->play();
+                fireMediaEvent(el, "play");
+            }
+            ev::resolvePromise(p.get(), ev::undefined());
+            return p.get();
+        }
         if (!v->hasPipeline() && v->errorCode() != 0)
             return reject("The element has no supported sources.");
         if (!v->hasPipeline()) {
             if (!v->load(src)) return reject("The media resource failed to load.");
+            if (v->isFetching()) v->play();
         }
         bool wasPaused = !v->isPlaying();
         v->play();
@@ -149,7 +161,7 @@ void decorateMediaProto(ObjectBuilder& b) {
         if (!el) return ev::undefined();
         auto* v = getVideoControl(el, true);
         if (!v) return ev::undefined();
-        std::string src = el->getAttribute("src");
+        const std::string src = layout::ElVideo::sourceOf(el);
         // Always runs the load algorithm: with no src that is just the reset
         // (and `emptied` if something was loaded).
         if (!src.empty()) v->load(src);
@@ -160,14 +172,6 @@ void decorateMediaProto(ObjectBuilder& b) {
     b.def("canPlayType", 1, [](Value, std::span<const Value> a) -> Value {
         if (a.empty()) return ev::fromUtf8("");
         std::string mime = ev::toUtf8(a[0]);
-        // Audio formats broaudio decodes (Web Audio decodeAudioData / stream).
-        // Libraries such as howler.js probe `<audio>.canPlayType(...)` even
-        // when playing through Web Audio.
-        if (mime.find('/') != std::string::npos) {
-            if (std::string support = mediaAudioDecodeSupport(mime); !support.empty()) {
-                return ev::fromUtf8(support);
-            }
-        }
         return ev::fromUtf8(bro::video::canPlayType(mime));
     });
 
@@ -182,14 +186,7 @@ void decorateMediaProto(ObjectBuilder& b) {
             auto* el = getElement(self);
             if (!el) return ev::undefined();
             std::string s = a.empty() || ev::isUndefined(a[0]) ? "" : ev::toUtf8(a[0]);
-            // Setting src always runs the load algorithm. Once the element has
-            // a control, setAttribute("src") starts it for a changed value;
-            // a control made here, or the same value again, needs telling.
-            const bool hadControl = el->videoControl() != nullptr;
-            const bool same = el->hasAttribute("src") && el->getAttribute("src") == s;
-            el->setAttribute("src", s);
-            auto* v = getVideoControl(el, true);
-            if (v && !s.empty() && (!hadControl || same)) v->load(s);
+            setMediaSource(el, s);
             return ev::undefined();
         });
 
@@ -289,9 +286,10 @@ void decorateMediaProto(ObjectBuilder& b) {
         [](Value self, std::span<const Value>) -> Value {
             auto* el = getElement(self);
             if (!el) return ev::fromDouble(0);
-            std::string src = el->getAttribute("src");
+            const std::string src = layout::ElVideo::sourceOf(el);
             if (src.empty()) return ev::fromDouble(0);
             auto* v = el->videoControl();
+            if (v && v->isFetching()) return ev::fromDouble(2);
             if (v && v->hasPipeline()) return ev::fromDouble(1);
             return ev::fromDouble(3);
         }, nullptr);
@@ -306,7 +304,7 @@ void decorateMediaProto(ObjectBuilder& b) {
         [](Value self, std::span<const Value> a) -> Value {
             auto* el = getElement(self);
             if (!el || a.empty()) return ev::undefined();
-            auto* v = el->videoControl();
+            auto* v = getVideoControl(el, true);
             if (!v) return ev::undefined();
             double d = ev::toDouble(a[0]);
             double prev = v->volume();
@@ -328,7 +326,7 @@ void decorateMediaProto(ObjectBuilder& b) {
             bool b = ev::toBool(a[0]);
             if (b) el->setAttribute("muted", "");
             else el->removeAttribute("muted");
-            auto* v = el->videoControl();
+            auto* v = getVideoControl(el, true);
             if (!v) return ev::undefined();
             bool prev = v->muted();
             v->setMuted(b);
@@ -359,7 +357,7 @@ void decorateMediaProto(ObjectBuilder& b) {
         [](Value self, std::span<const Value> a) -> Value {
             auto* el = getElement(self);
             if (!el || a.empty()) return ev::undefined();
-            auto* v = el->videoControl();
+            auto* v = getVideoControl(el, true);
             if (!v) return ev::undefined();
             double d = ev::toDouble(a[0]);
             double prev = v->playbackRate();
@@ -378,7 +376,7 @@ void decorateMediaProto(ObjectBuilder& b) {
         [](Value self, std::span<const Value> a) -> Value {
             auto* el = getElement(self);
             if (!el || a.empty()) return ev::undefined();
-            if (auto* v = el->videoControl()) v->setDefaultPlaybackRate(ev::toDouble(a[0]));
+            if (auto* v = getVideoControl(el, true)) v->setDefaultPlaybackRate(ev::toDouble(a[0]));
             return ev::undefined();
         });
 

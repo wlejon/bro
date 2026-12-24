@@ -835,6 +835,38 @@ class Thin {
 
     /** Parts a cord between point `edge` and the next. False when there is no such edge, or it is a sheet's. @param {number} edge @returns {boolean} */
     cut(edge) {}
+
+    /**
+     * Winds a cord in at its last point at `speed` m/s, or pays it out (less than 0), until told
+     * otherwise; 0 stops it. A crane's hoist, a winch, an anchor line, a reel, a lift. Hold that point
+     * where the drum or the sheave is, and what hangs at the other end goes as far as the rope does,
+     * and pulls with what it weighs.
+     *
+     * Points come and go before the last: `count` changes, so draw the rope from `positions()` each
+     * frame, and the drum's end is `count - 1`; every other point keeps its number. It stops by itself
+     * when all but two edges are in, or where the cord has parted. Set a heavy load going over some tenths
+     * of a second, as a winch does: at once, it takes many times its weight.
+     *
+     * Throws for a sheet, a `closed` cord and one that keeps its shape.
+     *
+     * @example
+     * const n = 60, points = [];
+     * for (let i = 0; i <= n; i++) points.push(0, 10 + i * 0.5, 0);      // from the load up
+     * const rope = w.addThin({ points, radius: 0.015, mass: 150 });
+     * rope.hold(0, { body: load });
+     * rope.hold(n, { body: boom });      // at the boom's tip, and goes with it
+     * // each step, the lever's speed eased in:
+     * speed += Math.max(-a * dt, Math.min(a * dt, lever * 1.5 - speed));
+     * rope.haul(speed);
+     * w.step(dt);
+     * rope.length;                       // m of it out
+     * rope.pulls()[0];                   // N on the hook
+     * @param {number} speed
+     */
+    haul(speed) {}
+
+    /** How long a cord is, unstretched: as made, and as wound in or paid out since (m); 0 for a sheet. @type {number} */
+    get length() {}
 }
 
 /**

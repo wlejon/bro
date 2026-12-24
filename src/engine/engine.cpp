@@ -279,7 +279,9 @@ static void pumpDocumentVideos(dom::Document* doc, bool& anyPlaying,
             continue;
         }
         Found f{{}, el};
-        if (dom::composedPathFrom(root, el, chain, f.path)) found.push_back(std::move(f));
+        // One out of the document (`new Audio(url)`) plays as any other, after those in it.
+        if (!dom::composedPathFrom(root, el, chain, f.path)) f.path = {UINT32_MAX};
+        found.push_back(std::move(f));
     }
     for (dom::Element* el : stale) doc->noteVideoElement(el, false);
     std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.path < b.path; });
@@ -290,7 +292,17 @@ static void pumpDocumentVideos(dom::Document* doc, bool& anyPlaying,
         auto* v = f.el->videoControl();
         if (!v) continue;
         std::vector<uint32_t> path;
-        if (!dom::composedPathFrom(root, f.el, chain, path)) continue;
+        const bool here = dom::composedPathFrom(root, f.el, chain, path);
+        if (v->inDocument && !here && v->isPlaying()) {
+            // Taken out of the document, it stops.
+            v->inDocument = false;
+            v->pause();
+            dom::Event evt("pause", false, false);
+            evt.setIsTrusted(true);
+            dom::dispatchDomEvent(f.el, evt);
+            continue;
+        }
+        v->inDocument = here;
         if (advancePicture && v->isPlaying()) v->advancePipeline();
         // One that is paused may still be waiting for its first picture.
         // Redrawn as a playing one is.

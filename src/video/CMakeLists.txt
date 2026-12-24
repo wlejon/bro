@@ -18,6 +18,7 @@ add_library(bro_video STATIC
     h265_parameters.cpp
     audio_decoder.cpp
     audio_reader.cpp
+    sound_file_source.cpp
     rgba_to_yuv.cpp
     webm_encoder.cpp
     webm_encoder_codec.cpp
