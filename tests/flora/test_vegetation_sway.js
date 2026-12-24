@@ -178,7 +178,8 @@ function run(scene) {
         later();
         const c1 = scene.captureFrame();
         const st = scene.cullStats();
-        assert(diffCount(c0, c1, 0) === 0, name + ': still in a calm');
+        // A pixel may round the other way by a level: not motion, which is told with the same 2.
+        assert(diffCount(c0, c1, 2) === 0, name + ': still in a calm');
         assert(st.shadowPagesDrawn === 0,
             name + `: a calm keeps its shadow in the cached pages (${st.shadowPagesDrawn} drawn)`);
 

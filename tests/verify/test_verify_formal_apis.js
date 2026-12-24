@@ -14,6 +14,18 @@ const scratchBase = (typeof scriptArgs !== 'undefined' && scriptArgs.length > 0 
     ? scriptArgs[0]
     : '/tmp/bro_verify_formal_apis_test';
 
+/// Makes a symbolic link. False where Windows lets only an administrator make one: what needs it is left out, and said.
+function canLink(target, at) {
+    try {
+        fs.symlinkSync(target, at);
+        return true;
+    } catch (e) {
+        if (process.platform !== 'win32' || !/privilege/.test(e.message)) throw e;
+        console.log(`NOT CHECKED: ${path.basename(path.dirname(at))}, no privilege to make symbolic links`);
+        return false;
+    }
+}
+
 function expect(cond, msg, details) {
     if (!cond) {
         const cex = Object.assign({ kind: 'formal-api-failure', summary: msg }, details || {});
@@ -53,22 +65,23 @@ if (sandboxCheck) {
         '0_bronze_il_pass_clamp_mix_il_pass_mismatch.cnf',
         '1_bronze_il_to_brass_mir_clamp_mix_il_mir_mismatch.cnf',
     ];
-    for (const nm of symNames) {
+    if (symNames.every((nm) => {
         const p = path.join(symDir, nm);
         try { fs.unlinkSync(p); } catch (_) {}
-        fs.symlinkSync(symTarget, p);
+        return canLink(symTarget, p);
+    })) {
+        let blockedSym = false;
+        try {
+            const sr = bro.verify.verifyLowering(
+                'function clamp_mix(a, b) { const x = a | 0; const y = b | 0; return x < y ? ((x + y) | 0) : ((x ^ (y >>> 1)) | 0); }',
+                { mirOpts: true, emitBundleDir: symDir }
+            );
+            blockedSym = (sr.ok === false);
+        } catch (e) {
+            blockedSym = (e && e.code === 'EACCES');
+        }
+        expect(blockedSym, 'symlink inside temp emitBundleDir must be blocked without files grant');
     }
-    let blockedSym = false;
-    try {
-        const sr = bro.verify.verifyLowering(
-            'function clamp_mix(a, b) { const x = a | 0; const y = b | 0; return x < y ? ((x + y) | 0) : ((x ^ (y >>> 1)) | 0); }',
-            { mirOpts: true, emitBundleDir: symDir }
-        );
-        blockedSym = (sr.ok === false);
-    } catch (e) {
-        blockedSym = (e && e.code === 'EACCES');
-    }
-    expect(blockedSym, 'symlink inside temp emitBundleDir must be blocked without files grant');
 
     let threwKernelWrite = false;
     try {
@@ -425,14 +438,15 @@ function scaled_diff(a, b) {
     const firstLratPre = origManifestPre.entries.find((e) => e.cert_kind === 'LratSatProof');
     const symCnfPath = path.join(symBundleDir, firstLratPre.cnf_file);
     try { fs.unlinkSync(symCnfPath); } catch (_) {}
-    fs.symlinkSync(victimPath, symCnfPath);
-    const symRep = bro.verify.verifyLowering(multiSrc, { mirOpts: true, emitBundleDir: symBundleDir });
-    expect(symRep.ok === false && /symbolic link/i.test(symRep.error || symRep.bundleError || ''),
-           'symlink in emitBundleDir must fail export: ' + JSON.stringify(symRep));
-    expect(fs.readFileSync(victimPath, 'utf8') === 'SENTINEL_UNTOUCHED',
-           'symlink victim file must remain untouched!');
-    expect(!fs.existsSync(path.join(symBundleDir, 'manifest.json')),
-           'failed symlink export must not leave manifest.json behind');
+    if (canLink(victimPath, symCnfPath)) {
+        const symRep = bro.verify.verifyLowering(multiSrc, { mirOpts: true, emitBundleDir: symBundleDir });
+        expect(symRep.ok === false && /symbolic link/i.test(symRep.error || symRep.bundleError || ''),
+               'symlink in emitBundleDir must fail export: ' + JSON.stringify(symRep));
+        expect(fs.readFileSync(victimPath, 'utf8') === 'SENTINEL_UNTOUCHED',
+               'symlink victim file must remain untouched!');
+        expect(!fs.existsSync(path.join(symBundleDir, 'manifest.json')),
+               'failed symlink export must not leave manifest.json behind');
+    }
 
     // ── 3. bro.verify.verifyBundle: valid + tamper / traversal rejections ────
     const bunOk = bro.verify.verifyBundle(bundleDir, { requireLrat: false });
@@ -807,14 +821,15 @@ function scaled_diff(a, b) {
     if (kFirstLrat) {
         const kSymPath = path.join(kSymDir, kFirstLrat.cnf_file);
         try { fs.unlinkSync(kSymPath); } catch (_) {}
-        fs.symlinkSync(victimPath, kSymPath);
-        const kSymRep = bro.verify.verifyKernel(bkGoodSrc, { emitBundleDir: kSymDir });
-        expect(kSymRep.ok === false && /symbolic link/i.test(kSymRep.error || kSymRep.bundleError || ''),
-               'symlink in verifyKernel emitBundleDir must fail: ' + JSON.stringify(kSymRep));
-        expect(fs.readFileSync(victimPath, 'utf8') === 'SENTINEL_UNTOUCHED',
-               'verifyKernel symlink victim must remain untouched');
-        expect(!fs.existsSync(path.join(kSymDir, 'manifest.json')),
-               'failed verifyKernel symlink export must not leave manifest.json');
+        if (canLink(victimPath, kSymPath)) {
+            const kSymRep = bro.verify.verifyKernel(bkGoodSrc, { emitBundleDir: kSymDir });
+            expect(kSymRep.ok === false && /symbolic link/i.test(kSymRep.error || kSymRep.bundleError || ''),
+                   'symlink in verifyKernel emitBundleDir must fail: ' + JSON.stringify(kSymRep));
+            expect(fs.readFileSync(victimPath, 'utf8') === 'SENTINEL_UNTOUCHED',
+                   'verifyKernel symlink victim must remain untouched');
+            expect(!fs.existsSync(path.join(kSymDir, 'manifest.json')),
+                   'failed verifyKernel symlink export must not leave manifest.json');
+        }
     }
 
     // Trailing slash on symlinked bundle dir & intermediate symlink dir & symlinked manifest.json
@@ -824,31 +839,33 @@ function scaled_diff(a, b) {
     fs.writeFileSync(sentinelManifest, 'SENTINEL_MANIFEST');
     const symDirLink = path.join(scratchBase, 'sym_dir_link');
     try { fs.unlinkSync(symDirLink); } catch (_) {}
-    fs.symlinkSync(realTargetDir, symDirLink);
+    if (canLink(realTargetDir, symDirLink)) {
 
-    const rTrailSlash = bro.verify.verifyKernel(bkGoodSrc, { emitBundleDir: symDirLink + '/' });
-    expect(rTrailSlash.ok === false && /symbolic link/i.test(rTrailSlash.error || ''),
-           'symlinked emitBundleDir with trailing slash must fail: ' + JSON.stringify(rTrailSlash));
-    expect(fs.readFileSync(sentinelManifest, 'utf8') === 'SENTINEL_MANIFEST',
-           'trailing-slash symlink target manifest must remain untouched');
+        const rTrailSlash = bro.verify.verifyKernel(bkGoodSrc, { emitBundleDir: symDirLink + '/' });
+        expect(rTrailSlash.ok === false && /symbolic link/i.test(rTrailSlash.error || ''),
+               'symlinked emitBundleDir with trailing slash must fail: ' + JSON.stringify(rTrailSlash));
+        expect(fs.readFileSync(sentinelManifest, 'utf8') === 'SENTINEL_MANIFEST',
+               'trailing-slash symlink target manifest must remain untouched');
 
-    const rIntermSym = bro.verify.verifyLowering(multiSrc, { emitBundleDir: path.join(symDirLink, 'nested_sub') });
-    expect(rIntermSym.ok === false && /symbolic link/i.test(rIntermSym.error || ''),
-           'intermediate symlink emitBundleDir must fail: ' + JSON.stringify(rIntermSym));
-    expect(!fs.existsSync(path.join(realTargetDir, 'nested_sub')),
-           'intermediate symlink nested_sub must not be created');
+        const rIntermSym = bro.verify.verifyLowering(multiSrc, { emitBundleDir: path.join(symDirLink, 'nested_sub') });
+        expect(rIntermSym.ok === false && /symbolic link/i.test(rIntermSym.error || ''),
+               'intermediate symlink emitBundleDir must fail: ' + JSON.stringify(rIntermSym));
+        expect(!fs.existsSync(path.join(realTargetDir, 'nested_sub')),
+               'intermediate symlink nested_sub must not be created');
+    }
 
     const symManDir = path.join(scratchBase, 'sym_manifest_dir');
     fs.mkdirSync(symManDir, { recursive: true });
     const symManPath = path.join(symManDir, 'manifest.json');
     try { fs.unlinkSync(symManPath); } catch (_) {}
-    fs.symlinkSync(victimPath, symManPath);
-    const rSymMan = bro.verify.verifyLowering(multiSrc, { emitBundleDir: symManDir });
-    expect(rSymMan.ok === false && /symbolic link/i.test(rSymMan.error || ''),
-           'symlink manifest.json must be refused: ' + JSON.stringify(rSymMan));
-    expect(fs.readFileSync(victimPath, 'utf8') === 'SENTINEL_UNTOUCHED',
-           'symlink manifest victim must remain untouched');
-    expect(fs.lstatSync(symManPath).isSymbolicLink(), 'symlink manifest.json must not be deleted');
+    if (canLink(victimPath, symManPath)) {
+        const rSymMan = bro.verify.verifyLowering(multiSrc, { emitBundleDir: symManDir });
+        expect(rSymMan.ok === false && /symbolic link/i.test(rSymMan.error || ''),
+               'symlink manifest.json must be refused: ' + JSON.stringify(rSymMan));
+        expect(fs.readFileSync(victimPath, 'utf8') === 'SENTINEL_UNTOUCHED',
+               'symlink manifest victim must remain untouched');
+        expect(fs.lstatSync(symManPath).isSymbolicLink(), 'symlink manifest.json must not be deleted');
+    }
 
     console.log('PASS bro.verify formal APIs (formal, verifyLowering, verifyKernel, verifyBundle, verifyFrameGraph)');
 }
