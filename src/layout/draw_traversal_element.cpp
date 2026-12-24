@@ -423,30 +423,34 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
                     if (crcIt == style.end()) crcIt = style.find("color");
                     if (crcIt != style.end()) tryParseColor(crcIt->second, rc);
 
-                    float gap = 0.0f;
-                    auto cgIt = style.find("column-gap");
-                    if (cgIt != style.end() && !cgIt->second.empty() &&
-                        cgIt->second != "normal") {
-                        gap = parseLengthPx(cgIt->second, w);
+                    const auto text = [&](const char* prop) {
+                        const auto it = style.find(prop);
+                        return it == style.end() ? std::string() : it->second;
+                    };
+                    const auto [count, colW, gap] = htmlayout::layout::columnGeometry(
+                        text("column-count"), text("column-width"), text("column-gap"), w, paintFontSize);
+                    // Beside the columns only: a column-span: all child
+                    // crosses the rules' line, so they stop at it.
+                    std::vector<std::pair<float, float>> runs;
+                    float from = y;
+                    for (dom::Element* child : elem ? elem->children() : std::vector<dom::Element*>{}) {
+                        const auto& cs = child->computedStyle();
+                        const auto is = [&](const char* prop, const char* value) {
+                            const auto it = cs.find(prop);
+                            return it != cs.end() && it->second == value;
+                        };
+                        if (!is("column-span", "all") || is("display", "none") || is("position", "absolute") ||
+                            is("position", "fixed")) continue;
+                        const auto& cb = child->layoutBox();
+                        const float top = y + cb.contentRect.y - cb.padding.top - cb.border.top - cb.margin.top;
+                        if (top > from) runs.emplace_back(from, top - from);
+                        from = std::max(from, top + cb.fullHeight() + cb.margin.top + cb.margin.bottom);
                     }
-                    int count = 1;
-                    constexpr int kMaxColumnRules = 1024;
-                    if (hasCount) {
-                        count = std::clamp(std::atoi(ccIt->second.c_str()), 1, kMaxColumnRules);
-                    } else {
-                        float colW = parseLengthPx(cwIt->second, w);
-                        if (std::isfinite(colW) && std::isfinite(gap) && colW > 0.0f && (colW + gap) > 0.0f) {
-                            const double raw = std::floor(static_cast<double>(w + gap) / static_cast<double>(colW + gap));
-                            if (std::isfinite(raw))
-                                count = static_cast<int>(std::clamp(raw, 1.0, static_cast<double>(kMaxColumnRules)));
-                        }
-                    }
-                    float colW = (w - gap * (count - 1)) / count;
-                    if (colW < 0) colW = 0;
+                    if (y + h > from) runs.emplace_back(from, y + h - from);
                     for (int i = 1; i < count; ++i) {
                         float gapLeft = x + colW * i + gap * (i - 1);
                         float rx = gapLeft + gap * 0.5f - rw * 0.5f;
-                        renderer_->fillRect(rx, y, rw, h, rc);
+                        for (const auto& [top, height] : runs) renderer_->fillRect(rx, top, rw, height, rc);
                     }
                 }
             }
