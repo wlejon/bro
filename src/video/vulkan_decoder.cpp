@@ -317,7 +317,10 @@ private:
         create.pVideoProfile = &profile_;
         create.pictureFormat = create.referencePictureFormat = format_;
         create.maxCodedExtent = extent_;
-        create.maxDpbSlots = uint32_t(info.slots);
+        // One more than there are for H.265: RADV (Mesa 26.3) sizes a 10-bit session's memory by this
+        // for a picture less than the decoder reads, and the device is lost.
+        const uint32_t spare = info.codec == VK_VIDEO_CODEC_OPERATION_DECODE_H265_BIT_KHR ? 1 : 0;
+        create.maxDpbSlots = std::min(uint32_t(info.slots) + spare, caps_.maxDpbSlots);
         create.maxActiveReferencePictures = std::min(uint32_t(info.references), caps_.maxActiveReferencePictures);
         create.pStdHeaderVersion = &caps_.stdHeaderVersion;
         if (fn_.createSession(device_, &create, nullptr, &session_) != VK_SUCCESS) return false;
