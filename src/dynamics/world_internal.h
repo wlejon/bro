@@ -6,6 +6,7 @@
 #include "dynamics/structure.h"
 #include "dynamics/thin_solver.h"
 #include "world_snapshot.h"
+#include "world_water.h"
 #include "fanout.h"
 
 #include "box3d/box3d.h"
@@ -312,7 +313,15 @@ struct World::Impl {
     std::vector<std::shared_ptr<FieldState>> fields;
     std::vector<std::shared_ptr<InstanceTableState>> instanceTables;
     float baseGravity[3] = {0.0f, -9.81f, 0.0f};
-    World::Water water;
+    Sea sea;
+    std::unordered_map<std::uint32_t, WaterSkin> skins;  // by body: what of it meets the water
+    const WaterSkin* skinFor(std::uint32_t slot);
+    void applyWater(const World& self, float dt, int parts);  // before Box3D's step (world_water.cpp)
+    std::vector<b3BodyId> afloat;                        // and those kept from sleeping through it
+    void letSleep() {
+        for (b3BodyId id : afloat) if (b3Body_IsValid(id)) b3Body_EnableSleep(id, true);
+        afloat.clear();
+    }
     std::shared_ptr<ReferenceFrame> frame;
     FrameCoupling coupling;
     std::vector<GravityZoneRec> gravityZones;

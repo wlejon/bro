@@ -7,6 +7,7 @@ namespace bro::dynamics {
 
 void World::Impl::tapStep(float dt) {
     if (dt > 0.0f) simTime += static_cast<double>(dt);
+    sea.turnTo(simTime);
     if (!tap.on) return;
     WorldEvents& ev = tap.events;
     for (const Hit& h : hits) {

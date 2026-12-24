@@ -37,6 +37,33 @@ constexpr double kHard = 1e4;         // times what the heaviest on a cord resis
 
 }  // namespace
 
+// What a body's joints add to how it resists turning: about what they do not let it turn about, the other body
+// turns with it. (A thin bar on a hinge, taken as free, would spin about its own length at every pull on it.)
+static S3 heldBy(const std::vector<world_detail::JointRec>& joints, const world_detail::BodyRec& r) {
+    S3 all;
+    for (std::uint32_t at : r.joints) {
+        const world_detail::JointRec& j = joints[at];
+        if (!j.alive || !b3Joint_IsValid(j.id)) continue;
+        const bool about = j.kind == JointKind::Hinge || j.kind == JointKind::Wheel;
+        if (!about && j.kind != JointKind::Weld && j.kind != JointKind::Slider) continue;
+        const b3BodyId a = b3Joint_GetBodyA(j.id), b = b3Joint_GetBodyB(j.id), other = B3_ID_EQUALS(a, r.id) ? b : a;
+        S3 its{1e9, 0, 0, 1e9, 0, 1e9};
+        if (b3Body_GetType(other) == b3_dynamicBody) {
+            const b3Matrix3 i = b3Body_GetWorldInverseRotationalInertia(other);
+            const S3 whole = S3{i.cx.x, i.cy.x, i.cz.x, i.cy.y, i.cz.y, i.cz.z}.inverse();
+            if (std::isfinite(whole.xx) && std::isfinite(whole.yy) && std::isfinite(whole.zz)) its = whole;
+        }
+        if (about) {
+            const D3 n = of(b3RotateVector(b3MulQuat(b3Body_GetRotation(b), b3Joint_GetLocalFrameB(j.id).q), b3Vec3{0, 0, 1}));
+            const auto across = [&](D3 v) { return v - n * dot(n, v); };
+            const D3 x = across(its * across({1, 0, 0})), y = across(its * across({0, 1, 0})), z = across(its * across({0, 0, 1}));
+            its = {x.x, y.x, z.x, y.y, z.y, z.z};
+        }
+        all += its;
+    }
+    return all;
+}
+
 std::int32_t ThinSolve::bodyOf(std::uint32_t slot) {
     if (slot >= w.bodies.size()) return kNone;
     if (bodyAt.size() < w.bodies.size()) bodyAt.resize(w.bodies.size(), kNone);
@@ -70,6 +97,9 @@ std::int32_t ThinSolve::bodyOf(std::uint32_t slot) {
             if (!std::isfinite(b.inertia.xx) || !std::isfinite(b.inertia.yy) || !std::isfinite(b.inertia.zz)) {
                 b.invInertia = {};  // (one that does not turn)
                 b.inertia = {1e12, 0, 0, 1e12, 0, 1e12};
+            } else if (!r.joints.empty()) {
+                b.inertia += heldBy(w.joints, r);
+                b.invInertia = b.inertia.inverse();
             }
         }
     }

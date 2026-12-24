@@ -320,6 +320,10 @@
           "desc": "bro.dynamics bridges: @cpu kernel fields (plane/sphere/sdf), bulk instance tables, batch raycasts, scene/kernel sync"
         },
         {
+          "file": "dynamics-water-api.js",
+          "desc": "bro.dynamics water: what floats and how it moves by its shape, boats, waves, currents"
+        },
+        {
           "file": "audio-api.js",
           "desc": "AudioContext, Web Audio nodes, synth, sequencing, spatial"
         },

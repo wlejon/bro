@@ -355,13 +355,25 @@ public:
     World& operator=(const World&) = delete;
 
     void setGravity(float x, float y, float z);
-    // Still or running water, everywhere below `height`: the thin things in it float or sink, drag, and go with it.
+    // Water everywhere below `height`, still or running, with waves on it or none. What is in it, bodies and
+    // thin things, it bears, drags on and carries along.
+    struct Wave {
+        double length = 10, height = 0.5;  // m, from crest to crest and from trough to crest
+        double toward[2] = {1, 0};         // x and z
+        double phase = 0;                  // rad: where in it the world's origin is as time begins
+    };
     struct Water {
         double height = 0;
         double density = 0;           // kg/m^3; 0: there is none
         double flow[3] = {0, 0, 0};   // m/s
+        std::vector<Wave> waves;
     };
     void setWater(const Water& water);
+    // How high the water stands over a place now; -infinity: there is none.
+    double waterHeight(double x, double z) const;
+    // What of a body meets the water, when that is not its shapes: faces in its space, closed, or open to
+    // the sky as a boat is. None of them: its shapes again. False when they make no skin.
+    bool setSkin(std::uint32_t body, const float* xyz, std::size_t points, const std::int32_t* indices, std::size_t count);
     void setWarmStarting(bool enable);
     void setContactRecycleDistance(float distance);
 

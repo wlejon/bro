@@ -843,6 +843,8 @@ std::uint32_t World::transferBody(std::uint32_t body, World& targetWorld,
     dstRec.localHalf[2] = srcRec.localHalf[2];
     dstRec.localRadius = srcRec.localRadius;
     dstRec.localHalfHeight = srcRec.localHalfHeight;
+    if (const auto it = impl_->skins.find(body); it != impl_->skins.end() && it->second.given)
+        (targetWorld.impl_->skins[dstSlot] = it->second).body = dstId;
 
     removeBody(body);
     return dstSlot;

@@ -53,11 +53,8 @@ void World::setGravity(float x, float y, float z) {
     impl_->baseGravity[0] = x;
     impl_->baseGravity[1] = y;
     impl_->baseGravity[2] = z;
+    impl_->sea.set(impl_->sea.water, std::abs(static_cast<double>(y)));
     if (!impl_->customForcesActive) b3World_SetGravity(impl_->world, b3Vec3{x, y, z});
-}
-void World::setWater(const Water& water) {
-    const Water& a = water;
-    if (std::isfinite(a.height + a.density + a.flow[0] + a.flow[1] + a.flow[2]) && a.density >= 0) impl_->water = a;
 }
 int World::autoWorkerCount() noexcept {
     const unsigned hw = std::thread::hardware_concurrency();
@@ -446,6 +443,7 @@ void World::removeBody(std::uint32_t body) {
     for (std::uint32_t j : on) impl_->dropJoint(j, false);
     impl_->removeBridgeForBody(body);
     for (auto& t : impl_->thin.things) if (t) t->letGoOf(body);
+    impl_->skins.erase(body);
     std::erase_if(impl_->thin.carried, [&](const auto& c) { return c.body == body; });
     if (b3Body_IsValid(r.id)) b3DestroyBody(r.id);
     if (r.mesh) b3DestroyMesh(r.mesh);
@@ -544,6 +542,7 @@ void World::stepNow(float dt, int substeps) {
         impl_->ensureBridgesForAwakeBodies(dt);
     }
     impl_->applyFrameAndGravityForces(dt);
+    impl_->applyWater(*this, dt, substeps);
     impl_->carryThin();
     const auto t1 = std::chrono::steady_clock::now();
     impl_->fresh.clear();
@@ -603,6 +602,7 @@ void World::stepNow(float dt, int substeps) {
         impl_->hits.push_back(h);
     }
     const auto t2 = std::chrono::steady_clock::now();
+    impl_->letSleep();
     impl_->stepThin(*this, dt);
     const auto t2b = std::chrono::steady_clock::now();
     // What presses on each structure, all at once (each reads the world, writes only its

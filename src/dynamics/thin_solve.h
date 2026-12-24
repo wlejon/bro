@@ -5,6 +5,7 @@
 #include "dynamics/thin_solver.h"
 #include "world_internal.h"
 #include "team.h"
+#include "thin_math.h"
 
 #include <cmath>
 #include <cstdint>
@@ -15,77 +16,6 @@
 namespace bro::dynamics {
 
 namespace thin_detail {
-
-struct D3 {
-    double x = 0, y = 0, z = 0;
-};
-inline D3 operator+(D3 a, D3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
-inline D3 operator-(D3 a, D3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
-inline D3 operator*(D3 a, double s) { return {a.x * s, a.y * s, a.z * s}; }
-inline D3& operator+=(D3& a, D3 b) { return a = a + b; }
-inline double dot(D3 a, D3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-inline D3 cross(D3 a, D3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
-inline double length(D3 a) { return std::sqrt(dot(a, a)); }
-inline D3 of(const double* p) { return {p[0], p[1], p[2]}; }
-inline D3 of(b3Vec3 p) { return {p.x, p.y, p.z}; }
-inline b3Vec3 toB3(D3 a) { return {static_cast<float>(a.x), static_cast<float>(a.y), static_cast<float>(a.z)}; }
-
-// How far `r` goes as it turns about `by` (its length the angle). In a series, not by the
-// library's sine, which is not the same on every machine.
-inline D3 turnedBy(D3 by, D3 r) {
-    const double q = dot(by, by), whole = 6.283185307179586;
-    if (q > 9.9) {  // more than half way round: as it is with whole turns left out
-        const double a = std::sqrt(q), left = a - whole * std::round(a / whole);
-        return turnedBy(by * (left / a), r);
-    }
-    double s = 0, c = 0;  // sin(a) / a and (1 - cos(a)) / a^2
-    for (int i = 12; i > 0; i--) {
-        s = 1 - s * q / ((2.0 * i) * (2.0 * i + 1));
-        c = 1 - c * q / ((2.0 * i + 1) * (2.0 * i + 2));
-    }
-    const D3 side = cross(by, r);
-    return side * s + cross(by, side) * (0.5 * c);
-}
-
-// A symmetric 3 x 3.
-struct S3 {
-    double xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0;
-    D3 operator*(D3 v) const { return {xx * v.x + xy * v.y + xz * v.z, xy * v.x + yy * v.y + yz * v.z, xz * v.x + yz * v.y + zz * v.z}; }
-    S3& operator+=(const S3& o) {
-        xx += o.xx; xy += o.xy; xz += o.xz; yy += o.yy; yz += o.yz; zz += o.zz;
-        return *this;
-    }
-    S3 operator*(double s) const { return {xx * s, xy * s, xz * s, yy * s, yz * s, zz * s}; }
-    // `along` in the direction n (of length 1) and `across` in every other.
-    static S3 about(D3 n, double along, double across) {
-        const double d = along - across;
-        return {across + d * n.x * n.x, d * n.x * n.y, d * n.x * n.z, across + d * n.y * n.y, d * n.y * n.z, across + d * n.z * n.z};
-    }
-    S3 inverse() const {
-        const double a = yy * zz - yz * yz, b = xz * yz - xy * zz, c = xy * yz - xz * yy, i = 1 / (xx * a + xy * b + xz * c);
-        return {a * i, b * i, c * i, (xx * zz - xz * xz) * i, (xy * xz - xx * yz) * i, (xx * yy - xy * xy) * i};
-    }
-};
-
-// L D L^T of an S3: what solves by it stays right where one direction is stiffer than the others
-// by more than the square root of what a double tells apart, which its inverse does not.
-struct F3 {
-    double a = 0, b = 0, c = 0, i0 = 0, i1 = 0, i2 = 0;  // L's three, D's three over one
-    F3() = default;
-    explicit F3(const S3& s) {
-        i0 = 1 / s.xx;
-        a = s.xy * i0;
-        b = s.xz * i0;
-        i1 = 1 / (s.yy - a * s.xy);
-        const double t = s.yz - a * s.xz;
-        c = t * i1;
-        i2 = 1 / (s.zz - b * s.xz - c * t);
-    }
-    D3 solve(D3 v) const {
-        const double y = v.y - a * v.x, z = (v.z - b * v.x - c * y) * i2, w = y * i1 - c * z;
-        return {v.x * i0 - a * w - b * z, w, z};
-    }
-};
 
 constexpr std::int32_t kNone = -1;
 
@@ -121,6 +51,8 @@ struct alignas(64) Point {            // (no two threads write to one line)
     float radius = 0, friction = 0;
     D3 n, flown;                      // across the sheet, and where what goes with it there would take it
     double dragged = 0;               // and how much of that there is (kg)
+    double level = 0;                 // of the water's surface over it, and how that runs there (as the step began)
+    D3 runs;
 };
 
 // What touches: a point and a body's surface, the inside of an edge and a body's surface, two
@@ -339,7 +271,7 @@ struct ThinSolve {
     void gather();
     void air();                       // thin_air.cpp
     void carriedAir(const Thin& k, std::size_t o);
-    void sinks(std::vector<D3>& g) const;   // what of their weight water does not bear
+    void sinks(std::vector<D3>& g);         // what of their weight water does not bear
     double wet(const Point& p) const;       // how much of it is under water
     struct Round { D3 v; double density; }; // what is round a point
     Round round(const Thin& k, std::size_t o, std::size_t i) const;

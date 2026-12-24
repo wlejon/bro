@@ -127,14 +127,14 @@ void ThinSolve::carriedAir(const Thin& k, std::size_t o) {
         Point before = p;
         before.x = p.x - p.v * h;
         const double was = wet(before), is = wet(p);
-        if (is > was) w *= (was * this->w.water.density + (1 - was) * kAir) / (is * this->w.water.density + (1 - is) * kAir);
+        if (is > was) w *= (was * this->w.sea.water.density + (1 - was) * kAir) / (is * this->w.sea.water.density + (1 - is) * kAir);
         p.flown = p.x + a.n * (h * (w + dot(rounds[i].v, a.n)));
     }
 }
 
 double ThinSolve::wet(const Point& p) const {
-    if (!(w.water.density > 0)) return 0;
-    return std::clamp(0.5 + (w.water.height - p.x.y) / (2 * std::max(kFilm, static_cast<double>(p.radius))), 0.0, 1.0);
+    if (!w.sea.any()) return 0;
+    return std::clamp(0.5 + (p.level - p.x.y) / (2 * std::max(kFilm, static_cast<double>(p.radius))), 0.0, 1.0);
 }
 
 ThinSolve::Round ThinSolve::round(const Thin& k, std::size_t o, std::size_t i) const {
@@ -143,18 +143,23 @@ ThinSolve::Round ThinSolve::round(const Thin& k, std::size_t o, std::size_t i) c
         const float* a = &k.wind[k.wind.size() == 3 ? 0 : 3 * i];
         v = {a[0], a[1], a[2]};
     }
-    const double in = wet(pt[o + i]), water = in * w.water.density, air = (1 - in) * kAir;
+    const double in = wet(pt[o + i]), water = in * w.sea.water.density, air = (1 - in) * kAir;
     if (!(water > 0)) return {v, kAir};
-    return {(v * air + of(w.water.flow) * water) * (1 / (air + water)), air + water};
+    return {(v * air + pt[o + i].runs * water) * (1 / (air + water)), air + water};
 }
 
-void ThinSolve::sinks(std::vector<D3>& g) const {
-    if (!(w.water.density > 0)) return;
+void ThinSolve::sinks(std::vector<D3>& g) {
+    if (!w.sea.any()) return;
+    for (Point& p : pt) {
+        const Sea::Place at = w.sea.at(p.x);
+        p.level = at.height;
+        p.runs = at.flow;
+    }
     for (std::size_t q = 0; q < t.things.size(); q++) {
         const Thin* k = t.things[q].get();
         if (!k) continue;
         // (No more than this many times its weight: what is light shoots up no faster than the water lets it.)
-        const double less = std::min(kLight, w.water.density / k->desc.density);
+        const double less = std::min(kLight, w.sea.water.density / k->desc.density);
         for (std::size_t i = 0; i < k->count(); i++) {
             const auto at = static_cast<std::size_t>(base[q]) + i;
             g[at] = g[at] * (1 - less * wet(pt[at]));

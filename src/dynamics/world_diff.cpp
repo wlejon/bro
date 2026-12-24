@@ -501,6 +501,7 @@ bool World::restoreWorldSnapshot(const std::uint8_t* data, std::size_t size) {
         impl_->steps = parsedSteps;
         impl_->lastDt = parsedLastDt;
         impl_->simTime = parsedSimTime;
+        impl_->sea.turnTo(parsedSimTime);
         readThin(data, size, thinAt, impl_->thin, impl_->bodies, true);
     }
 
