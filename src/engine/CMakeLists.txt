@@ -63,6 +63,12 @@ add_library(bro_engine STATIC
     element_activation.cpp
     input_common.cpp
     input_editable.cpp
+    edit_tree.cpp
+    edit_inline.cpp
+    edit_blocks.cpp
+    edit_commands.cpp
+    caret_moves.cpp
+    caret_keys.cpp
     input_keyboard.cpp
     focus_order.cpp
     input_mouse.cpp

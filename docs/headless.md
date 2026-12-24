@@ -346,20 +346,29 @@ history. `execCommand("undo")` and Ctrl+Z step the same stack.
 | Command | Equivalent | Notes |
 |---------|-----------|-------|
 | `insertText` | typing | `value` is the text. Empty `value` is a no-op that still returns true and fires no events. Replaces a non-collapsed selection. |
-| `insertLineBreak`, `insertParagraph` | Enter | Both insert a `<br>`: contenteditable is plaintext-v1, so there is no block splitting to tell them apart yet. |
-| `delete` | Backspace | Deletes the selected range, else one character backward. |
-| `forwardDelete` | Delete | One character forward. |
+| `insertParagraph` | Enter | Splits the paragraph, heading or list item the caret is in. At the end of a heading the new line is a plain one, and an empty list item leaves its list. |
+| `insertLineBreak` | Shift+Enter | Inserts a `<br>`. |
+| `delete` | Backspace | Deletes the selected range, else one character backward. At the start of a line, joins it to the one before. |
+| `forwardDelete` | Delete | One character forward, or the next line joined to this one. |
+| `bold`, `italic`, `underline` | Ctrl+B / I / U | With a caret, what is typed next. Also `strikeThrough`, `subscript`, `superscript`, `removeFormat`. |
+| `foreColor`, `backColor`, `hiliteColor`, `fontName`, `fontSize`, `createLink`, `unlink` | | `value` is the colour, family, size or address. |
+| `formatBlock` | | `value` is a tag: `h1`…`h6`, `p`, `div`, `blockquote`, `pre`. |
+| `insertUnorderedList`, `insertOrderedList`, `indent`, `outdent`, `justifyLeft`, `justifyCenter`, `justifyRight`, `justifyFull` | | On every line the selection touches. |
+| `insertHTML`, `insertImage`, `insertHorizontalRule` | | `value` is the markup, or the image's address. |
+| `defaultParagraphSeparator` | | `div` (the default) or `p`: what Enter makes where no paragraph is. |
 | `undo`, `redo` | Ctrl+Z / Ctrl+Y | False when the host's history has nothing in that direction. |
 | `selectAll` | Ctrl+A | Selects the containing host's children, or the body's: the one command that works outside an editable. |
 | `copy`, `cut`, `paste` | Ctrl+C/X/V | The page's clipboard (in headless, an in-process one; see below), not the `copy()`/`paste()` headless hooks. |
 
 Returns false for an unsupported command, and for a supported one with
 nothing to act on (no editable selection, empty history, collapsed selection
-for copy/cut). Formatting commands, `bold`, `italic`, `underline`,
-`foreColor`, `createLink`, `formatBlock`, are **not** supported: they need an
-inline-formatting model plaintext-v1 doesn't have, and they report
-`queryCommandSupported === false` rather than silently doing nothing, so
-callers can feature-detect instead of discovering it from a no-op.
+for copy/cut). `queryCommandState` and `queryCommandValue` say what the
+selection has. In a `contenteditable="plaintext-only"` host, and in one that
+is laid out inline, Enter is a line break and the formats are not enabled.
+
+The arrows move by character, word, line and to the ends with the keys of the
+platform, across elements and into empty lines, and so does
+`getSelection().modify(alter, direction, granularity)`.
 
 Unlike browsers, `paste`, `cut` and `copy` work from script without a user gesture.
 

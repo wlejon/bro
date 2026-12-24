@@ -1,6 +1,7 @@
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
 #include "engine/replaced_elements.h"
+#include "engine/caret_moves.h"
 #include "engine/input_common.h"
 #include "engine/input_editable.h"
 #include "platform/clipboard.h"
@@ -239,28 +240,15 @@ void Engine::Impl::updateTextInputArea() {
         auto* range = (sel && sel->rangeCount() > 0) ? sel->getRangeAt(0)
                                                      : nullptr;
         auto* node = range ? range->startContainer() : nullptr;
+        edit::CaretBox box;
         if (node && document_->ownsNode(node) && inEditableHost(node) &&
-            node->nodeType() == dom::NodeType::Text) {
-            auto* tn = static_cast<dom::TextNode*>(node);
-            float cx = 0, cy = 0, chh = 0;
-            if (layout::getCaretRect(document_.get(), tn, range->startOffset(),
-                                     *textMetrics_, cx, cy, chh)) {
-                dom::Element* ctxEl = nullptr;
-                for (dom::Node* n = tn; n; n = n->parentNode()) {
-                    if (n->nodeType() == dom::NodeType::Element) {
-                        ctxEl = static_cast<dom::Element*>(n);
-                        break;
-                    }
-                }
-                auto pr = ctxEl ? dom::projectRectThroughAncestors(ctxEl, cx, cy,
-                                                                   1.0f, chh)
-                                : dom::AbsoluteRect{cx, cy, 1.0f, chh};
-                x = pr.x;
-                y = pr.y - scrollY_;
-                w = pr.width;
-                h = pr.height;
-                have = true;
-            }
+            edit::caretBox(document_.get(), *textMetrics_, editableHostOf(node), {node, range->startOffset()}, box)) {
+            const auto pr = dom::projectRectThroughAncestors(box.in, box.x, box.y, 1.0f, box.height);
+            x = pr.x;
+            y = pr.y - scrollY_;
+            w = pr.width;
+            h = pr.height;
+            have = true;
         }
     }
     if (!have) return;
@@ -447,7 +435,7 @@ void Engine::handleTextInput(const std::string& text) {
         return;
     }
 
-    impl_->editInsertTextAtSelection(text);
+    if (impl_->editInsertTextAtSelection(text)) impl_->showCaret();
 }
 
 void Engine::simulatePaste(const std::string& text) {
@@ -490,7 +478,7 @@ void Engine::simulatePaste(const std::string& text) {
         [&] {
             EditUndoScope undo(impl_->editUndo_.get(), impl_->document_.get(), host, nullptr,
                                DomUndoStack::Kind::Discrete);
-            selectionInsertText(impl_->document_.get(), text);
+            impl_->editInsertPlain(host, text);
             undo.commit();
         });
     impl_->uiDirty_ = true;

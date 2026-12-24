@@ -7,16 +7,14 @@
 // just as happily against a second, divergent implementation. So wherever a
 // keyboard equivalent exists, the assertion compares the two directly.
 //
-// Commands this build does not implement (bold, italic, …) must report
-// unsupported rather than silently doing nothing — contenteditable here is
-// plaintext-v1 with no inline-formatting model, and a caller needs to be able
-// to feature-detect that instead of discovering it from a no-op.
+// What formats and paragraphs do is in test_rich_editing.js.
 
 const KEY_BACKSPACE = 8;
 const KEY_DELETE = 127;
 const KEY_RETURN = 13;
 const KEY_Z = 122;
 const KEY_Y = 121;
+const KMOD_LSHIFT = 0x0001;
 const KMOD_LCTRL = 0x0040;
 
 const root = document.getElementById('root');
@@ -93,20 +91,11 @@ function selectRange(ed, start, end, node) {
 {
     const supported = ['insertText', 'insertLineBreak', 'insertParagraph',
                        'delete', 'forwardDelete', 'undo', 'redo',
-                       'selectAll', 'copy', 'cut', 'paste'];
+                       'selectAll', 'copy', 'cut', 'paste', 'bold', 'foreColor',
+                       'createLink', 'insertImage', 'formatBlock'];
     for (const cmd of supported) {
         assert(document.queryCommandSupported(cmd),
                cmd + ' should be supported');
-    }
-
-    // Not implemented: these need an inline-formatting model plaintext-v1
-    // does not have. They must say so rather than no-op.
-    for (const cmd of ['bold', 'italic', 'underline', 'foreColor',
-                       'createLink', 'insertImage', 'formatBlock']) {
-        assert(!document.queryCommandSupported(cmd),
-               cmd + ' should report unsupported');
-        assert(!document.execCommand(cmd),
-               cmd + ' should return false');
     }
 
     // Unknown names are simply unsupported, not an error.
@@ -201,27 +190,29 @@ function selectRange(ed, start, end, node) {
 }
 
 // ---------------------------------------------------------------------------
-// insertLineBreak / insertParagraph match Enter
+// insertLineBreak / insertParagraph match Shift+Enter / Enter
 // ---------------------------------------------------------------------------
 {
     const viaKey = freshHost('ab');
     caret(viaKey, 1);
-    press(KEY_RETURN);
+    press(KEY_RETURN, KMOD_LSHIFT);
     const keyHTML = viaKey.innerHTML;
 
     const viaCmd = freshHost('ab');
     caret(viaCmd, 1);
     assert(document.execCommand('insertLineBreak'), 'insertLineBreak true');
     assert(viaCmd.innerHTML === keyHTML,
-           'insertLineBreak matched Enter: ' + viaCmd.innerHTML + ' vs ' + keyHTML);
+           'insertLineBreak matched Shift+Enter: ' + viaCmd.innerHTML + ' vs ' + keyHTML);
     assert(viaCmd.querySelector('br') !== null, 'a <br> was inserted');
 
-    // insertParagraph is a separate name that lands on the same edit while
-    // contenteditable is plaintext-only — it must still be callable.
+    const byEnter = freshHost('ab');
+    caret(byEnter, 1);
+    press(KEY_RETURN);
+    const lineHTML = byEnter.innerHTML;
     const viaPara = freshHost('ab');
     caret(viaPara, 1);
     assert(document.execCommand('insertParagraph'), 'insertParagraph true');
-    assert(viaPara.innerHTML === keyHTML,
+    assert(viaPara.innerHTML === lineHTML && lineHTML === 'a<div>b</div>',
            'insertParagraph matched Enter: ' + viaPara.innerHTML);
 }
 

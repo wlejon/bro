@@ -2,6 +2,8 @@
 
 #include "bronze_host/host_selection.h"
 #include "bronze_host/host_range.h"
+#include "bronze_host/host_runtime.h"
+#include "engine/engine.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_class.h"
 #include "bronze_host/host_values.h"
@@ -177,6 +179,14 @@ void decorateSelectionProto(ObjectBuilder& b) {
         auto* n = hostNodeOf(a[0]);
         int off = a.size() > 1 ? satCast<int>(ev::toDouble(a[1])) : 0;
         s->extend(n, bro::dom::nodeOffsetToBytes(n, off));
+        return ev::undefined();
+    });
+
+    b.def("modify", 3, [](Value self_, std::span<const Value> a) {
+        auto* s = hostSelectionOf(self_);
+        auto* eng = hostEngine();
+        if (!s || !eng || a.size() < 3 || !s->document()) return ev::undefined();
+        eng->modifySelection(s->document(), ev::toUtf8(a[0]), ev::toUtf8(a[1]), ev::toUtf8(a[2]));
         return ev::undefined();
     });
 

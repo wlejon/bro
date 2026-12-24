@@ -330,7 +330,7 @@ function clickAt(el, dx, dy) {
 }
 
 {
-    // Enter inserts a <br>; Backspace after it takes it back, so the editor is
+    // Enter starts a new line; Backspace after it takes it back, so the editor is
     // symmetric about the one structural thing it can create.
     const ed = freshHost('');
     clickAt(ed, 4, 4);
@@ -338,13 +338,13 @@ function clickAt(el, dx, dy) {
     press(KEY_RETURN);
     textInput('b');
     flush();
-    assert(ed.querySelector('br') !== null, 'Enter inserted a <br>');
+    assert(ed.innerHTML === 'a<div>b</div>', 'Enter started a line: ' + ed.innerHTML);
 
-    // Caret is after "b"; two backspaces remove "b" then the <br>.
+    // Caret is after "b"; two backspaces remove "b" then the line.
     press(KEY_BACKSPACE);
     press(KEY_BACKSPACE);
-    assert(ed.querySelector('br') === null,
-           'backspace removes the <br>, got ' + JSON.stringify(ed.innerHTML));
+    assert(ed.innerHTML === 'a',
+           'backspace removes the line, got ' + JSON.stringify(ed.innerHTML));
     assert(ed.textContent === 'a',
            'the text either side is untouched, got ' +
            JSON.stringify(ed.textContent));

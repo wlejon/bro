@@ -2,6 +2,7 @@
 #include "engine/engine_impl.h"
 #include "engine/input_common.h"
 #include "engine/input_editable.h"
+#include "engine/edit_blocks.h"
 #include "platform/clipboard.h"
 #include "dom/document.h"
 #include "dom/element.h"
@@ -40,7 +41,7 @@ void EditUndoScope::commit() {
     auto& stack = hist_->forHost(doc_, host_);
     if (tn_) {
         stack.recordTextEdit(host_, tn_, beforeData_, tn_->data(),
-                             selBefore_, selAfter, kind_, now);
+                             selBefore_, selAfter, kind_, now, filler_);
     } else {
         stack.recordStructural(host_, beforeHTML_, host_->innerHTML(),
                                selBefore_, selAfter, now);
@@ -158,7 +159,7 @@ void pruneAndMerge(bro::dom::Element* host,
         caretNode = p;
         caretOff = static_cast<int>(p->childNodes().size());
     }
-    while (caretNode != host && caretNode->childNodes().empty() &&
+    while (caretNode != host && !edit::isBlock(caretNode) && caretNode->childNodes().empty() &&
            caretNode->nodeType() == bro::dom::NodeType::Element &&
            caretNode->parentNode()) {
         auto* p = caretNode->parentNode();
@@ -167,6 +168,15 @@ void pruneAndMerge(bro::dom::Element* host,
         caretNode = p;
         caretOff = idx < 0 ? 0 : idx;
         if (p == host) break;
+    }
+
+    // An emptied line stays, held open.
+    if (auto* block = edit::blockOf(caretNode, host); block && !edit::hasContent(block)) {
+        edit::keepOpen(host->document(), block);
+        const edit::Place front = edit::frontOf(block);
+        caretNode = front.node;
+        caretOff = front.offset;
+        return;
     }
 
     if (caretNode->nodeType() != bro::dom::NodeType::Element) return;
@@ -260,41 +270,32 @@ void rebalanceAfterEdit(bro::dom::Document* doc,
     doc->selection()->collapse(tn, newCaret);
 }
 
-struct EditCaret {
-    bro::dom::Selection* sel = nullptr;
-    bro::dom::Node* node = nullptr;
-    int offset = 0;
-    bro::dom::TextNode* text = nullptr;
-    bro::dom::Element* host = nullptr;
-    explicit operator bool() const { return sel && node && host; }
-};
+} // namespace
 
-EditCaret editCaretOf(bro::dom::Document* doc) {
+EditCaret editCaretOf(bro::dom::Document* doc, bool asked) {
     EditCaret c;
     if (!doc) return c;
     auto* sel = doc->selection();
     if (!sel || sel->rangeCount() == 0) return c;
     auto* focusN = sel->focusNode();
     if (!focusN || !inEditableHost(focusN)) return c;
+    edit::Place at{focusN, sel->focusOffset()};
+    if (sel->isCollapsed()) {
+        const edit::Place in = edit::inLine(at);
+        if (in.node != at.node || in.offset != at.offset) {
+            at = in;
+            focusN = in.node;
+            if (!asked) sel->collapse(at.node, at.offset);
+        }
+    }
     c.sel = sel;
     c.node = focusN;
-    c.offset = sel->focusOffset();
+    c.offset = at.offset;
     c.text = (focusN->nodeType() == bro::dom::NodeType::Text)
                  ? static_cast<bro::dom::TextNode*>(focusN) : nullptr;
     c.host = editableHostOf(focusN);
     return c;
 }
-
-std::string normalizeCommand(const std::string& name) {
-    std::string out;
-    out.reserve(name.size());
-    for (char ch : name)
-        out.push_back(static_cast<char>(std::tolower(
-            static_cast<unsigned char>(ch))));
-    return out;
-}
-
-} // namespace
 
 dom::TextNode* selectionCaretTextPosition(dom::Document* doc,
                                          int& off, bool& created) {
@@ -346,16 +347,6 @@ void selectionInsertText(dom::Document* doc, const std::string& text) {
     rebalanceAfterEdit(doc, tn, caret);
 }
 
-namespace {
-
-struct ActiveTextControl {
-    dom::Element* el = nullptr;
-    layout::ElInput* input = nullptr;
-    layout::ElTextarea* textarea = nullptr;
-    bool editable = false;
-    explicit operator bool() const { return input || textarea; }
-};
-
 ActiveTextControl activeTextControlOf(dom::Document* doc) {
     ActiveTextControl out;
     if (!doc) return out;
@@ -375,6 +366,8 @@ ActiveTextControl activeTextControlOf(dom::Document* doc) {
     out.editable = !disabled && !readonly;
     return out;
 }
+
+namespace {
 
 bool dispatchBeforeInput(dom::Element* el, const std::string& inputType,
                          const std::string& data) {
@@ -417,6 +410,18 @@ bool Engine::Impl::editDeleteAtCaret(bool backward) {
                 if (after) c.sel->collapse(after, afterOff);
                 undo.commit();
                 return;
+            }
+
+            // At the edge of a line it is the lines that change.
+            const bool within = c.text && (backward ? c.offset > 0 : c.offset < static_cast<int>(c.text->length()));
+            if (!within) {
+                EditUndoScope undo(editUndo_.get(), document_.get(), c.host, nullptr, DomUndoStack::Kind::Discrete);
+                edit::Place at{c.node, c.offset};
+                if (edit::deleteAcross(document_.get(), c.host, at, backward, editSeparator_)) {
+                    c.sel->collapse(at.node, at.offset);
+                    undo.commit();
+                    return;
+                }
             }
 
             const EditDeleteTarget target =
@@ -493,6 +498,10 @@ bool Engine::Impl::editInsertLineBreak() {
                         break;
                     }
                 }
+                // A break at the very end of a line shows no new row: one more does.
+                if (edit::blockOf(br, c.host) && !edit::leafBeside(edit::blockOf(br, c.host), edit::after(br), false))
+                    p->insertBefore(document_->createElement("BR"),
+                                    edit::indexOf(br) + 1 < static_cast<int>(kids.size()) ? kids[static_cast<size_t>(edit::indexOf(br) + 1)] : nullptr);
             }
             undo.commit();
         });
@@ -516,19 +525,26 @@ bool Engine::Impl::editInsertTextAtSelection(const std::string& text) {
         [&] {
             auto* r = c.sel->getRangeAt(0);
             if (!r) return;
-            if (!r->collapsed()) {
+            // Over a selection, several lines, or in a format chosen for what is typed next.
+            const bool formats = editPendingAt(r->startContainer(), r->startOffset()) != nullptr;
+            if (!r->collapsed() || formats || text.find('\n') != std::string::npos) {
                 EditUndoScope undo(editUndo_.get(), document_.get(), c.host,
                                    nullptr, DomUndoStack::Kind::Discrete);
-                selectionInsertText(document_.get(), text);
+                editInsertPlain(c.host, text);
                 undo.commit();
                 return;
             }
+            dom::Node* filler = edit::fillerAt(c.host, {r->startContainer(), r->startOffset()});
             int off = 0;
             bool created = false;
             auto* tn = selectionCaretTextPosition(document_.get(), off, created);
             if (!tn) return;
             EditUndoScope undo(editUndo_.get(), document_.get(), c.host, tn,
                                DomUndoStack::Kind::Typing);
+            if (filler && edit::indexOf(filler) == edit::indexOf(tn) + 1 && filler->parentNode() == tn->parentNode()) {
+                filler->parentNode()->removeChild(filler);
+                undo.tookFiller();
+            }
             tn->insertData(static_cast<size_t>(off), text);
             const int caret = off + static_cast<int>(text.size());
             document_->selection()->collapse(tn, caret);
@@ -596,100 +612,6 @@ bool Engine::Impl::editSelectAll() {
     sel->selectAllChildren(target);
     uiDirty_ = true;
     return true;
-}
-
-bool Engine::queryCommandSupported(const std::string& name) const {
-    const std::string cmd = normalizeCommand(name);
-    return cmd == "inserttext" || cmd == "insertlinebreak" ||
-           cmd == "insertparagraph" || cmd == "delete" ||
-           cmd == "forwarddelete" || cmd == "undo" || cmd == "redo" ||
-           cmd == "selectall" || cmd == "copy" || cmd == "cut" ||
-           cmd == "paste";
-}
-
-bool Engine::queryCommandEnabled(const std::string& name) {
-    if (!queryCommandSupported(name)) return false;
-    const std::string cmd = normalizeCommand(name);
-    if (const auto tc = activeTextControlOf(impl_->document_.get())) {
-        if (cmd == "selectall") return true;
-        if (cmd == "copy") return tc.input ? tc.input->hasSelection() : tc.textarea->hasSelection();
-        if (!tc.editable) return false;
-        if (cmd == "cut") return tc.input ? tc.input->hasSelection() : tc.textarea->hasSelection();
-        if (cmd == "undo") return tc.input ? tc.input->canUndo() : tc.textarea->canUndo();
-        if (cmd == "redo") return tc.input ? tc.input->canRedo() : tc.textarea->canRedo();
-        if (cmd == "insertlinebreak" || cmd == "insertparagraph") return tc.textarea != nullptr;
-        return true;
-    }
-    if (cmd == "selectall") return impl_->document_ && impl_->document_->body() != nullptr;
-    const EditCaret c = editCaretOf(impl_->document_.get());
-    if (!c) return false;
-    if (cmd == "undo" || cmd == "redo") {
-        auto* stack = impl_->editUndo_->find(c.host);
-        if (!stack) return false;
-        return (cmd == "redo") ? stack->canRedo() : stack->canUndo();
-    }
-    if (cmd == "copy" || cmd == "cut") return !c.sel->isCollapsed();
-    return true;
-}
-
-bool Engine::queryCommandState(const std::string& /*name*/) const {
-    return false;
-}
-
-std::string Engine::queryCommandValue(const std::string& /*name*/) const {
-    return "";
-}
-
-bool Engine::execCommand(const std::string& name, bool /*showUI*/,
-                         const std::string& value) {
-    if (!impl_->document_) return false;
-    const std::string cmd = normalizeCommand(name);
-
-    if (cmd == "inserttext") {
-        if (value.empty()) {
-            if (const auto tc = activeTextControlOf(impl_->document_.get())) {
-                if (!tc.editable) return false;
-                if (tc.input ? tc.input->hasSelection() : tc.textarea->hasSelection())
-                    return impl_->editDeleteAtCaret(/*backward=*/true);
-                return true;
-            }
-            return editCaretOf(impl_->document_.get()) ? true : false;
-        }
-        return impl_->editInsertTextAtSelection(value);
-    }
-    if (cmd == "insertlinebreak" || cmd == "insertparagraph")
-        return impl_->editInsertLineBreak();
-    if (cmd == "delete") return impl_->editDeleteAtCaret(/*backward=*/true);
-    if (cmd == "forwarddelete") return impl_->editDeleteAtCaret(/*backward=*/false);
-    if (cmd == "undo") return impl_->editHistoryStep(/*redo=*/false);
-    if (cmd == "redo") return impl_->editHistoryStep(/*redo=*/true);
-    if (cmd == "selectall") return impl_->editSelectAll();
-    if (cmd == "copy") {
-        const std::string text = simulateCopy();
-        if (text.empty()) return false;
-        return platform::setClipboardText(text);
-    }
-    if (cmd == "cut") {
-        bool stored = false;
-        const std::string text = simulateCut([&](const std::string& t) {
-            stored = platform::setClipboardText(t);
-            return stored;
-        });
-        return !text.empty() && stored;
-    }
-    if (cmd == "paste") {
-        const std::string text = platform::getClipboardText();
-        if (text.empty()) return false;
-        if (const auto tc = activeTextControlOf(impl_->document_.get())) {
-            if (!tc.editable) return false;
-            simulatePaste(text);
-            return true;
-        }
-        if (!editCaretOf(impl_->document_.get())) return false;
-        simulatePaste(text);
-        return true;
-    }
-    return false;
 }
 
 } // namespace bro::engine

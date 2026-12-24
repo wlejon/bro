@@ -39,6 +39,7 @@ struct SelectionSnapshot {
     std::vector<Rect> rects;
     bool hasCaret = false;
     float caretX = 0, caretY = 0, caretHeight = 0;
+    bromath::Color caretColor{0.0f, 0.0f, 0.0f, 1.0f};
     bromath::Color highlight{0.0f, 0.0f, 0.0f, 0.0f};
     std::vector<Rect> compUnderlines;
     bromath::Color compColor{0.0f, 0.0f, 0.0f, 1.0f};
