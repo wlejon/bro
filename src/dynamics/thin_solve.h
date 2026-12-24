@@ -245,7 +245,7 @@ struct ThinSolve {
         std::vector<std::int32_t> pullAt, shaped, shapedAt;  // (and the bends that keep a shape, which are not so simple)
         std::vector<double> stiff;                           // against bending
     };
-    std::vector<std::uint8_t> awake;  // points of sheets that something about has moved since they were last seen to
+    std::vector<std::uint8_t> awake;  // points that something about has moved since they were last seen to
     std::vector<Lists> lists;
     std::vector<double> shifts;       // how far each point went in the substep's first pass
     void settle(std::size_t thing);
@@ -305,6 +305,11 @@ struct ThinSolve {
     void tell();   // World::contacts
     void doubtful();  // World::warnings, as a step begins and as it ends
     void strained();
+    // Of each point, then each edge: nothing is near it until so much of `roved` has gone by, or (0) it is to be
+    // looked at closely, or (less) nothing is known. `roved`: by how much at most a point and a body came nearer.
+    std::vector<double> clear;
+    double roved = 0;
+    std::size_t rovers = 0;          // how many bodies there were when that was looked for
     std::vector<Contact> heldIn;      // what held points met as the step began
     bool sheetPoint(Thin& k, std::size_t thing, std::size_t i);  // whether it moved
     void pulls(const Thin& k, std::size_t thing, std::size_t i, D3& f, S3& s) const;

@@ -592,9 +592,20 @@ void ThinSolve::solve() {
     std::vector<std::vector<std::int32_t>> onBody;
     std::vector<std::size_t> bound;   // what is held on a body
     for (std::size_t i = 0; i < pt.size(); i++) if (pt[i].body >= 0) bound.push_back(i);
+    struct Had { D3 place, turn; bool moved = true; };
+    std::vector<Had> had;             // where each body was when what it holds was last carried
     const auto carried = [&] {
+        if (had.size() < bodies.size()) had.resize(bodies.size(), Had{{1e300, 0, 0}, {}});
+        for (std::size_t i = 0; i < bodies.size(); i++) {
+            const D3 place = placeOf(bodies[i]), turn = turnOf(bodies[i]);
+            Had& was = had[i];
+            was.moved = place.x != was.place.x || place.y != was.place.y || place.z != was.place.z || turn.x != was.turn.x || turn.y != was.turn.y || turn.z != was.turn.z;
+            was.place = place;
+            was.turn = turn;
+        }
         for (const std::size_t i : bound) {
             Point& p = pt[i];
+            if (!had[static_cast<std::size_t>(p.body)].moved) continue;
             const D3 was = p.x;
             carry(p);
             if (!(length(p.x - was) < kStill * p.radius)) stir(thingOf(static_cast<std::int32_t>(i)), static_cast<std::int32_t>(i));
@@ -654,6 +665,10 @@ void ThinSolve::solve() {
                     sheet(*k, q, (s + again) % 2 == 0);
                     if (again == 0) settle(q);
                 } else {
+                    // (Not again, unless something about it has moved since: a line that lies still does not wait on a load.)
+                    const auto o = awake.begin() + base[q], end = o + static_cast<std::ptrdiff_t>(k->count());
+                    if (std::find(o, end, std::uint8_t{1}) == end) continue;
+                    std::fill(o, end, std::uint8_t{0});
                     // From one cut to the next: a closed one's begin after its first cut.
                     const std::size_t all = k->edges.size();
                     std::size_t from = 0;

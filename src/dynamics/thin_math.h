@@ -30,7 +30,7 @@ inline D3 turnedBy(D3 by, D3 r) {
         return turnedBy(by * (left / a), r);
     }
     double s = 0, c = 0;  // sin(a) / a and (1 - cos(a)) / a^2
-    for (int i = 12; i > 0; i--) {
+    for (int i = q < 1e-3 ? 4 : 12; i > 0; i--) {   // (as many as a double can tell)
         s = 1 - s * q / ((2.0 * i) * (2.0 * i + 1));
         c = 1 - c * q / ((2.0 * i + 1) * (2.0 * i + 2));
     }
