@@ -24,8 +24,8 @@ the terminal encoder, hotkeys) exist once.
 
 - **SDL** (`sdl/`): Windows, macOS, Linux desktops, and GPU headless (a hidden window; `--no-gpu` creates none).
   Also used without video under the other backends for gamepads, power, URL
-  opening and native dialogs. Audio is broaudio's own (PipeWire on Linux, SDL
-  elsewhere and as fallback).
+  opening and native dialogs. Audio (broaudio) and cameras (brovideo) do not go
+  through SDL, which is built without either.
 - **DRM** (`drm_*`): bro is the display server: KMS presentation, libinput
   input, no windows and no `EventLoop`. US keyboard layout, process-local
   clipboard, no native dialogs. `--drm` never starts SDL video.
