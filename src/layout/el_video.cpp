@@ -816,6 +816,10 @@ void ElVideo::draw(render::Renderer* renderer,
     }
 }
 
+bool ElVideo::takeFirstPicture() {
+    return pipeline_ && pipeline_->hasVideo() && !pipeline_->hasFrame() && pipeline_->advance();
+}
+
 void ElVideo::advancePipeline() {
     if (pipeline_) {
         pipeline_->flush();

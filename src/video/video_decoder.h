@@ -85,8 +85,25 @@ std::unique_ptr<VideoDecoder> createVpxDecoder(Codec codec, bool lowLatency, con
 /// player has it).
 util::YuvColour yuvColourOf(PictureColour said, const PictureColour& container, int width, int height, int depth);
 
-/// What decodes a file's track on this machine: libvpx for VP8 and VP9, the
-/// GPU for H.264 and H.265. Null when nothing here does. A container's backend
+/// The colour planes a decoder made: at half the size across and down (4:2:0),
+/// across only (4:2:2), or at the picture's own (4:4:4). No planes: grey.
+struct PlanarChroma {
+    const uint8_t* u = nullptr;
+    const uint8_t* v = nullptr;
+    int stride = 0;       // bytes, both planes'
+    bool halfWide = true;
+    bool halfHigh = true;
+};
+
+/// Give `out` (its size set) those planes at 4:2:0: as they are, or halved
+/// into `into`, each sample the mean of those it covers.
+void setChroma420(VideoFrame& out, const PlanarChroma& from, int depth, std::vector<uint8_t>& into);
+
+/// AV1, by dav1d. Null when it cannot start.
+std::unique_ptr<VideoDecoder> createAv1Decoder(const PictureColour& container);
+
+/// What decodes a file's track on this machine: libvpx for VP8 and VP9, dav1d
+/// for AV1, the GPU for H.264 and H.265. Null when nothing here does. A container's backend
 /// gives the track's codecPrivate as the file has it (avcC, hvcC).
 std::unique_ptr<VideoDecoder> createVideoDecoder(const TrackInfo& track);
 

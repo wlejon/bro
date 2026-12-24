@@ -19,6 +19,7 @@
 #include "dom/event_dispatch.h"
 #include "engine/engine.h"
 #include "layout/el_video.h"
+#include "video/media_support.h"
 
 #include <cctype>
 #include <cmath>
@@ -159,12 +160,6 @@ void decorateMediaProto(ObjectBuilder& b) {
     b.def("canPlayType", 1, [](Value, std::span<const Value> a) -> Value {
         if (a.empty()) return ev::fromUtf8("");
         std::string mime = ev::toUtf8(a[0]);
-        auto startsWith = [&](const char* p) {
-            size_t n = strlen(p);
-            return mime.size() >= n &&
-                   std::equal(mime.begin(), mime.begin() + n, p,
-                              [](char c1, char c2){ return std::tolower((unsigned char)c1) == c2; });
-        };
         // Audio formats broaudio decodes (Web Audio decodeAudioData / stream).
         // Libraries such as howler.js probe `<audio>.canPlayType(...)` even
         // when playing through Web Audio.
@@ -173,12 +168,7 @@ void decorateMediaProto(ObjectBuilder& b) {
                 return ev::fromUtf8(support);
             }
         }
-        if (startsWith("video/webm") || startsWith("audio/webm") ||
-            startsWith("audio/ogg") || mime.find("vp9") != std::string::npos ||
-            mime.find("vp8") != std::string::npos) {
-            return ev::fromUtf8("probably");
-        }
-        return ev::fromUtf8("");
+        return ev::fromUtf8(bro::video::canPlayType(mime));
     });
 
     // Accessors

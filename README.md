@@ -118,7 +118,7 @@ HarfBuzz shapes text with bidi reordering, so ligatures, cursive joining, and RT
 | `bro.dynamics` | deterministic rigid bodies over Box3D in worlds the caller steps: shapes, breakable joints, touches/hits, raycasts, `@cpu` kernel fields |
 | `AudioContext` · `SynthGraph` · `bro.audio` · `bro.ear` | real-time audio (synthesis, effects, spatial, MIDI), procedural synth graphs, physical world acoustics, offline audio analysis |
 | `bro.mesh` · `bro.ai.game` · `bro.net` | mesh generation + CSG · navmesh/steering/MCTS/NN game AI · game networking + rollback sessions (determinism lint & state-hash desync detection) |
-| `<video>` · `VideoEncoder` · `GifEncoder` · `bro.media` | WebM/VP9 playback, VP9 + hardware AV1/HDR10 + GIF encoding, media probing/peaks/thumbnails |
+| `<video>` · `VideoEncoder` · `GifEncoder` · `bro.media` | VP8, VP9, AV1, H.264 and H.265 playback, VP9 + hardware AV1/HDR10 + GIF encoding, media probing/peaks/thumbnails |
 | `<terminal>` · `bro.terminal` · `bro.search` · `bro.themes` | GPU VT/xterm terminal element over `bropty`/`bromux`, fzf/rg search, Oklab/WCAG/APCA themes |
 | `bro.eye` · `bro.ear` · `bro.ctl` | closed-loop visual, DOM, 3D geometry, motion & 4D world critics (`audit`, `scene`, `structure`, `lookdev`, `diagnose`, `motion`, `world`, `fit`) · deterministic audio measurement, spectrograms, cochleagrams & SynthGraph fitting · live text-diffed app control |
 | `bro.window` · `bro.menu` · `bro.gizmo` · `bro.app` · `bro.permissions` · `bro.settings` · `bro.steam` | multi-window, native dialogs & menu bars, 3D gizmos, app lifecycle/grants/settings, Steamworks, `bro.profiler`, and `bro.inbox` |

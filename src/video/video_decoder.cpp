@@ -2,6 +2,8 @@
 
 #include "video/vulkan_decoder.h"
 
+#include <algorithm>
+
 #include <vpx/vp8dx.h>
 #include <vpx/vpx_decoder.h>
 #include <vpx/vpx_image.h>
@@ -63,17 +65,16 @@ public:
         if (!inited_) return false;
         vpx_image_t* img = vpx_codec_get_frame(&ctx_, &iter_);
         if (!img) return false;
-        if (img->fmt != VPX_IMG_FMT_I420 && img->fmt != VPX_IMG_FMT_I42016) return false;
+        if (!(img->fmt & VPX_IMG_FMT_PLANAR)) return false;
 
         out.width = img->d_w;
         out.height = img->d_h;
         out.pts = lastPts_;
         out.y = img->planes[VPX_PLANE_Y];
-        out.u = img->planes[VPX_PLANE_U];
-        out.v = img->planes[VPX_PLANE_V];
         out.strideY = img->stride[VPX_PLANE_Y];
-        out.strideU = img->stride[VPX_PLANE_U];
-        out.strideV = img->stride[VPX_PLANE_V];
+        setChroma420(out, {img->planes[VPX_PLANE_U], img->planes[VPX_PLANE_V], img->stride[VPX_PLANE_U],
+                           img->x_chroma_shift != 0, img->y_chroma_shift != 0},
+                     int(img->bit_depth), chroma_);
         PictureColour said;
         said.fullRange = img->range == VPX_CR_FULL_RANGE;
         switch (img->cs) {
@@ -97,12 +98,55 @@ private:
     bool lowLatency_;
     bool inited_ = false;
     vpx_codec_ctx_t ctx_{};
-    const void* iter_ = nullptr;
+    vpx_codec_iter_t iter_ = nullptr;
+    std::vector<uint8_t> chroma_;
     TimeNs lastPts_ = 0;
     bool needsKey_ = false;
 };
 
+template <typename Sample>
+void halve(const uint8_t* from, int stride, int width, int height, bool wide, bool high, Sample* to) {
+    const int w = (width + 1) / 2, h = (height + 1) / 2;
+    for (int y = 0; y < h; ++y) {
+        const int y0 = high ? y : y * 2, y1 = high ? y : std::min(y0 + 1, height - 1);
+        const auto* top = reinterpret_cast<const Sample*>(from + ptrdiff_t(y0) * stride);
+        const auto* bottom = reinterpret_cast<const Sample*>(from + ptrdiff_t(y1) * stride);
+        for (int x = 0; x < w; ++x) {
+            const int x0 = wide ? x : x * 2, x1 = wide ? x : std::min(x0 + 1, width - 1);
+            to[size_t(y) * w + x] = Sample((top[x0] + top[x1] + bottom[x0] + bottom[x1] + 2) / 4);
+        }
+    }
+}
+
 } // namespace
+
+void setChroma420(VideoFrame& out, const PlanarChroma& from, int depth, std::vector<uint8_t>& into) {
+    if (from.u && from.v && from.halfWide && from.halfHigh) {
+        out.u = from.u;
+        out.v = from.v;
+        out.strideU = out.strideV = from.stride;
+        return;
+    }
+    const int w = int(out.width), h = int(out.height), bytes = depth > 8 ? 2 : 1;
+    const size_t samples = size_t((w + 1) / 2) * size_t((h + 1) / 2);
+    into.resize(samples * 2 * bytes);
+    uint8_t* const planes[2] = {into.data(), into.data() + samples * bytes};
+    const uint8_t* const sources[2] = {from.u, from.v};
+    for (int p = 0; p < 2; ++p) {
+        if (bytes == 2) {
+            auto* to = reinterpret_cast<uint16_t*>(planes[p]);
+            if (sources[p]) halve(sources[p], from.stride, w, h, from.halfWide, from.halfHigh, to);
+            else std::fill_n(to, samples, uint16_t(1 << (depth - 1)));
+        } else if (sources[p]) {
+            halve(sources[p], from.stride, w, h, from.halfWide, from.halfHigh, planes[p]);
+        } else {
+            std::fill_n(planes[p], samples, uint8_t(128));
+        }
+    }
+    out.u = planes[0];
+    out.v = planes[1];
+    out.strideU = out.strideV = (w + 1) / 2 * bytes;
+}
 
 util::YuvColour yuvColourOf(PictureColour said, const PictureColour& container, int width, int height, int depth) {
     if (said.primaries == 2) said.primaries = container.primaries;
@@ -137,6 +181,7 @@ std::unique_ptr<VideoDecoder> createVideoDecoder(const TrackInfo& track) {
     switch (track.codec) {
         case Codec::VP8:
         case Codec::VP9: return createVpxDecoder(track.codec, /*lowLatency=*/false, track.colour);
+        case Codec::AV1: return createAv1Decoder(track.colour);
         case Codec::H264:
         case Codec::H265: return createVulkanDecoder(track.codec, track.codecPrivate, track.colour);
         default: return nullptr;

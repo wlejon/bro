@@ -41,6 +41,10 @@ for (const e of ['wav', 'mp3', 'flac', 'ogg', 'opus', 'm4a', 'm4b'])
 const audio = document.createElement('audio');
 for (const t of ['audio/wav', 'audio/wav; codecs="1"', 'audio/mpeg;', 'audio/mp3;', 'audio/flac;', 'audio/ogg; codecs="vorbis"'])
     assert(audio.canPlayType(t) === 'probably', 'audio.canPlayType(' + t + ') === probably, got: ' + audio.canPlayType(t));
-assert(audio.canPlayType('video/webm') === 'probably', 'video/webm still supported');
+assert(audio.canPlayType('video/webm') === 'maybe', 'a container with no codecs named: maybe');
+for (const c of ['vp8', 'vp9, opus', 'vp09.02.10.10', 'av01.0.08M.10'])
+    assert(audio.canPlayType(`video/webm; codecs="${c}"`) === 'probably', c + ' in WebM');
+assert(audio.canPlayType('video/mp4; codecs="av01.0.08M.08,opus"') === 'probably', 'AV1 in MP4');
+assert(audio.canPlayType('video/mp4; codecs="dvh1.05.06"') === '', 'a codec nothing here decodes');
 assert(audio.canPlayType('audio/x-nope') === '', 'unknown mime returns empty string');
 assert(audio.canPlayType('audio/mpeg; codecs="opus"') === '', 'mismatched codec returns empty string');

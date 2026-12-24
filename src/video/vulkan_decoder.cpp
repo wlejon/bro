@@ -685,13 +685,18 @@ private:
 
 void setVideoDevice(render::VulkanContext* vulkan) { g_device.store(vulkan); }
 
-std::unique_ptr<VideoDecoder> createVulkanDecoder(Codec codec, std::span<const uint8_t> configuration, const PictureColour& container) {
+bool vulkanDecodes(Codec codec) {
     render::VulkanContext* const vulkan = g_device.load();
-    if (!vulkan || !vulkan->videoQueue()) return nullptr;
+    if (!vulkan || !vulkan->videoQueue()) return false;
     const VkVideoCodecOperationFlagsKHR bit = codec == Codec::H264   ? VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR
                                               : codec == Codec::H265 ? VK_VIDEO_CODEC_OPERATION_DECODE_H265_BIT_KHR
                                                                      : 0;
-    if (!(vulkan->videoDecode().codecs & bit)) return nullptr;
+    return (vulkan->videoDecode().codecs & bit) != 0;
+}
+
+std::unique_ptr<VideoDecoder> createVulkanDecoder(Codec codec, std::span<const uint8_t> configuration, const PictureColour& container) {
+    if (!vulkanDecodes(codec)) return nullptr;
+    render::VulkanContext* const vulkan = g_device.load();
     auto decoder = std::make_unique<VulkanDecoder>(*vulkan, codec, container);
     if (!decoder->init(codec, configuration)) return nullptr;
     return decoder;

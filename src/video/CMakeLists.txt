@@ -1,14 +1,17 @@
 find_package(unofficial-libwebm CONFIG REQUIRED)
 find_package(unofficial-libvpx CONFIG REQUIRED)
 find_package(Opus CONFIG REQUIRED)
+include(${bro_SOURCE_DIR}/cmake/dav1d.cmake)
 
 add_library(bro_video STATIC
     media_backend.cpp
+    media_support.cpp
     media_clock.cpp
     webm_demuxer.cpp
     mp4_demuxer.cpp
     camera_feed.cpp
     video_decoder.cpp
+    av1_decoder.cpp
     vulkan_decoder.cpp
     h264_stream.cpp
     h265_stream.cpp
@@ -29,6 +32,7 @@ target_link_libraries(bro_video
     PUBLIC bro_util bro_vulkan
     PRIVATE unofficial::libwebm::libwebm
             unofficial::libvpx::libvpx
+            bro_dav1d
             Opus::opus
 )
 

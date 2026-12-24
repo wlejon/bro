@@ -145,6 +145,10 @@ public:
     // pipeline concurrently; the windowed engine must NOT call it.
     void advancePipeline();
 
+    // The first picture, once the worker has made it: it can take longer than
+    // the open waits. True when it was taken now.
+    bool takeFirstPicture();
+
 private:
     render::Renderer* renderer_;
     dom::Element* elem_ = nullptr;

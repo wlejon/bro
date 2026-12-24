@@ -104,23 +104,12 @@ target_include_directories(bro_render PRIVATE ${RENDER_GEN_DIR})
 target_link_libraries(bro_render PUBLIC bro_vulkan bro_gfx bro_gfx_gpu bro_platform bro_util bro_bidi broimage::broimage Vulkan::Vulkan)
 target_link_libraries(bro_render PRIVATE brokernel bro_harfbuzz)
 
-# AVIF's AV1 decode: dav1d (BSD-2) from vcpkg, registered with broimage,
-# which reads the HEIF container and converts the YUV itself. vcpkg's dav1d
-# is a meson build with no CMake package: found by header and library.
-find_path(DAV1D_INCLUDE_DIR dav1d/dav1d.h REQUIRED)
-find_library(DAV1D_LIBRARY_RELEASE NAMES dav1d libdav1d REQUIRED)
-if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
-    find_library(DAV1D_LIBRARY_DEBUG NAMES dav1d libdav1d
-                 PATHS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/debug/lib" NO_DEFAULT_PATH)
-endif()
+# AVIF's AV1 decode: dav1d, registered with broimage, which reads the HEIF
+# container and converts the YUV itself.
+include(${bro_SOURCE_DIR}/cmake/dav1d.cmake)
 add_library(bro_avif STATIC avif_av1.cpp)
 target_include_directories(bro_avif PUBLIC ${bro_SOURCE_DIR}/src)
-target_include_directories(bro_avif PRIVATE ${DAV1D_INCLUDE_DIR})
-if(DAV1D_LIBRARY_DEBUG)
-    target_link_libraries(bro_avif PRIVATE optimized ${DAV1D_LIBRARY_RELEASE} debug ${DAV1D_LIBRARY_DEBUG})
-else()
-    target_link_libraries(bro_avif PRIVATE ${DAV1D_LIBRARY_RELEASE})
-endif()
+target_link_libraries(bro_avif PRIVATE bro_dav1d)
 target_link_libraries(bro_avif PRIVATE broimage::broimage)
 target_link_libraries(bro_render PRIVATE bro_avif)
 

@@ -5,9 +5,9 @@
 // Two surfaces, always built into bro (vcpkg: libvpx/libwebm/Opus):
 //
 //   1. <video> element playback, an HTMLMediaElement subset backed by the
-//      engine's own pipeline for local files: WebM and Matroska, with VP8 or VP9
-//      (CPU) or H.264 or H.265 (the GPU's decoder, on Windows and Linux)
-//      video and Opus audio. HDR (PQ, HLG) is shown as SDR. See the
+//      engine's own pipeline for local files: WebM, Matroska, MP4 and
+//      QuickTime, with VP8, VP9 or AV1 (CPU) or H.264 or H.265 (the GPU's
+//      decoder, on Windows and Linux) video and Opus audio. HDR (PQ, HLG) is shown as SDR. See the
 //      "<video> playback" section at the bottom of this file.
 //   2. VideoEncoder / GifEncoder, RGBA frames in, .webm / .gif file out.
 //
@@ -69,9 +69,7 @@
 //                   NVIDIA's lets colours drift between keyframes, into
 //                   patches of green and red, at 150 Mb/s too: 'vp9' for a
 //                   film that is kept. Either is BT.709 and says so. The
-//                   file is still WebM (V_AV1, which
-//                   browsers, ffmpeg and players read), but bro's own <video>
-//                   plays VP9 only.
+//                   file is still WebM (V_AV1).
 //   hdr, true: HDR10 (codec 'av1', Windows / Media Foundation; default
 //                   false). A 10-bit stream in BT.2020 with the PQ transfer,
 //                   said in the track's Colour element with a 1000-nit
@@ -306,8 +304,8 @@ gif.addViewportFrame();
 // <video> playback, HTMLMediaElement subset
 // =============================================================================
 //
-// A plain HTML <video> element plays local WebM files (VP9 video, Opus
-// audio) through the engine's demux → decode → present pipeline. The decoded
+// A plain HTML <video> element plays local WebM, Matroska, MP4 and QuickTime
+// files through the engine's demux → decode → present pipeline. The decoded
 // frame renders into the element's CSS content box each frame; audio routes
 // through the shared broaudio engine (the same output AudioContext uses).
 //
@@ -323,11 +321,13 @@ gif.addViewportFrame();
 //   <video id="clip" src="assets/intro.webm"></video>
 //
 // Sources: local files only, resolved like other element URLs (relative to
-// the document base; asset mounts like /lib and /system work). Container
-// support is exactly WebM/VP9(+VP8)/Opus, canPlayType() answers honestly:
+// the document base; asset mounts like /lib and /system work). canPlayType()
+// answers for this machine: 'probably' when each codec named has a decoder
+// here, 'maybe' for a container with none named, '' otherwise:
 //
 //   v.canPlayType('video/webm; codecs="vp9,opus"')  // "probably"
-//   v.canPlayType('video/mp4')                      // "" (unsupported)
+//   v.canPlayType('video/mp4; codecs="hvc1.1.6"')   // "probably" where the GPU decodes H.265
+//   v.canPlayType('video/mp4')                      // "maybe"
 //
 // A src attribute present at parse time loads immediately (metadata + first
 // frame are primed synchronously, so videoWidth/duration are readable right

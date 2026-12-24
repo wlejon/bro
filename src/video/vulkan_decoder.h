@@ -15,6 +15,9 @@ namespace bro::video {
 /// go first.
 void setVideoDevice(render::VulkanContext* vulkan);
 
+/// Whether that device decodes `codec`.
+bool vulkanDecodes(Codec codec);
+
 /// A decoder on that device; null without one, or when it does not decode
 /// `codec`. `configuration`: MP4's avcC or hvcC, whose packets have their
 /// units' lengths before them; empty for start codes.

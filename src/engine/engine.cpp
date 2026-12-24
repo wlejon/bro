@@ -289,6 +289,9 @@ static void pumpDocumentVideos(dom::Document* doc, bool& anyPlaying,
         std::vector<uint32_t> path;
         if (!dom::composedPathFrom(root, f.el, chain, path)) continue;
         if (advancePicture && v->isPlaying()) v->advancePipeline();
+        // One that is paused may still be waiting for its first picture.
+        // Redrawn as a playing one is.
+        if (v->takeFirstPicture()) anyPlaying = true;
         v->pumpEvents(advanceClock);
         if (v->isPlaying()) anyPlaying = true;
     }
