@@ -34,6 +34,11 @@ void Document::parse(const std::string& html, const std::string& authorCss,
 
 void Document::parse(const std::string& html, const std::vector<AuthorSheet>& authorSheets,
                      const std::string& uaCss) {
+    parsingPage_ = true;
+    struct Parsed {
+        bool& flag;
+        ~Parsed() { flag = false; }
+    } parsed{parsingPage_};
     // Clear any existing tree
     root_ = nullptr;
     documentElement_ = nullptr;
@@ -93,6 +98,7 @@ void Document::parse(const std::string& html, const std::vector<AuthorSheet>& au
         if (as.css.empty()) continue;
         auto sheet = htmlayout::css::parse(as.css);
         sheet.baseUrl = as.baseUrl;
+        sheet.file = as.file;
         addSheetToCascade(std::move(sheet));
         retainedSheets_.back().linked = true;
         retainedSheets_.back().source = as.css;
@@ -117,6 +123,7 @@ void Document::parse(const std::string& html, const std::vector<AuthorSheet>& au
     if (documentElement_) {
         std::vector<Element*> allElems;
         collectElements(root_, allElems);
+        size_t htmlAt = 0;
 
         for (auto* elem : allElems) {
             // Find body
@@ -131,7 +138,7 @@ void Document::parse(const std::string& html, const std::vector<AuthorSheet>& au
             if (elem->tagName() == "STYLE") {
                 std::string css = elem->textContent();
                 if (!css.empty()) {
-                    addSheetToCascade(htmlayout::css::parse(css));
+                    addSheetToCascade(parseStyleElement(elem, css, &html, &htmlAt));
                     retainedSheets_.back().owner = elem;
                     retainedSheets_.back().source = std::move(css);
                     elem->setStyleSheetAdded(true);
@@ -248,7 +255,7 @@ void Document::parseInnerHTML(Element* parent, const std::string& html) {
         if (inDocumentTree && elem->tagName() == "STYLE") {
             std::string css = elem->textContent();
             if (!css.empty()) {
-                addSheetToCascade(htmlayout::css::parse(css));
+                addSheetToCascade(parseStyleElement(elem, css));
                 retainedSheets_.back().owner = elem;
                 retainedSheets_.back().source = css;
                 // A sheet inserted before others in tree order belongs before

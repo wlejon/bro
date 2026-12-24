@@ -53,5 +53,7 @@
   R.inserted = [window.insertedVar, typeof window.insertedFn, insertedVar, insertedFn()].join();
   new Worker('worker_classic.js').onmessage = function (e) { R.worker = e.data; };
   new Worker('worker_module.js', { type: 'module' }).onmessage = function (e) { R.moduleWorker = e.data; };
+  R.inlineLine = new Error('x').stack.split('\n')[1];
 </script>
+<script src="lines.js"></script>
 </head><body></body></html>

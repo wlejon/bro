@@ -1,6 +1,7 @@
 #include "bronze_host/unread_options.h"
 
 #include "bronze_host/scene_option_names.h"
+#include "dom/css_problems.h"
 #include "embed/embed.h"
 #include "embed/embed_unread_options.h"
 #include "util/log.h"
@@ -198,6 +199,7 @@ void warnOfUnreadOptions() {
     if (const char* v = std::getenv("BRO_UNREAD_OPTIONS"); v && std::strcmp(v, "0") == 0) return;
     ev::setUnreadOptionHandler(report);
     ev::setNewHostPropertyHandler(newProperty);
+    dom::warnOfCssProblems(callingLine);
 }
 
 }  // namespace bro::bronze_host

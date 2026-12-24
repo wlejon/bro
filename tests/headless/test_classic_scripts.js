@@ -50,4 +50,7 @@ const expect = {
 for (const k of Object.keys(expect)) {
     assert(R[k] === expect[k], k + ': expected ' + JSON.stringify(expect[k]) + ', got ' + JSON.stringify(R[k]));
 }
+// The scripts are run as one unit; an error is where its own script has it.
+assert(/index\.html:56:18\)?$/.test(R.inlineLine), 'an inline script\'s line: ' + R.inlineLine);
+assert(/lines\.js:3:16\)?$/.test(R.fileLine), 'a script file\'s line: ' + R.fileLine);
 console.log('test_classic_scripts OK');

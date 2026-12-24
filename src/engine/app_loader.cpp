@@ -361,7 +361,9 @@ AppManifest AppLoader::loadApp(const std::string& appDir, const util::AssetMount
                 manifest.scripts.push_back({resolved, {}, isModule});
             } else if (!body.empty()) {
                 // Inline script
-                manifest.scripts.push_back({{}, body, isModule});
+                const auto at = static_cast<std::ptrdiff_t>((*it).position(2));
+                manifest.scripts.push_back({{}, body, isModule,
+                                            1 + static_cast<uint32_t>(std::count(html.begin(), html.begin() + at, '\n'))});
             }
         }
     }

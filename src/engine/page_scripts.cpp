@@ -72,6 +72,25 @@ std::string Engine::Impl::combineClassicScripts(const std::vector<std::string>& 
     return combined;
 }
 
+// Tells what file and line each line of the unit is (combineClassicScripts:
+// a script's text starts on the line after its marker's, the first one's on
+// the marker's own), so an error is said to be where its script has it.
+void Engine::Impl::nameClassicScriptLines(const std::vector<std::string>& texts, const std::string& code,
+                                          const std::string& name, size_t first) {
+    std::vector<const ScriptEntry*> scripts;
+    for (const ScriptEntry& s : manifest_.scripts)
+        if (!s.isModule) scripts.push_back(&s);
+    std::vector<HostRuntimeBridge::UnitSpan> spans;
+    uint32_t line = 1 + static_cast<uint32_t>(std::min(code.find_first_not_of('\n'), code.size()));
+    for (size_t i = 0; i < texts.size() && first + i < scripts.size(); ++i) {
+        const ScriptEntry& s = *scripts[first + i];
+        const auto cols = i == 0 ? static_cast<uint32_t>(hostBridge().classicScriptMarker(first).size()) : 0u;
+        spans.push_back({line, s.isInline() ? manifest_.htmlPath : s.path, s.isInline() ? s.line : 1u, cols});
+        line += static_cast<uint32_t>(std::count(texts[i].begin(), texts[i].end(), '\n')) + 2;
+    }
+    hostBridge().setUnitSpans(name, spans);
+}
+
 // A classic script's uncaught exception ends that script only: the error has
 // been reported (window.onerror, the error event, the log) and the scripts
 // after it run, as a unit of their own. A unit that did not compile runs its
@@ -81,6 +100,7 @@ void Engine::Impl::runClassicScripts(const std::vector<std::string>& texts, cons
                                const std::string& name, size_t first) {
     if (first == 0) hostBridge().snapshotClassicScripts();
     hostBridge().clearClassicScriptMarker();
+    nameClassicScriptLines(texts, code, name, first);
     if (hostBridge().evalAppScript(engine_, code, name, false, ScriptGoal::ClassicScripts)) {
         hostBridge().takeClassicScriptMarker();
         return;

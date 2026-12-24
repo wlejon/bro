@@ -353,6 +353,8 @@ struct Engine::Impl {
     std::vector<std::string> classicScriptTexts() const;
     std::string combineClassicScripts(const std::vector<std::string>& texts, size_t first = 0) const;
     void fireLinkedSheetEvents();
+    void nameClassicScriptLines(const std::vector<std::string>& texts, const std::string& code,
+                                const std::string& name, size_t first);
     void runClassicScripts(const std::vector<std::string>& texts, const std::string& code,
                            const std::string& name, size_t first = 0);
     void beginPageCompile();

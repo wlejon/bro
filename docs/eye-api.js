@@ -55,6 +55,8 @@
  *   bro.eye.sweep(scene, opts)                one view in several states or moods, side by side
  *   bro.eye.why(scene, node), why(element)    why a thing is not seen: hidden, off-screen,
  *                                             covered (by what), too small, blending in ...
+ *   bro.eye.style(element, property)          where a CSS value comes from: the rule that won,
+ *                                             file and line, and why each other lost
  *   bro.eye.diagnose(scene, opts?)            what looks wrong anywhere in a scene, ranked,
  *                                             by the object it is on
  *   bro.eye.structure(scene, opts?)           how an assembly holds together: parts inside
@@ -485,6 +487,48 @@ bro.eye.diagnose = function(scene, opts) {};
  * @returns {EyeWhy}
  */
 bro.eye.why = function(sceneOrElement, node) {};
+
+/**
+ * @typedef {Object} EyeStyleDeclaration
+ * @property {string} property  As written: the property asked of, or a shorthand of it.
+ * @property {string} value  As written.
+ * @property {string} gives  What it says of the property asked of (a shorthand's part of it).
+ * @property {boolean} important
+ * @property {string|null} selector  Null for a style attribute's and an SVG attribute's.
+ * @property {number[]|null} specificity  [ids, classes, types].
+ * @property {string|null} layer  The `@layer` it is in.
+ * @property {string} origin  `page`, `viewer` (the user's own sheet), `bro` (its default sheet), `style attribute`,
+ *   or `attribute` (SVG's `fill="red"`).
+ * @property {string|null} file  A `<style>` of the page is in the page's file; one a script made is `<style>` or `<style#id>`.
+ * @property {number|null} line
+ * @property {string} [lost]  Of one that was beaten, by what: `importance`, `origin`, `layer`, `inline` (the winner is
+ *   in the style attribute), `specificity`, `order` (the winner comes later), `logical` (the winner is a logical
+ *   property, `margin-inline-start`), or `invalid`: the property cannot take that value.
+ */
+
+/**
+ * @typedef {Object} EyeStyle
+ * @property {string} property  The CSS name of what was asked of.
+ * @property {string} computed  Its value now, as getComputedStyle gives it (a running animation's included).
+ * @property {string} from  `declared` on the element, `inherited`, or `initial`: nothing says anything of it.
+ * @property {Element} element  The one it is declared on: when inherited, one further up.
+ * @property {EyeStyleDeclaration|null} winner
+ * @property {EyeStyleDeclaration[]} beaten  The strongest first.
+ */
+
+/**
+ * Where an element's value of a CSS property comes from: the declaration that
+ * won, with its file and line, and each it beat and why.
+ *
+ * @example
+ *   const s = bro.eye.style(document.querySelector('#save'), 'color');
+ *   `${s.winner.selector} at ${s.winner.file}:${s.winner.line}`;  // 'button.primary at .../app.css:41'
+ *   s.beaten.map((d) => `${d.value}: ${d.lost}`);                 // ['gray: specificity', 'black: origin']
+ * @param {Element} element
+ * @param {string} property  `margin-left`, `marginLeft` or `--gap`. A shorthand throws, naming what it is made of.
+ * @returns {EyeStyle}
+ */
+bro.eye.style = function(element, property) {};
 
 /**
  * Pure-geometry surface-hugging audit: measures signed closest distance from `subject` mesh vertices

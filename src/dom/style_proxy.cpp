@@ -1,5 +1,6 @@
 #include "dom/style_proxy.h"
 #include "dom/element.h"
+#include "dom/css_problems.h"
 #include "dom/document.h"
 #include "css/properties.h"
 #include <algorithm>
@@ -75,6 +76,7 @@ void StyleProxy::setProperty(const std::string& name, const std::string& value) 
     // Skip if value unchanged — avoids expensive style sync + layout
     auto it = properties_.find(name);
     if (it != properties_.end() && it->second == value) return;
+    if (!checkInlineDeclaration(owner_, name, value)) return;
     StyleAttrNoticeGuard notice(owner_, *this);
     properties_[name] = value;
     invalidateCssText();
@@ -156,7 +158,7 @@ void StyleProxy::setCssText(const std::string& text) {
         if (key.rfind("--", 0) != 0) {
             for (char& ch : key) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         }
-        if (!key.empty() && !val.empty()) {
+        if (!key.empty() && !val.empty() && checkInlineDeclaration(owner_, key, val)) {
             properties_[key] = val;
             if (val == "inherit") noteIfForcedInherit(key);   // see setProperty
         }

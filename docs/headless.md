@@ -67,6 +67,13 @@ too small, facing away, or there and the color of what is behind it. They look
 at the state and then at pixels, drawn with it and without it
 ([eye-api.js](eye-api.js)).
 
+### Where a style comes from
+
+`bro.eye.style(element, 'color')` gives the CSS declaration that won, with its
+file and line, and each it beat with the reason: specificity, order, layer,
+`!important`, or a value the property cannot take. For an inherited value it
+goes up to the element that has it ([eye-api.js](eye-api.js)).
+
 ### An option nothing reads
 
 When a script passes a function an option it never looks at, bro says so, with
@@ -96,7 +103,23 @@ bro's objects when the object has none of that name, which does nothing:
 A script keeps things of its own on such objects too (`el.total = 0`), so only
 a name that all but matches one of the object's, or is one of a mesh's surface
 options, is spoken of; one that begins with `_` never is.
-`BRO_UNREAD_OPTIONS=0` turns both off.
+
+And of CSS: a property there is none of, or a value the property cannot take,
+in a sheet or an element's own style:
+
+```
+[WARN] 'display' cannot be 'flexx', in .bar: it does nothing; is it 'flex'?
+    at app.css:12
+[WARN] bro has no CSS property 'text-algin', in the style of <p#intro>: it does nothing; is it 'text-align'?
+    at app.js:7:9
+```
+
+Custom properties (`--gap`) and prefixed names and values (`-webkit-...`) are
+left alone, as is a value with a good one of the same property beside it in
+the rule, which is there as a fallback. Values are checked where a property's
+are few and known: keywords, colours and lengths.
+
+`BRO_UNREAD_OPTIONS=0` turns all of these off.
 
 ### What a change changed
 

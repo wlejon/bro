@@ -13,6 +13,7 @@ struct ScriptEntry {
     std::string path;    // non-empty for <script src="...">
     std::string code;    // non-empty for inline <script>...</script>
     bool isModule = false; // <script type="module"> — evaluated as an ES module
+    uint32_t line = 1;     // an inline script's: where its text starts in the page
     bool isInline() const { return path.empty(); }
 };
 

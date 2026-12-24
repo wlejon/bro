@@ -185,7 +185,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_eye_creative.cpp
     host_eye_structure.cpp
     host_eye_lookdev.cpp
-    host_eye_diagnose.cpp host_eye_why.cpp
+    host_eye_diagnose.cpp host_eye_why.cpp host_eye_style.cpp
     host_eye_marks.cpp
     host_eye_world.cpp
     host_eye_gait.cpp

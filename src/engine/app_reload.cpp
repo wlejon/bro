@@ -167,7 +167,7 @@ void Engine::Impl::restyleInPlace() {
     for (const auto& cssPath : manifest_.stylePaths) {
         std::string css = AppLoader::loadFile(cssPath);
         if (!css.empty())
-            sheets.push_back({std::move(css), std::filesystem::path(cssPath).parent_path().string()});
+            sheets.push_back({std::move(css), std::filesystem::path(cssPath).parent_path().string(), cssPath});
     }
     document_->replaceLinkedSheets(sheets);
     failedFonts_.clear();   // a file that was missing may be there now

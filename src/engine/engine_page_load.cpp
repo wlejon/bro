@@ -66,7 +66,7 @@ void Engine::Impl::initAppRealm() {
         std::string css = fetched.value_or(std::string());
         if (!css.empty()) {
             authorStyles.push_back(
-                {std::move(css), std::filesystem::path(cssPath).parent_path().string()});
+                {std::move(css), std::filesystem::path(cssPath).parent_path().string(), cssPath});
         }
     }
 
@@ -82,6 +82,7 @@ void Engine::Impl::initAppRealm() {
     document_ = std::make_unique<dom::Document>();
     document_->setScrollAbsorber(&layerScrollAbsorber_);
     document_->setBasePath(manifest_.basePath);
+    document_->setPageFile(appHtmlOverride_.empty() ? manifest_.htmlPath : std::string());
     document_->setImportMap(manifest_.importMap);
     document_->setMediaViewport(static_cast<float>(engine_.contentWidth()),
                                 static_cast<float>(engine_.contentHeight()));

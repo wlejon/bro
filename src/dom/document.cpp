@@ -8,6 +8,7 @@
 // (the restyle pass), document_gencontent.cpp (::before / ::after) and
 // document_nodes.cpp (node ownership, cloning, adoption, deferred free).
 
+#include "dom/css_problems.h"
 #include "dom/document.h"
 #include "dom/range.h"
 #include "dom/selection.h"
@@ -85,6 +86,7 @@ Document::Document() : owner_(std::this_thread::get_id()) {
     std::lock_guard<std::mutex> lock(liveDocumentsMutex());
     liveDocuments().insert(this);
     listed_ = true;
+    cascade_.setProblemSink(tellSheetProblem);
 }
 
 Document::Document(Unlisted) {}
@@ -365,6 +367,7 @@ void Document::replaceLinkedSheets(const std::vector<AuthorSheet>& sheets) {
         if (as.css.empty()) continue;
         RetainedSheet rs{htmlayout::css::parse(as.css), nullptr, htmlayout::css::Origin::Author, true};
         rs.sheet.baseUrl = as.baseUrl;
+        rs.sheet.file = as.file;
         rs.source = as.css;
         if (fresh.size() < owners.size()) rs.owner = owners[fresh.size()];
         fresh.push_back(std::move(rs));

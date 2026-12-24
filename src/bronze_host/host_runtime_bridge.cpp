@@ -76,6 +76,11 @@ public:
     std::string classicScriptEventCall(const char* type) override {
         return bro::bronze_host::classicScriptEventCall(type);
     }
+    void setUnitSpans(const std::string& unit, const std::vector<UnitSpan>& spans) override {
+        std::vector<bronze::runtime::SourceSpan> out;
+        for (const UnitSpan& s : spans) out.push_back({s.line, s.file, s.fileLine, s.cols});
+        bronze::embed::setSourceSpans(unit, std::move(out));
+    }
     void snapshotClassicScripts() override { bro::bronze_host::snapshotClassicScripts(); }
     void clearClassicScriptMarker() override { bro::bronze_host::clearClassicScriptMarker(); }
     int takeClassicScriptMarker() override { return bro::bronze_host::takeClassicScriptMarker(); }

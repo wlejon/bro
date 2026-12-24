@@ -52,6 +52,7 @@ public:
     struct AuthorSheet {
         std::string css;
         std::string baseUrl;
+        std::string file;   // what to call it when something in it is told of
     };
     void parse(const std::string& html, const std::vector<AuthorSheet>& authorSheets,
                const std::string& uaCss);
@@ -564,6 +565,18 @@ public:
 
     // Base path for resolving relative URLs
     void setBasePath(const std::string& path) { basePath_ = path; }
+    // The file parse()'s page is, so that what is in a <style> of it can be
+    // told of by file and line.
+    void setPageFile(const std::string& path) { pageFile_ = path; }
+    bool parsingPage() const { return parsingPage_; }
+
+    // Where an element's value of a longhand property comes from: what each
+    // sheet, its own style and its attributes say of it, the winner first
+    // (htmlayout's Cascade::explain). Resolve the styles first.
+    std::vector<htmlayout::css::ExplainedDeclaration> explainStyle(Element* element, const std::string& property);
+    // The element `element` inherits from: its parent, or the host of its
+    // shadow root; null for the root.
+    Element* styleParentOf(const Element* element) const;
     const std::string& basePath() const { return basePath_; }
     // The page's import map (<script type="importmap">): each specifier key
     // ("three", or a prefix ending in '/', "three/addons/") with the file or
@@ -809,6 +822,8 @@ private:
     bool forcedInherit_ = false;      // relayout the whole tree, not just what changed
     Perf perf_;
     std::string basePath_;
+    std::string pageFile_;
+    bool parsingPage_ = false;
     ImportMap importMap_;
     // Every element that has ever claimed an id, keyed by the id. A *list* per
     // id, not one element, because the map is a cache of a tree query and the
@@ -881,6 +896,10 @@ private:
     std::vector<RetainedSheet> retainedSheets_;
     bool listed_ = false;   // in the live-document registry (document.cpp)
     std::thread::id owner_;
+    // The text of a <style>, parsed and named for its place: the page's file
+    // and line when `pageHtml` (its text, from `from` on) has it.
+    htmlayout::css::Stylesheet parseStyleElement(const Element* element, const std::string& css,
+                                                 const std::string* pageHtml = nullptr, size_t* from = nullptr) const;
     // Single funnel for cascade_.addStylesheet — applies the media context
     // and retains the sheet for later re-evaluation.
     void addSheetToCascade(htmlayout::css::Stylesheet sheet, void* scope = nullptr,

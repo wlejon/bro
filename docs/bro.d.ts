@@ -292,6 +292,7 @@ declare namespace bro {
     probe: any;
     scene: any;
     structure: any;
+    style: any;
     sweep: any;
     trace: any;
     visualize: any;

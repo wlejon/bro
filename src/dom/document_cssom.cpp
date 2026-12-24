@@ -119,14 +119,14 @@ bool Document::reconcileStyleElements() {
             if (rs.edited) continue;
             std::string css = e->textContent();
             if (css == rs.source) continue;
-            rs.sheet = htmlayout::css::parse(css);
+            rs.sheet = parseStyleElement(e, css);
             rs.source = std::move(css);
             changed = true;
             continue;
         }
         std::string css = e->textContent();
         if (css.empty()) continue;   // its content may be assigned after insertion
-        RetainedSheet rs{htmlayout::css::parse(css), nullptr, htmlayout::css::Origin::Author, false};
+        RetainedSheet rs{parseStyleElement(e, css), nullptr, htmlayout::css::Origin::Author, false};
         rs.owner = e;
         rs.source = std::move(css);
         retainedSheets_.push_back(std::move(rs));
@@ -170,9 +170,10 @@ bool Document::ownedSheetDisabled(const Element* owner) const {
 void Document::setOwnedSheetText(Element* owner, const std::string& css) {
     for (auto& rs : retainedSheets_) {
         if (!owner || rs.owner != owner) continue;
-        const std::string base = rs.sheet.baseUrl;
+        const std::string base = rs.sheet.baseUrl, file = rs.sheet.file;
         rs.sheet = htmlayout::css::parse(css);
         rs.sheet.baseUrl = base;
+        rs.sheet.file = file + " (as a script changed it)";
         rs.source = css;
         rs.edited = true;
         rebuildCascade();
@@ -195,6 +196,7 @@ void Document::setAdoptedSheets(void* scope, const std::vector<std::string>& css
                           retainedSheets_.end());
     for (const auto& text : css) {
         RetainedSheet rs{htmlayout::css::parse(text), scope, htmlayout::css::Origin::Author, false};
+        rs.sheet.file = "an adopted style sheet";
         rs.source = text;
         rs.adopted = true;
         retainedSheets_.push_back(std::move(rs));
@@ -258,7 +260,10 @@ void Document::forgetShadowScope(const ShadowRoot* sr, bool keepAdopted) {
 
 void Document::addShadowStylesheet(ShadowRoot* sr, const std::string& css, Element* owner) {
     if (!sr || css.empty()) return;
-    addSheetToCascade(htmlayout::css::parse(css), static_cast<void*>(sr));
+    auto sheet = htmlayout::css::parse(css);
+    sheet.file = "<style> in the shadow of <" + (sr->host() ? sr->host()->tagName() : std::string("?")) + ">";
+    for (char& c : sheet.file) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    addSheetToCascade(std::move(sheet), static_cast<void*>(sr));
     retainedSheets_.back().owner = owner;
     retainedSheets_.back().source = css;
 }

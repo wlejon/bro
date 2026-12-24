@@ -55,6 +55,16 @@ public:
     virtual std::string classicScriptMarker(size_t) { return {}; }
     virtual std::string classicScriptEventCall(const char*) { return {}; }
     virtual void snapshotClassicScripts() {}
+    // The files the lines of `unit` come from, so that an error's stack names
+    // them: from `line` on, `file`'s from `fileLine` on; `cols` of that first
+    // line are the unit's own.
+    struct UnitSpan {
+        uint32_t line;
+        std::string file;
+        uint32_t fileLine;
+        uint32_t cols;
+    };
+    virtual void setUnitSpans(const std::string& /*unit*/, const std::vector<UnitSpan>&) {}
     virtual void clearClassicScriptMarker() {}
     virtual int takeClassicScriptMarker() { return -1; }
 
