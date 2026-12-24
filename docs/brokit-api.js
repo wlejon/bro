@@ -79,8 +79,8 @@ const fs = require('fs');
 
 // ── Sync ──
 
-fs.readFileSync(path, encoding);         // encoding: 'utf-8' | undefined (→ ArrayBuffer)
-fs.readFileSliceSync(path, offset, length); // → ArrayBuffer of up to length bytes from offset
+fs.readFileSync(path, encoding);         // → a string in 'utf-8', 'latin1', 'hex', 'base64', ...; a Buffer without one
+fs.readFileSliceSync(path, offset, length); // → a Buffer of up to length bytes from offset
 fs.writeFileSync(path, data, encoding);
 fs.appendFileSync(path, data, encoding);
 fs.statSync(path);                       // → { size, mtimeMs, mode, mtime, isFile(), isDirectory(), isSymbolicLink() }
