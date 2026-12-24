@@ -14,6 +14,8 @@
 #include "dom/element_ref_adapter.h"
 #include "css/parser.h"
 #include "css/color.h"
+#include "css/length.h"
+#include "layout/formatting_context.h"
 #include <algorithm>
 #include <cctype>
 #include <string_view>
@@ -353,56 +355,65 @@ void Document::finishComputedStyle(Element* elem, htmlayout::css::ComputedStyle&
         }
     }
 
-    // Resolve font-size to absolute px so all consumers get a usable value.
-    // em/% are relative to the parent's (already-resolved) font-size.
-    // On the root element (<html>), rem resolves against the initial 16px,
-    // and removing font-size restores the root reference back to 16px.
+    // font-size computes to px here, whatever it was written in, so all
+    // consumers get a usable value. em, % and the relative keywords are of the
+    // parent's (already resolved) size, rem of the root's (the initial 16px on
+    // <html> itself), vw and vh of the viewport media queries see.
     if (!parentStyle) rootFontSize_ = 16.0f;
-    auto fsIt = computed.find("font-size");
-    if (fsIt != computed.end() && !fsIt->second.empty()) {
-        const auto& val = fsIt->second;
+    const auto pxOf = [](const htmlayout::css::ComputedStyle& style, float otherwise) {
+        const auto it = style.find("font-size");
+        if (it == style.end()) return otherwise;
         char* end = nullptr;
-        float num = std::strtof(val.c_str(), &end);
-        if (end != val.c_str() && num > 0) {
-            std::string unit(end);
-            float resolved = num; // default: px or unitless
-            auto parentFontSize = [&]() {
-                float parentFs = 16.0f;
-                if (parentStyle) {
-                    auto pit = parentStyle->find("font-size");
-                    if (pit != parentStyle->end()) {
-                        char* pe = nullptr;
-                        float pv = std::strtof(pit->second.c_str(), &pe);
-                        if (pe != pit->second.c_str() && pv > 0) parentFs = pv;
-                    }
-                }
-                return parentFs;
-            };
-            if (unit == "em") {
-                resolved = num * parentFontSize();
-            } else if (unit == "%") {
-                resolved = num * parentFontSize() / 100.0f;
-            } else if (unit == "rem") {
-                resolved = num * rootFontSize_;
-            } else if (unit == "pt") {
-                resolved = num * 96.0f / 72.0f;
-            }
-            fsIt->second = std::to_string(resolved);
+        const float v = std::strtof(it->second.c_str(), &end);
+        return end != it->second.c_str() && v >= 0 ? v : otherwise;
+    };
+    const auto inPx = [](float v) {
+        std::string s = std::to_string(v);
+        s.erase(s.find_last_not_of('0') + 1);
+        if (s.back() == '.') s.pop_back();
+        return s + "px";
+    };
+    const auto isPx = [](const std::string& v) {
+        return v.size() > 2 && v.compare(v.size() - 2, 2, "px") == 0 && v.find('(') == std::string::npos;
+    };
+    const auto useLengthBases = [&] {
+        htmlayout::css::setLengthViewport(hasMediaContext_ ? mediaContext_.viewportWidth : layoutViewportW_,
+                                          hasMediaContext_ ? mediaContext_.viewportHeight : layoutViewportH_);
+        htmlayout::css::setLengthRootFontSize(rootFontSize_);
+    };
+    if (auto fsIt = computed.find("font-size"); fsIt != computed.end() && !fsIt->second.empty()) {
+        const std::string& val = fsIt->second;
+        const float parentSize = parentStyle ? pxOf(*parentStyle, 16.0f) : 16.0f;
+        float size = -1.0f;
+        if (std::isalpha(static_cast<unsigned char>(val[0])) && val.find('(') == std::string::npos) {
+            static constexpr struct { std::string_view name; float px; } kNamed[] = {
+                {"xx-small", 9}, {"x-small", 10}, {"small", 13}, {"medium", 16}, {"large", 18},
+                {"x-large", 24}, {"xx-large", 32}, {"xxx-large", 48}};
+            for (const auto& named : kNamed)
+                if (named.name == val) size = named.px;
+            if (val == "smaller") size = parentSize / 1.2f;
+            if (val == "larger") size = parentSize * 1.2f;
+        } else {
+            if (!isPx(val)) useLengthBases();
+            size = htmlayout::layout::resolveLength(val, parentSize, parentSize);
+        }
+        if (std::isfinite(size) && size >= 0) {
             // The document element (<html>) defines the rem reference for
             // every descendant. It is resolved first (parentStyle==nullptr),
-            // so capture its px font-size before children consume rem.
-            if (!parentStyle) rootFontSize_ = resolved;
-            // Clean up trailing zeros for readability (e.g. "32.000000" -> "32")
-            auto& s = fsIt->second;
-            if (s.find('.') != std::string::npos) {
-                s.erase(s.find_last_not_of('0') + 1, std::string::npos);
-                if (s.back() == '.') s.pop_back();
-            }
-            // A computed length carries its unit: getComputedStyle reports
-            // "20px", and htmlayout (a container query's em, for one)
-            // reads the value as CSS, where a bare number is not a length.
-            s += "px";
+            // so its size is known before children consume rem.
+            if (!parentStyle && size > 0) rootFontSize_ = size;
+            fsIt->second = inPx(size);
         }
+    }
+    // The spacings compute to px of the element they are given to, and it is
+    // that length its children inherit.
+    for (const char* prop : {"letter-spacing", "word-spacing"}) {
+        const auto it = computed.find(prop);
+        if (it == computed.end() || it->second.empty() || it->second == "normal" || it->second == "0" || isPx(it->second)) continue;
+        useLengthBases();
+        const float size = pxOf(computed, 16.0f);
+        const float v = htmlayout::layout::resolveLength(it->second, size, size);
+        if (std::isfinite(v)) it->second = inPx(v);
     }
 
     // light-dark() and the system colours: the element's used colour
