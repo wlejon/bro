@@ -22,7 +22,7 @@ add_library(bro_platform STATIC
     desktop_single_instance.cpp control_socket.cpp permission_prompts.cpp
     reveal_path.cpp broadcast_stream.cpp)
 target_include_directories(bro_platform PUBLIC ${bro_SOURCE_DIR}/src)
-if(NOT WIN32)
+if(NOT WIN32 AND NOT APPLE)
     # SDL window system, and the DRM one (the KMS/libinput halves are drm_seat /
     # drm_input), whose services are SDL's.
     target_sources(bro_platform PRIVATE
@@ -57,18 +57,17 @@ if(WIN32)
     # The adapter driving a window's monitor (Win32Window::displayAdapterLuid).
     target_link_libraries(bro_platform PRIVATE dxgi)
 elseif(APPLE)
-    # NSDraggingSession (drags out of a window).
-    target_sources(bro_platform PRIVATE sdl/sdl_drag_mac.mm)
-    set_source_files_properties(sdl/sdl_drag_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    # A live resize's tracking loop keeps running frames (sdl_event_loop.cpp).
-    target_sources(bro_platform PRIVATE sdl/sdl_live_resize_mac.mm)
-    set_source_files_properties(sdl/sdl_live_resize_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    # Click-through: a global pointer monitor and ignoresMouseEvents.
-    target_sources(bro_platform PRIVATE sdl/sdl_click_through_mac.mm)
-    set_source_files_properties(sdl/sdl_click_through_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    # Cancelling an open file panel or message box (Dialogs::cancelBlocking).
-    target_sources(bro_platform PRIVATE sdl/sdl_dialogs_mac.mm)
-    set_source_files_properties(sdl/sdl_dialogs_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    # The Cocoa window system.
+    set(_bro_cocoa
+        cocoa/cocoa_window_system.mm cocoa/cocoa_window.mm cocoa/cocoa_view.mm
+        cocoa/cocoa_event_loop.mm cocoa/cocoa_keys.mm cocoa/cocoa_cursor.mm
+        cocoa/cocoa_displays.mm cocoa/cocoa_clipboard.mm cocoa/cocoa_dialogs.mm
+        cocoa/cocoa_drag.mm cocoa/cocoa_gamepads.mm)
+    target_sources(bro_platform PRIVATE ${_bro_cocoa})
+    set_source_files_properties(${_bro_cocoa} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(bro_platform PRIVATE "-framework Carbon" "-framework CoreHaptics"
+        "-framework GameController" "-framework IOKit" "-framework QuartzCore"
+        "-framework UniformTypeIdentifiers")
     # UNUserNotificationCenter (notifications from a bundled bro).
     target_sources(bro_platform PRIVATE desktop_notifications_mac.mm)
     set_source_files_properties(desktop_notifications_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
@@ -147,6 +146,13 @@ if(BRO_BUILD_TESTS)
     add_executable(bro_window_fit_test tests/test_window_fit.cpp)
     target_include_directories(bro_window_fit_test PRIVATE ${bro_SOURCE_DIR}/src)
     target_compile_features(bro_window_fit_test PRIVATE cxx_std_20)
+endif()
+
+if(BRO_BUILD_TESTS AND APPLE)
+    # AppKit events through the Cocoa window system, on a window never shown.
+    add_executable(bro_cocoa_window_test tests/test_cocoa_window.mm)
+    set_source_files_properties(tests/test_cocoa_window.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(bro_cocoa_window_test PRIVATE bro_platform "-framework AppKit" "-framework Carbon")
 endif()
 
 if(BRO_BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")

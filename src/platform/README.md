@@ -8,12 +8,12 @@ names only those.
 
 ## The SDL fence
 
-macOS and X11 windows are SDL's, in `sdl/`. Where it is built,
+X11 windows are SDL's, in `sdl/`. Where it is built,
 `cmake/sdl_fence.cmake` generates `<build>/bro_sdl_fence/SDL3/*.h`, each an
 `#error` pointing here, and puts that directory first on the include path of
 every target under `src/` except this one. An `#include <SDL3/...>` in engine
 code fails the build. Use the interfaces; add to them if something is missing.
-Windows builds have no SDL.
+Windows and macOS builds have no SDL.
 
 ## Keys
 
@@ -37,10 +37,23 @@ way back.
   input, gamepads XInput, dialogs the shell's `IFileDialog` on a thread of its
   own, drags OLE in both directions, IME the IMM32 composition drawn by the page.
   The display is kept awake only while a window is fullscreen.
+- **Cocoa** (`cocoa/`, macOS). AppKit's events, and what it calls on the window
+  and its view, become `Event`s on one queue, which `pollEvents` hands to the
+  engine. AppKit runs loops of its own while an edge is dragged, a menu is open or
+  a drag is carried: a timer in every run-loop mode runs the engine's frames from
+  inside them. `waitEvents` blocks in AppKit; `wake` posts it an event. Window
+  coordinates are points, which are CSS px, and the layer's drawable has the
+  display's scale. Text goes through `NSTextInputClient` only while the page takes
+  text. Fullscreen is a Space of its own, and the display is kept awake only
+  while a window is in it. Pointer lock parks the hidden cursor and reads the
+  events' deltas, gamepads are GameController's standard pads, dialogs `NSAlert`
+  and `NSOpenPanel`/`NSSavePanel` sheets, drags `NSDraggingSession` in both
+  directions. `BRO_DRAG_TEST_PASTEBOARD=<name>` puts what a drag offers on that
+  pasteboard and ends it as a copy, with no drag on the desktop.
 - **Offscreen** (`offscreen/`): windows that exist in this process alone, one
   virtual 1920x1080 display, a US keyboard. Every headless run's
   (`--no-gpu` has no window at all).
-- **SDL** (`sdl/`): macOS and X11. Also used without video under DRM and Wayland
+- **SDL** (`sdl/`): X11. Also used without video under DRM and Wayland
   for gamepads, power, URL opening and native dialogs. Built without audio or
   cameras (broaudio's and brovideo's).
 - **DRM** (`drm_*`): bro is the display server: KMS presentation, libinput
@@ -68,5 +81,6 @@ points take input by its own hit test (`engine/click_through.cpp`). How a
 backend lets the rest through: Windows toggles `WS_EX_TRANSPARENT` to follow
 the pointer, which a low-level mouse hook reports, asking the engine per move
 (`win32/win32_click_through.cpp`); Wayland sets the surface's input region,
-X11 and macOS the SDL window shape, from the rects `engine/hit_region.cpp`
-computes whenever layout changes (`wantsInputRegion()`).
+X11 the SDL window shape, and macOS toggles `ignoresMouseEvents` to follow the
+pointer, which an event monitor reports, all three from the rects
+`engine/hit_region.cpp` computes whenever layout changes (`wantsInputRegion()`).

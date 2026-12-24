@@ -46,8 +46,8 @@ bool selectWindowSystem(WindowSystemKind kind) {
 #endif
             break;
         case WindowSystemKind::Drm:
-#if defined(_WIN32)
-            LOG_WARN("Window system: there is no DRM on Windows");
+#if defined(_WIN32) || defined(__APPLE__)
+            LOG_WARN("Window system: DRM is Linux's");
             next = &nativeWindowSystem();
             ok = false;
 #else

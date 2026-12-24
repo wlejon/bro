@@ -257,7 +257,7 @@ public:
     virtual void getSizeInPixels(int& w, int& h) const = 0;
     /// Drawable pixels per CSS px, the scale the engine renders at: 2.0 for a
     /// Retina window on macOS, the display scale on Windows (1.5 at 150%;
-    /// window coordinates there are pixels, and SdlWindow converts them to
+    /// window coordinates there are pixels, and the window converts them to
     /// CSS px), 1.0 elsewhere.
     virtual float getPixelDensity() const = 0;
     /// The OS scaling factor for the display the window is on (2.0 on a 200%

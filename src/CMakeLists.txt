@@ -1,6 +1,6 @@
 # SDL is private to src/platform: every target below gets the fence first on
 # its include path (src/platform removes it for itself).
-if(NOT WIN32)  # Windows has no SDL
+if(NOT WIN32 AND NOT APPLE)  # Windows and macOS have no SDL
     include(${bro_SOURCE_DIR}/cmake/sdl_fence.cmake)
     bro_sdl_fence_dir(BRO_SDL_FENCE_DIR)
     include_directories(BEFORE "${BRO_SDL_FENCE_DIR}")

@@ -62,7 +62,7 @@ public:
 };
 
 enum class WindowSystemKind {
-    Native,     // the OS's own: Win32 on Windows, SDL3 elsewhere (the default)
+    Native,     // the OS's own: Win32, Cocoa, SDL3 elsewhere (the default)
     Offscreen,  // windows in this process alone: every headless run
     Drm,        // bro owns the screen through KMS and the input devices through libinput
     Wayland,    // a Wayland client of its own (browl), Linux only

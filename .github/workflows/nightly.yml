@@ -84,7 +84,7 @@ jobs:
         with:
           fetch-depth: 0        # tags needed for package-release.sh's version fallback
 
-      # SDL3 is built from the pinned source. Linux gets the Vulkan headers and
+      # Linux gets SDL3 from the pinned source, the Vulkan headers and
       # loader and Lavapipe (mesa-vulkan-drivers), the software Vulkan device
       # the smoke tests run on. Shaders need nothing here: glslang is built
       # from source in-process (cmake/glslang.cmake).
