@@ -342,6 +342,10 @@ bool SceneRenderer::drawCounts(std::vector<DrawCount>& out) {
     return true;
 }
 
+// What a frame asks for (the shadow pages its depths name, the exposure's meter) is learnt on the GPU and
+// read back this many frames later: until then a view that has just been drawn whole only seems finished.
+namespace { constexpr int kReadBack = 4; }
+
 void SceneRenderer::pendingWork(std::vector<std::string>& out) const {
     if (const int building = vk::pipeline_async::inFlight(); building > 0)
         out.push_back("pipelines: " + std::to_string(building) + " building");
@@ -349,6 +353,8 @@ void SceneRenderer::pendingWork(std::vector<std::string>& out) const {
     // frame that waits for nothing ends it.)
     else if (cullStats_.pipelineSkips > 0)
         out.push_back("pipelines: " + std::to_string(cullStats_.pipelineSkips) + " draws skipped last frame");
+    else if (hasMeshContent_ && wholeFrames_ < kReadBack)
+        out.push_back("view: drawn " + std::to_string(wholeFrames_) + " times, what it asks for is not known yet");
     if (blendedOverflowed()) out.push_back("blended surfaces: more than there was room for");
     const CullStats& s = cullStats_;
     // (The world service and the shadow pages run under budgets that may
@@ -476,6 +482,7 @@ void SceneRenderer::render3D() {
 
     vkBridge_->setInspect(inspect_);
     hasMeshContent_ = vkBridge_->render3D(graph_, *this, cullStats_);
+    wholeFrames_ = cullStats_.pipelineSkips > 0 || !hasMeshContent_ ? 0 : std::min(wholeFrames_ + 1, kReadBack);
 }
 
 bool SceneRenderer::inspectFrame(int image, std::vector<double>& stats, std::vector<uint8_t>& pixels) {

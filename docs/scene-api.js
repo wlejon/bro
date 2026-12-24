@@ -943,8 +943,8 @@ class SceneGraph {
   /**
    * What the scene still prepares for its view, as of its newest render: one
    * line each (auto exposure still adapting, pipelines still being built off
-   * the frame thread, ...). [] once what the
-   * view shows is ready. The heavy first-time work runs off the frame, so a
+   * the frame thread, a new scene's first four frames, whose shadows are not
+   * asked for yet, ...). [] once what the view shows is ready. The heavy first-time work runs off the frame, so a
    * page shows its own progress from this and holds back views (or warms
    * them) until it empties; headless's perf.settle waits on the same list.
    *
