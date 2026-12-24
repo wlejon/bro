@@ -122,6 +122,24 @@ void initMacNotificationDelegate() {
     }
 }
 
+bool macNotificationsInBundle() { return NSBundle.mainBundle.bundleIdentifier != nil; }
+
+void closeMacUserNotification(uint32_t id) {
+    @autoreleasepool {
+        NSArray* ids = @[[NSString stringWithFormat:@"bro-%u", id]];
+        UNUserNotificationCenter* center = [UNUserNotificationCenter currentNotificationCenter];
+        [center removePendingNotificationRequestsWithIdentifiers:ids];
+        [center removeDeliveredNotificationsWithIdentifiers:ids];
+    }
+}
+
+static void answer(uint32_t id, NotificationActivation::Answer what) {
+    NotificationActivation a;
+    a.id = id;
+    a.answer = what;
+    queueNotificationActivation(std::move(a));
+}
+
 bool showMacUserNotification(const std::string& title, const std::string& body,
                              const NotificationOptions& options, uint32_t id) {
     @autoreleasepool {
@@ -184,10 +202,12 @@ bool showMacUserNotification(const std::string& title, const std::string& body,
             // Asking is a no-op once the user has answered; the first
             // notification asks, and shows if they allow it.
             [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound)
-                                  completionHandler:^(BOOL granted, NSError* _Nullable) {
+                                  completionHandler:^(BOOL granted, NSError* _Nullable refusal) {
                                       if (!granted) {
                                           LOG_WARN("bro.window.notify: not shown; notifications for this app are off "
-                                                   "(System Settings > Notifications)");
+                                                   "(System Settings > Notifications)%s%s",
+                                                   refusal ? ": " : "", refusal ? refusal.localizedDescription.UTF8String : "");
+                                          answer(id, NotificationActivation::Answer::Refused);
                                           return;
                                       }
                                       [center addNotificationRequest:request
@@ -195,6 +215,8 @@ bool showMacUserNotification(const std::string& title, const std::string& body,
                                                    if (error)
                                                        LOG_WARN("bro.window.notify: not shown: %s",
                                                                 error.localizedDescription.UTF8String);
+                                                   answer(id, error ? NotificationActivation::Answer::Refused
+                                                                    : NotificationActivation::Answer::Shown);
                                                }];
                                       if (timeoutMs <= 0) return;
                                       dispatch_after(dispatch_time(DISPATCH_TIME_NOW, timeoutMs * NSEC_PER_MSEC),

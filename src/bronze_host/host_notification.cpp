@@ -31,8 +31,10 @@ std::mutex g_logMutex;
 std::vector<DeliveredNotificationActivation> g_log;
 
 void deliver(engine::Engine& engine, const platform::desktop::NotificationActivation& a) {
+    using Answer = platform::desktop::NotificationActivation::Answer;
+    const char* what = a.answer == Answer::Shown ? "show" : a.answer == Answer::Refused ? "error" : a.close ? "close" : "click";
     bool raised = false;
-    if (!a.close) {
+    if (!a.close && a.answer == Answer::None) {
         // A click asks to see the app: forward, and out of the taskbar if it
         // was minimized. Headless has no window to show; it records the ask.
         if (engine.displayMode() == engine::DisplayMode::Headless) {
@@ -43,14 +45,14 @@ void deliver(engine::Engine& engine, const platform::desktop::NotificationActiva
             raised = true;
         }
     }
-    {
+    if (a.answer == Answer::None) {
         std::lock_guard<std::mutex> lock(g_logMutex);
-        g_log.push_back({a.close ? "close" : "click", a.id, a.action, a.payload, a.earlierRun, raised});
+        g_log.push_back({what, a.id, a.action, a.payload, a.earlierRun, raised});
     }
     ev::GlobalValue fn = ev::globalValue("__bro_notificationActivated");
     if (!fn.found || !ev::isFunction(fn.value)) return;
     ev::Persistent f(fn.value);
-    ev::Persistent type(ev::fromUtf8(a.close ? "close" : "click"));
+    ev::Persistent type(ev::fromUtf8(what));
     ev::Persistent action(ev::fromUtf8(a.action));
     ev::Persistent payload(ev::fromUtf8(a.payload));
     Value args[5] = {type.get(), ev::fromDouble(static_cast<double>(a.id)), action.get(), payload.get(),

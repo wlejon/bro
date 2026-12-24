@@ -22,6 +22,7 @@
 // installer nine times.
 
 #include "bronze_host/host_js_modules.h"
+#include "platform/desktop_notifications.h"
 #include "bronze_host/host_web_globals.h"
 #include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_brokit.h"
@@ -184,8 +185,11 @@ void installClipboardModule() {
 void installNotificationModule() {
     bronze::embed::runEntry(bro_notification_main);
     adoptGlobalProperty("Notification");
-    // What host_notification.cpp calls with each click and dismissal.
+    // What host_notification.cpp calls with each click and dismissal, and,
+    // where the desktop answers later, with whether it was shown.
     adoptGlobalProperty("__bro_notificationActivated");
+    if (ev::GlobalValue gt = ev::globalValue("globalThis"); gt.found && ev::isObject(gt.value))
+        ev::setProperty(gt.value, "__bro_notificationAnswers", ev::fromBool(platform::desktop::notificationsAnswerLater()));
 }
 
 void installImageGpuModule() {

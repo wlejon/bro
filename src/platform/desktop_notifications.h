@@ -54,6 +54,14 @@ uint32_t showNotification(
     const NotificationOptions& options = {}
 );
 
+/// Whether the desktop says only later if a notification is shown (macOS, in a
+/// bundle): each is then answered by an activation.
+bool notificationsAnswerLater();
+
+/// Takes a notification off the screen and out of the desktop's list. False
+/// where that cannot be done.
+bool closeNotification(uint32_t id);
+
 /// Headless inspection and testing.
 std::vector<NotificationRecord> getRecordedNotifications();
 void clearRecordedNotifications();
@@ -66,6 +74,9 @@ struct NotificationActivation {
     std::string action;    // the clicked action's id; "" for the notification itself
     std::string payload;   // NotificationOptions::payload as posted
     bool earlierRun = false;  // posted by an earlier run of the app (a click that started this one)
+    // Not the user's doing but the desktop's answer to the post, where it comes
+    // later than showNotification's return (notificationsAnswerLater).
+    enum class Answer : uint8_t { None, Shown, Refused } answer = Answer::None;
 };
 
 /// The activations the desktop reported since the last call, oldest first.
@@ -148,6 +159,8 @@ void queueNotificationActivation(NotificationActivation a);
 /// is a bundle with an identifier. False otherwise.
 bool showMacUserNotification(const std::string& title, const std::string& body,
                              const NotificationOptions& options, uint32_t id);
+bool macNotificationsInBundle();
+void closeMacUserNotification(uint32_t id);
 /// Sets the notification center's delegate (clicks, actions, dismissals).
 void initMacNotificationDelegate();
 void queueNotificationActivation(NotificationActivation a);

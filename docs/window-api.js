@@ -316,8 +316,9 @@ bro.window.setProgress = function(state, value) {};
  *
  * On macOS only a program in an app bundle (an installed app) gets the whole:
  * a bare `bro` shows title and text, without icon, actions, timeout or
- * clicks, and a warning says so. A viewer who has turned the app's
- * notifications off in System Settings sees none, which the log says.
+ * clicks, and a warning says so. The viewer is asked at the app's first
+ * notification, and sees none before they allow them: the log says so, and a
+ * `Notification` then hears `error` in place of `show`.
  * @param {string} title
  * @param {string} [body=""]
  * @param {Object} [options]
@@ -330,6 +331,14 @@ bro.window.setProgress = function(state, value) {};
  * @returns {number} Its id; 0 when it was not shown.
  */
 bro.window.notify = function(title, body, options) {};
+
+/**
+ * Takes a notification off the screen and out of the desktop's list, as
+ * `new Notification(...).close()` does.
+ * @param {number} id  What `notify` returned.
+ * @returns {boolean} False where it cannot be done: only an installed app on macOS can.
+ */
+bro.window.closeNotification = function(id) {};
 
 /**
  * One line of the tray icon's menu, or the string `'separator'` for a rule

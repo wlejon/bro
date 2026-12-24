@@ -411,6 +411,25 @@ uint32_t showNotification(
 #endif
 }
 
+bool notificationsAnswerLater() {
+#if defined(__APPLE__)
+    return !isHeadless() && macNotificationsInBundle();
+#else
+    return false;
+#endif
+}
+
+bool closeNotification(uint32_t id) {
+#if defined(__APPLE__)
+    if (isHeadless() || !macNotificationsInBundle()) return false;
+    closeMacUserNotification(id);
+    return true;
+#else
+    (void)id;
+    return false;
+#endif
+}
+
 std::vector<NotificationRecord> getRecordedNotifications() {
     std::lock_guard<std::mutex> lock(s_mutex);
     return s_records;

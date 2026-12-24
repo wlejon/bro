@@ -184,6 +184,11 @@
     // `payload`; `earlierRun` when another run of the app posted it.
     function activated(type, id, action, payload, earlierRun) {
         const n = !earlierRun && id > 0 ? live.get(id) : undefined;
+        if (type === 'show' || type === 'error') {
+            if (type === 'error') live.delete(id);
+            if (n) fire(n, type);
+            return;
+        }
         if (type === 'close') {
             if (n) {
                 live.delete(id);
@@ -264,6 +269,7 @@
             // Events are tasks, after the constructor returns and the page
             // has had the chance to set onshow.
             const self = this;
+            if (id > 0 && g.__bro_notificationAnswers) return;   // activated() hears which
             g.setTimeout(function () { fire(self, id > 0 ? 'show' : 'error'); }, 0);
         }
 
@@ -271,7 +277,10 @@
             const s = state.get(this);
             if (!s || s.closed) return;
             s.closed = true;
-            if (s.id && live.get(s.id) === this) live.delete(s.id);
+            if (s.id && live.get(s.id) === this) {
+                live.delete(s.id);
+                g.bro.window.closeNotification(s.id);
+            }
             const self = this;
             g.setTimeout(function () { fire(self, 'close'); }, 0);
         }

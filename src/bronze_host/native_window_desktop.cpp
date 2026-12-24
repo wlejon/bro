@@ -258,6 +258,10 @@ ev::Value setProgressFn(ev::Value /*self*/, std::span<const ev::Value> args) {
         platform::desktop::setTaskbarProgress(w, static_cast<platform::desktop::ProgressState>(s), v));
 }
 
+bool closeNotificationFn(double id) {
+    return id > 0 && platform::desktop::closeNotification(static_cast<uint32_t>(id));
+}
+
 ev::Value notifyFn(ev::Value /*self*/, std::span<const ev::Value> args) {
     if (args.empty() || ev::isUndefined(args[0])) {
         ev::throwTypeError("bro.window.notify: title is required");
@@ -696,6 +700,7 @@ void installWindowDesktopApi(ev::Value winObj) {
         .fn<&beepFn>("beep")
         .rawFn("setProgress", 2, &setProgressFn)
         .rawFn("notify", 3, &notifyFn)
+        .fn<&closeNotificationFn>("closeNotification")
         .rawFn("setTray", 1, &setTrayFn)
         .fn<&removeTrayFn>("removeTray")
         .fn<&hasTrayFn>("hasTray")

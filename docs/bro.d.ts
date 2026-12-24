@@ -1215,6 +1215,7 @@ declare namespace bro {
     captureScreen: any;
     captureWindows: any;
     clickThrough: any;
+    closeNotification: any;
     displayMode: any;
     flash: any;
     fullscreen: any;
