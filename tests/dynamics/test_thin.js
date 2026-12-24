@@ -228,3 +228,23 @@ for (const [friction, stays] of [[0.45, true], [0.1, false]]) {
     w.step(1 / 60);
     w.destroy();
 }
+
+// --- a rope of strands about a core, a load on it: it hangs, and is not thrown ------------
+{
+    const w = D.createWorld(), r = 0.004, L = 0.9, n = 90, strands = [];
+    for (let q = 0; q < 7; q++) {
+        const points = [], out = q === 6 ? 0 : 2.2 * r;
+        for (let i = 0; i <= n; i++) {
+            const y = -L * i / n, a = q * Math.PI / 3 - 2 * Math.PI * y / 0.2;
+            points.push(out * Math.cos(a), y, out * Math.sin(a));
+        }
+        strands.push(w.addThin({ points, radius: r, mass: 0.012, friction: 0.5, bend: 2e-5 }));
+        strands[q].hold(0);
+    }
+    const load = w.addBox({ position: [0, -L - 0.05, 0], half: [0.05, 0.05, 0.05], mass: 2 });
+    for (const c of strands) c.hold(n, { body: load });
+    let most = 0;
+    for (let i = 0; i < 60; i++) { w.step(1 / 60); most = Math.max(most, Math.abs(w.pose(load)[1] + L + 0.05)); }
+    assert(most < 0.01, `the load hangs where it was: it went ${(1000 * most).toFixed(1)} mm`);
+    w.destroy();
+}

@@ -32,6 +32,7 @@ constexpr double kStill = 3e-5;       // of its radius: a point that moves less 
 constexpr double kFastest = 300;      // m/s
 constexpr double kFirm = 10;          // times what a point resists: how firm its contacts and a sheet's edges are
 constexpr double kLoad = 1;           // times what a load resists: how firm what presses because of it is, all of it together
+constexpr double kLoadMost = 30;     // times what its points resist: and no firmer than that, or the first of them that touches is thrown
 constexpr double kTaut = 1;           // of the pull times an edge's length over its radius twice: how firm what it presses is
 constexpr double kHard = 1e4;         // times what the heaviest on a cord resists: how it resists being longer
 
@@ -231,8 +232,9 @@ void ThinSolve::touch() {
             d += p[i]->p * c.k[i];
             c.stiff = std::max(c.stiff, firm[static_cast<std::size_t>(c.p[i])]);
         }
+        const double most = kLoadMost * c.stiff;
         for (const std::size_t q : {thingOf(c.p[0]), thingOf(c.p[c.points - 1])})
-            c.stiff = std::max(c.stiff, kLoad * loaded[q] * hh / std::max(1, many[q]));
+            c.stiff = std::max(c.stiff, std::min(most, kLoad * loaded[q] * hh / std::max(1, many[q])));
         if (c.body >= 0) {
             const Body& b = bodies[static_cast<std::size_t>(c.body)];
             d = d - c.at;

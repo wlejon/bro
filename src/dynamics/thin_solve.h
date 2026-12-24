@@ -162,6 +162,12 @@ struct Span {
     }
     void take(int w, D3 x, double by) { take(w, x - D3{by, by, by}, x + D3{by, by, by}); }
     void take(const Span& o) { for (int w = 0; w < 2; w++) take(w, o.lo[w], o.hi[w]); }
+    bool same(const Span& o) const {
+        bool all = true;
+        for (int w = 0; w < 2; w++)
+            all = all && lo[w].x == o.lo[w].x && lo[w].y == o.lo[w].y && lo[w].z == o.lo[w].z && hi[w].x == o.hi[w].x && hi[w].y == o.hi[w].y && hi[w].z == o.hi[w].z;
+        return all;
+    }
     // (Apart the same way at both ends of the time, they are apart all through it.)
     bool apart(const Span& o) const {
         return (lo[0].x > o.hi[0].x && lo[1].x > o.hi[1].x) || (o.lo[0].x > hi[0].x && o.lo[1].x > hi[1].x) ||
@@ -294,8 +300,29 @@ struct ThinSolve {
     bool sheetPoint(Thin& k, std::size_t thing, std::size_t i);  // whether it moved
     void parts();
     void nearSelf();
+
+    // thin_pairs.cpp
+    void findPairs();
     void pairs();
-    bool pairsHold() const;
+    bool pairsOf();
+    bool astray(std::size_t i) const;
+    void expect(std::size_t i);
+    void box(thin_detail::Element& e) const;
+    void meet(std::int32_t i, std::int32_t j, std::vector<thin_detail::Couple>& out) const;
+    struct Tree {
+        std::vector<std::int32_t> order;
+        std::vector<thin_detail::Span> box;   // box[i] about box[2 i] and box[2 i + 1]; the lots' own from `lots` on
+        std::size_t lots = 1;
+    };
+    Tree grow(const std::vector<std::int32_t>& those) const;
+    template <class Of>
+    void among(const Tree& one, const Tree& other, const Of& which);
+    Tree trees[6];                    // of edges, points and triangles; then of the led ones of each
+    std::vector<std::int32_t> lotOf, strays;  // each element's lot in its tree; points not where they were going
+    thin_detail::Span others;         // about all that is not led
+    D3 goes;                          // how all of them went together then
+
+    // thin_near.cpp
     void inside(const std::vector<ThinSolver::Kept>& old, const std::vector<bool>& taken);
 
     void tears();   // thin_tear.cpp
