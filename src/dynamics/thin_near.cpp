@@ -13,14 +13,9 @@ using namespace thin_detail;
 
 namespace {
 
+constexpr std::size_t kBoxes = 512;   // to a thread at a time
 constexpr double kFar = 0.1;          // m: as far as what may touch is looked for
 constexpr double kAhead = 6;          // substeps a point may go on as it does before that is looked for again
-
-struct Element {
-    std::int32_t a, b, thing, edge;
-    std::uint32_t id;                 // the same from step to step
-    D3 lo, hi;
-};
 
 // The nearest places of two edges: s along a-b, t along c-d.
 void nearestOfEdges(D3 a, D3 b, D3 c, D3 d, double& s, double& t) {
@@ -254,6 +249,35 @@ std::pair<D3, D3> ThinSolve::together() const {
     return {gone * one, goes * one};
 }
 
+// The parts of the thin things that can touch.
+void ThinSolve::parts() {
+    std::uint32_t id = 0;
+    const auto add = [&](std::size_t thing, std::int32_t edge, std::int32_t a, std::int32_t b, std::int32_t c) {
+        const std::int32_t o = base[thing];
+        elements.push_back({o + a, o + b, o + c, static_cast<std::int32_t>(thing), edge, id, t.things[thing]->desc.radius * 1.25f, {}, {}});
+    };
+    bool sheets = false;
+    for (std::size_t q = 0; q < t.things.size(); q++) {
+        const Thin* k = t.things[q].get();
+        if (!k) continue;
+        sheets = sheets || k->sheet();
+        for (std::size_t i = 0; i < k->edges.size(); i++, id++)
+            if (const Thin::Edge& e = k->edges[i]; !e.cut) add(q, static_cast<std::int32_t>(i), e.a, e.b, e.b);
+    }
+    // (A point meets triangles alone.)
+    points = elements.size();
+    for (std::size_t q = 0; q < t.things.size() && sheets; q++)
+        if (const Thin* k = t.things[q].get())
+            for (std::int32_t i = 0; i < static_cast<std::int32_t>(k->count()); i++, id++) add(q, kNone, i, i, i);
+    faces = elements.size();
+    for (std::size_t q = 0; q < t.things.size() && sheets; q++)
+        if (const Thin* k = t.things[q].get())
+            for (std::size_t i = 0; i < k->desc.triangles.size(); i += 3, id++) {
+                const std::int32_t* c = &k->desc.triangles[i];
+                add(q, static_cast<std::int32_t>(i), c[0], c[1], c[2]);
+            }
+}
+
 // What of the thin things may come to touch before long, as contacts still to be worked out.
 void ThinSolve::pairs() {
     listed.clear();
@@ -264,66 +288,33 @@ void ThinSolve::pairs() {
         roam[i] = std::min(kFar, std::max(0.5 * static_cast<double>(pt[i].radius), kAhead * length(pt[i].v - goes) * h));
     }
     couples.clear();
-    std::vector<Element> el;
-    std::size_t edges = 0;
-    std::uint32_t id = 0;
-    const auto add = [&](std::int32_t thing, std::int32_t edge, std::int32_t a, std::int32_t b, std::int32_t c, double r) {
-        Element e{a, b, thing, edge, id, {1e30, 1e30, 1e30}, {-1e30, -1e30, -1e30}};
-        for (std::int32_t i : {a, b, c}) {
-            const Point& p = pt[static_cast<std::size_t>(i)];
-            const double m = r * 1.25 + roam[static_cast<std::size_t>(i)];
-            e.lo = {std::min(e.lo.x, p.x.x - m), std::min(e.lo.y, p.x.y - m), std::min(e.lo.z, p.x.z - m)};
-            e.hi = {std::max(e.hi.x, p.x.x + m), std::max(e.hi.y, p.x.y + m), std::max(e.hi.z, p.x.z + m)};
-        }
-        el.push_back(e);
-    };
-    bool faces = false;
-    for (std::size_t q = 0; q < t.things.size(); q++) {
-        const Thin* k = t.things[q].get();
-        if (!k) continue;
-        faces = faces || k->sheet();
-        for (std::size_t i = 0; i < k->edges.size(); i++) {
-            const Thin::Edge& e = k->edges[i];
-            if (!e.cut) add(static_cast<std::int32_t>(q), static_cast<std::int32_t>(i), base[q] + e.a, base[q] + e.b, base[q] + e.b, k->desc.radius);
-            id++;
-        }
-    }
-    edges = el.size();
-    // (Points and triangles after the edges: a point meets triangles alone.)
-    std::size_t points = edges;
-    if (faces) {
-        for (std::size_t q = 0; q < t.things.size(); q++) {
-            const Thin* k = t.things[q].get();
-            if (!k) continue;
-            for (std::size_t i = 0; i < k->count(); i++) {
-                const std::int32_t a = base[q] + static_cast<std::int32_t>(i);
-                add(static_cast<std::int32_t>(q), kNone, a, a, a, k->desc.radius);
-                id++;
-            }
-        }
-        points = el.size();
-        for (std::size_t q = 0; q < t.things.size(); q++) {
-            const Thin* k = t.things[q].get();
-            if (!k) continue;
-            for (std::size_t i = 0; i < k->desc.triangles.size(); i += 3) {
-                const std::int32_t* c = &k->desc.triangles[i];
-                add(static_cast<std::int32_t>(q), static_cast<std::int32_t>(i), base[q] + c[0], base[q] + c[1], base[q] + c[2], k->desc.radius);
-                id++;
-            }
-        }
-    }
+    if (elements.empty()) parts();
+    std::vector<Element>& el = elements;
     if (el.size() < 2) return;
-    const auto meet = [&](std::int32_t i, std::int32_t j, std::vector<Contact>& out) {
+    const std::size_t edges = points;
+    team.run((el.size() + kBoxes - 1) / kBoxes, [&](std::size_t lot) {
+        for (std::size_t i = lot * kBoxes; i < std::min(el.size(), (lot + 1) * kBoxes); i++) {
+            Element& e = el[i];
+            e.lo = {1e30, 1e30, 1e30};
+            e.hi = {-1e30, -1e30, -1e30};
+            for (std::int32_t q : {e.a, e.b, e.c}) {
+                const D3 x = pt[static_cast<std::size_t>(q)].x;
+                const double m = e.reach + roam[static_cast<std::size_t>(q)];
+                e.lo = {std::min(e.lo.x, x.x - m), std::min(e.lo.y, x.y - m), std::min(e.lo.z, x.z - m)};
+                e.hi = {std::max(e.hi.x, x.x + m), std::max(e.hi.y, x.y + m), std::max(e.hi.z, x.z + m)};
+            }
+        }
+    });
+    const auto meet = [&](std::int32_t i, std::int32_t j, std::vector<Couple>& out) {
         if (i > j) std::swap(i, j);
         const Element &a = el[static_cast<std::size_t>(i)], &b = el[static_cast<std::size_t>(j)];
         const auto ui = static_cast<std::size_t>(i), uj = static_cast<std::size_t>(j);
-        const bool edgeEdge = uj < edges, face = ui >= edges && ui < points && uj >= points;
+        const bool edgeEdge = uj < edges, face = ui >= edges && ui < faces && uj >= faces;
         if (!edgeEdge && !face) return;
         if (a.lo.x > b.hi.x || b.lo.x > a.hi.x || a.lo.y > b.hi.y || b.lo.y > a.hi.y || a.lo.z > b.hi.z || b.lo.z > a.hi.z) return;
         const Thin &ka = *t.things[static_cast<std::size_t>(a.thing)], &kb = *t.things[static_cast<std::size_t>(b.thing)];
-        Contact p;
+        Couple p;
         p.kind = face ? Contact::Face : Contact::Edges;
-        p.points = 4;
         p.own = a.thing == b.thing && !ka.sheet();
         p.apart = static_cast<double>(ka.desc.radius) + kb.desc.radius;
         if (face) {
@@ -357,42 +348,64 @@ void ThinSolve::pairs() {
         } else if (!(ka.desc.layers & kb.desc.mask) || !(kb.desc.layers & ka.desc.mask)) {
             return;
         }
-        p.friction = std::sqrt(static_cast<double>(ka.desc.friction) * kb.desc.friction);
+        p.friction = std::sqrt(ka.desc.friction * kb.desc.friction);
         p.key = static_cast<std::uint64_t>(a.id) << 32 | static_cast<std::uint64_t>(b.id) << 1;
         out.push_back(p);
     };
     // By cells as wide as the widest of them: each looked for among those of the cells about it.
     struct Cell {
-        std::int64_t x, y, z;
+        std::uint64_t at;
         std::int32_t i;
-        bool operator<(const Cell& o) const { return x != o.x ? x < o.x : y != o.y ? y < o.y : z != o.z ? z < o.z : i < o.i; }
-        bool with(const Cell& o) const { return x == o.x && y == o.y && z == o.z; }
     };
-    std::vector<Cell> cells;
+    std::vector<Cell> cells, sorted;
+    std::vector<std::uint64_t> places;   // of the cells there are, in order, and where in `cells` each begins
     std::vector<std::size_t> starts;
     const auto among = [&](std::size_t from, std::size_t to) {
+        if (to - from < 2) return;
         double widest = 1e-6;
-        for (std::size_t i = from; i < to; i++) widest = std::max({widest, el[i].hi.x - el[i].lo.x, el[i].hi.y - el[i].lo.y, el[i].hi.z - el[i].lo.z});
-        cells.clear();
+        D3 lo = el[from].lo, hi = el[from].hi;
         for (std::size_t i = from; i < to; i++) {
-            const D3 c = (el[i].lo + el[i].hi) * (0.5 / widest);
-            cells.push_back({static_cast<std::int64_t>(std::floor(c.x)), static_cast<std::int64_t>(std::floor(c.y)),
-                             static_cast<std::int64_t>(std::floor(c.z)), static_cast<std::int32_t>(i)});
+            const Element& e = el[i];
+            widest = std::max({widest, e.hi.x - e.lo.x, e.hi.y - e.lo.y, e.hi.z - e.lo.z});
+            lo = {std::min(lo.x, e.lo.x), std::min(lo.y, e.lo.y), std::min(lo.z, e.lo.z)};
+            hi = {std::max(hi.x, e.hi.x), std::max(hi.y, e.hi.y), std::max(hi.z, e.hi.z)};
         }
-        std::sort(cells.begin(), cells.end());
+        // (One number a cell, with room about them all, so that the one beside is a cell too.)
+        while ((hi.x - lo.x) / widest > 2e6 || (hi.y - lo.y) / widest > 2e6 || (hi.z - lo.z) / widest > 2e6) widest *= 2;
+        const auto wide = [&](double l) { return static_cast<std::uint64_t>(l / widest) + 3; };
+        const std::uint64_t nz = wide(hi.z - lo.z), nyz = wide(hi.y - lo.y) * nz;
+        cells.resize(to - from);
+        std::uint64_t most = 0;
+        for (std::size_t i = from; i < to; i++) {
+            const D3 c = ((el[i].lo + el[i].hi) * 0.5 - lo) * (1 / widest);
+            const std::uint64_t at = (static_cast<std::uint64_t>(c.x) + 1) * nyz + (static_cast<std::uint64_t>(c.y) + 1) * nz + static_cast<std::uint64_t>(c.z) + 1;
+            cells[i - from] = {at, static_cast<std::int32_t>(i)};
+            most = std::max(most, at);
+        }
+        for (int by = 0; by < 64 && most >> by; by += 11) {   // eleven bits at a time, each keeping the order of the last
+            std::size_t many[2049] = {};
+            for (const Cell& c : cells) many[(c.at >> by & 2047) + 1]++;
+            for (int i = 0; i < 2048; i++) many[i + 1] += many[i];
+            sorted.resize(cells.size());
+            for (const Cell& c : cells) sorted[many[c.at >> by & 2047]++] = c;
+            cells.swap(sorted);
+        }
         starts.clear();
-        for (std::size_t i = 0; i < cells.size(); i++) if (!i || !cells[i].with(cells[i - 1])) starts.push_back(i);
+        places.clear();
+        for (std::size_t i = 0; i < cells.size(); i++) if (!i || cells[i].at != cells[i - 1].at) starts.push_back(i), places.push_back(cells[i].at);
         starts.push_back(cells.size());
-        gatherAll(starts.size() - 1, 32, couples, [&](std::size_t first, std::size_t last, std::vector<Contact>& out) { for (std::size_t s = first; s < last; s++) {
-            const Cell& c = cells[starts[s]];
-            for (std::size_t i = starts[s]; i < starts[s + 1]; i++) for (std::size_t j = i + 1; j < starts[s + 1]; j++) meet(cells[i].i, cells[j].i, out);
-            for (int d = 14; d < 27; d++) {  // the half of the cells about it that comes after
-                const Cell to{c.x + d / 9 - 1, c.y + d / 3 % 3 - 1, c.z + d % 3 - 1, -1};
-                const auto at = std::lower_bound(starts.begin(), starts.end() - 1, to, [&](std::size_t a, const Cell& b) { return cells[a] < b; });
-                if (at == starts.end() - 1 || !cells[*at].with(to)) continue;
-                for (std::size_t i = starts[s]; i < starts[s + 1]; i++) for (std::size_t j = *at; j < *(at + 1); j++) meet(cells[i].i, cells[j].i, out);
+        gatherAll(places.size(), 32, couples, [&](std::size_t first, std::size_t last, std::vector<Couple>& out) {
+            for (std::size_t s = first; s < last; s++) {
+                for (std::size_t i = starts[s]; i < starts[s + 1]; i++) for (std::size_t j = i + 1; j < starts[s + 1]; j++) meet(cells[i].i, cells[j].i, out);
+                // The half of the cells about it that comes after: by threes beside each other.
+                const std::uint64_t at = places[s];
+                const std::pair<std::uint64_t, std::uint64_t> rows[5] = {{at + 1, at + 1}, {at + nz - 1, at + nz + 1}, {at + nyz - nz - 1, at + nyz - nz + 1},
+                                                                         {at + nyz - 1, at + nyz + 1}, {at + nyz + nz - 1, at + nyz + nz + 1}};
+                for (const auto& [a, b] : rows)
+                    for (std::size_t q = static_cast<std::size_t>(std::lower_bound(places.begin(), places.end(), a) - places.begin()); q < places.size() && places[q] <= b; q++)
+                        for (std::size_t i = starts[s]; i < starts[s + 1]; i++) for (std::size_t j = starts[q]; j < starts[q + 1]; j++) meet(cells[i].i, cells[j].i, out);
             }
-        } });
+        });
     };
     among(0, edges);
     among(edges, el.size());
@@ -402,7 +415,15 @@ void ThinSolve::pairs() {
 void ThinSolve::nearSelf() {
     if (!pairsHold()) pairs();
     gatherAll(couples.size(), 1024, contacts, [&](std::size_t from, std::size_t to, std::vector<Contact>& out) { for (std::size_t q = from; q < to; q++) {
-        Contact& c = couples[q];
+        const Couple& u = couples[q];
+        Contact c;
+        c.kind = u.kind;
+        c.own = u.own;
+        c.points = 4;
+        c.apart = u.apart;
+        c.friction = u.friction;
+        c.key = u.key;
+        std::copy(std::begin(u.p), std::end(u.p), c.p);
         const Point* p[4];
         for (int i = 0; i < 4; i++) p[i] = &pt[static_cast<std::size_t>(c.p[i])];
         // (How fast the one goes to the other: what flies along together comes no nearer.)

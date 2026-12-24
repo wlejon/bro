@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <tuple>
 #include <vector>
 
 namespace bro::dynamics {
@@ -140,6 +141,24 @@ struct Contact {
     std::uint64_t key = 0;
 };
 
+// What may come to touch: a Contact with only what it is, for there are many times more of them.
+struct Couple {
+    std::int32_t p[4];
+    std::uint64_t key;
+    double apart;
+    float friction;
+    Contact::Kind kind;
+    bool own;
+};
+
+// An edge, a point or a triangle, and the box it may be anywhere in until pairs are looked for again.
+struct Element {
+    std::int32_t a, b, c, thing, edge;
+    std::uint32_t id;
+    float reach;
+    D3 lo, hi;
+};
+
 }  // namespace thin_detail
 
 struct ThinSolve {
@@ -160,11 +179,21 @@ struct ThinSolve {
     std::size_t thingOf(std::int32_t i) const { return static_cast<std::size_t>(std::upper_bound(base.begin(), base.end(), i) - base.begin()) - 1; }
     std::vector<Contact> contacts;
     std::vector<std::int32_t> ofPoint, first;  // the contacts of each point: ofPoint[first[i] .. first[i + 1]]
-    std::vector<Contact> couples;     // what may touch before a point has gone further than its `roam` from where it was `listed`
+    std::vector<thin_detail::Couple> couples;  // what may touch before a point has gone further than its `roam` from where it was `listed`
+    std::vector<thin_detail::Element> elements;  // edges, then points, then triangles: from `points` and `faces` on
+    std::size_t points = 0, faces = 0;
     std::vector<D3> listed;
     std::vector<double> roam;
     struct Lists {                    // a sheet's edges and bends by point, and the points they tie it to
         std::vector<std::int32_t> edge, edgeAt, bend, bendAt, tied, tiedAt;
+        // What of them stays as it is through a step, by point (rows()): its edges, and what its bends come to
+        // together: each other point's pull on it is `by` times how far off it is.
+        struct Tie { std::int32_t to; double rest, firm; };
+        struct Pull { std::int32_t to; double by; };
+        std::vector<Tie> tie;
+        std::vector<Pull> pull;
+        std::vector<std::int32_t> pullAt, shaped, shapedAt;  // (and the bends that keep a shape, which are not so simple)
+        std::vector<double> stiff;                           // against bending
     };
     std::vector<std::uint8_t> awake;  // points of sheets that something about has moved since they were last seen to
     std::vector<Lists> lists;
@@ -191,8 +220,9 @@ struct ThinSolve {
     void nearBodies();
     // job(from, to, out) over [0, n) in lots, at once on the world's threads; what each lot found
     // follows on `into` in the lots' order, so it is the same however many threads there are.
-    template <class Job>
-    void gatherAll(std::size_t n, std::size_t lot, std::vector<Contact>& into, const Job& job) {
+    template <class What, class Job>
+    void gatherAll(std::size_t n, std::size_t lot, std::vector<What>& into, const Job& job) {
+        auto& found = std::get<std::vector<std::vector<What>>>(lotsOf);
         const std::size_t lots = (n + lot - 1) / lot;
         if (found.size() < lots) found.resize(lots);
         team.run(lots, [&](std::size_t i) {
@@ -201,9 +231,10 @@ struct ThinSolve {
         });
         for (std::size_t i = 0; i < lots; i++) into.insert(into.end(), found[i].begin(), found[i].end());
     }
-    std::vector<std::vector<Contact>> found;
+    std::tuple<std::vector<std::vector<Contact>>, std::vector<std::vector<thin_detail::Couple>>> lotsOf;
     Team team;
     void colours();
+    void rows();
     struct Groups {                   // of a sheet: group g's points from at[g] to at[g + 1], and those worked out one by one
         std::vector<std::int32_t> points, at, alone;
     };
@@ -215,6 +246,7 @@ struct ThinSolve {
     void strained();
     std::vector<Contact> heldIn;      // what held points met as the step began
     bool sheetPoint(Thin& k, std::size_t thing, std::size_t i);  // whether it moved
+    void parts();
     void nearSelf();
     void pairs();
     bool pairsHold() const;

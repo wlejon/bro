@@ -308,8 +308,9 @@ void ThinSolve::around(std::int32_t i, bool cord, const Thin& k, std::int32_t o,
     }
     const Lists& l = lists[thing];
     const auto mine = static_cast<std::size_t>(i - o);
-    for (std::int32_t q = l.bendAt[mine]; q < l.bendAt[mine + 1]; q++) {
-        const std::int32_t b = l.bend[static_cast<std::size_t>(q)];
+    const std::vector<std::int32_t>&bend = cord ? l.bend : l.shaped, &bendAt = cord ? l.bendAt : l.shapedAt;
+    for (std::int32_t q = bendAt[mine]; q < bendAt[mine + 1]; q++) {
+        const std::int32_t b = bend[static_cast<std::size_t>(q)];
         bendOf(k, k.bends[static_cast<std::size_t>(b / 4)], o, b % 4, cord, f, s);
     }
 }
@@ -503,13 +504,17 @@ bool ThinSolve::sheetPoint(Thin& k, std::size_t thing, std::size_t i) {
     S3 s = m;
     around(o + static_cast<std::int32_t>(i), false, k, o, thing, f, s);
     for (std::int32_t q = l.edgeAt[i]; q < l.edgeAt[i + 1]; q++) {
-        const std::int32_t at = l.edge[static_cast<std::size_t>(q)];
-        const Thin::Edge& e = k.edges[static_cast<std::size_t>(at / 4)];
-        const D3 d = pt[static_cast<std::size_t>(o + (at % 4 ? e.a : e.b))].x - p.x;
-        const double lg = std::max(1e-12, length(d)), stiff = firmOf(k, o, e), pull = pullOf(k, o, e, lg);
+        const Lists::Tie& e = l.tie[static_cast<std::size_t>(q)];
+        const D3 d = pt[static_cast<std::size_t>(e.to)].x - p.x;
+        const double lg = std::max(1e-12, length(d)), pull = e.firm * (lg - e.rest);
         f += d * (pull / lg);
-        s += S3::about(d * (1 / lg), stiff, std::max(0.0, pull) / lg);
+        s += S3::about(d * (1 / lg), e.firm, std::max(0.0, pull) / lg);
     }
+    for (std::int32_t q = l.pullAt[i]; q < l.pullAt[i + 1]; q++) {
+        const Lists::Pull& b = l.pull[static_cast<std::size_t>(q)];
+        f += (pt[static_cast<std::size_t>(b.to)].x - p.x) * b.by;
+    }
+    s += S3{l.stiff[i], 0, 0, l.stiff[i], 0, l.stiff[i]};
     const D3 by = F3(s).solve(f);
     if (p.held) {
         const D3 g = m * by;
@@ -694,6 +699,7 @@ void ThinSolve::solve() {
     for (auto& k : t.things) if (k) for (Thin::Edge& e : k->edges) e.pull = 0;
     const int n = std::max(1, static_cast<int>(std::ceil(T * t.rate - 1e-3)));
     h = T / n;
+    rows();
     // What pulls each of them down (or wherever), taken once.
     std::vector<D3> g(pt.size(), D3{w.baseGravity[0], w.baseGravity[1], w.baseGravity[2]});
     if (w.customForcesActive) {

@@ -4,9 +4,52 @@
 
 #include "thin_solve.h"
 
+#include <algorithm>
 #include <bit>
 
 namespace bro::dynamics {
+
+// What of a sheet's edges and bends is the same all through a step.
+void ThinSolve::rows() {
+    for (std::size_t q = 0; q < t.things.size(); q++) {
+        const Thin* k = t.things[q].get();
+        if (!k || !k->sheet()) continue;
+        Lists& l = lists[q];
+        const std::int32_t o = base[q];
+        for (std::int32_t at : l.edge) {
+            const Thin::Edge& e = k->edges[static_cast<std::size_t>(at / 4)];
+            l.tie.push_back({o + (at % 4 ? e.a : e.b), e.rest, firmOf(*k, o, e)});
+        }
+        std::vector<double> by(k->count(), 0.0);
+        std::vector<std::int32_t> to;
+        l.pullAt.push_back(0);
+        l.shapedAt.push_back(0);
+        for (std::size_t i = 0; i < k->count(); i++) {
+            double stiff = 0;
+            to.clear();
+            for (std::int32_t e = l.bendAt[i]; e < l.bendAt[i + 1]; e++) {
+                const std::int32_t at = l.bend[static_cast<std::size_t>(e)];
+                const Thin::Bend& b = k->bends[static_cast<std::size_t>(at / 4)];
+                if (b.rest > 0) { l.shaped.push_back(at); continue; }
+                const double mine = b.c[at % 4] / b.compliance;
+                stiff += b.c[at % 4] * mine;
+                for (int m = 0; m < 4; m++) {
+                    if (b.p[m] < 0 || m == at % 4) continue;
+                    double& all = by[static_cast<std::size_t>(b.p[m])];
+                    if (std::find(to.begin(), to.end(), b.p[m]) == to.end()) to.push_back(b.p[m]);
+                    all -= b.c[m] * mine;   // (its four shares come to nothing together: only how they lie to each other counts)
+                }
+            }
+            for (std::int32_t p : to) {
+                l.pull.push_back({o + p, by[static_cast<std::size_t>(p)]});
+                by[static_cast<std::size_t>(p)] = 0;
+            }
+            l.pullAt.push_back(static_cast<std::int32_t>(l.pull.size()));
+            l.shapedAt.push_back(static_cast<std::int32_t>(l.shaped.size()));
+            l.stiff.push_back(stiff);
+        }
+    }
+}
 
 void ThinSolve::colours() {
     groups.resize(t.things.size());
