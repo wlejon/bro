@@ -209,7 +209,7 @@ Value sgCaptureToBuffer(Value self, std::span<const Value> a) {
         }
     } else if (auto kb = brokernel::api::bufferOf(bufP.get())) {
         std::vector<uint8_t> pixels = g->readTonemapPixelsRGBA(w, h);
-        if (pixels.empty() || w <= 0 || h <= 0) return ev::null();
+        if (pixels.empty() || w <= 0 || h <= 0) return ev::throwError("captureToBuffer: the picture could not be read from the GPU (see the log)");
         if (kb->bytes() < pixels.size()) {
             return ev::throwRangeError("captureToBuffer: KernelBuffer is smaller than rendered frame");
         }
@@ -277,7 +277,7 @@ Value sgCaptureTensor(Value self, std::span<const Value> a) {
     }
 
     g = unwrapSceneGraph(selfP.get());
-    if (!g || g->parked()) return ev::null();
+    if (!g || g->parked()) return ev::throwError("captureTensor: the scene is detached; attachTo a canvas of the document first");
     if (hasSize && reqW > 0.0 && reqH > 0.0) {
         g->setCanvasSize(static_cast<float>(reqW), static_cast<float>(reqH));
     }
@@ -371,7 +371,7 @@ Value sgCaptureTensor(Value self, std::span<const Value> a) {
         }
 
         std::vector<uint8_t> pixels = g->readTonemapPixelsRGBA(w, h);
-        if (pixels.empty() || w <= 0 || h <= 0) return ev::null();
+        if (pixels.empty() || w <= 0 || h <= 0) return ev::throwError("captureTensor: the picture could not be read from the GPU (see the log)");
         const int rows = w * h;
         brotensor::Tensor t;
         if (asFloat) {

@@ -629,6 +629,11 @@ public:
     bool loadEnvironment(const std::string& hdrPath) {
         return renderer_.loadEnvironment(hdrPath);
     }
+    /// SceneRenderer::setEnvironmentPixels: the panorama from memory.
+    bool setEnvironmentPixels(const float* pixels, int width, int height, int channels, const std::string& name,
+                              std::string& err) {
+        return renderer_.setEnvironmentPixels(pixels, width, height, channels, name, err);
+    }
     void clearEnvironment() { renderer_.clearEnvironment(); }
     bool hasEnvironment() const { return renderer_.hasEnvironment(); }
     const std::string& environmentPath() const { return renderer_.environmentPath(); }

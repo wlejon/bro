@@ -197,6 +197,8 @@ struct Engine::Impl {
     float scrollY_ = 0.0f;
     float documentHeight_ = 0.0f;
     float wheelResidualY_ = 0.0f;
+    /// A wheel or a dragged thumb moved `el` (null: the viewport).
+    void noteUserScroll(dom::Element* el);
     TopLayerCloseRequestFn topLayerCloseRequest_;
     Scrollbar viewportScrollbar_;
     Scrollbar elementScrollbar_;

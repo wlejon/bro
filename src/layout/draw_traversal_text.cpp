@@ -44,11 +44,13 @@ static std::string_view styleFontFeatures(const htmlayout::css::ComputedStyle& s
     auto numIt = style.find("font-variant-numeric");
     auto ffsIt = style.find("font-feature-settings");
     auto kernIt = style.find("font-kerning");
-    if (numIt == style.end() && ffsIt == style.end() && kernIt == style.end()) return {};
+    auto tabIt = style.find("tab-size");
+    if (numIt == style.end() && ffsIt == style.end() && kernIt == style.end() && tabIt == style.end()) return {};
     return htmlayout::css::internFontFeatures(
         numIt != style.end() ? std::string_view(numIt->second) : std::string_view{},
         ffsIt != style.end() ? std::string_view(ffsIt->second) : std::string_view{},
-        kernIt != style.end() ? std::string_view(kernIt->second) : std::string_view{});
+        kernIt != style.end() ? std::string_view(kernIt->second) : std::string_view{},
+        tabIt != style.end() ? std::string_view(tabIt->second) : std::string_view{});
 }
 
 // Parse text-shadow: a list of `offsetX offsetY [blur] [color]`, each colour

@@ -206,6 +206,16 @@ void populateInputAndFormEvents(ObjectBuilder& b, dom::Event& e) {
         b.set("submitter", v);
     }
 
+    if (auto* tog = dynamic_cast<dom::ToggleEvent*>(&e)) {
+        b.set("oldState", ev::fromUtf8(tog->oldState()));
+        b.set("newState", ev::fromUtf8(tog->newState()));
+    }
+    if (auto* cmd = dynamic_cast<dom::CommandEvent*>(&e)) {
+        b.set("command", ev::fromUtf8(cmd->command()));
+        Value from = cmd->source() ? hostElementValue(cmd->source()) : ev::null();
+        b.set("source", from);
+    }
+
     // CSS animation / transition events — what the event is about. The
     // engine fills these in; they never reached the page before.
     if (auto* an = dynamic_cast<dom::AnimationEvent*>(&e)) {

@@ -4,6 +4,7 @@
 #include "bronze_host/host_class.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_image.h"
+#include "bronze_host/host_offscreen_canvas.h"
 #include "bronze_host/host_values.h"
 #include "canvas/canvas_scene.h"
 #include "dom/element.h"
@@ -330,6 +331,9 @@ static Value js_createImageBitmap(Value, std::span<const Value> a) {
         if (!img->complete || !img->ok || !img->rgba()) return reject("Image has no valid pixels");
         result = buildBitmap(img->rgba(), img->width, img->height,
                              crop, sx, sy, sw, sh, err, img->pixels);
+    } else if (canvas::CanvasScene* off = offscreenSceneOf(a[0])) {
+        const int w = offscreenCanvasOf(a[0])->width, h = offscreenCanvasOf(a[0])->height;
+        result = buildBitmap(off->snapshotPixels(w, h), w, h, crop, sx, sy, sw, sh, err);
     } else if (dom::Element* el = hostElementOf(a[0])) {
         if (el->tagName() == "canvas" || el->tagName() == "CANVAS") {
             std::vector<uint8_t> px;

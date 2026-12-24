@@ -351,6 +351,7 @@ double Engine::Impl::drmTickWorld(double scaledFrameDtMs) {
             sg.graph->tickAnimations(frameDt);
         }
         engine_.drainWheelSmoothing(frameDt);
+        engine_.tickScrolls(frameDt);
         tickInputAssist();
     }
 

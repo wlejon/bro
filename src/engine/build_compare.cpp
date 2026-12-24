@@ -486,6 +486,11 @@ int compareBuilds(const std::string& other, const std::vector<std::string>& args
     fs::create_directories(dir, ec);
     dir = fs::absolute(dir, ec);
 
+    // Both draw the same random numbers and start at the same moment, so what
+    // differs is the builds'.
+    if (!std::getenv("BRO_SEED")) setEnv("BRO_SEED", "1");
+    if (!std::getenv("BRO_DATE")) setEnv("BRO_DATE", "2026-01-15T12:00:00Z");
+
     std::vector<Run> a(static_cast<size_t>(std::max(1, rounds))), b(a.size());
     for (size_t r = 0; r < a.size(); ++r) {
         // A picture left by an earlier comparison into the same directory is not this one's.

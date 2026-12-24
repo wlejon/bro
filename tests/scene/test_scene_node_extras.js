@@ -46,7 +46,8 @@ if (!scene) {
     const viaOpts = scene.createMesh({ mesh: 'box', emissiveColor: [0, 1, 0], alphaCutoff: 0.3 });
     assert(near(viaOpts.emissiveColor[1], 1) && near(viaOpts.alphaCutoff, 0.3), 'createMesh options feed the accessors');
     assert(mesh.radius === undefined, 'radius is undefined off a Shape');
-    assert(mesh.doubleSided === undefined, 'doubleSided is undefined off an InstancedMesh');
+    assert(mesh.doubleSided === false, 'a mesh has doubleSided');
+    assert(scene.createLight({}).doubleSided === undefined, 'doubleSided is undefined off a mesh');
     mesh.billboard = 'ylock';
     assert(mesh.billboard === 'ylock', 'billboard round-trips ylock');
     mesh.billboard = 'full';

@@ -88,6 +88,7 @@ Value nodeAddBlendSpace(Value self, std::span<const Value> args, bool is2D) {
         return ev::throwTypeError("name and clips are required");
     }
     const char* fn = is2D ? "addBlendSpace2D" : "addBlendSpace1D";
+    requireSkinnedMesh(unwrapSceneNode(self), fn);
     auto* sm = skinnedMeshOf(unwrapSceneNode(self));
     if (!sm) return self;
     std::string name = ev::toUtf8(args[0]);
@@ -286,9 +287,16 @@ Value nodeSetRootMotion(Value self, std::span<const Value> args) {
     return self;
 }
 
+void requirePlayable(scene::SceneNode* n, const char* fn) {
+    if (!skinnedMeshOf(n))
+        requireNodeType(n, fn, {scene::SceneNode::Type::Sprite, scene::SceneNode::Type::Particles,
+                                scene::SceneNode::Type::Particles3D});
+}
+
 Value nodePlay(Value self, std::span<const Value> args) {
     auto* n = unwrapSceneNode(self);
     if (!n) return self;
+    requirePlayable(n, "play");
     std::string clipName = (!args.empty() && !ev::isUndefined(args[0])) ? ev::toUtf8(args[0]) : std::string{};
     if (n->type() == scene::SceneNode::Type::Sprite) {
         if (!clipName.empty()) static_cast<scene::SpriteNode*>(n)->play(clipName);
@@ -396,27 +404,28 @@ void storeCallbackProp(Value self, const char* slotKey, Value v) {
 void installSceneNodeAnimMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
     sn.rawMethod("setSkeleton", 1, [](Value self, std::span<const Value> args) -> Value {
         if (args.empty() || ev::isUndefined(args[0])) return ev::throwTypeError("skeleton is required");
-        if (auto* sm = skinnedMeshOf(unwrapSceneNode(self))) {
-            if (const auto* sk = bromesh::api::skeletonOf(args[0])) {
-                sm->ensurePlayer().setSkeleton(std::make_shared<bromesh::Skeleton>(*sk));
-            }
-        }
+        requireSkinnedMesh(unwrapSceneNode(self), "setSkeleton");
+        const auto* sk = bromesh::api::skeletonOf(args[0]);
+        if (!sk) return ev::throwTypeError("setSkeleton: skeleton is not a Skeleton (bro.mesh)");
+        if (auto* sm = skinnedMeshOf(unwrapSceneNode(self)))
+            sm->ensurePlayer().setSkeleton(std::make_shared<bromesh::Skeleton>(*sk));
         return self;
     });
     sn.rawMethod("addClip", 2, [](Value self, std::span<const Value> args) -> Value {
         if (args.size() < 2 || ev::isUndefined(args[0]) || ev::isUndefined(args[1])) {
             return ev::throwTypeError("name and anim are required");
         }
-        if (auto* sm = skinnedMeshOf(unwrapSceneNode(self))) {
-            std::string name = ev::toUtf8(args[0]);
-            if (const auto* a = bromesh::api::animationOf(args[1])) {
-                sm->ensurePlayer().addClip(name, std::make_shared<bromesh::Animation>(*a));
-            }
-        }
+        requireSkinnedMesh(unwrapSceneNode(self), "addClip");
+        const std::string name = ev::toUtf8(args[0]);
+        const auto* a = bromesh::api::animationOf(args[1]);
+        if (!a) return ev::throwTypeError("addClip: anim is not an Animation (bro.mesh)");
+        if (auto* sm = skinnedMeshOf(unwrapSceneNode(self)))
+            sm->ensurePlayer().addClip(name, std::make_shared<bromesh::Animation>(*a));
         return self;
     });
     sn.rawMethod("getBoneWorldMatrix", 1, [](Value self, std::span<const Value> args) -> Value {
         if (args.empty() || ev::isUndefined(args[0])) return ev::throwTypeError("bone is required");
+        requireSkinnedMesh(unwrapSceneNode(self), "getBoneWorldMatrix");
         auto* sm = skinnedMeshOf(unwrapSceneNode(self));
         if (!sm || !sm->player()) return ev::null();
         float mat[16];
@@ -435,6 +444,7 @@ void installSceneNodeAnimMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
             return ev::throwTypeError("bro.scene.SceneNode.prototype.setBlendPos: name is required");
         if (args.size() < 2 || ev::isUndefined(args[1]))
             return ev::throwTypeError("bro.scene.SceneNode.prototype.setBlendPos: x is required");
+        requireSkinnedMesh(unwrapSceneNode(self), "setBlendPos");
         std::string name = ev::toUtf8(args[0]);
         double px = 0.0, py = 0.0;
         if (hostIsArray(args[1])) {
@@ -457,6 +467,7 @@ void installSceneNodeAnimMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
     sn.rawMethod("stopLayer", 2, [](Value self, std::span<const Value> args) -> Value {
         if (args.empty() || ev::isUndefined(args[0]))
             return ev::throwTypeError("bro.scene.SceneNode.prototype.stopLayer: layer is required");
+        requireSkinnedMesh(unwrapSceneNode(self), "stopLayer");
         int32_t layer = satCast<int32_t>(ev::toDouble(args[0]));
         float ft = 0.0f;
         if (args.size() >= 2) {
@@ -477,6 +488,7 @@ void installSceneNodeAnimMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
             return ev::throwTypeError("bro.scene.SceneNode.prototype.setLayerWeight: layer is required");
         if (args.size() < 2 || ev::isUndefined(args[1]))
             return ev::throwTypeError("bro.scene.SceneNode.prototype.setLayerWeight: weight is required");
+        requireSkinnedMesh(unwrapSceneNode(self), "setLayerWeight");
         int32_t layer = satCast<int32_t>(ev::toDouble(args[0]));
         float w = static_cast<float>(ev::toDouble(args[1]));
         if (auto* sm = skinnedMeshOf(unwrapSceneNode(self)); sm && sm->player()) {

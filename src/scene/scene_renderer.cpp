@@ -843,30 +843,37 @@ bool SceneRenderer::loadEnvironment(const std::string& hdrPath) {
         LOG_ERROR("loadEnvironment: decoding '%s' failed: %s", hdrPath.c_str(), err.c_str());
         return false;
     }
+    if (setEnvironmentPixels(hdr.pixels.data(), hdr.width, hdr.height, hdr.channels, hdrPath, err)) return true;
+    LOG_ERROR("loadEnvironment: '%s' %s", hdrPath.c_str(), err.c_str());
+    return false;
+}
+
+bool SceneRenderer::setEnvironmentPixels(const float* pixels, int width, int height, int channels,
+                                         const std::string& name, std::string& err) {
     // The bake runs on the next frame; a panorama the device cannot hold as
     // one image is refused now, so the answer here is the bake's.
     if (defaultVulkanContext_) {
         const uint32_t maxDim = defaultVulkanContext_->deviceProperties().limits.maxImageDimension2D;
-        if (static_cast<uint32_t>(hdr.width) > maxDim || static_cast<uint32_t>(hdr.height) > maxDim) {
-            LOG_ERROR("loadEnvironment: '%s' is %dx%d, past the device's %u texel limit", hdrPath.c_str(),
-                      hdr.width, hdr.height, maxDim);
+        if (static_cast<uint32_t>(width) > maxDim || static_cast<uint32_t>(height) > maxDim) {
+            err = "is " + std::to_string(width) + "x" + std::to_string(height) + ", past the device's " +
+                  std::to_string(maxDim) + " texel limit";
             return false;
         }
     }
-    const size_t texels = static_cast<size_t>(hdr.width) * static_cast<size_t>(hdr.height);
-    const int ch = hdr.channels;
+    const size_t texels = static_cast<size_t>(width) * static_cast<size_t>(height);
+    const int ch = channels;
     std::vector<uint16_t> half(texels * 4);
     for (size_t i = 0; i < texels; ++i) {
-        const float* p = &hdr.pixels[i * ch];
+        const float* p = pixels + i * static_cast<size_t>(ch);
         half[i * 4 + 0] = toHalf(p[0]);
         half[i * 4 + 1] = toHalf(ch > 1 ? p[1] : p[0]);
         half[i * 4 + 2] = toHalf(ch > 2 ? p[2] : p[0]);
         half[i * 4 + 3] = 0x3C00u;   // 1.0
     }
     envPixels_ = std::move(half);
-    envWidth_ = hdr.width;
-    envHeight_ = hdr.height;
-    envPath_ = hdrPath;
+    envWidth_ = width;
+    envHeight_ = height;
+    envPath_ = name;
     envGeneration_ = nextResourceGeneration();
     return true;
 }

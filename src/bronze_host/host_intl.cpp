@@ -1,4 +1,5 @@
 // ECMA-402 (Intl) runtime support for Bronze host.
+#include "embed/embed_repeatable.h"
 #include "bronze_host/host_intl.h"
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_values.h"
@@ -504,7 +505,8 @@ util::DateFields dateFieldsOf(Value dateIn) {
         f.second = callGetter("getSeconds");
         return f;
     }
-    const std::time_t t = ev::isNumber(dateIn) ? static_cast<std::time_t>(std::floor(ev::toDouble(dateIn) / 1000.0)) : std::time(nullptr);
+    const double ms = ev::isNumber(dateIn) ? ev::toDouble(dateIn) : bronze::embed::wallClockMs();
+    const auto t = static_cast<std::time_t>(std::floor(ms / 1000.0));
     std::tm tm{};
 #ifdef _WIN32
     localtime_s(&tm, &t);

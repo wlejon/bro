@@ -81,6 +81,7 @@ void Engine::Impl::initAppRealm() {
     }
     document_ = std::make_unique<dom::Document>();
     document_->setScrollAbsorber(&layerScrollAbsorber_);
+    document_->enableScrollMotion();
     document_->setBasePath(manifest_.basePath);
     document_->setPageFile(appHtmlOverride_.empty() ? manifest_.htmlPath : std::string());
     document_->setImportMap(manifest_.importMap);

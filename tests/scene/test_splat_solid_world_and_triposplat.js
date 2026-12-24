@@ -26,7 +26,7 @@ const scene = canvas.getContext('scene');
 if (!scene) {
     missingGpuContext('scene');
 } else {
-    scene.setToneMap('linear', 1.0);
+    scene.setToneMap({ mode: 'linear', gamma: 1 });
     scene.setAmbient(0.25, 0.25, 0.28);
     scene.createLight({
         type: 'directional',

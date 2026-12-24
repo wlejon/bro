@@ -12,6 +12,7 @@
 #include "bronze_host/host_image.h"
 #include "bronze_host/host_node.h"
 #include "bronze_host/host_element.h"
+#include "bronze_host/host_popover.h"
 #include "bronze_host/host_context.h"
 #include "bronze_host/host_dom_lists.h"
 #include "bronze_host/host_document.h"
@@ -616,6 +617,7 @@ void decorateElementProto(ObjectBuilder& b) {
     // ---- the tree ---------------------------------------------------------
     installNodeTree(b);
     decorateElementMutate(b);
+    decorateElementPopover(b);
     decorateElementNamespacedAttributes(b);
 
     b.accessor("children",

@@ -161,7 +161,7 @@ void installEventsModule() {
     bronze::embed::runEntry(bro_events_main);
     for (const char* name : {"UIEvent", "MouseEvent", "KeyboardEvent", "InputEvent", "FocusEvent",
                              "WheelEvent", "PointerEvent", "DragEvent", "CompositionEvent",
-                             "AnimationEvent", "TransitionEvent", "ClipboardEvent", "SubmitEvent",
+                             "AnimationEvent", "TransitionEvent", "ClipboardEvent", "SubmitEvent", "ToggleEvent", "CommandEvent",
                              "ErrorEvent", "HashChangeEvent", "PopStateEvent", "FormDataEvent",
                              "ProgressEvent", "PromiseRejectionEvent", "StorageEvent",
                              "MediaQueryListEvent"}) {

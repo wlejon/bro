@@ -146,6 +146,9 @@ dom::Element* Engine::hoveredElement() const { return impl_->input_.hoveredEleme
 int Engine::viewportWidth() const { return impl_->viewportWidth_; }
 int Engine::viewportHeight() const { return impl_->viewportHeight_; }
 float Engine::viewportScrollY() const { return impl_->scrollY_; }
+float Engine::viewportMaxScrollY() const {
+    return std::max(0.0f, impl_->documentHeight_ - static_cast<float>(contentHeight()));
+}
 int Engine::contentWidth() const { auto i = contentInsets(); return impl_->viewportWidth_ - i.left - i.right; }
 int Engine::contentHeight() const { auto i = contentInsets(); return impl_->viewportHeight_ - i.top - i.bottom; }
 

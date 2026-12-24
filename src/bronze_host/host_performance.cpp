@@ -15,6 +15,7 @@
 // startTime, duration} plus `detail` on a mark, which is what every profiler
 // helper and the odd library assertion reads.
 
+#include "embed/embed_repeatable.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
@@ -103,9 +104,7 @@ double perfNowFast() noexcept { return hostClockMs(); }
 
 Value makePerformanceValue() {
     auto timing = std::make_shared<Timing>();
-    timing->timeOrigin = static_cast<double>(
-        std::chrono::duration_cast<std::chrono::microseconds>(
-            std::chrono::system_clock::now().time_since_epoch()).count()) / 1000.0;
+    timing->timeOrigin = bronze::embed::wallClockMs() - hostClockMs();
 
     ObjectBuilder b(ev::bindNamespace(ev::createObject(), "performance")
                         .fn<&perfNowFast>("now")

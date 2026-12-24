@@ -36,7 +36,7 @@ Value sgSetToneMap(Value self, std::span<const Value> a) {
     const ev::Persistent selfP(self);
     scene::SceneRenderer::ToneMap mode = scene::SceneRenderer::ToneMap::ACES;
     float gamma = 2.2f, white = 0.0f, night = 0.0f;
-    if (!a.empty() && ev::isObject(a[0])) {
+    if (givenOptions(a, "setToneMap", "{ mode, gamma, whiteBalance, nightVision }")) {
         const ev::Persistent opts(a[0]);
         readOptClamped(opts.get(), "whiteBalance", white, 0.0f, 25000.0f);
         readOptClamped(opts.get(), "nightVision", night, 0.0f, 1.0f);
@@ -46,7 +46,8 @@ Value sgSetToneMap(Value self, std::span<const Value> a) {
             if (m == "linear") mode = scene::SceneRenderer::ToneMap::Linear;
             else if (m == "reinhard") mode = scene::SceneRenderer::ToneMap::Reinhard;
             else if (m == "agx") mode = scene::SceneRenderer::ToneMap::AgX;
-            else mode = scene::SceneRenderer::ToneMap::ACES;
+            else if (m != "aces")
+                return ev::throwTypeError("setToneMap: no mode '" + m + "' (it takes aces, agx, reinhard, linear)");
         }
         Value wpV = ev::getProperty(opts.get(), "whitePoint");
         if (ev::isUndefined(wpV)) wpV = ev::getProperty(opts.get(), "gamma");
@@ -59,12 +60,13 @@ Value sgSetToneMap(Value self, std::span<const Value> a) {
 Value sgSetExposure(Value self, std::span<const Value> a) {
     const ev::Persistent selfP(self);
     scene::ExposureSettings e;
-    if (!a.empty() && ev::isObject(a[0])) {
+    if (givenOptions(a, "setExposure", "{ mode, ev, compensation, minEv, maxEv, ... }")) {
         const ev::Persistent opts(a[0]);
         Value modeV = ev::getProperty(opts.get(), "mode");
         if (!ev::isUndefined(modeV) && !ev::isNull(modeV)) {
-            e.mode = ev::toUtf8(modeV) == "auto" ? scene::ExposureSettings::Mode::Auto
-                                                 : scene::ExposureSettings::Mode::Fixed;
+            const std::string m = ev::toUtf8(modeV);
+            if (m == "auto") e.mode = scene::ExposureSettings::Mode::Auto;
+            else if (m != "fixed") return ev::throwTypeError("setExposure: no mode '" + m + "' (it takes fixed, auto)");
         }
         readOptClamped(opts.get(), "ev", e.ev100, -30.0f, 40.0f);
         readOptClamped(opts.get(), "compensation", e.compensation, -20.0f, 20.0f);
@@ -76,8 +78,10 @@ Value sgSetExposure(Value self, std::span<const Value> a) {
         readOptClamped(opts.get(), "highPercent", e.highPercent, 0.0f, 1.0f);
         Value meterV = ev::getProperty(opts.get(), "meter");
         if (!ev::isUndefined(meterV) && !ev::isNull(meterV)) {
-            e.meter = ev::toUtf8(meterV) == "incident" ? scene::ExposureSettings::Meter::Incident
-                                                       : scene::ExposureSettings::Meter::Reflected;
+            const std::string m = ev::toUtf8(meterV);
+            if (m == "incident") e.meter = scene::ExposureSettings::Meter::Incident;
+            else if (m != "reflected")
+                return ev::throwTypeError("setExposure: no meter '" + m + "' (it takes reflected, incident)");
         }
     }
     if (e.maxEv < e.minEv) std::swap(e.minEv, e.maxEv);
@@ -113,8 +117,12 @@ Value sgSetAmbient(Value self, std::span<const Value> a) {
                 const float by = static_cast<float>(ev::toDouble(intensityV));
                 if (!colored) r = gr = b = 1.0f;
                 r *= by, gr *= by, b *= by;
+            } else if (!colored) {
+                return ev::throwTypeError("setAmbient: expected [r, g, b], (r, g, b) or { color: [r, g, b], intensity }");
             }
         }
+    } else if (!a.empty() && !ev::isUndefined(a[0]) && !ev::isNull(a[0])) {
+        return ev::throwTypeError("setAmbient: expected [r, g, b], (r, g, b) or { color: [r, g, b], intensity }");
     }
     if (auto* g = unwrapSceneGraph(selfP.get())) g->setAmbient(r, gr, b);
     return ev::undefined();
@@ -129,16 +137,14 @@ Value sgSetWind(Value self, std::span<const Value> a) {
     scene::WindFieldParams wf = g->windFieldParams();
 
     if (!a.empty() && isNumericList(a[0])) {
-        std::vector<double> dir;
-        if (readSceneDoubles(a[0], dir) && dir.size() >= 3) {
-            dx = static_cast<float>(dir[0]); dy = static_cast<float>(dir[1]); dz = static_cast<float>(dir[2]);
-        }
+        const bromath::Vec3 dir = requireVec3(a[0], "setWind", "direction");
+        dx = dir.x; dy = dir.y; dz = dir.z;
         if (a.size() >= 2 && !ev::isUndefined(a[1])) strength = static_cast<float>(ev::toDouble(a[1]));
-    } else if (!a.empty() && ev::isObject(a[0])) {
+    } else if (givenOptions(a, "setWind", "{ direction, strength, speed, gust, ... } or (direction, strength)")) {
         const ev::Persistent opts(a[0]);
-        std::vector<double> dir;
-        if (readSceneDoubles(ev::getProperty(opts.get(), "direction"), dir) && dir.size() >= 3) {
-            dx = static_cast<float>(dir[0]); dy = static_cast<float>(dir[1]); dz = static_cast<float>(dir[2]);
+        if (Value dirV = ev::getProperty(opts.get(), "direction"); !ev::isUndefined(dirV)) {
+            const bromath::Vec3 dir = requireVec3(dirV, "setWind", "direction");
+            dx = dir.x; dy = dir.y; dz = dir.z;
         }
         readOptFloat(opts.get(), "strength", strength);
         readOptFloat(opts.get(), "frequency", frequency);
@@ -194,7 +200,8 @@ Value sgWindAt(Value self, std::span<const Value> a) {
         return ev::throwTypeError("bro.scene.SceneGraph.prototype.windAt: x and z are required");
     }
     auto* g = unwrapSceneGraph(selfP.get());
-    if (!g || !std::isfinite(x) || !std::isfinite(z)) return ev::null();
+    if (!std::isfinite(x) || !std::isfinite(z)) return ev::throwTypeError("windAt: x and z are finite numbers");
+    if (!g) return ev::null();
     const scene::WindSample w = scene::windAt(g->windField(), static_cast<float>(x), static_cast<float>(z));
     ev::ObjectBuilder res;
     res.set("velocity", makeSceneNumArray({w.velocity[0], w.velocity[1], w.velocity[2]}));
@@ -235,13 +242,15 @@ Value sgSetFog(Value self, std::span<const Value> a) {
     double height = 0.0;
     std::string mode;
 
-    if (!a.empty() && ev::isObject(a[0])) {
+    if (givenOptions(a, "setFog", "{ color, density, start, end, height, heightFalloff, mode }")) {
         const ev::Persistent opts(a[0]);
         Value v = ev::getProperty(opts.get(), "mode");
         if (!ev::isUndefined(v)) mode = ev::toUtf8(v);
 
         float ca = 1.0f;
-        parseColorValue(ev::getProperty(opts.get(), "color"), r, gr, b, ca);
+        if (Value colV = ev::getProperty(opts.get(), "color");
+            !parseColorValue(colV, r, gr, b, ca) && !ev::isUndefined(colV) && !ev::isNull(colV))
+            return ev::throwTypeError("setFog: color is a CSS colour or [r, g, b]");
         readOptFloat(opts.get(), "density", density);
         if (!readOptFloat(opts.get(), "startDistance", start)) readOptFloat(opts.get(), "start", start);
         readOptFloat(opts.get(), "end", end);
@@ -275,6 +284,8 @@ Value sgSetAtmosphere(Value self, std::span<const Value> a) {
         if (auto* g = unwrapSceneGraph(selfP.get())) g->setAtmosphere(atmo);
         return ev::undefined();
     }
+    if (!a.empty() && !ev::isObject(a[0]) && !ev::isUndefined(a[0]) && !ev::isBool(a[0]))
+        return ev::throwTypeError("setAtmosphere: expected an options object, or null to turn it off");
     if (!a.empty() && ev::isObject(a[0])) {
         const ev::Persistent opts(a[0]);
         auto readOpt = [&](const char* k, float& field, float lo, float hi) {

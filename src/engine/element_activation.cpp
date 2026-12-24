@@ -94,9 +94,11 @@ dom::Element* detailsOfSummary(dom::Element* el) {
 }
 
 void toggleDetails(dom::Element* details) {
-    if (details->hasAttribute("open")) details->removeAttribute("open");
-    else                               details->setAttribute("open", "");
-    dom::Event toggleEvt("toggle", false, false);
+    const bool wasOpen = details->hasAttribute("open");
+    if (wasOpen) details->removeAttribute("open");
+    else         details->setAttribute("open", "");
+    dom::ToggleEvent toggleEvt("toggle", false);
+    toggleEvt.setStates(wasOpen ? "open" : "closed", wasOpen ? "closed" : "open");
     toggleEvt.setIsTrusted(true);
     dom::dispatchDomEvent(details, toggleEvt);
 }
@@ -184,6 +186,10 @@ void labelActivation(dom::Element* label, const dom::MouseEvent& click) {
 // The activation behaviour of `el`, its click dispatched and not cancelled.
 void runActivationBehavior(dom::Element* el, const dom::MouseEvent& click) {
     const std::string t = inputTypeOf(el);
+    if (t == "button") {
+        if (!activationDisabled(el)) hostRuntimeBridge().runButtonCommand(el);
+        return;
+    }
     if (t == "checkbox" || t == "radio") {
         dom::InputEvent inputEvt("input");
         inputEvt.setIsTrusted(true);
@@ -198,6 +204,7 @@ void runActivationBehavior(dom::Element* el, const dom::MouseEvent& click) {
         std::string type = lowered(el->getAttribute("type"));
         if (tagIs(el, "button", "BUTTON") && type != "reset" && type != "button") type = "submit";
         if (type == "image") type = "submit";
+        if (type != "reset" && (type != "submit" || !formOwnerFor(el)) && hostRuntimeBridge().runButtonCommand(el)) return;
         if (type == "submit") {
             if (dom::Element* owner = formOwnerFor(el)) requestFormSubmit(owner, el);
         } else if (type == "reset") {

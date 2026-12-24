@@ -24,13 +24,9 @@ bool isMeshLike(const scene::SceneNode* n) {
                  n->type() == scene::SceneNode::Type::InstancedMesh);
 }
 
-const char* nodeTypeName(scene::SceneNode* n) {
-    if (!n) return nullptr;
-    switch (n->type()) {
-        case scene::SceneNode::Type::Mesh: {
-            auto* mn = static_cast<scene::MeshNode*>(n);
-            return mn->asSkinnedMesh() ? "skinnedMesh" : "mesh";
-        }
+const char* nodeTypeName(scene::SceneNode::Type type) {
+    switch (type) {
+        case scene::SceneNode::Type::Mesh: return "mesh";
         case scene::SceneNode::Type::InstancedMesh: return "instancedMesh";
         case scene::SceneNode::Type::Light: return "light";
         case scene::SceneNode::Type::Camera: return "camera";
@@ -46,6 +42,12 @@ const char* nodeTypeName(scene::SceneNode* n) {
         case scene::SceneNode::Type::VoxelWorld: return "voxelWorld";
         default: return "node";
     }
+}
+
+const char* nodeTypeName(scene::SceneNode* n) {
+    if (!n) return nullptr;
+    if (n->type() == scene::SceneNode::Type::Mesh && static_cast<scene::MeshNode*>(n)->asSkinnedMesh()) return "skinnedMesh";
+    return nodeTypeName(n->type());
 }
 
 template <auto GetMesh, auto SetMesh, auto GetInst, auto SetInst>
@@ -142,13 +144,15 @@ void writeAxis(scene::SceneNode* n, VecPropKind kind, int axis, double val) {
 Value setQuatOrEuler(scene::SceneNode* n, std::span<const Value> args) {
     if (!n || args.empty()) return ev::undefined();
     std::vector<double> v;
-    if (!readSceneDoubles(args[0], v)) return ev::undefined();
+    readSceneDoubles(args[0], v);
     if (v.size() >= 4 && std::isfinite(v[0]) && std::isfinite(v[1]) &&
         std::isfinite(v[2]) && std::isfinite(v[3])) {
         n->setRotation(bromath::Quat(static_cast<float>(v[0]), static_cast<float>(v[1]),
                                      static_cast<float>(v[2]), static_cast<float>(v[3])));
     } else if (v.size() == 3 && std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2])) {
         n->setRotationEuler(static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]));
+    } else {
+        return ev::throwTypeError("a rotation is a quaternion [x, y, z, w] or angles [x, y, z], of finite numbers");
     }
     return ev::undefined();
 }
@@ -161,13 +165,17 @@ Value makeVec3Obj(double x, double y, double z) {
     return b.get();
 }
 
+void requireFinite(std::initializer_list<double> v, const char* fn) {
+    for (double x : v)
+        if (!std::isfinite(x)) ev::throwTypeError(std::string(fn) + ": expected finite numbers, one argument for each axis");
+}
+
 Value nodeSetPosition(Value self, std::span<const Value> args) {
     if (args.size() < 3 || ev::isUndefined(args[0]) || ev::isUndefined(args[1]) || ev::isUndefined(args[2]))
         return ev::throwTypeError("x, y, z are required");
     double x = ev::toDouble(args[0]), y = ev::toDouble(args[1]), z = ev::toDouble(args[2]);
-    if (std::isfinite(x) && std::isfinite(y) && std::isfinite(z)) {
-        if (auto* n = unwrapSceneNode(self)) n->setPosition(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
-    }
+    requireFinite({x, y, z}, "setPosition");
+    if (auto* n = unwrapSceneNode(self)) n->setPosition(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
     return self;
 }
 
@@ -177,7 +185,7 @@ Value nodeSetRotation(Value self, std::span<const Value> args) {
     double x = ev::toDouble(args[0]), y = ev::toDouble(args[1]), z = ev::toDouble(args[2]);
     bool wGiven = args.size() >= 4 && !ev::isUndefined(args[3]);
     double w = wGiven ? ev::toDouble(args[3]) : 0.0;
-    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || (wGiven && !std::isfinite(w))) return self;
+    requireFinite({x, y, z, w}, "setRotation");
     if (auto* n = unwrapSceneNode(self)) {
         if (wGiven) n->setRotation(bromath::Quat(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z), static_cast<float>(w)));
         else n->setRotationEuler(static_cast<float>(x) * kDeg2Rad, static_cast<float>(y) * kDeg2Rad, static_cast<float>(z) * kDeg2Rad);
@@ -190,9 +198,8 @@ Value nodeSetScale(Value self, std::span<const Value> args) {
     double x = ev::toDouble(args[0]);
     double y = (args.size() >= 2 && !ev::isUndefined(args[1])) ? ev::toDouble(args[1]) : x;
     double z = (args.size() >= 3 && !ev::isUndefined(args[2])) ? ev::toDouble(args[2]) : x;
-    if (std::isfinite(x) && std::isfinite(y) && std::isfinite(z)) {
-        if (auto* n = unwrapSceneNode(self)) n->setScale(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
-    }
+    requireFinite({x, y, z}, "setScale");
+    if (auto* n = unwrapSceneNode(self)) n->setScale(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
     return self;
 }
 
@@ -200,26 +207,19 @@ Value nodeLookAt(Value self, std::span<const Value> args) {
     if (args.empty() || ev::isUndefined(args[0])) {
         return ev::throwTypeError("target is required");
     }
-    std::vector<double> tgt;
-    Value upVal = ev::undefined();
-    if (ev::isNumber(args[0]) && args.size() >= 3) {
-        tgt = {ev::toDouble(args[0]), ev::toDouble(args[1]), ev::toDouble(args[2])};
-        if (args.size() >= 4) upVal = args[3];
+    const bool numbers = ev::isNumber(args[0]) && args.size() >= 3;
+    const size_t upAt = numbers ? 3 : 1;
+    bromath::Vec3 target;
+    if (numbers) {
+        const double x = ev::toDouble(args[0]), y = ev::toDouble(args[1]), z = ev::toDouble(args[2]);
+        requireFinite({x, y, z}, "lookAt");
+        target = {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)};
     } else {
-        readSceneDoubles(args[0], tgt);
-        if (args.size() >= 2) upVal = args[1];
+        target = requireVec3(args[0], "lookAt", "target");
     }
-    auto* n = unwrapSceneNode(self);
-    if (n && tgt.size() >= 3 && std::isfinite(tgt[0]) && std::isfinite(tgt[1]) && std::isfinite(tgt[2])) {
-        bromath::Vec3 t{static_cast<float>(tgt[0]), static_cast<float>(tgt[1]), static_cast<float>(tgt[2])};
-        bromath::Vec3 upVec{0.0f, 1.0f, 0.0f};
-        std::vector<double> up;
-        if (!ev::isUndefined(upVal) && readSceneDoubles(upVal, up) && up.size() >= 3 &&
-            std::isfinite(up[0]) && std::isfinite(up[1]) && std::isfinite(up[2])) {
-            upVec = {static_cast<float>(up[0]), static_cast<float>(up[1]), static_cast<float>(up[2])};
-        }
-        n->lookAt(t, upVec);
-    }
+    bromath::Vec3 up{0.0f, 1.0f, 0.0f};
+    if (args.size() > upAt && !ev::isUndefined(args[upAt])) up = requireVec3(args[upAt], "lookAt", "up");
+    if (auto* n = unwrapSceneNode(self)) n->lookAt(target, up);
     return self;
 }
 
@@ -264,8 +264,10 @@ Value nodeWorldToLocal(Value self, std::span<const Value> args) {
 }
 
 Value nodeSetMaterial(Value self, std::span<const Value> args) {
-    if (args.empty() || !ev::isObject(args[0])) return self;
+    if (args.empty() || !ev::isObject(args[0]))
+        return ev::throwTypeError("setMaterial: expected { color, metallic, roughness, emissive, emissiveColor }");
     auto* n = unwrapSceneNode(self);
+    requireNodeType(n, "setMaterial", {scene::SceneNode::Type::Mesh, scene::SceneNode::Type::InstancedMesh});
     if (!isMeshLike(n)) return self;
     const ev::Persistent opts(args[0]);
     auto apply = [&](const char* key, auto setMesh, auto setInst) {
@@ -298,31 +300,32 @@ Value nodeSetMaterial(Value self, std::span<const Value> args) {
 
 Value nodeSetLodMeshes(Value self, std::span<const Value> args) {
     auto* n = unwrapSceneNode(self);
+    requireNodeType(n, "setLodMeshes", {scene::SceneNode::Type::Mesh, scene::SceneNode::Type::InstancedMesh});
     if (!n) return self;
     if (n->type() == scene::SceneNode::Type::InstancedMesh) {
         return applyInstancedLodMeshes(self, args.empty() ? ev::undefined() : args[0]);
     }
-    if (n->type() != scene::SceneNode::Type::Mesh) return self;
     std::vector<scene::MeshNode::LodLevel> levels;
-    if (!args.empty() && ev::isObject(args[0])) {
+    const auto unread = [] { ev::throwTypeError("setLodMeshes: expected an array of { mesh, distance }, or null to clear them"); };
+    if (!args.empty() && !ev::isUndefined(args[0]) && !ev::isNull(args[0])) {
+        if (!hostIsArray(args[0])) unread();
         const ev::Persistent arr(args[0]);
         Value lenV = ev::getProperty(arr.get(), "length");
         uint32_t len = 0;
         if (ev::isNumber(lenV) && lengthWithin(ev::toDouble(lenV), kMaxHostListLength, len)) {
             for (uint32_t i = 0; i < len; ++i) {
                 Value item = ev::getElement(arr.get(), i);
-                if (!ev::isObject(item)) continue;
+                if (!ev::isObject(item)) unread();
                 const ev::Persistent itemP(item);
                 scene::MeshNode::LodLevel lvl;
                 Value mdV = ev::getProperty(itemP.get(), "maxDist");
                 if (ev::isUndefined(mdV) || !ev::toBool(mdV)) mdV = ev::getProperty(itemP.get(), "distance");
                 lvl.maxDist = ev::isNumber(mdV) ? static_cast<float>(ev::toDouble(mdV)) : 0.0f;
                 const ev::Persistent meshP(ev::getProperty(itemP.get(), "mesh"));
-                if (ev::isObject(meshP.get())) {
-                    readFloatVector(ev::getProperty(meshP.get(), "positions"), lvl.mesh.positions);
-                    readFloatVector(ev::getProperty(meshP.get(), "normals"), lvl.mesh.normals);
-                    readU32Vector(ev::getProperty(meshP.get(), "indices"), lvl.mesh.indices);
-                }
+                if (!ev::isObject(meshP.get())) unread();
+                readFloatVector(ev::getProperty(meshP.get(), "positions"), lvl.mesh.positions);
+                readFloatVector(ev::getProperty(meshP.get(), "normals"), lvl.mesh.normals);
+                readU32Vector(ev::getProperty(meshP.get(), "indices"), lvl.mesh.indices);
                 levels.push_back(std::move(lvl));
             }
         }
@@ -445,6 +448,68 @@ Value nodeSetInstanceCount(Value self, std::span<const Value> args) {
 
 }  // namespace
 
+Value takeInstances(Value self, std::span<const Value> args, const char* fn, bool matrices) {
+    auto* n = unwrapSceneNode(self);
+    requireNodeType(n, fn, {scene::SceneNode::Type::InstancedMesh});
+    std::vector<float> held;
+    const float* data = nullptr;
+    size_t count = 0;
+    if (!args.empty() && !ev::isNull(args[0]) && !ev::isUndefined(args[0])) {
+        if (auto ta = ev::typedArrayInfo(args[0]); ta.data && ta.elementKind == ev::elements::Float32) {
+            data = reinterpret_cast<const float*>(ta.data);
+            count = ta.elementCount;
+        } else {
+            if (!ev::isObject(args[0]) || !readFloatVector(args[0], held))
+                return ev::throwTypeError(std::string(fn) + ": expected a Float32Array or an array of numbers");
+            data = held.data();
+            count = held.size();
+        }
+    }
+    const bool rows = matrices && count % 16 == 0;
+    if (!rows && count % 9 != 0)
+        return ev::throwRangeError(std::string(fn) + ": " + std::to_string(count) + " numbers are not whole instances (" +
+                                   (matrices ? "16 each, a transform and a colour, or " : "") +
+                                   "9 each: position, quaternion, scale, variant)");
+    if (!n) return self;
+    auto* im = static_cast<scene::InstancedMeshNode*>(n);
+    const float none = 0.0f;
+    if (count == 0) im->setInstances(&none, 0);
+    else if (rows) im->setInstances(data, count / 16);
+    else im->setInstancesFromPosQuatScale(data, count / 9);
+    return self;
+}
+
+void requireNodeType(const scene::SceneNode* n, const char* fn, std::initializer_list<scene::SceneNode::Type> kinds) {
+    if (!n || std::find(kinds.begin(), kinds.end(), n->type()) != kinds.end()) return;
+    std::string msg = std::string(fn) + ": this node is of type '" + nodeTypeName(n->type()) + "', and it works on ";
+    const char* sep = "";
+    for (auto k : kinds) {
+        msg += std::string(sep) + "'" + nodeTypeName(k) + "'";
+        sep = ", ";
+    }
+    ev::throwTypeError(msg);
+}
+
+void requireSkinnedMesh(scene::SceneNode* n, const char* fn) {
+    if (n && !(n->type() == scene::SceneNode::Type::Mesh && static_cast<scene::MeshNode*>(n)->asSkinnedMesh()))
+        ev::throwTypeError(std::string(fn) + ": this node is of type '" + nodeTypeName(n) + "', and it works on 'skinnedMesh'");
+}
+
+bool givenOptions(std::span<const Value> args, const char* fn, const char* takes) {
+    if (args.empty() || ev::isUndefined(args[0]) || ev::isNull(args[0])) return false;
+    if (ev::isBool(args[0]) && !ev::toBool(args[0])) return false;
+    if (!ev::isObject(args[0]) || hostIsArray(args[0]))
+        ev::throwTypeError(std::string(fn) + ": expected " + takes + ", or null");
+    return true;
+}
+
+bromath::Vec3 requireVec3(Value v, const char* fn, const char* what) {
+    std::vector<double> d;
+    if (!readSceneDoubles(v, d) || d.size() < 3 || !std::isfinite(d[0]) || !std::isfinite(d[1]) || !std::isfinite(d[2]))
+        ev::throwTypeError(std::string(fn) + ": " + what + " is [x, y, z], three finite numbers");
+    return {static_cast<float>(d[0]), static_cast<float>(d[1]), static_cast<float>(d[2])};
+}
+
 void installSceneNodeCoreMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
     sn.prop<&HostSceneNodeCell::getIdNum>("id");
     sn.rawProp("name",
@@ -482,11 +547,7 @@ void installSceneNodeCoreMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
         },
         [](Value self, std::span<const Value> args) -> Value {
             auto* n = unwrapSceneNode(self);
-            std::vector<double> v;
-            if (n && !args.empty() && readSceneDoubles(args[0], v) && v.size() >= 3 &&
-                std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2])) {
-                n->setPosition(static_cast<float>(v[0]), static_cast<float>(v[1]), static_cast<float>(v[2]));
-            }
+            if (n && !args.empty()) n->setPosition(requireVec3(args[0], "position", "the value"));
             return ev::undefined();
         });
     sn.rawProp("rotation",
@@ -523,18 +584,16 @@ void installSceneNodeCoreMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
             if (!n || args.empty()) return ev::undefined();
             if (ev::isNumber(args[0])) {
                 double s = ev::toDouble(args[0]);
-                if (std::isfinite(s)) n->setScale(static_cast<float>(s), static_cast<float>(s), static_cast<float>(s));
+                requireFinite({s}, "scale");
+                n->setScale(static_cast<float>(s), static_cast<float>(s), static_cast<float>(s));
                 return ev::undefined();
             }
             std::vector<double> v;
-            if (readSceneDoubles(args[0], v)) {
-                double sx = v.size() > 0 ? v[0] : 1.0;
-                double sy = v.size() > 1 ? v[1] : 1.0;
-                double sz = v.size() > 2 ? v[2] : 1.0;
-                if (std::isfinite(sx) && std::isfinite(sy) && std::isfinite(sz)) {
-                    n->setScale(static_cast<float>(sx), static_cast<float>(sy), static_cast<float>(sz));
-                }
-            }
+            if (!readSceneDoubles(args[0], v) || v.empty())
+                return ev::throwTypeError("scale: the value is a number or [x, y, z]");
+            const double sx = v[0], sy = v.size() > 1 ? v[1] : 1.0, sz = v.size() > 2 ? v[2] : 1.0;
+            requireFinite({sx, sy, sz}, "scale");
+            n->setScale(static_cast<float>(sx), static_cast<float>(sy), static_cast<float>(sz));
             return ev::undefined();
         });
 
@@ -554,11 +613,11 @@ void installSceneNodeCoreMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
                 return ev::undefined();
             }
             std::vector<double> v;
-            if (readSceneDoubles(args[0], v) && v.size() >= 3 &&
-                std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2])) {
-                n->setOrigin(v[0], v[1], v[2]);
-                if (auto* g = c->graph()) n->rebaseOrigin(g->cameraOrigin());
-            }
+            if (!readSceneDoubles(args[0], v) || v.size() < 3)
+                return ev::throwTypeError("origin: the value is [x, y, z], or null for none");
+            requireFinite({v[0], v[1], v[2]}, "origin");
+            n->setOrigin(v[0], v[1], v[2]);
+            if (auto* g = c->graph()) n->rebaseOrigin(g->cameraOrigin());
             return ev::undefined();
         });
 
@@ -605,6 +664,7 @@ void installSceneNodeCoreMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
     auto addFn = [](Value self, std::span<const Value> args) -> Value {
         if (args.empty() || ev::isUndefined(args[0])) return ev::throwTypeError("child is required");
         auto* p = unwrapSceneNode(self);
+        if (!unwrapSceneNodeCell(args[0])) return ev::throwTypeError("addChild: child is not a scene node");
         auto* ch = unwrapSceneNode(args[0]);
         if (p && ch) p->addChild(ch);
         return self;
@@ -732,60 +792,10 @@ void installSceneNodeCoreMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
     sn.rawMethod("setInstanceColor", 2, nodeSetInstanceColor);
     sn.rawMethod("setInstanceCount", 1, nodeSetInstanceCount);
     sn.rawMethod("setInstances", 1, [](Value self, std::span<const Value> args) -> Value {
-        auto* n = unwrapSceneNode(self);
-        if (n && n->type() == scene::SceneNode::Type::InstancedMesh) {
-            auto* im = static_cast<scene::InstancedMeshNode*>(n);
-            if (!args.empty()) {
-                if (auto ta = ev::typedArrayInfo(args[0]); ta.data && ta.elementKind == ev::elements::Float32) {
-                    const auto* ptr = reinterpret_cast<const float*>(ta.data);
-                    const size_t cnt = ta.elementCount;
-                    if (cnt == 0) {
-                        float none = 0.0f;
-                        im->setInstances(&none, 0);
-                    } else if (cnt % 16 == 0) {
-                        im->setInstances(ptr, cnt / 16);
-                    } else if (cnt % 9 == 0) {
-                        im->setInstancesFromPosQuatScale(ptr, cnt / 9);
-                    } else {
-                        im->setInstances(ptr, cnt / 16);
-                    }
-                    return self;
-                }
-            }
-            std::vector<float> f32;
-            if (!args.empty()) {
-                if (ev::isNumber(args[0])) f32.push_back(static_cast<float>(ev::toDouble(args[0])));
-                else readFloatVector(args[0], f32);
-            }
-            if (f32.empty()) {
-                float none = 0.0f;
-                im->setInstances(&none, 0);
-            } else if (f32.size() % 16 == 0) {
-                im->setInstances(f32.data(), f32.size() / 16);
-            } else if (f32.size() % 9 == 0) {
-                im->setInstancesFromPosQuatScale(f32.data(), f32.size() / 9);
-            } else {
-                im->setInstances(f32.data(), f32.size() / 16);
-            }
-        }
-        return self;
+        return takeInstances(self, args, "setInstances", true);
     });
     sn.rawMethod("setInstancesFromTransforms", 1, [](Value self, std::span<const Value> args) -> Value {
-        auto* n = unwrapSceneNode(self);
-        if (n && n->type() == scene::SceneNode::Type::InstancedMesh && !args.empty()) {
-            if (auto ta = ev::typedArrayInfo(args[0]); ta.data && ta.elementKind == ev::elements::Float32) {
-                if (ta.elementCount >= 9) {
-                    static_cast<scene::InstancedMeshNode*>(n)->setInstancesFromPosQuatScale(
-                        reinterpret_cast<const float*>(ta.data), ta.elementCount / 9);
-                }
-                return self;
-            }
-            std::vector<float> f32;
-            if (readFloatVector(args[0], f32) && f32.size() >= 9) {
-                static_cast<scene::InstancedMeshNode*>(n)->setInstancesFromPosQuatScale(f32.data(), f32.size() / 9);
-            }
-        }
-        return self;
+        return takeInstances(self, args, "setInstancesFromTransforms", false);
     });
     sn.prop<&HostSceneNodeCell::getInstanceCountNum>("instanceCount");
 }

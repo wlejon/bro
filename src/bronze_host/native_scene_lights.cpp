@@ -53,7 +53,8 @@ void bindNodeFloatProp(ev::ClassBinding<HostSceneNodeCell>& sn, const char* name
 Value nodeSetLightCover(Value self, std::span<const Value> args) {
     const ev::Persistent selfP(self);
     auto* n = unwrapSceneNode(self);
-    if (!n || n->type() != scene::SceneNode::Type::Light) return self;
+    requireNodeType(n, "setLightCover", {scene::SceneNode::Type::Light});
+    if (!n) return self;
     scene::LightNode::Cover cover;
     if (!args.empty() && ev::isObject(args[0])) {
         const ev::Persistent opts(args[0]);
@@ -99,6 +100,7 @@ Value nodeParticleEmit(Value self, std::span<const Value> args) {
         return ev::throwTypeError("emit expects an options object or a packed Float64Array");
     }
     auto* n = unwrapSceneNode(self);
+    requireNodeType(n, "emit", {scene::SceneNode::Type::Particles3D});
     auto* pn = (n && n->type() == scene::SceneNode::Type::Particles3D)
                    ? static_cast<scene::Particles3DNode*>(n) : nullptr;
 
@@ -153,9 +155,11 @@ Value nodeParticleEmit(Value self, std::span<const Value> args) {
 }
 
 Value nodeSetCloud(Value self, std::span<const Value> args) {
-    if (args.empty() || !ev::toBool(args[0]) || !ev::isObject(args[0])) return self;
+    if (args.empty() || !ev::isObject(args[0]))
+        return ev::throwTypeError("setCloud: expected { positions, scales, rotations, opacities, sh, shDegree }");
     auto* n = unwrapSceneNode(self);
-    if (!n || n->type() != scene::SceneNode::Type::GaussianSplat) return self;
+    requireNodeType(n, "setCloud", {scene::SceneNode::Type::GaussianSplat});
+    if (!n) return self;
     auto* sn = static_cast<scene::GaussianSplatNode*>(n);
 
     const ev::Persistent c(args[0]);
@@ -251,7 +255,8 @@ scene::GaussianSplatNode::SplatProxyOptions parseSplatProxyOpts(Value obj) {
 
 Value nodeSetSplatBuffer(Value self, std::span<const Value> args) {
     auto* n = unwrapSceneNode(self);
-    if (!n || n->type() != scene::SceneNode::Type::GaussianSplat) return self;
+    requireNodeType(n, "setSplatBuffer", {scene::SceneNode::Type::GaussianSplat});
+    if (!n) return self;
     auto* sn = static_cast<scene::GaussianSplatNode*>(n);
     if (args.empty() || ev::isNull(args[0]) || ev::isUndefined(args[0])) {
         sn->clearExternalSplatBuffer();
@@ -292,7 +297,8 @@ Value nodeSetSplatBuffer(Value self, std::span<const Value> args) {
 
 Value nodeClearSplatBuffer(Value self, std::span<const Value>) {
     auto* n = unwrapSceneNode(self);
-    if (!n || n->type() != scene::SceneNode::Type::GaussianSplat) return self;
+    requireNodeType(n, "clearSplatBuffer", {scene::SceneNode::Type::GaussianSplat});
+    if (!n) return self;
     static_cast<scene::GaussianSplatNode*>(n)->clearExternalSplatBuffer();
     return self;
 }
@@ -320,7 +326,8 @@ Value nodeExtractProxyMesh(Value self, std::span<const Value> args) {
 
 Value nodeSetRaytraceProxy(Value self, std::span<const Value> args) {
     auto* n = unwrapSceneNode(self);
-    if (!n || n->type() != scene::SceneNode::Type::GaussianSplat) return self;
+    requireNodeType(n, "setRaytraceProxy", {scene::SceneNode::Type::GaussianSplat});
+    if (!n) return self;
     auto* sn = static_cast<scene::GaussianSplatNode*>(n);
     if (args.empty() || ev::isNull(args[0]) || ev::isUndefined(args[0])) {
         sn->setRaytraceProxy(false);
@@ -362,7 +369,8 @@ Value nodeSetRaytraceProxy(Value self, std::span<const Value> args) {
 
 Value nodeClearRaytraceProxy(Value self, std::span<const Value>) {
     auto* n = unwrapSceneNode(self);
-    if (!n || n->type() != scene::SceneNode::Type::GaussianSplat) return self;
+    requireNodeType(n, "clearRaytraceProxy", {scene::SceneNode::Type::GaussianSplat});
+    if (!n) return self;
     static_cast<scene::GaussianSplatNode*>(n)->clearProxyMesh();
     return self;
 }
@@ -474,11 +482,13 @@ void clearEmissionTex(scene::SceneNode* n) {
 
 Value nodeSetBaseColorTexture(Value self, std::span<const Value> args) {
     auto* n = unwrapSceneNode(self);
+    requireNodeType(n, "setBaseColorTexture", {scene::SceneNode::Type::Mesh, scene::SceneNode::Type::Decal, scene::SceneNode::Type::Particles3D});
     if (args.empty() || !ev::toBool(args[0])) {
         clearBaseColorTex(n);
         return self;
     }
-    if (!ev::isObject(args[0])) return self;
+    const auto unread = [] { ev::throwTypeError("setBaseColorTexture: expected { data, width, height } (RGBA bytes), an ImageData, a scene or scene.asTexture(), or null"); };
+    if (!ev::isObject(args[0])) unread();
     const ev::Persistent src(args[0]);
     scene::SceneGraph* srcGraph = unwrapSceneGraph(src.get());
     if (!srcGraph) {
@@ -499,11 +509,13 @@ Value nodeSetBaseColorTexture(Value self, std::span<const Value> args) {
     Value dataVal = ev::getProperty(src.get(), "data");
     Value wVal = ev::getProperty(src.get(), "width");
     Value hVal = ev::getProperty(src.get(), "height");
-    if (ev::toBool(dataVal) && ev::toBool(wVal) && ev::toBool(hVal)) {
+    if (!ev::isObject(dataVal) || !ev::isNumber(wVal) || !ev::isNumber(hVal)) unread();
+    {
         int32_t w = satCast<int32_t>(ev::toDouble(wVal));
         int32_t h = satCast<int32_t>(ev::toDouble(hVal));
         std::vector<uint8_t> bytes;
-        if (readRgbaBytes(dataVal, bytes) && n) {
+        if (!readRgbaBytes(dataVal, bytes)) unread();
+        if (n) {
             if (!rgbaUploadFits("setBaseColorTexture", w, h, bytes)) return self;
             if (bytes.empty() || w <= 0 || h <= 0) clearBaseColorTex(n);
             else if (n->type() == scene::SceneNode::Type::Mesh)
@@ -519,20 +531,24 @@ Value nodeSetBaseColorTexture(Value self, std::span<const Value> args) {
 
 Value nodeSetEmissionTexture(Value self, std::span<const Value> args) {
     auto* n = unwrapSceneNode(self);
+    requireNodeType(n, "setEmissionTexture", {scene::SceneNode::Type::Mesh, scene::SceneNode::Type::Decal});
     if (args.empty() || !ev::toBool(args[0])) {
         clearEmissionTex(n);
         return self;
     }
-    if (!ev::isObject(args[0])) return self;
+    const auto unread = [] { ev::throwTypeError("setEmissionTexture: expected { data, width, height } (RGBA bytes), an ImageData or null"); };
+    if (!ev::isObject(args[0])) unread();
     const ev::Persistent src(args[0]);
     Value dataVal = ev::getProperty(src.get(), "data");
     Value wVal = ev::getProperty(src.get(), "width");
     Value hVal = ev::getProperty(src.get(), "height");
-    if (ev::toBool(dataVal) && ev::toBool(wVal) && ev::toBool(hVal)) {
+    if (!ev::isObject(dataVal) || !ev::isNumber(wVal) || !ev::isNumber(hVal)) unread();
+    {
         int32_t w = satCast<int32_t>(ev::toDouble(wVal));
         int32_t h = satCast<int32_t>(ev::toDouble(hVal));
         std::vector<uint8_t> bytes;
-        if (readRgbaBytes(dataVal, bytes) && n) {
+        if (!readRgbaBytes(dataVal, bytes)) unread();
+        if (n) {
             if (!rgbaUploadFits("setEmissionTexture", w, h, bytes)) return self;
             if (bytes.empty() || w <= 0 || h <= 0) clearEmissionTex(n);
             else if (n->type() == scene::SceneNode::Type::Decal)
@@ -636,6 +652,7 @@ void installSceneNodeLightMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
         if (args.empty() || ev::isUndefined(args[0]))
             return ev::throwTypeError("bro.scene.SceneNode.prototype.setHtml: html is required");
         auto* n = unwrapSceneNode(self);
+        requireNodeType(n, "setHtml", {scene::SceneNode::Type::Html});
         if (n && n->type() == scene::SceneNode::Type::Html) {
             static_cast<scene::HtmlNode*>(n)->setHtml(ev::toUtf8(args[0]));
         }
@@ -643,6 +660,7 @@ void installSceneNodeLightMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
     });
     sn.rawMethod("markHtmlDirty", 0, [](Value self, std::span<const Value>) -> Value {
         auto* n = unwrapSceneNode(self);
+        requireNodeType(n, "markHtmlDirty", {scene::SceneNode::Type::Html});
         if (n && n->type() == scene::SceneNode::Type::Html) {
             static_cast<scene::HtmlNode*>(n)->markHtmlDirty();
         }
@@ -675,6 +693,7 @@ void installSceneNodeLightMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
                       &scene::Particles3DNode::softness, &scene::Particles3DNode::setSoftness>(sn, "softness", 0.0);
     sn.rawMethod("burst", 1, [](Value self, std::span<const Value> args) -> Value {
         auto* n = unwrapSceneNode(self);
+        requireNodeType(n, "burst", {scene::SceneNode::Type::Particles, scene::SceneNode::Type::Particles3D});
         int32_t cnt = args.empty() ? 0 : satCast<int32_t>(ev::toDouble(args[0]));
         if (n && n->type() == scene::SceneNode::Type::Particles)
             static_cast<scene::ParticleNode*>(n)->burst(cnt);
@@ -685,6 +704,7 @@ void installSceneNodeLightMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
     sn.rawMethod("emit", 1, nodeParticleEmit);
     sn.rawMethod("clear", 0, [](Value self, std::span<const Value>) -> Value {
         auto* n = unwrapSceneNode(self);
+        requireNodeType(n, "clear", {scene::SceneNode::Type::Particles, scene::SceneNode::Type::Particles3D});
         if (n && n->type() == scene::SceneNode::Type::Particles)
             static_cast<scene::ParticleNode*>(n)->clear();
         else if (n && n->type() == scene::SceneNode::Type::Particles3D)
@@ -760,12 +780,14 @@ void installSceneNodeLightMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
     // ReflectionProbeNode
     sn.rawMethod("probeCapture", 0, [](Value self, std::span<const Value>) -> Value {
         auto* n = unwrapSceneNode(self);
+        requireNodeType(n, "probeCapture", {scene::SceneNode::Type::ReflectionProbe});
         if (n && n->type() == scene::SceneNode::Type::ReflectionProbe)
             static_cast<scene::ReflectionProbeNode*>(n)->requestCapture();
         return ev::undefined();
     });
     sn.rawMethod("capture", 0, [](Value self, std::span<const Value> args) -> Value {
         auto* n = unwrapSceneNode(self);
+        requireNodeType(n, "capture", {scene::SceneNode::Type::ReflectionProbe});
         if (n && n->type() == scene::SceneNode::Type::ReflectionProbe) {
             bool spread = false;
             if (!args.empty() && ev::isObject(args[0])) spread = ev::toBool(ev::getProperty(args[0], "spread"));

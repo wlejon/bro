@@ -23,6 +23,10 @@
 
 namespace bro::engine {
 
+std::shared_ptr<canvas::CanvasScene> Engine::makeOffscreenScene() {
+    return std::make_shared<canvas::CanvasScene>(impl_->renderer_.get());
+}
+
 canvas::CanvasScene* Engine::createCanvasContext(dom::Element* canvas) {
     if (!canvas) return nullptr;
     if (canvas->canvasScene()) {

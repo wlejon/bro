@@ -18,6 +18,7 @@
 // never changes; a canvas snapshot, a video frame and ImageData are copied.
 
 #include "bronze_host/webgl_internal.h"
+#include "bronze_host/host_offscreen_canvas.h"
 #include "bronze_host/host_image.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_globals_internal.h"
@@ -73,6 +74,12 @@ SourcePixels resolveSource(Value sourceIn, const char* who, bool wantPremul) {
             return {};
         }
         return {img->rgba(), img->width, img->height, img->pixels};
+    }
+
+    if (canvas::CanvasScene* off = offscreenSceneOf(source)) {
+        const int w = offscreenCanvasOf(source)->width, h = offscreenCanvasOf(source)->height;
+        const uint8_t* px = wantPremul ? off->snapshotPremulPixels(w, h) : off->snapshotPixels(w, h);
+        if (px) return {px, static_cast<GLsizei>(w), static_cast<GLsizei>(h), {}, wantPremul};
     }
 
     if (dom::Element* el = hostElementOf(source)) {

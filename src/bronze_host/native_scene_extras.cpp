@@ -43,14 +43,18 @@ void installSceneExtraMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
             return ev::undefined();
         });
 
-    // ---- doubleSided (InstancedMesh) --------------------------------------
+    // ---- doubleSided --------------------------------------
     sn.rawProp("doubleSided",
         [](Value self, std::span<const Value>) -> Value {
-            auto* im = instancedOf(unwrapSceneNode(self));
+            auto* n = unwrapSceneNode(self);
+            if (auto* m = meshOf(n)) return ev::fromBool(m->twoSided());
+            auto* im = instancedOf(n);
             return im ? ev::fromBool(im->doubleSided()) : ev::undefined();
         },
         [](Value self, std::span<const Value> a) -> Value {
-            if (auto* im = instancedOf(unwrapSceneNode(self))) im->setDoubleSided(ev::toBool(arg0(a)));
+            auto* n = unwrapSceneNode(self);
+            if (auto* m = meshOf(n)) m->setTwoSided(ev::toBool(arg0(a)));
+            else if (auto* im = instancedOf(n)) im->setDoubleSided(ev::toBool(arg0(a)));
             return ev::undefined();
         });
 

@@ -7,8 +7,8 @@
 // asks of it: is this element in it, which entry blocks the rest of the page
 // (the topmost modal one), and is a node inert because of that. Painting it
 // is DrawTraversal's (paintTopLayer), hit testing it is the engine's
-// (Engine::hitTest), and entering or leaving it is the client's — a modal
-// dialog today (bronze_host/host_dialog.cpp), Fullscreen and popovers later.
+// (Engine::hitTest), and entering or leaving it is the client's: a modal
+// dialog (bronze_host/host_dialog.cpp) or a popover (host_popover.cpp).
 
 #include "dom/document.h"
 #include "dom/shadow_root.h"
@@ -44,6 +44,11 @@ void Document::addToTopLayer(Element* el, bool modal, std::string requiredAttrib
     // ancestors' stacking contexts, which is a re-record, not only a restyle.
     el->markDirty();
     markDirty();
+}
+
+void Document::addPopover(Element* el, Element* invoker, Element* focusBefore) {
+    addToTopLayer(el, /*modal=*/false, "popover");
+    if (el) topLayer_.back().popover = true, topLayer_.back().invoker = invoker, topLayer_.back().focusBefore = focusBefore;
 }
 
 bool Document::removeFromTopLayer(Element* el) {

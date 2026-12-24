@@ -9,6 +9,7 @@
 #include "scene/debug_views.h"
 #include "scene/nodes/gaussian_splat_node.h"
 #include "scene/nodes/voxel_world_node.h"
+#include "embed/embed_options.h"
 #include "engine/scene_audio_sync.h"
 #include "util/asset_path.h"
 #include <bromesh/analysis/raycast.h>
@@ -19,6 +20,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -102,11 +104,11 @@ void scheduleReadyTick(const std::shared_ptr<ReadyWatch>& w) {
 }
 
 Value sgAddEventListener(Value self, std::span<const Value> a) {
-    if (a.size() < 2 || !ev::isFunction(a[1])) return ev::undefined();
+    if (a.size() < 2 || !ev::isFunction(a[1])) return ev::throwTypeError("addEventListener: expected (type, function)");
     const ev::Persistent selfP(self);
     const ev::Persistent listenerP(a[1]);
     std::string type = ev::toUtf8(a[0]);
-    if (type != "ready") return ev::undefined();
+    if (type != "ready") return ev::throwTypeError("addEventListener: a scene has no event '" + type + "' (it has ready)");
 
     auto* g = unwrapSceneGraph(selfP.get());
     if (!g) return ev::undefined();
@@ -178,7 +180,7 @@ Value sgSetTiltShift(Value self, std::span<const Value> a) {
     const ev::Persistent selfP(self);
     float blur = 1.0f, focus = 0.5f, range = 0.2f;
     bool enabled = false;
-    if (!a.empty() && ev::isObject(a[0])) {
+    if (givenOptions(a, "setTiltShift", "{ focus, range, blur, enabled }")) {
         const ev::Persistent opts(a[0]);
         enabled = effectOn(opts.get());
         readFloatOpt(opts.get(), "blur", blur);
@@ -193,7 +195,7 @@ Value sgSetBloom(Value self, std::span<const Value> a) {
     const ev::Persistent selfP(self);
     float thresh = 1.0f, inten = 1.0f, radius = 1.0f;
     bool enabled = false;
-    if (!a.empty() && ev::isObject(a[0])) {
+    if (givenOptions(a, "setBloom", "{ threshold, intensity, radius, enabled }")) {
         const ev::Persistent opts(a[0]);
         enabled = effectOn(opts.get());
         readFloatOpt(opts.get(), "threshold", thresh);
@@ -208,7 +210,7 @@ Value sgSetSSAO(Value self, std::span<const Value> a) {
     const ev::Persistent selfP(self);
     float radius = 0.5f, bias = 0.025f, inten = 1.0f;
     bool enabled = false;
-    if (!a.empty() && ev::isObject(a[0])) {
+    if (givenOptions(a, "setSSAO", "{ radius, bias, intensity, enabled }")) {
         const ev::Persistent opts(a[0]);
         enabled = effectOn(opts.get());
         readFloatOpt(opts.get(), "radius", radius);
@@ -228,7 +230,7 @@ Value sgSetBounce(Value self, std::span<const Value> a) {
     float intensity = 0.0f, voxel = g->bounceVoxel();
     uint32_t frameId = g->bounceFrameNodeId();
     bool hasFrameOpt = false;
-    if (!a.empty() && ev::isObject(a[0])) {
+    if (givenOptions(a, "setBounce", "{ intensity, voxel, frame }")) {
         const ev::Persistent opts(a[0]);
         intensity = 1.0f;
         readFloatOpt(opts.get(), "intensity", intensity);
@@ -238,6 +240,8 @@ Value sgSetBounce(Value self, std::span<const Value> a) {
             hasFrameOpt = true;
             if (ev::isNull(fv)) {
                 frameId = 0;
+            } else if (!unwrapSceneNodeCell(fv)) {
+                return ev::throwTypeError("setBounce: frame is a node of this scene, or null");
             } else if (auto* fn = unwrapSceneNode(fv)) {
                 frameId = g->findById(fn->id()) == fn ? fn->id() : 0;
             }
@@ -270,7 +274,7 @@ Value sgSetTemporalAA(Value self, std::span<const Value> a) {
 
 Value sgSetSSR(Value self, std::span<const Value> a) {
     const ev::Persistent selfP(self);
-    if (a.empty() || !ev::isObject(a[0])) {
+    if (!givenOptions(a, "setSSR", "{ maxDistance, steps, thickness, intensity, edgeFade, enabled }")) {
         if (auto* g = unwrapSceneGraph(selfP.get())) g->setSSR(false, 30.0f, 48, 0.3f, 1.0f, 0.1f);
         return ev::undefined();
     }
@@ -297,7 +301,7 @@ Value sgSetDepthOfField(Value self, std::span<const Value> a) {
     const ev::Persistent selfP(self);
     float focus = 10.0f, range = 5.0f, maxBlur = 1.0f;
     bool enabled = false;
-    if (!a.empty() && ev::isObject(a[0])) {
+    if (givenOptions(a, "setDepthOfField", "{ focusDistance, focalLength, maxBlur, enabled }")) {
         const ev::Persistent opts(a[0]);
         enabled = effectOn(opts.get());
         readFloatOpt(opts.get(), "focusDistance", focus);
@@ -310,7 +314,7 @@ Value sgSetDepthOfField(Value self, std::span<const Value> a) {
 
 Value sgSetColorLUT(Value self, std::span<const Value> a) {
     const ev::Persistent selfP(self);
-    if (a.empty() || ev::isNull(a[0]) || ev::isUndefined(a[0]) || !ev::isObject(a[0])) {
+    if (!givenOptions(a, "setColorLUT", "{ path, size, amount }")) {
         auto* g = unwrapSceneGraph(selfP.get());
         if (!g) return ev::fromBool(false);
         g->clearColorLUT();
@@ -319,10 +323,10 @@ Value sgSetColorLUT(Value self, std::span<const Value> a) {
     const ev::Persistent opts(a[0]);
     std::string path;
     Value pV = ev::getProperty(opts.get(), "path");
-    if (!ev::isUndefined(pV) && !ev::isNull(pV) && ev::toBool(pV)) path = ev::toUtf8(pV);
-    else {
-        Value tV = ev::getProperty(opts.get(), "texture");
-        if (!ev::isUndefined(tV) && !ev::isNull(tV) && ev::toBool(tV)) path = ev::toUtf8(tV);
+    if (!ev::toBool(pV)) pV = ev::getProperty(opts.get(), "texture");
+    if (ev::toBool(pV)) {
+        if (!ev::isString(pV)) return ev::throwTypeError("setColorLUT: path is the file name of a LUT strip image");
+        path = ev::toUtf8(pV);
     }
     Value sV = ev::getProperty(opts.get(), "size");
     int32_t size = !ev::isUndefined(sV) ? satCast<int32_t>(ev::toDouble(sV)) : 0;
@@ -337,22 +341,70 @@ Value sgSetColorLUT(Value self, std::span<const Value> a) {
     return ev::fromBool(true);
 }
 
+// setEnvironment's panorama as pixels: { pixels, width, height }, or an
+// ImageData (the same with `data`). Floats are linear radiance. Bytes are a
+// picture, made linear as a panorama read from an 8-bit file is.
+struct PanoramaPixels {
+    std::vector<float> rgb;
+    int32_t width = 0, height = 0, channels = 0;
+};
+
+PanoramaPixels readPanoramaPixels(Value v) {
+    const auto refuse = [](const std::string& why) {
+        ev::throwTypeError("setEnvironment: " + why + ". panorama is the path of an equirectangular .hdr, "
+                           "{ pixels, width, height } (a Float32Array of linear light or bytes, 3 or 4 a texel, "
+                           "the zenith's row first), or an ImageData");
+    };
+    if (!ev::isObject(v)) refuse("panorama is neither a string nor an object");
+    const ev::Persistent src(v);
+    PanoramaPixels out;
+    out.width = satCast<int32_t>(ev::toDouble(ev::getProperty(src.get(), "width")));
+    out.height = satCast<int32_t>(ev::toDouble(ev::getProperty(src.get(), "height")));
+    if (out.width <= 0 || out.height <= 0) refuse("panorama has no width and height");
+    Value px = ev::getProperty(src.get(), "pixels");
+    if (ev::isUndefined(px)) px = ev::getProperty(src.get(), "data");
+    const auto ta = ev::typedArrayInfo(px);
+    const bool floats = ta.data && ta.elementKind == ev::elements::Float32;
+    const bool bytes = ta.data && (ta.elementKind == ev::elements::Uint8 || ta.elementKind == ev::elements::Uint8Clamped);
+    if (!floats && !bytes) refuse("panorama's pixels are not a Float32Array, Uint8Array or Uint8ClampedArray");
+    const uint64_t texels = static_cast<uint64_t>(out.width) * static_cast<uint64_t>(out.height);
+    if (ta.elementCount == texels * 3) out.channels = 3;
+    else if (ta.elementCount == texels * 4) out.channels = 4;
+    else refuse("panorama has " + std::to_string(ta.elementCount) + " numbers for " + std::to_string(out.width) + "x" +
+                std::to_string(out.height) + " texels");
+    if (floats) {
+        const auto* p = reinterpret_cast<const float*>(ta.data);
+        out.rgb.assign(p, p + ta.elementCount);
+        return out;
+    }
+    float linear[256];
+    for (int i = 0; i < 256; ++i) linear[i] = std::pow(static_cast<float>(i) / 255.0f, 2.2f);
+    out.rgb.resize(ta.elementCount);
+    for (size_t i = 0; i < ta.elementCount; ++i) out.rgb[i] = linear[ta.data[i]];
+    return out;
+}
+
 Value sgSetEnvironment(Value self, std::span<const Value> a) {
     const ev::Persistent selfP(self);
     if (a.empty() || ev::isNull(a[0]) || ev::isUndefined(a[0])) {
         if (auto* g = unwrapSceneGraph(selfP.get())) g->clearEnvironment();
         return ev::fromBool(true);
     }
-    if (!ev::isObject(a[0])) return ev::fromBool(false);
+    if (!ev::isObject(a[0]) || !ev::isUndefined(ev::getProperty(a[0], "width")))
+        return ev::throwTypeError("setEnvironment: expected { panorama, intensity, rotation, background }, or null to clear it");
     const ev::Persistent opts(a[0]);
+    static constexpr std::string_view kNames[] = {"panorama", "hdr", "intensity", "rotation", "background"};
+    ev::requireKnownKeys(opts.get(), "setEnvironment", kNames);
 
     bool panoGiven = false;
     std::string pano;
+    PanoramaPixels pixels;
     Value panoV = ev::getProperty(opts.get(), "panorama");
     if (ev::isUndefined(panoV)) panoV = ev::getProperty(opts.get(), "hdr");
     if (!ev::isUndefined(panoV)) {
         panoGiven = true;
-        pano = ev::toUtf8(panoV);
+        if (ev::isString(panoV)) pano = ev::toUtf8(panoV);
+        else if (!ev::isNull(panoV)) pixels = readPanoramaPixels(panoV);
     }
     bool intenGiven = false;
     float inten = 1.0f;
@@ -373,7 +425,12 @@ Value sgSetEnvironment(Value self, std::span<const Value> a) {
     if (!g) return ev::fromBool(false);
     bool loaded = true;
     if (panoGiven) {
+        std::string err;
         if (!pano.empty()) loaded = g->loadEnvironment(readableAssetPath(pano));
+        else if (!pixels.rgb.empty()) {
+            if (!g->setEnvironmentPixels(pixels.rgb.data(), pixels.width, pixels.height, pixels.channels, "pixels", err))
+                return ev::throwRangeError("setEnvironment: panorama " + err);
+        }
         else g->clearEnvironment();
     }
     if (intenGiven) g->setEnvironmentIntensity(inten);
@@ -408,12 +465,9 @@ void installSceneEnvMethods(ev::ClassBinding<HostSceneGraphCell>& sg) {
         return ev::undefined();
     });
     sg.rawMethod("setGroundBounce", 1, [](Value self, std::span<const Value> a) -> Value {
-        std::vector<double> c;
-        if (!a.empty() && readSceneDoubles(a[0], c) && c.size() >= 3) {
-            if (auto* g = unwrapSceneGraph(self)) g->setGroundBounce(static_cast<float>(c[0]), static_cast<float>(c[1]), static_cast<float>(c[2]));
-        } else if (auto* g = unwrapSceneGraph(self)) {
-            g->setGroundBounce(0.0f, 0.0f, 0.0f);
-        }
+        bromath::Vec3 c{0.0f, 0.0f, 0.0f};
+        if (!a.empty() && !ev::isNull(a[0]) && !ev::isUndefined(a[0])) c = requireVec3(a[0], "setGroundBounce", "color");
+        if (auto* g = unwrapSceneGraph(self)) g->setGroundBounce(c.x, c.y, c.z);
         return ev::undefined();
     });
     sg.rawMethod("setDither", 1, [](Value self, std::span<const Value> a) -> Value {

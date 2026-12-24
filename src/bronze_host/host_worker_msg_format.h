@@ -51,6 +51,7 @@ enum Tag : uint8_t {
     kStringUtf16     = 0x19,  // u32 length + 2*length bytes
     kTableSnapshot   = 0x1A,  // u32 index in Message::sharedSnapshots
     kSharedArrayBuffer = 0x1B, // u32 index in Message::sharedBuffers
+    kTransferOffscreen = 0x1D, // u32 index in Message::offscreens
     kTransferTensor  = 0x1C,  // u32 index in Message::transferredTensors
 };
 
