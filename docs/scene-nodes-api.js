@@ -63,7 +63,9 @@
  * @property {number} [roughness]
  * @property {number} [emissive] - Emissive intensity; tinted by `emissiveColor`, else the base colour.
  * @property {string|Array<number>} [emissiveColor]
- * @property {boolean} [unlit]
+ * @property {boolean} [unlit] - Its colour as it is. A mesh node's is drawn over the tonemapped picture, so it comes out exactly, does
+ *   not bloom, and covers a lit blended surface (water, glass, smoke) in front of it. For a painted sky, or anything
+ *   to be seen through one, use an instanced mesh of one: its unlit colour is drawn with the scene, tonemapped.
  * @property {boolean} [twoSided] - `doubleSided` is accepted as the glTF spelling.
  * @property {boolean} [frontCull] - Cull front faces (`VK_CULL_MODE_FRONT_BIT`) for inverted-hull outlines.
  * @property {string} [cullMode] - `'back' | 'front' | 'none'`.
