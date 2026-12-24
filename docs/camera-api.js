@@ -35,7 +35,8 @@
  */
 
 /**
- * The camera's own settings; one left out stays as it is. macOS lets no program
+ * The camera's own settings; one left out stays as it is. Closing the
+ * camera puts back what was changed. macOS lets no program
  * set a value, only `'auto'`, and that only on some cameras (not a MacBook's own).
  * @typedef {Object} CameraSettings
  * @property {number|'auto'} [exposure] - Milliseconds. On automatic, a dim room makes for long
@@ -49,7 +50,7 @@
  * With the settings of CameraSettings beside these. The nearest mode the camera
  * has is taken: the size first (larger before smaller), then the rate.
  * @typedef {Object} CameraOptions
- * @property {string} [id] - From `devices()`; without it, the first.
+ * @property {string} [id] - From `devices()`; without it, the first (real cameras are listed before virtual ones).
  * @property {number} [width=1920]
  * @property {number} [height=1080]
  * @property {number} [fps=60]
