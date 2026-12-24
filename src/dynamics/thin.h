@@ -13,12 +13,13 @@
 // goes on from substep to substep, so a taut knot stands still. Which side of each
 // other two edges are on is remembered while they touch: they do not slip through.
 //
-// What it leaves out: twist (a cord turned about itself does not mind), and a sheet does not tear.
+// What it leaves out: twist (a cord turned about itself does not mind).
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace bro::dynamics {
@@ -30,12 +31,12 @@ struct ThinDesc {
     float radius = 0.005f;                 // half its thickness (m)
     float mass = 0.1f;                     // of all of it (kg)
     float friction = 0.5f;
-    float stretch = 0.0f;                  // how much longer it gets a newton (1/N): 0 not at all
+    float stretch = 0.0f;                  // how much longer it gets a newton (a sheet: a newton a metre of its width): 0 not at all
     float bend = 0.0f;                     // against bending: a cord's EI (N m^2), a sheet's D (N m)
     bool keepShape = false;                // it bends back to the shape it was made in, not to straight or flat
     float damping = 3.0f;                  // how fast neighbours come to one speed (1/s)
     float drag = 1.1f;                     // of the air on it (its drag coefficient)
-    float strength = 0.0f;                 // the pull that parts a cord (N); 0: any
+    float strength = 0.0f;                 // the pull that parts a cord (N), or tears a sheet (N a metre of its width); 0: none does
     std::uint32_t layers = 1;
     std::uint32_t mask = 0xffffffffu;
     bool touchSelf = true;
@@ -55,6 +56,7 @@ public:
         double rest = 0;
         double pull = 0;        // N, over the last step
         double now = 0;         // N, in the last substep
+        double wide = 0;        // m: how much of a sheet's width it carries
         bool cut = false;
     };
     // A point held: on a body (at its place there), or in the world, carried from `from` to `at`
@@ -85,6 +87,10 @@ public:
     const Hold* held(std::int32_t point) const;
     // Parts a cord between point `edge` and the next.
     bool cut(std::int32_t edge);
+    // A sheet, where the pull across it over the last step was more than it holds: points part there, each
+    // piece of it with one of its own, the new ones after all the others. Whether any did.
+    bool tear();
+    bool tears() const { return sheet() && desc.strength > 0; }
     // How far along the cord a point is (m).
     double along(std::int32_t point) const { return along_[static_cast<std::size_t>(point)]; }
     double length() const { return length_; }
@@ -103,10 +109,16 @@ public:
     std::vector<Bend> bends;
     std::vector<Hold> holds;        // by point
     std::vector<float> wind;        // m/s: three for all of it, or three a point
+    std::vector<std::int32_t> source;  // a sheet's: the point as made that each is, or was torn from
+    std::uint32_t torn = 0;         // how many times its triangles have come to have other points
 
 private:
+    void weave();
+    // It in other pieces: each point torn from one of those it was made with. Null when they do not fit it.
+    std::unique_ptr<Thin> pieced(const std::vector<std::int32_t>& from, const std::vector<std::int32_t>& triangles, const std::vector<Edge>& its) const;
     std::vector<double> along_;
     double length_ = 0;
+    double perArea_ = 0;            // kg/m^2, of a sheet
 };
 
 }  // namespace bro::dynamics

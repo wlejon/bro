@@ -15,6 +15,7 @@ add_library(bro_dynamics STATIC
     world_joints.cpp
     thin.cpp
     thin_near.cpp
+    thin_tear.cpp
     thin_colour.cpp
     thin_solver.cpp
     structure.cpp

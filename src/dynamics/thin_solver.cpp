@@ -484,14 +484,15 @@ void ThinSolve::stirBy(Body& b, const std::vector<std::int32_t>& by) {
     if (all) b.told = b.off, b.toldTurn = b.turn;
 }
 
-// How firmly a sheet's edge is worked out, and what it pulls with at a length.
-double ThinSolve::firmOf(const Thin& k, std::int32_t o, const Thin::Edge& e) const {
-    const double s = kFirm / (h * h) * std::max(pt[static_cast<std::size_t>(o + e.a)].m, pt[static_cast<std::size_t>(o + e.b)].m);
-    return k.desc.stretch > 0 ? std::min(s, 1 / (static_cast<double>(k.desc.stretch) * e.rest)) : s;
+// How much longer an edge gets a newton.
+double ThinSolve::givesOf(const Thin& k, const Thin::Edge& e) const {
+    return static_cast<double>(k.desc.stretch) * e.rest / (k.sheet() ? e.wide : 1.0);
 }
 
-double ThinSolve::pullOf(const Thin& k, std::int32_t o, const Thin::Edge& e, double is) const {
-    return firmOf(k, o, e) * (is - e.rest);
+// How a sheet's edge pulls, in this substep.
+ThinSolve::Tie ThinSolve::tieOf(const Thin& k, std::int32_t o, const Thin::Edge& e) const {
+    const double gives = givesOf(k, e);
+    return {e.rest, kFirm / (h * h) * std::max(pt[static_cast<std::size_t>(o + e.a)].m, pt[static_cast<std::size_t>(o + e.b)].m), gives > 0 ? 1 / gives : 1e300};
 }
 
 // One of a sheet's points, unless nothing about it has moved since its last turn.
@@ -509,18 +510,33 @@ bool ThinSolve::sheetPoint(Thin& k, std::size_t thing, std::size_t i) {
     S3 s = m;
     around(o + static_cast<std::int32_t>(i), false, k, o, thing, f, s);
     for (std::int32_t q = l.edgeAt[i]; q < l.edgeAt[i + 1]; q++) {
-        const Lists::Tie& e = l.tie[static_cast<std::size_t>(q)];
+        const Lists::To& e = l.tie[static_cast<std::size_t>(q)];
         const D3 d = pt[static_cast<std::size_t>(e.to)].x - p.x;
-        const double lg = std::max(1e-12, length(d)), pull = e.firm * (lg - e.rest);
+        const double lg = std::max(1e-12, length(d));
+        double slope;
+        const double pull = e.tie.pull(lg, slope);
         f += d * (pull / lg);
-        s += S3::about(d * (1 / lg), e.firm, std::max(0.0, pull) / lg);
+        s += S3::about(d * (1 / lg), slope, std::max(0.0, pull) / lg);
     }
     for (std::int32_t q = l.pullAt[i]; q < l.pullAt[i + 1]; q++) {
         const Lists::Pull& b = l.pull[static_cast<std::size_t>(q)];
         f += (pt[static_cast<std::size_t>(b.to)].x - p.x) * b.by;
     }
     s += S3{l.stiff[i], 0, 0, l.stiff[i], 0, l.stiff[i]};
-    const D3 by = F3(s).solve(f);
+    D3 by = F3(s).solve(f);
+    // (Where an edge goes taut it is worked out how it pulls there only once it is there: no further past
+    // that at a time than it can come back from.)
+    double share = 1;
+    const double far2 = dot(by, by);
+    for (std::int32_t q = l.edgeAt[i]; q < l.edgeAt[i + 1]; q++) {
+        const Lists::To& e = l.tie[static_cast<std::size_t>(q)];
+        const double may = 1.5 * Tie::kTaut * e.tie.rest;
+        if (far2 < may * may) continue;
+        const D3 d = pt[static_cast<std::size_t>(e.to)].x - p.x;
+        const double is = length(d), then = length(d - by), top = std::max(is, e.tie.rest) + may;
+        if (then > top) share = std::min(share, (top - is) / (then - is));
+    }
+    by = by * share;
     if (p.held) {
         const D3 g = m * by;
         Body& b = bodies[static_cast<std::size_t>(p.body)];
@@ -819,7 +835,10 @@ void ThinSolve::solve() {
             if (!k || lists[q].led) continue;
             each(k->edges.size(), [&](std::size_t i) {
                 Thin::Edge& e = k->edges[i];
-                if (k->sheet()) e.now = pullOf(*k, base[q], e, length(pt[static_cast<std::size_t>(base[q] + e.b)].x - pt[static_cast<std::size_t>(base[q] + e.a)].x));
+                if (k->sheet()) {
+                    double slope;
+                    e.now = tieOf(*k, base[q], e).pull(length(pt[static_cast<std::size_t>(base[q] + e.b)].x - pt[static_cast<std::size_t>(base[q] + e.a)].x), slope);
+                }
                 if (!e.cut) e.pull += e.now / n;
             });
         }
@@ -869,6 +888,7 @@ void ThinSolve::finish() {
         if (std::binary_search(shifted.begin(), shifted.end(), m.body)) m.pose = poseOf(b3Body_GetTransform(w.bodies[m.body].id));
     tell();
     strained();
+    tears();
 }
 
 void ThinSolve::tell() {

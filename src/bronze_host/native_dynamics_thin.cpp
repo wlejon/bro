@@ -191,6 +191,21 @@ bool HostDynamicsThin::cut(int32_t edge) noexcept {
     return t && t->cut(edge);
 }
 
+ev::Value HostDynamicsThin::triangles() {
+    const Thin* t = get();
+    return makeI32Array(t ? t->desc.triangles : std::vector<std::int32_t>{});
+}
+
+ev::Value HostDynamicsThin::sources() {
+    const Thin* t = get();
+    return makeI32Array(t ? t->source : std::vector<std::int32_t>{});
+}
+
+double HostDynamicsThin::tornGet() const noexcept {
+    const Thin* t = get();
+    return t ? t->torn : 0;
+}
+
 void installDynamicsThinClass() {
     using T = HostDynamicsThin;
     ev::bindClass<T>(false)
@@ -207,6 +222,9 @@ void installDynamicsThinClass() {
         .method<&T::setWind>("setWind")
         .method<&T::pulls>("pulls")
         .method<&T::cut>("cut")
+        .method<&T::triangles>("triangles")
+        .method<&T::sources>("sources")
+        .prop<&T::tornGet>("torn")
         .install();
 }
 

@@ -206,15 +206,34 @@ struct ThinSolve {
     std::vector<D3> listed, going;    // where each point was then, and its speed
     int since = 0, until = 0;         // substeps since then, and how many it was for
     std::vector<double> roam;
+    // How a sheet's edge pulls at a length. About its own it is as firm as is worked out well; drawn out,
+    // it goes taut as cloth does, its pull e times as great with each kTaut of its length more. So a
+    // great load draws it out by a few hundredths, however light its points are. That goes by its length
+    // alone: made firmer after a pull instead, a substep late, a sheet shakes itself to pieces.
+    struct Tie {
+        static constexpr double kTaut = 0.008, kMost = 8;   // (and from kMost of those on straight)
+        double rest, firm, most;      // most: N/m, of what gives (`stretch`)
+        double pull(double is, double& slope) const {
+            const double by = is - rest, taut = kTaut * rest;
+            slope = std::min(firm, most);
+            double f = slope * by;
+            if (by < 0.1 * taut) return f;
+            const double to = std::min(by, kMost * taut), up = std::exp(to / taut), down = 1 / up;
+            const double stiff = firm * 0.5 * (up + down), g = firm * taut * 0.5 * (up - down) + stiff * (by - to);
+            if (!(g < most * by)) { slope = most; return most * by; }
+            slope = stiff;
+            return g;
+        }
+    };
     struct Lists {                    // a sheet's edges and bends by point, and the points they tie it to
         double settled = 0;   // m: what goes less than this in a pass has settled
         bool led = false;     // all of it is held in the world: it is where it is led, whatever it meets
         std::vector<std::int32_t> edge, edgeAt, bend, bendAt, tied, tiedAt;
         // What of them stays as it is through a step, by point (rows()): its edges, and what its bends come to
         // together: each other point's pull on it is `by` times how far off it is.
-        struct Tie { std::int32_t to; double rest, firm; };
+        struct To { std::int32_t to; Tie tie; };
         struct Pull { std::int32_t to; double by; };
-        std::vector<Tie> tie;
+        std::vector<To> tie;
         std::vector<Pull> pull;
         std::vector<std::int32_t> pullAt, shaped, shapedAt;  // (and the bends that keep a shape, which are not so simple)
         std::vector<double> stiff;                           // against bending
@@ -279,6 +298,8 @@ struct ThinSolve {
     bool pairsHold() const;
     void inside(const std::vector<ThinSolver::Kept>& old, const std::vector<bool>& taken);
 
+    void tears();   // thin_tear.cpp
+
     // thin_solver.cpp
     void gather();
     void air();
@@ -292,8 +313,8 @@ struct ThinSolve {
     void stirBy(Body& b, const std::vector<std::int32_t>& by);
     void pushBody(Body& b, D3 r, D3 force);
     void cord(Thin& k, std::size_t thing, std::size_t from, std::size_t n, bool ring);
-    double firmOf(const Thin& k, std::int32_t o, const Thin::Edge& e) const;
-    double pullOf(const Thin& k, std::int32_t o, const Thin::Edge& e, double is) const;
+    Tie tieOf(const Thin& k, std::int32_t o, const Thin::Edge& e) const;
+    double givesOf(const Thin& k, const Thin::Edge& e) const;
     void sheet(Thin& k, std::size_t thing, bool forward);
     void press(std::int32_t body, const std::vector<std::int32_t>& by);
     void speeds();

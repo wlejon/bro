@@ -554,15 +554,17 @@ class World {
      *   radius     half its thickness (m, 0.005)
      *   mass       of all of it (kg, 0.1)
      *   friction   of its surface (0.5); with a body, the root of the two's product
-     *   stretch    how much longer it gets a newton of pull (1/N, 0: not at all). A sheet is worked
-     *              out a little softer than that: under its own weight it gives under 1 %
+     *   stretch    how much longer it gets a newton of pull (1/N, 0: not at all); a sheet, a newton
+     *              a metre of its width, however fine its mesh. One of 0 goes taut as cloth does:
+     *              under its own weight it gives under 1 %, under a great load a few per cent
      *   bend       how it resists bending (0): a cord's E I (N m^2; 4 mm rope about 1e-4), a
      *              sheet's stiffness (N m; cotton about 1e-5)
      *   keepShape  true: it bends back to the shape it was made in, not to straight or flat
      *   closed     true: a cord whose last point is joined to its first
      *   damping    how fast neighbours come to one speed (1/s, 3)
      *   drag       of the air and the wind on it (1.1)
-     *   strength   the pull a cord parts at (N, 0: none)
+     *   strength   the pull a cord parts at (N), or a sheet tears at (N a metre of its width, across
+     *              the pull; 0: none). Cotton is 5000 to 15000, paper 2000, a rotten rag some 100s
      *   touchSelf  false: it does not mind itself (cheaper; for what never folds)
      *   layers, mask  as a body's
      * Points a cord's thickness apart, or nearer, bend and knot best; what is longer between two
@@ -572,7 +574,13 @@ class World {
      * A body meets a sheet at its points and edges, not inside its triangles: make those no larger
      * than what is to lie on it.
      *
-     * Not in it: a cord does not twist, a sheet does not tear, and the world's rays and queries do
+     * A sheet tears where it is pulled hardest, along its triangles' edges, and goes on tearing at
+     * half of what it took to begin, up to some five edges each way a step. Its points part there:
+     * `count` grows and `triangles()` changes, told by `torn`, so draw it from those:
+     * `if (c.torn !== seen) { seen = c.torn; indices = new Uint32Array(c.triangles()); }`, and
+     * take a new point's texture place from the one it was torn from (`sources()`).
+     *
+     * Not in it: a cord does not twist, and the world's rays and queries do
      * not meet thin things. A snapshot (`bro.timeline.trackDynamics`) keeps them, for a world with
      * the same ones.
      *
@@ -580,8 +588,8 @@ class World {
      * 1/60 s step, a knot in 240 points about 10 ms, 625 points of cloth folded on themselves
      * about 40 ms (`counts.thinMs`; `thinRate` trades that against stiffness). Cloth of 256 points
      * or more is shared among the world's `workers` (up to 8), to the same result: that one takes
-     * about 14 ms on 8, a skirt of 1456 points on a walking figure 63 ms on one and 16 on 8, and
-     * on a running one 95 and 24.
+     * about 14 ms on 8, a skirt of 1456 points on a walking figure 71 ms on one and 17 on 8, and
+     * on a running one 27 on 8.
      *
      * @param {{points: number[]|Float32Array, triangles?: number[]|Int32Array, radius?: number,
      *          mass?: number, friction?: number, stretch?: number, bend?: number, keepShape?: boolean,
@@ -778,8 +786,8 @@ class Thin {
      *
      * Lead the skin as finely as it is drawn: what is drawn finer than what the cloth lies on shows
      * through it by the difference (2 mm for a figure led by 3 cm triangles, none by 1.8 cm). A
-     * figure of 7500 points walking or running in a sleeve and a cape (2840 points) takes about
-     * 37 ms a step on 8 threads, one of 2700 about 28.
+     * figure of 7500 points running in a sleeve and a cape (2840 points) takes about 42 ms a
+     * step on 8 threads.
      *
      * @example
      * const skin = w.addThin({ points: body.positions, triangles: body.indices, radius: 0.003, touchSelf: false });
@@ -796,6 +804,18 @@ class Thin {
 
     /** The wind on it (m/s): one `[x, y, z]` for all, or x y z a point; `[]` for none. @param {number[]|Float32Array} wind */
     setWind(wind) {}
+
+    /**
+     * A sheet's triangles as they are now, three points each: in the order it was made with, and
+     * with the same corners but where it has torn, where they are new points. @returns {Int32Array}
+     */
+    triangles() {}
+
+    /** Of each of a sheet's points, the one of those it was made with that it is, or was torn from. @returns {Int32Array} */
+    sources() {}
+
+    /** Goes up each time a sheet's `triangles` change. @type {number} */
+    get torn() {}
 
     /** Parts a cord between point `edge` and the next. False when there is no such edge, or it is a sheet's. @param {number} edge @returns {boolean} */
     cut(edge) {}

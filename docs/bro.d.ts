@@ -3608,6 +3608,9 @@ declare class Thin {
   positions(...args: any[]): any;
   pulls(...args: any[]): any;
   setWind(...args: any[]): any;
+  sources(...args: any[]): any;
+  torn(...args: any[]): any;
+  triangles(...args: any[]): any;
   velocities(...args: any[]): any;
   [key: string]: any;
 }

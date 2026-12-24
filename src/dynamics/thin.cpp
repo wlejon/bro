@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <utility>
 
 namespace bro::dynamics {
@@ -25,6 +26,10 @@ void put(std::vector<std::uint8_t>& out, const void* p, std::size_t n) {
     const auto* c = static_cast<const std::uint8_t*>(p);
     out.insert(out.end(), c, c + n);
 }
+
+// Of a triangle's area over an edge of it, as the width that edge carries: a strip of squares cut
+// across then gives as it is told to.
+constexpr double kWide = 0.9;
 
 }  // namespace
 
@@ -103,44 +108,77 @@ Thin::Thin(ThinDesc d) : desc(std::move(d)) {
             }
         }
     } else {
-        const auto& t = desc.triangles;
-        std::map<std::pair<std::int32_t, std::int32_t>, std::int32_t> seen;  // an edge's first triangle's other point
-        for (std::size_t i = 0; i < t.size(); i += 3) {
-            V e, f;
-            sub(at(t[i + 1]), at(t[i]), e);
-            sub(at(t[i + 2]), at(t[i]), f);
-            const double a = area2(e, f) / 2;
-            all += a;
-            for (int k = 0; k < 3; k++) share[static_cast<std::size_t>(t[i + static_cast<std::size_t>(k)])] += a / 3;
-            for (std::size_t k = 0; k < 3; k++) {
-                const std::int32_t p = t[i + k], q = t[i + (k + 1) % 3], o = t[i + (k + 2) % 3];
-                const auto key = std::minmax(p, q);
-                const auto [it, first] = seen.try_emplace({key.first, key.second}, o);
-                if (first) {
-                    edge(key.first, key.second);
-                } else if (desc.bend > 0 && it->second >= 0 && it->second != o) {
-                    // Bergou's isometric bending of the two triangles about this edge.
-                    const std::int32_t s = it->second;
-                    V e0, e1, e2, e3, e4, r0;
-                    sub(at(q), at(p), e0);
-                    sub(at(s), at(p), e1);
-                    sub(at(o), at(p), e2);
-                    sub(at(s), at(q), e3);
-                    sub(at(o), at(q), e4);
-                    for (int m = 0; m < 3; m++) r0[m] = -e0[m];
-                    const double c1 = cot(e0, e1), c2 = cot(e0, e2), c3 = cot(r0, e3), c4 = cot(r0, e4);
-                    Bend b;
-                    b.p[0] = p; b.p[1] = q; b.p[2] = s; b.p[3] = o;
-                    b.c[0] = c3 + c4; b.c[1] = c1 + c2; b.c[2] = -c1 - c3; b.c[3] = -c2 - c4;
-                    b.compliance = (area2(e0, e1) + area2(e0, e2)) / 2 / (3 * static_cast<double>(desc.bend));
-                    finish(b);
-                    it->second = -1;
+        source.resize(n);
+        for (std::size_t i = 0; i < n; i++) source[i] = static_cast<std::int32_t>(i);
+        weave();
+        return;
+    }
+    w.resize(n);
+    for (std::size_t i = 0; i < n; i++) w[i] = all / (static_cast<double>(desc.mass) * std::max(share[i], 1e-9 * all));
+}
+
+// A sheet's edges, bends and masses from its triangles as they lay when made. The edges it has stay as
+// they are, in their places.
+void Thin::weave() {
+    const auto& t = desc.triangles;
+    const std::size_t n = desc.points.size() / 3;
+    const auto side = [&](std::int32_t to, std::int32_t from, V o) {
+        for (std::size_t k = 0; k < 3; k++) o[k] = static_cast<double>(desc.points[3 * static_cast<std::size_t>(to) + k]) - desc.points[3 * static_cast<std::size_t>(from) + k];
+    };
+    struct Seen { std::int32_t first; std::size_t edge; };
+    std::map<std::pair<std::int32_t, std::int32_t>, Seen> seen;  // an edge, and its first triangle's other point; -2: none yet
+    for (std::size_t i = 0; i < edges.size(); i++) seen.emplace(std::minmax(edges[i].a, edges[i].b), Seen{-2, i});
+    std::vector<double> share(n, 0.0);
+    double all = 0;
+    bends.clear();
+    for (Edge& e : edges) e.wide = 0;
+    for (std::size_t i = 0; i < t.size(); i += 3) {
+        V e, f;
+        side(t[i + 1], t[i], e);
+        side(t[i + 2], t[i], f);
+        const double a = area2(e, f) / 2;
+        all += a;
+        for (std::size_t k = 0; k < 3; k++) share[static_cast<std::size_t>(t[i + k])] += a / 3;
+        for (std::size_t k = 0; k < 3; k++) {
+            const std::int32_t p = t[i + k], q = t[i + (k + 1) % 3], o = t[i + (k + 2) % 3];
+            const auto key = std::minmax(p, q);
+            const auto [it, fresh] = seen.try_emplace({key.first, key.second}, Seen{o, edges.size()});
+            if (fresh) {
+                V l;
+                side(key.second, key.first, l);
+                edges.push_back({key.first, key.second, len(l)});
+            } else if (it->second.first == -2) {
+                it->second.first = o;
+            } else if (desc.bend > 0 && it->second.first >= 0 && it->second.first != o) {
+                // Bergou's isometric bending of the two triangles about this edge.
+                const std::int32_t s = it->second.first;
+                V e0, e1, e2, e3, e4, r0;
+                side(q, p, e0);
+                side(s, p, e1);
+                side(o, p, e2);
+                side(s, q, e3);
+                side(o, q, e4);
+                for (int m = 0; m < 3; m++) r0[m] = -e0[m];
+                const double c1 = cot(e0, e1), c2 = cot(e0, e2), c3 = cot(r0, e3), c4 = cot(r0, e4);
+                Bend b;
+                b.p[0] = p; b.p[1] = q; b.p[2] = s; b.p[3] = o;
+                b.c[0] = c3 + c4; b.c[1] = c1 + c2; b.c[2] = -c1 - c3; b.c[3] = -c2 - c4;
+                b.compliance = (area2(e0, e1) + area2(e0, e2)) / 2 / (3 * static_cast<double>(desc.bend));
+                if (desc.keepShape) {
+                    V c = {0, 0, 0};
+                    for (int m = 0; m < 4; m++) for (std::size_t k2 = 0; k2 < 3; k2++) c[k2] += b.c[m] * desc.points[3 * static_cast<std::size_t>(b.p[m]) + k2];
+                    b.rest = len(c);
                 }
+                bends.push_back(b);
+                it->second.first = -1;
             }
+            Edge& its = edges[it->second.edge];
+            its.wide += kWide * a / its.rest;
         }
     }
     w.resize(n);
     for (std::size_t i = 0; i < n; i++) w[i] = all / (static_cast<double>(desc.mass) * std::max(share[i], 1e-9 * all));
+    perArea_ = static_cast<double>(desc.mass) / all;
 }
 
 double Thin::restDistance2(std::int32_t a, std::int32_t b) const {
@@ -200,6 +238,11 @@ void Thin::write(std::vector<std::uint8_t>& out) const {
     put(out, head, sizeof head);
     put(out, x.data(), x.size() * sizeof(double));
     put(out, v.data(), v.size() * sizeof(double));
+    if (tears()) {
+        put(out, source.data(), source.size() * sizeof(std::int32_t));
+        put(out, desc.triangles.data(), desc.triangles.size() * sizeof(std::int32_t));
+        for (const Edge& e : edges) { put(out, &e.a, sizeof e.a); put(out, &e.b, sizeof e.b); }
+    }
     for (const Edge& e : edges) {
         put(out, &e.pull, sizeof e.pull);
         put(out, &e.now, sizeof e.now);
@@ -222,11 +265,30 @@ bool Thin::read(const std::uint8_t* data, std::size_t size, std::size_t& pos, bo
         return true;
     };
     std::uint32_t head[3];
-    if (!get(head, sizeof head) || head[0] != count() || head[1] != edges.size() || head[2] > count()) return false;
-    std::vector<double> nx(x.size()), nv(v.size());
+    if (!get(head, sizeof head) || head[2] > head[0]) return false;
+    // (What tears may have been in more pieces then, or in fewer.)
+    if (!tears() && (head[0] != count() || head[1] != edges.size())) return false;
+    if (head[0] > desc.triangles.size() + count() || head[1] > desc.triangles.size() + edges.size()) return false;
+    const std::size_t n = head[0];
+    std::vector<double> nx(3 * n), nv(3 * n);
     if (!get(nx.data(), nx.size() * sizeof(double)) || !get(nv.data(), nv.size() * sizeof(double))) return false;
     for (const auto* list : {&nx, &nv}) for (double p : *list) if (!std::isfinite(p)) return false;
     std::vector<Edge> ne = edges;
+    std::unique_ptr<Thin> as;
+    if (tears()) {
+        std::vector<std::int32_t> from(n), tri(desc.triangles.size());
+        ne.assign(head[1], {});
+        if (!get(from.data(), n * sizeof(std::int32_t)) || !get(tri.data(), tri.size() * sizeof(std::int32_t))) return false;
+        for (Edge& e : ne) {
+            if (!get(&e.a, sizeof e.a) || !get(&e.b, sizeof e.b) || e.a < 0 || e.b <= e.a || static_cast<std::size_t>(e.b) >= n) return false;
+        }
+        if (from != source || tri != desc.triangles || edges.size() != ne.size() ||
+            !std::equal(ne.begin(), ne.end(), edges.begin(), [](const Edge& a, const Edge& b) { return a.a == b.a && a.b == b.b; })) {
+            as = pieced(from, tri, ne);
+            if (!as) return false;
+        }
+        for (std::size_t i = 0; i < ne.size(); i++) ne[i].rest = (as ? as->edges : edges)[i].rest;
+    }
     for (Edge& e : ne) {
         std::uint8_t cut = 0;
         if (!get(&e.pull, sizeof e.pull) || !get(&e.now, sizeof e.now) || !get(&cut, 1) || !std::isfinite(e.pull) ||
@@ -237,12 +299,17 @@ bool Thin::read(const std::uint8_t* data, std::size_t size, std::size_t& pos, bo
     std::int32_t before = -1;
     for (Hold& h : nh) {
         if (!get(&h.point, sizeof h.point) || !get(&h.body, sizeof h.body) || !get(h.at, sizeof h.at) || !get(h.from, sizeof h.from)) return false;
-        if (h.point <= before || static_cast<std::size_t>(h.point) >= count()) return false;
+        if (h.point <= before || static_cast<std::size_t>(h.point) >= n) return false;
         if (h.body != 0xffffffffu && !bodyLives(h.body)) return false;
         for (double p : {h.at[0], h.at[1], h.at[2], h.from[0], h.from[1], h.from[2]}) if (!std::isfinite(p)) return false;
         before = h.point;
     }
     if (apply) {
+        if (as) {
+            as->torn = torn + 1;
+            as->begun = begun;
+            *this = std::move(*as);
+        }
         x = std::move(nx);
         v = std::move(nv);
         edges = std::move(ne);

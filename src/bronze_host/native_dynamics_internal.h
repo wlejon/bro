@@ -136,6 +136,9 @@ struct HostDynamicsThin {
     void setWind(bronze::embed::Value wind);
     bronze::embed::Value pulls(std::optional<bronze::embed::Value> out);
     bool cut(int32_t edge) noexcept;
+    bronze::embed::Value triangles();
+    bronze::embed::Value sources();
+    double tornGet() const noexcept;
 };
 
 // bro.dynamics.planStructure's: a structure being cut on a thread of its own, for

@@ -23,7 +23,7 @@ void ThinSolve::rows() {
         const std::int32_t o = base[q];
         for (std::int32_t at : l.edge) {
             const Thin::Edge& e = k->edges[static_cast<std::size_t>(at / 4)];
-            l.tie.push_back({o + (at % 4 ? e.a : e.b), e.rest, firmOf(*k, o, e)});
+            l.tie.push_back({o + (at % 4 ? e.a : e.b), tieOf(*k, o, e)});
         }
         std::vector<double> by(k->count(), 0.0);
         std::vector<std::int32_t> to;
