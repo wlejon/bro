@@ -281,7 +281,7 @@ void ThinSolve::tears() {
     };
     const std::vector<Many> before = many();
     bool any = false;
-    for (auto& k : t.things) if (k) any = k->tear() || any;
+    for (auto& k : t.things) if (k) any = k->tear() || any, any = k->rewind(T) || any;
     if (!any) return;
     const std::vector<Many> after = many();
     const auto now = [&](std::uint64_t id, int kind, int last) {

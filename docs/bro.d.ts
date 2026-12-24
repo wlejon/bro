@@ -3607,9 +3607,11 @@ declare class Thin {
   count(...args: any[]): any;
   cut(...args: any[]): any;
   destroy(...args: any[]): any;
+  haul(...args: any[]): any;
   hold(...args: any[]): any;
   id(...args: any[]): any;
   lead(...args: any[]): any;
+  length(...args: any[]): any;
   letGo(...args: any[]): any;
   place(...args: any[]): any;
   positions(...args: any[]): any;

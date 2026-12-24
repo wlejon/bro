@@ -576,6 +576,7 @@ void ThinSolve::solve() {
     };
     for (int s = 0; s < n; s++) {
         left = T - s * h;
+        for (auto& k : t.things) if (k) k->haul(h);
         near();
         if (s == 0) doubtful();
         colours();
