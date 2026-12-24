@@ -17,6 +17,9 @@ void decorateVideoProto(ObjectBuilder& b);
 /// algorithm. False, with nothing done, for another element.
 bool setMediaSource(dom::Element* el, const std::string& src);
 
+/// Setting an element's currentTime: the seek and its events.
+void seekMedia(dom::Element* el, double seconds);
+
 /// What createMediaElementSource writes to for an <audio> or <video> element; null for anything else.
 std::shared_ptr<broaudio::MediaElementOutput> mediaElementOutputOf(Value element);
 

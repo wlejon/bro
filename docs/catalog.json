@@ -122,6 +122,10 @@
           "desc": "<video> playback, VideoEncoder (WebM/VP9), GifEncoder"
         },
         {
+          "file": "media-session-api.js",
+          "desc": "navigator.mediaSession: the desktop's Now Playing and the media keys"
+        },
+        {
           "file": "video-output-api.js",
           "desc": "bro.video.output: viewer video output settings, picture/color-vision pass, and device capabilities"
         },

@@ -68,6 +68,7 @@ const API_GROUPS = [
     ['file-api.js', 'Blob / File, FileReader, URL.createObjectURL'],
     ['clipboard-api.js', 'navigator.clipboard, ClipboardItem, and copy/cut/paste events'],
     ['video-api.js', '<video> playback, VideoEncoder (WebM/VP9), GifEncoder'],
+    ['media-session-api.js', "navigator.mediaSession: the desktop's Now Playing and the media keys"],
     ['video-output-api.js', "bro.video.output: viewer video output settings, picture/color-vision pass, and device capabilities"],
     ['media-api.js', 'VideoEncoder, GifEncoder, and bro.media (peaks, thumbnails, probe, tags)'],
     ['camera-api.js', 'bro.camera: cameras, their pictures with when each was taken, and cameras the program feeds'],

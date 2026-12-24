@@ -10,7 +10,7 @@ add_library(bro_platform STATIC
     desktop_platform.cpp desktop_bell.cpp desktop_progress.cpp
     desktop_notifications.cpp desktop_tray.cpp desktop_hotkeys.cpp
     desktop_single_instance.cpp control_socket.cpp permission_prompts.cpp
-    reveal_path.cpp broadcast_stream.cpp)
+    reveal_path.cpp broadcast_stream.cpp desktop_now_playing.cpp)
 target_include_directories(bro_platform PUBLIC ${bro_SOURCE_DIR}/src)
 if(WIN32)
     # The Win32 window system.
@@ -51,10 +51,13 @@ elseif(APPLE)
         "-framework UniformTypeIdentifiers")
     # UNUserNotificationCenter (notifications from a bundled bro).
     target_sources(bro_platform PRIVATE desktop_notifications_mac.mm desktop_tray_mac.mm
-                                                desktop_hotkeys_mac.mm desktop_progress_mac.mm)
+                                                desktop_hotkeys_mac.mm desktop_progress_mac.mm
+                                                desktop_now_playing_mac.mm)
     set_source_files_properties(desktop_notifications_mac.mm desktop_tray_mac.mm desktop_hotkeys_mac.mm
-                                desktop_progress_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    target_link_libraries(bro_platform PRIVATE "-framework AppKit" "-framework UserNotifications")
+                                desktop_progress_mac.mm desktop_now_playing_mac.mm
+                                PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(bro_platform PRIVATE "-framework AppKit" "-framework UserNotifications"
+        "-framework MediaPlayer")
     # The desktop's pixels (screen_grab.h): ScreenCaptureKit.
     target_sources(bro_platform PRIVATE screen_grab_mac.mm)
     set_source_files_properties(screen_grab_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")

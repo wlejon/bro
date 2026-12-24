@@ -481,6 +481,30 @@ v.stepFrame(-1);                        // back to where you were, exactly
 // before `duration` - the width of its own presentation interval, and no more.
 
 // ---------------------------------------------------------------------------
+// Pictures on a canvas, and one by one
+// ---------------------------------------------------------------------------
+//
+// ctx.drawImage(v, ...) and ctx.createPattern(v, ...) take the picture shown
+// now, upright as videoWidth and videoHeight say. The video need not be in the
+// page: one made with createElement('video') plays, and is drawn, all the same.
+//
+// v.requestVideoFrameCallback(fn), calls fn(now, metadata) once, in the first
+//                          frame that has a new picture, before that frame's
+//                          requestAnimationFrame callbacks. metadata:
+//                          { mediaTime, width, height, presentedFrames,
+//                          presentationTime, expectedDisplayTime }: the
+//                          picture's own time in seconds, and `now` for the
+//                          last two. Ask again from fn for the next. Paused,
+//                          only a seek brings one. Returns a number for
+// v.cancelVideoFrameCallback(id).
+
+const drawEach = (now, m) => {
+    ctx.drawImage(v, 0, 0, 640, 360);
+    v.requestVideoFrameCallback(drawEach);
+};
+v.requestVideoFrameCallback(drawEach);
+
+// ---------------------------------------------------------------------------
 // Audio: volume / muted / playbackRate
 // ---------------------------------------------------------------------------
 //

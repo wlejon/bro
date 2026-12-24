@@ -8,6 +8,7 @@
 
 #include "bronze_host/host_url_reflect.h"
 #include "bronze_host/host_element_video.h"
+#include "bronze_host/host_video_picture.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_node.h"
@@ -103,6 +104,15 @@ bool setMediaSource(dom::Element* el, const std::string& src) {
     auto* v = getVideoControl(el, true);
     if (v && !src.empty() && (!hadControl || same)) v->load(src);
     return true;
+}
+
+void seekMedia(dom::Element* el, double seconds) {
+    auto* v = el ? el->videoControl() : nullptr;
+    if (!v) return;
+    fireMediaEvent(el, "seeking");
+    v->seekTo(seconds);
+    fireMediaEvent(el, "seeked");
+    fireMediaEvent(el, "timeupdate");
 }
 
 void decorateMediaProto(ObjectBuilder& b) {
@@ -229,13 +239,7 @@ void decorateMediaProto(ObjectBuilder& b) {
         [](Value self, std::span<const Value> a) -> Value {
             auto* el = getElement(self);
             if (!el || a.empty()) return ev::undefined();
-            double t = ev::toDouble(a[0]);
-            if (auto* v = el->videoControl()) {
-                fireMediaEvent(el, "seeking");
-                v->seekTo(t);
-                fireMediaEvent(el, "seeked");
-                fireMediaEvent(el, "timeupdate");
-            }
+            seekMedia(el, ev::toDouble(a[0]));
             return ev::undefined();
         });
 
@@ -464,6 +468,7 @@ void decorateMediaProto(ObjectBuilder& b) {
 }
 
 void decorateVideoProto(ObjectBuilder& b) {
+    decorateVideoFrameCallbacks(b);
     b.accessor("videoWidth",
         [](Value self, std::span<const Value>) -> Value {
             auto* el = getElement(self);

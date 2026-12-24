@@ -7,6 +7,7 @@
 #include "bronze_host/host_image.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
+#include "bronze_host/host_video_picture.h"
 #include "canvas/canvas_scene.h"
 #include "dom/element.h"
 #include "engine/engine.h"
@@ -77,11 +78,6 @@ void decorateCanvasPatternProto(ObjectBuilder& b) {
 void installCanvasPatternClass() {
     if (!firstInRealm(&g_canvasPatternClass)) return;
     g_canvasPatternClass.install("CanvasPattern", 0, nullptr, decorateCanvasPatternProto);
-}
-
-gfx::ImageRef imageFromRgba(const uint8_t* rgba, int w, int h) {
-    if (!rgba || w <= 0 || h <= 0) return nullptr;
-    return gfx::Image::copy(rgba, w, h, static_cast<size_t>(w) * 4, false);
 }
 
 // What createPattern's image argument resolves to. `bad` is the spec's
@@ -158,9 +154,7 @@ PatternSource resolvePatternSource(Value srcIn) {
             return out;
         }
         if (auto* vc = el->videoControl()) {
-            int vw = 0, vh = 0;
-            const uint8_t* px = vc->currentFrameRgba(&vw, &vh);
-            out.image = imageFromRgba(px, vw, vh);
+            out.image = videoPicture(*vc);
             if (!out.image) out.bad = true;  // HAVE_NOTHING: no frame yet
             return out;
         }
