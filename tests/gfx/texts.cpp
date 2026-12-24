@@ -1,6 +1,6 @@
 // Text through Skia (CPU) and ours: texts.exe N group [case]
 #include "common.h"
-#include "gfx/cpu.h"
+#include "gpu.h"
 #include "gfx/font.h"
 #include <include/core/SkFont.h>
 #include <include/core/SkFontMetrics.h>
@@ -45,7 +45,7 @@ int main(int argc,char**argv){int N=atoi(argv[1]);std::string g=argv[2];int only
   if(getenv("GREY")){float v=atoi(getenv("GREY"))/255.f;c={v,v,v,1};bg={1-v,1-v,1-v,1};}if(getenv("UP")){wt=400;it=false;f.face=gfx::matchFamily(fam,{wt,it});sf.setTypeface(mgr->matchFamilyStyle(fam,SkFontStyle()));}
   gfx::Matrix m=gfx::Matrix::translate(r.f(0,4),g=="big"?140:r.f(50,90));if(g=="turned")m=gfx::Matrix::translate(20,60)*gfx::Matrix::rotate(r.f(-.3f,.5f))*gfx::Matrix::scale(r.f(.6f,1.4f),r.f(.6f,1.4f));if(g=="scaled")m=m*gfx::Matrix::scale(r.f(.5f,2),r.f(.5f,2));
   SkCanvas sc(bm);sc.clear(SkColor4f{bg.r,bg.g,bg.b,1});SkPaint q;q.setAntiAlias(true);q.setColor4f({c.r,c.g,c.b,c.a},nullptr);sc.setMatrix(SkMatrix::MakeAll(m.a,m.c,m.e,m.b,m.d,m.f,0,0,1));sc.drawGlyphs({gl.data(),gl.size()},{sp.data(),sp.size()},{0,0},sf,q);
-  gfx::DisplayList l;gfx::Canvas gc(l,W,H);gc.clear(bg);gc.setMatrix(m);gfx::Paint p;p.color=c;auto t0=std::chrono::steady_clock::now();gfx::drawGlyphs(gc,f,gl,at,p);gfx::draw(l,{px.data(),W*4,{0,0,W,H}});ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t0).count();
+  gfx::DisplayList l;gfx::Canvas gc(l,W,H);gc.clear(bg);gc.setMatrix(m);gfx::Paint p;p.color=c;gfx::drawGlyphs(gc,f,gl,at,p);ms+=drawOurs(l,px,(uint8_t*)bm.getPixels(),W,H);
   auto*s=(uint8_t*)bm.getPixels();int mm=0,n8=0,n32=0;double sum=0;for(int i=0;i<W*H;++i){int e=0;for(int j=0;j<4;++j)e=std::max(e,std::abs(int(s[i*4+j])-px[i*4+j]));mm=std::max(mm,e);sum+=e;n8+=e>8;n32+=e>32;}
   mx=std::max(mx,mm);mean+=sum/(W*H);o8+=n8;o32+=n32;bad+=n32>0;double z=n32*100.+n8+sum*1e-3;
   if(z>worst){worst=z;wk=k;SkBitmap o;o.allocN32Pixels(W*2,H*2);o.eraseColor(SK_ColorRED);for(int y=0;y<H;++y)for(int xx=0;xx<W;++xx){int i=(y*W+xx)*4;*o.getAddr32(xx,y)=SkColorSetRGB(s[i],s[i+1],s[i+2]);*o.getAddr32(xx+W,y)=SkColorSetRGB(px[i],px[i+1],px[i+2]);auto d=[&](int j){return std::min(255,4*std::abs(int(s[i+j])-px[i+j]));};*o.getAddr32(xx,y+H)=SkColorSetRGB(d(0),d(1),d(2));}save("t_"+g+".png",o);if(only>=0)printf("%s %g wt %d it %d\n",fam,size,wt,it);}

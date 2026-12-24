@@ -24,6 +24,10 @@ enum class RenderKernelSource { Present, FrameDiff, KernelCanvas, RgbaToNv12 };
 /// each (source, entry) compiles once.
 KernelShader renderKernelShader(RenderKernelSource source, const char* entry, std::string* err = nullptr);
 
+/// An entry of `text`, the engine's own source, named `file` in what goes wrong.
+/// Not kept.
+KernelShader compileKernelShader(const char* text, const char* file, const char* entry, std::string* err = nullptr);
+
 /// Every brokernel compile of the process (bro.kernel.compile, the scene's
 /// hooks and stages, these) goes through brokernel's on-disk compile cache:
 /// `<user cache dir>/kernel-cache`, held to 512 MB; BRO_KERNEL_CACHE=0 turns

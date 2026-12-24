@@ -1,7 +1,7 @@
 // Random scenes through Skia (CPU) and ours: scenes.exe N group
 #include "common.h"
 #include "gfx/canvas.h"
-#include "gfx/cpu.h"
+#include "gpu.h"
 #include <include/core/SkMaskFilter.h>
 #include <include/core/SkBlurTypes.h>
 #include <include/core/SkColorFilter.h>
@@ -73,7 +73,7 @@ static void scene(const std::string&g,Both&b){
 }
 int main(int argc,char**argv){int N=atoi(argv[1]);std::string g=argv[2];int only=argc>3?atoi(argv[3]):-1;int mx=0,bad=0;double mean=0,o8=0,o32=0,sm=0,om=0,worst=-1;int wk=0;
   for(int k=0;k<N;++k){if(only>=0&&k!=only)continue;SkBitmap bm;bm.allocPixels(SkImageInfo::Make(W,W,kRGBA_8888_SkColorType,kPremul_SkAlphaType));bm.eraseColor(0);std::vector<uint8_t> px(W*W*4);
-    {SkCanvas c(bm);Rng r1{std::mt19937(k)};gfx::DisplayList l;gfx::Canvas gc(l,W,W);Both b{c,gc,r1};scene(g,b);gc.restoreToCount(1);auto t=std::chrono::steady_clock::now();gfx::draw(l,{px.data(),W*4,{0,0,W,W}});om+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t).count();}
+    {SkCanvas c(bm);Rng r1{std::mt19937(k)};gfx::DisplayList l;gfx::Canvas gc(l,W,W);Both b{c,gc,r1};scene(g,b);gc.restoreToCount(1);om+=drawOurs(l,px,(uint8_t*)bm.getPixels(),W,W);}
     int m=0,n8=0,n32=0;double s=0;for(int i=0;i<W*W;++i){int e=0;for(int j=0;j<4;++j)e=std::max(e,std::abs(int(((uint8_t*)bm.getPixels())[i*4+j])-px[i*4+j]));m=std::max(m,e);s+=e;n8+=e>8;n32+=e>32;}
     mx=std::max(mx,m);mean+=s/(W*W);o8+=n8;o32+=n32;bad+=n32>20;double sc=n32*100.+n8+s*1e-3;
     if(sc>worst){worst=sc;wk=k;SkBitmap o;o.allocN32Pixels(W*3+8,W);o.eraseColor(SK_ColorRED);SkCanvas c(o);SkPaint bg;auto put=[&](int x0,auto fn){for(int y=0;y<W;++y)for(int x=0;x<W;++x){auto v=fn(y*W+x);*o.getAddr32(x0+x,y)=v;}};auto comp=[](const uint8_t*p,int i){int g=((i%200/8+i/200/8)&1)?200:255;auto f=[&](int c){return p[c]+g*(255-p[3])/255;};return SkColorSetARGB(255,f(0),f(1),f(2));};

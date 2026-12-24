@@ -1,0 +1,505 @@
+// The GPU's half of gfx (gpu_compile.cpp makes what it reads, gpu.cpp draws it).
+//
+// Everything is a rectangle of whole pixels: a record of `quads` says where it
+// is, what covers its pixels (a shape of `words`), what they are filled with (a
+// colour, or a paint of `words`), and what cuts it (a clip of `words`). Colours
+// are multiplied by alpha throughout. cpu.cpp and shade.cpp say the same for
+// the CPU, exactly; here an edge that is not straight is taken from its
+// distance, within a few levels of that.
+//  - draw_vert:   a record's two triangles
+//  - draw_frag:   its colour times its coverage, for the blend unit to mix
+//  - mix_frag:    mixed here with a copy of what is there (`under`), for the
+//                 modes the blend unit has not
+
+struct Quad {
+    lo: u32,       // x | y << 16, from the target's corner
+    hi: u32,
+    kind: u32,     // the shape | the blend << 8 | flags
+    shape: u32,    // its words; a mask's first byte; an emoji's first word
+    stride: u32,   // of a mask or an emoji
+    paint: u32,    // its words, 0: `color` alone
+    clip: u32,     // its words, 0: none
+    under: u32,    // where `under` starts, as lo
+    color: vec4<f32>,
+}
+
+struct Push {
+    origin: vec2<f32>,   // the target's corner in the drawing's pixels
+    size: vec2<f32>,
+}
+
+@binding(0, 0) var quads: read_buffer<Quad>;
+@binding(0, 1) var words: read_buffer<u32>;
+@binding(1, 0) var image: texture2d<vec4<f32>>;
+@binding(1, 1) var under: texture2d<vec4<f32>>;
+
+const SHAPE_ALL: u32 = 0u;
+const SHAPE_RRECT: u32 = 1u;
+const SHAPE_RING: u32 = 2u;
+const SHAPE_MASK: u32 = 3u;
+const SHAPE_EMOJI: u32 = 4u;
+const SHAPE_SOFT: u32 = 5u;
+const SHAPE_SOFT_AROUND: u32 = 6u;
+const FLAG_LUMINANCE: u32 = 0x10000u;   // alpha is how light it is
+const FLAG_KEEP: u32 = 0x20000u;        // DstIn: alpha is how much of what is there stays
+
+const PAINT_LINEAR: u32 = 0u;
+const PAINT_RADIAL: u32 = 1u;
+const PAINT_SWEEP: u32 = 2u;
+const PAINT_IMAGE: u32 = 3u;
+const PAINT_EXACT: u32 = 4u;   // an image's pixels where they are
+
+const TILE_NONE: u32 = 0u;
+const TILE_CLAMP: u32 = 1u;
+const TILE_REPEAT: u32 = 2u;
+
+fn f(at: u32) -> f32 { return bitcast<f32>(words[at as i32]); }
+fn i(at: u32) -> i32 { return bitcast<i32>(words[at as i32]); }
+fn f2(at: u32) -> vec2<f32> { return vec2<f32>(f(at), f(at + 1u)); }
+fn f4(at: u32) -> vec4<f32> { return vec4<f32>(f(at), f(at + 1u), f(at + 2u), f(at + 3u)); }
+
+// The words of a matrix (a b c d e f g h i, geometry.h) on a point.
+fn mapped(at: u32, p: vec2<f32>) -> vec2<f32> {
+    let q = vec2<f32>(f(at) * p.x + f(at + 2u) * p.y + f(at + 4u), f(at + 1u) * p.x + f(at + 3u) * p.y + f(at + 5u));
+    let w = f(at + 6u) * p.x + f(at + 7u) * p.y + f(at + 8u);
+    if (w == 1.0) { return q; }
+    return q / w;
+}
+
+// ---- Coverage ---------------------------------------------------------------
+
+// How much of the pixel at `p` a rounded rectangle (its sides, then its four
+// corners' radii clockwise from the top left) covers.
+fn rrect_cover(at: u32, p: vec2<f32>) -> f32 {
+    let r = f4(at);
+    let inside = clamp(min(p + 0.5, r.zw) - max(p - 0.5, r.xy), vec2<f32>(0.0), vec2<f32>(1.0));
+    let cover = inside.x * inside.y;
+    if (cover <= 0.0) { return 0.0; }
+    let tl = f2(at + 4u);
+    let tr = f2(at + 6u);
+    let br = f2(at + 8u);
+    let bl = f2(at + 10u);
+    var q = vec2<f32>(0.0);   // the corner's radii, and how far beyond its centre
+    var d = vec2<f32>(0.0);
+    if (p.x < r.x + tl.x && p.y < r.y + tl.y) {
+        q = tl;
+        d = r.xy + tl - p;
+    } else if (p.x > r.z - tr.x && p.y < r.y + tr.y) {
+        q = tr;
+        d = vec2<f32>(p.x - r.z + tr.x, r.y + tr.y - p.y);
+    } else if (p.x > r.z - br.x && p.y > r.w - br.y) {
+        q = br;
+        d = p - r.zw + br;
+    } else if (p.x < r.x + bl.x && p.y > r.w - bl.y) {
+        q = bl;
+        d = vec2<f32>(r.x + bl.x - p.x, p.y - r.w + bl.y);
+    }
+    if (q.x <= 0.0 || q.y <= 0.0) { return cover; }
+    var out: f32 = 0.0;   // the distance outside the corner's arc
+    if (q.x == q.y) {
+        out = length(d) - q.x;
+    } else {
+        let e = d / q;
+        let g = e / q;
+        out = 0.5 * (dot(e, e) - 1.0) / max(length(g), 1e-6);
+    }
+    return min(cover, clamp(0.5 - out, 0.0, 1.0));
+}
+
+fn mask_cover(at: u32) -> f32 {
+    return ((words[(at >> 2u) as i32] >> ((at & 3u) * 8u)) & 255u) as f32 / 255.0;
+}
+
+// The Gaussian's integral from minus infinity (Abramowitz and Stegun, 7.1.26).
+fn gaussian(x: f32) -> f32 {
+    let z = abs(x) * 0.70710678;
+    let t = 1.0 / (1.0 + 0.3275911 * z);
+    let tail = 0.5 * exp(-z * z) *
+               t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+    return select(x > 0.0, 1.0 - tail, tail);
+}
+
+// How far in from a side the corners at its two ends bring the row at y.
+fn corner_inset(q: vec2<f32>, d: f32) -> f32 {
+    if (q.x <= 0.0 || q.y <= 0.0 || d <= 0.0) { return 0.0; }
+    let e = d / q.y;
+    return q.x * (1.0 - sqrt(max(0.0, 1.0 - e * e)));
+}
+
+// The blurred rounded rectangle: a rounded rectangle's words, its deviation,
+// and the matrix to where those are.
+fn soft_cover(at: u32, pixel: vec2<f32>) -> f32 {
+    let b = f4(at);
+    let blur = f(at + 12u);
+    let k = 1.0 / blur;
+    let p = mapped(at + 13u, pixel);
+    let tl = f2(at + 4u);
+    let tr = f2(at + 6u);
+    let br = f2(at + 8u);
+    let bl = f2(at + 10u);
+    let reach = 3.0 * blur;
+    let across = gaussian((b.z - p.x) * k) - gaussian((b.x - p.x) * k);
+    // Where no corner is near, the two ways are apart.
+    if (p.y - reach >= b.y + max(tl.y, tr.y) && p.y + reach <= b.w - max(br.y, bl.y)) { return across; }
+    if (max(max(tl.x, tr.x), max(br.x, bl.x)) <= 0.0 ||
+        (p.x - reach >= b.x + max(tl.x, bl.x) && p.x + reach <= b.z - max(tr.x, br.x))) {
+        return across * (gaussian((b.w - p.y) * k) - gaussian((b.y - p.y) * k));
+    }
+    let top = max(b.y, p.y - reach);
+    let bottom = min(b.w, p.y + reach);
+    if (bottom <= top) { return 0.0; }
+    let step = (bottom - top) / 16.0;
+    var below = gaussian((top - p.y) * k);
+    var v: f32 = 0.0;
+    for (var s: i32 = 0; s < 16; s += 1) {
+        let y1 = top + step * ((s + 1) as f32);
+        let next = gaussian((y1 - p.y) * k);
+        let y = y1 - step * 0.5;
+        let left = b.x + max(corner_inset(tl, b.y + tl.y - y), corner_inset(bl, y - b.w + bl.y));
+        let right = b.z - max(corner_inset(tr, b.y + tr.y - y), corner_inset(br, y - b.w + br.y));
+        if (right > left) {
+            v += (next - below) * (gaussian((right - p.x) * k) - gaussian((left - p.x) * k));
+        }
+        below = next;
+    }
+    return v;
+}
+
+// ---- Paints -----------------------------------------------------------------
+
+// How far along [0, 1] t is; negative where there is nothing.
+fn tiled(tile: u32, t: f32) -> f32 {
+    if (tile == TILE_NONE) { return select(t < 0.0 || t > 1.0, -1.0, t); }
+    if (tile == TILE_CLAMP) { return clamp(t, 0.0, 1.0); }
+    if (tile == TILE_REPEAT) { return t - floor(t); }
+    let u = t - 2.0 * floor(t * 0.5);
+    return select(u > 1.0, 2.0 - u, u);
+}
+
+// A gradient's colour. Its words: 0 kind | tile << 4 | straight << 8, 1..9 the
+// matrix, 10 p0, 12 p1, 14 r0, r1, 16 t0, t1, 18 the stops, 19 on: each stop's
+// place and colour.
+fn gradient(at: u32, along: f32) -> vec4<f32> {
+    let head = words[at as i32];
+    let t = tiled((head >> 4u) & 15u, along);
+    if (t < 0.0) { return vec4<f32>(0.0); }
+    let n = words[(at + 18u) as i32];
+    let first = at + 19u;
+    var lo: u32 = 0u;   // how many are at or before t
+    var hi: u32 = n;
+    while (lo < hi) {
+        let mid = (lo + hi) / 2u;
+        if (f(first + 5u * mid) <= t) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+    var c = vec4<f32>(0.0);
+    if (lo == 0u) {
+        c = f4(first + 1u);
+    } else if (lo == n) {
+        c = f4(first + 5u * (n - 1u) + 1u);
+    } else {
+        let a = first + 5u * (lo - 1u);
+        let b = a + 5u;
+        c = mix(f4(a + 1u), f4(b + 1u), (t - f(a)) / (f(b) - f(a)));
+    }
+    if ((head & 256u) != 0u) { return vec4<f32>(c.xyz * c.w, c.w); }
+    return c;
+}
+
+fn radial(at: u32, p: vec2<f32>) -> vec4<f32> {
+    let p0 = f2(at + 10u);
+    let cd = f2(at + 12u) - p0;
+    let r0 = f(at + 14u);
+    let dr = f(at + 15u) - r0;
+    let pd = p - p0;
+    if (cd.x == 0.0 && cd.y == 0.0) {
+        if (dr == 0.0) { return vec4<f32>(0.0); }
+        return gradient(at, (length(pd) - r0) / dr);
+    }
+    let a = dot(cd, cd) - dr * dr;
+    let b = dot(pd, cd) + r0 * dr;
+    let c = dot(pd, pd) - r0 * r0;
+    if (abs(a) < 1e-6 * dot(cd, cd)) {
+        if (b == 0.0) { return vec4<f32>(0.0); }
+        let t = c / (2.0 * b);
+        if (r0 + t * dr < 0.0) { return vec4<f32>(0.0); }
+        return gradient(at, t);
+    }
+    let disc = b * b - a * c;
+    if (disc < 0.0) { return vec4<f32>(0.0); }
+    let root = sqrt(disc);
+    let t0 = (b + root) / a;
+    let t1 = (b - root) / a;
+    if (r0 + max(t0, t1) * dr >= 0.0) { return gradient(at, max(t0, t1)); }
+    if (r0 + min(t0, t1) * dr >= 0.0) { return gradient(at, min(t0, t1)); }
+    return vec4<f32>(0.0);
+}
+
+fn wrap(v: i32, n: i32) -> i32 {
+    let m = v % n;
+    return select(m < 0, m + n, m);
+}
+
+// Where a texel is under a tile rule; -1 for nowhere.
+fn place(tile: u32, v: i32, n: i32) -> i32 {
+    if (tile == TILE_NONE) { return select(v < 0 || v >= n, -1, v); }
+    if (tile == TILE_CLAMP) { return clamp(v, 0, n - 1); }
+    if (tile == TILE_REPEAT) { return wrap(v, n); }
+    let u = wrap(v, 2 * n);
+    return select(u < n, u, 2 * n - 1 - u);
+}
+
+// An image's words: 0 kind | tile x << 4 | tile y << 6 | filter << 8 |
+// within << 10 | level << 12, 1..9 the matrix, 10 the level's size, 12 where it
+// starts in the texture, 14 what may be read of it.
+fn texel(at: u32, x0: i32, y0: i32) -> vec4<f32> {
+    let head = words[at as i32];
+    var x = x0;
+    var y = y0;
+    if ((head & 1024u) != 0u) {
+        x = clamp(x, i(at + 14u), i(at + 16u));
+        y = clamp(y, i(at + 15u), i(at + 17u));
+    }
+    x = place((head >> 4u) & 3u, x, i(at + 10u));
+    y = place((head >> 6u) & 3u, y, i(at + 11u));
+    if (x < 0 || y < 0) { return vec4<f32>(0.0); }
+    return image.fetch(vec2<i32>(x + i(at + 12u), y + i(at + 13u)), (head >> 12u) as i32);
+}
+
+fn cubic(t: f32) -> vec4<f32> {
+    return vec4<f32>(1.0 + t * (-9.0 + t * (15.0 - 7.0 * t)), 16.0 + t * t * (-36.0 + 21.0 * t),
+                     1.0 + t * (9.0 + t * (27.0 - 21.0 * t)), t * t * (-6.0 + 7.0 * t)) / 18.0;
+}
+
+fn picture(at: u32, p: vec2<f32>) -> vec4<f32> {
+    let filter = (words[at as i32] >> 8u) & 3u;
+    if (!(abs(p.x) < 1e8 && abs(p.y) < 1e8)) { return vec4<f32>(0.0); }
+    if (filter == 0u) { return texel(at, floor(p.x) as i32, floor(p.y) as i32); }
+    let u = p - 0.5;
+    let c = floor(u);
+    let t = u - c;
+    let x = c.x as i32;
+    let y = c.y as i32;
+    if (filter == 1u) {
+        // On a pixel's centre there is but one to read.
+        if (t.x == 0.0 && t.y == 0.0) { return texel(at, x, y); }
+        return mix(mix(texel(at, x, y), texel(at, x + 1, y), t.x),
+                   mix(texel(at, x, y + 1), texel(at, x + 1, y + 1), t.x), t.y);
+    }
+    let wx = cubic(t.x);
+    let wy = cubic(t.y);
+    var out = vec4<f32>(0.0);
+    for (var j: i32 = 0; j < 4; j += 1) {
+        for (var k: i32 = 0; k < 4; k += 1) {
+            out += texel(at, x - 1 + k, y - 1 + j) * (wx[k] * wy[j]);
+        }
+    }
+    let a = clamp(out.w, 0.0, 1.0);
+    return vec4<f32>(clamp(out.xyz, vec3<f32>(0.0), vec3<f32>(a)), a);
+}
+
+fn paint_color(at: u32, pixel: vec2<f32>) -> vec4<f32> {
+    let kind = words[at as i32] & 15u;
+    if (kind == PAINT_EXACT) {
+        // 1: where the texture starts, 3: what of it there is.
+        let p = vec2<i32>(floor(pixel));
+        if (p.x < i(at + 3u) || p.y < i(at + 4u) || p.x >= i(at + 5u) || p.y >= i(at + 6u)) { return vec4<f32>(0.0); }
+        return image.fetch(p - vec2<i32>(i(at + 1u), i(at + 2u)), 0);
+    }
+    let p = mapped(at + 1u, pixel);
+    if (kind == PAINT_IMAGE) { return picture(at, p); }
+    if (kind == PAINT_LINEAR) {
+        let d = f2(at + 12u) - f2(at + 10u);
+        let len = dot(d, d);
+        if (len <= 0.0) {
+            if (((words[at as i32] >> 4u) & 15u) == TILE_CLAMP) { return gradient(at, 1.0); }
+            return vec4<f32>(0.0);
+        }
+        return gradient(at, dot(p - f2(at + 10u), d) / len);
+    }
+    if (kind == PAINT_RADIAL) { return radial(at, p); }
+    let d = p - f2(at + 10u);
+    var t: f32 = 0.0;
+    if (d.x != 0.0 || d.y != 0.0) { t = atan2(d.y, d.x) * 0.15915494; }
+    if (t < 0.0) { t += 1.0; }
+    let t0 = f(at + 16u);
+    let t1 = f(at + 17u);
+    if (t0 == t1) { return vec4<f32>(0.0); }
+    return gradient(at, (t - t0) / (t1 - t0));
+}
+
+// ---- Blends (shade.cpp's) ------------------------------------------------------
+
+fn lum(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.3, 0.59, 0.11)); }
+fn least(c: vec3<f32>) -> f32 { return min(c.x, min(c.y, c.z)); }
+fn most(c: vec3<f32>) -> f32 { return max(c.x, max(c.y, c.z)); }
+fn sat(c: vec3<f32>) -> f32 { return most(c) - least(c); }
+
+fn set_sat(c: vec3<f32>, s: f32) -> vec3<f32> {
+    let lo = least(c);
+    let hi = most(c);
+    if (hi <= lo) { return vec3<f32>(0.0); }
+    return (c - vec3<f32>(lo)) * (s / (hi - lo));
+}
+
+fn set_lum(c: vec3<f32>, l: f32, a: f32) -> vec3<f32> {
+    var o = c + vec3<f32>(l - lum(c));
+    let lo = least(o);
+    let hi = most(o);
+    if (lo < 0.0 && l != lo) { o = vec3<f32>(l) + (o - vec3<f32>(l)) * (l / (l - lo)); }
+    if (hi > a && hi != l) { o = vec3<f32>(l) + (o - vec3<f32>(l)) * ((a - l) / (hi - l)); }
+    return max(o, vec3<f32>(0.0));
+}
+
+fn soft_light(s: f32, d: f32, sa: f32, da: f32) -> f32 {
+    let rest = s * (1.0 - da) + d * (1.0 - sa);
+    if (da <= 0.0) { return rest; }
+    let b = d / da;
+    let k = 2.0 * s - sa;
+    if (k <= 0.0) { return rest + d * sa + da * k * b * (1.0 - b); }
+    let to = select(4.0 * b <= 1.0, ((16.0 * b - 12.0) * b + 4.0) * b, sqrt(b));
+    return rest + d * sa + da * k * (to - b);
+}
+
+fn hard(s: f32, d: f32, sa: f32, da: f32) -> f32 {
+    return s * (1.0 - da) + d * (1.0 - sa) +
+           select(2.0 * s <= sa, 2.0 * s * d, sa * da - 2.0 * (da - d) * (sa - s));
+}
+
+fn separable(mode: u32, s: f32, d: f32, sa: f32, da: f32) -> f32 {
+    if (mode == 13u) { return s + d - s * d; }
+    if (mode == 23u) { return s * (1.0 - da) + d * (1.0 - sa) + s * d; }
+    if (mode == 14u) { return hard(d, s, da, sa); }
+    if (mode == 19u) { return hard(s, d, sa, da); }
+    if (mode == 15u) { return s + d - max(s * da, d * sa); }
+    if (mode == 16u) { return s + d - min(s * da, d * sa); }
+    if (mode == 21u) { return s + d - 2.0 * min(s * da, d * sa); }
+    if (mode == 22u) { return s + d - 2.0 * s * d; }
+    if (mode == 17u) {
+        if (d <= 0.0) { return s * (1.0 - da); }
+        let k = sa - s;
+        if (k <= 0.0) { return s + d * (1.0 - sa); }
+        return sa * min(da, d * sa / k) + s * (1.0 - da) + d * (1.0 - sa);
+    }
+    if (mode == 18u) {
+        if (d >= da) { return s * (1.0 - da) + d; }
+        if (s <= 0.0) { return d * (1.0 - sa); }
+        return sa * max(0.0, da - (da - d) * sa / s) + s * (1.0 - da) + d * (1.0 - sa);
+    }
+    return soft_light(s, d, sa, da);
+}
+
+// `s` put onto `d`, in paint.h's order of modes.
+fn mixed(mode: u32, s: vec4<f32>, d: vec4<f32>) -> vec4<f32> {
+    if (mode == 0u) { return vec4<f32>(0.0); }
+    if (mode == 1u) { return s; }
+    if (mode == 2u) { return d; }
+    if (mode == 3u) { return s + d * (1.0 - s.w); }
+    if (mode == 4u) { return d + s * (1.0 - d.w); }
+    if (mode == 5u) { return s * d.w; }
+    if (mode == 6u) { return d * s.w; }
+    if (mode == 7u) { return s * (1.0 - d.w); }
+    if (mode == 8u) { return d * (1.0 - s.w); }
+    if (mode == 9u) { return s * d.w + d * (1.0 - s.w); }
+    if (mode == 10u) { return d * s.w + s * (1.0 - d.w); }
+    if (mode == 11u) { return s * (1.0 - d.w) + d * (1.0 - s.w); }
+    if (mode == 12u) { return min(s + d, vec4<f32>(1.0)); }
+    let both = s.w * d.w;
+    let a = s.w + d.w - both;
+    if (mode < 24u) {
+        return vec4<f32>(separable(mode, s.x, d.x, s.w, d.w), separable(mode, s.y, d.y, s.w, d.w),
+                         separable(mode, s.z, d.z, s.w, d.w), a);
+    }
+    let sd = s.xyz * d.w;
+    let ds = d.xyz * s.w;
+    var o = vec3<f32>(0.0);
+    if (mode == 24u) {
+        o = set_lum(set_sat(sd, sat(ds)), lum(ds), both);
+    } else if (mode == 25u) {
+        o = set_lum(set_sat(ds, sat(sd)), lum(ds), both);
+    } else if (mode == 26u) {
+        o = set_lum(sd, lum(ds), both);
+    } else {
+        o = set_lum(ds, lum(sd), both);
+    }
+    return vec4<f32>(o + s.xyz * (1.0 - d.w) + d.xyz * (1.0 - s.w), a);
+}
+
+// ---- Stages -------------------------------------------------------------------
+
+@vertex fn draw_vert(push: Push) {
+    let q = quads[instance_index()];
+    let vid = vertex_index();   // 0 1 2, 2 1 3
+    let k = select(vid < 3, vid, select(vid == 3, 2, select(vid == 4, 1, 3)));
+    let x = select((k & 1) == 0, q.lo & 0xffffu, q.hi & 0xffffu) as f32;
+    let y = select(k < 2, q.lo >> 16u, q.hi >> 16u) as f32;
+    set_vertex_output(0, vec4<u32>(q.kind, q.shape, q.stride, q.paint));
+    set_vertex_output(1, vec4<u32>(q.clip, q.lo, q.under, 0u));
+    set_vertex_output(2, q.color);
+    set_vertex_position(vec4<f32>(vec2<f32>(x, y) / push.size * 2.0 - 1.0, 0.0, 1.0));
+}
+
+// Where in a mask or an emoji the pixel is.
+fn step_in(a: vec4<u32>, b: vec4<u32>, at: vec2<f32>) -> u32 {
+    let x = (at.x as u32) - (b.y & 0xffffu);
+    let y = (at.y as u32) - (b.y >> 16u);
+    return a.y + y * a.z + x;
+}
+
+fn cover_of(a: vec4<u32>, b: vec4<u32>, at: vec2<f32>, p: vec2<f32>) -> f32 {
+    let shape = a.x & 255u;
+    var c: f32 = 1.0;
+    if (shape == SHAPE_MASK) {
+        c = mask_cover(step_in(a, b, at));
+    } else if (shape == SHAPE_RRECT) {
+        c = rrect_cover(a.y, p);
+    } else if (shape == SHAPE_RING) {
+        c = rrect_cover(a.y, p) - rrect_cover(a.y + 12u, p);
+    } else if (shape == SHAPE_SOFT) {
+        c = soft_cover(a.y, p);
+    } else if (shape == SHAPE_SOFT_AROUND) {
+        c = 1.0 - soft_cover(a.y, p);
+    }
+    if (b.x != 0u) {
+        // 0: outside it rather than inside, 1: the rounded rectangle.
+        let k = rrect_cover(b.x + 1u, p);
+        c = c * select(words[b.x as i32] != 0u, 1.0 - k, k);
+    }
+    return clamp(c, 0.0, 1.0);
+}
+
+fn color_of(a: vec4<u32>, b: vec4<u32>, color: vec4<f32>, at: vec2<f32>, p: vec2<f32>) -> vec4<f32> {
+    var s = color;
+    if ((a.x & 255u) == SHAPE_EMOJI) {
+        s = unpack_unorm4x8(words[step_in(a, b, at) as i32]) * color.w;
+    } else if (a.w != 0u) {
+        s = paint_color(a.w, p) * color.w;
+    }
+    if ((a.x & FLAG_LUMINANCE) != 0u) { s = vec4<f32>(0.0, 0.0, 0.0, dot(s.xyz, vec3<f32>(0.2126, 0.7152, 0.0722))); }
+    return s;
+}
+
+@fragment fn draw_frag(@location(0) @flat a: vec4<u32>, @location(1) @flat b: vec4<u32>, @location(2) @flat color: vec4<f32>,
+                       push: Push) {
+    let at = frag_coord().xy;
+    let p = at + push.origin;
+    let cover = cover_of(a, b, at, p);
+    let s = color_of(a, b, color, at, p);
+    if ((a.x & FLAG_KEEP) != 0u) {
+        set_frag_output(0, vec4<f32>(1.0 - cover * (1.0 - s.w)));
+    } else {
+        set_frag_output(0, s * cover);
+    }
+}
+
+@fragment fn mix_frag(@location(0) @flat a: vec4<u32>, @location(1) @flat b: vec4<u32>, @location(2) @flat color: vec4<f32>,
+                      push: Push) {
+    let at = frag_coord().xy;
+    let p = at + push.origin;
+    let d = under.fetch(vec2<i32>(at) - vec2<i32>((b.z & 0xffffu) as i32, (b.z >> 16u) as i32), 0);
+    let s = color_of(a, b, color, at, p);
+    set_frag_output(0, mix(d, mixed((a.x >> 8u) & 255u, s, d), cover_of(a, b, at, p)));
+}

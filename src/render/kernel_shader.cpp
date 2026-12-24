@@ -38,6 +38,12 @@ KernelShader renderKernelShader(RenderKernelSource source, const char* entry, st
         file = "rgba_to_nv12.bk";
         text = kBkRgbaToNv12Src;
     }
+    KernelShader out = compileKernelShader(text, file, entry, err);
+    if (out) s_cache.emplace(key, out);
+    return out;
+}
+
+KernelShader compileKernelShader(const char* text, const char* file, const char* entry, std::string* err) {
     brokernel::Compiler compiler;
     brokernel::CompileOptions opts;
     opts.entry_name = entry;
@@ -52,7 +58,6 @@ KernelShader renderKernelShader(RenderKernelSource source, const char* entry, st
     }
     out.spirv = k->spirv.words;
     out.entry = k->spirv.entry;
-    s_cache.emplace(key, out);
     return out;
 }
 

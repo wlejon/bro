@@ -34,18 +34,10 @@ foreach(_pair "present:kBkPresentSrc" "frame_diff:kBkFrameDiffSrc" "kernel_canva
     list(APPEND RENDER_BK_HEADERS "${_out}")
 endforeach()
 
-# --- Render library (Vulkan) ---
+# --- The device: its queues, memory and frames, and the shaders compiled for it ---
 find_package(Vulkan REQUIRED)
 
-add_library(bro_render STATIC
-    skia_canvas_renderer.cpp
-    skia_backend.cpp
-    shared_pixels_image.cpp
-    skia_paint_helpers.cpp
-    shadow_ninepatch.cpp
-    skia_gpu.cpp
-    skia_gpu_upload.cpp
-    skia_persistent_cache.cpp
+add_library(bro_vulkan STATIC
     vulkan_compute.cpp
     vulkan_compute_export.cpp
     vulkan_compute_timing.cpp
@@ -62,15 +54,38 @@ add_library(bro_render STATIC
     vulkan_pipeline_cache.cpp
     vulkan_queue.cpp
     vulkan_sampler_cache.cpp
+    vulkan_util.cpp
+    pci_link.cpp
+    kernel_shader.cpp
+    spirv_stats.cpp
+    ${RENDER_BK_HEADERS}
+)
+target_include_directories(bro_vulkan PUBLIC ${bro_SOURCE_DIR}/src)
+target_include_directories(bro_vulkan PRIVATE ${RENDER_GEN_DIR})
+target_link_libraries(bro_vulkan PUBLIC bro_platform bro_util Vulkan::Vulkan)
+target_link_libraries(bro_vulkan PRIVATE brokernel)
+if(WIN32)
+    target_link_libraries(bro_vulkan PRIVATE setupapi)   # pci_link.cpp
+endif()
+
+# --- Render library ---
+
+add_library(bro_render STATIC
+    skia_canvas_renderer.cpp
+    skia_backend.cpp
+    shared_pixels_image.cpp
+    skia_paint_helpers.cpp
+    shadow_ninepatch.cpp
+    skia_gpu.cpp
+    skia_gpu_upload.cpp
+    skia_persistent_cache.cpp
     vulkan_swapchain.cpp
     vulkan_presenter.cpp
     vulkan_presenter_blend.cpp
     vulkan_presenter_picture.cpp
     vulkan_presenter_flash.cpp
     vulkan_presenter_timing.cpp
-    vulkan_util.cpp
     frame_damage.cpp
-    pci_link.cpp
     pixel_convert.cpp
     raster_renderer.cpp
     font_fallback.cpp
@@ -89,19 +104,16 @@ add_library(bro_render STATIC
     animated_image.cpp
     software_cursor.cpp
     remote_picture.cpp
-    kernel_shader.cpp
     kernel_canvas.cpp
-    spirv_stats.cpp
-    ${RENDER_BK_HEADERS}
 )
 if(WIN32)
     # The remote viewer's zero-copy path: decoder D3D11 pictures into Vulkan.
     target_sources(bro_render PRIVATE remote_picture_d3d11.cpp)
-    target_link_libraries(bro_render PRIVATE d3d11 dxgi setupapi)
+    target_link_libraries(bro_render PRIVATE d3d11 dxgi)
 endif()
 target_include_directories(bro_render PUBLIC ${bro_SOURCE_DIR}/src)
 target_include_directories(bro_render PRIVATE ${RENDER_GEN_DIR})
-target_link_libraries(bro_render PUBLIC bro_platform skia skia_shaper bro_util bro_bidi broimage::broimage Vulkan::Vulkan)
+target_link_libraries(bro_render PUBLIC bro_vulkan bro_platform skia skia_shaper bro_util bro_bidi broimage::broimage Vulkan::Vulkan)
 target_link_libraries(bro_render PRIVATE brokernel)
 
 # WebP decoding. Its own small library rather than a part of bro_render,

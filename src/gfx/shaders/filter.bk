@@ -1,0 +1,252 @@
+// The steps of a filter on the GPU (gpu_filter.cpp): each makes a picture from
+// one or two others, pixel by pixel as filter_run.cpp has it. Drawn with
+// draw.bk's vertex stage and records; a step's words are
+//   0 the step, 1 where the first picture's texture starts, 3 what of it there
+//   is, 7 and 9 the same of the second, 13 on: its own numbers.
+
+struct Push {
+    origin: vec2<f32>,
+    size: vec2<f32>,
+}
+
+@binding(0, 1) var words: read_buffer<u32>;
+@binding(1, 0) var first: texture2d<vec4<f32>>;
+@binding(1, 1) var second: texture2d<vec4<f32>>;
+
+const STEP_BLUR: u32 = 0u;
+const STEP_MATRIX: u32 = 1u;
+const STEP_TABLE: u32 = 2u;
+const STEP_TO_LINEAR: u32 = 3u;
+const STEP_TO_SRGB: u32 = 4u;
+const STEP_ARITHMETIC: u32 = 5u;
+const STEP_GROW: u32 = 6u;
+const STEP_NOISE: u32 = 7u;
+const STEP_REPEAT: u32 = 8u;
+const STEP_DISPLACE: u32 = 9u;
+const STEP_LIGHT: u32 = 10u;
+
+fn f(at: u32) -> f32 { return bitcast<f32>(words[at as i32]); }
+fn i(at: u32) -> i32 { return bitcast<i32>(words[at as i32]); }
+
+fn get(at: u32, p: vec2<i32>) -> vec4<f32> {
+    if (p.x < i(at + 3u) || p.y < i(at + 4u) || p.x >= i(at + 5u) || p.y >= i(at + 6u)) { return vec4<f32>(0.0); }
+    return first.fetch(p - vec2<i32>(i(at + 1u), i(at + 2u)), 0);
+}
+
+fn get2(at: u32, p: vec2<i32>) -> vec4<f32> {
+    if (p.x < i(at + 9u) || p.y < i(at + 10u) || p.x >= i(at + 11u) || p.y >= i(at + 12u)) { return vec4<f32>(0.0); }
+    return second.fetch(p - vec2<i32>(i(at + 7u), i(at + 8u)), 0);
+}
+
+fn wrap(v: i32, n: i32) -> i32 {
+    let m = v % n;
+    return select(m < 0, m + n, m);
+}
+
+// Within [lo, hi) under a tile rule (paint.h's order).
+fn place(tile: i32, v: i32, lo: i32, hi: i32) -> i32 {
+    if (tile <= 0) { return v; }
+    if (tile == 1) { return clamp(v, lo, hi - 1); }
+    let n = hi - lo;
+    if (tile == 2) { return lo + wrap(v - lo, n); }
+    let u = wrap(v - lo, 2 * n);
+    return lo + select(u < n, u, 2 * n - 1 - u);
+}
+
+// 13: down rather than across, 14: how far, 15: the tile rule, 16 on: the
+// weights from the middle out.
+fn blur(at: u32, p: vec2<i32>) -> vec4<f32> {
+    let down = i(at + 13u) != 0;
+    let reach = i(at + 14u);
+    let tile = i(at + 15u);
+    let lo = select(down, i(at + 4u), i(at + 3u));
+    let hi = select(down, i(at + 6u), i(at + 5u));
+    var sum = vec4<f32>(0.0);
+    for (var k: i32 = -reach; k <= reach; k += 1) {
+        let v = place(tile, select(down, p.y, p.x) + k, lo, hi);
+        if (v >= lo && v < hi) {
+            let q = select(down, vec2<i32>(p.x, v), vec2<i32>(v, p.y));
+            sum += get(at, q) * f(at + 16u + (abs(k) as u32));
+        }
+    }
+    return sum;
+}
+
+fn straight(c: vec4<f32>) -> vec4<f32> {
+    if (c.w <= 0.0) { return vec4<f32>(0.0, 0.0, 0.0, c.w); }
+    return vec4<f32>(c.xyz / c.w, c.w);
+}
+
+fn multiplied(v: vec4<f32>) -> vec4<f32> {
+    let c = clamp(v, vec4<f32>(0.0), vec4<f32>(1.0));
+    return vec4<f32>(c.xyz * c.w, c.w);
+}
+
+fn row(at: u32, v: vec4<f32>) -> f32 {
+    return f(at) * v.x + f(at + 1u) * v.y + f(at + 2u) * v.z + f(at + 3u) * v.w + f(at + 4u);
+}
+
+// 256 bytes for each channel.
+fn entry(at: u32, channel: u32, v: f32) -> f32 {
+    let k = channel * 256u + ((clamp(v, 0.0, 1.0) * 255.0 + 0.5) as u32);
+    return ((words[(at + (k >> 2u)) as i32] >> ((k & 3u) * 8u)) & 255u) as f32 / 255.0;
+}
+
+fn to_linear(c: f32) -> f32 { return select(c <= 0.04045, c / 12.92, pow((c + 0.055) / 1.055, 2.4)); }
+fn to_srgb(c: f32) -> f32 { return select(c <= 0.0031308, c * 12.92, 1.055 * pow(c, 1.0 / 2.4) - 0.055); }
+
+// 13: down, 14: how far, 15: the most rather than the least.
+fn grow(at: u32, p: vec2<i32>) -> vec4<f32> {
+    let reach = i(at + 14u);
+    let step = select(i(at + 13u) != 0, vec2<i32>(0, 1), vec2<i32>(1, 0));
+    let most = i(at + 15u) != 0;
+    var c = get(at, p - step * reach);
+    for (var k: i32 = 1 - reach; k <= reach; k += 1) {
+        let q = get(at, p + step * k);
+        c = select(most, max(c, q), min(c, q));
+    }
+    return c;
+}
+
+fn lattice(at: u32, k: i32) -> i32 { return i(at + (k as u32)); }
+
+fn slope(at: u32, channel: i32, k: i32, r: vec2<f32>) -> f32 {
+    let g = at + 514u + ((channel * 514 + k) as u32) * 2u;
+    return r.x * f(g) + r.y * f(g + 1u);
+}
+
+fn noise(at: u32, channel: i32, v: vec2<f32>, size: vec2<i32>, wraps: vec2<i32>) -> f32 {
+    let t = v + 4096.0;
+    var b0 = vec2<i32>(floor(t));
+    var b1 = b0 + vec2<i32>(1, 1);
+    let r0 = t - floor(t);
+    let r1 = r0 - 1.0;
+    if (size.x > 0) {
+        if (b0.x >= wraps.x) { b0.x -= size.x; }
+        if (b1.x >= wraps.x) { b1.x -= size.x; }
+        if (b0.y >= wraps.y) { b0.y -= size.y; }
+        if (b1.y >= wraps.y) { b1.y -= size.y; }
+    }
+    let x0 = lattice(at, b0.x & 255);
+    let x1 = lattice(at, b1.x & 255);
+    let y0 = b0.y & 255;
+    let y1 = b1.y & 255;
+    let s = r0 * r0 * (3.0 - 2.0 * r0);
+    let a = mix(slope(at, channel, lattice(at, x0 + y0), r0), slope(at, channel, lattice(at, x1 + y0), vec2<f32>(r1.x, r0.y)), s.x);
+    let b = mix(slope(at, channel, lattice(at, x0 + y1), vec2<f32>(r0.x, r1.y)), slope(at, channel, lattice(at, x1 + y1), r1), s.x);
+    return mix(a, b, s.y);
+}
+
+// 13: the matrix to where the noise is, 22: the frequencies, 24: the octaves,
+// 25: fractal, 26: the tile's size in the lattice (0: none), 28 on: the
+// lattice and the gradients (filter_run.h's Noise).
+fn turbulence(at: u32, pixel: vec2<f32>) -> vec4<f32> {
+    let m = at + 13u;
+    let w = f(m + 6u) * pixel.x + f(m + 7u) * pixel.y + f(m + 8u);
+    let p = vec2<f32>(f(m) * pixel.x + f(m + 2u) * pixel.y + f(m + 4u), f(m + 1u) * pixel.x + f(m + 3u) * pixel.y + f(m + 5u)) / w + 0.5;
+    let start = p * vec2<f32>(f(at + 22u), f(at + 23u));
+    let octaves = i(at + 24u);
+    let fractal = i(at + 25u) != 0;
+    var out = vec4<f32>(0.0);
+    for (var c: i32 = 0; c < 4; c += 1) {
+        var v = start;
+        var size = vec2<i32>(i(at + 26u), i(at + 27u));
+        var wraps = size + vec2<i32>(4096, 4096);
+        var ratio: f32 = 1.0;
+        var sum: f32 = 0.0;
+        for (var k: i32 = 0; k < octaves; k += 1) {
+            let n = noise(at + 28u, c, v, size, wraps);
+            sum += select(fractal, n, abs(n)) * ratio;
+            v = v * 2.0;
+            ratio *= 0.5;
+            size = size * 2;
+            wraps = wraps * 2 - vec2<i32>(4096, 4096);
+        }
+        out[c] = select(fractal, (sum + 1.0) * 0.5, sum);
+    }
+    return multiplied(out);
+}
+
+// 13: the light's kind, 14: diffuse, 15: the surface's height, 16: the
+// constant, 17: the exponent, 18: where it is, 21: the axis it shines along,
+// 24: the cone's cosine, 25: how it narrows, 26: its colour.
+fn light(at: u32, p: vec2<i32>) -> vec4<f32> {
+    let height = f(at + 15u);
+    let a00 = get(at, p + vec2<i32>(-1, -1)).w;
+    let a01 = get(at, p + vec2<i32>(0, -1)).w;
+    let a02 = get(at, p + vec2<i32>(1, -1)).w;
+    let a10 = get(at, p + vec2<i32>(-1, 0)).w;
+    let a11 = get(at, p).w;
+    let a12 = get(at, p + vec2<i32>(1, 0)).w;
+    let a20 = get(at, p + vec2<i32>(-1, 1)).w;
+    let a21 = get(at, p + vec2<i32>(0, 1)).w;
+    let a22 = get(at, p + vec2<i32>(1, 1)).w;
+    let n = normalize(vec3<f32>(-height * 0.25 * (a02 - a00 + 2.0 * (a12 - a10) + a22 - a20),
+                                -height * 0.25 * (a20 - a00 + 2.0 * (a21 - a01) + a22 - a02), 1.0));
+    let source = vec3<f32>(f(at + 18u), f(at + 19u), f(at + 20u));
+    let kind = i(at + 13u);
+    var l = source;
+    var k: f32 = 1.0;
+    if (kind != 0) { l = normalize(source - vec3<f32>(vec2<f32>(p) + 0.5, height * a11)); }
+    if (kind == 2) {
+        let d = -dot(l, vec3<f32>(f(at + 21u), f(at + 22u), f(at + 23u)));
+        let cone = f(at + 24u);
+        if (d < cone || d <= 0.0) { k = 0.0; } else { k = pow(d, f(at + 25u)); }
+        if (d >= cone && d < cone + 0.016) { k *= (d - cone) / 0.016; }
+    }
+    let color = vec3<f32>(f(at + 26u), f(at + 27u), f(at + 28u));
+    if (i(at + 14u) != 0) {
+        k *= f(at + 16u) * max(0.0, dot(n, l));
+        return vec4<f32>(clamp(color * k, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+    }
+    let h = normalize(l + vec3<f32>(0.0, 0.0, 1.0));
+    k *= f(at + 16u) * pow(max(dot(n, h), 1e-9), f(at + 17u));
+    let c = clamp(color * k, vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(c, max(c.x, max(c.y, c.z)));
+}
+
+@fragment fn filter_frag(@location(0) @flat a: vec4<u32>, push: Push) {
+    let at = a.w;
+    let pixel = frag_coord().xy + push.origin;
+    let p = vec2<i32>(floor(pixel));
+    let step = words[at as i32];
+    let own = at + 13u;
+    var c = vec4<f32>(0.0);
+    if (step == STEP_BLUR) {
+        c = blur(at, p);
+    } else if (step == STEP_MATRIX) {
+        let v = straight(get(at, p));
+        c = multiplied(vec4<f32>(row(own, v), row(own + 5u, v), row(own + 10u, v), row(own + 15u, v)));
+    } else if (step == STEP_TABLE) {
+        let v = straight(get(at, p));
+        c = multiplied(vec4<f32>(entry(own, 0u, v.x), entry(own, 1u, v.y), entry(own, 2u, v.z), entry(own, 3u, v.w)));
+    } else if (step == STEP_TO_LINEAR) {
+        let v = clamp(straight(get(at, p)), vec4<f32>(0.0), vec4<f32>(1.0));
+        c = multiplied(vec4<f32>(to_linear(v.x), to_linear(v.y), to_linear(v.z), v.w));
+    } else if (step == STEP_TO_SRGB) {
+        let v = clamp(straight(get(at, p)), vec4<f32>(0.0), vec4<f32>(1.0));
+        c = multiplied(vec4<f32>(to_srgb(v.x), to_srgb(v.y), to_srgb(v.z), v.w));
+    } else if (step == STEP_ARITHMETIC) {
+        // The backdrop, then what goes on it.
+        let d = get(at, p);
+        let s = get2(at, p);
+        let v = clamp(f(own) * s * d + f(own + 1u) * s + f(own + 2u) * d + vec4<f32>(f(own + 3u)), vec4<f32>(0.0), vec4<f32>(1.0));
+        c = min(v, vec4<f32>(v.w));
+    } else if (step == STEP_GROW) {
+        c = grow(at, p);
+    } else if (step == STEP_NOISE) {
+        c = turbulence(at, pixel);
+    } else if (step == STEP_REPEAT) {
+        let lo = vec2<i32>(i(own), i(own + 1u));
+        c = get(at, lo + vec2<i32>(wrap(p.x - lo.x, i(own + 2u)), wrap(p.y - lo.y, i(own + 3u))));
+    } else if (step == STEP_DISPLACE) {
+        // 13: the scale's matrix, 17: the channels.
+        let m = straight(get2(at, p));
+        let v = vec2<f32>(m[i(own + 4u)] - 0.5, m[i(own + 5u)] - 0.5);
+        let d = vec2<f32>(f(own) * v.x + f(own + 2u) * v.y, f(own + 1u) * v.x + f(own + 3u) * v.y);
+        c = get(at, vec2<i32>(floor(pixel + d)));
+    } else if (step == STEP_LIGHT) {
+        c = light(at, p);
+    }
+    set_frag_output(0, c);
+}
