@@ -961,7 +961,7 @@ Unless `--no-gpu` is passed (CPU `RasterRenderer`, no 3D/WebGL), headless render
 
 ### Virtual time
 
-Time does not advance automatically in headless mode. `advanceTime(ms)` steps in 16 ms (~60 fps) increments, ticking `setTimeout`/`setInterval`, `requestAnimationFrame`, JS microtasks, `brokit` fetch requests, worker threads, dirty DOM layout, periodic GC (~1 s virtual), and the audio DSP pipeline. Virtual time initializes from the wall clock at engine startup.
+Time does not advance automatically in headless mode. `advanceTime(ms)` steps in 16 ms (~60 fps) increments (what is left at the end goes in one step up to 17 ms, so `advanceTime(1000 / 60)` is one frame), ticking `setTimeout`/`setInterval`, `requestAnimationFrame`, JS microtasks, `brokit` fetch requests, worker threads, dirty DOM layout, periodic GC (~1 s virtual), and the audio DSP pipeline. Virtual time initializes from the wall clock at engine startup.
 
 For deterministic frames, a script or page may override `Math.random` and `Date.now` per realm (`Math.random = seededGenerator; Date.now = () => t;`); all other JS builtins remain frozen by Bronze lockdown.
 

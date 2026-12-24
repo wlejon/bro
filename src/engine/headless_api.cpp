@@ -222,9 +222,12 @@ void Engine::advanceTime(double ms) {
     const double targetVirtual = impl_->clock_.virtualNow() + ms;
     // The last frame flushed, before the clock moves past it.
     renderPendingScenes();
+    // Steps of 16 ms; a last one of up to 17 is not split, so a 60 Hz frame
+    // (1000 / 60) is one step: as 16 + 0.67 it ran the page and drew its
+    // scenes twice.
     while (remaining > 0) {
         double step;
-        if (remaining <= 16.0) {
+        if (remaining <= 17.0) {
             step = std::max(0.0, targetVirtual - impl_->clock_.virtualNow());
             impl_->clock_.setVirtual(targetVirtual);
             remaining = 0;

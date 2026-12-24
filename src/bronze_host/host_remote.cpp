@@ -25,7 +25,7 @@
 //              windowed  each present is also read back (the presenter's
 //                        capture-presents mode) and submitted as a CPU frame,
 //                        at most `fps` a second.
-//              headless  the frame is composited on demand (capturePixels),
+//              headless  the frame is composited on demand (captureHeld),
 //                        on the virtual clock, at most `fps` a second.
 //              server    no frames (bro-server renders nothing).
 //            Each frame carries its damage, what changed since the frame
@@ -72,6 +72,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace bro::bronze_host {
@@ -92,6 +93,9 @@ struct RemoteHostState {
     bool captureWas = false;
     bool captureSet = false;
     bool loggedNoFrames = false;
+    // Headless: a frame the GPU still had to finish (Engine::captureHeld), sent at the next pump.
+    uint64_t heldFrame = 0;
+    int heldW = 0, heldH = 0;
     // A composited frame went unsubmitted, so the next one's damage (against
     // the frame before it) is not what changed since the last frame sent.
     bool damageGap = true;
@@ -176,6 +180,7 @@ void setFeeding(bool on) {
     remoteHostState().d3dSlotValid[0] = remoteHostState().d3dSlotValid[1] = false;
 #endif
     engine::Engine& e = *remoteHostState().engine;
+    e.dropHeldCapture(std::exchange(remoteHostState().heldFrame, 0));
     render::VulkanPresenter* presenter = e.vulkanPresenter();
     remoteHostState().lastCpuFrameMs = -std::numeric_limits<double>::infinity();
     switch (e.displayMode()) {
@@ -323,25 +328,7 @@ Microsoft::WRL::ComPtr<ID3D11Texture2D> uploadD3D11Frame(const uint8_t* rgba, ui
 }
 #endif
 
-void submitCpuFrame() {
-    engine::Engine& e = *remoteHostState().engine;
-    const DisplayMode mode = e.displayMode();
-    if (mode != DisplayMode::Windowed && mode != DisplayMode::Headless) return;
-    const double now = e.activityClockMs();
-    const double interval = 1000.0 / static_cast<double>(std::max<uint32_t>(1, remoteHostState().config.fps));
-    if (now - remoteHostState().lastCpuFrameMs < interval) return;
-
-    auto pixels = std::make_shared<std::vector<uint8_t>>();
-    int w = 0, h = 0;
-    if (mode == DisplayMode::Headless) {
-        // A composite records the document as laid out; lay it out first.
-        if (e.document()) e.flushLayoutForRead(e.document());
-        *pixels = e.capturePixels();
-        w = e.framePixelWidth();
-        h = e.framePixelHeight();
-    } else {
-        *pixels = e.presentedPixels(0, w, h);
-    }
+void submitCpuPixels(std::shared_ptr<std::vector<uint8_t>> pixels, int w, int h) {
     if (w <= 0 || h <= 0 || pixels->size() != static_cast<size_t>(w) * static_cast<size_t>(h) * 4) {
         if (!remoteHostState().loggedNoFrames) {
             remoteHostState().loggedNoFrames = true;
@@ -349,7 +336,6 @@ void submitCpuFrame() {
         }
         return;
     }
-    remoteHostState().lastCpuFrameMs = now;
     broremote::Frame frame;
     frame.width = static_cast<uint32_t>(w);
     frame.height = static_cast<uint32_t>(h);
@@ -376,6 +362,40 @@ void submitCpuFrame() {
 #else
     remoteHostState().server->submit(frame, [pixels] {});
 #endif
+}
+
+void submitCpuFrame() {
+    engine::Engine& e = *remoteHostState().engine;
+    const DisplayMode mode = e.displayMode();
+    if (mode != DisplayMode::Windowed && mode != DisplayMode::Headless) return;
+    auto pixels = std::make_shared<std::vector<uint8_t>>();
+    if (const uint64_t held = std::exchange(remoteHostState().heldFrame, 0)) {
+        render::ReadbackFormat format;
+        if (e.takeHeldCapture(held, *pixels, format)) submitCpuPixels(std::move(pixels), remoteHostState().heldW, remoteHostState().heldH);
+        pixels = std::make_shared<std::vector<uint8_t>>();
+    }
+    const double now = e.activityClockMs();
+    const double interval = 1000.0 / static_cast<double>(std::max<uint32_t>(1, remoteHostState().config.fps));
+    if (now - remoteHostState().lastCpuFrameMs < interval - 0.5) return;  // (a clock stepped by 1000 / fps rounds)
+    remoteHostState().lastCpuFrameMs = now;
+    int w = 0, h = 0;
+    if (mode == DisplayMode::Headless) {
+        // A composite records the document as laid out; lay it out first.
+        if (e.document()) e.flushLayoutForRead(e.document());
+        // The page goes on while the GPU draws the frame: waiting here for it
+        // took most of a 60th of a second for a 3D scene at 2560x1440.
+        *pixels = e.captureHeld(remoteHostState().heldFrame);
+        w = e.framePixelWidth();
+        h = e.framePixelHeight();
+        if (remoteHostState().heldFrame) {
+            remoteHostState().heldW = w;
+            remoteHostState().heldH = h;
+            return;
+        }
+    } else {
+        *pixels = e.presentedPixels(0, w, h);
+    }
+    submitCpuPixels(std::move(pixels), w, h);
 }
 
 engine::Engine::DeviceInput toDeviceInput(const broremote::InputEvent& in) {
