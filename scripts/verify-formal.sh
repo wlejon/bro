@@ -31,6 +31,8 @@ HTMLAYOUT_BUILD=""
 BROAUDIO_BUILD=""
 CURRENT_TMP=""
 CURRENT_TMPDIR=""
+ON_WINDOWS=0
+case "${OSTYPE:-}" in msys*|cygwin*) ON_WINDOWS=1 ;; esac
 
 # shellcheck source=scripts/verify_formal_changed.sh
 source "$SCRIPT_DIR/verify_formal_changed.sh"
@@ -133,6 +135,10 @@ pick_build_dir() {
     fi
     for cand in "$@"; do
         if [[ -f "$cand/CMakeCache.txt" ]]; then
+            # A Ninja tree on Windows builds only from a developer prompt.
+            if [[ "$ON_WINDOWS" -eq 1 ]] && grep -q '^CMAKE_GENERATOR:INTERNAL=Ninja' "$cand/CMakeCache.txt"; then
+                continue
+            fi
             echo "$cand"
             return 0
         fi
@@ -140,7 +146,7 @@ pick_build_dir() {
     echo "$1"
 }
 
-BRASS_BUILD="$(pick_build_dir "$BRASS_BUILD" "$BRASS_DIR/build" "$BRASS_DIR/build-release")"
+BRASS_BUILD="$(pick_build_dir "$BRASS_BUILD" "$BRASS_DIR/build" "$BRASS_DIR/build-release" "$BRASS_DIR/build_vs")"
 BRONZE_BUILD="$(pick_build_dir "$BRONZE_BUILD" "$BRONZE_DIR/build/dev" "$BRONZE_DIR/build" "$BRONZE_DIR/build/release")"
 BRO_BUILD="$(pick_build_dir "$BRO_BUILD" "$BRO_DIR/build-release" "$BRO_DIR/build")"
 BROKERNEL_BUILD="$(pick_build_dir "$BROKERNEL_BUILD" "$BROKERNEL_DIR/build" "$BROKERNEL_DIR/build-release")"
@@ -207,6 +213,7 @@ ensure_targets() {
     local label="$1"; shift
     local build_dir="$1"; shift
     local hint="$1"; shift
+    if [[ "$ON_WINDOWS" -eq 1 ]]; then hint="${hint/ -G Ninja -DCMAKE_BUILD_TYPE=Release/}"; fi
     local need_build="$FORCE_BUILD"
     local targets=()
     while [[ $# -gt 0 ]]; do
