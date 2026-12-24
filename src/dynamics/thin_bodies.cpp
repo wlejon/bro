@@ -3,6 +3,7 @@
 #include "thin_solve.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <utility>
@@ -20,6 +21,7 @@ constexpr double kStill = 3e-5;       // of its radius: a point that moves less 
 // All that resists a body's going and turning, to be solved at once.
 struct Whole {
     double a[6][7] = {};
+    Whole() = default;
     Whole(const Body& b, double h) {
         const double hh = 1 / (h * h);
         rows(S3{b.mass, 0, 0, b.mass, 0, b.mass} * hh, 0, 0);
@@ -29,6 +31,7 @@ struct Whole {
         const double v[3][3] = {{s.xx, s.xy, s.xz}, {s.xy, s.yy, s.yz}, {s.xz, s.yz, s.zz}};
         for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) a[row + i][col + j] += v[i][j];
     }
+    void add(const Whole& o) { for (int i = 0; i < 6; i++) for (int j = 0; j < 6; j++) a[i][j] += o.a[i][j]; }
     // What does so by `s` at `r` from its centre. With J = [1, -[r]x]: its own part, what it does to the
     // turning, and that turning's.
     void add(const S3& s, D3 r) {
@@ -164,12 +167,12 @@ void ThinSolve::pushBody(Body& b, D3 r, D3 force) {
 
 void ThinSolve::stirBy(Body& b, const std::vector<std::int32_t>& by) {
     const double gone = length(b.off - b.told) + length(b.turn - b.toldTurn) * b.size;
-    bool all = true;
-    for (std::int32_t q : by) {
-        const Contact& c = contacts[static_cast<std::size_t>(q)];
-        if (gone < kStill * pt[static_cast<std::size_t>(c.p[0])].radius) { all = false; continue; }
-        for (int e = 0; e < c.points; e++) awake[static_cast<std::size_t>(c.p[e])] = 1;
-    }
+    std::atomic<bool> all{true};
+    each(by.size(), [&](std::size_t i) {
+        const Contact& c = contacts[static_cast<std::size_t>(by[i])];
+        if (gone < kStill * pt[static_cast<std::size_t>(c.p[0])].radius) { all.store(false, std::memory_order_relaxed); return; }
+        for (int e = 0; e < c.points; e++) std::atomic_ref(awake[static_cast<std::size_t>(c.p[e])]).store(1, std::memory_order_relaxed);
+    });
     if (all) b.told = b.off, b.toldTurn = b.turn;
 }
 
@@ -189,16 +192,23 @@ void ThinSolve::press(std::int32_t body, const std::vector<std::int32_t>& by) {
     if (!(b.mass > 0) || by.empty()) return;
     Whole a(b, h);
     D3 f = b.pressed * -1.0, m = b.wrung * -1.0;
-    for (std::int32_t q : by) {
-        const Contact& c = contacts[static_cast<std::size_t>(q)];
-        double across;
-        const D3 g = forceOf(c, across) * -1.0;
-        if (across == 0 && dot(g, g) == 0) continue;
-        const D3 r = c.arm;
-        f += g;
-        m += cross(r, g);
-        a.add(S3::about(c.n, c.stiff, across), r);
-    }
+    // (In lots of so many however many threads there are, so that they add up to the same.)
+    constexpr std::size_t kLot = 48;
+    struct Part { D3 f, m; Whole a; };
+    std::vector<Part> parts((by.size() + kLot - 1) / kLot);
+    team.run(parts.size(), [&](std::size_t lot) {
+        Part& p = parts[lot];
+        for (std::size_t i = lot * kLot; i < std::min(by.size(), (lot + 1) * kLot); i++) {
+            const Contact& c = contacts[static_cast<std::size_t>(by[i])];
+            double across;
+            const D3 g = forceOf(c, across) * -1.0;
+            if (across == 0 && dot(g, g) == 0) continue;
+            p.f += g;
+            p.m += cross(c.arm, g);
+            p.a.add(S3::about(c.n, c.stiff, across), c.arm);
+        }
+    });
+    for (const Part& p : parts) f += p.f, m += p.m, a.add(p.a);
     D3 go, turn;
     a.solve(f, m, go, turn);
     b.pressed += go * (b.mass / (h * h));
