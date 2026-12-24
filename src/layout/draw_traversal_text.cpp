@@ -37,16 +37,18 @@ std::string DrawTraversal::applyTextTransform(const std::string& text,
     return text;
 }
 
-// The OpenType features a style selects (font-variant-numeric +
-// font-feature-settings), resolved and interned by htmlayout — the same
+// The OpenType features a style selects (font-variant-numeric,
+// font-feature-settings, font-kerning), resolved and interned by htmlayout — the same
 // string layout measured the text with, so paint and measurement agree.
 static std::string_view styleFontFeatures(const htmlayout::css::ComputedStyle& style) {
     auto numIt = style.find("font-variant-numeric");
     auto ffsIt = style.find("font-feature-settings");
-    if (numIt == style.end() && ffsIt == style.end()) return {};
+    auto kernIt = style.find("font-kerning");
+    if (numIt == style.end() && ffsIt == style.end() && kernIt == style.end()) return {};
     return htmlayout::css::internFontFeatures(
         numIt != style.end() ? std::string_view(numIt->second) : std::string_view{},
-        ffsIt != style.end() ? std::string_view(ffsIt->second) : std::string_view{});
+        ffsIt != style.end() ? std::string_view(ffsIt->second) : std::string_view{},
+        kernIt != style.end() ? std::string_view(kernIt->second) : std::string_view{});
 }
 
 // Parse text-shadow: a list of `offsetX offsetY [blur] [color]`, each colour

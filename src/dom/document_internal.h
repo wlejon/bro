@@ -79,7 +79,7 @@ inline uint8_t propFlags(const std::string& p) {
             "color", "cursor", "direction", "visibility", "pointer-events",
             "font", "font-family", "font-size", "font-style", "font-variant",
             "font-weight", "font-stretch", "font-feature-settings",
-            "font-variant-numeric", "-webkit-font-smoothing",
+            "font-variant-numeric", "font-kerning", "-webkit-font-smoothing",
             "letter-spacing", "line-height", "word-spacing", "text-align",
             "text-align-last", "text-indent", "text-justify", "text-shadow",
             "text-transform", "text-rendering", "-webkit-text-fill-color",
