@@ -296,7 +296,29 @@ bool fatalCode(DWORD code) {
     }
 }
 
+// Ends the process when a report does not finish: naming the frames asks the
+// loader for its modules, and it can wait for good on a thread that was
+// ending as this one crashed. Made with the handler, since a thread started
+// from a crash would wait for the same lock.
+constexpr DWORD kReportMs = 20000;
+HANDLE g_reportBegun = nullptr;   // auto-reset
+HANDLE g_reportEnded = nullptr;   // auto-reset
+std::atomic<DWORD> g_reportCode{0};
+
+DWORD WINAPI endStuckReport(void*) {
+    for (;;) {
+        WaitForSingleObject(g_reportBegun, INFINITE);
+        if (WaitForSingleObject(g_reportEnded, kReportMs) == WAIT_OBJECT_0) continue;
+        static const char kSaid[] = "\n=== the crash report did not finish; ending the process ===\n";
+        DWORD wrote = 0;
+        WriteFile(GetStdHandle(STD_ERROR_HANDLE), kSaid, sizeof(kSaid) - 1, &wrote, nullptr);
+        TerminateProcess(GetCurrentProcess(), g_reportCode.load());
+    }
+}
+
 void report(const char* how, EXCEPTION_POINTERS* ep) {
+    g_reportCode.store(ep->ExceptionRecord->ExceptionCode);
+    if (g_reportBegun) SetEvent(g_reportBegun);
     std::fflush(stdout);
     const EXCEPTION_RECORD* r = ep->ExceptionRecord;
     std::fprintf(stderr,
@@ -323,6 +345,7 @@ void report(const char* how, EXCEPTION_POINTERS* ep) {
     walk(ep->ContextRecord);
     std::fprintf(stderr, "=== end crash ===\n");
     std::fflush(stderr);
+    if (g_reportEnded) SetEvent(g_reportEnded);
 }
 
 LONG WINAPI unhandledFilter(EXCEPTION_POINTERS* ep) {
@@ -653,6 +676,10 @@ void installCrashHandler(const char* program, CrashMode mode) {
     // the system's handling (WER, its LocalDumps) as it was.
     if (g_exitOnCrash)
         SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    g_reportBegun = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    g_reportEnded = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (HANDLE t = CreateThread(nullptr, 64 * 1024, endStuckReport, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr))
+        CloseHandle(t);
     SetUnhandledExceptionFilter(unhandledFilter);
     AddVectoredExceptionHandler(/*first=*/1, vectoredHandler);
 
