@@ -10,6 +10,7 @@ function run() {
         var r = controlResult(id);
         if (r) return r;
         advanceTime(16);
+        if (i > 20) wallSleep(2);  // a picture is encoded on a thread of its own
     }
     throw new Error('no reply to ' + Array.prototype.join.call(arguments, ' '));
 }

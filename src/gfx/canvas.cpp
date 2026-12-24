@@ -1,5 +1,7 @@
 #include "gfx/canvas.h"
 
+#include "util/parallel.h"
+
 namespace bro::gfx {
 
 namespace {
@@ -299,6 +301,29 @@ uint32_t Canvas::clipIndex() {
     return static_cast<uint32_t>(list_.clips.size() - 1);
 }
 
+// ---- Paths -------------------------------------------------------------------
+
+const Coverage& PathShape::coverage() const {
+    std::call_once(once_, [this] {
+        const IRect from = blur > 0 ? within.outset(int(std::ceil(3 * blur)) + 1) : within;
+        Coverage c = Coverage::fill(stroke ? strokeOutline(path, *stroke, toPixels.maxScale()) : path, toPixels, from);
+        if (blur > 0) c = blurred(c, blur, blur, within);
+        done_ = clip ? c.intersect(*clip) : std::move(c);
+    });
+    return done_;
+}
+
+void settle(const DisplayList& list) {
+    std::vector<const PathShape*> all;
+    for (const Op& op : list.ops)
+        if (op.path) {
+            // One of very many lines is spread over the cores by itself.
+            if (op.path->path.points().size() > 1000) op.path->coverage();
+            else all.push_back(op.path.get());
+        }
+    util::parallelFor(all.size(), 4, [&](size_t k) { all[k]->coverage(); });
+}
+
 // ---- Shapes ------------------------------------------------------------------
 
 uint32_t Canvas::fillIndex(const Paint& p, const Matrix& toPixels) {
@@ -436,24 +461,43 @@ void Canvas::drawPath(const Path& path, const Paint& p) {
     const Matrix m = toPixels();
     const float soft = p.blur > 0 ? p.blur * m.meanScale() : 0;
     const IRect clip = soft > 0 ? now_.clip.bounds.outset(int(std::ceil(3 * soft)) + 1) : now_.clip.bounds;
-    Coverage c;
+    if (!path.finite()) return;
+    auto shape = std::make_shared<PathShape>();
+    float reach = 0;   // of the stroke, about the path
     if (!p.stroke) {
         if (!(p.blur > 0) && m.keepsRects()) {
             if (const auto r = asRect(path)) return addRRect(RRect::of(m.map(*r)), nullptr, p);
         }
-        c = Coverage::fill(path, m, clip);
+        shape->path = path;
+        shape->toPixels = m;
     } else if (!(p.stroke->width > 0)) {
         Stroke hair = *p.stroke;
         hair.width = 1;
         const float s = m.meanScale();
         for (float& d : hair.dash) d *= s;
         hair.dashOffset *= s;
-        c = Coverage::fill(strokeOutline(path.transformed(m), hair), {}, clip);
+        shape->path = path.transformed(m);
+        shape->stroke = std::move(hair);
     } else {
-        c = Coverage::fill(strokeOutline(path, *p.stroke, m.maxScale()), m, clip);
+        shape->path = path;
+        shape->stroke = p.stroke;
+        shape->toPixels = m;
     }
-    if (soft > 0) c = blurred(c, soft, soft, now_.clip.bounds);
-    addCoverage(std::move(c), p, m);
+    if (shape->stroke) {
+        reach = shape->stroke->width * 0.5f;
+        if (shape->stroke->join == Stroke::Join::Miter) reach *= std::max(shape->stroke->miterLimit, 1.5f);
+        else if (shape->stroke->cap == Stroke::Cap::Square) reach *= 1.5f;
+    }
+    IRect bounds = clip;
+    if (!shape->toPixels.perspective()) {
+        bounds = bounds.intersect(shape->toPixels.map(shape->path.controlBounds().outset(reach, reach)).roundOut());
+        if (soft > 0) bounds = bounds.outset(int(std::ceil(3 * soft)) + 1);
+    }
+    if (now_.clip.coverage) bounds = bounds.intersect(now_.clip.coverage->bounds());
+    shape->blur = soft;
+    shape->within = now_.clip.bounds;
+    shape->clip = now_.clip.coverage;
+    if (Op* op = add(Op::Shape::Mask, bounds, p, m)) op->path = std::move(shape);
 }
 
 void Canvas::drawLine(Point a, Point b, const Paint& paint) {

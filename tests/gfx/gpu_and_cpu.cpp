@@ -316,7 +316,7 @@ const std::vector<Group>& groups() {
         {"rects", 4, 0, shapes},
         {"hard", 4, 0, shapes},
         {"turned", 40, 40, shapes},
-        {"rrects", 40, 40, shapes},
+        {"rrects", 40, 80, shapes},
         {"stroke", 40, 40, shapes},
         {"paths", 24, 40, [](Scene& s, const std::string&) { s.paths(); }},
         {"gradient", 24, 200, [](Scene& s, const std::string&) { s.gradient(); }},

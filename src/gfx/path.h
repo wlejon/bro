@@ -93,6 +93,9 @@ struct Polyline {
     bool closed = false;
 };
 
+/// How far a line may stray from the curve it stands for, in pixels.
+inline constexpr float kFlat = 0.025f;
+
 /// The path mapped by `m` in line segments no further than `tolerance` from the
 /// curves. `strokeRadius` is that of the stroke that will follow it (in mapped
 /// units), whose edge is then as true. What lies behind the eye of a

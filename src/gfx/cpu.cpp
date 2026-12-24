@@ -71,7 +71,7 @@ private:
                 }
                 return Coverage::fill(p, {}, op.bounds);
             }
-            case Op::Shape::Mask: return op.coverage->intersect(op.bounds);
+            case Op::Shape::Mask: return (op.path ? op.path->coverage() : *op.coverage).intersect(op.bounds);
             case Op::Shape::Soft: return softCoverage(op.outer, op.blur, op.toShape, op.inverse, op.bounds);
             default: return pixels(op.bounds);
         }
@@ -207,7 +207,9 @@ private:
 } // namespace
 
 void draw(const DisplayList& list, const Pixels& to) {
-    if (to.rgba && !to.at.empty()) Drawer(list, to).run();
+    if (!to.rgba || to.at.empty()) return;
+    settle(list);
+    Drawer(list, to).run();
 }
 
 } // namespace bro::gfx

@@ -44,7 +44,9 @@ TextureRef GpuFrame::borrow(VkFormat format, int width, int height) {
 }
 
 void GpuFrame::add(const DisplayList& list, const TextureRef& to, const IRect& only) {
-    if (to && !list.empty()) GpuCompiler(*this, list).run(to, only);
+    if (!to || list.empty()) return;
+    settle(list);
+    GpuCompiler(*this, list).run(to, only);
 }
 
 // ---- Words ----------------------------------------------------------------------
@@ -252,7 +254,8 @@ void GpuCompiler::push(const GpuQuad& quad, const How& h, const TextureRef& text
 
 void GpuCompiler::shape(const Op& op) {
     Target& t = target();
-    const IRect r = op.bounds.intersect(t.at);
+    IRect r = op.bounds.intersect(t.at);
+    if (op.path) r = op.path->coverage().empty() ? IRect{} : r.intersect(op.path->coverage().bounds());
     if (r.empty() || !t.to) return;
     const Source& s = source(op.fill);
     GpuQuad q;
@@ -264,7 +267,7 @@ void GpuCompiler::shape(const Op& op) {
     std::copy(s.color, s.color + 4, q.color);
     if (h.blank) q.paint = 0, q.color[3] = 1;
     const TextureRef& texture = h.blank ? nullptr : s.texture;
-    if (op.shape == Op::Shape::Mask) return mask(*op.coverage, r, q, h, texture);
+    if (op.shape == Op::Shape::Mask) return mask(op.path ? op.path->coverage() : *op.coverage, r, q, h, texture);
     switch (op.shape) {
         case Op::Shape::RRect:
             if (wellWithin(op.outer, r)) break;
@@ -341,6 +344,7 @@ void GpuCompiler::mask(const Coverage& c, const IRect& bounds, GpuQuad q, const 
             }
         }
         next.clear();
+        size_t seen[kRows] = {};   // runs of each row left of where we are
         for (int k = 0; k < cells;) {
             if (!any[size_t(k)]) {
                 ++k;
@@ -369,9 +373,12 @@ void GpuCompiler::mask(const Coverage& c, const IRect& bounds, GpuQuad q, const 
             const size_t w = size_t(x1 - x0);
             px.assign(w * size_t(rows), 0);
             for (int y = top; y < bottom; ++y) {
-                for (const Coverage::Run& run : c.row(y)) {
+                const std::span<const Coverage::Run> row = c.row(y);
+                size_t& j = seen[y - top];
+                while (j < row.size() && row[j].x + int(row[j].len) <= x0) ++j;
+                for (size_t n = j; n < row.size() && row[n].x < x1; ++n) {
+                    const Coverage::Run& run = row[n];
                     const int a = std::max(run.x, x0), b = std::min(run.x + int(run.len), x1);
-                    if (a >= b) continue;
                     uint8_t* out = &px[size_t(y - top) * w + size_t(a - x0)];
                     if (run.at == Coverage::kSolid) std::memset(out, 255, size_t(b - a));
                     else std::memcpy(out, c.alpha().data() + run.at + (a - run.x), size_t(b - a));

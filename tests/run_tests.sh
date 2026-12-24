@@ -352,7 +352,7 @@ fi
 
 # bro's C++ test binaries, built beside bro-headless (src/*/CMakeLists.txt,
 # BRO_BUILD_TESTS). Listed by name so a renamed or dropped one is noticed here.
-NATIVE_TESTS=(bro_vulkan_test bro_gfx_test bro_vulkan_scene_test bro_vulkan_scene_passes_test
+NATIVE_TESTS=(bro_vulkan_test bro_gfx_test bro_coverage_test bro_vulkan_scene_test bro_vulkan_scene_passes_test
               bro_vulkan_webgl_test bro_webgl_ring_test bro_tile_test bro_mediaclocktest
               bro_mediabackendtest bro_videoencodetest bro_terminal_test
               bro_a11y_test bro_vulkan_dmabuf_test bro_nested_compositor_test

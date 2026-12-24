@@ -9,6 +9,8 @@
 #include "gfx/paint.h"
 
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <vector>
 
 namespace bro::gfx {
@@ -37,6 +39,23 @@ struct Fill {
     Matrix toShader;   // from the target's pixels to the shader's own space
 };
 
+/// A path's coverage, worked out when the list is drawn: many at once are
+/// spread over the cores.
+struct PathShape {
+    Path path;
+    std::optional<Stroke> stroke;   // under `toPixels`, of a width above 0
+    Matrix toPixels;
+    float blur = 0;                 // pixels
+    IRect within;
+    std::shared_ptr<const Coverage> clip;
+
+    const Coverage& coverage() const;
+
+private:
+    mutable std::once_flag once_;
+    mutable Coverage done_;
+};
+
 struct Op {
     enum class Shape : uint8_t {
         Pixels,     // all of `bounds`
@@ -58,7 +77,8 @@ struct Op {
     RRect outer, inner;
     float blur = 0;
     Matrix toShape;
-    std::shared_ptr<const Coverage> coverage;
+    std::shared_ptr<const Coverage> coverage;   // Mask: this,
+    std::shared_ptr<const PathShape> path;      // or this one's
     uint32_t first = 0, count = 0;
 
     // EndLayer: the layer's `alpha` times it, through `filter`, whose lengths
@@ -90,5 +110,8 @@ struct DisplayList {
         keep.clear();
     }
 };
+
+/// Works out what paths are still to be, on all cores. Drawing does it first.
+void settle(const DisplayList& list);
 
 } // namespace bro::gfx

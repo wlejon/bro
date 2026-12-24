@@ -218,7 +218,7 @@ void dashed(const Polyline& line, const std::vector<float>& dash, float offset, 
 Path strokeOutline(const Path& p, const Stroke& s, float scale) {
     const float r = s.width * 0.5f;
     if (!(r > 0) || !std::isfinite(r)) return {};
-    const float tolerance = 0.01f / std::max(scale, 1e-6f);
+    const float tolerance = kFlat / std::max(scale, 1e-6f);
     std::vector<Polyline> lines = flatten(p, {}, tolerance, r);
     if (s.dash.size() >= 2) {
         std::vector<Polyline> cut;
