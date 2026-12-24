@@ -35,6 +35,17 @@ Scripts and `-e` expressions are compiled in-process by bronze and run against t
 
 By default headless renders offscreen on a Vulkan device through the same pipeline as windowed mode; no display is needed (pass `--no-gpu` to draw with the CPU).
 
+### Which call does that
+
+`bro-headless --find <words>` searches all of `docs/` and prints what answers best: the call, what it does in a line, and where it is documented. Words match by their stems and by the parts of a camelCase name, and common ones by those that mean the same (sound, audio).
+
+```
+$ bro-headless --find where does a stereo sound come from
+bro.ear.spatial(clip, opts?)
+    where a stereo clip places its sound: time and level between the ears, how alike they are, the angle, over time
+    docs/ear-api.js:51
+```
+
 ### Where a slow run's time goes
 
 A run of ten seconds or more says on stderr which lines of the page and script its time went to: ten seconds in, at 30, 60, 120 and so on, and at the end. A run that is stopped from outside has told by then. Nothing has to be asked for or edited:

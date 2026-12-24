@@ -84,6 +84,7 @@ add_library(bro_engine STATIC
     headless_pipeline.cpp
     headless_driver.cpp
     build_compare.cpp
+    docs_search.cpp
     key_mapping.cpp
     overflow.cpp
     scrollbar.cpp

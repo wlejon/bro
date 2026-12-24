@@ -4,6 +4,8 @@
 // Usage:
 //   bronze run scripts/gen-docs-catalog.js             # write docs/catalog.json
 //   bronze run scripts/gen-docs-catalog.js -- --check  # exit 1 if out of sync or missing files
+//
+// Either way it fails when a docs/*-api.js whose first comment lists its calls leaves one out.
 
 import { generateBroDts } from './gen-bro-dts.js';
 
@@ -337,6 +339,27 @@ function buildRepos() {
   return repos;
 }
 
+// An API file whose first comment lists its calls, a line each (`bro.eye.fit(renderFn, opts)
+// deterministic search ...`, three or more), lists all that it documents: a call left
+// out is one that nobody finds. Returns what is missing.
+function missingFromIndexes() {
+  const out = [];
+  for (const file of [...listDocsByExt('.js')].sort(lexCmp)) {
+    const src = Bronze.fs.readText(Bronze.path.join(DOCS_DIR, file));
+    const head = /^\s*(\/\*[\s\S]*?\*\/|(?:\/\/[^\n]*\n)+)/.exec(src);
+    if (!head) continue;
+    const listed = new Set();
+    for (const line of head[1].split('\n')) {
+      const m = /^\s*(?:\*|\/\/)\s+(bro\.[\w$.]+)\(.*?\)\s+\S/.exec(line);
+      if (m) listed.add(m[1]);
+    }
+    if (listed.size < 3) continue;
+    const defined = src.matchAll(/^\s*(bro\.[\w$.]+)\s*=\s*(?:async\s+)?function\b/gm);
+    for (const name of new Set([...defined].map((m) => m[1]))) if (!listed.has(name)) out.push({ file, name });
+  }
+  return out;
+}
+
 function setsEqual(a, b) {
   if (a.size !== b.size) return false;
   for (const x of a) if (!b.has(x)) return false;
@@ -360,6 +383,12 @@ function main() {
   const actualJs = listDocsByExt('.js');
   if (!setsEqual(indexedMd, actualMd) || !setsEqual(indexedJs, actualJs)) {
     console.error('ERROR: docs coverage mismatch');
+    Bronze.exit(1);
+  }
+
+  const unlisted = missingFromIndexes();
+  if (unlisted.length) {
+    for (const { file, name } of unlisted) console.error(`ERROR: docs/${file} documents ${name}, and its index at the top does not list it`);
     Bronze.exit(1);
   }
 

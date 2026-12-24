@@ -47,6 +47,23 @@
  *   bro.eye.marks(frame?, { marks })         a view's declared marks against the pixels:
  *                                             present, visible against their surround,
  *                                             labels clear of each other
+ *   bro.eye.fitGrad(tape, stepFn, opts)       the fit by gradients, through a DiffTape
+ *   bro.eye.closeup(scene, opts?)             named subjects close up from several angles,
+ *                                             on one sheet
+ *   bro.eye.lookdev(scene, opts?)             beauty, albedo, roughness and squint of a
+ *                                             subject on one sheet, & its material warnings
+ *   bro.eye.sweep(scene, opts)                one view in several states or moods, side by side
+ *   bro.eye.diagnose(scene, opts?)            what looks wrong anywhere in a scene, ranked,
+ *                                             by the object it is on
+ *   bro.eye.structure(scene, opts?)           how an assembly holds together: parts inside
+ *                                             out, floating, through one another
+ *   bro.eye.clearance(scene, opts?)           whether meshes meet, still or over poses
+ *   bro.eye.conformance(scene, opts)          how closely one surface hugs another: gaps and
+ *                                             where it goes through
+ *   bro.eye.trace(scene, opts?)               where moving meshes go: loops, jumps, snaps
+ *   bro.eye.gait(creature, opts?)             whether a creature's feet stay where they stand
+ *   bro.eye.world(scene, opts?)               light, reflections, shimmer and whether sound
+ *                                             comes with what is seen
  *
  * SOURCES (`frame` / `reference`). Any of:
  *   - undefined / null   capture the current composited frame (main realm;

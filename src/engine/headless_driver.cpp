@@ -1,5 +1,6 @@
 #include "engine/headless_driver.h"
 #include "engine/build_compare.h"
+#include "engine/docs_search.h"
 
 #include "engine/engine.h"
 #include "engine/config_loader.h"
@@ -121,6 +122,12 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         setScheduleRecordOnly(!(os && std::strcmp(os, "1") == 0));
     }
 
+    if (argc > 1 && strcmp(argv[1], "--find") == 0) {
+        std::string query;
+        for (int i = 2; i < argc; ++i) query += std::string(argv[i]) + " ";
+        return findInDocs(query);
+    }
+
     // The two that run no app here (build_compare.h). What is left of the
     // command line is what each build is run with.
     {
@@ -162,6 +169,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
                 "                  (fast pure-CPU mode; bro.kernel.gpu === false)\n"
                 "  --script-log <path>\n"
                 "                  Write script console.* output and uncaught errors to <path>\n"
+                "  --find <words>  Which call does that? Searches docs/ and exits\n"
                 "  --keep <dir>    Copy this build to <dir>, to compare against later\n"
                 "  --against <build> [--rounds N] [--compare-out <dir>]\n"
                 "                  Run the rest of the command line in the build at\n"
