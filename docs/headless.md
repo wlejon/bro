@@ -705,9 +705,9 @@ end before, so the script's next frame overlaps the replay of this one, and
 `presentedImage()` may show the frame before the one just drawn; a capture
 (`screenshot`, `getPixel`, `frameImage`) composites the frame just drawn.
 
-**Shaders.** GLSL ES 3.00 and 1.00 are compiled in process by glslang to
-SPIR-V, and the program interface comes from glslang's reflection, not from
-parsing source text: attributes (placed by `layout(location)`, then
+**Shaders.** GLSL ES 3.00 and 1.00 are compiled to SPIR-V by bro's own
+compiler (`src/webgl/essl`), whose linking makes the program's interface:
+attributes (placed by `layout(location)`, then
 `bindAttribLocation`, then automatically; aliasing fails the link),
 uniforms of every type including structs, arrays of structs, square,
 non-square and transposed matrices, sampler arrays, `std140` uniform blocks
@@ -720,6 +720,9 @@ needs more uniform vectors, samplers or uniform blocks than `getParameter`
 reports; a sampler is visible only to the stages that read it, so the vertex
 and fragment stages each have their own sampler budget (16 + 16 = 32
 combined even on MoltenVK, whose per-stage limit is 16). Every precision is highp, and `getShaderPrecisionFormat` says so.
+What GLSL ES leaves undefined is defined: a variable without a value is zero,
+and an index outside an array, a vector or a matrix is the last one's. An
+array of structures that hold samplers takes constant indices only.
 
 **Limits.** `getParameter` answers implementation limits from the Vulkan
 device: texture, cube, 3D, array-layer, renderbuffer and viewport sizes,

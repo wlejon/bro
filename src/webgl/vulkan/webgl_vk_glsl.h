@@ -1,33 +1,29 @@
 #pragma once
 
+#include "webgl/essl/essl_ast.h"
 #include "webgl/vulkan/webgl_vk_types.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 namespace bro::webgl::vk::glsl {
 
-/// WebGL's shading languages (GLSL ES 1.00 and 3.00) on Vulkan, through
-/// glslang. A shader is compiled as desktop GLSL 450 with a preamble that
-/// supplies what ES has and 450 lacks — the ES 1.00 keywords and texture
-/// functions, gl_FragColor / gl_FragData, GL_ES — and, in the fragment stage,
-/// GL's window space (gl_FragCoord.y, dFdy, gl_PointCoord through the
-/// FragmentPush constant). The vertex stage's main is wrapped to map GL's
-/// clip-space depth onto Vulkan's and give points a size. glslang links both
-/// stages (matching varyings by name), maps every resource to a binding of
-/// one descriptor set, and its reflection is what the program reports.
+/// WebGL's shading languages (GLSL ES 1.00 and 3.00) on Vulkan, by bro's own
+/// compiler (webgl/essl). Compiling reads and checks one shader. Linking puts
+/// two together: it settles what each attribute, varying, uniform, block and
+/// sampler is by the uses both stages make of it, places every resource at a
+/// binding of one descriptor set, and has the two stages' SPIR-V made for
+/// that. What it settled is what the program reports.
 
-/// The device limits linking checks against.
-struct Limits {
-    uint32_t maxVertexAttribs = 16;
-    uint32_t maxDrawBuffers = 8;
-};
+using Limits = essl::Limits;
 
-/// Check one shader's source; false with glslang's diagnostics in `log`.
+/// Read and check one shader; null, with why in `log`, if it does not compile.
 /// A WebGL 1 context (`webgl1`) takes GLSL ES 1.00 only.
-bool compile(const std::string& source, GLenum type, std::string& log, bool webgl1 = false);
+std::shared_ptr<const essl::Shader> compile(const std::string& source, GLenum type, const Limits& limits,
+                                            std::string& log, bool webgl1 = false);
 
 struct LinkResult {
     bool ok = false;
@@ -42,7 +38,7 @@ struct LinkResult {
 /// With feedback varyings, the vertex stage also stores them (see
 /// kFeedbackBinding), and linking fails if one is not an output of it or the
 /// set exceeds the WebGL 2 limits.
-LinkResult link(const std::string& vertexSource, const std::string& fragmentSource,
+LinkResult link(const essl::Shader& vertex, const essl::Shader& fragment,
                 const std::unordered_map<std::string, GLuint>& boundAttribs, const Limits& limits,
                 const FeedbackRequest& feedback = {});
 

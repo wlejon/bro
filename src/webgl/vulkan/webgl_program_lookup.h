@@ -1,7 +1,7 @@
 #pragma once
 
 // What a linked program reports about itself, answered from its interface
-// alone (ProgramInterface: glslang's reflection, fixed at link time): plain
+// alone (ProgramInterface, fixed at link time): plain
 // functions of that data, with no context, so whichever thread holds a
 // program's published interface answers the same as the backend does.
 //

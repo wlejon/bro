@@ -48,7 +48,7 @@ Additional desktop extensions (`apps`, `vfs`, `thumb`, `cred`, `sys`, `portal`, 
 | `BRO_DEPS_OFFLINE` | **OFF** | Reuse cached dependency commits without querying GitHub (equivalent to `FETCHCONTENT_FULLY_DISCONNECTED`). |
 | `BRO_FAST_LINK` | **ON** locally, **OFF** in CI (MSVC) | MSVC Release links use `/DEBUG:FASTLINK` and `/OPT:NOREF` for fast local iteration; `OFF` builds full `/OPT:REF` pruned PDBs. Both keep `/OPT:NOICF` (bronze interns natives by code pointer) and avoid `/INCREMENTAL` (which breaks bronze stack maps). |
 | `BRO_FETCH_SKIA` | **ON** | Auto-downloads Skia (`chrome/m147`) headers, source bundle, and prebuilt Release library on first configure. Set `OFF` to use manually built local Skia artifacts. |
-| `BRO_SANITIZE` | `OFF` | GCC/Clang sanitizer instrumentation: `OFF`, `ASAN`, `UBSAN`, `ASAN_UBSAN`, or `TSAN`. `UBSAN`/`ASAN_UBSAN` disable `-fsanitize=vptr` for compatibility with `-fno-rtti` `glslang` and abort on UB (`-fno-sanitize-recover=undefined`). |
+| `BRO_SANITIZE` | `OFF` | GCC/Clang sanitizer instrumentation: `OFF`, `ASAN`, `UBSAN`, `ASAN_UBSAN`, or `TSAN`. `UBSAN`/`ASAN_UBSAN` disable `-fsanitize=vptr` for compatibility with `-fno-rtti` Skia and abort on UB (`-fno-sanitize-recover=undefined`). |
 | `BRO_BUILD_FUZZERS` | **OFF** | Builds standalone/libFuzzer-compatible parser fuzz harnesses under `src/fuzz/` (`bro_fuzz_html_css_svg`, `bro_fuzz_json_settings`, `bro_fuzz_terminal_vt`). |
 
 ## Built-in JS PGO (`BRO_JS_HARVEST_DIR` / `BRO_JS_PROFILE_DIR`)

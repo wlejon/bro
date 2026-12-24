@@ -64,11 +64,8 @@ matching `VCPKG_COMMIT` in `.github/workflows/{ci,nightly}.yml`.
 
 Every platform needs **Vulkan 1.3** (headers and loader) to build and a Vulkan
 1.3 device with dynamic rendering and timeline semaphores to render. Shaders need no tool: the engine's own
-shaders are brokernel, compiled to SPIR-V in process by brass, and WebGL2's GLSL compiles with
-**glslang**, built from source and linked in-process
-(`cmake/glslang.cmake` downloads a pinned release at configure, like Skia;
-`-DFETCHCONTENT_SOURCE_DIR_GLSLANG=<checkout>` builds offline). The compiled
-pipelines persist in `<user cache dir>/pipeline-cache/` beside the code cache
+shaders are brokernel, compiled to SPIR-V in process by brass, and WebGL's GLSL
+compiles with bro's own compiler (`src/webgl/essl`). The compiled pipelines persist in `<user cache dir>/pipeline-cache/` beside the code cache
 (`BRO_PIPELINE_CACHE=0` turns that off).
 
 **Windows:**

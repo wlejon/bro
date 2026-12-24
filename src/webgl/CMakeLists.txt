@@ -1,20 +1,19 @@
 find_package(Vulkan REQUIRED)
 
-# --- GLSL -> SPIR-V ---
-#
-# The in-process glslang wrapper (glsl_compiler.h): WebGL2's alone, since
-# GLSL is only web content's.
-add_library(bro_glsl STATIC glsl_compiler.cpp)
-target_include_directories(bro_glsl PUBLIC ${bro_SOURCE_DIR}/src)
-target_link_libraries(bro_glsl PRIVATE glslang::glslang glslang::glslang-default-resource-limits)
-target_compile_features(bro_glsl PUBLIC cxx_std_20)
-
 add_library(bro_webgl STATIC
     webgl2_context.cpp
     vulkan/webgl_vk_canvas.cpp
     vulkan/webgl_vk_glsl.cpp
-    vulkan/webgl_vk_glsl_reflect.cpp
-    vulkan/webgl_vk_spirv.cpp
+    vulkan/webgl_vk_link.cpp
+    essl/essl_ast.cpp
+    essl/essl_builtins.cpp
+    essl/essl_codegen.cpp
+    essl/essl_codegen_builtins.cpp
+    essl/essl_codegen_expr.cpp
+    essl/essl_expr.cpp
+    essl/essl_fold.cpp
+    essl/essl_parser.cpp
+    essl/essl_preprocess.cpp
     vulkan/webgl_vk_pipeline.cpp
     vulkan/webgl_vk_context.cpp
     vulkan/webgl_vk_context_buffers.cpp
@@ -58,8 +57,8 @@ add_library(bro_webgl STATIC
 )
 target_include_directories(bro_webgl PUBLIC ${bro_SOURCE_DIR}/src)
 target_link_libraries(bro_webgl PUBLIC bro_render bro_util Vulkan::Vulkan)
-# Linking a WebGL program uses glslang's C++ API for its reflection.
-target_link_libraries(bro_webgl PRIVATE bro_glsl glslang::glslang glslang::glslang-default-resource-limits)
+# Its shaders are compiled by essl/, which writes SPIR-V with brass's module.
+target_link_libraries(bro_webgl PRIVATE brass)
 
 if(BRO_BUILD_TESTS)
     add_executable(bro_vulkan_webgl_test tests/test_webgl_vulkan.cpp)
@@ -69,7 +68,4 @@ if(BRO_BUILD_TESTS)
     add_executable(bro_webgl_ring_test tests/test_webgl_ring.cpp)
     target_link_libraries(bro_webgl_ring_test PRIVATE bro_webgl bro_render bro_platform bro_util skia Vulkan::Vulkan)
     target_include_directories(bro_webgl_ring_test PRIVATE ${bro_SOURCE_DIR}/src)
-
-    add_executable(bro_glsl_compiler_test tests/test_glsl_compiler.cpp)
-    target_link_libraries(bro_glsl_compiler_test PRIVATE bro_glsl)
 endif()

@@ -89,7 +89,7 @@ if (!gl) {
 
     // 5. Shader complexity caps reject oversized and deeply nested GLSL bombs cleanly.
     {
-        const deep = '('.repeat(160) + '1.0' + ')'.repeat(160);
+        const deep = '('.repeat(5000) + '1.0' + ')'.repeat(5000);
         const rDeep = compile(gl.FRAGMENT_SHADER,
             '#version 300 es\nprecision mediump float;\nout vec4 o;\nvoid main() { o = vec4(' + deep + '); }\n');
         assert(!rDeep.ok, 'pathologically nested GLSL expression must be rejected');

@@ -175,6 +175,7 @@ public:
     WebGLShader createShader(GLuint id, GLenum type);
     void deleteShader(WebGLShader s);
     void shaderSource(WebGLShader s, const std::string& src);
+    essl::Limits shaderLimits();
     void compileShader(WebGLShader s);
     GLint getShaderParameter(WebGLShader s, GLenum pname);
     std::string getShaderInfoLog(WebGLShader s);

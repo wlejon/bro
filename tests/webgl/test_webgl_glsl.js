@@ -1,4 +1,4 @@
-// The GLSL front end (glslang + reflection): shapes a line-oriented parser
+// The GLSL front end (src/webgl/essl and the linker): shapes a line-oriented parser
 // gets wrong, checked by rendering. Single-line sources, GLSL ES 1.00
 // (attribute / varying / gl_FragColor / texture2D), struct and array
 // uniforms addressed by name, transposed and non-square matrices, uniform

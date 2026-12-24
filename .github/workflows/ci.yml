@@ -81,7 +81,7 @@ jobs:
       # loader, Lavapipe (mesa-vulkan-drivers: the software Vulkan device the
       # headless tests run on, no Xvfb) and the Khronos validation layer, which
       # run_tests.sh turns on wherever it is installed. Shaders need nothing
-      # here: glslang is built from source in-process (cmake/glslang.cmake).
+      # here: bro compiles them itself.
       # Lavapipe from kisak's Mesa PPA (26.x): noble's own 25.2.8 llvmpipe
       # faulted inside its JIT'd code on long compute shaders that
       # GPU-assisted validation found nothing wrong with and Mesa 26 runs.
@@ -373,7 +373,7 @@ jobs:
           for t in bro_bind_test bro_host_class_realm_test bro_eye_test bro_tile_test \
                    bro_mediaclocktest bro_a11y_test bro_crash_reports_test \
                    bro_source_preflight_test bro_shadow_ninepatch_test \
-                   bro_glsl_compiler_test bro_net_capsule_test bro_match_promises bro_state_model_test \
+                   bro_net_capsule_test bro_match_promises bro_state_model_test \
                    bro_window_fit_test; do
             if [ -x "./build/$t.exe" ]; then
               echo "=== $t ==="

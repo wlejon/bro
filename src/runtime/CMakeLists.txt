@@ -59,7 +59,7 @@ bro_move_aside_before_link(libbro)
 # only what the entry points reach.
 set(_bro_engine_archives
     bro_util bro_platform bro_bidi bro_render bro_dom bro_layout
-    bro_canvas bro_glsl bro_webgl bro_audio_inference bro_engine bro_bronze_host bro_bronze_js)
+    bro_canvas bro_webgl bro_audio_inference bro_engine bro_bronze_host bro_bronze_js)
 set(_bro_optional_core_archives
     bro_tile bro_tilecache brotable bro_terminal bro_a11y bro_compositor bro_dynamics bro_scene
     bro_video bro_eye bro_webp bro_avif broimage brodbus
@@ -114,7 +114,6 @@ else()
         libopus.a libvpx.a libdav1d.a libwebm.a libwebp_decode.a
         libssl.a libcrypto.a libcurl.a libsqlite3.a
         libskia.a libskia_harfbuzz.a libskia_icu_bidi.a libskia_shaper.a
-        libglslang.a libglslang-default-resource-limits.a
         libminiz.a libllhttp.a liblibremidi.a
         libdraco.a libmeshoptimizer.a libosqpstatic.a
         libRecast.a libDetour.a libDetourTileCache.a

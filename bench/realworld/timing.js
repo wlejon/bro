@@ -165,7 +165,7 @@ function perfGroup(dso, sym) {
     if (s.includes('bro::render') || s.includes('bro::compositor') || s.includes('Presenter')) {
       return 'compositor-present';
     }
-    if (s.includes('glslang') || s.toLowerCase().includes('spv')) return 'shader-compile';
+    if (s.includes('essl::') || s.toLowerCase().includes('spv')) return 'shader-compile';
     if (s.includes('bro::engine') || s.includes('bro::platform')) return 'bro-engine';
     if (s.includes('htmlayout') || s.includes('bro::layout') || s.includes('bro::dom')) return 'bro-layout-dom';
     return 'bro-other';

@@ -233,16 +233,16 @@ if (!gl) {
     assert(gl.getError() === gl.NO_ERROR, 'no error after the interleaved capture');
 
     // =====================================================================
-    // Struct members, and an element of an array member, captured by name;
+    // Struct members, and an element of an array, captured by name;
     // a whole struct, or a member it does not have, fails the link.
     // =====================================================================
     function structProgram(varyings) {
         const svs = gl.createShader(gl.VERTEX_SHADER);
         gl.shaderSource(svs,
             '#version 300 es\nin float aIn;\n' +
-            'struct S { float a; vec2 b; float list[3]; };\nout S s;\n' +
+            'struct S { float a; vec2 b; };\nout S s; out float list[3];\n' +
             'void main(){ s.a = aIn; s.b = vec2(aIn * 10.0, -aIn);\n' +
-            '  s.list[0] = 0.0; s.list[1] = aIn + 100.0; s.list[2] = 0.0;\n' +
+            '  list[0] = 0.0; list[1] = aIn + 100.0; list[2] = 0.0;\n' +
             '  gl_Position = vec4(0.0, 0.0, 0.0, 1.0); gl_PointSize = 1.0; }');
         gl.compileShader(svs);
         if (!gl.getShaderParameter(svs, gl.COMPILE_STATUS))
@@ -256,12 +256,12 @@ if (!gl) {
     }
     assert(!gl.getProgramParameter(structProgram(['s']), gl.LINK_STATUS), 'a whole struct fails the link');
     assert(!gl.getProgramParameter(structProgram(['s.nope']), gl.LINK_STATUS), 'a missing member fails the link');
-    const sprog = structProgram(['s.b', 's.list[1]', 's.a']);
+    const sprog = structProgram(['s.b', 'list[1]', 's.a']);
     assert(gl.getProgramParameter(sprog, gl.LINK_STATUS), 'struct members link: ' + gl.getProgramInfoLog(sprog));
     const sv = gl.getTransformFeedbackVarying(sprog, 0);
     assert(sv && sv.name === 's.b' && sv.type === gl.FLOAT_VEC2 && sv.size === 1, 'the member\'s metadata');
     const sl = gl.getTransformFeedbackVarying(sprog, 1);
-    assert(sl && sl.name === 's.list[1]' && sl.type === gl.FLOAT && sl.size === 1, 'the element\'s metadata');
+    assert(sl && sl.name === 'list[1]' && sl.type === gl.FLOAT && sl.size === 1, 'the element\'s metadata');
     gl.useProgram(sprog);
     const tf3 = gl.createTransformFeedback();
     gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tf3);

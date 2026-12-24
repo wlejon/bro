@@ -182,7 +182,7 @@ else()
 
     # Optional sanitizer mode (GCC/Clang). Applied before third_party/ so
     # sibling libraries share the exact same instrumentation. UBSan disables
-    # -fsanitize=vptr because glslang is compiled with -fno-rtti.
+    # -fsanitize=vptr because Skia is compiled with -fno-rtti.
     set(BRO_SANITIZE "OFF" CACHE STRING "Sanitizer mode on GCC/Clang: OFF, ASAN, UBSAN, ASAN_UBSAN, TSAN")
     string(TOUPPER "${BRO_SANITIZE}" _bro_san)
     if(_bro_san STREQUAL "ASAN")
@@ -350,9 +350,6 @@ set(BROIMAGE_WITH_BROKERNEL  ON CACHE BOOL "Enable brokernel filter support in b
 set(BOX3D_DOUBLE_PRECISION   ON CACHE BOOL "Enable double precision for large worlds in Box3D" FORCE)
 
 add_subdirectory(third_party)
-
-# ─── glslang (in-process GLSL -> SPIR-V, build time and run time) ────────────
-include(cmake/glslang.cmake)
 
 include(cmake/bro_pch.cmake)
 

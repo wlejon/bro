@@ -1,5 +1,5 @@
 // What a linked program reports about itself: attribute, uniform, block and
-// output queries, all answered from glslang's reflection (ProgramInterface)
+// output queries, all answered from what linking settled (ProgramInterface)
 // by the plain lookups of webgl_program_lookup.h; here, the program's
 // existence and link status, and the errors.
 

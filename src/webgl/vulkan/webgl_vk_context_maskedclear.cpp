@@ -7,10 +7,12 @@
 
 #include "webgl/vulkan/webgl_vk_context.h"
 #include "webgl/vulkan/webgl_vk_formats.h"
-#include "webgl/glsl_compiler.h"
 #include "util/log.h"
 
+#include <brass/target/spirv/spirv_ir.hpp>
+
 #include <cstring>
+#include <utility>
 
 namespace bro::webgl::vk {
 
@@ -23,16 +25,11 @@ struct ClearPush {
     float depth;
 };
 
-constexpr const char* kPushBlock =
-    "layout(push_constant) uniform ClearPush { uvec4 color; float depth; } pc;\n";
+using brass::spirv::Id;
+using brass::spirv::Inst;
 
-VkShaderModule shaderModule(VkDevice device, const std::string& source, webgl::ShaderStage stage) {
-    std::string log;
-    const std::vector<uint32_t> spirv = webgl::compileGlslToSpirv(source, stage, &log);
-    if (spirv.empty()) {
-        LOG_ERROR("WebGLVkContext: masked clear shader failed: %s", log.c_str());
-        return VK_NULL_HANDLE;
-    }
+VkShaderModule shaderModule(VkDevice device, const brass::spirv::Module& m) {
+    const std::vector<uint32_t> spirv = brass::spirv::write(m);
     VkShaderModuleCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     info.codeSize = spirv.size() * sizeof(uint32_t);
@@ -42,29 +39,77 @@ VkShaderModule shaderModule(VkDevice device, const std::string& source, webgl::S
     return module;
 }
 
+// One of the two stages: a main without calls or branches, and ClearPush.
+struct ClearStage {
+    brass::spirv::Module m;
+    Id f32 = 0, u32 = 0, s32 = 0;
+    Id push = 0;
+    std::vector<Id> interface;
+    std::vector<Inst> code;
+
+    ClearStage() {
+        m.add_capability(spv::CapabilityShader);
+        f32 = m.t_float(32);
+        u32 = m.t_int(32);
+        s32 = m.t_int(32, 1);
+        const Id block = m.t_struct({m.t_vector(u32, 4), f32});
+        m.decorate(block, spv::DecorationBlock);
+        m.member_decorate(block, 0, spv::DecorationOffset, {offsetof(ClearPush, color)});
+        m.member_decorate(block, 1, spv::DecorationOffset, {offsetof(ClearPush, depth)});
+        push = global(block, spv::StorageClassPushConstant);
+    }
+    Id global(Id type, spv::StorageClass storage) {
+        const Id v = m.variable(m.t_pointer(storage, type), storage);
+        interface.push_back(v);
+        return v;
+    }
+    Id emit(spv::Op op, Id type, std::initializer_list<Id> ids) {
+        Inst i(op, type, m.new_id());
+        for (const Id id : ids) i.id(id);
+        code.push_back(i);
+        return i.result;
+    }
+    void store(Id to, Id value) { code.push_back(Inst(spv::OpStore).id(to).id(value)); }
+    Id pushed(uint32_t member, Id type) {
+        return emit(spv::OpLoad, type, {emit(spv::OpAccessChain, m.t_pointer(spv::StorageClassPushConstant, type), {push, m.c_u32(member)})});
+    }
+    VkShaderModule finish(VkDevice device, spv::ExecutionModel stage) {
+        const Id none = m.t_void();
+        code.push_back(Inst(spv::OpReturn));
+        auto& main = m.add_function("main", none, m.t_function(none, {}));
+        main.blocks.push_back({m.new_id(), std::move(code)});
+        const Id id = main.id;
+        m.add_entry_point(stage, id, "main", interface);
+        if (stage == spv::ExecutionModelFragment) m.add_execution_mode(id, spv::ExecutionModeOriginUpperLeft, {});
+        return shaderModule(device, m);
+    }
+};
+
 } // namespace
 
 // The fragment shader writing the clear value to the attachments in
 // `colorMask` (bits of pass color indices), each as its format's kind.
 VkShaderModule WebGLVkContext::maskedClearShader(uint32_t colorMask) {
     std::string key;
-    std::string body;
-    std::string decls;
+    std::vector<std::pair<uint32_t, char>> outputs;
     for (uint32_t i = 0; i < pass_.colorCount; ++i) {
         if (!(colorMask & (1u << i)) || !pass_.color[i]) continue;
         const VkFormat format = pass_.color[i].format;
         const char kind = !isIntegerFormat(format) ? 'f' : isSignedIntegerFormat(format) ? 'i' : 'u';
         key += std::to_string(i) + kind;
-        const std::string name = "o" + std::to_string(i);
-        const char* type = kind == 'f' ? "vec4" : kind == 'i' ? "ivec4" : "uvec4";
-        decls += "layout(location = " + std::to_string(i) + ") out " + type + " " + name + ";\n";
-        body += "    " + name + " = " +
-                (kind == 'f' ? "uintBitsToFloat(pc.color)" : kind == 'i' ? "ivec4(pc.color)" : "pc.color") + ";\n";
+        outputs.emplace_back(i, kind);
     }
     auto it = maskedClear_.fragments.find(key);
     if (it != maskedClear_.fragments.end()) return it->second;
-    const std::string source = std::string("#version 450\n") + kPushBlock + decls + "void main() {\n" + body + "}\n";
-    VkShaderModule module = shaderModule(context_.device(), source, webgl::ShaderStage::Fragment);
+    ClearStage s;
+    const Id bits = outputs.empty() ? 0 : s.pushed(0, s.m.t_vector(s.u32, 4));
+    for (const auto& [location, kind] : outputs) {
+        const Id type = s.m.t_vector(kind == 'f' ? s.f32 : kind == 'i' ? s.s32 : s.u32, 4);
+        const Id out = s.global(type, spv::StorageClassOutput);
+        s.m.decorate(out, spv::DecorationLocation, {location});
+        s.store(out, kind == 'u' ? bits : s.emit(spv::OpBitcast, type, {bits}));
+    }
+    VkShaderModule module = s.finish(context_.device(), spv::ExecutionModelFragment);
     if (module != VK_NULL_HANDLE) maskedClear_.fragments.emplace(key, module);
     return module;
 }
@@ -81,12 +126,21 @@ bool WebGLVkContext::maskedClearResources() {
     }
     if (maskedClear_.vertex == VK_NULL_HANDLE) {
         // One triangle covering the target, at the clear depth.
-        const std::string source = std::string("#version 450\n") + kPushBlock +
-                                   "void main() {\n"
-                                   "    vec2 p = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2);\n"
-                                   "    gl_Position = vec4(p * 2.0 - 1.0, pc.depth, 1.0);\n"
-                                   "}\n";
-        maskedClear_.vertex = shaderModule(dev, source, webgl::ShaderStage::Vertex);
+        ClearStage s;
+        const Id index = s.global(s.u32, spv::StorageClassInput);
+        s.m.decorate(index, spv::DecorationBuiltIn, {spv::BuiltInVertexIndex});
+        const Id position = s.global(s.m.t_vector(s.f32, 4), spv::StorageClassOutput);
+        s.m.decorate(position, spv::DecorationBuiltIn, {spv::BuiltInPosition});
+        const Id i = s.emit(spv::OpLoad, s.u32, {index}), one = s.m.c_u32(1), two = s.m.c_u32(2);
+        // -1 or 3, by a bit of the index.
+        const auto corner = [&](Id bit) {
+            const Id twice = s.emit(spv::OpConvertUToF, s.f32, {s.emit(spv::OpIMul, s.u32, {bit, two})});
+            return s.emit(spv::OpFSub, s.f32, {twice, s.m.c_f32(1.0f)});
+        };
+        const Id x = corner(s.emit(spv::OpBitwiseAnd, s.u32, {s.emit(spv::OpShiftLeftLogical, s.u32, {i, one}), two}));
+        const Id y = corner(s.emit(spv::OpBitwiseAnd, s.u32, {i, two}));
+        s.store(position, s.emit(spv::OpCompositeConstruct, s.m.t_vector(s.f32, 4), {x, y, s.pushed(1, s.f32), s.m.c_f32(1.0f)}));
+        maskedClear_.vertex = s.finish(dev, spv::ExecutionModelVertex);
     }
     return maskedClear_.vertex != VK_NULL_HANDLE;
 }

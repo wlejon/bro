@@ -195,8 +195,8 @@ void addExtensions(WebGLCaps& caps, render::VulkanContext& device) {
     if (f.depthBiasClamp) caps.extensions.emplace_back("EXT_polygon_offset_clamp");
     if (f.fillModeNonSolid) caps.extensions.emplace_back("WEBGL_polygon_mode");
     if (device.samplerMirrorClampToEdge()) caps.extensions.emplace_back("EXT_texture_mirror_clamp_to_edge");
-    // getTranslatedShaderSource answers a compiled shader's source: bro hands
-    // glslang the ES source itself, behind a prelude.
+    // getTranslatedShaderSource answers a compiled shader's source: bro compiles
+    // the ES source itself.
     caps.extensions.emplace_back("WEBGL_debug_shaders");
 }
 

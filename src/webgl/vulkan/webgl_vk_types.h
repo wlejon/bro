@@ -1,5 +1,6 @@
 #pragma once
 
+#include "webgl/essl/essl_ast.h"
 #include "webgl/webgl_objects.h"
 #include "webgl/vulkan/webgl_vk_texformat.h"
 #include "render/vulkan_context.h"
@@ -257,13 +258,13 @@ struct VkVAOResource {
 };
 
 /// A shader object: its source and the result of the last compileShader.
-/// Compiling only checks the source (with glslang, for the info log); the
-/// SPIR-V is produced when a program links, from both stages together.
+/// The SPIR-V is made when a program links, for both stages together.
 struct VkShaderResource {
     GLenum type = 0; // GL_VERTEX_SHADER or GL_FRAGMENT_SHADER
     std::string source;
     bool compileStatus = false;
     std::string infoLog;
+    std::shared_ptr<const essl::Shader> code;  // what compiled, whatever `source` is since
 
     uint32_t attachCount = 0;
     bool deleteStatus = false;
@@ -343,7 +344,6 @@ struct VkUniformLocation {
     uint32_t element = 0;
 };
 
-/// What linking learns about a program from glslang's reflection.
 /// A transform feedback varying, as getTransformFeedbackVarying reports it,
 /// and where the vertex stage writes it: `components` 32-bit words into
 /// capture buffer `buffer`, from word `offset` of each vertex's record.
@@ -419,7 +419,7 @@ struct VkProgramResource {
     VkShaderModule vertModule = VK_NULL_HANDLE;
     VkShaderModule fragModule = VK_NULL_HANDLE;
     // One set: the program's samplers, uniform blocks and default-block
-    // buffer at the bindings glslang mapped them to.
+    // buffer at the bindings linking gave them.
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
 

@@ -1,5 +1,5 @@
-// Shader and program objects: compile (a glslang check of one stage), link
-// (both stages to SPIR-V with their reflection, webgl_vk_glsl.h) and the
+// Shader and program objects: compile (one stage read and checked), link
+// (both stages to SPIR-V with their interface, webgl_vk_glsl.h) and the
 // per-program Vulkan objects a linked program draws with.
 
 #include "webgl/vulkan/webgl_vk_context.h"
@@ -45,11 +45,26 @@ void WebGLVkContext::shaderSource(WebGLShader s, const std::string& src) {
     if (auto it = shaders_.find(s.id); it != shaders_.end()) it->second.source = src;
 }
 
+// What this context's shaders are held to, and told by the gl_Max constants.
+essl::Limits WebGLVkContext::shaderLimits() {
+    essl::Limits l;
+    l.maxVertexAttribs = getParameterInt(GL_MAX_VERTEX_ATTRIBS);
+    l.maxDrawBuffers = getParameterInt(GL_MAX_DRAW_BUFFERS);
+    l.maxVaryingVectors = getParameterInt(GL_MAX_VARYING_VECTORS);
+    l.maxVertexUniformVectors = getParameterInt(GL_MAX_VERTEX_UNIFORM_VECTORS);
+    l.maxFragmentUniformVectors = getParameterInt(GL_MAX_FRAGMENT_UNIFORM_VECTORS);
+    l.maxVertexTextureUnits = getParameterInt(GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS);
+    l.maxTextureUnits = getParameterInt(GL_MAX_TEXTURE_IMAGE_UNITS);
+    l.maxCombinedTextureUnits = getParameterInt(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS);
+    return l;
+}
+
 void WebGLVkContext::compileShader(WebGLShader s) {
     auto it = shaders_.find(s.id);
     if (it == shaders_.end()) return;
     VkShaderResource& sh = it->second;
-    sh.compileStatus = glsl::compile(sh.source, sh.type, sh.infoLog, caps_->version == "WebGL 1.0");
+    sh.code = glsl::compile(sh.source, sh.type, shaderLimits(), sh.infoLog, caps_->version == "WebGL 1.0");
+    sh.compileStatus = sh.code != nullptr;
 }
 
 GLint WebGLVkContext::getShaderParameter(WebGLShader s, GLenum pname) {
@@ -181,7 +196,7 @@ void WebGLVkContext::detachShader(WebGLProgram p, WebGLShader s) {
 }
 
 // One descriptor set layout for the program — its samplers, uniform blocks
-// and default-block buffer (dynamic) at the bindings glslang gave them — and the
+// and default-block buffer (dynamic) at the bindings linking gave them — and the
 // pipeline layout adding the fragment stage's FragmentPush.
 bool WebGLVkContext::buildProgramLayouts(VkProgramResource& prog) {
     const ProgramInterface& iface = prog.iface;
@@ -258,11 +273,8 @@ void WebGLVkContext::linkProgram(WebGLProgram p) {
         return;
     }
 
-    glsl::Limits limits;
-    limits.maxVertexAttribs = static_cast<uint32_t>(getParameterInt(GL_MAX_VERTEX_ATTRIBS));
-    limits.maxDrawBuffers = static_cast<uint32_t>(getParameterInt(GL_MAX_DRAW_BUFFERS));
-    glsl::LinkResult linked = glsl::link(itV->second.source, itF->second.source, prog.boundAttribLocations, limits,
-                                         prog.feedbackRequest);
+    glsl::LinkResult linked = glsl::link(*itV->second.code, *itF->second.code, prog.boundAttribLocations,
+                                         shaderLimits(), prog.feedbackRequest);
     if (!linked.ok) {
         fail(std::move(linked.log));
         return;
