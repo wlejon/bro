@@ -32,7 +32,7 @@ BOOL WINAPI consoleHandler(DWORD type) {
 }
 #else
 void sigintHandler(int /*sig*/) {
-    // Strictly async-signal-safe: never acquire mutexes, call SDL_PushEvent,
+    // Strictly async-signal-safe: never acquire mutexes, post an event,
     // or format through stdio/localtime_r inside a POSIX signal handler.
     if (g_interrupted.exchange(true, std::memory_order_relaxed)) {
         static constexpr char kMsg[] = "Second interrupt received — forcing exit.\n";

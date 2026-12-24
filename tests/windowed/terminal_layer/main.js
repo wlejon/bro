@@ -13,7 +13,7 @@ function frames(n) {
 }
 
 // Frames for at least `ms` of wall time: rAF is not paced by presentation
-// on every video driver (SDL's offscreen one runs it flat out), and what
+// on every window system (one that shows nothing runs it flat out), and what
 // is counted here is what the frame loop actually rendered.
 async function forMs(ms) {
     const end = Date.now() + ms;

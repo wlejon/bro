@@ -105,4 +105,28 @@ Scancode defaultScancodeFromKey(Keycode key, KeyMods* mods) {
     return sc::Unknown;
 }
 
+
+namespace {
+
+bool isLatinLetter(uint32_t cp) {
+    return (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') ||
+           (cp >= 0xC0 && cp <= 0x24F && cp != 0xD7 && cp != 0xF7);
+}
+
+}  // namespace
+
+Keycode keycodeOfTyped(Scancode scancode, KeyMods mods, uint32_t typed, uint32_t shifted) {
+    switch (typed) {
+        case '\r': case '\t': case '\b': case 0x1b: case ' ': return static_cast<Keycode>(typed);
+        case 0x7f: return kc::Delete;
+        default: break;
+    }
+    if (scancode >= sc::A && scancode <= sc::Z && !isLatinLetter(typed)) return defaultKeyFromScancode(scancode, mods);
+    if (scancode >= sc::Digit1 && scancode <= sc::Digit0 && !(mods & (kmod::Shift | kmod::Caps)) &&
+        (typed < '0' || typed > '9') && shifted >= '0' && shifted <= '9')
+        return static_cast<Keycode>(shifted);
+    if (typed < 0x20) return defaultKeyFromScancode(scancode, mods);
+    return static_cast<Keycode>(typed);
+}
+
 }  // namespace bro::platform

@@ -30,7 +30,7 @@ struct GraphicsConfig {
     double maxFps = 0.0;      // present-rate cap independent of vsync (0 = uncapped)
 
     // Startup window management
-    bool borderless = false;   // no title bar / border (SDL_WINDOW_BORDERLESS)
+    bool borderless = false;   // no title bar / border
     bool alwaysOnTop = false;  // keep above all normal windows
     bool transparent = false;  // per-pixel alpha over the desktop (fixed at creation)
     bool clickThrough = false; // pointer input the page would not hit passes beneath

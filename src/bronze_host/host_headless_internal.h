@@ -13,7 +13,7 @@ namespace bro::bronze_host {
 namespace ev = bronze::embed;
 using Value = bronze::Value;
 
-// Mouse button mapping: DOM 0=left, 1=middle, 2=right -> SDL 1=left, 2=middle, 3=right
+// Mouse button mapping: DOM 0=left, 1=middle, 2=right -> bro 1=left, 2=middle, 3=right
 inline int domToSdlButton(int domButton) {
     switch (domButton) {
         case 0: return 1;

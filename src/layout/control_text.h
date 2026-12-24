@@ -63,7 +63,7 @@ inline int utf8SnapFwd(const std::string& s, int pos) {
 }
 
 // Byte offset of codepoint index `cp` in `s` (clamped; cp < 0 means "end").
-// SDL's TEXT_EDITING composition cursor counts UTF-8 characters, while the
+// The platform's composition cursor counts UTF-8 characters, while the
 // controls store byte offsets.
 inline int utf8ByteForCodepoint(const std::string& s, int cp) {
     if (cp < 0) return static_cast<int>(s.size());

@@ -258,7 +258,7 @@ public:
     MouseResult mouseDown(float docX, float docY, int button, int sdlMod, int clicks);
     MouseResult mouseMove(float docX, float docY, int sdlMod);
     MouseResult mouseUp(float docX, float docY, int button, int sdlMod);
-    // `notches` > 0 scrolls up (towards history), SDL's sign.
+    // `notches` > 0 scrolls up (towards history), the wheel's sign.
     bool wheel(float docX, float docY, float notches, int sdlMod);
     void mouseLeave();
     // The CSS cursor the pointer shows over the element right now.

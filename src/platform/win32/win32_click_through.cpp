@@ -1,4 +1,4 @@
-// Click-through on Windows (sdl_click_through.h).
+// Click-through on Windows (Window::setClickThrough).
 //
 // A top-level window passes pointer input to the windows beneath it, other
 // processes' included, only as WS_EX_LAYERED | WS_EX_TRANSPARENT, and then
@@ -14,7 +14,7 @@
 // for every click-through window of the process). The hook only notes where
 // the pointer is over the window and wakes the main loop; the main thread
 // asks the page about that point (Window::setInputTest: its own hit test)
-// and flips the style in its next pump (SdlWindow::applyClickThrough). The
+// and flips the style in its next pump (Win32Window::applyClickThrough). The
 // hook never waits on the main thread: the whole desktop's pointer waits on
 // the hook, and the main thread may be busy running a page. A style change
 // sends the window messages, so it is made on the main thread too.
@@ -25,18 +25,9 @@
 //
 // A press the window took keeps it taking input until the release, so a drag
 // that starts on a widget follows the pointer out of it.
-#include "platform/sdl/sdl_click_through.h"
-#include "platform/sdl/sdl_window.h"
+#include "platform/win32/win32_window.h"
 #include "util/log.h"
 #include "util/main_loop_wake.h"
-
-#include <SDL3/SDL.h>
-
-#define WIN32_LEAN_AND_MEAN
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
 
 #include <algorithm>
 #include <atomic>
@@ -48,11 +39,11 @@ namespace bro::platform {
 
 namespace {
 
-class Win32ClickThrough;
+class Tracker;
 
 // Every enabled tracker, and the hook thread that serves them.
 std::mutex g_mu;
-std::vector<Win32ClickThrough*> g_trackers;
+std::vector<Tracker*> g_trackers;
 std::thread g_thread;
 DWORD g_threadId = 0;
 
@@ -65,12 +56,11 @@ POINT unpackPoint(int64_t v) {
     return POINT{static_cast<LONG>(static_cast<int32_t>(v >> 32)), static_cast<LONG>(static_cast<int32_t>(v))};
 }
 
-class Win32ClickThrough final : public SdlClickThrough {
+class Tracker final : public Win32ClickThrough {
 public:
-    Win32ClickThrough(SDL_Window* window, HWND hwnd) : window_(window), hwnd_(hwnd) {}
-    ~Win32ClickThrough() override { setEnabled(false); }
+    explicit Tracker(Win32Window& window) : window_(window), hwnd_(window.hwnd()) {}
+    ~Tracker() override { setEnabled(false); }
 
-    bool wantsRegion() const override { return false; }
     void setTest(std::function<bool(float, float)> takesInput) override { test_ = std::move(takesInput); }
 
     void setEnabled(bool on) override {
@@ -159,14 +149,8 @@ private:
     void decide(POINT p) {
         bool takes = true;
         if (pressedInside_.load() == 0 && test_) {
-            int ww = 0, wh = 0, pw = 0, ph = 0;
-            SDL_GetWindowSize(window_, &ww, &wh);
-            SDL_GetWindowSizeInPixels(window_, &pw, &ph);
-            // Client pixels to CSS px: to window coordinates, then over the window's CSS scale.
-            const float k = 1.0f / sdlCssScale(window_);
-            const float sx = (pw > 0 ? static_cast<float>(ww) / pw : 1.0f) * k;
-            const float sy = (ph > 0 ? static_cast<float>(wh) / ph : 1.0f) * k;
-            takes = test_((p.x + 0.5f) * sx, (p.y + 0.5f) * sy);
+            const float scale = window_.cssScale();
+            takes = test_((p.x + 0.5f) / scale, (p.y + 0.5f) / scale);
         }
         setPassthrough(!takes);
     }
@@ -177,7 +161,7 @@ private:
         addedLayered_ = true;
         SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex | WS_EX_LAYERED);
         // A layered window shows nothing until it has attributes: whole and
-        // opaque, as it was (SDL's opacity, when set, is applied over this).
+        // opaque, as it was (the window's opacity, when set, is applied over this).
         SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA);
     }
 
@@ -187,7 +171,7 @@ private:
         BYTE alpha = 255;
         DWORD flags = 0;
         GetLayeredWindowAttributes(hwnd_, nullptr, &alpha, &flags);
-        if ((flags & LWA_ALPHA) && alpha != 255) return;  // SDL's opacity needs it now
+        if ((flags & LWA_ALPHA) && alpha != 255) return;  // the opacity needs it
         const LONG_PTR ex = GetWindowLongPtrW(hwnd_, GWL_EXSTYLE);
         SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex & ~static_cast<LONG_PTR>(WS_EX_LAYERED));
     }
@@ -234,7 +218,7 @@ private:
         t.join();
     }
 
-    SDL_Window* window_;
+    Win32Window& window_;
     HWND hwnd_;
     std::function<bool(float, float)> test_;
     bool enabled_ = false;
@@ -252,18 +236,15 @@ LRESULT CALLBACK mouseProc(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION) {
         const auto* m = reinterpret_cast<const MSLLHOOKSTRUCT*>(lp);
         std::lock_guard<std::mutex> lock(g_mu);
-        for (Win32ClickThrough* t : g_trackers) t->onPointer(m->pt, wp);
+        for (Tracker* t : g_trackers) t->onPointer(m->pt, wp);
     }
     return CallNextHookEx(nullptr, code, wp, lp);
 }
 
 } // namespace
 
-std::unique_ptr<SdlClickThrough> SdlClickThrough::create(SDL_Window* window) {
-    HWND hwnd = static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(window),
-                                                         SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
-    if (!hwnd) return nullptr;
-    return std::make_unique<Win32ClickThrough>(window, hwnd);
+std::unique_ptr<Win32ClickThrough> Win32ClickThrough::create(Win32Window& window) {
+    return std::make_unique<Tracker>(window);
 }
 
 } // namespace bro::platform

@@ -548,7 +548,7 @@ Settings changed via `bro.settings.set()` take effect immediately:
 
 | Setting | Runtime effect |
 |---------|---------------|
-| `graphics.fullscreen` | Toggles fullscreen via SDL |
+| `graphics.fullscreen` | Toggles fullscreen |
 | `graphics.vsync` | Recreates the swapchain with the new present mode |
 | `graphics.width/height` | Resizes window (windowed mode only) |
 | `graphics.resizable` | Toggles window resizability |

@@ -394,7 +394,7 @@ void testSwapchain() {
     }
     platform::Window& window = *windowPtr;
     const std::string driver = platform::windowSystem().driverName();
-    if (driver.empty() || driver == "dummy" || driver == "offscreen") {
+    if (driver.empty() || driver == "offscreen") {
         std::cout << "[swapchain] SKIPPED (no display)" << std::endl;
         return;
     }

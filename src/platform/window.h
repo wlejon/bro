@@ -238,8 +238,7 @@ public:
     /// while the button that began it is still held. From then on the drag
     /// is reported through EventLoop's onOwnDrag* handlers, not as pointer
     /// events. False where the window system cannot carry a drag out of a
-    /// window (SDL on Linux; SDL on Windows and macOS drives the OS drag
-    /// itself, sdl/sdl_drag.h): the drag stays inside the page.
+    /// window (X11): the drag stays inside the page.
     virtual bool startDrag(const DragSource& drag) {
         (void)drag;
         return false;
@@ -266,7 +265,7 @@ public:
     virtual float getDisplayScale() const = 0;
     /// What window.devicePixelRatio reports for content in this window. On
     /// Apple and Windows it is the pixel density (the scale content renders
-    /// at). Elsewhere (SDL on X11) it stays getDisplayScale(), although
+    /// at). Elsewhere (X11) it stays getDisplayScale(), although
     /// rendering there is 1 device px per CSS px.
     float getDevicePixelRatio() const;
     /// Resize the window (windowed mode only).

@@ -143,7 +143,7 @@ Every `bro.*` namespace and host global has an annotated JSDoc reference in [`do
 
 ## Architecture
 
-C++20 on Skia, Vulkan 1.3 (MoltenVK on macOS), SDL3, and Box3D. JavaScript compiles in process via [bronze](https://github.com/wlejon/bronze) on [brass](https://github.com/wlejon/brass): interpreter + tiered JIT at boot, and profile-guided AOT for installed apps (`bro --install myapp`) with no external linker ([docs/apps.md](docs/apps.md)).
+C++20 on Skia, Vulkan 1.3 (MoltenVK on macOS), and Box3D, with its own windows and input on Windows and Wayland (SDL3 on macOS and X11). JavaScript compiles in process via [bronze](https://github.com/wlejon/bronze) on [brass](https://github.com/wlejon/brass): interpreter + tiered JIT at boot, and profile-guided AOT for installed apps (`bro --install myapp`) with no external linker ([docs/apps.md](docs/apps.md)).
 
 The core engine is one shared library, `libbro`, with optional capability packs lazy-loaded as sidecar libraries on Linux/macOS or linked statically on Windows ([docs/build-options.md](docs/build-options.md)). Four runtime executables sit over `libbro`: `bro` (windowed), `bro-headless` (scripting and testing), `bro-server` (dedicated headless server), and `bro-app-stub` (stamped into installed app binaries by `bro --install`), alongside `bro-ctl` ([docs/agent-control.md](docs/agent-control.md)), `bromux`, and `bronze`. The underlying libraries live in focused sibling repos; see [docs/ecosystem.md](docs/ecosystem.md) if you want the full map.
 

@@ -1,6 +1,6 @@
 #pragma once
 // Touch input for the app document: W3C Pointer Events + Touch Events from
-// SDL finger events, DRM's libinput touch, or the headless touchDown /
+// A window's touches, DRM's libinput touch, or the headless touchDown /
 // touchMove / touchUp / touchCancel seam, plus two-finger gestures.
 //
 // Model (see also docs/pointer-api.js):
@@ -25,7 +25,7 @@
 //     mouse-only.
 //   * Touch targets the app document only (system panels, overlays, and
 //     engine chrome are mouse-driven).
-//   * Gestures: SDL3 has no gesture subsystem, so while 2+ fingers are down
+//   * Gestures: no window system reports them alike, so while 2+ fingers are down
 //     the two OLDEST contacts (the founding pair) drive WebKit-style
 //     gesturestart / gesturechange / gestureend with `scale`, `rotation`
 //     (degrees, clockwise positive, unwrapped past ±180) and the centroid,
@@ -44,7 +44,7 @@ class Engine;
 class TouchInput {
 public:
     struct Contact {
-        uint64_t fingerId = 0;      // SDL finger id / injector-chosen id
+        uint64_t fingerId = 0;      // the OS's contact id / injector-chosen id
         int pointerId = 0;          // W3C PointerEvent.pointerId (>= 2)
         bool primary = false;       // first contact of the current set
         float x = 0.0f, y = 0.0f;   // latest position (window space)

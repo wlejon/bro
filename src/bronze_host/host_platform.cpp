@@ -188,7 +188,7 @@ Value makePrompt() {
 
 // The file dialogs (docs/dialogs-api.js). A refused filter is thrown, not
 // returned: the return is an empty list either way, and the caller wrote the
-// filter SDL is objecting to.
+// filter the platform is objecting to.
 Value stringArray(const std::vector<std::string>& items) {
     ev::CallResult parsed = ev::parseJson("[]");
     ev::Persistent arr{parsed.value};

@@ -29,7 +29,7 @@
 # validation settings. BRO_TEST_NATIVE=0 leaves them out.
 #
 # And the windowed self-tests (the `windowed` group): each tests/windowed/<app>/
-# is run by the windowed `bro` in a real window on SDL's offscreen video driver,
+# is run by the windowed `bro` with nothing shown (BRO_WINDOW_SYSTEM=offscreen),
 # checking what its swapchain presented (see run_one_test). They need `bro`
 # beside bro-headless; BRO_TEST_WINDOWED=0 leaves them out.
 # BRO_TEST_WINDOW_SYSTEM=wayland runs them on bro's own Wayland backend
@@ -310,7 +310,7 @@ if [[ -n "$VK_DEVICE" ]]; then
 else
     echo "ERROR: Vulkan initialization failed or no Vulkan device found."
     echo "       Vulkan is required for tests."
-    echo "$VK_PROBE_OUTPUT" | grep -iE "Vulkan|SDL|failed|error|Fatal" | head -10 | sed 's/^/       /'
+    echo "$VK_PROBE_OUTPUT" | grep -iE "Vulkan|Window system|failed|error|Fatal" | head -10 | sed 's/^/       /'
     exit 1
 fi
 
@@ -461,12 +461,11 @@ run_one_test() {
     fi
 
     # A windowed self-test (`windowed:<app>`, tests/windowed/<app>/): the
-    # windowed `bro` itself runs the app in a real window — SDL's offscreen
-    # video driver, whose Vulkan surface (VK_EXT_headless_surface) needs no
-    # display; where the GPU driver lacks that extension (NVIDIA, AMD on
-    # Windows) bro stands in with hidden windows on the native driver — so the
-    # frame loop, raster thread, swapchains and presenters a
-    # headless run never touches are what it exercises. BRO_CAPTURE_PRESENTS=1
+    # windowed `bro` itself runs the app under BRO_WINDOW_SYSTEM=offscreen: a
+    # Vulkan headless surface (VK_EXT_headless_surface), or on Windows, whose
+    # drivers lack it, real windows that are never shown. So the frame loop,
+    # raster thread, swapchains and presenters a headless run never touches
+    # are what it exercises. BRO_CAPTURE_PRESENTS=1
     # reads every presented frame back for its presentedFrame() checks. It
     # reports like a JS test: assert() fails it (exit 1), skipTest() 77. The
     # host grants it the ask capabilities, as a headless run's.
@@ -476,9 +475,9 @@ run_one_test() {
         APP="$(to_win_path "$SCRIPT_DIR/windowed/$NAME")"
         # bro writes its log to bro.log in the cwd: a scratch one, read back.
         RUN_CWD=$(mktemp -d "${TMPDIR:-/tmp}/bro_windowed.XXXXXX")
-        local WS_ENV=(SDL_VIDEODRIVER=offscreen)
-        if [[ "${BRO_TEST_WINDOW_SYSTEM:-sdl}" == "wayland" ]]; then
-            WS_ENV=(BRO_WINDOW_SYSTEM=wayland SDL_VIDEODRIVER=)
+        local WS_ENV=(BRO_WINDOW_SYSTEM=offscreen)
+        if [[ "${BRO_TEST_WINDOW_SYSTEM:-offscreen}" == "wayland" ]]; then
+            WS_ENV=(BRO_WINDOW_SYSTEM=wayland)
         fi
         if [[ -n "$TIMEOUT_BIN" ]]; then
             (cd "$RUN_CWD" && env "${WS_ENV[@]}" BROAUDIO_BACKEND=null BRO_CAPTURE_PRESENTS=1 \
@@ -490,7 +489,7 @@ run_one_test() {
         STATUS=$?
         OUTPUT=$(cat "$RUN_CWD"/bro*.log 2>/dev/null)
         rm -rf "$RUN_CWD"
-        if [[ "${BRO_TEST_WINDOW_SYSTEM:-sdl}" == "wayland" && "$OUTPUT" != *"Window system: wayland"* ]]; then
+        if [[ "${BRO_TEST_WINDOW_SYSTEM:-offscreen}" == "wayland" && "$OUTPUT" != *"Window system: wayland"* ]]; then
             echo "  FAIL  $REL  (did not run on the Wayland window system)"
             echo "$OUTPUT" | grep -i "wayland" | head -5 | sed 's/^/        /'
             return 1
@@ -579,7 +578,7 @@ run_one_test() {
           "$OUTPUT" == *"Headless Skia initialization failed"* ||
           "$OUTPUT" == *"Vulkan initialization failed"* ]]; then
         echo "  FAIL  $REL  (NO GPU — Vulkan init failed)"
-        echo "$OUTPUT" | grep -iE "Vulkan|SDL|Skia|Fatal" | head -5 | sed 's/^/        /'
+        echo "$OUTPUT" | grep -iE "Vulkan|Window system|Skia|Fatal" | head -5 | sed 's/^/        /'
         return 1
     fi
 

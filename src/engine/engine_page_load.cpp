@@ -225,7 +225,7 @@ void Engine::Impl::beginPageCompile() {
 // frame of a player opened with a file. So a windowed page whose markup has
 // one opens the device on a thread as soon as the page is known (beginPageCompile),
 // while the script's globals are installed and the GPU comes up,
-// and audioEngine() takes what it made. After the window, so SDL's video and
+// and audioEngine() takes what it made. After the window, so the window system and
 // events are up and the audio subsystem's init has nothing on this thread to
 // race. A page that makes its media from script opens the device when it
 // first asks, as before; a page with none never opens it.

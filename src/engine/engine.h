@@ -388,7 +388,7 @@ public:
     /// drain whether or not app time is running.
     void addFramePump(std::function<void()> pump);
     /// User activity, for idle detection (bro.seat.setIdleTimeout). Every
-    /// input path stamps it — libinput under DRM, SDL in a window, injected
+    /// input path stamps it — libinput under DRM, the OS in a window, injected
     /// input headless — on activityClockMs(): the wall clock, or the virtual
     /// one in headless so advanceTime() drives idleness deterministically.
     void noteUserActivity();
@@ -677,7 +677,7 @@ public:
     void unloadAppModules();
 
     /// The platform window, or nullptr in Server mode (Headless still has one
-    /// — a hidden SDL window, which is what keeps the GPU path real).
+    /// — one that exists in the process alone).
     platform::Window* window() const;
 
     // --- Transparent, click-through windows (click_through.cpp) ---

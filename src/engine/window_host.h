@@ -53,7 +53,7 @@ struct WindowHostOptions {
 /// realm rendered into it.
 struct WindowHost {
     uint64_t id = 0;        // bro-side handle id (stable across lifetime)
-    uint32_t sdlId = 0;     // SDL windowID for event routing (0 until created)
+    uint32_t windowId = 0;     // the platform's window id, for event routing (0 until created)
     std::unique_ptr<platform::Window> window;
     WindowHostOptions opts; // requested state; geometry queried live once created
     bool pendingCreate = true;
@@ -114,7 +114,7 @@ struct WindowHost {
 class Engine;
 
 /// Every secondary window host: opened and closed at the raster-idle drain
-/// (processPending), looked up by id, SDL window, or document, told of what
+/// (processPending), looked up by id, platform window, or document, told of what
 /// the OS does to their windows, and presented. Their input is Engine's
 /// (window_host_input.cpp), which reaches them through here.
 class WindowHosts {
@@ -129,13 +129,14 @@ public:
     const Hosts& all() const { return hosts_; }
     bool empty() const { return hosts_.empty(); }
     WindowHost* byId(uint64_t id) const;
-    WindowHost* bySdlId(uint32_t sdlId) const;
+    WindowHost* byWindowId(uint32_t windowId) const;
     WindowHost* forDocument(const dom::Document* doc) const;
     bool isDocument(const dom::Document* doc) const { return forDocument(doc) != nullptr; }
-    // Every host whose OS window exists, closing ones included: SDL counts
+    // Every host whose OS window exists, closing ones included: the window system counts
     // them when it decides a main-window close is the last window's.
     bool anyLive() const;
     bool anyPresentable() const;
+    bool anyOnScreen() const;  // neither minimized nor hidden
     bool anyFocused() const;
     // The host the keyboard, text input and IME follow; 0 for none.
     uint64_t focusedId() const { return focusedId_; }
@@ -158,12 +159,12 @@ public:
     void rebuildRasterHosts();
     const std::vector<WindowHost*>& rasterHosts() const { return rasterHosts_; }
 
-    // What the OS did to a host's window (by SDL window id).
-    void resized(uint32_t sdlId, int w, int h);
-    void focusChanged(uint32_t sdlId, bool focused);
-    void minimizedChanged(uint32_t sdlId, bool minimized);
-    void occludedChanged(uint32_t sdlId, bool occluded);
-    void displayScaleChanged(uint32_t sdlId);
+    // What the OS did to a host's window (by platform window id).
+    void resized(uint32_t windowId, int w, int h);
+    void focusChanged(uint32_t windowId, bool focused);
+    void minimizedChanged(uint32_t windowId, bool minimized);
+    void occludedChanged(uint32_t windowId, bool occluded);
+    void displayScaleChanged(uint32_t windowId);
 
 private:
     void setVisibility(WindowHost& h, bool visible);

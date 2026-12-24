@@ -30,7 +30,7 @@ namespace bro::engine {
 // W3C standard-layout name tables
 // ---------------------------------------------------------------------------
 
-// Indexed by W3C button index. Names follow SDL's mapping-string fields
+// Indexed by W3C button index. Names are SDL's mapping-string fields
 // (leftshoulder, dpup, back, guide, ...) — the strings apps bind with in
 // bro.settings ("gamepad:south").
 static const char* kButtonNames[kGamepadButtonCount] = {
@@ -164,7 +164,7 @@ void GameInput::gamepadButtonChanged(GamepadState& gp, int w3cIndex, float value
     dispatchActionEventForKey(key, pressed ? "down" : "up", value, gp.index);
 }
 
-// A stick axis moved (real SDL path and the headless virtual-axis seam both
+// A stick axis moved (a real pad's path and the headless virtual-axis seam both
 // land here): update the slot, then run the "gamepad:<axis>+/-" action
 // bindings' edge detection so injected and real axes drive identical
 // dispatch.
@@ -347,7 +347,7 @@ bool GameInput::gamepadSetVirtualAxis(int index, int w3cAxis, float value) {
     GamepadState* gp = connectedGamepadAt(index);
     if (!gp || !gp->virtualPad) return false;
     if (w3cAxis < 0 || w3cAxis >= kGamepadAxisCount) return false;
-    // Same path as real SDL axis motion — axis-direction action bindings and
+    // Same path as a real pad's axis motion — axis-direction action bindings and
     // hysteresis run identically, so headless tests can assert exact edges
     // and strengths.
     gamepadAxisChanged(*gp, w3cAxis, value);

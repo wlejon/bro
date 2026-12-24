@@ -245,7 +245,7 @@ Gamepads& sdlGamepads() {
     return g;
 }
 
-WindowSystem& sdlWindowSystem() {
+WindowSystem& nativeWindowSystem() {
     static SdlWindowSystem s;
     return s;
 }

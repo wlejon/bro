@@ -317,7 +317,7 @@ bool VulkanContext::createInstance(bool preloading) {
 
     // Windowed: the surface extensions the window system's windows need.
     // When preloading alongside window creation on a worker thread, enable all
-    // WSI surface extensions the loader offers so we do not touch SDL video
+    // WSI surface extensions the loader offers so we do not touch the window system's
     // state while the main thread is initializing it.
     std::vector<std::string> surfaceExtensions;
     if (!config_.headless) {

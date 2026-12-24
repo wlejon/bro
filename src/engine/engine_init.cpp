@@ -157,7 +157,7 @@ void Engine::Impl::keepWindowPlacement() {
 }
 
 // The manifest's icon (SVG rasterized, or any bitmap broimage reads), else
-// bro's own system/icon.png. SDL hands it to the window system: the window
+// bro's own system/icon.png. The window system shows it: the window
 // and taskbar icon on Windows, _NET_WM_ICON on X11, xdg-toplevel-icon on a
 // Wayland compositor that has it (the others find the icon through the
 // app_id's desktop entry, which `bro --install` writes).
@@ -226,11 +226,12 @@ void Engine::Impl::construct(const EngineConfig& config) {
     // Before any image decodes: rasterizing an SVG image paints it with the
     // layout's SVG traversal.
     layout::installSvgImagePainter();
-    // Under DRM bro is the display server: no desktop window system, and so
-    // no SDL video. Chosen before anything asks the platform layer a question.
+    // Under DRM bro is the display server: no desktop window system. Chosen before anything asks the platform layer a question.
     if (displayMode_ == DisplayMode::Drm)
         platform::selectWindowSystem(platform::WindowSystemKind::Drm);
-    // A desktop window: Wayland on a Wayland session, else SDL.
+    // A headless run's window exists in this process alone.
+    else if (displayMode_ == DisplayMode::Headless)
+        platform::selectWindowSystem(platform::WindowSystemKind::Offscreen);
     else if (displayMode_ == DisplayMode::Windowed)
         platform::selectDesktopWindowSystem();
 
@@ -427,9 +428,7 @@ void Engine::Impl::construct(const EngineConfig& config) {
             windowDoneAt = sinceStartMs();
         } else {
         // The offscreen device needs no window, so it comes up on a thread
-        // while this one creates the hidden window (~90 ms, SDL's video init,
-        // which loads the same Vulkan loader for a SDL_WINDOW_VULKAN window),
-        // installs the host globals and starts the page's compile. Nothing
+        // while this one installs the host globals and starts the page's compile. Nothing
         // else touches the context, the presenter or skiaGpu_ until the join.
         {
             gpuInit = std::thread([this, &headlessSkiaGpu, &gpuInitError, &gpuMs, &gpuReadyAt, &gpuInitDone] {
@@ -468,11 +467,7 @@ void Engine::Impl::construct(const EngineConfig& config) {
 
         try {
             // Never a Vulkan window: headless renders offscreen and presents
-            // nothing, so its window needs no surface, and a Vulkan one has
-            // SDL load the Vulkan loader and driver, which waits on the GPU
-            // thread loading them (Linux RADV: 17 ms against 3; Windows,
-            // NVIDIA's ICD: ~105 against ~28), and the page's host globals
-            // wait on the window.
+            // nothing, so its window needs no surface.
             platform::WindowConfig wc = primaryWindowConfig(config, gfx, platform::GraphicsBackend::Software);
             wc.hidden = true;
             applyKeptPlacement(wc);

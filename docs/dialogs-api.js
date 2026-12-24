@@ -3,7 +3,7 @@
  * bro Native File Dialogs & Modal Dialogs API
  * =============================================================================
  *
- * Native open/save file dialogs backed by SDL3's portable file dialog API, plus
+ * Native open/save file dialogs (the shell's own on Windows), plus
  * the browser's standard modal dialog trio (alert, confirm, prompt). All six are
  * globals (on `globalThis`), not members of `bro`.
  *
@@ -47,7 +47,7 @@ function confirm(message) {}
 function prompt(message, defaultText) {}
 
 /**
- * @param {string} [filter] `'Label|ext;ext'`. A filter SDL refuses is thrown
+ * @param {string} [filter] `'Label|ext;ext'`. A malformed filter is thrown
  *   as a TypeError rather than returned.
  * @param {string} [defaultName]
  * @returns {string|null} The chosen path, or null when cancelled.
@@ -55,7 +55,7 @@ function prompt(message, defaultText) {}
 function showSaveFileDialog(filter, defaultName) {}
 
 /**
- * @param {string} [filter] `'Label|ext;ext'`. A filter SDL refuses is thrown
+ * @param {string} [filter] `'Label|ext;ext'`. A malformed filter is thrown
  *   as a TypeError rather than returned.
  * @param {boolean} [allowMultiple]
  * @returns {string[]} The chosen paths; empty when cancelled.
@@ -76,7 +76,7 @@ function showOpenFolderDialog(defaultLocation, allowMultiple) {}
  * from requestAnimationFrame falls silent). The promise settles at a frame
  * after the answer, never inside the call; headless answers from
  * `setPickedFiles()` / `setDialogAnswer()` as the blocking dialogs do.
- * A filter SDL refuses rejects with a TypeError.
+ * A malformed filter rejects with a TypeError.
  *
  * @example
  *   const path = await showSaveFileDialogAsync('WAV|wav', 'song.wav');

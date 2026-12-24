@@ -463,7 +463,7 @@ bool Engine::Impl::holdUnchangedFrame() {
         return false;
     } else if (headless_.pipeline || !window_->holdFrame()) {
         // The window system cannot pace a loop that presents nothing
-        // (SDL): hold only when nothing is about to change, and let the
+        // itself: hold only when nothing is about to change, and let the
         // loop wait for work (engine_idle.cpp). Otherwise the present keeps
         // the beat, as before.
         if (!windowIdle()) return false;

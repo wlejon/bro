@@ -5,8 +5,7 @@
 // is on the PATH, made by the command bro-ctl hands the platform's shell.
 //
 // The two bros are children of this one, running ./child with BRO_CONTROL=1
-// on the same video driver as this test (SDL offscreen, or its hidden-window
-// stand-in where the GPU driver has no headless surface).
+// under the same BRO_WINDOW_SYSTEM as this test (nothing is shown).
 
 const cp = require('child_process');
 const fs = require('fs');

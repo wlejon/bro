@@ -1,7 +1,7 @@
 // Windows toasts for bro.window.notify / `Notification` (desktop_notifications.h).
 //
 // A toast is shown under an AppUserModelID: the app's id, which is also what
-// SetCurrentProcessExplicitAppUserModelID gives its windows (sdl_window.cpp),
+// SetCurrentProcessExplicitAppUserModelID gives its windows (win32_window_system.cpp),
 // so the toast and the taskbar button are one app. An unpackaged process can
 // only post under an AUMID Windows knows; registering one for the current
 // user is a key under HKCU\Software\Classes\AppUserModelId\<id> naming its
@@ -9,7 +9,7 @@
 // apps). bro writes it the first time the app notifies.
 //
 // The WinRT calls run on a thread of their own in the multithreaded
-// apartment, so the caller's COM apartment (SDL's, OLE drag and drop's) is
+// apartment, so the caller's COM apartment (OLE drag and drop's) is
 // never changed or relied on.
 
 #include "platform/desktop_notifications.h"

@@ -163,7 +163,7 @@ void Engine::Impl::installWindowEventHandlers() {
     const uint32_t mainWinId = window_ ? window_->windowId() : 0;
     auto mainWin = [mainWinId](uint32_t id) { return id == mainWinId || id == 0; };
     auto host = [this](uint32_t id) -> uint64_t {
-        WindowHost* h = windowHosts_->bySdlId(id);
+        WindowHost* h = windowHosts_->byWindowId(id);
         return h ? h->id : 0;
     };
     eventLoop_->onQuit = [this]() { running_ = false; };
@@ -256,7 +256,7 @@ void Engine::Impl::installWindowEventHandlers() {
     eventLoop_->onGamepadAxis = [this](uint32_t id, int a, float v) { if (!appReloading_) gameInput_->handleGamepadAxis(id, a, v); };
     eventLoop_->onPointerLeft = [this, mainWin](uint32_t id) {
         if (mainWin(id)) input_.pointerInWindow = false;
-        else if (WindowHost* h = windowHosts_->bySdlId(id)) h->pointerIn = false;
+        else if (WindowHost* h = windowHosts_->byWindowId(id)) h->pointerIn = false;
     };
     eventLoop_->onFocusLost = [this, mainWin](uint32_t id) {
         if (appReloading_) return;
@@ -330,6 +330,7 @@ void Engine::Impl::windowedFrame(bool modal) {
         // holds the finished frame until the compositor's next frame, and
         // everything it shows is a refresh older than it need be.
         const double frameWaitStart = util::currentTimeMs();
+        if (!modal) paceUnseen();
         if (window_ && !headless_.pipeline && !modal) window_->waitForFrame(kFrameWaitMaxMs);
         double frameStart = util::currentTimeMs();
         splash_->noteFrame(frameStart);
@@ -597,7 +598,7 @@ void Engine::Impl::modalFrame() {
     if (window_) {
         int w = 0, h = 0;
         window_->getSize(w, h);
-        // The resize events wait in SDL's queue until the drag ends.
+        // The resize events wait in the event queue until the drag ends.
         if (w > 0 && h > 0 && (w != viewportWidth_ || h != viewportHeight_)) engine_.handleResize(w, h);
     }
     struct BoolReset { bool& f; ~BoolReset() { f = false; } };

@@ -87,7 +87,7 @@ pipelines persist in `<user cache dir>/pipeline-cache/` beside the code cache
 - **CMake** 3.24+ and **Ninja** (`-G Ninja`, or install `ninja-build`)
 - System packages (Skia + runtime):
   `build-essential cmake ninja-build libfreetype-dev libfontconfig-dev libjpeg-dev libpng-dev libwebp-dev`
-- System packages for the Linux desktop substrate (SDL's video and audio
+- System packages for the Linux desktop substrate (SDL's video
   backends, `broseat`, `brodisplays`, `brocompositor`, `brovideo`); configure
   fails without the seat, display and input ones. The same list CI installs
   (`.github/workflows/ci.yml`):
@@ -133,7 +133,7 @@ class of problem.
 
 There are no git submodules; a plain `git clone` is the whole checkout.
 `cmake/bro_pins.cmake` declares every dependency: each ecosystem sibling with
-no commit, so it tracks its main (Box3D, wlejon's fork, among them), and SDL and libjpeg-turbo pinned to exact
+no commit, so it tracks its main (Box3D, wlejon's fork, among them), and SDL (not on Windows) and libjpeg-turbo pinned to exact
 commits. `cmake/bro_deps.cmake`'s `bro_dependency()` resolves each one at
 configure time, in order:
 

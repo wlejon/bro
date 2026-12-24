@@ -676,7 +676,7 @@ broaudio::Engine* Engine::audioEngine() {
             impl_->audioEngine_ = std::make_unique<broaudio::Engine>();
             if (impl_->displayMode_ == DisplayMode::Windowed || impl_->audioStartup_.realAudio) {
                 // The app's identity names its streams in the system mixer (the
-                // PipeWire node, SDL's app name), as it names the window.
+                // PipeWire node), as it names the window.
                 if (!impl_->audioEngine_->init(impl_->audioDeviceConfig())) impl_->audioEngine_->initHeadless();
             } else {
                 impl_->audioEngine_->initHeadless();

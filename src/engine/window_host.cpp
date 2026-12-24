@@ -69,10 +69,10 @@ WindowHost* WindowHosts::byId(uint64_t id) const {
     return nullptr;
 }
 
-WindowHost* WindowHosts::bySdlId(uint32_t sdlId) const {
-    if (sdlId == 0) return nullptr;
+WindowHost* WindowHosts::byWindowId(uint32_t windowId) const {
+    if (windowId == 0) return nullptr;
     for (auto& h : hosts_)
-        if (h->sdlId == sdlId) return h.get();
+        if (h->windowId == windowId) return h.get();
     return nullptr;
 }
 
@@ -92,6 +92,12 @@ bool WindowHosts::anyLive() const {
 bool WindowHosts::anyPresentable() const {
     for (auto& h : hosts_)
         if (h->window && !h->pendingClose && !h->minimized) return true;
+    return false;
+}
+
+bool WindowHosts::anyOnScreen() const {
+    for (auto& h : hosts_)
+        if (h->window && !h->pendingClose && !h->minimized && !h->window->isHidden()) return true;
     return false;
 }
 
@@ -220,7 +226,7 @@ void WindowHosts::processPending() {
             failed.push_back(h->id);
             continue;
         }
-        h->sdlId = h->window->windowId();
+        h->windowId = h->window->windowId();
         // Resize limits (bro.json minWidth/… or explicit opts) — applied after
         // creation, like bro.window.setMinSize does for the primary window.
         if (h->opts.minWidth > 0 || h->opts.minHeight > 0)
@@ -238,7 +244,7 @@ void WindowHosts::processPending() {
         h->boxH = ht;
         createPresenter(*h);
         LOG_INFO("bro.window: opened secondary window id=%llu sdl=%u (%dx%d%s)",
-                 static_cast<unsigned long long>(h->id), h->sdlId, w, ht,
+                 static_cast<unsigned long long>(h->id), h->windowId, w, ht,
                  h->opts.hidden ? ", hidden" : "");
         createDoc(*h, source);
         if (!h->document) failed.push_back(h->id);
@@ -326,17 +332,17 @@ void WindowHosts::destroyAll() {
         engine_.hostBridge().windowHostNotifyClosed(id);
     }
     rasterHosts_.clear();
-    hosts_.clear();  // destroys each host's presenter, swapchain, then SDL window
+    hosts_.clear();  // destroys each host's presenter, swapchain, then window
     focusedId_ = 0;
 }
 
-void Engine::handleWindowCloseRequested(uint32_t sdlWindowId) {
-    if (impl_->window_ && sdlWindowId == impl_->window_->windowId()) {
-        // Main window. With ONLY the main window alive, SDL follows this
-        // event with SDL_EVENT_QUIT and the event loop's quit path
+void Engine::handleWindowCloseRequested(uint32_t windowId) {
+    if (impl_->window_ && windowId == impl_->window_->windowId()) {
+        // Main window. With ONLY the main window alive, the window system follows this
+        // event with a quit and the event loop's quit path
         // (requestInterrupt + quit) handles it exactly as it always has —
         // acting here too would call requestInterrupt twice, and its second
-        // call hard-exits the process. With secondary windows open SDL sends
+        // call hard-exits the process. With secondary windows open it sends
         // no QUIT (the main window isn't the last one), so the close request
         // itself must run the quit path.
         if (impl_->windowHosts_->anyLive()) {
@@ -347,7 +353,7 @@ void Engine::handleWindowCloseRequested(uint32_t sdlWindowId) {
         }
         return;
     }
-    if (WindowHost* host = impl_->windowHosts_->bySdlId(sdlWindowId)) {
+    if (WindowHost* host = impl_->windowHosts_->byWindowId(windowId)) {
         // OS close button on a secondary window: same path as handle.close()
         // — the window destroys and the handle's 'close' event fires at the
         // next drain.
@@ -372,8 +378,8 @@ bool Engine::pageAllowsClose() {
     return false;
 }
 
-void WindowHosts::resized(uint32_t sdlId, int w, int h) {
-    if (WindowHost* host = bySdlId(sdlId)) {
+void WindowHosts::resized(uint32_t windowId, int w, int h) {
+    if (WindowHost* host = byWindowId(windowId)) {
         host->width = w;
         host->height = h;
         // The document's media viewport and 'resize' event follow at the
@@ -382,8 +388,8 @@ void WindowHosts::resized(uint32_t sdlId, int w, int h) {
     }
 }
 
-void WindowHosts::focusChanged(uint32_t sdlId, bool focused) {
-    WindowHost* host = bySdlId(sdlId);
+void WindowHosts::focusChanged(uint32_t windowId, bool focused) {
+    WindowHost* host = byWindowId(windowId);
     if (!host) return;
     host->focused = focused;
     // focusedId_ is what keyboard / text input / IME follow. Only clear it
@@ -410,8 +416,8 @@ void WindowHosts::focusChanged(uint32_t sdlId, bool focused) {
     }
 }
 
-void WindowHosts::minimizedChanged(uint32_t sdlId, bool minimized) {
-    if (WindowHost* host = bySdlId(sdlId)) {
+void WindowHosts::minimizedChanged(uint32_t windowId, bool minimized) {
+    if (WindowHost* host = byWindowId(windowId)) {
         host->minimized = minimized;
         // A minimized window is a hidden document in that realm; restoring
         // makes it visible again. Timers keep ticking either way.
@@ -420,12 +426,12 @@ void WindowHosts::minimizedChanged(uint32_t sdlId, bool minimized) {
     }
 }
 
-void WindowHosts::occludedChanged(uint32_t sdlId, bool occluded) {
-    if (WindowHost* host = bySdlId(sdlId)) host->occluded = occluded;
+void WindowHosts::occludedChanged(uint32_t windowId, bool occluded) {
+    if (WindowHost* host = byWindowId(windowId)) host->occluded = occluded;
 }
 
-void WindowHosts::displayScaleChanged(uint32_t sdlId) {
-    WindowHost* host = bySdlId(sdlId);
+void WindowHosts::displayScaleChanged(uint32_t windowId) {
+    WindowHost* host = byWindowId(windowId);
     if (!host || !host->window) return;
     int w = 0, ht = 0;
     host->window->getSize(w, ht);

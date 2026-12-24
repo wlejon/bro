@@ -5,39 +5,41 @@
 # target has the SDL fence (cmake/sdl_fence.cmake) first on its include path;
 # this directory takes it off, before any target here copies the directory's
 # include path.
-get_property(_bro_platform_dirs DIRECTORY PROPERTY INCLUDE_DIRECTORIES)
-list(REMOVE_ITEM _bro_platform_dirs "${BRO_SDL_FENCE_DIR}")
-set_property(DIRECTORY PROPERTY INCLUDE_DIRECTORIES "${_bro_platform_dirs}")
+if(BRO_SDL_FENCE_DIR)
+    get_property(_bro_platform_dirs DIRECTORY PROPERTY INCLUDE_DIRECTORIES)
+    list(REMOVE_ITEM _bro_platform_dirs "${BRO_SDL_FENCE_DIR}")
+    set_property(DIRECTORY PROPERTY INCLUDE_DIRECTORIES "${_bro_platform_dirs}")
+endif()
 
 add_library(bro_platform STATIC
     # interfaces and policy
     window_system.cpp keys.cpp dialogs.cpp evdev_keymap.cpp clipboard_image.cpp
-    # SDL window system
-    sdl/sdl_window_system.cpp sdl/sdl_window.cpp sdl/sdl_runtime.cpp
-    sdl/sdl_event_loop.cpp sdl/sdl_clipboard.cpp sdl/sdl_dialogs.cpp sdl/sdl_drag.cpp
-    sdl/sdl_click_through.cpp preferred_locales.cpp
-    # DRM window system (the KMS/libinput halves are drm_seat / drm_input)
-    drm_window_system.cpp
+    # headless: windows in this process alone
+    offscreen/offscreen_window_system.cpp preferred_locales.cpp
     # desktop integration
     desktop_platform.cpp desktop_bell.cpp desktop_progress.cpp
     desktop_notifications.cpp desktop_tray.cpp desktop_hotkeys.cpp
     desktop_single_instance.cpp control_socket.cpp permission_prompts.cpp
     reveal_path.cpp broadcast_stream.cpp)
 target_include_directories(bro_platform PUBLIC ${bro_SOURCE_DIR}/src)
-if(TARGET SDL3::SDL3)
-    target_link_libraries(bro_platform PRIVATE SDL3::SDL3)
-elseif(TARGET SDL3::SDL3-static)
+if(NOT WIN32)
+    # SDL window system, and the DRM one (the KMS/libinput halves are drm_seat /
+    # drm_input), whose services are SDL's.
+    target_sources(bro_platform PRIVATE
+        sdl/sdl_window_system.cpp sdl/sdl_window.cpp sdl/sdl_runtime.cpp
+        sdl/sdl_event_loop.cpp sdl/sdl_clipboard.cpp sdl/sdl_dialogs.cpp sdl/sdl_drag.cpp
+        sdl/sdl_click_through.cpp drm_window_system.cpp)
     target_link_libraries(bro_platform PRIVATE SDL3::SDL3-static)
-else()
-    message(FATAL_ERROR "No SDL3 target found")
 endif()
 if(WIN32)
-    # SetCurrentProcessExplicitAppUserModelID (the window's app id); OLE
-    # DoDragDrop and the shell's drag-image helper (sdl/sdl_drag_win.cpp).
-    # The clipboard's multi-format write and image reads (sdl/win32_clipboard.cpp).
-    target_sources(bro_platform PRIVATE sdl/sdl_drag_win.cpp sdl/win32_clipboard.cpp)
-    # Click-through: a low-level mouse hook steering WS_EX_TRANSPARENT.
-    target_sources(bro_platform PRIVATE sdl/sdl_click_through_win.cpp)
+    # The Win32 window system.
+    target_sources(bro_platform PRIVATE
+        win32/win32_window_system.cpp win32/win32_window.cpp win32/win32_messages.cpp
+        win32/win32_ime.cpp win32/win32_keys.cpp win32/win32_event_loop.cpp
+        win32/win32_displays.cpp win32/win32_clipboard.cpp win32/win32_dialogs.cpp
+        win32/win32_drag.cpp win32/win32_drop.cpp win32/win32_click_through.cpp
+        win32/win32_gamepads.cpp)
+    target_link_libraries(bro_platform PRIVATE imm32 winmm)
     # Toasts under the app's AppUserModelID (WinRT, runtimeobject).
     target_sources(bro_platform PRIVATE desktop_notifications_win.cpp)
     # The session's screen and input for a bro that is the OS shell (desktop_session.h).
@@ -52,7 +54,7 @@ if(WIN32)
     # Its keyboard: hotkeys through a low-level hook (desktop_hotkeys.h).
     target_sources(bro_platform PRIVATE desktop_shell_keyboard_win.cpp)
     target_link_libraries(bro_platform PRIVATE shell32 ole32 uuid runtimeobject)
-    # The adapter driving a window's monitor (SdlWindow::displayAdapterLuid).
+    # The adapter driving a window's monitor (Win32Window::displayAdapterLuid).
     target_link_libraries(bro_platform PRIVATE dxgi)
 elseif(APPLE)
     # NSDraggingSession (drags out of a window).
@@ -84,6 +86,8 @@ target_link_libraries(bro_platform PUBLIC brolink)
 
 find_package(Vulkan REQUIRED)
 target_link_libraries(bro_platform PUBLIC bro_util Vulkan::Headers)
+# vkGetInstanceProcAddr, for the window surfaces.
+target_link_libraries(bro_platform PRIVATE Vulkan::Vulkan)
 target_link_libraries(bro_platform PRIVATE broimage::broimage ${CMAKE_DL_LIBS})
 
 # DRM input reads libinput through udev; without both it reports itself
@@ -123,8 +127,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         wayland/wayland_window_system.cpp wayland/wayland_window.cpp
         wayland/wayland_event_loop.cpp wayland/wayland_keys.cpp wayland/portal_theme.cpp
         screen_grab_wayland.cpp)
-    # Vulkan::Vulkan for vkGetInstanceProcAddr (vkCreateWaylandSurfaceKHR).
-    target_link_libraries(bro_platform PRIVATE browl Vulkan::Vulkan)
+    target_link_libraries(bro_platform PRIVATE browl)
     set(_bro_have_wayland 1)
     # Scheduled launches (app_schedule.h), portal theme, and desktop notifications over D-Bus.
     set(_bro_have_brodbus 0)

@@ -1103,8 +1103,8 @@ class AudioContext {
 
   /**
    * Output latency in seconds as the device layer measures it now (0 headless).
-   * PipeWire: one graph period plus the measured delay to the device; SDL
-   * (Windows, macOS, the Linux fallback): the device buffer only, a lower bound.
+   * PipeWire: one graph period plus the measured delay to the device;
+   * WASAPI and CoreAudio: the device buffer only, a lower bound.
    * @readonly @type {number}
    */
   outputLatency;

@@ -6,13 +6,18 @@
 
 namespace bro::platform {
 
-/// SDL3 (sdl/): desktop windows on every OS.
-WindowSystem& sdlWindowSystem();
+/// The OS's own: Win32 on Windows (win32/), SDL3 elsewhere (sdl/).
+WindowSystem& nativeWindowSystem();
 
+/// Windows that exist in this process alone (offscreen/): every headless run's.
+WindowSystem& offscreenWindowSystem();
+
+#if !defined(_WIN32)
 /// DRM (drm_window_system.cpp): no desktop windows; bro presents through KMS
 /// and reads libinput itself. Services that need no window come from SDL
 /// used as a library, never its video subsystem.
 WindowSystem& drmWindowSystem();
+#endif
 
 /// Wayland (wayland/): a Wayland client of its own through browl. Null when
 /// the build has no Wayland backend or the compositor cannot be used (`why`

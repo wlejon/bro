@@ -33,7 +33,7 @@ if (typeof setDialogAnswer === "function") {
     assert(prompt("Should accept", "good") === "good", "prompt returns default when accept restored");
 }
 
-// 3. A filter SDL will not accept is an exception, not an empty list.
+// 3. A malformed filter is an exception, not an empty list.
 //
 // The open/save dialogs themselves cannot be driven from a test — they are
 // modal and native — but a refused filter is answered *before* anything opens,

@@ -1,6 +1,6 @@
 // The windowed loop with nothing to do. A frame whose picture is the one on
 // screen is not presented again (holdUnchangedFrame); where the event loop
-// can block (SDL), a frame is held only when nothing is about to change the
+// can block, a frame is held only when nothing is about to change the
 // picture, and the loop then waits for work instead of the next vblank:
 // input, a wake from another thread, the next timer, a terminal's blink, or
 // kIdlePollMs, whichever comes first. Anything animating (a CSS animation, a
@@ -13,11 +13,13 @@
 #include "engine/frame_presenter.h"
 #include "engine/layout_pipeline.h"
 #include "engine/splash_status.h"
+#include "engine/window_host.h"
 
 #include "engine/host_runtime_bridge.h"
 #include "dom/document.h"
 #include "layout/el_terminal.h"
 #include "platform/event_loop.h"
+#include "platform/window.h"
 #include "render/vulkan_presenter.h"
 #include "util/main_loop_wake.h"
 #include "util/time.h"
@@ -92,6 +94,17 @@ void Engine::releaseHeapOnHeldFrame() {
     hostBridge().releaseIdleJsHeap();
     hostBridge().releaseIdleCompiledBodies();
     releaseFreeHeapPages();
+}
+
+// With every window minimized or hidden the swapchains present nothing, and a
+// page with a requestAnimationFrame loop would run it as fast as it can (120
+// thousand times a second). It runs at 60 a second instead; events and wakes
+// from other threads end the wait.
+void Engine::Impl::paceUnseen() {
+    if (!window_ || headless_.pipeline || !(window_->isMinimized() || window_->isHidden())) return;
+    if (!eventLoop_ || !eventLoop_->canWaitEvents() || (windowHosts_ && windowHosts_->anyOnScreen())) return;
+    const double waitMs = clock_.lastWall() + 1000.0 / 60.0 - util::currentTimeMs();
+    if (waitMs > 0.0) eventLoop_->waitEvents(waitMs);
 }
 
 void Engine::Impl::idleWait() {

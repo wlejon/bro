@@ -1,7 +1,7 @@
 // bro.window.getDisplays / moveToDisplay + window.screen.
-// Headless enumerates the REAL displays (the hidden window sits on one), so
-// only shapes/invariants are asserted — never machine-specific values.
-// window.screen is pinned to the hidden window's size in headless (same
+// A headless run has one virtual display; the same assertions hold for real
+// ones, so only shapes and invariants are checked.
+// window.screen is pinned to the window's size in headless (same
 // determinism policy as devicePixelRatio).
 
 // ---- display enumeration --------------------------------------------------

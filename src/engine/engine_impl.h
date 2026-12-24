@@ -498,6 +498,7 @@ struct Engine::Impl {
     bool holdUnchangedFrame();
     bool windowIdle() const;
     void idleWait();
+    void paceUnseen();  // no window on screen: nothing to present, so nothing to pace on
     void installWindowEventHandlers();
     void startFramePipeline();
     void windowedFrame(bool modal = false);

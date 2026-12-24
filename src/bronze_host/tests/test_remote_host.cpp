@@ -7,8 +7,8 @@
 //             checks the details (the key's name, the click's position, the
 //             events and status bro.remote reported); its exit status is the
 //             rest of the verdict. Frames are composited on demand.
-//   windowed  bro itself (SDL's offscreen video driver, as tests/windowed
-//             runs it; a real window on Windows), the page hosting itself;
+//   windowed  bro itself (BRO_WINDOW_SYSTEM=offscreen, as tests/windowed
+//             runs it), the page hosting itself;
 //             frames are the swapchain presents read back. Skipped when no
 //             `bro` is beside the test.
 // Exit 0 pass, 1 fail, 77 skip (no bro-headless).
@@ -333,11 +333,7 @@ int main(int argc, char** argv) {
         setEnv("BRO_REMOTE_TEST_SOCKET", socket);
         setEnv("BRO_REMOTE_TEST_WINDOWED", "1");
         setEnv("BROAUDIO_BACKEND", "null");
-#if !defined(_WIN32)
-        // Windows drivers have no VK_EXT_headless_surface for SDL's offscreen
-        // driver, so there the window is a real (small, brief) one.
-        setEnv("SDL_VIDEODRIVER", "offscreen");
-#endif
+        setEnv("BRO_WINDOW_SYSTEM", "offscreen");
         runSession("windowed", {windowed.string(), "--no-splash", "--grant", "remote", (dir / "app").string()},
                    socket, false);
     } else {

@@ -176,9 +176,8 @@ canvas.addEventListener('pointercancel', (e) => strokes.delete(e.pointerId));
 
 // ── Two-finger gestures (pinch / pan / rotate) ─────────────────────────────
 //
-// SDL3 dropped SDL2's gesture subsystem, so bro recognizes gestures
-// engine-side from the active touch contacts and dispatches WebKit-style
-// gesture events. While 2+ fingers are down, the two OLDEST contacts (the
+// bro recognizes gestures itself, the same on every OS, from the active touch
+// contacts, and dispatches WebKit-style gesture events. While 2+ fingers are down, the two OLDEST contacts (the
 // "founding pair") drive:
 //
 //   gesturestart    second finger lands (scale 1, rotation 0)
@@ -214,17 +213,17 @@ el.addEventListener('gestureend', (e) => { /* final scale/rotation */ });
 
 // ── Headless injection ──────────────────────────────────────────────────────
 //
-// The headless globals drive the same engine entry points as SDL finger
-// events (the gamepad-seam pattern: injected below the JS API, above SDL),
+// The headless globals drive the same engine entry points as the OS's touch
+// events (the gamepad-seam pattern: injected below the JS API),
 // so pointer events, touch events, capture, gesture recognition, and the
 // compat mouse sequence all exercise the real pipeline. `id` is a
-// caller-chosen contact id (the SDL finger-id analog): reuse one id for the
+// caller-chosen contact id (what the OS numbers a finger with): reuse one id for the
 // move/up/cancel of one contact; distinct concurrent ids are distinct
 // fingers. Coordinates are viewport-relative, like the mouse helpers. See
 // docs/headless.md.
 //
-// Touch is main-window-only: none of the seams take a windowId, and real SDL
-// finger events on a secondary window are dropped rather than routed (the
+// Touch is main-window-only: none of the seams take a windowId, and real
+// touches on a secondary window are dropped rather than routed (the
 // contact table is a single global map with no per-window key). Injected
 // touches always land in the app document.
 

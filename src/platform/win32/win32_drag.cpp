@@ -1,23 +1,18 @@
-// Drags out of an SDL window on Windows: OLE DoDragDrop with our own
-// IDataObject and IDropSource, the picture through the shell's drag-image
-// helper. See sdl_drag.h.
+// Drags out of a window: OLE DoDragDrop with our own IDataObject and
+// IDropSource, the picture through the shell's drag-image helper.
 //
-// DoDragDrop is modal: it runs its own message loop until the button comes
-// up, so the whole drag happens inside sdlNativeDragBegin. SDL's windows are
-// OLE drop targets themselves; when the drag is released over our own window
-// the source cancels it instead (SDL would read it as a foreign drop) and the
-// page takes its own drop. Afterwards SDL is told the mouse capture changed,
-// which makes it notice the button is up again (OLE swallowed the release).
-#include "platform/sdl/sdl_drag.h"
+// Window::startDrag queues the drag and the event loop runs it right after
+// the event whose handler asked for it, so it never begins inside the
+// engine's own dispatch. DoDragDrop is modal: it runs its own message loop
+// until the button comes up, and what the drag does over our window goes to
+// the engine as OwnDrag events while it runs (the modal tick draws the
+// frames). Released over our own window, the source cancels it and the page
+// takes its own drop.
+#include "platform/desktop_platform.h"
+#include "platform/event_loop.h"
+#include "platform/win32/win32_window.h"
 #include "util/log.h"
 
-#include <SDL3/SDL.h>
-
-#define WIN32_LEAN_AND_MEAN
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
 #include <ole2.h>
 #include <shlobj.h>
 #include <shellapi.h>
@@ -26,20 +21,15 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <vector>
 
-namespace bro::platform {
+namespace bro::platform::win32 {
 
 namespace {
 
-std::wstring widen(const std::string& s) {
-    if (s.empty()) return {};
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-    std::wstring w(static_cast<size_t>(n > 0 ? n : 0), L'\0');
-    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
-    return w;
-}
+std::wstring widen(const std::string& s) { return desktop::utf8ToWide(s); }
 
 std::string toAnsi(const std::wstring& w) {
     if (w.empty()) return {};
@@ -266,11 +256,22 @@ private:
     std::vector<Entry> entries_;
 };
 
+void report(Event::Kind kind, uint32_t window, float x, float y, std::string action = {}) {
+    Event e{};
+    e.kind = kind;
+    e.window = window;
+    e.x = x;
+    e.y = y;
+    e.text = std::move(action);
+    dispatchNow(e);
+}
+
 // --- IDropSource ---
 
 class DropSource final : public IDropSource {
 public:
-    DropSource(HWND hwnd, uint32_t windowId) : hwnd_(hwnd), windowId_(windowId) {}
+    explicit DropSource(const Win32Window& window)
+        : hwnd_(window.hwnd()), windowId_(window.windowId()), scale_(window.cssScale()) {}
 
     bool droppedOnOwnWindow() const { return ownDrop_; }
     float ownX() const { return x_; }
@@ -302,7 +303,7 @@ public:
         if (keys & MK_LBUTTON) return S_OK;
         if (over) {
             // Released over our own window: the page drops it itself, with
-            // the data it set. SDL's drop target never sees it.
+            // the data it set.
             ownDrop_ = true;
             return DRAGDROP_S_CANCEL;
         }
@@ -320,18 +321,12 @@ private:
             return false;
         }
         ScreenToClient(hwnd_, &pt);
-        const float x = static_cast<float>(pt.x), y = static_cast<float>(pt.y);
+        const float x = static_cast<float>(pt.x) / scale_, y = static_cast<float>(pt.y) / scale_;
         if (!inside_ || x != x_ || y != y_) {
             inside_ = true;
             x_ = x;
             y_ = y;
-            DragReport r;
-            r.kind = DragReport::Kind::Motion;
-            r.windowId = windowId_;
-            r.x = x;
-            r.y = y;
-            sdlDragReport(std::move(r));
-            sdlDeliverDragReports();
+            report(Event::Kind::OwnDragMotion, windowId_, x, y);
         }
         return true;
     }
@@ -358,16 +353,13 @@ private:
     void leave() {
         if (!inside_) return;
         inside_ = false;
-        DragReport r;
-        r.kind = DragReport::Kind::Leave;
-        r.windowId = windowId_;
-        sdlDragReport(std::move(r));
-        sdlDeliverDragReports();
+        report(Event::Kind::OwnDragLeave, windowId_, 0, 0);
     }
 
     LONG ref_ = 1;
     HWND hwnd_;
     uint32_t windowId_;
+    float scale_;
     bool inside_ = true;  // the drag begins over the page
     bool ownDrop_ = false;
     float x_ = -1, y_ = -1;
@@ -443,7 +435,7 @@ void fillData(DataObject& obj, const DragSource& drag) {
         const std::wstring wide = widen(crlf);
         obj.putWide(CF_UNICODETEXT, wide);
         obj.putBytes(CF_TEXT, toAnsi(wide), true);
-        // What another SDL window (another bro) reads.
+        // By its MIME name, for programs that look for that.
         obj.putBytes(registered("text/plain;charset=utf-8"), text, true);
     }
     if (haveHtml) obj.putBytes(registered("HTML Format"), cfHtml(html), true);
@@ -559,26 +551,12 @@ bool dragToTestTarget(IDataObject* data, DWORD allowed, HRESULT& hr, DWORD& effe
     return true;
 }
 
-}  // namespace
-
-bool sdlNativeDragSupported() { return true; }
-
-bool sdlNativeDragBegin(SDL_Window* window, uint32_t windowId, const DragSource& drag) {
-    HWND hwnd = static_cast<HWND>(
-        SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
-    if (!hwnd) return false;
-    // SDL initialized OLE on this thread for its drop targets; this only
-    // takes another reference (or initializes it, if SDL fell back).
-    const HRESULT ole = OleInitialize(nullptr);
-    if (FAILED(ole)) {
-        LOG_WARN("drag: OleInitialize failed (0x%08lx)", static_cast<unsigned long>(ole));
-        return false;
-    }
-
+void runDrag(Win32Window& window, const DragSource& drag) {
     auto* data = new DataObject();
     fillData(*data, drag);
     setDragImage(*data, drag);
-    auto* source = new DropSource(hwnd, windowId);
+    auto* source = new DropSource(window);
+    const uint32_t windowId = window.windowId();
 
     DWORD allowed = 0;
     if (drag.allowCopy) allowed |= DROPEFFECT_COPY;
@@ -600,32 +578,48 @@ bool sdlNativeDragBegin(SDL_Window* window, uint32_t windowId, const DragSource&
         }
         action = actionName(effect);
     }
-    const bool own = source->droppedOnOwnWindow();
-    const float ox = source->ownX(), oy = source->ownY();
+    if (source->droppedOnOwnWindow())
+        report(Event::Kind::OwnDragDrop, windowId, source->ownX(), source->ownY());
     source->Release();
     data->Release();
-    OleUninitialize();
+    report(Event::Kind::OwnDragEnd, windowId, 0, 0, action);
+}
 
-    // OLE swallowed the release: tell SDL its capture changed, which makes
-    // it read the buttons again and queue the release, and drop that and
-    // whatever SDL's own drop target queued while the drag passed over us.
-    sdlDragFinished(SDL_BUTTON_LEFT);
-    SendMessageW(hwnd, WM_CAPTURECHANGED, 0, 0);
-    SDL_PumpEvents();
-    SDL_FlushEvents(SDL_EVENT_DROP_FILE, SDL_EVENT_DROP_POSITION);
+struct Pending {
+    Win32Window* window;
+    DragSource drag;
+};
+std::optional<Pending> g_pending;
+bool g_active = false;
 
-    if (own) {
-        DragReport drop;
-        drop.kind = DragReport::Kind::Drop;
-        drop.windowId = windowId;
-        drop.x = ox;
-        drop.y = oy;
-        sdlDragReport(std::move(drop));
-    }
-    DragReport end;
-    end.action = action;
-    sdlDragReport(std::move(end));
+}  // namespace
+
+bool queueDrag(Win32Window* window, const DragSource& drag) {
+    if (drag.data.empty() || g_active || g_pending) return false;
+    g_pending = Pending{window, drag};
     return true;
 }
 
-}  // namespace bro::platform
+void cancelPendingDrag(Win32Window* window) {
+    if (g_pending && g_pending->window == window) g_pending.reset();
+}
+
+bool ownDragActive() { return g_active; }
+
+void runPendingDrag() {
+    if (!g_pending || g_active) return;
+    const Pending p = std::move(*g_pending);
+    g_pending.reset();
+    // The pointer events behind the one that began it are the drag's now, and
+    // OLE keeps the release that will end it.
+    dropQueuedPointerEvents();
+    p.window->forgetButtons();
+    g_active = true;
+    HWND hwnd = p.window->hwnd();
+    p.window->modalLoop(true);  // the page's frames go on under the drag
+    runDrag(*p.window, p.drag);
+    if (windowOf(hwnd) == p.window) p.window->modalLoop(false);
+    g_active = false;
+}
+
+}  // namespace bro::platform::win32

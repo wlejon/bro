@@ -53,7 +53,7 @@ struct ElTerminal::Impl {
     // key and the text it typed (kitty's associated text, keypad vs digits).
     bool haveDeferred = false;
     bropty::KeyEvent deferred;
-    // A key sent on its own (Ctrl+C, Enter, keypad): the text input SDL
+    // A key sent on its own (Ctrl+C, Enter, keypad): the text input the OS
     // generates for it, if any, is not typed a second time.
     bool suppressText = false;
 

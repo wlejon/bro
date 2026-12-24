@@ -209,6 +209,13 @@ Keycode defaultKeyFromScancode(Scancode scancode, KeyMods mods = kmod::None);
 /// given) the modifiers that typing it needs (kmod::Shift or none).
 Scancode defaultScancodeFromKey(Keycode key, KeyMods* mods = nullptr);
 
+/// The Keycode of a layout-defined key that types `typed` (its Unicode code
+/// point, 0 for nothing) with `mods` held, and `shifted` with Shift as well:
+/// that character, except that a letter key of a non-Latin layout keeps its
+/// Latin letter and a number-row key whose digit is on Shift (AZERTY) is the
+/// digit, so shortcuts are where a user looks for them.
+Keycode keycodeOfTyped(Scancode scancode, KeyMods mods, uint32_t typed, uint32_t shifted);
+
 /// True when `mod` holds the platform's primary shortcut modifier (copy,
 /// paste, select-all, ...): Command on macOS (Command or Control there),
 /// Control everywhere else.

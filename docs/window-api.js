@@ -52,7 +52,7 @@
 /**
  * Display device descriptor.
  * @typedef {Object} DisplayInfo
- * @property {number} [id] -  Stable SDL display identifier.
+ * @property {number} [id] -  Stable display identifier.
  * @property {string} [name] -  Display device name.
  * @property {number} [x] -  X coordinate in desktop pixels.
  * @property {number} [y] -  Y coordinate in desktop pixels.
@@ -119,12 +119,12 @@ bro.window.alwaysOnTop;
  * this reads whether it took. False for a secondary window (bro.window.open).
  *
  * - Windows: the Vulkan swapchain presents with premultiplied composite alpha
- *   to a window SDL sets up for DWM's alpha (blur-behind with an empty blur
+ *   to a window DWM blends by its alpha (blur-behind with an empty blur
  *   region). NVIDIA's driver offers it (measured: no change in present time
  *   against an opaque window); a driver that offers only opaque composite
  *   alpha leaves the window opaque, and this reads false.
  * - Linux, Wayland (bro's own client): an ARGB buffer (premultiplied
- *   composite alpha) and no opaque region. X11 (through SDL): an ARGB visual.
+ *   composite alpha) and no opaque region. X11: an ARGB visual.
  * - macOS: a non-opaque NSWindow over a non-opaque CAMetalLayer.
  * - Headless: captures (`screenshot()`, `frameImage()`, `getPixel()`) carry
  *   the real alpha, unpremultiplied as PNG and ImageData are; an ordinary
@@ -694,7 +694,7 @@ bro.window.open = function(src, opts) {};
 
 /**
  * The web spelling. `url` with a scheme of its own (https:, mailto:, file:,
- * ...) is handed to the OS handler (browser, mail client) via SDL_OpenURL and
+ * ...) is handed to the OS handler (browser, mail client) and
  * returns null; headless never shells out. An app-relative `url` opens a bro
  * window exactly as bro.window.open does and returns its handle - in headless
  * too. `target` names the window (its title), except the `_blank`/`_self`

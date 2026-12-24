@@ -155,7 +155,7 @@ static std::string redirectLogToFile(const std::string& logPath = "bro.log",
     _close(fd);
 
     // Mirror at the Win32 API level so anything bypassing CRT stdio
-    // (OutputDebugString-free SDL paths, third-party libs that call
+    // (third-party libs that call
     // GetStdHandle directly) lands in the same file.
     HANDLE h = reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(stderr)));
     if (h != INVALID_HANDLE_VALUE) {
@@ -213,7 +213,7 @@ static void printUsage() {
         "       bro --dev-mode on|off\n"
         "\n"
         "Loads index.html from the given directory and runs it in a\n"
-        "GPU-accelerated window (Skia + Vulkan via SDL3). Everything after the\n"
+        "GPU-accelerated window (Skia + Vulkan). Everything after the\n"
         "directory is the app's (bro.app.argv), apart from the flags below\n"
         "before a `--`. An installed app can be named by its id. See docs/apps.md.\n"
         "\n"
@@ -558,7 +558,7 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
     bro::util::installSignalHandler();
 
     // Route broaudio's diagnostics through our logger so they land in bro.log
-    // alongside everything else, instead of SDL_Log's default console sink.
+    // alongside everything else.
     broaudio::setLogCallback([](broaudio::LogLevel level, const char* msg) {
         switch (level) {
             case broaudio::LogLevel::Info:  LOG_INFO("%s", msg);  break;

@@ -7,7 +7,7 @@
 // itself in the background. `--install` builds one and points the desktop
 // entry at it.
 //
-// The executables run windowed (SDL's offscreen driver), as the windowed
+// The executables run windowed (BRO_WINDOW_SYSTEM=offscreen), as the windowed
 // self-tests do, against a private copy of the fixture in a scratch dir.
 
 const cp = require('child_process');
@@ -42,7 +42,7 @@ function run() {
     const baseEnv = { ...process.env };
     // Also where bro's grant store is: never the user's own grants.
     baseEnv.BRO_APP_HOME = path.join(scratch, 'home');
-    baseEnv.SDL_VIDEODRIVER = 'offscreen';
+    baseEnv.BRO_WINDOW_SYSTEM = 'offscreen';
     baseEnv.BROAUDIO_BACKEND = 'null';
 
     const broCli = (args, extra) =>

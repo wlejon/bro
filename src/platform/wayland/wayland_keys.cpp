@@ -21,10 +21,6 @@ bool layoutDefined(Scancode s) {
            (s >= sc::International1 && s <= sc::International9) || (s >= sc::Lang1 && s <= sc::Lang9);
 }
 
-bool isLatinLetter(uint32_t cp) {
-    return (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') || (cp >= 0xC0 && cp <= 0x24F && cp != 0xD7 && cp != 0xF7);
-}
-
 }  // namespace
 
 uint32_t browlModifiers(KeyMods mods) {
@@ -60,28 +56,8 @@ Keycode layoutKeycode(const browl::Keymap* keymap, Scancode scancode, KeyMods mo
     if (!key) return defaultKeyFromScancode(scancode, mods);
 
     const uint32_t bm = browlModifiers(mods);
-    const uint32_t cp = browl::Keymap::keysym_to_utf32(keymap->keysym(key, bm));
-    switch (cp) {
-        case '\r': case '\t': case '\b': case 0x1b: case ' ': return static_cast<Keycode>(cp);
-        case 0x7f: return kc::Delete;
-        default: break;
-    }
-    if (scancode >= sc::A && scancode <= sc::Z) {
-        // latin_letters: a letter key of a non-Latin layout keeps its letter.
-        if (!isLatinLetter(cp)) return defaultKeyFromScancode(scancode, mods);
-        return static_cast<Keycode>(cp);
-    }
-    if (scancode >= sc::Digit1 && scancode <= sc::Digit0 && !(mods & (kmod::Shift | kmod::Caps))) {
-        // french_numbers: the digit the key types, shifted where the layout
-        // puts it there.
-        if (cp < '0' || cp > '9') {
-            const uint32_t shifted =
-                browl::Keymap::keysym_to_utf32(keymap->keysym(key, bm | browl::modifier::Shift));
-            if (shifted >= '0' && shifted <= '9') return static_cast<Keycode>(shifted);
-        }
-    }
-    if (cp < 0x20) return defaultKeyFromScancode(scancode, mods);
-    return static_cast<Keycode>(cp);
+    const auto typed = [&](uint32_t held) { return browl::Keymap::keysym_to_utf32(keymap->keysym(key, held)); };
+    return keycodeOfTyped(scancode, mods, typed(bm), typed(bm | browl::modifier::Shift));
 }
 
 }  // namespace bro::platform::wl

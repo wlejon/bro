@@ -1,6 +1,6 @@
 # bro_terminal — what the <terminal> element (layout/el_terminal.*) is built
 # on: the session (bropty Terminal + PTY + the parser thread), the painter
-# (a bropty Frame through bro's Renderer) and SDL key translation. No DOM,
+# (a bropty Frame through bro's Renderer) and key translation. No DOM,
 # no layout: it sits between render and layout.
 
 add_library(bro_terminal STATIC

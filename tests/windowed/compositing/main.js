@@ -1,4 +1,4 @@
-// The windowed presentation path, end to end: a real (SDL offscreen) window,
+// The windowed presentation path, end to end: a real window, never shown,
 // its VulkanSwapchain and the VulkanPresenter compositing every layer kind,
 // plus a bro.window.open() window on its own swapchain. presentedFrame() is
 // the swapchain image as presented (BRO_CAPTURE_PRESENTS=1, set by

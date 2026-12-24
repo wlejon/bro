@@ -1,34 +1,36 @@
-// The Windows clipboard's non-text half, in Win32 directly.
+// The Windows clipboard.
 //
-// SDL3's Windows backend writes ONE image format (the first image MIME type
-// offered: PNG, or a BMP as CF_DIB) and needs the video subsystem for any of
-// it. An image another app can paste wants both at once: the registered "PNG"
-// format (browsers, Office, Slack read it, keeping alpha) and CF_DIBV5 /
-// CF_DIB (Paint and most native apps read only those). So a write here puts
-// every representation up in one OpenClipboard: CF_UNICODETEXT for text,
+// An image another app can paste goes up in two formats at once: the
+// registered "PNG" (browsers, Office, Slack read it, keeping alpha) and
+// CF_DIBV5 / CF_DIB (Paint and most native apps read only those). So a write
+// puts every representation up in one OpenClipboard: CF_UNICODETEXT for text,
 // "PNG" + CF_DIBV5 + CF_DIB for a PNG, and a registered format named by the
 // MIME type for anything else. Reading answers "image/png" from "PNG" and
 // "image/bmp" from whichever of CF_DIBV5 / CF_DIB the owner put up first (the
 // other is the system's synthesis of it), as a BMP file.
 //
-// The memory blocks are all made before the clipboard is opened, so it is
-// held for as short a time as the copy itself takes. A clipboard somebody
-// else holds is reported as Busy and the caller retries (sdl_clipboard.cpp).
-#ifdef _WIN32
+// The clipboard is opened exclusively, one process at a time: OpenClipboard
+// fails outright while a clipboard manager, an editor or another bro has it
+// (six bros contending: 259 failed writes in 300). A holder is done in
+// microseconds, so a few attempts over a few milliseconds turn "copy silently
+// does nothing" into "copy works". No more than that, since this is the
+// thread that draws, and the memory blocks are all made before the clipboard
+// is opened, so it is held only as long as the copy itself takes.
 
-#include "platform/sdl/win32_clipboard.h"
+#include "platform/clipboard.h"
+#include "platform/win32/win32_backend.h"
 
-#define WIN32_LEAN_AND_MEAN
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
 
 #include <cstring>
 
-namespace bro::platform::win32clip {
+namespace bro::platform::win32 {
 
 namespace {
+
+constexpr int kAttempts = 8;
+constexpr DWORD kBackoffMs = 2;
+
+enum class Result { Ok, Busy, Failed };
 
 UINT pngFormat() {
     static const UINT f = RegisterClipboardFormatW(L"PNG");
@@ -96,8 +98,6 @@ std::optional<std::vector<uint8_t>> globalBytes(UINT format) {
     GlobalUnlock(h);
     return out;
 }
-
-}  // namespace
 
 Result setData(const std::vector<ClipboardData>& items) {
     struct Entry { UINT format; HGLOBAL mem; };
@@ -235,6 +235,50 @@ std::optional<std::vector<uint8_t>> getData(const std::string& mimeType, bool* b
     return out;
 }
 
-}  // namespace bro::platform::win32clip
+class Win32Clipboard final : public Clipboard {
+public:
+    bool setText(const std::string& text) override {
+        return setData({{"text/plain", std::vector<uint8_t>(text.begin(), text.end())}});
+    }
+    bool setData(const std::vector<ClipboardData>& items) override {
+        for (int attempt = 0; attempt < kAttempts; ++attempt) {
+            if (attempt) Sleep(kBackoffMs);
+            const Result r = win32::setData(items);
+            if (r != Result::Busy) return r == Result::Ok;
+        }
+        return false;
+    }
+    std::string getText(bool* ok) override {
+        for (int attempt = 0; attempt < kAttempts; ++attempt) {
+            if (attempt) Sleep(kBackoffMs);
+            bool busy = false;
+            std::string text = win32::getText(&busy);
+            if (busy) continue;
+            if (ok) *ok = true;
+            return text;
+        }
+        if (ok) *ok = false;
+        return {};
+    }
+    std::optional<std::vector<uint8_t>> getData(const std::string& mimeType) override {
+        for (int attempt = 0; attempt < kAttempts; ++attempt) {
+            if (attempt) Sleep(kBackoffMs);
+            bool busy = false;
+            auto out = win32::getData(mimeType, &busy);
+            if (!busy) return out;
+        }
+        return std::nullopt;
+    }
+    // Windows has no primary selection.
+    bool setPrimaryText(const std::string&) override { return false; }
+    std::optional<std::string> getPrimaryText() override { return std::nullopt; }
+};
 
-#endif  // _WIN32
+}  // namespace
+
+Clipboard& clipboard() {
+    static Win32Clipboard c;
+    return c;
+}
+
+}  // namespace bro::platform::win32

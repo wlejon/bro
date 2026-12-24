@@ -25,12 +25,11 @@ class WindowSystem {
 public:
     virtual ~WindowSystem() = default;
 
-    /// "sdl", "drm", ...
+    /// "win32", "wayland", "offscreen", "drm", ...
     virtual const char* name() const = 0;
 
-    /// What the backend is driving: "windows", "cocoa", "x11", "wayland";
-    /// "offscreen" / "dummy" when there is no display behind the windows; ""
-    /// before the first window.
+    /// What the backend is driving: "windows", "cocoa", "x11", "wayland",
+    /// "kms"; "offscreen" when nothing is shown; "" before the first window.
     virtual std::string driverName() const = 0;
 
     /// Make a window. Throws std::runtime_error when the backend cannot.
@@ -63,20 +62,24 @@ public:
 };
 
 enum class WindowSystemKind {
-    Sdl,      // SDL3: desktop windows on Windows, macOS, X11 and Wayland (the default)
-    Drm,      // bro owns the screen through KMS and the input devices through libinput
-    Wayland,  // a Wayland client of its own (browl), Linux only
+    Native,     // the OS's own: Win32 on Windows, SDL3 elsewhere (the default)
+    Offscreen,  // windows in this process alone: every headless run
+    Drm,        // bro owns the screen through KMS and the input devices through libinput
+    Wayland,    // a Wayland client of its own (browl), Linux only
 };
 
 /// Choose the process's windowing system. Call before the first window or
-/// service use; the default is Sdl. Selecting Wayland connects to the
-/// compositor; when that fails (or the build has no Wayland backend) SDL is
-/// selected instead and false is returned.
+/// service use; the default is Native. Selecting Wayland connects to the
+/// compositor; when that fails (or the build has no Wayland backend) Native
+/// is selected instead and false is returned.
 bool selectWindowSystem(WindowSystemKind kind);
 
 /// Choose the window system for desktop windows: on Linux the Wayland
 /// backend when $WAYLAND_DISPLAY is set and the compositor offers what it
-/// needs, else SDL. $BRO_WINDOW_SYSTEM=wayland|sdl forces one.
+/// needs, else Native. $BRO_WINDOW_SYSTEM=wayland|native forces one, and
+/// =offscreen shows no window: the same frame loop, swapchain and presents,
+/// on a Vulkan headless surface, or on Windows, whose drivers have none, on
+/// real windows that are never shown.
 void selectDesktopWindowSystem();
 
 /// The activation token this process was launched with ($XDG_ACTIVATION_TOKEN;

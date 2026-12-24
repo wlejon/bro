@@ -27,6 +27,10 @@ public:
     virtual Scancode scancodeFromKey(Keycode key, KeyMods* mods = nullptr) = 0;
 };
 
+/// Keyboard::scancodeFromKey for a layout read through layoutKeycode: the key
+/// that types `key` unshifted, else shifted, else where US-QWERTY has it.
+Scancode findKeyInLayout(Keyboard& layout, Keycode key, KeyMods* mods);
+
 /// The active WindowSystem's keyboard.
 Keyboard& keyboard();
 

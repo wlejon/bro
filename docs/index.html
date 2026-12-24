@@ -580,7 +580,7 @@ const [x, y, z, qx, qy, qz, qw] = world.pose(crate);
 console.log('crate landed at y =', y.toFixed(2));`
   },
   audio: {
-    desc: "Real-time lock-free Web Audio synthesis (PipeWire on Linux, SDL3 on Windows/macOS).",
+    desc: "Real-time lock-free Web Audio synthesis (PipeWire on Linux, WASAPI on Windows, CoreAudio on macOS).",
     doc: "reference.html#audio-api.js",
     docLabel: "audio-api.js →",
     code: `const ctx = new AudioContext();

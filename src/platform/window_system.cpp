@@ -11,6 +11,9 @@
 #include "platform/window.h"
 #include "util/log.h"
 #include "util/page_pump.h"
+#if defined(_WIN32)
+#include "platform/win32/win32_backend.h"
+#endif
 
 #include <chrono>
 #include <cstdlib>
@@ -34,14 +37,29 @@ bool selectWindowSystem(WindowSystemKind kind) {
     WindowSystem* next = nullptr;
     bool ok = true;
     switch (kind) {
-        case WindowSystemKind::Drm: next = &drmWindowSystem(); break;
-        case WindowSystemKind::Sdl: next = &sdlWindowSystem(); break;
+        case WindowSystemKind::Native: next = &nativeWindowSystem(); break;
+        case WindowSystemKind::Offscreen:
+            next = &offscreenWindowSystem();
+#if defined(_WIN32)
+            // Screen capture sees physical pixels, and waits are to the ms.
+            win32::setupProcess();
+#endif
+            break;
+        case WindowSystemKind::Drm:
+#if defined(_WIN32)
+            LOG_WARN("Window system: there is no DRM on Windows");
+            next = &nativeWindowSystem();
+            ok = false;
+#else
+            next = &drmWindowSystem();
+#endif
+            break;
         case WindowSystemKind::Wayland: {
             std::string why;
             next = waylandWindowSystem(&why);
             if (!next) {
-                LOG_INFO("Wayland window system unavailable (%s); using SDL", why.c_str());
-                next = &sdlWindowSystem();
+                LOG_INFO("Wayland window system unavailable (%s); using %s", why.c_str(), nativeWindowSystem().name());
+                next = &nativeWindowSystem();
                 ok = false;
             }
             break;
@@ -55,24 +73,25 @@ bool selectWindowSystem(WindowSystemKind kind) {
 void selectDesktopWindowSystem() {
     const char* force = std::getenv("BRO_WINDOW_SYSTEM");
     const std::string forced = force ? force : "";
-    if (forced == "sdl") {
-        selectWindowSystem(WindowSystemKind::Sdl);
+    if (forced == "offscreen") {
+#if defined(_WIN32)
+        win32::setKeepHidden(true);
+        selectWindowSystem(WindowSystemKind::Native);
+#else
+        selectWindowSystem(WindowSystemKind::Offscreen);
+#endif
         return;
     }
 #if defined(__linux__)
-    // An SDL video driver asked for by name (offscreen, x11, dummy) is a
-    // request for SDL; only "wayland" or none leaves the choice here.
-    const char* sdlDriver = std::getenv("SDL_VIDEODRIVER");
-    const bool sdlNamed = sdlDriver && *sdlDriver && std::strcmp(sdlDriver, "wayland") != 0;
     const char* wl = std::getenv("WAYLAND_DISPLAY");
-    if (forced == "wayland" || (forced.empty() && !sdlNamed && wl && *wl)) {
+    if (forced == "wayland" || (forced.empty() && wl && *wl)) {
         selectWindowSystem(WindowSystemKind::Wayland);
         return;
     }
 #endif
-    if (!forced.empty() && forced != "wayland")
-        LOG_WARN("BRO_WINDOW_SYSTEM=%s: unknown (sdl, wayland); using SDL", forced.c_str());
-    selectWindowSystem(WindowSystemKind::Sdl);
+    if (!forced.empty() && forced != "wayland" && forced != "native")
+        LOG_WARN("BRO_WINDOW_SYSTEM=%s: unknown (native, wayland, offscreen)", forced.c_str());
+    selectWindowSystem(WindowSystemKind::Native);
 }
 
 const std::string& launchActivationToken() {
@@ -88,7 +107,7 @@ const std::string& launchActivationToken() {
 }
 
 WindowSystem& windowSystem() {
-    if (!g_active) g_active = &sdlWindowSystem();
+    if (!g_active) g_active = &nativeWindowSystem();
     return *g_active;
 }
 
@@ -119,6 +138,23 @@ Clipboard& clipboard() {
 }
 SystemInfo& systemInfo() { return windowSystem().systemInfo(); }
 Gamepads& gamepads() { return windowSystem().gamepads(); }
+
+Scancode findKeyInLayout(Keyboard& layout, Keycode key, KeyMods* mods) {
+    if (mods) *mods = kmod::None;
+    if ((key & (kScancodeMask | kExtendedMask)) || key == kc::Unknown) return defaultScancodeFromKey(key, mods);
+    for (KeyMods m : {kmod::None, kmod::LShift}) {
+        auto types = [&](Scancode s) {
+            if (layout.layoutKeycode(s, m) != key) return false;
+            if (mods) *mods = m;
+            return true;
+        };
+        for (Scancode s = sc::A; s < sc::CapsLock; ++s)
+            if (types(s)) return s;
+        for (Scancode s : {sc::NonUsBackslash, sc::International1, sc::International3})
+            if (types(s)) return s;
+    }
+    return defaultScancodeFromKey(key, mods);
+}
 
 bool setClipboardText(const std::string& text) { return clipboard().setText(text); }
 std::string getClipboardText(bool* ok) { return clipboard().getText(ok); }
