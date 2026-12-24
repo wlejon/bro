@@ -109,7 +109,7 @@ struct Body {
     D3 seen;                          // its turn, when what is near was last looked for
 };
 
-struct Point {
+struct alignas(64) Point {            // (no two threads write to one line)
     D3 x, p, to, v;                   // place, place at the substep's start, where it would go by itself, speed
     D3 last, gain;                    // its speed as the last substep left it, and how fast that has been changing
     double m = 0;
@@ -258,8 +258,9 @@ struct ThinSolve {
     Team team;
     void colours();
     void rows();
-    struct Groups {                   // of a sheet: group g's points from at[g] to at[g + 1], and those worked out one by one
+    struct Groups {                   // of a sheet, cut into parts: group g's points in part p from at[g * parts + p] on; those worked out one by one
         std::vector<std::int32_t> points, at, alone;
+        std::vector<std::uint64_t> meets;   // by part: the others that have a point one of its own feels
     };
     std::vector<Groups> groups;       // by thing
     std::vector<std::uint8_t> colour; // by point

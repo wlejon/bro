@@ -9,6 +9,11 @@
 
 namespace bro::dynamics {
 
+namespace {
+constexpr std::size_t kPart = 60;    // points, about, to a part that one thread works through
+constexpr std::size_t kParts = 24;   // to a sheet, at most
+}  // namespace
+
 // What of a sheet's edges and bends is the same all through a step.
 void ThinSolve::rows() {
     for (std::size_t q = 0; q < t.things.size(); q++) {
@@ -60,7 +65,11 @@ void ThinSolve::colours() {
         g.points.clear();
         g.at.assign(1, 0);
         g.alone.clear();
+        g.meets.clear();
         if (!k || !k->sheet()) continue;
+        const std::size_t parts = std::clamp<std::size_t>(k->count() / kPart, 1, kParts);
+        g.meets.assign(parts, 0);
+        const auto partOf = [&](std::int32_t i) { return static_cast<std::size_t>(i) * parts / k->count(); };
         const Lists& l = lists[q];
         const std::int32_t o = base[q];
         const auto n = static_cast<std::int32_t>(k->count());
@@ -70,7 +79,13 @@ void ThinSolve::colours() {
             // (What is held on a body moves it, and so all that touches it.)
             if (pt[at].held) { g.alone.push_back(i); continue; }
             std::uint64_t taken = 0;   // by those before it; colour 0 is none yet
-            const auto see = [&](std::int32_t p) { if (const int c = colour[static_cast<std::size_t>(p)]) taken |= std::uint64_t{1} << (c - 1); };
+            const std::size_t part = partOf(i);
+            const auto see = [&](std::int32_t p) {
+                if (const int c = colour[static_cast<std::size_t>(p)]) {
+                    taken |= std::uint64_t{1} << (c - 1);
+                    if (const std::size_t its = partOf(p - o); its != part) g.meets[part] |= std::uint64_t{1} << its, g.meets[its] |= std::uint64_t{1} << part;
+                }
+            };
             for (std::int32_t e = l.tiedAt[static_cast<std::size_t>(i)]; e < l.tiedAt[static_cast<std::size_t>(i) + 1]; e++) see(o + l.tied[static_cast<std::size_t>(e)]);
             for (std::int32_t e = first[at]; e < first[at + 1]; e++) {
                 const Contact& c = contacts[static_cast<std::size_t>(ofPoint[static_cast<std::size_t>(e)])];
@@ -79,14 +94,15 @@ void ThinSolve::colours() {
             const int c = std::countr_one(taken);
             if (c == 64) { g.alone.push_back(i); continue; }
             colour[at] = static_cast<std::uint8_t>(c + 1);
-            if (many.size() <= static_cast<std::size_t>(c)) many.resize(static_cast<std::size_t>(c) + 1, 0);
-            many[static_cast<std::size_t>(c)]++;
+            const std::size_t in = static_cast<std::size_t>(c) * parts + part;
+            if (many.size() <= in) many.resize((static_cast<std::size_t>(c) + 1) * parts, 0);
+            many[in]++;
         }
         for (std::int32_t m : many) g.at.push_back(g.at.back() + m);
         g.points.resize(static_cast<std::size_t>(g.at.back()));
         std::vector<std::int32_t> to(g.at.begin(), g.at.end() - 1);
         for (std::int32_t i = 0; i < n; i++)
-            if (const int c = colour[static_cast<std::size_t>(o + i)]) g.points[static_cast<std::size_t>(to[static_cast<std::size_t>(c - 1)]++)] = i;
+            if (const int c = colour[static_cast<std::size_t>(o + i)]) g.points[static_cast<std::size_t>(to[static_cast<std::size_t>(c - 1) * parts + partOf(i)]++)] = i;
     }
 }
 

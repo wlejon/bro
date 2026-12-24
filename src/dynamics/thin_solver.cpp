@@ -23,9 +23,9 @@ namespace {
 
 constexpr double kAir = 1.2;          // kg/m^3
 constexpr double kBackOut = 0.05;     // of what they are apart: how far out something is let in a substep that began inside
-constexpr std::size_t kLot = 20;      // points of a sheet to a thread at a time
+constexpr std::size_t kLot = 200;     // edges or contacts to a thread at a time
 constexpr std::size_t kFew = 256;     // points fewer than which are one thread's
-constexpr int kThreads = 8;           // at most: a group has no more to share out
+constexpr int kThreads = 8;           // at most: a sheet has no more to share out
 constexpr double kShare = 0.06;        // of what a substep's first pass moves a sheet: less than that is settled
 constexpr int kTimes = 20;            // over each substep's blocks, at most
 constexpr double kStill = 3e-5;       // of its radius: a point that moves less in one has settled (at 1e-4 folds stay standing)
@@ -459,7 +459,10 @@ void ThinSolve::stir(std::size_t thing, std::int32_t i) {
     const auto at = static_cast<std::size_t>(i);
     const std::int32_t o = base[thing];
     const Lists& l = lists[thing];
-    const auto wake = [&](std::size_t p) { std::atomic_ref<std::uint8_t>(awake[p]).store(1, std::memory_order_relaxed); };
+    const auto wake = [&](std::size_t p) {
+        std::atomic_ref<std::uint8_t> it(awake[p]);
+        if (!it.load(std::memory_order_relaxed)) it.store(1, std::memory_order_relaxed);   // (mostly it is, and then no other thread's cache is stirred)
+    };
     wake(at);
     for (std::int32_t q = l.tiedAt[static_cast<std::size_t>(i - o)]; q < l.tiedAt[static_cast<std::size_t>(i - o) + 1]; q++)
         wake(static_cast<std::size_t>(o + l.tied[static_cast<std::size_t>(q)]));
@@ -537,19 +540,15 @@ bool ThinSolve::sheetPoint(Thin& k, std::size_t thing, std::size_t i) {
 // A sheet's points, group after group (thin_colour.cpp).
 void ThinSolve::sheet(Thin& k, std::size_t thing, bool forward) {
     const Groups& g = groups[thing];
-    const std::size_t n = g.at.size() - 1;
-    for (std::size_t j = 0; j < n; j++) {
-        const std::size_t c = forward ? j : n - 1 - j;
-        const auto from = static_cast<std::size_t>(g.at[c]), to = static_cast<std::size_t>(g.at[c + 1]);
-        std::atomic<bool> moved{false};
-        team.run((to - from + kLot - 1) / kLot, [&](std::size_t lot) {
-            bool any = false;
-            for (std::size_t i = from + lot * kLot; i < std::min(to, from + (lot + 1) * kLot); i++)
-                any = sheetPoint(k, thing, static_cast<std::size_t>(g.points[i])) || any;
-            if (any) moved.store(true, std::memory_order_relaxed);
-        });
-        restless = restless || moved.load(std::memory_order_relaxed);
-    }
+    const std::size_t parts = g.meets.size(), n = (g.at.size() - 1) / parts;
+    std::atomic<bool> moved{false};
+    team.steps(g.meets, static_cast<std::uint32_t>(n), [&](std::size_t part, std::uint32_t j) {
+        const std::size_t at = (forward ? j : n - 1 - j) * parts + part;
+        bool any = false;
+        for (std::int32_t i = g.at[at]; i < g.at[at + 1]; i++) any = sheetPoint(k, thing, static_cast<std::size_t>(g.points[static_cast<std::size_t>(i)])) || any;
+        if (any && !moved.load(std::memory_order_relaxed)) moved.store(true, std::memory_order_relaxed);
+    });
+    restless = restless || moved.load(std::memory_order_relaxed);
     for (const std::int32_t i : g.alone) restless = sheetPoint(k, thing, static_cast<std::size_t>(i)) || restless;
 }
 
@@ -807,17 +806,22 @@ void ThinSolve::solve() {
             carried();
         }
         // (Only now that all lie where these forces leave them: taken from what has not settled, they grow.)
-        for (Contact& c : contacts) {
+        const auto each = [&](std::size_t many, const auto& job) {
+            team.run((many + kLot - 1) / kLot, [&](std::size_t lot) { for (std::size_t i = lot * kLot; i < std::min(many, (lot + 1) * kLot); i++) job(i); });
+        };
+        each(contacts.size(), [&](std::size_t i) {
             double across;
-            c.force = forceOf(c, across);
-        }
+            contacts[i].force = forceOf(contacts[i], across);
+        });
         for (std::size_t q = 0; q < t.things.size(); q++) {
             Thin* k = t.things[q].get();
-            if (!k || !k->sheet()) continue;
-            for (Thin::Edge& e : k->edges)
-                e.now = pullOf(*k, base[q], e, length(pt[static_cast<std::size_t>(base[q] + e.b)].x - pt[static_cast<std::size_t>(base[q] + e.a)].x));
+            if (!k) continue;
+            each(k->edges.size(), [&](std::size_t i) {
+                Thin::Edge& e = k->edges[i];
+                if (k->sheet()) e.now = pullOf(*k, base[q], e, length(pt[static_cast<std::size_t>(base[q] + e.b)].x - pt[static_cast<std::size_t>(base[q] + e.a)].x));
+                if (!e.cut) e.pull += e.now / n;
+            });
         }
-        for (auto& k : t.things) if (k) for (Thin::Edge& e : k->edges) if (!e.cut) e.pull += e.now / n;
         speeds();
     }
 }
