@@ -355,6 +355,13 @@ public:
     World& operator=(const World&) = delete;
 
     void setGravity(float x, float y, float z);
+    // Still or running water, everywhere below `height`: the thin things in it float or sink, drag, and go with it.
+    struct Water {
+        double height = 0;
+        double density = 0;           // kg/m^3; 0: there is none
+        double flow[3] = {0, 0, 0};   // m/s
+    };
+    void setWater(const Water& water);
     void setWarmStarting(bool enable);
     void setContactRecycleDistance(float distance);
 

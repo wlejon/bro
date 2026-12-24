@@ -48,6 +48,20 @@ bool finite(const std::vector<float>& v) {
 
 }  // namespace
 
+void HostDynamicsWorld::setWater(ev::Value o) {
+    World::Water water;
+    if (!ev::isNull(o) && !ev::isUndefined(o)) {
+        if (!ev::isObject(o)) ev::throwTypeError("bro.dynamics: setWater: an object, or null for none");
+        ev::Persistent op(o);
+        water.height = readNumProp(op.get(), "height", 0);
+        water.density = readNumProp(op.get(), "density", 1000);
+        readVec3d(ev::getProperty(op.get(), "flow"), water.flow);
+        if (!std::isfinite(water.height + water.flow[0] + water.flow[1] + water.flow[2]) || !(water.density > 0) || !std::isfinite(water.density))
+            ev::throwRangeError("bro.dynamics: setWater: height and flow are finite, density is over 0");
+    }
+    if (World* w = worldOf(worldId)) w->setWater(water);
+}
+
 std::unique_ptr<HostDynamicsThin> HostDynamicsWorld::addThin(ev::Value o) {
     if (!ev::isObject(o)) ev::throwTypeError("bro.dynamics: addThin: a description is an object");
     ev::Persistent op(o);
@@ -62,6 +76,7 @@ std::unique_ptr<HostDynamicsThin> HostDynamicsWorld::addThin(ev::Value o) {
     num("bend", d.bend);
     num("damping", d.damping);
     num("drag", d.drag);
+    num("density", d.density);
     num("strength", d.strength);
     d.closed = flag(op.get(), "closed", false);
     d.keepShape = flag(op.get(), "keepShape", false);

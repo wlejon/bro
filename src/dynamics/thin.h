@@ -36,6 +36,7 @@ struct ThinDesc {
     bool keepShape = false;                // it bends back to the shape it was made in, not to straight or flat
     float damping = 3.0f;                  // how fast neighbours come to one speed (1/s)
     float drag = 1.1f;                     // of the air on it (its drag coefficient)
+    float density = 1300.0f;               // of what it is made of (kg/m^3): in water, whether it sinks
     float strength = 0.0f;                 // the pull that parts a cord (N), or tears a sheet (N a metre of its width); 0: none does
     std::uint32_t layers = 1;
     std::uint32_t mask = 0xffffffffu;

@@ -578,6 +578,7 @@ void installDynamicsApi(ev::Value broRoot) {
         .readonlyField<&W::worldId>("_id")
         .method<&W::destroy>("destroy")
         .method<&W::setGravity>("setGravity")
+        .method<&W::setWater>("setWater")
         .method<&W::addBox>("addBox")
         .method<&W::addSphere>("addSphere")
         .method<&W::addCapsule>("addCapsule")

@@ -165,6 +165,7 @@ struct HostDynamicsWorld {
 
     void destroy() noexcept;
     void setGravity(bronze::embed::Value g);
+    void setWater(bronze::embed::Value o);
     int32_t addBox(bronze::embed::Value o);
     int32_t addSphere(bronze::embed::Value o);
     int32_t addCapsule(bronze::embed::Value o);

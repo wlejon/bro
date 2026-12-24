@@ -4086,6 +4086,7 @@ declare class World {
   setJointTarget(...args: any[]): any;
   setPose(...args: any[]): any;
   setVelocity(...args: any[]): any;
+  setWater(...args: any[]): any;
   setWorkers(...args: any[]): any;
   showContacts(...args: any[]): any;
   snapshotStats(...args: any[]): any;

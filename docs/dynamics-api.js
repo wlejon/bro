@@ -50,6 +50,21 @@ class World {
     /** @param {number[]} g */
     setGravity(g) {}
 
+    /**
+     * Water everywhere below `height` (m, 0), `density` kg/m^3 (1000), running at `flow` (m/s, still);
+     * null: none. It bears, slows and carries the thin things in it (`addThin`), by what they are made
+     * of: rope and cloth over its density sink, slowly, weed and plastic rope under it rise and lie on
+     * it, and what is held stands or streams in the current. Call it each frame for a tide or a surge.
+     * Bodies do not feel it: float those with `applyForce`.
+     *
+     * @example
+     * w.setWater({ height: 0, flow: [0.2, 0, 0] });
+     * const weed = w.addThin({ points, triangles, radius: 0.0008, mass: 0.05, bend: 3e-4, density: 940 });
+     * for (const foot of [0, 1, 2]) weed.hold(foot);       // it stands on the bottom, and leans
+     * @param {{height?: number, density?: number, flow?: number[]}|null} water
+     */
+    setWater(water) {}
+
     /** The threads a step solves on (`1..16`, or `'auto'` / `0` for hardware cores). @param {number|'auto'} n */
     setWorkers(n) {}
 
@@ -562,7 +577,9 @@ class World {
      *   keepShape  true: it bends back to the shape it was made in, not to straight or flat
      *   closed     true: a cord whose last point is joined to its first
      *   damping    how fast neighbours come to one speed (1/s, 3)
-     *   drag       of the air and the wind on it (1.1; 0: it is in none)
+     *   drag       of the air or water it is in, and of the wind on it (1.1; 0: it drags in none)
+     *   density    of what it is made of (kg/m^3, 1300), by which it sinks or floats (`setWater`): cotton
+     *              1500, nylon 1140, polypropylene 910, water weed 900 to 1000
      *   strength   the pull a cord parts at (N), or a sheet tears at (N a metre of its width, across
      *              the pull; 0: none). Cotton is 5000 to 15000, paper 2000, a rotten rag some 100s
      *   touchSelf  false: it does not mind itself (cheaper; for what never folds)
@@ -605,7 +622,7 @@ class World {
      *
      * @param {{points: number[]|Float32Array, triangles?: number[]|Int32Array, radius?: number,
      *          mass?: number, friction?: number, stretch?: number, bend?: number, keepShape?: boolean,
-     *          closed?: boolean, damping?: number, drag?: number, strength?: number,
+     *          closed?: boolean, damping?: number, drag?: number, density?: number, strength?: number,
      *          touchSelf?: boolean, layers?: number, mask?: number}} o
      * @returns {Thin}
      *

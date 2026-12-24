@@ -55,6 +55,10 @@ void World::setGravity(float x, float y, float z) {
     impl_->baseGravity[2] = z;
     if (!impl_->customForcesActive) b3World_SetGravity(impl_->world, b3Vec3{x, y, z});
 }
+void World::setWater(const Water& water) {
+    const Water& a = water;
+    if (std::isfinite(a.height + a.density + a.flow[0] + a.flow[1] + a.flow[2]) && a.density >= 0) impl_->water = a;
+}
 int World::autoWorkerCount() noexcept {
     const unsigned hw = std::thread::hardware_concurrency();
     return std::clamp<int>(static_cast<int>(hw / 2u), 2, 12);

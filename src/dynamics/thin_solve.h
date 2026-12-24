@@ -339,6 +339,11 @@ struct ThinSolve {
     void gather();
     void air();                       // thin_air.cpp
     void carriedAir(const Thin& k, std::size_t o);
+    void sinks(std::vector<D3>& g) const;   // what of their weight water does not bear
+    double wet(const Point& p) const;       // how much of it is under water
+    struct Round { D3 v; double density; }; // what is round a point
+    Round round(const Thin& k, std::size_t o, std::size_t i) const;
+    std::vector<Round> rounds;
     void touch();
     D3 forceOf(const Contact& c, double& across) const;
     void around(std::int32_t i, bool cord, const Thin& k, std::int32_t o, std::size_t thing, D3& f, S3& s) const;

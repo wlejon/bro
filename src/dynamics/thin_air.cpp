@@ -13,6 +13,8 @@ using namespace thin_detail;
 
 namespace {
 constexpr double kAir = 1.2;          // kg/m^3
+constexpr double kFilm = 0.005;       // m: over how much of its depth about the surface a point comes to be under water
+constexpr double kLight = 50;
 constexpr double kCarry = 2;          // times its distance from the edge: how thick the air is that goes with a patch
 }  // namespace
 
@@ -56,11 +58,6 @@ void Thin::margins() {
 void ThinSolve::carriedAir(const Thin& k, std::size_t o) {
     const auto& f = k.desc.triangles;
     const std::size_t n = k.count();
-    const auto wind = [&](std::size_t i) -> D3 {
-        if (k.wind.empty()) return {};
-        const float* a = &k.wind[k.wind.size() == 3 ? 0 : 3 * i];
-        return {a[0], a[1], a[2]};
-    };
     struct At { D3 n; double area = 0, w = 0, comes = 0, grows = 0, bent = 0; int edges = 0; };
     std::vector<At> at(n);
     for (std::size_t i = 0; i < f.size(); i += 3) {
@@ -71,7 +68,7 @@ void ThinSolve::carriedAir(const Thin& k, std::size_t o) {
     for (std::size_t i = 0; i < n; i++) {
         At& p = at[i];
         p.n = p.n * (1 / std::max(1e-30, length(p.n)));
-        p.w = dot(pt[o + i].v - wind(i), p.n);
+        p.w = dot(pt[o + i].v - rounds[i].v, p.n);
     }
     for (const Thin::Edge& e : k.edges) {
         At &a = at[static_cast<std::size_t>(e.a)], &b = at[static_cast<std::size_t>(e.b)];
@@ -85,7 +82,7 @@ void ThinSolve::carriedAir(const Thin& k, std::size_t o) {
         if (area2 < 1e-14) continue;
         const D3 un = twice * (1 / area2);
         D3 u;
-        for (const std::size_t q : p) u += (wind(q) - pt[o + q].v) * (1.0 / 3);
+        for (const std::size_t q : p) u += (rounds[q].v - pt[o + q].v) * (1.0 / 3);
         u = u - un * dot(u, un);
         // Each corner's share of what comes to it: by how far downstream of the others it lies.
         double to[3], down = 0, dw = 0, dl = 0;
@@ -109,11 +106,46 @@ void ThinSolve::carriedAir(const Thin& k, std::size_t o) {
         p.n = a.n;
         // (In a fold there is room for no more than the fold is wide.)
         const double d = k.inward[i];
-        p.dragged = kCarry * kAir * a.area * d / (1 + d * a.bent / std::max(1, a.edges));
+        p.dragged = kCarry * rounds[i].density * a.area * d / (1 + d * a.bent / std::max(1, a.edges));
         if (p.held || !(p.dragged > 0) || !(a.area > 0)) continue;
         // (Where it has not been before it had no speed across: it comes in from beyond the edge.)
-        const double w = a.w - h * a.comes / a.area - std::min(1.0, h * a.grows / a.area / d) * a.w;
-        p.flown = p.x + a.n * (h * (w + dot(wind(i), a.n)));
+        double w = a.w - h * a.comes / a.area - std::min(1.0, h * a.grows / a.area / d) * a.w;
+        // (And what of it is water only now was water at rest.)
+        Point before = p;
+        before.x = p.x - p.v * h;
+        const double was = wet(before), is = wet(p);
+        if (is > was) w *= (was * this->w.water.density + (1 - was) * kAir) / (is * this->w.water.density + (1 - is) * kAir);
+        p.flown = p.x + a.n * (h * (w + dot(rounds[i].v, a.n)));
+    }
+}
+
+double ThinSolve::wet(const Point& p) const {
+    if (!(w.water.density > 0)) return 0;
+    return std::clamp(0.5 + (w.water.height - p.x.y) / (2 * std::max(kFilm, static_cast<double>(p.radius))), 0.0, 1.0);
+}
+
+ThinSolve::Round ThinSolve::round(const Thin& k, std::size_t o, std::size_t i) const {
+    D3 v;
+    if (!k.wind.empty()) {
+        const float* a = &k.wind[k.wind.size() == 3 ? 0 : 3 * i];
+        v = {a[0], a[1], a[2]};
+    }
+    const double in = wet(pt[o + i]), water = in * w.water.density, air = (1 - in) * kAir;
+    if (!(water > 0)) return {v, kAir};
+    return {(v * air + of(w.water.flow) * water) * (1 / (air + water)), air + water};
+}
+
+void ThinSolve::sinks(std::vector<D3>& g) const {
+    if (!(w.water.density > 0)) return;
+    for (std::size_t q = 0; q < t.things.size(); q++) {
+        const Thin* k = t.things[q].get();
+        if (!k) continue;
+        // (No more than this many times its weight: what is light shoots up no faster than the water lets it.)
+        const double less = std::min(kLight, w.water.density / k->desc.density);
+        for (std::size_t i = 0; i < k->count(); i++) {
+            const auto at = static_cast<std::size_t>(base[q]) + i;
+            g[at] = g[at] * (1 - less * wet(pt[at]));
+        }
     }
 }
 
@@ -127,20 +159,18 @@ void ThinSolve::air() {
         Thin* k = t.things[q].get();
         if (!k || lists[q].led || !(k->desc.drag > 0)) continue;
         const std::size_t o = static_cast<std::size_t>(base[q]);
-        const auto wind = [&](std::size_t i) -> D3 {
-            if (k->wind.empty()) return {};
-            const float* a = &k->wind[k->wind.size() == 3 ? 0 : 3 * i];
-            return {a[0], a[1], a[2]};
-        };
-        const double half = 0.5 * kAir * k->desc.drag * h;
+        rounds.clear();
+        for (std::size_t i = 0; i < k->count(); i++) rounds.push_back(round(*k, o, i));
+        const double half = 0.5 * k->desc.drag * h;
         if (!k->sheet()) {
             for (const Thin::Edge& e : k->edges) {
                 if (e.cut) continue;
                 Point &a = pt[o + static_cast<std::size_t>(e.a)], &b = pt[o + static_cast<std::size_t>(e.b)];
                 const D3 d = b.x - a.x, u = d * (1 / std::max(1e-12, length(d)));
-                D3 v = (wind(static_cast<std::size_t>(e.a)) + wind(static_cast<std::size_t>(e.b)) - a.v - b.v) * 0.5;
+                D3 v = (rounds[static_cast<std::size_t>(e.a)].v + rounds[static_cast<std::size_t>(e.b)].v - a.v - b.v) * 0.5;
                 v = v - u * dot(v, u);
-                const double c = half * 2 * k->desc.radius * e.rest * length(v), give = (1 / a.m + 1 / b.m) / 4;
+                const double rho = (rounds[static_cast<std::size_t>(e.a)].density + rounds[static_cast<std::size_t>(e.b)].density) / 2;
+                const double c = half * rho * 2 * k->desc.radius * e.rest * length(v), give = (1 / a.m + 1 / b.m) / 4;
                 const D3 by = v * (c / (1 + c * give) / 2);
                 blown(a, by);
                 blown(b, by);
@@ -151,12 +181,13 @@ void ThinSolve::air() {
             for (std::size_t i = 0; i < f.size(); i += 3) {
                 Point* c[3];
                 D3 v, sum;
-                double give = 0;
+                double give = 0, rho = 0;
                 for (std::size_t e = 0; e < 3; e++) {
                     const auto g = static_cast<std::size_t>(f[i + e]);
                     c[e] = &pt[o + g];
-                    v += (wind(g) - c[e]->v) * (1.0 / 3);
+                    v += (rounds[g].v - c[e]->v) * (1.0 / 3);
                     give += 1 / (9 * c[e]->m);
+                    rho += rounds[g].density / 3;
                 }
                 sum = cross(c[1]->x - c[0]->x, c[2]->x - c[0]->x);
                 const double twice = length(sum);
@@ -164,7 +195,7 @@ void ThinSolve::air() {
                 const D3 n = sum * (1 / twice);
                 const double vn = dot(v, n), a = twice / 2;
                 // Square on it: all of it. Along it: a little, by its skin.
-                const double c0 = half * a * std::abs(vn), c1 = 0.02 * half * a * length(v);
+                const double c0 = half * rho * a * std::abs(vn), c1 = 0.02 * half * rho * a * length(v);
                 const D3 by = n * (vn * c0 / (1 + c0 * give) / 3) + (v - n * vn) * (c1 / (1 + c1 * give) / 3);
                 for (Point* p : c) blown(*p, by);
             }

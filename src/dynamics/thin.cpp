@@ -37,7 +37,7 @@ bool Thin::sound(const ThinDesc& d) {
     const std::size_t n = d.points.size() / 3;
     if (d.points.size() % 3 || d.triangles.size() % 3 || n < 2 || n > 1u << 20) return false;
     for (float p : d.points) if (!std::isfinite(p)) return false;
-    for (float p : {d.radius, d.mass}) if (!std::isfinite(p) || !(p > 0)) return false;
+    for (float p : {d.radius, d.mass, d.density}) if (!std::isfinite(p) || !(p > 0)) return false;
     for (float p : {d.friction, d.stretch, d.bend, d.damping, d.drag, d.strength}) if (!std::isfinite(p) || p < 0) return false;
     if (d.closed && n < 3) return false;
     const auto apart = [&](std::size_t a, std::size_t b) {

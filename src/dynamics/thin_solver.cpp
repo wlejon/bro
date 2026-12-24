@@ -695,6 +695,7 @@ void ThinSolve::solve() {
             g[i] = {a[0], a[1], a[2]};
         }
     }
+    sinks(g);
     std::vector<std::vector<std::int32_t>> onBody;
     const auto carried = [&] {
         for (std::size_t i = 0; i < pt.size(); i++) {

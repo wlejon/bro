@@ -312,6 +312,7 @@ struct World::Impl {
     std::vector<std::shared_ptr<FieldState>> fields;
     std::vector<std::shared_ptr<InstanceTableState>> instanceTables;
     float baseGravity[3] = {0.0f, -9.81f, 0.0f};
+    World::Water water;
     std::shared_ptr<ReferenceFrame> frame;
     FrameCoupling coupling;
     std::vector<GravityZoneRec> gravityZones;
