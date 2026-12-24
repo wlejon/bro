@@ -46,6 +46,8 @@ dom::Element* hostElementOf(Value v);
 // bindings answer from. Anything that is not an element wrapper answers an
 // object whose properties are all the empty string, which is what those
 // bindings do too.
+/// Scrolls whatever holds `el` as far as it takes to show it, and no further.
+void hostRevealElement(dom::Element* el);
 Value hostComputedStyleFor(Value elValue, Value pseudo = ev::undefined());
 
 // Record a wrapper this file did not build — dom_globals.cpp's canvas, which

@@ -145,14 +145,14 @@ function selOffsets() {
     press(KEY_RETURN);
     textInput('b');
     flush();
-    assert(ed.querySelector('br') !== null, 'Enter inserted a <br>');
+    assert(ed.querySelector('div') !== null, 'Enter started a line');
     assert(ed.textContent === 'ab', 'text is ab across the break, got: ' + JSON.stringify(ed.textContent));
 
     undo();
     assert(ed.textContent === 'a', 'undo removes the typed b, got: ' + JSON.stringify(ed.textContent));
     undo();
-    assert(ed.querySelector('br') === null,
-           'undo removes the <br>: ' + JSON.stringify(ed.innerHTML));
+    assert(ed.querySelector('div') === null,
+           'undo removes the line: ' + JSON.stringify(ed.innerHTML));
     assert(ed.textContent === 'a', 'text still a after undoing the break');
     undo();
     assert(ed.textContent === '', 'undo removes the typed a');
@@ -160,7 +160,7 @@ function selOffsets() {
     redoY();
     assert(ed.textContent === 'a', 'redo re-types a');
     redoY();
-    assert(ed.querySelector('br') !== null, 'redo re-inserts the <br>');
+    assert(ed.querySelector('div') !== null, 'redo starts the line again');
 }
 
 // --- Typing over a selection is discrete and restores the selection --------

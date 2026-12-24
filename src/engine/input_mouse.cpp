@@ -4,6 +4,7 @@
 #include "engine/host_runtime_bridge.h"
 #include "engine/game_input.h"
 #include "engine/inspector.h"
+#include "engine/caret_moves.h"
 #include "engine/input_common.h"
 #include "engine/overflow.h"
 #include "engine/overlay.h"
@@ -333,29 +334,28 @@ void Engine::handleMouseDown(float x, float y, int button) {
                 auto hit = layout::hitTestText(impl_->document_.get(), docX, docY,
                                                *impl_->textMetrics_, scope);
                 auto* sel = impl_->document_->selection();
+                // A line with nothing on it takes the caret too.
+                if (editHost) {
+                    const edit::Place at = edit::placeAt(impl_->document_.get(), *impl_->textMetrics_, editHost, docX, docY);
+                    if (at.node && at.node != hit.textNode) {
+                        if (dom::TextNode* t = edit::asText(at.node)) {
+                            hit = {t, at.offset};
+                        } else {
+                            sel->collapse(at.node, at.offset);
+                            impl_->input_.selectionDragging = false;
+                            impl_->input_.selectionAnchorNode.reset();
+                            impl_->markAppBaseDirty();
+                            return;
+                        }
+                    }
+                }
                 if (hit.textNode && impl_->document_->ownsNode(hit.textNode)) {
                     int detail = intent.ordinal;
-                    if (detail >= 3) {
-                        sel->setRange(hit.textNode, 0,
-                                      hit.textNode,
-                                      static_cast<int>(hit.textNode->length()),
-                                      dom::Selection::Forward);
-                        impl_->input_.selectionDragging = false;
-                    } else if (detail == 2) {
-                        const std::string& s = hit.textNode->data();
-                        int off = std::max(0, std::min(hit.srcOffset,
-                            static_cast<int>(s.size())));
-                        auto isWordChar = [](unsigned char c) {
-                            return std::isalnum(c) || c == '_';
-                        };
-                        int lo = off;
-                        while (lo > 0 && isWordChar(
-                            static_cast<unsigned char>(s[lo - 1]))) lo--;
-                        int hi = off;
-                        while (hi < static_cast<int>(s.size()) &&
-                               isWordChar(static_cast<unsigned char>(s[hi]))) hi++;
-                        sel->setRange(hit.textNode, lo, hit.textNode, hi,
-                                      dom::Selection::Forward);
+                    if (detail >= 2) {
+                        const edit::Place at{hit.textNode, std::clamp(hit.srcOffset, 0, static_cast<int>(hit.textNode->length()))};
+                        dom::Element* root = editHost ? editHost : impl_->document_->body();
+                        const edit::Stretch s = detail == 2 ? edit::wordAround(root, at) : edit::lineAround(root, at);
+                        sel->setRange(s.from.node, s.from.offset, s.to.node, s.to.offset, dom::Selection::Forward);
                         impl_->input_.selectionDragging = false;
                     } else {
                         sel->collapse(hit.textNode, hit.srcOffset);

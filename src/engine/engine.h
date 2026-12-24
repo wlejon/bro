@@ -270,8 +270,10 @@ public:
                      const std::string& value);
     bool queryCommandSupported(const std::string& name) const;
     bool queryCommandEnabled(const std::string& name);
-    bool queryCommandState(const std::string& name) const;
-    std::string queryCommandValue(const std::string& name) const;
+    // Selection.modify: "move" or "extend", a direction, and a granularity.
+    void modifySelection(dom::Document* doc, const std::string& alter, const std::string& direction, const std::string& granularity);
+    bool queryCommandState(const std::string& name);
+    std::string queryCommandValue(const std::string& name);
 
     float getLastMouseX() const;
     float getLastMouseY() const;

@@ -3366,6 +3366,12 @@ declare class SceneNode {
   worldToLocal(...args: any[]): any;
   [key: string]: any;
 }
+declare class Segmenter {
+  constructor(...args: any[]);
+  resolvedOptions(...args: any[]): any;
+  segment(...args: any[]): any;
+  [key: string]: any;
+}
 declare class SenseStreamView {
   constructor(...args: any[]);
   analyze(...args: any[]): any;

@@ -53,6 +53,8 @@
 #include <broaudio/engine.h>
 
 #include <atomic>
+#include <map>
+#include <optional>
 #include <future>
 #include <mutex>
 #include <thread>
@@ -294,8 +296,31 @@ struct Engine::Impl {
     bool editableCompositionCancel(dom::Element*& hostOut);
     bool editDeleteAtCaret(bool backward);
     bool editInsertLineBreak();
+    bool editInsertParagraph();
+    void editInsertPlain(dom::Element* host, const std::string& text);
+    bool editFormat(const std::string& command, const std::string& value);
+    bool editBlocks(const std::string& command, const std::string& value);
+    void editApplyBlocks(dom::Element* host, const std::vector<dom::Element*>& lines, const std::string& command,
+                         const std::string& tag);
+    void editDeleteSelected();
+    bool editInsertHtml(const std::string& html, const char* inputType);
+    std::string editState(const std::string& command, bool value);
+    // Formats chosen at a caret, for what is typed there next (null: off).
+    struct EditPending {
+        dom::Node* node = nullptr;
+        int offset = 0;
+        std::map<std::string, std::optional<std::string>> formats;
+    };
+    EditPending editPending_;
+    EditPending* editPendingAt(dom::Node* node, int offset);
+    std::string editSeparator_ = "div";  // defaultParagraphSeparator
     bool editInsertTextAtSelection(const std::string& text);
     bool editHistoryStep(bool redo);
+    // Arrows, Home and End, with the modifiers that go by words and to the ends.
+    bool caretKey(int keycode, int mod);
+    void showCaret();  // scrolls it into view
+    // The column that moves from line to line keep to, while the caret is where the last one left it.
+    struct { dom::Node* node = nullptr; int offset = 0; float x = 0; } caretColumn_;
     bool editSelectAll();
     void dispatchFocusEvents(dom::Element* oldTarget, dom::Element* newTarget);
     void dispatchScrollEvent(dom::Element* el);

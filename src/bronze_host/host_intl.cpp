@@ -1,5 +1,6 @@
 // ECMA-402 (Intl) runtime support for Bronze host.
 #include "embed/embed_repeatable.h"
+#include "embed/embed_time.h"
 #include "bronze_host/host_intl.h"
 #include "bronze_host/host_intl_internal.h"
 #include "bronze_host/bronze_host.h"
@@ -764,6 +765,16 @@ void installIntlGlobals() {
             desc.set("value", ev::fromUtf8("Intl"));
             desc.set("configurable", ev::fromBool(true));
             Value args[3] = { intlVal.get(), tagSym.get(), desc.get() };
+            ev::call(defProp.get(), objCtor.get(), args);
+        }
+        // Bronze's, and an accessor: a thread makes it when it is first read.
+        if (ev::isFunction(defProp.get())) {
+            ObjectBuilder desc;
+            desc.set("get", ev::makeFunction([](Value, std::span<const Value>) { return ev::intlSegmenter(); }, 0,
+                                             "get Segmenter"));
+            desc.set("configurable", ev::fromBool(true));
+            ev::Persistent key(ev::fromUtf8("Segmenter"));
+            Value args[3] = { intlVal.get(), key.get(), desc.get() };
             ev::call(defProp.get(), objCtor.get(), args);
         }
     }

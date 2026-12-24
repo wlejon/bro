@@ -25,7 +25,7 @@
 //    hot path, and it is the only shape that ever coalesces.
 //
 // 2. Structural — {host, innerHTML before, innerHTML after}. Used when the
-//    edit changes the shape of the tree: Enter (<br> insertion, which splits
+//    edit changes the shape of the tree: Enter (a new paragraph or <br>, which splits
 //    a text node), paste, cut, typing over a selection, a composition that
 //    replaced a selection. These are ALL Kind::Discrete, which by definition
 //    never coalesces — so the snapshot cost is paid exactly where merging
@@ -74,6 +74,7 @@
 #include "dom/selection.h"
 #include "dom/text_node.h"
 #include "engine/dom_undo_sel.h"
+#include "engine/edit_tree.h"
 #include "layout/text_undo.h"
 
 #include <algorithm>
@@ -168,7 +169,7 @@ public:
                         const std::string& beforeData,
                         const std::string& afterData,
                         const Sel& selBefore, const Sel& selAfter,
-                        Kind kind, double nowMs) {
+                        Kind kind, double nowMs, bool filler = false) {
         if (!host || !tn) return;
         const Pos nodePos = posOf(host, tn, 0);
         if (!nodePos.valid) return;
@@ -222,6 +223,7 @@ public:
         e.inserted = std::move(inserted);
         e.selBefore = selBefore;
         e.selAfter = selAfter;
+        e.filler = filler;
         push(std::move(e), nowMs);
     }
 
@@ -291,6 +293,7 @@ private:
         std::vector<int> nodePath;
         int pos = 0;
         std::string removed, inserted;
+        bool filler = false;  // took the place of the <br> that held an empty line open
 
         // Structural
         std::string beforeHTML, afterHTML;
@@ -369,6 +372,16 @@ private:
             np.path = e.nodePath;
             np.valid = true;
             dom::Node* n = resolve(host, np);
+            // An empty text does not outlive its parent being parsed again.
+            if ((!n || n->nodeType() != dom::NodeType::Text) && expect.empty() && e.pos == 0 && !np.path.empty()) {
+                const int index = np.path.back();
+                np.path.pop_back();
+                dom::Node* p = resolve(host, np);
+                if (p && p->nodeType() == dom::NodeType::Element && index <= static_cast<int>(p->childNodes().size())) {
+                    n = doc->createTextNode("");
+                    p->insertBefore(n, index < static_cast<int>(p->childNodes().size()) ? p->childNodes()[static_cast<size_t>(index)] : nullptr);
+                }
+            }
             if (!n || n->nodeType() != dom::NodeType::Text) { clear(); return false; }
             auto* tn = static_cast<dom::TextNode*>(n);
             const std::string& data = tn->data();
@@ -379,6 +392,13 @@ private:
                 return false;
             }
             tn->replaceData(static_cast<size_t>(e.pos), expect.size(), want);
+            if (e.filler) {
+                const auto& kids = tn->parentNode()->childNodes();
+                const size_t next = static_cast<size_t>(edit::indexOf(tn) + 1);
+                dom::Node* after = next < kids.size() ? kids[next] : nullptr;
+                if (!forward) tn->parentNode()->insertBefore(doc->createElement("BR"), after);
+                else if (edit::isTag(after, {"BR"})) tn->parentNode()->removeChild(after);
+            }
         } else {
             if (host->innerHTML() != expect) { clear(); return false; }
             host->setInnerHTML(want);

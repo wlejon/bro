@@ -5,7 +5,7 @@
  *
  * Implements standard ECMA-402 internationalization constructors and helpers:
  * NumberFormat, DateTimeFormat, PluralRules, Collator, ListFormat,
- * RelativeTimeFormat, DisplayNames, Locale, and getCanonicalLocales.
+ * RelativeTimeFormat, DisplayNames, Locale, Segmenter, and getCanonicalLocales.
  *
  * @example
  *   // Number formatting with locale separators
@@ -16,6 +16,13 @@
  *   // Date formatting
  *   const df = new Intl.DateTimeFormat('en-US', { dateStyle: 'full' });
  *   console.log(df.format(new Date()));
+ *
+ * `Temporal`, the language's newer dates and times, is there too: DateTimeFormat
+ * and each toLocaleString take its objects.
+ *
+ * @example
+ *   const day = Temporal.PlainDate.from('2026-12-24').add({ weeks: 1 });
+ *   console.log(day.toLocaleString('en-GB', { dateStyle: 'long' })); // '31 December 2026'
  */
 
 // ── Classes & Interfaces ─────────────────────────────────────────────────────
@@ -278,6 +285,36 @@ class Locale {
   /** @returns {string} */ toString() {}
   /** @returns {Locale} */ maximize() {}
   /** @returns {Locale} */ minimize() {}
+}
+
+/**
+ * Splits text into letters as a reader counts them, words, or sentences, by
+ * Unicode's rules (UAX #29): for moving a caret, cutting text short, or
+ * counting words. A letter may be several code points (an emoji family, an
+ * accented letter). Scripts written without spaces are not split into words
+ * by a dictionary.
+ *
+ * @example
+ *   const letters = new Intl.Segmenter().segment('né👩‍🚀!');
+ *   [...letters].map(s => s.segment);               // ['n', 'é', '👩‍🚀', '!']
+ *   const words = new Intl.Segmenter('en', { granularity: 'word' });
+ *   [...words.segment("It's late.")].filter(s => s.isWordLike).length;   // 2
+ */
+class Segmenter {
+  /**
+   * @param {string|string[]} [locales]
+   * @param {{granularity?: 'grapheme'|'word'|'sentence'}} [options]
+   */
+  constructor(locales, options) {}
+  /**
+   *  The segments of `text`: iterate them, or ask for the one at an index.
+   *
+   * @param {string} text
+   * @returns {Iterable<{segment: string, index: number, input: string, isWordLike?: boolean}>}
+   */
+  segment(text) {}
+  /** @returns {{locale: string, granularity: string}} */
+  resolvedOptions() {}
 }
 
 // ── The Intl global ──────────────────────────────────────────────────────────

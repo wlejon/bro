@@ -2,6 +2,8 @@
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
 #include "engine/audio_acoustics.h"
+#include "engine/caret_moves.h"
+#include "engine/input_common.h"
 #include "engine/audio_output.h"
 #include "engine/audio_timeline.h"
 #include "engine/audio_emitter_manager.h"
@@ -488,16 +490,18 @@ void Engine::Impl::updateSelectionSnapshot() {
     // Bro's inputs/textareas manage their own carets; the DOM Selection caret
     // only shows outside form fields.
     if (!inContenteditableHost(range->startContainer())) return;
-    auto* startNode = range->startContainer();
-    if (!startNode || startNode->nodeType() != bro::dom::NodeType::Text) return;
-    auto* tn = static_cast<bro::dom::TextNode*>(startNode);
-    float cx = 0, cy = 0, ch = 0;
-    if (!layout::getCaretRect(document_.get(), tn, range->startOffset(),
-                              *textMetrics_, cx, cy, ch)) return;
+    edit::CaretBox box;
+    if (!edit::caretBox(document_.get(), *textMetrics_, editableHostOf(range->startContainer()),
+                        {range->startContainer(), range->startOffset()}, box)) return;
     // Same transform-unaware-geometry caveat as the selection rects above.
-    auto* ctxEl = nearestElementAncestor(tn);
-    auto pr = ctxEl ? dom::projectRectThroughAncestors(ctxEl, cx, cy, 0.0f, ch)
-                     : dom::AbsoluteRect{cx, cy, 0.0f, ch};
+    const auto pr = dom::projectRectThroughAncestors(box.in, box.x, box.y, 0.0f, box.height);
+    // In the text's colour, or the caret-color given.
+    input_.selectionSnapshot.caretColor = bromath::Color{0.0f, 0.0f, 0.0f, 1.0f};
+    for (const char* property : {"color", "caret-color"}) {
+        const auto it = box.in->computedStyle().find(property);
+        if (it != box.in->computedStyle().end() && !it->second.empty() && it->second != "auto" && it->second != "currentcolor")
+            input_.selectionSnapshot.caretColor = layout::DrawTraversal::parseColor(it->second);
+    }
     input_.selectionSnapshot.hasCaret = true;
     input_.selectionSnapshot.caretX = pr.x;
     input_.selectionSnapshot.caretY = pr.y;
@@ -515,10 +519,9 @@ void Engine::Impl::drawSelectionHighlight(render::Renderer* renderer, float docO
                            input_.selectionSnapshot.highlight);
     }
     if (input_.selectionSnapshot.hasCaret) {
-        bromath::Color caretColor{1.0f, 1.0f, 1.0f, 1.0f};
         renderer->fillRect(input_.selectionSnapshot.caretX,
                            input_.selectionSnapshot.caretY + docOffsetY,
-                           1.5f, input_.selectionSnapshot.caretHeight, caretColor);
+                           1.5f, input_.selectionSnapshot.caretHeight, input_.selectionSnapshot.caretColor);
     }
     // Contenteditable IME preedit underline (see updateSelectionSnapshot).
     for (const auto& r : input_.selectionSnapshot.compUnderlines) {

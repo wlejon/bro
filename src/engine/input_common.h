@@ -58,10 +58,9 @@ void runEditableMutation(dom::Document* doc,
                          const std::string& data,
                          EditFn&& runEdit) {
     if (!doc || !focusNode) return;
-    auto* host = focusNode;
-    while (host && host->nodeType() != dom::NodeType::Element)
-        host = host->parentNode();
-    auto* hostEl = host ? static_cast<dom::Element*>(host) : doc->body();
+    // The editing host hears of it, as the block the caret is in may be gone after.
+    dom::Element* hostEl = editableHostOf(focusNode);
+    if (!hostEl) hostEl = doc->body();
 
     dom::InputEvent beforeEvt("beforeinput", /*bubbles=*/true, /*cancelable=*/true);
     beforeEvt.setInputType(inputType);

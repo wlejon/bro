@@ -1,4 +1,5 @@
 #include "engine/input_common.h"
+#include "engine/edit_blocks.h"
 #include "engine/replaced_elements.h"
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
@@ -227,9 +228,39 @@ void markHoverChainDirty(const htmlayout::css::Cascade& cascade,
 void deleteRangeContents(dom::Document* doc,
                          dom::Range& r,
                          dom::Node*& node, int& off) {
+    dom::Element* host = editableHostOf(r.startContainer());
+    if (!host || editableHostOf(r.endContainer()) != host) {
+        r.deleteContents();
+        node = r.startContainer();
+        off = r.startOffset();
+        if (doc) doc->markDirty();
+        return;
+    }
+    // From inside the first line to inside the last, so that a line is left to type in.
+    auto child = [](dom::Node* n, int i, int by) -> dom::Node* {
+        const auto& kids = n->childNodes();
+        while (i >= 0 && i < static_cast<int>(kids.size()) && edit::asText(kids[static_cast<size_t>(i)]) &&
+               !edit::hasContent(kids[static_cast<size_t>(i)]))
+            i += by;
+        dom::Node* k = i >= 0 && i < static_cast<int>(kids.size()) ? kids[static_cast<size_t>(i)] : nullptr;
+        return edit::isBlock(k) && !k->childNodes().empty() ? k : nullptr;
+    };
+    if (dom::Node* k = child(r.startContainer(), r.startOffset(), 1)) {
+        const edit::Place p = edit::frontOf(k);
+        r.setStart(p.node, p.offset);
+    }
+    if (dom::Node* k = child(r.endContainer(), r.endOffset() - 1, -1)) {
+        const edit::Place p = edit::backOf(k);
+        r.setEnd(p.node, p.offset);
+    }
+    dom::Element* first = edit::holderOf(r.startContainer(), host);
+    dom::Element* last = edit::holderOf(r.endContainer(), host);
+    // The start stays where it is, though a range over two lines collapses to between them.
+    const edit::Place from{r.startContainer(), r.startOffset()};
     r.deleteContents();
-    node = r.startContainer();
-    off = r.startOffset();
+    const edit::Place at = edit::closeGap(doc, host, first, last, from);
+    node = at.node;
+    off = at.offset;
     if (doc) doc->markDirty();
 }
 

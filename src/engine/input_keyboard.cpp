@@ -575,18 +575,7 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
             bool ctrl = platform::hasPrimaryMod(mod);
             bool handled = false;
 
-            auto moveFocus = [&](dom::Node* n, int off) {
-                if (shift) {
-                    sel->extend(n, off);
-                } else {
-                    sel->collapse(n, off);
-                }
-            };
-
             dom::Node* focusN = sel->focusNode();
-            int focusO = sel->focusOffset();
-            auto* focusText = (focusN && focusN->nodeType() == dom::NodeType::Text)
-                ? static_cast<dom::TextNode*>(focusN) : nullptr;
 
             bool editable = focusN && inEditableHost(focusN);
 
@@ -597,34 +586,22 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
                 impl_->editDeleteAtCaret(/*backward=*/keycode == platform::kc::Backspace);
                 handled = true;
             } else if (editable && keycode == platform::kc::Return) {
-                impl_->editInsertLineBreak();
+                if (shift) impl_->editInsertLineBreak();
+                else impl_->editInsertParagraph();
+                handled = true;
+            } else if (editable && ctrl && !shift && (keycode == platform::kc::B || keycode == platform::kc::I || keycode == platform::kc::U) &&
+                       isRichHost(editableHostOf(focusN))) {
+                execCommand(keycode == platform::kc::B ? "bold" : keycode == platform::kc::I ? "italic" : "underline", false, "");
                 handled = true;
             } else if (ctrl && keycode == platform::kc::A) {
                 impl_->editSelectAll();
                 handled = true;
-            } else if (focusText) {
-                const std::string& data = focusText->data();
-                int len = static_cast<int>(data.size());
-                if (keycode == platform::kc::Left) {
-                    if (focusO > 0) {
-                        moveFocus(focusText, layout::utf8Prev(data, focusO));
-                        handled = true;
-                    }
-                } else if (keycode == platform::kc::Right) {
-                    if (focusO < len) {
-                        moveFocus(focusText, layout::utf8Next(data, focusO));
-                        handled = true;
-                    }
-                } else if (keycode == platform::kc::Home) {
-                    moveFocus(focusText, 0);
-                    handled = true;
-                } else if (keycode == platform::kc::End) {
-                    moveFocus(focusText, len);
-                    handled = true;
-                }
+            } else if (focusN) {
+                handled = impl_->caretKey(keycode, mod);
             }
 
             if (handled) {
+                if (editable) impl_->showCaret();
                 impl_->markAppBaseDirty();
                 if (!keydownDispatched) {
                     auto evt = makeKeyboardEvent("keydown", keycode, scancode, mod, repeat);

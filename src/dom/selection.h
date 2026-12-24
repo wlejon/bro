@@ -22,6 +22,8 @@ public:
     explicit Selection(Document* doc);
     ~Selection();
 
+    Document* document() const { return document_; }
+
     // Endpoint accessors. When the selection is empty, anchor/focus are null.
     Node* anchorNode() const;
     int   anchorOffset() const;

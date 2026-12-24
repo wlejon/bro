@@ -158,9 +158,9 @@ parity('typing, paste, typing', '', (s) => {
 });
 
 // --- Enter stands alone between two typing runs ---------------------------
-// The textarea stores a newline; the contenteditable host stores a <br>.
+// The textarea stores a newline; the contenteditable host stores a <div>.
 // Both are the same line break to a user, so the CE side is read with a
-// reader that renders <br> as a newline — otherwise undoing the break would
+// reader that renders <div> as a newline — otherwise undoing the break would
 // look like "no change" and hide a granularity difference rather than
 // expose one.
 {
@@ -168,7 +168,7 @@ parity('typing, paste, typing', '', (s) => {
         let out = '';
         for (const n of el.childNodes) {
             if (n.nodeType === 3) out += n.data;
-            else if (n.nodeName === 'BR') out += String.fromCharCode(10);
+            else if (n.nodeName === 'DIV') out += String.fromCharCode(10) + n.textContent;
             else out += n.textContent;
         }
         return out;
