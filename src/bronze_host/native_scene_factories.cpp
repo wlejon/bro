@@ -241,29 +241,61 @@ void applyInstancedOpts(scene::InstancedMeshNode* node, Value optsIn) {
     optFlag(opts, "staticBatch", [&](bool v) { node->setStaticBatch(v); });
 }
 
-void readOrBuildMeshData(Value opts, bromesh::MeshData& meshData) {
-    const Rooted posVal(ev::getProperty(opts, "positions"));
-    const Rooted idxVal(ev::getProperty(opts, "indices"));
-    bool hasRaw = false;
-    if (!ev::isUndefined(posVal) && !ev::isUndefined(idxVal) &&
-        readFloatVector(posVal, meshData.positions) && readU32Vector(idxVal, meshData.indices)) {
-        readFloatVector(ev::getProperty(opts, "normals"), meshData.normals);
-        readFloatVector(ev::getProperty(opts, "colors"), meshData.colors);
-        readFloatVector(ev::getProperty(opts, "uvs"), meshData.uvs);
-        readFloatVector(ev::getProperty(opts, "tangents"), meshData.tangents);
-        readFloatVector(ev::getProperty(opts, "vegetation"), meshData.vegetation);
-        hasRaw = true;
+// Raw streams, of a node's options or of the `{ positions, indices, ... }` given as its mesh.
+bool readStreams(Value from, bromesh::MeshData& meshData) {
+    const Rooted obj(from);
+    const Rooted posVal(ev::getProperty(obj, "positions"));
+    const Rooted idxVal(ev::getProperty(obj, "indices"));
+    if (ev::isUndefined(posVal) || ev::isUndefined(idxVal) ||
+        !readFloatVector(posVal, meshData.positions) || !readU32Vector(idxVal, meshData.indices)) return false;
+    readFloatVector(ev::getProperty(obj, "normals"), meshData.normals);
+    readFloatVector(ev::getProperty(obj, "colors"), meshData.colors);
+    readFloatVector(ev::getProperty(obj, "uvs"), meshData.uvs);
+    readFloatVector(ev::getProperty(obj, "tangents"), meshData.tangents);
+    readFloatVector(ev::getProperty(obj, "vegetation"), meshData.vegetation);
+    return true;
+}
+
+// What is wrong with the mesh the options give, before a node is made for it; empty: nothing. Only
+// options that name no geometry at all mean the default box.
+std::string wrongMesh(Value optsIn) {
+    const Rooted opts(optsIn);
+    if (!ev::isObject(opts)) return {};
+    const bool pos = !ev::isUndefined(ev::getProperty(opts, "positions")), idx = !ev::isUndefined(ev::getProperty(opts, "indices"));
+    if (pos != idx) return pos ? "'positions' needs 'indices' with it" : "'indices' needs 'positions' with it";
+    for (const char* key : {"mesh", "data"}) {
+        const Rooted v(ev::getProperty(opts, key));
+        if (ev::isUndefined(v) || ev::isNull(v)) continue;
+        const std::string name = std::string("'") + key + "'";
+        if (ev::isString(v)) {
+            const std::string s = ev::toUtf8(v);
+            for (const char* known : {"box", "sphere", "cylinder", "capsule", "plane", "torus"}) if (s == known) return {};
+            return name + ": no primitive '" + s + "' (box, sphere, cylinder, capsule, plane, torus)";
+        }
+        if (ev::isObject(v)) {
+            if (bromesh::api::meshDataOf(v)) continue;
+            bromesh::MeshData streams;
+            if (readStreams(v, streams)) continue;
+        }
+        return name + " is a Mesh, { positions, indices, ... } or a primitive's name";
     }
+    return {};
+}
+
+void readOrBuildMeshData(Value opts, bromesh::MeshData& meshData) {
+    bool hasRaw = readStreams(opts, meshData);
     const Rooted meshProp(ev::getProperty(opts, "mesh"));
     if (!hasRaw && meshData.positions.empty()) {
-        Value dataProp = ev::getProperty(opts, "data");
-        for (Value cand : {meshProp.get(), dataProp}) {
-            if (!ev::isObject(cand)) continue;
-            if (const auto* md = bromesh::api::meshDataOf(cand)) {
+        const Rooted dataProp(ev::getProperty(opts, "data"));
+        for (const Rooted* cand : {&meshProp, &dataProp}) {
+            if (!ev::isObject(*cand)) continue;
+            if (const auto* md = bromesh::api::meshDataOf(*cand)) {
                 meshData = *md;
                 hasRaw = true;
-                break;
+            } else {
+                hasRaw = readStreams(*cand, meshData);
             }
+            if (hasRaw) break;
         }
     }
     if (!hasRaw && meshData.positions.empty()) {
@@ -341,6 +373,7 @@ Value createMesh(Value self, std::span<const Value> args) {
     }
     if (misspeltEmissive(opts)) return ev::throwTypeError(std::string("createMesh") + kMisspeltEmissive);
     requireSceneOptions(opts, "createMesh");
+    if (const std::string wrong = wrongMesh(opts); !wrong.empty()) return ev::throwTypeError("createMesh: " + wrong);
     auto* node = g->createMesh();
     if (!node) return ev::undefined();
     g->root()->addChild(node);
@@ -398,6 +431,7 @@ Value makeSkinnedMesh(Value self, std::span<const Value> args) {
     if (!g || !g->root()) return ev::undefined();
     const Rooted opts(args.empty() ? ev::undefined() : args[0]);
     if (!ev::isObject(opts)) return ev::throwTypeError("createSkinnedMesh: options object with 'skin' is required");
+    if (const std::string wrong = wrongMesh(opts); !wrong.empty()) return ev::throwTypeError("createSkinnedMesh: " + wrong);
     if (misspeltEmissive(opts)) return ev::throwTypeError(std::string("createSkinnedMesh") + kMisspeltEmissive);
     // Skinned geometry (createGeometry(mesh, { skin })), shared with other nodes, and levels of it.
     auto geometryOf = [&](Value v) -> std::shared_ptr<const scene::SharedGeometry> {

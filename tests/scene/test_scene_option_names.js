@@ -66,6 +66,20 @@ if (!scene) {
     assert(near(size({ mesh: 'box', width: 6, height: 0.5, depth: 4 }), [6, 0.5, 4]), 'a box by its whole sizes');
     assert(near(size({ mesh: 'box', halfW: 3, halfH: 0.25, halfD: 2 }), [6, 0.5, 4]), 'and by half of them');
 
+    // Streams given as the mesh are drawn; what is no mesh is said, not drawn as a box.
+    const corner = { positions: new Float32Array([0, 0, 0, 3, 0, 0, 0, 4, 0]), indices: new Uint32Array([0, 1, 2]) };
+    const tri = scene.createMesh({ mesh: corner, doubleSided: true, position: [80, 80, 80] });
+    assert(scene.raycast([80.5, 80.5, 90], [0, 0, -1], 40) && !scene.raycast([82.9, 83.9, 90], [0, 0, -1], 40), 'a triangle given as { positions, indices }');
+    tri.destroy();
+    const count = scene.root.children.length;
+    for (const [opts, says] of [[{ mesh: { positions: corner.positions } }, 'positions, indices'], [{ mesh: 'cube' }, "no primitive 'cube'"],
+                                [{ mesh: 3 }, 'is a Mesh'], [{ data: {} }, "'data'"], [{ positions: corner.positions }, "needs 'indices'"]]) {
+        let e = null;
+        try { scene.createMesh(opts); } catch (err) { e = err; }
+        assert(e instanceof TypeError && e.message.includes(says), `createMesh(${JSON.stringify(opts).slice(0, 40)}) says: ${e && e.message}`);
+    }
+    assert(scene.root.children.length === count, 'and leaves nothing in the scene');
+
     const im = scene.createInstancedMesh({ mesh: Mesh.box(1, 1, 1), capacity: 500, instances: new Float32Array(0) });
     assert(im.instanceCount === 0, `capacity draws nothing: ${im.instanceCount}`);
     im.setInstanceCount(500);

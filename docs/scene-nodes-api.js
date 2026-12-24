@@ -38,10 +38,12 @@
  *
  * Each count is capped at 4096 (the bound bromesh's Mesh.sphere etc. enforce);
  * one below the primitive's minimum (3 segments, 2 sphere rings) gives an
- * empty mesh. Any other name is a box.
+ * empty mesh. No mesh at all is a unit box; a `mesh` that is none of what it can be, a name
+ * not above among them, throws.
  *
  * @typedef {Object} MeshNodeOptions
- * @property {Mesh|string} [mesh] - A Mesh object, or a primitive name (above).
+ * @property {Mesh|MeshGeometry|string} [mesh] - A Mesh object, raw streams as `{ positions, indices, ... }`,
+ *   or a primitive name (above).
  * @property {Mesh} [data] - Alias of `mesh` for a Mesh object.
  * @property {SceneGeometry} [geometry] - Shared geometry (`scene.createGeometry`): drawn with no copy of
  *   its own and uploaded once for every node drawing it; wins over `mesh` / `data`.
