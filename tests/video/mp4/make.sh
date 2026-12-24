@@ -16,6 +16,8 @@ ff "${SRC[@]}" "${X264[@]}" "${AAC[@]}" -movflags frag_keyframe fragments_after.
 ff -display_rotation 90 -i whole.mp4 -c copy turned.mov
 ff -ss 1 -i whole.mp4 -c copy cut.mp4
 ff -itsoffset 0.5 -i whole.mp4 -i whole.mp4 -map 0:v -map 1:a -c copy waits.mp4
+ff "${SRC[@]}" -vf setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv -c:v libx265 -crf 40 -pix_fmt yuv420p10le -x265-params "log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc" \
+    -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -tag:v hvc1 -an -movflags write_colr wide.mp4
 for f in *.mp4 *.mov; do
     : > "$f.packets"
     n=0

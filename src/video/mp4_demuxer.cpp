@@ -361,6 +361,18 @@ void Mp4Demuxer::sampleEntry(Boxes stsd, Track& t) {
         default: t.info.codec = Codec::Other; break;
     }
     if (config) t.info.codecPrivate = entry.find(config).rest();
+    Boxes in = entry, colr;
+    while (in.next(type, colr)) {
+        if (type != fourcc("colr")) continue;   // there may be two: an ICC profile beside this
+        const uint32_t kind = colr.u32();
+        if (kind != fourcc("nclx") && kind != fourcc("nclc")) continue;
+        PictureColour& c = t.info.colour;
+        c.primaries = static_cast<uint8_t>(colr.u16());
+        c.transfer = static_cast<uint8_t>(colr.u16());
+        c.matrix = static_cast<uint8_t>(colr.u16());
+        c.fullRange = kind == fourcc("nclx") && (colr.u8() & 0x80);
+        if (!colr.ok()) c = {};
+    }
 }
 
 namespace {

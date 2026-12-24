@@ -160,10 +160,14 @@ int main(int argc, char** argv) {
             Mp4Demuxer in;
             if (in.open(e.path().string()) && in.tracks()[0].rotationDegrees != 270) fail("turned.mov is not turned as it says");
         }
+        if (e.path().filename() == "wide.mp4") {
+            Mp4Demuxer in;
+            if (in.open(e.path().string()) && in.tracks()[0].colour != PictureColour{9, 16, 9, false}) fail("wide.mp4 is not in the colours it says");
+        }
     }
     std::error_code ec;
     fs::remove(scratch, ec);
-    if (files < 7) fail("the files are not there");
+    if (files < 8) fail("the files are not there");
     std::printf("bro_mp4_test: %d files, %s\n", files, failures ? "FAILED" : "as ffprobe reads them");
     return failures ? 1 : 0;
 }
