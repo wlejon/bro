@@ -381,6 +381,7 @@
  * @property {'normal'|'additive'} [blend]
  * @property {'world'|'local'} [space]
  * @property {{direction?:Array<number>, spread?:number, speed?:number, speedSpread?:number}} [velocity]
+ *   - `spread`: the whole angle (degrees) of the cone about `direction` it goes out in: 360 every way
  * @property {Array<number>} [gravity]
  * @property {number} [drag] - per-second velocity multiplier (1 = none)
  * @property {{start?:number, spinSpeed?:number, spinSpread?:number}} [rotation]
