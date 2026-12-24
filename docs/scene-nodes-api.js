@@ -102,12 +102,12 @@
 
 /**
  * @typedef {Object} MeshGeometry
- * @property {Float32Array} [positions]
+ * @property {Float32Array} [positions] - x y z a vertex; `indices` with it.
  * @property {Uint32Array} [indices]
- * @property {Float32Array} [normals]
- * @property {Float32Array} [uvs]
- * @property {Float32Array} [colors]
- * @property {Float32Array} [tangents]
+ * @property {Float32Array} [normals] - x y z a vertex.
+ * @property {Float32Array} [uvs] - u v a vertex.
+ * @property {Float32Array} [colors] - r g b a a vertex. A stream of another length throws.
+ * @property {Float32Array} [tangents] - x y z and a sign a vertex.
  */
 
 /**

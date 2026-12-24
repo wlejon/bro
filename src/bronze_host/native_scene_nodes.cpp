@@ -360,6 +360,7 @@ Value nodeUpdateMesh(Value self, std::span<const Value> args) {
         readFloatVector(ev::getProperty(meshVal.get(), "uvs"), meshData.uvs);
         readFloatVector(ev::getProperty(meshVal.get(), "colors"), meshData.colors);
         readFloatVector(ev::getProperty(meshVal.get(), "tangents"), meshData.tangents);
+        if (const std::string wrong = wrongStreams(meshData); !wrong.empty()) return ev::throwTypeError("updateMesh: " + wrong);
     }
     if ((recomputeNormals || meshData.normals.empty()) && !meshData.positions.empty()) {
         bromesh::computeNormals(meshData);

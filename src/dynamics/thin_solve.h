@@ -210,6 +210,7 @@ struct ThinSolve {
     std::vector<Groups> groups;       // by thing
     std::vector<std::uint8_t> colour; // by point
     void solve();
+    void tell();   // World::contacts
     bool sheetPoint(Thin& k, std::size_t thing, std::size_t i);  // whether it moved
     void nearSelf();
     void pairs();

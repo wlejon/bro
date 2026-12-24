@@ -4038,6 +4038,7 @@ declare class World {
   awakeInstanceOverlaps(...args: any[]): any;
   broken(...args: any[]): any;
   collideCapsule(...args: any[]): any;
+  contacts(...args: any[]): any;
   counts(...args: any[]): any;
   destroy(...args: any[]): any;
   harvestDebris(...args: any[]): any;
@@ -4081,6 +4082,7 @@ declare class World {
   setPose(...args: any[]): any;
   setVelocity(...args: any[]): any;
   setWorkers(...args: any[]): any;
+  showContacts(...args: any[]): any;
   snapshotStats(...args: any[]): any;
   step(...args: any[]): any;
   stepAsync(...args: any[]): any;

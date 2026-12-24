@@ -322,6 +322,7 @@ bool readThin(const std::uint8_t* data, std::size_t size, std::size_t& pos, Thin
     if (apply) {
         t.carried = std::move(nc);
         t.kept = std::move(np);
+        t.touching.clear();
     }
     pos = c.pos;
     return true;

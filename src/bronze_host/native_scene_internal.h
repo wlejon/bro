@@ -478,6 +478,20 @@ inline HostSceneNodeCell* unwrapSceneNodeCell(Value self) {
     return (c && c->tag == kHostSceneNodeTag) ? c : nullptr;
 }
 
+// Which stream does not have its numbers for every vertex (drawn, it would be left out unsaid); empty: none.
+inline std::string wrongStreams(const bromesh::MeshData& m) {
+    const std::size_t n = m.positions.size() / 3;
+    const struct { const char* name; std::size_t has, each; const char* what; } all[] = {
+        {"positions", m.positions.size(), 3, "x y z"}, {"normals", m.normals.size(), 3, "x y z"}, {"uvs", m.uvs.size(), 2, "u v"},
+        {"colors", m.colors.size(), 4, "r g b a"}, {"tangents", m.tangents.size(), 4, "x y z and a sign"}};
+    for (const auto& s : all) {
+        if (s.has == 0 || s.has == n * s.each) continue;
+        return std::string("'") + s.name + "' is " + s.what + " for every vertex: " + std::to_string(n * s.each) + " numbers for " +
+               std::to_string(n) + " vertices, not " + std::to_string(s.has);
+    }
+    return {};
+}
+
 inline scene::SceneNode* unwrapSceneNode(Value self) {
     auto* c = unwrapSceneNodeCell(self);
     return c ? c->node() : nullptr;

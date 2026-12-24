@@ -771,6 +771,7 @@ std::uint32_t World::addThin(ThinDesc d) {
     if (slot == all.size()) all.emplace_back();
     all[slot] = std::make_unique<Thin>(std::move(d));
     impl_->thin.kept.clear();
+    impl_->thin.touching.clear();
     return slot;
 }
 
@@ -779,6 +780,7 @@ void World::removeThin(std::uint32_t thin) {
     if (thin >= impl_->thin.things.size()) return;
     impl_->thin.things[thin].reset();
     impl_->thin.kept.clear();
+    impl_->thin.touching.clear();
 }
 
 Thin* World::thin(std::uint32_t thin) const {

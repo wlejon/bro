@@ -256,6 +256,8 @@ void HostDynamicsWorld::destroy() noexcept {
     }
     forgetKernelFields(worldId);
     forgetVoxelColliders(worldId);
+    shown.reset();
+    shownIn.reset();
     worldId = -1;
 }
 
@@ -593,6 +595,8 @@ void installDynamicsApi(ev::Value broRoot) {
         .method<&W::broken>("broken")
         .method<&W::touched>("touched")
         .method<&W::hits>("hits")
+        .method<&W::contacts>("contacts")
+        .method<&W::showContacts>("showContacts")
         .method<&W::raycast>("raycast")
         .method<&W::raycastBatch>("raycastBatch")
         .method<&W::moveCapsule>("moveCapsule")

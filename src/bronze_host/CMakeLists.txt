@@ -225,6 +225,7 @@ set(BRO_BRONZE_HOST_SOURCES
     native_dynamics_bridges.cpp
     native_dynamics_colliders.cpp
     native_dynamics_thin.cpp
+    native_dynamics_contacts.cpp
     native_dynamics_voxels.cpp
     native_dynamics_splats.cpp
     native_dynamics_table.cpp

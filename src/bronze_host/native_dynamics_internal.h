@@ -286,6 +286,10 @@ struct HostDynamicsWorld {
     std::unique_ptr<HostDynamicsThin> addThin(bronze::embed::Value o);
     bronze::embed::Value thinRateGet() noexcept { return bronze::embed::undefined(); }
     void thinRateSet(double hertz) noexcept;
+    // (native_dynamics_contacts.cpp)
+    bronze::embed::Value contacts(std::optional<bronze::embed::Value> of);
+    bronze::embed::Value showContacts(bronze::embed::Value scene, std::optional<bronze::embed::Value> options);
+    std::shared_ptr<bronze::embed::Persistent> shown, shownIn;   // the node, and the scene it is in
 };
 
 // HostClass stores per-realm slots internally in a thread_local table while

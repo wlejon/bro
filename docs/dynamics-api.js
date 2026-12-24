@@ -429,6 +429,41 @@ class World {
     hits() {}
 
     /**
+     * What presses on what, as the last step left it: where to look first when something slides,
+     * sinks or flies off for no reason one can see. Of a body (its number), of a rope or cloth (its
+     * Thin), which is then `a` in each; or left out, of all, each contact once.
+     *
+     * - `a`, `b`: `{body}`, or `{thin, points}` with the point, edge or triangle of it that
+     *   touches. `{body: -1}` is a structure's standing part.
+     * - `at`: where. `normal`: from `b` to `a`, the way `a` is pushed.
+     * - `press`: N along it. `friction`: N across it, on `a`.
+     * - `grip`: the friction as a share of the most there can be: at 1 it slips.
+     * - `slide`: m/s, of `a` over `b`. `gap`: m between them, below 0 when one is in the other.
+     *
+     * What touches without pressing is left out. A rope's or cloth's are none until the step after a
+     * snapshot is restored.
+     * @param {number|Thin} [of]
+     * @returns {Array<{a: {body?: number, thin?: number, points?: number[]}, b: {body?: number, thin?: number, points?: number[]},
+     *          at: number[], normal: number[], press: number, friction: number[], grip: number, slide: number, gap: number}>}
+     *
+     * @example
+     * // Why does the cloth creep off the table?
+     * for (const c of w.contacts(cloth)) if (c.grip > 0.98) console.log(c.a.points, c.at, c.press, c.slide);
+     */
+    contacts(of) {}
+
+    /**
+     * Draws contacts() in a scene, over all else in it: a spike each along its normal, green where it
+     * grips, yellow as that nears its most, red where it slips, and a blue one for the friction. Call it
+     * again after each step to keep it up; it is one node, returned, to hide or destroy.
+     * @param {Object} scene - `canvas.getContext('scene')`, the world's metres its units.
+     * @param {{of?: number|Thin, size?: number}} [options] - `of` as contacts() takes it; `size` the
+     *   longest spike (m, 0.1), for what presses hardest; none is under a fifth of it.
+     * @returns {SceneNode}
+     */
+    showContacts(scene, options) {}
+
+    /**
      * The nearest body along a ray, or null. `direction` need not be unit;
      * `mask` is the layers to hit (default all). A structure's standing cells
      * are hit too, though they have no bodies: `structure` is the structure

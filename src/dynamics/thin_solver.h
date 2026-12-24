@@ -32,6 +32,7 @@ public:
     std::vector<std::unique_ptr<Thin>> things;  // by id
     std::vector<Carry> carried;
     std::vector<Kept> kept;
+    std::vector<ContactPoint> touching;         // as the last step left them (World::contacts)
     float rate = 960.0f;                        // substeps a second
     double ms = 0;                              // the last step's time
 

@@ -292,6 +292,24 @@ struct Press {
     float friction[3] = {0, 0, 0};
 };
 
+// Where one thing presses on another as the last step left them: a body, or a rope or cloth.
+struct ContactPoint {
+    struct Side {
+        std::uint32_t body = kWorld;   // kWorld with no thin: what stands of a structure
+        std::uint32_t thin = kWorld;
+        std::int32_t points[3] = {0, 0, 0};   // of the thin thing: the point, edge or triangle there
+        int count = 0;
+    };
+    Side a, b;
+    double at[3] = {0, 0, 0};
+    float normal[3] = {0, 0, 0};    // from b to a
+    float press = 0;                // N along it
+    float friction[3] = {0, 0, 0};  // N, on a
+    float grip = 0;                 // that as a share of the most there can be: 1 slips
+    float slide = 0;                // m/s, of one over the other
+    float gap = 0;                  // m between their surfaces, less than 0 within each other
+};
+
 class Structure;
 class Thin;
 struct ThinDesc;
@@ -440,6 +458,11 @@ public:
     const std::vector<std::uint32_t>& broken() const;
     const std::vector<Touch>& touched() const;
     const std::vector<Hit>& hits() const;
+    // What presses on what: all of it, each once (a thin thing before a body); or of one body or
+    // thin thing, which is `a` in each. The thin things' are the last step's own: none after a restore.
+    void contacts(std::vector<ContactPoint>& out) const;
+    void contactsOf(std::uint32_t body, std::vector<ContactPoint>& out) const;
+    void contactsOfThin(std::uint32_t thin, std::vector<ContactPoint>& out) const;
     // Active contact pairs for awake bodies (normal force, tangential slide and rolling speed).
     void activeContacts(std::vector<ContactState>& out) const;
     // Per-body acoustic material tag and geometric shape info.
@@ -649,6 +672,8 @@ public:
                                    std::size_t sizeB, std::size_t limit, SnapshotDiff& out);
 
 private:
+    // The bodies' contacts of one, which is `a`; `once` leaves those the other body tells of.
+    void contactsOfBody(std::uint32_t body, bool once, std::vector<ContactPoint>& out) const;
     friend struct ThinSolve;  // thin_solver.cpp
     void stepNow(float dt, int substeps);
 

@@ -263,6 +263,10 @@ std::string wrongMesh(Value optsIn) {
     if (!ev::isObject(opts)) return {};
     const bool pos = !ev::isUndefined(ev::getProperty(opts, "positions")), idx = !ev::isUndefined(ev::getProperty(opts, "indices"));
     if (pos != idx) return pos ? "'positions' needs 'indices' with it" : "'indices' needs 'positions' with it";
+    if (pos) {
+        bromesh::MeshData streams;
+        if (readStreams(opts, streams)) return wrongStreams(streams);
+    }
     for (const char* key : {"mesh", "data"}) {
         const Rooted v(ev::getProperty(opts, key));
         if (ev::isUndefined(v) || ev::isNull(v)) continue;
@@ -275,7 +279,11 @@ std::string wrongMesh(Value optsIn) {
         if (ev::isObject(v)) {
             if (bromesh::api::meshDataOf(v)) continue;
             bromesh::MeshData streams;
-            if (readStreams(v, streams)) continue;
+            if (readStreams(v, streams)) {
+                const std::string wrong = wrongStreams(streams);
+                if (wrong.empty()) continue;
+                return name + ": " + wrong;
+            }
         }
         return name + " is a Mesh, { positions, indices, ... } or a primitive's name";
     }

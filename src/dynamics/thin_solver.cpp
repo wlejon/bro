@@ -839,6 +839,47 @@ void ThinSolve::finish() {
     }
     for (Moved& m : w.moved)
         if (std::binary_search(shifted.begin(), shifted.end(), m.body)) m.pose = poseOf(b3Body_GetTransform(w.bodies[m.body].id));
+    tell();
+}
+
+void ThinSolve::tell() {
+    t.touching.clear();
+    for (const Contact& c : contacts) {
+        const double fn = dot(c.force, c.n);
+        if (!(fn > 0)) continue;
+        ContactPoint o;
+        D3 on[2], v;   // the place on each side's points, and how fast the first goes over the second
+        for (int i = 0; i < c.points; i++) {
+            const Point& p = pt[static_cast<std::size_t>(c.p[i])];
+            const bool second = c.k[i] < 0 || (c.kind != Contact::Surface && i >= (c.kind == Contact::Face ? 1 : 2));
+            on[second] += p.x * std::abs(c.k[i]);
+            v += p.v * c.k[i];
+            ContactPoint::Side& side = second ? o.b : o.a;
+            const std::size_t thing = thingOf(c.p[i]);
+            side.thin = static_cast<std::uint32_t>(thing);
+            side.points[side.count++] = c.p[i] - base[thing];
+        }
+        D3 at = (on[0] + on[1]) * 0.5;
+        if (c.body >= 0) {
+            const Body& b = bodies[static_cast<std::size_t>(c.body)];
+            o.b.body = b.slot;
+            on[1] = at = surfaceOf(c);
+            const float here[3] = {static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z)};
+            float vb[3];
+            world.velocityAt(b.slot, here, vb);
+            v = v - D3{vb[0], vb[1], vb[2]};
+        }
+        const D3 ft = c.force - c.n * fn, over = v - c.n * dot(v, c.n);
+        const double most = c.friction * fn;
+        o.at[0] = at.x; o.at[1] = at.y; o.at[2] = at.z;
+        put(o.normal, toB3(c.n));
+        put(o.friction, toB3(ft));
+        o.press = static_cast<float>(fn);
+        o.grip = most > 0 ? static_cast<float>(std::min(1.0, length(ft) / most)) : 0;
+        o.slide = static_cast<float>(length(over));
+        o.gap = static_cast<float>(dot(on[0] - on[1], c.n) - c.apart);
+        t.touching.push_back(o);
+    }
 }
 
 void World::Impl::carryThin() {
@@ -855,6 +896,7 @@ void World::Impl::stepThin(const World& self, float dt) {
     if (!thin.any()) {
         thin.carried.clear();
         thin.kept.clear();
+        thin.touching.clear();
         return;
     }
     const auto t0 = std::chrono::steady_clock::now();
