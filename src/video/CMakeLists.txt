@@ -60,7 +60,7 @@ get_target_property(_webm_inc unofficial::libwebm::libwebm INTERFACE_INCLUDE_DIR
 if(_webm_inc)
     foreach(_d IN LISTS _webm_inc)
         if(EXISTS "${_d}/webm")
-            target_include_directories(bro_video PRIVATE "${_d}/webm")
+            target_include_directories(bro_video PUBLIC "${_d}/webm")
         endif()
     endforeach()
 endif()

@@ -4,7 +4,9 @@
 #include <memory>
 #include <string>
 
-namespace mkvparser { class MkvReader; class Segment; class Cluster; class BlockEntry; }
+#include <mkvparser/mkvreader.h>
+
+namespace mkvparser { class Segment; class Cluster; class BlockEntry; }
 
 namespace bro::video {
 
@@ -30,7 +32,9 @@ public:
 private:
     bool advanceToNextBlock();
 
-    std::unique_ptr<mkvparser::MkvReader> reader_;
+    // A member, not made with new: its destructor is libwebm's, which would
+    // delete it in that library, and the block was this one's.
+    mkvparser::MkvReader reader_;
     std::unique_ptr<mkvparser::Segment> segment_;  // owns cluster data
     std::vector<TrackInfo> tracks_;
 

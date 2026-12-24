@@ -6,7 +6,7 @@ const fs = require('fs');
 const headless = [process.env.BRO_HEADLESS, process.execPath].filter(Boolean).find((p) => fs.existsSync(p));
 function find(...words) {
     const r = cp.spawnSync(headless, ['--find', ...words], { encoding: 'utf-8', timeout: 60000 });
-    return { code: r.status, err: r.stderr, lines: r.stdout.trim().split('\n') };
+    return { code: r.status, err: r.stderr, lines: r.stdout.trim().split(/\r?\n/) };
 }
 
 const ear = find('where', 'does', 'a', 'stereo', 'sound', 'come', 'from');

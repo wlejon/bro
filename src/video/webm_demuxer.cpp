@@ -58,22 +58,20 @@ WebMDemuxer::WebMDemuxer() = default;
 WebMDemuxer::~WebMDemuxer() = default;
 
 bool WebMDemuxer::open(const std::string& path) {
-    reader_ = std::make_unique<mkvparser::MkvReader>();
-    if (reader_->Open(path.c_str()) != 0) {
+    if (reader_.Open(path.c_str()) != 0) {
         lastError_ = "failed to open file: " + path;
-        reader_.reset();
         return false;
     }
 
     long long pos = 0;
     mkvparser::EBMLHeader ebml;
-    if (ebml.Parse(reader_.get(), pos) != 0) {
+    if (ebml.Parse(&reader_, pos) != 0) {
         lastError_ = "not a valid EBML file";
         return false;
     }
 
     mkvparser::Segment* rawSegment = nullptr;
-    if (mkvparser::Segment::CreateInstance(reader_.get(), pos, rawSegment) != 0 || !rawSegment) {
+    if (mkvparser::Segment::CreateInstance(&reader_, pos, rawSegment) != 0 || !rawSegment) {
         lastError_ = "failed to create segment";
         return false;
     }
@@ -180,7 +178,7 @@ bool WebMDemuxer::readPacket(MediaPacket& out) {
     }
 
     auto buf = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(frame.len));
-    if (frame.Read(reader_.get(), buf->data()) != 0) {
+    if (frame.Read(&reader_, buf->data()) != 0) {
         lastError_ = "frame read failed";
         return false;
     }
