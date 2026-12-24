@@ -374,6 +374,14 @@ ev::Value setTrayFn(ev::Value /*self*/, std::span<const ev::Value> args) {
     if (ev::toBool(iconV)) config.icon = readableAssetPath(ev::toUtf8(iconV));
     ev::Value tipV = ev::getProperty(optsP.get(), "tooltip");
     if (ev::toBool(tipV)) config.tooltip = ev::toUtf8(tipV);
+    const engine::AppRuntimeInfo& app = engine::currentApp();
+    config.appId = app.id;
+    config.appName = app.manifest.name.empty() ? app.id : app.manifest.name;
+    if (!app.manifest.icon.empty()) {
+        const std::filesystem::path own = std::filesystem::path(app.dir) / app.manifest.icon;
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(own, ec)) config.appIcon = own.string();
+    }
 
     std::map<std::string, std::unique_ptr<ev::Persistent>> callbacks;
     ev::Value menuV = ev::getProperty(optsP.get(), "menu");

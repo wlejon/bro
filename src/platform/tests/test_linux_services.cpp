@@ -1,8 +1,9 @@
 // bro_linux_services_test: the services of a Linux desktop (platform/linux):
 // batteries from a made-up sysfs, languages from an environment, file dialogs
-// against a portal of the test's own on a private session bus, and message
-// boxes through a stand-in zenity. Nothing reaches the user's session: the
+// against a portal of the test's own on a private session bus, the tray icon
+// against a tray of its own there, and message boxes through a stand-in zenity. Nothing reaches the user's session: the
 // test runs itself again under dbus-run-session.
+#include "platform/desktop_tray.h"
 #include "platform/dialogs.h"
 #include "platform/linux/linux_services.h"
 #include "platform/linux/uri_list.h"
@@ -22,6 +23,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -147,6 +149,33 @@ void testMessageBoxes() {
 
 // A portal: answers FileChooser calls as `mode` says and notes what it was
 // asked. It runs on a thread with a connection of its own.
+// The message's body as text: enough to say what is in it.
+void append(sd_bus_message* m, std::string& out) {
+    char type = 0;
+    const char* contents = nullptr;
+    while (sd_bus_message_peek_type(m, &type, &contents) > 0) {
+        if (type == 'a' && std::string(contents) == "y") {
+            const void* p = nullptr;
+            size_t n = 0;
+            sd_bus_message_read_array(m, 'y', &p, &n);
+            out += "'" + std::string(static_cast<const char*>(p), n ? n - 1 : 0) + "' ";
+        } else if (type == 'a' || type == 'v' || type == 'r' || type == 'e') {
+            const std::string inner = contents;
+            sd_bus_message_enter_container(m, type, inner.c_str());
+            append(m, out);
+            sd_bus_message_exit_container(m);
+        } else if (type == 's' || type == 'o') {
+            const char* s = nullptr;
+            sd_bus_message_read_basic(m, type, &s);
+            out += std::string(s) + " ";
+        } else {
+            union { uint32_t u; int b; uint64_t x; } v{};
+            sd_bus_message_read_basic(m, type, &v);
+            out += std::to_string(v.u) + " ";
+        }
+    }
+}
+
 class FakePortal {
 public:
     enum class Mode { Answer, Cancel, Silent, Refuse };
@@ -177,33 +206,6 @@ public:
     }
 
 private:
-    // The message's body as text: enough to say what was asked for.
-    static void append(sd_bus_message* m, std::string& out) {
-        char type = 0;
-        const char* contents = nullptr;
-        while (sd_bus_message_peek_type(m, &type, &contents) > 0) {
-            if (type == 'a' && std::string(contents) == "y") {
-                const void* p = nullptr;
-                size_t n = 0;
-                sd_bus_message_read_array(m, 'y', &p, &n);
-                out += "'" + std::string(static_cast<const char*>(p), n ? n - 1 : 0) + "' ";
-            } else if (type == 'a' || type == 'v' || type == 'r' || type == 'e') {
-                const std::string inner = contents;
-                sd_bus_message_enter_container(m, type, inner.c_str());
-                append(m, out);
-                sd_bus_message_exit_container(m);
-            } else if (type == 's' || type == 'o') {
-                const char* s = nullptr;
-                sd_bus_message_read_basic(m, type, &s);
-                out += std::string(s) + " ";
-            } else {
-                union { uint32_t u; int b; uint64_t x; } v{};
-                sd_bus_message_read_basic(m, type, &v);
-                out += std::to_string(v.u) + " ";
-            }
-        }
-    }
-
     static int onMessage(sd_bus_message* m, void* data, sd_bus_error*) {
         auto* self = static_cast<FakePortal*>(data);
         sd_bus* bus = sd_bus_message_get_bus(m);
@@ -294,6 +296,130 @@ void testFileDialogs() {
     check(done, "an async dialog's answer");
 }
 
+// Who draws the tray: takes what registers and keeps its name.
+class FakeTray {
+public:
+    FakeTray() {
+        std::atomic<bool> ready{false};
+        thread_ = std::thread([this, &ready] {
+            sd_bus* bus = nullptr;
+            sd_bus_open_user(&bus);
+            sd_bus_add_filter(bus, nullptr, [](sd_bus_message* m, void* data, sd_bus_error*) {
+                if (!sd_bus_message_is_method_call(m, "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierItem")) return 0;
+                auto* self = static_cast<FakeTray*>(data);
+                const char* name = "";
+                sd_bus_message_read(m, "s", &name);
+                std::lock_guard<std::mutex> lock(self->mutex_);
+                self->name_ = name;
+                return sd_bus_reply_method_return(m, "");
+            }, this);
+            sd_bus_request_name(bus, "org.kde.StatusNotifierWatcher", 0);
+            ready = true;
+            while (!stop_) {
+                while (sd_bus_process(bus, nullptr) > 0) {}
+                sd_bus_wait(bus, 5000);
+            }
+            sd_bus_flush_close_unref(bus);
+        });
+        while (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ~FakeTray() {
+        stop_ = true;
+        thread_.join();
+    }
+    // What has registered; waits for it.
+    std::string item() {
+        for (int i = 0; i < 5000; i++) {
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (!name_.empty()) return name_;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return "";
+    }
+
+private:
+    std::thread thread_;
+    std::atomic<bool> stop_{false};
+    std::mutex mutex_;
+    std::string name_;
+};
+
+void testTray() {
+    namespace desktop = bro::platform::desktop;
+    std::vector<std::string> chosen;
+    const auto choose = [&](const std::string& id) { chosen.push_back(id.empty() ? "(icon)" : id); };
+    desktop::TrayConfig config;
+    config.appId = "org.example.recorder";
+    config.appName = "Recorder";
+    config.tooltip = "Idle";
+    desktop::TrayMenuItem record{"record", "Re_cord"}, line, more{"more", "More"}, deep{"deep", "Deep"}, off{"off", "Off"};
+    record.checked = true;
+    line.separator = true;
+    off.enabled = false;
+    more.items = {deep};
+    config.menu = {record, line, more, off};
+    check(!desktop::isTrayAvailable() && !desktop::setTray(config, choose) && !desktop::hasTray(), "no tray: said so");
+
+    std::string name;
+    sd_bus* bus = nullptr;
+    sd_bus_open_user(&bus);
+    // What a call answers, as text; "!" and the error's name when it is one.
+    const auto ask = [&](const char* path, const char* of, const char* what, const char* types, auto... args) {
+        sd_bus_message* reply = nullptr;
+        sd_bus_error e = SD_BUS_ERROR_NULL;
+        std::string out;
+        if (sd_bus_call_method(bus, name.c_str(), path, of, what, &e, &reply, types, args...) < 0) out = std::string("!") + (e.name ? e.name : "");
+        else append(reply, out);
+        sd_bus_message_unref(reply);
+        sd_bus_error_free(&e);
+        return out;
+    };
+    const auto of = [&](const char* property) { return ask("/StatusNotifierItem", "org.freedesktop.DBus.Properties", "Get", "ss", "org.kde.StatusNotifierItem", property); };
+    const auto layout = [&](int from, int depth) { return ask("/MenuBar", "com.canonical.dbusmenu", "GetLayout", "iias", from, depth, 0); };
+    const auto click = [&](int id) { return ask("/MenuBar", "com.canonical.dbusmenu", "Event", "isvu", id, "clicked", "i", 0, 0u); };
+    {
+        FakeTray tray;
+        check(desktop::isTrayAvailable() && desktop::setTray(config, choose), "the tray takes the icon");
+        name = tray.item();
+        same("the icon", of("Id") + of("Title") + of("ToolTip") + of("Menu") + of("IconName"),
+             "org.example.recorder Recorder  Idle  /MenuBar application-x-executable ");
+        // (Its second number: the first went with the icon no one took.)
+        same("the menu", layout(0, -1),
+             "2 0 children-display submenu 1 label Re__cord toggle-type checkmark toggle-state 1 2 type separator "
+             "3 label More children-display submenu 5 label Deep 4 label Off enabled 0 ");
+        same("one level", layout(0, 1),
+             "2 0 children-display submenu 1 label Re__cord toggle-type checkmark toggle-state 1 2 type separator "
+             "3 label More children-display submenu 4 label Off enabled 0 ");
+        same("two lines", ask("/MenuBar", "com.canonical.dbusmenu", "GetGroupProperties", "aias", 2, 5, 4, 0), "5 label Deep 4 label Off enabled 0 ");
+        same("no such line", layout(9, -1), "!org.freedesktop.DBus.Error.InvalidArgs");
+        for (int id : {1, 2, 3, 4, 5}) click(id);   // (a line, a grey one and one that opens a menu are not chosen)
+        ask("/StatusNotifierItem", "org.kde.StatusNotifierItem", "Activate", "ii", 10, 10);
+        ask("/MenuBar", "com.canonical.dbusmenu", "EventGroup", "a(isvu)", 2, 1, "hovered", "i", 0, 0u, 1, "clicked", "i", 0, 0u);
+        desktop::pumpTrayEvents();
+        same("chosen", joined(chosen), "record,deep,(icon),record");
+
+        // A 2 x 1 picture: opaque red, half blue.
+        const unsigned char tga[] = {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 32, 0x28, 0, 0, 255, 255, 255, 0, 0, 128};
+        std::ofstream(g_tmp / "icon.tga", std::ios::binary).write(reinterpret_cast<const char*>(tga), sizeof tga);
+        config.icon = (g_tmp / "icon.tga").string();
+        config.menu = {off};
+        check(desktop::setTray(config, choose), "changed");
+        std::string now;
+        for (int i = 0; i < 5000 && (now = layout(0, -1)).rfind("3 ", 0) != 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        same("the menu, changed", now, "3 0 children-display submenu 1 label Off enabled 0 ");
+        same("the picture", of("IconPixmap"), std::string("2 1 '") + "\xFF\xFF" + std::string(2, '\0') + "\x80" + std::string(2, '\0') + "' ");
+    }
+    {
+        FakeTray again;
+        same("another tray is told", again.item(), name);
+        check(desktop::removeTray() && !desktop::hasTray(), "removed");
+        same("gone", of("Id"), "!org.freedesktop.DBus.Error.ServiceUnknown");
+    }
+    sd_bus_flush_close_unref(bus);
+}
+
 #endif
 
 }  // namespace
@@ -327,7 +453,10 @@ int main(int, char** argv) {
     testUris();
     testMessageBoxes();
 #if defined(BRO_HAVE_BRODBUS) && BRO_HAVE_BRODBUS
-    if (std::string(std::getenv("BRO_TEST_PRIVATE_BUS")) == "1") testFileDialogs();
+    if (std::string(std::getenv("BRO_TEST_PRIVATE_BUS")) == "1") {
+        testFileDialogs();
+        testTray();
+    }
 #endif
 
     std::error_code ec;

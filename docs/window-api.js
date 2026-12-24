@@ -339,7 +339,8 @@ bro.window.notify = function(title, body, options) {};
 
 /**
  * Puts the app's icon in the system tray, or replaces what is there. The menu
- * opens on a right click, and the app goes on running while it is open. To
+ * opens on a right click, and the app goes on running while it is open. On Linux
+ * the desktop draws the menu, and an icon outlives a restart of its panel. To
  * change a check mark, call setTray again with the whole menu.
  *
  * @example
@@ -374,7 +375,9 @@ bro.window.removeTray = function() {};
 bro.window.hasTray = function() {};
 
 /**
- * Whether the system tray is supported on this platform.
+ * Whether there is a tray to put an icon in: always on Windows; on Linux while
+ * something draws one (a StatusNotifierWatcher on the session bus, as helm, KDE
+ * and most panels are; GNOME needs an extension); not on macOS.
  * @returns {boolean}
  */
 bro.window.isTrayAvailable = function() {};

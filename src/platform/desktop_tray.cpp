@@ -63,7 +63,7 @@ void pumpTrayEvents() {
     }
 }
 
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !(defined(__linux__) && BRO_HAVE_BRODBUS)
 namespace tray_native {
 bool available() { return false; }
 bool show(const TrayConfig&) { return false; }

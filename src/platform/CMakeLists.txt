@@ -115,7 +115,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # notifications over D-Bus.
     set(_bro_have_brodbus 0)
     if(TARGET brodbus::brodbus)
-        target_sources(bro_platform PRIVATE app_schedule_systemd.cpp)
+        target_sources(bro_platform PRIVATE app_schedule_systemd.cpp desktop_tray_linux.cpp)
         target_link_libraries(bro_platform PRIVATE brodbus::brodbus)
         set(_bro_have_brodbus 1)
     else()

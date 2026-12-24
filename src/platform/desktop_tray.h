@@ -1,7 +1,8 @@
 #pragma once
 
 // The app's icon in the system tray and the menu under it. Windows:
-// desktop_tray_win.cpp. Elsewhere there is none yet, and setTray says so.
+// desktop_tray_win.cpp; Linux: desktop_tray_linux.cpp. Elsewhere there is none
+// yet, and setTray says so.
 
 #include <functional>
 #include <string>
@@ -20,6 +21,8 @@ struct TrayMenuItem {
 
 struct TrayConfig {
     std::string icon;     // an image file (absolute path); empty for the app's own
+    std::string appIcon;  // the app's own, where the program file holds none (Linux); may be empty
+    std::string appId, appName;
     std::string tooltip;
     std::vector<TrayMenuItem> menu;
 };
