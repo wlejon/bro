@@ -130,20 +130,24 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
     at.sy = fc.scaleY(viewportHeight_);
     at.oy = static_cast<float>(offsetY);
 
-    // A GPU layer's image goes to the presenter, placed and clipped where the
-    // layer sits; the CPU layers after it composite into the next segment.
     // A clip rounds out to whole pixels, or with `nearestClip` to the pixels
     // whose centres it holds, as a clip that is not smoothed does (a scroll
     // layer's: the scroller's clip, which clips what it paints in place so).
-    auto place = [&](VkImage image, VkImageLayout layout, uint32_t w, uint32_t h, const gfx::Rect& dst,
-                     const render::LayerQuad* quad, bool nearestClip = false) -> render::PresentImage& {
+    auto clipOf = [&](const render::LayerQuad& quad, bool nearestClip, gfx::IRect& out) {
         gfx::Rect clip;
-        if (!quad || !at.clip(*quad, clip)) return fc.place(image, layout, w, h, dst, nullptr);
+        if (!at.clip(quad, clip)) return false;
         // An edge at 280.5 keeps pixel 279, not 280.
         auto centre = [](float v) { return static_cast<int>(std::ceil(v - 0.5f)); };
-        const gfx::IRect r = nearestClip ? gfx::IRect{centre(clip.left), centre(clip.top), centre(clip.right), centre(clip.bottom)}
-                                      : clip.roundOut();
-        return fc.place(image, layout, w, h, dst, &r);
+        out = nearestClip ? gfx::IRect{centre(clip.left), centre(clip.top), centre(clip.right), centre(clip.bottom)}
+                          : clip.roundOut();
+        return true;
+    };
+    // A GPU layer's image goes to the presenter, placed and clipped where the
+    // layer sits; the CPU layers after it composite into the next segment.
+    auto place = [&](VkImage image, VkImageLayout layout, uint32_t w, uint32_t h, const gfx::Rect& dst,
+                     const render::LayerQuad* quad, bool nearestClip = false) -> render::PresentImage& {
+        gfx::IRect r;
+        return fc.place(image, layout, w, h, dst, quad && clipOf(*quad, nearestClip, r) ? &r : nullptr);
     };
     // A 3D scene's or WebGL canvas's image, sampled where it is. One never
     // drawn into (UNDEFINED) has nothing to show.
@@ -154,15 +158,34 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
         out.pq = img.pq;
         fc.addKey(img.pq);
     };
-    // A texture, sampled where it is; kept alive until the frame has
-    // been submitted.
-    auto placeTexture = [&](const gfx::TextureRef& image, const gfx::Rect& dst, const render::LayerQuad* quad,
-                              bool nearestClip = false) -> render::PresentImage& {
+    // A surface: a texture is sampled where it is and kept alive until the
+    // frame has been submitted, pixels in memory go into the segment.
+    auto placeSurface = [&](const render::LayerSurface& s, const gfx::Rect& dst, const render::LayerQuad* quad,
+                            bool nearestClip = false, float alpha = 1.0f) {
+        if (!s) return;
+        if (s.bitmap) {
+            fc.markVolatile();
+            gfx::Canvas* canvas = fc.segmentCanvas();
+            if (!canvas) return;
+            canvas->save();
+            if (gfx::IRect r; quad && clipOf(*quad, nearestClip, r)) canvas->clipRect(gfx::Rect::of(r), false);
+            gfx::Paint paint;
+            paint.color.a = alpha;
+            canvas->drawImage(gfx::Image::wrap(s.bitmap->data(), s.width(), s.height(), true, s.bitmap),
+                              gfx::Rect::xywh(0, 0, float(s.width()), float(s.height())), dst,
+                              {gfx::Sampling::Filter::Linear, false}, paint);
+            canvas->restore();
+            return;
+        }
+        const gfx::TextureRef& image = s.texture;
         render::PresentImage& out = place(image->image(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                                           uint32_t(image->width()), uint32_t(image->height()), dst, quad, nearestClip);
         out.view = image->view();
+        if (alpha < 1.0f) {
+            out.alpha = alpha;
+            fc.addKey(std::bit_cast<uint32_t>(alpha));
+        }
         fc.keepAlive(image);
-        return out;
     };
 
     for (const auto& layer : layers) {
@@ -173,19 +196,15 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
                 // promoted element scaled and moved there, at its opacity.
                 if (!html.image) return;
                 const render::LayerPlacement& p = html.place;
-                const float w = static_cast<float>(html.image->width()), h = static_cast<float>(html.image->height());
+                const float w = static_cast<float>(html.image.width()), h = static_cast<float>(html.image.height());
                 // (Its ancestors' clips, the compositor's.)
                 render::LayerQuad clip;
                 clip.clipX = p.clipX, clip.clipY = p.clipY, clip.clipW = p.clipW, clip.clipH = p.clipH;
-                render::PresentImage& out = placeTexture(
+                placeSurface(
                     html.image,
                     gfx::Rect::xywh(html.originX * p.sx + p.tx * at.sx, (at.oy + p.ty) * at.sy + html.originY * p.sy,
                                      w * p.sx, h * p.sy),
-                    clip.clipped() ? &clip : nullptr);
-                if (p.alpha < 1.0f) {
-                    out.alpha = p.alpha;
-                    fc.addKey(std::bit_cast<uint32_t>(p.alpha));
-                }
+                    clip.clipped() ? &clip : nullptr, false, p.alpha);
             },
             [&](const ShmClientLayer& src) {
                 if (!src.image) return;
@@ -220,15 +239,14 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
                                                          std::round((quad.y + at.oy) * at.sy - t.phase), float(w),
                                                          float(h));
                     };
-                    const ScrollLayerSet::Picture& pic = t.picture;
-                    if (pic.gpu) placeTexture(pic.gpu, thumbDst(int(pic.gpu->width()), int(pic.gpu->height())), nullptr);
+                    placeSurface(t.picture, thumbDst(t.picture.width(), t.picture.height()), nullptr);
                     return;
                 }
                 // The content, or a piece: a run of its positioned
                 // descendants, where the stacking-context walk painted them.
                 const size_t part = src.part == render::ScrollLayerSource::Piece ? size_t(src.piece) + 1 : 0;
                 if (part >= s.parts.size()) return;
-                const ScrollLayerSet::Picture& pic = s.parts[part];
+                const render::LayerSurface& pic = s.parts[part];
                 // Pixel for pixel: the surface holds the window rastered at
                 // the sub-pixel phase where the scroll puts its corner, so it
                 // lands a whole device pixel left of and above that. Its clip
@@ -238,13 +256,13 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
                         std::round((quad.x + s.winX - s.scrollX) * at.sx - s.phaseX),
                         std::round((quad.y + at.oy + s.winY - s.scrollY) * at.sy - s.phaseY), float(w), float(h));
                 };
-                if (pic.gpu) placeTexture(pic.gpu, dstFor(int(pic.gpu->width()), int(pic.gpu->height())), &quad, true);
+                placeSurface(pic, dstFor(pic.width(), pic.height()), &quad, true);
             },
             [&](const render::IframeLayerSource& src) {
                 IframeDoc* d = iframes_->byId(src.docId);
                 if (!d) return;
                 fc.addKey(d->published.generation());
-                if (gfx::TextureRef image = d->published.gpu()) placeTexture(image, at.dst(quad), &quad);
+                placeSurface(d->published.surface(), at.dst(quad), &quad);
             },
             [&](const render::TerminalLayerSource& src) {
                 const PublishedFrame* p = terminalLayers_ ? terminalLayers_->published(src.layerId) : nullptr;
@@ -256,8 +274,8 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
                     const gfx::Rect d = at.dst(quad);
                     return gfx::Rect::xywh(std::round(d.left), std::round(d.top), float(w), float(h));
                 };
-                if (gfx::TextureRef image = p->gpu())
-                    placeTexture(image, dstFor(int(image->width()), int(image->height())), &quad);
+                const render::LayerSurface shown = p->surface();
+                placeSurface(shown, dstFor(shown.width(), shown.height()), &quad);
             },
             [&](const render::RemoteViewLayerSource& src) {
                 // A remote screen, letterboxed inside the content box (its
@@ -281,7 +299,7 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
                 canvas::CanvasScene* cs = canvasScenes_.byId(src.sceneId);
                 if (!cs) return;
                 fc.addKey(cs->contentGeneration());
-                if (const gfx::TextureRef& texture = cs->surface().texture) placeTexture(texture, at.dst(quad), &quad);
+                if (cs->surface().texture) placeSurface(cs->surface(), at.dst(quad), &quad);
                 else if (const gfx::ImageRef img = cs->displayImage())  // in memory
                     if (gfx::Canvas* canvas = fc.segmentCanvas()) at.draw(canvas, img, quad);
             },
@@ -306,8 +324,7 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
                         const gfx::Rect dst = gfx::Rect::xywh(std::round((quad.x + s.x) * at.sx),
                                                             std::round((quad.y + at.oy + s.y) * at.sy),
                                                             float(s.image->width()), float(s.image->height()));
-                        render::PresentImage& out = placeTexture(s.image, dst, &box);
-                        if (s.alpha < 1.0f) out.alpha = s.alpha;
+                        placeSurface({s.image, nullptr}, dst, &box, false, s.alpha);
                     }
                     return;
                 }

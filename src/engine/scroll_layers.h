@@ -105,16 +105,13 @@ public:
     // a part that paints nothing), the window they hold (content space) and
     // the phase they were rastered at, the scroll to place them by, and its
     // thumbs.
-    struct Picture {
-        gfx::TextureRef gpu;
-    };
     struct ThumbShown {
-        Picture picture;
+        render::LayerSurface picture;
         float phase = 0;  // across its axis
         float scrollRange = 0, thumbRange = 0;
     };
     struct Shown {
-        std::vector<Picture> parts;        // [0] the content, then the pieces
+        std::vector<render::LayerSurface> parts;        // [0] the content, then the pieces
         uint64_t generation = 0;           // bumped by each picture published
         float winX = 0, winY = 0;
         float phaseX = 0, phaseY = 0;

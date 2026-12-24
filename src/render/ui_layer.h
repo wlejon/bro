@@ -5,14 +5,14 @@
 
 #include "render/command_buffer.h"
 #include "render/layer_source.h"
-#include "gfx/gpu.h"
+#include "render/surface.h"
 
 namespace bro::render {
 
-/// An HTML layer: a surface's texture, from one of the raster thread's pools. The layer covers the whole pass (content space for the
-/// app document).
+/// An HTML layer: a surface from one of the raster thread's pools. The layer
+/// covers the whole pass (content space for the app document).
 struct HtmlLayer {
-    gfx::TextureRef image;
+    LayerSurface image;
     // A promoted element painted untransformed: where its image's corner is
     // at rest (device px), and how it is placed from there (CSS px).
     int originX = 0, originY = 0;

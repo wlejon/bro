@@ -337,8 +337,8 @@ void replaySubDoc(SubDocRef d, render::SurfaceRenderer* renderer) {
     replayBufferWithInlineCanvas(renderer, d.cmdBuffer);
     renderer->switchSurface(prev);
     // The compositor reads what is published, never the surface being drawn:
-    // the GPU image once the frame's work is submitted.
-    renderer->afterSubmit([&published = d.published, image = d.surface.texture]() mutable {
+    // it is published once the frame's work is submitted.
+    renderer->afterSubmit([&published = d.published, image = d.surface]() mutable {
         published.publish(std::move(image));
     });
     std::swap(d.surface, d.spare);

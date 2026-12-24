@@ -200,7 +200,7 @@ void ScrollLayerSet::replay(render::SurfaceRenderer* renderer) {
         struct Update {
             size_t parts = 0;
             std::vector<bool> drawn;
-            std::vector<Picture> pictures;
+            std::vector<render::LayerSurface> pictures;
             bool placed = false;  // the window and phase below are new
             float winX = 0, winY = 0, phaseX = 0, phaseY = 0;
             bool thumbDrawn[2] = {false, false};
@@ -265,9 +265,9 @@ void ScrollLayerSet::replay(render::SurfaceRenderer* renderer) {
             replayer.replay(p.cmd);
             renderer->switchSurface(prev);
             rasters_.fetch_add(1, std::memory_order_relaxed);
-            // As an iframe's: the GPU image once submitted (the next raster
+            // As an iframe's: shown once submitted (the next raster
             // draws into the other surface).
-            up.pictures[i].gpu = p.surface.texture;
+            up.pictures[i] = p.surface;
             std::swap(p.surface, p.spare);
             submitted = true;
         }
@@ -313,7 +313,7 @@ void ScrollLayerSet::replay(render::SurfaceRenderer* renderer) {
             l.rasterThumb[a] = t;
             l.rasterThumbScale[a] = s;
             up.thumbDrawn[a] = true;
-            ts.picture.gpu = surf.texture;
+            ts.picture = surf;
             std::swap(l.thumbSurface[a], l.thumbSpare[a]);
             submitted = true;
         }

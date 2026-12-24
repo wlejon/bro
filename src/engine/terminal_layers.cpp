@@ -72,8 +72,8 @@ void TerminalLayers::replay(render::SurfaceRenderer* renderer) {
         renderer->switchSurface(prev);
         ++replays_;
         // The compositor reads what is published, never the surface being
-        // drawn: the GPU image once the frame is submitted.
-        renderer->afterSubmit([&published = e->published, image = e->surface.texture]() mutable {
+        // drawn: it is published once the frame is submitted.
+        renderer->afterSubmit([&published = e->published, image = e->surface]() mutable {
             published.publish(std::move(image));
         });
         std::swap(e->surface, e->spare);

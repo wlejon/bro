@@ -533,10 +533,6 @@ public:
     /// Device pixels per CSS px of the surfaces it draws (HiDPI); 1 where it
     /// has no such scale.
     virtual float deviceScale() const { return 1.0f; }
-    virtual bool saveScreenshot(const std::string& path) { return false; }
-
-    /// Capture the surface as RGBA pixels (w x h x 4). Returns empty on failure.
-    virtual std::vector<uint8_t> capturePixels() { return {}; }
 
 protected:
     // Implementations call this from setFontFaces().

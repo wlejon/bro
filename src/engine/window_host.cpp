@@ -311,7 +311,7 @@ void WindowHosts::present() {
         // The published frame is sampled in place over the clear color — in
         // device px at the host's render scale, like the drawable: 1:1.
         render::PresentFrame frame;
-        if (gfx::TextureRef image = h->published.gpu()) {
+        if (gfx::TextureRef image = h->published.surface().texture) {
             render::PresentImage& layer = frame.images.emplace_back(render::PresentImage::at1to1(
                 image->image(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, uint32_t(image->width()),
                 uint32_t(image->height())));

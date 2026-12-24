@@ -1,7 +1,5 @@
 #include "render/raster_renderer.h"
 
-#include "broimage/encode.h"
-
 namespace bro::render {
 
 void RasterRenderer::beginFrame(int width, int height) {
@@ -20,11 +18,7 @@ void RasterRenderer::endFrame() {
     if (const auto list = finishCanvas()) gfx::draw(*list, bitmap_->pixels());
 }
 
-bool RasterRenderer::saveScreenshot(const std::string& path) {
-    return bitmap_ && broimage::encode_png_file(path, bitmap_->data(), bitmap_->width(), bitmap_->height(), 4);
-}
-
-std::vector<uint8_t> RasterRenderer::capturePixels() {
+std::vector<uint8_t> RasterRenderer::capturePixels() const {
     if (!bitmap_) return {};
     return {bitmap_->data(), bitmap_->data() + bitmap_->bytes()};
 }

@@ -424,7 +424,8 @@ void Engine::Impl::construct(const EngineConfig& config) {
     } joinGpuInit{gpuInit};
     if (displayMode_ == DisplayMode::Headless) {
         if (config.noGpu) {
-            renderer_ = std::make_unique<render::RasterRenderer>();
+            // Its layers are pixels in memory.
+            renderer_ = std::make_unique<render::SurfaceRenderer>();
             windowDoneAt = sinceStartMs();
         } else {
         // The offscreen device needs no window, so it comes up on a thread

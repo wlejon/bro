@@ -293,7 +293,7 @@ void Iframes::processPendingReloads() {
         // shows the old frame until the new one paints instead of flashing.
         render::LayerSurface salvaged, salvagedSpare;
         int salvagedW = 0, salvagedH = 0;
-        gfx::TextureRef salvagedGpuFrame;
+        render::LayerSurface salvagedFrame;
         bool haveSalvage = false;
         for (auto it = docs_.begin(); it != docs_.end(); ++it) {
             if ((*it)->element.get() != el) continue;
@@ -301,7 +301,7 @@ void Iframes::processPendingReloads() {
             salvagedSpare = std::move((*it)->spare);
             salvagedW = (*it)->surfW;
             salvagedH = (*it)->surfH;
-            salvagedGpuFrame = (*it)->published.gpu();
+            salvagedFrame = (*it)->published.surface();
             haveSalvage = true;
             teardown(it->get());
             docs_.erase(it);
@@ -321,7 +321,7 @@ void Iframes::processPendingReloads() {
             nd->spare = std::move(salvagedSpare);
             nd->surfW = salvagedW;
             nd->surfH = salvagedH;
-            if (salvagedGpuFrame) nd->published.publish(std::move(salvagedGpuFrame));
+            if (salvagedFrame) nd->published.publish(std::move(salvagedFrame));
         }
     }
 }

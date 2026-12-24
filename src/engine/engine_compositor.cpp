@@ -172,10 +172,10 @@ bool Engine::Impl::absorbLayerScroll(dom::Element* e, float scrollLeft, float sc
 
 namespace {
 
-// The UILayer for an HTML layer surface: its texture.
+// The UILayer for an HTML layer surface.
 UILayer htmlLayerOf(const render::LayerSurface& s) {
     HtmlLayer html;
-    html.image = s.texture;
+    html.image = s;
     UILayer layer;
     layer.content = std::move(html);
     return layer;
@@ -432,7 +432,7 @@ void Engine::Impl::replayPlacedPromoted(render::SurfaceRenderer* renderer, Layer
             h.bounds = b;
             if (rec.placed) raster_.placedRasters.fetch_add(1, std::memory_order_relaxed);
         }
-        if (!h.surface.texture) continue;
+        if (!h.surface) continue;
         UILayer layer = htmlLayerOf(h.surface);
         HtmlLayer& html = std::get<HtmlLayer>(layer.content);
         html.originX = h.bounds.left;

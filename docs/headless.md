@@ -30,10 +30,10 @@ Scripts and `-e` expressions are compiled in-process by bronze and run against t
 | `--single-instance` | Honour the app's `"singleInstance"`: claim its channel, or hand `-- args` to the instance holding it and exit 0 (headless runs otherwise never claim it). |
 | `--aot-build <dir>` | Set up the app's realm as a launch would, compile each of the page's script units that has a profile (`<dir>/<unit>.tfb`, its first run's harvest) ahead of time into a loadable module in `<dir>` instead of running it (keeping modules still current; a unit without one waits), write `<dir>/aot.txt`, and exit (1 when a unit failed to compile). An app executable's AOT directory; `bro --build-exe` runs this ([apps.md](apps.md), "Ahead-of-time scripts"). |
 | `--aot <dir>` | Run the page's script units from the modules an `--aot-build` wrote to `<dir>`, as an installed app's executable runs them (`bro.app.startup.page.codeCache` is `'aot'`, the log says `aot: ... runs its ahead-of-time module`). For testing the code installed apps run: a page unit with no module yet compiles in process to be harvested, writing its profile into `<dir>` at the run's end, as an app's first run does; a page unit whose module is out of date logs an error and fails the run (it still compiles, harvested again, so the test's output is there) instead of falling back to the JIT, and a directory with no `aot.txt` is refused before the engine starts. Scripts that are not the page's (the test script, `-e`) compile as usual. |
-| `--no-gpu` | Skip Vulkan and hidden window creation (`RasterRenderer`, `bro.kernel.gpu === false`) for fast, low-memory pure simulation/protocol/JS test runs. |
+| `--no-gpu` | Skip Vulkan and hidden window creation (`bro.kernel.gpu === false`) for fast, low-memory runs. Pages, canvases and `screenshot()` are drawn by the CPU, the same picture; there is no 3D or WebGL. |
 | `--script-log <path>` | Tee script `console.*` output and uncaught script errors to `<path>` cleanly, without engine loader or renderer chatter. |
 
-By default headless renders offscreen on a Vulkan device through the same pipeline as windowed mode; no display is needed (pass `--no-gpu` when no GPU/rendering is required).
+By default headless renders offscreen on a Vulkan device through the same pipeline as windowed mode; no display is needed (pass `--no-gpu` to draw with the CPU).
 
 ## Headless globals
 
@@ -960,7 +960,7 @@ draws its contents as of the last upload.
 
 ### No Vulkan device
 
-Unless `--no-gpu` is passed (CPU `RasterRenderer`, no 3D/WebGL), headless renders on Vulkan; missing Vulkan fails with `Fatal: Headless Vulkan initialization failed`.
+Unless `--no-gpu` is passed (drawn by the CPU, no 3D/WebGL), headless renders on Vulkan; missing Vulkan fails with `Fatal: Headless Vulkan initialization failed`.
 
 ### Virtual time
 

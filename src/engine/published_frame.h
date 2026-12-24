@@ -1,6 +1,6 @@
 #pragma once
 
-#include "gfx/gpu.h"
+#include "render/surface.h"
 
 #include <mutex>
 
@@ -9,14 +9,14 @@ namespace bro::engine {
 /// The last frame a sub-document (iframe, secondary window) rasterized, handed
 /// from the thread that replays it to the thread that composites it.
 ///
-/// It is the surface's GPU image, published only once the work that drew it
-/// is submitted; the raster thread then draws the next frame into its other
+/// It is the surface, published only once the work that drew it is submitted;
+/// the raster thread then draws the next frame into its other
 /// surface, so the image the compositor holds is never redrawn underneath it.
 class PublishedFrame {
 public:
-    void publish(gfx::TextureRef image) {
+    void publish(render::LayerSurface image) {
         std::lock_guard<std::mutex> lock(mutex_);
-        gpu_ = std::move(image);
+        surface_ = std::move(image);
         ++generation_;
     }
     /// Bumped by every publish (and clear): the compositor tells a new frame
@@ -25,21 +25,21 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         return generation_;
     }
-    /// The GPU image (null before the first frame).
-    gfx::TextureRef gpu() const {
+    /// Empty before the first frame.
+    render::LayerSurface surface() const {
         std::lock_guard<std::mutex> lock(mutex_);
-        return gpu_;
+        return surface_;
     }
     void clear() {
         std::lock_guard<std::mutex> lock(mutex_);
-        gpu_.reset();
+        surface_.reset();
         ++generation_;
     }
 
 private:
     mutable std::mutex mutex_;
     uint64_t generation_ = 0;
-    gfx::TextureRef gpu_;
+    render::LayerSurface surface_;
 };
 
 /// What a sub-document's command buffer was last recorded under, so a frame
