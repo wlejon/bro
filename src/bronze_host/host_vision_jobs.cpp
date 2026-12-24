@@ -280,10 +280,10 @@ void shutdownVisionJobs() {
     for (auto& job : all) {
         job->work->cancel.store(true, std::memory_order_release);
         if (job->th.joinable()) job->th.join();
-        // settle() so each job's release() runs and the roots are dropped
-        // while the runtime is still standing.
-        settle(*job);
+        // Its onDone is not called: the realm it would run in is going away.
+        if (job->release) job->release();
     }
+    all.clear();  // drops the roots, while the runtime is still standing
     busySet().clear();
 }
 

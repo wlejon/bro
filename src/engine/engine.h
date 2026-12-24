@@ -537,6 +537,12 @@ public:
     /// frame callback does: `forRead` draws nothing then. A flush outside a
     /// step draws at once.
     void renderPendingScenes(bool forRead = false);
+    /// A picture a script takes for itself (captureFrame and its kin) is a
+    /// GPU frame of its own. A script that makes a film in one loop comes
+    /// back to no frame of the engine's, and what a GPU frame holds until
+    /// it is over (uploads, the buffers updateMesh replaced) was held for
+    /// the whole film, until the GPU's memory ran out.
+    void beginReadFrame();
     /// A read of a scene's pixels (a capture, captureFrame, toImageData) is
     /// its frame once that frame's work is in: every scene whose last render
     /// skipped a draw for a pipeline still building, or had more blended

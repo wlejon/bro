@@ -30,6 +30,7 @@
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_image.h"
 #include "bronze_host/host_element.h"
+#include "bronze_host/host_eye_creative.h"
 #include "bronze_host/host_document.h"
 #include "bronze_host/host_brokit.h"
 #include "bronze_host/host_js_modules.h"
@@ -262,6 +263,7 @@ void hostFrame(double dtMs) {
     fireHostObserverFrame();                             // 6b
     deliverWebAnimationFinishEvents();
     drainMicrotasksAndLocalFetches(/*always=*/true);     // 6c
+    fireEyeWatchFrame();                                 // 6d, what bro.eye.watch looks at
     hostDomSweepFrame(dtMs);                             // 7a
     hostNotifyIdleFrame(dtMs);                           // 7
     flushHostStorage();

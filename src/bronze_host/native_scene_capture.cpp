@@ -147,7 +147,10 @@ Value sgCaptureFrame(Value self, std::span<const Value> a) {
         }
         g->setCanvasSize(static_cast<float>(w), static_cast<float>(h));
     }
-    if (auto* eng = hostEngine()) eng->redrawSkippedScenes();
+    if (auto* eng = hostEngine()) {
+        eng->beginReadFrame();
+        eng->redrawSkippedScenes();
+    }
     const uint64_t serialBefore = g->renderer().renderSerial();
     g->renderForRead();
     // A render that did not run (its reason logged) leaves the previous
@@ -157,7 +160,10 @@ Value sgCaptureFrame(Value self, std::span<const Value> a) {
     if (auto* eng = hostEngine()) eng->redrawSkippedScenes();
     int w = 0, h = 0;
     std::vector<uint8_t> pixels = g->readTonemapPixelsRGBA(w, h);
-    if (pixels.empty() || w <= 0 || h <= 0) return ev::null();
+    // It was rendered, so there is a picture: that it cannot be had is the
+    // GPU's failure, most often its device lost under other work.
+    if (pixels.empty() || w <= 0 || h <= 0)
+        return ev::throwError("captureFrame: the picture could not be read back from the GPU (see the log)");
     return makeImageDataValue(w, h, pixels.data());
 }
 
@@ -187,7 +193,10 @@ Value sgCaptureToBuffer(Value self, std::span<const Value> a) {
         }
         g->setCanvasSize(static_cast<float>(w), static_cast<float>(h));
     }
-    if (auto* eng = hostEngine()) eng->redrawSkippedScenes();
+    if (auto* eng = hostEngine()) {
+        eng->beginReadFrame();
+        eng->redrawSkippedScenes();
+    }
     g->renderForRead();
     if (auto* eng = hostEngine()) eng->redrawSkippedScenes();
 
@@ -272,7 +281,10 @@ Value sgCaptureTensor(Value self, std::span<const Value> a) {
     if (hasSize && reqW > 0.0 && reqH > 0.0) {
         g->setCanvasSize(static_cast<float>(reqW), static_cast<float>(reqH));
     }
-    if (auto* eng = hostEngine()) eng->redrawSkippedScenes();
+    if (auto* eng = hostEngine()) {
+        eng->beginReadFrame();
+        eng->redrawSkippedScenes();
+    }
     g->renderForRead();
     if (auto* eng = hostEngine()) eng->redrawSkippedScenes();
 
@@ -414,7 +426,10 @@ Value sgCaptureGBufferTensors(Value self, std::span<const Value> a) {
     if (hasSize && reqW > 0.0 && reqH > 0.0) {
         g->setCanvasSize(static_cast<float>(reqW), static_cast<float>(reqH));
     }
-    if (auto* eng = hostEngine()) eng->redrawSkippedScenes();
+    if (auto* eng = hostEngine()) {
+        eng->beginReadFrame();
+        eng->redrawSkippedScenes();
+    }
     g->renderForRead();
     if (auto* eng = hostEngine()) eng->redrawSkippedScenes();
 

@@ -56,6 +56,7 @@ extern "C" void bro_clipboard_main();
 extern "C" void bro_notification_main();
 extern "C" void bro_image_gpu_main();
 extern "C" void bro_eye_why_main();
+extern "C" void bro_eye_watch_main();
 extern "C" void bro_scene_impostor_main();
 
 namespace bro::bronze_host {
@@ -604,6 +605,14 @@ void installDeferredModules() {
             adoptGlobalProperty("__bro_eye_why");
         });
         deferGlobal(g, "__bro_eye_why");
+    }
+    // bro.eye.watch (js/eye_watch.js; host_eye_watch.cpp calls it).
+    {
+        ModuleGroup& g = newGroup("eye.watch", [] {
+            bronze::embed::runEntry(bro_eye_watch_main);
+            adoptGlobalProperty("__bro_eye_watch");
+        });
+        deferGlobal(g, "__bro_eye_watch");
     }
     // Every module of the family, in the boot order: each lists the classes an
     // earlier one lifted in js/module.globals.

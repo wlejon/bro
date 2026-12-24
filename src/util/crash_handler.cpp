@@ -197,13 +197,13 @@ void symboliseGuarded(const DWORD64* addrs, unsigned n) {
 // image and always present; DbgHelp is then only asked to name addresses,
 // and a failure there costs a name, not the trace.
 void walk(CONTEXT* ctxIn) {
-    DWORD64 addrs[64];
+    DWORD64 addrs[256];
     unsigned n = 0;
     std::fprintf(stderr, "backtrace:\n");
 
 #if defined(_M_X64)
     CONTEXT ctx = *ctxIn;
-    while (n < 64) {
+    while (n < 256) {
         if (ctx.Rip == 0) break;
         addrs[n] = ctx.Rip;
         printAddr(n, ctx.Rip);
@@ -240,7 +240,7 @@ void walk(CONTEXT* ctxIn) {
     frame.AddrFrame.Mode   = AddrModeFlat;
     frame.AddrStack.Mode   = AddrModeFlat;
     ensureSymbols();
-    while (n < 64) {
+    while (n < 256) {
         if (!StackWalk64(IMAGE_FILE_MACHINE_I386, proc, thread, &frame, ctxIn,
                          nullptr, SymFunctionTableAccess64, SymGetModuleBase64,
                          nullptr)) {
@@ -716,7 +716,7 @@ void dumpThreadBacktrace(uint64_t threadId, const char* reason) {
         std::fprintf(stderr, "  (thread %llu could not be opened: error %lu)\n",
                      static_cast<unsigned long long>(threadId), GetLastError());
     } else {
-        DWORD64 addrs[64];
+        DWORD64 addrs[256];
         unsigned n = 0;
         const SuspendedStackWalker walkSuspended = g_stackWalker.load();
         // Nothing here prints or allocates while it is suspended: it may hold
