@@ -6,13 +6,14 @@
 
 namespace bro::platform {
 
-/// The OS's own: Win32 on Windows (win32/), SDL3 elsewhere (sdl/).
+/// The OS's own: Win32 on Windows (win32/), Cocoa on macOS (cocoa/), SDL3
+/// elsewhere (sdl/).
 WindowSystem& nativeWindowSystem();
 
 /// Windows that exist in this process alone (offscreen/): every headless run's.
 WindowSystem& offscreenWindowSystem();
 
-#if !defined(_WIN32)
+#if !defined(_WIN32) && !defined(__APPLE__)
 /// DRM (drm_window_system.cpp): no desktop windows; bro presents through KMS
 /// and reads libinput itself. Services that need no window come from SDL
 /// used as a library, never its video subsystem.

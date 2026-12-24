@@ -113,11 +113,11 @@ bro_dependency(brokit)
 # --- htmlayout (CSS + layout library) ---
 bro_dependency(htmlayout)
 
-# --- SDL3: windows and input on macOS and X11 ---
+# --- SDL3: windows and input on X11 ---
 # No KMSDRM video driver: bro's own DRM backend (src/platform) drives the
 # display under --drm. SDL's driver went unresolved at link on GitHub's
 # ubuntu-24.04 image from 20261021 on (KMSDRM_bootstrap undefined).
-if(NOT WIN32)
+if(NOT WIN32 AND NOT APPLE)
 bro_dependency(SDL TARGET SDL3-static
                OPTIONS SDL_SHARED=OFF SDL_STATIC=ON SDL_TEST_LIBRARY=OFF SDL_KMSDRM=OFF
                        SDL_AUDIO=OFF SDL_CAMERA=OFF)

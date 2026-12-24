@@ -12,8 +12,8 @@
  * Where the pieces live:
  *   - readText / writeText        src/bronze_host/host_navigator.cpp
  *   - ClipboardItem, write, read  src/bronze_host/js/clipboard.js
- *   - the OS clipboards           src/platform/clipboard.h (Win32, Wayland, SDL,
- *                                 the in-process one for DRM and headless)
+ *   - the OS clipboards           src/platform/clipboard.h (Win32, Cocoa, Wayland,
+ *                                 SDL, the in-process one for DRM and headless)
  *
  * SUPPORTED TYPES: "text/plain" (UTF-8) and "image/png". `ClipboardItem.supports`
  * answers for exactly these; `write` refuses anything else with NotAllowedError.

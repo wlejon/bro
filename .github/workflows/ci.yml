@@ -77,7 +77,7 @@ jobs:
       # commits its cmake/bro_lock.cmake locks instead.
       - uses: actions/checkout@v7
 
-      # SDL3 builds from the pinned source. Linux gets the Vulkan headers and
+      # Linux gets SDL3 from the pinned source, the Vulkan headers and
       # loader, Lavapipe (mesa-vulkan-drivers: the software Vulkan device the
       # headless tests run on, no Xvfb) and the Khronos validation layer, which
       # run_tests.sh turns on wherever it is installed. Shaders need nothing

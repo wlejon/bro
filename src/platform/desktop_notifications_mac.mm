@@ -10,7 +10,7 @@
 #import <Foundation/Foundation.h>
 #import <UserNotifications/UserNotifications.h>
 
-#include <SDL3/SDL_events.h>
+#include "platform/cocoa/cocoa_backend.h"
 
 #include <functional>
 #include <mutex>
@@ -50,16 +50,16 @@ API_AVAILABLE(macos(10.14))
     std::string posted = [appDir isKindOfClass:[NSString class]] ? std::string([appDir UTF8String]) : std::string();
     std::string text([args UTF8String]);
     // On the main thread, where the activation queue and the launcher live
-    // (SDL's Cocoa loop drains the main queue).
+    // (AppKit's run loop drains the main queue).
     dispatch_async(dispatch_get_main_queue(), ^{
         // Every bro app is this one bundle: the click may be another app's.
         const desktop::NotificationRoute route = desktop::routeNotificationResponse(posted, text, action, close);
         // A bare bro that macOS started only to deliver this click (no bro
         // was running) has handed it to its app and has nothing to show.
         if (route == desktop::NotificationRoute::Launched && desktop::notificationBareLaunch() && !g_defaultLaunch) {
-            SDL_Event quit{};
-            quit.type = SDL_EVENT_QUIT;
-            SDL_PushEvent(&quit);
+            bro::platform::cocoa::Event quit{};
+            quit.kind = bro::platform::cocoa::Event::Kind::Quit;
+            bro::platform::cocoa::post(std::move(quit));
         }
         completionHandler();
     });
@@ -94,7 +94,7 @@ void initMacNotificationDelegate() {
             if (delegate) return;
             delegate = [[BroNotificationDelegate alloc] init];
             [UNUserNotificationCenter currentNotificationCenter].delegate = delegate;
-            // Before SDL finishes launching the app, as the delegate is.
+            // Before the window system finishes launching the app, as the delegate is.
             [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidFinishLaunchingNotification
                                                               object:nil
                                                                queue:nil

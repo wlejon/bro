@@ -83,10 +83,15 @@ if (!gl) {
         assert(gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE) === false,
                'not available in the turn that recorded it');
 
-        // An empty query, begun and ended with nothing between.
-        const empty = gl.createQuery();
-        gl.beginQuery(TIME_ELAPSED_EXT, empty);
-        gl.endQuery(TIME_ELAPSED_EXT);
+        // Empty queries, begun and ended with nothing between. (Several: another
+        // process's work on the GPU can land inside one.)
+        const empties = [];
+        for (let i = 0; i < 5; i++) {
+            const e = gl.createQuery();
+            gl.beginQuery(TIME_ELAPSED_EXT, e);
+            gl.endQuery(TIME_ELAPSED_EXT);
+            empties.push(e);
+        }
 
         // --- TIMESTAMP_EXT ----------------------------------------------------
         const t0 = gl.createQuery(), t1 = gl.createQuery();
@@ -106,20 +111,20 @@ if (!gl) {
         let frames = 0;
         const until = perf.now() + 5000;
         const ready = (x) => gl.getQueryParameter(x, gl.QUERY_RESULT_AVAILABLE);
-        while (!(ready(q) && ready(empty) && ready(t0) && ready(t1)) && (frames < 200 || perf.now() < until)) {
+        while (!(ready(q) && empties.every(ready) && ready(t0) && ready(t1)) && (frames < 200 || perf.now() < until)) {
             advanceTime(16);
             if (frames >= 10) wallSleep(2);
             frames++;
         }
-        assert(ready(q) && ready(empty) && ready(t0) && ready(t1),
+        assert(ready(q) && empties.every(ready) && ready(t0) && ready(t1),
                'results become available on later frames (' + frames + ' polled)');
         const elapsed = gl.getQueryParameter(q, gl.QUERY_RESULT);
-        const none = gl.getQueryParameter(empty, gl.QUERY_RESULT);
+        const none = Math.min(...empties.map((e) => gl.getQueryParameter(e, gl.QUERY_RESULT)));
         const s0 = gl.getQueryParameter(t0, gl.QUERY_RESULT), s1 = gl.getQueryParameter(t1, gl.QUERY_RESULT);
         const minElapsed = s1 > s0 ? 1 : 0;
         assert(typeof elapsed === 'number' && elapsed >= minElapsed && elapsed < 5e9,
                'TIME_ELAPSED_EXT measured the draws: ' + elapsed + ' ns');
-        assert(none >= 0 && none <= elapsed, 'an empty query takes no longer than the draws: ' + none + ' ns');
+        assert(none >= 0 && none <= elapsed, 'an empty query takes no longer than the draws: ' + none + ' of ' + elapsed + ' ns');
         assert(s0 > 0 && s1 >= s0, 'timestamps increase: ' + s0 + ' -> ' + s1);
         assert(s1 - s0 < 5e9, 'timestamp difference is plausible: ' + (s1 - s0) + ' ns');
         assert(gl.getQueryParameter(q, gl.QUERY_RESULT) === elapsed, 'a result reads the same twice');
