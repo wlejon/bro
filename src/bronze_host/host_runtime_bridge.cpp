@@ -178,14 +178,7 @@ public:
     void buildingWork(std::vector<std::string>& out) override { bro::bronze_host::buildingWork(out); }
 
     void revealElement(dom::Element* el) override {
-        ev::Persistent self(hostElementValue(el));
-        ev::Persistent scroll(ev::getProperty(self.get(), "scrollIntoView"));
-        if (!ev::isFunction(scroll.get())) return;
-        ObjectBuilder how;
-        how.set("block", ev::fromUtf8("nearest"));
-        const Value args[1] = {how.get()};
-        const ev::CallResult r = ev::call(scroll.get(), self.get(), args);
-        if (r.thrown) reportBronzeError("scrollIntoView", r.value);
+        bro::bronze_host::hostRevealElement(el);
     }
     void closeDialog(dom::Element* dialog, dom::Element* button) override { closeDialogWith(dialog, button); }
     bool runButtonCommand(dom::Element* button) override { return bro::bronze_host::runButtonCommand(button); }

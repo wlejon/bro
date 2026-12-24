@@ -313,6 +313,13 @@ template {
    <summary> toggles the [open] attribute (see the click handler in
    replaced_elements.cpp), and CSS does the rest. */
 
+a:focus-visible, button:focus-visible, summary:focus-visible, select:focus-visible,
+input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible, input[type="range"]:focus-visible,
+input[type="button"]:focus-visible, input[type="submit"]:focus-visible, input[type="reset"]:focus-visible,
+[role][tabindex]:focus-visible {
+    outline: 2px solid #1a73e8;
+    outline-offset: 1px;
+}
 details > summary {
     display: list-item;
     list-style-type: disclosure-closed;

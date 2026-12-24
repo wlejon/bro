@@ -57,6 +57,17 @@ void hostFocusElement(dom::Element* target) {
     }
 }
 
+void hostRevealElement(dom::Element* el) {
+    ev::Persistent self(hostElementValue(el));
+    ev::Persistent scroll(ev::getProperty(self.get(), "scrollIntoView"));
+    if (!ev::isFunction(scroll.get())) return;
+    ObjectBuilder how;
+    how.set("block", ev::fromUtf8("nearest"));
+    const Value args[1] = {how.get()};
+    const ev::CallResult r = ev::call(scroll.get(), self.get(), args);
+    if (r.thrown) reportBronzeError("scrollIntoView", r.value);
+}
+
 void decorateElementInteraction(ObjectBuilder& b) {
     decorateElementWebAnimations(b);
 
@@ -91,10 +102,17 @@ void decorateElementInteraction(ObjectBuilder& b) {
     });
 
     // ---- focus & blur -----------------------------------------------------
-    b.def("focus", 0, [](Value self_, std::span<const Value>) {
+    b.def("focus", 0, [](Value self_, std::span<const Value> a) {
         HostNodeState* st = hostNodeStateOfValue(self_);
         if (!st || !st->el) return ev::undefined();
+        const bool stay = !a.empty() && ev::isObject(a[0]) && ev::toBool(ev::getProperty(a[0], "preventScroll"));
+        dom::Document* doc = st->el->document();
+        const bool had = doc && doc->activeElement() == st->el;
+        dom::ElementHandle el(doc, st->el);
         hostFocusElement(st->el);
+        // Focus brings what it goes to into view, unless told not to or a
+        // listener has moved it on.
+        if (!stay && !had && el.get() && el.get()->document()->activeElement() == el.get()) hostRevealElement(el.get());
         return ev::undefined();
     });
 
