@@ -4,7 +4,9 @@
 // Verifies, from 10 m over a level mirror (white, metallic, roughness 0.04)
 // looking at the horizon, the sun behind the eye: the mirror k rows under
 // the horizon is the sky k rows over it, at several k (its colour and its
-// fall toward the zenith alike).
+// fall toward the zenith alike). And from under a mirror facing down, that it
+// shows the planet's ground as the sky pass draws it, not a black one, and
+// that where the ground is water (groundWater) the horizon it shows has no step.
 
 function rowRGB(img, y) {
     const s = [0, 0, 0];
@@ -32,7 +34,7 @@ if (!scn) {
     scn.setAtmosphere({});
     scn.createLight({ type: 'directional', direction: [0, -0.7, -0.7], color: [1, 1, 1], intensity: 3 });
     scn.setCamera({ fov: 50, near: 0.5, far: 20000, position: [0, 10, 0], target: [0, 10, -100], up: [0, 1, 0] });
-    scn.createMesh({ mesh: 'plane', halfW: 10000, halfD: 10000, color: [1, 1, 1], metallic: 1, roughness: 0.04 });
+    const floor = scn.createMesh({ mesh: 'plane', halfW: 10000, halfD: 10000, color: [1, 1, 1], metallic: 1, roughness: 0.04 });
     frames(20);
     const img = scn.captureFrame();
 
@@ -49,4 +51,26 @@ if (!scn) {
     }
     assert(worst < 0.15, `the mirror is the sky (worst ${(100 * worst).toFixed(1)}% off; ${rows.join('; ')})`);
     console.log(`test_mirror_sky: OK (worst ${(100 * worst).toFixed(1)}% off; ${rows.join('; ')})`);
+
+    // Under a ceiling that mirrors: k rows over the horizon is the ground k rows under it.
+    scn.destroyNode(floor);
+    const ceiling = scn.createMesh({ mesh: 'plane', halfW: 10000, halfD: 10000, color: [1, 1, 1], metallic: 1, roughness: 0.04, y: 30 });
+    ceiling.setRotation(1, 0, 0, 0);
+    const under = (water) => {
+        scn.setAtmosphere({ groundAlbedo: [0.3, 0.2, 0.1], groundWater: water });
+        scn.setCamera({ fov: 50, near: 0.5, far: 20000, position: [0, 20, 0], target: [0, 20, -100], up: [0, 1, 0] });
+        frames(20);
+        return scn.captureFrame();
+    };
+    const land = under(false);
+    for (const k of [30, 60, 100]) {
+        const ground = rowRGB(land, h + k), mirror = rowRGB(land, h - k);
+        const off = Math.max(...[0, 1, 2].map((c) => Math.abs(mirror[c] - ground[c]) / Math.max(ground[c], 8)));
+        assert(ground[0] > 8 && off < 0.15, `the mirror shows the ground (row ${k}: ground ${fmt(ground)} mirror ${fmt(mirror)})`);
+    }
+    scn.destroyNode(ceiling);
+    const step = (img) => { const a = rowRGB(img, h - 4), b = rowRGB(img, h + 4); return Math.abs(a[2] - b[2]) / a[2]; };
+    const dry = step(under(false)), wet = step(under(true));
+    assert(wet < 0.35 && wet < 0.6 * dry, `water goes over into the sky at the horizon (${wet.toFixed(2)} of it, land ${dry.toFixed(2)})`);
+    console.log(`  ground mirrored; step at the horizon: land ${dry.toFixed(2)}, water ${wet.toFixed(2)}`);
 }

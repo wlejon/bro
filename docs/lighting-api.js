@@ -241,7 +241,8 @@
  * @property {Array<number>} [ozone]  Ozone absorption per metre at its peak, [r, g, b] (default [0.650e-6, 1.881e-6, 0.085e-6]).
  * @property {number} [ozoneAltitude]  The ozone peak's altitude, metres (default 25000).
  * @property {number} [ozoneWidth]  Its half-width, metres (default 15000).
- * @property {Array<number>} [groundAlbedo]  The planet's surface, Lambertian [r, g, b] (default [0.3, 0.3, 0.3]): it lights the air and the lower half of every surface's sky light.
+ * @property {Array<number>} [groundAlbedo]  The planet's surface, Lambertian [r, g, b] (default [0.3, 0.3, 0.3]): it lights the air and the lower half of every surface's sky light, and is what a smooth surface mirrors under the horizon.
+ * @property {boolean} [groundWater]  That surface is water (default false), `groundAlbedo` its own colour (a sea's: [0.02, 0.06, 0.07]): it mirrors the sky too, all of it at the horizon. For a sea: the waves of a mesh there mirror each other as water, not as land (dark lines along their crests), and past the mesh's end the sea goes on.
  * @property {number} [planetRadius]  Metres (default 6360000).
  * @property {number} [thickness]  The air's depth above the surface, metres (default 100000).
  * @property {number} [seaLevel]  The world y that sits on the planet's surface, which is placed under the eye (default 0).

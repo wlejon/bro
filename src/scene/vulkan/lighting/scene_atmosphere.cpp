@@ -240,7 +240,7 @@ void SceneAtmosphere::beginFrame(SceneFrame& frame) {
 
     AtmosphereGpu& g = block_;
     std::copy(sunDir, sunDir + 3, g.sunDir);
-    g.sunDir[3] = 1.0f;
+    g.sunDir[3] = a.groundWater ? 2.0f : 1.0f;
     std::copy(illum, illum + 3, g.sunIlluminance);
     g.sunIlluminance[3] = a.sunAngularRadius;
     std::copy(a.rayleigh, a.rayleigh + 3, g.rayleigh);

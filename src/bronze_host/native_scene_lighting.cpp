@@ -351,6 +351,7 @@ Value sgSetAtmosphere(Value self, std::span<const Value> a) {
         readOpt("ozoneAltitude", atmo.ozoneCenter, 0.0f, 1e7f);
         readOpt("ozoneWidth", atmo.ozoneWidth, 1.0f, 1e7f);
         readRgb("groundAlbedo", atmo.groundAlbedo, 0.0f, 1.0f);
+        if (const Value v = ev::getProperty(opts.get(), "groundWater"); !ev::isUndefined(v)) atmo.groundWater = ev::toBool(v);
         readOpt("planetRadius", atmo.planetRadius, 1.0f, 1e10f);
         readOpt("thickness", atmo.thickness, 1.0f, 1e9f);
         readOpt("seaLevel", atmo.seaLevel, -1e9f, 1e9f);

@@ -15,11 +15,13 @@ using world_detail::BodyRec;
 
 namespace {
 
-constexpr double kAway = 0.04;        // of how far off it is: how long an edge may be
-constexpr double kClose = 0.006;      // of a hull's reach: how long one through its side may be
+constexpr double kAway = 0.05;        // of how far off it is: how long an edge may be
+constexpr double kClose = 0.015;      // of a hull's reach: how long one through its side may be
 constexpr int kDeepest = 30;
 
-struct Flat { double x = 0, z = 0; };
+using Flat = WaterFaces::Flat;
+
+double far(double x, double z) { return std::sqrt(x * x + z * z); }
 
 // What was made of an edge, by its two ends.
 struct Edges {
@@ -50,7 +52,7 @@ struct Waterline {
 
     // How far off it is; less than 0 inside.
     double from(double x, double z) const {
-        const double off = std::hypot(x - middle.x, z - middle.z) - reach;
+        const double off = far(x - middle.x, z - middle.z) - reach;
         if (off > 0.5 * reach) return off;
         double least = 1e30;
         int turns = 0;
@@ -103,49 +105,59 @@ Waterline lineOf(const WaterSkin& skin, const std::vector<std::int32_t>& faces, 
         hi = {std::max(hi.x, p.a.x), std::max(hi.z, p.a.z)};
     }
     line.middle = {(lo.x + hi.x) / 2, (lo.z + hi.z) / 2};
-    line.reach = std::hypot(hi.x - lo.x, hi.z - lo.z) / 2;
+    line.reach = far(hi.x - lo.x, hi.z - lo.z) / 2;
     line.fine = std::max(1e-3, kClose * skin.reach);
     return line;
 }
 
-struct Surface {
-    std::vector<Flat> v;
-    std::vector<std::uint32_t> t;
-};
-
-// Faces over many x many squares `first` wide from x0, z0, cut in two until their edges are no longer than
-// coarse(x, z), and at the hulls' sides finer; of those what is out of the hulls, or inside.
-// Whether an edge is cut goes by that edge alone, so the two faces at it always agree.
-template <class Coarse>
-Surface surfaceOf(double x0, double z0, double first, std::int32_t many, const std::vector<Waterline>& hulls, bool inside, const Coarse& coarse) {
-    Surface s;
-    struct Vertex { double x, z, hull; };   // hull: from the nearest, less than 0 inside
-    std::vector<Vertex> v;
-    const auto add = [&](double x, double z) {
-        double d = 1e30;
-        for (const Waterline& h : hulls) d = std::min(d, h.from(x, z));
-        v.push_back({x, z, d});
-        return static_cast<std::int32_t>(v.size()) - 1;
-    };
-    for (std::int32_t j = 0; j <= many; j++) for (std::int32_t i = 0; i <= many; i++) add(x0 + i * first, z0 + j * first);
-    using Three = std::array<std::int32_t, 3>;
-    std::vector<Three> open, next, done;
+// Many x many squares `first` wide from x0, z0.
+WaterFaces squares(double x0, double z0, double first, std::int32_t many) {
+    WaterFaces s;
+    for (std::int32_t j = 0; j <= many; j++) for (std::int32_t i = 0; i <= many; i++) s.v.push_back({x0 + i * first, z0 + j * first});
     for (std::int32_t j = 0; j < many; j++)
         for (std::int32_t i = 0; i < many; i++) {
-            const std::int32_t p = j * (many + 1) + i, q = p + many + 1;
-            open.push_back({p, q, p + 1});
-            open.push_back({p + 1, q, q + 1});
+            const auto p = static_cast<std::uint32_t>(j * (many + 1) + i), q = p + static_cast<std::uint32_t>(many) + 1;
+            s.t.insert(s.t.end(), {p, q, p + 1, p + 1, q, q + 1});
         }
+    return s;
+}
+
+// Those faces cut in two until their edges are no longer than coarse(x, z) (`ready`: they are), and at the
+// hulls' sides finer; of them what is out of the hulls, or inside.
+// Whether an edge is cut goes by that edge alone, so the two faces at it always agree.
+template <class Coarse>
+WaterFaces surfaceOf(const WaterFaces& from, const std::vector<Waterline>& hulls, bool inside, bool ready, const Coarse& coarse) {
+    WaterFaces s;
+    struct Vertex { double x, z, hull, fine; };   // hull: from the nearest, less than 0 inside; and how fine that is to be
+    std::vector<Vertex> v;
+    v.reserve(from.v.size() + 4096);
+    const auto add = [&](double x, double z) {
+        Vertex p{x, z, 1e30, 0};
+        for (const Waterline& h : hulls) if (const double d = h.from(x, z); d < p.hull) p.hull = d, p.fine = h.fine;
+        v.push_back(p);
+        return static_cast<std::int32_t>(v.size()) - 1;
+    };
+    for (const Flat& p : from.v) add(p.x, p.z);
+    using Three = std::array<std::int32_t, 3>;
+    std::vector<Three> open, next, done;
+    for (std::size_t i = 0; i < from.t.size(); i += 3) {
+        const Three t{static_cast<std::int32_t>(from.t[i]), static_cast<std::int32_t>(from.t[i + 1]), static_cast<std::int32_t>(from.t[i + 2])};
+        const Vertex &a = v[from.t[i]], &b = v[from.t[i + 1]], &c = v[from.t[i + 2]];
+        const double near = std::min({std::abs(a.hull), std::abs(b.hull), std::abs(c.hull)});
+        const auto to = [](const Vertex& p, const Vertex& q) { return (p.x - q.x) * (p.x - q.x) + (p.z - q.z) * (p.z - q.z); };
+        const double l2 = std::max({to(a, b), to(b, c), to(c, a)});
+        // (Fine enough already and far from any hull: most of a sea that was made before.)
+        (ready && near * near >= l2 ? done : open).push_back(t);
+    }
     Edges mids;
     const auto middle = [&](std::int32_t i, std::int32_t j) {
         const auto [to, fresh] = mids.find(i, j);
         if (!fresh) return *to;
         const Vertex a = v[static_cast<std::size_t>(i)], b = v[static_cast<std::size_t>(j)];
-        const double l = std::hypot(a.x - b.x, a.z - b.z), x = (a.x + b.x) / 2, z = (a.z + b.z) / 2;
+        const double l = far(a.x - b.x, a.z - b.z), x = (a.x + b.x) / 2, z = (a.z + b.z) / 2;
         // (A square's diagonal is as long as may be when its sides are.)
-        bool cuts = l > 1.5 * coarse(x, z);
-        const double near = std::min(std::abs(a.hull), std::abs(b.hull));
-        for (std::size_t h = 0; h < hulls.size() && !cuts && near < l; h++) cuts = l > hulls[h].fine && std::min(std::abs(hulls[h].from(a.x, a.z)), std::abs(hulls[h].from(b.x, b.z))) < l;
+        bool cuts = !ready && l > 1.5 * coarse(x, z);
+        cuts = cuts || (std::min(std::abs(a.hull), std::abs(b.hull)) < l && l > std::max(a.fine, b.fine));
         if (cuts) *to = add(x, z);
         return *to;
     };
@@ -171,21 +183,29 @@ Surface surfaceOf(double x0, double z0, double first, std::int32_t many, const s
 
     // What is on the wrong side is left out.
     std::vector<std::int32_t> kept;
-    mids.clear(done.size() / 2 + 1);
+    std::size_t crossed = 0;
+    const auto wrong = [&](std::int32_t i) { return (v[static_cast<std::size_t>(i)].hull < 0) != inside; };
+    for (const Three& t : done) crossed += wrong(t[0]) != wrong(t[1]) || wrong(t[1]) != wrong(t[2]);
+    mids.clear(2 * crossed);
     const auto side = [&](std::int32_t i, std::int32_t j) {
         const auto [to, fresh] = mids.find(i, j);
         if (!fresh) return *to;
         const Vertex a = v[static_cast<std::size_t>(std::min(i, j))], b = v[static_cast<std::size_t>(std::max(i, j))];
         const double at = a.hull / (a.hull - b.hull);
-        v.push_back({a.x + (b.x - a.x) * at, a.z + (b.z - a.z) * at, 0});
+        v.push_back({a.x + (b.x - a.x) * at, a.z + (b.z - a.z) * at, 0, 0});
         return *to = static_cast<std::int32_t>(v.size()) - 1;
     };
+    kept.reserve(3 * done.size());
     for (const Three& t : done) {
+        if (wrong(t[0]) == wrong(t[1]) && wrong(t[1]) == wrong(t[2])) {
+            if (!wrong(t[0])) kept.insert(kept.end(), {t[0], t[1], t[2]});
+            continue;
+        }
         std::int32_t k[4];
         int n = 0;
         for (std::size_t e = 0; e < 3; e++) {
             const std::int32_t a = t[e], b = t[(e + 1) % 3];
-            const bool out = (v[static_cast<std::size_t>(a)].hull < 0) != inside, then = (v[static_cast<std::size_t>(b)].hull < 0) != inside;
+            const bool out = wrong(a), then = wrong(b);
             if (!out) k[n++] = a;
             if (out != then) k[n++] = side(a, b);
         }
@@ -207,7 +227,7 @@ World::WaterMesh World::waterMesh(double atX, double atZ, double size, double ce
     Impl& s = *impl_;
     if (!s.sea.any() || !(size > 0) || !(cell > 0) || !std::isfinite(atX + atZ + size + cell)) return out;
     std::vector<Waterline> hulls;
-    std::vector<std::pair<Surface, double>> held;   // what is in them, and how high
+    std::vector<std::pair<WaterFaces, double>> held;   // what is in them, and how high
     for (std::uint32_t slot = 0; slot < s.bodies.size(); slot++) {
         const BodyRec& r = s.bodies[slot];
         if (!r.alive || !b3Body_IsValid(r.id)) continue;
@@ -221,21 +241,38 @@ World::WaterMesh World::waterMesh(double atX, double atZ, double size, double ce
         const std::vector<Waterline> in{lineOf(it->second, it->second.room, r.id, [&](D3) { return level; })};
         if (in[0].its.empty()) continue;
         const double wide = in[0].reach / 4;
-        held.push_back({surfaceOf(in[0].middle.x - 5 * wide, in[0].middle.z - 5 * wide, wide, 10, in, true, [&](double, double) { return wide; }), level});
+        held.push_back({surfaceOf(squares(in[0].middle.x - 5 * wide, in[0].middle.z - 5 * wide, wide, 10), in, true, false, [&](double, double) { return wide; }), level});
     }
 
+    // But for the hulls' sides it is kept from call to call, until what it is fine about has gone some way.
+    WaterFaces& kept = s.waterFaces;
+    const double strays = 4 * cell;
+    std::vector<WaterFaces::Fine> fine{{atX, atZ, 0}};
+    for (const Waterline& h : hulls) fine.push_back({h.middle.x, h.middle.z, h.reach});
+    bool same = kept.size == size && kept.cell == cell && kept.about.size() == fine.size();
+    for (std::size_t i = 0; i < fine.size() && same; i++)
+        same = far(fine[i].x - kept.about[i].x, fine[i].z - kept.about[i].z) + std::abs(fine[i].reach - kept.about[i].reach) <= strays;
     // How long an edge about there may be, but for a hull's side: what waves are shorter than two of it are not drawn.
     const auto coarse = [&](double x, double z) {
-        double off = std::hypot(x - atX, z - atZ);
-        for (const Waterline& h : hulls) off = std::min(off, std::max(0.0, std::hypot(x - h.middle.x, z - h.middle.z) - h.reach));
+        double off = 1e30;
+        for (const WaterFaces::Fine& a : kept.about) off = std::min(off, far(x - a.x, z - a.z) - a.reach - strays);
         return std::max(cell, kAway * off);
     };
-    // The first squares are the cell doubled so many times, and lie where the world has them: they do not swim along.
-    double first = cell;
-    while (first < size / 8) first *= 2;
-    const auto many = static_cast<std::int32_t>(std::ceil(size / first)) + 1;
-    const double x0 = (std::floor(atX / first) - many / 2) * first, z0 = (std::floor(atZ / first) - many / 2) * first;
-    const Surface sea = surfaceOf(x0, z0, first, many, hulls, false, coarse);
+    if (!same) {
+        kept.about = fine;
+        // The first squares are the cell doubled so many times, and lie where the world has them: they do not swim along.
+        double first = cell;
+        while (first < size / 8) first *= 2;
+        const auto many = static_cast<std::int32_t>(std::ceil(size / first)) + 1;
+        const double x0 = (std::floor(atX / first) - many / 2) * first, z0 = (std::floor(atZ / first) - many / 2) * first;
+        WaterFaces made = surfaceOf(squares(x0, z0, first, many), {}, false, false, coarse);
+        kept.v = std::move(made.v);
+        kept.t = std::move(made.t);
+        kept.size = size;
+        kept.cell = cell;
+    }
+    const WaterFaces cut = hulls.empty() ? WaterFaces{} : surfaceOf(kept, hulls, false, true, coarse);
+    const WaterFaces& sea = hulls.empty() ? kept : cut;
     out.indices = sea.t;
     out.positions.resize(3 * sea.v.size());
     out.normals.resize(3 * sea.v.size());
