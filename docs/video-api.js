@@ -5,7 +5,9 @@
 // Two surfaces, always built into bro (vcpkg: libvpx/libwebm/Opus):
 //
 //   1. <video> element playback, an HTMLMediaElement subset backed by the
-//      engine's WebM pipeline (VP9 video + Opus audio, local files). See the
+//      engine's own pipeline for local files: WebM and Matroska, with VP8 or VP9
+//      (CPU) or H.264 or H.265 (the GPU's decoder, on Windows and Linux)
+//      video and Opus audio. HDR (PQ, HLG) is shown as SDR. See the
 //      "<video> playback" section at the bottom of this file.
 //   2. VideoEncoder / GifEncoder, RGBA frames in, .webm / .gif file out.
 //
@@ -519,7 +521,7 @@ v.playbackRate = 2.0;
 // v.error, null, or { code, message, MEDIA_ERR_* } after a load that
 //                    could not open its source (code 4,
 //                    MEDIA_ERR_SRC_NOT_SUPPORTED: missing file, or not
-//                    WebM VP8/VP9 + Opus). Cleared by the next load. While
+//                    something bro decodes). Cleared by the next load. While
 //                    set, play() rejects with NotSupportedError.
 //
 // Attribute-reflected flags:

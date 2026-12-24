@@ -121,7 +121,7 @@ public:
     /// there is one; a new picture is a new buffer and this one is never
     /// written again.
     const std::shared_ptr<const std::vector<uint8_t>>& currentI420() const { return shown_; }
-    bool currentIsBt709() const { return shownBt709_; }
+    const util::YuvColour& currentColour() const { return shownColour_; }
     /// The same picture as RGBA8, converted here on the CPU when it is first
     /// asked for: for a canvas or WebGL, which read the pixels.
     const std::vector<uint8_t>& currentRgba();
@@ -183,7 +183,7 @@ private:
         int h = 0;
         TimeNs pts = -1;
         bool valid = false;
-        bool bt709 = false;   // VideoFrame::bt709
+        util::YuvColour colour;
         // Which stretch of playing this picture belongs to, stamped by the
         // worker. See `epoch_`.
         uint64_t epoch = 0;
@@ -258,7 +258,7 @@ private:
     Picture cur_;
     std::deque<Picture> staged_;
     std::shared_ptr<const std::vector<uint8_t>> shown_;   // currentI420()
-    bool shownBt709_ = false;
+    util::YuvColour shownColour_;
     std::vector<uint8_t> rgba_;                           // currentRgba(), of rgbaOf_
     std::shared_ptr<const std::vector<uint8_t>> rgbaOf_;
     int frameW_ = 0;

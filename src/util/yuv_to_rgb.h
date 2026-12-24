@@ -4,17 +4,31 @@
 
 namespace bro::util {
 
-// Convert an I420 (YUV 4:2:0 planar) frame to tightly-packed RGBA8.
-// `dst` must have capacity for width*height*4 bytes. Limited
-// range, by the BT.709 matrix or the BT.601 one: VideoFrame::bt709.
+/// What a picture's Y, U and V mean.
+struct YuvColour {
+    enum class Matrix : uint8_t { Bt601, Bt709, Bt2020 };
+    enum class Transfer : uint8_t { Sdr, Pq, Hlg };
+    Matrix matrix = Matrix::Bt601;
+    Transfer transfer = Transfer::Sdr;
+    bool wide = false;    // BT.2020's primaries, else BT.709's
+    bool full = false;    // black at 0 and white at the top, else 16 to 235 (of eight bits)
+    uint8_t depth = 8;    // more: a sample is a uint16_t, its bits the low ones
+    int bytes() const { return depth > 8 ? 2 : 1; }
+    bool operator==(const YuvColour&) const = default;
+};
+
+// An I420 (YUV 4:2:0 planar) frame as tightly-packed RGBA8, in sRGB. `dst`
+// must have capacity for width*height*4 bytes. Strides are in bytes.
 //
-// For whoever needs the pixels themselves: a canvas or WebGL reading a video,
-// the CPU renderer. A video drawn on the GPU hands over its planes instead
-// (render::SharedPixels::i420).
+// HDR comes out as SDR: its reference white (203 nits, ITU-R BT.2408) near
+// SDR's white, and what is brighter, to 1000 nits, rolled off above it.
+// gfx/shaders/video.bk does the same on the GPU, and is what a <video> on the
+// page goes through; this is for whoever needs the pixels themselves: a canvas
+// or WebGL reading a video, thumbnails, the CPU renderer.
 void i420ToRgba(const uint8_t* y, const uint8_t* u, const uint8_t* v,
                 int strideY, int strideU, int strideV,
                 int width, int height,
-                uint8_t* dst, int dstStride, bool bt709);
+                uint8_t* dst, int dstStride, const YuvColour& colour);
 
 // Same conversion, box-filtered down to dstW x dstH on the way out. For
 // thumbnails: converting a 1440p frame in full and then shrinking it costs
@@ -40,6 +54,6 @@ void i420ToRgbaScaled(const uint8_t* y, const uint8_t* u, const uint8_t* v,
                       int strideY, int strideU, int strideV,
                       int srcW, int srcH,
                       uint8_t* dst, int dstStride, int dstW, int dstH,
-                      int rotationDegrees, bool bt709);
+                      int rotationDegrees, const YuvColour& colour);
 
 } // namespace bro::util

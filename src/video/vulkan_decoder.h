@@ -18,6 +18,7 @@ void setVideoDevice(render::VulkanContext* vulkan);
 /// A decoder on that device; null without one, or when it does not decode
 /// `codec`. `configuration`: MP4's avcC or hvcC, whose packets have their
 /// units' lengths before them; empty for start codes.
-std::unique_ptr<VideoDecoder> createVulkanDecoder(Codec codec, std::span<const uint8_t> configuration);
+std::unique_ptr<VideoDecoder> createVulkanDecoder(Codec codec, std::span<const uint8_t> configuration,
+                                                  const PictureColour& container = {});
 
 } // namespace bro::video

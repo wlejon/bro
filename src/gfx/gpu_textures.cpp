@@ -21,7 +21,7 @@ constexpr auto kIdle = 2s;
 constexpr auto kIdleVideo = 100ms;
 
 size_t bytesOf(const Texture& t) {
-    const size_t texel = t.format() == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : t.format() == VK_FORMAT_R8_UNORM ? 1 : 4;
+    const size_t texel = t.format() == VK_FORMAT_R16G16B16A16_SFLOAT ? 8 : t.format() == VK_FORMAT_R8_UNORM ? 1 : t.format() == VK_FORMAT_R16_UNORM ? 2 : 4;
     const size_t base = size_t(t.width()) * size_t(t.height()) * texel;
     return t.levels() > 1 ? base * 4 / 3 : base;
 }
@@ -35,7 +35,7 @@ uint32_t levelsFor(int w, int h) {
 } // namespace
 
 void copyRows(VkCommandBuffer cmd, VkBuffer from, const Texture& to, int row, int rows) {
-    const VkDeviceSize texel = to.format() == VK_FORMAT_R8_UNORM ? 1 : 4;
+    const VkDeviceSize texel = to.format() == VK_FORMAT_R8_UNORM ? 1 : to.format() == VK_FORMAT_R16_UNORM ? 2 : 4;
     VkBufferImageCopy copy{};
     copy.bufferOffset = VkDeviceSize(row) * VkDeviceSize(to.width()) * texel;
     copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -204,6 +204,7 @@ std::shared_ptr<Texture> GpuCore::makePicture(const Image& image, uint32_t level
     const int w = image.width(), h = image.height();
     const uint8_t* const i420 = image.i420();
     const int cw = (w + 1) / 2, ch = (h + 1) / 2;   // of a video's U and V
+    const bool deep = image.colour().bytes() == 2;
     constexpr VkImageUsageFlags kCopied =
         VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     Upload u;
@@ -211,7 +212,7 @@ std::shared_ptr<Texture> GpuCore::makePicture(const Image& image, uint32_t level
         std::lock_guard lock(mutex);
         u.texture = make(w, h, VK_FORMAT_R8G8B8A8_UNORM, levels,
                          kCopied | (levels > 1 || i420 ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0));
-        if (i420) u.planes = make(2 * cw, h + ch, VK_FORMAT_R8_UNORM, 1, kCopied);
+        if (i420) u.planes = make(2 * cw, h + ch, deep ? VK_FORMAT_R16_UNORM : VK_FORMAT_R8_UNORM, 1, kCopied);
     }
     if (!u.texture || (i420 && !u.planes)) {
         LOG_ERROR("gfx: no texture for a %dx%d picture", w, h);
@@ -219,20 +220,21 @@ std::shared_ptr<Texture> GpuCore::makePicture(const Image& image, uint32_t level
     }
     // The pixels are copied without the lock: a big picture takes a while.
     const size_t pixels = size_t(w) * size_t(h);
-    const size_t bytes = i420 ? size_t(2 * cw) * size_t(h + ch) : pixels * 4;
+    const size_t each = deep ? 2 : 1;               // a sample of a video's
+    const size_t bytes = i420 ? size_t(2 * cw) * size_t(h + ch) * each : pixels * 4;
     if (!buffer(u.from, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
         return nullptr;
     }
     uint8_t* to = static_cast<uint8_t*>(u.from.mapped);
     if (i420) {
-        u.bt709 = image.bt709();
-        const size_t row = size_t(2 * cw);
-        for (int y = 0; y < h; ++y) std::memcpy(to + row * size_t(y), i420 + size_t(w) * size_t(y), size_t(w));
+        u.colour = image.colour();
+        const size_t row = size_t(2 * cw) * each, luma = size_t(w) * each, chroma = size_t(cw) * each;
+        for (int y = 0; y < h; ++y) std::memcpy(to + row * size_t(y), i420 + luma * size_t(y), luma);
         to += row * size_t(h);
-        for (const uint8_t* plane : {i420 + pixels, i420 + pixels + size_t(cw) * size_t(ch)}) {
-            for (int y = 0; y < ch; ++y) std::memcpy(to + row * size_t(y), plane + size_t(cw) * size_t(y), size_t(cw));
-            to += cw;
+        for (const uint8_t* plane : {i420 + pixels * each, i420 + pixels * each + chroma * size_t(ch)}) {
+            for (int y = 0; y < ch; ++y) std::memcpy(to + row * size_t(y), plane + chroma * size_t(y), chroma);
+            to += chroma;
         }
     } else if (image.premultiplied()) {
         std::memcpy(to, image.pixels(), bytes);
@@ -292,8 +294,10 @@ bool GpuCore::fromPlanes(Slot& s, const Upload& u) {
     s.views.push_back(view);
     render::cmdTransitionImage(s.cmd, t.image(), render::colorRange(), VK_IMAGE_LAYOUT_UNDEFINED,
                                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    const util::YuvColour& c = u.colour;
+    const int kind = int(c.matrix) + 4 * int(c.transfer) + (c.full ? 16 : 0) + (c.wide ? 32 : 0);
     over(s, p, view, t.width(), t.height(), images(s, u.planes->view(), u.planes->view()),
-         {float(t.width()), float(t.height()), u.bt709 ? 1.0f : 0.0f, 0});
+         {float(t.width()), float(t.height()), float(kind), float(c.depth)});
     render::cmdTransitionImage(s.cmd, t.image(), render::colorRange(), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     return true;

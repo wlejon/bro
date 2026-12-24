@@ -12,7 +12,8 @@ namespace {
 
 class VpxDecoder final : public VideoDecoder {
 public:
-    VpxDecoder(Codec codec, bool lowLatency) : codec_(codec), lowLatency_(lowLatency) {}
+    VpxDecoder(Codec codec, bool lowLatency, const PictureColour& container)
+        : codec_(codec), container_(container), lowLatency_(lowLatency) {}
 
     ~VpxDecoder() override {
         if (inited_) vpx_codec_destroy(&ctx_);
@@ -62,7 +63,7 @@ public:
         if (!inited_) return false;
         vpx_image_t* img = vpx_codec_get_frame(&ctx_, &iter_);
         if (!img) return false;
-        if (img->fmt != VPX_IMG_FMT_I420) return false;
+        if (img->fmt != VPX_IMG_FMT_I420 && img->fmt != VPX_IMG_FMT_I42016) return false;
 
         out.width = img->d_w;
         out.height = img->d_h;
@@ -73,9 +74,16 @@ public:
         out.strideY = img->stride[VPX_PLANE_Y];
         out.strideU = img->stride[VPX_PLANE_U];
         out.strideV = img->stride[VPX_PLANE_V];
-        out.bt709 = img->cs == VPX_CS_BT_709 ||
-                    (img->cs == VPX_CS_UNKNOWN && codec_ == Codec::VP9 &&
-                     (img->d_h >= 720 || img->d_w >= 1280));
+        PictureColour said;
+        said.fullRange = img->range == VPX_CR_FULL_RANGE;
+        switch (img->cs) {
+            case VPX_CS_BT_601:
+            case VPX_CS_SMPTE_170: said.matrix = 6; break;
+            case VPX_CS_BT_709: said.matrix = 1; break;
+            case VPX_CS_BT_2020: said.matrix = 9; break;
+            default: if (codec_ == Codec::VP8) said.matrix = 6;
+        }
+        out.colour = yuvColourOf(said, container_, int(img->d_w), int(img->d_h), int(img->bit_depth));
         out.storage.reset();
         needsKey_ = false;
         return true;
@@ -85,6 +93,7 @@ public:
 
 private:
     Codec codec_;
+    PictureColour container_;
     bool lowLatency_;
     bool inited_ = false;
     vpx_codec_ctx_t ctx_{};
@@ -95,16 +104,41 @@ private:
 
 } // namespace
 
-std::unique_ptr<VideoDecoder> createVpxDecoder(Codec codec, bool lowLatency) {
-    return std::make_unique<VpxDecoder>(codec, lowLatency);
+util::YuvColour yuvColourOf(PictureColour said, const PictureColour& container, int width, int height, int depth) {
+    if (said.primaries == 2) said.primaries = container.primaries;
+    if (said.transfer == 2) said.transfer = container.transfer;
+    if (said.matrix == 2) {
+        said.matrix = container.matrix;
+        said.fullRange = said.fullRange || container.fullRange;
+    }
+    if (said.matrix == 2) said.matrix = said.primaries == 9 ? 9 : height >= 720 || width >= 1280 ? 1 : 6;
+    if (said.primaries == 2 && (said.matrix == 9 || said.matrix == 10)) said.primaries = 9;
+    using C = util::YuvColour;
+    C c;
+    switch (said.matrix) {
+        case 5:
+        case 6: c.matrix = C::Matrix::Bt601; break;
+        case 9:
+        case 10: c.matrix = C::Matrix::Bt2020; break;
+        default: c.matrix = C::Matrix::Bt709;
+    }
+    c.transfer = said.transfer == 16 ? C::Transfer::Pq : said.transfer == 18 ? C::Transfer::Hlg : C::Transfer::Sdr;
+    c.wide = said.primaries == 9;
+    c.full = said.fullRange;
+    c.depth = uint8_t(depth);
+    return c;
+}
+
+std::unique_ptr<VideoDecoder> createVpxDecoder(Codec codec, bool lowLatency, const PictureColour& container) {
+    return std::make_unique<VpxDecoder>(codec, lowLatency, container);
 }
 
 std::unique_ptr<VideoDecoder> createVideoDecoder(const TrackInfo& track) {
     switch (track.codec) {
         case Codec::VP8:
-        case Codec::VP9: return createVpxDecoder(track.codec, /*lowLatency=*/false);
+        case Codec::VP9: return createVpxDecoder(track.codec, /*lowLatency=*/false, track.colour);
         case Codec::H264:
-        case Codec::H265: return createVulkanDecoder(track.codec, track.codecPrivate);
+        case Codec::H265: return createVulkanDecoder(track.codec, track.codecPrivate, track.colour);
         default: return nullptr;
     }
 }

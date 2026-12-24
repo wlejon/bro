@@ -48,6 +48,10 @@ struct Sps {
     int top() const { return std.sps_max_sub_layers_minus1; }
     int kept() const { return buffering.max_dec_pic_buffering_minus1[top()]; }   // besides the one being made
     int held() const { return buffering.max_num_reorder_pics[top()]; }
+    int latency() const {   // pictures one may wait through; 0: any number
+        const uint32_t more = buffering.max_latency_increase_plus1[top()];
+        return more ? held() + int(more) - 1 : 0;
+    }
     int blockSize() const { return 1 << (std.log2_min_luma_coding_block_size_minus3 + 3 + std.log2_diff_max_min_luma_coding_block_size); }
     int blocksWide() const { return (int(std.pic_width_in_luma_samples) + blockSize() - 1) / blockSize(); }
     int blocksHigh() const { return (int(std.pic_height_in_luma_samples) + blockSize() - 1) / blockSize(); }

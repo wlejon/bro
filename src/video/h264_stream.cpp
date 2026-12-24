@@ -215,10 +215,13 @@ struct Sps {
     }
 };
 
+constexpr int kExtended = 88;   // the profile
+
 struct Pps {
     std::vector<uint8_t> raw;
     StdVideoH264PictureParameterSet std{};
     StdVideoH264ScalingLists lists{};
+    bool sliceGroups = false;   // not decoded, and not read past them
 
     template <class SpsOf>
     static std::unique_ptr<Pps> read(std::span<const uint8_t> unit, SpsOf&& spsOf) {
@@ -233,7 +236,10 @@ struct Pps {
         p.seq_parameter_set_id = uint8_t(spsId);
         p.flags.entropy_coding_mode_flag = r.bit();
         p.flags.bottom_field_pic_order_in_frame_present_flag = r.bit();
-        if (r.ue() != 0) return nullptr;   // slice groups: Baseline's and Extended's alone
+        if (r.ue() != 0) {   // Baseline's and Extended's alone
+            s->sliceGroups = true;
+            return s;
+        }
         p.num_ref_idx_l0_default_active_minus1 = uint8_t(r.ue());
         p.num_ref_idx_l1_default_active_minus1 = uint8_t(r.ue());
         p.flags.weighted_pred_flag = r.bit();
@@ -486,7 +492,7 @@ private:
             profile_.pictureLayout = s.std.flags.frame_mbs_only_flag
                                          ? VK_VIDEO_DECODE_H264_PICTURE_LAYOUT_PROGRESSIVE_KHR
                                          : VK_VIDEO_DECODE_H264_PICTURE_LAYOUT_INTERLACED_INTERLEAVED_LINES_BIT_KHR;
-            if (s.std.chroma_format_idc != STD_VIDEO_H264_CHROMA_FORMAT_IDC_420 ||
+            if (s.std.profile_idc == kExtended || s.std.chroma_format_idc != STD_VIDEO_H264_CHROMA_FORMAT_IDC_420 ||
                 s.std.bit_depth_luma_minus8 != s.std.bit_depth_chroma_minus8) {
                 LOG_WARN("video: H.264 of profile %d with chroma format %d is not decoded", int(s.std.profile_idc), int(s.std.chroma_format_idc));
                 return false;
@@ -516,7 +522,7 @@ private:
             for (const auto& v : spss_)
                 if (v) stdSps_.push_back(v->std);
             for (const auto& v : ppss_)
-                if (v && spss_[v->std.seq_parameter_set_id]) stdPps_.push_back(v->std);
+                if (v && !v->sliceGroups && spss_[v->std.seq_parameter_set_id]) stdPps_.push_back(v->std);
             setsAdd_ = {VK_STRUCTURE_TYPE_VIDEO_DECODE_H264_SESSION_PARAMETERS_ADD_INFO_KHR, nullptr,
                         uint32_t(stdSps_.size()), stdSps_.data(), uint32_t(stdPps_.size()), stdPps_.data()};
             sets_ = {VK_STRUCTURE_TYPE_VIDEO_DECODE_H264_SESSION_PARAMETERS_CREATE_INFO_KHR, nullptr,
@@ -532,6 +538,11 @@ private:
         if (needsKey_ && !h.idr() && !intraSlice) return false;
         const Pps& pps = *ppss_[h.pps];
         const Sps& sps = *spss_[pps.std.seq_parameter_set_id];
+        if (pps.sliceGroups) {
+            LOG_WARN("video: H.264 with slice groups is not decoded");
+            needsKey_ = true;
+            return false;
+        }
         if (h.idr() || needsKey_) {
             order_.showDownTo(0, sink_);
             frames_.clear();

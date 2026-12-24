@@ -69,7 +69,8 @@ constexpr size_t kJobs = 4;   // pictures on their way through the device at onc
 
 class VulkanDecoder final : public VideoDecoder, PictureSink {
 public:
-    VulkanDecoder(render::VulkanContext& vulkan, Codec codec) : vk_(vulkan), device_(vulkan.device()), queue_(*vulkan.videoQueue()) {
+    VulkanDecoder(render::VulkanContext& vulkan, Codec codec, const PictureColour& container)
+        : vk_(vulkan), container_(container), device_(vulkan.device()), queue_(*vulkan.videoQueue()) {
         stream_ = codec == Codec::H264 ? createH264Stream(*this) : createH265Stream(*this);
     }
 
@@ -161,7 +162,7 @@ private:
         Buffer buffer;
         uint64_t ticket = 0;
         TimeNs pts = 0;
-        int width = 0, height = 0, bytesPerSample = 1;
+        int width = 0, height = 0, depth = 8;
         size_t chromaAt = 0;
         PictureColour colour;
         bool busy = false;
@@ -289,6 +290,11 @@ private:
             LOG_WARN("video: this GPU does not decode a stream of this kind (%d bits, %d)", info.bitDepth, int(r));
             return false;
         }
+        if (info.codedWidth < int(caps_.minCodedExtent.width) || info.codedHeight < int(caps_.minCodedExtent.height)) {
+            LOG_WARN("video: %dx%d is smaller than this GPU decodes (%ux%u)", info.codedWidth, info.codedHeight,
+                     caps_.minCodedExtent.width, caps_.minCodedExtent.height);
+            return false;
+        }
         if (info.codedWidth > int(caps_.maxCodedExtent.width) || info.codedHeight > int(caps_.maxCodedExtent.height) ||
             info.slots > int(caps_.maxDpbSlots)) {
             LOG_WARN("video: %dx%d with %d pictures kept is more than this GPU decodes", info.codedWidth, info.codedHeight, info.slots);
@@ -305,8 +311,7 @@ private:
             return false;
         }
 
-        extent_ = {std::max(uint32_t(info.codedWidth), caps_.minCodedExtent.width),
-                   std::max(uint32_t(info.codedHeight), caps_.minCodedExtent.height)};
+        extent_ = {uint32_t(info.codedWidth), uint32_t(info.codedHeight)};
         VkVideoSessionCreateInfoKHR create{VK_STRUCTURE_TYPE_VIDEO_SESSION_CREATE_INFO_KHR};
         create.queueFamilyIndex = uint32_t(vk_.videoDecode().family);
         create.pVideoProfile = &profile_;
@@ -502,7 +507,7 @@ private:
 
     VkVideoPictureResourceInfoKHR resource(VkImageView view) const {
         VkVideoPictureResourceInfoKHR r{VK_STRUCTURE_TYPE_VIDEO_PICTURE_RESOURCE_INFO_KHR};
-        r.codedExtent = {uint32_t(info_.codedWidth), uint32_t(info_.codedHeight)};
+        r.codedExtent = extent_;
         r.imageViewBinding = view;
         return r;
     }
@@ -589,8 +594,8 @@ private:
         out.width = info_.width;
         out.height = info_.height;
         out.colour = info_.colour;
-        out.bytesPerSample = info_.bitDepth > 8 ? 2 : 1;
-        const size_t cw = size_t(info_.width + 1) / 2, ch = size_t(info_.height + 1) / 2, b = size_t(out.bytesPerSample);
+        out.depth = info_.bitDepth;
+        const size_t cw = size_t(info_.width + 1) / 2, ch = size_t(info_.height + 1) / 2, b = info_.bitDepth > 8 ? 2 : 1;
         out.chromaAt = alignUp<size_t>(size_t(info_.width) * size_t(info_.height) * b, 16);
         if (!make(out.buffer, out.chromaAt + cw * ch * 2 * b, VK_BUFFER_USAGE_TRANSFER_DST_BIT)) return false;
         VkBufferImageCopy regions[2]{};
@@ -607,43 +612,40 @@ private:
         return true;
     }
 
-    // As I420 of eight bits, which holds until the next call.
+    // As I420, which holds until the next call.
     void hand(const Output& o, VideoFrame& out) {
-        const size_t w = size_t(o.width), h = size_t(o.height), cw = (w + 1) / 2, ch = (h + 1) / 2;
-        planes_.resize(w * h + cw * ch * 2);
+        out.colour = yuvColourOf(o.colour, container_, o.width, o.height, o.depth);
+        const size_t w = size_t(o.width), h = size_t(o.height), cw = (w + 1) / 2, ch = (h + 1) / 2, b = size_t(out.colour.bytes());
+        planes_.resize((w * h + cw * ch * 2) * b);
         uint8_t* const y = planes_.data();
-        uint8_t* const u = y + w * h;
-        uint8_t* const v = u + cw * ch;
-        if (o.bytesPerSample == 1) {
-            std::memcpy(y, o.buffer.bytes, w * h);
-            const uint8_t* const uv = o.buffer.bytes + o.chromaAt;
+        uint8_t* const u = y + w * h * b;
+        uint8_t* const v = u + cw * ch * b;
+        const auto take = [&]<class S>(S, int unused) {
+            const S* const luma = reinterpret_cast<const S*>(o.buffer.bytes);
+            const S* const uv = reinterpret_cast<const S*>(o.buffer.bytes + o.chromaAt);
+            S* const to[3] = {reinterpret_cast<S*>(y), reinterpret_cast<S*>(u), reinterpret_cast<S*>(v)};
+            if (unused == 0) std::memcpy(y, luma, w * h * b);
+            else for (size_t i = 0; i < w * h; ++i) to[0][i] = S(luma[i] >> unused);
             for (size_t i = 0; i < cw * ch; ++i) {
-                u[i] = uv[i * 2];
-                v[i] = uv[i * 2 + 1];
+                to[1][i] = S(uv[i * 2] >> unused);
+                to[2][i] = S(uv[i * 2 + 1] >> unused);
             }
-        } else {
-            const auto eight = [](uint16_t s) { return uint8_t(std::min(255, (s + 128) >> 8)); };
-            const uint16_t* const luma = reinterpret_cast<const uint16_t*>(o.buffer.bytes);
-            const uint16_t* const uv = reinterpret_cast<const uint16_t*>(o.buffer.bytes + o.chromaAt);
-            for (size_t i = 0; i < w * h; ++i) y[i] = eight(luma[i]);
-            for (size_t i = 0; i < cw * ch; ++i) {
-                u[i] = eight(uv[i * 2]);
-                v[i] = eight(uv[i * 2 + 1]);
-            }
-        }
+        };
+        if (b == 1) take(uint8_t{}, 0);
+        else take(uint16_t{}, 16 - o.depth);   // its bits are the high ones there
         out.width = uint32_t(w);
         out.height = uint32_t(h);
         out.pts = o.pts;
         out.y = y;
         out.u = u;
         out.v = v;
-        out.strideY = int(w);
-        out.strideU = out.strideV = int(cw);
-        out.bt709 = o.colour.matrix == 2 ? h >= 720 || w >= 1280 : o.colour.matrix != 5 && o.colour.matrix != 6;
+        out.strideY = int(w * b);
+        out.strideU = out.strideV = int(cw * b);
         out.storage.reset();
     }
 
     render::VulkanContext& vk_;
+    const PictureColour container_;
     VkDevice device_;
     render::VulkanQueue& queue_;
     render::VulkanQueue* copyQueue_ = nullptr;   // where pictures are copied when the decoding family cannot
@@ -680,14 +682,14 @@ private:
 
 void setVideoDevice(render::VulkanContext* vulkan) { g_device.store(vulkan); }
 
-std::unique_ptr<VideoDecoder> createVulkanDecoder(Codec codec, std::span<const uint8_t> configuration) {
+std::unique_ptr<VideoDecoder> createVulkanDecoder(Codec codec, std::span<const uint8_t> configuration, const PictureColour& container) {
     render::VulkanContext* const vulkan = g_device.load();
     if (!vulkan || !vulkan->videoQueue()) return nullptr;
     const VkVideoCodecOperationFlagsKHR bit = codec == Codec::H264   ? VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR
                                               : codec == Codec::H265 ? VK_VIDEO_CODEC_OPERATION_DECODE_H265_BIT_KHR
                                                                      : 0;
     if (!(vulkan->videoDecode().codecs & bit)) return nullptr;
-    auto decoder = std::make_unique<VulkanDecoder>(*vulkan, codec);
+    auto decoder = std::make_unique<VulkanDecoder>(*vulkan, codec, container);
     if (!decoder->init(codec, configuration)) return nullptr;
     return decoder;
 }

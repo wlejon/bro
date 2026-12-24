@@ -169,31 +169,28 @@ void VideoPipeline::storeFrame(Picture& dst, const VideoFrame& frame) {
     const int h = static_cast<int>(frame.height);
     if (w <= 0 || h <= 0 || w > 16384 || h > 16384) return;
 
-    const int cw = (w + 1) / 2, ch = (h + 1) / 2;
+    const int b = frame.colour.bytes(), row = w * b, cw = (w + 1) / 2 * b, ch = (h + 1) / 2;   // bytes across
     if (!frame.y || !frame.u || !frame.v ||
-        frame.strideY < w || frame.strideU < cw || frame.strideV < cw) {
+        frame.strideY < row || frame.strideU < cw || frame.strideV < cw) {
         return;
     }
-    const size_t ySize = static_cast<size_t>(w) * h;
+    const size_t ySize = static_cast<size_t>(row) * h;
     const size_t cSize = static_cast<size_t>(cw) * ch;
     dst.yuv.resize(ySize + cSize * 2);
     dst.w = w;
     dst.h = h;
     dst.pts = frame.pts;
-    dst.bt709 = frame.bt709;
+    dst.colour = frame.colour;
     dst.valid = true;
 
     uint8_t* dstY = dst.yuv.data();
     uint8_t* dstU = dstY + ySize;
     uint8_t* dstV = dstU + cSize;
-    for (int row = 0; row < h; ++row)
-        std::memcpy(dstY + static_cast<size_t>(row) * w,
-                    frame.y + static_cast<size_t>(row) * frame.strideY, w);
-    for (int row = 0; row < ch; ++row) {
-        std::memcpy(dstU + static_cast<size_t>(row) * cw,
-                    frame.u + static_cast<size_t>(row) * frame.strideU, cw);
-        std::memcpy(dstV + static_cast<size_t>(row) * cw,
-                    frame.v + static_cast<size_t>(row) * frame.strideV, cw);
+    for (int i = 0; i < h; ++i)
+        std::memcpy(dstY + static_cast<size_t>(i) * row, frame.y + static_cast<size_t>(i) * frame.strideY, row);
+    for (int i = 0; i < ch; ++i) {
+        std::memcpy(dstU + static_cast<size_t>(i) * cw, frame.u + static_cast<size_t>(i) * frame.strideU, cw);
+        std::memcpy(dstV + static_cast<size_t>(i) * cw, frame.v + static_cast<size_t>(i) * frame.strideV, cw);
     }
 }
 

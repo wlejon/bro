@@ -496,10 +496,10 @@ void VideoPipeline::recycleCaller(Picture&& p) {
 void VideoPipeline::show() {
     if (!cur_.valid || cur_.w <= 0 || cur_.h <= 0) return;
     const size_t cSize = static_cast<size_t>((cur_.w + 1) / 2) * ((cur_.h + 1) / 2);
-    if (cur_.yuv.size() < static_cast<size_t>(cur_.w) * cur_.h + cSize * 2) return;
+    if (cur_.yuv.size() < (static_cast<size_t>(cur_.w) * cur_.h + cSize * 2) * cur_.colour.bytes()) return;
     frameW_ = cur_.w;
     frameH_ = cur_.h;
-    shownBt709_ = cur_.bt709;
+    shownColour_ = cur_.colour;
     // Moved, not copied: whoever draws the picture shares these very planes.
     shown_ = std::make_shared<const std::vector<uint8_t>>(std::move(cur_.yuv));
     cur_.yuv = {};
@@ -510,13 +510,13 @@ const std::vector<uint8_t>& VideoPipeline::currentRgba() {
     if (rgbaOf_ == shown_) return rgba_;
     rgbaOf_ = shown_;
     if (!shown_) { rgba_.clear(); return rgba_; }
-    const int cw = (frameW_ + 1) / 2;
-    const size_t ySize = static_cast<size_t>(frameW_) * frameH_;
+    const int b = shownColour_.bytes(), wide = frameW_ * b, cw = (frameW_ + 1) / 2 * b;
+    const size_t ySize = static_cast<size_t>(wide) * frameH_;
     const size_t cSize = static_cast<size_t>(cw) * ((frameH_ + 1) / 2);
-    rgba_.resize(ySize * 4);
+    rgba_.resize(static_cast<size_t>(frameW_) * frameH_ * 4);
     const uint8_t* y = shown_->data();
-    util::i420ToRgba(y, y + ySize, y + ySize + cSize, frameW_, cw, cw, frameW_, frameH_,
-                     rgba_.data(), frameW_ * 4, shownBt709_);
+    util::i420ToRgba(y, y + ySize, y + ySize + cSize, wide, cw, cw, frameW_, frameH_,
+                     rgba_.data(), frameW_ * 4, shownColour_);
     return rgba_;
 }
 

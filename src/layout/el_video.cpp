@@ -748,7 +748,7 @@ void ElVideo::draw(render::Renderer* renderer,
         const int frameH = pipeline_->frameHeight();
         if (drawnFrame_ != pipeline_->currentI420()) {
             drawnFrame_ = pipeline_->currentI420();
-            drawnPicture_ = gfx::Image::video(drawnFrame_->data(), frameW, frameH, pipeline_->currentIsBt709(), drawnFrame_);
+            drawnPicture_ = gfx::Image::video(drawnFrame_->data(), frameW, frameH, pipeline_->currentColour(), drawnFrame_);
         }
 
         // The picture is fitted at the size it is *shown*, which is the

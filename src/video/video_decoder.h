@@ -2,6 +2,7 @@
 
 #include "video/media_packet.h"
 #include "video/media_source.h"
+#include "util/yuv_to_rgb.h"
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -27,9 +28,9 @@ struct VideoFrame {
     int strideU = 0;
     int strideV = 0;
 
-    // The YUV matrix: BT.709, else BT.601. What the stream says, or by its
-    // size where it says nothing (709 from 720 lines up, as every player has it).
-    bool bt709 = false;
+    // What the samples mean, and how many bits they are of (more than eight:
+    // two bytes each). Strides are in bytes.
+    util::YuvColour colour;
 
     // Owning buffer. libvpx owns its own output buffer internally, so in
     // practice this stays empty when frames are consumed synchronously
@@ -77,7 +78,12 @@ public:
 // VP8/VP9 decoder via libvpx. Picks the codec iface from the first packet
 // fed in (or the codec passed at open()). lowLatency=true configures the
 // decoder to skip reorder buffering — required for calling, fine for file.
-std::unique_ptr<VideoDecoder> createVpxDecoder(Codec codec, bool lowLatency);
+std::unique_ptr<VideoDecoder> createVpxDecoder(Codec codec, bool lowLatency, const PictureColour& container = {});
+
+/// What a frame's samples mean, by its stream, by its container where that is
+/// silent, and by its size where both are (BT.709 from 720 lines up, as every
+/// player has it).
+util::YuvColour yuvColourOf(PictureColour said, const PictureColour& container, int width, int height, int depth);
 
 /// What decodes a file's track on this machine: libvpx for VP8 and VP9, the
 /// GPU for H.264 and H.265. Null when nothing here does. A container's backend

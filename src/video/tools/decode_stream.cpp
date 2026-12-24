@@ -60,7 +60,8 @@ int main(int argc, char** argv) {
                 ++shown;
                 if (out.is_open())
                     out.write(reinterpret_cast<const char*>(frame.y),
-                              std::streamsize(size_t(frame.width) * frame.height + size_t((frame.width + 1) / 2) * ((frame.height + 1) / 2) * 2));
+                              std::streamsize((size_t(frame.width) * frame.height + size_t((frame.width + 1) / 2) * ((frame.height + 1) / 2) * 2) *
+                                              frame.colour.bytes()));
             }
         };
         const auto start = std::chrono::steady_clock::now();

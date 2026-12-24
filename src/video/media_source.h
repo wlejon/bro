@@ -7,6 +7,13 @@
 
 namespace bro::video {
 
+/// A picture's colours as a stream or its container says them, in ITU-T H.273's numbers.
+struct PictureColour {
+    uint8_t primaries = 2, transfer = 2, matrix = 2;   // 2: not said
+    bool fullRange = false;
+    bool operator==(const PictureColour&) const = default;
+};
+
 struct TrackInfo {
     uint32_t id = 0;
     TrackKind kind = TrackKind::Video;
@@ -39,6 +46,9 @@ struct TrackInfo {
     // element cannot express as a size, and claiming a size that is wrong is
     // worse than showing the picture as it was stored.
     int rotationDegrees = 0;
+
+    // What the container says of its colours, for what the stream does not.
+    PictureColour colour;
 
     // Audio
     uint32_t sampleRate = 0;

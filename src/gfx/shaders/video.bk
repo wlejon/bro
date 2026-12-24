@@ -1,14 +1,20 @@
 // A video's frame to colours (GpuCore::fromPlanes). Its planes come in one
 // texture of one channel: Y, below it U at the left and V at the right, each of
 // those at half the size, rounded up, and mixed smoothly between their samples.
-// Limited range, by BT.709's matrix or BT.601's.
+// What they mean is a util::YuvColour; util/yuv_to_rgb.cpp does the same on the
+// CPU, and says what becomes of HDR.
 
 struct Push {
     size: vec2<f32>,
-    bt709: vec2<f32>,
+    kind: f32,    // matrix (0: BT.601, 1: BT.709, 2: BT.2020) + 4 * transfer (0: SDR, 1: PQ, 2: HLG) + 16: full range + 32: BT.2020's primaries
+    depth: f32,   // bits; more than eight are the low ones of sixteen
 }
 
 @binding(1, 0) var planes: texture2d<vec4<f32>>;
+
+const kWhite: f32 = 203.0;   // nits: SDR's white, and HDR's reference
+const kPeak: f32 = 1000.0;
+const kKnee: f32 = 0.5;      // of SDR's white: below it light is as it was
 
 fn chroma(at: vec2<f32>, half: vec2<f32>, corner: vec2<f32>) -> f32 {
     let p = floor(at);
@@ -21,18 +27,80 @@ fn chroma(at: vec2<f32>, half: vec2<f32>, corner: vec2<f32>) -> f32 {
     let d = planes.fetch(vec2<i32>(hi.x as i32, hi.y as i32), 0).x;
     let top = a + (b - a) * k.x;
     let bottom = c + (d - c) * k.x;
-    return ((top + (bottom - top) * k.y) * 255.0 - 128.0) / 224.0;
+    return top + (bottom - top) * k.y;
+}
+
+fn to_linear(s: f32) -> f32 {
+    return select(s <= 0.04045, s / 12.92, pow((s + 0.055) / 1.055, 2.4));
+}
+
+fn from_linear(l: f32) -> f32 {
+    return select(l <= 0.0031308, l * 12.92, 1.055 * pow(l, 1.0 / 2.4) - 0.055);
+}
+
+fn from_pq(s: f32) -> f32 {
+    let p = pow(s, 1.0 / 78.84375);
+    return pow(max(p - 0.8359375, 0.0) / (18.8515625 - 18.6875 * p), 1.0 / 0.1593017578125) * (10000.0 / kWhite);
+}
+
+fn from_hlg(s: f32) -> f32 {
+    return select(s <= 0.5, s * s / 3.0, (exp((s - 0.55991073) / 0.17883277) + 0.28466892) / 12.0);
 }
 
 @fragment fn video_frag(push: Push) {
+    let kind = push.kind as i32;
+    let matrix = kind & 3;
+    let transfer = (kind >> 2) & 3;
+    let full = (kind & 16) != 0;
+    let wide = (kind & 32) != 0;
+
+    // In steps of eight bits.
+    let unit = exp2(push.depth - 8.0);
+    let steps = select(push.depth > 8.5, 65535.0 / unit, 255.0);
+    let top = 256.0 - 1.0 / unit;
     let p = floor(frag_coord().xy);
     let half = floor((push.size + vec2<f32>(1.0)) * 0.5);
-    let y = (planes.fetch(vec2<i32>(p.x as i32, p.y as i32), 0).x * 255.0 - 16.0) / 219.0;
+    let luma = planes.fetch(vec2<i32>(p.x as i32, p.y as i32), 0).x * steps;
+    let y = select(full, luma / top, (luma - 16.0) / 219.0);
     let at = (p + vec2<f32>(0.5)) * 0.5 - vec2<f32>(0.5);
-    let u = chroma(at, half, vec2<f32>(0.0, push.size.y));
-    let v = chroma(at, half, vec2<f32>(half.x, push.size.y));
-    let bt601 = vec3<f32>(y + 1.402 * v, y - 0.344136 * u - 0.714136 * v, y + 1.772 * u);
-    let bt709 = vec3<f32>(y + 1.5748 * v, y - 0.187324 * u - 0.468124 * v, y + 1.8556 * u);
-    let rgb = clamp(select(push.bt709.x > 0.5, bt709, bt601), vec3<f32>(0.0), vec3<f32>(1.0));
+    let range = select(full, top, 224.0);
+    let u = (chroma(at, half, vec2<f32>(0.0, push.size.y)) * steps - 128.0) / range;
+    let v = (chroma(at, half, vec2<f32>(half.x, push.size.y)) * steps - 128.0) / range;
+
+    var rgb = vec3<f32>(y + 1.5748 * v, y - 0.187324 * u - 0.468124 * v, y + 1.8556 * u);
+    if (matrix == 0) {
+        rgb = vec3<f32>(y + 1.402 * v, y - 0.344136 * u - 0.714136 * v, y + 1.772 * u);
+    }
+    if (matrix == 2) {
+        rgb = vec3<f32>(y + 1.4746 * v, y - 0.164553 * u - 0.571353 * v, y + 1.8814 * u);
+    }
+    rgb = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+
+    if (wide || transfer != 0) {
+        if (transfer == 1) {
+            rgb = vec3<f32>(from_pq(rgb.x), from_pq(rgb.y), from_pq(rgb.z));
+        } else if (transfer == 2) {
+            // As a display of 1000 nits shows the scene (BT.2100).
+            rgb = vec3<f32>(from_hlg(rgb.x), from_hlg(rgb.y), from_hlg(rgb.z));
+            let seen = 0.2627 * rgb.x + 0.6780 * rgb.y + 0.0593 * rgb.z;
+            rgb = rgb * (pow(max(seen, 0.000001), 0.2) * (kPeak / kWhite));
+        } else {
+            rgb = vec3<f32>(to_linear(rgb.x), to_linear(rgb.y), to_linear(rgb.z));
+        }
+        if (wide) {
+            rgb = vec3<f32>(1.6604910 * rgb.x - 0.5876411 * rgb.y - 0.0728499 * rgb.z,
+                            -0.1245505 * rgb.x + 1.1328999 * rgb.y - 0.0083494 * rgb.z,
+                            -0.0181508 * rgb.x - 0.1005789 * rgb.y + 1.1187297 * rgb.z);
+            rgb = max(rgb, vec3<f32>(0.0));
+        }
+        let most = max(rgb.x, max(rgb.y, rgb.z));
+        if (transfer != 0 && most > kKnee) {
+            let s = (most - kKnee) / (1.0 - kKnee);
+            let end = (kPeak / kWhite - kKnee) / (1.0 - kKnee);
+            rgb = rgb * ((kKnee + (1.0 - kKnee) * s * (1.0 + s / (end * end)) / (1.0 + s)) / most);
+        }
+        rgb = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+        rgb = vec3<f32>(from_linear(rgb.x), from_linear(rgb.y), from_linear(rgb.z));
+    }
     set_frag_output(0, vec4<f32>(rgb, 1.0));
 }

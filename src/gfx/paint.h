@@ -6,6 +6,7 @@
 // Colours are sRGB, encoded, as CSS writes them, and mixed as they are.
 
 #include "gfx/path.h"
+#include "util/yuv_to_rgb.h"
 
 #include <cstdint>
 #include <memory>
@@ -57,8 +58,8 @@ public:
     static std::shared_ptr<const Image> copy(const uint8_t* rgba, int width, int height, size_t stride,
                                              bool premultiplied);
     /// A video's frame: Y at full size, then U and V at half (rounded up), rows
-    /// packed, of limited range, by BT.709's matrix or BT.601's.
-    static std::shared_ptr<const Image> video(const uint8_t* i420, int width, int height, bool bt709,
+    /// packed; `colour` says what they mean.
+    static std::shared_ptr<const Image> video(const uint8_t* i420, int width, int height, const util::YuvColour& colour,
                                               std::shared_ptr<const void> owner);
     static std::shared_ptr<const Image> of(std::shared_ptr<const Texture> texture, int width, int height);
 
@@ -71,7 +72,7 @@ public:
     /// first asked for, which takes a while.
     const uint8_t* pixels() const { return i420_ ? converted() : pixels_; }
     const uint8_t* i420() const { return i420_; }
-    bool bt709() const { return bt709_; }
+    const util::YuvColour& colour() const { return colour_; }   // of i420()
     bool premultiplied() const { return premultiplied_; }
     const std::shared_ptr<const Texture>& texture() const { return texture_; }
     const std::shared_ptr<const void>& owner() const { return owner_; }
@@ -84,7 +85,7 @@ private:
     bool premultiplied_ = true;
     const uint8_t* pixels_ = nullptr;
     const uint8_t* i420_ = nullptr;
-    bool bt709_ = false;
+    util::YuvColour colour_;
     mutable std::once_flag once_;
     mutable std::unique_ptr<uint8_t[]> rgba_;
     std::shared_ptr<const void> owner_;

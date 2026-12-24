@@ -65,7 +65,7 @@ struct GpuCore : std::enable_shared_from_this<GpuCore> {
         int row = 0;                        // those before it are there already
         uint64_t copied = 0;                // by the upload queue, which has let go of it: its ticket
         std::shared_ptr<Texture> planes;    // a video's, from which `texture` is drawn
-        bool bt709 = false;
+        util::YuvColour colour;             // what those mean
     };
 
     explicit GpuCore(render::VulkanContext& v) : vulkan(&v) {}

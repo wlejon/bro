@@ -479,7 +479,7 @@ bool grabThumbnails(const std::string& path, int count, int height,
                          frame.strideY, frame.strideU, frame.strideV,
                          static_cast<int>(frame.width), static_cast<int>(frame.height),
                          out.rgba.data() + static_cast<size_t>(i) * tw * 4,
-                         stride, tw, height, rot, frame.bt709);
+                         stride, tw, height, rot, frame.colour);
         out.times[static_cast<size_t>(i)] = frame.pts;
         ++filled;
     }

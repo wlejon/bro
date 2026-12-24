@@ -6,7 +6,7 @@
 // the headers and keep the decoded picture buffer's books; vulkan_decoder does
 // the decoding.
 
-#include "video/media_packet.h"
+#include "video/media_source.h"
 
 #include <vulkan/vulkan.h>
 
@@ -18,12 +18,6 @@
 namespace bro::video {
 
 /// How a picture's numbers are colours.
-struct PictureColour {
-    uint8_t primaries = 2, transfer = 2, matrix = 2;   // as in ITU-T H.273; 2: not said
-    bool fullRange = false;
-    bool operator==(const PictureColour&) const = default;
-};
-
 struct SequenceInfo {
     VkVideoCodecOperationFlagBitsKHR codec{};
     const void* profileNext = nullptr;        // VkVideoDecodeH264ProfileInfoKHR and the like
@@ -86,18 +80,24 @@ public:
     struct Waiting {
         int32_t order;
         uint64_t id;
+        int passed = 0;   // pictures that came since, to be shown before it
     };
-    void add(int32_t order, uint64_t id) { waiting_.push_back({order, id}); }
+    void add(int32_t order, uint64_t id) {
+        for (Waiting& w : waiting_) w.passed += w.order > order;
+        waiting_.push_back({order, id});
+    }
+    void showFirst(PictureSink& sink) {
+        size_t first = 0;
+        for (size_t i = 1; i < waiting_.size(); ++i)
+            if (waiting_[i].order < waiting_[first].order) first = i;
+        sink.show(waiting_[first].id);
+        waiting_.erase(waiting_.begin() + std::ptrdiff_t(first));
+    }
     /// Shows the first ones until no more than `keep` wait.
     void showDownTo(size_t keep, PictureSink& sink) {
-        while (waiting_.size() > keep) {
-            size_t first = 0;
-            for (size_t i = 1; i < waiting_.size(); ++i)
-                if (waiting_[i].order < waiting_[first].order) first = i;
-            sink.show(waiting_[first].id);
-            waiting_.erase(waiting_.begin() + std::ptrdiff_t(first));
-        }
+        while (waiting_.size() > keep) showFirst(sink);
     }
+    const std::vector<Waiting>& waiting() const { return waiting_; }
     void dropAll(PictureSink& sink) {
         for (const Waiting& w : waiting_) sink.drop(w.id);
         waiting_.clear();

@@ -109,6 +109,10 @@ bool WebMDemuxer::open(const std::string& path) {
             ti.kind = TrackKind::Video;
             ti.width = static_cast<uint32_t>(w);
             ti.height = static_cast<uint32_t>(h);
+            if (const mkvparser::Colour* c = vt->GetColour()) {
+                const auto said = [](long long v) { return v > 0 && v < 256 ? uint8_t(v) : uint8_t(2); };
+                ti.colour = {said(c->primaries), said(c->transfer_characteristics), said(c->matrix_coefficients), c->range == 2};
+            }
             ti.rotationDegrees = rotationFromProjection(vt->GetProjection());
         } else if (track->GetType() == mkvparser::Track::kAudio) {
             const auto* at = static_cast<const mkvparser::AudioTrack*>(track);

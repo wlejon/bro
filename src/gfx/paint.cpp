@@ -36,14 +36,14 @@ ImageRef Image::copy(const uint8_t* rgba, int width, int height, size_t stride, 
     return wrap(at, width, height, premultiplied, std::move(own));
 }
 
-ImageRef Image::video(const uint8_t* i420, int width, int height, bool bt709, std::shared_ptr<const void> owner) {
+ImageRef Image::video(const uint8_t* i420, int width, int height, const util::YuvColour& colour, std::shared_ptr<const void> owner) {
     if (!i420 || width <= 0 || height <= 0) return nullptr;
     std::shared_ptr<Image> out(new Image);
     out->id_ = newId();
     out->width_ = width;
     out->height_ = height;
     out->i420_ = i420;
-    out->bt709_ = bt709;
+    out->colour_ = colour;
     out->owner_ = std::move(owner);
     return out;
 }
@@ -51,10 +51,11 @@ ImageRef Image::video(const uint8_t* i420, int width, int height, bool bt709, st
 const uint8_t* Image::converted() const {
     std::call_once(once_, [this] {
         const int half = (width_ + 1) / 2;
-        const uint8_t* u = i420_ + size_t(width_) * size_t(height_);
-        const uint8_t* v = u + size_t(half) * size_t((height_ + 1) / 2);
+        const int b = colour_.bytes();
+        const uint8_t* u = i420_ + size_t(width_) * size_t(height_) * size_t(b);
+        const uint8_t* v = u + size_t(half) * size_t((height_ + 1) / 2) * size_t(b);
         rgba_ = std::make_unique_for_overwrite<uint8_t[]>(size_t(width_) * size_t(height_) * 4);
-        util::i420ToRgba(i420_, u, v, width_, half, half, width_, height_, rgba_.get(), width_ * 4, bt709_);
+        util::i420ToRgba(i420_, u, v, width_ * b, half * b, half * b, width_, height_, rgba_.get(), width_ * 4, colour_);
     });
     return rgba_.get();
 }

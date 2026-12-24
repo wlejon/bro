@@ -45,9 +45,10 @@ public:
     explicit H265Stream(PictureSink& sink) : sink_(sink) {}
 
     bool nal(std::span<const uint8_t> unit, TimeNs pts) override {
-        if (unit.size() < 3) return true;
+        if (unit.size() < 2) return true;
         const int type = unit[0] >> 1 & 63, layer = (unit[0] & 1) << 5 | unit[1] >> 3;
         if (layer != 0) return true;
+        if (unit.size() < 3 && type != 36 && type != 37) return true;
         if (type < 32) return type <= 9 || (type >= 16 && type <= 21) ? slice(unit, pts) : true;
         switch (type) {
             case 32: return take(vpss_, Vps::read(unit), [](const Vps& v) { return v.std.vps_video_parameter_set_id; });
@@ -57,7 +58,6 @@ public:
             case 36:
             case 37: {   // the end of a sequence, or of the stream
                 const bool ok = endPicture();
-                order_.showDownTo(0, sink_);
                 afresh_ = true;
                 return ok;
             }
@@ -77,10 +77,10 @@ public:
             needsKey_ = true;
             return false;
         }
-        frames_.push_back({picture_.into.slot, info_.PicOrderCntVal, false});
+        frames_.push_back({picture_.into.slot, info_.PicOrderCntVal, false, id});
         if (show_) order_.add(info_.PicOrderCntVal, id);
         else sink_.drop(id);
-        order_.showDownTo(size_t(sps_->held()), sink_);
+        showWhatMust(false);
         return true;
     }
 
@@ -103,7 +103,24 @@ private:
         int slot;
         int32_t poc;
         bool longTerm;
+        uint64_t id;
     };
+
+    // C.5.2: which pictures wait no longer, with one about to come or just in.
+    void showWhatMust(bool coming) {
+        const auto& waiting = order_.waiting();
+        const auto must = [&] {
+            if (waiting.empty()) return false;
+            if (int(waiting.size()) > sps_->held()) return true;
+            const int most = sps_->latency();
+            if (most > 0 && std::any_of(waiting.begin(), waiting.end(), [&](const auto& w) { return w.passed >= most; })) return true;
+            const auto alone = std::count_if(waiting.begin(), waiting.end(), [&](const auto& w) {
+                return std::none_of(frames_.begin(), frames_.end(), [&](const Kept& k) { return k.id == w.id; });
+            });
+            return coming && int(frames_.size()) + int(alone) > sps_->kept();
+        };
+        while (must()) order_.showFirst(sink_);
+    }
 
     template <class T, size_t N, class IdOf>
     bool take(std::array<std::unique_ptr<T>, N>& sets, std::unique_ptr<T> s, IdOf&& idOf) {
@@ -262,7 +279,8 @@ private:
         if (h.irap()) skipRasl_ = clean;
         if (h.rasl() && skipRasl_) return 0;
         if (clean) {
-            if (h.noOutputOfPrior && !afresh_) order_.dropAll(sink_);
+            // (Always so for the CRA picture.)
+            if (h.noOutputOfPrior || (!h.idr() && !h.bla())) order_.dropAll(sink_);
             else order_.showDownTo(0, sink_);
             frames_.clear();
         }
@@ -295,6 +313,8 @@ private:
             needsKey_ = true;
             return -1;
         }
+
+        showWhatMust(true);
 
         picture_.bytes.clear();
         slices_.clear();

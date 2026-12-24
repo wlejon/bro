@@ -262,7 +262,7 @@ bro.media.canDecode = function(type) {};
  * before `t` (the first picture for a `t` before it, the last past the end). Reading forward
  * decodes on from the picture held; going back, or jumping more than two seconds ahead, seeks to
  * the keyframe before and decodes forward. A quarter-turned phone clip comes out upright, its
- * width and height swapped. Opened through the media backends: WebM (VP8/VP9) in bro, anything a
+ * width and height swapped. Opened through the media backends: what a `<video>` plays (video-api.js), and anything a
  * host's registered backend reads. Reading a path outside the app's folders needs `files`.
  * Synchronous; one reader is used on one thread.
  *
