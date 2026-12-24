@@ -508,7 +508,9 @@ class TimelineNetRollbackSession {
 
     /**
      * Drive chunked snapshot retransmissions, sliding-window sends, and periodic
-     * ping/RTT maintenance without advancing a simulation frame.
+     * ping/RTT maintenance without advancing a simulation frame. `step()` does it too:
+     * a side that has stopped stepping while others still wait for its inputs keeps
+     * calling this every frame, as it is what repeats the last inputs if they were lost.
      * @returns {{retransmittedChunks: number, activeOutboundTransfers: number, activeInboundTransfers: number}}
      */
     poll() {}

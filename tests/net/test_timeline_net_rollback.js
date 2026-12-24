@@ -120,7 +120,7 @@ assert(pumpUntil(() => connectedPeers.length >= 1 && w1Msgs.some((m) => m.ev ===
 
 // Step host and worker 1 concurrently to frame 100 under real 12% UDP packet loss + jitter
 const MATCH_F1 = 100;
-w1.postMessage({ cmd: 'stepTo', seq: ++seq, targetFrame: MATCH_F1, localPlayerId: 1, intervalMs: 4 });
+w1.postMessage({ cmd: 'stepTo', seq: ++seq, targetFrame: MATCH_F1, localPlayerId: 1, intervalMs: 4, loseFrom: MATCH_F1 - 4 });
 const w1StepSeq = seq;
 for (let f = 1; f <= MATCH_F1; ++f) {
     hostNetRb.step(inputFor(0, f));

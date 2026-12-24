@@ -53,6 +53,7 @@ let hostConn = null;
 let desyncEvents = [];
 let joinEvents = [];
 let resyncEvents = [];
+let polling = 0;
 
 onmessage = (e) => {
     const m = e.data;
@@ -91,6 +92,8 @@ onmessage = (e) => {
                 postMessage({ ev: 'connected', conn });
             });
             bro.net.connect('127.0.0.1', m.port);
+            // As an app does every frame, stepping or not: it is what repeats a last bundle that was lost.
+            polling = setInterval(() => netRb.poll(), 8);
             break;
         }
         case 'stepTo': {
@@ -100,9 +103,12 @@ onmessage = (e) => {
                 const st = netRb.stats();
                 netRb.poll();
                 if (st.currentFrame < target) {
+                    // The last frames are lost whole, so the host only gets them if the last bundle is repeated.
+                    if (m.loseFrom === st.currentFrame + 1) bro.net.setPeerSimulatedLoss(hostConn, 1, 10, 30);
                     netRb.step(inputFor(pid, st.currentFrame + 1));
                 } else {
                     clearInterval(timer);
+                    if (m.loseFrom) bro.net.setPeerSimulatedLoss(hostConn, 0.12, 10, 30);
                     postMessage({
                         ev: 'stepped',
                         seq: m.seq,
@@ -143,6 +149,7 @@ onmessage = (e) => {
             break;
         }
         case 'shutdown': {
+            clearInterval(polling);
             if (netRb) netRb.close();
             bro.net.close();
             postMessage({ ev: 'closed', seq: m.seq });
