@@ -125,8 +125,9 @@ WaterFaces squares(double x0, double z0, double first, std::int32_t many) {
 // Those faces cut in two until their edges are no longer than coarse(x, z) (`ready`: they are), and at the
 // hulls' sides finer; of them what is out of the hulls, or inside.
 // Whether an edge is cut goes by that edge alone, so the two faces at it always agree.
+// `was`: for each of its points which of from's it is, -1 for a new one.
 template <class Coarse>
-WaterFaces surfaceOf(const WaterFaces& from, const std::vector<Waterline>& hulls, bool inside, bool ready, const Coarse& coarse) {
+WaterFaces surfaceOf(const WaterFaces& from, const std::vector<Waterline>& hulls, bool inside, bool ready, const Coarse& coarse, std::vector<std::int32_t>* was = nullptr) {
     WaterFaces s;
     struct Vertex { double x, z, hull, fine; };   // hull: from the nearest, less than 0 inside; and how fine that is to be
     std::vector<Vertex> v;
@@ -214,7 +215,11 @@ WaterFaces surfaceOf(const WaterFaces& from, const std::vector<Waterline>& hulls
     std::vector<std::int32_t> now(v.size(), -1);
     for (const std::int32_t i : kept) {
         std::int32_t& to = now[static_cast<std::size_t>(i)];
-        if (to < 0) to = static_cast<std::int32_t>(s.v.size()), s.v.push_back({v[static_cast<std::size_t>(i)].x, v[static_cast<std::size_t>(i)].z});
+        if (to < 0) {
+            to = static_cast<std::int32_t>(s.v.size());
+            s.v.push_back({v[static_cast<std::size_t>(i)].x, v[static_cast<std::size_t>(i)].z});
+            if (was) was->push_back(static_cast<std::size_t>(i) < from.v.size() ? i : -1);
+        }
         s.t.push_back(static_cast<std::uint32_t>(to));
     }
     return s;
@@ -271,15 +276,52 @@ World::WaterMesh World::waterMesh(double atX, double atZ, double size, double ce
         kept.size = size;
         kept.cell = cell;
     }
-    const WaterFaces cut = hulls.empty() ? WaterFaces{} : surfaceOf(kept, hulls, false, true, coarse);
-    const WaterFaces& sea = hulls.empty() ? kept : cut;
-    out.indices = sea.t;
-    out.positions.resize(3 * sea.v.size());
-    out.normals.resize(3 * sea.v.size());
+    // Only the faces at a hull's side are cut; the rest are as they were, or left out inside. What is farther from
+    // any side than its own edges are long is not cut, so the two agree where they meet.
     constexpr std::size_t lot = 512;
-    s.fanout().run((sea.v.size() + lot - 1) / lot, [&](std::size_t q) {
-        for (std::size_t i = q * lot; i < std::min(sea.v.size(), (q + 1) * lot); i++) {
-            const Flat& p = sea.v[i];
+    std::vector<Flat> fresh;   // the points that are not kept's, numbered after them
+    if (hulls.empty()) out.indices = kept.t;
+    else {
+        std::vector<double> off(kept.v.size(), 1e30);   // from the nearest side, less than 0 inside
+        s.fanout().run((off.size() + lot - 1) / lot, [&](std::size_t q) {
+            for (std::size_t i = q * lot; i < std::min(off.size(), (q + 1) * lot); i++)
+                for (const Waterline& h : hulls) off[i] = std::min(off[i], h.from(kept.v[i].x, kept.v[i].z));
+        });
+        WaterFaces about;
+        std::vector<std::uint32_t> whose;   // which of kept's each of about's points is
+        std::vector<std::int32_t> now(kept.v.size(), -1);
+        out.indices.reserve(kept.t.size() + 4096);
+        for (std::size_t i = 0; i < kept.t.size(); i += 3) {
+            const std::uint32_t* t = &kept.t[i];
+            const Flat &a = kept.v[t[0]], &b = kept.v[t[1]], &c = kept.v[t[2]];
+            const auto to = [](const Flat& p, const Flat& q) { return (p.x - q.x) * (p.x - q.x) + (p.z - q.z) * (p.z - q.z); };
+            const double near = std::min({std::abs(off[t[0]]), std::abs(off[t[1]]), std::abs(off[t[2]])});
+            if (near * near >= std::max({to(a, b), to(b, c), to(c, a)})) {
+                if (off[t[0]] >= 0) out.indices.insert(out.indices.end(), t, t + 3);
+                continue;
+            }
+            for (int e = 0; e < 3; e++) {
+                std::int32_t& at = now[t[e]];
+                if (at < 0) at = static_cast<std::int32_t>(about.v.size()), about.v.push_back(kept.v[t[e]]), whose.push_back(t[e]);
+                about.t.push_back(static_cast<std::uint32_t>(at));
+            }
+        }
+        std::vector<std::int32_t> was;
+        const WaterFaces cut = surfaceOf(about, hulls, false, true, coarse, &was);
+        std::vector<std::uint32_t> to(cut.v.size());
+        for (std::size_t i = 0; i < to.size(); i++) {
+            if (was[i] >= 0) { to[i] = whose[static_cast<std::size_t>(was[i])]; continue; }
+            to[i] = static_cast<std::uint32_t>(kept.v.size() + fresh.size());
+            fresh.push_back(cut.v[i]);
+        }
+        for (const std::uint32_t i : cut.t) out.indices.push_back(to[i]);
+    }
+    const std::size_t all = kept.v.size() + fresh.size();
+    out.positions.resize(3 * all);
+    out.normals.resize(3 * all);
+    s.fanout().run((all + lot - 1) / lot, [&](std::size_t q) {
+        for (std::size_t i = q * lot; i < std::min(all, (q + 1) * lot); i++) {
+            const Flat& p = i < kept.v.size() ? kept.v[i] : fresh[i - kept.v.size()];
             const D3 at = s.sea.surface(p.x, p.z, coarse(p.x, p.z));
             const double l = std::sqrt(1 + at.x * at.x + at.z * at.z);
             const float x[3] = {static_cast<float>(p.x), static_cast<float>(at.y), static_cast<float>(p.z)};
