@@ -502,6 +502,12 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
                 impl_->input_.spaceActivation.assign(impl_->document_.get(), el);
                 return true;
             case KeyActivation::None:
+                // A checkbox or a radio has no use of its own for Enter: it
+                // submits the form.
+                if (enter && checkable(el) && implicitSubmission(el)) {
+                    impl_->uiDirty_ = true;
+                    return true;
+                }
                 break;
         }
         return false;

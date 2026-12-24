@@ -655,16 +655,19 @@ bool serializeMessage(Value val, std::span<const Value> transfers, Message& out,
 
 std::vector<ev::Persistent> collectTransferList(std::span<const Value> args, size_t index) {
     std::vector<ev::Persistent> roots;
-    // args[index] is a rooted argument slot, current across every read.
     if (args.size() <= index || !ev::isObject(args[index])) return roots;
-    Value lenV = ev::getProperty(args[index], "length");
+    ev::Persistent list(args[index]);
+    // postMessage(message, { transfer }): the list is that member.
+    if (!ev::isArray(list.get())) {
+        const Value inner = ev::getProperty(list.get(), "transfer");
+        if (ev::isObject(inner)) list.set(inner);
+    }
+    const Value lenV = ev::getProperty(list.get(), "length");
     if (!ev::isNumber(lenV)) return roots;
     uint32_t n = 0;
     if (!lengthWithin(ev::toDouble(lenV), kMaxHostListLength, n) || n == 0) return roots;
     roots.reserve(n);
-    for (uint32_t i = 0; i < n; ++i) {
-        roots.emplace_back(ev::getElement(args[index], i));
-    }
+    for (uint32_t i = 0; i < n; ++i) roots.emplace_back(ev::getElement(list.get(), i));
     return roots;
 }
 

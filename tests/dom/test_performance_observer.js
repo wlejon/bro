@@ -1,0 +1,20 @@
+// PerformanceObserver, and the detail of marks and measures.
+const got = [];
+const o = new PerformanceObserver((list, me) => got.push([list.getEntries().map((e) => e.name + ':' + e.entryType).join(), me === o]));
+performance.mark('early', { detail: { n: 1 } });
+o.observe({ type: 'mark', buffered: true });
+o.observe({ type: 'measure' });
+const m = performance.mark('a', { detail: 'x' });
+performance.measure('b', { start: 'a', detail: [1, 2] });
+assert(got.length === 0, 'not during the call');
+flush(); advanceTime(16);
+assert(got.length === 1 && got[0][0] === 'early:mark,a:mark,b:measure' && got[0][1], JSON.stringify(got));
+assert(m.detail === 'x' && performance.getEntriesByName('early')[0].detail.n === 1, 'marks keep their detail');
+assert(performance.getEntriesByName('b')[0].detail.length === 2 && performance.mark('c').detail === null, 'measures too');
+assert(o.takeRecords().length === 1, 'records taken before delivery');
+o.disconnect();
+performance.mark('d');
+advanceTime(16);
+assert(got.length === 1, 'and no more after disconnect');
+assert(PerformanceObserver.supportedEntryTypes.join() === 'mark,measure', 'what it knows');
+console.log('performance observer ok');

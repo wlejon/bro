@@ -136,8 +136,8 @@ button, input[type="button"], input[type="submit"], input[type="reset"] {
     padding: 1px 6px;
     border: 2px solid #767676;
     border-radius: 3px;
-    background-color: #efefef;
-    color: #000;
+    background-color: ButtonFace;
+    color: ButtonText;
     text-align: center;
     cursor: pointer;
 }
@@ -146,8 +146,8 @@ input, textarea, select {
     display: inline-block;
     padding: 1px 2px;
     border: 2px solid #767676;
-    background-color: #fff;
-    color: #000;
+    background-color: Field;
+    color: FieldText;
 }
 
 /* Text-entry surfaces get the I-beam. Browsers reach this through
@@ -184,7 +184,7 @@ select {
     box-sizing: border-box;
     padding: 0;
     border: 1px solid #767676;
-    background-color: #efefef;
+    background-color: ButtonFace;
 }
 
 /* The native terminal (layout/el_terminal.h): a block of cells in a
@@ -340,8 +340,8 @@ dialog {
     margin: auto;
     border: solid;
     padding: 1em;
-    background-color: white;
-    color: black;
+    background-color: Canvas;
+    color: CanvasText;
 }
 
 dialog:modal {
@@ -374,8 +374,8 @@ dialog:popover-open {
     border: solid;
     padding: 0.25em;
     overflow: auto;
-    background-color: white;
-    color: black;
+    background-color: Canvas;
+    color: CanvasText;
 }
 
 /* The box painted under every top-layer element, over the rest of the page

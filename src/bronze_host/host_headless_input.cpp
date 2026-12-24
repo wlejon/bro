@@ -34,6 +34,16 @@ int scancodeForKeycode(int keycode) {
         static_cast<platform::Keycode>(keycode), nullptr));
 }
 
+// The modifiers as a KeyboardEvent names them: { ctrlKey, shiftKey, altKey,
+// metaKey, repeat }.
+int modifiersOf(Value v, bool& repeat) {
+    const Rooted o(v);
+    const auto on = [&](const char* name) { return ev::toBool(ev::getProperty(o, name)); };
+    repeat = on("repeat");
+    return (on("ctrlKey") ? platform::kmod::LCtrl : 0) | (on("shiftKey") ? platform::kmod::LShift : 0) |
+           (on("altKey") ? platform::kmod::LAlt : 0) | (on("metaKey") ? platform::kmod::LGui : 0);
+}
+
 // keyDown/keyUp's first argument: a keycode, or a name — a KeyboardEvent.code
 // ("KeyA", "MediaPlayPause"), a KeyboardEvent.key ("Enter", "MediaTrackNext",
 // "AudioVolumeUp") or one character. A name fills in the scancode too.
@@ -325,11 +335,12 @@ void installHeadlessInput(engine::Engine& engine) {
             if (a.empty()) return ev::throwTypeError("keyDown(keycode [, scancode, mod, repeat, windowId])");
             int keycode = 0, scancode = 0;
             if (!keyArg(a[0], keycode, scancode)) return ev::throwTypeError("keyDown: no key has that name");
-            if (a.size() > 1 && !ev::isUndefined(a[1]) && ev::toDouble(a[1]) != 0) {
+            if (a.size() > 1 && !ev::isUndefined(a[1]) && !ev::isObject(a[1]) && ev::toDouble(a[1]) != 0) {
                 scancode = satCast<int>(ev::toDouble(a[1]));
             }
             int mod = a.size() > 2 && !ev::isUndefined(a[2]) ? satCast<int>(ev::toDouble(a[2])) : 0;
             bool repeat = a.size() > 3 && !ev::isUndefined(a[3]) ? ev::toBool(a[3]) : false;
+            if (a.size() > 1 && ev::isObject(a[1])) mod = modifiersOf(a[1], repeat);
             if (scancode == 0) scancode = scancodeForKeycode(keycode);
 
             const uint64_t wid = argWindowId(a, 4);
@@ -345,10 +356,12 @@ void installHeadlessInput(engine::Engine& engine) {
             if (a.empty()) return ev::throwTypeError("keyUp(keycode [, scancode, mod, windowId])");
             int keycode = 0, scancode = 0;
             if (!keyArg(a[0], keycode, scancode)) return ev::throwTypeError("keyUp: no key has that name");
-            if (a.size() > 1 && !ev::isUndefined(a[1]) && ev::toDouble(a[1]) != 0) {
+            if (a.size() > 1 && !ev::isUndefined(a[1]) && !ev::isObject(a[1]) && ev::toDouble(a[1]) != 0) {
                 scancode = satCast<int>(ev::toDouble(a[1]));
             }
             int mod = a.size() > 2 && !ev::isUndefined(a[2]) ? satCast<int>(ev::toDouble(a[2])) : 0;
+            bool repeat = false;
+            if (a.size() > 1 && ev::isObject(a[1])) mod = modifiersOf(a[1], repeat);
             if (scancode == 0) scancode = scancodeForKeycode(keycode);
 
             const uint64_t wid = argWindowId(a, 3);
