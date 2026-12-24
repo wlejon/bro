@@ -179,6 +179,7 @@ void Thin::weave() {
     w.resize(n);
     for (std::size_t i = 0; i < n; i++) w[i] = all / (static_cast<double>(desc.mass) * std::max(share[i], 1e-9 * all));
     perArea_ = static_cast<double>(desc.mass) / all;
+    margins();
 }
 
 double Thin::restDistance2(std::int32_t a, std::int32_t b) const {

@@ -110,10 +110,12 @@ public:
     std::vector<Hold> holds;        // by point
     std::vector<float> wind;        // m/s: three for all of it, or three a point
     std::vector<std::int32_t> source;  // a sheet's: the point as made that each is, or was torn from
+    std::vector<double> inward;     // m: a sheet's point from its nearest edge, as made
     std::uint32_t torn = 0;         // how many times its triangles have come to have other points
 
 private:
     void weave();
+    void margins();                 // thin_air.cpp
     // It in other pieces: each point torn from one of those it was made with. Null when they do not fit it.
     std::unique_ptr<Thin> pieced(const std::vector<std::int32_t>& from, const std::vector<std::int32_t>& triangles, const std::vector<Edge>& its) const;
     std::vector<double> along_;

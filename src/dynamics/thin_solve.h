@@ -119,6 +119,8 @@ struct alignas(64) Point {            // (no two threads write to one line)
     D3 from, at;                      // held in the world
     bool held = false;
     float radius = 0, friction = 0;
+    D3 n, flown;                      // across the sheet, and where what goes with it there would take it
+    double dragged = 0;               // and how much of that there is (kg)
 };
 
 // What touches: a point and a body's surface, the inside of an edge and a body's surface, two
@@ -335,7 +337,8 @@ struct ThinSolve {
 
     // thin_solver.cpp
     void gather();
-    void air();
+    void air();                       // thin_air.cpp
+    void carriedAir(const Thin& k, std::size_t o);
     void touch();
     D3 forceOf(const Contact& c, double& across) const;
     void around(std::int32_t i, bool cord, const Thin& k, std::int32_t o, std::size_t thing, D3& f, S3& s) const;

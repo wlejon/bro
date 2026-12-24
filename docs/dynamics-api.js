@@ -562,7 +562,7 @@ class World {
      *   keepShape  true: it bends back to the shape it was made in, not to straight or flat
      *   closed     true: a cord whose last point is joined to its first
      *   damping    how fast neighbours come to one speed (1/s, 3)
-     *   drag       of the air and the wind on it (1.1)
+     *   drag       of the air and the wind on it (1.1; 0: it is in none)
      *   strength   the pull a cord parts at (N), or a sheet tears at (N a metre of its width, across
      *              the pull; 0: none). Cotton is 5000 to 15000, paper 2000, a rotten rag some 100s
      *   touchSelf  false: it does not mind itself (cheaper; for what never folds)
@@ -579,6 +579,11 @@ class World {
      * `count` grows and `triangles()` changes, told by `torn`, so draw it from those:
      * `if (c.torn !== seen) { seen = c.torn; indices = new Uint32Array(c.triangles()); }`, and
      * take a new point's texture place from the one it was torn from (`sources()`).
+     *
+     * In wind (`setWind`) a sheet flaps and draws as cloth does: a flag flies from some 5 m/s and
+     * flaps the faster the harder it blows, a sail at 20 degrees to the wind is lifted across it
+     * more than it is pushed along, and what holds it feels that. No thing is in the lee of another:
+     * give what lies behind something less wind, a point at a time.
      *
      * A rope that frays is made of its strands, each a cord: one straight for a core, six laid round
      * it at 2.2 radii, a turn in some 50 radii, all held where the rope is, each of its own
@@ -809,7 +814,7 @@ class Thin {
     /** @param {number} point */
     letGo(point) {}
 
-    /** The wind on it (m/s): one `[x, y, z]` for all, or x y z a point; `[]` for none. @param {number[]|Float32Array} wind */
+    /** The wind on it (m/s; it flaps in it, and a sail is lifted by it as well as pushed): one `[x, y, z]` for all, or x y z a point; `[]` for none. @param {number[]|Float32Array} wind */
     setWind(wind) {}
 
     /**

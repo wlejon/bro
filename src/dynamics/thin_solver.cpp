@@ -21,7 +21,6 @@ using namespace thin_detail;
 
 namespace {
 
-constexpr double kAir = 1.2;          // kg/m^3
 constexpr double kBackOut = 0.05;     // of what they are apart: how far out something is let in a substep that began inside
 constexpr std::size_t kLot = 200;     // edges or contacts to a thread at a time
 constexpr std::size_t kFew = 256;     // points fewer than which are one thread's
@@ -510,6 +509,10 @@ bool ThinSolve::sheetPoint(Thin& k, std::size_t thing, std::size_t i) {
     D3 f = p.held ? p.given * -1.0 : (p.to - p.x) * (p.m * hh);
     const S3 m = massOf(p);
     S3 s = m;
+    if (p.dragged > 0 && !p.held) {
+        f += p.n * (dot(p.flown - p.x, p.n) * p.dragged * hh);
+        s += S3::about(p.n, p.dragged * hh, 0);
+    }
     around(o + static_cast<std::int32_t>(i), false, k, o, thing, f, s);
     for (std::int32_t q = l.edgeAt[i]; q < l.edgeAt[i + 1]; q++) {
         const Lists::To& e = l.tie[static_cast<std::size_t>(q)];
@@ -630,55 +633,6 @@ void ThinSolve::press(std::int32_t body, const std::vector<std::int32_t>& by) {
     b.dspin += turn * (1 / h);
     b.push += df * h;
     b.twist += dm * h;
-}
-
-void ThinSolve::air() {
-    for (std::size_t q = 0; q < t.things.size(); q++) {
-        const Thin* k = t.things[q].get();
-        if (!k || lists[q].led || !(k->desc.drag > 0)) continue;
-        const std::size_t o = static_cast<std::size_t>(base[q]);
-        const auto wind = [&](std::size_t i) -> D3 {
-            if (k->wind.empty()) return {};
-            const float* a = &k->wind[k->wind.size() == 3 ? 0 : 3 * i];
-            return {a[0], a[1], a[2]};
-        };
-        const double half = 0.5 * kAir * k->desc.drag * h;
-        if (!k->sheet()) {
-            for (const Thin::Edge& e : k->edges) {
-                if (e.cut) continue;
-                Point &a = pt[o + static_cast<std::size_t>(e.a)], &b = pt[o + static_cast<std::size_t>(e.b)];
-                const D3 d = b.x - a.x, u = d * (1 / std::max(1e-12, length(d)));
-                D3 v = (wind(static_cast<std::size_t>(e.a)) + wind(static_cast<std::size_t>(e.b)) - a.v - b.v) * 0.5;
-                v = v - u * dot(v, u);
-                const double c = half * 2 * k->desc.radius * e.rest * length(v), give = (1 / a.m + 1 / b.m) / 4;
-                const D3 by = v * (c / (1 + c * give) / 2);
-                if (!a.held) a.v += by * (1 / a.m);
-                if (!b.held) b.v += by * (1 / b.m);
-            }
-        } else {
-            const auto& f = k->desc.triangles;
-            for (std::size_t i = 0; i < f.size(); i += 3) {
-                Point* c[3];
-                D3 v, sum;
-                double give = 0;
-                for (std::size_t e = 0; e < 3; e++) {
-                    const auto g = static_cast<std::size_t>(f[i + e]);
-                    c[e] = &pt[o + g];
-                    v += (wind(g) - c[e]->v) * (1.0 / 3);
-                    give += 1 / (9 * c[e]->m);
-                }
-                sum = cross(c[1]->x - c[0]->x, c[2]->x - c[0]->x);
-                const double twice = length(sum);
-                if (twice < 1e-14) continue;
-                const D3 n = sum * (1 / twice);
-                const double vn = dot(v, n), a = twice / 2;
-                // Square on it: all of it. Along it: a little, by its skin.
-                const double c0 = half * a * std::abs(vn), c1 = 0.02 * half * a * length(v);
-                const D3 by = n * (vn * c0 / (1 + c0 * give) / 3) + (v - n * vn) * (c1 / (1 + c1 * give) / 3);
-                for (Point* p : c) if (!p->held) p->v += by * (1 / p->m);
-            }
-        }
-    }
 }
 
 void ThinSolve::speeds() {
