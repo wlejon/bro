@@ -1,5 +1,5 @@
 // HTML in, tree out: everything that turns markup into this document's nodes.
-// The full-document parse(), the gumbo walk both entry points share, the
+// The full-document parse(), the walk of the parsed tree both entry points share, the
 // innerHTML fragment parse, and the child-list release a fragment parse starts
 // from.
 //
@@ -14,8 +14,7 @@
 #include "dom/css_transitions.h"
 #include "dom/layout_node_adapter.h"
 #include "css/parser.h"
-#include <gumbo.h>
-#include <cctype>
+#include "html/parser.h"
 #include <functional>
 #include <string>
 #include <vector>
@@ -23,7 +22,7 @@
 namespace bro::dom {
 
 // ---------------------------------------------------------------------------
-// Parsing with gumbo
+// Whole documents
 // ---------------------------------------------------------------------------
 
 void Document::parse(const std::string& html, const std::string& authorCss,
@@ -99,34 +98,19 @@ void Document::parse(const std::string& html, const std::vector<AuthorSheet>& au
         retainedSheets_.back().source = as.css;
     }
 
-    // Parse HTML with gumbo
-    GumboOutput* output = gumbo_parse(html.c_str());
-    if (!output) return;
-    if (output->document && output->document->v.document.has_doctype) {
-        const GumboDocument& gd = output->document->v.document;
-        doctype_ = createDocumentType(gd.name ? gd.name : "", gd.public_identifier ? gd.public_identifier : "",
-                                      gd.system_identifier ? gd.system_identifier : "");
-    }
-
-    // Find the <html> element in gumbo's tree
-    GumboNode* htmlNode = output->root;
-    if (htmlNode && htmlNode->type == GUMBO_NODE_ELEMENT) {
-        const char* rootTag = gumbo_normalized_tagname(htmlNode->v.element.tag);
-        auto* rootElem = allocateNode<Element>(rootTag && rootTag[0] ? rootTag : "html");
-        rootElem->setDocument(this);
-
-        // Copy attributes from gumbo root
-        GumboVector* attrs = &htmlNode->v.element.attributes;
-        for (unsigned int i = 0; i < attrs->length; ++i) {
-            auto* attr = static_cast<GumboAttribute*>(attrs->data[i]);
-            rootElem->setAttribute(attr->name, attr->value ? attr->value : "");
+    namespace html_ns = htmlayout::html;
+    const html_ns::Tree tree = html_ns::parse(html);
+    for (const html_ns::Node* n = tree.root->firstChild; n; n = n->next) {
+        if (n->type == html_ns::NodeType::Doctype) {
+            doctype_ = createDocumentType(n->name, n->publicId, n->systemId);
+        } else if (n->type == html_ns::NodeType::Element) {
+            auto* rootElem = allocateNode<Element>(n->name);
+            rootElem->setDocument(this);
+            for (const auto& attr : n->attrs) rootElem->setAttribute(attr.name, attr.value);
+            root_ = rootElem;
+            documentElement_ = rootElem;
+            appendParsed(*n, rootElem);
         }
-
-        root_ = rootElem;
-        documentElement_ = rootElem;
-
-        // Build children recursively
-        buildTreeFromGumbo(htmlNode, rootElem);
     }
 
     // Find <body> and extract <style> elements
@@ -171,115 +155,53 @@ void Document::parse(const std::string& html, const std::vector<AuthorSheet>& au
     // reconcile is owed until the DOM next changes.
     styleElsDirty_ = false;
 
-    gumbo_destroy_output(&kGumboDefaultOptions, output);
     dirty_ = false;
 }
 
-void Document::buildTreeFromGumbo(::GumboNode* node, Element* parentElem) {
-    // GUMBO_NODE_TEMPLATE is a distinct node type carrying a GumboElement, not a
-    // GUMBO_NODE_ELEMENT — gumbo splits it out precisely so clients can choose
-    // whether to descend (see the comment on the enum in gumbo.h). bro only ever
-    // matched GUMBO_NODE_ELEMENT, so every <template> and everything inside it
-    // silently vanished from any document parsed straight through gumbo
-    // (DOMParser, innerHTML, and the app document itself).
-    if (!node || (node->type != GUMBO_NODE_ELEMENT &&
-                  node->type != GUMBO_NODE_TEMPLATE)) return;
-    auto* gumboElem = &node->v.element;
-
-    for (unsigned int i = 0; i < gumboElem->children.length; ++i) {
-        auto* child = static_cast<GumboNode*>(gumboElem->children.data[i]);
-
-        if (child->type == GUMBO_NODE_ELEMENT ||
-            child->type == GUMBO_NODE_TEMPLATE) {
-            const char* tag = gumbo_normalized_tagname(child->v.element.tag);
-            std::string tagStr = (tag && tag[0]) ? tag : "";
-
-            // Handle unknown tags (gumbo returns "" for custom elements)
-            if (tagStr.empty()) {
-                GumboStringPiece original = child->v.element.original_tag;
-                if (original.data && original.length > 0) {
-                    // Extract tag name from "<tag-name ..." or "<tag-name>"
-                    const char* start = original.data + 1; // skip '<'
-                    const char* end = start;
-                    while (end < original.data + original.length &&
-                           *end != ' ' && *end != '>' && *end != '/' && *end != '\t' && *end != '\n') {
-                        ++end;
-                    }
-                    tagStr = std::string(start, end);
+void Document::appendParsed(const htmlayout::html::Node& from, Element* to) {
+    using htmlayout::html::NodeType;
+    using htmlayout::html::Ns;
+    using htmlayout::html::Tag;
+    for (const auto* child = from.firstChild; child; child = child->next) {
+        switch (child->type) {
+            case NodeType::Element: {
+                auto* elem = allocateNode<Element>(child->name);
+                elem->setDocument(this);
+                if (child->ns == Ns::Svg) {
+                    elem->setNs(Element::Namespace::SVG);
+                    // The engine key is upper-cased; this is the DOM's name.
+                    elem->setQualifiedName(child->name);
+                } else if (child->ns == Ns::MathMl) {
+                    elem->setNs(Element::Namespace::MathML);
                 }
-                if (tagStr.empty()) tagStr = "div";
-            }
-
-            auto* childElem = allocateNode<Element>(tagStr);
-            childElem->setDocument(this);
-            switch (child->v.element.tag_namespace) {
-                case GUMBO_NAMESPACE_SVG: {
-                    childElem->setNs(Element::Namespace::SVG);
-                    // The HTML parser's SVG tag-name adjustment (§13.2.6.5):
-                    // `lineargradient` in any case is `linearGradient`. The
-                    // engine key stays upper-cased; this is the DOM's name.
-                    std::string lower = tagStr;
-                    for (char& c : lower)
-                        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                    GumboStringPiece piece{lower.data(), lower.size()};
-                    const char* adjusted = gumbo_normalize_svg_tagname(&piece);
-                    childElem->setQualifiedName(adjusted ? std::string(adjusted) : lower);
-                    break;
+                for (const auto& attr : child->attrs) elem->setAttribute(attr.name, attr.value);
+                if (child->tag == Tag::Script) elem->setScriptStarted(true);
+                to->appendChild(elem);
+                if (child->content) {
+                    // A template's children go into a separate DocumentFragment,
+                    // never the normal child list. That is what makes them inert:
+                    // not laid out, not painted, not reachable from a query.
+                    auto* frag = allocateNode<Element>("#DOCUMENT-FRAGMENT");
+                    elem->setTemplateContent(frag);
+                    appendParsed(*child->content, frag);
                 }
-                case GUMBO_NAMESPACE_MATHML: childElem->setNs(Element::Namespace::MathML); break;
-                default: break;
+                appendParsed(*child, elem);
+                break;
             }
-
-            // Copy attributes
-            GumboVector* attrs = &child->v.element.attributes;
-            for (unsigned int j = 0; j < attrs->length; ++j) {
-                auto* attr = static_cast<GumboAttribute*>(attrs->data[j]);
-                std::string attrName = attr->name;
-                // Reconstruct namespace prefix for SVG/XML attributes
-                switch (attr->attr_namespace) {
-                    case GUMBO_ATTR_NAMESPACE_XLINK:
-                        attrName = "xlink:" + attrName; break;
-                    case GUMBO_ATTR_NAMESPACE_XML:
-                        attrName = "xml:" + attrName; break;
-                    case GUMBO_ATTR_NAMESPACE_XMLNS:
-                        if (attrName != "xmlns") attrName = "xmlns:" + attrName;
-                        break;
-                    default: break;
-                }
-                childElem->setAttribute(attrName, attr->value ? attr->value : "");
-            }
-
-            if (child->v.element.tag == GUMBO_TAG_SCRIPT) childElem->setScriptStarted(true);
-            parentElem->appendChild(childElem);
-
-            if (child->type == GUMBO_NODE_TEMPLATE) {
-                // Template children go into a separate DocumentFragment, never
-                // the normal child list — that is what makes them inert: not
-                // laid out, not painted, not reachable from a document query.
-                auto* frag = allocateNode<Element>("#DOCUMENT-FRAGMENT");
-                childElem->setTemplateContent(frag);
-                buildTreeFromGumbo(child, frag);
-            } else {
-                buildTreeFromGumbo(child, childElem);
-            }
-
-        } else if (child->type == GUMBO_NODE_TEXT ||
-                   child->type == GUMBO_NODE_WHITESPACE) {
-            const char* text = child->v.text.text;
-            if (text && text[0]) {
-                auto* textNode = allocateNode<TextNode>(text);
-                parentElem->appendChild(textNode);
-            }
-        } else if (child->type == GUMBO_NODE_COMMENT) {
-            const char* data = child->v.text.text;
-            auto* commentNode = allocateNode<CommentNode>(data ? data : "");
-            parentElem->appendChild(commentNode);
+            case NodeType::Text: to->appendChild(allocateNode<TextNode>(child->text)); break;
+            case NodeType::Comment: to->appendChild(allocateNode<CommentNode>(child->text)); break;
+            case NodeType::ProcessingInstruction:
+                // The DOM has no node of its own for one: a comment, `?` first.
+                to->appendChild(allocateNode<CommentNode>(
+                    "?" + child->name + (child->text.empty() ? "" : " " + child->text)));
+                break;
+            default: break;
         }
     }
 }
 
 // ---------------------------------------------------------------------------
-// innerHTML parsing with gumbo
+// innerHTML
 // ---------------------------------------------------------------------------
 
 void Document::parseInnerHTML(Element* parent, const std::string& html) {
@@ -292,102 +214,20 @@ void Document::parseInnerHTML(Element* parent, const std::string& html) {
         return;
     }
 
-    // Parse the fragment in the context of the element receiving it. This is
-    // what the HTML fragment parsing algorithm requires, and skipping it is not
-    // cosmetic: without a context the tree builder sits in "in body" mode,
-    // where <tr>, <td>, <tbody>, <thead>, <tfoot> and <caption> start tags are
-    // parse errors and get DROPPED, keeping only their text. So
-    //
-    //     tbody.innerHTML = '<tr><td>a</td></tr>'
-    //
-    // used to yield a row-less table of height 0, and setting a <tr>'s
-    // innerHTML collapsed its cells into one bare text node. gumbo takes the
-    // context as a tag enum; anything it doesn't know (custom elements) falls
-    // back to the historical <div> wrapper.
-    std::string lowerTag = parent->tagName();
-    for (auto& c : lowerTag) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    GumboTag ctxTag = gumbo_tag_enum(lowerTag.c_str());
-    // A template's content fragment parses in the template's own context
-    // ("in template" mode), where <tr>, <td>, <col>, <option> ... are all
-    // legal at the top level — `tmpl.innerHTML = '<tr>...'` keeps its rows.
-    if (parent->isTemplateContent()) ctxTag = GUMBO_TAG_TEMPLATE;
-
-    GumboOptions opts = kGumboDefaultOptions;
-    std::string wrapper;
-    GumboOutput* output = nullptr;
-
-    // Foreign content: markup set into an <svg> / <math> subtree parses in
-    // that namespace, so `svg.innerHTML = '<circle/>'` makes an SVG circle.
-    // gumbo's fragment mode only takes an HTML-namespace context tag, so the
-    // wrapper carries a foreign root and the walk starts inside it.
-    const bool foreignCtx = parent->ns() == Element::Namespace::SVG ||
-                            parent->ns() == Element::Namespace::MathML;
-    const char* foreignRoot = parent->ns() == Element::Namespace::SVG ? "svg" : "math";
-
-    if (foreignCtx) {
-        wrapper = std::string("<html><body><div><") + foreignRoot + ">" + html + "</" +
-                  foreignRoot + "></div></body></html>";
-        output = gumbo_parse_with_options(&opts, wrapper.c_str(), wrapper.length());
-    } else if (ctxTag != GUMBO_TAG_UNKNOWN && ctxTag != GUMBO_TAG_LAST) {
-        opts.fragment_context = ctxTag;
-        opts.fragment_namespace = GUMBO_NAMESPACE_HTML;
-        output = gumbo_parse_with_options(&opts, html.c_str(), html.length());
-    } else {
-        wrapper = "<html><body><div>" + html + "</div></body></html>";
-        output = gumbo_parse_with_options(&opts, wrapper.c_str(), wrapper.length());
-    }
-    if (!output) {
-        parent->markStructureDirty();
-        return;
-    }
-
-    // Navigate to our wrapper div: html > body > div
-    std::function<GumboNode*(GumboNode*)> findWrapper = [&](GumboNode* node) -> GumboNode* {
-        if (!node || node->type != GUMBO_NODE_ELEMENT) return nullptr;
-        GumboVector* children = &node->v.element.children;
-        for (unsigned int i = 0; i < children->length; ++i) {
-            auto* child = static_cast<GumboNode*>(children->data[i]);
-            if (child->type == GUMBO_NODE_ELEMENT) {
-                GumboTag tag = child->v.element.tag;
-                if (tag == GUMBO_TAG_BODY) {
-                    // Look for div inside body
-                    GumboVector* bodyChildren = &child->v.element.children;
-                    for (unsigned int j = 0; j < bodyChildren->length; ++j) {
-                        auto* bodyChild = static_cast<GumboNode*>(bodyChildren->data[j]);
-                        if (bodyChild->type == GUMBO_NODE_ELEMENT &&
-                            bodyChild->v.element.tag == GUMBO_TAG_DIV) {
-                            return bodyChild;
-                        }
-                    }
-                }
-                auto* found = findWrapper(child);
-                if (found) return found;
-            }
-        }
-        return nullptr;
-    };
-
-    // In fragment mode gumbo synthesizes an <html> root and inserts the parsed
-    // children straight into it, so that root IS the source node. The wrapper
-    // path still has to dig out its <div>.
-    GumboNode* source = (opts.fragment_context != GUMBO_TAG_LAST)
-                      ? output->root
-                      : findWrapper(output->root);
-    if (source && foreignCtx) {
-        // The wrapper div's one element child is the foreign root.
-        GumboNode* root = nullptr;
-        GumboVector* kids = &source->v.element.children;
-        for (unsigned int i = 0; i < kids->length && !root; ++i) {
-            auto* k = static_cast<GumboNode*>(kids->data[i]);
-            if (k->type == GUMBO_NODE_ELEMENT) root = k;
-        }
-        source = root;
-    }
-    if (source) {
-        buildTreeFromGumbo(source, parent);
-    }
-
-    gumbo_destroy_output(&opts, output);
+    // Parsed in the context of the element receiving it: what the markup means
+    // depends on it. `tbody.innerHTML = '<tr>...'` keeps its rows, a template's
+    // content takes any of them, and `svg.innerHTML = '<circle/>'` makes an SVG
+    // circle.
+    htmlayout::html::FragmentContext context;
+    std::string contextName = parent->isTemplateContent() ? "template" : parent->qualifiedName();
+    context.name = contextName;
+    if (parent->ns() == Element::Namespace::SVG) context.ns = htmlayout::html::Ns::Svg;
+    else if (parent->ns() == Element::Namespace::MathML) context.ns = htmlayout::html::Ns::MathMl;
+    const std::string encoding = parent->getAttribute("encoding");
+    context.encoding = encoding;
+    for (const Node* n = parent; n && !context.insideForm; n = n->parentNode())
+        context.insideForm = n->nodeType() == NodeType::Element && static_cast<const Element*>(n)->tagName() == "FORM";
+    appendParsed(*htmlayout::html::parseFragment(html, context).root, parent);
 
     // Extract <style> elements from the fragment and add CSS to the cascade —
     // document-wide, so only when the fragment landed in the document's own

@@ -70,9 +70,9 @@ void Engine::Impl::initAppRealm() {
         }
     }
 
-    // <template> elements go through gumbo like everything else: the tree
+    // <template> elements parse like everything else: the tree
     // builder puts their children in the inert content fragment
-    // (Document::buildTreeFromGumbo), so the app document needs no pre-pass.
+    // (Document::appendParsed), so the app document needs no pre-pass.
     // Tear down any prior accessibility bridge before replacing document_ so it
     // never holds a dangling Document* during parsing or font loading.
     if (a11yBridge_) {

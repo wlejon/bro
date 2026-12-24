@@ -181,6 +181,6 @@ if(BRO_BUILD_TESTS)
         ${bronze_SOURCE_DIR}/src
     )
     target_link_libraries(bro_state_model_test PRIVATE
-        bro_engine bro_tilecache bronze_check htmlayout gumbo skia)
+        bro_engine bro_tilecache bronze_check htmlayout skia)
     target_compile_features(bro_state_model_test PRIVATE cxx_std_20)
 endif()

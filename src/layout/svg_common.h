@@ -20,7 +20,7 @@ namespace bro::layout::svgcommon {
 std::string lower(std::string_view s);
 
 // Attribute lookup: try the exact spelling first (JS setAttribute stores the
-// name verbatim), then the lowercased one (gumbo lowercases at parse time).
+// name verbatim), then the lowercased one (set that way on an HTML-parsed element).
 const std::string& attrOf(const dom::Element* el, const char* name);
 
 // Parse an attribute as a float, returning `fallback` when absent/unparsable.

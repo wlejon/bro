@@ -3,4 +3,4 @@ add_library(bro_dom STATIC document.cpp document_parse.cpp document_xml.cpp docu
     css_transform_interpolation.cpp web_animations.cpp web_animations_effect.cpp)
 target_include_directories(bro_dom BEFORE PRIVATE "${BRO_FENCE_DOM_NO_LAYOUT}")
 target_include_directories(bro_dom PUBLIC ${bro_SOURCE_DIR}/src)
-target_link_libraries(bro_dom PUBLIC htmlayout gumbo bro_util)
+target_link_libraries(bro_dom PUBLIC htmlayout bro_util)

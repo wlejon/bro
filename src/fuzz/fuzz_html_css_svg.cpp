@@ -1,5 +1,5 @@
 // Fuzz harness for bro's untrusted HTML + CSS + Layout + XML/SVG pipeline:
-// gumbo HTML parse -> htmlayout CSS cascade -> Document::performLayout ->
+// HTML parse -> htmlayout CSS cascade -> Document::performLayout ->
 // XML/SVG DOMParser -> svgChildBoundingClientRect / svgElementBBox / paintSvgSubtree.
 
 #include "fuzz_driver.h"

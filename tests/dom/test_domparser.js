@@ -1,5 +1,5 @@
 // DOMParser().parseFromString returns a REAL detached bro::dom::Document —
-// parsed by the same gumbo path as the app document, exposed through the same
+// parsed by the same path as the app document, exposed through the same
 // Document/Element wrapper classes — not the old duck-typed polyfill object.
 // Detached means: no layout, no rendering, no engine attachment, and (the old
 // polyfill's worst bug) NO leakage into the main document.
@@ -20,7 +20,7 @@ assert(document instanceof Document, 'main document instanceof Document too');
 assert(doc.nodeType === 9, 'nodeType 9');
 assert(doc !== document, 'a NEW document, not the realm document');
 
-// Structure: gumbo normalizes to html/head/body.
+// Structure: the parser normalizes to html/head/body.
 assert(doc.documentElement && doc.documentElement.tagName.toUpperCase() === 'HTML',
        'documentElement is <html>');
 assert(doc.head && doc.head.tagName.toUpperCase() === 'HEAD', 'head present');

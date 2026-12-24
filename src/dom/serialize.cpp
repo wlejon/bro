@@ -73,7 +73,7 @@ std::string svgCorrectTagName(const std::string& upperTag) {
     return lower;
 }
 
-// SVG attributes that need mixed-case (gumbo lowercases all attributes).
+// SVG attributes that need mixed case, for ones set in lower case.
 const std::unordered_map<std::string, std::string> kSvgAttrCaseMap = {
     // Core SVG attributes
     {"viewbox", "viewBox"},

@@ -1,13 +1,5 @@
 // <template> contents survive parsing, and live in an inert content fragment.
 //
-// gumbo emits templates as GUMBO_NODE_TEMPLATE, a node type deliberately kept
-// separate from GUMBO_NODE_ELEMENT so clients can choose whether to descend.
-// bro's tree builder only ever matched GUMBO_NODE_ELEMENT, so both the
-// <template> element AND everything inside it silently vanished from any
-// document parsed straight through gumbo — DOMParser and innerHTML. Only the
-// app-HTML path escaped it, because extractTemplates() rewrites templates to
-// placeholders before gumbo ever sees them.
-//
 // Per spec the children go into a separate `content` DocumentFragment rather
 // than the normal child list, which is what makes them inert: not laid out,
 // not painted, not reachable from a document query.

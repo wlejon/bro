@@ -88,7 +88,7 @@ public:
     // and an HTML one reads upper-cased only because it is HTML.
     const std::string& tagName() const { return tag_; }
     // The qualified name as created: createElementNS's argument verbatim, or
-    // the parser's (gumbo's SVG case adjustment applied). Unset means the
+    // the parser's (SVG names in their proper case). Unset means the
     // lower-cased tag, which is what every HTML element is.
     void setQualifiedName(const std::string& qualifiedName);
     std::string qualifiedName() const;
@@ -347,7 +347,7 @@ public:
 
     // Resolve a relative URL against the owning Document's basePath.
     // Absolute paths are returned unchanged. Kept on Element so callers
-    // that can't pull the full document.h (gumbo transitive include)
+    // that can't pull the full document.h
     // still have a convenient resolver — mirrors what Image and fetch do.
     std::string resolveUrl(const std::string& src) const;
 

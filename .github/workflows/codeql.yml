@@ -7,7 +7,7 @@ name: CodeQL
 # Build-mode: none (build-free extraction). This is deliberate: for a *built*
 # C/C++ analysis, CodeQL extracts whatever the compiler touches and path filters
 # have no effect — and bro can't be built without compiling the dependencies it
-# links (bronze, brass, brokit, htmlayout, gumbo, …), so a traced build would always
+# links (bronze, brass, brokit, htmlayout, …), so a traced build would always
 # drag them into the results. Build-free extraction is the one mode where
 # paths-ignore is honored for C/C++; it also needs no vcpkg/CUDA/X11 toolchain.
 # Without a configure nothing is fetched, so only bro's own tree is scanned.

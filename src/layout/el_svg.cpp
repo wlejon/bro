@@ -28,7 +28,6 @@ void ElSvg::parseAttributes() {
 
     // The intrinsic aspect ratio falls back to the viewBox when one or both
     // dimensions are missing (SVG 2 / CSS sizing of replaced elements).
-    // gumbo lowercases attribute names at parse time.
     float vbW = -1.0f, vbH = -1.0f;
     {
         std::string vb = elem_->getAttribute("viewBox");

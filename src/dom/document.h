@@ -13,7 +13,6 @@
 #include "layout/box.h"
 #include <thread>
 #include <utility>
-#include <gumbo.h>
 #include <string>
 #include <memory>
 #include <unordered_map>
@@ -22,6 +21,7 @@
 #include <functional>
 
 namespace bro::render { class Renderer; }
+namespace htmlayout::html { struct Node; }
 namespace bro::dom { class LayoutNodeAdapter; class TransitionManager; class AnimationManager; class WebAnimationManager; }
 
 namespace bro::dom {
@@ -41,7 +41,7 @@ public:
     // The thread that made it (a listed document's whole life is on it).
     std::thread::id ownerThread() const { return owner_; }
 
-    // Parsing — parse HTML with gumbo, extract <style> CSS, build DOM tree
+    // Parsing — parse HTML, extract <style> CSS, build DOM tree
     // uaCss: user-agent default styles (lowest priority in cascade)
     // authorCss: app/user stylesheets (normal author priority)
     void parse(const std::string& html, const std::string& authorCss = {},
@@ -684,7 +684,8 @@ private:
     // everything — the whole-document pass bro used to run unconditionally.
     void applyLayoutInvalidation();
 
-    void buildTreeFromGumbo(::GumboNode* node, Element* parentElem);
+    // Makes this document's nodes of a parsed node's children, under `to`.
+    void appendParsed(const htmlayout::html::Node& from, Element* to);
     void collectElements(Node* node, std::vector<Element*>& out);
     // `parentEl`: the element this one inherits from (its parent, or the slot
     // it is assigned to); null for the document element.
