@@ -202,26 +202,12 @@ bro.net.getPeerStats = function(peerId) {};
  */
 bro.net.setPeerSimulatedLoss = function(peerId, chance, latencyMin, latencyMax) {};
 
-// ── Rollback netcode ─────────────────────────────────────────────────────────
+// ── Games played together ────────────────────────────────────────────────────
 //
-// A rollback session runs a game's fixed-step tick for every player's input,
-// predicting inputs that have not arrived (a player's last confirmed input,
-// else 0) and, when a real input differs from the prediction, restoring the
-// snapshot of that frame and resimulating to the present. The session moves
-// no packets: the game sends its own input each frame (bro.net.send, a
-// netroom, a simulated pipe) and hands what arrives to receiveRemoteInput.
-// It does no I/O and needs no capability.
-//
-// The tick is checked before the session starts by bronze's determinism lint
-// (bro.net.verifyDeterministic): no Date / performance.now / Math.random, no
-// for..in, no reads of outer or global state, no host I/O. A tick that fails
-// throws unless `allowUnverified` is set. Floating-point math is the
-// platform's: peers on one machine replay bit for bit, peers on different
-// CPUs may not, and the checksums catch it.
-//
-// Each frame's state is captured as bytes (serializeState, else a typed
-// array's bytes, else JSON) and hashed with 64-bit FNV-1a; `checksumHex` is
-// that hash. Peers compare checksums to detect a desync.
+// `timeline.createMatch` (timeline-api.js) plays a game over bro.net with rollback.
+// What it runs has to come out the same on every computer; the determinism lint
+// finds the usual reasons why it would not: Date, performance.now, Math.random,
+// for..in, reads of outer or global state, host I/O.
 
 /**
  * One finding of the determinism lint.
@@ -253,149 +239,6 @@ bro.net.setPeerSimulatedLoss = function(peerId, chance, latencyMin, latencyMax) 
  * @returns {DeterminismAudit}
  */
 bro.net.verifyDeterministic = function(fnOrSource) {};
-
-/**
- * @typedef {Object} RollbackSessionOptions
- * @property {Function} tick - `(state, inputs, frame) => state|void`: advance `state` one
- *   frame; `inputs[p]` is player p's int32 input. Returning an object replaces the state.
- *   (Also accepted as the first argument: `createRollbackSession(tick, opts)`.)
- * @property {number} [playerCount=2] - 1..32
- * @property {number} [localPlayerId=0]
- * @property {number} [maxRollbackFrames=64] - Snapshot ring length (4..4096). An input
- *   older than the ring cannot be applied; the divergence then shows as a desync.
- * @property {(Object|TypedArray)} [initialState] - Default: an Int32Array of stateSize bytes
- * @property {number} [stateSize=64] - Bytes, for the default state
- * @property {Function} [serializeState] - `(state) => Uint8Array`, the bytes snapshotted and hashed
- * @property {Function} [deserializeState] - `(bytes, state) => state|void`, restores a snapshot
- * @property {boolean} [allowUnverified=false] - Start even when the lint fails
- */
-
-/**
- * @typedef {Object} RollbackAdvance
- * @property {number} frame - The frame now current
- * @property {string} checksumHex - Hash of the state after the tick
- * @property {number} checksumLow32
- * @property {(Object|TypedArray)} state
- */
-
-/**
- * @typedef {Object} RollbackRemoteResult
- * @property {boolean} rolledBack
- * @property {number} framesResimulated
- * @property {number} currentFrame
- * @property {string} currentChecksum
- * @property {boolean} desyncDetected
- */
-
-/**
- * A running rollback session (bro.net.createRollbackSession).
- */
-class RollbackSession {
-  /** @readonly @type {boolean} */
-  determinismLintPassed;
-  /** @readonly @type {Array<DeterminismHazard>} */
-  hazards;
-  /** @readonly @type {string} */
-  certificateHash;
-  /** @readonly @type {boolean} */
-  desyncDetectionEnabled;
-  /** @readonly @type {number} */
-  playerCount;
-  /** @readonly @type {number} */
-  localPlayerId;
-  /** @readonly @type {number} */
-  maxRollbackFrames;
-  /** The live state object. @type {(Object|TypedArray)} */
-  state;
-  /** @readonly @type {number} */
-  currentFrame;
-  /** @readonly @type {number} */
-  rollbackCount;
-  /** @readonly @type {number} */
-  totalFramesResimulated;
-  /** Set once any checksum disagreed; it stays set. @readonly @type {boolean} */
-  desyncDetected;
-  /** Hash of the current state. @readonly @type {string} */
-  checksumHex;
-
-  /**
-   * Run the tick for the current frame. `input` is the local player's input
-   * (a number), or every player's (an array or Int32Array) for a local game;
-   * players not given are predicted.
-   * @param {(number|Array<number>|Int32Array)} input
-   * @returns {RollbackAdvance}
-   */
-  advanceFrame(input) {}
-
-  /**
-   * A peer's real input for `frame` (the frame it was advanced from). When it
-   * differs from what was predicted, the session rolls back to `frame` and
-   * resimulates. `checksumHex`, the peer's hash after that frame's tick, is
-   * compared with this session's: a mismatch sets desyncDetected. The
-   * arguments may also be one object `{ frame, playerId, input, checksumHex }`.
-   * @param {number} frame
-   * @param {number} playerId
-   * @param {number} input
-   * @param {string} [checksumHex]
-   * @returns {RollbackRemoteResult}
-   */
-  receiveRemoteInput(frame, playerId, input, checksumHex) {}
-
-  /**
-   * Compare a peer's checksum for `frame` with this session's; a mismatch
-   * sets desyncDetected.
-   * @param {number} frame
-   * @param {string} checksumHex
-   * @returns {boolean}
-   */
-  verifyPeerChecksum(frame, checksumHex) {}
-
-  /**
-   * @param {number} [frame] - Default: the current frame
-   * @returns {string} The snapshot's checksum, "" when the frame left the ring
-   */
-  stateHash(frame) {}
-
-  /**
-   * @param {number} [frame]
-   * @returns {({frame: number, checksumHex: string, checksumLow32: number, inputs: Array<number>}|null)}
-   */
-  getSnapshot(frame) {}
-
-  /**
-   * @returns {{currentFrame: number, rollbackCount: number, totalFramesResimulated: number,
-   *   determinismLintPassed: boolean, desyncDetectionEnabled: boolean, certificateHash: string,
-   *   desyncDetected: boolean}}
-   */
-  getStats() {}
-
-  /**
-   * The initial state, every frame's inputs and the final checksum, as bytes.
-   * @returns {Uint8Array}
-   */
-  exportReplay() {}
-
-  /**
-   * Replay an exported replay through this session's tick from its initial
-   * state and compare the final checksum.
-   * @param {Uint8Array} replay
-   * @returns {{ok: boolean, framesSimulated: number, expectedChecksum: string,
-   *   actualChecksum: string, determinismLintPassed: boolean}}
-   */
-  verifyReplay(replay) {}
-
-  /** Release the session's snapshots. */
-  destroy() {}
-}
-
-/**
- * Start a rollback session. Throws when the tick fails the determinism lint,
- * unless `allowUnverified`.
- * @param {(RollbackSessionOptions|Function)} optsOrTick
- * @param {RollbackSessionOptions} [opts] - With a tick function first
- * @returns {RollbackSession}
- */
-bro.net.createRollbackSession = function(optsOrTick, opts) {};
 
 // ── Code capsules ────────────────────────────────────────────────────────────
 //

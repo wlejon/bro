@@ -1,5 +1,5 @@
-#include "net/bronze_api/net_rollback_api.h"
-#include "net/rollback_session.h"
+#include "net/bronze_api/net_capsule_api.h"
+#include "net/capsule.h"
 
 #include "embed/embed.h"
 #include "eval/eval.h"
@@ -24,6 +24,11 @@ struct ObjectBuilder {
 
     void set(const char* name, Value v) {
         obj.set(ev::setProperty(obj.get(), name, v));
+    }
+
+    void def(const char* name, uint32_t arity, ev::NativeFn fn) {
+        ev::Persistent f(ev::makeFunction(std::move(fn), arity, name));
+        obj.set(ev::setProperty(obj.get(), name, f.get()));
     }
 
     Value get() const { return obj.get(); }
@@ -291,6 +296,64 @@ Value loadVerifiedCapsuleValue(std::span<const Value> args) {
     out.set("certificateHash", ev::fromUtf8(vres.certificateHash));
     out.set("hazards", buildHazardsArray(vres.hazards));
     return out.get();
+}
+
+void installNetCapsules() {
+    ev::GlobalValue gt = ev::globalValue("globalThis");
+    if (!gt.found || !ev::isObject(gt.value)) return;
+    ev::Persistent globalObj(gt.value);
+    Value broVal = ev::getProperty(globalObj.get(), "bro");
+    if (!ev::isObject(broVal)) {
+        ev::Persistent newBro(ev::createObject());
+        ev::setProperty(globalObj.get(), "bro", newBro.get());
+        broVal = newBro.get();
+    }
+    ev::Persistent broRoot(broVal);
+    Value netVal = ev::getProperty(broRoot.get(), "net");
+    if (!ev::isObject(netVal)) {
+        ev::Persistent newNet(ev::createObject());
+        ev::setProperty(broRoot.get(), "net", newNet.get());
+        netVal = newNet.get();
+    }
+    ObjectBuilder netBuilder(netVal);
+    netBuilder.def("verifyDeterministic", 1, [](Value, std::span<const Value> a) -> Value {
+        if (a.empty() || a[0].isUndefined() || a[0].isNull()) {
+            return ev::throwTypeError("bro.net.verifyDeterministic requires a function or source string");
+        }
+        std::string src;
+        if (a[0].isString()) {
+            src = ev::toUtf8(a[0]);
+        } else if (ev::isFunction(a[0])) {
+            Value toStrFn = ev::getProperty(a[0], "toString");
+            if (ev::isFunction(toStrFn)) {
+                auto r = ev::call(toStrFn, a[0], {});
+                if (!r.thrown && r.value.isString()) {
+                    src = ev::toUtf8(r.value);
+                }
+            }
+        } else {
+            return ev::throwTypeError("bro.net.verifyDeterministic requires a function or source string");
+        }
+        auto audit = net::verifyTickSource(src);
+        ObjectBuilder out;
+        out.set("determinismLintPassed", ev::fromBool(audit.determinismLintPassed));
+        out.set("valid", ev::fromBool(audit.determinismLintPassed));
+        out.set("hazardFree", ev::fromBool(audit.hazards.empty()));
+        out.set("hazardCount", ev::fromDouble(static_cast<double>(audit.hazards.size())));
+        out.set("certificateHash", ev::fromUtf8(audit.certificateHash));
+        out.set("errorSummary", ev::fromUtf8(audit.errorSummary));
+        out.set("hazards", buildHazardsArray(audit.hazards));
+        return out.get();
+    });
+    netBuilder.def("createVerifiedCapsule", 2, [](Value, std::span<const Value> a) -> Value {
+        return createVerifiedCapsuleValue(a);
+    });
+    netBuilder.def("verifyCapsule", 2, [](Value, std::span<const Value> a) -> Value {
+        return verifyCapsuleValue(a);
+    });
+    netBuilder.def("loadVerifiedCapsule", 2, [](Value, std::span<const Value> a) -> Value {
+        return loadVerifiedCapsuleValue(a);
+    });
 }
 
 }  // namespace bro::bronze_host

@@ -6,8 +6,6 @@
 // Unlike abstract-only protocol models, this suite drives the REAL production
 // C++ objects directly across bounded exhaustive action trees:
 //   1. bro::tilecache::TileTree        (bounded DFS checking every production invariant)
-//   2. bro::net::RollbackSession       (bounded out-of-order/eviction/rollback convergence
-//                                       against an independent authoritative tick oracle)
 //   3. bro::engine::ScrollLayerSet     (bounded pass/scroll/HiDPI/nested/dirty exploration)
 //   4. bro::engine::AppPermissions     (lockstep trace conformance vs formal policy spec)
 //   5. bro::webgl::WebGLRing           (lockstep trace conformance across wrap/publish/consume)
@@ -20,7 +18,6 @@
 #include "engine/app_permissions.h"
 #include "engine/grant_store.h"
 #include "engine/scroll_layers.h"
-#include "net/rollback_session.h"
 #include "scene/vulkan/frame/scene_frame_graph_verify.h"
 #include "tilecache/tile_tree.h"
 #include "webgl/client/webgl_ring.h"
@@ -218,120 +215,6 @@ void exploreRealTileTree() {
     Dcheck(totalEvictions > 0);
     std::cout << "  verified " << trajectories << " real TileTree trajectories (" << statesChecked
               << " concrete states, " << totalEvictions << " real evictions)\n";
-}
-
-// ============================================================================
-// 2. Direct Real-Code Exploration on Production bro::net::RollbackSession
-// ============================================================================
-
-void deterministicTick(std::vector<uint8_t>& stateBytes, std::span<const int32_t> inputs, uint32_t frame) {
-    if (stateBytes.size() < 4) return;
-    uint32_t s = 0;
-    std::memcpy(&s, stateBytes.data(), 4);
-    const int32_t i0 = !inputs.empty() ? inputs[0] : 0;
-    const int32_t i1 = inputs.size() >= 2 ? inputs[1] : 0;
-    s = (s * 1664525u + 1013904223u) ^ (static_cast<uint32_t>(i0 + 17) * 2654435761u);
-    s = ((s << 9) | (s >> 23)) ^ (static_cast<uint32_t>(i1 + 31) * 2246822519u);
-    s += frame * 374761393u + 1u;
-    std::memcpy(stateBytes.data(), &s, 4);
-}
-
-void exploreRealRollbackSession() {
-    std::cout << "[direct-explorer] Real bro::net::RollbackSession out-of-order/eviction/convergence exploration\n";
-    constexpr uint32_t kTotalFrames = 6;
-    const int32_t p0Truth[kTotalFrames] = {1, -2, 3, 0, 5, -1};
-    const int32_t p1Truth[kTotalFrames] = {0, 4, -3, 2, 2, -6};
-
-    // Authoritative ground truth state after each frame 1..kTotalFrames.
-    std::array<uint32_t, kTotalFrames + 1> oracleState{};
-    {
-        std::vector<uint8_t> st(4, 0);
-        uint32_t init = 0x13579BDFu;
-        std::memcpy(st.data(), &init, 4);
-        oracleState[0] = init;
-        for (uint32_t f = 0; f < kTotalFrames; ++f) {
-            int32_t ins[2] = {p0Truth[f], p1Truth[f]};
-            deterministicTick(st, ins, f);
-            std::memcpy(&oracleState[f + 1], st.data(), 4);
-        }
-    }
-
-    // Explore all 2^5 = 32 subsets of arrival delays x 2 delivery orders (64 schedules)
-    // within maxRollbackFrames = 5 (converging without eviction).
-    size_t schedulesVerified = 0;
-    for (uint32_t delayMask = 0; delayMask < 32; ++delayMask) {
-        for (bool reverseOrder : {false, true}) {
-            net::RollbackConfig rcfg;
-            rcfg.playerCount = 2;
-            rcfg.localPlayerId = 0;
-            rcfg.maxRollbackFrames = 5;
-            rcfg.stateSize = 4;
-
-            std::vector<uint8_t> st(4, 0);
-            uint32_t init = 0x13579BDFu;
-            std::memcpy(st.data(), &init, 4);
-
-            net::RollbackSession sess(rcfg, deterministicTick);
-            sess.setStateBytes(st);
-
-            std::vector<uint32_t> deferred;
-            for (uint32_t f = 0; f < kTotalFrames; ++f) {
-                sess.advanceFrameSingle(p0Truth[f]);
-                if (f < 5 && ((delayMask >> f) & 1u) != 0) {
-                    deferred.push_back(f);
-                } else {
-                    Dcheck(!sess.receiveRemoteInput(f, 1, p1Truth[f]).desyncDetected);
-                }
-                // Release deferred inputs periodically or at frame 4 (before eviction!)
-                if (f == 3 || f == 4) {
-                    if (reverseOrder) std::reverse(deferred.begin(), deferred.end());
-                    for (uint32_t df : deferred) {
-                        Dcheck(!sess.receiveRemoteInput(df, 1, p1Truth[df]).desyncDetected);
-                    }
-                    deferred.clear();
-                }
-                // After all inputs up to f are delivered, state MUST match authoritative oracle!
-                if (deferred.empty()) {
-                    uint32_t cur = 0;
-                    std::memcpy(&cur, sess.stateBytes().data(), 4);
-                    Dcheck(cur == oracleState[f + 1]);
-                    Dcheck(!sess.desyncDetected());
-                }
-            }
-            // Final state convergence & duplicate idempotence
-            uint32_t finalVal = 0;
-            std::memcpy(&finalVal, sess.stateBytes().data(), 4);
-            Dcheck(finalVal == oracleState[kTotalFrames]);
-            Dcheck(!sess.receiveRemoteInput(kTotalFrames - 1, 1, p1Truth[kTotalFrames - 1]).desyncDetected);
-            uint32_t afterDup = 0;
-            std::memcpy(&afterDup, sess.stateBytes().data(), 4);
-            Dcheck(afterDup == finalVal);
-            Dcheck(sess.verifyReplay(sess.exportReplay()).ok);
-            ++schedulesVerified;
-        }
-    }
-    Dcheck(schedulesVerified == 64);
-
-    // Also directly verify genuine snapshot eviction with maxRollbackFrames = 4 (ring size = 8):
-    // late mispredicted input for evicted frame 0 MUST flag desyncDetected without corrupting replay!
-    size_t evictedDesyncs = 0;
-    {
-        net::RollbackConfig ecfg;
-        ecfg.playerCount = 2;
-        ecfg.localPlayerId = 0;
-        ecfg.maxRollbackFrames = 4; // ring size = 8; advancing 10 frames evicts frame 0!
-        ecfg.stateSize = 4;
-        net::RollbackSession sess(ecfg, deterministicTick);
-        for (uint32_t f = 0; f < 10; ++f) sess.advanceFrameSingle(p0Truth[f % kTotalFrames]);
-        const auto ev = sess.receiveRemoteInput(0, 1, 99);
-        Dcheck(!ev.rolledBack);
-        Dcheck(ev.desyncDetected);
-        Dcheck(sess.desyncDetected());
-        Dcheck(sess.verifyReplay(sess.exportReplay()).ok);
-        if (ev.desyncDetected) ++evictedDesyncs;
-    }
-    Dcheck(evictedDesyncs == 1);
-    std::cout << "  verified " << schedulesVerified << " real RollbackSession out-of-order schedules (+ eviction)\n";
 }
 
 // ============================================================================
@@ -918,7 +801,6 @@ void exploreVulkanSceneFrameGraphVerifier() {
 inline int runDirectRealCodeAndSceneGraphTests() {
     gDirectFailures = 0;
     exploreRealTileTree();
-    exploreRealRollbackSession();
     exploreRealScrollLayerSet();
     exploreLockstepAppPermissionsAndWebGLRing();
     exploreVulkanSceneFrameGraphVerifier();

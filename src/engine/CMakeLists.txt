@@ -169,12 +169,11 @@ if(BRO_BUILD_TESTS)
     target_compile_features(bro_agent_view_test PRIVATE cxx_std_20)
 
     # State-space model checker for Vulkan ticket/frame deferral, DOM/Layout
-    # dirty bits, rollback netcode, WebGL2 ring/channel/thread, and
+    # dirty bits, WebGL2 ring/channel/thread, and
     # AppPermissions security boundaries (#79).
     add_executable(bro_state_model_test
         ${bro_SOURCE_DIR}/tests/unit/test_state_machines.cpp
         ${bro_SOURCE_DIR}/tests/unit/test_runtime_protocol_models.cpp
-        ${bro_SOURCE_DIR}/src/net/rollback_session.cpp
         ${bro_SOURCE_DIR}/src/scene/vulkan/frame/scene_frame_graph_verify.cpp
     )
     target_include_directories(bro_state_model_test PRIVATE

@@ -742,7 +742,6 @@ declare namespace bro {
     closeHost: any;
     connect: any;
     connections: any;
-    createRollbackSession: any;
     createVerifiedCapsule: any;
     disconnect: any;
     disconnectAll: any;
@@ -2582,6 +2581,19 @@ declare class Locale {
   constructor(...args: any[]);
   [key: string]: any;
 }
+declare class Match {
+  constructor(...args: any[]);
+  addPeer(...args: any[]): any;
+  close(...args: any[]): any;
+  hashAt(...args: any[]): any;
+  inputsAt(...args: any[]): any;
+  poll(...args: any[]): any;
+  receive(...args: any[]): any;
+  removePeer(...args: any[]): any;
+  stats(...args: any[]): any;
+  step(...args: any[]): any;
+  [key: string]: any;
+}
 declare class MediaQueryList {
   constructor(...args: any[]);
   addEventListener(...args: any[]): any;
@@ -3132,19 +3144,6 @@ declare class Rng {
   uint32(...args: any[]): any;
   [key: string]: any;
 }
-declare class RollbackSession {
-  constructor(...args: any[]);
-  advanceFrame(...args: any[]): any;
-  destroy(...args: any[]): any;
-  exportReplay(...args: any[]): any;
-  getSnapshot(...args: any[]): any;
-  getStats(...args: any[]): any;
-  receiveRemoteInput(...args: any[]): any;
-  stateHash(...args: any[]): any;
-  verifyPeerChecksum(...args: any[]): any;
-  verifyReplay(...args: any[]): any;
-  [key: string]: any;
-}
 declare class SDFGraph {
   constructor(...args: any[]);
   ambientOcclusion(...args: any[]): any;
@@ -3664,8 +3663,7 @@ declare class Timeline {
   branches(...args: any[]): any;
   checkout(...args: any[]): any;
   checkpoint(...args: any[]): any;
-  createNetRollbackSession(...args: any[]): any;
-  createRollbackSession(...args: any[]): any;
+  createMatch(...args: any[]): any;
   diff(...args: any[]): any;
   exploreBranches(...args: any[]): any;
   exportDelta(...args: any[]): any;
@@ -3682,32 +3680,6 @@ declare class Timeline {
   trackScene(...args: any[]): any;
   trackState(...args: any[]): any;
   trackTable(...args: any[]): any;
-  [key: string]: any;
-}
-declare class TimelineNetRollbackSession {
-  constructor(...args: any[]);
-  addPeer(...args: any[]): any;
-  close(...args: any[]): any;
-  handlePacket(...args: any[]): any;
-  poll(...args: any[]): any;
-  removePeer(...args: any[]): any;
-  requestJoin(...args: any[]): any;
-  requestResync(...args: any[]): any;
-  sendSnapshot(...args: any[]): any;
-  stats(...args: any[]): any;
-  step(...args: any[]): any;
-  [key: string]: any;
-}
-declare class TimelineRollbackSession {
-  constructor(...args: any[]);
-  advanceFrame(...args: any[]): any;
-  applyJoinDelta(...args: any[]): any;
-  bisectDesync(...args: any[]): any;
-  exportJoinDelta(...args: any[]): any;
-  frameHash(...args: any[]): any;
-  receiveRemoteInput(...args: any[]): any;
-  reconcileBranch(...args: any[]): any;
-  stats(...args: any[]): any;
   [key: string]: any;
 }
 declare class Touch {

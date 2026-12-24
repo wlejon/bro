@@ -51,21 +51,22 @@ assert(stepped.changedRecords.length === Math.min(64, stepped.changedRecordCount
         const box = w.addBox({ mass: 2, position: [0, 3, 0], half: [0.45, 0.45, 0.45] });
         const t = bro.timeline.create();
         t.trackDynamics('phys', w, [box]);
-        const rb = t.createRollbackSession((inputs, frame) => {
+        const hashes = [t.checkpoint("0")];
+        for (let frame = 1; frame <= 12; frame++) {
             if (frame === nudgeAt) w.applyImpulse(box, [1e-7, 0, 0]);
             w.step(1 / 60, 4);
-        }, { playerCount: 1 });
-        for (let f = 1; f <= 12; f++) rb.advanceFrame(0);
-        return { tl: t, rb, box };
+            hashes.push(t.checkpoint(`${frame}`));
+        }
+        return { tl: t, hashes, box };
     };
     const a = peer(0), b = peer(7);
-    const bad = a.rb.bisectDesync((f) => b.rb.frameHash(f)).firstBadFrame;
+    const bad = a.hashes.findIndex((h, f) => h !== b.hashes[f]);
     assert(bad === 7, `they part at frame 7, not ${bad}`);
-    const phys = a.tl.diff(a.rb.frameHash(bad), b.rb.frameHash(bad), b.tl).tracks.phys;
+    const phys = a.tl.diff(a.hashes[bad], b.hashes[bad], b.tl).tracks.phys;
     assert(phys.changedBodies.length === 0 && phys.changedRecords.includes(`body ${a.box} state.linearVelocity`),
         `what differs between the peers: ${JSON.stringify(phys)}`);
     let e = null;
-    try { a.tl.diff(a.rb.frameHash(bad), b.rb.frameHash(bad), {}); } catch (x) { e = x; }
+    try { a.tl.diff(a.hashes[bad], b.hashes[bad], {}); } catch (x) { e = x; }
     assert(e instanceof TypeError, `other must be a Timeline: ${e}`);
 }
 

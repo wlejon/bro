@@ -438,11 +438,13 @@ run_bro() {
     log_info "=== bro formal gates ($BRO_BUILD) ==="
     local sm_bin="$(exe_in "$BRO_BUILD" bro_state_model_test)"
     local tc_bin="$(exe_in "$BRO_BUILD" bro_tilecache_test)"
+    local mp_bin="$(exe_in "$BRO_BUILD" bro_match_promises)"
     local hl_bin="$(exe_in "$BRO_BUILD" bro-headless)"
     ensure_targets "bro/build" "$BRO_BUILD" \
         "configure bro with: cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release" \
         "bro_state_model_test:$sm_bin" \
         "bro_tilecache_test:$tc_bin" \
+        "bro_match_promises:$mp_bin" \
         "bronze:$(exe_in "$BRO_BUILD" bronze)" \
         "bro-headless:$hl_bin" || return 0
     ensure_targets "brass/build (for bro)" "$BRASS_BUILD" \
@@ -452,6 +454,7 @@ run_bro() {
     source "$BRO_DIR/tests/vk_layer_path.sh"
     run_step "bro/bro_state_model_test" "$sm_bin"
     run_step "bro/bro_tilecache_test" "$tc_bin"
+    run_step "bro/bro_match_promises" "$mp_bin"
     run_step "bro/proveLayout <-> htmlayout differential oracle" \
         "$hl_bin" --no-gpu "$BRO_DIR/tests/test_app" "$BRO_DIR/tests/layout/test_verify_layout_differential.js"
 

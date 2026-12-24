@@ -246,12 +246,8 @@ bool isAncestorOf(const std::string& anc, const std::string& desc, Lookup&& look
 // Branch exploration, 3-way merge, and wire delta sync methods (native_timeline_sync.cpp)
 void decorateTimelineSyncMethods(ObjectBuilder& proto);
 
-// Content-addressed rollback networking session (native_timeline_rollback.cpp)
-Value createTimelineRollbackSessionImpl(Value timelineVal, Value tickFn, Value optsVal);
-void decorateTimelineRollbackMethods(ObjectBuilder& proto);
-
-// Real bro.net / transport-wired rollback netcode (native_timeline_net.cpp)
-void decorateTimelineNetRollbackMethods(ObjectBuilder& proto);
+// A game several computers play together (native_timeline_match.cpp)
+void decorateTimelineMatchMethods(ObjectBuilder& proto);
 
 // Live subsystem encode / restore / structural diff codecs (native_timeline_codecs.cpp)
 bool encodeTrack(const TrackRecord& tr, std::vector<uint8_t>& out, bool& threw, Value& exc, std::string& err);

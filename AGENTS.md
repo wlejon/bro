@@ -34,7 +34,8 @@ Run `scripts/verify-formal.sh` (~20 s warm across all 6 repos; <0.5 s for `bro`/
 
 | If you touched... | Run immediately |
 |---|---|
-| `src/render/` (Vulkan queue/frames/swapchain), `src/scene/vulkan/frame/` (3D scene frame-graph barriers/layouts), `src/dom/`, `src/layout/`, `src/net/rollback*`, `src/webgl/`, `src/engine/app_permissions*`, `src/bronze_host/host_compartment*`, `src/engine/scroll_layers*`, `src/tilecache/` | `cmake --build build-release --target bro_state_model_test bro_tilecache_test -j4 && ./build-release/bro_state_model_test && ./build-release/bro_tilecache_test` |
+| `src/render/` (Vulkan queue/frames/swapchain), `src/scene/vulkan/frame/` (3D scene frame-graph barriers/layouts), `src/dom/`, `src/layout/`, `src/webgl/`, `src/engine/app_permissions*`, `src/bronze_host/host_compartment*`, `src/engine/scroll_layers*`, `src/tilecache/` | `cmake --build build-release --target bro_state_model_test bro_tilecache_test -j4 && ./build-release/bro_state_model_test && ./build-release/bro_tilecache_test` |
+| `src/net/match*` (games played together: rollback, joining, recovery) | `cmake --build build-release --target bro_match_promises -j4 && ./build-release/bro_match_promises` |
 | `../brass/` (passes, ISel, regalloc, ARM64/x64 MC, bytecode, GC stack maps, deopt/OSR, SMT/LRAT/C11 TCB) | `scripts/verify-formal.sh --build --repo brass` |
 | `../bronze/src/check/`, `../bronze/src/codegen-brass/` (`bronze_check`, `package_audit`, IL/MIR TV) | `scripts/verify-formal.sh --build --repo bronze` |
 | `src/bronze_host/host_solve*`, `src/bronze_host/host_verify_formal*` (`bro.solve`, `bro.verify.formal` host bindings) | `cmake --build build-release --target bro-headless -j4 && scripts/verify-formal.sh --build --repo bronze` |

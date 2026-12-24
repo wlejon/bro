@@ -281,301 +281,120 @@ class Timeline {
     applyDelta(bytes) {}
 
     /**
-     * Create a content-addressed deterministic multiplayer rollback session backed
-     * by this timeline's BLAKE3 Merkle DAG. Unchanged subsystem tracks deduplicate
-     * automatically across rollback frames, mispredicted remote inputs trigger
-     * instant `restore` + resimulation, `bisectDesync` pinpoints the exact first
-     * divergent frame in $O(\log N)$ hash probes (combining directly with
-     * `timeline.diff()` for structural per-body/node/entity diagnostics), and
-     * `exportJoinDelta` / `applyJoinDelta` stream tamper-checked mid-match join deltas.
+     * Play a game together with other computers: each runs all of it, and a `Match` decides
+     * which frames run with whose inputs. `tick(inputs, frame)` advances the tracked
+     * subsystems by one frame, `inputs[p]` being player p's int32 (0 is nothing pressed);
+     * everything it reads and changes has to be tracked, and the same everywhere at frame 0.
+     * Frames start at 1. Tracks added after this are not part of the match. Its frames are
+     * kept apart from the timeline's commits.
      *
-     * `tickFn(inputs, frame)` advances the tracked subsystems by one frame; each frame
-     * is checkpointed with label `frame:<n>` and `seq` = frame number. If the timeline
-     * has no head yet, a `frame:0` checkpoint is made; the head becomes frame 0.
-     * `playerCount` is clamped to 1-16 (default 2), `localPlayerId` to the player
-     * range (default 0), `maxRollbackFrames` to 4-2048 (default 128).
+     * One player is the host (`me: 0`, unless `host` says otherwise): the others connect to
+     * that computer and to no other. It settles what everybody's input was in every frame.
+     * Until an input is settled a guess stands in for it (the last one, for `hold` frames,
+     * then 0), and when it was wrong the game goes back and runs again. What holds:
      *
-     * @param {(inputs: number[], frame: number) => void} tickFn
-     * @param {{playerCount?: number, localPlayerId?: number, maxRollbackFrames?: number}} [opts]
-     * @returns {TimelineRollbackSession}
-     */
-    createRollbackSession(tickFn, opts) {}
-
-    /**
-     * Create a networked rollback multiplayer session wrapping
-     * `createRollbackSession(tickFn, opts)` with a binary wire protocol (`BTR1`)
-     * over `bro.net` (UDP) or a custom `{ send(peerId, bytes, opts) }`
-     * transport. Handles redundant sliding-window input bundles, RTT-adaptive
-     * input delay (`inputDelayMin`..`inputDelayMax`), rolling confirmed BLAKE3
-     * frame-hash verification, automatic authoritative resync on persistent
-     * desync (`autoResync`), and sliding-window chunked late-join / resync
-     * snapshot streaming with `SNAP_ACK` selective retransmission and BLAKE3
-     * integrity checks before applying any snapshot.
+     * - with everybody's inputs in, all players are in exactly the same state
+     * - an input is repeated until it is known to have come; it counts if it comes within
+     *   `settle` frames, and after that the guess everybody played with stands
+     * - a player who is away, or whose connection is, holds up nobody else. When they are
+     *   back they catch up by themselves. Without its host a game runs on for `window`
+     *   frames and then waits for it
+     * - who joins late, was away long, or whose game has come to differ from the host's is
+     *   sent the host's state
+     * - damaged, repeated and overtaken packets do no harm
      *
-     * When neither `opts.transport` nor `opts.net` is given and `bro.net` is
-     * available (and `attachNet !== false`), the session automatically registers
-     * packet listeners on `bro.net` (remember to call `close()` when done).
+     * Without a `transport` it plays over `bro.net`: host or connect first or later, as you
+     * like. A transport has `send(peer, bytes, { reliable, channel })`; hand what arrives to
+     * `receive`, and tell of connections with `addPeer` / `removePeer`. A `reliable` message
+     * has to arrive once and whole, of any size; the others may be lost.
      *
-     * @param {(inputs: number[], frame: number) => void} tickFn
+     * @param {(inputs: number[], frame: number) => void} tick
      * @param {{
-     *   playerCount?: number,
-     *   localPlayerId?: number,
-     *   maxRollbackFrames?: number,
-     *   isHost?: boolean,
-     *   authority?: boolean,
-     *   authorityPeerId?: number,
-     *   redundancy?: number,
-     *   inputDelay?: number,
-     *   inputDelayMin?: number,
-     *   inputDelayMax?: number,
-     *   adaptiveDelay?: boolean,
-     *   delayAdaptInterval?: number,
-     *   tickHz?: number,
-     *   hashInterval?: number,
-     *   chunkSize?: number,
-     *   windowSize?: number,
-     *   reliableChunks?: boolean,
-     *   retransmitMs?: number,
-     *   autoResync?: boolean,
-     *   inputChannel?: number,
-     *   controlChannel?: number,
-     *   net?: Object,
-     *   attachNet?: boolean,
-     *   transport?: {send: (peerId: number, bytes: Uint8Array, opts?: {reliable?: boolean, channel?: number}) => void},
-     *   onDesync?: (info: {frame: number, peerId: number, localHash: string, peerHash: string}) => void,
-     *   onJoinComplete?: (info: {transferId: number, peerId: number, currentFrame: number, headHash: string, bytes: number, resync: boolean}) => void,
-     *   onResync?: (info: {transferId: number, peerId: number, currentFrame: number, headHash: string, bytes: number, resync: boolean}) => void,
-     * }} [opts]
-     * @returns {TimelineNetRollbackSession}
+     *   players?: number, me?: number, host?: boolean, fps?: number,
+     *   window?: number, settle?: number, hold?: number,
+     *   delayMin?: number, delayMax?: number, catchUp?: number, hashEvery?: number,
+     *   net?: Object, transport?: {send: (peer: number, bytes: Uint8Array, opts: {reliable: boolean, channel: number}) => void},
+     *   ondiverged?: (e: {frame: number, peer: number}) => void,
+     *   onrestored?: (e: {frame: number, peer: number}) => void,
+     * }} [opts] - `players` 1-16 (2); `me` (0); `fps` how often `step` is called (60);
+     *   `settle` (64) and `window` (128, at least twice `settle`) in frames; `hold` (30);
+     *   `delayMin` (0) and `delayMax` (6) frames between an input and its effect, chosen
+     *   by how slow the network is; `catchUp` (8) the most frames one `step` runs;
+     *   `hashEvery` (15) which settled frames are compared with the host's.
+     *   `ondiverged` is called on both sides, `onrestored` on the one that was sent the state.
+     * @returns {Match}
      */
-    createNetRollbackSession(tickFn, opts) {}
+    createMatch(tick, opts) {}
 }
 
-/**
- * Content-addressed rollback networking session returned by
- * `timeline.createRollbackSession(tickFn, opts)`. The class has no global or
- * `bro.timeline` constructor; sessions come only from `createRollbackSession`.
- *
- * Frames start at 1 (frame 0 is the session's initial commit). A player whose input
- * for a frame has not arrived is predicted with that player's last confirmed input.
- * The session keeps the last `maxRollbackFrames + 2` frames.
- */
-class TimelineRollbackSession {
-    /** @readonly @type {Timeline} backing content-addressed timeline */
+/** A game played together, from `timeline.createMatch(tick, opts)`. */
+class Match {
+    /** @readonly @type {Timeline} */
     timeline;
 
     /**
-     * Simulate the next frame and checkpoint it. `localInput` as a number confirms
-     * `localPlayerId`'s input; as an array, each numeric element confirms that
-     * player's input. Inputs buffered by `receiveRemoteInput` for this frame are used.
-     * `checksumLow32` is the first 8 hex digits of `hash` as an unsigned integer.
-     * @param {number|number[]} [localInput]
-     * @returns {{frame: number, hash: string, checksumLow32: number, inputs: number[]}}
+     * Call once per frame of the game with what this player is pressing. Runs one frame;
+     * more when catching up; none when ahead of the host, cut off from it, or not yet in
+     * the match. When `tick` throws, the frame is undone, the error comes out of here (or
+     * out of `poll`), and the next call tries again.
+     * @param {number} [input=0]
+     * @param {number} [nowMs] - The time, for a run that is not in real time
+     * @returns {number} Frames run
      */
-    advanceFrame(localInput) {}
+    step(input, nowMs) {}
 
     /**
-     * Deliver a remote player's input for `frame`. A frame not yet simulated buffers
-     * it. Otherwise, if it differs from the input the frame was simulated with, the
-     * state rolls back to `frame - 1` and frames `frame..currentFrame` resimulate
-     * (later frames that had predicted this player take the new input).
-     *
-     * `peerHash` is the sender's commit hash for `frame`, which the sender must have
-     * computed with every input of frames 1..`frame` confirmed. It is stored and
-     * compared once this session has confirmed inputs for every player on frames
-     * 1..`frame` (after any resimulation); every hash reported for the frame is
-     * compared, and a mismatch sets the sticky
-     * `desyncDetected`. Throws `RangeError`, without changing the session, when
-     * `playerId` is out of range, `frame` is 0 or no longer in the window, or the
-     * frame before it was evicted.
+     * Take in what has arrived and repeat what may be lost, without running a frame. Call
+     * it every frame while the game is not stepping: others may still wait for the last inputs.
+     * @param {number} [nowMs]
+     */
+    poll(nowMs) {}
+
+    /**
+     * Hand over a packet (own transport only). False when it is damaged or not a match's.
+     * @param {number} peer
+     * @param {Uint8Array} bytes
+     * @param {number} [nowMs]
+     * @returns {boolean}
+     */
+    receive(peer, bytes, nowMs) {}
+
+    /**
+     * A connection is there (own transport only). The host adds every other player's, the
+     * others the host's. Of two for one player the later counts.
+     * @param {number} peer
+     */
+    addPeer(peer) {}
+
+    /** @param {number} peer */
+    removePeer(peer) {}
+
+    /**
+     * The hash of the state at a settled frame that is a multiple of `hashEvery`, or null
+     * when it is not settled yet or long past. The same for every player.
      * @param {number} frame
-     * @param {number} playerId
-     * @param {number} input
-     * @param {string} [peerHash]
-     * @returns {{rolledBack: boolean, framesResimulated: number, currentFrame: number, currentHash: string, desyncDetected: boolean}}
-     */
-    receiveRemoteInput(frame, playerId, input, peerHash) {}
-
-    /**
-     * Return the BLAKE3 commit hash recorded at `frame` (default `currentFrame`;
-     * frame 0 is the initial commit), or `null` when the frame is not in the window.
-     * @param {number} [frame]
      * @returns {string|null}
      */
-    frameHash(frame) {}
+    hashAt(frame) {}
 
     /**
-     * Binary-search frame 0 and the window's simulated frames to find the earliest
-     * frame whose hash differs from the peer's, asking `peerHashes(frame)` (or reading
-     * `peerHashes[frame]` from an object) in $O(\log N)$ queries. Sets
-     * `desyncDetected` when one is found. With no divergence, `firstBadFrame` is -1
-     * and `lastGoodFrame` the last frame; with frame 0 already divergent,
-     * `lastGoodFrame` is -1.
-     * @param {((frame: number) => string|null)|Object<string, string>} peerHashes
-     * @returns {{desynced: boolean, firstBadFrame: number, lastGoodFrame: number, queriesUsed: number, localHash: string, peerHash: string}}
+     * Everybody's inputs in `frame`: settled, or the guess so far. Null once forgotten; the
+     * host remembers 3600 frames.
+     * @param {number} frame
+     * @returns {number[]|null}
      */
-    bisectDesync(peerHashes) {}
+    inputsAt(frame) {}
 
     /**
-     * Export a mid-match late-join packet: `delta` is
-     * `timeline.exportDelta({ knownHashes, includeBranches: true })`, and `frames`
-     * lists the window's frame records with which players' inputs are confirmed.
-     * @param {string[]} [knownHashes]
-     * @returns {{currentFrame: number, initialHash: string, playerCount: number, delta: Uint8Array, frames: Array<{frame: number, hash: string, inputs: number[], confirmed: boolean[]}>}}
-     */
-    exportJoinDelta(knownHashes) {}
-
-    /**
-     * Apply a late-join packet from `exportJoinDelta(...)`: `timeline.applyDelta`
-     * the delta, restore the live subsystems to the packet's `currentFrame` commit,
-     * point the current branch at it, and replace the frame window with the packet's
-     * frames (a frame without `confirmed` counts as confirmed for every player).
-     * Throws before changing anything when `playerCount` differs from this
-     * session's, `currentFrame`, `initialHash` or a frame record is missing or
-     * malformed, or `applyDelta` refuses the delta. Throws after the delta is applied
-     * if the `currentFrame` commit cannot be restored.
-     * @param {{currentFrame: number, initialHash: string, playerCount: number, delta: Uint8Array, frames: Array<{frame: number, hash: string, inputs: number[], confirmed?: boolean[]}>}} packet
-     * @returns {{currentFrame: number, headHash: string, restoredTracks: number, deltaInfo: {headHash: string, blobsAdded: number, commitsAdded: number, branchesUpdated: number, branchesKept: string[]}}}
-     */
-    applyJoinDelta(packet) {}
-
-    /**
-     * Call `timeline.merge(otherRef, opts)` (e.g. a remote UI/HUD or inventory
-     * branch) and record the resulting head as the current frame's hash. Returns
-     * `merge`'s result.
-     * @param {string} otherRef
-     * @param {{strategy?: 'fail'|'ours'|'theirs', label?: string, resolver?: (track: string, info: {track: string, baseHash: string, oursHash: string, theirsHash: string}) => 'ours'|'theirs'|'fail'}} [opts]
-     * @returns {{merged: boolean, fastForward: boolean, upToDate?: boolean, hash?: string, baseHash: string, oursHash?: string, theirsHash?: string, conflicts: string[], takenFromTheirs?: string[], restoredTracks?: number}}
-     */
-    reconcileBranch(otherRef, opts) {}
-
-    /**
-     * Rollback counters and CAS deduplication statistics. `confirmedThrough` is the last
-     * frame whose hash is final (every frame up to it confirmed for every player);
-     * `hashCheckStalled` is true once a frame left the window before it was confirmed,
-     * after which peer hashes for later frames are never compared (until a join resets it).
-     * @returns {{currentFrame: number, rollbackCount: number, totalFramesResimulated: number, desyncDetected: boolean, bufferedFrames: number, confirmedThrough: number, hashCheckStalled: boolean, dedupHits: number, uniqueBlobs: number}}
+     * `frame` is the last one run and `settled` the last that is final. `restoring`: the
+     * host's state has been asked for. `waiting`: the last step ran nothing. `refused`
+     * counts packets that made no sense.
+     * @returns {{frame: number, settled: number, delay: number, rttMs: number, waiting: boolean, restoring: boolean, rollbacks: number, framesRerun: number, diverged: number, restored: number, refused: number, keptFrames: number}}
      */
     stats() {}
-}
 
-/**
- * Networked rollback multiplayer session returned by
- * `timeline.createNetRollbackSession(tickFn, opts)`. The class has no global or
- * `bro.timeline` constructor; sessions come only from `createNetRollbackSession`.
- */
-class TimelineNetRollbackSession {
-    /** @readonly @type {Timeline} backing content-addressed timeline */
-    timeline;
-
-    /** @readonly @type {TimelineRollbackSession} underlying rollback session */
-    rollback;
-
-    /**
-     * Register a remote peer (`peerId` from `bro.net` or custom transport) and
-     * map it to `playerId` (or `-1` for a spectator / observer).
-     * @param {number} peerId
-     * @param {number} [playerId=-1]
-     */
-    addPeer(peerId, playerId) {}
-
-    /**
-     * Unregister `peerId` and drop any in-flight snapshot transfers for it.
-     * @param {number} peerId
-     */
-    removePeer(peerId) {}
-
-    /**
-     * Advance one local simulation frame with `localInput` (applying the current
-     * `inputDelay` queue), broadcast a redundant input bundle (plus periodic
-     * confirmed BLAKE3 frame hashes) to all registered peers, and drive pending
-     * snapshot retransmissions / RTT-adaptive delay updates.
-     * @param {number} [localInput=0]
-     * @returns {{frame: number, scheduledFrame: number, inputDelay: number, hash: string, inputs: number[]}}
-     */
-    step(localInput) {}
-
-    /**
-     * Feed an incoming wire packet (`Uint8Array`) from `peerId` into the session
-     * (called automatically when attached to `bro.net`, or directly when using a
-     * custom `transport`). Returns `true` if the packet carried the `BTR1` magic
-     * header and was handled.
-     * @param {number} peerId
-     * @param {Uint8Array} bytes
-     * @returns {boolean}
-     */
-    handlePacket(peerId, bytes) {}
-
-    /**
-     * Drive chunked snapshot retransmissions, sliding-window sends, and periodic
-     * ping/RTT maintenance without advancing a simulation frame. `step()` does it too:
-     * a side that has stopped stepping while others still wait for its inputs keeps
-     * calling this every frame, as it is what repeats the last inputs if they were lost.
-     * @returns {{retransmittedChunks: number, activeOutboundTransfers: number, activeInboundTransfers: number}}
-     */
-    poll() {}
-
-    /**
-     * Request a mid-match chunked late-join snapshot from `peerId` (defaults to
-     * `authorityPeerId` or first registered peer).
-     * @param {number} [peerId]
-     * @returns {boolean}
-     */
-    requestJoin(peerId) {}
-
-    /**
-     * Request an authoritative chunked resync snapshot from `peerId` (defaults
-     * to `authorityPeerId` or first registered peer).
-     * @param {number} [peerId]
-     * @returns {boolean}
-     */
-    requestResync(peerId) {}
-
-    /**
-     * Proactively export and stream a chunked join/resync snapshot to `peerId`,
-     * optionally filtering out already-known BLAKE3 hashes (`knownHashes` array
-     * or `{ knownHashes?: string[] }`). Returns the numeric `transferId` (`0` if
-     * export failed or exceeded the 65,535-chunk limit).
-     * @param {number} peerId
-     * @param {string[]|{knownHashes?: string[]}} [knownHashesOrOpts]
-     * @returns {number}
-     */
-    sendSnapshot(peerId, knownHashesOrOpts) {}
-
-    /**
-     * Detach `bro.net` listeners (if attached) and clear active transfers.
-     */
+    /** Leave the match and stop listening to `bro.net`; its connections stay. */
     close() {}
-
-    /**
-     * Combined rollback, RTT/input-delay, wire packet, chunked snapshot, and
-     * desync/resync telemetry counters.
-     * @returns {{
-     *   currentFrame: number,
-     *   confirmedThrough: number,
-     *   rollbackCount: number,
-     *   totalFramesResimulated: number,
-     *   desyncDetected: boolean,
-     *   bufferedFrames: number,
-     *   dedupHits: number,
-     *   uniqueBlobs: number,
-     *   inputDelay: number,
-     *   smoothedRttMs: number,
-     *   packetsSent: number,
-     *   packetsRecv: number,
-     *   inputBundlesSent: number,
-     *   inputBundlesRecv: number,
-     *   chunksSent: number,
-     *   chunksRecv: number,
-     *   chunksRetransmitted: number,
-     *   snapshotsCompleted: number,
-     *   snapshotsRejected: number,
-     *   desyncCount: number,
-     *   resyncCount: number,
-     *   peerCount: number,
-     * }}
-     */
-    stats() {}
 }
 
 /** True when `bro.timeline` is available. */

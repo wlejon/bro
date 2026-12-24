@@ -661,8 +661,7 @@ void decorateTimeline(ObjectBuilder& proto) {
     proto.def("stats", 0, &js_tl_stats);
     proto.def("diff", 2, &js_tl_diff);
     decorateTimelineSyncMethods(proto);
-    decorateTimelineRollbackMethods(proto);
-    decorateTimelineNetRollbackMethods(proto);
+    decorateTimelineMatchMethods(proto);
 }
 
 }  // namespace

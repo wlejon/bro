@@ -1,8 +1,7 @@
 // Runtime protocol model checkers & live concrete replay tests for:
-//   1. Rollback netcode protocol (bro::net::RollbackSession)
-//   2. WebGL2 command-ring / channel / thread / double-buffering / query
+//   1. WebGL2 command-ring / channel / thread / double-buffering / query
 //      protocol (bro::webgl::WebGLRing, WebGLChannel, WebGLClient, WebGLThread)
-//   3. AppPermissions capability, /proc, env & filesystem sandbox protocol
+//   2. AppPermissions capability, /proc, env & filesystem sandbox protocol
 //      (bro::engine::AppPermissions)
 
 #include "dom/document.h"
@@ -13,12 +12,10 @@
 #include "engine/grant_store.h"
 #include "engine/scroll_layers.h"
 #include "formal_failure.h"
-#include "net/rollback_session.h"
 #include "render/vulkan_context.h"
 #include "test_compartment_protocol_model.h"
 #include "test_compositor_tile_protocol_model.h"
 #include "test_permissions_protocol_model.h"
-#include "test_rollback_protocol_model.h"
 #include "test_webgl_protocol_model.h"
 #include "tilecache/tile_tree.h"
 #include "webgl/client/webgl_channel.h"
@@ -58,167 +55,6 @@ int gProtoFailures = 0;
             ++gProtoFailures;                                                             \
         }                                                                                 \
     } while (0)
-
-void concreteTickFn(std::vector<uint8_t>& stateBytes,
-                    std::span<const int32_t> inputs,
-                    uint32_t frame) {
-    if (stateBytes.size() < 4) return;
-    uint32_t s = 0;
-    std::memcpy(&s, stateBytes.data(), 4);
-    const int32_t in0 = !inputs.empty() ? inputs[0] : 0;
-    const int32_t in1 = inputs.size() >= 2 ? inputs[1] : 0;
-    s = (s * 1664525u) + 1013904223u;
-    s ^= static_cast<uint32_t>(in0 + 17) * 2654435761u;
-    s = (s << 7) | (s >> 25);
-    s ^= static_cast<uint32_t>(in1 + 53) * 2246822519u;
-    s += frame * 374761393u + 1u;
-    std::memcpy(stateBytes.data(), &s, 4);
-}
-
-void testRollbackProtocolModelAndConcreteReplay() {
-    std::cout << "[model-check] RollbackSession out-of-order/eviction/checksum/conflict protocol" << std::endl;
-    {
-        const rollback_model::RollbackFaults clean{};
-        const auto resA = rollback_model::exploreRollbackProtocolModel(
-            clean, /*maxFrames=*/5, /*includeTamperAndConflict=*/false,
-            {2, -3, 4, 4, -5, 1, 0, 0});
-        PCHECK(resA.safe);
-        PCHECK(resA.statesVisited > 500);
-        PCHECK(resA.convergedStates > 0);
-        PCHECK(resA.evictedDesyncStates > 0);
-
-        // Schedule with truth1[0] == 0 exercises correctly-predicted evicted frames + honest checksums!
-        const auto resB = rollback_model::exploreRollbackProtocolModel(
-            clean, /*maxFrames=*/5, /*includeTamperAndConflict=*/false,
-            {0, 0, 3, -2, 1, 0, 0, 0});
-        PCHECK(resB.safe);
-        PCHECK(resB.evictedCorrectStates > 0);
-
-        const auto resTC = rollback_model::exploreRollbackProtocolModel(
-            clean, /*maxFrames=*/4, /*includeTamperAndConflict=*/true,
-            {2, -3, 4, 4, -5, 1, 0, 0});
-        PCHECK(resTC.safe);
-        std::cout << "  verified " << (resA.statesVisited + resB.statesVisited + resTC.statesVisited)
-                  << " RollbackSession states (" << resA.evictedDesyncStates << " evicted-desync, "
-                  << resB.evictedCorrectStates << " evicted-correct)" << std::endl;
-
-        auto checkFault = [&](const char* name, rollback_model::RollbackFaults f,
-                              bool tamperConflict = false,
-                              std::array<int8_t, 8> sched = {2, -3, 4, 4, -5, 1, 0, 0}) {
-            const auto r = rollback_model::exploreRollbackProtocolModel(
-                f, tamperConflict ? 4 : 5, tamperConflict, sched);
-            if (r.safe) {
-                tellFormalFailure("protocol-models", std::string("Rollback fault not caught: ") + name);
-                ++gProtoFailures;
-            } else {
-                PCHECK(!r.trace.empty());
-            }
-        };
-        { rollback_model::RollbackFaults f; f.omit_rollback_on_misprediction = true; checkFault("omit_rollback_on_misprediction", f); }
-        { rollback_model::RollbackFaults f; f.omit_subsequent_prediction_propagation = true; checkFault("omit_subsequent_prediction_propagation", f); }
-        { rollback_model::RollbackFaults f; f.mutate_history_on_evicted_frame = true; checkFault("mutate_history_on_evicted_frame", f); }
-        { rollback_model::RollbackFaults f; f.leak_future_input_in_prediction = true; checkFault("leak_future_input_in_prediction", f); }
-        { rollback_model::RollbackFaults f; f.check_checksum_before_confirmed = true; checkFault("check_checksum_before_confirmed", f); }
-        { rollback_model::RollbackFaults f; f.omit_snapshot_update_during_resim = true; checkFault("omit_snapshot_update_during_resim", f); }
-        { rollback_model::RollbackFaults f; f.false_desync_on_evicted_checksum = true; checkFault("false_desync_on_evicted_checksum", f, false, {0, 0, 3, -2, 1, 0, 0, 0}); }
-        { rollback_model::RollbackFaults f; f.overwrite_confirmed_input = true; checkFault("overwrite_confirmed_input", f, true); }
-    }
-
-    // --- Concrete replay against real bro::net::RollbackSession ---
-    net::RollbackConfig cfg;
-    cfg.playerCount = 2;
-    cfg.localPlayerId = 0;
-    cfg.maxRollbackFrames = 4;  // ring size = 8
-    cfg.stateSize = 4;
-    cfg.tickSource = "(s, i, f) => { s[0] = (s[0] + i[0] + i[1] + f) | 0; }";
-
-    net::RollbackConfig cfgPeer = cfg;
-    cfgPeer.localPlayerId = 1;
-
-    // 1. setStateBytes at frame 0 + multi-player providedMask + playerCount validation in verifyReplay
-    {
-        net::RollbackSession s(cfg, concreteTickFn);
-        const std::vector<uint8_t> initBytes = {0x78, 0x56, 0x34, 0x12};
-        s.setStateBytes(initBytes);
-        const int32_t both[2] = {3, 7};
-        s.advanceFrame(both, 0b11u);
-        // Both players are confirmed: idempotent duplicate passes, conflicting value flags desync!
-        PCHECK(!s.receiveRemoteInput(0, 1, 7).desyncDetected);
-        const auto replay = s.exportReplay();
-        PCHECK(s.verifyReplay(replay).ok);
-
-        // Verify a 3-player session rejects a 2-player replay header!
-        net::RollbackConfig cfg3 = cfg;
-        cfg3.playerCount = 3;
-        net::RollbackSession s3(cfg3, concreteTickFn);
-        PCHECK(!s3.verifyReplay(replay).ok);
-
-        // Conflicting input for already-confirmed (0, 1) must flag desync without mutating history!
-        const std::string csBefore = s.currentChecksumHex();
-        PCHECK(s.receiveRemoteInput(0, 1, 99).desyncDetected);
-        PCHECK(s.currentChecksumHex() == csBefore);
-        PCHECK(s.verifyReplay(s.exportReplay()).ok);
-    }
-
-    // 2. Out-of-order + future-frame honest checksums (zero false-positive) & tampered detection
-    {
-        net::RollbackSession peerA(cfg, concreteTickFn);
-        net::RollbackSession peerB(cfgPeer, concreteTickFn);
-        const std::vector<int32_t> p0 = {1, -1, 2, 1, -2};
-        const std::vector<int32_t> p1 = {2, -3, 4, 4, -5};
-
-        for (uint32_t f = 0; f < 5; ++f) {
-            peerB.receiveRemoteInput(f, 0, p0[f]);
-            peerB.advanceFrameSingle(p1[f]);
-        }
-
-        auto rFuture = peerA.receiveRemoteInput(2, 1, p1[2], peerB.getSnapshot(3)->checksumHex);
-        PCHECK(!rFuture.desyncDetected);
-
-        for (uint32_t f = 0; f < 5; ++f) peerA.advanceFrameSingle(p0[f]);
-        PCHECK(peerA.getSnapshot(0)->inputs[1] == 0);  // causal prediction
-        PCHECK(!peerA.desyncDetected());
-
-        PCHECK(!peerA.receiveRemoteInput(4, 1, p1[4], peerB.getSnapshot(5)->checksumHex).desyncDetected);
-        PCHECK(!peerA.receiveRemoteInput(1, 1, p1[1], peerB.getSnapshot(2)->checksumHex).desyncDetected);
-        PCHECK(!peerA.receiveRemoteInput(3, 1, p1[3], peerB.getSnapshot(4)->checksumHex).desyncDetected);
-        PCHECK(!peerA.receiveRemoteInput(0, 1, p1[0], peerB.getSnapshot(1)->checksumHex).desyncDetected);
-
-        PCHECK(!peerA.desyncDetected());
-        PCHECK(peerA.currentChecksumHex() == peerB.currentChecksumHex());
-        PCHECK(peerB.verifyReplay(peerA.exportReplay()).ok);
-
-        net::RollbackSession peerC(cfg, concreteTickFn);
-        PCHECK(!peerC.receiveRemoteInput(1, 1, p1[1], "00000000deadbeef").desyncDetected);
-        peerC.advanceFrameSingle(p0[0]);
-        peerC.advanceFrameSingle(p0[1]);
-        PCHECK(!peerC.desyncDetected());
-        PCHECK(peerC.receiveRemoteInput(0, 1, p1[0]).desyncDetected);
-    }
-
-    // 3. Evicted frame: misprediction flags desync without corrupting replay; correct prediction +
-    //    honest checksum MUST NOT trigger false-positive desync!
-    {
-        net::RollbackSession sMis(cfg, concreteTickFn);
-        for (uint32_t f = 0; f < 10; ++f) sMis.advanceFrameSingle(1);
-        const auto res = sMis.receiveRemoteInput(0, 1, 99);
-        PCHECK(!res.rolledBack);
-        PCHECK(res.desyncDetected);
-        PCHECK(sMis.verifyReplay(sMis.exportReplay()).ok);
-
-        net::RollbackSession sOk(cfg, concreteTickFn);
-        net::RollbackSession oracle(cfgPeer, concreteTickFn);
-        for (uint32_t f = 0; f < 10; ++f) {
-            oracle.receiveRemoteInput(f, 0, 1);
-            oracle.advanceFrameSingle(0);  // matches sOk's prediction of 0!
-            sOk.advanceFrameSingle(1);
-        }
-        // Frame 0 is evicted from sOk's ring (size 8), but prediction matched: NO false desync!
-        const auto okRes = sOk.receiveRemoteInput(0, 1, 0, "0000000000000000");
-        PCHECK(!okRes.rolledBack);
-        PCHECK(!okRes.desyncDetected);
-    }
-}
 
 void testWebGLProtocolModelAndConcreteReplay() {
     std::cout << "[model-check] WebGLRing + WebGLChannel + WebGLThread + endFrame protocol" << std::endl;
@@ -836,7 +672,6 @@ void testCompartmentAndCompositorTileProtocolModelsAndReplays() {
 
 int runRuntimeProtocolModelTests() {
     gProtoFailures = 0;
-    testRollbackProtocolModelAndConcreteReplay();
     testWebGLProtocolModelAndConcreteReplay();
     testPermissionsProtocolModelAndConcreteReplay();
     testCompartmentAndCompositorTileProtocolModelsAndReplays();

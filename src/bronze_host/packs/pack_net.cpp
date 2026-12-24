@@ -6,7 +6,7 @@
 #include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_js_modules.h"
 #include "engine/engine.h"
-#include "net/bronze_api/net_rollback_api.h"
+#include "net/bronze_api/net_capsule_api.h"
 #include "net/net_service.h"
 #include "steam/steam_service.h"
 
@@ -93,7 +93,7 @@ void installNetRealm(engine::Engine*) {
     if (broG.found && ev::isObject(broG.value)) {
         ev::Persistent broRoot(broG.value);
         installNetApi(broRoot.get());
-        installNetRollbackExtensions();
+        installNetCapsules();
     }
 }
 
@@ -113,7 +113,7 @@ void installNetWorker() {
     if (broG.found && ev::isObject(broG.value)) {
         ev::Persistent broRoot(broG.value);
         installNetApi(broRoot.get());
-        installNetRollbackExtensions();
+        installNetCapsules();
     }
 }
 

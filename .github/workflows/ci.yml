@@ -373,7 +373,7 @@ jobs:
           for t in bro_bind_test bro_host_class_realm_test bro_eye_test bro_tile_test \
                    bro_mediaclocktest bro_a11y_test bro_crash_reports_test \
                    bro_source_preflight_test bro_shadow_ninepatch_test \
-                   bro_glsl_compiler_test bro_net_rollback_test bro_state_model_test \
+                   bro_glsl_compiler_test bro_net_capsule_test bro_match_promises bro_state_model_test \
                    bro_window_fit_test; do
             if [ -x "./build/$t.exe" ]; then
               echo "=== $t ==="
