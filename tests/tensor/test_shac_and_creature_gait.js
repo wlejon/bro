@@ -17,7 +17,7 @@
     });
     const witness = world.addSphere({ radius: 0.25, position: [4.0, 5.0, 0.0], mass: 1.0 });
     // Put box in sliding contact so Box3D sliding-friction analytical gradient is active
-    world.applyImpulse(box, [0.5, 0.0, 0.0], [0, 0, 0]);
+    world.applyImpulse(box, [0.5, 0.0, 0.0]);
     world.step(1 / 60, 2);
     const witnessBefore = Array.from(world.pose(witness));
     const boxBefore = Array.from(world.pose(box));
@@ -49,6 +49,18 @@
     const after = shac.evalRollout(72);
     assert(after.totalReward > before.totalReward + 2.0,
         `SHAC failed to improve its 72-step return: ${before.totalReward.toFixed(3)} -> ${after.totalReward.toFixed(3)}`);
+
+    assert(tr.finalReward >= tr.initialReward && Math.abs(tr.finalReward - after.totalReward) < 1e-9,
+        `train() keeps the actor it says it does: ${tr.finalReward} vs ${after.totalReward}`);
+    // Whatever the start: the seed chooses the nets' first weights, not whether it learns.
+    for (let seed = 1; seed <= 8; ++seed) {
+        const s = bro.prob.createShacTrainer(world, [box],
+            (x, u) => { const dx = x[0] - 1.4; return -(dx * dx * 4.0 + 0.1 * x[9] * x[9] + 0.002 * (u[0] * u[0] + u[1] * u[1] + u[2] * u[2])); },
+            { horizon: 18, dt: 1 / 60, substeps: 2, actionScale: 24.0, hiddenSize: 24, actorLr: 0.02, criticLr: 0.01, seed });
+        s.train(90);
+        const x = s.evalRollout(72).finalState[0];
+        assert(Math.abs(x - 1.4) < 0.35, `SHAC from seed ${seed} did not hold the box near x=1.4 (x=${x.toFixed(3)})`);
+    }
 
     // Non-destructive guarantee: both box and uncontrolled witness ball untouched!
     const witnessAfter = Array.from(world.pose(witness));

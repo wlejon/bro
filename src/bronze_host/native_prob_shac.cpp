@@ -363,6 +363,8 @@ bool parseMlpWeights(Value obj, const Mlp2& shape, const char* label,
            readField("b2", shape.b2.size(), b2);
 }
 
+constexpr int kLook = 5;   // updates, in train(), from one look at how a whole episode goes to the next
+
 struct ShacState {
     ev::Persistent worldJs;
     std::vector<uint32_t> bodyIds;
@@ -479,7 +481,6 @@ struct ShacState {
         actor.zeroGrad();
         std::vector<double> lambdaX = dXTerm;
         std::vector<World::DiffBodyGrad> bGrads(B);
-        std::vector<float> dForce(B * 3), dTorque(B * 3);
 
         for (int t = H - 1; t >= 0; --t) {
             for (int b = 0; b < B; ++b) {
@@ -489,6 +490,7 @@ struct ShacState {
                 for (int k = 0; k < 3; ++k) bGrads[b].dLinVel[k] = static_cast<float>(lambdaX[o + 7 + k]);
                 for (int k = 0; k < 3; ++k) bGrads[b].dAngVel[k] = static_cast<float>(lambdaX[o + 10 + k]);
             }
+            std::vector<float> dForce(B * 3), dTorque(B * 3);   // (it adds to what is in them)
             World::diffBackwardStep(*recs[t], kktReg, bGrads.data(),
                                     mode != ShacCtrlMode::Torque ? dForce.data() : nullptr,
                                     mode != ShacCtrlMode::Force ? dTorque.data() : nullptr);
@@ -569,6 +571,41 @@ struct ShacState {
 
         outEpReward = epReward;
         outCriticLoss = cLoss;
+        return true;
+    }
+
+    // `steps` steps by the actor from the live world, which is left as it was: what they come to,
+    // and the state they end in.
+    bool rollout(int steps, double& total, std::vector<double>& x, std::string& err) const {
+        World* w = getWorld();
+        if (!w) { err = "world destroyed"; return false; }
+        const int B = static_cast<int>(bodyIds.size());
+        const int nu = actor.outDim;
+        MotionRestoreGuard guard(*w);
+        std::vector<double> hid, y, u(static_cast<size_t>(nu));
+        std::vector<float> fBuf, tBuf;
+        std::vector<float> pOut(B * 3), qOut(B * 4), vOut(B * 3), aOut(B * 3);
+        readShacState(*w, bodyIds, x);
+        total = 0.0;
+        for (int t = 0; t < steps; ++t) {
+            actor.forward(x, hid, y);
+            for (int i = 0; i < nu; ++i) u[i] = actionScale * y[i];
+            double rt = 0.0;
+            if (!reward.call(x, u, t, rt)) { err = "reward callback failed or returned non-finite"; return false; }
+            total += rt;
+            splitActionToWrench(u, B, mode, fBuf, tBuf);
+            const float* fPtr = (mode != ShacCtrlMode::Torque) ? fBuf.data() : nullptr;
+            const float* tPtr = (mode != ShacCtrlMode::Force) ? tBuf.data() : nullptr;
+            w->diffCaptureStep(bodyIds.data(), static_cast<size_t>(B), dt, substeps,
+                               fPtr, tPtr, pOut.data(), qOut.data(), vOut.data(), aOut.data(), nullptr);
+            for (int b = 0; b < B; ++b) {
+                const int o = b * 13;
+                for (int k = 0; k < 3; ++k) x[o + k] = pOut[b * 3 + k];
+                for (int k = 0; k < 4; ++k) x[o + 3 + k] = qOut[b * 4 + k];
+                for (int k = 0; k < 3; ++k) x[o + 7 + k] = vOut[b * 3 + k];
+                for (int k = 0; k < 3; ++k) x[o + 10 + k] = aOut[b * 3 + k];
+            }
+        }
         return true;
     }
 };
@@ -692,23 +729,31 @@ Value js_probCreateShacTrainer(Value, std::span<const Value> args) {
 
     h.set("train", ev::makeFunction([st](Value, std::span<const Value> a) -> Value {
         const int updates = (!a.empty() && ev::isNumber(a[0])) ? std::clamp(static_cast<int>(ev::toDouble(a[0])), 1, 5000) : 50;
-        double initR = 0.0, finalR = 0.0, bestR = -1e30;
-        ev::Persistent hist(ev::makeArray(static_cast<uint32_t>(updates)));
+        // It gets worse at times on its way to better: what is kept is the actor that did best over a whole episode.
+        double first = 0.0, best = 0.0;
+        std::vector<double> end;
         std::string err;
+        if (!st->rollout(st->episodeLength, first, end, err)) return ev::throwError("ShacTrainer.train: " + err);
+        best = first;
+        Mlp2 kept = st->actor;
+        ev::Persistent hist(ev::makeArray(static_cast<uint32_t>(updates)));
         for (int i = 0; i < updates; ++i) {
             double epR = 0, gNorm = 0, cLoss = 0, termV = 0;
             if (!st->runOneShacStep(epR, gNorm, cLoss, termV, err)) {
                 return ev::throwError("ShacTrainer.train: " + err);
             }
-            if (i == 0) initR = epR;
-            finalR = epR;
-            if (epR > bestR) bestR = epR;
             hist.set(ev::setElement(hist.get(), static_cast<uint32_t>(i), ev::fromDouble(epR)));
+            if ((i + 1) % kLook != 0 && i + 1 < updates) continue;
+            double now = 0.0;
+            if (!st->rollout(st->episodeLength, now, end, err)) return ev::throwError("ShacTrainer.train: " + err);
+            if (now > best) { best = now; kept = st->actor; }
         }
+        st->actor = std::move(kept);
+        st->carried.clear();
+        st->episodeStep = 0;
         ev::ObjectBuilder o;
-        o.set("initialReward", ev::fromDouble(initR));
-        o.set("finalReward", ev::fromDouble(finalR));
-        o.set("bestReward", ev::fromDouble(bestR));
+        o.set("initialReward", ev::fromDouble(first));
+        o.set("finalReward", ev::fromDouble(best));
         o.set("updates", ev::fromDouble(updates));
         o.set("history", hist.get());
         return o.get();
@@ -750,39 +795,11 @@ Value js_probCreateShacTrainer(Value, std::span<const Value> args) {
     }, 1));
 
     h.set("evalRollout", ev::makeFunction([st](Value, std::span<const Value> a) -> Value {
-        World* w = st->getWorld();
-        if (!w) return ev::throwError("ShacTrainer.evalRollout: world destroyed");
         const int steps = (!a.empty() && ev::isNumber(a[0])) ? std::clamp(static_cast<int>(ev::toDouble(a[0])), 1, 2000) : st->horizon;
-        const int B = static_cast<int>(st->bodyIds.size());
-        const int nu = st->actor.outDim;
-        MotionRestoreGuard guard(*w);
-        std::vector<double> x, hid, y, u(nu);
-        std::vector<float> fBuf, tBuf;
-        std::vector<float> pOut(B * 3), qOut(B * 4), vOut(B * 3), aOut(B * 3);
-        readShacState(*w, st->bodyIds, x);
         double totalR = 0.0;
-        for (int t = 0; t < steps; ++t) {
-            st->actor.forward(x, hid, y);
-            for (int i = 0; i < nu; ++i) u[i] = st->actionScale * y[i];
-            double rt = 0.0;
-            if (!st->reward.call(x, u, t, rt)) {
-                return ev::throwError("ShacTrainer.evalRollout: reward callback failed or returned non-finite");
-            }
-            totalR += rt;
-            splitActionToWrench(u, B, st->mode, fBuf, tBuf);
-            const float* fPtr = (st->mode != ShacCtrlMode::Torque) ? fBuf.data() : nullptr;
-            const float* tPtr = (st->mode != ShacCtrlMode::Force) ? tBuf.data() : nullptr;
-            w->diffCaptureStep(st->bodyIds.data(), static_cast<size_t>(B), st->dt, st->substeps,
-                               fPtr, tPtr, pOut.data(), qOut.data(), vOut.data(), aOut.data(), nullptr);
-            for (int b = 0; b < B; ++b) {
-                const int o = b * 13;
-                for (int k = 0; k < 3; ++k) x[o + k] = pOut[b * 3 + k];
-                for (int k = 0; k < 4; ++k) x[o + 3 + k] = qOut[b * 4 + k];
-                for (int k = 0; k < 3; ++k) x[o + 7 + k] = vOut[b * 3 + k];
-                for (int k = 0; k < 3; ++k) x[o + 10 + k] = aOut[b * 3 + k];
-            }
-        }
-        guard.restoreNow();
+        std::vector<double> x;
+        std::string err;
+        if (!st->rollout(steps, totalR, x, err)) return ev::throwError("ShacTrainer.evalRollout: " + err);
         ev::ObjectBuilder o;
         o.set("totalReward", ev::fromDouble(totalR));
         o.set("steps", ev::fromDouble(steps));

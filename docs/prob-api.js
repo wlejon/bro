@@ -164,6 +164,10 @@ bro.prob.autoTune = function(evalFnOrSpec, knobs0, opts) {};
  * impulses, broadphase) via an RAII guard, so the live world is left untouched
  * even if `rewardFn` throws or returns a non-finite value.
  *
+ * The default learning rates are careful ones. Pushing a box to a mark and holding
+ * it there takes some 200 updates with them, and some 50 with `actorLr` 0.02 and
+ * `criticLr` 0.01: when `history` still climbs slowly, raise them.
+ *
  * `rewardFn(state, action, step)` returns the reward to maximize: `state` has
  * 13 numbers a body (`[pos.xyz, quat.xyzw, linVel.xyz, angVel.xyz]`), `action`
  * 3 a body (`'force'` or `'torque'`) or 6 (`'wrench'`: force then torque), and
@@ -188,7 +192,7 @@ class ShacTrainer {
     /** One update (one window). @returns {{episodeReward: number, actorGradNorm: number, criticLoss: number, terminalValue: number}} `episodeReward` is the window's undiscounted reward */
     trainStep() {}
 
-    /** `updates` updates (default 50, at most 5000). @param {number} [updates] @returns {{initialReward: number, finalReward: number, bestReward: number, updates: number, history: number[]}} each a window's reward */
+    /** `updates` updates (default 50, at most 5000), and the actor that did best is kept: every fifth update a whole episode (`episodeLength` steps) is run from the live world. @param {number} [updates] @returns {{initialReward: number, finalReward: number, updates: number, history: number[]}} what a whole episode came to before and by the actor kept; `history`: each update's window's reward */
     train(updates) {}
 
     /** The actor's action for `state`, or for the live world's state when left out. @param {ArrayLike<number>} [state] @returns {Float64Array} */
