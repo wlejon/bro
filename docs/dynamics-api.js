@@ -303,6 +303,10 @@ class World {
 
     /** @returns {Float32Array} [x, y, z, qx, qy, qz, qw] */
     pose(body) {}
+    /**
+     * Puts a body somewhere at once. It keeps its velocity (`setVelocity`). Moved, it wakes, and so does what lay at
+     * rest on it, which falls if that was all that held it.
+     */
     setPose(body, pose) {}
 
     /** @returns {Float32Array} linear 3, angular 3 */
