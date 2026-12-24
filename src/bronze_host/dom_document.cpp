@@ -742,8 +742,16 @@ Value makeDocumentValue(dom::Document* fixed) {
     installElementEventTarget(b, root, "document");
     installDocumentEventHandlers(b, root);
     {
-        ev::Persistent fonts(makeFontFaceSet([fixed]() { return documentFor(fixed); }));
-        b.set("fonts", fonts.get());
+        // Made at the first read: the module it comes from (js/font_face.js)
+        // is entered after the document exists.
+        auto made = std::make_shared<ev::Persistent>();
+        b.accessor("fonts",
+                   [fixed, made](Value, std::span<const Value>) {
+                       if (!ev::isObject(made->get()))
+                           *made = ev::Persistent(makeFontFaceSet([fixed]() { return documentFor(fixed); }));
+                       return made->get();
+                   },
+                   nullptr);
     }
     decorateDocumentWebAnimations(b);
     // setPrototype allocates (the receiver goes to dictionary mode); the

@@ -30,6 +30,7 @@ Value makeLocalStorageValue();
 Value makeScreenValue();
 Value makeNavigatorValue();
 // document.fonts over the document `docOf` answers (host_font_face_set.cpp).
+void installFontHooks();
 Value makeFontFaceSet(std::function<dom::Document*()> docOf);
 Value buildGamepadSnapshot(const engine::GamepadState& gp);
 void installGamepadButtonGlobals();

@@ -171,6 +171,7 @@ void Engine::Impl::restyleInPlace() {
             sheets.push_back({std::move(css), std::filesystem::path(cssPath).parent_path().string()});
     }
     document_->replaceLinkedSheets(sheets);
+    failedFonts_.clear();   // a file that was missing may be there now
     loadCustomFonts();
     LOG_INFO("Stylesheets changed: restyled the running page (%zu linked sheets), not reloading",
              sheets.size());
@@ -281,11 +282,8 @@ void Engine::Impl::performAppReload() {
     input_.dragDrop.cancel();
     input_.pointerCaptures.clear();
     touch_->reset();
-    {
-        std::lock_guard<std::mutex> flk(loadedFontsMu_);
-        loadedFonts_.clear();
-        loadedFontsEpoch_.fetch_add(1, std::memory_order_release);
-    }
+    setLoadedFonts({});
+    failedFonts_.clear();
 
     if (a11yBridge_) {
         a11yBridge_->shutdown();

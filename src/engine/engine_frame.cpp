@@ -688,6 +688,7 @@ void Engine::flushLayoutForRead(dom::Document* doc) {
     // frame it was recorded in (opacity 0) on screen until the next input.
     if (doc == impl_->document_.get()) doc->setTransitionManager(&impl_->transitionManager_, impl_->clock_.now());
     doc->resolveStyles();
+    if (doc == impl_->document_.get()) impl_->syncPageFonts();
     if (doc->isLayoutDirty() || doc->isStructureDirty() || !doc->layoutRoot())
         doc->performLayout(width, height, *impl_->textMetrics_);
 

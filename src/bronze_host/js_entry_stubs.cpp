@@ -7,6 +7,7 @@
 extern "C" {
 void bro_observers_main() {}
 void bro_cssom_main() {}
+void bro_font_face_main() {}
 void bro_interface_tags_main() {}
 void bro_attr_main() {}
 void bro_geometry_main() {}

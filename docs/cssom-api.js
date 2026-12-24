@@ -44,6 +44,25 @@
  * a shadow tree, and a shadow root's sheets (its <style> children, its
  * adoptedStyleSheets) match only inside it, plus `:host` / `::slotted`.
  *
+ * Fonts (src/bronze_host/js/font_face.js over engine/page_fonts.cpp):
+ * - A @font-face rule's font is loaded in the style pass that first sees the
+ *   rule, whether the page came with it or a script added its sheet later, and
+ *   text already laid out is laid out again.
+ * - `new FontFace(family, source, { weight, style })`: `source` a font file's
+ *   bytes (ArrayBuffer or a view; loaded at once, `status` 'loaded' or 'error')
+ *   or `url(...)`, read by `load()`. `loaded` is a Promise of the face, rejected
+ *   with a reason. It draws nothing until `document.fonts.add(face)`.
+ * - `document.fonts`: a FontFaceSet of the rules' faces and the added ones:
+ *   `add`, `has`, `delete`, `clear`, `size`, `forEach`, iteration, `status`,
+ *   `ready`, `check('16px Name')` (false when a face of that family failed or is
+ *   still loading; true for a name that has no face here) and
+ *   `load('16px Name')`. `check` and `load` take a CSS font, size and all, and
+ *   refuse anything else with a SyntaxError.
+ * - A loaded face stays for the life of the page: `delete` of one throws
+ *   NotSupportedError. Of two with the same family, weight and style the first
+ *   is drawn, so a font that is made again needs a new family name.
+ * - A 2D canvas draws with the system's fonts, not with these.
+ *
  * @example
  * const sheet = document.querySelector('style').sheet;
  * sheet.insertRule('.warn { color: orange; }', sheet.cssRules.length);
@@ -52,4 +71,7 @@
  * const shared = new CSSStyleSheet();
  * shared.replaceSync(':host { display: block; } p { margin: 0; }');
  * element.attachShadow({ mode: 'open' }).adoptedStyleSheets = [shared];
+ *
+ * document.fonts.add(new FontFace('Mine', await (await fetch('assets/mine.ttf')).arrayBuffer()));
+ * document.body.style.fontFamily = 'Mine';
  */

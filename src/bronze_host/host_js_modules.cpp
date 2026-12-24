@@ -22,6 +22,7 @@
 // installer nine times.
 
 #include "bronze_host/host_js_modules.h"
+#include "bronze_host/host_web_globals.h"
 #include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_brokit.h"
 #include "bronze_host/host_compartment.h"
@@ -43,6 +44,7 @@
 
 extern "C" void bro_observers_main();
 extern "C" void bro_cssom_main();
+extern "C" void bro_font_face_main();
 extern "C" void bro_interface_tags_main();
 extern "C" void bro_attr_main();
 extern "C" void bro_geometry_main();
@@ -111,6 +113,14 @@ void installCssomModule() {
                              "CSSSupportsRule", "CSSKeyframesRule", "CSSKeyframeRule", "CSSFontFaceRule",
                              "CSSImportRule", "CSSStyleDeclaration", "MediaList"})
         adoptGlobalProperty(name);
+}
+
+// js/font_face.js reads `__bro_fonts` at its top level and puts makeSet on it.
+void installFontFaceModule() {
+    installFontHooks();
+    bronze::embed::runEntry(bro_font_face_main);
+    adoptGlobalProperty("FontFace");
+    adoptGlobalProperty("FontFaceSet");
 }
 
 void installAttrModule() {

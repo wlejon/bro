@@ -295,6 +295,7 @@ void Engine::handleResize(int w, int h) {
         impl_->document_->setMediaViewport(static_cast<float>(cw), static_cast<float>(ch));
         layout::ElementRefAdapter::setHoveredElement(impl_->input_.hoveredElement.get());
         impl_->document_->resolveStyles();
+        impl_->syncPageFonts();
         impl_->document_->performLayout(static_cast<float>(cw), static_cast<float>(ch), *impl_->textMetrics_);
         impl_->updateDocumentHeight();
         if (impl_->a11yBridge_) impl_->a11yBridge_->markStale();

@@ -27,6 +27,10 @@ struct LoadedFont {
     size_t size = 0;
     int weight;
     bool italic;
+    // The @font-face rule's sources, which tell it from another rule for the
+    // same family; empty for a face a script made (document.fonts.add).
+    std::string source;
+    uint64_t id = 0;
 };
 
 /// Selection geometry snapshot — computed on the main thread from live

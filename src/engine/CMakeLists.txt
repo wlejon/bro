@@ -42,6 +42,7 @@ add_library(bro_engine STATIC
     engine_page_load.cpp
     page_scripts.cpp
     engine_init_subsystems.cpp
+    page_fonts.cpp
     engine_init_drm.cpp
     engine_run_drm.cpp
     engine_drm_cursor.cpp

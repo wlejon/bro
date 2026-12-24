@@ -94,6 +94,7 @@ void Engine::flush() {
         layout::ElementRefAdapter::setHoveredElement(previousHover);
         const double tStyle = util::currentTimeMs();
         impl_->document_->resolveStyles();
+        impl_->syncPageFonts();
         const double tLayout = util::currentTimeMs();
         impl_->trace_.frameTrace->current().styleMs += tLayout - tStyle;
 

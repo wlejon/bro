@@ -68,6 +68,5 @@
         else if (d && d.get) { try { v = d.get.call(g); } catch (e) { v = undefined; } }
         if (v && typeof v === 'object' && Object.prototype.toString.call(v) !== '[object ' + iface + ']') define(v, iface);
     }
-    if (g.document && g.document.fonts) define(g.document.fonts, 'FontFaceSet');
     if (g.window && g.window !== g) define(g.window, 'Window');
 })();

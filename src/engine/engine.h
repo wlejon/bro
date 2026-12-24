@@ -355,6 +355,11 @@ public:
     const std::string& pageUrl() const;
     // The @font-face faces the page's renderer registered (document.fonts).
     const std::vector<LoadedFont>& loadedFonts() const;
+    // A face made from a font file's bytes (document.fonts.add); 0 when they
+    // are not a font.
+    uint64_t addFontFace(const std::string& family, int weight, bool italic, const uint8_t* data, size_t size);
+    // True when `data` is a font file the renderers can read.
+    static bool readableFont(const uint8_t* data, size_t size);
     // The app page's import map, read with its manifest (before the document
     // exists, so a compile started ahead of it resolves through it too).
     const std::vector<std::pair<std::string, std::string>>& pageImportMap() const;

@@ -154,6 +154,7 @@ void Engine::Impl::runLayoutPass(const LayoutPassSnapshot& snap) {
             // is prevented by AnimationManager's longhand signature memo.
             const double tStyle = util::currentTimeMs();
             document_->resolveStyles();
+            syncPageFonts();
             const double tTick = util::currentTimeMs();
             raster_.layoutPassTimes = PassTimes{};
             raster_.layoutPassTimes.styleMs = tTick - tStyle;
@@ -276,6 +277,7 @@ void Engine::Impl::rasterThreadFunc() {
     // changes (loadedFontsEpoch_), the first pass included.
     bool fontsSynced = false;
     uint64_t syncedFontsEpoch = 0;
+    std::unordered_set<uint64_t> registered;   // by LoadedFont::id
     auto syncFonts = [&] {
         if (fontsSynced && loadedFontsEpoch_.load(std::memory_order_acquire) == syncedFontsEpoch) return;
         std::vector<LoadedFont> fontsCopy;
@@ -286,6 +288,7 @@ void Engine::Impl::rasterThreadFunc() {
         }
         fontsSynced = true;
         for (auto& font : fontsCopy) {
+            if (!registered.insert(font.id).second) continue;
             rasterRenderer->registerCustomFont(font.family, {font.keep, font.data, font.size},
                                                font.weight, font.italic);
         }

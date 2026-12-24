@@ -97,6 +97,9 @@ struct Engine::Impl {
     std::vector<LoadedFont> loadedFonts_;
     mutable std::mutex loadedFontsMu_;
     std::atomic<uint64_t> loadedFontsEpoch_{0};
+    std::unordered_set<std::string> failedFonts_;   // @font-face rules none of whose sources loaded
+    uint64_t nextFontId_ = 1;
+    uint64_t fontsCascadeGeneration_ = 0;   // the cascade loadCustomFonts() last ran on
     std::unique_ptr<render::RecordingRenderer> recordingRenderer_;
     std::unique_ptr<layout::DrawTraversal> drawTraversal_;
     std::unique_ptr<layout::SkiaTextMetrics> textMetrics_;
@@ -365,7 +368,9 @@ struct Engine::Impl {
     void pollAppWatcher(double nowMs);
     void restyleInPlace();
     void loadCustomFonts();
-    bool loadFontFace(const htmlayout::css::FontFaceRule& ff, const std::string& path);
+    void syncPageFonts();
+    bool readFontFace(const htmlayout::css::FontFaceRule& ff, const std::string& path, LoadedFont& out);
+    void setLoadedFonts(std::vector<LoadedFont> next);
     void drawSystemPanelDoc(render::Renderer* renderer,
                             layout::DrawTraversal& traversal,
                             SystemDocument& doc,

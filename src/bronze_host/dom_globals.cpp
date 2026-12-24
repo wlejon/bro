@@ -659,6 +659,8 @@ void installRealmHostGlobals(engine::Engine& engine, Compartment& c) {
     // document.styleSheets, CSSStyleSheet and the CSSRule family
     // (js/cssom.js), over the DOM interfaces installed above.
     installCssomModule();
+    // FontFace and document.fonts (js/font_face.js).
+    installFontFaceModule();
     // Attr, NamedNodeMap, element.attributes and the *AttributeNode methods
     // (js/attr.js), over Element's attribute methods.
     installAttrModule();

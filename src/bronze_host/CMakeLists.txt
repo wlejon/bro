@@ -513,6 +513,7 @@ else()
 
     bro_compile_js(observers  bro_observers_main)
     bro_compile_js(cssom      bro_cssom_main)
+    bro_compile_js(font_face  bro_font_face_main)
     bro_compile_js(attr       bro_attr_main)
     bro_compile_js(geometry   bro_geometry_main)
     bro_compile_js(geometry_svg bro_geometry_svg_main)
