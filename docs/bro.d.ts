@@ -1101,6 +1101,7 @@ declare namespace bro {
     OmniVoice: any;
     decodeFrom: any;
     init: any;
+    ipa: any;
     loadHiggsCodec: any;
     loadKokoro: any;
     loadOmniVoice: any;

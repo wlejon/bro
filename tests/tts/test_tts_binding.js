@@ -14,7 +14,7 @@ assert(typeof bro === 'object', 'bro global exists');
 assert(bro.tts !== undefined && bro.tts !== null, 'bro.tts namespace exists');
 assert(bro.tts.available === true, 'bro.tts.available === true');
 
-for (const f of ['init', 'loadKokoro', 'loadQwen', 'loadOmniVoice', 'phonemize', 'synthesize']) {
+for (const f of ['init', 'loadKokoro', 'loadQwen', 'loadOmniVoice', 'phonemize', 'ipa', 'synthesize']) {
     assert(typeof bro.tts[f] === 'function', 'bro.tts.' + f + ' is a function');
 }
 
@@ -30,6 +30,17 @@ assert(err instanceof TypeError, 'no-args loadQwen throws TypeError, got: ' + er
 
 err = expectThrows(() => bro.tts.phonemize(), 'phonemize() with no args');
 assert(err instanceof TypeError, 'no-args phonemize throws TypeError, got: ' + err);
+
+err = expectThrows(() => bro.tts.ipa(), 'ipa() with no args');
+assert(err instanceof TypeError, 'no-args ipa throws TypeError, got: ' + err);
+
+// The lexicon is a separate download: with it, words; without, an error that says what is missing.
+try {
+    const said = bro.tts.ipa('Oh no. It stopped.');
+    assert(said.split(' ').length === 4 && said.includes('ˈ') && said.endsWith('.'), 'ipa() says each word: ' + said);
+} catch (e) {
+    assert(/missing .*setAssets/.test(e.message), 'ipa() without its assets names them: ' + e.message);
+}
 
 err = expectThrows(() => bro.tts.synthesize(), 'synthesize() with no args');
 assert(err instanceof TypeError, 'no-args synthesize throws TypeError, got: ' + err);

@@ -1011,6 +1011,16 @@ bro.tts.loadHiggsCodec = function(dir, opts) {};
 bro.tts.phonemize = function(text) {};
 
 /**
+ * English text -> how it is said, in the IPA that `phonemize` makes its ids
+ * from: `ˈ` and `ˌ` before the vowel of a stressed syllable, words parted by spaces, the
+ * sentence's own punctuation kept, and single letters for the diphthongs
+ * (`A` say, `I` my, `O` go, `W` now, `Y` boy). Same assets as `phonemize`.
+ * @param {string} text
+ * @returns {string}
+ */
+bro.tts.ipa = function(text) {};
+
+/**
  * Root of the G2P assets (resets any setAssets overrides and the built G2P).
  * @param {string} dir
  */
