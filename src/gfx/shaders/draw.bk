@@ -4,8 +4,9 @@
 // is, what covers its pixels (a shape of `words`), what they are filled with (a
 // colour, or a paint of `words`), and what cuts it (a clip of `words`). Colours
 // are multiplied by alpha throughout. cpu.cpp and shade.cpp say the same for
-// the CPU, exactly; here an edge that is not straight is taken from its
-// distance, within a few levels of that.
+// the CPU, exactly; here a round edge is taken from its distance, and a
+// lopsided or small corner's from four strips of the pixel, within a few levels
+// of that.
 //  - draw_vert:   a record's two triangles
 //  - draw_frag:   its colour times its coverage, for the blend unit to mix
 //  - mix_frag:    mixed here with a copy of what is there (`under`), for the
@@ -68,6 +69,43 @@ fn mapped(at: u32, p: vec2<f32>) -> vec2<f32> {
 
 // ---- Coverage ---------------------------------------------------------------
 
+// How far in from a side the corners at its two ends bring the row at y.
+fn corner_inset(q: vec2<f32>, d: f32) -> f32 {
+    if (q.x <= 0.0 || q.y <= 0.0 || d <= 0.0) { return 0.0; }
+    let e = d / q.y;
+    return q.x * (1.0 - sqrt(max(0.0, 1.0 - e * e)));
+}
+
+// How much of the pixel `d` from the centre of a corner of radii `q` (positive
+// to the outside) is within it, in four strips across. `all`: how far the
+// rectangle's own sides let the pixel go, from `d` (0.5: all of it).
+fn corner_cover(q: vec2<f32>, d: vec2<f32>, all: vec2<f32>) -> f32 {
+    var sum: f32 = 0.0;
+    for (var k: i32 = 0; k < 4; k = k + 1) {
+        let y = d.y - 0.5 + (all.y + 0.5) * (k as f32 + 0.5) * 0.25;
+        sum = sum + clamp(min(q.x - corner_inset(q, y), d.x + 0.5) - d.x + 0.5, 0.0, 1.0);
+    }
+    return sum * 0.25 * (all.y + 0.5);
+}
+
+// The radii of the corner `p` is in, or within `more` of, and how far beyond
+// its centre that is. No radii: none.
+fn corner_at(at: u32, r: vec4<f32>, p: vec2<f32>, more: f32) -> vec4<f32> {
+    let tl = f2(at + 4u);
+    let tr = f2(at + 6u);
+    let br = f2(at + 8u);
+    let bl = f2(at + 10u);
+    let a = r.xy + tl - p;
+    if (min(a.x, a.y) > -more && min(tl.x, tl.y) > 0.0) { return vec4<f32>(tl, a); }
+    let b = vec2<f32>(p.x - r.z + tr.x, r.y + tr.y - p.y);
+    if (min(b.x, b.y) > -more && min(tr.x, tr.y) > 0.0) { return vec4<f32>(tr, b); }
+    let c = p - r.zw + br;
+    if (min(c.x, c.y) > -more && min(br.x, br.y) > 0.0) { return vec4<f32>(br, c); }
+    let d = vec2<f32>(r.x + bl.x - p.x, p.y - r.w + bl.y);
+    if (min(d.x, d.y) > -more && min(bl.x, bl.y) > 0.0) { return vec4<f32>(bl, d); }
+    return vec4<f32>(0.0);
+}
+
 // How much of the pixel at `p` a rounded rectangle (its sides, then its four
 // corners' radii clockwise from the top left) covers.
 fn rrect_cover(at: u32, p: vec2<f32>) -> f32 {
@@ -75,35 +113,17 @@ fn rrect_cover(at: u32, p: vec2<f32>) -> f32 {
     let inside = clamp(min(p + 0.5, r.zw) - max(p - 0.5, r.xy), vec2<f32>(0.0), vec2<f32>(1.0));
     let cover = inside.x * inside.y;
     if (cover <= 0.0) { return 0.0; }
-    let tl = f2(at + 4u);
-    let tr = f2(at + 6u);
-    let br = f2(at + 8u);
-    let bl = f2(at + 10u);
-    var q = vec2<f32>(0.0);   // the corner's radii, and how far beyond its centre
-    var d = vec2<f32>(0.0);
-    if (p.x < r.x + tl.x && p.y < r.y + tl.y) {
-        q = tl;
-        d = r.xy + tl - p;
-    } else if (p.x > r.z - tr.x && p.y < r.y + tr.y) {
-        q = tr;
-        d = vec2<f32>(p.x - r.z + tr.x, r.y + tr.y - p.y);
-    } else if (p.x > r.z - br.x && p.y > r.w - br.y) {
-        q = br;
-        d = p - r.zw + br;
-    } else if (p.x < r.x + bl.x && p.y > r.w - bl.y) {
-        q = bl;
-        d = vec2<f32>(r.x + bl.x - p.x, p.y - r.w + bl.y);
-    }
+    var c = corner_at(at, r, p, 0.0);
+    if (c.x <= 0.0) { c = corner_at(at, r, p, 0.5); }   // one its middle is not in may still be narrower than it
+    let q = c.xy;
+    let d = c.zw;
     if (q.x <= 0.0 || q.y <= 0.0) { return cover; }
-    var out: f32 = 0.0;   // the distance outside the corner's arc
-    if (q.x == q.y) {
-        out = length(d) - q.x;
-    } else {
-        let e = d / q;
-        let g = e / q;
-        out = 0.5 * (dot(e, e) - 1.0) / max(length(g), 1e-6);
-    }
-    return min(cover, clamp(0.5 - out, 0.0, 1.0));
+    if (q.x == q.y && q.x >= 4.0) { return min(cover, clamp(0.5 - length(max(d, vec2<f32>(0.0))) + q.x, 0.0, 1.0)); }
+    // Along the arc, so that each strip is cut across.
+    let all = clamp(q - d, vec2<f32>(-0.5), vec2<f32>(0.5));
+    let g = d / (q * q);
+    if (g.x > g.y) { return min(cover, corner_cover(q, d, all)); }
+    return min(cover, corner_cover(q.yx, d.yx, all.yx));
 }
 
 fn mask_cover(at: u32) -> f32 {
@@ -117,13 +137,6 @@ fn gaussian(x: f32) -> f32 {
     let tail = 0.5 * exp(-z * z) *
                t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
     return select(x > 0.0, 1.0 - tail, tail);
-}
-
-// How far in from a side the corners at its two ends bring the row at y.
-fn corner_inset(q: vec2<f32>, d: f32) -> f32 {
-    if (q.x <= 0.0 || q.y <= 0.0 || d <= 0.0) { return 0.0; }
-    let e = d / q.y;
-    return q.x * (1.0 - sqrt(max(0.0, 1.0 - e * e)));
 }
 
 // The blurred rounded rectangle: a rounded rectangle's words, its deviation,
