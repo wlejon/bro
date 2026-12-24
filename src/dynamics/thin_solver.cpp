@@ -186,7 +186,9 @@ void ThinSolve::touch() {
     std::vector<double> firm(pt.size());
     for (std::size_t i = 0; i < pt.size(); i++) firm[i] = pt[i].held && pt[i].body < 0 ? 0 : kFirm * pt[i].m * hh;
     for (std::size_t q = 0; q < t.things.size(); q++) {
-        if (!t.things[q]) continue;
+        // (A cord's points are worked out together, a sheet's in turn: there what presses far more firmly
+        // than a point resists throws the first it comes to, that pulls, and the pull makes it firmer yet.)
+        if (!t.things[q] || t.things[q]->sheet()) continue;
         for (const Thin::Edge& e : t.things[q]->edges) {
             if (e.cut || !(e.now > 0)) continue;
             // (What a pull presses with grows as it does: this way it is as deep, a few hundredths of a

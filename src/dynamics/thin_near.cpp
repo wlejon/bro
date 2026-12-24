@@ -174,7 +174,9 @@ void ThinSolve::nearBodies() {
             b3World_CollideMover(w.world, origin, &cap, f, nearStill, &c);
             for (std::size_t m = 0; m < movers.list.size(); m++) {
                 const Body& u = bodies[static_cast<std::size_t>(movers.list[m])];
-                const double reach = 1.5 * r + std::min(0.3, 1.5 * (goes + length(u.vel + u.dvel) + length(u.spin + u.dspin) * u.size) * h);
+                const D3 its = u.vel + u.dvel;
+                const double nears = std::max(length(p.v - its), b >= 0 ? length(pt[static_cast<std::size_t>(b)].v - its) : 0.0);
+                const double reach = 1.5 * r + std::min(0.3, 1.5 * (nears + length(u.spin + u.dspin) * u.size) * h);
                 const D3 off = p.x + along * 0.5 - placeOf(u);
                 if (length(off) > u.size + reach + 0.5 * length(along)) continue;
                 cap.radius = static_cast<float>(reach);
@@ -394,11 +396,11 @@ void ThinSolve::nearSelf() {
     if (!pairsHold()) pairs();
     for (Contact& c : couples) {
         const Point* p[4];
+        for (int i = 0; i < 4; i++) p[i] = &pt[static_cast<std::size_t>(c.p[i])];
+        // (How fast the one goes to the other: what flies along together comes no nearer.)
+        const int ones = c.kind == Contact::Face ? 1 : 2;
         double goes = 0;
-        for (int i = 0; i < 4; i++) {
-            p[i] = &pt[static_cast<std::size_t>(c.p[i])];
-            goes = std::max(goes, dot(p[i]->v, p[i]->v));
-        }
+        for (int i = 0; i < ones; i++) for (int j = ones; j < 4; j++) goes = std::max(goes, dot(p[i]->v - p[j]->v, p[i]->v - p[j]->v));
         if (c.kind == Contact::Face) {
             double o[3];
             nearestOfFace(p[0]->x, p[1]->x, p[2]->x, p[3]->x, o);
