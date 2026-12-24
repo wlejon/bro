@@ -254,6 +254,7 @@ class VoiceAllocator {
    * `noteOn`, a Sequence's `update()`, or `MidiInput.processEvents()`),
    * after allocation and before the note starts. Pass a non-function to
    * clear it.
+   * The voice's gain is the note's velocity unless the callback sets another.
    * @param {function(number, number, number): void|null} fn  (voiceId, note, velocity)
    */
   setVoiceSetup(fn) {}

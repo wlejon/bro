@@ -31,6 +31,12 @@
  *   reaches a source that is already playing. The PannerNode's distance
  *   settings (refDistance, maxDistance, rolloffFactor, distanceModel) are
  *   copied at `start()` only.
+ * - LEVELS ARE WEB AUDIO'S. A source plays at the product of its gains: a
+ *   sine at gain 1 reaches full scale, in both channels if it is mono. With a
+ *   StereoPannerNode or PannerNode on its path a mono source is panned with
+ *   equal power, so 3 dB lower in each channel at the centre. The engine's own
+ *   voices and clips (`createVoice`, `playClip`) are always panned that way.
+ *   Several full-scale sounds at once meet the limiter: leave them room.
  * - EFFECT NODES ARE MASTER-BUS EFFECTS. BiquadFilterNode owns one of the
  *   master bus's 4 filter slots, which is switched on only while the filter
  *   node itself is connected (`filter.connect(...)`). Connecting anything to
@@ -1112,7 +1118,7 @@ class AudioContext {
   /** @readonly @type {AudioListener} */
   listener;
 
-  /** Not in Web Audio. Engine master gain, default 0.5, clamped 0..2. @type {number} */
+  /** Not in Web Audio. Engine master gain, 0..2: the user's volume setting (1 unless changed). @type {number} */
   masterGain;
 
   /** Not in Web Audio. Whether startRecording is active. @readonly @type {boolean} */

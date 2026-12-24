@@ -13,7 +13,7 @@ const ctx = new AudioContext();
 const v = ctx.createVoice();
 ctx.setVoiceWaveform(v, 'sine');
 ctx.setVoiceFrequency(v, 1000);
-ctx.setVoiceGain(v, 1.0);
+ctx.setVoiceGain(v, 0.1);
 ctx.setVoiceAttack(v, 0.005);
 ctx.setVoiceSustain(v, 1.0);
 ctx.startVoice(v, ctx.currentTime);
