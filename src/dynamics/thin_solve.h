@@ -7,9 +7,11 @@
 #include "team.h"
 #include "thin_math.h"
 
+#include <bromath/simd.h>
+
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <algorithm>
 #include <tuple>
 #include <vector>
 
@@ -89,24 +91,50 @@ struct Couple {
 // The box something is in now, and the one it will be in when pairs are looked for again: between
 // the two it goes straight from one to the other.
 struct Span {
-    D3 lo[2] = {{1e30, 1e30, 1e30}, {1e30, 1e30, 1e30}}, hi[2] = {{-1e30, -1e30, -1e30}, {-1e30, -1e30, -1e30}};
-    void take(int w, D3 a, D3 b) {
-        lo[w] = {std::min(lo[w].x, a.x), std::min(lo[w].y, a.y), std::min(lo[w].z, a.z)};
-        hi[w] = {std::max(hi[w].x, b.x), std::max(hi[w].y, b.y), std::max(hi[w].z, b.z)};
+    // The least of x, y and z now, and then; the most of them likewise, less than nothing for more: so the
+    // least of each of two is about both. Rounded outward.
+    float at[12] = {1e30f, 1e30f, 1e30f, 1e30f, 1e30f, 1e30f, 1e30f, 1e30f, 1e30f, 1e30f, 1e30f, 1e30f};
+    void take(int w, D3 x, double by) {
+        const auto out = [](double v) { return static_cast<float>(v - std::abs(v) * 1.2e-7); };
+        const float now[6] = {out(x.x - by), out(x.y - by), out(x.z - by), out(-x.x - by), out(-x.y - by), out(-x.z - by)};
+        for (int k = 0; k < 3; k++) at[3 * w + k] = std::min(at[3 * w + k], now[k]), at[6 + 3 * w + k] = std::min(at[6 + 3 * w + k], now[3 + k]);
     }
-    void take(int w, D3 x, double by) { take(w, x - D3{by, by, by}, x + D3{by, by, by}); }
-    void take(const Span& o) { for (int w = 0; w < 2; w++) take(w, o.lo[w], o.hi[w]); }
-    bool same(const Span& o) const {
-        bool all = true;
-        for (int w = 0; w < 2; w++)
-            all = all && lo[w].x == o.lo[w].x && lo[w].y == o.lo[w].y && lo[w].z == o.lo[w].z && hi[w].x == o.hi[w].x && hi[w].y == o.hi[w].y && hi[w].z == o.hi[w].z;
-        return all;
-    }
+    void take(const Span& o) { for (int k = 0; k < 12; k++) at[k] = std::min(at[k], o.at[k]); }
+    bool same(const Span& o) const { return std::equal(at, at + 12, o.at); }
     // (Apart the same way at both ends of the time, they are apart all through it.)
     bool apart(const Span& o) const {
-        return (lo[0].x > o.hi[0].x && lo[1].x > o.hi[1].x) || (o.lo[0].x > hi[0].x && o.lo[1].x > hi[1].x) ||
-               (lo[0].y > o.hi[0].y && lo[1].y > o.hi[1].y) || (o.lo[0].y > hi[0].y && o.lo[1].y > hi[1].y) ||
-               (lo[0].z > o.hi[0].z && lo[1].z > o.hi[1].z) || (o.lo[0].z > hi[0].z && o.lo[1].z > hi[1].z);
+        int over[6], under[6], any = 0;
+        for (int k = 0; k < 6; k++) over[k] = at[k] + o.at[6 + k] > 0, under[k] = o.at[k] + at[6 + k] > 0;
+        for (int k = 0; k < 3; k++) any |= (over[k] & over[k + 3]) | (under[k] & under[k + 3]);
+        return any != 0;
+    }
+};
+
+// So many of them side by side, to be looked at together.
+constexpr std::size_t kLeaf = 4;
+struct Spans {
+    float at[12][kLeaf];
+    Spans() { for (auto& k : at) for (float& v : k) v = 1e30f; }
+    void set(std::size_t i, const Span& o) { for (int k = 0; k < 12; k++) at[k][i] = o.at[k]; }
+    void take(std::size_t i, const Span& o) { for (int k = 0; k < 12; k++) at[k][i] = std::min(at[k][i], o.at[k]); }
+    Span all() const { Span o; for (std::size_t i = 0; i < kLeaf; i++) o.take(of(i)); return o; }
+    Span of(std::size_t i) const { Span o; for (int k = 0; k < 12; k++) o.at[k] = at[k][i]; return o; }
+    // Which are not apart from it: a bit each.
+    unsigned near(const Span& o) const {
+        using V = bromath::Simd4f;
+        static_assert(kLeaf == 4);
+        // How far apart: the way they are most, the less of now and then.
+        V most(-1.0f);
+        for (int k = 0; k < 3; k++) {
+            const V over = simdMin(V::load(at[k]) + V(o.at[6 + k]), V::load(at[k + 3]) + V(o.at[9 + k]));
+            const V under = simdMin(V::load(at[6 + k]) + V(o.at[k]), V::load(at[9 + k]) + V(o.at[k + 3]));
+            most = simdMax(most, simdMax(over, under));
+        }
+        float apart[kLeaf];
+        most.store(apart);
+        unsigned is = 0;
+        for (std::size_t i = 0; i < kLeaf; i++) is |= static_cast<unsigned>(!(apart[i] > 0)) << i;
+        return is;
     }
 };
 
@@ -265,14 +293,15 @@ struct ThinSolve {
     void meet(std::int32_t i, std::int32_t j, std::vector<thin_detail::Couple>& out) const;
     struct Tree {
         std::vector<std::int32_t> order;
-        std::vector<thin_detail::Span> box;   // box[i] about box[2 i] and box[2 i + 1]; the lots' own from `lots` on
-        std::size_t lots = 1;
+        // Their own boxes, as they stand in `order`; then a box about each lot of those, a lot at a time; and so
+        // on up to one lot.
+        std::vector<std::vector<thin_detail::Spans>> level;
     };
     Tree grow(const std::vector<std::int32_t>& those) const;
     template <class Of>
     void among(const Tree& one, const Tree& other, const Of& which);
     Tree trees[6];                    // of edges, points and triangles; then of the led ones of each
-    std::vector<std::int32_t> lotOf, strays;  // each element's lot in its tree; points not where they were going
+    std::vector<std::int32_t> inOrder, strays;  // each element's place in its tree's order; points not where they were going
     thin_detail::Span others;         // about all that is not led
     D3 goes;                          // how all of them went together then
 
