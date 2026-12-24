@@ -181,7 +181,10 @@ void Engine::flush() {
     // a capture or a read of what a render drew draws them
     // (renderPendingScenes), so the steps between two looks at the frame
     // are not drawn. Any other flush draws them now.
-    if (!impl_->inTimeStep_) renderPendingScenes();
+    if (!impl_->inTimeStep_) {
+        if (impl_->sceneRenderPending_) beginReadFrame();
+        renderPendingScenes();
+    }
 
     impl_->pruneDetachedSceneGraphs();
 
@@ -206,6 +209,10 @@ void Engine::renderPendingScenes(bool forRead) {
     for (auto& sg : impl_->sceneGraphs_)
         if (sg.graph) sg.graph->render();
     impl_->sceneDrawnForRead_ = forRead;
+}
+
+void Engine::beginReadFrame() {
+    impl_->beginGpuFrame();
 }
 
 void Engine::redrawSkippedScenes() {

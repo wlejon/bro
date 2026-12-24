@@ -53,82 +53,119 @@ void Thin::margins() {
     for (double& d : inward) if (d > 1e29) d = length_;
 }
 
-// The air that goes with a sheet. A patch of it carries what lies within about its distance from the edge;
-// that has the patch's speed across it, and as it runs along it is given that of each place it comes to. So
-// it weighs on the sheet across it alone, bent the more the faster it runs (a flag flaps, a sail draws).
-void ThinSolve::carriedAir(const Thin& k, std::size_t o) {
+// The air a sheet is in. It drags on each face, by how fast that goes through it. And it goes with the sheet:
+// a patch of it carries what lies within about its distance from the edge; that has the patch's speed across
+// it, and as it runs along it is given that of each place it comes to. So it weighs on the sheet across it
+// alone, bent the more the faster it runs (a flag flaps, a sail draws).
+// Each face by itself, and each point from its faces and neighbours, so all of either are done at once.
+void ThinSolve::sheetAir(const Thin& k, std::size_t thing, std::size_t o) {
+    const Lists& l = lists[thing];
     const auto& f = k.desc.triangles;
-    const std::size_t n = k.count();
-    struct At { D3 n; double area = 0, w = 0, comes = 0, grows = 0, bent = 0, runs = 0, beside = 0; int edges = 0; };
-    std::vector<At> at(n);
-    for (std::size_t i = 0; i < f.size(); i += 3) {
-        const auto a = static_cast<std::size_t>(f[i]), b = static_cast<std::size_t>(f[i + 1]), c = static_cast<std::size_t>(f[i + 2]);
-        const D3 twice = cross(pt[o + b].x - pt[o + a].x, pt[o + c].x - pt[o + a].x);
-        for (const std::size_t p : {a, b, c}) at[p].n += twice, at[p].area += length(twice) / 6;
-    }
-    for (std::size_t i = 0; i < n; i++) {
-        At& p = at[i];
+    const std::size_t n = k.count(), faces = f.size() / 3;
+    const double half = 0.5 * k.desc.drag * h;
+    about.resize(n);
+    flows.resize(faces);
+    each(faces, [&](std::size_t i) {
+        const D3 &a = pt[o + static_cast<std::size_t>(f[3 * i])].x, &b = pt[o + static_cast<std::size_t>(f[3 * i + 1])].x, &c = pt[o + static_cast<std::size_t>(f[3 * i + 2])].x;
+        flows[i].twice = cross(b - a, c - a);
+        flows[i].area2 = length(flows[i].twice);
+    });
+    each(n, [&](std::size_t i) {
+        About& p = about[i];
+        p = {};
+        for (std::int32_t q = l.faceAt[i]; q < l.faceAt[i + 1]; q++) {
+            const Flow& by = flows[static_cast<std::size_t>(l.face[static_cast<std::size_t>(q)] / 3)];
+            p.n += by.twice;
+            p.area += by.area2 / 6;
+        }
         p.n = p.n * (1 / std::max(1e-30, length(p.n)));
-        p.w = dot(pt[o + i].v - rounds[i].v, p.n);
-    }
-    for (const Thin::Edge& e : k.edges) {
-        At &a = at[static_cast<std::size_t>(e.a)], &b = at[static_cast<std::size_t>(e.b)];
-        const double by = length(a.n - b.n) / e.rest;
-        for (At* p : {&a, &b}) p->bent += by, p->edges++;
-    }
+        p.w = p.runs = dot(pt[o + i].v - rounds[i].v, p.n);
+    });
     // (A ripple as short as the points are apart hardly turns the air that runs over it, which would else
     // whip up all of those at once: how it runs goes by the speeds of what is about each place.)
-    for (At& p : at) p.runs = p.w;
     for (int again = 0; again < kEven; again++) {
-        for (At& p : at) p.beside = 0;
-        for (const Thin::Edge& e : k.edges) {
-            At &a = at[static_cast<std::size_t>(e.a)], &b = at[static_cast<std::size_t>(e.b)];
-            a.beside += b.runs;
-            b.beside += a.runs;
-        }
-        for (At& p : at) if (p.edges > 0) p.runs = 0.5 * (p.runs + p.beside / p.edges);
+        each(n, [&](std::size_t i) {
+            About& p = about[i];
+            double beside = 0;
+            for (std::int32_t q = l.edgeAt[i]; q < l.edgeAt[i + 1]; q++) {
+                const Lists::To& e = l.tie[static_cast<std::size_t>(q)];
+                const About& other = about[static_cast<std::size_t>(e.to) - o];
+                beside += again % 2 ? other.evened : other.runs;
+                if (again == 0) p.bent += length(p.n - other.n) / e.tie.rest;
+            }
+            const int many = l.edgeAt[i + 1] - l.edgeAt[i];
+            const double is = again % 2 ? p.evened : p.runs, then = many ? 0.5 * (is + beside / many) : is;
+            (again % 2 ? p.runs : p.evened) = then;
+        });
     }
-    for (std::size_t i = 0; i < f.size(); i += 3) {
-        const std::size_t p[3] = {static_cast<std::size_t>(f[i]), static_cast<std::size_t>(f[i + 1]), static_cast<std::size_t>(f[i + 2])};
-        const D3 twice = cross(pt[o + p[1]].x - pt[o + p[0]].x, pt[o + p[2]].x - pt[o + p[0]].x);
-        const double area2 = length(twice);
-        if (area2 < 1e-14) continue;
-        const D3 un = twice * (1 / area2);
+    static_assert(kEven % 2 == 0);
+    each(faces, [&](std::size_t i) {
+        Flow& by = flows[i];
+        by.across = by.along = by.dw = by.dl = 0;
+        by.share[0] = by.share[1] = by.share[2] = 0;
+        if (by.area2 < 1e-14) return;
+        const std::size_t p[3] = {static_cast<std::size_t>(f[3 * i]), static_cast<std::size_t>(f[3 * i + 1]), static_cast<std::size_t>(f[3 * i + 2])};
+        by.n = by.twice * (1 / by.area2);
         D3 u;
-        for (const std::size_t q : p) u += (rounds[q].v - pt[o + q].v) * (1.0 / 3);
-        u = u - un * dot(u, un);
+        double rho = 0;
+        for (const std::size_t q : p) u += (rounds[q].v - pt[o + q].v) * (1.0 / 3), rho += rounds[q].density / 3;
+        const double vn = dot(u, by.n), c = half * rho * by.area2 / 2;
+        // Square on it: all of it. Along it: a little, by its skin.
+        by.v = u;
+        by.across = c * std::abs(vn);
+        by.along = 0.02 * c * length(u);
+        u = u - by.n * vn;
         // Each corner's share of what comes to it: by how far downstream of the others it lies.
         double to[3], down = 0, dw = 0, dl = 0;
         for (int e = 0; e < 3; e++) {
-            const D3 across = pt[o + p[(e + 2) % 3]].x - pt[o + p[(e + 1) % 3]].x;
-            to[e] = 0.5 * dot(u, cross(un, across));
+            const D3 side = pt[o + p[(e + 2) % 3]].x - pt[o + p[(e + 1) % 3]].x;
+            to[e] = 0.5 * dot(u, cross(by.n, side));
             down += std::max(0.0, to[e]);
-            dw += to[e] * at[p[e]].runs;
+            dw += to[e] * about[p[e]].runs;
             dl += to[e] * k.inward[p[e]];
         }
-        if (down < 1e-14) continue;
-        for (int e = 0; e < 3; e++) {
-            const double share = std::max(0.0, to[e]) / down;
-            at[p[e]].comes += share * dw;
-            at[p[e]].grows += share * std::max(0.0, dl);
-        }
-    }
-    for (std::size_t i = 0; i < n; i++) {
-        const At& a = at[i];
+        if (down < 1e-14) return;
+        for (int e = 0; e < 3; e++) by.share[e] = std::max(0.0, to[e]) / down;
+        by.dw = dw;
+        by.dl = std::max(0.0, dl);
+    });
+    each(n, [&](std::size_t i) {
+        About& a = about[i];
         Point& p = pt[o + i];
+        double comes = 0, grows = 0;
+        S3 drags;
+        D3 by;
+        for (std::int32_t q = l.faceAt[i]; q < l.faceAt[i + 1]; q++) {
+            const std::int32_t at = l.face[static_cast<std::size_t>(q)];
+            const Flow& face = flows[static_cast<std::size_t>(at / 3)];
+            comes += face.share[at % 3] * face.dw;
+            grows += face.share[at % 3] * face.dl;
+            const S3 its = S3::about(face.n, face.across / 3, face.along / 3);
+            by += its * face.v;
+            drags += its;
+        }
         p.n = a.n;
         // (In a fold there is room for no more than the fold is wide.)
         const double d = k.inward[i];
-        p.dragged = kCarry * rounds[i].density * a.area * d / (1 + d * a.bent / std::max(1, a.edges));
-        if (p.held || !(p.dragged > 0) || !(a.area > 0)) continue;
-        // (Where it has not been before it had no speed across: it comes in from beyond the edge.)
-        double w = a.w - h * a.comes / a.area - std::min(1.0, h * a.grows / a.area / d) * a.w;
-        // (And what of it is water only now was water at rest.)
-        Point before = p;
-        before.x = p.x - p.v * h;
-        const double was = wet(before), is = wet(p);
-        if (is > was) w *= (was * this->w.sea.water.density + (1 - was) * kAir) / (is * this->w.sea.water.density + (1 - is) * kAir);
-        p.flown = p.x + a.n * (h * (w + dot(rounds[i].v, a.n)));
+        p.dragged = kCarry * rounds[i].density * a.area * d / (1 + d * a.bent / std::max(1, l.edgeAt[i + 1] - l.edgeAt[i]));
+        if (!p.held && p.dragged > 0 && a.area > 0) {
+            // (Where it has not been before it had no speed across: it comes in from beyond the edge.)
+            double w = a.w - h * comes / a.area - std::min(1.0, h * grows / a.area / d) * a.w;
+            // (And what of it is water only now was water at rest.)
+            Point before = p;
+            before.x = p.x - p.v * h;
+            const double was = wet(before), is = wet(p);
+            if (is > was) w *= (was * this->w.sea.water.density + (1 - was) * kAir) / (is * this->w.sea.water.density + (1 - is) * kAir);
+            p.flown = p.x + a.n * (h * (w + dot(rounds[i].v, a.n)));
+        }
+        // As much as leaves it with the speed at which it drags so.
+        drags += S3{p.m, 0, 0, p.m, 0, p.m};
+        a.gives = F3(drags).solve(by);
+        if (!p.held) p.v += a.gives;
+    });
+    for (const std::int32_t i : groups[thing].hung) {
+        const Point& p = pt[o + static_cast<std::size_t>(i)];
+        pushBody(bodies[static_cast<std::size_t>(p.body)], p.arm, about[static_cast<std::size_t>(i)].gives * (p.m / h));
     }
 }
 
@@ -177,46 +214,21 @@ void ThinSolve::air() {
         Thin* k = t.things[q].get();
         if (!k || lists[q].led || !(k->desc.drag > 0)) continue;
         const std::size_t o = static_cast<std::size_t>(base[q]);
-        rounds.clear();
-        for (std::size_t i = 0; i < k->count(); i++) rounds.push_back(round(*k, o, i));
+        rounds.resize(k->count());
+        each(k->count(), [&](std::size_t i) { rounds[i] = round(*k, o, i); });
+        if (k->sheet()) { sheetAir(*k, q, o); continue; }
         const double half = 0.5 * k->desc.drag * h;
-        if (!k->sheet()) {
-            for (const Thin::Edge& e : k->edges) {
-                if (e.cut) continue;
-                Point &a = pt[o + static_cast<std::size_t>(e.a)], &b = pt[o + static_cast<std::size_t>(e.b)];
-                const D3 d = b.x - a.x, u = d * (1 / std::max(1e-12, length(d)));
-                D3 v = (rounds[static_cast<std::size_t>(e.a)].v + rounds[static_cast<std::size_t>(e.b)].v - a.v - b.v) * 0.5;
-                v = v - u * dot(v, u);
-                const double rho = (rounds[static_cast<std::size_t>(e.a)].density + rounds[static_cast<std::size_t>(e.b)].density) / 2;
-                const double c = half * rho * 2 * k->desc.radius * e.rest * length(v), give = (1 / a.m + 1 / b.m) / 4;
-                const D3 by = v * (c / (1 + c * give) / 2);
-                blown(a, by);
-                blown(b, by);
-            }
-        } else {
-            carriedAir(*k, o);
-            const auto& f = k->desc.triangles;
-            for (std::size_t i = 0; i < f.size(); i += 3) {
-                Point* c[3];
-                D3 v, sum;
-                double give = 0, rho = 0;
-                for (std::size_t e = 0; e < 3; e++) {
-                    const auto g = static_cast<std::size_t>(f[i + e]);
-                    c[e] = &pt[o + g];
-                    v += (rounds[g].v - c[e]->v) * (1.0 / 3);
-                    give += 1 / (9 * c[e]->m);
-                    rho += rounds[g].density / 3;
-                }
-                sum = cross(c[1]->x - c[0]->x, c[2]->x - c[0]->x);
-                const double twice = length(sum);
-                if (twice < 1e-14) continue;
-                const D3 n = sum * (1 / twice);
-                const double vn = dot(v, n), a = twice / 2;
-                // Square on it: all of it. Along it: a little, by its skin.
-                const double c0 = half * rho * a * std::abs(vn), c1 = 0.02 * half * rho * a * length(v);
-                const D3 by = n * (vn * c0 / (1 + c0 * give) / 3) + (v - n * vn) * (c1 / (1 + c1 * give) / 3);
-                for (Point* p : c) blown(*p, by);
-            }
+        for (const Thin::Edge& e : k->edges) {
+            if (e.cut) continue;
+            Point &a = pt[o + static_cast<std::size_t>(e.a)], &b = pt[o + static_cast<std::size_t>(e.b)];
+            const D3 d = b.x - a.x, u = d * (1 / std::max(1e-12, length(d)));
+            D3 v = (rounds[static_cast<std::size_t>(e.a)].v + rounds[static_cast<std::size_t>(e.b)].v - a.v - b.v) * 0.5;
+            v = v - u * dot(v, u);
+            const double rho = (rounds[static_cast<std::size_t>(e.a)].density + rounds[static_cast<std::size_t>(e.b)].density) / 2;
+            const double c = half * rho * 2 * k->desc.radius * e.rest * length(v), give = (1 / a.m + 1 / b.m) / 4;
+            const D3 by = v * (c / (1 + c * give) / 2);
+            blown(a, by);
+            blown(b, by);
         }
     }
 }
