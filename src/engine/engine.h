@@ -358,6 +358,8 @@ public:
     // A face made from a font file's bytes (document.fonts.add); 0 when they
     // are not a font.
     uint64_t addFontFace(const std::string& family, int weight, bool italic, const uint8_t* data, size_t size);
+    // Take back what addFontFace gave `id` for.
+    void removeFontFace(uint64_t id);
     // True when `data` is a font file the renderers can read.
     static bool readableFont(const uint8_t* data, size_t size);
     // The app page's import map, read with its manifest (before the document

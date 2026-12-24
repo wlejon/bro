@@ -140,6 +140,12 @@ uint64_t Engine::addFontFace(const std::string& family, int weight, bool italic,
     return id;
 }
 
+void Engine::removeFontFace(uint64_t id) {
+    std::vector<LoadedFont> next = impl_->loadedFonts_;
+    std::erase_if(next, [id](const LoadedFont& lf) { return lf.id == id && lf.source.empty(); });
+    impl_->setLoadedFonts(std::move(next));
+}
+
 // One @font-face source: true when its file was read and is a font.
 bool Engine::Impl::readFontFace(const htmlayout::css::FontFaceRule& ff, const std::string& path, LoadedFont& out) {
     // The sheet named the file or URL: the host's access gate decides

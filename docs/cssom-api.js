@@ -58,10 +58,11 @@
  *   still loading; true for a name that has no face here) and
  *   `load('16px Name')`. `check` and `load` take a CSS font, size and all, and
  *   refuse anything else with a SyntaxError.
- * - A loaded face stays for the life of the page: `delete` of one throws
- *   NotSupportedError. Of two with the same family, weight and style the first
- *   is drawn, so a font that is made again needs a new family name.
- * - A 2D canvas draws with the system's fonts, not with these.
+ * - `delete` of an added face returns true, and text in it is laid out again
+ *   without it; a rule's face goes with its rule, and `delete` of one is false.
+ *   Of two with the same family, weight and style the first is drawn: delete a
+ *   face before adding the one made again.
+ * - A 2D canvas draws with these fonts too.
  *
  * @example
  * const sheet = document.querySelector('style').sheet;

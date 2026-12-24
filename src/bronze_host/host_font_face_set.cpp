@@ -1,7 +1,8 @@
 // `__bro_fonts` — the host half of CSS Font Loading (FontFace, document.fonts).
 // The objects are JavaScript (js/font_face.js); what they are about is the
 // engine's (engine/page_fonts.cpp), and this is the door:
-//   add(family, weight, italic, bytes)  registers a font file's bytes; false when they are none
+//   add(family, weight, italic, bytes)  registers a font file's bytes: its number, 0 when they are none
+//   remove(number)                      takes it back
 //   readable(bytes)                     whether they are a font the renderers read
 //   makeSet(faces)                      set by the module: a FontFaceSet over faces(), a document's
 //                                       @font-face rules as [{family, weight, italic, loaded}]
@@ -56,8 +57,12 @@ void installFontHooks() {
         const uint8_t* data = nullptr;
         size_t size = 0, element = 0;
         engine::Engine* eng = hostEngine();
-        if (!eng || !bufferBytes(argAt(a, 3), &data, &size, &element)) return ev::fromBool(false);
-        return ev::fromBool(eng->addFontFace(family, weight, italic, data, size) != 0);
+        if (!eng || !bufferBytes(argAt(a, 3), &data, &size, &element)) return ev::fromDouble(0);
+        return ev::fromDouble(static_cast<double>(eng->addFontFace(family, weight, italic, data, size)));
+    });
+    b.def("remove", 1, [](Value, std::span<const Value> a) {
+        if (engine::Engine* eng = hostEngine()) eng->removeFontFace(satCast<uint64_t>(ev::toDouble(argAt(a, 0))));
+        return ev::undefined();
     });
     b.def("readable", 1, [](Value, std::span<const Value> a) {
         const uint8_t* data = nullptr;

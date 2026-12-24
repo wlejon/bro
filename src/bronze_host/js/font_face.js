@@ -89,7 +89,6 @@
     function register(set, s) {
         if (s.registered) return;
         s.registered = hooks.add(s.family, weightOf(s.weight), s.style !== 'normal', s.bytes);
-        s.bytes = null;   // the engine has them
     }
     /** A @font-face rule's face. */
     function cssFace(f) {
@@ -141,8 +140,9 @@
         delete(face) {
             const mine = sets.get(this).own;
             if (!mine.has(face)) return false;
-            if (of(face).registered) throw domException("document.fonts.delete: '" + face.family + "' is in use; a loaded face stays until the page is loaded again. Give the next one another family name", 'NotSupportedError');
-            of(face).sets = of(face).sets.filter((s) => s !== this);
+            const s = of(face);
+            s.sets = s.sets.filter((set) => set !== this);
+            if (s.registered && !s.sets.length) { hooks.remove(s.registered); s.registered = 0; }
             return mine.delete(face);
         }
         clear() { for (const f of [...sets.get(this).own]) this.delete(f); }

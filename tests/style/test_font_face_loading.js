@@ -48,7 +48,18 @@ assert(document.fonts.add(face) === document.fonts && document.fonts.has(face), 
 assert(Math.abs(span.getBoundingClientRect().width - late) < 0.01, 'the text on the page changed: ' + span.getBoundingClientRect().width + ' vs ' + late);
 
 function thrown(fn) { try { fn(); } catch (e) { return e; } return null; }
-assert(thrown(() => document.fonts.delete(face))?.name === 'NotSupportedError', 'a face in use cannot be deleted, and says so');
+
+// A canvas draws with it too, and both let go of it when it is deleted.
+const ctx = document.createElement('canvas').getContext('2d');
+function measured() { ctx.font = '40px FromBytes, monospace'; return ctx.measureText('iiiiWWWW').width; }
+assert(Math.abs(measured() - late) < 0.5, 'a canvas measures with the face: ' + measured() + ' vs ' + late);
+assert(document.fonts.delete(face) === true && !document.fonts.has(face), 'delete() takes it out');
+assert(document.fonts.delete(face) === false, 'once');
+assert(Math.abs(span.getBoundingClientRect().width - mono) < 0.01, 'the text is as it was before the face: ' + span.getBoundingClientRect().width);
+assert(Math.abs(measured() - mono) < 0.5, 'and the canvas: ' + measured() + ' vs ' + mono);
+document.fonts.add(face);
+assert(Math.abs(span.getBoundingClientRect().width - late) < 0.01, 'and it can be added again');
+assert(document.fonts.delete([...document.fonts].find((f) => f.family === 'LateRule')) === false, "a rule's face is not deleted");
 assert(thrown(() => new FontFace('X', 'nonsense'))?.name === 'SyntaxError', 'a source that is neither bytes nor url()');
 assert(thrown(() => document.fonts.check('nonsense'))?.name === 'SyntaxError', 'a font that is not one');
 
