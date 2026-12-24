@@ -35,6 +35,19 @@ Scripts and `-e` expressions are compiled in-process by bronze and run against t
 
 By default headless renders offscreen on a Vulkan device through the same pipeline as windowed mode; no display is needed (pass `--no-gpu` to draw with the CPU).
 
+### Where a slow run's time goes
+
+A run of ten seconds or more says on stderr which lines of the page and script its time went to: ten seconds in, at 30, 60, 120 and so on, and at the end. A run that is stopped from outside has told by then. Nothing has to be asked for or edited:
+
+```
+[slow] 21 s in all. The page's thread was at:
+[slow]  16.4 s  89%  report.js:10  g.getImageData(0, 0, 1, 1);
+[slow]                 from report.js:15  build(1);
+[slow]   0.7 s   4%  report.js:16  wallSleep(100);
+```
+
+A line is the call in progress, so work that is put off shows where it is waited for (here a canvas's drawing, at the read). The page's thread is sampled fifty times a second from the third second on; `BRO_SLOW_RUN=0` turns it off, and a `bro.profiler` profile takes the sampler over while it runs ([profiler-api.js](profiler-api.js): by function, with the engine's own).
+
 ## Headless globals
 
 These functions are available in addition to all standard DOM APIs.

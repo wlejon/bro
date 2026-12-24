@@ -164,6 +164,7 @@ set(BRO_BRONZE_HOST_SOURCES
     native_video_output.cpp
     native_dunder_bro.cpp
     native_profiler.cpp
+    slow_run.cpp
     native_server.cpp
     host_scene_agent.cpp
     host_math_classes.cpp

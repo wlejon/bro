@@ -7,6 +7,7 @@
 #include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_natives.h"
 #include "bronze_host/host_node_sweep.h"
+#include "bronze_host/slow_run.h"
 #include "embed/embed_bind.h"
 #include "embed/embed_gc.h"
 #include "embed/embed_object_builder.h"
@@ -63,6 +64,7 @@ void startFromOpts(ev::Value optsVal, const char* fnName) {
     }
 
     std::string err;
+    bro::bronze_host::pauseSlowRunWatch();
     if (!ev::profilerStart(o, &err)) {
         ev::throwError("bro.profiler.start: " + err);
     }
@@ -96,7 +98,7 @@ ev::Value stopFromOpts(ev::Value optsVal, const char* fnName) {
     o.top = static_cast<uint32_t>(top);
     rt::ProfilerResult r;
     std::string err;
-    if (!ev::profilerStop(o, r, &err)) {
+    if (bro::bronze_host::slowRunWatchSampling() || !ev::profilerStop(o, r, &err)) {
         ev::throwError("bro.profiler.stop: no profile is running");
     }
 
@@ -159,7 +161,7 @@ ev::Value profilerStartFn(ev::Value /*self*/, std::span<const ev::Value> args) {
 }
 
 bool profilerRunningGet() {
-    return ev::profilerRunning();
+    return ev::profilerRunning() && !bro::bronze_host::slowRunWatchSampling();
 }
 
 ev::Value profilerStopFn(ev::Value /*self*/, std::span<const ev::Value> args) {
