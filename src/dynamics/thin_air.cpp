@@ -15,6 +15,7 @@ namespace {
 constexpr double kAir = 1.2;          // kg/m^3
 constexpr double kFilm = 0.005;       // m: over how much of its depth about the surface a point comes to be under water
 constexpr double kLight = 50;
+constexpr int kEven = 4;               // times over
 constexpr double kCarry = 2;          // times its distance from the edge: how thick the air is that goes with a patch
 }  // namespace
 
@@ -58,7 +59,7 @@ void Thin::margins() {
 void ThinSolve::carriedAir(const Thin& k, std::size_t o) {
     const auto& f = k.desc.triangles;
     const std::size_t n = k.count();
-    struct At { D3 n; double area = 0, w = 0, comes = 0, grows = 0, bent = 0; int edges = 0; };
+    struct At { D3 n; double area = 0, w = 0, comes = 0, grows = 0, bent = 0, runs = 0, beside = 0; int edges = 0; };
     std::vector<At> at(n);
     for (std::size_t i = 0; i < f.size(); i += 3) {
         const auto a = static_cast<std::size_t>(f[i]), b = static_cast<std::size_t>(f[i + 1]), c = static_cast<std::size_t>(f[i + 2]);
@@ -75,6 +76,18 @@ void ThinSolve::carriedAir(const Thin& k, std::size_t o) {
         const double by = length(a.n - b.n) / e.rest;
         for (At* p : {&a, &b}) p->bent += by, p->edges++;
     }
+    // (A ripple as short as the points are apart hardly turns the air that runs over it, which would else
+    // whip up all of those at once: how it runs goes by the speeds of what is about each place.)
+    for (At& p : at) p.runs = p.w;
+    for (int again = 0; again < kEven; again++) {
+        for (At& p : at) p.beside = 0;
+        for (const Thin::Edge& e : k.edges) {
+            At &a = at[static_cast<std::size_t>(e.a)], &b = at[static_cast<std::size_t>(e.b)];
+            a.beside += b.runs;
+            b.beside += a.runs;
+        }
+        for (At& p : at) if (p.edges > 0) p.runs = 0.5 * (p.runs + p.beside / p.edges);
+    }
     for (std::size_t i = 0; i < f.size(); i += 3) {
         const std::size_t p[3] = {static_cast<std::size_t>(f[i]), static_cast<std::size_t>(f[i + 1]), static_cast<std::size_t>(f[i + 2])};
         const D3 twice = cross(pt[o + p[1]].x - pt[o + p[0]].x, pt[o + p[2]].x - pt[o + p[0]].x);
@@ -90,7 +103,7 @@ void ThinSolve::carriedAir(const Thin& k, std::size_t o) {
             const D3 across = pt[o + p[(e + 2) % 3]].x - pt[o + p[(e + 1) % 3]].x;
             to[e] = 0.5 * dot(u, cross(un, across));
             down += std::max(0.0, to[e]);
-            dw += to[e] * at[p[e]].w;
+            dw += to[e] * at[p[e]].runs;
             dl += to[e] * k.inward[p[e]];
         }
         if (down < 1e-14) continue;
