@@ -4069,6 +4069,7 @@ declare class World {
   moveTo(...args: any[]): any;
   moveToD(...args: any[]): any;
   moved(...args: any[]): any;
+  overlaps(...args: any[]): any;
   pose(...args: any[]): any;
   poseD(...args: any[]): any;
   poseSnapshot(...args: any[]): any;

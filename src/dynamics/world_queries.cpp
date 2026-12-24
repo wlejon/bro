@@ -1,4 +1,4 @@
-// Kinematic capsule mover queries for dynamics::World (raycasting lives in world_rays.cpp).
+// Kinematic capsule movers and where a body fits, for dynamics::World (raycasting lives in world_rays.cpp).
 #include "world_internal.h"
 
 #include <algorithm>
@@ -167,6 +167,83 @@ MoveResultD World::moveCapsuleD(const double position[3], const Capsule& c, cons
     put(out.velocity, v);
     out.planes = std::move(g.out);
     return out;
+}
+
+bool World::overlaps(std::uint32_t body, const PoseD& pose, double gap, std::uint32_t mask, std::vector<std::uint32_t>& out) const {
+    out.clear();
+    const Impl& s = *impl_;
+    if (!hasBody(body) || !finite3d(pose.p) || !std::isfinite(gap)) return true;
+    const b3BodyId id = s.bodies[body].id;
+    std::vector<b3ShapeId> shapes(static_cast<std::size_t>(b3Body_GetShapeCount(id)));
+    shapes.resize(static_cast<std::size_t>(b3Body_GetShapes(id, shapes.data(), static_cast<int>(shapes.size()))));
+    const b3Quat q = normalizedQuat(pose.q);
+    const auto grow = static_cast<float>(gap);
+
+    struct Asked { const Impl& s; std::uint32_t body; int group; std::vector<std::uint32_t>& out; };
+    const auto met = [](b3ShapeId shape, void* context) {
+        auto& a = *static_cast<Asked*>(context);
+        const int group = b3Shape_GetFilter(shape).groupIndex;
+        std::uint32_t other = kWorld;
+        const bool apart = group < 0 && group == a.group;
+        if (!apart && (!a.s.bodyOf(shape, other) || other != a.body)) a.out.push_back(other);
+        return true;
+    };
+    std::vector<b3Vec3> points;
+    for (const b3ShapeId shape : shapes) {
+        float radius = 0;
+        points.clear();
+        switch (b3Shape_GetType(shape)) {
+        case b3_sphereShape: {
+            const b3Sphere c = b3Shape_GetSphere(shape);
+            points = {c.center};
+            radius = c.radius;
+            break;
+        }
+        case b3_capsuleShape: {
+            const b3Capsule c = b3Shape_GetCapsule(shape);
+            points = {c.center1, c.center2};
+            radius = c.radius;
+            break;
+        }
+        case b3_hullShape: {
+            const b3HullData* h = b3Shape_GetHull(shape);
+            const b3Vec3* p = b3GetHullPoints(h);
+            points.assign(p, p + h->vertexCount);
+            if (grow < 0) {   // (each side of its box comes in by so much: to the last bit of a box, about so of others)
+                const b3AABB box = b3MakeAABB(points.data(), static_cast<int>(points.size()), 0);
+                const auto in = [&](float x, float lo, float hi) {
+                    const float half = (hi - lo) / 2, middle = (hi + lo) / 2;
+                    return half > 0 ? middle + (x - middle) * std::max(0.0f, 1 + grow / half) : x;
+                };
+                for (b3Vec3& x : points)
+                    x = {in(x.x, box.lowerBound.x, box.upperBound.x), in(x.y, box.lowerBound.y, box.upperBound.y), in(x.z, box.lowerBound.z, box.upperBound.z)};
+            }
+            break;
+        }
+        default:
+            out.clear();
+            return false;
+        }
+        for (b3Vec3& x : points) x = b3RotateVector(q, x);
+        const b3ShapeProxy proxy{points.data(), static_cast<int>(points.size()), std::max(0.0f, radius + grow)};
+        const b3Filter of = b3Shape_GetFilter(shape);
+        b3QueryFilter f = b3DefaultQueryFilter();
+        f.categoryBits = of.categoryBits;
+        f.maskBits = of.maskBits & mask;
+        if (!s.fields.empty() || !s.instanceTables.empty() || !s.structures.empty()) {
+            const b3AABB box = b3MakeAABB(proxy.points, proxy.count, proxy.radius);
+            const double mn[3] = {pose.p[0] + box.lowerBound.x, pose.p[1] + box.lowerBound.y, pose.p[2] + box.lowerBound.z};
+            const double mx[3] = {pose.p[0] + box.upperBound.x, pose.p[1] + box.upperBound.y, pose.p[2] + box.upperBound.z};
+            const auto layers = static_cast<std::uint32_t>(f.maskBits);
+            impl_->ensureBridgesForAABB(mn, mx, layers);
+            if (!s.structures.empty()) impl_->holdStructuresForAABB(mn, mx, layers);
+        }
+        Asked asked{s, body, of.groupIndex, out};
+        b3World_OverlapShape(s.world, b3Pos{pose.p[0], pose.p[1], pose.p[2]}, &proxy, f, met, &asked);
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return true;
 }
 
 }  // namespace bro::dynamics

@@ -489,6 +489,26 @@ class World {
     raycast(origin, direction, maxDistance, mask) {}
 
     /**
+     * What a body would be in the way of, or in, if it stood at `pose` (left out: where it is): the numbers of
+     * the bodies, none if it fits. It is not moved, nor need the world step. Only what it collides with counts
+     * (its layers, its group), sleeping or not; -1 is a structure's standing part. Ropes and cloth are not looked at.
+     *
+     * `gap` is the room to keep about it (m). It is a little below 0, so what it only rests on or stands
+     * against is not in its way; 0.3 asks for 30 cm all round, the floor's too. A mesh is its faces: what is wholly inside a
+     * closed one meets none. The body itself is of convex shapes; one that is a mesh or a height field throws.
+     * @param {number} body
+     * @param {number[]|Float32Array} [pose] - [x, y, z, qx, qy, qz, qw]
+     * @param {{gap?: number, mask?: number}} [options] - `gap` -0.01; `mask` the layers to look at, all
+     * @returns {number[]}
+     *
+     * @example
+     * const there = w.pose(crate);
+     * there[0] += 2;
+     * if (!w.overlaps(crate, there).length) w.setPose(crate, there);
+     */
+    overlaps(body, pose, options) {}
+
+    /**
      * A kinematic capsule (a character, a probe) moved by `translation` from
      * `position` among the bodies on `mask`'s layers, which it slides along
      * rather than enters, and out of which it is pushed if it starts inside
