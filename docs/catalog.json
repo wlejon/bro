@@ -778,7 +778,7 @@
       "name": "broaudio",
       "group": "engine",
       "platforms": "win,linux,mac",
-      "role": "Real-time audio engine: synthesis, effects, spatial mixing, MIDI, lock-free bus routing; device I/O on native PipeWire (Linux), WASAPI (Windows), CoreAudio (macOS), or SDL3 fallback",
+      "role": "Real-time audio engine: synthesis, effects, spatial mixing, MIDI, lock-free bus routing; devices through PipeWire (Linux), WASAPI (Windows) and CoreAudio (macOS)",
       "url": "https://github.com/wlejon/broaudio"
     },
     {

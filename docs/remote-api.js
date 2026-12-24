@@ -46,8 +46,8 @@
  *            ways, raw PCM:
  *              down  what this machine plays (the default output's monitor,
  *                    bro's own audio included) goes to the viewer's speakers.
- *              up    the viewer's microphone (on Windows the communications
- *                    mic, with Windows' echo cancellation where the device
+ *              up    the viewer's microphone (the default one unless named;
+ *                    on Windows with Windows' echo cancellation where the device
  *                    has it) becomes a microphone here: a PipeWire source
  *                    named "broremote: <viewer's host> mic" that exists while
  *                    that viewer is attached. bro.mic, bro.stt, bro.wake and
