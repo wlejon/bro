@@ -84,7 +84,19 @@ with a name in it that appears nowhere in the script (one function's result,
 handed to another) is left alone. A function's first 64 calls with options are
 looked at. A function that reads a name only in some cases does not read it in
 the others, so a warning can be of an option that has no effect in this call.
-`BRO_UNREAD_OPTIONS=0` turns it off.
+
+The same goes for a property set on an element, a scene node or another of
+bro's objects when the object has none of that name, which does nothing:
+
+```
+[WARN] HTMLDivElement has no 'innerHtml': setting it does nothing; is it 'innerHTML'?
+[WARN] SceneNode has no 'twoSided': setting it does nothing; it is an option of what makes the node, and is read only then
+```
+
+A script keeps things of its own on such objects too (`el.total = 0`), so only
+a name that all but matches one of the object's, or is one of a mesh's surface
+options, is spoken of; one that begins with `_` never is.
+`BRO_UNREAD_OPTIONS=0` turns both off.
 
 ### What a change changed
 

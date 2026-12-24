@@ -5,8 +5,10 @@
 // first time a caller gives it.
 
 #include "bronze_host/native_scene_internal.h"
+#include "bronze_host/scene_option_names.h"
 #include "embed/embed_options.h"
 
+#include <algorithm>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -116,6 +118,12 @@ const std::vector<Factory>& factories() {
 }
 
 }  // namespace
+
+bool isSurfaceOptionName(std::string_view name) {
+    for (const Names* names : {&kSurface, &kMeshSurface})
+        if (std::find(names->begin(), names->end(), name) != names->end()) return true;
+    return false;
+}
 
 void requireSceneOptions(Value opts, std::string_view fn) {
     for (const Factory& f : factories()) {

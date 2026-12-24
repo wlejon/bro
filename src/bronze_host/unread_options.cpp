@@ -1,5 +1,6 @@
 #include "bronze_host/unread_options.h"
 
+#include "bronze_host/scene_option_names.h"
 #include "embed/embed.h"
 #include "embed/embed_unread_options.h"
 #include "util/log.h"
@@ -11,6 +12,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <mutex>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -111,11 +114,86 @@ void report(const ev::UnreadOptions& u) {
     for (const std::string& name : u.unread) warn(u, name, line);
 }
 
+// The names `object` answers to: its prototypes' members, up to Object's.
+std::set<std::string> membersOf(ev::Value object) {
+    std::set<std::string> names;
+    const ev::Persistent ctor(ev::globalValue("Object").value);
+    const ev::Persistent list(ev::getProperty(ctor.get(), "getOwnPropertyNames"));
+    const ev::Persistent up(ev::getProperty(ctor.get(), "getPrototypeOf"));
+    const ev::Persistent last(ev::getProperty(ctor.get(), "prototype"));
+    ev::Persistent at(object);
+    for (int depth = 0; depth < 16; ++depth) {
+        ev::Value arg = at.get();
+        const ev::CallResult next = ev::call(up.get(), ctor.get(), std::span<const ev::Value>(&arg, 1));
+        if (next.thrown || !ev::isObject(next.value) || next.value.rawBits() == last.get().rawBits()) break;
+        at.set(next.value);
+        arg = at.get();
+        const ev::CallResult own = ev::call(list.get(), ctor.get(), std::span<const ev::Value>(&arg, 1));
+        if (own.thrown) break;
+        const ev::Persistent array(own.value);
+        const uint32_t n = static_cast<uint32_t>(ev::toDouble(ev::getProperty(array.get(), "length")));
+        for (uint32_t i = 0; i < n; ++i) names.insert(ev::toUtf8(ev::getElement(array.get(), i)));
+    }
+    return names;
+}
+
+// One of the names is the other in another case, or with a slip in it. Not a
+// plural or a numbered one of it, which someone meant.
+bool slipOf(const std::string& name, const std::string& member) {
+    const int apart = lettersApart(name, member);
+    if (apart == 0) return true;
+    if (name.size() < 6 || apart > (name.size() > 10 ? 2 : 1)) return false;
+    const std::string &longer = name.size() > member.size() ? name : member, &shorter = name.size() > member.size() ? member : name;
+    return longer.size() == shorter.size() || longer.compare(0, shorter.size(), shorter) != 0;
+}
+
+// A property of a script's own on one of bro's objects does nothing there. Its
+// own is often what it wants (`el.total = 0`), so only a name that all but is
+// one of the object's, or that is an option of what makes it, is spoken of.
+void newProperty(ev::Value object, std::string_view key) {
+    static thread_local bool busy = false;
+    const std::string name(key);
+    if (busy || name.size() < 3 || name[0] == '_' || name[0] == '$') return;
+    busy = true;
+    struct Done {
+        ~Done() { busy = false; }
+    } done;
+    const ev::Persistent it(object);
+    const std::set<std::string> members = membersOf(it.get());
+    if (members.count(name)) return;
+    const ev::Value ctorV = ev::getProperty(it.get(), "constructor");
+    const std::string cls = ev::isObject(ctorV) || ev::isFunction(ctorV) ? ev::toUtf8(ev::getProperty(ctorV, "name")) : std::string();
+
+    std::string hint;
+    std::string setter = "set" + name;
+    setter[3] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+    if (members.count(setter)) hint = "; call " + setter + "()";
+    if (hint.empty() && members.count("worldAnchor") && isSurfaceOptionName(name))
+        hint = "; it is an option of what makes the node, and is read only then";
+    if (hint.empty()) {
+        const std::string* nearest = nullptr;
+        for (const std::string& m : members)
+            if (slipOf(name, m) && (!nearest || lettersApart(name, m) < lettersApart(name, *nearest))) nearest = &m;
+        if (!nearest) return;
+        hint = "; is it '" + *nearest + "'?";
+    }
+    static std::mutex mu;
+    static auto* told = new std::set<std::string>();
+    {
+        std::lock_guard lock(mu);
+        if (!told->insert(cls + "." + name).second) return;
+    }
+    const std::string line = callingLine();
+    LOG_WARN("%s has no '%s': setting it does nothing%s%s%s", cls.empty() ? "this object" : cls.c_str(), name.c_str(), hint.c_str(),
+             line.empty() ? "" : "\n    at ", line.c_str());
+}
+
 }  // namespace
 
 void warnOfUnreadOptions() {
     if (const char* v = std::getenv("BRO_UNREAD_OPTIONS"); v && std::strcmp(v, "0") == 0) return;
     ev::setUnreadOptionHandler(report);
+    ev::setNewHostPropertyHandler(newProperty);
 }
 
 }  // namespace bro::bronze_host
