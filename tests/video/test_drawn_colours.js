@@ -58,6 +58,9 @@ for (const [W, H] of [[64, 48], [1280, 720]]) {
             });
         }
     });
+    // The film lets go of its file first: Windows deletes none that is open.
+    video.removeAttribute('src');
+    video.load();
     video.remove();
     fs.unlinkSync(src);
 }

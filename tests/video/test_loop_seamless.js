@@ -97,6 +97,9 @@ video.loop = false;
 }
 assert(seeking === 2, `only the script's own seeks are said: ${seeking}`);
 
+// The film lets go of its file first: Windows deletes none that is open.
+video.removeAttribute('src');
+video.load();
 video.remove();
 fs.unlinkSync(src);
 
@@ -125,6 +128,9 @@ fs.unlinkSync(src);
     }
     assert(wraps >= 2, `the film with sound goes round: ${wraps}`);
     assert(jumps.length === 0, `and leaves no picture out: ${jumps.join(', ')} in ${seen.join(' ')}`);
+    // The film lets go of its file first: Windows deletes none that is open.
+    loud.removeAttribute('src');
+    loud.load();
     loud.remove();
     fs.unlinkSync(file);
 }
