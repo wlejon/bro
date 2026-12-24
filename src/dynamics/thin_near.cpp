@@ -56,6 +56,7 @@ struct Near {
     std::int32_t o, a, b;
     std::uint64_t key;
     D3 origin, along;
+    std::vector<Contact>* out;
 };
 
 // What a point or an edge met of a body's shape, as its contacts.
@@ -93,7 +94,7 @@ void met(Near& c, std::int32_t body, b3ShapeId shape, const b3PlaneResult* res, 
             p.k[1] = u;
         }
         p.key = c.key | static_cast<std::uint64_t>(b.slot) << 1 | 1;
-        s.contacts.push_back(p);
+        c.out->push_back(p);
     }
 }
 
@@ -101,7 +102,7 @@ void met(Near& c, std::int32_t body, b3ShapeId shape, const b3PlaneResult* res, 
 bool nearStill(b3ShapeId shape, const b3PlaneResult* res, int count, void* context) {
     auto& c = *static_cast<Near*>(context);
     if (void* u = b3Body_GetUserData(b3Shape_GetBody(shape))) {
-        const std::int32_t body = c.s->bodyOf(slotOf(u));
+        const std::int32_t body = c.s->bodyAt[slotOf(u)];  // (known by now: findMovers met all there are about)
         if (body >= 0 && !c.s->bodies[static_cast<std::size_t>(body)].moves) met(c, body, shape, res, count);
     }
     return true;
@@ -146,7 +147,7 @@ void ThinSolve::nearBodies() {
         for (std::size_t i = 0; i < k->count(); i++) {
             const D3 x = pt[static_cast<std::size_t>(o) + i].x;
             const double c[3] = {x.x, x.y, x.z};
-            for (int e = 0; e < 3; e++) { mn[e] = std::min(mn[e], c[e] - r - 0.25); mx[e] = std::max(mx[e], c[e] + r + 0.25); }
+            for (int e = 0; e < 3; e++) { mn[e] = std::min(mn[e], c[e] - 1.6 * r - 0.31); mx[e] = std::max(mx[e], c[e] + 1.6 * r + 0.31); }
         }
         if (!w.fields.empty() || !w.instanceTables.empty() || !w.structures.empty()) {
             w.ensureBridgesForAABB(mn, mx, k->desc.mask);
@@ -164,11 +165,11 @@ void ThinSolve::nearBodies() {
         movers.list.erase(std::unique(movers.list.begin(), movers.list.end()), movers.list.end());
         std::vector<b3WorldTransform> pose;
         for (std::int32_t m : movers.list) pose.push_back(poseNow(bodies[static_cast<std::size_t>(m)]));
-        const auto ask = [&](std::int32_t a, std::int32_t b, std::int32_t which) {
+        const auto ask = [&](std::int32_t a, std::int32_t b, std::int32_t which, std::vector<Contact>& out) {
             const Point& p = pt[static_cast<std::size_t>(a)];
             const D3 along = b >= 0 ? pt[static_cast<std::size_t>(b)].x - p.x : D3{0, 1e-4 * r, 0};
             const double goes = b >= 0 ? std::max(length(p.v), length(pt[static_cast<std::size_t>(b)].v)) : length(p.v);
-            Near c{this, k, o, a, b, (static_cast<std::uint64_t>(which) * 2 + (b >= 0 ? 1 : 0)) << 32, p.x, along};
+            Near c{this, k, o, a, b, (static_cast<std::uint64_t>(which) * 2 + (b >= 0 ? 1 : 0)) << 32, p.x, along, &out};
             const b3Pos origin{p.x.x, p.x.y, p.x.z};
             b3Capsule cap{{0, 0, 0}, toB3(along), static_cast<float>(1.5 * r + std::min(0.3, 1.5 * goes * h))};
             b3World_CollideMover(w.world, origin, &cap, f, nearStill, &c);
@@ -185,12 +186,16 @@ void ThinSolve::nearBodies() {
                 for (int i = 0; i < n; i++) met(c, movers.list[m], res[i].shapeId, &res[i].result, 1);
             }
         };
-        for (std::size_t i = 0; i < k->count(); i++) if (!pt[static_cast<std::size_t>(o) + i].held) ask(o + static_cast<std::int32_t>(i), kNone, o + static_cast<std::int32_t>(i));
+        gatherAll(k->count(), 32, contacts, [&](std::size_t from, std::size_t to, std::vector<Contact>& out) {
+            for (std::size_t i = from; i < to; i++) if (!pt[static_cast<std::size_t>(o) + i].held) ask(o + static_cast<std::int32_t>(i), kNone, o + static_cast<std::int32_t>(i), out);
+        });
         // (What is longer between two points than it is thick can have something between them.)
-        for (std::size_t i = 0; i < k->edges.size(); i++) {
-            const Thin::Edge& e = k->edges[i];
-            if (!e.cut && e.rest > 2 * r) ask(o + e.a, o + e.b, edges + static_cast<std::int32_t>(i));
-        }
+        gatherAll(k->edges.size(), 64, contacts, [&](std::size_t from, std::size_t to, std::vector<Contact>& out) {
+            for (std::size_t i = from; i < to; i++) {
+                const Thin::Edge& e = k->edges[i];
+                if (!e.cut && e.rest > 2 * r) ask(o + e.a, o + e.b, edges + static_cast<std::int32_t>(i), out);
+            }
+        });
     }
 }
 
@@ -306,7 +311,7 @@ void ThinSolve::pairs() {
         }
     }
     if (el.size() < 2) return;
-    const auto meet = [&](std::int32_t i, std::int32_t j) {
+    const auto meet = [&](std::int32_t i, std::int32_t j, std::vector<Contact>& out) {
         if (i > j) std::swap(i, j);
         const Element &a = el[static_cast<std::size_t>(i)], &b = el[static_cast<std::size_t>(j)];
         const auto ui = static_cast<std::size_t>(i), uj = static_cast<std::size_t>(j);
@@ -352,7 +357,7 @@ void ThinSolve::pairs() {
         }
         p.friction = std::sqrt(static_cast<double>(ka.desc.friction) * kb.desc.friction);
         p.key = static_cast<std::uint64_t>(a.id) << 32 | static_cast<std::uint64_t>(b.id) << 1;
-        couples.push_back(p);
+        out.push_back(p);
     };
     // By cells as wide as the widest of them: each looked for among those of the cells about it.
     struct Cell {
@@ -376,16 +381,16 @@ void ThinSolve::pairs() {
         starts.clear();
         for (std::size_t i = 0; i < cells.size(); i++) if (!i || !cells[i].with(cells[i - 1])) starts.push_back(i);
         starts.push_back(cells.size());
-        for (std::size_t s = 0; s + 1 < starts.size(); s++) {
+        gatherAll(starts.size() - 1, 32, couples, [&](std::size_t first, std::size_t last, std::vector<Contact>& out) { for (std::size_t s = first; s < last; s++) {
             const Cell& c = cells[starts[s]];
-            for (std::size_t i = starts[s]; i < starts[s + 1]; i++) for (std::size_t j = i + 1; j < starts[s + 1]; j++) meet(cells[i].i, cells[j].i);
+            for (std::size_t i = starts[s]; i < starts[s + 1]; i++) for (std::size_t j = i + 1; j < starts[s + 1]; j++) meet(cells[i].i, cells[j].i, out);
             for (int d = 14; d < 27; d++) {  // the half of the cells about it that comes after
                 const Cell to{c.x + d / 9 - 1, c.y + d / 3 % 3 - 1, c.z + d % 3 - 1, -1};
                 const auto at = std::lower_bound(starts.begin(), starts.end() - 1, to, [&](std::size_t a, const Cell& b) { return cells[a] < b; });
                 if (at == starts.end() - 1 || !cells[*at].with(to)) continue;
-                for (std::size_t i = starts[s]; i < starts[s + 1]; i++) for (std::size_t j = *at; j < *(at + 1); j++) meet(cells[i].i, cells[j].i);
+                for (std::size_t i = starts[s]; i < starts[s + 1]; i++) for (std::size_t j = *at; j < *(at + 1); j++) meet(cells[i].i, cells[j].i, out);
             }
-        }
+        } });
     };
     among(0, edges);
     among(edges, el.size());
@@ -394,7 +399,8 @@ void ThinSolve::pairs() {
 // Of those of the thin things with each other, the ones that can come to touch in the substep to come.
 void ThinSolve::nearSelf() {
     if (!pairsHold()) pairs();
-    for (Contact& c : couples) {
+    gatherAll(couples.size(), 1024, contacts, [&](std::size_t from, std::size_t to, std::vector<Contact>& out) { for (std::size_t q = from; q < to; q++) {
+        Contact& c = couples[q];
         const Point* p[4];
         for (int i = 0; i < 4; i++) p[i] = &pt[static_cast<std::size_t>(c.p[i])];
         // (How fast the one goes to the other: what flies along together comes no nearer.)
@@ -412,8 +418,8 @@ void ThinSolve::nearSelf() {
         }
         const D3 d = p[0]->x * c.k[0] + p[1]->x * c.k[1] + p[2]->x * c.k[2] + p[3]->x * c.k[3];
         const double most = 1.25 * c.apart + 3 * std::sqrt(goes) * h;
-        if (dot(d, d) <= most * most) contacts.push_back(c);
-    }
+        if (dot(d, d) <= most * most) out.push_back(c);
+    } });
 }
 
 // All that may touch in the substep to come, with the forces that were between those that touched before.

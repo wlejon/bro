@@ -4,6 +4,7 @@
 
 #include "dynamics/thin_solver.h"
 #include "world_internal.h"
+#include "team.h"
 
 #include <cmath>
 #include <cstdint>
@@ -188,6 +189,28 @@ struct ThinSolve {
     void near();
     void keep();
     void nearBodies();
+    // job(from, to, out) over [0, n) in lots, at once on the world's threads; what each lot found
+    // follows on `into` in the lots' order, so it is the same however many threads there are.
+    template <class Job>
+    void gatherAll(std::size_t n, std::size_t lot, std::vector<Contact>& into, const Job& job) {
+        const std::size_t lots = (n + lot - 1) / lot;
+        if (found.size() < lots) found.resize(lots);
+        team.run(lots, [&](std::size_t i) {
+            found[i].clear();
+            job(i * lot, std::min(n, (i + 1) * lot), found[i]);
+        });
+        for (std::size_t i = 0; i < lots; i++) into.insert(into.end(), found[i].begin(), found[i].end());
+    }
+    std::vector<std::vector<Contact>> found;
+    Team team;
+    void colours();
+    struct Groups {                   // of a sheet: group g's points from at[g] to at[g + 1], and those worked out one by one
+        std::vector<std::int32_t> points, at, alone;
+    };
+    std::vector<Groups> groups;       // by thing
+    std::vector<std::uint8_t> colour; // by point
+    void solve();
+    bool sheetPoint(Thin& k, std::size_t thing, std::size_t i);  // whether it moved
     void nearSelf();
     void pairs();
     bool pairsHold() const;

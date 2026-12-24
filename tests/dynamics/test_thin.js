@@ -177,6 +177,23 @@ for (const [friction, stays] of [[0.45, true], [0.1, false]]) {
     w.destroy();
 }
 
+// --- a sheet on more threads -----------------------------------------------------------------
+{
+    // Folding on itself and on a ball that moves, it is the same on one thread and on several.
+    const go = (workers) => {
+        const w = D.createWorld({ workers }), N = 21;
+        w.addBox({ position: [0, -0.5, 0], half: [2, 0.5, 2], mass: 0 });
+        w.addSphere({ position: [0, 0.06, 0], radius: 0.05, mass: 0.1 });
+        const t = w.addThin({ ...cloth(N, 0.4, (x, y, i, j) => [x, 0.12 + 0.002 * Math.sin(i * 0.7), y + 0.004 * Math.sin(j * 0.9)]), radius: 0.004, mass: 0.05, friction: 0.4 });
+        for (let i = 0; i < 40; i++) w.step(1 / 60);
+        const out = [...t.positions(), ...t.velocities(), ...t.pulls()].join();
+        w.destroy();
+        return out;
+    };
+    const one = go(1);
+    for (const n of [2, 5, 12]) assert(go(n) === one, 'the same on ' + n + ' threads, bit for bit');
+}
+
 // --- the same again from a snapshot -------------------------------------------------------
 {
     const w = D.createWorld(), points = [];

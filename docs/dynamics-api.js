@@ -531,7 +531,9 @@ class World {
      *
      * It costs by its points and by what touches: a rope of 160 points over a post about 2 ms a
      * 1/60 s step, a knot in 240 points about 10 ms, 625 points of cloth folded on themselves
-     * about 35 ms (`counts.thinMs`; `thinRate` trades that against stiffness).
+     * about 40 ms (`counts.thinMs`; `thinRate` trades that against stiffness). Cloth of 256 points
+     * or more is shared among the world's `workers` (up to 8), to the same result: that one takes
+     * about 15 ms on 8, a skirt of 1456 points on a running figure 200 ms on one and 55 on 8.
      *
      * @param {{points: number[]|Float32Array, triangles?: number[]|Int32Array, radius?: number,
      *          mass?: number, friction?: number, stretch?: number, bend?: number, keepShape?: boolean,

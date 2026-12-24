@@ -8,6 +8,7 @@
 #include "thin_solve.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -22,8 +23,11 @@ namespace {
 
 constexpr double kAir = 1.2;          // kg/m^3
 constexpr double kBackOut = 0.05;     // of what they are apart: how far out something is let in a substep that began inside
+constexpr std::size_t kLot = 12;      // points of a sheet to a thread at a time
+constexpr std::size_t kFew = 256;     // points fewer than which are one thread's
+constexpr int kThreads = 8;           // at most: a group has no more to share out
 constexpr int kTimes = 20;            // over each substep's blocks, at most
-constexpr double kStill = 1e-4;       // of its radius: a point that moves less in one has settled
+constexpr double kStill = 3e-5;       // of its radius: a point that moves less in one has settled (at 1e-4 folds stay standing)
 constexpr double kFastest = 300;      // m/s
 constexpr double kFirm = 10;          // times what a point resists: how firm its contacts and a sheet's edges are
 constexpr double kLoad = 1;           // times what a load resists: how firm what presses because of it is, all of it together
@@ -453,12 +457,13 @@ void ThinSolve::stir(std::size_t thing, std::int32_t i) {
     const auto at = static_cast<std::size_t>(i);
     const std::int32_t o = base[thing];
     const Lists& l = lists[thing];
-    awake[at] = 1;
+    const auto wake = [&](std::size_t p) { std::atomic_ref<std::uint8_t>(awake[p]).store(1, std::memory_order_relaxed); };
+    wake(at);
     for (std::int32_t q = l.tiedAt[static_cast<std::size_t>(i - o)]; q < l.tiedAt[static_cast<std::size_t>(i - o) + 1]; q++)
-        awake[static_cast<std::size_t>(o + l.tied[static_cast<std::size_t>(q)])] = 1;
+        wake(static_cast<std::size_t>(o + l.tied[static_cast<std::size_t>(q)]));
     for (std::int32_t q = first[at]; q < first[at + 1]; q++) {
         const Contact& c = contacts[static_cast<std::size_t>(ofPoint[static_cast<std::size_t>(q)])];
-        for (int e = 0; e < c.points; e++) awake[static_cast<std::size_t>(c.p[e])] = 1;
+        for (int e = 0; e < c.points; e++) wake(static_cast<std::size_t>(c.p[e]));
     }
 }
 
@@ -483,45 +488,61 @@ double ThinSolve::pullOf(const Thin& k, std::int32_t o, const Thin::Edge& e, dou
     return firmOf(k, o, e) * (is - e.rest);
 }
 
-// A sheet's points one after another, but for those about which nothing has moved since their last turn.
-void ThinSolve::sheet(Thin& k, std::size_t thing, bool forward) {
+// One of a sheet's points, unless nothing about it has moved since its last turn.
+bool ThinSolve::sheetPoint(Thin& k, std::size_t thing, std::size_t i) {
     const std::int32_t o = base[thing];
     const Lists& l = lists[thing];
     const double hh = 1 / (h * h);
-    const std::size_t n = k.count();
-    for (std::size_t j = 0; j < n; j++) {
-        const std::size_t i = forward ? j : n - 1 - j;
-        Point& p = pt[static_cast<std::size_t>(o) + i];
-        std::uint8_t& woken = awake[static_cast<std::size_t>(o) + i];
-        if (!woken) continue;
-        woken = 0;
-        if (p.held && (p.body < 0 || !(bodies[static_cast<std::size_t>(p.body)].mass > 0))) continue;
-        D3 f = p.held ? p.given * -1.0 : (p.to - p.x) * (p.m * hh);
-        const S3 m = massOf(p);
-        S3 s = m;
-        around(o + static_cast<std::int32_t>(i), false, k, o, thing, f, s);
-        for (std::int32_t q = l.edgeAt[i]; q < l.edgeAt[i + 1]; q++) {
-            const std::int32_t at = l.edge[static_cast<std::size_t>(q)];
-            const Thin::Edge& e = k.edges[static_cast<std::size_t>(at / 4)];
-            const D3 d = pt[static_cast<std::size_t>(o + (at % 4 ? e.a : e.b))].x - p.x;
-            const double lg = std::max(1e-12, length(d)), stiff = firmOf(k, o, e), pull = pullOf(k, o, e, lg);
-            f += d * (pull / lg);
-            s += S3::about(d * (1 / lg), stiff, std::max(0.0, pull) / lg);
-        }
-        const D3 by = F3(s).solve(f);
-        if (p.held) {
-            const D3 g = m * by;
-            Body& b = bodies[static_cast<std::size_t>(p.body)];
-            p.given += g;
-            pushBody(b, p.arm, g);
-            carry(p);
-        } else {
-            p.x += by;
-            if (length(by) < kStill * p.radius) continue;
-            restless = true;
-            stir(thing, o + static_cast<std::int32_t>(i));
-        }
+    Point& p = pt[static_cast<std::size_t>(o) + i];
+    std::atomic_ref<std::uint8_t> woken(awake[static_cast<std::size_t>(o) + i]);
+    if (!woken.load(std::memory_order_relaxed)) return false;
+    woken.store(0, std::memory_order_relaxed);
+    if (p.held && (p.body < 0 || !(bodies[static_cast<std::size_t>(p.body)].mass > 0))) return false;
+    D3 f = p.held ? p.given * -1.0 : (p.to - p.x) * (p.m * hh);
+    const S3 m = massOf(p);
+    S3 s = m;
+    around(o + static_cast<std::int32_t>(i), false, k, o, thing, f, s);
+    for (std::int32_t q = l.edgeAt[i]; q < l.edgeAt[i + 1]; q++) {
+        const std::int32_t at = l.edge[static_cast<std::size_t>(q)];
+        const Thin::Edge& e = k.edges[static_cast<std::size_t>(at / 4)];
+        const D3 d = pt[static_cast<std::size_t>(o + (at % 4 ? e.a : e.b))].x - p.x;
+        const double lg = std::max(1e-12, length(d)), stiff = firmOf(k, o, e), pull = pullOf(k, o, e, lg);
+        f += d * (pull / lg);
+        s += S3::about(d * (1 / lg), stiff, std::max(0.0, pull) / lg);
     }
+    const D3 by = F3(s).solve(f);
+    if (p.held) {
+        const D3 g = m * by;
+        Body& b = bodies[static_cast<std::size_t>(p.body)];
+        p.given += g;
+        pushBody(b, p.arm, g);
+        carry(p);
+    } else {
+        p.x += by;
+        if (length(by) < kStill * p.radius) return false;
+        stir(thing, o + static_cast<std::int32_t>(i));
+        return true;
+    }
+    return false;
+}
+
+// A sheet's points, group after group (thin_colour.cpp).
+void ThinSolve::sheet(Thin& k, std::size_t thing, bool forward) {
+    const Groups& g = groups[thing];
+    const std::size_t n = g.at.size() - 1;
+    for (std::size_t j = 0; j < n; j++) {
+        const std::size_t c = forward ? j : n - 1 - j;
+        const auto from = static_cast<std::size_t>(g.at[c]), to = static_cast<std::size_t>(g.at[c + 1]);
+        std::atomic<bool> moved{false};
+        team.run((to - from + kLot - 1) / kLot, [&](std::size_t lot) {
+            bool any = false;
+            for (std::size_t i = from + lot * kLot; i < std::min(to, from + (lot + 1) * kLot); i++)
+                any = sheetPoint(k, thing, static_cast<std::size_t>(g.points[i])) || any;
+            if (any) moved.store(true, std::memory_order_relaxed);
+        });
+        restless = restless || moved.load(std::memory_order_relaxed);
+    }
+    for (const std::int32_t i : g.alone) restless = sheetPoint(k, thing, static_cast<std::size_t>(i)) || restless;
 }
 
 // A body to where what touches it leaves it.
@@ -664,6 +685,12 @@ void ThinSolve::speeds() {
 
 void ThinSolve::run() {
     gather();
+    // (A few points are done before other threads would have woken.)
+    team.with(w.fanout(), pt.size() < kFew ? 1 : std::min(w.workerCount, kThreads), [&] { solve(); });
+    finish();
+}
+
+void ThinSolve::solve() {
     for (auto& k : t.things) if (k) for (Thin::Edge& e : k->edges) e.pull = 0;
     const int n = std::max(1, static_cast<int>(std::ceil(T * t.rate - 1e-3)));
     h = T / n;
@@ -690,6 +717,7 @@ void ThinSolve::run() {
     for (int s = 0; s < n; s++) {
         left = T - s * h;
         near();
+        colours();
         awake.resize(pt.size());
         onBody.assign(bodies.size(), {});
         for (std::size_t i = 0; i < contacts.size(); i++)
@@ -769,7 +797,6 @@ void ThinSolve::run() {
         for (auto& k : t.things) if (k) for (Thin::Edge& e : k->edges) if (!e.cut) e.pull += e.now / n;
         speeds();
     }
-    finish();
 }
 
 void ThinSolve::finish() {
