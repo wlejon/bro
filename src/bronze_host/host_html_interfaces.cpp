@@ -199,8 +199,7 @@ Value audioConstructor(Value, std::span<const Value> a) {
     dom::Element* el = doc->createElement("audio");
     if (!el) return ev::throwError("new Audio(): the document refused an <audio>");
     if (!a.empty() && !a[0].isUndefined()) {
-        std::string src = ev::toUtf8(a[0]);
-        el->setAttribute("src", src);
+        setMediaSource(el, ev::toUtf8(a[0]));
     }
     return hostElementValue(el);
 }

@@ -4,6 +4,7 @@
 // pointer capture, inline event handlers, and class registration.
 
 #include "bronze_host/bronze_host.h"
+#include "bronze_host/host_element_video.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_class.h"
 #include "bronze_host/host_runtime.h"
@@ -350,38 +351,24 @@ void decorateElementProto(ObjectBuilder& b) {
     // that is absent reads as `undefined` and an assignment to it goes nowhere,
     // which is the failure a library hits silently — so the list tracks
     // event_dispatch.cpp rather than a chosen subset of it.
-    for (const auto& [prop, type] : {
-             std::pair<const char*, const char*>{"onclick", "click"},
-             {"ondblclick", "dblclick"},
-             {"onmousedown", "mousedown"},
-             {"onmouseup", "mouseup"},
-             {"onmousemove", "mousemove"},
-             {"onmouseover", "mouseover"},
-             {"onmouseout", "mouseout"},
-             {"onmouseenter", "mouseenter"},
-             {"onmouseleave", "mouseleave"},
-             {"oncontextmenu", "contextmenu"},
-             {"onwheel", "wheel"},
-             {"onpointerdown", "pointerdown"},
-             {"onpointerup", "pointerup"},
-             {"onpointermove", "pointermove"},
-             {"onkeydown", "keydown"},
-             {"onkeyup", "keyup"},
-             {"onkeypress", "keypress"},
-             {"oninput", "input"},
-             {"onchange", "change"},
-             {"onsubmit", "submit"},
-             {"onscroll", "scroll"},
-             {"onfocus", "focus"},
-             {"onblur", "blur"},
-             {"onload", "load"},
-             {"onerror", "error"},
-             // <dialog>'s two (host_dialog.cpp); GlobalEventHandlers, so every
-             // element answers them.
-             {"onclose", "close"},
-             {"oncancel", "cancel"},
+    // Touch is left out: a page takes `'ontouchstart' in el` for a touch screen.
+    for (const char* type : {
+             "click", "dblclick", "auxclick", "contextmenu", "wheel",
+             "mousedown", "mouseup", "mousemove", "mouseover", "mouseout", "mouseenter", "mouseleave",
+             "pointerdown", "pointerup", "pointermove", "pointerover", "pointerout", "pointerenter", "pointerleave",
+             "pointercancel", "gotpointercapture", "lostpointercapture",
+             "keydown", "keyup", "keypress", "beforeinput", "input", "change", "submit", "reset", "invalid", "select",
+             "copy", "cut", "paste", "drag", "dragstart", "dragend", "dragenter", "dragover", "dragleave", "drop",
+             "scroll", "scrollend", "focus", "blur", "load", "error",
+             "transitionrun", "transitionstart", "transitionend", "transitioncancel",
+             "animationstart", "animationiteration", "animationend", "animationcancel",
+             // <dialog>, <details> and popovers
+             "close", "cancel", "toggle", "beforetoggle",
+             // media
+             "loadstart", "emptied", "loadedmetadata", "durationchange", "loadeddata", "canplay", "canplaythrough",
+             "play", "playing", "waiting", "pause", "seeking", "seeked", "timeupdate", "ended", "volumechange", "ratechange",
          }) {
-        installInlineEventHandler(b, prop, type);
+        installInlineEventHandler(b, (std::string("on") + type).c_str(), type);
     }
 
     // DOM §4.9: the namespace the parser or createElementNS gave the element
@@ -535,7 +522,7 @@ void decorateElementProto(ObjectBuilder& b) {
         std::string oldVal;
         bool had = st->el->hasAttribute(name);
         if (had) oldVal = st->el->getAttribute(name);
-        st->el->setAttribute(name, val);
+        if (name != "src" || !setMediaSource(st->el, val)) st->el->setAttribute(name, val);
         onCustomElementAttributeChanged(st->el, name, had ? oldVal.c_str() : nullptr, val.c_str());
         return ev::undefined();
     });

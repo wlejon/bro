@@ -5,15 +5,21 @@
 
 #include <cmath>
 #include <future>
+#include <thread>
 
 #include "broaudio/engine.h"
+#include "broaudio/media_element_output.h"
 #include "dom/element.h"
 #include "dom/event.h"
 #include "dom/event_dispatch.h"
+#include "util/asset_path.h"
 #include "util/log.h"
+#include "util/media_file.h"
+#include "util/remote_asset.h"
 #include "util/subresource_access.h"
 #include "video/audio_reader.h"
 #include "video/media_backend.h"
+#include "video/media_support.h"
 #include "video/video_pipeline.h"
 
 namespace bro::layout {
@@ -37,6 +43,7 @@ static constexpr uint32_t kMaxStreamChannels = 2;
 ElVideo::ElVideo(render::Renderer* renderer) : renderer_(renderer) {}
 ElVideo::~ElVideo() {
     *alive_ = false;
+    abandonFetch();
     closeStreamingAudio();
     pipeline_.reset();
 }
@@ -46,20 +53,30 @@ void ElVideo::invalidateCachedFrame() {
     drawnPicture_.reset();
 }
 
+void ElVideo::abandonFetch() {
+    if (fetch_.valid()) std::thread([f = std::move(fetch_)]() mutable { f.wait(); }).detach();
+}
+
 void ElVideo::unload() {
     // networkState was not NETWORK_EMPTY: there is something to empty.
     const bool hadResource = pipeline_ != nullptr || errorCode_ != 0 || !currentSrc_.empty();
+    // One still being fetched ends on its own thread: waiting for the network here would stop the page.
+    abandonFetch();
+    playWhenHere_ = false;
     // Setting .src twice used to leak the previous pipeline and leave the old
     // audio playing under the new video.
     closeStreamingAudio();
     stopAudioPlayback();
     pipeline_.reset();
+    file_.reset();
     invalidateCachedFrame();
     currentSrc_.clear();
     hasPicture_ = true;
     intrinsicWidth_ = 300;
     intrinsicHeight_ = 150;
     rotation_ = 0;
+    pendingLoadStart_ = false;
+    pendingPlaying_ = false;
     pendingLoadedMetadata_ = false;
     pendingCanPlayThrough_ = false;
     pendingError_ = false;
@@ -72,22 +89,51 @@ void ElVideo::unload() {
     if (hadResource) pendingEmptied_ = true;
 }
 
+std::string ElVideo::sourceOf(const dom::Element* el) {
+    if (!el) return "";
+    if (el->hasAttribute("src")) return el->getAttribute("src");
+    for (const dom::Node* kid : el->childNodes()) {
+        const auto* source = kid->nodeType() == dom::NodeType::Element ? static_cast<const dom::Element*>(kid) : nullptr;
+        if (!source || (source->tagName() != "SOURCE" && source->tagName() != "source")) continue;
+        const std::string src = source->getAttribute("src"), type = source->getAttribute("type");
+        if (!src.empty() && (type.empty() || !bro::video::canPlayType(type).empty())) return src;
+    }
+    return "";
+}
+
+bool ElVideo::failLoad(const std::string& why) {
+    errorCode_ = 4;  // MEDIA_ERR_SRC_NOT_SUPPORTED
+    errorMessage_ = "MEDIA_ELEMENT_ERROR: " + why;
+    pendingError_ = true;
+    playWhenHere_ = false;
+    return false;
+}
+
 bool ElVideo::load(const std::string& path) {
     // The load algorithm starts over from HAVE_NOTHING: a source that fails
     // to open must not leave the previous file's readyState, duration and
     // size describing the element.
     unload();
-    const std::string resolved = elem_ ? elem_->resolveUrl(path) : path;
+    // The bytes of a blob: or data: URL are the page's own.
+    const bool own = path.rfind("blob:", 0) == 0 || path.rfind("data:", 0) == 0;
+    std::string resolved = util::pathForAppUrl(path);
+    if (resolved.empty()) resolved = elem_ && !own && !util::isHttpUrl(path) ? elem_->resolveUrl(path) : path;
     currentSrc_ = resolved;
+    pendingLoadStart_ = true;
     // The page named the file or URL: the host's access gate decides whether
     // it may be read or fetched (util/subresource_access.h). A refusal is a
     // load that failed.
-    if (const std::string refused = util::subresourceRefusal(resolved); !refused.empty()) {
-        errorCode_ = 4;  // MEDIA_ERR_SRC_NOT_SUPPORTED
-        errorMessage_ = "MEDIA_ELEMENT_ERROR: " + refused;
-        pendingError_ = true;
-        return false;
+    if (const std::string refused = own ? "" : util::subresourceRefusal(resolved); !refused.empty()) return failLoad(refused);
+    if (util::isHttpUrl(resolved)) {
+        fetch_ = std::async(std::launch::async, [resolved] { return util::mediaFileOf(resolved); });
+        return true;
     }
+    file_ = util::mediaFileOf(resolved);
+    return openFile(file_->path);
+}
+
+bool ElVideo::openFile(const std::string& resolved) {
+    if (resolved.empty()) return failLoad("cannot read '" + currentSrc_ + "'");
     // The sound's own source opens on a thread while the pipeline opens the
     // picture's: each reads the container's index, which for a long .mov is
     // 30-40 ms, and the two need nothing from each other. Taken below if the
@@ -97,11 +143,7 @@ bool ElVideo::load(const std::string& path) {
     auto p = std::make_unique<bro::video::VideoPipeline>();
     if (!p->open(resolved)) {
         if (audioOpen.valid()) audioOpen.get();
-        errorCode_ = 4;  // MEDIA_ERR_SRC_NOT_SUPPORTED
-        errorMessage_ = "MEDIA_ELEMENT_ERROR: cannot open '" + path +
-                        "' (missing, or unsupported media container/codec)";
-        pendingError_ = true;
-        return false;
+        return failLoad("cannot open '" + currentSrc_ + "' (missing, or unsupported media container/codec)");
     }
     pipeline_ = std::move(p);
     // displayWidth/Height rather than frameWidth/Height: a clip recorded
@@ -188,7 +230,7 @@ bool ElVideo::createAudioRing() {
     audioStreamId_ = audioEngine_->createStream(static_cast<int>(audioReader_->channels()), ringFrames);
     if (audioStreamId_ < 0) return false;
     audioEngine_->setPlaybackPlaying(audioStreamId_, false);
-    audioEngine_->setPlaybackGain(audioStreamId_, muted_ ? 0.0f : static_cast<float>(volume_));
+    applyAudioVolume();
     audioEngine_->setPlaybackRate(audioStreamId_, static_cast<float>(playbackRate_));
     return true;
 }
@@ -316,7 +358,13 @@ void ElVideo::openAudioGate() {
 }
 
 void ElVideo::play() {
-    if (!pipeline_) return;
+    if (!pipeline_) {
+        playWhenHere_ = isFetching();
+        return;
+    }
+    // Over, it starts again.
+    if (isEnded() && !pipeline_->isPlaying()) seekTo(0.0);
+    if (!pipeline_->isPlaying()) pendingPlaying_ = true;
     pipeline_->play();
     if (audioStreamId_ >= 0 && audioEngine_) {
         // Pay for any seeks made while paused, once, here. It arms the gate
@@ -334,13 +382,14 @@ void ElVideo::play() {
     armAudio(currentTime());
 }
 void ElVideo::pause() {
+    playWhenHere_ = pendingPlaying_ = false;
     if (pipeline_) pipeline_->pause();
     // Nothing is waiting for a picture any more. A play() after this arms it
     // again from wherever the playhead is by then.
     dropAudioGate();
     stopAudioPlayback();
 }
-bool ElVideo::isPlaying() const { return pipeline_ && pipeline_->isPlaying(); }
+bool ElVideo::isPlaying() const { return pipeline_ ? pipeline_->isPlaying() : playWhenHere_; }
 
 // `settleAt` and not `advanceTo`: an element's seek is a question somebody
 // asked, and the documented answer is the frame the instant falls inside, read
@@ -516,8 +565,19 @@ void ElVideo::setPlaybackRate(double r) {
     if (audioEngine_ && audioStreamId_ >= 0) audioEngine_->setPlaybackRate(audioStreamId_, static_cast<float>(r));
 }
 
+const std::shared_ptr<broaudio::MediaElementOutput>& ElVideo::graphOutput() {
+    if (!graph_) graph_ = std::make_shared<broaudio::MediaElementOutput>();
+    return graph_;
+}
+
 void ElVideo::applyAudioVolume() {
-    if (audioEngine_ && audioStreamId_ >= 0) audioEngine_->setPlaybackGain(audioStreamId_, muted_ ? 0.0f : static_cast<float>(volume_));
+    if (graph_) {
+        graphGain_ = graph_->gain;
+        graphPan_ = graph_->pan;
+    }
+    if (!audioEngine_ || audioStreamId_ < 0) return;
+    audioEngine_->setPlaybackGain(audioStreamId_, muted_ ? 0.0f : static_cast<float>(volume_) * graphGain_);
+    if (graph_) audioEngine_->setPlaybackPan(audioStreamId_, graphPan_);
 }
 
 void ElVideo::getContentSize(float& w, float& h) {
@@ -663,6 +723,19 @@ void ElVideo::pumpEvents(bool advanceClock) {
         dom::dispatchDomEvent(elem_, evt);
         if (!*alive) return;
     }
+    if (elem_ && pendingLoadStart_) {
+        pendingLoadStart_ = false;
+        dom::Event evt("loadstart", false, false);
+        evt.setIsTrusted(true);
+        dom::dispatchDomEvent(elem_, evt);
+        if (!*alive) return;
+    }
+    if (fetch_.valid() && fetch_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        const bool play = playWhenHere_;
+        file_ = fetch_.get();
+        if (openFile(file_->path) && play) this->play();
+        playWhenHere_ = false;
+    }
     if (elem_ && pendingError_) {
         pendingError_ = false;
         dom::Event evt("error", false, false);
@@ -671,6 +744,7 @@ void ElVideo::pumpEvents(bool advanceClock) {
         if (!*alive) return;
     }
     if (!pipeline_) return;
+    if (graph_ && (graph_->gain != graphGain_ || graph_->pan != graphPan_)) applyAudioVolume();
     // Keep the audio ring ahead of the mixer. Deliberately before the jsCtx_
     // guard: a document with no JS listeners still has to make sound.
     pumpStreamingAudio();
@@ -705,6 +779,14 @@ void ElVideo::pumpEvents(bool advanceClock) {
         pendingCanPlayThrough_ = false;
         for (const char* type : {"loadeddata", "canplay", "canplaythrough"})
             if (!fire(type)) return;
+        if (elem_->hasAttribute("autoplay") && !pipeline_->isPlaying()) {
+            play();
+            if (!fire("play")) return;
+        }
+    }
+    if (pendingPlaying_ && isReady()) {
+        pendingPlaying_ = waiting_ = false;
+        if (!fire("playing")) return;
     }
 
     const double t = currentTime();
@@ -740,8 +822,12 @@ void ElVideo::pumpEvents(bool advanceClock) {
             if (pipeline_->loopBack(audioStreamId_ < 0)) reanchorAudio(0.0, false, false);
             else seekTo(0.0);
         } else {
+            const bool was = pipeline_->isPlaying();
             pipeline_->pause();
             stopAudioPlayback();
+            lastTimeUpdateSec_ = currentTime();
+            if (!fire("timeupdate")) return;
+            if (was && !fire("pause")) return;
             fire("ended");
         }
     }

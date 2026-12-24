@@ -77,15 +77,18 @@ void ensureReplacedElements(dom::Element* elem, render::Renderer* renderer,
             // box from an image that is no longer referenced.
             layout::loadImageElement(elem, "");
         }
-    } else if ((tag == "VIDEO" || tag == "video") && !elem->videoControl()) {
-        auto ctrl = std::make_unique<layout::ElVideo>(renderer);
-        ctrl->setElement(elem);
-        ctrl->setAudioEngine(audioEngine ? audioEngine() : nullptr);
-        // If the element already has a src attribute, load it now.
-        // Otherwise the binding will trigger load when src is set.
-        std::string src = elem->getAttribute("src");
-        if (!src.empty()) ctrl->load(src);
-        elem->setVideoControl(std::move(ctrl));
+    } else if (tag == "VIDEO" || tag == "video" || tag == "AUDIO" || tag == "audio") {
+        const std::string src = layout::ElVideo::sourceOf(elem);
+        if (auto* control = elem->videoControl()) {
+            // A <source> that came after the element.
+            if (!src.empty() && control->currentSrc().empty()) control->load(src);
+        } else if (!src.empty() || tag == "VIDEO" || tag == "video") {
+            auto ctrl = std::make_unique<layout::ElVideo>(renderer);
+            ctrl->setElement(elem);
+            ctrl->setAudioEngine(audioEngine ? audioEngine() : nullptr);
+            if (!src.empty()) ctrl->load(src);
+            elem->setVideoControl(std::move(ctrl));
+        }
     } else if ((tag == "TERMINAL" || tag == "terminal") && !elem->terminalControl()) {
         auto ctrl = std::make_unique<layout::ElTerminal>(renderer);
         ctrl->setElement(elem);

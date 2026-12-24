@@ -14,14 +14,8 @@ namespace bro::video {
 /// One complete way of getting from a media file to decoded frames: a
 /// demuxer plus the decoders for the tracks it finds.
 ///
-/// The engine ships exactly one backend — WebM/VP9/Opus — and that is
-/// deliberate: every additional container and codec is another dependency
-/// with another license, and bro stays MIT. But the interfaces underneath
-/// (MediaSource, VideoDecoder, AudioDecoder) were always codec-agnostic, so
-/// the only thing standing between bro and "plays everything" was
-/// VideoPipeline hardcoding which three classes to construct.
-///
-/// This is that seam. A host application that links its own demuxer and
+/// The engine has three: WebM, MP4, and files of sound alone (WAV, FLAC, MP3,
+/// Ogg). A host application that links its own demuxer and
 /// decoders registers a backend here, and every path that plays media —
 /// `<video>` included — picks it up without knowing it exists. ffmpeg-bro
 /// links libavformat/libavcodec and registers one; anyone else can do the
