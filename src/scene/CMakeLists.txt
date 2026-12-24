@@ -13,6 +13,16 @@ set(VK_GENERATED_HEADERS "")
 set_source_files_properties(vulkan/draw/scene_vk_kernel_hook.cpp PROPERTIES
     COMPILE_DEFINITIONS "BRO_SCENE_SHADER_SOURCE_DIR=\"${VK_SHADER_DIR}\"")
 
+# A creature's body drives a dynamics world, and is compiled as src/dynamics is
+# (its CMakeLists.txt): the same steps on every CPU.
+if(NOT MSVC)
+    set_source_files_properties(
+        creature/creature_rig.cpp creature/creature_body.cpp creature/creature_recover.cpp
+        creature/creature_motor.cpp creature/creature_gait.cpp creature/creature_legs.cpp
+        creature/creature_layers.cpp creature/creature_ground.cpp creature/flesh.cpp
+        PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+
 function(embed_vk_shader SHADER_FILE VAR_NAME)
     get_filename_component(_name "${SHADER_FILE}" NAME)
     set(INPUT  "${CMAKE_CURRENT_SOURCE_DIR}/vulkan/shaders/${SHADER_FILE}")

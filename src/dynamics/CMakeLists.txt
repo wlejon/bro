@@ -25,6 +25,10 @@ target_compile_features(bro_dynamics PUBLIC cxx_std_20)
 
 if(MSVC)
     target_compile_options(bro_dynamics PRIVATE /MP /permissive- /utf-8)
+else()
+    # As Box3D is built: a multiply and an add fused into one, as gcc and clang
+    # do where the CPU has it (every arm64), steps a world differently there.
+    target_compile_options(bro_dynamics PRIVATE -ffp-contract=off)
 endif()
 
 if(BRO_BUILD_TESTS)
