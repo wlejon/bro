@@ -80,6 +80,7 @@
 #include "layout/element_ref_adapter.h"
 #include "layout/shaped_text_metrics.h"
 #include "util/log.h"
+#include "video/vulkan_decoder.h"
 #include "util/time.h"
 
 #include "render/vulkan_context.h"
@@ -579,6 +580,7 @@ void Engine::Impl::construct(const EngineConfig& config) {
         if (gpuInit.joinable()) gpuInit.join();
         if (!gpuInitError.empty()) throw std::runtime_error(gpuInitError);
         scene::SceneRenderer::setDefaultVulkanContext(vulkanContext_.get());
+        video::setVideoDevice(vulkanContext_.get());
         LOG_INFO("Engine: Headless Vulkan initialized successfully");
         renderer_ = makeSurfaceRenderer();
         }
@@ -603,6 +605,7 @@ void Engine::Impl::construct(const EngineConfig& config) {
             }
             vulkanPresenter_->setCapturePresents(capturePresentsRequested());
             scene::SceneRenderer::setDefaultVulkanContext(vulkanContext_.get());
+            video::setVideoDevice(vulkanContext_.get());
             if (!createGpu()) throw std::runtime_error("Drawing on the GPU cannot be set up on this device");
             renderer_ = makeSurfaceRenderer();
             gpuMs += util::currentTimeMs() - gpuStart;

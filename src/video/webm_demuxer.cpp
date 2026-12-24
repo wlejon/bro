@@ -14,6 +14,8 @@ Codec codecFromWebmId(const char* id) {
     if (!id) return Codec::Unknown;
     if (std::strcmp(id, "V_VP9") == 0) return Codec::VP9;
     if (std::strcmp(id, "V_VP8") == 0) return Codec::VP8;
+    if (std::strcmp(id, "V_MPEG4/ISO/AVC") == 0) return Codec::H264;
+    if (std::strcmp(id, "V_MPEGH/ISO/HEVC") == 0) return Codec::H265;
     if (std::strcmp(id, "A_OPUS") == 0) return Codec::Opus;
     if (std::strcmp(id, "A_VORBIS") == 0) return Codec::Vorbis;
     return Codec::Unknown;

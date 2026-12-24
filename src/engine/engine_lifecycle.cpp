@@ -59,6 +59,7 @@
 #include <brotensor/runtime.h>
 #include "util/interrupt.h"
 #include "util/log.h"
+#include "video/vulkan_decoder.h"
 
 #include "render/vulkan_context.h"
 #include "render/vulkan_swapchain.h"
@@ -260,6 +261,7 @@ void Engine::Impl::teardown() {
     vulkanPresenter_.reset();
     vulkanSwapchain_.reset();
     scene::SceneRenderer::setDefaultVulkanContext(nullptr);
+    video::setVideoDevice(nullptr);
     vulkanContext_.reset();
 }
 

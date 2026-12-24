@@ -8,6 +8,10 @@ add_library(bro_video STATIC
     webm_demuxer.cpp
     camera_feed.cpp
     video_decoder.cpp
+    vulkan_decoder.cpp
+    h264_stream.cpp
+    h265_stream.cpp
+    h265_parameters.cpp
     audio_decoder.cpp
     rgba_to_yuv.cpp
     webm_encoder.cpp
@@ -21,7 +25,7 @@ add_library(bro_video STATIC
 )
 target_include_directories(bro_video PUBLIC ${bro_SOURCE_DIR}/src)
 target_link_libraries(bro_video
-    PUBLIC bro_util
+    PUBLIC bro_util bro_vulkan
     PRIVATE unofficial::libwebm::libwebm
             unofficial::libvpx::libvpx
             Opus::opus
@@ -74,6 +78,11 @@ if(BRO_BUILD_TESTS)
     # fake backends, since the built-in can't demonstrate any of that alone.
     add_executable(bro_mediabackendtest tools/media_backend_test.cpp)
     target_link_libraries(bro_mediabackendtest PRIVATE bro_video)
+
+    # A stream of H.264 or H.265 with start codes, decoded by the GPU to raw
+    # I420: what to hold beside another decoder's, byte for byte.
+    add_executable(bro_decodestream tools/decode_stream.cpp)
+    target_link_libraries(bro_decodestream PRIVATE bro_video)
 
     # Unit test: AudioSlavedClock vs FileClock timing accuracy, +200 ppm skew,
     # underruns, seeks & rate changes.

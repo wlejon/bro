@@ -1,5 +1,7 @@
 #include "video/video_decoder.h"
 
+#include "video/vulkan_decoder.h"
+
 #include <vpx/vp8dx.h>
 #include <vpx/vpx_decoder.h>
 #include <vpx/vpx_image.h>
@@ -95,6 +97,16 @@ private:
 
 std::unique_ptr<VideoDecoder> createVpxDecoder(Codec codec, bool lowLatency) {
     return std::make_unique<VpxDecoder>(codec, lowLatency);
+}
+
+std::unique_ptr<VideoDecoder> createVideoDecoder(const TrackInfo& track) {
+    switch (track.codec) {
+        case Codec::VP8:
+        case Codec::VP9: return createVpxDecoder(track.codec, /*lowLatency=*/false);
+        case Codec::H264:
+        case Codec::H265: return createVulkanDecoder(track.codec, track.codecPrivate);
+        default: return nullptr;
+    }
 }
 
 } // namespace bro::video

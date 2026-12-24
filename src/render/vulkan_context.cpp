@@ -241,6 +241,7 @@ void VulkanContext::cleanup() {
         queue_.drain();
         uploadQueue_.drain();
         asyncCompute_.drain();
+        videoQueue_.drain();
         vkDeviceWaitIdle(device_);
         gpuBreadcrumbsShutdown(*this);
         compute_.shutdown();
@@ -250,6 +251,8 @@ void VulkanContext::cleanup() {
         hasUploadQueue_ = false;
         asyncCompute_.shutdown();
         hasAsyncCompute_ = false;
+        videoQueue_.shutdown();
+        hasVideoQueue_ = false;
         queue_.shutdown();
         memoryPool_.cleanup(device_);
         samplers_.shutdown(device_);
@@ -840,6 +843,15 @@ bool VulkanContext::createLogicalDevice() {
         mutableComparisonSamplers_ = portabilityFeatures.mutableComparisonSamplers == VK_TRUE;
     }
 
+    findVideoDecode(uniqueQueueFamilies, enabledExtensions);
+    if (videoDecode_.family >= 0) {
+        VkDeviceQueueCreateInfo q{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+        q.queueFamilyIndex = uint32_t(videoDecode_.family);
+        q.queueCount = 1;
+        q.pQueuePriorities = queuePriorities;
+        queueCreateInfos.push_back(q);
+    }
+
     VkDeviceCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     createInfo.pNext = chain;
@@ -876,6 +888,12 @@ bool VulkanContext::createLogicalDevice() {
                      queueIndices_.computeFamily == queueIndices_.graphicsFamily ? 0 : computeQueueIndex_,
                      &computeQueue_);
     vkGetDeviceQueue(device_, queueIndices_.transferFamily, 0, &transferQueue_);
+    if (videoDecode_.family >= 0) {
+        VkQueue queue = VK_NULL_HANDLE;
+        vkGetDeviceQueue(device_, uint32_t(videoDecode_.family), 0, &queue);
+        hasVideoQueue_ = videoQueue_.init(device_, queue, VK_NULL_HANDLE, uint32_t(videoDecode_.family));
+        if (!hasVideoQueue_) videoQueue_.shutdown();
+    }
     return true;
 }
 

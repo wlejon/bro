@@ -1,6 +1,7 @@
 #pragma once
 
 #include "video/media_packet.h"
+#include "video/media_source.h"
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -77,5 +78,10 @@ public:
 // fed in (or the codec passed at open()). lowLatency=true configures the
 // decoder to skip reorder buffering — required for calling, fine for file.
 std::unique_ptr<VideoDecoder> createVpxDecoder(Codec codec, bool lowLatency);
+
+/// What decodes a file's track on this machine: libvpx for VP8 and VP9, the
+/// GPU for H.264 and H.265. Null when nothing here does. A container's backend
+/// gives the track's codecPrivate as the file has it (avcC, hvcC).
+std::unique_ptr<VideoDecoder> createVideoDecoder(const TrackInfo& track);
 
 } // namespace bro::video

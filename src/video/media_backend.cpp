@@ -37,8 +37,7 @@ void ensureBuiltinsLocked() {
         return demux;
     };
     webm.makeVideoDecoder = [](const TrackInfo& t) -> std::unique_ptr<VideoDecoder> {
-        if (t.codec != Codec::VP9 && t.codec != Codec::VP8) return nullptr;
-        return createVpxDecoder(t.codec, /*lowLatency=*/false);
+        return createVideoDecoder(t);
     };
     webm.makeAudioDecoder = [](const TrackInfo& t) -> std::unique_ptr<AudioDecoder> {
         if (t.codec != Codec::Opus) return nullptr;

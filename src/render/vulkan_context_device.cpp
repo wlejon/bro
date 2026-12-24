@@ -319,4 +319,41 @@ bool VulkanContext::selectPhysicalDevice(VkSurfaceKHR compatibleSurface, const u
     return true;
 }
 
+void VulkanContext::findVideoDecode(const std::set<int>& taken, std::vector<const char*>& extensions) {
+    videoDecode_ = {};
+    const auto exts = deviceExtensions(physicalDevice_);
+    // Its commands' barriers are synchronization2's.
+    if (!synchronization2_ || !hasExtension(exts, VK_KHR_VIDEO_QUEUE_EXTENSION_NAME) ||
+        !hasExtension(exts, VK_KHR_VIDEO_DECODE_QUEUE_EXTENSION_NAME))
+        return;
+    uint32_t n = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties2(physicalDevice_, &n, nullptr);
+    std::vector<VkQueueFamilyVideoPropertiesKHR> video(n, {VK_STRUCTURE_TYPE_QUEUE_FAMILY_VIDEO_PROPERTIES_KHR});
+    std::vector<VkQueueFamilyProperties2> families(n, {VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2});
+    for (uint32_t i = 0; i < n; ++i) families[i].pNext = &video[i];
+    vkGetPhysicalDeviceQueueFamilyProperties2(physicalDevice_, &n, families.data());
+    for (uint32_t i = 0; i < n; ++i) {
+        const VkQueueFlags flags = families[i].queueFamilyProperties.queueFlags;
+        if (!(flags & VK_QUEUE_VIDEO_DECODE_BIT_KHR) || taken.count(int(i))) continue;
+        std::vector<const char*> needed;
+        VkVideoCodecOperationFlagsKHR codecs = 0;
+        auto codec = [&](VkVideoCodecOperationFlagBitsKHR bit, const char* extension) {
+            if (!(video[i].videoCodecOperations & bit) || !hasExtension(exts, extension)) return;
+            codecs |= bit;
+            needed.push_back(extension);
+        };
+        codec(VK_VIDEO_CODEC_OPERATION_DECODE_H264_BIT_KHR, VK_KHR_VIDEO_DECODE_H264_EXTENSION_NAME);
+        codec(VK_VIDEO_CODEC_OPERATION_DECODE_H265_BIT_KHR, VK_KHR_VIDEO_DECODE_H265_EXTENSION_NAME);
+#ifdef VK_KHR_video_decode_av1
+        codec(VK_VIDEO_CODEC_OPERATION_DECODE_AV1_BIT_KHR, VK_KHR_VIDEO_DECODE_AV1_EXTENSION_NAME);
+#endif
+        if (!codecs) continue;
+        videoDecode_ = {int(i), codecs, (flags & (VK_QUEUE_TRANSFER_BIT | VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) != 0};
+        extensions.push_back(VK_KHR_VIDEO_QUEUE_EXTENSION_NAME);
+        extensions.push_back(VK_KHR_VIDEO_DECODE_QUEUE_EXTENSION_NAME);
+        extensions.insert(extensions.end(), needed.begin(), needed.end());
+        return;
+    }
+}
+
 } // namespace bro::render

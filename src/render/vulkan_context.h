@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -52,6 +53,13 @@ struct VulkanComputeFeatures {
     bool subgroupShuffle = false;
     uint32_t subgroupSize = 0;
     bool shaderSubgroupClock = false;     // VK_KHR_shader_clock: a profiled stage (scene.profileShaders) reads it
+};
+
+/// The queue family that decodes video (VK_KHR_video_decode_queue), and what it decodes.
+struct VulkanVideoDecode {
+    int family = -1;
+    VkVideoCodecOperationFlagsKHR codecs = 0;   // those whose extensions are enabled
+    bool copies = false;                        // the family copies images too
 };
 
 /// Configuration parameters for VulkanContext initialization.
@@ -191,6 +199,9 @@ public:
     /// (createBuffer's `shared`), so they need no ownership transfers; an
     /// image moves by release on one family and acquire on the other.
     VulkanQueue* asyncComputeQueue() { return hasAsyncCompute_ ? &asyncCompute_ : nullptr; }
+    /// The queue owner of the video decoding family, when the device has one, else null.
+    VulkanQueue* videoQueue() { return hasVideoQueue_ ? &videoQueue_ : nullptr; }
+    const VulkanVideoDecode& videoDecode() const { return videoDecode_; }
     VulkanFrames& frames() { return frames_; }
     /// Compute work in the graphics stream over buffers reached by address
     /// (VulkanCompute): what runs kernels compiled outside bro.
@@ -295,6 +306,8 @@ private:
     bool selectPhysicalDevice(VkSurfaceKHR compatibleSurface, const uint8_t* displayLuid);
     bool deviceMeetsRequirements(VkPhysicalDevice dev, const VkPhysicalDeviceProperties& props) const;
     bool createLogicalDevice();
+    // Looks for a family that decodes video, apart from `taken`, and adds what it needs enabled.
+    void findVideoDecode(const std::set<int>& taken, std::vector<const char*>& extensions);
     bool createCommandPool();
     void cleanup();
 
@@ -347,6 +360,9 @@ private:
     bool hasUploadQueue_ = false;
     mutable VulkanQueue asyncCompute_;   // a compute family's without graphics
     bool hasAsyncCompute_ = false;
+    mutable VulkanQueue videoQueue_;     // the video decoding family's
+    bool hasVideoQueue_ = false;
+    VulkanVideoDecode videoDecode_;
     bool cleaningUp_ = false;
     bool bufferMarkers_ = false;   // VK_AMD_buffer_marker (gpu_breadcrumbs.h)
     uint32_t computeQueueIndex_ = 0;     // in its family (1 when it shares the transfer family)

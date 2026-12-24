@@ -440,6 +440,7 @@ void VulkanContext::waitIdle() const {
     if (device_ == VK_NULL_HANDLE) return;
     if (hasUploadQueue_) uploadQueue_.waitIdle();
     if (hasAsyncCompute_) asyncCompute_.waitIdle();
+    if (hasVideoQueue_) videoQueue_.waitIdle();
     queue_.waitIdle();
 }
 

@@ -15,6 +15,7 @@
 #endif
 #include "compositor/wayland_compositor.h"  // DrmPlatformContext owns one
 #include "util/log.h"
+#include "video/vulkan_decoder.h"
 
 #include <stdexcept>
 
@@ -60,6 +61,7 @@ void Engine::Impl::initDrm(const EngineConfig& config) {
         throw std::runtime_error("DRM VulkanContext initialization failed");
     }
     scene::SceneRenderer::setDefaultVulkanContext(vulkanContext_.get());
+    video::setVideoDevice(vulkanContext_.get());
 
     vulkanPresenter_ = std::make_unique<render::VulkanPresenter>(*vulkanContext_);
     if (!vulkanPresenter_->init()) {
