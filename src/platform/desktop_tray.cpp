@@ -1,108 +1,74 @@
 #include "platform/desktop_tray.h"
 #include "platform/desktop_platform.h"
+#include "util/main_loop_wake.h"
 
-#include <atomic>
 #include <mutex>
-
-#ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#include <shellapi.h>
-#endif
+#include <utility>
 
 namespace bro::platform::desktop {
 
 namespace {
 
-std::mutex s_trayMutex;
-TrayConfig s_recordedTray;
-std::atomic<bool> s_hasTray{false};
+// Main thread.
+bool s_hasTray = false;
+TrayClickHandler s_onClick;
 
-#ifdef _WIN32
-constexpr UINT kAppTrayId = 0xB8;
-HWND g_trayHwnd = nullptr;
-#endif
+std::mutex s_clickMutex;
+std::vector<std::string> s_clicks;
 
-} // namespace
+}  // namespace
 
-bool isTrayAvailable() {
-    if (isHeadless()) return true;
-#ifdef _WIN32
+bool isTrayAvailable() { return isHeadless() || tray_native::available(); }
+
+bool setTray(const TrayConfig& config, TrayClickHandler onClick) {
+    if (!isHeadless() && !tray_native::show(config)) return false;
+    s_onClick = std::move(onClick);
+    s_hasTray = true;
     return true;
-#elif defined(__APPLE__)
-    return true;
-#else
-    // On Linux, tray is available in a desktop session with a StatusNotifierItem
-    return getenv("WAYLAND_DISPLAY") != nullptr;
-#endif
-}
-
-bool setTray(const Window* window, const TrayConfig& config) {
-    {
-        std::lock_guard<std::mutex> lock(s_trayMutex);
-        s_recordedTray = config;
-        s_hasTray.store(true, std::memory_order_relaxed);
-    }
-
-    if (isHeadless()) {
-        return true;
-    }
-
-#ifdef _WIN32
-    HWND hwnd = hwndOf(window);
-    if (!hwnd) return false;
-
-    NOTIFYICONDATAW nid{};
-    nid.cbSize = sizeof(nid);
-    nid.hWnd = hwnd;
-    nid.uID = kAppTrayId;
-    nid.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
-    nid.uCallbackMessage = WM_APP + 101;
-    nid.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1));
-    if (!nid.hIcon) nid.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
-    copyWide(nid.szTip, ARRAYSIZE(nid.szTip), utf8ToWide(config.tooltip.empty() ? "bro" : config.tooltip));
-
-    if (!g_trayHwnd) {
-        if (Shell_NotifyIconW(NIM_ADD, &nid)) {
-            g_trayHwnd = hwnd;
-        }
-    } else {
-        Shell_NotifyIconW(NIM_MODIFY, &nid);
-    }
-    return true;
-#else
-    (void)window;
-    return true;
-#endif
 }
 
 bool removeTray() {
-    {
-        std::lock_guard<std::mutex> lock(s_trayMutex);
-        s_hasTray.store(false, std::memory_order_relaxed);
-        s_recordedTray = {};
-    }
-
-#ifdef _WIN32
-    if (g_trayHwnd) {
-        NOTIFYICONDATAW nid{};
-        nid.cbSize = sizeof(nid);
-        nid.hWnd = g_trayHwnd;
-        nid.uID = kAppTrayId;
-        Shell_NotifyIconW(NIM_DELETE, &nid);
-        g_trayHwnd = nullptr;
-    }
-#endif
+    if (!s_hasTray) return false;
+    if (!isHeadless()) tray_native::hide();
+    s_hasTray = false;
+    s_onClick = nullptr;
+    std::lock_guard<std::mutex> lock(s_clickMutex);
+    s_clicks.clear();
     return true;
 }
 
-bool hasTray() {
-    return s_hasTray.load(std::memory_order_relaxed);
+bool hasTray() { return s_hasTray; }
+
+void queueTrayClick(std::string id) {
+    {
+        std::lock_guard<std::mutex> lock(s_clickMutex);
+        s_clicks.push_back(std::move(id));
+    }
+    // A windowed loop asleep for want of work takes it now.
+    util::wakeMainLoop();
 }
 
-TrayConfig getRecordedTray() {
-    std::lock_guard<std::mutex> lock(s_trayMutex);
-    return s_recordedTray;
+void simulateTrayClick(const std::string& id) { queueTrayClick(id); }
+
+void pumpTrayEvents() {
+    std::vector<std::string> clicks;
+    {
+        std::lock_guard<std::mutex> lock(s_clickMutex);
+        clicks.swap(s_clicks);
+    }
+    for (const std::string& id : clicks) {
+        // Copied: the handler may set another tray, or remove this one.
+        const TrayClickHandler handler = s_onClick;
+        if (handler) handler(id);
+    }
 }
 
-} // namespace bro::platform::desktop
+#if !defined(_WIN32)
+namespace tray_native {
+bool available() { return false; }
+bool show(const TrayConfig&) { return false; }
+void hide() {}
+}  // namespace tray_native
+#endif
+
+}  // namespace bro::platform::desktop

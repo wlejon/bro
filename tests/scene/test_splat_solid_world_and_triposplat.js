@@ -156,7 +156,7 @@ if (!scene) {
         agentRadius: 0.25,
         agentHeight: 1.2,
         agentMaxClimb: 0.4,
-        agentMaxSlope: 45,
+        agentMaxSlopeDeg: 45,
     });
     const path = nav.findPath([-2.2, 1.0, 0], [2.2, 1.0, 0]);
     assert(path && path.length >= 6 && !path.partial,

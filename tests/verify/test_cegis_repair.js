@@ -18,7 +18,7 @@
             return 1.0 / (x + denomShift);
         }
     `;
-    const mod = bro.kernel.compile(src, { compileAllFunctions: true, runtimeKnobs: true });
+    const mod = bro.kernel.compile(src, { runtimeKnobs: true });
     const before = mod.fn('invShifted').prove({ bounds: { x: [-1.0, 1.0] } });
     assert(before.counterexamples > 0, 'expected div-by-zero counterexample before repair');
 
@@ -48,7 +48,7 @@
             return sqrt(x + shift);
         }
     `;
-    const mod = bro.kernel.compile(src, { compileAllFunctions: true, runtimeKnobs: true });
+    const mod = bro.kernel.compile(src, { runtimeKnobs: true });
     const before = mod.fn('safeSqrt').prove({ bounds: { x: [-0.5, 1.0] } });
     assert(before.counterexamples > 0, 'expected sqrt domain counterexample before repair');
 
@@ -74,7 +74,7 @@
             return scale * x + bias;
         }
     `;
-    const mod = bro.kernel.compile(src, { compileAllFunctions: true, runtimeKnobs: true });
+    const mod = bro.kernel.compile(src, { runtimeKnobs: true });
     const before = mod.fn('affine').prove({ bounds: { x: [0.0, 2.0] } });
     assert(before.outputs[0].hi > 1.0, 'expected output > 1.0 before repair');
 
@@ -103,7 +103,7 @@
             return gain / (x + shift);
         }
     `;
-    const mod = bro.kernel.compile(src, { compileAllFunctions: true, runtimeKnobs: true });
+    const mod = bro.kernel.compile(src, { runtimeKnobs: true });
     const res = mod.repairKnobs('boundedInv', {
         bounds: { x: [-1.0, 1.0] },
         knobBounds: { gain: [0.1, 2.0], shift: [0.0, 4.0] },
@@ -131,7 +131,7 @@
             return 1.0 / (x + denomShift);
         }
     `;
-    const mod = bro.kernel.compile(src, { compileAllFunctions: true, runtimeKnobs: true });
+    const mod = bro.kernel.compile(src, { runtimeKnobs: true });
     const dry = mod.repairKnobs('invDry', {
         bounds: { x: [-1.0, 1.0] },
         knobBounds: { denomShift: [0.0, 4.0] },

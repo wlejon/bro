@@ -16,10 +16,10 @@ const fs = require('fs');
 const tmpDir = os.tmpdir();
 const stamp = Date.now();
 
-function encode(file, opts) {
-  const enc = new VideoEncoder(Object.assign({ path: file, quality: 'realtime' }, opts));
+function encode(file, { frames, ...opts }) {
+  const enc = new VideoEncoder({ path: file, quality: 'realtime', ...opts });
   const px = new Uint8Array(opts.width * opts.height * 4);
-  for (let f = 0; f < opts.frames; f++) {
+  for (let f = 0; f < frames; f++) {
     for (let i = 0; i < opts.width * opts.height; i++) {
       px[i * 4] = (f * 37) & 255; px[i * 4 + 1] = 128; px[i * 4 + 2] = 200; px[i * 4 + 3] = 255;
     }

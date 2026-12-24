@@ -72,7 +72,7 @@ function tipPosition(skel, pose, boneIndex) {
 {
     const skel = Skeleton.fromBones([{ name: 'turret', parent: -1 }]);
     const pose = skel.bindPose();
-    const ok = IK.lookAt(skel, pose, 0, [0, 0, 5], { localForward: [0, 0, 1], localUp: [0, 1, 0] });
+    const ok = IK.lookAt(skel, pose, 0, [0, 0, 5], { forward: [0, 0, 1], up: [0, 1, 0] });
     assert(ok === true, 'lookAt with custom axes returned true');
 }
 

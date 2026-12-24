@@ -54,6 +54,7 @@ extern "C" void bro_events_main();
 extern "C" void bro_clipboard_main();
 extern "C" void bro_notification_main();
 extern "C" void bro_image_gpu_main();
+extern "C" void bro_eye_why_main();
 extern "C" void bro_scene_impostor_main();
 
 namespace bro::bronze_host {
@@ -591,6 +592,14 @@ void installDeferredModules() {
         deferGlobal(g, "__bro_image_gpu");
         const ev::Persistent image(broMember("image"));
         deferMember(g, image.get(), "gpu");
+    }
+    // bro.eye.why for an element (js/eye_why.js; host_eye_why.cpp calls it).
+    {
+        ModuleGroup& g = newGroup("eye.why", [] {
+            bronze::embed::runEntry(bro_eye_why_main);
+            adoptGlobalProperty("__bro_eye_why");
+        });
+        deferGlobal(g, "__bro_eye_why");
     }
     // Every module of the family, in the boot order: each lists the classes an
     // earlier one lifted in js/module.globals.

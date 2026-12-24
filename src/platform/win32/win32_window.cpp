@@ -56,8 +56,10 @@ RECT frameRect(DWORD style, UINT dpi) {
     return r;
 }
 
-// `rgba` (straight alpha) averaged down, or stepped up, to size x size: an
-// icon scaled by the shell from 256 px to 16 is a smear.
+}  // namespace
+
+namespace win32 {
+
 HICON makeIcon(int w, int h, const uint8_t* rgba, int size) {
     BITMAPV5HEADER bi{};
     bi.bV5Size = sizeof bi;
@@ -105,10 +107,6 @@ HICON makeIcon(int w, int h, const uint8_t* rgba, int size) {
     if (mask) DeleteObject(mask);
     return icon;
 }
-
-}  // namespace
-
-namespace win32 {
 
 const std::vector<Win32Window*>& allWindows() { return g_windows; }
 
@@ -572,8 +570,8 @@ bool Win32Window::setIconPixels(int width, int height, const uint8_t* rgba) {
     if (width <= 0 || height <= 0 || !rgba) return false;
     const UINT dpi = GetDpiForWindow(m_hwnd);
     // The taskbar draws the big one larger than SM_CXICON on a scaled display.
-    HICON big = makeIcon(width, height, rgba, GetSystemMetricsForDpi(SM_CXICON, dpi) * 3 / 2);
-    HICON little = makeIcon(width, height, rgba, GetSystemMetricsForDpi(SM_CXSMICON, dpi));
+    HICON big = win32::makeIcon(width, height, rgba, GetSystemMetricsForDpi(SM_CXICON, dpi) * 3 / 2);
+    HICON little = win32::makeIcon(width, height, rgba, GetSystemMetricsForDpi(SM_CXSMICON, dpi));
     if (!big || !little) {
         if (big) DestroyIcon(big);
         if (little) DestroyIcon(little);

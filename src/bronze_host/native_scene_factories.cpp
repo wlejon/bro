@@ -391,7 +391,11 @@ Value createMesh(Value self, std::span<const Value> args) {
         if (ev::toBool(ev::getProperty(opts, "volume"))) node->setVolume(true);
         if (const Rooted geoVal(ev::getProperty(opts, "geometry")); ev::isObject(geoVal)) {
             Value idVal = ev::getProperty(geoVal, "id");
-            auto geometry = ev::isNumber(idVal) ? g->geometry(static_cast<uint32_t>(ev::toDouble(idVal))) : nullptr;
+            if (!ev::isNumber(idVal)) {
+                g->destroyNode(node);
+                return ev::throwTypeError("createMesh: 'geometry' is what scene.createGeometry returned; a Mesh is given as 'mesh'");
+            }
+            auto geometry = g->geometry(static_cast<uint32_t>(ev::toDouble(idVal)));
             if (geometry) {
                 node->setGeometry(std::move(geometry));
                 applyMeshMaterialOpts(node, opts);

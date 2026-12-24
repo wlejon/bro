@@ -53,6 +53,8 @@
  *   bro.eye.lookdev(scene, opts?)             beauty, albedo, roughness and squint of a
  *                                             subject on one sheet, & its material warnings
  *   bro.eye.sweep(scene, opts)                one view in several states or moods, side by side
+ *   bro.eye.why(scene, node), why(element)    why a thing is not seen: hidden, off-screen,
+ *                                             covered (by what), too small, blending in ...
  *   bro.eye.diagnose(scene, opts?)            what looks wrong anywhere in a scene, ranked,
  *                                             by the object it is on
  *   bro.eye.structure(scene, opts?)           how an assembly holds together: parts inside
@@ -447,6 +449,42 @@ bro.eye.trace = function(scene, opts) {};
  * @returns {{ok: boolean, width: number, height: number, visibleMeshes: number, anomalyCount: number, bloomHotspotCount: number, anomalies: Object[], meshes: {name: string, nodeId: number, instanced: boolean, instanceCount: number, screenPx: number, screenFrac: number, translucent: boolean, striationScore: number}[], path?: string}}
  */
 bro.eye.diagnose = function(scene, opts) {};
+
+/**
+ * @typedef {Object} EyeWhy
+ * @property {boolean} seen  It changes the picture by enough to notice.
+ * @property {number} pixels  How many pixels of the picture it changes.
+ * @property {number} contrast  How far it changes them: the mean Oklab deltaE * 100 (2 is just noticeable).
+ * @property {number[]} box  [x, y, width, height] of those pixels: the scene's own pixels, or CSS px for an element.
+ * @property {number} width  The picture's (an element's: the window's, in CSS px).
+ * @property {number} height
+ * @property {{kind: string, message: string, node: string}[]} reasons  Most to blame first; empty when it is seen.
+ *   `message` says what is so with its numbers; `node` names the other thing it is about (a hidden parent, what
+ *   covers it), or is "". Kinds of both: `detached`, `hidden`, `transparent`, `off-screen`, `covered`,
+ *   `blends-in`, `draws-nothing`. A node's: `flat` (a scale of 0), `not-a-number`, `out-of-range` (its
+ *   visibility range), `nothing-to-draw`, `no-geometry`, `no-instances`, `behind-camera`, `too-near`, `too-far`
+ *   (the camera's planes), `too-small`, `faces-away` (its triangles are wound the other way, or the camera is inside
+ *   it), `no-picture`. An element's: `no-size`, `clipped`.
+ */
+
+/**
+ * Why a node of a scene, or an element of the page, is not seen, or how plainly
+ * it is. Looks at its state and its parents', at where it falls in the
+ * picture, and then draws the picture with it, without it and (a node) with it
+ * alone and from both sides, and puts everything back. A node counts with all
+ * that is under it; a string names one.
+ *
+ * @example
+ *   const w = bro.eye.why(scene, 'lantern');
+ *   if (!w.seen) console.log(w.reasons[0].message);
+ *   // alone it covers 5120 pixels; in the scene, 0. In front of it: wall
+ *   bro.eye.why(document.querySelector('#save')).reasons;
+ *   // [{ kind: 'clipped', message: 'it is outside div.panel, which scrolls: ...', node: 'div.panel' }]
+ * @param {SceneGraph|Element} sceneOrElement
+ * @param {SceneNode|string} [node]
+ * @returns {EyeWhy}
+ */
+bro.eye.why = function(sceneOrElement, node) {};
 
 /**
  * Pure-geometry surface-hugging audit: measures signed closest distance from `subject` mesh vertices

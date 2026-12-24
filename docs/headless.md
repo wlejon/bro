@@ -59,6 +59,33 @@ A run of ten seconds or more says on stderr which lines of the page and script i
 
 A line is the call in progress, so work that is put off shows where it is waited for (here a canvas's drawing, at the read). The page's thread is sampled fifty times a second from the third second on; `BRO_SLOW_RUN=0` turns it off, and a `bro.profiler` profile takes the sampler over while it runs ([profiler-api.js](profiler-api.js): by function, with the engine's own).
 
+### Why a thing is not seen
+
+`bro.eye.why(scene, node)` and `bro.eye.why(element)` answer it: hidden, by
+which parent; behind the camera or off-screen, by how far; covered, by what;
+too small, facing away, or there and the color of what is behind it. They look
+at the state and then at pixels, drawn with it and without it
+([eye-api.js](eye-api.js)).
+
+### An option nothing reads
+
+When a script passes a function an option it never looks at, bro says so, with
+the line and the name it may have meant:
+
+```
+[WARN] createBody() was passed 'gravty' and did not read it; is it 'gravity'? (it read: ...)
+    at app.js:12:8
+```
+
+This covers every native function, for the objects it is passed and the
+objects and arrays in those (`parts[].colour`), in `bro` and `bro-server`
+as much as headless. Only what the script itself wrote is reported: an object
+with a name in it that appears nowhere in the script (one function's result,
+handed to another) is left alone. A function's first 64 calls with options are
+looked at. A function that reads a name only in some cases does not read it in
+the others, so a warning can be of an option that has no effect in this call.
+`BRO_UNREAD_OPTIONS=0` turns it off.
+
 ### What a change changed
 
 `--against <build>` runs a script in another build of bro and in this one, and says what differs. Keep the build before the change, change the engine, build, compare:

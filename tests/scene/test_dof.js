@@ -72,7 +72,7 @@ if (!scene) {
 
     const off = scene.captureFrame();
     scene.setDepthOfField({
-        enabled: true, focusDistance: 10, focusRange: 5, maxBlur: 6,
+        enabled: true, focusDistance: 10, focalLength: 5, maxBlur: 6,
     });
     const on = scene.captureFrame();
 
@@ -117,7 +117,7 @@ if (!scene) {
     scene.createMesh({ mesh: Mesh.box(80, 60, 0.05), color: [0, 0.2, 0, 1], emissive: 1, x: 300, z: -41 });
     scene.createMesh({ mesh: Mesh.box(1.5, 1.5, 0.05), color: [1, 0, 0, 1], emissive: 40, x: 297 });
     scene.createMesh({ mesh: Mesh.box(0.3, 30, 0.05), color: [0, 0, 1, 1], emissive: 12, x: 312, z: -40 });
-    scene.setDepthOfField({ enabled: true, focusDistance: 10, focusRange: 5, maxBlur: 7 });
+    scene.setDepthOfField({ enabled: true, focusDistance: 10, focalLength: 5, maxBlur: 7 });
     const img = scene.captureFrame();
     const row = (c) => Array.from({ length: 200 }, (_, x) => img.data[(100 * 200 + x) * 4 + c]);
     const red = row(0), edge = red.lastIndexOf(Math.max(...red));

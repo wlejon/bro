@@ -314,6 +314,56 @@ ev::Value notifyFn(ev::Value /*self*/, std::span<const ev::Value> args) {
 
 // ---- tray ------------------------------------------------------------------
 
+// One level of the menu, and the items' handlers into `callbacks` by id. An
+// item with no id of its own goes by its place ("2", "2.0").
+std::vector<platform::desktop::TrayMenuItem> readTrayMenu(
+    ev::Value menu, const std::string& place, std::map<std::string, std::unique_ptr<ev::Persistent>>& callbacks) {
+    std::vector<platform::desktop::TrayMenuItem> out;
+    ev::Persistent menuP(menu);
+    ev::Value lenV = ev::getProperty(menuP.get(), "length");
+    const uint32_t len = ev::isNumber(lenV) ? static_cast<uint32_t>(std::max(0.0, ev::toDouble(lenV))) : 0;
+    for (uint32_t i = 0; i < len; ++i) {
+        ev::Persistent itemP(ev::getElement(menuP.get(), i));
+        platform::desktop::TrayMenuItem item;
+        if (!ev::isObject(itemP.get())) {
+            if (!ev::isString(itemP.get()) || ev::toUtf8(itemP.get()) != "separator")
+                ev::throwTypeError("bro.window.setTray: a menu item is an object, or 'separator'");
+            item.separator = true;
+            out.push_back(std::move(item));
+            continue;
+        }
+        const std::string at = place + std::to_string(i);
+        ev::Value idV = ev::getProperty(itemP.get(), "id");
+        item.id = ev::isUndefined(idV) ? at : ev::toUtf8(idV);
+        ev::Value labelV = ev::getProperty(itemP.get(), "label");
+        if (ev::isUndefined(labelV)) ev::throwTypeError("bro.window.setTray: menu item " + item.id + " needs a label");
+        item.label = ev::toUtf8(labelV);
+        item.checked = ev::toBool(ev::getProperty(itemP.get(), "checked"));
+        ev::Value enabledV = ev::getProperty(itemP.get(), "enabled");
+        item.enabled = ev::isUndefined(enabledV) || ev::toBool(enabledV);
+        ev::Value clickV = ev::getProperty(itemP.get(), "click");
+        if (ev::isFunction(clickV)) callbacks[item.id] = std::make_unique<ev::Persistent>(clickV);
+        ev::Value itemsV = ev::getProperty(itemP.get(), "items");
+        if (ev::isObject(itemsV)) item.items = readTrayMenu(itemsV, at + ".", callbacks);
+        out.push_back(std::move(item));
+    }
+    return out;
+}
+
+void trayClicked(const std::string& id) {
+    auto* st = desktopStateIfPresent();
+    if (!st) return;
+    auto it = st->trayItemCallbacks.find(id);
+    if (it == st->trayItemCallbacks.end()) return;
+    ev::Persistent cbP(it->second->get());
+    ev::ObjectBuilder evObj;
+    evObj.set("id", id);
+    ev::Persistent arg(evObj.build());
+    ev::Value a = arg.get();
+    ev::CallResult r = ev::call(cbP.get(), ev::undefined(), std::span<const ev::Value>(&a, 1));
+    if (r.thrown) reportBronzeError("bro.window.setTray", r.value);
+}
+
 ev::Value setTrayFn(ev::Value /*self*/, std::span<const ev::Value> args) {
     if (args.empty() || ev::isNull(args[0]) || !ev::isObject(args[0])) {
         ev::throwTypeError("bro.window.setTray: options object required");
@@ -321,34 +371,28 @@ ev::Value setTrayFn(ev::Value /*self*/, std::span<const ev::Value> args) {
     ev::Persistent optsP(args[0]);
     platform::desktop::TrayConfig config;
     ev::Value iconV = ev::getProperty(optsP.get(), "icon");
-    if (ev::toBool(iconV)) config.icon = ev::toUtf8(iconV);
+    if (ev::toBool(iconV)) config.icon = readableAssetPath(ev::toUtf8(iconV));
     ev::Value tipV = ev::getProperty(optsP.get(), "tooltip");
     if (ev::toBool(tipV)) config.tooltip = ev::toUtf8(tipV);
 
-    auto& trayCallbacks = desktopState().trayItemCallbacks;
-    trayCallbacks.clear();
+    std::map<std::string, std::unique_ptr<ev::Persistent>> callbacks;
     ev::Value menuV = ev::getProperty(optsP.get(), "menu");
-    if (!ev::isNull(menuV) && ev::isObject(menuV)) {
-        ev::Persistent menuP(menuV);
-        ev::Value lenV = ev::getProperty(menuP.get(), "length");
-        if (ev::isNumber(lenV)) {
-            const uint32_t len = static_cast<uint32_t>(std::max(0.0, ev::toDouble(lenV)));
-            for (uint32_t i = 0; i < len; ++i) {
-                ev::Value itemV = ev::getElement(menuP.get(), i);
-                if (ev::isNull(itemV) || !ev::isObject(itemV)) continue;
-                ev::Persistent itemP(itemV);
-                ev::Value idV = ev::getProperty(itemP.get(), "id");
-                const std::string id = ev::toBool(idV) ? ev::toUtf8(idV) : ("item_" + std::to_string(i));
-                ev::Value clickV = ev::getProperty(itemP.get(), "click");
-                if (ev::isFunction(clickV)) {
-                    trayCallbacks[id] = std::make_unique<ev::Persistent>(clickV);
-                }
-            }
-        }
-    }
+    if (ev::isObject(menuV)) config.menu = readTrayMenu(menuV, "", callbacks);
+    ev::Value clickV = ev::getProperty(optsP.get(), "click");
+    if (ev::isFunction(clickV)) callbacks[""] = std::make_unique<ev::Persistent>(clickV);
 
-    requireIconAccess(config.icon.c_str());
-    return ev::fromBool(platform::desktop::setTray(windowCurrentPlatform(), config));
+    if (!platform::desktop::setTray(config, trayClicked)) return ev::fromBool(false);
+    desktopState().trayItemCallbacks = std::move(callbacks);
+    static bool hooked = false;
+    if (auto* eng = hostEngine(); eng && !hooked) {
+        hooked = true;
+        // An icon left behind stays in the tray after the app has gone.
+        eng->addShutdownHook([] {
+            platform::desktop::removeTray();
+            hooked = false;
+        });
+    }
+    return ev::fromBool(true);
 }
 
 bool removeTrayFn() {
@@ -522,18 +566,8 @@ std::string getLastNotificationBodyFn() {
 }
 
 void simulateTrayClickFn(std::string_view itemId) {
-    auto* st = desktopStateIfPresent();
-    if (!st) return;
-    const std::string key(itemId);
-    auto it = st->trayItemCallbacks.find(key);
-    if (it == st->trayItemCallbacks.end() || !it->second || !ev::isFunction(it->second->get())) return;
-    ev::Persistent cbP(it->second->get());
-    ev::ObjectBuilder evObj;
-    evObj.set("id", key);
-    ev::Persistent arg(evObj.build());
-    ev::Value a = arg.get();
-    ev::CallResult r = ev::call(cbP.get(), ev::undefined(), std::span<const ev::Value>(&a, 1));
-    if (r.thrown) reportBronzeError("bro.window.tray", r.value);
+    platform::desktop::simulateTrayClick(std::string(itemId));
+    platform::desktop::pumpTrayEvents();
 }
 
 bool simulateGlobalHotkeyFn(std::string_view accelerator) {

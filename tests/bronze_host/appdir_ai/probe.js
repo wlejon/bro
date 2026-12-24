@@ -86,7 +86,7 @@ const navMesh = AI.bakeNavMesh({
     agentRadius: 0.5,
     agentHeight: 2.0,
     agentMaxClimb: 0.4,
-    agentMaxSlope: 45
+    agentMaxSlopeDeg: 45
 });
 
 say('navmesh.valid', navMesh.valid);

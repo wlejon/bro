@@ -242,6 +242,12 @@ void estimateGpuNormal(const scene::vk::InspectCamera& cam, const std::vector<fl
 
 }  // namespace
 
+EyeProbeSample probeRay(scene::SceneGraph& graph, const bromath::Vec3& origin, const bromath::Vec3& dir) {
+    EyeProbeSample sample;
+    raycastScene(graph, origin, dir, sample);
+    return sample;
+}
+
 EyeProbeResult probeScene(scene::SceneGraph& graph, const EyeProbeOptions& opts) {
     EyeProbeResult res;
     if (opts.render) graph.renderForRead();

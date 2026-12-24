@@ -102,10 +102,17 @@ Value sgSetAmbient(Value self, std::span<const Value> a) {
             b = static_cast<float>(col[2]);
         } else {
             Value colV = ev::getProperty(opts.get(), "color");
-            if (readSceneDoubles(colV, col) && col.size() >= 3) {
+            const bool colored = readSceneDoubles(colV, col) && col.size() >= 3;
+            if (colored) {
                 r = static_cast<float>(col[0]);
                 gr = static_cast<float>(col[1]);
                 b = static_cast<float>(col[2]);
+            }
+            const Value intensityV = ev::getProperty(opts.get(), "intensity");
+            if (ev::isNumber(intensityV)) {
+                const float by = static_cast<float>(ev::toDouble(intensityV));
+                if (!colored) r = gr = b = 1.0f;
+                r *= by, gr *= by, b *= by;
             }
         }
     }

@@ -48,7 +48,7 @@ if (!probeScene) {
         const { holder, cv } = makeCanvas('tw');
         const s = cv.getContext('scene');
         s.setCamera({ fov: 50, near: 0.1, far: 500, position: [30, 30, 30], target: [0, 0, 0] });
-        const tw = s.createTileWorld({ width: 32, height: 32, tileSize: 1, shape: 'hex' });
+        const tw = s.createTileWorld({ width: 32, height: 32, cellSize: 1, topology: 'hex' });
         tw.fillTile(0, 0, 31, 31, 1);
         flush();
 

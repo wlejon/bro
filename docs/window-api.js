@@ -326,12 +326,38 @@ bro.window.setProgress = function(state, value) {};
 bro.window.notify = function(title, body, options) {};
 
 /**
- * Configures or updates the system tray icon with context menu.
+ * One line of the tray icon's menu, or the string `'separator'` for a rule
+ * between lines.
+ * @typedef {Object} TrayMenuItem
+ * @property {string} label
+ * @property {string} [id]  What `click`'s event says was chosen; by default the item's place, "2" or "2.0".
+ * @property {function({id: string}): void} [click]
+ * @property {boolean} [checked]  Shown with a check mark (default false).
+ * @property {boolean} [enabled]  False: grey, and cannot be chosen (default true).
+ * @property {Array<TrayMenuItem|string>} [items]  Opens a menu of these instead of being chosen.
+ */
+
+/**
+ * Puts the app's icon in the system tray, or replaces what is there. The menu
+ * opens on a right click, and the app goes on running while it is open. To
+ * change a check mark, call setTray again with the whole menu.
+ *
+ * @example
+ *   bro.window.setTray({
+ *     icon: 'icon.png', tooltip: 'Recorder',
+ *     click: () => bro.window.restore(),
+ *     menu: [
+ *       { label: 'Record', checked: recording, click: toggle },
+ *       'separator',
+ *       { label: 'Quit', click: () => window.close() },
+ *     ],
+ *   });
  * @param {Object} options
- * @param {string} [options.icon]
+ * @param {string} [options.icon]  An image file; by default the app's own icon.
  * @param {string} [options.tooltip]
- * @param {Array<Object>} [options.menu]
- * @returns {boolean}
+ * @param {function({id: string}): void} [options.click]  A click on the icon itself (its event's id is "").
+ * @param {Array<TrayMenuItem|string>} [options.menu]
+ * @returns {boolean} False where there is no tray (see isTrayAvailable).
  */
 bro.window.setTray = function(options) {};
 

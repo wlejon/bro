@@ -28,6 +28,7 @@ add_library(bro_eye STATIC
     eye_marks.cpp
     eye_world.cpp
     eye_gait.cpp
+    eye_why.cpp
 )
 
 target_include_directories(bro_eye BEFORE PRIVATE "${BRO_FENCE_NO_ENGINE_IMPL}")

@@ -22,7 +22,7 @@ if(WIN32)
         win32/win32_gamepads.cpp)
     target_link_libraries(bro_platform PRIVATE imm32 winmm)
     # Toasts under the app's AppUserModelID (WinRT, runtimeobject).
-    target_sources(bro_platform PRIVATE desktop_notifications_win.cpp)
+    target_sources(bro_platform PRIVATE desktop_notifications_win.cpp desktop_tray_win.cpp)
     # The session's screen and input for a bro that is the OS shell (desktop_session.h).
     target_sources(bro_platform PRIVATE desktop_session_win.cpp)
     # The desktop's pixels (screen_grab.h): DXGI duplication, GDI fallback; one

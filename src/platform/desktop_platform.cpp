@@ -1,4 +1,5 @@
 #include "platform/desktop_platform.h"
+#include "platform/desktop_tray.h"
 #include "platform/window.h"
 #include <atomic>
 
@@ -60,6 +61,7 @@ void copyWide(wchar_t* dst, size_t cap, const std::wstring& src) {
 void pumpEvents() {
     pumpHotkeyEvents();
     pumpSingleInstanceEvents();
+    pumpTrayEvents();
 }
 
 } // namespace bro::platform::desktop

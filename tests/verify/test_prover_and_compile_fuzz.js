@@ -106,7 +106,7 @@ for (let seed = 0; seed < N_KERNEL_SEEDS; ++seed) {
             ${body}
         }
     `;
-    const mod = bro.kernel.compile(src, { compileAllFunctions: true, runtimeKnobs: true });
+    const mod = bro.kernel.compile(src, { runtimeKnobs: true });
     const fn = mod.fn('f');
     const rep = fn.prove({ bounds: { x: [loX, hiX], y: [loY, hiY] } });
 
@@ -162,7 +162,7 @@ for (let seed = 0; seed < N_KERNEL_SEEDS; ++seed) {
             return 0.5 * (a + b);
         }
     `;
-    const mod = bro.kernel.compile(src, { compileAllFunctions: true, runtimeKnobs: true });
+    const mod = bro.kernel.compile(src, { runtimeKnobs: true });
     const rep = mod.fn('alwaysNanLog').prove({ bounds: { x: [-1.5, -0.2], y: [-1.0, 1.0] } });
     assert(rep.supported && rep.counterexamples >= 1,
         `always-NaN log(negative) + finite must report counterexample, got ${JSON.stringify(rep)}`);
@@ -177,7 +177,7 @@ for (let seed = 0; seed < N_KERNEL_SEEDS; ++seed) {
             if (x > y) { return a; } else { return b; }
         }
     `;
-    const modF = bro.kernel.compile(srcFold, { compileAllFunctions: true, runtimeKnobs: true });
+    const modF = bro.kernel.compile(srcFold, { runtimeKnobs: true });
     const repF = modF.fn('foldedNanLog').prove({ bounds: { x: [0.2, 2.5], y: [-0.5, 1.5] } });
     assert(repF.supported && repF.counterexamples >= 1,
         `constant-folded log(sqrt(-0.5)) on reachable branch must report counterexample, got ${JSON.stringify(repF)}`);
@@ -277,7 +277,7 @@ for (let seed = 0; seed < N_PARITY; ++seed) {
             out[i] = res;
         }
     `;
-    const mod = bro.kernel.compile(src, { compileAllFunctions: true, runtimeKnobs: true });
+    const mod = bro.kernel.compile(src, { runtimeKnobs: true });
     const xsArr = new Float32Array(N_LANES);
     const ysArr = new Float32Array(N_LANES);
     for (let i = 0; i < N_LANES; ++i) {
@@ -377,7 +377,7 @@ for (let seed = 0; seed < N_TAPE_SEEDS; ++seed) {
         const b2 = tp.param(toDev(b2Init, O, 1));
         const normW = useNorm ? tp.param(toDev(Array(D).fill(1.0), D, 1)) : null;
         const normB = useNorm === 'layernorm' ? tp.param(toDev(Array(D).fill(0.0), D, 1)) : null;
-        const mod = useKernel ? bro.kernel.compile(BK_STEP_SRC, { compileAllFunctions: true, runtimeKnobs: true }) : null;
+        const mod = useKernel ? bro.kernel.compile(BK_STEP_SRC, { runtimeKnobs: true }) : null;
         if (useKernel) tp.knobs(mod, ['GAIN', 'BIAS']);
 
         const stepFn = (tape, x, y) => {

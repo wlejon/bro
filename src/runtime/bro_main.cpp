@@ -21,6 +21,7 @@
 
 #include "bronze_host/host_headless.h"
 #include "bronze_host/host_runtime_bridge.h"
+#include "bronze_host/unread_options.h"
 #include "render/vulkan_debug.h"
 #include "platform/desktop_notifications.h"
 #include <optional>
@@ -304,6 +305,7 @@ namespace bro::runtime {
 
 int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedHooks& hooks) {
     bro::bronze_host::registerHostRuntimeBridge();
+    bro::bronze_host::warnOfUnreadOptions();
     try {
     // A crash reports its reason and stack to stderr, which is the app's log
     // once the launch redirects it there: the log of a crash on a user's

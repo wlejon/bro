@@ -6,6 +6,7 @@
 #include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_class.h"
 #include "bronze_host/native_timeline_internal.h"
+#include "embed/embed_unread_options.h"
 #include "util/asset_path.h"
 
 #include <algorithm>
@@ -402,6 +403,7 @@ Value js_tl_trackEntities(Value self, std::span<const Value> a) {
     tr.name = ev::toUtf8(a[0]);
     tr.kind = TrackKind::Entities;
     tr.entHooksJs = std::make_unique<ev::Persistent>(a[1]);
+    ev::noteOptionsTaken(a[1]);  // read again at each restore
     if (auto* ex = tl->findTrack(tr.name)) *ex = std::move(tr);
     else tl->tracks.push_back(std::move(tr));
     return self;

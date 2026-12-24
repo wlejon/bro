@@ -311,7 +311,7 @@ if (!vis.scene) {
     scn.setToneMap({ mode: 'linear', gamma: 1.0 });
     scn.setBloom({ enabled: false });
     const bloomOff = scn.captureFrame();
-    scn.setBloom({ enabled: true, threshold: 0.3, intensity: 3.0, strength: 3.0 });
+    scn.setBloom({ enabled: true, threshold: 0.3, intensity: 3.0 });
     const bloomOn = scn.captureFrame();
     assert(avgBrightness(bloomOn) > avgBrightness(bloomOff),
         'bloom enabled adds glow energy vs disabled: ' +

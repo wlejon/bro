@@ -112,9 +112,7 @@ if (!scene) {
     bro.kernel.dispatchTensors(kWrite, numVerts, srcPosT, srcNrmT, yTensor, sharedVerts.tensor);
     sharedVerts.syncToEngine();
     slabNode.setVertexBuffer(aliasedKb, {
-        vertexCount: numVerts,
-        boundsMin: [-1.5, 0.0, -1.5],
-        boundsMax: [1.5, 4.0, 1.5],
+        bounds: { min: [-1.5, 0.0, -1.5], max: [1.5, 4.0, 1.5] },
     });
 
     flush();

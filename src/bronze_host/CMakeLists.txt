@@ -165,6 +165,7 @@ set(BRO_BRONZE_HOST_SOURCES
     native_dunder_bro.cpp
     native_profiler.cpp
     slow_run.cpp
+    unread_options.cpp
     native_server.cpp
     host_scene_agent.cpp
     host_math_classes.cpp
@@ -184,7 +185,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_eye_creative.cpp
     host_eye_structure.cpp
     host_eye_lookdev.cpp
-    host_eye_diagnose.cpp
+    host_eye_diagnose.cpp host_eye_why.cpp
     host_eye_marks.cpp
     host_eye_world.cpp
     host_eye_gait.cpp
@@ -526,6 +527,7 @@ else()
     bro_compile_js(clipboard  bro_clipboard_main)
     bro_compile_js(notification bro_notification_main)
     bro_compile_js(image_gpu  bro_image_gpu_main)
+    bro_compile_js(eye_why    bro_eye_why_main)
     bro_compile_js(scene_impostor bro_scene_impostor_main)
 
     add_library(bro_bronze_js STATIC ${BRO_COMPILED_JS_OBJECTS})

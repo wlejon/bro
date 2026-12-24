@@ -45,9 +45,7 @@ assert(typeof bro.layout === 'object' && typeof bro.layout.solve === 'function',
 {
     const fastFn = bro.optimize(function slowDist(x, y) {
         return (x + 0) * 1 + (y - 0);
-    }, {
-        bounds: { x: [-50, 50], y: [-50, 50] }
-    });
+    }, { min: -50, max: 50 });
     assert(typeof fastFn === 'function', 'bro.optimize returns callable function');
     assert(fastFn.verified === true, 'bro.optimize verified equivalence');
     assert(fastFn.optimized === true, 'bro.optimize synthesized simplified form');
@@ -67,8 +65,6 @@ assert(typeof bro.layout === 'object' && typeof bro.layout.solve === 'function',
             return -x;
         }
         return x + y;
-    }, {
-        bounds: { x: [-50, 100], y: [-50, 100] }
     });
 
     assert(typeof report === 'object', 'bro.fuzz returns report object');

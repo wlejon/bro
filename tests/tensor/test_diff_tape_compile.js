@@ -382,7 +382,7 @@ check('hybrid neural + .bk kernel + kernelLoss + @knob compiled vs eager', () =>
     const Winit = fillArr(rng, 4 * 16), binit = fillArr(rng, 4);
 
     const build = () => {
-        const mod = bro.kernel.compile(bkSrc, { compileAllFunctions: true, runtimeKnobs: true });
+        const mod = bro.kernel.compile(bkSrc, { runtimeKnobs: true });
         const tp = T.createTape();
         tp.knobs(mod, ['GAIN', 'BIAS']);
         return {

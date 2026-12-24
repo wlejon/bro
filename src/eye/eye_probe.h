@@ -2,6 +2,8 @@
 
 #include "eye/eye_types.h"
 
+#include <bromath/vec.h>
+
 #include <string>
 #include <utility>
 #include <vector>
@@ -66,6 +68,9 @@ struct EyeProbeResult {
     EyeImage visual;
     std::string visualPath;
 };
+
+/// The nearest mesh a ray meets (`dir` a unit vector): its name, point, normal and distance.
+EyeProbeSample probeRay(scene::SceneGraph& graph, const bromath::Vec3& origin, const bromath::Vec3& dir);
 
 /// Precision 3D spatial calipers: sample rendered pixels + BVH world hits
 /// + pairwise 3D clearances across explicit or gridded screen coordinates.

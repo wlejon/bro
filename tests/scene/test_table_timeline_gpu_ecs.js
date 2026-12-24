@@ -92,7 +92,7 @@ bro.tensor.init();
             rows[o + 4] = 0.85 - 0.55 * t;
             rows[o + 5] = 0.95 - 0.75 * t;
         }
-    `, { name: 'ecs_vel_tint.bk' });
+    `);
     const tintKernel = colorMod.kernel('tint_from_vel');
 
     const velCols = ['vx', 'vy', 'vz', 'r', 'g', 'b'];

@@ -168,15 +168,22 @@ bool readFloatOpt(Value opts, const char* key, float& dst) {
     return true;
 }
 
+// An effect given options is on, unless they say `enabled: false`.
+bool effectOn(Value opts) {
+    const Value v = ev::getProperty(opts, "enabled");
+    return ev::isUndefined(v) || ev::toBool(v);
+}
+
 Value sgSetTiltShift(Value self, std::span<const Value> a) {
     const ev::Persistent selfP(self);
     float blur = 1.0f, focus = 0.5f, range = 0.2f;
     bool enabled = false;
     if (!a.empty() && ev::isObject(a[0])) {
         const ev::Persistent opts(a[0]);
-        enabled |= readFloatOpt(opts.get(), "blur", blur);
-        enabled |= readFloatOpt(opts.get(), "focus", focus);
-        enabled |= readFloatOpt(opts.get(), "range", range);
+        enabled = effectOn(opts.get());
+        readFloatOpt(opts.get(), "blur", blur);
+        readFloatOpt(opts.get(), "focus", focus);
+        readFloatOpt(opts.get(), "range", range);
     }
     if (auto* g = unwrapSceneGraph(selfP.get())) g->setTiltShift(enabled, focus, range, 0.1f, blur, 1.0f, 1.0f);
     return ev::undefined();
@@ -188,9 +195,10 @@ Value sgSetBloom(Value self, std::span<const Value> a) {
     bool enabled = false;
     if (!a.empty() && ev::isObject(a[0])) {
         const ev::Persistent opts(a[0]);
-        enabled |= readFloatOpt(opts.get(), "threshold", thresh);
-        enabled |= readFloatOpt(opts.get(), "intensity", inten);
-        enabled |= readFloatOpt(opts.get(), "radius", radius);
+        enabled = effectOn(opts.get());
+        readFloatOpt(opts.get(), "threshold", thresh);
+        readFloatOpt(opts.get(), "intensity", inten);
+        readFloatOpt(opts.get(), "radius", radius);
     }
     if (auto* g = unwrapSceneGraph(selfP.get())) g->setBloom(enabled, thresh, inten, radius);
     return ev::undefined();
@@ -202,9 +210,10 @@ Value sgSetSSAO(Value self, std::span<const Value> a) {
     bool enabled = false;
     if (!a.empty() && ev::isObject(a[0])) {
         const ev::Persistent opts(a[0]);
-        enabled |= readFloatOpt(opts.get(), "radius", radius);
-        enabled |= readFloatOpt(opts.get(), "bias", bias);
-        enabled |= readFloatOpt(opts.get(), "intensity", inten);
+        enabled = effectOn(opts.get());
+        readFloatOpt(opts.get(), "radius", radius);
+        readFloatOpt(opts.get(), "bias", bias);
+        readFloatOpt(opts.get(), "intensity", inten);
     }
     if (auto* g = unwrapSceneGraph(selfP.get())) g->setSSAO(enabled, radius, inten, bias);
     return ev::undefined();
@@ -290,9 +299,10 @@ Value sgSetDepthOfField(Value self, std::span<const Value> a) {
     bool enabled = false;
     if (!a.empty() && ev::isObject(a[0])) {
         const ev::Persistent opts(a[0]);
-        enabled |= readFloatOpt(opts.get(), "focusDistance", focus);
-        enabled |= readFloatOpt(opts.get(), "focalLength", range);
-        enabled |= readFloatOpt(opts.get(), "maxBlur", maxBlur);
+        enabled = effectOn(opts.get());
+        readFloatOpt(opts.get(), "focusDistance", focus);
+        readFloatOpt(opts.get(), "focalLength", range);
+        readFloatOpt(opts.get(), "maxBlur", maxBlur);
     }
     if (auto* g = unwrapSceneGraph(selfP.get())) g->setDepthOfField(enabled, focus, range, maxBlur);
     return ev::undefined();

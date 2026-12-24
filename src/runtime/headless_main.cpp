@@ -10,6 +10,7 @@
 #include "dom/event.h"
 #include "bronze_host/host_profile.h"
 #include "bronze_host/host_runtime_bridge.h"
+#include "bronze_host/unread_options.h"
 #include "bronze_host/host_storage.h"
 #include "bronze_host/slow_run.h"
 #include "util/crash_handler.h"
@@ -23,6 +24,7 @@ int bro::runtime::runHeadlessMain(int argc, char* argv[]) {
     // it had written along with the reason it died.
     bro::util::installCrashHandler("bro-headless");
     bro::bronze_host::registerHostRuntimeBridge();
+    bro::bronze_host::warnOfUnreadOptions();
 
     bro::engine::HeadlessHooks hooks;
     hooks.beforeEngine = [] { bro::bronze_host::startSlowRunWatch(); };

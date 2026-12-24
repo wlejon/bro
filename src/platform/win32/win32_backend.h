@@ -141,5 +141,10 @@ void gamepadDevicesChanged();
 
 std::unique_ptr<EventLoop> createEventLoop();
 
+/// `rgba` (straight alpha) averaged down, or stepped up, to size x size: an
+/// icon scaled by the shell from 256 px to 16 is a smear. Null on failure;
+/// the caller destroys it.
+HICON makeIcon(int w, int h, const uint8_t* rgba, int size);
+
 }  // namespace win32
 }  // namespace bro::platform

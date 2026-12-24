@@ -17,6 +17,7 @@ void bro_events_main() {}
 void bro_clipboard_main() {}
 void bro_notification_main() {}
 void bro_image_gpu_main() {}
+void bro_eye_why_main() {}
 void bro_scene_impostor_main() {}
 void bro_lm_main() {}
 void bro_rave_main() {}

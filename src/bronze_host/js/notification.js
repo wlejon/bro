@@ -249,7 +249,7 @@
                         silent: !!o.silent,
                         timeout: this.requireInteraction ? 0 : -1,
                         replacesId: this.tag && tagIds.has(this.tag) ? tagIds.get(this.tag) : 0,
-                        actions: this.actions,
+                        actions: this.actions.map((a) => ({ action: a.action, title: a.title })),
                         payload: payloadOf(this),
                     });
                 } catch (e) {

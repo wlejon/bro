@@ -126,8 +126,8 @@
 
 /**
  * @typedef {Object} AmbientConfig
- * @property {Array<number>} [color]
- * @property {number} [intensity]
+ * @property {Array<number>} [color]  Linear RGB (default [0.03, 0.03, 0.03]; white when only an intensity is given).
+ * @property {number} [intensity]  Times the color (default 1).
  */
 
 /**
@@ -266,23 +266,27 @@
 
 /**
  * The miniature look: outside a horizontal band of the frame a blurred copy
- * is mixed in (over a 0.1 feather). Any field turns it on.
+ * is mixed in (over a 0.1 feather). On when given options; off with none, or `enabled: false`.
  * @typedef {Object} TiltShiftConfig
+ * @property {boolean} [enabled]  false turns it off (default true).
  * @property {number} [blur]  Blur strength (default 1).
  * @property {number} [focus]  Band centre, 0 = bottom of the frame, 1 = top (default 0.5).
  * @property {number} [range]  Band half-height in the same units (default 0.2).
  */
 
 /**
- * Glow around HDR highlights, added before tonemapping. Any field turns it on.
+ * Glow around HDR highlights, added before tonemapping. On when given options; off with none, or `enabled: false`.
  * @typedef {Object} BloomConfig
+ * @property {boolean} [enabled]  false turns it off (default true).
  * @property {number} [threshold]  Luminance where the glow starts (default 1), with a soft knee one threshold wide: full strength at twice it.
  * @property {number} [intensity]  How much of the glow is added (default 1).
  * @property {number} [radius]  The blur's reach (default 1).
  */
 
 /**
+ * On when given options; off with none, or `enabled: false`.
  * @typedef {Object} SSAOConfig
+ * @property {boolean} [enabled]  false turns it off (default true).
  * @property {number} [radius]
  * @property {number} [bias]
  * @property {number} [intensity]
@@ -342,7 +346,9 @@
  */
 
 /**
+ * On when given options; off with none, or `enabled: false`.
  * @typedef {Object} DepthOfFieldConfig
+ * @property {boolean} [enabled]  false turns it off (default true).
  * @property {number} [focusDistance]
  * @property {number} [focalLength]  The depth range around focusDistance that stays sharp (default 5).
  * @property {number} [maxBlur]  How blurred what is far out of focus is: its disc's radius is 6 pixels for each 1 (default 1).

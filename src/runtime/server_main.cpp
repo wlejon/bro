@@ -10,6 +10,7 @@
 #include "bronze_host/eval.h"
 #include "bronze_host/host_headless.h"
 #include "bronze_host/host_runtime_bridge.h"
+#include "bronze_host/unread_options.h"
 #include "bronze_host/host_script_log.h"
 #include "util/exe_dir.h"
 #include "util/crash_handler.h"
@@ -30,6 +31,7 @@ int bro::runtime::runServerMain(int argc, char* argv[]) {
     bro::util::installCrashHandler("bro-server");
     bro::util::installSignalHandler();
     bro::bronze_host::registerHostRuntimeBridge();
+    bro::bronze_host::warnOfUnreadOptions();
 
     bool showHelp = false;
     for (int i = 1; i < argc; ++i) {

@@ -8,7 +8,7 @@ pub fn scale_shift(g: grid<1>, src: read_store<f32, 1>, dst: write_store<f32, 1>
     dst[i] = src[i] * 3.0;
 }
 pub fn quartic(x: f32, y: f32) -> f32 { return x * x * x * x + x * y * y; }
-`, { compileAllFunctions: true });
+`);
 
 function typeErrorOf(fn) {
     try { fn(); } catch (e) { return e instanceof TypeError ? e.message : `not a TypeError: ${e}`; }

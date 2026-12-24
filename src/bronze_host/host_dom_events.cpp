@@ -212,7 +212,8 @@ void forEachElementListenerRef(
 
 // addEventListener's third argument: `true` for capture, or an options object.
 // Anything else (absent, false, a number) is the default — the same shape the
-// web accepts, minus `passive`, which this DOM does not model anywhere.
+// web accepts. `passive` promises not to call preventDefault, which spares a
+// browser waiting for the listener before it scrolls; nothing here waits.
 dom::ListenerOptions readOptions(Value optV) {
     dom::ListenerOptions opts;
     if (ev::isObject(optV)) {
@@ -221,6 +222,7 @@ dom::ListenerOptions readOptions(Value optV) {
         opts.capture = ev::toBool(capture);
         Value once = ev::getProperty(root.get(), "once");
         opts.once = ev::toBool(once);
+        ev::getProperty(root.get(), "passive");
         return opts;
     }
     opts.capture = ev::toBool(optV);
