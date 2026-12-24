@@ -73,3 +73,29 @@ assert(a.c.count === then.count && same(a.c.positions(), then.at) && same(a.c.tr
 assert(a.c.torn > torn, 'and torn tells that its triangles are others');
 for (let k = then.step + 1; k < 40; k++) a.w.step(1 / 60, 4);
 assert(same(a.c.positions(), end), 'and goes on from there to the same');
+
+// --- a weight tears down the cloth it hangs from, and lands on the scrap: there it lies ---
+{
+    const w = D.createWorld(), n = 50, m = 60, points = [], triangles = [];
+    w.addBox({ position: [0, -0.05, 0], half: [5, 0.05, 5], mass: 0 });
+    for (let j = 0; j <= m; j++) for (let i = 0; i <= n; i++) {
+        points.push(i / n - 0.5, 2 - j / m * 1.2, 0.02 * Math.sin((i / n - 0.5) * 40) * (j / m));
+        if (!i || !j) continue;
+        const p = j * (n + 1) + i, up = p - n - 1;
+        if ((i + j) % 2) triangles.push(up - 1, p, up, up - 1, p - 1, p);
+        else triangles.push(up - 1, p - 1, up, up, p - 1, p);
+    }
+    const cloth = w.addThin({ points, triangles, radius: 0.002, mass: 0.24, friction: 0.3, bend: 2e-5, strength: 600 });
+    for (let i = 0; i <= n; i += 5) cloth.hold(i);
+    const load = w.addBox({ position: [0, 0.62, 0], half: [0.06, 0.06, 0.06], mass: 25 });
+    for (let i = 23; i <= 27; i++) cloth.hold(m * (n + 1) + i, { body: load });
+    let fastest = 0, lowest = 9;
+    for (let i = 1; i <= 50; i++) {
+        w.step(1 / 60, 4);
+        lowest = Math.min(lowest, w.pose(load)[1]);
+        if (i > 22) fastest = Math.max(fastest, Math.hypot(...[...w.velocity(load)].slice(0, 3)));
+    }
+    assert(cloth.torn > 0, 'the cloth gave way');
+    assert(fastest < 1 && lowest > 0.05, `the weight lies where it fell: fastest ${fastest.toFixed(2)} m/s, lowest ${lowest.toFixed(3)} m`);
+    w.destroy();
+}

@@ -18,8 +18,8 @@ namespace {
 
 constexpr std::size_t kBoxes = 512;   // to a thread at a time
 constexpr std::size_t kLeaf = 4;      // to a box of the tree they are looked for by
-constexpr double kFar = 0.1;          // m: as far as what may touch is looked for
-constexpr int kAhead = 12;            // substeps, at most, that what may touch is looked for ahead
+constexpr double kFar = 0.05;         // m: as far as what may touch is looked for
+constexpr int kAhead = 6;             // substeps, at most, that what may touch is looked for ahead
 constexpr double kAstray = 0.2;       // of how far a point goes by then: how far it may be from where it was going
 constexpr double kRoam = 0.02;        // m: and never more than that
 constexpr std::size_t kFewStray = 10; // one of so many points astray, or fewer: found again by themselves
@@ -94,6 +94,40 @@ void ThinSolve::box(Element& e) const {
         }
 }
 
+// Whether the two of a couple may come within `by` of each other while its points are no farther from
+// where they go than they may be. (Between the ends of the time they come together no faster than any
+// point of the one goes to any of the other; boxes about what lies aslant tell little.)
+bool ThinSolve::nears(const Couple& c, double by) const {
+    const int ones = c.kind == Contact::Face ? 1 : 2;
+    double stray[2] = {}, goes2 = 0;
+    D3 x[4], go[4];
+    for (int i = 0; i < 4; i++) {
+        const auto at = static_cast<std::size_t>(c.p[i]);
+        x[i] = listed[at];
+        go[i] = going[at] * (until * h);
+        stray[i < ones ? 0 : 1] = std::max(stray[i < ones ? 0 : 1], roam[at]);
+    }
+    for (int i = 0; i < ones; i++) for (int j = ones; j < 4; j++) goes2 = std::max(goes2, dot(go[i] - go[j], go[i] - go[j]));
+    const double most = 2 * (by + stray[0] + stray[1]) + std::sqrt(goes2);
+    const auto apart = [&] {
+        D3 d;
+        if (ones == 1) {
+            double o[3];
+            nearestOfFace(x[0], x[1], x[2], x[3], o);
+            d = x[0] - x[1] * o[0] - x[2] * o[1] - x[3] * o[2];
+        } else {
+            double s, u;
+            nearestOfEdges(x[0], x[1], x[2], x[3], s, u);
+            d = x[0] * (1 - s) + x[1] * s - x[2] * (1 - u) - x[3] * u;
+        }
+        return length(d);
+    };
+    const double first = apart();
+    if (first > most) return false;
+    for (int i = 0; i < 4; i++) x[i] += go[i];
+    return first + apart() <= most;
+}
+
 // Two elements, as a contact still to be worked out, when they may touch.
 void ThinSolve::meet(std::int32_t i, std::int32_t j, std::vector<Couple>& out) const {
     const std::vector<Element>& el = elements;
@@ -140,6 +174,7 @@ void ThinSolve::meet(std::int32_t i, std::int32_t j, std::vector<Couple>& out) c
     } else if (!(ka.desc.layers & kb.desc.mask) || !(kb.desc.layers & ka.desc.mask)) {
         return;
     }
+    if (!nears(p, static_cast<double>(a.reach) + b.reach)) return;
     p.friction = std::sqrt(ka.desc.friction * kb.desc.friction);
     p.key = static_cast<std::uint64_t>(a.id) << 32 | static_cast<std::uint64_t>(b.id) << 1;
     out.push_back(p);
@@ -189,7 +224,7 @@ template <class Of>
 void ThinSolve::among(const Tree& one, const Tree& other, const Of& which) {
     const bool itself = &one == &other;
     const auto of = [](const Tree& t, std::size_t lot) { return std::pair{std::min(t.order.size(), lot * kLeaf), std::min(t.order.size(), (lot + 1) * kLeaf)}; };
-    gatherAll((one.order.size() + kLeaf - 1) / kLeaf, 32, couples, [&](std::size_t first, std::size_t last, std::vector<Couple>& out) {
+    gatherAll((one.order.size() + kLeaf - 1) / kLeaf, 4, couples, [&](std::size_t first, std::size_t last, std::vector<Couple>& out) {
         for (std::size_t s = first; s < last; s++) {
             const Span& mine = one.box[one.lots + s];
             const auto [a0, a1] = of(one, s);

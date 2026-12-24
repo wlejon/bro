@@ -184,6 +184,11 @@ struct Element {
     Span in;
 };
 
+// The nearest places of two edges: s along a-b, t along c-d.
+void nearestOfEdges(D3 a, D3 b, D3 c, D3 d, double& s, double& t);
+// The nearest place of a triangle to p, as shares of its corners.
+void nearestOfFace(D3 p, D3 a, D3 b, D3 c, double out[3]);
+
 }  // namespace thin_detail
 
 struct ThinSolve {
@@ -308,6 +313,7 @@ struct ThinSolve {
     bool astray(std::size_t i) const;
     void expect(std::size_t i);
     void box(thin_detail::Element& e) const;
+    bool nears(const thin_detail::Couple& c, double by) const;
     void meet(std::int32_t i, std::int32_t j, std::vector<thin_detail::Couple>& out) const;
     struct Tree {
         std::vector<std::int32_t> order;

@@ -10,10 +10,7 @@
 namespace bro::dynamics {
 
 using namespace world_detail;
-using namespace thin_detail;
-
-namespace {
-
+namespace thin_detail {
 
 // The nearest places of two edges: s along a-b, t along c-d.
 void nearestOfEdges(D3 a, D3 b, D3 c, D3 d, double& s, double& t) {
@@ -42,6 +39,12 @@ void nearestOfFace(D3 p, D3 a, D3 b, D3 c, double out[3]) {
     const double den = 1 / (va + vb + vc);
     set(1 - vb * den - vc * den, vb * den, vc * den);
 }
+
+}  // namespace thin_detail
+
+using namespace thin_detail;
+
+namespace {
 
 struct Near {
     ThinSolve* s;
