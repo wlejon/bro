@@ -16,6 +16,7 @@ add_library(bro_dynamics STATIC
     thin.cpp
     thin_near.cpp
     thin_bodies.cpp
+    thin_joints.cpp
     world_water.cpp
     water_mesh.cpp
     water_held.cpp

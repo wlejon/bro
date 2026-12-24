@@ -24,6 +24,10 @@ struct Whole {
     Whole() = default;
     Whole(const Body& b, double h) {
         const double hh = 1 / (h * h);
+        if (b.jointed) {
+            for (int i = 0; i < 6; i++) for (int j = 0; j < 6; j++) a[i][j] = b.whole.a[i][j] * hh;
+            return;
+        }
         rows(S3{b.mass, 0, 0, b.mass, 0, b.mass} * hh, 0, 0);
         rows(b.inertia * hh, 3, 3);
     }
@@ -67,33 +71,6 @@ struct Whole {
     }
 };
 
-// What a body's joints add to how it resists turning: about what they do not let it turn about, the other body
-// turns with it. (A thin bar on a hinge, taken as free, would spin about its own length at every pull on it.)
-S3 heldBy(const std::vector<world_detail::JointRec>& joints, const world_detail::BodyRec& r) {
-    S3 all;
-    for (std::uint32_t at : r.joints) {
-        const world_detail::JointRec& j = joints[at];
-        if (!j.alive || !b3Joint_IsValid(j.id)) continue;
-        const bool about = j.kind == JointKind::Hinge || j.kind == JointKind::Wheel;
-        if (!about && j.kind != JointKind::Weld && j.kind != JointKind::Slider) continue;
-        const b3BodyId a = b3Joint_GetBodyA(j.id), b = b3Joint_GetBodyB(j.id), other = B3_ID_EQUALS(a, r.id) ? b : a;
-        S3 its{1e9, 0, 0, 1e9, 0, 1e9};
-        if (b3Body_GetType(other) == b3_dynamicBody) {
-            const b3Matrix3 i = b3Body_GetWorldInverseRotationalInertia(other);
-            const S3 whole = S3{i.cx.x, i.cy.x, i.cz.x, i.cy.y, i.cz.y, i.cz.z}.inverse();
-            if (std::isfinite(whole.xx) && std::isfinite(whole.yy) && std::isfinite(whole.zz)) its = whole;
-        }
-        if (about) {
-            const D3 n = of(b3RotateVector(b3MulQuat(b3Body_GetRotation(b), b3Joint_GetLocalFrameB(j.id).q), b3Vec3{0, 0, 1}));
-            const auto across = [&](D3 v) { return v - n * dot(n, v); };
-            const D3 x = across(its * across({1, 0, 0})), y = across(its * across({0, 1, 0})), z = across(its * across({0, 0, 1}));
-            its = {x.x, y.x, z.x, y.y, z.y, z.z};
-        }
-        all += its;
-    }
-    return all;
-}
-
 }  // namespace
 
 std::int32_t ThinSolve::bodyOf(std::uint32_t slot) {
@@ -129,10 +106,8 @@ std::int32_t ThinSolve::bodyOf(std::uint32_t slot) {
             if (!std::isfinite(b.inertia.xx) || !std::isfinite(b.inertia.yy) || !std::isfinite(b.inertia.zz)) {
                 b.invInertia = {};  // (one that does not turn)
                 b.inertia = {1e12, 0, 0, 1e12, 0, 1e12};
-            } else if (!r.joints.empty()) {
-                b.inertia += heldBy(w.joints, r);
-                b.invInertia = b.inertia.inverse();
             }
+            if (!r.joints.empty()) onJoints(b, r);
         }
     }
     bodies.push_back(b);
@@ -143,7 +118,11 @@ S3 ThinSolve::massOf(const Point& p) const {
     const double hh = 1 / (h * h);
     if (!p.held) return S3::about({1, 0, 0}, p.m * hh, p.m * hh);
     const Body& b = bodies[static_cast<std::size_t>(p.body)];
-    const auto goes = [&](D3 e) { return e * (1 / b.mass) + cross(b.invInertia * cross(p.arm, e), p.arm); };
+    const auto goes = [&](D3 e) {
+        D3 go, turn;
+        b.giveBy(e, cross(p.arm, e), go, turn);
+        return go + cross(turn, p.arm);
+    };
     const D3 x = goes({1, 0, 0}), y = goes({0, 1, 0}), z = goes({0, 0, 1});
     return S3{x.x, y.x, z.x, y.y, z.y, z.z}.inverse() * hh;
 }
@@ -156,7 +135,9 @@ void ThinSolve::carry(Point& p) {
 }
 
 void ThinSolve::pushBody(Body& b, D3 r, D3 force) {
-    const D3 by = force * h, lin = by * (1 / b.mass), ang = b.invInertia * cross(r, by);
+    const D3 by = force * h;
+    D3 lin, ang;
+    b.giveBy(by, cross(r, by), lin, ang);
     b.dvel += lin;
     b.dspin += ang;
     b.off += lin * h;
@@ -182,8 +163,10 @@ void ThinSolve::moved(Body& b, D3 go, D3 turn) {
     b.turn += turn;
     b.dvel += go * (1 / h);
     b.dspin += turn * (1 / h);
-    b.push += go * (b.mass / h);
-    b.twist += b.inertia * turn * (1 / h);
+    D3 f, m;
+    b.takes(go * (1 / h), turn * (1 / h), f, m);
+    b.push += f;
+    b.twist += m;
 }
 
 // A body to where what touches it leaves it.
@@ -211,8 +194,10 @@ void ThinSolve::press(std::int32_t body, const std::vector<std::int32_t>& by) {
     for (const Part& p : parts) f += p.f, m += p.m, a.add(p.a);
     D3 go, turn;
     a.solve(f, m, go, turn);
-    b.pressed += go * (b.mass / (h * h));
-    b.wrung += b.inertia * turn * (1 / (h * h));
+    D3 took, turned;
+    b.takes(go * (1 / (h * h)), turn * (1 / (h * h)), took, turned);
+    b.pressed += took;
+    b.wrung += turned;
     moved(b, go, turn);
 }
 

@@ -36,6 +36,37 @@ constexpr double kHard = 1e4;         // times what the heaviest on a cord resis
 
 }  // namespace
 
+void ThinSolve::ties() {
+    struct Held { std::uint32_t body; D3 at; std::size_t thing; std::int32_t point; double radius; std::int32_t place; };
+    std::vector<Held> all;
+    double widest = 0;
+    for (std::size_t q = 0; q < t.things.size(); q++) {
+        const Thin* k = t.things[q].get();
+        if (!k || k->led()) continue;
+        widest = std::max(widest, static_cast<double>(k->desc.radius));
+        for (const Thin::Hold& g : k->holds) all.push_back({g.body, of(g.at), q, g.point, k->desc.radius, kNone});
+    }
+    std::sort(all.begin(), all.end(), [](const Held& a, const Held& b) { return std::tie(a.body, a.at.x, a.thing, a.point) < std::tie(b.body, b.at.x, b.thing, b.point); });
+    std::int32_t places = 0;
+    for (std::size_t i = 0; i < all.size(); i++)
+        for (std::size_t j = i + 1; j < all.size() && all[j].body == all[i].body && all[j].at.x - all[i].at.x < 2 * widest; j++) {
+            Held &a = all[i], &b = all[j];
+            if (!(length(a.at - b.at) < a.radius + b.radius) || (a.thing == b.thing && t.things[a.thing]->sheet())) continue;
+            if (a.place == kNone) a.place = b.place != kNone ? b.place : places++;
+            b.place = a.place;
+        }
+    if (!places) return;
+    knotOf.assign(pt.size(), kNone);
+    for (const Held& g : all) {
+        if (g.place == kNone) continue;
+        const Thin& k = *t.things[g.thing];
+        const auto o = static_cast<std::size_t>(base[g.thing]);
+        const double by = 4 * g.radius;
+        for (std::size_t i = 0; i < k.count(); i++)
+            if (static_cast<std::int32_t>(i) == g.point || k.restDistance2(static_cast<std::int32_t>(i), g.point) < by * by) knotOf[o + i] = g.place;
+    }
+}
+
 void ThinSolve::gather() {
     for (const auto& k : t.things) {
         base.push_back(static_cast<std::int32_t>(pt.size()));
@@ -67,6 +98,7 @@ void ThinSolve::gather() {
             }
         }
     }
+    ties();
     lists.resize(t.things.size());
     for (std::size_t q = 0; q < t.things.size(); q++) {
         const Thin* k = t.things[q].get();
@@ -590,8 +622,10 @@ void ThinSolve::solve() {
             b.pressed = b.wrung = {};
             if (!(b.mass > 0)) continue;
             // What was carried through its step was only a guess: it is given for real here.
-            b.dvel += b.gain * (1.0 / n) + b.force * (-h / b.mass);
-            b.dspin += b.whirl * (1.0 / n) + b.invInertia * b.torque * -h;
+            D3 go, turn;
+            b.giveBy(b.force * -h, b.torque * -h, go, turn);
+            b.dvel += b.gain * (1.0 / n) + go;
+            b.dspin += b.whirl * (1.0 / n) + turn;
             b.off += b.dvel * h;
             b.turn += b.dspin * h;
         }

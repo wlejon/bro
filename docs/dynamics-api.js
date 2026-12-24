@@ -788,6 +788,9 @@ class Thin {
      * place given in the world (where it is, when left out) that then goes with the body. A point
      * held in the world is carried to a new place over the next step: hold it again each step to
      * lead it by hand. What it is held on a body by does not touch that body near there.
+     * Things held on a body at one place (four slings on a hook) do not touch each other near there.
+     * A body on joints bears what is held on it with all it is jointed to, so a light hook welded to
+     * a ceiling, or a boom on its motor, carries a load many times its own weight.
      * @param {number} point
      * @param {number[]|{body: number, at?: number[]}} [where]
      */

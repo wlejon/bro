@@ -21,6 +21,19 @@ namespace thin_detail {
 
 constexpr std::int32_t kNone = -1;
 
+// How something goes and turns by a force and a torque, or the other way about: six by six, going first.
+struct Six {
+    double a[6][6] = {};
+    Six inverse() const;
+    void of(D3 go, D3 turn, D3& f, D3& m) const {
+        const double v[6] = {go.x, go.y, go.z, turn.x, turn.y, turn.z};
+        double o[6] = {};
+        for (int i = 0; i < 6; i++) for (int j = 0; j < 6; j++) o[i] += a[i][j] * v[j];
+        f = {o[0], o[1], o[2]};
+        m = {o[3], o[4], o[5]};
+    }
+};
+
 struct Body {
     std::uint32_t slot = 0;
     b3BodyId id = b3_nullBodyId;
@@ -39,6 +52,19 @@ struct Body {
     double size = 0;                  // no part of it is further from its centre
     bool moves = false;
     D3 seen;                          // its turn, when what is near was last looked for
+    bool jointed = false;             // it resists with what it is jointed to (thin_joints.cpp): by `whole`, and gives by `gives`
+    Six whole, gives;
+    // What a force and a torque about its centre do to its speeds, and what it takes to do that.
+    void giveBy(D3 f, D3 m, D3& go, D3& turn) const {
+        if (jointed) return gives.of(f, m, go, turn);
+        go = f * (1 / mass);
+        turn = invInertia * m;
+    }
+    void takes(D3 go, D3 turn, D3& f, D3& m) const {
+        if (jointed) return whole.of(go, turn, f, m);
+        f = go * mass;
+        m = inertia * turn;
+    }
 };
 
 struct alignas(64) Point {            // (no two threads write to one line)
@@ -168,6 +194,10 @@ struct ThinSolve {
     std::vector<Body> bodies;
     std::vector<std::int32_t> bodyAt; // slot -> bodies
     std::vector<std::int32_t> base;   // thing -> its first point
+    // By point: which place it is near where several are held as one (a shackle, a masthead, a peg), or kNone.
+    // What is near the same one does not touch there: it could not but be in one another. Empty: no such place.
+    std::vector<std::int32_t> knotOf;
+    void ties();
     std::size_t thingOf(std::int32_t i) const { return static_cast<std::size_t>(std::upper_bound(base.begin(), base.end(), i) - base.begin()) - 1; }
     std::vector<Contact> contacts;
     std::vector<std::int32_t> ofPoint, first;  // the contacts of each point: ofPoint[first[i] .. first[i + 1]]
@@ -330,6 +360,7 @@ struct ThinSolve {
     S3 massOf(const Point& p) const;
     void carry(Point& p);
     void stir(std::size_t thing, std::int32_t i);   // a point has moved: what that is felt by is awake
+    void onJoints(Body& b, const world_detail::BodyRec& r) const;   // thin_joints.cpp
     void stirBy(Body& b, const std::vector<std::int32_t>& by);
     void pushBody(Body& b, D3 r, D3 force);
     void cord(Thin& k, std::size_t thing, std::size_t from, std::size_t n, bool ring);
