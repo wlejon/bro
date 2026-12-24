@@ -1370,7 +1370,9 @@ class SceneGraph {
    * frame had room for, which shows holes in it); a scene whose output it
    * samples (`asTexture`) and whose last frame skipped a draw renders again
    * first. Throws on a detached (parked) scene, which is not rendered: attach
-   * it to a canvas first.
+   * it to a canvas first; and when the picture cannot be read back, the GPU
+   * having failed. A film may be made of them in one loop: what each held on
+   * the GPU goes as the next ones are taken.
    * @param {number} [width]
    * @param {number} [height]
    * @returns {ImageData}
