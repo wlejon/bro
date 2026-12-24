@@ -9,11 +9,15 @@
 
 #include "embed/embed_bind.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace bro::bronze_host {
 
@@ -45,44 +49,42 @@ static GizmoCallbacks& gizmoCbs() {
     return hostContext().slot<GizmoCallbacks>(HostSlot::Gizmo);
 }
 
-static bromath::Vec3 callPositionHandler() {
-    Value fn = gizmoCbs().cbPosition.get();
-    if (ev::isFunction(fn)) {
-        auto r = ev::call(fn, ev::undefined(), {});
-        if (!r.thrown && ev::isObject(r.value)) {
-            const Rooted res(r.value);
-            Value e0 = ev::getElement(res, 0);
-            Value e1 = ev::getElement(res, 1);
-            Value e2 = ev::getElement(res, 2);
-            if (ev::isNumber(e0) && ev::isNumber(e1) && ev::isNumber(e2)) {
-                return {static_cast<float>(ev::toDouble(e0)),
-                        static_cast<float>(ev::toDouble(e1)),
-                        static_cast<float>(ev::toDouble(e2))};
-            }
-        }
+// Calls a handler; what it throws is reported as an event listener's is, and answers undefined.
+static Value callHandler(const ev::Persistent& handler, const char* name, std::span<const Value> args = {}) {
+    Value fn = handler.get();
+    if (!ev::isFunction(fn)) return ev::undefined();
+    auto r = ev::call(fn, ev::undefined(), args);
+    if (!r.thrown) return r.value;
+    reportBronzeError(name, r.value);
+    return ev::undefined();
+}
+
+// `n` numbers of an array, or of an object's x, y, z, w; false (and `out` as it was) for anything else.
+static bool readNumbers(Value v, float* out, uint32_t n) {
+    if (!ev::isObject(v)) return false;
+    const Rooted from(v);
+    static constexpr const char* kNames[4] = {"x", "y", "z", "w"};
+    float got[4];
+    for (uint32_t i = 0; i < n; ++i) {
+        Value e = ev::getElement(from, i);
+        if (ev::isUndefined(e)) e = ev::getProperty(from, kNames[i]);
+        if (!ev::isNumber(e)) return false;
+        got[i] = static_cast<float>(ev::toDouble(e));
     }
-    return {0, 0, 0};
+    std::copy(got, got + n, out);
+    return true;
+}
+
+static bromath::Vec3 callPositionHandler() {
+    float p[3] = {0, 0, 0};
+    readNumbers(callHandler(gizmoCbs().cbPosition, "bro.gizmo position"), p, 3);
+    return {p[0], p[1], p[2]};
 }
 
 static bromath::Quat callOrientationHandler() {
-    Value fn = gizmoCbs().cbOrientation.get();
-    if (ev::isFunction(fn)) {
-        auto r = ev::call(fn, ev::undefined(), {});
-        if (!r.thrown && ev::isObject(r.value)) {
-            const Rooted res(r.value);
-            Value e0 = ev::getElement(res, 0);
-            Value e1 = ev::getElement(res, 1);
-            Value e2 = ev::getElement(res, 2);
-            Value e3 = ev::getElement(res, 3);
-            if (ev::isNumber(e0) && ev::isNumber(e1) && ev::isNumber(e2) && ev::isNumber(e3)) {
-                return {static_cast<float>(ev::toDouble(e0)),
-                        static_cast<float>(ev::toDouble(e1)),
-                        static_cast<float>(ev::toDouble(e2)),
-                        static_cast<float>(ev::toDouble(e3))};
-            }
-        }
-    }
-    return {0, 0, 0, 1};
+    float q[4] = {0, 0, 0, 1};
+    readNumbers(callHandler(gizmoCbs().cbOrientation, "bro.gizmo orientation"), q, 4);
+    return {q[0], q[1], q[2], q[3]};
 }
 
 // A CSS colour string, decoded to the scene's linear light (as every scene colour string is).
@@ -135,13 +137,15 @@ void gizmoSetMode(std::string_view mode) {
     if (mode == "translate")   e->gizmo().setMode(engine::GizmoMode::Translate);
     else if (mode == "rotate") e->gizmo().setMode(engine::GizmoMode::Rotate);
     else if (mode == "scale")  e->gizmo().setMode(engine::GizmoMode::Scale);
+    else ev::throwTypeError("bro.gizmo.setMode: '" + std::string(mode) + "' is none of translate, rotate, scale");
 }
 
 void gizmoSetSpace(std::string_view space) {
     auto* e = hostEngine();
     if (!e) return;
     if (space == "local") e->gizmo().setSpace(engine::GizmoSpace::Local);
-    else                  e->gizmo().setSpace(engine::GizmoSpace::World);
+    else if (space == "world") e->gizmo().setSpace(engine::GizmoSpace::World);
+    else ev::throwTypeError("bro.gizmo.setSpace: '" + std::string(space) + "' is neither world nor local");
 }
 
 void gizmoSetPosition(double x, double y, double z) {
@@ -155,6 +159,27 @@ void gizmoSetOrientation(double x, double y, double z, double w) {
         e->gizmo().setOrientation(bromath::Quat(static_cast<float>(x), static_cast<float>(y),
                                                 static_cast<float>(z), static_cast<float>(w)));
     }
+}
+
+constexpr std::pair<const char*, engine::GizmoAxis> kHandleNames[] = {
+    {"x", engine::GizmoAxis::X},   {"y", engine::GizmoAxis::Y},   {"z", engine::GizmoAxis::Z},
+    {"xy", engine::GizmoAxis::XY}, {"yz", engine::GizmoAxis::YZ}, {"xz", engine::GizmoAxis::XZ},
+    {"view", engine::GizmoAxis::View}, {"center", engine::GizmoAxis::Center}};
+
+// A mode's handles: an array of their names, or null for all of them.
+uint16_t readHandles(Value v, const char* mode) {
+    if (ev::isNull(v)) return 0xFFFF;
+    if (!ev::isArray(v)) ev::throwTypeError(std::string("bro.gizmo.configure: handles.") + mode + " must be an array of handle names, or null");
+    const Rooted list(v);
+    uint16_t bits = 0;
+    const uint32_t n = static_cast<uint32_t>(ev::toDouble(ev::getProperty(list, "length")));
+    for (uint32_t i = 0; i < n; ++i) {
+        const std::string name = ev::toUtf8(ev::getElement(list, i));
+        const auto* at = std::find_if(std::begin(kHandleNames), std::end(kHandleNames), [&](const auto& h) { return name == h.first; });
+        if (at == std::end(kHandleNames)) ev::throwTypeError("bro.gizmo.configure: '" + name + "' is no handle");
+        bits |= static_cast<uint16_t>(1u << static_cast<unsigned>(at->second));
+    }
+    return bits;
 }
 
 Value gizmoConfigure(Value, std::span<const Value> args) {
@@ -181,6 +206,28 @@ Value gizmoConfigure(Value, std::span<const Value> args) {
 
     Value aotV = ev::getProperty(cfgObj.get(), "alwaysOnTop");
     if (!ev::isUndefined(aotV)) cfg.alwaysOnTop = ev::toBool(aotV);
+
+    static constexpr const char* kModes[3] = {"translate", "rotate", "scale"};
+    if (Value handlesV = ev::getProperty(cfgObj.get(), "handles"); ev::isNull(handlesV)) {
+        for (uint16_t& h : cfg.handles) h = 0xFFFF;
+    } else if (ev::isObject(handlesV)) {
+        ev::Persistent handles(handlesV);
+        for (int m = 0; m < 3; ++m)
+            if (Value v = ev::getProperty(handles.get(), kModes[m]); !ev::isUndefined(v)) cfg.handles[m] = readHandles(v, kModes[m]);
+    }
+    if (Value snapV = ev::getProperty(cfgObj.get(), "snap"); ev::isNull(snapV)) {
+        cfg.snapTranslate = cfg.snapRotate = cfg.snapScale = 0.0f;
+    } else if (ev::isObject(snapV)) {
+        ev::Persistent snap(snapV);
+        float* const steps[3] = {&cfg.snapTranslate, &cfg.snapRotate, &cfg.snapScale};
+        for (int m = 0; m < 3; ++m) {
+            Value v = ev::getProperty(snap.get(), kModes[m]);
+            if (ev::isUndefined(v)) continue;
+            const double step = ev::toDouble(v);
+            if (!(step >= 0.0) || !std::isfinite(step)) ev::throwRangeError(std::string("bro.gizmo.configure: snap.") + kModes[m] + " must be 0 or more");
+            *steps[m] = static_cast<float>(step);
+        }
+    }
 
     Value colorsV = ev::getProperty(cfgObj.get(), "colors");
     if (ev::isObject(colorsV)) {
@@ -231,8 +278,7 @@ Value gizmoAttach(Value, std::span<const Value> args) {
     if (ev::isFunction(bDrag)) {
         cbs.cbBeginDrag.set(bDrag);
         e->gizmo().onBeginDrag = []() {
-            Value fn = gizmoCbs().cbBeginDrag.get();
-            if (ev::isFunction(fn)) ev::call(fn, ev::undefined(), {});
+            callHandler(gizmoCbs().cbBeginDrag, "bro.gizmo beginDrag");
         };
     }
 
@@ -240,11 +286,8 @@ Value gizmoAttach(Value, std::span<const Value> args) {
     if (ev::isFunction(trans)) {
         cbs.cbTranslate.set(trans);
         e->gizmo().onTranslate = [](const bromath::Vec3& d) {
-            Value fn = gizmoCbs().cbTranslate.get();
-            if (ev::isFunction(fn)) {
-                Value cbArgs[3] = {ev::fromDouble(d.x), ev::fromDouble(d.y), ev::fromDouble(d.z)};
-                ev::call(fn, ev::undefined(), cbArgs);
-            }
+            Value cbArgs[3] = {ev::fromDouble(d.x), ev::fromDouble(d.y), ev::fromDouble(d.z)};
+            callHandler(gizmoCbs().cbTranslate, "bro.gizmo translate", cbArgs);
         };
     }
 
@@ -252,12 +295,8 @@ Value gizmoAttach(Value, std::span<const Value> args) {
     if (ev::isFunction(rot)) {
         cbs.cbRotate.set(rot);
         e->gizmo().onRotate = [](const bromath::Quat& q) {
-            Value fn = gizmoCbs().cbRotate.get();
-            if (ev::isFunction(fn)) {
-                Value cbArgs[4] = {ev::fromDouble(q.x), ev::fromDouble(q.y),
-                                   ev::fromDouble(q.z), ev::fromDouble(q.w)};
-                ev::call(fn, ev::undefined(), cbArgs);
-            }
+            Value cbArgs[4] = {ev::fromDouble(q.x), ev::fromDouble(q.y), ev::fromDouble(q.z), ev::fromDouble(q.w)};
+            callHandler(gizmoCbs().cbRotate, "bro.gizmo rotate", cbArgs);
         };
     }
 
@@ -265,11 +304,8 @@ Value gizmoAttach(Value, std::span<const Value> args) {
     if (ev::isFunction(sc)) {
         cbs.cbScale.set(sc);
         e->gizmo().onScale = [](const bromath::Vec3& s) {
-            Value fn = gizmoCbs().cbScale.get();
-            if (ev::isFunction(fn)) {
-                Value cbArgs[3] = {ev::fromDouble(s.x), ev::fromDouble(s.y), ev::fromDouble(s.z)};
-                ev::call(fn, ev::undefined(), cbArgs);
-            }
+            Value cbArgs[3] = {ev::fromDouble(s.x), ev::fromDouble(s.y), ev::fromDouble(s.z)};
+            callHandler(gizmoCbs().cbScale, "bro.gizmo scale", cbArgs);
         };
     }
 
@@ -277,11 +313,8 @@ Value gizmoAttach(Value, std::span<const Value> args) {
     if (ev::isFunction(eDrag)) {
         cbs.cbEndDrag.set(eDrag);
         e->gizmo().onEndDrag = [](bool committed) {
-            Value fn = gizmoCbs().cbEndDrag.get();
-            if (ev::isFunction(fn)) {
-                Value arg = ev::fromBool(committed);
-                ev::call(fn, ev::undefined(), std::span<const Value>(&arg, 1));
-            }
+            Value arg = ev::fromBool(committed);
+            callHandler(gizmoCbs().cbEndDrag, "bro.gizmo endDrag", std::span<const Value>(&arg, 1));
         };
     }
 
@@ -289,8 +322,7 @@ Value gizmoAttach(Value, std::span<const Value> args) {
     if (ev::isFunction(hChg)) {
         cbs.cbHoverChange.set(hChg);
         e->gizmo().onHoverChange = []() {
-            Value fn = gizmoCbs().cbHoverChange.get();
-            if (ev::isFunction(fn)) ev::call(fn, ev::undefined(), {});
+            callHandler(gizmoCbs().cbHoverChange, "bro.gizmo hoverChange");
         };
     }
 

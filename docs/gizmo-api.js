@@ -88,6 +88,8 @@
  * @typedef {Object} GizmoConfig
  * @property {number} [size] -  Target pixel size on screen (default ~80).
  * @property {GizmoColors} [colors] -  Axis and state color palette.
+ * @property {?{translate?: ?string[], rotate?: ?string[], scale?: ?string[]}} [handles] -  The handles a mode shows and lets be grabbed, by their `hovered` names; null (the default) is all of them. What stands on a floor: `{ translate: ['x', 'z', 'xz'], rotate: ['y'] }`.
+ * @property {?{translate?: number, rotate?: number, scale?: number}} [snap] -  A drag goes by whole steps from where it was grabbed: world units along each axis, radians, scale factor. 0 (the default) is free, null frees all three. While snapping, the callbacks still come each move, with a delta of nothing between steps.
  * @property {number} [emissive] -  Emissive intensity multiplier when idle.
  * @property {number} [emissiveHover] -  Emissive intensity multiplier when hovered.
  * @property {boolean} [alwaysOnTop] -  Whether handles render over all scene geometry without depth testing.
@@ -143,7 +145,7 @@ bro.gizmo.show = function() {};
 bro.gizmo.hide = function() {};
 
 /**
- * Set the transform interaction mode ('translate' | 'rotate' | 'scale').
+ * Set the transform interaction mode ('translate' | 'rotate' | 'scale'); anything else throws.
  *
  * @param {string} mode - Transform mode string
  */
