@@ -1,6 +1,7 @@
 // bro.timeline — Content-addressed, forkable, time-travel live world & app engine.
 // Merkle DAG, branching, counterfactual exploration, and tamper-checked delta sync.
 
+#include "util/log.h"
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_class.h"
@@ -128,9 +129,10 @@ void HostTimeline::persistCommitAndBranch(const CommitNode& c) {
     std::vector<uint8_t> raw = serializeCommitNode(c);
     bro::cas::Hash256 chunkHash = casStore->put_chunk(raw.data(), raw.size());
     commitChunkByCommitHash[c.hash] = chunkHash;
-    casStore->register_root("commit:" + c.hash, chunkHash);
-    casStore->register_root("branch:" + currentBranch, chunkHash);
-    casStore->register_root("head", chunkHash);
+    const bool saved = casStore->register_root("commit:" + c.hash, chunkHash) &&
+                       casStore->register_root("branch:" + currentBranch, chunkHash) &&
+                       casStore->register_root("head", chunkHash);
+    if (!saved) LOG_ERROR("bro.timeline: commit %s could not be saved to its store", c.hash.c_str());
 }
 
 void HostTimeline::persistBranchPointer(const std::string& bname, const std::string& chash) {
