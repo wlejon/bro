@@ -167,10 +167,14 @@ struct Strike::Key {
     float m[4];
     uint32_t ink;   // which contrast table, and for coloured fonts the colour
     Color color;
+    // Stroked, in the target's pixels; 0 for filled glyphs.
+    float strokeWidth = 0, miterLimit = 0;
+    unsigned strokeEnds = 0;   // cap and join
 
     bool operator==(const Key& o) const {
         return font.face == o.font.face && font.size == o.font.size && font.scaleX == o.font.scaleX &&
                font.skewX == o.font.skewX && font.bold == o.font.bold && font.hint == o.font.hint && ink == o.ink &&
+               strokeWidth == o.strokeWidth && miterLimit == o.miterLimit && strokeEnds == o.strokeEnds &&
                std::equal(m, m + 4, o.m);
     }
 };
@@ -184,6 +188,7 @@ struct KeyHash {
         const std::hash<float> f;
         mix(f(k.font.size)), mix(f(k.font.scaleX)), mix(f(k.font.skewX));
         mix(size_t(k.font.bold) * 4 + size_t(k.font.hint)), mix(k.ink);
+        if (k.strokeWidth > 0) mix(f(k.strokeWidth)), mix(f(k.miterLimit)), mix(k.strokeEnds);
         for (float v : k.m) mix(f(v));
         return h;
     }
@@ -212,6 +217,13 @@ std::shared_ptr<Strike> Strike::find(const Font& font, const Matrix& m, const Pa
     const unsigned r = channel(c.r), g = channel(c.g), b = channel(c.b);
     key.ink = tableFor(r, g, b, smoothed(font.hint));
     if (font.face->colored()) key.ink |= 16 | (r << 24 | g << 16 | b << 8);
+
+    if (paint.stroke) {
+        key.ink = 0;   // (plain coverage: a stroke is no thin letter)
+        key.strokeWidth = std::floor(paint.stroke->width * m.maxScale() * 1024 + 0.5f) / 1024;
+        key.miterLimit = paint.stroke->miterLimit;
+        key.strokeEnds = unsigned(paint.stroke->cap) * 4 + unsigned(paint.stroke->join);
+    }
 
     Strikes& s = strikes();
     std::lock_guard lock(s.mutex);
@@ -272,6 +284,24 @@ std::unique_ptr<GlyphMask> Strike::make(uint16_t g, Point origin) const {
     const Font& f = key_->font;
     if (!(size_ > 0) || !std::isfinite(size_)) return nullptr;
     auto out = std::make_unique<GlyphMask>();
+    if (key_->strokeWidth > 0) {
+        const bool upright = (rest_.b == 0 && rest_.c == 0) || (rest_.a == 0 && rest_.d == 0);
+        Matrix m = rest_;
+        m.e = origin.x, m.f = origin.y;
+        Stroke stroke;
+        stroke.width = key_->strokeWidth;
+        stroke.miterLimit = key_->miterLimit;
+        stroke.cap = Stroke::Cap(key_->strokeEnds / 4);
+        stroke.join = Stroke::Join(key_->strokeEnds % 4);
+        const Path p = strokeOutline(outlineAt(f, g, size_, upright ? f.hint : Hint::None).transformed(m), stroke);
+        if (p.empty()) return nullptr;
+        const IRect b = p.controlBounds().roundOut();
+        if (b.empty() || b.width() > 4096 || b.height() > 4096) return nullptr;
+        out->bounds = b;
+        out->pixels.assign(size_t(b.width()) * size_t(b.height()), 0);
+        Coverage::fill(p, {}, b).writeTo(out->pixels.data(), size_t(b.width()), b);
+        return out;
+    }
     if (f.face->colored() && !f.face->drawsColor(g)) {
         DisplayList list;
         // Large enough for any glyph, then cut to what was drawn.
@@ -316,12 +346,27 @@ std::unique_ptr<GlyphMask> Strike::make(uint16_t g, Point origin) const {
 
 // ---- Drawing ---------------------------------------------------------------------
 
+namespace {
+
+// Whether stroked glyphs can be drawn one by one from masks as filled ones
+// are: neighbours' strokes overlap, which shows unless they are opaque, and a
+// stroke scaled unevenly is not one of an even width.
+bool strokesAsMasks(const Font& font, const Matrix& m, const Paint& paint) {
+    const Stroke& s = *paint.stroke;
+    const float along = std::hypot(m.a, m.b), across = std::hypot(m.c, m.d);
+    return s.width > 0 && s.width * along <= 64 && s.dash.empty() && !paint.shader && paint.color.a >= 1 &&
+           paint.blend == Blend::SrcOver && !font.face->colored() && std::fabs(along - across) <= along * 1e-4f &&
+           std::fabs(m.a * m.c + m.b * m.d) <= along * along * 1e-4f;
+}
+
+} // namespace
+
 void drawGlyphs(Canvas& canvas, const Font& font, std::span<const uint16_t> glyphs, std::span<const Point> at,
                 const Paint& paint) {
     if (!font.face || !(font.size > 0) || glyphs.empty()) return;
     const Matrix m = canvas.toPixels();
     // Beyond this a mask is mostly solid, and costs more than its outline.
-    const bool masks = !m.perspective() && !paint.stroke && paint.blur <= 0 &&
+    const bool masks = !m.perspective() && (!paint.stroke || strokesAsMasks(font, m, paint)) && paint.blur <= 0 &&
                        font.size * std::max(1.0f, std::fabs(font.scaleX)) * m.maxScale() <= Font::kLargestMask;
     if (masks) {
         if (m.determinant() == 0) return;
