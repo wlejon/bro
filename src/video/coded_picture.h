@@ -3,8 +3,8 @@
 // What a codec's stream says to do, for the device that decodes it: the
 // parameters its pictures share, each picture with the ones it is made from,
 // and the order they are shown in. The streams (h264_stream, h265_stream) read
-// the headers and keep the decoded picture buffer's books; vulkan_decoder does
-// the decoding.
+// the headers and keep the decoded picture buffer's books; vulkan_decoder and
+// videotoolbox_decoder do the decoding.
 
 #include "video/media_source.h"
 
@@ -42,14 +42,19 @@ struct CodedPicture {
     std::vector<ReferencePicture> references;
 };
 
+struct ParameterSets {
+    const void* next = nullptr;                       // all there are, as VkVideoDecodeH264SessionParametersCreateInfoKHR and the like
+    std::vector<std::span<const uint8_t>> units;      // the sequence's own NAL units: H.265's VPS, the SPS, its PPSs
+};
+
 /// Where a stream sends its pictures. A picture's `id` is its own until shown or dropped.
 class PictureSink {
 public:
     virtual ~PictureSink() = default;
     /// Everything from here on has these parameters. False: it cannot be decoded.
     virtual bool begin(const SequenceInfo& info) = 0;
-    /// The parameter sets have changed: VkVideoDecodeH264SessionParametersCreateInfoKHR and the like.
-    virtual bool parameters(const void* next) = 0;
+    /// The parameter sets have changed.
+    virtual bool parameters(const ParameterSets& sets) = 0;
     /// False when the device could not.
     virtual bool decode(const CodedPicture& picture, uint64_t id) = 0;
     virtual void show(uint64_t id) = 0;

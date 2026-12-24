@@ -4,8 +4,7 @@
 
 #include "video/vulkan_decoder.h"
 
-#include "video/bitstream.h"
-#include "video/coded_picture.h"
+#include "video/packet_units.h"
 
 #include "render/vulkan_context.h"
 #include "render/vulkan_util.h"
@@ -101,16 +100,12 @@ public:
             if (!pool(vk_.videoDecode().family, j.pool, j.cmd)) return false;
             if (copyQueue_ && !pool(vk_.queueFamilies().graphicsFamily, j.copyPool, j.copyCmd)) return false;
         }
-        return configuration.empty() || configure(codec, configuration);
+        return units_.configure(codec, configuration, *stream_);
     }
 
     bool decode(const MediaPacket& packet) override {
         if (!packet.data) return true;
-        bool ok = true;
-        auto each = [&](std::span<const uint8_t> unit) { ok = stream_->nal(unit, packet.pts) && ok; };
-        if (lengthSize_) eachNalSized(*packet.data, lengthSize_, each);
-        else eachNalAnnexB(*packet.data, each);
-        ok = stream_->endPicture() && ok;
+        const bool ok = units_.feed(packet, *stream_);
         // (A picture nothing can be made of is passed over, as after a jump.)
         return ok || !failed_;
     }
@@ -170,38 +165,6 @@ private:
 
     render::VulkanQueue& queueOf(const Output&) { return copyQueue_ ? *copyQueue_ : queue_; }
 
-    bool configure(Codec codec, std::span<const uint8_t> c) {
-        auto units = [&](size_t& at, int count) {
-            for (int i = 0; i < count; ++i) {
-                if (at + 2 > c.size()) return false;
-                const size_t n = size_t(c[at]) << 8 | c[at + 1];
-                at += 2;
-                if (n == 0 || at + n > c.size()) return false;
-                stream_->nal(c.subspan(at, n), 0);
-                at += n;
-            }
-            return true;
-        };
-        if (codec == Codec::H264) {   // avcC
-            if (c.size() < 7 || c[0] != 1) return false;
-            lengthSize_ = (c[4] & 3) + 1;
-            size_t at = 6;
-            if (!units(at, c[5] & 31) || at >= c.size()) return false;
-            const int pps = c[at++];
-            return units(at, pps);
-        }
-        if (c.size() < 23 || c[0] != 1) return false;   // hvcC
-        lengthSize_ = (c[21] & 3) + 1;
-        size_t at = 23;
-        for (int i = 0; i < c[22]; ++i) {
-            if (at + 3 > c.size()) return false;
-            const int count = c[at + 1] << 8 | c[at + 2];
-            at += 3;
-            if (!units(at, count)) return false;
-        }
-        return true;
-    }
-
     // --- PictureSink ---
 
     bool begin(const SequenceInfo& info) override {
@@ -211,12 +174,12 @@ private:
         return !failed_;
     }
 
-    bool parameters(const void* next) override {
+    bool parameters(const ParameterSets& sets) override {
         if (!session_) return false;
         waitJobs();
         if (parameters_) fn_.destroyParameters(device_, parameters_, nullptr);
         parameters_ = VK_NULL_HANDLE;
-        VkVideoSessionParametersCreateInfoKHR info{VK_STRUCTURE_TYPE_VIDEO_SESSION_PARAMETERS_CREATE_INFO_KHR, next};
+        VkVideoSessionParametersCreateInfoKHR info{VK_STRUCTURE_TYPE_VIDEO_SESSION_PARAMETERS_CREATE_INFO_KHR, sets.next};
         info.videoSession = session_;
         const VkResult r = fn_.createParameters(device_, &info, nullptr, &parameters_);
         if (r != VK_SUCCESS) LOG_ERROR("video: the stream's parameters were refused (%d)", int(r));
@@ -618,33 +581,9 @@ private:
     // As I420, which holds until the next call.
     void hand(const Output& o, VideoFrame& out) {
         out.colour = yuvColourOf(o.colour, container_, o.width, o.height, o.depth);
-        const size_t w = size_t(o.width), h = size_t(o.height), cw = (w + 1) / 2, ch = (h + 1) / 2, b = size_t(out.colour.bytes());
-        planes_.resize((w * h + cw * ch * 2) * b);
-        uint8_t* const y = planes_.data();
-        uint8_t* const u = y + w * h * b;
-        uint8_t* const v = u + cw * ch * b;
-        const auto take = [&]<class S>(S, int unused) {
-            const S* const luma = reinterpret_cast<const S*>(o.buffer.bytes);
-            const S* const uv = reinterpret_cast<const S*>(o.buffer.bytes + o.chromaAt);
-            S* const to[3] = {reinterpret_cast<S*>(y), reinterpret_cast<S*>(u), reinterpret_cast<S*>(v)};
-            if (unused == 0) std::memcpy(y, luma, w * h * b);
-            else for (size_t i = 0; i < w * h; ++i) to[0][i] = S(luma[i] >> unused);
-            for (size_t i = 0; i < cw * ch; ++i) {
-                to[1][i] = S(uv[i * 2] >> unused);
-                to[2][i] = S(uv[i * 2 + 1] >> unused);
-            }
-        };
-        if (b == 1) take(uint8_t{}, 0);
-        else take(uint16_t{}, 16 - o.depth);   // its bits are the high ones there
-        out.width = uint32_t(w);
-        out.height = uint32_t(h);
+        const size_t b = size_t(out.colour.bytes());
+        toI420({o.buffer.bytes, size_t(o.width) * b, o.buffer.bytes + o.chromaAt, size_t((o.width + 1) / 2) * 2 * b, o.width, o.height}, planes_, out);
         out.pts = o.pts;
-        out.y = y;
-        out.u = u;
-        out.v = v;
-        out.strideY = int(w * b);
-        out.strideU = out.strideV = int(cw * b);
-        out.storage.reset();
     }
 
     render::VulkanContext& vk_;
@@ -654,7 +593,7 @@ private:
     render::VulkanQueue* copyQueue_ = nullptr;   // where pictures are copied when the decoding family cannot
     Functions fn_;
     std::unique_ptr<CodecStream> stream_;
-    int lengthSize_ = 0;
+    PacketUnits units_;
     bool failed_ = false;
 
     SequenceInfo info_;

@@ -1,6 +1,10 @@
 #include "video/video_decoder.h"
 
+#ifdef __APPLE__
+#include "video/videotoolbox_decoder.h"
+#else
 #include "video/vulkan_decoder.h"
+#endif
 
 #include <algorithm>
 
@@ -183,7 +187,12 @@ std::unique_ptr<VideoDecoder> createVideoDecoder(const TrackInfo& track) {
         case Codec::VP9: return createVpxDecoder(track.codec, /*lowLatency=*/false, track.colour);
         case Codec::AV1: return createAv1Decoder(track.colour);
         case Codec::H264:
-        case Codec::H265: return createVulkanDecoder(track.codec, track.codecPrivate, track.colour);
+        case Codec::H265:
+#ifdef __APPLE__
+            return createVideoToolboxDecoder(track.codec, track.codecPrivate, track.colour);
+#else
+            return createVulkanDecoder(track.codec, track.codecPrivate, track.colour);
+#endif
         default: return nullptr;
     }
 }

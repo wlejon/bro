@@ -1,11 +1,14 @@
 // bro_decodestream in.h264|in.h265 [out.yuv]: decodes a stream
-// with start codes on the GPU, as I420 of eight bits. Says how many pictures
-// came out and how long it took.
+// with start codes in hardware, as I420 of the bits it has. Says how many
+// pictures came out and how long it took.
 
+#include "video/bitstream.h"
+#include "video/video_decoder.h"
+#ifndef __APPLE__
 #include "render/vulkan_context.h"
 #include "render/vulkan_debug.h"
-#include "video/bitstream.h"
 #include "video/vulkan_decoder.h"
+#endif
 
 #include <chrono>
 #include <cstdio>
@@ -41,17 +44,19 @@ int main(int argc, char** argv) {
         slices = slices || slice;
     });
 
+#ifndef __APPLE__
     render::VulkanContextConfig config;
     config.headless = true;
     config.enableValidation = !render::getAvailableValidationLayers().empty();
     render::VulkanContext vulkan(config);
     if (!vulkan.init()) return std::puts("no GPU"), 77;
     setVideoDevice(&vulkan);
+#endif
     int shown = 0, refused = 0;
     double ms = 0;
     {
-        const auto decoder = createVulkanDecoder(h265 ? Codec::H265 : Codec::H264, {});
-        if (!decoder) return std::puts("this GPU does not decode it"), 77;
+        const auto decoder = createVideoDecoder({.codec = h265 ? Codec::H265 : Codec::H264});
+        if (!decoder) return std::puts("this machine does not decode it"), 77;
         std::ofstream out;
         if (argc > 2) out.open(argv[2], std::ios::binary);
         VideoFrame frame;
@@ -77,9 +82,14 @@ int main(int argc, char** argv) {
         take();
         ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     }
+#ifndef __APPLE__
     setVideoDevice(nullptr);
+#endif
     std::printf("%d pictures of %zu, %d refused, %.1f ms\n", shown, packets.size(), refused, ms);
-    const uint32_t errors = render::vulkanValidationErrorCount();
+    uint32_t errors = 0;
+#ifndef __APPLE__
+    errors = render::vulkanValidationErrorCount();
+#endif
     if (errors) std::printf("%u validation errors\n", errors);
     return refused || errors ? 1 : 0;
 }

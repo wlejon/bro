@@ -2,7 +2,9 @@
 
 #include "video/audio_decoder.h"
 #include "video/media_source.h"
+#ifndef __APPLE__
 #include "video/vulkan_decoder.h"
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -49,7 +51,12 @@ bool decodesVideo(Codec codec) {
         case Codec::VP9:
         case Codec::AV1: return true;
         case Codec::H264:
-        case Codec::H265: return vulkanDecodes(codec);
+        case Codec::H265:
+#ifdef __APPLE__
+            return true;
+#else
+            return vulkanDecodes(codec);
+#endif
         default: return false;
     }
 }

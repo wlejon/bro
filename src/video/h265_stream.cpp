@@ -263,7 +263,12 @@ private:
                         uint32_t(stdPps_.size()), stdPps_.data()};
             sets_ = {VK_STRUCTURE_TYPE_VIDEO_DECODE_H265_SESSION_PARAMETERS_CREATE_INFO_KHR, nullptr,
                      uint32_t(stdVps_.size()), uint32_t(stdSps_.size()), uint32_t(stdPps_.size()), &setsAdd_};
-            if (!sink_.parameters(&sets_)) return false;
+            ParameterSets sets{&sets_, {}};
+            if (const auto& v = vpss_[s.std.sps_video_parameter_set_id]) sets.units.push_back(v->raw);
+            sets.units.push_back(s.raw);
+            for (const auto& v : ppss_)
+                if (v && v->std.pps_seq_parameter_set_id == s.std.sps_seq_parameter_set_id) sets.units.push_back(v->raw);
+            if (!sink_.parameters(sets)) return false;
             setsChanged_ = false;
         }
         return true;

@@ -37,18 +37,21 @@ target_link_libraries(bro_video
             Opus::opus
 )
 
+# H.264 and H.265 are decoded by macOS there, and by the GPU elsewhere (vulkan_decoder).
+if(APPLE)
+    target_sources(bro_video PRIVATE videotoolbox_decoder.cpp)
+    target_link_libraries(bro_video PRIVATE "-framework VideoToolbox" "-framework CoreMedia"
+                                            "-framework CoreVideo" "-framework CoreFoundation")
+endif()
+
 # The cameras (camera_feed), and VideoEncoder's AV1 track, encoded in hardware
 # (Media Foundation, VA-API); where brovideo has no AV1 encoder, AV1 is refused
 # and VP9 is the encoder.
 target_link_libraries(bro_video PUBLIC brovideo)
 
-# Audio-only files (WAV, FLAC, MP3, Ogg Vorbis/Opus) have no WebM track for
-# the backend registry to find; analyzeAudioPeaks falls back to broaudio's
-# streaming decoders for them.
-if(TARGET broaudio)
-    target_link_libraries(bro_video PRIVATE broaudio)
-    target_compile_definitions(bro_video PRIVATE BRO_VIDEO_HAS_BROAUDIO=1)
-endif()
+# AAC, resampling, and the files of sound alone (WAV, FLAC, MP3, Ogg) that no
+# media backend opens.
+target_link_libraries(bro_video PRIVATE broaudio)
 
 # vcpkg's unofficial-libwebm target exposes headers at include/webm/, but
 # libwebm's own headers cross-reference each other via mkvparser/... with
@@ -90,7 +93,7 @@ if(BRO_BUILD_TESTS)
     target_link_libraries(bro_mp4_test PRIVATE bro_video)
     target_compile_definitions(bro_mp4_test PRIVATE BRO_MP4_FIXTURES="${bro_SOURCE_DIR}/tests/video/mp4")
 
-    # A stream of H.264 or H.265 with start codes, decoded by the GPU to raw
+    # A stream of H.264 or H.265 with start codes, decoded in hardware to raw
     # I420: what to hold beside another decoder's, byte for byte.
     add_executable(bro_decodestream tools/decode_stream.cpp)
     target_link_libraries(bro_decodestream PRIVATE bro_video)

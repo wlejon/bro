@@ -103,8 +103,8 @@ void setChroma420(VideoFrame& out, const PlanarChroma& from, int depth, std::vec
 std::unique_ptr<VideoDecoder> createAv1Decoder(const PictureColour& container);
 
 /// What decodes a file's track on this machine: libvpx for VP8 and VP9, dav1d
-/// for AV1, the GPU for H.264 and H.265. Null when nothing here does. A container's backend
-/// gives the track's codecPrivate as the file has it (avcC, hvcC).
+/// for AV1, and for H.264 and H.265 the GPU, or macOS there. Null when nothing
+/// here does. A container's backend gives the track's codecPrivate as the file has it (avcC, hvcC).
 std::unique_ptr<VideoDecoder> createVideoDecoder(const TrackInfo& track);
 
 } // namespace bro::video
