@@ -136,6 +136,11 @@ int Canvas::saveLayer(const Layer& layer) {
     return count;
 }
 
+void Canvas::restoreAs(Blend b) {
+    if (!stack_.empty() && stack_.back().layer >= 0) layers_.back().how.blend = b;
+    restore();
+}
+
 void Canvas::restore() {
     if (stack_.empty()) return;
     const Saved saved = std::move(stack_.back());
@@ -488,6 +493,13 @@ void Canvas::drawImage(const ImageRef& image, float x, float y, const Paint& p) 
 }
 
 void Canvas::drawGlyphs(std::span<const DisplayList::Glyph> glyphs, std::shared_ptr<const void> keep, const Paint& p) {
+    if (now_.clip.coverage && std::any_of(glyphs.begin(), glyphs.end(), [](const auto& g) { return g.mask->color; })) {
+        // Colours are cut to a shape as a layer is.
+        saveLayer(Layer{});
+        drawGlyphs(glyphs, std::move(keep), p);
+        restore();
+        return;
+    }
     const IRect clip = now_.clip.bounds;
     const uint32_t first = static_cast<uint32_t>(list_.glyphs.size());
     IRect all;
@@ -495,7 +507,7 @@ void Canvas::drawGlyphs(std::span<const DisplayList::Glyph> glyphs, std::shared_
         const IRect b{g.mask->bounds.left + g.x, g.mask->bounds.top + g.y, g.mask->bounds.right + g.x,
                       g.mask->bounds.bottom + g.y};
         if (b.empty() || b.intersect(clip).empty()) continue;
-        if (now_.clip.coverage && !g.mask->color) {
+        if (now_.clip.coverage) {
             addCoverage(Coverage::mask(g.mask->pixels.data(), size_t(b.width()), b, clip), p, toPixels());
             continue;
         }

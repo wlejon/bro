@@ -34,6 +34,8 @@ public:
     int saveLayer(const Layer& layer);
     int saveLayer(float alpha) { return saveLayer(Layer{alpha}); }
     void restore();
+    /// The same, for a layer whose blend is known only now.
+    void restoreAs(Blend b);
     int saveCount() const { return static_cast<int>(stack_.size()) + 1; }
     void restoreToCount(int count);
 

@@ -15,5 +15,15 @@ add_library(bro_gfx STATIC
     path_stroke.cpp
     shade.cpp
     soft.cpp
+    font.cpp
+    font_color.cpp
+    image_file.cpp
 )
 target_include_directories(bro_gfx PUBLIC ${bro_SOURCE_DIR}/src)
+target_link_libraries(bro_gfx PRIVATE skia_harfbuzz broimage::broimage)
+
+# The system's fonts.
+if(WIN32)
+    target_sources(bro_gfx PRIVATE font_dwrite.cpp)
+    target_link_libraries(bro_gfx PUBLIC dwrite)
+endif()

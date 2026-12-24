@@ -65,3 +65,6 @@ add_subdirectory(runtime)
 if(BRO_BUILD_FUZZERS)
     add_subdirectory(fuzz)
 endif()
+
+# src/gfx beside Skia, pixel by pixel; built when asked for.
+add_subdirectory(${bro_SOURCE_DIR}/tests/gfx ${bro_BINARY_DIR}/tests/gfx EXCLUDE_FROM_ALL)

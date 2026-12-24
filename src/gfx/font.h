@@ -1,0 +1,143 @@
+#pragma once
+
+// Fonts: the faces installed or loaded from a file, and what one of them looks
+// like at a size. The system draws the glyphs, so text looks as it does
+// elsewhere on the machine; font_<system>.cpp is all that differs between them.
+
+#include "gfx/canvas.h"
+
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+struct hb_face_t;
+
+namespace bro::gfx {
+
+struct FontStyle {
+    int weight = 400;
+    bool italic = false;
+    bool operator==(const FontStyle&) const = default;
+};
+
+/// Distances from the baseline, y down: the ascent is negative.
+struct FontMetrics {
+    float ascent = 0, descent = 0, leading = 0;
+    float top = 0, bottom = 0;      // of every glyph
+    float xHeight = 0, capHeight = 0;
+    float underline = 0, underlineThickness = 0;
+    float strikeout = 0, strikeoutThickness = 0;
+};
+
+/// How far outlines are moved to sit on whole pixels. None also leaves
+/// baselines where they fall.
+enum class Hint : uint8_t { None, Slight, Full };
+
+/// One face of a family. Everything here may be called from any thread.
+class Face {
+public:
+    Face();
+    virtual ~Face();
+    Face(const Face&) = delete;
+
+    uint32_t id() const { return id_; }                    // no other face ever has it
+    const std::string& family() const { return family_; }
+    FontStyle style() const { return style_; }
+    int unitsPerEm() const { return unitsPerEm_; }
+
+    /// 0 when it has none.
+    virtual uint16_t glyph(char32_t c) const = 0;
+    virtual std::vector<uint8_t> table(uint32_t tag) const = 0;
+    /// A variable font's axes and where this face is on them.
+    virtual std::vector<std::pair<uint32_t, float>> axes() const { return {}; }
+
+    virtual FontMetrics metrics(float size, Hint hint) const = 0;
+    virtual float advance(uint16_t glyph, float size, Hint hint) const = 0;
+    virtual Path outline(uint16_t glyph, float size, Hint hint) const = 0;
+    /// Drawn by the system with its origin at `origin`, which is within a pixel
+    /// of (0, 0), and mapped by the matrix's a..d. False when it cannot be, and
+    /// is to be drawn from its outline. The coverage is as it comes, without
+    /// contrast or gamma.
+    virtual bool mask(uint16_t glyph, float size, const Matrix& m, Point origin, Hint hint, GlyphMask& out) const = 0;
+
+    /// Whether some glyphs have colours of their own.
+    bool colored() const;
+    hb_face_t* harfbuzz() const;
+
+protected:
+    std::string family_;
+    FontStyle style_;
+    int unitsPerEm_ = 1000;
+
+private:
+    const uint32_t id_;
+    mutable std::once_flag once_;
+    mutable hb_face_t* hb_ = nullptr;
+    mutable bool colored_ = false;
+};
+using FaceRef = std::shared_ptr<const Face>;
+
+/// The installed fonts. Null when there is none that fits.
+FaceRef matchFamily(const std::string& family, FontStyle style);
+FaceRef matchDefault(FontStyle style);
+/// One that has `c`, as like `family` as can be.
+FaceRef matchCharacter(const std::string& family, FontStyle style, char32_t c);
+/// A font file's bytes: TrueType, OpenType.
+FaceRef loadFace(std::shared_ptr<const void> keep, const void* data, size_t size);
+std::vector<std::string> fontFamilies();
+
+/// A face at a size.
+struct Font {
+    FaceRef face;
+    float size = 16;
+    float scaleX = 1, skewX = 0;   // x' = scaleX x + skewX y
+    bool bold = false;             // made bolder than the face is
+    Hint hint = Hint::Slight;
+
+    FontMetrics metrics() const { return face ? face->metrics(size, hint) : FontMetrics{}; }
+    uint16_t glyph(char32_t c) const { return face ? face->glyph(c) : uint16_t(0); }
+    float advance(uint16_t glyph) const { return face ? face->advance(glyph, size, hint) * scaleX : 0; }
+    Path outline(uint16_t glyph) const;
+    /// Where it leaves a mark, colours included.
+    Rect inkBounds(uint16_t glyph) const;
+};
+
+/// The masks of a font's glyphs for one transform and colour, made as they are
+/// asked for and shared by every canvas. Those used least recently go first.
+class Strike {
+public:
+    static std::shared_ptr<Strike> find(const Font& font, const Matrix& toPixels, const Paint& paint);
+
+    /// The glyph with its origin at `at` in the target's pixels; its mask is
+    /// null when it is blank. It lives as long as the strike.
+    DisplayList::Glyph glyph(uint16_t glyph, Point at);
+
+    struct Key;
+    explicit Strike(const Key& key);
+    ~Strike();
+    size_t bytes() const { return bytes_.load(std::memory_order_relaxed); }
+
+private:
+    std::unique_ptr<GlyphMask> make(uint16_t glyph, Point origin) const;
+
+    std::unique_ptr<Key> key_;
+    float size_ = 0;       // what the system is asked for, and what is left to map
+    Matrix rest_;
+    bool stepX_ = true, stepY_ = false;   // which way origins may lie between pixels
+    std::mutex mutex_;
+    std::unordered_map<uint32_t, std::unique_ptr<GlyphMask>> masks_;
+    std::atomic<size_t> bytes_{0};
+};
+
+/// Glyphs with their origins at `at` in the canvas's space.
+void drawGlyphs(Canvas& canvas, const Font& font, std::span<const uint16_t> glyphs, std::span<const Point> at,
+                const Paint& paint);
+
+/// A glyph with colours of its own, its origin at (0, 0). False when it has none.
+bool drawColorGlyph(Canvas& canvas, const Font& font, uint16_t glyph, const Color& text);
+
+} // namespace bro::gfx
