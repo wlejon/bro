@@ -55,6 +55,8 @@
  *   bro.eye.sweep(scene, opts)                one view in several states or moods, side by side
  *   bro.eye.why(scene, node), why(element)    why a thing is not seen: hidden, off-screen,
  *                                             covered (by what), too small, blending in ...
+ *   bro.eye.watch({ name: ... })              any values over time: which went wrong first,
+ *                                             on which frame, and the line that wrote it
  *   bro.eye.style(element, property)          where a CSS value comes from: the rule that won,
  *                                             file and line, and why each other lost
  *   bro.eye.diagnose(scene, opts?)            what looks wrong anywhere in a scene, ranked,
@@ -487,6 +489,63 @@ bro.eye.diagnose = function(scene, opts) {};
  * @returns {EyeWhy}
  */
 bro.eye.why = function(sceneOrElement, node) {};
+
+/**
+ * One thing that went wrong with a watched value.
+ * @typedef {Object} EyeWatchFinding
+ * @property {'not-finite'|'jump'|'wraps'|'chatter'|'runaway'|'stops'|'type'} kind
+ *   `not-finite`: became NaN or infinite. `jump`: something that moves went over
+ *   ten times as far in one frame as in those around it. `wraps`: such jumps,
+ *   all alike, over its whole range (an angle past a full turn). `chatter`: back
+ *   and forth every frame, twelve frames or more. `runaway`: a thousandfold
+ *   growth, larger every frame. `stops`: changed every frame, and then not at
+ *   all for thirty or more. `type`: became another type.
+ * @property {string} channel
+ * @property {number} frame       the first frame it shows; frames count from 0, the first after `watch`
+ * @property {number} time        `performance.now()` at that frame
+ * @property {string} message
+ * @property {*} from             the value before
+ * @property {*} to               the value then
+ * @property {number[]} frames    every jump's frame, or where a stretch starts and ends
+ * @property {string} [by]        the line that wrote it, of an `[object, 'property']`
+ * @property {string[]} alongside what else went wrong or took a step on that frame or the one before
+ */
+
+/**
+ * @typedef {Object} EyeWatchReport
+ * @property {number} frames
+ * @property {number} seconds
+ * @property {EyeWatchFinding[]} findings   in the order they came: the first is where to start
+ * @property {{name: string, kind: string, first: *, last: *, min?: number, max?: number, changes: number, spark?: string, steps?: {frame: number, from: *, to: *, by?: string}[], writers?: {at: string, count: number}[]}[]} channels
+ *   `steps` lists every change of one that changed at most 20 times;
+ *   `writers` the lines that changed an `[object, 'property']`, the busiest first
+ * @property {string} text        all of it, to print
+ */
+
+/**
+ * Looks at values at the end of every frame, and says which went wrong, on
+ * which frame, what else happened then and which line of code did it. For a
+ * thing that jumps, shakes, flies off, sticks or turns to NaN, in place of
+ * printing numbers and reading them.
+ *
+ * Each name has a function that reads the value, or `[object, 'property']`,
+ * which also notes every line that changes the property (until `stop()`, which
+ * puts the property back as it was). A value is a number, a flag or a string; of
+ * a vector, an array (64 at most) or a record, each such entry is watched, as
+ * `name.x`. Up to 256 values and 36000 frames.
+ *
+ * @example
+ *   const w = bro.eye.watch({ car: () => car.position, speed: [car, 'speed'], gear: [car, 'gear'] });
+ *   for (let i = 0; i < 300; i++) advanceTime(16);
+ *   console.log(w.stop().text);
+ *   // 300 frames, 4.78 s; 1 thing to look at, in the order they came
+ *   //   frame 141  car.y  jump: goes from 0.52 to 3.1 in one frame, 84 times the steps around it
+ *   //       with it: gear 2 → 3
+ *   //   ...
+ * @param {Object<string, function(): *|[Object, string]>} what
+ * @returns {{report: function(): EyeWatchReport, stop: function(): EyeWatchReport}}
+ */
+bro.eye.watch = function(what) {};
 
 /**
  * @typedef {Object} EyeStyleDeclaration

@@ -296,6 +296,7 @@ declare namespace bro {
     sweep: any;
     trace: any;
     visualize: any;
+    watch: any;
     why: any;
     world: any;
     [key: string]: any;
