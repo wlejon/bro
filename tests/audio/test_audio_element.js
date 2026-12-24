@@ -21,6 +21,12 @@ for (const ext of ['mp3', 'flac', 'ogg']) {
     a.pause();
 }
 
+// Without controls it has no box, where any other element would have one.
+{
+    const g = document.createElement('div'); g.style.display = 'grid'; const a = new Audio(file + 'mp3'); g.append(a); document.getElementById('root').append(g); flush();
+    assert(getComputedStyle(a).display === 'none' && g.getBoundingClientRect().height === 0, 'no box: ' + g.getBoundingClientRect().height); g.remove();
+}
+
 // What is set before there is a source is kept.
 {
     const a = new Audio(); a.volume = 0.25; a.playbackRate = 1.5; a.muted = true; a.src = file + 'mp3';

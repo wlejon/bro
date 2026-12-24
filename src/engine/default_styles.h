@@ -30,6 +30,11 @@ head, title, meta, link, style, script, noscript, datalist {
     display: none;
 }
 
+/* Sound without controls has nothing to show. */
+audio:not([controls]) {
+    display: none;
+}
+
 /* ---------- Directionality ---------- */
 /* The HTML `dir` attribute is a presentational hint for the `direction`
    property (HTML §15.3.3). A nested dir="ltr"/"rtl" overrides the inherited
