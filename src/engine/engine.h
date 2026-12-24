@@ -387,6 +387,11 @@ public:
     /// (background loads / inferences delivering their JS callbacks) has to
     /// drain whether or not app time is running.
     void addFramePump(std::function<void()> pump);
+    /// Runs as each headless advanceTime() ends, its last step laid out and
+    /// its scenes not drawn yet: a capture here is their one render of the
+    /// frame. (A frame pump's capture is a second one: the step before was
+    /// drawn as the clock moved on.)
+    void addAdvanceEndHook(std::function<void()> hook);
     /// User activity, for idle detection (bro.seat.setIdleTimeout). Every
     /// input path stamps it — libinput under DRM, the OS in a window, injected
     /// input headless — on activityClockMs(): the wall clock, or the virtual

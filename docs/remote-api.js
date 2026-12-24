@@ -28,8 +28,8 @@
  *                          stream sees it too.
  *              windowed    each presented frame read back to the CPU, at most
  *                          `fps` a second.
- *              headless    the frame composited on demand, on the virtual
- *                          clock (advanceTime), at most `fps` a second.
+ *              headless    the frame each advanceTime() call ends at, at most
+ *                          `fps` a second of the virtual clock.
  *              bro-server  no frames.
  *            The stream's pixels are frame (device) pixels: the viewport
  *            times devicePixelRatio.

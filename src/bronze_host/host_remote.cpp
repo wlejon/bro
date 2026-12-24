@@ -25,8 +25,9 @@
 //              windowed  each present is also read back (the presenter's
 //                        capture-presents mode) and submitted as a CPU frame,
 //                        at most `fps` a second.
-//              headless  the frame is composited on demand (captureHeld),
-//                        on the virtual clock, at most `fps` a second.
+//              headless  the frame an advanceTime() call ends at is composited
+//                        (captureHeld), at most `fps` a second of the virtual
+//                        clock, and sent at the next pump.
 //              server    no frames (bro-server renders nothing).
 //            Each frame carries its damage, what changed since the frame
 //            before it (render/frame_damage.h): under DRM the presenter's
@@ -364,24 +365,26 @@ void submitCpuPixels(std::shared_ptr<std::vector<uint8_t>> pixels, int w, int h)
 #endif
 }
 
+void sendHeldFrame() {
+    const uint64_t held = std::exchange(remoteHostState().heldFrame, 0);
+    if (!held) return;
+    auto pixels = std::make_shared<std::vector<uint8_t>>();
+    render::ReadbackFormat format;
+    if (remoteHostState().engine->takeHeldCapture(held, *pixels, format))
+        submitCpuPixels(std::move(pixels), remoteHostState().heldW, remoteHostState().heldH);
+}
+
 void submitCpuFrame() {
     engine::Engine& e = *remoteHostState().engine;
     const DisplayMode mode = e.displayMode();
-    if (mode != DisplayMode::Windowed && mode != DisplayMode::Headless) return;
-    auto pixels = std::make_shared<std::vector<uint8_t>>();
-    if (const uint64_t held = std::exchange(remoteHostState().heldFrame, 0)) {
-        render::ReadbackFormat format;
-        if (e.takeHeldCapture(held, *pixels, format)) submitCpuPixels(std::move(pixels), remoteHostState().heldW, remoteHostState().heldH);
-        pixels = std::make_shared<std::vector<uint8_t>>();
-    }
+    sendHeldFrame();
     const double now = e.activityClockMs();
     const double interval = 1000.0 / static_cast<double>(std::max<uint32_t>(1, remoteHostState().config.fps));
     if (now - remoteHostState().lastCpuFrameMs < interval - 0.5) return;  // (a clock stepped by 1000 / fps rounds)
     remoteHostState().lastCpuFrameMs = now;
+    auto pixels = std::make_shared<std::vector<uint8_t>>();
     int w = 0, h = 0;
     if (mode == DisplayMode::Headless) {
-        // A composite records the document as laid out; lay it out first.
-        if (e.document()) e.flushLayoutForRead(e.document());
         // The page goes on while the GPU draws the frame: waiting here for it
         // took most of a 60th of a second for a 3D scene at 2560x1440.
         *pixels = e.captureHeld(remoteHostState().heldFrame);
@@ -450,7 +453,14 @@ void pump() {
     remoteHostState().server->set_cursor(cursor);
 
     setFeeding(remoteHostState().server->wants_frames());
-    if (remoteHostState().feeding) submitCpuFrame();
+    if (!remoteHostState().feeding) return;
+    if (e.displayMode() == DisplayMode::Headless) sendHeldFrame();
+    else if (e.displayMode() == DisplayMode::Windowed) submitCpuFrame();
+}
+
+void advanced() {
+    if (remoteHostState().server && remoteHostState().feeding && remoteHostState().engine->displayMode() == DisplayMode::Headless)
+        submitCpuFrame();
 }
 
 void serverChanged(broremote::Server* server, const broremote::ServerConfig& config) {
@@ -499,6 +509,7 @@ void attachRemoteHost(engine::Engine& engine) {
         hooks.serverChanged = &serverChanged;
         broremote::api::setHostHooks(std::move(hooks));
         engine.addFramePump(&pump);
+        engine.addAdvanceEndHook(&advanced);
         engine.addShutdownHook([eng = &engine] {
             broremote::api::shutdownRemote();
             auto* cur = hostContext().slotIfPresent<RemoteHostState>(HostSlot::Remote);

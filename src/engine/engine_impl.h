@@ -151,6 +151,7 @@ struct Engine::Impl {
         bool realAudio = false;
     } audioStartup_;
     std::vector<std::function<void()>> framePumps_;
+    std::vector<std::function<void()>> advanceEndHooks_;
     std::vector<std::function<void()>> shutdownHooks_;
     std::vector<std::function<void()>> backgroundStopHooks_;
     std::vector<std::pair<std::string, bool>> activePackSubsystems_;

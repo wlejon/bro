@@ -61,6 +61,10 @@ void Engine::setDriverScriptRunning(bool on) { impl_->driverScriptRunning_ = on;
 void Engine::onFrame(std::function<void(double dtMs)> cb) {
     impl_->frameCallbacks_.push_back(std::move(cb));
 }
+void Engine::addAdvanceEndHook(std::function<void()> hook) {
+    impl_->advanceEndHooks_.push_back(std::move(hook));
+}
+
 void Engine::addFramePump(std::function<void()> pump) {
     impl_->framePumps_.push_back(std::move(pump));
 }

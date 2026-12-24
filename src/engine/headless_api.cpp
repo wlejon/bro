@@ -332,6 +332,8 @@ void Engine::advanceTime(double ms) {
         impl_->traceFrameEnd();
         impl_->inTimeStep_ = false;
     }
+    const auto hooks = impl_->advanceEndHooks_;
+    for (const auto& hook : hooks) hook();
 }
 
 std::string Engine::eval(const std::string& code) {

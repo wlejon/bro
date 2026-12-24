@@ -106,6 +106,7 @@ void Engine::shutdown() {
     for (auto& hook : impl_->shutdownHooks_) hook();
     impl_->shutdownHooks_.clear();
     impl_->framePumps_.clear();
+    impl_->advanceEndHooks_.clear();
 
     // No JS compile may still be running on bronze's compile pool while the
     // engine tears down: queued ones are dropped, running ones finish.
