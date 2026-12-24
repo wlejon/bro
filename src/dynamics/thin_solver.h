@@ -19,6 +19,7 @@ public:
         double force[3] = {0, 0, 0};
         double torque[3] = {0, 0, 0};  // about its centre
         float vel[3] = {0, 0, 0}, spin[3] = {0, 0, 0};  // as its step began (set then)
+        bool sleeps = false;      // whether it may, but for the thin things on it
     };
     // What touched, and how it pressed: where the next step's contacts go on from.
     struct Kept {

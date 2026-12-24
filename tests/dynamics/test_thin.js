@@ -248,3 +248,27 @@ for (const [friction, stays] of [[0.45, true], [0.1, false]]) {
     assert(most < 0.01, `the load hangs where it was: it went ${(1000 * most).toFixed(1)} mm`);
     w.destroy();
 }
+
+// --- a load that has hung still for a while, then pulled: the cord pulls with all of it at once ---
+{
+    const w = D.createWorld(), points = [];
+    for (let i = 0; i <= 30; i++) points.push(0, 2 - 0.03 * i, 0);
+    const cord = w.addThin({ points, radius: 0.004, mass: 0.012 });
+    cord.hold(0);
+    const load = w.addBox({ position: [0, 1.05, 0], half: [0.05, 0.05, 0.05], mass: 2 });
+    cord.hold(30, { body: load });
+    let worst = 0;
+    for (let i = 1; i <= 80; i++) {
+        const more = 3 * Math.max(0, i - 20);
+        if (more) w.applyForce(load, [0, -more, 0]);
+        w.step(1 / 60);
+        worst = Math.max(worst, Math.abs(cord.pulls()[15] - 2 * 9.81 - more));
+    }
+    assert(worst < 0.5, `it pulls with what hangs on it: off by ${worst.toFixed(1)} N`);
+    // And let go of, the load can sleep.
+    cord.letGo(30);
+    w.addBox({ position: [0, 0, 0], half: [1, 0.05, 1], mass: 0 });
+    for (let i = 0; i < 240; i++) w.step(1 / 60);
+    assert(w.counts.awake === 0, 'let go of, it comes to rest and sleeps');
+    w.destroy();
+}

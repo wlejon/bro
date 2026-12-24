@@ -938,12 +938,17 @@ void World::Impl::carryThin() {
         if (!hasValidBody(c.body)) continue;
         put(c.vel, b3Body_GetLinearVelocity(bodies[c.body].id));
         put(c.spin, b3Body_GetAngularVelocity(bodies[c.body].id));
+        // (What falls asleep in the step to come has no speed after it, and what the step gave it would be lost.)
+        c.sleeps = b3Body_IsSleepEnabled(bodies[c.body].id);
+        b3Body_EnableSleep(bodies[c.body].id, false);
         b3Body_ApplyForceToCenter(bodies[c.body].id, toB3(of(c.force)), true);
         b3Body_ApplyTorque(bodies[c.body].id, toB3(of(c.torque)), true);
     }
 }
 
 void World::Impl::stepThin(const World& self, float dt) {
+    for (const ThinSolver::Carry& c : thin.carried)
+        if (c.sleeps && hasValidBody(c.body)) b3Body_EnableSleep(bodies[c.body].id, true);
     if (!thin.any()) {
         thin.carried.clear();
         thin.kept.clear();
