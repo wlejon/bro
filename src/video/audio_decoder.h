@@ -3,6 +3,7 @@
 #include "video/media_packet.h"
 #include <cstdint>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 namespace bro::video {
@@ -12,7 +13,7 @@ namespace bro::video {
 struct AudioFrame {
     uint32_t sampleRate = 0;
     uint32_t channels = 0;
-    TimeNs pts = 0;
+    TimeNs pts = 0;              // of the first sample: the packet's, but for a decoder that holds sound back
     std::vector<float> samples;  // length = frames * channels
 };
 
@@ -20,29 +21,22 @@ class AudioDecoder {
 public:
     virtual ~AudioDecoder() = default;
 
-    // Ask for PCM in a specific shape — the audio engine's sample rate and a
-    // channel count it can mix — instead of whatever the stream happens to
-    // carry. Returns false if the decoder can't convert, in which case it
-    // keeps emitting its native format.
-    //
-    // This is what makes STREAMING playback possible. Converting rates chunk
-    // by chunk needs a resampler that carries filter state across calls;
-    // bro's own is a one-shot offline function, so a decoder that can't do
-    // this leaves the caller to decode the whole track up front and convert
-    // it in one pass. A decoder wrapping libswresample can, and streams.
-    virtual bool setOutputFormat(uint32_t sampleRate, uint32_t channels) {
-        (void)sampleRate; (void)channels;
-        return false;
-    }
-
-    // Feed one compressed packet and return the decoded PCM. Single
-    // packet in → single frame out (Opus/Vorbis don't fan out).
+    // Feed one compressed packet and return the decoded PCM, at the stream's
+    // own rate and channels (AudioReader makes others of them). Single packet
+    // in → single frame out.
     virtual bool decode(const MediaPacket& pkt, AudioFrame& out) = 0;
 
     // Drop buffered decoder state after the source has jumped. See
     // VideoDecoder::flush().
     virtual void flush() {}
 };
+
+// AAC decoder (broaudio's: LC, HE and HE v2) for the stream an
+// AudioSpecificConfig describes; null, with the reason logged, for the rest.
+std::unique_ptr<AudioDecoder> createAacDecoder(const std::vector<uint8_t>& config);
+
+/// Whether a codecs= entry ("mp4a.40.2") names AAC that it decodes.
+bool isPlayableAac(std::string_view codec);
 
 // Opus decoder (libopus). `channels` and `sampleRate` come from the
 // container; sampleRate must be one of {8k,12k,16k,24k,48k}.

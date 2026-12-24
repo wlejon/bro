@@ -37,7 +37,7 @@ public:
     bool readPacket(MediaPacket& out) override;
     /// To the last key frame shown at or before `pts` of the first active
     /// video track, and every other active track to where that is shown; sound
-    /// 80 ms before it, for its decoder to have settled by then.
+    /// half a second before it, for its decoder to have settled by then.
     bool seekTo(TimeNs pts) override;
     void setActiveTracks(const std::vector<uint32_t>& trackIds) override;
 
@@ -84,6 +84,8 @@ private:
     void soundEntry(Boxes entry, uint32_t type, Track& t);
     bool pcmRuns(Boxes stbl, uint32_t frames, Track& t);
     void editList(Boxes elst, uint32_t movieScale, Track& t);
+    void padding(Boxes meta);
+    bool replicated(const Track& t);
     void fragment(const std::vector<uint8_t>& moof, uint64_t moofAt);
     void finish();
 

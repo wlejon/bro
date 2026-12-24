@@ -88,10 +88,9 @@ assert(v.currentTime < 0.01, 'and back to the start');
 assert(v.stepFrame(1) === 0, 'stepFrame does nothing with no pictures to step');
 
 // ── currentTime advances while it plays ───────────────────────────────────
-// Video runs on the host wall clock, so waiting means wallSleep, not
-// advanceTime. flush() is what pumps the pipeline in headless.
+// The position follows the sound, which advanceTime renders.
 
-function pump(ms) { wallSleep(ms); flush(); }
+function pump(ms) { for (let t = 0; t < ms; t += 10) advanceTime(10); }
 
 let playFired = 0;
 v.addEventListener('play', function () { playFired++; });
@@ -104,7 +103,7 @@ v.play();
 assert(!v.paused, 'it reports playing');
 pump(250);
 const t1 = v.currentTime;
-assert(t1 > 0.05, 'currentTime moved while playing (' + t1.toFixed(3) + 's)');
+assert(Math.abs(t1 - 0.25) < 0.05, 'currentTime moved with the sound (' + t1.toFixed(3) + 's)');
 assert(t1 < v.duration, 'and has not run past the end yet');
 
 // ── pause freezes it ──────────────────────────────────────────────────────

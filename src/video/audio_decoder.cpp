@@ -2,6 +2,9 @@
 
 #include "video/media_source.h"
 
+#include "broaudio/codec/aac_decoder.h"
+#include "util/log.h"
+
 #include <opus/opus.h>
 
 #include <bit>
@@ -63,6 +66,25 @@ private:
     OpusDecoder* dec_ = nullptr;
 };
 
+class AacAudioDecoder final : public AudioDecoder {
+public:
+    explicit AacAudioDecoder(std::unique_ptr<broaudio::AacDecoder> dec) : dec_(std::move(dec)) {}
+
+    bool decode(const MediaPacket& pkt, AudioFrame& out) override {
+        out.samples.clear();
+        if (!pkt.data || !dec_->decode(pkt.data->data(), pkt.data->size(), out.samples)) return false;
+        out.sampleRate = static_cast<uint32_t>(dec_->sampleRate());
+        out.channels = static_cast<uint32_t>(dec_->channels());
+        out.pts = pkt.pts;
+        return true;
+    }
+
+    void flush() override { dec_->reset(); }
+
+private:
+    std::unique_ptr<broaudio::AacDecoder> dec_;
+};
+
 class PcmDecoder final : public AudioDecoder {
 public:
     PcmDecoder(PcmFormat format, uint32_t sampleRate, uint32_t channels)
@@ -102,9 +124,27 @@ std::unique_ptr<AudioDecoder> createOpusDecoder(uint32_t sampleRate, uint32_t ch
     return std::make_unique<OpusAudioDecoder>(sampleRate, channels);
 }
 
+std::unique_ptr<AudioDecoder> createAacDecoder(const std::vector<uint8_t>& config) {
+    std::string error;
+    auto dec = broaudio::AacDecoder::create(config.data(), config.size(), &error);
+    if (!dec) {
+        LOG_WARN("video: the sound is not decoded: %s", error.c_str());
+        return nullptr;
+    }
+    return std::make_unique<AacAudioDecoder>(std::move(dec));
+}
+
+bool isPlayableAac(std::string_view codec) {
+    // MPEG-4's object types 2, 5 and 29, and MPEG-2's low complexity profile.
+    for (const std::string_view known : {"mp4a.40.2", "mp4a.40.02", "mp4a.40.5", "mp4a.40.05", "mp4a.40.29", "mp4a.67", "aac"})
+        if (codec == known) return true;
+    return false;
+}
+
 std::unique_ptr<AudioDecoder> createAudioDecoder(const TrackInfo& track) {
     switch (track.codec) {
         case Codec::Opus: return createOpusDecoder(track.sampleRate, track.channels);
+        case Codec::AAC: return createAacDecoder(track.codecPrivate);
         case Codec::PCM: {
             const PcmFormat format = PcmFormat::from(track.codecPrivate);
             if (!format.valid() || track.channels == 0) return nullptr;

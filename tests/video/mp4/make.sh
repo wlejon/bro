@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Makes the files bro_mp4_test reads, and what ffprobe says is in each: a line
 # a packet of track, pts in microseconds, bytes, K for a key frame, CRC-32.
-# Needs ffmpeg with libx264, libx265 and libopus. The files are in git; this is
+# Needs ffmpeg with libx264, libx265 and libopus, and for one macOS's afconvert. The files are in git; this is
 # how to add to them.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -18,6 +18,12 @@ ff -ss 1 -i whole.mp4 -c copy cut.mp4
 ff -itsoffset 0.5 -i whole.mp4 -i whole.mp4 -map 0:v -map 1:a -c copy waits.mp4
 ff "${SRC[@]}" -vf setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc:range=tv -c:v libx265 -crf 40 -pix_fmt yuv420p10le -x265-params "log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc" \
     -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -tag:v hvc1 -an -movflags write_colr wide.mp4
+# An encoder that writes its padding in a remark. Its sound is looked at, not its packets.
+if command -v afconvert > /dev/null; then
+    ff -f lavfi -i "sine=440:d=2:r=48000" -ac 2 padded.wav
+    afconvert -f m4af -d aach -b 40000 padded.wav padded_he.m4a
+    rm padded.wav
+fi
 for f in *.mp4 *.mov; do
     : > "$f.packets"
     n=0

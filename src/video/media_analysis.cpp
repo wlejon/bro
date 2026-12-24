@@ -1,6 +1,6 @@
 #include "video/media_analysis.h"
 
-#include "video/audio_decoder.h"
+#include "video/audio_reader.h"
 #include "video/media_backend.h"
 #include "video/media_source.h"
 #include "video/video_decoder.h"
@@ -8,9 +8,7 @@
 
 #include "util/log.h"
 
-#if defined(BRO_VIDEO_HAS_BROAUDIO) && BRO_VIDEO_HAS_BROAUDIO
 #include "broaudio/io/audio_stream.h"
-#endif
 
 #include <algorithm>
 #include <cmath>
@@ -65,7 +63,6 @@ bool clampWindow(Window w, TimeNs duration, TimeNs& from, TimeNs& to) {
     return to > from;
 }
 
-#if defined(BRO_VIDEO_HAS_BROAUDIO) && BRO_VIDEO_HAS_BROAUDIO
 // Audio-only files — WAV, FLAC, MP3, Ogg Vorbis, Ogg Opus — which no media
 // backend claims: decode through broaudio's pull decoder, one chunk at a time
 // (the file is never resident), seeking to the window's start. Same buckets
@@ -152,7 +149,6 @@ bool analyzeAudioFilePeaks(const std::string& path, int buckets, AudioPeaks& out
     }
     return n > 0;
 }
-#endif
 
 } // namespace
 
@@ -161,11 +157,7 @@ bool analyzeAudioPeaks(const std::string& path, int buckets, AudioPeaks& out,
     if (buckets <= 0) return false;
 
     Opened opened = openAny(path, TrackKind::Audio);
-#if defined(BRO_VIDEO_HAS_BROAUDIO) && BRO_VIDEO_HAS_BROAUDIO
     if (!opened) return analyzeAudioFilePeaks(path, buckets, out, window);
-#else
-    if (!opened) return false;
-#endif
     const TrackInfo* track = &opened.track;
     const auto& dec = opened.audio;
 
@@ -286,7 +278,6 @@ bool decodeAudioTrack(const std::string& path, AudioPcm& out) {
     out = AudioPcm{};
     Opened opened = openAny(path, TrackKind::Audio);
     if (!opened) {
-#if defined(BRO_VIDEO_HAS_BROAUDIO) && BRO_VIDEO_HAS_BROAUDIO
         broaudio::AudioFileStream s;
         if (!s.open(path.c_str())) return false;
         const int ch = s.channels(), rate = s.sampleRate();
@@ -301,26 +292,18 @@ bool decodeAudioTrack(const std::string& path, AudioPcm& out) {
             out.samples.insert(out.samples.end(), buf.begin(), buf.begin() + static_cast<size_t>(got) * ch);
         }
         return !out.samples.empty();
-#else
-        return false;
-#endif
     }
-    const TrackInfo* track = &opened.track;
-    const auto& dec = opened.audio;
-    opened.source->setActiveTracks({track->id});
-    out.sampleRate = track->sampleRate;
-    out.channels = track->channels;
-    MediaPacket pkt;
-    AudioFrame frame;
-    while (opened.source->readPacket(pkt)) {
-        if (pkt.trackId != track->id) continue;
-        if (!dec->decode(pkt, frame)) continue;
-        if (frame.sampleRate) out.sampleRate = frame.sampleRate;
-        if (frame.channels) out.channels = frame.channels;
-        out.samples.insert(out.samples.end(), frame.samples.begin(), frame.samples.end());
+    const auto reader = AudioReader::open(std::move(opened.source), std::move(opened.audio), opened.track, 0, 0);
+    if (!reader) return false;
+    out.sampleRate = reader->sampleRate();
+    out.channels = reader->channels();
+    std::vector<float> samples;
+    for (;;) {
+        const AudioReader::Got got = reader->read(samples);
+        if (got == AudioReader::Got::End) break;
+        if (got == AudioReader::Got::Sound) out.samples.insert(out.samples.end(), samples.begin(), samples.end());
     }
-    if (!out.channels) out.channels = 1;
-    return out.sampleRate > 0 && !out.samples.empty();
+    return !out.samples.empty();
 }
 
 bool grabThumbnails(const std::string& path, int count, int height,

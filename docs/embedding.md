@@ -278,7 +278,7 @@ every path that plays media picks them up, `<video>` included:
 
 bro::video::MediaBackend backend;
 backend.name = "mine";
-backend.priority = 100;          // bro's built-in WebM backend is 0
+backend.priority = 100;          // bro's built-in WebM and MP4 backends are 0
 backend.open = [](const std::string& path) -> std::unique_ptr<bro::video::MediaSource> {
     auto src = std::make_unique<MySource>();
     if (!src->open(path)) return nullptr;   // not our format; stay quiet
@@ -327,9 +327,9 @@ Rules worth knowing:
   anything on for your decoder to read back. `codecPrivate` is a flat blob,
   which is all WebM needs; a richer decoder usually wants a whole parameter
   struct, and flattening it loses the details that make the stream decodable.
-- Implement `AudioDecoder::setOutputFormat(rate, channels)` if you can resample.
-  That is what decides whether `<video>` **streams** its audio or decodes the
-  whole track into memory at load; see `layout/el_video.cpp`.
+- An `AudioDecoder` gives the stream's own rate and channels. `AudioReader`
+  (`video/audio_reader.h`) makes the engine's of them as it plays, and puts
+  silence where packets are missing.
 - Implement `MediaSource::setActiveTracks()` if your demuxer can skip streams.
   A player opens the file twice (once for video, once for audio) and without it
   each instance reads and discards the other's packets.

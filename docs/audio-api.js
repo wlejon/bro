@@ -1272,9 +1272,7 @@ class AudioContext {
    * Decodes WAV / FLAC / MP3 / Ogg Vorbis / Ogg Opus / M4A (AAC) bytes
    * synchronously (format from the leading bytes; Opus decodes at 48 kHz
    * over libopus, in every build with vcpkg - without libopus Opus input
-   * fails with a reason saying so; M4A/MP4 AAC decodes through the
-   * platform's decoder, Media Foundation on Windows and AudioToolbox on
-   * macOS, and fails on Linux with "M4A/AAC needs a platform AAC decoder"),
+   * fails with a reason saying so; AAC is LC, HE and HE v2),
    * resamples to the engine rate, and returns an already-settled promise of
    * an AudioBuffer.
    * The AudioBuffer (and the promise object itself, so

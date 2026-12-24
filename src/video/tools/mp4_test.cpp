@@ -1,14 +1,19 @@
 // The MP4 reader against ffprobe: every packet of the files in tests/video/mp4
 // (made and listed by make.sh there), seeks within them, and the same files
-// damaged, which have to be read or refused, and no more than that.
+// damaged, which have to be read or refused, and no more than that. And
+// AudioReader, over their sound.
 
+#include "video/audio_reader.h"
 #include "video/mp4_demuxer.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -103,10 +108,47 @@ void seeks(const fs::path& file) {
         if (!in.seekTo(to)) return fail(name + ": will not seek");
         bool sound = false;
         while (in.readPacket(m) && m.trackId != video) {
-            if (!sound && m.pts > std::max<TimeNs>(0, want - 80'000'000)) fail(name + ": sound starts too late for its decoder");
+            if (!sound && m.pts > std::max<TimeNs>(0, want - 500'000'000)) fail(name + ": sound starts too late for its decoder");
             sound = true;
         }
         if (m.pts != want || !m.keyframe) return fail(name + ": a seek to " + std::to_string(ms) + " ms lands elsewhere");
+    }
+}
+
+/// The sound is a sine of 440 Hz that begins at 0: read from anywhere, at
+/// another rate, it has to be where in its turn that instant is.
+void sound(const fs::path& file) {
+    const std::string name = file.filename().string();
+    for (const uint32_t rate : {0u, 44100u}) {
+        auto in = std::make_unique<Mp4Demuxer>();
+        if (!in->open(file.string())) return;
+        TrackInfo track;
+        for (const TrackInfo& t : in->tracks())
+            if (t.kind == TrackKind::Audio) track = t;
+        if (!track.id) return;
+        const auto reader = AudioReader::open(std::move(in), createAudioDecoder(track), track, rate, 2);
+        if (!reader) return fail(name + ": its sound is not decoded");
+        if (rate && reader->sampleRate() != rate) return fail(name + ": its sound comes at another rate");
+        const double step = 2 * std::numbers::pi * 440 / reader->sampleRate();
+        for (const double at : {0.0, 0.25, 0.4321, 0.8}) {
+            reader->seek(static_cast<TimeNs>(at * 1e9));
+            std::vector<float> all, some;
+            while (reader->read(some) == AudioReader::Got::Sound) all.insert(all.end(), some.begin(), some.end());
+            const size_t length = all.size() / reader->channels(), want = static_cast<size_t>((track.durationNs / 1e9 - at) * reader->sampleRate());
+            if (length + 2 < want || length > want + 2)
+                fail(name + " from " + std::to_string(at) + ": " + std::to_string(length) + " frames of sound, not " + std::to_string(want));
+            if (name.starts_with("fragments")) continue;   // without an edit list, they do not say what comes before 0
+            double s = 0, c = 0;
+            for (size_t i = 0; i < 6000 && i < length; ++i) {
+                const double turn = step * static_cast<double>(i) + 2 * std::numbers::pi * 440 * at;
+                s += all[i * reader->channels()] * std::sin(turn);
+                c += all[i * reader->channels()] * std::cos(turn);
+            }
+            const bool halved = name == "padded_he.m4a";   // made stereo at 3 dB less
+            const double ms = std::atan2(c, s) / (2 * std::numbers::pi * 0.44), level = 2 * std::hypot(s, c) / 6000;
+            if (std::abs(ms) > 0.1 || std::abs(level - (halved ? 0.088 : 0.125)) > 0.02)
+                fail(name + " from " + std::to_string(at) + ": the sound is " + std::to_string(ms) + " ms out, at a level of " + std::to_string(level));
+        }
     }
 }
 
@@ -151,9 +193,11 @@ int main(int argc, char** argv) {
     int files = 0;
     for (const auto& e : fs::directory_iterator(dir)) {
         const std::string kind = e.path().extension().string();
+        if (kind == ".m4a") sound(e.path());
         if (kind != ".mp4" && kind != ".mov") continue;
         compare(e.path());
         seeks(e.path());
+        sound(e.path());
         damaged(e.path(), scratch);
         ++files;
         if (e.path().filename() == "turned.mov") {

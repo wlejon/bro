@@ -19,9 +19,8 @@
 // the last picture's timestamp falls one presentation interval short of the
 // declared duration by construction — gating on that is a file that never ends.
 //
-// Deliberately real seconds and not advanceTime(): the media clock is a host
-// steady_clock anchor, so virtual time does not move it. The lengths here are
-// the smallest that separate the two behaviours by a comfortable margin.
+// The position follows the sound, which advanceTime renders. The sound waits
+// for the first picture, which a thread of its own decodes.
 
 const os = require('os');
 const path = require('path');
@@ -79,6 +78,8 @@ function pump(ms) {
     assert(ready, 'the file opens');
 }
 
+function play(ms) { for (let t = 0; t < ms; t += 10) advanceTime(10); }
+
 // ── the length is the resource's, not the video track's ───────────────────
 assert(Math.abs(v.duration - SOUND_SECONDS) < 0.1,
        'duration is the whole resource (' + SOUND_SECONDS + 's), got ' +
@@ -89,7 +90,8 @@ assert(!v.ended, 'and a freshly loaded file has not ended');
 // This is the assertion the old rule failed: at 1 s the pictures ran out half a
 // second ago, and the element used to have fired 'ended' and paused itself.
 v.play();
-pump(1000);
+assert(waitUntil(() => { advanceTime(10); return v.currentTime > 0; }), 'the sound starts once the picture is there');
+play(900);
 assert(!v.ended, "past the last picture the element has not ended, at " +
                  v.currentTime.toFixed(3) + 's');
 assert(!v.paused, 'and it is still playing');
@@ -109,7 +111,7 @@ assert(v.currentTime > PICTURE_SECONDS + 0.2,
        v.currentTime.toFixed(3) + 's');
 
 // ── the end of the sound is the end of the file ───────────────────────────
-pump(1600);
+play(1300);
 assert(v.ended, 'the file ends when its sound does, at ' + v.currentTime.toFixed(3) + 's');
 assert(endedAt >= 0, "and 'ended' fired");
 

@@ -1,10 +1,12 @@
 // Fuzz harness for broaudio file/tag decoders (WAV, FLAC, MP3, Ogg Vorbis/Opus,
-// MP4/M4A, Matroska/WebM tags) and bro video parsers (AV1 OBU, WebM demuxer).
+// MP4/M4A, Matroska/WebM tags) and bro video parsers (AV1 OBU, WebM and MP4 demuxers), AAC packets.
 
 #include "fuzz_driver.h"
 
 #include "video/av1_obu.h"
+#include "video/mp4_demuxer.h"
 #include "video/webm_demuxer.h"
+#include <broaudio/codec/aac_decoder.h>
 #include <broaudio/io/audio_file.h>
 #include <broaudio/io/audio_tags.h>
 
@@ -56,7 +58,7 @@ ScratchWebM& scratch() {
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     if (!data || size < 2) return 0;
-    const uint8_t selector = data[0] % 4u;
+    const uint8_t selector = data[0] % 6u;
     const uint8_t* payload = data + 1;
     const size_t n = std::min<size_t>(size - 1, 32768);
 
@@ -88,6 +90,23 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             }
             break;
         }
+        case 4: {
+            auto& sf = scratch();
+            if (sf.write(payload, n)) {
+                bro::video::Mp4Demuxer demux;
+                if (demux.open(sf.path.string())) {
+                    bro::video::MediaPacket pkt;
+                    for (int i = 0; i < 32 && demux.readPacket(pkt); ++i) {}
+                }
+            }
+            break;
+        }
+        case 5: {   // a configuration of two bytes, then packets of 64
+            const auto dec = broaudio::AacDecoder::create(payload, std::min<size_t>(n, 2));
+            std::vector<float> out;
+            for (size_t at = 2; dec && at < n; at += 64) (void)dec->decode(payload + at, std::min<size_t>(64, n - at), out);
+            break;
+        }
     }
     return 0;
 }
@@ -102,6 +121,8 @@ int main(int argc, char** argv) {
         lit("\x00" "ID3\x04\x00\x00\x00\x00\x00\x0fTIT2\x00\x00\x00\x05\x00\x00\x03Test"),
         lit("\x01" "OggS\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x13OpusHead\x01\x02\x00\x00\x80\xbb\x00\x00\x00\x00\x00"),
         lit("\x02\x12\x00\x0a\x0b\x00\x00\x00\x42\xab\xbf\xc3\x77\x6b\xe4\x01"),
+        lit("\x04\x00\x00\x00\x18" "ftypisom\x00\x00\x02\x00isommp41\x00\x00\x00\x08moov"),
+        lit("\x05\x12\x10\x21\x10\x04\x60\x8c\x1c\x00\x00\x00\x00\x00\x00\x00"),
         lit("\x03\x1a\x45\xdf\xa3\x93\x42\x82\x84webm\x42\x87\x81\x02\x42\x85\x81\x02"),
     };
     return bro::fuzz::runStandalone("bro_fuzz_audio_video", argc, argv, seeds, 4000, 16384);

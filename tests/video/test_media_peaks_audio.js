@@ -15,10 +15,8 @@ const files = [
     { name: 'mp3', file: path.resolve(FIX, 'quiet_loud.mp3'), rate: 44100, slack: 0.06 },
     { name: 'vorbis', file: path.resolve(FIX, 'quiet_loud.ogg'), rate: 22050 },
     { name: 'opus', file: path.resolve(FIX, 'quiet_loud.opus'), rate: 48000 },
+    { name: 'm4a', file: path.resolve(FIX, 'quiet_loud.m4a'), rate: 44100 },
 ];
-// M4A (AAC) through the platform's decoder; Linux has none (null there).
-if (os.platform() !== 'linux') files.push({ name: 'm4a', file: path.resolve(FIX, 'quiet_loud.m4a'), rate: 44100 });
-else assert(bro.media.peaks(path.resolve(FIX, 'quiet_loud.m4a')) === null, 'Linux: no AAC decoder, so M4A peaks are null');
 
 // WAV straight from the engine's own writer.
 {

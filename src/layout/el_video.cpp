@@ -7,13 +7,12 @@
 #include <future>
 
 #include "broaudio/engine.h"
-#include "broaudio/dsp/resampler.h"
 #include "dom/element.h"
 #include "dom/event.h"
 #include "dom/event_dispatch.h"
 #include "util/log.h"
 #include "util/subresource_access.h"
-#include "video/audio_decoder.h"
+#include "video/audio_reader.h"
 #include "video/media_backend.h"
 #include "video/video_pipeline.h"
 
@@ -31,18 +30,14 @@ static constexpr double kTimeUpdateIntervalSec = 0.25;
 // small enough that a seek doesn't have to throw much away.
 static constexpr double kAudioBufferSeconds = 0.5;
 
-// Streaming audio mixes at most this many channels. broaudio's live PCM
-// streams are mono/stereo, so a 5.1 track is downmixed by the decoder's
-// resampler, which folds centre and surrounds in at the right levels rather
-// than dropping them.
+// broaudio's live PCM streams are mono or stereo: AudioReader mixes a 5.1 track
+// down to that.
 static constexpr uint32_t kMaxStreamChannels = 2;
 
 ElVideo::ElVideo(render::Renderer* renderer) : renderer_(renderer) {}
 ElVideo::~ElVideo() {
     *alive_ = false;
     closeStreamingAudio();
-    stopAudioPlayback();
-    if (audioEngine_ && audioClipId_ >= 0) { audioEngine_->deleteClip(audioClipId_); audioClipId_ = -1; }
     pipeline_.reset();
 }
 
@@ -58,8 +53,6 @@ void ElVideo::unload() {
     // audio playing under the new video.
     closeStreamingAudio();
     stopAudioPlayback();
-    if (audioEngine_ && audioClipId_ >= 0) audioEngine_->deleteClip(audioClipId_);
-    audioClipId_ = -1;
     pipeline_.reset();
     invalidateCachedFrame();
     currentSrc_.clear();
@@ -139,12 +132,9 @@ bool ElVideo::load(const std::string& path) {
     lastTimeUpdateSec_ = -1.0;
 
     // Audio runs on its own demuxer: VideoPipeline's source pumps video only
-    // and drops audio packets, so the file is opened a second time. Prefer
-    // streaming; fall back to predecoding when the decoder can't resample.
+    // and drops audio packets, so the file is opened a second time.
     OpenedSource opened = audioOpen.valid() ? audioOpen.get() : OpenedSource{};
-    if (audioEngine_ && pipeline_->audioDecoder()) {
-        if (!openStreamingAudio(resolved, std::move(opened))) openAudioTrack(resolved);
-    }
+    if (audioEngine_ && pipeline_->audioDecoder()) openStreamingAudio(resolved, std::move(opened));
     return true;
 }
 
@@ -163,72 +153,50 @@ ElVideo::OpenedSource ElVideo::openSource(const std::string& resolvedPath) {
 
 // ── Streaming audio ────────────────────────────────────────────────────────
 
-bool ElVideo::openStreamingAudio(const std::string& resolvedPath, OpenedSource opened) {
+void ElVideo::openStreamingAudio(const std::string& resolvedPath, OpenedSource opened) {
     closeStreamingAudio();
-    if (!audioEngine_) return false;
+    if (!audioEngine_) return;
 
     if (!opened.source) opened = openSource(resolvedPath);
-    std::unique_ptr<bro::video::MediaSource> source = std::move(opened.source);
-    const std::shared_ptr<const bro::video::MediaBackend> backend = std::move(opened.backend);
-    if (!source || !backend || !backend->makeAudioDecoder) return false;
+    if (!opened.source || !opened.backend || !opened.backend->makeAudioDecoder) return;
 
     const uint32_t engineRate = static_cast<uint32_t>(audioEngine_->sampleRate());
-    std::unique_ptr<bro::video::AudioDecoder> decoder;
-    uint32_t trackId = 0, channels = 0;
-    for (const auto& t : source->tracks()) {
+    const std::vector<bro::video::TrackInfo> tracks = opened.source->tracks();
+    for (const auto& t : tracks) {
         if (t.kind != bro::video::TrackKind::Audio) continue;
-        auto dec = backend->makeAudioDecoder(t);
-        if (!dec) continue;
-        channels = t.channels > kMaxStreamChannels ? kMaxStreamChannels : t.channels;
-        if (channels == 0) continue;
-        // The whole decision: a decoder that can hand back engine-rate PCM
-        // chunk by chunk can stream. One that can't would need a resampler
-        // carrying state across calls, which bro doesn't have.
-        if (!dec->setOutputFormat(engineRate, channels)) continue;
-        decoder = std::move(dec);
-        trackId = t.id;
+        auto decoder = opened.backend->makeAudioDecoder(t);
+        if (!decoder) continue;
+        audioReader_ = bro::video::AudioReader::open(std::move(opened.source), std::move(decoder), t, engineRate, kMaxStreamChannels);
         break;
     }
-    if (!decoder || trackId == 0) return false;
-
-    // Now that we know which track we want, stop the demuxer delivering the
-    // video packets we would only throw away.
-    source->setActiveTracks({trackId});
-
-    const int ringFrames = static_cast<int>(engineRate * (kAudioBufferSeconds * 2));
-    int streamId = audioEngine_->createStream(static_cast<int>(channels), ringFrames);
-    if (streamId < 0) return false;
-    // Created running; hold it until play(). Nothing has been pushed yet, so
-    // leaving it live would just accumulate underruns.
-    audioEngine_->setPlaybackPlaying(streamId, false);
-    audioEngine_->setPlaybackGain(streamId, muted_ ? 0.0f : static_cast<float>(volume_));
-
-    audioSource_ = std::move(source);
-    audioStreamDec_ = std::move(decoder);
-    audioSourceTrackId_ = trackId;
-    audioStreamId_ = streamId;
-    audioStreamChannels_ = static_cast<int>(channels);
-    audioStreamRate_ = static_cast<int>(engineRate);
-    audioSourceEnded_ = false;
-
+    if (!audioReader_ || !createAudioRing()) {
+        audioReader_.reset();
+        return;
+    }
     updateClockSelection();
 
     // Prime the ring so the first play() starts on sound, not on silence.
     pumpStreamingAudio();
-    LOG_INFO("video: audio streaming (%d ch @ %d Hz, %.0f ms ring)",
-             audioStreamChannels_, audioStreamRate_, kAudioBufferSeconds * 2000.0);
+    LOG_INFO("video: audio streaming (%u ch @ %u Hz, %.0f ms ring)",
+             audioReader_->channels(), audioReader_->sampleRate(), kAudioBufferSeconds * 2000.0);
+}
+
+// The live stream the reader's sound goes into, held until play(): left
+// running with nothing pushed yet it would only count underruns.
+bool ElVideo::createAudioRing() {
+    const int ringFrames = static_cast<int>(audioReader_->sampleRate() * (kAudioBufferSeconds * 2));
+    audioStreamId_ = audioEngine_->createStream(static_cast<int>(audioReader_->channels()), ringFrames);
+    if (audioStreamId_ < 0) return false;
+    audioEngine_->setPlaybackPlaying(audioStreamId_, false);
+    audioEngine_->setPlaybackGain(audioStreamId_, muted_ ? 0.0f : static_cast<float>(volume_));
+    audioEngine_->setPlaybackRate(audioStreamId_, static_cast<float>(playbackRate_));
     return true;
 }
 
 void ElVideo::closeStreamingAudio() {
     if (audioEngine_ && audioStreamId_ >= 0) audioEngine_->closeStream(audioStreamId_);
     audioStreamId_ = -1;
-    audioStreamDec_.reset();
-    audioSource_.reset();
-    audioSourceTrackId_ = 0;
-    audioStreamChannels_ = 0;
-    audioStreamRate_ = 0;
-    audioSourceEnded_ = false;
+    audioReader_.reset();
     audioSeekPending_ = -1.0;
     dropAudioGate();
     updateClockSelection();
@@ -236,32 +204,30 @@ void ElVideo::closeStreamingAudio() {
 
 // AUDIO THREAD FEED POINT:
 // Top the ring back up to kAudioBufferSeconds. Called once per frame from
-// pumpEvents() on the main UI thread. Main thread decodes Opus/audio packets
-// from audioSource_ into float PCM samples and pushes them into the broaudio stream
-// ring (audioStreamId_). The broaudio audio device thread consumes from this ring asynchronously.
+// pumpEvents() on the main UI thread, which decodes and pushes into the
+// broaudio stream's ring; the audio device's thread takes from it.
 void ElVideo::pumpStreamingAudio() {
-    if (!audioEngine_ || audioStreamId_ < 0 || !audioSource_ || !audioStreamDec_) return;
-    if (audioSourceEnded_) return;
+    if (!audioEngine_ || audioStreamId_ < 0 || !audioReader_) return;
 
     auto stats = audioEngine_->getStreamStats(audioStreamId_);
     if (!stats.valid) return;
 
-    const int64_t target = static_cast<int64_t>(audioStreamRate_ * kAudioBufferSeconds);
+    const int64_t target = static_cast<int64_t>(audioReader_->sampleRate() * kAudioBufferSeconds);
     int64_t buffered = static_cast<int64_t>(stats.bufferedFrames);
 
-    bro::video::MediaPacket pkt;
-    bro::video::AudioFrame frame;
+    std::vector<float> samples;
     while (buffered < target) {
+        const auto got = audioReader_->read(samples);
         // Nothing to take yet, and this is the UI thread: come back next frame
-        // rather than standing here while a source makes the block. Not an end
-        // — the source says so itself, below. See MediaSource::packetReady.
-        if (!audioSource_->packetReady()) break;
-        if (!audioSource_->readPacket(pkt)) { audioSourceEnded_ = true; break; }
-        if (pkt.trackId != audioSourceTrackId_) continue;
-        if (!audioStreamDec_->decode(pkt, frame) || frame.samples.empty()) continue;
+        // rather than standing here while a source makes the block.
+        if (got == bro::video::AudioReader::Got::NotYet) break;
+        // Past the end of the sound the picture may go on, by the clock this
+        // stream drives: silence keeps it going.
+        if (got == bro::video::AudioReader::Got::End)
+            samples.assign(static_cast<size_t>(target - buffered) * audioReader_->channels(), 0.0f);
         const int pushed = audioEngine_->pushStreamSamples(
-            audioStreamId_, frame.samples.data(), static_cast<int>(frame.samples.size()));
-        if (pushed <= 0) break;   // ring full: try again next frame
+            audioStreamId_, samples.data(), static_cast<int>(samples.size()));
+        if (pushed <= 0) break;
         buffered += pushed;
     }
 }
@@ -271,22 +237,14 @@ void ElVideo::pumpStreamingAudio() {
 // than it sounds, and the alternative is half a second of stale audio.
 // `seekPicture` false: the picture is there already (a loop's next round).
 void ElVideo::restartStreamingAudio(double fromSeconds, bool seekPicture) {
-    if (!audioEngine_ || audioStreamId_ < 0 || !audioSource_ || !audioStreamDec_) return;
+    if (!audioEngine_ || audioStreamId_ < 0 || !audioReader_) return;
 
     const bool wasPlaying = pipeline_ && pipeline_->isPlaying();
     audioEngine_->closeStream(audioStreamId_);
     audioStreamId_ = -1;
 
-    audioSource_->seekTo(static_cast<bro::video::TimeNs>(fromSeconds * 1e9));
-    audioStreamDec_->flush();
-    audioSourceEnded_ = false;
-
-    const int ringFrames = static_cast<int>(audioStreamRate_ * (kAudioBufferSeconds * 2));
-    audioStreamId_ = audioEngine_->createStream(audioStreamChannels_, ringFrames);
-    if (audioStreamId_ < 0) return;
-    audioEngine_->setPlaybackPlaying(audioStreamId_, false);
-    audioEngine_->setPlaybackGain(audioStreamId_, muted_ ? 0.0f : static_cast<float>(volume_));
-    audioEngine_->setPlaybackRate(audioStreamId_, static_cast<float>(playbackRate_));
+    audioReader_->seek(static_cast<bro::video::TimeNs>(fromSeconds * 1e9));
+    if (!createAudioRing()) return;
 
     updateClockSelection();
     if (pipeline_ && seekPicture) {
@@ -300,104 +258,10 @@ void ElVideo::restartStreamingAudio(double fromSeconds, bool seekPicture) {
     if (wasPlaying) armAudio(fromSeconds);
 }
 
-void ElVideo::openAudioTrack(const std::string& resolvedPath) {
-    // Open the file a second time for audio alone: VideoPipeline's source
-    // pumps video and drops audio packets. Go through the backend registry
-    // for the same reason the pipeline does — a host application's backend
-    // has to be able to deliver sound, not just picture. Hardcoding a WebM
-    // demuxer and an Opus decoder here would have left `<video>` silent under
-    // every other backend.
-    std::unique_ptr<bro::video::MediaSource> audioSource;
-    std::shared_ptr<const bro::video::MediaBackend> backend;
-    for (const auto& be : bro::video::mediaBackends()) {
-        if (!be.open) continue;
-        audioSource = be.open(resolvedPath);
-        if (audioSource) {
-            backend = std::make_shared<bro::video::MediaBackend>(be);
-            break;
-        }
-    }
-    if (!audioSource || !backend || !backend->makeAudioDecoder) return;
-
-    uint32_t audioTrackId = 0;
-    uint32_t sampleRate = 0, channels = 0;
-    std::unique_ptr<bro::video::AudioDecoder> decoder;
-    for (const auto& t : audioSource->tracks()) {
-        if (t.kind != bro::video::TrackKind::Audio) continue;
-        decoder = backend->makeAudioDecoder(t);
-        if (!decoder) continue;          // codec this backend can't decode
-        audioTrackId = t.id;
-        sampleRate = t.sampleRate;
-        channels = t.channels;
-        break;
-    }
-    if (!decoder || audioTrackId == 0 || sampleRate == 0 || channels == 0) return;
-
-    // Drain audio packets → PCM. For short clips (calling-app MVP is on the
-    // order of seconds) this fits comfortably in memory. Longer clips will
-    // move to a streaming source fed by the decode thread.
-    std::vector<float> pcm;
-    pcm.reserve(static_cast<size_t>(sampleRate) * channels * 2);
-    bro::video::MediaPacket pkt;
-    bro::video::AudioFrame frame;
-    while (audioSource->readPacket(pkt)) {
-        if (pkt.trackId != audioTrackId) continue;
-        if (!decoder->decode(pkt, frame)) continue;
-        pcm.insert(pcm.end(), frame.samples.begin(), frame.samples.end());
-    }
-    if (pcm.empty()) return;
-
-    // broaudio clips are assumed to be at the engine's sample rate; Opus is
-    // typically 48 kHz and the engine default is 44.1 kHz, so resample.
-    int numFrames = static_cast<int>(pcm.size() / channels);
-    const int engineRate = audioEngine_->sampleRate();
-    if (static_cast<int>(sampleRate) != engineRate) {
-        auto resampled = broaudio::resample(pcm.data(), numFrames,
-                                            static_cast<int>(channels),
-                                            static_cast<int>(sampleRate),
-                                            engineRate);
-        if (resampled.empty()) return;
-        numFrames = static_cast<int>(resampled.size() / channels);
-        audioClipId_ = audioEngine_->createClip(resampled.data(), numFrames,
-                                                 static_cast<int>(channels));
-    } else {
-        audioClipId_ = audioEngine_->createClip(pcm.data(), numFrames,
-                                                 static_cast<int>(channels));
-    }
-    LOG_INFO("video: audio predecoded (%u ch @ %u Hz, %.1f s, %.1f MB) — this "
-             "decoder cannot resample, so the whole track is resident",
-             channels, sampleRate, numFrames / double(engineRate),
-             pcm.size() * sizeof(float) / (1024.0 * 1024.0));
-}
-
-void ElVideo::startAudioPlayback(double fromSeconds) {
-    if (!audioEngine_ || audioClipId_ < 0) return;
-    if (muted_) return;
-    stopAudioPlayback();
-    audioPlaybackId_ = audioEngine_->playClip(audioClipId_, static_cast<float>(volume_), false);
-    if (audioPlaybackId_ < 0) return;
-    audioEngine_->setPlaybackRate(audioPlaybackId_, static_cast<float>(playbackRate_));
-    if (fromSeconds > 0.0) {
-        // Clip is stored at the engine's sample rate (resampled at load).
-        int frames = audioEngine_->getClipSampleCount(audioClipId_);
-        int start = static_cast<int>(fromSeconds * audioEngine_->sampleRate());
-        if (start < 0) start = 0;
-        if (start >= frames) start = frames > 0 ? frames - 1 : 0;
-        audioEngine_->setPlaybackRegion(audioPlaybackId_, start, frames);
-    }
-}
-
 void ElVideo::stopAudioPlayback() {
-    if (!audioEngine_) return;
-    if (audioStreamId_ >= 0) {
-        // A live stream is halted, not destroyed: play() after ended has to
-        // be able to resume it, and a seek rebuilds it anyway.
-        audioEngine_->setPlaybackPlaying(audioStreamId_, false);
-        return;
-    }
-    if (audioPlaybackId_ < 0) return;
-    audioEngine_->stopPlayback(audioPlaybackId_);
-    audioPlaybackId_ = -1;
+    // Halted, not destroyed: play() after ended has to be able to resume it,
+    // and a seek rebuilds it anyway.
+    if (audioEngine_ && audioStreamId_ >= 0) audioEngine_->setPlaybackPlaying(audioStreamId_, false);
 }
 
 // ── The sound waits for the picture ────────────────────────────────────────
@@ -444,18 +308,11 @@ void ElVideo::openAudioGate() {
     if (!pipeline_->decodedThrough(static_cast<bro::video::TimeNs>(at * 1e9))) return;
     dropAudioGate();
 
-    if (audioStreamId_ >= 0) {
-        // Topped up first: starting a drained ring emits silence and counts it
-        // as underrun, which is exactly the "first second is missing" bug.
-        pumpStreamingAudio();
-        audioEngine_->setPlaybackPlaying(audioStreamId_, true);
-        return;
-    }
-    // Predecoded route. Both clocks advance off real time independently; drift
-    // over the short clips this route serves is imperceptible.
-    if (audioClipId_ < 0) return;
-    if (audioPlaybackId_ < 0) startAudioPlayback(at);
-    else audioEngine_->setPlaybackPlaying(audioPlaybackId_, true);
+    if (audioStreamId_ < 0) return;
+    // Topped up first: starting a drained ring emits silence and counts it
+    // as underrun, which is exactly the "first second is missing" bug.
+    pumpStreamingAudio();
+    audioEngine_->setPlaybackPlaying(audioStreamId_, true);
 }
 
 void ElVideo::play() {
@@ -481,12 +338,7 @@ void ElVideo::pause() {
     // Nothing is waiting for a picture any more. A play() after this arms it
     // again from wherever the playhead is by then.
     dropAudioGate();
-    if (!audioEngine_) return;
-    if (audioStreamId_ >= 0) {
-        audioEngine_->setPlaybackPlaying(audioStreamId_, false);
-    } else if (audioPlaybackId_ >= 0) {
-        audioEngine_->setPlaybackPlaying(audioPlaybackId_, false);
-    }
+    stopAudioPlayback();
 }
 bool ElVideo::isPlaying() const { return pipeline_ && pipeline_->isPlaying(); }
 
@@ -554,12 +406,6 @@ void ElVideo::reanchorAudio(double seconds, bool deferAudio, bool seekPicture) {
     if (audioStreamId_ >= 0) {
         if (deferAudio) audioSeekPending_ = seconds;
         else restartStreamingAudio(seconds, seekPicture);
-    } else if (pipeline_->isPlaying() && audioClipId_ >= 0) {
-        // `armAudio` rather than `startAudioPlayback`: the predecoded route has
-        // the same head start over the picture, for the same reason.
-        armAudio(seconds);
-    } else {
-        stopAudioPlayback();
     }
 }
 
@@ -641,35 +487,18 @@ void ElVideo::setVolume(double v) {
 
 void ElVideo::updateClockSelection() {
     if (!pipeline_) return;
-    const bool audioActive = !muted_ && audioEngine_ &&
-                             (audioStreamId_ >= 0 || audioPlaybackId_ >= 0);
-    if (audioActive) {
-        if (audioStreamId_ >= 0) {
-            auto clock = std::make_unique<bro::video::AudioSlavedClock>(
-                static_cast<uint32_t>(audioStreamRate_),
-                // Negative for "the stream cannot say", never 0 — a paused
-                // stream answers with nothing and 0 is a count. See
-                // AudioPositionProvider.
-                [eng = audioEngine_, id = audioStreamId_]() -> int64_t {
-                    if (!eng || id < 0) return -1;
-                    auto stats = eng->getStreamStats(id);
-                    return stats.valid ? static_cast<int64_t>(stats.playedFrames) : -1;
-                });
-            pipeline_->setClock(std::move(clock));
-        } else if (audioPlaybackId_ >= 0) {
-            const uint32_t rate = static_cast<uint32_t>(audioEngine_->sampleRate());
-            auto clock = std::make_unique<bro::video::AudioSlavedClock>(
-                rate,
-                [eng = audioEngine_, id = audioPlaybackId_, rate]() -> int64_t {
-                    if (!eng || id < 0) return -1;
-                    double sec = eng->getPlaybackPositionSeconds(id);
-                    return sec >= 0.0 ? static_cast<int64_t>(sec * rate) : -1;
-                });
-            pipeline_->setClock(std::move(clock));
-        }
-    } else {
+    if (muted_ || !audioEngine_ || audioStreamId_ < 0) {
         pipeline_->setClock(std::make_unique<bro::video::FileClock>());
+        return;
     }
+    pipeline_->setClock(std::make_unique<bro::video::AudioSlavedClock>(
+        audioReader_->sampleRate(),
+        // Negative for "the stream cannot say", never 0 — a paused stream
+        // answers with nothing and 0 is a count. See AudioPositionProvider.
+        [eng = audioEngine_, id = audioStreamId_]() -> int64_t {
+            const auto stats = eng->getStreamStats(id);
+            return stats.valid ? static_cast<int64_t>(stats.playedFrames) : -1;
+        }));
 }
 
 void ElVideo::setMuted(bool m) {
@@ -677,14 +506,6 @@ void ElVideo::setMuted(bool m) {
     muted_ = m;
     applyAudioVolume();
     updateClockSelection();
-    if (audioStreamId_ >= 0) {
-        return;
-    }
-    if (muted_) {
-        stopAudioPlayback();
-    } else if (pipeline_ && pipeline_->isPlaying() && audioClipId_ >= 0) {
-        startAudioPlayback(currentTime());
-    }
 }
 
 void ElVideo::setPlaybackRate(double r) {
@@ -692,22 +513,11 @@ void ElVideo::setPlaybackRate(double r) {
     if (r <= 0.0) r = 1.0;
     playbackRate_ = r;
     if (pipeline_) pipeline_->setRate(r);
-    if (!audioEngine_) return;
-    if (audioStreamId_ >= 0) {
-        audioEngine_->setPlaybackRate(audioStreamId_, static_cast<float>(r));
-    } else if (audioPlaybackId_ >= 0) {
-        audioEngine_->setPlaybackRate(audioPlaybackId_, static_cast<float>(r));
-    }
+    if (audioEngine_ && audioStreamId_ >= 0) audioEngine_->setPlaybackRate(audioStreamId_, static_cast<float>(r));
 }
 
 void ElVideo::applyAudioVolume() {
-    if (!audioEngine_) return;
-    const float gain = muted_ ? 0.0f : static_cast<float>(volume_);
-    if (audioStreamId_ >= 0) {
-        audioEngine_->setPlaybackGain(audioStreamId_, gain);
-    } else if (audioPlaybackId_ >= 0) {
-        audioEngine_->setPlaybackGain(audioPlaybackId_, static_cast<float>(volume_));
-    }
+    if (audioEngine_ && audioStreamId_ >= 0) audioEngine_->setPlaybackGain(audioStreamId_, muted_ ? 0.0f : static_cast<float>(volume_));
 }
 
 void ElVideo::getContentSize(float& w, float& h) {
@@ -889,12 +699,12 @@ void ElVideo::pumpEvents(bool advanceClock) {
             lastDurationSec_ = dur;
             if (!fire("durationchange")) return;
         }
-        if (!fire("canplay")) return;
     }
 
     if (pendingCanPlayThrough_ && !pendingLoadedMetadata_ && isReady()) {
         pendingCanPlayThrough_ = false;
-        if (!fire("canplaythrough")) return;
+        for (const char* type : {"loadeddata", "canplay", "canplaythrough"})
+            if (!fire(type)) return;
     }
 
     const double t = currentTime();
@@ -926,9 +736,8 @@ void ElVideo::pumpEvents(bool advanceClock) {
     if (!endedFired_ && isEnded() && isReady()) {
         endedFired_ = true;
         if (looping) {
-            if (audioStreamId_ < 0) stopAudioPlayback();
             pipeline_->play();
-            if (pipeline_->loopBack(audioStreamId_ < 0 && audioClipId_ < 0)) reanchorAudio(0.0, false, false);
+            if (pipeline_->loopBack(audioStreamId_ < 0)) reanchorAudio(0.0, false, false);
             else seekTo(0.0);
         } else {
             pipeline_->pause();

@@ -27,11 +27,12 @@ Codec codecNamed(std::string_view name) {
     if (first == "opus") return Codec::Opus;
     if (first == "vorbis") return Codec::Vorbis;
     if (first == "flac") return Codec::FLAC;
-    if (name.starts_with("mp4a.40")) return Codec::AAC;
+    if (isPlayableAac(std::string(name))) return Codec::AAC;
     return Codec::Unknown;
 }
 
 bool decodesAudio(Codec codec) {
+    if (codec == Codec::AAC) return true;   // (by its name: a decoder takes a stream's configuration)
     TrackInfo track;
     track.kind = TrackKind::Audio;
     track.codec = codec;

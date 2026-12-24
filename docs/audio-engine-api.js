@@ -921,10 +921,8 @@ class AudioContext {
    * file's length, and seekPlayback works for every format. Playback starts
    * once the prebuffer is decoded. TypeError without a path;
    * Error("createStreamFromFile: <reason>") when the file cannot be opened.
-   * Ogg Opus is decoded with libopus (always built into `bro`). M4A decodes AAC-LC (and HE-AAC where the platform
-   * decoder takes it) through Media Foundation on Windows and AudioToolbox
-   * on macOS; Linux has no AAC decoder and the reason says "M4A/AAC needs a
-   * platform AAC decoder".
+   * Ogg Opus is decoded with libopus (always built into `bro`). M4A
+   * decodes AAC-LC, HE-AAC and HE-AAC v2, on every platform.
    * @param {string} path
    * @param {StreamFromFileOptions} [options]
    * @returns {number} playback id

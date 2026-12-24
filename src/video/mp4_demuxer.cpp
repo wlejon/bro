@@ -2,6 +2,8 @@
 
 #include "video/audio_decoder.h"
 
+#include <broaudio/codec/aac_decoder.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -19,6 +21,9 @@ constexpr uint32_t fourcc(const char (&s)[5]) {
 constexpr uint64_t kMostHeader = 512ull * 1024 * 1024;   // a moov of ten hours is some tens of MB
 constexpr uint32_t kMostSample = 256u * 1024 * 1024;
 constexpr uint32_t kPcmRun = 4096;   // frames
+// How long before a seek's target sound begins. Opus asks for 80 ms; HE-AAC's
+// numbers count from earlier ones, and are given whole a few times a second.
+constexpr TimeNs kAudioLead = 500'000'000;
 
 /// Units of `scale` a second as ns, without passing 64 bits on the way.
 TimeNs toNs(int64_t v, uint32_t scale) {
@@ -226,6 +231,7 @@ bool Mp4Demuxer::movie(const std::vector<uint8_t>& moov) {
     while (in.next(type, body))
         if (type == fourcc("trak")) track(body, matrix, scale);
 
+    padding(all.find(fourcc("udta")).find(fourcc("meta")));
     Boxes mvex = all.find(fourcc("mvex"));
     while (mvex.next(type, body)) {
         if (type != fourcc("trex")) continue;
@@ -329,6 +335,42 @@ void Mp4Demuxer::editList(Boxes elst, uint32_t movieScale, Track& t) {
             lastError_ = "track " + std::to_string(t.info.id) + " is cut together from several runs; only the first is played";
             return;
         }
+    }
+}
+
+/// Whether its AAC has band replication, which a stream may say in its packets
+/// alone.
+bool Mp4Demuxer::replicated(const Track& t) {
+    if (t.info.codec != Codec::AAC || t.samples.empty() || t.samples[0].size > 1u << 20) return false;
+    const auto decoder = broaudio::AacDecoder::create(t.info.codecPrivate.data(), t.info.codecPrivate.size());
+    std::vector<uint8_t> packet(t.samples[0].size);
+    std::vector<float> sound;
+    return decoder && read(t.samples[0].offset, packet.data(), packet.size()) && decoder->decode(packet.data(), packet.size(), sound) &&
+           sound.size() > 1024 * static_cast<size_t>(decoder->channels());
+}
+
+/// iTunes and Apple's encoders write no edit list, but a remark of the frames
+/// put before and after the sound: iTunSMPB, in hex, at
+/// the core's rate. What they leave out is that band replication comes 481
+/// samples after its core.
+void Mp4Demuxer::padding(Boxes meta) {
+    meta.skip(4);
+    Boxes list = meta.find(fourcc("ilst")), item;
+    uint32_t type = 0;
+    while (list.next(type, item)) {
+        if (type != fourcc("----")) continue;
+        const std::vector<uint8_t> name = item.find(fourcc("name")).rest(), data = item.find(fourcc("data")).rest();
+        if (name.size() != 12 || std::memcmp(name.data() + 4, "iTunSMPB", 8) != 0 || data.size() < 8) continue;
+        const std::string text(data.begin() + 8, data.end());
+        unsigned long long before = 0, after = 0, sound = 0;
+        if (std::sscanf(text.c_str(), " %*8x %8llx %8llx %16llx", &before, &after, &sound) != 3 || !sound || sound >> 32) return;
+        for (Track& t : tracks_) {
+            if (t.info.kind != TrackKind::Audio || t.editStart || t.editDurationNs || t.mediaDuration <= 0) continue;
+            const double unit = static_cast<double>(t.mediaDuration) / static_cast<double>(before + after + sound);
+            t.editStart = std::llround(static_cast<double>(before + (replicated(t) ? 481 : 0)) * unit);
+            t.editDurationNs = toNs(std::llround(static_cast<double>(sound) * unit), t.timescale);
+        }
+        return;
     }
 }
 
@@ -794,7 +836,7 @@ bool Mp4Demuxer::seekTo(TimeNs pts) {
     bool any = leads != nullptr;
     for (Track& t : tracks_) {
         if (!t.active || &t == leads || t.samples.empty()) continue;
-        t.next = start(t, t.info.kind == TrackKind::Audio ? from - 80'000'000 : from);
+        t.next = start(t, t.info.kind == TrackKind::Audio ? from - kAudioLead : from);
         any = true;
     }
     return any;

@@ -6,8 +6,9 @@
 //
 //   1. <video> element playback, an HTMLMediaElement subset backed by the
 //      engine's own pipeline for local files: WebM, Matroska, MP4 and
-//      QuickTime, with VP8, VP9 or AV1 (CPU) or H.264 or H.265 (the GPU's
-//      decoder, on Windows and Linux) video and Opus audio. HDR (PQ, HLG) is shown as SDR. See the
+//      QuickTime. Video is VP8, VP9 or AV1 (CPU), or H.264 or H.265 (the
+//      GPU's decoder on Windows and Linux, macOS's own there); audio is Opus,
+//      AAC (LC, HE, HE v2) or PCM. HDR (PQ, HLG) is shown as SDR. See the
 //      "<video> playback" section at the bottom of this file.
 //   2. VideoEncoder / GifEncoder, RGBA frames in, .webm / .gif file out.
 //
@@ -321,13 +322,15 @@ gif.addViewportFrame();
 //   <video id="clip" src="assets/intro.webm"></video>
 //
 // Sources: local files only, resolved like other element URLs (relative to
-// the document base; asset mounts like /lib and /system work). canPlayType()
-// answers for this machine: 'probably' when each codec named has a decoder
-// here, 'maybe' for a container with none named, '' otherwise:
+// the document base; asset mounts like /lib and /system work). The sound is
+// decoded as it plays, whatever the film's length; 5.1 and 7.1 are mixed to
+// stereo. canPlayType() answers for this machine: 'probably' when each codec
+// named has a decoder here, 'maybe' for a container with none named, ''
+// otherwise:
 //
-//   v.canPlayType('video/webm; codecs="vp9,opus"')  // "probably"
-//   v.canPlayType('video/mp4; codecs="hvc1.1.6"')   // "probably" where the GPU decodes H.265
-//   v.canPlayType('video/mp4')                      // "maybe"
+//   v.canPlayType('video/webm; codecs="vp9,opus"')              // "probably"
+//   v.canPlayType('video/mp4; codecs="avc1.640028,mp4a.40.2"')  // "probably" where H.264 is decoded
+//   v.canPlayType('video/mp4')                                  // "maybe"
 //
 // A src attribute present at parse time loads immediately (metadata + first
 // frame are primed synchronously, so videoWidth/duration are readable right
@@ -373,14 +376,13 @@ const v = document.getElementById('clip');
 //   Runs the load algorithm on the src attribute: the current resource is
 //   dropped first (readyState 0, duration NaN, videoWidth/Height 0, error
 //   null, 'emptied' if anything was loaded), then the src is opened. A src
-//   that is missing or not a WebM bro can decode fires 'error' and sets
+//   that is missing or not a file bro can decode fires 'error' and sets
 //   v.error (code 4, MEDIA_ERR_SRC_NOT_SUPPORTED) instead of
 //   'loadedmetadata'. Without src it only resets. Assigning v.src runs the
 //   same algorithm, so `v.src = url` alone is enough.
 //
-// v.canPlayType(mimeType) → "probably" | ""
-//   "probably" for webm / vp8 / vp9 / opus / ogg-opus types, "" otherwise
-//   (no "maybe" tier, support is known exactly).
+// v.canPlayType(mimeType) → "probably" | "maybe" | ""
+//   As above, and for what broaudio reads of sound alone (WAV, FLAC, MP3, Ogg).
 
 v.play();     // returns an already-resolved Promise, awaiting is optional
 v.pause();
@@ -550,9 +552,8 @@ v.playbackRate = 2.0;
 //   loadedmetadata, after a successful load; dimensions/duration readable.
 //   durationchange, alongside loadedmetadata (and if duration changes on
 //                     reload).
-//   canplay, right after loadedmetadata.
-//   canplaythrough, once the first frame is decoded (local file + audio
-//                     predecode ⇒ guaranteed play-through).
+//   loadeddata, canplay, canplaythrough, one after another once the first
+//                     picture is decoded.
 //   play / pause, state transitions from play()/pause().
 //   seeking, seeked, around a currentTime assignment (same tick).
 //   timeupdate, while playing, throttled to ~250 ms of media time;
@@ -630,16 +631,13 @@ vid.pause();
 //   → null if the file has no audio track this build can decode, or the window
 //     is empty.
 //
-//   Formats: anything a media backend opens (built in: WebM), plus audio-only
-//   files - WAV, FLAC, MP3, Ogg Vorbis, Ogg Opus and M4A (AAC) - decoded
+//   Formats: anything a media backend opens (built in: WebM, MP4, M4A), plus
+//   other audio-only files - WAV, FLAC, MP3, Ogg Vorbis and Ogg Opus - decoded
 //   through broaudio's streaming decoders a chunk at a time (never the whole
 //   file in memory), seeking to `from`. Same shape and window rules for both;
 //   for an audio-only file `sampleRate` is the file's own rate (48000 for
 //   Opus) and `duration` comes from the container (MP3 without a Xing header:
-//   from a frame-header scan, so it includes the encoder delay; M4A: the edit
-//   list, priming trimmed). M4A decodes through the platform's AAC decoder
-//   (Media Foundation on Windows, AudioToolbox on macOS); on Linux there is
-//   none and an M4A gives null.
+//   from a frame-header scan, so it includes the encoder delay).
 //
 //   Cost: one audio decode of the span. ~350 ms for five minutes of AAC.
 
@@ -664,8 +662,7 @@ const near = bro.media.peaks('vod.m3u8', { buckets: 6000, from: 3600, to: 3660 }
 //   machine. `type` is a MIME type, with or without codecs=
 //   ('audio/mp4; codecs="mp4a.40.2"'), or a file extension ('.m4a', 'flac').
 //   wav, mp3, flac and Ogg Vorbis are 'probably' everywhere; Opus where the
-//   build has libopus; M4A/M4B (AAC) where the platform has an AAC decoder
-//   (Media Foundation on Windows, AudioToolbox on macOS; not Linux). A bare
+//   build has libopus; M4A/M4B (AAC: LC, HE, HE v2) everywhere. A bare
 //   'audio/mp4' is 'maybe' (MP4 holds more than AAC). Works in workers.
 //
 //   const exts = ['mp3', 'flac', 'ogg', 'opus', 'wav', 'm4a', 'm4b']
@@ -722,9 +719,7 @@ const near = bro.media.peaks('vod.m3u8', { buckets: 6000, from: 3600, to: 3660 }
 //   Duration) has duration 0, and tags written after its first Cluster are not
 //   found.
 //
-//   Tags are read on every platform; whether an M4A PLAYS is the AAC decoder's
-//   business (see createStreamFromFile in audio-engine-api.js). It is not a
-//   media backend call: a host's registered backends do not add formats here.
+//   It is not a media backend call: a host's registered backends do not add formats here.
 
 // In a library scan's worker:
 self.onmessage = (e) => {

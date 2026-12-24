@@ -9,7 +9,10 @@
 #include <cmath>
 #include <string>
 #include <vector>
+#include "video/audio_decoder.h"
 #include "video/media_analysis.h"
+#include "video/media_source.h"
+#include "video/video_decoder.h"
 #include "video/frame_reader.h"
 #include "bronze_host/host_class.h"
 #include "bronze_host/host_rooted.h"
@@ -207,29 +210,27 @@ static void decorateVideoReader(ObjectBuilder& proto) {
     });
 }
 
-#ifndef BROAUDIO_HAS_AAC
-#define BROAUDIO_HAS_AAC 0
-#endif
 #ifndef BROAUDIO_HAS_OPUS
 #define BROAUDIO_HAS_OPUS 0
 #endif
 
-// bro.media.canDecode(type) -> '' | 'maybe' | 'probably', shaped like
-// HTMLMediaElement.canPlayType: whether broaudio decodes a file of `type`
-// (decodeAudioData, createClipFromFile, createStreamFromFile, bro.media.peaks)
-// on this machine. `type` is a MIME type, with or without codecs=
-// ('audio/mp4; codecs="mp4a.40.2"'), or a file extension ('.m4a', 'flac').
-// M4A/AAC is 'probably' only where the platform has an AAC decoder (Media
-// Foundation, AudioToolbox), and Opus only in a build with libopus.
-static std::string decodeSupport(std::string type) {
+// A MIME type in lower case: what is before its first semicolon, and what its
+// codecs= lists.
+struct MimeType {
+    std::string base;
+    std::vector<std::string> codecs;
+};
+
+static MimeType readMimeType(std::string type) {
     for (auto& c : type) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     auto trim = [](std::string s) {
         while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
         while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
         return s;
     };
-    std::string base = trim(type.substr(0, type.find(';')));
-    std::vector<std::string> codecs;
+    MimeType out;
+    out.base = trim(type.substr(0, type.find(';')));
+    std::vector<std::string>& codecs = out.codecs;
     if (size_t at = type.find("codecs="); at != std::string::npos) {
         std::string list = type.substr(at + 7);
         if (size_t semi = list.find(';'); semi != std::string::npos) list.resize(semi);
@@ -241,7 +242,17 @@ static std::string decodeSupport(std::string type) {
         }
         if (!trim(cur).empty()) codecs.push_back(trim(cur));
     }
-    const bool aac = BROAUDIO_HAS_AAC != 0;
+    return out;
+}
+
+// bro.media.canDecode(type) -> '' | 'maybe' | 'probably', shaped like
+// HTMLMediaElement.canPlayType: whether broaudio decodes a file of `type`
+// (decodeAudioData, createClipFromFile, createStreamFromFile, bro.media.peaks)
+// on this machine. `type` is a MIME type, with or without codecs=
+// ('audio/mp4; codecs="mp4a.40.2"'), or a file extension ('.m4a', 'flac').
+// AAC is LC, HE and HE v2; Opus only in a build with libopus.
+static std::string decodeSupport(std::string type) {
+    auto [base, codecs] = readMimeType(std::move(type));
     const bool opus = BROAUDIO_HAS_OPUS != 0;
     // An extension, with or without its dot.
     if (base.find('/') == std::string::npos) {
@@ -249,7 +260,7 @@ static std::string decodeSupport(std::string type) {
         if (base == "wav" || base == "mp3" || base == "flac") return "probably";
         if (base == "ogg" || base == "oga") return opus ? "probably" : "maybe";  // Vorbis or Opus inside
         if (base == "opus") return opus ? "probably" : "";
-        if (base == "m4a" || base == "m4b" || base == "mp4") return aac ? "probably" : "";
+        if (base == "m4a" || base == "m4b" || base == "mp4") return "probably";
         return "";
     }
     auto allCodecs = [&](std::initializer_list<const char*> prefixes) {
@@ -276,9 +287,9 @@ static std::string decodeSupport(std::string type) {
     }
     if (base == "audio/opus") return opus ? "probably" : "";
     if (base == "audio/mp4" || base == "audio/x-m4a" || base == "audio/m4a" || base == "audio/x-m4b") {
-        if (!aac) return "";
         if (codecs.empty()) return "maybe";  // MP4 can hold more than AAC
-        return allCodecs({"mp4a.40", "mp4a.67", "aac"}) ? "probably" : "";
+        const bool known = std::all_of(codecs.begin(), codecs.end(), [](const std::string& c) { return video::isPlayableAac(c); });
+        return known ? "probably" : "";
     }
     return "";
 }

@@ -8,7 +8,7 @@
 #include <string>
 
 namespace bro::dom { class Element; }
-namespace bro::video { class VideoPipeline; class MediaSource; class AudioDecoder; struct MediaBackend; }
+namespace bro::video { class VideoPipeline; class MediaSource; class AudioReader; struct MediaBackend; }
 namespace broaudio { class Engine; }
 
 namespace bro::layout {
@@ -152,8 +152,8 @@ public:
 private:
     render::Renderer* renderer_;
     dom::Element* elem_ = nullptr;
-    // Out-of-line ~ElVideo() in el_video.cpp keeps VideoPipeline/MediaSource/
-    // AudioDecoder incomplete in this header without raw new/delete.
+    // Out-of-line ~ElVideo() in el_video.cpp keeps VideoPipeline and
+    // AudioReader incomplete in this header without raw new/delete.
     std::unique_ptr<bro::video::VideoPipeline> pipeline_;
 
     // The planes draw() last handed the renderer, and the id they went under:
@@ -182,35 +182,14 @@ private:
     double lastTimeUpdateSec_ = -1.0;
     std::string currentSrc_;
 
-    // Audio takes one of two routes, decided at load() by whether the
-    // backend's decoder can deliver PCM at the audio engine's sample rate
-    // (AudioDecoder::setOutputFormat).
-    //
-    //  - STREAMING (audioStreamId_ >= 0): a live broaudio PCM ring topped up
-    //    from pumpEvents() as it drains. The only workable route for real
-    //    media — a two-hour film's audio track is gigabytes decoded, and
-    //    decoding it up front would stall load() for a minute.
-    //  - PREDECODED (audioClipId_ >= 0): the whole track decoded into one
-    //    clip at load(). Used when the decoder can't resample, which today
-    //    means bro's built-in Opus path (libopus decodes only to its own
-    //    rates, and bro's resampler is one-shot). Fine for the short clips
-    //    that path serves.
-    //
-    // Both -1 when the source has no audio track.
+    // The sound, from a second demuxer: VideoPipeline's source is filtered down
+    // to the video track, and interleaving two consumers on one demuxer would
+    // need a packet queue between them. The reader decodes a little ahead into a
+    // live broaudio stream, topped up from pumpEvents() as it drains, so a long
+    // film costs what a short one does. Null and -1 when there is no sound.
     broaudio::Engine* audioEngine_ = nullptr;
-    int audioClipId_ = -1;
-    int audioPlaybackId_ = -1;
-
-    // Streaming route. Its own demuxer + decoder: VideoPipeline's source is
-    // filtered down to the video track, and interleaving two consumers on one
-    // demuxer would need a packet queue between them.
-    std::unique_ptr<bro::video::MediaSource> audioSource_;
-    std::unique_ptr<bro::video::AudioDecoder> audioStreamDec_;
-    uint32_t audioSourceTrackId_ = 0;
+    std::unique_ptr<bro::video::AudioReader> audioReader_;
     int audioStreamId_ = -1;
-    int audioStreamChannels_ = 0;
-    int audioStreamRate_ = 0;
-    bool audioSourceEnded_ = false;
     // Position a seek-while-paused owes the audio ring, applied on the next
     // play(). Negative when there is nothing outstanding.
     double audioSeekPending_ = -1.0;
@@ -225,7 +204,8 @@ private:
         std::shared_ptr<const bro::video::MediaBackend> backend;
     };
     static OpenedSource openSource(const std::string& resolvedPath);
-    bool openStreamingAudio(const std::string& resolvedPath, OpenedSource opened);
+    void openStreamingAudio(const std::string& resolvedPath, OpenedSource opened);
+    bool createAudioRing();
     void closeStreamingAudio();
     void pumpStreamingAudio();
     void restartStreamingAudio(double fromSeconds, bool seekPicture = true);
@@ -243,8 +223,6 @@ private:
     /// picture now is, or note that it owes us a move once playback resumes.
     void reanchorAudio(double seconds, bool deferAudio, bool seekPicture = true);
 
-    void openAudioTrack(const std::string& resolvedPath);
-    void startAudioPlayback(double fromSeconds);
     void stopAudioPlayback();
     void applyAudioVolume();
     void updateClockSelection();
