@@ -387,7 +387,8 @@ ev::Value setTrayFn(ev::Value /*self*/, std::span<const ev::Value> args) {
     ev::Value menuV = ev::getProperty(optsP.get(), "menu");
     if (ev::isObject(menuV)) config.menu = readTrayMenu(menuV, "", callbacks);
     ev::Value clickV = ev::getProperty(optsP.get(), "click");
-    if (ev::isFunction(clickV)) callbacks[""] = std::make_unique<ev::Persistent>(clickV);
+    config.clickable = ev::isFunction(clickV);
+    if (config.clickable) callbacks[""] = std::make_unique<ev::Persistent>(clickV);
 
     if (!platform::desktop::setTray(config, trayClicked)) return ev::fromBool(false);
     desktopState().trayItemCallbacks = std::move(callbacks);

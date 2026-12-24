@@ -367,7 +367,7 @@ NATIVE_TESTS=(bro_vulkan_test bro_gfx_test bro_coverage_test bro_vulkan_scene_te
               bro_eye_test bro_eye_structure_test
               bro_state_model_test bro_net_capsule_test bro_match_promises bro_net_link_test bro_net_service_test
               bro_host_class_realm_test bro_host_context_test bro_bind_test bro_voxel_dag_test
-              bro_software_cursor_test bro_window_fit_test bro_cocoa_window_test
+              bro_software_cursor_test bro_window_fit_test bro_cocoa_window_test bro_tray_mac_test
               bro_linux_services_test bro_title_bar_test)
 BRO_DIR="$(dirname "$BRO")"
 EXE_SUFFIX=""

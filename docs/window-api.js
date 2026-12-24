@@ -339,8 +339,9 @@ bro.window.notify = function(title, body, options) {};
 
 /**
  * Puts the app's icon in the system tray, or replaces what is there. The menu
- * opens on a right click, and the app goes on running while it is open. On Linux
- * the desktop draws the menu, and an icon outlives a restart of its panel. To
+ * opens on a right click (on macOS on any click, if no `click` is given), and
+ * the app goes on running while it is open. On Linux the desktop draws the
+ * menu, and an icon outlives a restart of its panel. To
  * change a check mark, call setTray again with the whole menu.
  *
  * @example
@@ -354,7 +355,8 @@ bro.window.notify = function(title, body, options) {};
  *     ],
  *   });
  * @param {Object} options
- * @param {string} [options.icon]  An image file; by default the app's own icon.
+ * @param {string} [options.icon]  An image file; by default the app's own icon. On macOS one that is all
+ *   black on clear is drawn light or dark as the menu bar needs.
  * @param {string} [options.tooltip]
  * @param {function({id: string}): void} [options.click]  A click on the icon itself (its event's id is "").
  * @param {Array<TrayMenuItem|string>} [options.menu]

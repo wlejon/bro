@@ -626,24 +626,30 @@ bool CocoaWindow::setIconPixels(int width, int height, const uint8_t* rgba) {
     if (width <= 0 || height <= 0 || !rgba) return false;
     if (desktop::isHeadless()) return true;
     @autoreleasepool {
-        NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
-                                                                        pixelsWide:width
-                                                                        pixelsHigh:height
-                                                                     bitsPerSample:8
-                                                                   samplesPerPixel:4
-                                                                          hasAlpha:YES
-                                                                          isPlanar:NO
-                                                                    colorSpaceName:NSDeviceRGBColorSpace
-                                                                      bitmapFormat:NSBitmapFormatAlphaNonpremultiplied
-                                                                       bytesPerRow:width * 4
-                                                                      bitsPerPixel:32];
-        if (!rep) return false;
-        std::copy_n(rgba, static_cast<size_t>(width) * height * 4, rep.bitmapData);
-        NSImage* image = [[NSImage alloc] initWithSize:NSMakeSize(width, height)];
-        [image addRepresentation:rep];
+        NSImage* image = cocoa::imageFromRgba(width, height, rgba);
+        if (!image) return false;
         NSApp.applicationIconImage = image;
     }
     return true;
+}
+
+NSImage* cocoa::imageFromRgba(int width, int height, const uint8_t* rgba) {
+    NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
+                                                                    pixelsWide:width
+                                                                    pixelsHigh:height
+                                                                 bitsPerSample:8
+                                                               samplesPerPixel:4
+                                                                      hasAlpha:YES
+                                                                      isPlanar:NO
+                                                                colorSpaceName:NSDeviceRGBColorSpace
+                                                                  bitmapFormat:NSBitmapFormatAlphaNonpremultiplied
+                                                                   bytesPerRow:width * 4
+                                                                  bitsPerPixel:32];
+    if (!rep) return nil;
+    std::copy_n(rgba, static_cast<size_t>(width) * height * 4, rep.bitmapData);
+    NSImage* image = [[NSImage alloc] initWithSize:NSMakeSize(width, height)];
+    [image addRepresentation:rep];
+    return image;
 }
 
 // --- Click-through ---

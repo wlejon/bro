@@ -1,8 +1,8 @@
 #pragma once
 
 // The app's icon in the system tray and the menu under it. Windows:
-// desktop_tray_win.cpp; Linux: desktop_tray_linux.cpp. Elsewhere there is none
-// yet, and setTray says so.
+// desktop_tray_win.cpp; Linux: desktop_tray_linux.cpp; macOS, in the menu bar:
+// desktop_tray_mac.mm. Elsewhere there is none, and setTray says so.
 
 #include <functional>
 #include <string>
@@ -25,6 +25,7 @@ struct TrayConfig {
     std::string appId, appName;
     std::string tooltip;
     std::vector<TrayMenuItem> menu;
+    bool clickable = false;  // a click on the icon itself is wanted; on macOS it otherwise opens the menu
 };
 
 /// Called on the main thread with the id of the menu item the user chose, or

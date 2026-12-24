@@ -75,6 +75,9 @@ std::unique_ptr<EventLoop> createEventLoop();
 
 // --- Windows (cocoa_window.mm) ---
 
+/// A picture from rows of RGBA, its alpha not multiplied in; nil when it cannot be made.
+NSImage* imageFromRgba(int width, int height, const uint8_t* rgba);
+
 const std::vector<CocoaWindow*>& allWindows();
 CocoaWindow* windowOf(NSWindow* window);  // null when it is not one of ours
 CocoaWindow* windowById(uint32_t id);
