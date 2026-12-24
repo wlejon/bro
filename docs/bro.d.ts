@@ -3591,6 +3591,21 @@ declare class TextMetrics {
   constructor(...args: any[]);
   [key: string]: any;
 }
+declare class Thin {
+  constructor(...args: any[]);
+  count(...args: any[]): any;
+  cut(...args: any[]): any;
+  destroy(...args: any[]): any;
+  hold(...args: any[]): any;
+  id(...args: any[]): any;
+  letGo(...args: any[]): any;
+  place(...args: any[]): any;
+  positions(...args: any[]): any;
+  pulls(...args: any[]): any;
+  setWind(...args: any[]): any;
+  velocities(...args: any[]): any;
+  [key: string]: any;
+}
 declare class TileWorld {
   constructor(...args: any[]);
   addObject(...args: any[]): any;
@@ -4012,6 +4027,7 @@ declare class World {
   addMesh(...args: any[]): any;
   addSphere(...args: any[]): any;
   addStructure(...args: any[]): any;
+  addThin(...args: any[]): any;
   applyForce(...args: any[]): any;
   applyForceD(...args: any[]): any;
   applyImpulse(...args: any[]): any;

@@ -4,6 +4,7 @@
 #include "dynamics/frame.h"
 #include "dynamics/event_tap.h"
 #include "dynamics/structure.h"
+#include "dynamics/thin_solver.h"
 #include "world_snapshot.h"
 #include "fanout.h"
 
@@ -324,6 +325,9 @@ struct World::Impl {
     std::vector<Touch> touched;
     std::vector<Hit> hits;
     std::vector<Awake> awake;
+    ThinSolver thin;                   // the ropes and cloth (thin_solver.cpp)
+    void carryThin();                  // before Box3D's step: what they hold their bodies with
+    void stepThin(const World& self, float dt);  // after it
     std::vector<Structure*> weighing;  // step()'s: the structures, then those whose weight is due
     // The threads the structures' own work runs on at once (as many as Box3D's workers,
     // counting the stepping thread), made at the first step that has structures.

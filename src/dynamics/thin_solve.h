@@ -1,0 +1,207 @@
+// A step of a world's thin things: what thin_solver.cpp solves and thin_near.cpp finds.
+// Only those two include it.
+#pragma once
+
+#include "dynamics/thin_solver.h"
+#include "world_internal.h"
+
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+namespace bro::dynamics {
+
+namespace thin_detail {
+
+struct D3 {
+    double x = 0, y = 0, z = 0;
+};
+inline D3 operator+(D3 a, D3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+inline D3 operator-(D3 a, D3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+inline D3 operator*(D3 a, double s) { return {a.x * s, a.y * s, a.z * s}; }
+inline D3& operator+=(D3& a, D3 b) { return a = a + b; }
+inline double dot(D3 a, D3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+inline D3 cross(D3 a, D3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+inline double length(D3 a) { return std::sqrt(dot(a, a)); }
+inline D3 of(const double* p) { return {p[0], p[1], p[2]}; }
+inline D3 of(b3Vec3 p) { return {p.x, p.y, p.z}; }
+inline b3Vec3 toB3(D3 a) { return {static_cast<float>(a.x), static_cast<float>(a.y), static_cast<float>(a.z)}; }
+
+// How far `r` goes as it turns about `by` (its length the angle). In a series, not by the
+// library's sine, which is not the same on every machine.
+inline D3 turnedBy(D3 by, D3 r) {
+    const double q = dot(by, by), whole = 6.283185307179586;
+    if (q > 9.9) {  // more than half way round: as it is with whole turns left out
+        const double a = std::sqrt(q), left = a - whole * std::round(a / whole);
+        return turnedBy(by * (left / a), r);
+    }
+    double s = 0, c = 0;  // sin(a) / a and (1 - cos(a)) / a^2
+    for (int i = 12; i > 0; i--) {
+        s = 1 - s * q / ((2.0 * i) * (2.0 * i + 1));
+        c = 1 - c * q / ((2.0 * i + 1) * (2.0 * i + 2));
+    }
+    const D3 side = cross(by, r);
+    return side * s + cross(by, side) * (0.5 * c);
+}
+
+// A symmetric 3 x 3.
+struct S3 {
+    double xx = 0, xy = 0, xz = 0, yy = 0, yz = 0, zz = 0;
+    D3 operator*(D3 v) const { return {xx * v.x + xy * v.y + xz * v.z, xy * v.x + yy * v.y + yz * v.z, xz * v.x + yz * v.y + zz * v.z}; }
+    S3& operator+=(const S3& o) {
+        xx += o.xx; xy += o.xy; xz += o.xz; yy += o.yy; yz += o.yz; zz += o.zz;
+        return *this;
+    }
+    S3 operator*(double s) const { return {xx * s, xy * s, xz * s, yy * s, yz * s, zz * s}; }
+    // `along` in the direction n (of length 1) and `across` in every other.
+    static S3 about(D3 n, double along, double across) {
+        const double d = along - across;
+        return {across + d * n.x * n.x, d * n.x * n.y, d * n.x * n.z, across + d * n.y * n.y, d * n.y * n.z, across + d * n.z * n.z};
+    }
+    S3 inverse() const {
+        const double a = yy * zz - yz * yz, b = xz * yz - xy * zz, c = xy * yz - xz * yy, i = 1 / (xx * a + xy * b + xz * c);
+        return {a * i, b * i, c * i, (xx * zz - xz * xz) * i, (xy * xz - xx * yz) * i, (xx * yy - xy * xy) * i};
+    }
+};
+
+// L D L^T of an S3: what solves by it stays right where one direction is stiffer than the others
+// by more than the square root of what a double tells apart, which its inverse does not.
+struct F3 {
+    double a = 0, b = 0, c = 0, i0 = 0, i1 = 0, i2 = 0;  // L's three, D's three over one
+    F3() = default;
+    explicit F3(const S3& s) {
+        i0 = 1 / s.xx;
+        a = s.xy * i0;
+        b = s.xz * i0;
+        i1 = 1 / (s.yy - a * s.xy);
+        const double t = s.yz - a * s.xz;
+        c = t * i1;
+        i2 = 1 / (s.zz - b * s.xz - c * t);
+    }
+    D3 solve(D3 v) const {
+        const double y = v.y - a * v.x, z = (v.z - b * v.x - c * y) * i2, w = y * i1 - c * z;
+        return {v.x * i0 - a * w - b * z, w, z};
+    }
+};
+
+constexpr std::int32_t kNone = -1;
+
+struct Body {
+    std::uint32_t slot = 0;
+    b3BodyId id = b3_nullBodyId;
+    double mass = 0;                  // 0: nothing moves it
+    S3 inertia, invInertia;           // in the world
+    D3 center, vel, spin;             // at the end of the step
+    D3 dvel, dspin;                   // what the thin things have changed of them
+    D3 off, turn;                     // and how far that has taken it
+    D3 push, twist;                   // all they gave it (N s, about its centre)
+    D3 force, torque;                 // what was carried through its step
+    D3 gain, whirl;                   // what its step changed of its speeds
+    D3 pressed, wrung;                // by what touches it, in this substep (N, N m)
+    std::int32_t touches = 0;
+    b3WorldTransform end = b3WorldTransform_identity;  // where its step took it
+    double size = 0;                  // no part of it is further from its centre
+    bool moves = false;
+    D3 seen;                          // its turn, when what is near was last looked for
+};
+
+struct Point {
+    D3 x, p, to, v;                   // place, place at the substep's start, where it would go by itself, speed
+    double m = 0;
+    std::int32_t body = kNone;        // held by it, `r` from its centre
+    D3 arm;                           // `r` as the body has turned by now
+    D3 r, given;                      // and what it has given that in this substep (N)
+    D3 from, at;                      // held in the world
+    bool held = false;
+    float radius = 0, friction = 0;
+};
+
+// What touches: a point and a body's surface, the inside of an edge and a body's surface, two
+// edges, or a point and a triangle.
+struct Contact {
+    enum Kind : std::uint8_t { Surface, Edges, Face };
+    Kind kind = Surface;
+    std::uint8_t points = 1;
+    bool own = false;                 // a cord with itself
+    bool gone = false, met = false;   // past each other; n is known
+    std::int32_t p[4] = {kNone, kNone, kNone, kNone};
+    std::int32_t body = kNone;
+    double k[4] = {0, 0, 0, 0};       // its points' shares: the first side's more than 0, the second's less
+    double apart = 0, friction = 0;
+    double stiff = 0;                 // N/m
+    double least = 0;                 // how far from apart it may still be (what was too deep comes out slowly)
+    D3 n;                             // from the second side to the first
+    D3 at, arm;                       // the body's surface as the substep began: the place, and from the body's centre
+    D3 was;                           // how the two lay as the substep began
+    D3 force;                         // on the first side (N)
+    std::uint64_t key = 0;
+};
+
+}  // namespace thin_detail
+
+struct ThinSolve {
+    using D3 = thin_detail::D3;
+    using S3 = thin_detail::S3;
+    using Body = thin_detail::Body;
+    using Point = thin_detail::Point;
+    using Contact = thin_detail::Contact;
+
+    const World& world;
+    World::Impl& w;
+    ThinSolver& t;
+    double T, h = 0, left = 0;        // the step, a substep, and what is left of the step
+    std::vector<Point> pt;
+    std::vector<Body> bodies;
+    std::vector<std::int32_t> bodyAt; // slot -> bodies
+    std::vector<std::int32_t> base;   // thing -> its first point
+    std::vector<Contact> contacts;
+    std::vector<std::int32_t> ofPoint, first;  // the contacts of each point: ofPoint[first[i] .. first[i + 1]]
+    struct Lists {                    // a sheet's edges and bends by point
+        std::vector<std::int32_t> edge, edgeAt, bend, bendAt;
+    };
+    std::vector<Lists> lists;
+    bool restless = false;            // something still moved in the last pass
+    std::vector<S3> diag, over, band, beside; // cord()'s
+    std::vector<thin_detail::F3> solved;
+    std::vector<D3> rhs, dir, go, loop[3];
+    std::vector<double> hard, taut, lengths;
+
+    std::int32_t bodyOf(std::uint32_t slot);
+    // Where a body's centre is now, and how it has turned from where its step took it.
+    D3 placeOf(const Body& b) const { return b.center + b.off - b.vel * left; }
+    D3 turnOf(const Body& b) const { return b.turn - b.spin * left; }
+    b3WorldTransform poseNow(const Body& b) const;
+    // A contact's place on its body's surface, now.
+    D3 surfaceOf(const Contact& c) const {
+        const Body& b = bodies[static_cast<std::size_t>(c.body)];
+        return placeOf(b) + c.arm + turnedBy(turnOf(b) - b.seen, c.arm);
+    }
+
+    // thin_near.cpp
+    void near();
+    void keep();
+    void nearBodies();
+    void nearSelf();
+    void inside(const std::vector<ThinSolver::Kept>& old, const std::vector<bool>& taken);
+
+    // thin_solver.cpp
+    void gather();
+    void air();
+    void touch();
+    D3 forceOf(const Contact& c, double& across) const;
+    void around(std::int32_t i, bool cord, const Thin& k, std::int32_t o, std::size_t thing, D3& f, S3& s) const;
+    void bendOf(const Thin& k, const Thin::Bend& b, std::int32_t o, int e, bool cord, D3& f, S3& s) const;
+    S3 massOf(const Point& p) const;
+    void carry(Point& p);
+    void pushBody(Body& b, D3 r, D3 force);
+    void cord(Thin& k, std::size_t thing, std::size_t from, std::size_t n, bool ring);
+    double firmOf(const Thin& k, std::int32_t o, const Thin::Edge& e) const;
+    double pullOf(const Thin& k, std::int32_t o, const Thin::Edge& e, double is) const;
+    void sheet(Thin& k, std::size_t thing, bool forward);
+    void press(std::int32_t body, const std::vector<std::int32_t>& by);
+    void speeds();
+    void finish();
+    void run();
+};
+
+}  // namespace bro::dynamics

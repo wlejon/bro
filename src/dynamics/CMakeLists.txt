@@ -11,6 +11,9 @@ add_library(bro_dynamics STATIC
     world_colliders.cpp
     world_frames.cpp
     world_joints.cpp
+    thin.cpp
+    thin_near.cpp
+    thin_solver.cpp
     structure.cpp
     structure_build.cpp
     structure_solver.cpp

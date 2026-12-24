@@ -441,6 +441,8 @@ void World::removeBody(std::uint32_t body) {
     const std::vector<std::uint32_t> on = r.joints;
     for (std::uint32_t j : on) impl_->dropJoint(j, false);
     impl_->removeBridgeForBody(body);
+    for (auto& t : impl_->thin.things) if (t) t->letGoOf(body);
+    std::erase_if(impl_->thin.carried, [&](const auto& c) { return c.body == body; });
     if (b3Body_IsValid(r.id)) b3DestroyBody(r.id);
     if (r.mesh) b3DestroyMesh(r.mesh);
     if (r.heightField) b3DestroyHeightField(r.heightField);
@@ -538,6 +540,7 @@ void World::stepNow(float dt, int substeps) {
         impl_->ensureBridgesForAwakeBodies(dt);
     }
     impl_->applyFrameAndGravityForces(dt);
+    impl_->carryThin();
     const auto t1 = std::chrono::steady_clock::now();
     impl_->fresh.clear();
     b3World_Step(impl_->world, dt, substeps < 1 ? 1 : substeps);
@@ -596,6 +599,8 @@ void World::stepNow(float dt, int substeps) {
         impl_->hits.push_back(h);
     }
     const auto t2 = std::chrono::steady_clock::now();
+    impl_->stepThin(*this, dt);
+    const auto t2b = std::chrono::steady_clock::now();
     // What presses on each structure, all at once (each reads the world, writes only its
     // own); then each's work after the step, one by one (it adds and takes bodies); then
     // those whose weight is due weighed, all at once.
@@ -612,7 +617,7 @@ void World::stepNow(float dt, int substeps) {
     using Ms = std::chrono::duration<double, std::milli>;
     impl_->beforeMs = Ms(t1 - t0).count();
     impl_->solveMs = Ms(t2 - t1).count();
-    impl_->afterMs = Ms(t3 - t2).count();
+    impl_->afterMs = Ms(t3 - t2b).count();
     impl_->stepMs = Ms(t3 - t0).count();
     impl_->lastDt = dt > 1e-5f ? dt : (1.0f / 60.0f);
     impl_->lastSubsteps = std::max(1, substeps);
@@ -757,6 +762,33 @@ BodyShapeInfo World::bodyShapeInfo(std::uint32_t body) const {
 
 std::uint64_t World::stepCount() const { return impl_->steps; }
 float World::lastStepDt() const { return impl_->lastDt; }
+std::uint32_t World::addThin(ThinDesc d) {
+    join();
+    if (!Thin::sound(d)) return kWorld;
+    auto& all = impl_->thin.things;
+    std::uint32_t slot = 0;
+    while (slot < all.size() && all[slot]) slot++;
+    if (slot == all.size()) all.emplace_back();
+    all[slot] = std::make_unique<Thin>(std::move(d));
+    impl_->thin.kept.clear();
+    return slot;
+}
+
+void World::removeThin(std::uint32_t thin) {
+    join();
+    if (thin >= impl_->thin.things.size()) return;
+    impl_->thin.things[thin].reset();
+    impl_->thin.kept.clear();
+}
+
+Thin* World::thin(std::uint32_t thin) const {
+    return thin < impl_->thin.things.size() ? impl_->thin.things[thin].get() : nullptr;
+}
+
+void World::setThinRate(float hertz) {
+    if (std::isfinite(hertz)) impl_->thin.rate = std::clamp(hertz, 60.0f, 20000.0f);
+}
+
 std::uint32_t World::structureCount() const { return static_cast<std::uint32_t>(impl_->structures.size()); }
 
 void World::activeContacts(std::vector<ContactState>& out) const {
@@ -914,6 +946,7 @@ Counts World::counts() const {
     c.beforeMs = impl_->beforeMs;
     c.solveMs = impl_->solveMs;
     c.afterMs = impl_->afterMs;
+    c.thinMs = impl_->thin.any() ? impl_->thin.ms : 0;
     c.publishMs = impl_->publishMs;
     return c;
 }

@@ -264,7 +264,70 @@ bool tablesConsistent(const std::vector<world_detail::BodyRec>& bodies, const st
            freeListOk(freeJoints, joints.size(), [&](std::uint32_t s) { return joints[s].alive; });
 }
 
-}  // namespace
+// The ropes' and cloths' state. As with structures' plans, the things themselves are not in it: a
+// snapshot is of a world that has the same ones. A world without any adds nothing to its own.
+void writeThin(std::vector<std::uint8_t>& out, const ThinSolver& t) {
+    if (!t.any()) return;
+    wU32(out, static_cast<std::uint32_t>(t.things.size()));
+    for (const auto& k : t.things) {
+        wU8(out, k ? 1 : 0);
+        if (k) k->write(out);
+    }
+    wU32(out, static_cast<std::uint32_t>(t.carried.size()));
+    for (const auto& c : t.carried) {
+        wU32(out, c.body);
+        for (double f : c.force) wF64(out, f);
+        for (double f : c.torque) wF64(out, f);
+    }
+    wU32(out, static_cast<std::uint32_t>(t.kept.size()));
+    for (const auto& p : t.kept) {
+        wU64(out, p.key);
+        for (double f : p.force) wF64(out, f);
+        for (double n : p.n) wF64(out, n);
+        for (double a : p.at) wF64(out, a);
+        wU8(out, p.gone ? 1 : 0);
+    }
+}
+
+bool readThin(const std::uint8_t* data, std::size_t size, std::size_t& pos, ThinSolver& t,
+              const std::vector<world_detail::BodyRec>& bodies, bool apply) {
+    if (!t.any()) return true;
+    SnapCursor c{data, size, pos};
+    std::uint32_t things = 0, carried = 0, kept = 0;
+    const auto lives = [&](std::uint32_t b) { return b < bodies.size() && bodies[b].alive; };
+    if (!c.u32(things) || things != t.things.size()) return false;
+    for (const auto& k : t.things) {
+        std::uint8_t there = 0;
+        if (!c.u8(there) || (there != 0) != (k != nullptr)) return false;
+        if (k && !k->read(data, size, c.pos, apply, lives)) return false;
+    }
+    if (!c.u32(carried) || !c.fits(carried, 52)) return false;
+    std::vector<ThinSolver::Carry> nc(carried);
+    for (auto& k : nc) {
+        if (!c.u32(k.body) || !lives(k.body)) return false;
+        for (double& f : k.force) if (!c.f64(f) || !std::isfinite(f)) return false;
+        for (double& f : k.torque) if (!c.f64(f) || !std::isfinite(f)) return false;
+    }
+    if (!c.u32(kept) || !c.fits(kept, 81)) return false;
+    std::vector<ThinSolver::Kept> np(kept);
+    for (auto& k : np) {
+        std::uint8_t gone = 0;
+        if (!c.u64(k.key)) return false;
+        for (double& f : k.force) if (!c.f64(f) || !std::isfinite(f)) return false;
+        for (double& n : k.n) if (!c.f64(n) || !std::isfinite(n)) return false;
+        for (double& a : k.at) if (!c.f64(a) || !std::isfinite(a)) return false;
+        if (!c.u8(gone) || gone > 1) return false;
+        k.gone = gone != 0;
+    }
+    if (apply) {
+        t.carried = std::move(nc);
+        t.kept = std::move(np);
+    }
+    pos = c.pos;
+    return true;
+}
+
+} // namespace
 
 bool World::takeWorldSnapshot(std::vector<std::uint8_t>& out) {
     join();
@@ -321,6 +384,7 @@ bool World::takeWorldSnapshot(std::vector<std::uint8_t>& out) {
     wU64(out, impl_->steps);
     wF32(out, impl_->lastDt);
     wF64(out, impl_->simTime);
+    writeThin(out, impl_->thin);
     return true;
 }
 
@@ -344,6 +408,7 @@ bool World::restoreWorldSnapshot(const std::uint8_t* data, std::size_t size) {
     std::uint64_t parsedSteps = 0;
     float parsedLastDt = 1.0f / 60.0f;
     double parsedSimTime = 0.0;
+    std::size_t thinAt = 0;
 
     if (isEnvelope) {
         SnapCursor c{data, size, 4};
@@ -406,7 +471,8 @@ bool World::restoreWorldSnapshot(const std::uint8_t* data, std::size_t size) {
 
         for (int k = 0; k < 3; ++k) if (!c.f32(parsedGravity[k])) return false;
         if (!c.u64(parsedSteps) || !c.f32(parsedLastDt) || !c.f64(parsedSimTime)) return false;
-        if (c.pos != size) return false;
+        thinAt = c.pos;
+        if (!readThin(data, size, c.pos, impl_->thin, parsedBodies, false) || c.pos != size) return false;
         if (!world_detail::finite3f(parsedGravity) || !std::isfinite(parsedLastDt) || !(parsedLastDt > 0.0f) ||
             !std::isfinite(parsedSimTime)) return false;
         if (!tablesConsistent(parsedBodies, parsedFreeBodies, parsedBodyCount,
@@ -434,6 +500,7 @@ bool World::restoreWorldSnapshot(const std::uint8_t* data, std::size_t size) {
         impl_->steps = parsedSteps;
         impl_->lastDt = parsedLastDt;
         impl_->simTime = parsedSimTime;
+        readThin(data, size, thinAt, impl_->thin, impl_->bodies, true);
     }
 
     // Re-attach engine slot userData pointers (scrubbed inside Box3D snapshots) and refresh caches.

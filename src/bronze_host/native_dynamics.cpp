@@ -493,6 +493,7 @@ ev::Value HostDynamicsWorld::countsGet() {
     o.set("beforeMs", static_cast<double>(c.beforeMs));
     o.set("solveMs", static_cast<double>(c.solveMs));
     o.set("afterMs", static_cast<double>(c.afterMs));
+    o.set("thinMs", c.thinMs);
     o.set("publishMs", static_cast<double>(c.publishMs));
     return o.build();
 }
@@ -539,6 +540,7 @@ void installDynamicsApi(ev::Value broRoot) {
 
     dynamics_detail::installDynamicsStructureClass();
     dynamics_detail::installStructurePlanClass();
+    dynamics_detail::installDynamicsThinClass();
 
     using W = dynamics_detail::HostDynamicsWorld;
     ev::Value worldCtor = ev::bindClass<W>(false)
@@ -554,6 +556,8 @@ void installDynamicsApi(ev::Value broRoot) {
         .method<&W::addMesh>("addMesh")
         .method<&W::addCompound>("addCompound")
         .method<&W::addHeightField>("addHeightField")
+        .method<&W::addThin>("addThin")
+        .prop<&W::thinRateGet, &W::thinRateSet>("thinRate")
         .method<&W::removeBody>("removeBody")
         .method<&W::hasBody>("hasBody")
         .prop<&W::maxSpeedGet, &W::maxSpeedSet>("maxSpeed")

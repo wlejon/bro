@@ -293,6 +293,8 @@ struct Press {
 };
 
 class Structure;
+class Thin;
+struct ThinDesc;
 class ReferenceFrame;
 struct FrameCoupling;
 struct GravityZoneDesc;
@@ -315,6 +317,7 @@ struct Counts {
     double beforeMs = 0;  //   the structures' work ahead of the solve (Structure::before)
     double solveMs = 0;   //   Box3D's step and the events read from it
     double afterMs = 0;   //   the structures' work after it (Structure::after)
+    double thinMs = 0;    //   the ropes' and cloths' step
     double publishMs = 0; // and after the step, its snapshot made for the queries that never join it
 };
 
@@ -422,6 +425,14 @@ public:
     std::uint32_t addStructure(const StructurePlan& plan);
     void removeStructure(std::uint32_t structure);
     Structure* structure(std::uint32_t structure) const;
+
+    // A rope, a cord, a lock of hair or a sheet of cloth in this world (dynamics/thin.h), stepped
+    // with it. Named by a small index, reused once removed; kWorld for a description that is not sound.
+    std::uint32_t addThin(ThinDesc d);
+    void removeThin(std::uint32_t thin);
+    Thin* thin(std::uint32_t thin) const;
+    // The substeps a second they are solved in (960).
+    void setThinRate(float hertz);
 
     // The bodies the last step moved, the joints it broke, the pairs that began to touch in
     // it and the pairs that hit.
@@ -638,6 +649,7 @@ public:
                                    std::size_t sizeB, std::size_t limit, SnapshotDiff& out);
 
 private:
+    friend struct ThinSolve;  // thin_solver.cpp
     void stepNow(float dt, int substeps);
 
     struct Impl;

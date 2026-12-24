@@ -3,6 +3,7 @@
 #include "bronze_host/host_numeric.h"
 #include "dynamics/frame.h"
 #include "dynamics/structure.h"
+#include "dynamics/thin.h"
 #include "dynamics/world.h"
 #include "embed/embed_bind.h"
 
@@ -112,6 +113,28 @@ struct HostDynamicsStructure {
     bronze::embed::Value openings(std::optional<double> from);
     void drop(int32_t body) noexcept;
     bronze::embed::Value countsGet();
+};
+
+// A rope or a sheet of cloth (native_dynamics_thin.cpp).
+struct HostDynamicsThin {
+    int32_t worldId = -1;
+    int32_t thinId = -1;
+
+    HostDynamicsThin() = default;
+    HostDynamicsThin(int32_t w, int32_t t) : worldId(w), thinId(t) {}
+
+    bro::dynamics::Thin* get() const noexcept;
+    void destroy() noexcept;
+    double idGet() const noexcept { return thinId; }
+    double countGet() noexcept;
+    bronze::embed::Value positions(std::optional<bronze::embed::Value> out);
+    bronze::embed::Value velocities(std::optional<bronze::embed::Value> out);
+    void place(bronze::embed::Value positions, std::optional<bronze::embed::Value> velocities);
+    void hold(int32_t point, std::optional<bronze::embed::Value> where);
+    void letGo(int32_t point) noexcept;
+    void setWind(bronze::embed::Value wind);
+    bronze::embed::Value pulls(std::optional<bronze::embed::Value> out);
+    bool cut(int32_t edge) noexcept;
 };
 
 // bro.dynamics.planStructure's: a structure being cut on a thread of its own, for
@@ -260,6 +283,9 @@ struct HostDynamicsWorld {
                          std::optional<bronze::embed::Value> options);
     bronze::embed::Value countsGet();
     std::unique_ptr<HostDynamicsStructure> addStructure(bronze::embed::Value o);
+    std::unique_ptr<HostDynamicsThin> addThin(bronze::embed::Value o);
+    bronze::embed::Value thinRateGet() noexcept { return bronze::embed::undefined(); }
+    void thinRateSet(double hertz) noexcept;
 };
 
 // HostClass stores per-realm slots internally in a thread_local table while
@@ -267,11 +293,13 @@ struct HostDynamicsWorld {
 // (not thread_local) storage duration across main thread and Workers.
 inline bronze::embed::HostClass g_dynamicsWorldClass;
 inline bronze::embed::HostClass g_dynamicsStructureClass;
+inline bronze::embed::HostClass g_dynamicsThinClass;
 inline bronze::embed::HostClass g_dynamicsPlanClass;
 inline bronze::embed::HostClass g_dynamicsFrameClass;
 struct HostDynamicsFrame;
 
 void installDynamicsStructureClass();
+void installDynamicsThinClass();
 void installStructurePlanClass();
 void installFrameClass(bronze::embed::Value dynamics);
 
@@ -285,6 +313,9 @@ BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::dynamics_detail::HostDynamicsWorld
 BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::dynamics_detail::HostDynamicsStructure,
                             bro::bronze_host::dynamics_detail::g_dynamicsStructureClass,
                             "Structure");
+BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::dynamics_detail::HostDynamicsThin,
+                            bro::bronze_host::dynamics_detail::g_dynamicsThinClass,
+                            "Thin");
 BRONZE_DECLARE_CLASS_TRAITS(bro::bronze_host::dynamics_detail::HostStructurePlan,
                             bro::bronze_host::dynamics_detail::g_dynamicsPlanClass,
                             "StructurePlan");

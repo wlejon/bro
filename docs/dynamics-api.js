@@ -492,12 +492,64 @@ class World {
      * holding members that something nears, blows struck), the solve
      * (`solveMs`: Box3D's step and its events) and the structures' work after
      * it (`afterMs`: weighing, breaking); and, outside `stepMs`, the snapshot
-     * made after it for the queries that never join a step (`publishMs`). Cheap:
+     * made after it for the queries that never join a step (`publishMs`).
+     * `thinMs` is the ropes' and cloths' part (`addThin`). Cheap:
      * read it every step.
      * @type {{bodies: number, joints: number, awake: number, workers: number, stepMs: number,
-     *         beforeMs: number, solveMs: number, afterMs: number, publishMs: number}}
+     *         beforeMs: number, solveMs: number, afterMs: number, thinMs: number, publishMs: number}}
      */
     get counts() {}
+
+    /**
+     * A rope, a cord, a strand of hair, a band or a sheet of cloth (src/dynamics/thin.h), stepped
+     * with the world and against its bodies both ways: a load hangs on a rope, a rope drags what
+     * it is round, a sheet lies over what is under it and folds on itself. It keeps its length and
+     * its thickness, does not go through itself, and grips by friction, so a knot tied in it holds.
+     *
+     * `points` alone, one after another, make a cord; with `triangles` they make a sheet.
+     *   radius     half its thickness (m, 0.005)
+     *   mass       of all of it (kg, 0.1)
+     *   friction   of its surface (0.5); with a body, the root of the two's product
+     *   stretch    how much longer it gets a newton of pull (1/N, 0: not at all). A sheet is worked
+     *              out a little softer than that: under its own weight it gives under 1 %
+     *   bend       how it resists bending (0): a cord's E I (N m^2; 4 mm rope about 1e-4), a
+     *              sheet's stiffness (N m; cotton about 1e-5)
+     *   keepShape  true: it bends back to the shape it was made in, not to straight or flat
+     *   closed     true: a cord whose last point is joined to its first
+     *   damping    how fast neighbours come to one speed (1/s, 3)
+     *   drag       of the air and the wind on it (1.1)
+     *   strength   the pull a cord parts at (N, 0: none)
+     *   touchSelf  false: it does not mind itself (cheaper; for what never folds)
+     *   layers, mask  as a body's
+     * Points a cord's thickness apart, or nearer, bend and knot best; what is longer between two
+     * points still touches along the whole of it. Points must not begin inside a body, or nearer
+     * than the thickness to another part of it.
+     *
+     * Not in it: a cord does not twist, a sheet does not tear, and the world's rays and queries do
+     * not meet thin things. A snapshot (`bro.timeline.trackDynamics`) keeps them, for a world with
+     * the same ones.
+     *
+     * It costs by its points and by what touches: a rope of 160 points over a post about 2 ms a
+     * 1/60 s step, a knot in 240 points about 10 ms, 625 points of cloth folded on themselves
+     * about 130 ms (`counts.thinMs`; `thinRate` trades that against stiffness).
+     *
+     * @param {{points: number[]|Float32Array, triangles?: number[]|Int32Array, radius?: number,
+     *          mass?: number, friction?: number, stretch?: number, bend?: number, keepShape?: boolean,
+     *          closed?: boolean, damping?: number, drag?: number, strength?: number,
+     *          touchSelf?: boolean, layers?: number, mask?: number}} o
+     * @returns {Thin}
+     *
+     * @example
+     * const points = [];
+     * for (let i = 0; i <= 40; i++) points.push(0, 3 - i * 0.05, 0);
+     * const rope = w.addThin({ points, radius: 0.006, mass: 0.15 });
+     * rope.hold(0);                                    // where it is
+     * rope.hold(40, { body: crate });                  // where it is, on the crate
+     */
+    addThin(o) {}
+
+    /** How many times a second thin things are solved (960). Fewer is cheaper and softer. @type {number} write only */
+    thinRate;
 
     /**
      * Something built (a tower, a wall, a bridge) that stands in the world and
@@ -628,6 +680,53 @@ class World {
      * @returns {number} number of removed static bodies
      */
     removeVoxelWorld(source) {}
+}
+
+/** A rope, band or sheet in a World (`World.addThin`). Its points are numbered as they were given. */
+class Thin {
+    /** Takes it out of its world. */
+    destroy() {}
+
+    /** @type {number} */
+    get id() {}
+
+    /** Its points; 0 once destroyed. @type {number} */
+    get count() {}
+
+    /** x y z a point, into `out` when given. @param {Float32Array} [out] @returns {Float32Array} */
+    positions(out) {}
+
+    /** m/s, x y z a point. @param {Float32Array} [out] @returns {Float32Array} */
+    velocities(out) {}
+
+    /**
+     * The pull in each edge over the last step (N; below 0 pressed): of a cord, edge i is from
+     * point i to the next, and a closed one's last is from its last point to its first.
+     * @param {Float32Array} [out] @returns {Float32Array}
+     */
+    pulls(out) {}
+
+    /** Puts every point somewhere, at rest unless given speeds. @param {number[]|Float32Array} positions @param {number[]|Float32Array} [velocities] */
+    place(positions, velocities) {}
+
+    /**
+     * Holds a point: in the world, at `[x, y, z]` or where it is; or on a body, `{body, at}`, at a
+     * place given in the world (where it is, when left out) that then goes with the body. A point
+     * held in the world is carried to a new place over the next step: hold it again each step to
+     * lead it by hand. What it is held on a body by does not touch that body near there.
+     * @param {number} point
+     * @param {number[]|{body: number, at?: number[]}} [where]
+     */
+    hold(point, where) {}
+
+    /** @param {number} point */
+    letGo(point) {}
+
+    /** The wind on it (m/s): one `[x, y, z]` for all, or x y z a point; `[]` for none. @param {number[]|Float32Array} wind */
+    setWind(wind) {}
+
+    /** Parts a cord between point `edge` and the next. False when there is no such edge, or it is a sheet's. @param {number} edge @returns {boolean} */
+    cut(edge) {}
 }
 
 /**
