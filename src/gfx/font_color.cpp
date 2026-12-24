@@ -217,10 +217,29 @@ hb_paint_funcs_t* paintFuncs() {
     return funcs;
 }
 
+/// The glyph as the system draws it, enlarged where it is wanted larger than
+/// any such font has it.
+bool drawPicture(Canvas& canvas, const Font& font, uint16_t glyph, const Color& text) {
+    const float size = std::clamp(std::ceil(font.size * canvas.toPixels().maxScale()), 1.0f, 256.0f);
+    GlyphMask m;
+    if (!font.face->mask(glyph, size, {}, {}, font.hint, m) || !m.color || m.bounds.empty()) return false;
+    const int w = m.bounds.width(), h = m.bounds.height();
+    const ImageRef image = Image::copy(m.pixels.data(), w, h, size_t(w) * 4, true);
+    const int count = canvas.save();
+    const float k = font.size / size;
+    canvas.concat({k * font.scaleX, 0, k * font.skewX, k, 0, 0});
+    Paint paint;
+    paint.color = {1, 1, 1, text.a};
+    canvas.drawImage(image, {0, 0, float(w), float(h)}, Rect::of(m.bounds), {Sampling::Filter::Linear, true}, paint);
+    canvas.restoreToCount(count);
+    return true;
+}
+
 } // namespace
 
 bool drawColorGlyph(Canvas& canvas, const Font& font, uint16_t glyph, const Color& text) {
     if (!font.face || !font.face->colored()) return false;
+    if (font.face->drawsColor(glyph)) return drawPicture(canvas, font, glyph, text);
     const int units = font.face->unitsPerEm();
     hb_font_t* hb = hb_font_create(font.face->harfbuzz());
     hb_font_set_scale(hb, units, units);

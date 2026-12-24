@@ -74,7 +74,14 @@ Path bolder(const Path& p, float size) {
     Stroke s;
     s.width = boldness(size);
     Path out = simplified(p);
-    return out.addPath(simplified(strokeOutline(p, s)));
+    // Where both cover, they add only if they wind the same way; fonts have
+    // their outlines either way round, and a stroke's follows a mirror.
+    float area = 0;
+    for (const Polyline& l : flatten(out, {}, s.width)) {
+        for (size_t k = 0; k < l.points.size(); ++k) area += cross(l.points[k], l.points[(k + 1) % l.points.size()]);
+    }
+    const Matrix mirror = Matrix::scale(1, area < 0 ? -1.0f : 1.0f);
+    return out.addPath(simplified(strokeOutline(p.transformed(mirror), s)), mirror);
 }
 
 Path Font::outline(uint16_t g) const {
@@ -108,32 +115,47 @@ float fromLight(float c) { return c <= 0.0031308f ? c * 12.92f : 1.055f * std::p
 
 constexpr float kContrast = 0.5f;
 
-const Table& contrastFor(unsigned level) {
-    static const std::array<Table, 8> tables = [] {
-        std::array<Table, 8> all;
-        for (unsigned k = 0; k < 8; ++k) {
+// Which table a glyph goes through: one of eight, by how light the text is.
+#ifdef __APPLE__
+// What CoreGraphics has smoothed it has made heavier itself, and more so for
+// dark text: that has eight tables of its own, without contrast.
+constexpr unsigned kTables = 16;
+bool smoothed(Hint hint) { return hint != Hint::None && systemSmoothsGlyphs(); }
+#else
+constexpr unsigned kTables = 8;
+constexpr bool smoothed(Hint) { return false; }
+#endif
+
+const Table& contrastFor(unsigned table) {
+    static const std::array<Table, kTables> tables = [] {
+        std::array<Table, kTables> all;
+        for (unsigned n = 0; n < kTables; ++n) {
+            const unsigned k = n & 7;
+            const float contrast = n < 8 ? kContrast : 0;
             const float src = float(k << 5 | k << 2 | k >> 1) / 255, dst = 1 - src;
             const float lightSrc = toLight(src), lightDst = toLight(dst);
             for (int i = 0; i < 256; ++i) {
                 float a = float(i) / 255;
-                a += (1 - a) * kContrast * lightDst * a;
+                a += (1 - a) * contrast * lightDst * a;
                 if (std::fabs(src - dst) >= 1 / 256.0f) {
                     a = (fromLight(lightSrc * a + lightDst * (1 - a)) - dst) / (src - dst);
                 }
-                all[k][size_t(i)] = uint8_t(std::floor(255 * a + 0.5f));
+                all[n][size_t(i)] = uint8_t(std::floor(255 * a + 0.5f));
             }
         }
         return all;
     }();
-    return tables[level];
+    return tables[table];
 }
 
 unsigned channel(float v) { return unsigned(std::clamp(v, 0.0f, 1.0f) * 255 + 0.5f); }
 
-// One of eight, by how light the colour is.
-unsigned lightness(unsigned r, unsigned g, unsigned b) {
+unsigned tableFor(unsigned r, unsigned g, unsigned b, bool smoothed) {
     auto coarse = [](unsigned v) { return v >> 5 << 5 | v >> 5 << 2 | v >> 6; };
-    return (coarse(r) * 54 + coarse(g) * 183 + coarse(b) * 19) >> 13;
+    if (!smoothed) return (coarse(r) * 54 + coarse(g) * 183 + coarse(b) * 19) >> 13;
+    // Smoothed text counts as half as light as it is.
+    auto half = [&](unsigned v) { return coarse(coarse(v) / 2); };
+    return 8 + ((half(r) * 54 + half(g) * 183 + half(b) * 19) >> 13);
 }
 
 } // namespace
@@ -188,8 +210,8 @@ std::shared_ptr<Strike> Strike::find(const Font& font, const Matrix& m, const Pa
     for (int k = 0; k < 4; ++k) key.m[k] = std::floor(from[k] * 1024 + 0.5f) / 1024;
     const Color c = paint.shader ? Color{0.5f, 0.5f, 0.5f, 1} : paint.color;
     const unsigned r = channel(c.r), g = channel(c.g), b = channel(c.b);
-    key.ink = lightness(r, g, b);
-    if (font.face->colored()) key.ink |= 8 | (r << 24 | g << 16 | b << 8);
+    key.ink = tableFor(r, g, b, smoothed(font.hint));
+    if (font.face->colored()) key.ink |= 16 | (r << 24 | g << 16 | b << 8);
 
     Strikes& s = strikes();
     std::lock_guard lock(s.mutex);
@@ -250,7 +272,7 @@ std::unique_ptr<GlyphMask> Strike::make(uint16_t g, Point origin) const {
     const Font& f = key_->font;
     if (!(size_ > 0) || !std::isfinite(size_)) return nullptr;
     auto out = std::make_unique<GlyphMask>();
-    if (f.face->colored()) {
+    if (f.face->colored() && !f.face->drawsColor(g)) {
         DisplayList list;
         // Large enough for any glyph, then cut to what was drawn.
         const int reach = int(std::ceil(f.size * std::max(rest_.maxScale(), 1.0f) * size_ / f.size * 2)) + 2;
@@ -271,7 +293,7 @@ std::unique_ptr<GlyphMask> Strike::make(uint16_t g, Point origin) const {
             return out;
         }
     }
-    if (f.bold || !f.face->mask(g, size_, rest_, origin, f.hint, *out)) {
+    if ((f.bold && !f.face->drawsColor(g)) || !f.face->mask(g, size_, rest_, origin, f.hint, *out)) {
         const bool upright = (rest_.b == 0 && rest_.c == 0) || (rest_.a == 0 && rest_.d == 0);
         const Path p = outlineAt(f, g, size_, upright ? f.hint : Hint::None);
         if (p.empty()) return nullptr;
@@ -286,7 +308,7 @@ std::unique_ptr<GlyphMask> Strike::make(uint16_t g, Point origin) const {
     }
     if (out->bounds.empty()) return nullptr;
     if (!out->color) {
-        const Table& table = contrastFor(key_->ink & 7);
+        const Table& table = contrastFor(key_->ink & 15);
         for (uint8_t& v : out->pixels) v = table[v];
     }
     return out;

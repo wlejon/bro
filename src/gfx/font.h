@@ -64,6 +64,9 @@ public:
     /// contrast or gamma.
     virtual bool mask(uint16_t glyph, float size, const Matrix& m, Point origin, Hint hint, GlyphMask& out) const = 0;
 
+    /// Whether mask() gives this glyph in its own colours, and not its coverage.
+    virtual bool drawsColor(uint16_t) const { return false; }
+
     /// Whether some glyphs have colours of their own.
     bool colored() const;
     hb_face_t* harfbuzz() const;
@@ -89,6 +92,10 @@ FaceRef matchCharacter(const std::string& family, FontStyle style, char32_t c);
 /// A font file's bytes: TrueType, OpenType.
 FaceRef loadFace(std::shared_ptr<const void> keep, const void* data, size_t size);
 std::vector<std::string> fontFamilies();
+#ifdef __APPLE__
+/// Whether CoreGraphics draws glyphs smoothed, which is a setting of the user's.
+bool systemSmoothsGlyphs();
+#endif
 
 /// A glyph's outline at a size, made bolder: for faces that are not bold where one was asked for.
 Path bolder(const Path& p, float size);
