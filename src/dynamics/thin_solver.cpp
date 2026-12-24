@@ -230,7 +230,9 @@ void ThinSolve::touch() {
             c.met = true;
         }
         const double before = dot(d, c.n) - c.apart;
-        c.least = std::min(0.0, before + kBackOut * c.apart);
+        // (Out of what it is in already it goes slowly, but on top of what it presses with: else a load
+        // that lies on it would push it in ever deeper.)
+        c.least = std::min(0.0, before + kBackOut * c.apart + std::max(0.0, dot(c.force, c.n)) / c.stiff);
     }
 }
 
