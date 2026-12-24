@@ -290,11 +290,8 @@ void Document::releaseChildrenPreservingElements(Node* parent, std::vector<Node*
     // A copy: the loops below unparent and free, both of which would invalidate
     // an iterator into the live vector.
     std::vector<Node*> oldKids = parent->childNodes();
-    for (Node* child : oldKids) {
-        notifyNodeRemoved(child);
-        child->setParent(nullptr);
-    }
-    parent->childNodes().clear();
+    for (Node* child : oldKids) notifyNodeRemoved(child);
+    parent->releaseChildren();
     for (Node* child : oldKids) {
         if (child->nodeType() == NodeType::Element) {
             unregisterSubtreeIds(*this, child);

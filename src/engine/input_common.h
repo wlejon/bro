@@ -28,6 +28,14 @@ bool isCaretControl(dom::Element* el);
 dom::KeyboardEvent makeKeyboardEvent(const char* type, int keycode, int scancode,
                                      int mod, bool repeat);
 
+// Whether text follows a press of this key. Not after an arrow or Escape, so a
+// page that cancels one of those stops no text; a cancelled letter's is dropped.
+inline bool keyTypesText(const dom::KeyboardEvent& evt) {
+    const std::string& key = evt.key();
+    const bool named = key.size() > 1 && static_cast<unsigned char>(key[0]) < 0x80;
+    return !named || key == "Dead" || key == "Process" || key == "Unidentified";
+}
+
 int platformToDomButton(int platformButton);
 
 int domButtonMask(int domButton);

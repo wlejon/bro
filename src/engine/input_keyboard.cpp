@@ -348,7 +348,7 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
                 evt.setIsComposing(impl_->compositionActive());
                 impl_->dispatchEvent(kdTarget, evt);
                 if (evt.defaultPrevented()) {
-                    impl_->input_.dropTextAfterKeyDown = true;
+                    impl_->input_.dropTextAfterKeyDown = keyTypesText(evt);
                     return;
                 }
             }
@@ -536,7 +536,7 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
         impl_->dispatchEvent(activeEl, evt);
         keydownDispatched = true;
         if (evt.defaultPrevented()) {
-            impl_->input_.dropTextAfterKeyDown = true;
+            impl_->input_.dropTextAfterKeyDown = keyTypesText(evt);
             return;
         }
         // A listener may have moved focus or removed the control.
@@ -620,7 +620,7 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
         if (target) {
             impl_->dispatchEvent(target, evt);
             if (evt.defaultPrevented()) {
-                impl_->input_.dropTextAfterKeyDown = true;
+                impl_->input_.dropTextAfterKeyDown = keyTypesText(evt);
             } else if (target == impl_->document_->activeElement() &&
                        (keyActivates(target) || (!impl_->overlayMgr_->hasActive() && stepClosedSelect(target, keycode)))) {
                 impl_->uiDirty_ = true;

@@ -50,3 +50,14 @@ document.removeEventListener('keydown', cancel);
 keyDown(KEY_BACKSPACE); keyUp(KEY_BACKSPACE);
 flush();
 assert(t.value.length === 2, 'an uncancelled Backspace edits, got ' + t.value);
+
+// A cancelled letter's text does not arrive; a cancelled arrow has none to
+// stop, and what comes next (from an input method, or a script) is not its.
+{
+    const t = document.getElementById('t'), stop = (e) => e.preventDefault(); t.value = ''; t.focus();
+    t.addEventListener('keydown', stop);
+    keyDown('a'); textInput('a'); assert(t.value === '', 'a cancelled letter types nothing: ' + t.value);
+    for (const key of ['ArrowDown', 'Escape', 'F5', 'Home']) { keyDown(key); textInput('x'); }
+    assert(t.value === 'xxxx', 'a cancelled arrow, Escape, F5 or Home stops no text: ' + t.value);
+    t.removeEventListener('keydown', stop);
+}

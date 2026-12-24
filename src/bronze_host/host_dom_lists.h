@@ -59,8 +59,11 @@ enum class CollectionKind { HTMLCollection, Options, FormControls, RadioNodes };
 // or its name attribute) that the prototype's members do not shadow.
 // HTMLOptionsCollection's `length` is writable: a smaller length removes the
 // options past it (`select.options.length = 0` empties a select).
+// With a `version`, `items` is asked only when that number has changed, so a
+// loop over the indices does not make the list at each of them.
 Value makeLiveCollection(std::function<std::vector<dom::Element*>()> items,
-                         CollectionKind kind = CollectionKind::HTMLCollection);
+                         CollectionKind kind = CollectionKind::HTMLCollection,
+                         std::function<uint64_t()> version = {});
 
 // node.childNodes and parentNode.children: live, the same object every time.
 Value hostChildNodesList(HostNodeState* st);
