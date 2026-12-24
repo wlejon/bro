@@ -126,7 +126,9 @@ Value js_netRbStep(Value self, std::span<const Value> a) {
         }
     }
 
-    const uint32_t scheduledFrame = std::max(nextFrame + st->inputDelay, st->highestScheduledFrame + 1);
+    // While more is scheduled already than the delay asks for (it shrank, or a resync went back),
+    // nothing is added, so the delay comes down to it.
+    const uint32_t scheduledFrame = std::max(nextFrame + st->inputDelay, st->highestScheduledFrame);
     for (uint32_t f = st->highestScheduledFrame + 1; f <= scheduledFrame; ++f) {
         st->localInputs[f] = localIn;
     }

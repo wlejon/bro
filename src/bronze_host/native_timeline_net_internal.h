@@ -115,6 +115,11 @@ struct NetRollbackState {
 
     std::map<uint32_t, int32_t> localInputs;
     uint32_t highestScheduledFrame = 0;
+    // The latest bundle is repeated a few times while no newer one follows, or its loss would
+    // leave the peers waiting for as long as this side does not step.
+    uint32_t lastBundleTop = 0;
+    uint64_t lastBundleMs = 0;
+    uint32_t bundleRepeats = 0;
     std::vector<std::set<uint32_t>> appliedRemoteFrames;
     std::vector<uint32_t> checkedPeerHashFrame;
 

@@ -88,6 +88,8 @@ void sendDesyncNotice(NetRollbackState& st, uint32_t peerId, uint32_t frame, con
     sendPacket(st, peerId, w.buf, true, st.controlChannel, false);
 }
 
+void sendInputs(NetRollbackState& st, uint32_t baseFrame, uint32_t topFrame, bool reliable);
+
 bool buildJoinSnapshotPayload(NetRollbackState& st, const std::vector<std::string>& knownHashes,
                               std::vector<uint8_t>& outPayload) {
     ev::Persistent expFn(ev::getProperty(st.rollbackJs.get(), "exportJoinDelta"));
@@ -186,6 +188,33 @@ uint32_t pumpOutboundTransfer(NetRollbackState& st, OutboundTransfer& tr, uint64
     return resent;
 }
 
+// This player's own inputs, after the host's snapshot. What was entered here stands, also for the
+// frames that are now to come again: the host may have it already. Where the host predicted and
+// nothing was entered (before a late joiner came), its prediction becomes the input. The host is
+// told of every one it was missing, which the usual few frames of redundancy might not reach.
+void keepLocalInputs(NetRollbackState& st, Value snapshotFrames, uint32_t snapshotFrame) {
+    ev::Persistent framesArr(snapshotFrames);
+    ev::Persistent recvFn(ev::getProperty(st.rollbackJs.get(), "receiveRemoteInput"));
+    const uint32_t me = st.localPlayerId;
+    uint32_t firstMissing = 0;
+    const uint32_t n = jsArrayLen(framesArr.get());
+    for (uint32_t i = 0; i < n; ++i) {
+        ev::Persistent fo(ev::getElement(framesArr.get(), i));
+        const uint32_t f = static_cast<uint32_t>(ev::toDouble(ev::getProperty(fo.get(), "frame")));
+        if (f == 0 || f > snapshotFrame) continue;
+        const bool confirmed = ev::toBool(ev::getElement(ev::getProperty(fo.get(), "confirmed"), me));
+        const int32_t theirs = static_cast<int32_t>(ev::toDouble(ev::getElement(ev::getProperty(fo.get(), "inputs"), me)));
+        const auto own = confirmed ? st.localInputs.insert_or_assign(f, theirs).first : st.localInputs.emplace(f, theirs).first;
+        if (confirmed) continue;
+        if (firstMissing == 0) firstMissing = f;
+        const Value argv[3] = {ev::fromDouble(static_cast<double>(f)), ev::fromDouble(static_cast<double>(me)),
+                               ev::fromDouble(static_cast<double>(own->second))};
+        ev::call(recvFn.get(), st.rollbackJs.get(), std::span<const Value>(argv, 3));
+    }
+    st.highestScheduledFrame = std::max(st.highestScheduledFrame, snapshotFrame);
+    if (firstMissing) sendInputs(st, firstMissing, snapshotFrame, true);
+}
+
 bool applyReassembledSnapshot(NetRollbackState& st, const std::vector<uint8_t>& payload,
                               uint32_t& outFrame, std::string& outHeadHash) {
     BinReader r{payload.data(), payload.size(), 0};
@@ -247,8 +276,7 @@ bool applyReassembledSnapshot(NetRollbackState& st, const std::vector<uint8_t>& 
     ev::Persistent resObj(res.value);
     outFrame = static_cast<uint32_t>(std::max(0.0, ev::toDouble(ev::getProperty(resObj.get(), "currentFrame"))));
     outHeadHash = ev::toUtf8(ev::getProperty(resObj.get(), "headHash"));
-    st.localInputs.clear();
-    st.highestScheduledFrame = outFrame;
+    keepLocalInputs(st, framesArr.get(), outFrame);
     for (auto& s : st.appliedRemoteFrames) s.clear();
     st.checkedPeerHashFrame.assign(st.playerCount, outFrame);
     st.lastSentHashFrame = outFrame;
@@ -394,6 +422,11 @@ void dropPeerTransfers(NetRollbackState& st, uint32_t peerId) {
 uint32_t pollRetransmits(NetRollbackState& st) {
     pollTransportStats(st);
     const uint64_t now = nowMs();
+    if (st.lastBundleTop && st.bundleRepeats < 10 && now - st.lastBundleMs >= st.retransmitMs) {
+        const uint32_t repeats = st.bundleRepeats + 1;
+        broadcastInputBundle(st, st.lastBundleTop);
+        st.bundleRepeats = repeats;
+    }
     uint32_t resent = 0;
     std::vector<uint32_t> doneIds;
     for (auto& [tid, tr] : st.outboundTransfers) {
@@ -414,8 +447,17 @@ uint32_t pollRetransmits(NetRollbackState& st) {
 }
 
 void broadcastInputBundle(NetRollbackState& st, uint32_t topFrame) {
-    if (topFrame == 0 || st.peers.empty()) return;
-    const uint32_t baseFrame = (topFrame >= st.redundancy) ? (topFrame - st.redundancy + 1) : 1u;
+    if (topFrame == 0) return;
+    st.lastBundleTop = topFrame;
+    st.lastBundleMs = nowMs();
+    st.bundleRepeats = 0;
+    sendInputs(st, (topFrame >= st.redundancy) ? (topFrame - st.redundancy + 1) : 1u, topFrame, false);
+}
+
+namespace {
+
+void sendInputs(NetRollbackState& st, uint32_t baseFrame, uint32_t topFrame, bool reliable) {
+    if (st.peers.empty()) return;
     std::vector<int32_t> vals;
     vals.reserve(topFrame - baseFrame + 1);
     for (uint32_t f = baseFrame; f <= topFrame; ++f) {
@@ -457,10 +499,12 @@ void broadcastInputBundle(NetRollbackState& st, uint32_t topFrame) {
         w.u8(hlen);
         if (hlen > 0) w.bytes(hashStr.data(), hlen);
         for (int32_t iv : vals) w.u32(static_cast<uint32_t>(iv));
-        sendPacket(st, pid, w.buf, false, st.inputChannel, true);
+        sendPacket(st, pid, w.buf, reliable, reliable ? st.controlChannel : st.inputChannel, !reliable);
         st.inputBundlesSent += 1;
     }
 }
+
+}  // namespace
 
 bool processIncomingPacket(NetRollbackState& st, uint32_t peerId, const std::vector<uint8_t>& bytes) {
     if (bytes.size() < 5 || std::memcmp(bytes.data(), kWireMagic, 4) != 0) return false;

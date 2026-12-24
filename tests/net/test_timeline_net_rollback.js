@@ -1,5 +1,5 @@
 // End-to-end real-UDP rollback netcode test (`timeline.createNetRollbackSession` over `bro.net`):
-// 1. Live host + Worker peer running stacked Box3D physics over real GameNetworkingSockets UDP
+// 1. Live host + Worker peer running stacked Box3D physics over real UDP
 //    with 12% simulated packet loss & 10-30ms jitter, redundant input bundles, and RTT-adaptive delay.
 //    Asserts bit-exact identical BLAKE3 commit hashes on host and peer across 120 frames.
 // 2. Mid-match chunked late join over unreliable UDP (`chunkSize: 512`, `reliableChunks: false`,
@@ -214,8 +214,14 @@ assert(pumpUntil(() => {
     return resyncedPoll && resyncedPoll.stats.resyncCount >= 1 && resyncedPoll.stats.desyncDetected === false;
 }, 15000), `expected automatic resync after injected desync, got ${JSON.stringify(resyncedPoll && resyncedPoll.stats)}`);
 
-// Wait for host & resynced peer to converge bit-exact at resyncedPoll.frame
+// The snapshot may hold frames whose inputs the host had only predicted. Once both sides have all
+// the real ones (which they only do if the peer kept its own), they agree bit for bit.
 const resyncFrame = resyncedPoll.frame;
+assert(pumpUntil(() => {
+    hostNetRb.poll();
+    resyncedPoll = askWorker(w1, w1Msgs, { cmd: 'poll', hashFrame: resyncFrame }, 4000);
+    return resyncedPoll && resyncedPoll.confirmedThrough >= resyncFrame && hostNetRb.stats().confirmedThrough >= resyncFrame;
+}, 10000), `after the resync at ${resyncFrame} inputs are missing: host has ${hostNetRb.stats().confirmedThrough}, peer ${resyncedPoll && resyncedPoll.confirmedThrough}`);
 assert(resyncedPoll.hash === hostNetRb.rollback.frameHash(resyncFrame),
        `post-resync hash mismatch at frame ${resyncFrame}: host=${hostNetRb.rollback.frameHash(resyncFrame)} peer=${resyncedPoll.hash}`);
 console.log(`  [PASS] Phase 3 (desync auto-resync): desyncCount=${resyncedPoll.stats.desyncCount} ` +

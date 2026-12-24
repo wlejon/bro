@@ -450,6 +450,7 @@ Value js_rbExportJoinDelta(Value self, std::span<const Value> a) {
 }
 
 Value js_rbApplyJoinDelta(Value self, std::span<const Value> a) {
+    ev::Persistent selfP(self);
     auto* rb = unwrapRb(self, "TimelineRollbackSession.applyJoinDelta");
     if (!rb) return ev::undefined();
     HostTimeline* tl = rb->timeline();
@@ -529,6 +530,21 @@ Value js_rbApplyJoinDelta(Value self, std::span<const Value> a) {
     tl->branches[tl->currentBranch] = joinHead;
     tl->persistBranchPointer(tl->currentBranch, joinHead);
 
+    // The real inputs this session has. The host may only have predicted some of them when it
+    // made the packet, and nobody will send them here again.
+    struct KnownInput {
+        uint32_t frame, player;
+        int32_t input;
+    };
+    std::vector<KnownInput> known;
+    for (const auto& [f, rec] : rb->frames) {
+        const auto jit = joinFrames.find(f);
+        if (jit == joinFrames.end() && f <= joinFrame) continue;
+        for (uint32_t p = 0; p < rb->playerCount && p < rec.confirmed.size(); ++p) {
+            if (rec.confirmed[p] && (jit == joinFrames.end() || !jit->second.confirmed[p])) known.push_back({f, p, rec.inputs[p]});
+        }
+    }
+
     // Hydrate frame table & metadata
     rb->currentFrame = joinFrame;
     rb->initialHash = joinInitial;
@@ -537,12 +553,21 @@ Value js_rbApplyJoinDelta(Value self, std::span<const Value> a) {
     // unconfirmed frames keep the watermark below them.
     rb->confirmedThrough = rb->frames.empty() ? joinFrame : rb->frames.begin()->first - 1;
     checkConfirmedPeerHashes(*rb);
-    if (auto lit = rb->frames.find(joinFrame); lit != rb->frames.end()) {
-        rb->lastConfirmedInput = lit->second.inputs;
-        rb->lastConfirmedFrame.assign(rb->playerCount, joinFrame);
+    rb->lastConfirmedFrame.assign(rb->playerCount, 0);
+    if (auto lit = rb->frames.find(joinFrame); lit != rb->frames.end()) rb->lastConfirmedInput = lit->second.inputs;
+    for (const auto& [f, rec] : rb->frames) {
+        for (uint32_t p = 0; p < rb->playerCount; ++p) {
+            if (rec.confirmed[p]) rb->noteConfirmed(p, f, rec.inputs[p]);
+        }
     }
     rb->hashCheckStalled = false;
     rb->desyncDetected = false;
+    for (const KnownInput& k : known) {
+        const Value argv[3] = {ev::fromDouble(static_cast<double>(k.frame)), ev::fromDouble(static_cast<double>(k.player)),
+                               ev::fromDouble(static_cast<double>(k.input))};
+        auto fed = ev::catchThrow([&] { return js_rbReceiveRemoteInput(selfP.get(), argv); });
+        if (fed.thrown) return ev::throwValue(fed.value);
+    }
 
     ObjectBuilder out;
     out.set("currentFrame", ev::fromDouble(static_cast<double>(rb->currentFrame)));
