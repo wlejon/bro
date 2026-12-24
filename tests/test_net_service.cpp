@@ -12,6 +12,12 @@
 #include <thread>
 #include <vector>
 
+#ifndef _WIN32
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
 using namespace bro::net;
 using Clock = std::chrono::steady_clock;
 
@@ -172,6 +178,22 @@ void ending() {
     CHECK(guest.reason == kReasonTimeout && msSince(start) > 9000, "reason %d after %.0f ms", guest.reason, msSince(start));
 }
 
+#ifndef _WIN32
+// Another program has the port, over IPv4 alone.
+void portTaken() {
+    const int other = socket(AF_INET, SOCK_DGRAM, 0);
+    sockaddr_in at{};
+    at.sin_family = AF_INET;
+    at.sin_port = htons(kPort);
+    CHECK(bind(other, reinterpret_cast<sockaddr*>(&at), sizeof at) == 0, "the other program's");
+    NetService a;
+    Peer host(a);
+    host.sub->host(kPort);
+    CHECK(until({&host}, 2000, [&] { return host.hosting != 0; }) && host.hosting == -1, "a port another program has");
+    close(other);
+}
+#endif
+
 void handshake() {
     const NetAddress here = *NetAddress::parse("10.0.0.1:5"), there = *NetAddress::parse("[fe80::1%3]:6");
     CHECK(there.toString() == "[fe80::1%3]:6" && here.toString() == "10.0.0.1:5", "%s", there.toString().c_str());
@@ -204,6 +226,9 @@ void handshake() {
 
 int main() {
     handshake();
+#ifndef _WIN32
+    portTaken();
+#endif
     traffic();
     ending();
     std::printf(failures ? "bro_net_service_test: %d FAILED\n" : "bro_net_service_test: all checks passed\n", failures);

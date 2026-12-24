@@ -19,6 +19,9 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
+#ifdef __APPLE__
+#include <sys/event.h>
+#endif
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
@@ -42,6 +45,21 @@ template <typename T>
 bool set(Handle s, int level, int name, T value) {
     return setsockopt(s, level, name, reinterpret_cast<const char*>(&value), sizeof value) == 0;
 }
+
+#ifdef __APPLE__
+// macOS binds an IPv6 socket to a port whose IPv4 half another program has,
+// and that program goes on getting what comes over IPv4.
+bool v4Taken(uint16_t port) {
+    const Handle s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s < 0) return false;
+    sockaddr_in at{};
+    at.sin_family = AF_INET;
+    at.sin_port = htons(port);
+    const bool taken = bind(s, reinterpret_cast<sockaddr*>(&at), sizeof at) != 0 && errno == EADDRINUSE;
+    closeHandle(s);
+    return taken;
+}
+#endif
 
 }  // namespace
 
@@ -85,6 +103,9 @@ std::unique_ptr<UdpSocket> UdpSocket::open(uint16_t port, NetWaiter& waiter) {
         return WSAStartup(MAKEWORD(2, 2), &data) == 0;
     }();
     if (!started) return nullptr;
+#endif
+#ifdef __APPLE__
+    if (port && v4Taken(port)) return nullptr;
 #endif
     for (const bool v4 : {false, true}) {
         const Handle s = socket(v4 ? AF_INET : AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
@@ -239,22 +260,38 @@ NetWaiter::NetWaiter() {
         fcntl(fd, F_SETFD, FD_CLOEXEC);
         fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
     }
+#ifdef __APPLE__
+    queue_ = kqueue();
+    fcntl(queue_, F_SETFD, FD_CLOEXEC);
+#endif
 }
 
 NetWaiter::~NetWaiter() {
+#ifdef __APPLE__
+    if (queue_ >= 0) ::close(queue_);
+#endif
     for (const int fd : pipe_)
         if (fd >= 0) ::close(fd);
 }
 
 void NetWaiter::wait(int64_t micros) {
+    timespec time{static_cast<time_t>(micros / 1'000'000), static_cast<long>(micros % 1'000'000 * 1000)};
+    const timespec* const most = micros < 0 ? nullptr : &time;
+#ifdef __APPLE__
+    // Not poll, whose whole milliseconds end a 0.1 ms wait 1.2 ms late: later
+    // than the pacer makes up for. (Adding what is there already changes
+    // nothing, and a closed socket leaves by itself.)
+    std::vector<struct kevent> watched(1 + sockets_.size());
+    EV_SET(&watched[0], pipe_[0], EVFILT_READ, EV_ADD, 0, 0, nullptr);
+    for (size_t i = 0; i < sockets_.size(); ++i)
+        EV_SET(&watched[1 + i], sockets_[i]->handle_, EVFILT_READ, EV_ADD, 0, 0, nullptr);
+    struct kevent first;
+    kevent(queue_, watched.data(), static_cast<int>(watched.size()), &first, 1, most);
+#else
     std::vector<pollfd> fds;
     fds.push_back({pipe_[0], POLLIN, 0});
     for (const UdpSocket* s : sockets_) fds.push_back({static_cast<int>(s->handle_), POLLIN, 0});
-#ifdef __linux__
-    timespec time{static_cast<time_t>(micros / 1'000'000), static_cast<long>(micros % 1'000'000 * 1000)};
-    ppoll(fds.data(), fds.size(), micros < 0 ? nullptr : &time, nullptr);
-#else
-    poll(fds.data(), static_cast<nfds_t>(fds.size()), micros < 0 ? -1 : static_cast<int>((micros + 999) / 1000));
+    ppoll(fds.data(), fds.size(), most, nullptr);
 #endif
     char drained[64];
     while (::read(pipe_[0], drained, sizeof drained) > 0) {}

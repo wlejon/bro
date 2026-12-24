@@ -70,6 +70,9 @@ private:
     void* timer_ = nullptr;
 #else
     int pipe_[2] = {-1, -1};
+#ifdef __APPLE__
+    int queue_ = -1;  // a kqueue
+#endif
 #endif
 };
 
