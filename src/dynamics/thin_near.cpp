@@ -131,10 +131,13 @@ b3WorldTransform ThinSolve::poseNow(const Body& b) const {
 }
 
 void ThinSolve::nearBodies() {
+    std::int32_t edge = 0;   // over all things: several of a sheet's begin at one point, and each has what presses it
     for (std::size_t q = 0; q < t.things.size(); q++) {
         const Thin* k = t.things[q].get();
-        if (!k || !k->desc.mask) continue;
-        const std::int32_t o = base[q];
+        if (!k) continue;
+        const std::int32_t o = base[q], edges = edge;
+        edge += static_cast<std::int32_t>(k->edges.size());
+        if (!k->desc.mask) continue;
         b3QueryFilter f = b3DefaultQueryFilter();
         f.categoryBits = k->desc.layers;
         f.maskBits = k->desc.mask;
@@ -161,11 +164,11 @@ void ThinSolve::nearBodies() {
         movers.list.erase(std::unique(movers.list.begin(), movers.list.end()), movers.list.end());
         std::vector<b3WorldTransform> pose;
         for (std::int32_t m : movers.list) pose.push_back(poseNow(bodies[static_cast<std::size_t>(m)]));
-        const auto ask = [&](std::int32_t a, std::int32_t b) {
+        const auto ask = [&](std::int32_t a, std::int32_t b, std::int32_t which) {
             const Point& p = pt[static_cast<std::size_t>(a)];
             const D3 along = b >= 0 ? pt[static_cast<std::size_t>(b)].x - p.x : D3{0, 1e-4 * r, 0};
             const double goes = b >= 0 ? std::max(length(p.v), length(pt[static_cast<std::size_t>(b)].v)) : length(p.v);
-            Near c{this, k, o, a, b, (static_cast<std::uint64_t>(a) * 2 + (b >= 0 ? 1 : 0)) << 32, p.x, along};
+            Near c{this, k, o, a, b, (static_cast<std::uint64_t>(which) * 2 + (b >= 0 ? 1 : 0)) << 32, p.x, along};
             const b3Pos origin{p.x.x, p.x.y, p.x.z};
             b3Capsule cap{{0, 0, 0}, toB3(along), static_cast<float>(1.5 * r + std::min(0.3, 1.5 * goes * h))};
             b3World_CollideMover(w.world, origin, &cap, f, nearStill, &c);
@@ -180,9 +183,12 @@ void ThinSolve::nearBodies() {
                 for (int i = 0; i < n; i++) met(c, movers.list[m], res[i].shapeId, &res[i].result, 1);
             }
         };
-        for (std::size_t i = 0; i < k->count(); i++) if (!pt[static_cast<std::size_t>(o) + i].held) ask(o + static_cast<std::int32_t>(i), kNone);
+        for (std::size_t i = 0; i < k->count(); i++) if (!pt[static_cast<std::size_t>(o) + i].held) ask(o + static_cast<std::int32_t>(i), kNone, o + static_cast<std::int32_t>(i));
         // (What is longer between two points than it is thick can have something between them.)
-        for (const Thin::Edge& e : k->edges) if (!e.cut && e.rest > 2 * r) ask(o + e.a, o + e.b);
+        for (std::size_t i = 0; i < k->edges.size(); i++) {
+            const Thin::Edge& e = k->edges[i];
+            if (!e.cut && e.rest > 2 * r) ask(o + e.a, o + e.b, edges + static_cast<std::int32_t>(i));
+        }
     }
 }
 

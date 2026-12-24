@@ -637,7 +637,8 @@ void ThinSolve::speeds() {
     for (Point& p : pt) {
         const D3 was = p.last;
         p.last = p.v = (p.x - p.p) * inv;
-        p.gain = (p.v - was) * inv;
+        // (Over some ten substeps: followed from one to the next, what lies still trembles.)
+        p.gain = p.gain * 0.9 + (p.v - was) * (inv * 0.1);
         const double fast = length(p.v);
         if (fast <= kFastest) continue;
         p.v = std::isfinite(fast) ? p.v * (kFastest / fast) : D3{};
@@ -710,7 +711,7 @@ void ThinSolve::run() {
             if (!p.held) {
                 p.to = p.x + (p.v + g[i] * h) * h;
                 // Looked for from where it would be if as much of its weight went into speed as did
-                // just now: what lies or hangs is there already, what falls too.
+                // lately: what lies or hangs is there already, what falls too.
                 const double gg = dot(g[i], g[i]);
                 p.x += (p.v + g[i] * (gg > 0 ? h * std::clamp(dot(p.gain, g[i]) / gg, 0.0, 1.0) : 0.0)) * h;
             }

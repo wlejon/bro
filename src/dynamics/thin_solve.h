@@ -108,7 +108,7 @@ struct Body {
 
 struct Point {
     D3 x, p, to, v;                   // place, place at the substep's start, where it would go by itself, speed
-    D3 last, gain;                    // its speed as the last substep left it, and how fast that changed in it
+    D3 last, gain;                    // its speed as the last substep left it, and how fast that has been changing
     double m = 0;
     std::int32_t body = kNone;        // held by it, `r` from its centre
     D3 arm;                           // `r` as the body has turned by now

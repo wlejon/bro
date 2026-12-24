@@ -155,6 +155,28 @@ const cloth = (N, S, at) => {
     w.destroy();
 }
 
+// --- cloth over a table's edge: what lies there holds what hangs, or does not -------------
+// Rippled and askew, so that at the edge now one and now another of the lines from a point is
+// what touches: each has to keep the friction it has come to, or all of it creeps off.
+for (const [friction, stays] of [[0.45, true], [0.1, false]]) {
+    const w = D.createWorld({ gravity: [0, -9.81, 0] }), nx = 14, nz = 26, points = [], triangles = [];
+    w.addBox({ position: [0, -0.05, -0.1], half: [0.45, 0.05, 0.25], mass: 0, friction });
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+        points.push(-0.12 + 0.24 * i / (nx - 1) + 0.05 * j / nz, 0.004 + 0.0008 * Math.sin(i * 1.3 + j * 0.7),
+                    -0.2 + 0.5 * j / (nz - 1) + 0.006 * Math.sin(i * 0.5));
+        const a = j * nx + i;
+        if (i && j) triangles.push(a - nx - 1, a - 1, a, a - nx - 1, a, a - nx);
+    }
+    const t = w.addThin({ points, triangles, radius: 0.0015, mass: 0.035, friction, bend: 2e-5, damping: 6 });
+    const back = (e) => { const p = t.positions(); let v = 0; for (let i = 0; i < nx; i++) v += p[3 * i + e] / nx; return v; };
+    for (let i = 0; i < 60; i++) w.step(1 / 60);
+    const was = back(2);
+    for (let i = 0; i < 60; i++) w.step(1 / 60);
+    if (stays) assert(back(1) > 0 && Math.abs(back(2) - was) < 0.001, `at ${friction} it stays: in a second it slid ${back(2) - was}, at height ${back(1)}`);
+    else assert(back(1) < -0.05, `at ${friction} it falls: ${back(1)}`);
+    w.destroy();
+}
+
 // --- the same again from a snapshot -------------------------------------------------------
 {
     const w = D.createWorld(), points = [];
