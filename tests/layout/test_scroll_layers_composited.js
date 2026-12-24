@@ -68,7 +68,7 @@ const colours = ['#c33', '#3a3', '#36c', '#cc3', '#3cc'];
 const sc = document.createElement('div');
 // At half a device pixel, transparent over the gradient, both bars showing:
 // its clip is snapped to device pixels in place and in the compositor alike
-// (unsnapped, Ganesh painting in place clips a rect and a glyph to different
+// (unsnapped, painting in place clips a rect and a glyph to different
 // pixels at an edge there, and no picture clipped once matches both).
 sc.style.cssText = 'position: absolute; left: 20.5px; top: 30.5px; width: 260px; height: 220px; ' +
                    'overflow: auto; border: 2px solid #333; font-size: 12px';

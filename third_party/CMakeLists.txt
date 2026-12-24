@@ -62,40 +62,6 @@ bro_dependency(brotable OPTIONS BROTABLE_BUILD_TESTS=OFF BROTABLE_BUILD_BENCH=OF
 
 # --- broimage (image decode/encode + composable kernels) ---
 # Must be added before brokit, whose bro.image kernels delegate into broimage.
-#
-# One libjpeg per process. On macOS the prebuilt Skia carries its own
-# libjpeg-turbo (build_skia_mac.sh: skia_use_libjpeg_turbo_decode, the jpeg62
-# API), and its jpeg_* symbols, linked in with libskia.a, are what every
-# jpeg_* call in bro binds to. broimage compiled against another copy's
-# headers (Homebrew's 3.2.0, the jpeg8 API) then called Skia's:
-# jpeg_CreateDecompress refused the struct, and every DCT-scaled decode fell
-# back to a full one. So broimage uses the copy Skia carries, its headers and
-# its symbols (broimage's jpeg_turbo.cmake takes a broimage_jpeg_turbo target
-# that already exists). Linux's Skia uses the system libjpeg broimage finds
-# too, and Windows' carries none.
-set(_skia_jpeg_inc "${CMAKE_CURRENT_LIST_DIR}/skia/src/third_party/externals/libjpeg-turbo/src")
-if(APPLE AND NOT TARGET broimage_jpeg_turbo)
-    if(NOT EXISTS "${_skia_jpeg_inc}/jpeglib.h")
-        bro_dependency(libjpeg-turbo SOURCE_ONLY)
-        set(_skia_jpeg_cfg_dir "${CMAKE_BINARY_DIR}/skia_jpeg_inc")
-        file(MAKE_DIRECTORY "${_skia_jpeg_cfg_dir}")
-        file(WRITE "${_skia_jpeg_cfg_dir}/jconfig.h"
-            "#define JPEG_LIB_VERSION 62\n"
-            "#define LIBJPEG_TURBO_VERSION 3.2.0\n"
-            "#define LIBJPEG_TURBO_VERSION_NUMBER 3002000\n"
-            "#define MEM_SRCDST_SUPPORTED 1\n"
-            "#define WITH_SIMD 1\n"
-            "#define BITS_IN_JSAMPLE 8\n")
-        file(WRITE "${_skia_jpeg_cfg_dir}/jversion.h" "")
-        set(_skia_jpeg_inc "${_skia_jpeg_cfg_dir}" "${libjpeg-turbo_SOURCE_DIR}/src")
-    endif()
-    add_library(broimage_jpeg_turbo INTERFACE)
-    target_include_directories(broimage_jpeg_turbo SYSTEM INTERFACE ${_skia_jpeg_inc})
-    # A program that links broimage without drawing anything (bromux) still
-    # needs the symbols: only the jpeg objects come out of the archive.
-    target_link_libraries(broimage_jpeg_turbo INTERFACE skia)
-    message(STATUS "broimage: libjpeg-turbo from the prebuilt Skia (its headers and symbols)")
-endif()
 bro_dependency(broimage)
 
 # curl links whatever zstd it can find, and broimage's basisu transcoder
@@ -239,9 +205,17 @@ if("net" IN_LIST BRO_ENABLED_PACKS)
     find_package(OpenSSL REQUIRED GLOBAL)
 endif()
 
-# --- Skia (pre-built, optional) ---
-include(skia/skia.cmake)
-
-# --- Skia modules: svg, skshaper (+ HarfBuzz/skunicode), skresources ---
-#     (compiled from source against pre-built Skia)
-include(skia/skia_modules.cmake)
+# --- HarfBuzz (text shaping) ---
+# Its own unity build: one source that includes all of it, the platforms'
+# backends compiling to nothing without their HAVE_* definitions.
+bro_dependency(harfbuzz SOURCE_ONLY)
+add_library(bro_harfbuzz STATIC "${harfbuzz_SOURCE_DIR}/src/harfbuzz.cc")
+target_include_directories(bro_harfbuzz SYSTEM PUBLIC "${harfbuzz_SOURCE_DIR}/src")
+target_include_directories(bro_harfbuzz PUBLIC "${CMAKE_CURRENT_LIST_DIR}/harfbuzz")
+target_compile_definitions(bro_harfbuzz PUBLIC HAVE_OT HAVE_CONFIG_OVERRIDE_H HB_NO_FALLBACK_SHAPE HB_NO_WIN1256)
+set_target_properties(bro_harfbuzz PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+if(MSVC)
+    target_compile_options(bro_harfbuzz PRIVATE /W0 /bigobj)
+else()
+    target_compile_options(bro_harfbuzz PRIVATE -w)
+endif()

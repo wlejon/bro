@@ -1,6 +1,6 @@
 # System panels
 
-bro ships a handful of engine-level UI overlays, the menu bar, the perf HUD, the preferences modal and its settings tabs, the startup splash screen, and the DOM inspector. These are **system panels**: HTML files rendered through the same layout/CSS/Skia pipeline as an app's own document, each with its own `dom::Document`.
+bro ships a handful of engine-level UI overlays, the menu bar, the perf HUD, the preferences modal and its settings tabs, the startup splash screen, and the DOM inspector. These are **system panels**: HTML files rendered through the same layout, CSS and drawing pipeline as an app's own document, each with its own `dom::Document`.
 
 > **Not to be confused with:** `system/inspector.html` (this doc) is a visual DOM-tree overlay panel toggled from the View menu. `docs/inspect.md`'s `inspect()`/`inspectTree()`/`computedStyle()` globals are a completely different, headless-only scripting API for querying layout from a `bro-headless` script. Same-ish name, unrelated code paths.
 

@@ -1,7 +1,7 @@
 // Regression test for GPU surface and allocator lifecycle across repeated
 // create / resize / destroy cycles without window composites in between:
-//   - Canvas2D surfaces must recycle promptly via SkiaGpu::collect() inside
-//     makeSurface()/finish() instead of accumulating unbounded retired VkImages.
+//   - Canvas2D surfaces must recycle as their frames retire
+//     instead of accumulating unbounded retired VkImages.
 //   - WebGL2 contexts must release all VulkanMemoryPool allocations on destroy.
 //   - 3D <scene> contexts must keep VulkanMemoryPool allocations bounded across
 //     repeated create / render / resize / destroy cycles.
@@ -42,8 +42,8 @@ if (!probeGl) {
     missingGpuContext('webgl2');
 } else {
     // 1. Canvas2D: 24 cycles x 3 resizes = 72 surface creations without frameImage().
-    // Before SkiaGpu::collect() in makeSurface()/finish(), poolAllocations grew
-    // linearly by +1 per surface (72+ live retired allocations).
+    // A surface kept past its frame would show as poolAllocations growing by
+    // one each (72 or more).
     let c2dEarly = null;
     for (let c = 0; c < 24; c++) {
         let cv = document.createElement('canvas');

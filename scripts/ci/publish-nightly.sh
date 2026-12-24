@@ -23,8 +23,7 @@
 #
 # --latest is explicit: nightly is the only release these repositories
 # publish, so it must be what GitHub serves at /releases/latest. Without it,
-# GitHub picks the most recent other non-prerelease, such as bro's
-# skia-prebuilt-m147 build input.
+# GitHub picks the most recent other non-prerelease.
 set -euo pipefail
 
 dir="${1:?usage: publish-nightly.sh <artifacts-dir>}"

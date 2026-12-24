@@ -20,7 +20,7 @@ add_library(bro_gfx STATIC
     image_file.cpp
 )
 target_include_directories(bro_gfx PUBLIC ${bro_SOURCE_DIR}/src)
-target_link_libraries(bro_gfx PRIVATE skia_harfbuzz broimage::broimage bro_util)
+target_link_libraries(bro_gfx PRIVATE bro_harfbuzz broimage::broimage bro_util)
 
 # The system's fonts.
 if(WIN32)

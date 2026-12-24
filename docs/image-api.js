@@ -581,7 +581,7 @@ bro.image.decodeOriented = function(src) {};
 //
 // A photo decoded for the size it will be shown at - a thumbnail, a viewer
 // fitting a 24 MP photo to the screen - costs what that size needs, not what
-// the file holds. JPEG decodes through libjpeg-turbo (SIMD; every JPEG decode
+// the file holds. JPEG decodes in broimage (SIMD; every JPEG decode
 // in bro does, `<img>` and `decodeOriented` included), and its IDCT decodes
 // at 1/8, 2/8 ... 8/8 of the stored size: `decodeScaled` takes the smallest
 // of those that covers the box, then an area resize takes it to the box.

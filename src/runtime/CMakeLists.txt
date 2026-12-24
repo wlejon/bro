@@ -113,7 +113,7 @@ else()
     set(_bro_hidden_third_party_libs
         libopus.a libvpx.a libdav1d.a libwebm.a
         libssl.a libcrypto.a libcurl.a libsqlite3.a
-        libharfbuzz.a
+        libbro_harfbuzz.a
         libminiz.a libllhttp.a liblibremidi.a
         libdraco.a libmeshoptimizer.a libosqpstatic.a
         libRecast.a libDetour.a libDetourTileCache.a

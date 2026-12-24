@@ -477,7 +477,7 @@ public:
     AudioInference* existingAudioInference() const;
     /// What this process costs and who holds it (engine_memory.cpp, `bro-ctl
     /// mem`): private/shared memory by kind of mapping, threads by name, the C
-    /// heap, GPU memory, the JS heap, Skia's caches, the subsystems running.
+    /// heap, GPU memory, the JS heap, pictures held, the subsystems running.
     std::string memoryReport(bool detail);
     /// Hands the C heap's free pages back to the system; says how much.
     std::string trimMemory();

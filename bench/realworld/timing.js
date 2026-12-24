@@ -157,11 +157,7 @@ function perfGroup(dso, sym) {
     if (s.includes('bronze::') || s.startsWith('bronze_') || s.startsWith('brass_') || s.startsWith('bz_')) {
       return 'bronze-runtime';
     }
-    const firstNs = s.split('::')[0];
-    if (s.startsWith('Sk') || s.startsWith('Gr') || s.startsWith('sk_') || s.startsWith('skgpu') ||
-        s.startsWith('skia') || s.includes('skgpu::') || firstNs.includes('Sk')) {
-      return 'skia';
-    }
+    if (s.includes('bro::gfx')) return 'bro-gfx';
     if (s.includes('bro::render') || s.includes('bro::compositor') || s.includes('Presenter')) {
       return 'compositor-present';
     }

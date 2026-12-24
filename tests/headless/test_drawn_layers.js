@@ -1,4 +1,4 @@
-// Skia's layers through the frame composite: the page, a 2D canvas, an iframe
+// What the engine draws, through the frame composite: the page, a 2D canvas, an iframe
 // sub-document, at 1x and 2x: GPU surfaces the presenter samples in place (no
 // readback). Every probe is a flat interior colour (exact up to rounding) or
 // an edge checked for being a blend of its two sides, never a particular

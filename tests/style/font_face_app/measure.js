@@ -66,7 +66,7 @@ function ink(el) {
   return sum;
 }
 const inkReg = ink(reg), inkSyn = ink(syn);
-// Skia strokes the outline on every platform (1/32 em at this size); the ink
+// The outline is stroked on every platform (1/32 em at this size); the ink
 // it adds depends on the platform's glyph raster, ~1.12x on macOS (CoreText)
 // against no emboldening's ~1.0x.
 assert(inkSyn > inkReg * 1.08,

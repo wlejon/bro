@@ -10,9 +10,8 @@ cmake -B build
 cmake --build build --config Release      # Windows (Visual Studio multi-config)
 ```
 
-That's it. **Skia downloads itself** (prebuilt, from the repo's GitHub releases),
-**vcpkg** provides the external C/C++ ports (`openssl`, `libvpx`,
-`libwebm`, `opus`, `dav1d`, `recastnavigation`, and `libjpeg-turbo` on Windows), and the build
+That's it. **vcpkg** provides the external C/C++ ports (`openssl`, `libvpx`,
+`libwebm`, `opus`, `dav1d` and `recastnavigation`), and the build
 includes the full runtime and on-device AI tower (pure-C++ CUDA + Vulkan JIT on
 Linux/Windows, Metal on macOS).
 
@@ -21,7 +20,7 @@ at configure time. See [Build commands](#build-commands) below and
 [docs/build-options.md](docs/build-options.md) for modular capability packs
 (`BRO_PACKS`, `BRO_SHARED_PACKS`) and operational CMake options
 (`BRO_BUILD_EXECUTABLES`, `BRO_BUILD_TESTS`, `BRO_COMPILER_CACHE`,
-`BRO_COMPILE_JOBS`, `BRO_LINK_JOBS`, `BRO_FAST_LINK`, `BRO_FETCH_SKIA`).
+`BRO_COMPILE_JOBS`, `BRO_LINK_JOBS`, `BRO_FAST_LINK`).
 
 ### JavaScript execution (bronze)
 
@@ -81,8 +80,8 @@ compiles with bro's own compiler (`src/webgl/essl`). The compiled pipelines pers
 **Linux (Debian/Ubuntu):**
 - **GCC 12+** or **Clang 15+**
 - **CMake** 3.24+ and **Ninja** (`-G Ninja`, or install `ninja-build`)
-- System packages (Skia + runtime):
-  `build-essential cmake ninja-build libfreetype-dev libfontconfig-dev libjpeg-dev libpng-dev libwebp-dev`
+- System packages:
+  `build-essential cmake ninja-build libfreetype-dev libfontconfig-dev`
 - System packages for the Linux desktop substrate (the Wayland
   window system, `broseat`, `brodisplays`, `brocompositor`, `brovideo`); configure
   fails without the seat, display and input ones. The same list CI installs
@@ -128,8 +127,8 @@ class of problem.
 
 There are no git submodules; a plain `git clone` is the whole checkout.
 `cmake/bro_pins.cmake` declares every dependency: each ecosystem sibling with
-no commit, so it tracks its main (Box3D, wlejon's fork, among them), and libjpeg-turbo pinned to exact
-commits. `cmake/bro_deps.cmake`'s `bro_dependency()` resolves each one at
+no commit, so it tracks its main (Box3D, wlejon's fork, among them), and HarfBuzz pinned to an exact
+commit. `cmake/bro_deps.cmake`'s `bro_dependency()` resolves each one at
 configure time, in order:
 
 1. a target that already exists;
@@ -148,59 +147,6 @@ reuses the commits that build directory last resolved, with a warning
 `scripts/lock-deps.sh`, so it builds the same commits forever. See
 [docs/multi-repo-workflow.md](docs/multi-repo-workflow.md), and
 [docs/ecosystem.md](docs/ecosystem.md) for the list of every repo.
-
-## Skia
-
-Skia is a **prebuilt** dependency, and by default CMake fetches it for you: on the
-first configure it downloads the headers/source bundle and the Release library
-from the repo's GitHub releases (pinned to Skia `chrome/m147`, SHA-256 verified),
-and drops them into `third_party/skia/`. The Release library is used for **all**
-configs, including Debug. There is nothing to do; it just works on:
-
-- **Windows** (x64)
-- **Linux** (x64) with glibc 2.38+ and libstdc++ 13+ (Ubuntu 24.04, Debian 13,
-  Fedora 39 or newer). The library is built against them, so on an older
-  distro (Debian 12: glibc 2.36, GCC 12) bro compiles but libbro fails to link
-  (`__isoc23_strtoull`, `_M_replace_cold`): build Skia by hand there.
-- **macOS** Apple Silicon (arm64)
-
-Disable the download with `-DBRO_FETCH_SKIA=OFF`. You need to **build Skia by
-hand** only in these cases (no prebuilt is hosted, or you want a different one):
-
-- **Intel (x86_64) macOS**, where no prebuilt arm64 lib would link
-- **Linux with glibc older than 2.38** (Debian 12 and the like), see above
-- a **Windows Debug** Skia lib (the hosted lib is Release; only needed if you
-  specifically want a Debug Skia)
-- a **different Skia version**
-
-Build scripts are provided for Linux and macOS (they clone the source, sync deps,
-build, and install the static lib into `third_party/skia/lib/{Debug,Release}/`):
-
-```bash
-cd third_party/skia
-./build_skia_linux.sh            # Linux:  Release only  (or: Debug | all)
-./build_skia_mac.sh              # macOS:  Release only  (CoreText backend; or: Debug | all)
-```
-
-On Windows, run `third_party\skia\build_skia_windows.ps1` from a Developer
-PowerShell for VS 2022 (x64). It checks out the pinned commit
-(`abbe599fb3c0ef2fa82bfadbb0ddcd321f22faf0`, the `chrome/m147` commit the source
-bundle was cut from), syncs deps, builds Ganesh for Vulkan only with MSVC and the
-dynamic CRT, merges in pathops, and installs `skia.lib` into
-`third_party/skia/lib/{Debug,Release}/`. The hosted Windows lib includes both
-GL and Vulkan; bro uses only Vulkan.
-
-Both build scripts build the Vulkan backend too (`skia_use_vulkan=true`,
-`skia_use_gl=false`; on macOS it runs on MoltenVK). `SKIA_SRC=/path/to/checkout`
-points them at a full checkout, since `third_party/skia/src` holds the trimmed
-source bundle, which is not buildable.
-
-Whichever route you take, the Skia **source** tree must carry the shaping
-modules: `modules/skshaper`, `modules/skunicode`, `libwebp` decode/demux, and the bundled HarfBuzz and
-ICU sources. bro compiles those itself (`third_party/skia/skia_modules.cmake`)
-rather than taking them from the pre-built lib: all text is
-shaped. Configure stops, naming the missing files, on a hand-built or older
-bundle that lacks them. See `third_party/skia/BUNDLE.md`.
 
 ## Build commands
 

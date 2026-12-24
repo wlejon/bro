@@ -6,8 +6,8 @@
 // successful load and the right dimensions.
 //
 // Test images are base64 here rather than checked in as binaries, matching
-// test_image.js's reluctance to add binary assets to the tree. Both come from
-// Skia's own resources/images.
+// test_image.js's reluctance to add binary assets to the tree. Both are WebP
+// test files in wide use.
 
 const fs = require('fs');
 const os = require('os');

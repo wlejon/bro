@@ -1,9 +1,5 @@
-// Uploading a <canvas> as a WebGL texture must not leak Skia's GL state.
-//
-// Snapshotting a live 2D canvas runs Ganesh on the shared GL context, which
-// leaves the viewport sized to that canvas (plus Skia's FBO/program bound).
-// Everything drawn afterwards then lands in a canvas-sized corner — the first
-// three.js CanvasTexture used to blank the rest of the frame.
+// Uploading a <canvas> as a WebGL texture must leave the rest of
+// the frame drawn as before, its viewport and program with it.
 
 var wc = document.createElement('canvas');
 wc.width = 256;

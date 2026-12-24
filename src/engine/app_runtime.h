@@ -105,7 +105,7 @@ double documentLoadedMs();
 
 /// How the graphics came up at launch, in ms (-1 for a phase that did not
 /// run): creating the window, bringing up the GPU (Vulkan device, presenter,
-/// Skia's context), and the two together. Headless does the two at once, so
+/// the drawing), and the two together. Headless does the two at once, so
 /// totalMs is about the longer of them rather than their sum. startAtMs and
 /// readyAtMs are on the sinceStartMs clock: when the graphics began, and when
 /// the GPU was up for the page to use.

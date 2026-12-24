@@ -220,8 +220,8 @@ public:
     // The render scale the pass's surfaces are drawn at: an overflow clip
     // (not a rounded one) is put on whole device pixels at it, where no
     // transform is on, so painting in place and a scroll layer's compositor
-    // clip cut the same pixels (an edge on half a device pixel is one Skia
-    // cuts per primitive). 0: as laid out (system panels).
+    // clip cut the same pixels (an edge on half a device pixel is
+    // cut per primitive). 0: as laid out (system panels).
     void setSnapScale(float scale) { snapScale_ = scale; }
     struct ScrollLayerStats {
         uint64_t layers = 0;  // scrollers composited as a layer, pass by pass

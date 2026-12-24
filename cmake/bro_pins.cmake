@@ -3,10 +3,8 @@
 # graph.
 #
 # Third-party code is pinned to one commit each. Move one by editing its REF.
-# broimage's JPEG decoder, built from this source only where no installed one
-# (system package, Homebrew, vcpkg) is found: 3.2.0, as broimage's
-# cmake/jpeg_turbo.cmake pins it.
-bro_dependency(libjpeg-turbo GITHUB libjpeg-turbo/libjpeg-turbo REF c85e6b905bf237038faa936dab160ebfc5da0344 THIRD_PARTY PIN_ONLY)
+# Text shaping: 12.2.0.
+bro_dependency(harfbuzz GITHUB harfbuzz/harfbuzz REF 0426759f2b03e479495e987608f10e0866e70180 THIRD_PARTY PIN_ONLY)
 
 # The ecosystem (github.com/wlejon/<name>) tracks each repo's main: a working
 # tree at ../<name> builds as it is, anything else is fetched at its main head

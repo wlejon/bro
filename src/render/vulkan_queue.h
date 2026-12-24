@@ -75,8 +75,7 @@ public:
     /// waits on it end.
     uint64_t submit(const QueueSubmit& batch);
 
-    /// Queue batches recorded by code that drives the queue itself (Skia's
-    /// Vulkan backend calls vkQueueSubmit through here): the batches are
+    /// Queue batches recorded by code that fills in VkSubmitInfo itself: the batches are
     /// copied, and the queue's timeline signal appended to the last so the
     /// work gets a ticket like any other. `fence` signals as with
     /// vkQueueSubmit. Returns VK_SUCCESS, or VK_ERROR_DEVICE_LOST.

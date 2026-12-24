@@ -258,7 +258,7 @@ footer { padding: 30px 0 46px; font-size: 13px; color: var(--faint); }
     </div>
     <h1>Build native desktop apps and games in HTML, CSS, and JavaScript.</h1>
     <p class="lede">
-      <code>bro</code> is a single-process native runtime (custom HTML/CSS layout, Skia, Vulkan 1.3, Bronze/Brass JS compiler) with 3D scenes, Box3D rigid-body physics, real-time audio, a native <code>&lt;terminal&gt;</code>, and on-device GPU AI wired straight into JavaScript.
+      <code>bro</code> is a single-process native runtime (custom HTML/CSS layout, GPU 2D drawing, Vulkan 1.3, Bronze/Brass JS compiler) with 3D scenes, Box3D rigid-body physics, real-time audio, a native <code>&lt;terminal&gt;</code>, and on-device GPU AI wired straight into JavaScript.
     </p>
     <div class="quick-links">
       <a class="btn primary" href="#start">Get started (nightly)</a>
@@ -493,7 +493,7 @@ bro-headless hello test.js</code></pre>
     <div style="margin-top:24px;">
       <h3>Live HTML/CSS rendering parity vs. Chromium</h3>
       <p style="font-size:14px; color:var(--muted); margin-bottom:8px;">
-        <code>bro</code> draws its own pixels with <a href="https://github.com/wlejon/htmlayout">htmlayout</a> + Skia. <a href="https://wlejon.github.io/broparity/">broparity ↗</a> tracks live pixel and layout-tree diffs against Chromium:
+        <code>bro</code> draws its own pixels with <a href="https://github.com/wlejon/htmlayout">htmlayout</a> and its own GPU renderer. <a href="https://wlejon.github.io/broparity/">broparity ↗</a> tracks live pixel and layout-tree diffs against Chromium:
       </p>
       <div class="parity-stats" id="parity-stats">
         <div class="pstat"><div class="v">…</div><div class="os">loading</div><div class="meta">fetching live scores</div></div>

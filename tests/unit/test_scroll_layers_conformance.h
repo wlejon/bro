@@ -6,7 +6,7 @@
 // memory):
 //   1. Content + multi-piece recording, real replay() + afterSubmit publication,
 //      Shown parts, empty-command null-picture contract, rasters() & generation.
-//   2. evenPhase [0, 2) parity, even vs odd device-pixel scrollTo (rasterDue),
+//   2. phase [0, 1), whole and fractional device-pixel scrollTo,
 //      fractional device-pixel & out-of-window rejection, and replay re-raster.
 //   3. Live-scroll shown() vs stale-pass shown() ordering before replay().
 //   4. Piece trimming, out-of-order piece rejection, entry-change invalidation,
@@ -45,21 +45,15 @@ inline int runScrollLayerSetConformance() {
     };
 #define SL_CHECK(c) chk((c), #c, __LINE__)
 
-    // 1. Pure mathematical invariants on phase() and evenPhase() across scales & negative coords.
+    // 1. Pure mathematical invariants on phase() across scales & negative coords.
     for (float scale : {1.0f, 1.25f, 1.5f, 2.0f, 3.0f}) {
         for (int i = -40; i <= 40; ++i) {
             const float css = static_cast<float>(i) * 0.37f;
             const float p = engine::ScrollLayerSet::phase(css, scale);
-            const float ep = engine::ScrollLayerSet::evenPhase(css, scale);
             SL_CHECK(p >= -1e-5f && p < 1.0f + 1e-5f);
-            SL_CHECK(ep >= -1e-5f && ep < 2.0f + 1e-5f);
-            // Shifting by 2 device pixels preserves evenPhase identically (up to fp rounding).
-            const float ep2 = engine::ScrollLayerSet::evenPhase(css + 2.0f / scale, scale);
-            SL_CHECK(std::fabs(ep - ep2) < 1e-3f || std::fabs(std::fabs(ep - ep2) - 2.0f) < 1e-3f);
-            // Shifting by 1 device pixel changes evenPhase by 1 mod 2.
-            const float ep1 = engine::ScrollLayerSet::evenPhase(css + 1.0f / scale, scale);
-            const float diff1 = std::fabs(ep1 - ep);
-            SL_CHECK(std::fabs(diff1 - 1.0f) < 1e-3f);
+            // A whole device pixel on, the phase is the same (up to fp rounding).
+            const float moved = std::fabs(engine::ScrollLayerSet::phase(css + 1.0f / scale, scale) - p);
+            SL_CHECK(moved < 1e-3f || std::fabs(moved - 1.0f) < 1e-3f);
         }
     }
 
@@ -194,34 +188,26 @@ inline int runScrollLayerSetConformance() {
         }
 
         // 2b. scrollTo invariants: NaN/Inf/scale<=0 rejected; fractional rejected;
-        //     even pixel move -> rasterDue=false (0 re-rasters); odd pixel move -> rasterDue=true (re-rasters!).
-        bool due = false;
-        SL_CHECK(!layers.scrollTo(sc1, std::numeric_limits<float>::quiet_NaN(), 100.0f, 1.0f, &due));
-        SL_CHECK(!layers.scrollTo(sc1, 0.0f, std::numeric_limits<float>::infinity(), 1.0f, &due));
-        SL_CHECK(!layers.scrollTo(sc1, 0.0f, 100.0f, 0.0f, &due));
-        SL_CHECK(!layers.scrollTo(sc1, 0.0f, 100.0f, 2.0f, &due));  // scale mismatch!
-        SL_CHECK(!layers.scrollTo(sc1, 0.0f, 100.5f, 1.0f, &due));  // fractional device px!
-        SL_CHECK(!layers.scrollTo(sc1, 0.0f, 100.0f + engine::ScrollLayerSet::kMargin + 4.0f, 1.0f, &due));  // outside window!
+        //     a whole-pixel move, even or odd, rasters nothing.
+        SL_CHECK(!layers.scrollTo(sc1, std::numeric_limits<float>::quiet_NaN(), 100.0f, 1.0f));
+        SL_CHECK(!layers.scrollTo(sc1, 0.0f, std::numeric_limits<float>::infinity(), 1.0f));
+        SL_CHECK(!layers.scrollTo(sc1, 0.0f, 100.0f, 0.0f));
+        SL_CHECK(!layers.scrollTo(sc1, 0.0f, 100.0f, 2.0f));  // scale mismatch!
+        SL_CHECK(!layers.scrollTo(sc1, 0.0f, 100.5f, 1.0f));  // fractional device px!
+        SL_CHECK(!layers.scrollTo(sc1, 0.0f, 100.0f + engine::ScrollLayerSet::kMargin + 4.0f, 1.0f));  // outside window!
 
-        due = false;
-        SL_CHECK(layers.scrollTo(sc1, 0.0f, 104.0f, 1.0f, &due));  // +4 px (even!)
-        SL_CHECK(!due);
+        SL_CHECK(layers.scrollTo(sc1, 0.0f, 104.0f, 1.0f));  // +4 px (even)
         SL_CHECK(layers.shown(id1, sh) && std::fabs(sh.scrollY - 104.0f) < 1e-3f);
         const uint64_t genBeforeEven = sh.generation;
         replayFrame(1.0f);
-        SL_CHECK(layers.rasters() == r1);  // ZERO re-rasters on even whole-pixel scroll!
+        SL_CHECK(layers.rasters() == r1);  // ZERO re-rasters on a whole-pixel scroll!
         SL_CHECK(layers.shown(id1, sh) && sh.generation == genBeforeEven);
 
-        due = false;
-        SL_CHECK(layers.scrollTo(sc1, 0.0f, 105.0f, 1.0f, &due));  // +5 px (odd parity!)
-        SL_CHECK(due);
+        SL_CHECK(layers.scrollTo(sc1, 0.0f, 105.0f, 1.0f));  // +5 px (odd)
         SL_CHECK(layers.shown(id1, sh) && std::fabs(sh.scrollY - 105.0f) < 1e-3f);
-        const float phaseBeforeOdd = sh.phaseY;
         replayFrame(1.0f);
-        // sc1's 2 non-empty parts re-raster for the new evenPhase parity (sc2 untouched!).
-        SL_CHECK(layers.rasters() == r1 + 2);
-        SL_CHECK(layers.shown(id1, sh) && sh.generation == genBeforeEven + 1);
-        SL_CHECK(std::fabs(std::fabs(sh.phaseY - phaseBeforeOdd) - 1.0f) < 1e-3f);
+        SL_CHECK(layers.rasters() == r1);
+        SL_CHECK(layers.shown(id1, sh) && sh.generation == genBeforeEven);
 
         // 2c. Reuse pass + piece trimming + dropped layer GC (sc2 omitted) + stale-pass shown() check!
         const uint64_t rBeforeTrim = layers.rasters();
@@ -248,7 +234,7 @@ inline int runScrollLayerSetConformance() {
         SL_CHECK(layers.shown(id1, sh) && std::fabs(sh.scrollY - 100.0f) < 1e-3f);
 
         replayFrame(1.0f);
-        // Piece 0 was recorded (1 raster), content reused on same even parity (109-105=4 even -> 0 rasters)!
+        // Piece 0 was recorded (1 raster), content reused on the same grid!
         SL_CHECK(layers.rasters() == rBeforeTrim + 1);
         SL_CHECK(layers.shown(id1, sh));
         SL_CHECK(sh.parts.size() == 2);  // Trimmed from 3 -> 2!
@@ -323,7 +309,7 @@ inline int runScrollLayerSetConformance() {
 
         // 2e. nestedScroller blocks scrollTo; dirty paintStamp invalidates both scrollTo and reuse!
         layers.setHasNestedScroller(id1);
-        SL_CHECK(!layers.scrollTo(sc1, 0.0f, 111.0f, 1.0f, &due));
+        SL_CHECK(!layers.scrollTo(sc1, 0.0f, 111.0f, 1.0f));
 
         // Clear nestedScroller in a fresh pass, then stamp sc1 via paintEpoch.
         layers.beginPass();
@@ -331,10 +317,10 @@ inline int runScrollLayerSetConformance() {
         SL_CHECK(recFresh.reuse);
         layers.endScrollLayer(sc1, true);
         layers.endPass();
-        SL_CHECK(layers.scrollTo(sc1, 0.0f, 111.0f, 1.0f, &due));
+        SL_CHECK(layers.scrollTo(sc1, 0.0f, 111.0f, 1.0f));
 
         sc1->markPaintDirty();
-        SL_CHECK(!layers.scrollTo(sc1, 0.0f, 113.0f, 1.0f, &due));  // stamped -> scrollTo refused!
+        SL_CHECK(!layers.scrollTo(sc1, 0.0f, 113.0f, 1.0f));  // stamped -> scrollTo refused!
         layers.beginPass();
         auto recDirty = layers.beginScrollLayer(sc1, makePlace(0.0f, 113.0f, 1.0f), /*mayReuse=*/true);
         SL_CHECK(!recDirty.reuse);  // stamped -> recording NOT reused!
@@ -354,10 +340,8 @@ inline int runScrollLayerSetConformance() {
             layers.endPass();
             replayFrame(dpi);
             SL_CHECK(layers.rasters() == rPre + 1);
-            // Whole device pixel at `dpi` = 2 / dpi CSS px -> even parity, scrollTo succeeds with !due!
-            due = false;
-            SL_CHECK(layers.scrollTo(sc1, 0.0f, 113.0f + 2.0f / dpi, dpi, &due));
-            SL_CHECK(!due);
+            // Whole device pixel at `dpi` = 1 / dpi CSS px: scrollTo succeeds.
+            SL_CHECK(layers.scrollTo(sc1, 0.0f, 113.0f + 1.0f / dpi, dpi));
         }
 
         layers.clear();

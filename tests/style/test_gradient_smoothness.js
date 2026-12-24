@@ -1,11 +1,7 @@
-// CSS gradients paint smooth ramps on the GPU path (Ganesh-Vulkan), the way
-// they do on the CPU. A gradient with three or more intervals (a stop not at
-// 0%/100%, or more than three stops) runs Skia's binary-search colorizer,
-// which reads `scale[pos]` / `bias[pos]` with a per-pixel index. While Skia
-// kept those arrays in push constants, RADV read them wrong for waves whose
-// pixels straddled a stop: blocks of the box took a neighbouring interval's
-// ramp and extrapolated past its stop colours, painting hue-shifted squares
-// every few dozen px. The check is per row over the whole box: no pixel may
+// CSS gradients paint smooth ramps on the GPU, the way they do on the CPU, with
+// any number of stops. A colour table read at a wrong interval (a driver that
+// mixes up neighbouring pixels' indices) paints hue-shifted blocks every few
+// dozen px. The check is per row over the whole box: no pixel may
 // jump away from the line through its two neighbours, and a flat region
 // (before the first stop, after the last) stays exactly the stop colour.
 

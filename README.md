@@ -6,7 +6,7 @@
 [![Download nightly](https://img.shields.io/github/v/release/wlejon/bro?label=download%20nightly)](https://github.com/wlejon/bro/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-Native app, 3D, audio, and local GPU AI runtime for **HTML, CSS, and JavaScript**. Built on a custom HTML/CSS layout engine (tracked live against Chromium on [broparity](https://wlejon.github.io/broparity/)), Skia, Vulkan 1.3 ray-traced 3D, Box3D physics, real-time HRTF spatial audio, and an in-process JS JIT/AOT compiler. Windows, Mac, and Linux.
+Native app, 3D, audio, and local GPU AI runtime for **HTML, CSS, and JavaScript**. Built on a custom HTML/CSS layout engine (tracked live against Chromium on [broparity](https://wlejon.github.io/broparity/)), its own GPU 2D renderer, Vulkan 1.3 ray-traced 3D, Box3D physics, real-time HRTF spatial audio, and an in-process JS JIT/AOT compiler. Windows, Mac, and Linux.
 
 **this is pre-alpha**, built daily with coding agents, and built for coding agents.
 
@@ -143,13 +143,13 @@ Every `bro.*` namespace and host global has an annotated JSDoc reference in [`do
 
 ## Architecture
 
-C++20 on Skia, Vulkan 1.3 (MoltenVK on macOS), and Box3D, with its own windows and input on every platform (Win32, Cocoa, Wayland). JavaScript compiles in process via [bronze](https://github.com/wlejon/bronze) on [brass](https://github.com/wlejon/brass): interpreter + tiered JIT at boot, and profile-guided AOT for installed apps (`bro --install myapp`) with no external linker ([docs/apps.md](docs/apps.md)).
+C++20 on Vulkan 1.3 (MoltenVK on macOS) and Box3D, drawing its own 2D and 3D, with its own windows and input on every platform (Win32, Cocoa, Wayland). JavaScript compiles in process via [bronze](https://github.com/wlejon/bronze) on [brass](https://github.com/wlejon/brass): interpreter + tiered JIT at boot, and profile-guided AOT for installed apps (`bro --install myapp`) with no external linker ([docs/apps.md](docs/apps.md)).
 
 The core engine is one shared library, `libbro`, with optional capability packs lazy-loaded as sidecar libraries on Linux/macOS or linked statically on Windows ([docs/build-options.md](docs/build-options.md)). Four runtime executables sit over `libbro`: `bro` (windowed), `bro-headless` (scripting and testing), `bro-server` (dedicated headless server), and `bro-app-stub` (stamped into installed app binaries by `bro --install`), alongside `bro-ctl` ([docs/agent-control.md](docs/agent-control.md)), `bromux`, and `bronze`. The underlying libraries live in focused sibling repos; see [docs/ecosystem.md](docs/ecosystem.md) if you want the full map.
 
 ## Building
 
-See [BUILDING.md](BUILDING.md) for prerequisites, Skia setup, and build commands across Windows, Linux, and macOS, and [docs/build-options.md](docs/build-options.md) for build options and platform-specific subsystems.
+See [BUILDING.md](BUILDING.md) for prerequisites and build commands across Windows, Linux, and macOS, and [docs/build-options.md](docs/build-options.md) for build options and platform-specific subsystems.
 
 ## Usage
 

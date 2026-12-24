@@ -50,7 +50,7 @@
 # within and between submissions; much slower, so timing asserts may trip).
 #
 # Parallelism: tests run serially (1 job at a time) by default to prevent OOM
-# on memory-constrained systems where multiple headless instances with Skia/Vulkan/Audio
+# on memory-constrained systems where multiple headless instances with Vulkan and audio
 # saturate RAM. Control with BRO_TEST_JOBS (default: 1). Pass BRO_TEST_PARALLEL=1
 # or BRO_TEST_JOBS=auto (min(#groups, nproc/4)) to opt in to parallel group execution.
 #
@@ -352,7 +352,7 @@ fi
 
 # bro's C++ test binaries, built beside bro-headless (src/*/CMakeLists.txt,
 # BRO_BUILD_TESTS). Listed by name so a renamed or dropped one is noticed here.
-NATIVE_TESTS=(bro_vulkan_test bro_vulkan_scene_test bro_vulkan_scene_passes_test
+NATIVE_TESTS=(bro_vulkan_test bro_gfx_test bro_vulkan_scene_test bro_vulkan_scene_passes_test
               bro_vulkan_webgl_test bro_webgl_ring_test bro_tile_test bro_mediaclocktest
               bro_mediabackendtest bro_videoencodetest bro_terminal_test
               bro_a11y_test bro_vulkan_dmabuf_test bro_nested_compositor_test

@@ -396,7 +396,7 @@ void Engine::Impl::construct(const EngineConfig& config) {
     // The graphics come up in two halves with the page's script between them
     // (beginPageCompile): the GPU is the long pole (~160-190 ms on Windows:
     // the Vulkan loader and the GPU driver, instance, device, presenter,
-    // Skia's context), and nothing before the page's first run needs it, so
+    // the drawing), and nothing before the page's first run needs it, so
     // the realm's host globals are installed and its first script compiled
     // while the device comes up rather than after.
     platform::desktop::setHeadless(displayMode_ == DisplayMode::Headless);

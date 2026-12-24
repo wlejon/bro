@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Regenerate system/icon.png from scripts/make_icon/index.html using the
-# GPU headless renderer (same Skia pipeline as windowed mode).
+# GPU headless renderer (same pipeline as windowed mode).
 #
 # Usage: scripts/make_icon.sh [--build-dir build] [--config Release]
 set -euo pipefail

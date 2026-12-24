@@ -79,7 +79,7 @@ for (let i = 0; i < 12; ++i) {
     row.style.height = '13px';
     // Rounded: on the GPU a rounded clip the outer scroller's clip cuts
     // (its rows run past its right edge, which it clips and does not scroll
-    // to) is drawn as Ganesh draws it in place in the outer's scroll layer
+    // to) is drawn as it is in place in the outer's scroll layer
     // too, which rasters its content under that edge.
     row.style.borderRadius = '4px';
     // Something for the clip to cut: a black label taller than the row.

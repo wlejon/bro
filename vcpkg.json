@@ -5,11 +5,6 @@
   "builtin-baseline": "0b88aacde46a853151730fbe7d0b7ee45f4b6864",
   "dependencies": [
     "dav1d",
-    {
-      "$comment": "broimage's JPEG decoder. Windows only: on Linux and macOS it is the system's (or Homebrew's) libjpeg-turbo, the one Skia links, so the process holds one libjpeg with one ABI (Arch's is jpeg8, vcpkg's jpeg62).",
-      "name": "libjpeg-turbo",
-      "platform": "windows"
-    },
     "libvpx",
     "libwebm",
     "openssl",

@@ -32,7 +32,7 @@ jobs:
       actions: read
     steps:
       # The dependencies are fetched by configure, which never runs here, so
-      # the checkout holds bro's own sources and the vendored Skia glue only.
+      # the checkout holds bro's own sources only.
       - uses: actions/checkout@v7
 
       - name: Initialize CodeQL
@@ -40,7 +40,7 @@ jobs:
         with:
           languages: c-cpp
           build-mode: none
-          # Keeps the vendored Skia glue under third_party/ out of the results:
+          # Keeps third_party/ out of the results:
           # paths-ignore IS honored in build-mode none (unlike a traced build).
           config: |
             paths-ignore:

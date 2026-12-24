@@ -263,19 +263,12 @@ void exploreRealScrollLayerSet() {
                 Dcheck(layers.size() == 1);
 
                 for (float dy : scrollDeltas) {
-                    bool rasterDue = false;
-                    const bool ok = layers.scrollTo(sc1, 0.0f, dy, scale, &rasterDue);
+                    const bool ok = layers.scrollTo(sc1, 0.0f, dy, scale);
                     const float devDelta = dy * scale;
                     const bool wholeDevicePx = std::fabs(devDelta - std::round(devDelta)) < 1e-3f;
                     const bool withinMargin = dy <= engine::ScrollLayerSet::kMargin + 1e-3f;
                     const bool expectedOk = reusable && !nested && wholeDevicePx && withinMargin;
                     Dcheck(ok == expectedOk);
-                    if (ok) {
-                        // Odd device-pixel moves MUST set rasterDue for evenPhase parity!
-                        const long long intDev = std::llround(devDelta);
-                        const bool expectedOdd = (intDev & 1LL) != 0;
-                        Dcheck(rasterDue == expectedOdd);
-                    }
                     ++casesChecked;
                 }
             }

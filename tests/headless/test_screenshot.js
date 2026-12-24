@@ -1,5 +1,5 @@
 // Test screenshot, screenshotCanvas, and getPixel helpers — exercises
-// the headless capture path through SkiaRenderer / RasterRenderer and
+// the headless capture path through SurfaceRenderer / RasterRenderer and
 // the GL readback path in src/engine/headless_api.cpp.
 
 const os = require('os');

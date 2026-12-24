@@ -6,9 +6,9 @@
 // partial raster produced with the same frame recorded and rastered whole
 // (setPaintCache(false)). The rule (diff below): a pixel is apart when a
 // channel differs by more than 16, and the frames differ where an apart pixel
-// has its whole 3x3 neighbourhood apart. A partial raster draws its damage on
-// a scratch surface whose origin is not the layer's, and Skia's antialiasing
-// of an edge (CPU and GPU alike) moves with that, so edge pixels can flip: a
+// has its whole 3x3 neighbourhood apart. A layer the
+// compositor places can antialias an edge from another origin than painting in
+// place, so edge pixels can flip: a
 // line a pixel or two wide along an edge (a rotated one's is a diagonal
 // band), reported as edgePixels, never a solid area. A span reused when it
 // had changed, or a damage that missed something, leaves a solid area of
@@ -178,8 +178,8 @@
                 row.style.height = (12 + Math.floor(r2() * 6) + 0.25) + 'px';
                 // Wider than the scroller only where it does not scroll that
                 // way: an edge it scrolls cuts a rounded clip in place that
-                // its layer has whole (the compositor cuts it), which Ganesh
-                // draws with another op (a corner a level or two apart).
+                // its layer has whole (the compositor cuts it), and the
+                // corner can come out a level or two apart.
                 if (r2() < 0.4 && fixedX) row.style.width = '300px';
                 const box = row.firstElementChild;
                 if (box) box.style.cssText = 'height: 40px; background: #000; color: #fff';

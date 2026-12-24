@@ -81,7 +81,7 @@ void updateDescriptorSetsChecked(VkDevice device, uint32_t count, const VkWriteD
                 VkDeviceSize size = 0;
                 if (const auto it = r.sizes.find(b.buffer); it != r.sizes.end()) size = it->second;
                 if (range == VK_WHOLE_SIZE) {
-                    if (size == 0) continue;   // (a buffer the engine did not create: Skia's)
+                    if (size == 0) continue;   // (a buffer the engine did not create)
                     range = size > b.offset ? size - b.offset : 0;
                 }
                 if (range <= limit) continue;

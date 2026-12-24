@@ -102,7 +102,7 @@ jobs:
               libgl1-mesa-dev libegl1-mesa-dev \
               libwayland-dev libxkbcommon-dev \
               libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev \
-              libfreetype-dev libfontconfig1-dev fonts-liberation libpng-dev libjpeg-dev libwebp-dev \
+              libfreetype-dev libfontconfig1-dev fonts-liberation \
               libsystemd-dev libseat-dev libxcb-randr0-dev libxau-dev libinput-dev \
               libdrm-dev libgbm-dev && break
             sudo dpkg --configure -a || true

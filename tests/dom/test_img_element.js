@@ -24,7 +24,7 @@ const path = require('path');
 const RED_40x20 =
     'iVBORw0KGgoAAAANSUhEUgAAACgAAAAUCAIAAABwJOjsAAAAJElEQVR42mO4o6ExIIhh1OJRi0ct' +
     'HrV41OJRi0ctHrV45FgMAGbCqa5Wls8rAAAAAElFTkSuQmCC';
-// 8x8 lossless WebP (from Skia's resources) — the intrinsic-size probe has to
+// 8x8 lossless WebP — the intrinsic-size probe has to
 // read WebP headers too, since the stb-backed prober cannot.
 const WEBP_8x8 =
     'UklGRiwBAABXRUJQVlA4TCABAAAvB8ABAP8BRQMA4tWuYCut2Wh2to1qHcDmGdYWt7Tvz8MVbLO9dw2FbRup' +

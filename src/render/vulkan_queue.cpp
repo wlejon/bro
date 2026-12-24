@@ -205,9 +205,7 @@ uint64_t VulkanQueue::submit(const QueueSubmit& batch) {
 
 VkResult VulkanQueue::submitForeign(uint32_t count, const VkSubmitInfo* batches, VkFence fence) {
     if (isDeviceLost()) return VK_ERROR_DEVICE_LOST;
-    // Copied: the caller's arrays and pNext chain are gone once this returns.
-    // Skia's batches wait and signal binary semaphores, and chain at most a
-    // VkProtectedSubmitInfo.
+    // Copied: the caller's arrays and pNext chain are gone once this returns..
     Op op;
     op.fence = fence;
     for (uint32_t i = 0; i < count; ++i) {

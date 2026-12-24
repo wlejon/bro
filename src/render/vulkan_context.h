@@ -131,7 +131,7 @@ public:
     /// The core features the device was created with.
     const VkPhysicalDeviceFeatures& features() const { return deviceFeatures_; }
     /// The instance and device extensions that were enabled (for libraries
-    /// that share the device and must know what it offers, like Skia).
+    /// that share the device and must know what it offers).
     const std::vector<std::string>& enabledInstanceExtensions() const { return instanceExtensions_; }
     const std::vector<std::string>& enabledDeviceExtensions() const { return deviceExtensions_; }
     /// Instance-rate vertex divisors other than 1 (VK_EXT_vertex_attribute_divisor).

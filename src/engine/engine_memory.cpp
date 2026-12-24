@@ -2,7 +2,7 @@
 // operating system's view (private and shared memory, by kind of mapping),
 // the threads by name, the C heap, the GPU memory the driver charges the
 // process, and the engine's own accounting — which subsystems are running,
-// and what the JS heap, Skia's caches and the image store hold.
+// and what the JS heap and the pictures hold.
 //
 // The point is attribution: a number that grows, or a subsystem an app never
 // touched that is running anyway, shows up here by name. Reading smaps walks

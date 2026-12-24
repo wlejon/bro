@@ -152,7 +152,7 @@ void ScrollLayerSet::setHasNestedScroller(uint32_t elementId) {
     if (it != layers_.end()) it->second->nestedScroller = true;
 }
 
-bool ScrollLayerSet::scrollTo(dom::Element* scroller, float scrollX, float scrollY, float scale, bool* rasterDue) {
+bool ScrollLayerSet::scrollTo(dom::Element* scroller, float scrollX, float scrollY, float scale) {
     if (!scroller || !std::isfinite(scrollX) || !std::isfinite(scrollY) ||
         !std::isfinite(scale) || !(scale > 0.0f)) {
         return false;
@@ -168,15 +168,6 @@ bool ScrollLayerSet::scrollTo(dom::Element* scroller, float scrollX, float scrol
     const float vx = scrollX + l.viewOffX, vy = scrollY + l.viewOffY;
     if (vx < l.winX || vy < l.winY || vx + l.viewW > l.winX + l.winW || vy + l.viewH > l.winY + l.winH) return false;
     if (!wholePixels((scrollX - l.scrollX) * scale) || !wholePixels((scrollY - l.scrollY) * scale)) return false;
-    // By an odd number of them from where its surfaces were rastered: placed
-    // right, on the other parity of the even grid (evenPhase), until a raster
-    // at the live scroll.
-    if (rasterDue) {
-        const auto odd = [](float d) { return std::fmod(std::fabs(std::round(d)), 2.0f) != 0.0f; };
-        if (odd((scrollX - l.rasterScrollX.load(std::memory_order_relaxed)) * scale) ||
-            odd((scrollY - l.rasterScrollY.load(std::memory_order_relaxed)) * scale))
-            *rasterDue = true;
-    }
     l.liveX.store(scrollX, std::memory_order_relaxed);
     l.liveY.store(scrollY, std::memory_order_relaxed);
     return true;
@@ -231,12 +222,11 @@ void ScrollLayerSet::replay(render::SurfaceRenderer* renderer) {
         // holds is rastered exactly where painting in place would put it. A
         // new window, phase or scale draws every part again.
         // At the live scroll (the pass's, or scrollTo's since): a move by
-        // whole device pixels keeps the phase, but an odd one moves it across
-        // the even grid.
+        // whole device pixels keeps the phase.
         const float sx = l.liveX.load(std::memory_order_relaxed);
         const float sy = l.liveY.load(std::memory_order_relaxed);
         const float ox = l.contentX + l.winX - sx, oy = l.contentY + l.winY - sy;
-        const float px = evenPhase(ox, s), py = evenPhase(oy, s);
+        const float px = phase(ox, s), py = phase(oy, s);
         // And a new fixed clip (the content part is rastered under it).
         const bool fixMoved = l.fixX0 != l.rasterFix[0] || l.fixY0 != l.rasterFix[1] || l.fixX1 != l.rasterFix[2] ||
                               l.fixY1 != l.rasterFix[3];
@@ -292,8 +282,6 @@ void ScrollLayerSet::replay(render::SurfaceRenderer* renderer) {
             l.rasterWinY = l.winY;
             l.rasterPhaseX = px;
             l.rasterPhaseY = py;
-            l.rasterScrollX.store(sx, std::memory_order_relaxed);
-            l.rasterScrollY.store(sy, std::memory_order_relaxed);
             l.rasterFix[0] = l.fixX0;
             l.rasterFix[1] = l.fixY0;
             l.rasterFix[2] = l.fixX1;

@@ -1,6 +1,6 @@
 # Getting Started with bro
 
-`bro` runs desktop apps and games written in plain HTML, CSS, and JavaScript inside one native C++20 process (custom layout engine, Skia, Vulkan 1.3, Box3D physics, real-time audio, and on-device GPU AI).
+`bro` runs desktop apps and games written in plain HTML, CSS, and JavaScript inside one native C++20 process (custom layout engine, GPU 2D renderer, Vulkan 1.3, Box3D physics, real-time audio, and on-device GPU AI).
 
 `bro` is pre-alpha and moves quickly. The recommended channel is the automated **nightly** build, which packages the runtime, starter templates, `workshop/` examples, and offline API `docs/` together every night.
 
@@ -154,4 +154,4 @@ cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build-release
 ```
 
-Skia downloads automatically (prebuilt, SHA-256 verified) and sibling libraries resolve from `../<repo>` when present or fetch `main` at configure time. See [BUILDING.md](https://github.com/wlejon/bro/blob/main/BUILDING.md) and [ecosystem.md](ecosystem.md).
+Sibling libraries resolve from `../<repo>` when present or fetch `main` at configure time. See [BUILDING.md](https://github.com/wlejon/bro/blob/main/BUILDING.md) and [ecosystem.md](ecosystem.md).

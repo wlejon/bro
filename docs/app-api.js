@@ -251,7 +251,7 @@ bro.app.logFile;
  * Most of a launch is the engine's (the window, the GPU device, compiling the
  * page); what an app adds shows against an empty page's numbers.
  * `graphics` times the first of those: `windowMs` (creating the window),
- * `gpuMs` (the Vulkan device, the presenter and Skia's context) and `totalMs`
+ * `gpuMs` (the Vulkan device, the presenter and the drawing) and `totalMs`
  * (both; -1 for a phase that did not run). Headless brings the GPU up on a
  * thread while it creates its window, so `totalMs` is about the longer of the
  * two rather than their sum (the page's host globals, installed meanwhile,

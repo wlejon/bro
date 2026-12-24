@@ -530,7 +530,7 @@ Measuring memory over it is the headless way to look for a leak in a running
 app: sample `perf.stats().processBytes` between chunks of frames, after a
 warm-up (the first frames allocate the layer pools and the offscreen target:
 tens of MB). `__host.memory()` says where growth lives: the C/C++ heaps
-(`heapCommitted`), the JS heap, Skia's CPU caches, or outside every heap
+(`heapCommitted`), the JS heap, or outside every heap
 (drivers, GPU memory); on Linux it also populates `rssBytes`, `rssPeakBytes`,
 `privateAnonymousBytes`, `fileMappedBytes`, `sharedBytes`, `swapBytes`, and
 `openFds` directly from `/proc/self` (no `files` grant required), and when

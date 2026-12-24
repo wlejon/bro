@@ -42,13 +42,12 @@ Additional desktop extensions (`apps`, `vfs`, `thumb`, `cred`, `sys`, `portal`, 
 | `BRO_BUILD_EXECUTABLES` | ON top-level, **OFF** under `add_subdirectory` | Builds `bro` / `bro-headless` / `bro-server` / `bro-app-stub`. An embedder linking `bro_engine` / `libbro` with its own `main` wants the libraries, not extra executables. See [embedding.md](embedding.md). |
 | `BRO_BUILD_TESTS` | ON top-level, **OFF** under `add_subdirectory` | Builds bro's own C++ tests and smoke tools (`bro_*_test`, `bro_videoinspect`, `bro_videoencodetest`, `bro_mediabackendtest`, `bro_mediaclocktest`, ...). The JS suite under `tests/` runs separately on `bro-headless`. |
 | `BRO_COMPILER_CACHE` | **ON** | Compiles through `ccache` (else `sccache`) when found on `PATH` under Ninja and Makefiles. Ignored by Visual Studio generators; an explicit `-DCMAKE_CXX_COMPILER_LAUNCHER` is preserved. `ccache` uses `base_dir` set to the projects parent root so sibling build trees share hits, and the sloppiness (`pch_defines,time_macros,include_file_mtime,include_file_ctime`) that lets it cache sources compiled with a precompiled header. |
-| `BRO_PCH` | **ON** (OFF under `sccache`) | Precompiles the headers that rarely change (the C++ standard library, Skia, Vulkan, htmlayout's cascade, bronze's embed API) for `bro_bronze_host` and `bro_engine` (`cmake/bro_pch.cmake`), whose sources spend most of their compile time parsing headers. On an M2 Pro at 4 jobs, an edit to `engine.h` rebuilds in 84 s rather than 109 s, and a single `.cpp` in those targets recompiles in about 1.8 s rather than 2.5 s. Headers bro edits often (`engine.h` and what it includes) stay out, since an edit to a precompiled header rebuilds the whole target. Off under `sccache`, which does not cache sources that use one. |
+| `BRO_PCH` | **ON** (OFF under `sccache`) | Precompiles the headers that rarely change (the C++ standard library, Vulkan, htmlayout's cascade, bronze's embed API) for `bro_bronze_host` and `bro_engine` (`cmake/bro_pch.cmake`), whose sources spend most of their compile time parsing headers. On an M2 Pro at 4 jobs, an edit to `engine.h` rebuilds in 84 s rather than 109 s, and a single `.cpp` in those targets recompiles in about 1.8 s rather than 2.5 s. Headers bro edits often (`engine.h` and what it includes) stay out, since an edit to a precompiled header rebuilds the whole target. Off under `sccache`, which does not cache sources that use one. |
 | `BRO_COMPILE_JOBS` | `4` (Ninja) | Bounds parallel Ninja compile jobs to prevent OOM on memory-constrained systems. |
 | `BRO_LINK_JOBS` | `2` (Ninja) | Bounds parallel Ninja link jobs to prevent OOM on memory-constrained systems. |
 | `BRO_DEPS_OFFLINE` | **OFF** | Reuse cached dependency commits without querying GitHub (equivalent to `FETCHCONTENT_FULLY_DISCONNECTED`). |
 | `BRO_FAST_LINK` | **ON** locally, **OFF** in CI (MSVC) | MSVC Release links use `/DEBUG:FASTLINK` and `/OPT:NOREF` for fast local iteration; `OFF` builds full `/OPT:REF` pruned PDBs. Both keep `/OPT:NOICF` (bronze interns natives by code pointer) and avoid `/INCREMENTAL` (which breaks bronze stack maps). |
-| `BRO_FETCH_SKIA` | **ON** | Auto-downloads Skia (`chrome/m147`) headers, source bundle, and prebuilt Release library on first configure. Set `OFF` to use manually built local Skia artifacts. |
-| `BRO_SANITIZE` | `OFF` | GCC/Clang sanitizer instrumentation: `OFF`, `ASAN`, `UBSAN`, `ASAN_UBSAN`, or `TSAN`. `UBSAN`/`ASAN_UBSAN` disable `-fsanitize=vptr` for compatibility with `-fno-rtti` Skia and abort on UB (`-fno-sanitize-recover=undefined`). |
+| `BRO_SANITIZE` | `OFF` | GCC/Clang sanitizer instrumentation: `OFF`, `ASAN`, `UBSAN`, `ASAN_UBSAN`, or `TSAN`. `UBSAN`/`ASAN_UBSAN` disable `-fsanitize=vptr` and abort on UB (`-fno-sanitize-recover=undefined`). |
 | `BRO_BUILD_FUZZERS` | **OFF** | Builds standalone/libFuzzer-compatible parser fuzz harnesses under `src/fuzz/` (`bro_fuzz_html_css_svg`, `bro_fuzz_json_settings`, `bro_fuzz_terminal_vt`). |
 
 ## Built-in JS PGO (`BRO_JS_HARVEST_DIR` / `BRO_JS_PROFILE_DIR`)
@@ -65,9 +64,10 @@ bro's built-in JS modules (`bro_bronze_js`):
 `scripts/harvest-builtin-js.sh` drives both stages (`--smoke-only` verifies
 `bronze --emit-obj --harvest-out` on `geometry.js`).
 
-## Skia & text shaping
+## 2D drawing and text
 
-Skia is core (DOM, Canvas2D, SVG, and 2D rendering depend on it);
-`third_party/skia/{src,lib}` are gitignored and managed by
-`third_party/skia/skia.cmake`. HarfBuzz, ICU bidi subset, and libwebp decode are
-always compiled from the Skia source bundle (`third_party/skia/skia_modules.cmake`).
+`src/gfx` draws everything in 2D (pages, Canvas2D, SVG) on the GPU or the CPU;
+there is nothing to fetch or choose. HarfBuzz shapes text, built from its own
+source at the commit in `cmake/bro_pins.cmake`. The bidirectional algorithm is
+`src/render/bidi_levels.cpp`, over tables `scripts/gen-bidi-data.js` writes from
+the Unicode Character Database.

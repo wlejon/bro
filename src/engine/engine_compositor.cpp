@@ -167,10 +167,7 @@ bool Engine::Impl::absorbLayerScroll(dom::Element* e, float scrollLeft, float sc
     const auto& sel = input_.selectionSnapshot;
     if (!sel.rects.empty() || sel.hasCaret || !sel.compUnderlines.empty()) return false;
     if (inspector_->visible() || overlayMgr_->hasActive()) return false;
-    bool rasterDue = false;
-    if (!raster_.baseScrollLayers.scrollTo(e, scrollLeft, scrollTop, deviceScale_.render, &rasterDue)) return false;
-    if (rasterDue) uiDirty_ = true;  // a raster pass, no record: the layer at its new phase
-    return true;
+    return raster_.baseScrollLayers.scrollTo(e, scrollLeft, scrollTop, deviceScale_.render);
 }
 
 namespace {

@@ -106,7 +106,7 @@ only the samples inside the timed window (the flight recorder's clock is
 CLOCK_MONOTONIC too), and groups them: `js-compiled` (JIT code, or the
 modules in the executable's `.aot` directory under AOT), `bronze-runtime`, `jit-compiler` (brass compiling on its threads),
 `shader-compile`, `bro-webgl` (src/webgl), `bro-bindings` (src/bronze_host), `bro-layout-dom`, `vulkan-driver`,
-`skia`, `compositor-present`, `bro-engine`, `bro-other`, `libc`, `window-system`, overall and
+`bro-gfx` (src/gfx), `compositor-present`, `bro-engine`, `bro-other`, `libc`, `window-system`, overall and
 for the main thread alone.
 
 The executable is kept between runs, so only a unit whose text changed

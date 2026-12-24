@@ -493,18 +493,18 @@ void testCompartmentAndCompositorTileProtocolModelsAndReplays() {
         layers.endPass();
 
         // Valid whole-pixel scroll within margin at matching DPR scale=1.0f succeeds!
-        PCHECK(layers.scrollTo(scroller, 0.0f, 16.0f, 1.0f, nullptr));
+        PCHECK(layers.scrollTo(scroller, 0.0f, 16.0f, 1.0f));
         // Real bug regression: DPR scale change (1.0f -> 2.0f) MUST invalidate scrollTo fast-path!
-        PCHECK(!layers.scrollTo(scroller, 0.0f, 16.0f, 2.0f, nullptr));
+        PCHECK(!layers.scrollTo(scroller, 0.0f, 16.0f, 2.0f));
         // NaN / zero / negative scale MUST be rejected!
-        PCHECK(!layers.scrollTo(scroller, 0.0f, 16.0f, 0.0f, nullptr));
-        PCHECK(!layers.scrollTo(scroller, 0.0f, 16.0f, -1.0f, nullptr));
-        PCHECK(!layers.scrollTo(scroller, std::numeric_limits<float>::quiet_NaN(), 0.0f, 1.0f, nullptr));
+        PCHECK(!layers.scrollTo(scroller, 0.0f, 16.0f, 0.0f));
+        PCHECK(!layers.scrollTo(scroller, 0.0f, 16.0f, -1.0f));
+        PCHECK(!layers.scrollTo(scroller, std::numeric_limits<float>::quiet_NaN(), 0.0f, 1.0f));
         // Out-of-window scroll past margin MUST be rejected!
-        PCHECK(!layers.scrollTo(scroller, 0.0f, 5000.0f, 1.0f, nullptr));
+        PCHECK(!layers.scrollTo(scroller, 0.0f, 5000.0f, 1.0f));
         // DOM paint dirty mutation MUST immediately invalidate scrollTo fast-path!
         scroller->style().setProperty("background-color", "#112233");
-        PCHECK(!layers.scrollTo(scroller, 0.0f, 16.0f, 1.0f, nullptr));
+        PCHECK(!layers.scrollTo(scroller, 0.0f, 16.0f, 1.0f));
     }
 
     // 3. Exhaustive TileTree cache protocol model + live concrete TileTree replay

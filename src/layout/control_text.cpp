@@ -3,7 +3,7 @@
 #include "render/shaped_run.h"
 
 // The caret geometry that needs the shaper lives here rather than in the
-// header: shaped_run.h pulls in Skia's headers, and control_text.h is included
+// header: shaped_run.h pulls in gfx's, and control_text.h is included
 // (through pseudo_style.h) by the DOM layer, which is deliberately built
 // without them. Keeping these four definitions out of line keeps that
 // separation intact.

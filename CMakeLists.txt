@@ -181,8 +181,8 @@ else()
     add_compile_options(-funsigned-char)
 
     # Optional sanitizer mode (GCC/Clang). Applied before third_party/ so
-    # sibling libraries share the exact same instrumentation. UBSan disables
-    # -fsanitize=vptr because Skia is compiled with -fno-rtti.
+    # sibling libraries share the exact same instrumentation. UBSan goes
+    # without -fsanitize=vptr.
     set(BRO_SANITIZE "OFF" CACHE STRING "Sanitizer mode on GCC/Clang: OFF, ASAN, UBSAN, ASAN_UBSAN, TSAN")
     string(TOUPPER "${BRO_SANITIZE}" _bro_san)
     if(_bro_san STREQUAL "ASAN")

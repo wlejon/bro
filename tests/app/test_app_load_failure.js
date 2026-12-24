@@ -1,8 +1,8 @@
 // An app that cannot load ends the run with a clean error, never a crash:
 // bro-headless on a path that does not exist says so and exits 1, and on a
 // directory with nothing to load (no index.html, no scripts) the Engine's
-// constructor throws and must tear down what it had started — Skia's
-// context, the renderer drawing with it, the Vulkan device — in the order
+// constructor throws and must tear down what it had started — the
+// renderer, what it draws with, the Vulkan device — in the order
 // ~Engine keeps, not member destruction order (which took the GPU context
 // before the renderer and aborted on macOS: "recursive_mutex lock failed").
 
