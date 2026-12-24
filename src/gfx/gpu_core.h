@@ -11,6 +11,8 @@
 
 namespace bro::gfx {
 
+constexpr VkShaderStageFlags kStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;   // of the push constants and the data
+
 struct GpuCore : std::enable_shared_from_this<GpuCore> {
     using Clock = std::chrono::steady_clock;
 
@@ -27,6 +29,7 @@ struct GpuCore : std::enable_shared_from_this<GpuCore> {
         Buffer data;         // read by the shaders
         Buffer staging;      // where the CPU cannot write `data` itself
         std::vector<VkDescriptorPool> sets;
+        std::vector<VkImageView> views;   // of single levels, gone when it is used again
         uint32_t setsLeft = 0;
         size_t setPool = 0;
         uint64_t ticket = 0;
@@ -65,6 +68,7 @@ struct GpuCore : std::enable_shared_from_this<GpuCore> {
     void retire(VkImage image, VkImageView view, uint64_t imageAlloc, const Buffer& buffer);
     std::unique_ptr<Slot> slot();
     uint64_t flushUploads();
+    void smaller(Slot& s, const Texture& t);
     VkPipeline pipeline(GpuStage stage, GpuMix mix, VkFormat format);
 
     // Without it.
@@ -73,8 +77,8 @@ struct GpuCore : std::enable_shared_from_this<GpuCore> {
     void record(Slot& s, const GpuFrame& frame);
     bool fill(Slot& s, const GpuFrame& frame, VkDeviceSize& wordsAt);
     VkDescriptorSet set(Slot& s, VkDescriptorSetLayout layout);
+    VkDescriptorSet images(Slot& s, VkImageView first, VkImageView second);
     bool buffer(Buffer& b, VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags memory);
-    static void smaller(VkCommandBuffer cmd, const Texture& t, VkImageLayout base);
 
     render::VulkanContext* vulkan;
     std::recursive_mutex mutex;   // a texture may go, and take it, under it
@@ -86,8 +90,8 @@ struct GpuCore : std::enable_shared_from_this<GpuCore> {
     std::unordered_map<uint64_t, Picture> pictures;   // by the image's id, with levels: its top bit set
     std::vector<Upload> uploads;                      // to be recorded before the next submission
     std::map<std::tuple<GpuStage, GpuMix, VkFormat>, VkPipeline> pipelines;
-    VkShaderModule stages[4] = {};                    // vertex, then as GpuStage
-    std::string entries[4];
+    VkShaderModule stages[6] = {};                    // vertex, then as GpuStage, then Smaller's own vertex
+    std::string entries[6];
     VkDescriptorSetLayout dataLayout = VK_NULL_HANDLE, imageLayout = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     std::shared_ptr<Texture> none;                    // bound where a draw reads no image

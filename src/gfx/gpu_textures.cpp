@@ -151,7 +151,7 @@ TextureRef GpuCore::textureOf(const Image& image, bool mipmaps) {
         if (t->chain_) return t->chain_;
         const uint32_t levels = levelsFor(t->width(), t->height());
         auto out = make(t->width(), t->height(), t->format(), levels,
-                        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+                        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
         std::unique_ptr<Slot> s = out ? slot() : nullptr;
         if (!s) return t;
         render::cmdTransitionImage(s->cmd, t->image(), render::colorRange(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -165,7 +165,7 @@ TextureRef GpuCore::textureOf(const Image& image, bool mipmaps) {
                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
         render::cmdTransitionImage(s->cmd, t->image(), render::colorRange(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        smaller(s->cmd, *out, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        smaller(*s, *out);
         vkEndCommandBuffer(s->cmd);
         render::QueueSubmit batch;
         batch.commandBuffers.push_back(s->cmd);
@@ -193,7 +193,7 @@ TextureRef GpuCore::textureOf(const Image& image, bool mipmaps) {
     const uint32_t levels = mipmaps ? levelsFor(image.width(), image.height()) : 1;
     auto t = make(image.width(), image.height(), VK_FORMAT_R8G8B8A8_UNORM, levels,
                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                      (levels > 1 ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0));
+                      (levels > 1 ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0));
     if (!t) LOG_ERROR("gfx: no texture for a %dx%d picture", image.width(), image.height());
     // The pixels are copied without the lock: a big picture takes a while.
     lock.unlock();
@@ -214,27 +214,58 @@ TextureRef GpuCore::textureOf(const Image& image, bool mipmaps) {
     return t;
 }
 
-// The levels below the first, each half the one above; every level is left to
-// be read by shaders.
-void GpuCore::smaller(VkCommandBuffer cmd, const Texture& t, VkImageLayout base) {
+// The levels below the first, each half the one above (shaders/smaller.bk).
+// The first has just been copied to; every level is left to be read by shaders.
+void GpuCore::smaller(Slot& s, const Texture& t) {
+    constexpr VkImageLayout kCopied = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kRead = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                            kDrawn = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    auto level = [](uint32_t k, uint32_t n = 1) { return VkImageSubresourceRange{VK_IMAGE_ASPECT_COLOR_BIT, k, n, 0, 1}; };
+    const VkPipeline p = t.levels() > 1 ? pipeline(GpuStage::Smaller, GpuMix::Replace, t.format()) : VK_NULL_HANDLE;
+    std::vector<VkImageView> views(p != VK_NULL_HANDLE ? t.levels() : 0);
+    bool can = p != VK_NULL_HANDLE;
+    for (uint32_t k = 0; k < views.size() && can; ++k) {
+        VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        info.image = t.image();
+        info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        info.format = t.format();
+        info.subresourceRange = level(k);
+        can = vkCreateImageView(vulkan->device(), &info, nullptr, &views[k]) == VK_SUCCESS;
+        if (can) s.views.push_back(views[k]);
+    }
+    if (!can) {
+        if (t.levels() > 1) LOG_ERROR("gfx: a picture's smaller levels cannot be made");
+        render::cmdTransitionImage(s.cmd, t.image(), level(0, t.levels()), kCopied, kRead);
+        return;
+    }
+    render::cmdTransitionImage(s.cmd, t.image(), level(0), kCopied, kRead);
+    vkCmdBindPipeline(s.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
     int w = t.width(), h = t.height();
     for (uint32_t k = 1; k < t.levels(); ++k) {
-        const VkImageSubresourceRange above{VK_IMAGE_ASPECT_COLOR_BIT, k - 1, 1, 0, 1};
-        render::cmdTransitionImage(cmd, t.image(), above, base, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         const int nw = std::max(1, w / 2), nh = std::max(1, h / 2);
-        VkImageBlit blit{};
-        blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, k - 1, 0, 1};
-        blit.srcOffsets[1] = {w, h, 1};
-        blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, k, 0, 1};
-        blit.dstOffsets[1] = {nw, nh, 1};
-        vkCmdBlitImage(cmd, t.image(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t.image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
-                       &blit, VK_FILTER_LINEAR);
-        render::cmdTransitionImage(cmd, t.image(), above, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        render::cmdTransitionImage(s.cmd, t.image(), level(k), VK_IMAGE_LAYOUT_UNDEFINED, kDrawn);
+        const VkDescriptorSet from = images(s, views[k - 1], views[k - 1]);
+        vkCmdBindDescriptorSets(s.cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, 1, &from, 0, nullptr);
+        VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        color.imageView = views[k];
+        color.imageLayout = kDrawn;
+        color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+        rendering.renderArea = {{0, 0}, {uint32_t(nw), uint32_t(nh)}};
+        rendering.layerCount = 1;
+        rendering.colorAttachmentCount = 1;
+        rendering.pColorAttachments = &color;
+        vkCmdBeginRendering(s.cmd, &rendering);
+        const VkViewport viewport{0, 0, float(nw), float(nh), 0, 1};
+        vkCmdSetViewport(s.cmd, 0, 1, &viewport);
+        vkCmdSetScissor(s.cmd, 0, 1, &rendering.renderArea);
+        const float push[4] = {float(nw), float(nh), float(w), float(h)};
+        vkCmdPushConstants(s.cmd, layout, kStages, 0, sizeof push, push);
+        vkCmdDraw(s.cmd, 3, 1, 0, 0);
+        vkCmdEndRendering(s.cmd);
+        render::cmdTransitionImage(s.cmd, t.image(), level(k), kDrawn, kRead);
         w = nw, h = nh;
     }
-    render::cmdTransitionImage(cmd, t.image(), {VK_IMAGE_ASPECT_COLOR_BIT, t.levels() - 1, 1, 0, 1}, base,
-                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
 uint64_t GpuCore::flushUploads() {
@@ -249,7 +280,7 @@ uint64_t GpuCore::flushUploads() {
         copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         copy.imageExtent = {uint32_t(t.width()), uint32_t(t.height()), 1};
         vkCmdCopyBufferToImage(s->cmd, u.from.buffer, t.image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-        smaller(s->cmd, t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        smaller(*s, t);
     }
     vkEndCommandBuffer(s->cmd);
     render::QueueSubmit batch;

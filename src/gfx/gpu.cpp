@@ -9,6 +9,7 @@
 
 #include "draw.bk.src.h"
 #include "filter.bk.src.h"
+#include "smaller.bk.src.h"
 
 #include <cstring>
 
@@ -17,7 +18,6 @@ namespace bro::gfx {
 namespace {
 
 constexpr uint32_t kSetsPerPool = 256;
-constexpr VkShaderStageFlags kStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
 
 VkPipelineColorBlendAttachmentState blendOf(GpuMix mix) {
     VkPipelineColorBlendAttachmentState b{};
@@ -47,13 +47,15 @@ VkPipelineColorBlendAttachmentState blendOf(GpuMix mix) {
 
 bool GpuCore::init() {
     VkDevice device = vulkan->device();
-    const struct { const char* text; const char* file; const char* entry; } sources[4] = {
+    const struct { const char* text; const char* file; const char* entry; } sources[6] = {
         {kBkDrawSrc, "draw.bk", "draw_vert"},
         {kBkDrawSrc, "draw.bk", "draw_frag"},
         {kBkDrawSrc, "draw.bk", "mix_frag"},
         {kBkFilterSrc, "filter.bk", "filter_frag"},
+        {kBkSmallerSrc, "smaller.bk", "smaller_frag"},
+        {kBkSmallerSrc, "smaller.bk", "smaller_vert"},
     };
-    for (int k = 0; k < 4; ++k) {
+    for (int k = 0; k < 6; ++k) {
         std::string err;
         const render::KernelShader shader = render::compileKernelShader(sources[k].text, sources[k].file, sources[k].entry, &err);
         if (!shader) {
@@ -146,6 +148,7 @@ void GpuCore::shutdown() {
         for (const Buffer* b : {&s->data, &s->staging})
             if (b->buffer != VK_NULL_HANDLE) vulkan->destroyBuffer(b->buffer, b->alloc);
         for (VkDescriptorPool p : s->sets) vkDestroyDescriptorPool(device, p, nullptr);
+        for (VkImageView v : s->views) vkDestroyImageView(device, v, nullptr);
         vkDestroyCommandPool(device, s->pool, nullptr);
     }
     slots.clear();
@@ -163,7 +166,7 @@ VkPipeline GpuCore::pipeline(GpuStage stage, GpuMix mix, VkFormat format) {
     VkPipeline& out = pipelines[{stage, mix, format}];
     if (out != VK_NULL_HANDLE) return out;
     VkPipelineShaderStageCreateInfo s[2]{};
-    const int at[2] = {0, 1 + int(stage)};
+    const int at[2] = {stage == GpuStage::Smaller ? 5 : 0, 1 + int(stage)};
     for (int k = 0; k < 2; ++k) {
         s[k].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         s[k].stage = k ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT;
@@ -226,6 +229,8 @@ std::unique_ptr<GpuCore::Slot> GpuCore::slot() {
     if (s) {
         queue.waitSubmitted(s->ticket);
         vkResetCommandPool(device, s->pool, 0);
+        for (VkImageView v : s->views) vkDestroyImageView(device, v, nullptr);
+        s->views.clear();
         for (VkDescriptorPool p : s->sets) vkResetDescriptorPool(device, p, 0);
         s->setPool = 0;
         s->setsLeft = s->sets.empty() ? 0 : kSetsPerPool;
@@ -290,6 +295,23 @@ VkDescriptorSet GpuCore::set(Slot& s, VkDescriptorSetLayout l) {
     return out;
 }
 
+VkDescriptorSet GpuCore::images(Slot& s, VkImageView first, VkImageView second) {
+    const VkDescriptorSet out = set(s, imageLayout);
+    const VkDescriptorImageInfo infos[2] = {{VK_NULL_HANDLE, first, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                                            {VK_NULL_HANDLE, second, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+    VkWriteDescriptorSet w[2]{};
+    for (uint32_t k = 0; k < 2; ++k) {
+        w[k].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w[k].dstSet = out;
+        w[k].dstBinding = k;
+        w[k].descriptorCount = 1;
+        w[k].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        w[k].pImageInfo = &infos[k];
+    }
+    render::updateDescriptorSetsChecked(vulkan->device(), 2, w);
+    return out;
+}
+
 // The records, then the words, where the shaders read them.
 bool GpuCore::fill(Slot& s, const GpuFrame& frame, VkDeviceSize& wordsAt) {
     const VkDeviceSize align = std::max<VkDeviceSize>(vulkan->deviceProperties().limits.minStorageBufferOffsetAlignment, 16);
@@ -346,24 +368,12 @@ void GpuCore::record(Slot& s, const GpuFrame& frame) {
     render::updateDescriptorSetsChecked(device, 2, writes);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &data, 0, nullptr);
 
-    std::map<std::pair<VkImageView, VkImageView>, VkDescriptorSet> images;
+    std::map<std::pair<VkImageView, VkImageView>, VkDescriptorSet> pairs;
     auto imagesOf = [&](const Texture* a, const Texture* b) {
         const VkImageView views[2] = {a && a->view() ? a->view() : none->view(), b && b->view() ? b->view() : none->view()};
-        VkDescriptorSet& out = images[{views[0], views[1]}];
+        VkDescriptorSet& out = pairs[{views[0], views[1]}];
         if (out != VK_NULL_HANDLE) return out;
-        out = set(s, imageLayout);
-        VkDescriptorImageInfo infos[2];
-        VkWriteDescriptorSet w[2]{};
-        for (uint32_t k = 0; k < 2; ++k) {
-            infos[k] = {VK_NULL_HANDLE, views[k], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-            w[k].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            w[k].dstSet = out;
-            w[k].dstBinding = k;
-            w[k].descriptorCount = 1;
-            w[k].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-            w[k].pImageInfo = &infos[k];
-        }
-        render::updateDescriptorSetsChecked(device, 2, w);
+        out = images(s, views[0], views[1]);
         return out;
     };
     constexpr VkImageLayout kRead = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;

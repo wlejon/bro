@@ -19,9 +19,9 @@ struct GpuQuad {
 };
 static_assert(sizeof(GpuQuad) == 48);
 
-enum class GpuStage : uint8_t { Draw, Mix, Filter };
+enum class GpuStage : uint8_t { Draw, Mix, Filter, Smaller };
 /// How the blend unit mixes what a stage puts out. Replace is the only one the
-/// Mix and Filter stages use.
+/// Mix, Filter and Smaller stages use.
 enum class GpuMix : uint8_t { Over, Under, Out, Atop, Xor, Plus, Screen, Replace, Keep, Count };
 
 struct GpuDraw {

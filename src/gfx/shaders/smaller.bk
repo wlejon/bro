@@ -1,0 +1,38 @@
+// A picture's level from the one above it (GpuCore::smaller): each texel the
+// mean of what it covers, which is not a whole number of texels where the size
+// above was odd. shade.cpp's chainOf makes the CPU's the same.
+
+struct Push {
+    size: vec2<f32>,    // of the level made
+    above: vec2<f32>,   // of the one above
+}
+
+@binding(1, 0) var above: texture2d<vec4<f32>>;
+
+@vertex fn smaller_vert(push: Push) {
+    let k = vertex_index();   // one triangle over all of it
+    set_vertex_position(vec4<f32>(select(k == 1, 3.0, -1.0), select(k == 2, 3.0, -1.0), 0.0, 1.0));
+}
+
+@fragment fn smaller_frag(push: Push) {
+    let step = push.above / push.size;   // from 1 to 3
+    let at = floor(frag_coord().xy);
+    let lo = at * step;
+    let hi = min(lo + step, push.above);
+    let first = floor(lo);
+    var sum = vec4<f32>(0.0);
+    var all: f32 = 0.0;
+    for (var y: i32 = 0; y < 4; y += 1) {
+        let v = first.y + y as f32;
+        let wy = min(hi.y, v + 1.0) - max(lo.y, v);
+        if (wy <= 0.0) { continue; }
+        for (var x: i32 = 0; x < 4; x += 1) {
+            let u = first.x + x as f32;
+            let w = wy * (min(hi.x, u + 1.0) - max(lo.x, u));
+            if (w <= 0.0) { continue; }
+            sum += above.fetch(vec2<i32>(u as i32, v as i32), 0) * w;
+            all += w;
+        }
+    }
+    set_frag_output(0, sum / all);
+}
