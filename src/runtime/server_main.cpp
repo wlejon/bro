@@ -12,6 +12,7 @@
 #include "bronze_host/host_runtime_bridge.h"
 #include "bronze_host/host_script_log.h"
 #include "util/exe_dir.h"
+#include "util/crash_handler.h"
 #include "util/interrupt.h"
 #include "util/log.h"
 
@@ -25,6 +26,8 @@
 #include <vector>
 
 int bro::runtime::runServerMain(int argc, char* argv[]) {
+    // Says why it crashed, and writes each line of the log as it is said.
+    bro::util::installCrashHandler("bro-server");
     bro::util::installSignalHandler();
     bro::bronze_host::registerHostRuntimeBridge();
 
