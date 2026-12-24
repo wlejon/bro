@@ -25,6 +25,13 @@ void ThinSolve::rows() {
             const Thin::Edge& e = k->edges[static_cast<std::size_t>(at / 4)];
             l.tie.push_back({o + (at % 4 ? e.a : e.b), tieOf(*k, o, e)});
         }
+        const auto& corners = k->desc.triangles;
+        l.faceAt.assign(k->count() + 1, 0);
+        for (std::int32_t p : corners) l.faceAt[static_cast<std::size_t>(p) + 1]++;
+        for (std::size_t i = 1; i < l.faceAt.size(); i++) l.faceAt[i] += l.faceAt[i - 1];
+        l.face.resize(corners.size());
+        std::vector<std::int32_t> next(l.faceAt.begin(), l.faceAt.end() - 1);
+        for (std::size_t i = 0; i < corners.size(); i++) l.face[static_cast<std::size_t>(next[static_cast<std::size_t>(corners[i])]++)] = static_cast<std::int32_t>(i);
         std::vector<double> by(k->count(), 0.0);
         std::vector<std::int32_t> to;
         l.pullAt.push_back(0);
@@ -65,6 +72,7 @@ void ThinSolve::colours() {
         g.points.clear();
         g.at.assign(1, 0);
         g.alone.clear();
+        g.hung.clear();
         g.meets.clear();
         if (!k || !k->sheet() || lists[q].led) continue;
         const std::size_t parts = std::clamp<std::size_t>(k->count() / kPart, 1, kParts);
@@ -77,7 +85,10 @@ void ThinSolve::colours() {
         for (std::int32_t i = 0; i < n; i++) {
             const auto at = static_cast<std::size_t>(o + i);
             // (What is held on a body moves it, and so all that touches it.)
-            if (pt[at].held) { g.alone.push_back(i); continue; }
+            if (pt[at].held) {
+                if (pt[at].body >= 0 && bodies[static_cast<std::size_t>(pt[at].body)].mass > 0) g.hung.push_back(i);
+                continue;
+            }
             std::uint64_t taken = 0;   // by those before it; colour 0 is none yet
             const std::size_t part = partOf(i);
             const auto see = [&](std::int32_t p) {
@@ -98,6 +109,7 @@ void ThinSolve::colours() {
             if (many.size() <= in) many.resize((static_cast<std::size_t>(c) + 1) * parts, 0);
             many[in]++;
         }
+        std::stable_sort(g.hung.begin(), g.hung.end(), [&](std::int32_t a, std::int32_t b) { return pt[static_cast<std::size_t>(o + a)].body < pt[static_cast<std::size_t>(o + b)].body; });
         for (std::int32_t m : many) g.at.push_back(g.at.back() + m);
         g.points.resize(static_cast<std::size_t>(g.at.back()));
         std::vector<std::int32_t> to(g.at.begin(), g.at.end() - 1);

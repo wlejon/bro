@@ -22,7 +22,6 @@ using namespace thin_detail;
 namespace {
 
 constexpr double kBackOut = 0.05;     // of what they are apart: how far out something is let in a substep that began inside
-constexpr std::size_t kLot = 200;     // edges or contacts to a thread at a time
 constexpr std::size_t kFew = 256;     // points fewer than which are one thread's
 constexpr int kThreads = 8;           // at most: a sheet has no more to share out
 constexpr double kShare = 0.06;        // of what a substep's first pass moves a sheet: less than that is settled
@@ -36,76 +35,6 @@ constexpr double kTaut = 1;           // of the pull times an edge's length over
 constexpr double kHard = 1e4;         // times what the heaviest on a cord resists: how it resists being longer
 
 }  // namespace
-
-// What a body's joints add to how it resists turning: about what they do not let it turn about, the other body
-// turns with it. (A thin bar on a hinge, taken as free, would spin about its own length at every pull on it.)
-static S3 heldBy(const std::vector<world_detail::JointRec>& joints, const world_detail::BodyRec& r) {
-    S3 all;
-    for (std::uint32_t at : r.joints) {
-        const world_detail::JointRec& j = joints[at];
-        if (!j.alive || !b3Joint_IsValid(j.id)) continue;
-        const bool about = j.kind == JointKind::Hinge || j.kind == JointKind::Wheel;
-        if (!about && j.kind != JointKind::Weld && j.kind != JointKind::Slider) continue;
-        const b3BodyId a = b3Joint_GetBodyA(j.id), b = b3Joint_GetBodyB(j.id), other = B3_ID_EQUALS(a, r.id) ? b : a;
-        S3 its{1e9, 0, 0, 1e9, 0, 1e9};
-        if (b3Body_GetType(other) == b3_dynamicBody) {
-            const b3Matrix3 i = b3Body_GetWorldInverseRotationalInertia(other);
-            const S3 whole = S3{i.cx.x, i.cy.x, i.cz.x, i.cy.y, i.cz.y, i.cz.z}.inverse();
-            if (std::isfinite(whole.xx) && std::isfinite(whole.yy) && std::isfinite(whole.zz)) its = whole;
-        }
-        if (about) {
-            const D3 n = of(b3RotateVector(b3MulQuat(b3Body_GetRotation(b), b3Joint_GetLocalFrameB(j.id).q), b3Vec3{0, 0, 1}));
-            const auto across = [&](D3 v) { return v - n * dot(n, v); };
-            const D3 x = across(its * across({1, 0, 0})), y = across(its * across({0, 1, 0})), z = across(its * across({0, 0, 1}));
-            its = {x.x, y.x, z.x, y.y, z.y, z.z};
-        }
-        all += its;
-    }
-    return all;
-}
-
-std::int32_t ThinSolve::bodyOf(std::uint32_t slot) {
-    if (slot >= w.bodies.size()) return kNone;
-    if (bodyAt.size() < w.bodies.size()) bodyAt.resize(w.bodies.size(), kNone);
-    std::int32_t& at = bodyAt[slot];
-    if (at != kNone) return at;
-    at = static_cast<std::int32_t>(bodies.size());
-    Body b;
-    b.slot = slot;
-    const BodyRec& r = w.bodies[slot];
-    if (r.alive && b3Body_IsValid(r.id)) {
-        b.id = r.id;
-        b.end = b3Body_GetTransform(r.id);
-        const b3AABB box = b3Body_ComputeAABB(r.id);
-        for (int e = 0; e < 8; e++) {
-            const D3 c{e & 1 ? box.upperBound.x : box.lowerBound.x, e & 2 ? box.upperBound.y : box.lowerBound.y, e & 4 ? box.upperBound.z : box.lowerBound.z};
-            b.size = std::max(b.size, length(c - b.center));
-        }
-        const b3Pos c = b3Body_GetWorldCenter(r.id);
-        b.center = {c.x, c.y, c.z};
-        if (b3Body_GetType(r.id) != b3_staticBody) {
-            b.vel = of(b3Body_GetLinearVelocity(r.id));
-            b.spin = of(b3Body_GetAngularVelocity(r.id));
-        }
-        b.moves = b3Body_GetType(r.id) == b3_dynamicBody || dot(b.vel, b.vel) + dot(b.spin, b.spin) > 0;
-        const float m = b3Body_GetMass(r.id);
-        if (b3Body_GetType(r.id) == b3_dynamicBody && m > 0) {
-            b.mass = static_cast<double>(m);
-            const b3Matrix3 i = b3Body_GetWorldInverseRotationalInertia(r.id);
-            b.invInertia = {i.cx.x, i.cy.x, i.cz.x, i.cy.y, i.cz.y, i.cz.z};
-            b.inertia = b.invInertia.inverse();
-            if (!std::isfinite(b.inertia.xx) || !std::isfinite(b.inertia.yy) || !std::isfinite(b.inertia.zz)) {
-                b.invInertia = {};  // (one that does not turn)
-                b.inertia = {1e12, 0, 0, 1e12, 0, 1e12};
-            } else if (!r.joints.empty()) {
-                b.inertia += heldBy(w.joints, r);
-                b.invInertia = b.inertia.inverse();
-            }
-        }
-    }
-    bodies.push_back(b);
-    return at;
-}
 
 void ThinSolve::gather() {
     for (const auto& k : t.things) {
@@ -188,32 +117,6 @@ void ThinSolve::gather() {
         b.off = b.gain * (T / 2);
         b.turn = b.whirl * (T / 2);
     }
-}
-
-S3 ThinSolve::massOf(const Point& p) const {
-    const double hh = 1 / (h * h);
-    if (!p.held) return S3::about({1, 0, 0}, p.m * hh, p.m * hh);
-    const Body& b = bodies[static_cast<std::size_t>(p.body)];
-    const auto goes = [&](D3 e) { return e * (1 / b.mass) + cross(b.invInertia * cross(p.arm, e), p.arm); };
-    const D3 x = goes({1, 0, 0}), y = goes({0, 1, 0}), z = goes({0, 0, 1});
-    return S3{x.x, y.x, z.x, y.y, z.y, z.z}.inverse() * hh;
-}
-
-// A held point to where its body has it.
-void ThinSolve::carry(Point& p) {
-    const Body& b = bodies[static_cast<std::size_t>(p.body)];
-    p.arm = p.r + turnedBy(turnOf(b), p.r);
-    p.x = placeOf(b) + p.arm;
-}
-
-void ThinSolve::pushBody(Body& b, D3 r, D3 force) {
-    const D3 by = force * h, lin = by * (1 / b.mass), ang = b.invInertia * cross(r, by);
-    b.dvel += lin;
-    b.dspin += ang;
-    b.off += lin * h;
-    b.turn += ang * h;
-    b.push += by;
-    b.twist += cross(r, by);
 }
 
 // How each contact lies as the substep begins, and how stiffly it is worked out.
@@ -504,17 +407,6 @@ void ThinSolve::stir(std::size_t thing, std::int32_t i) {
     }
 }
 
-void ThinSolve::stirBy(Body& b, const std::vector<std::int32_t>& by) {
-    const double gone = length(b.off - b.told) + length(b.turn - b.toldTurn) * b.size;
-    bool all = true;
-    for (std::int32_t q : by) {
-        const Contact& c = contacts[static_cast<std::size_t>(q)];
-        if (gone < kStill * pt[static_cast<std::size_t>(c.p[0])].radius) { all = false; continue; }
-        for (int e = 0; e < c.points; e++) awake[static_cast<std::size_t>(c.p[e])] = 1;
-    }
-    if (all) b.told = b.off, b.toldTurn = b.turn;
-}
-
 // How much longer an edge gets a newton.
 double ThinSolve::givesOf(const Thin& k, const Thin::Edge& e) const {
     return static_cast<double>(k.desc.stretch) * e.rest / (k.sheet() ? e.wide : 1.0);
@@ -526,27 +418,17 @@ ThinSolve::Tie ThinSolve::tieOf(const Thin& k, std::int32_t o, const Thin::Edge&
     return {e.rest, kFirm / (h * h) * std::max(pt[static_cast<std::size_t>(o + e.a)].m, pt[static_cast<std::size_t>(o + e.b)].m), gives > 0 ? 1 / gives : 1e300};
 }
 
-// One of a sheet's points, unless nothing about it has moved since its last turn.
-bool ThinSolve::sheetPoint(Thin& k, std::size_t thing, std::size_t i) {
+// The forces on one of a sheet's points from the rest of it and what it touches, and how they stiffen as it moves.
+void ThinSolve::pulls(const Thin& k, std::size_t thing, std::size_t i, D3& f, S3& s) const {
     const std::int32_t o = base[thing];
     const Lists& l = lists[thing];
-    const double hh = 1 / (h * h);
-    Point& p = pt[static_cast<std::size_t>(o) + i];
-    std::atomic_ref<std::uint8_t> woken(awake[static_cast<std::size_t>(o) + i]);
-    if (!woken.load(std::memory_order_relaxed)) return false;
-    woken.store(0, std::memory_order_relaxed);
-    if (p.held && (p.body < 0 || !(bodies[static_cast<std::size_t>(p.body)].mass > 0))) return false;
-    D3 f = p.held ? p.given * -1.0 : (p.to - p.x) * (p.m * hh);
-    const S3 m = massOf(p);
-    S3 s = m;
-    if (p.dragged > 0 && !p.held) {
-        f += p.n * (dot(p.flown - p.x, p.n) * p.dragged * hh);
-        s += S3::about(p.n, p.dragged * hh, 0);
-    }
+    const Point& p = pt[static_cast<std::size_t>(o) + i];
     around(o + static_cast<std::int32_t>(i), false, k, o, thing, f, s);
     for (std::int32_t q = l.edgeAt[i]; q < l.edgeAt[i + 1]; q++) {
         const Lists::To& e = l.tie[static_cast<std::size_t>(q)];
-        const D3 d = pt[static_cast<std::size_t>(e.to)].x - p.x;
+        const Point& to = pt[static_cast<std::size_t>(e.to)];
+        if (p.held && to.held && to.body == p.body) continue;   // (they go together)
+        const D3 d = to.x - p.x;
         const double lg = std::max(1e-12, length(d));
         double slope;
         const double pull = e.tie.pull(lg, slope);
@@ -558,10 +440,15 @@ bool ThinSolve::sheetPoint(Thin& k, std::size_t thing, std::size_t i) {
         f += (pt[static_cast<std::size_t>(b.to)].x - p.x) * b.by;
     }
     s += S3{l.stiff[i], 0, 0, l.stiff[i], 0, l.stiff[i]};
-    D3 by = F3(s).solve(f);
+}
+
+// How much of `by` it may go at a time.
+double ThinSolve::shareOf(std::size_t thing, std::size_t i, D3 by) const {
     // (Where an edge goes taut it is worked out how it pulls there only once it is there: no further past
     // that at a time than it can come back from.)
     double share = 1;
+    const Lists& l = lists[thing];
+    const Point& p = pt[static_cast<std::size_t>(base[thing]) + i];
     const double far2 = dot(by, by);
     for (std::int32_t q = l.edgeAt[i]; q < l.edgeAt[i + 1]; q++) {
         const Lists::To& e = l.tie[static_cast<std::size_t>(q)];
@@ -571,24 +458,34 @@ bool ThinSolve::sheetPoint(Thin& k, std::size_t thing, std::size_t i) {
         const double is = length(d), then = length(d - by), top = std::max(is, e.tie.rest) + may;
         if (then > top) share = std::min(share, (top - is) / (then - is));
     }
-    by = by * share;
-    if (p.held) {
-        const D3 g = m * by;
-        Body& b = bodies[static_cast<std::size_t>(p.body)];
-        p.given += g;
-        pushBody(b, p.arm, g);
-        carry(p);
-    } else {
-        p.x += by;
-        const double far = length(by);
-        if (l.settled <= 0) shifts[static_cast<std::size_t>(o) + i] = far;
-        if (far < std::max(kStill * p.radius, l.settled)) return false;
-        stir(thing, o + static_cast<std::int32_t>(i));
-        return true;
-    }
-    return false;
+    return share;
 }
 
+// One of a sheet's points, unless nothing about it has moved since its last turn.
+bool ThinSolve::sheetPoint(Thin& k, std::size_t thing, std::size_t i) {
+    const std::int32_t o = base[thing];
+    const Lists& l = lists[thing];
+    Point& p = pt[static_cast<std::size_t>(o) + i];
+    std::atomic_ref<std::uint8_t> woken(awake[static_cast<std::size_t>(o) + i]);
+    if (!woken.load(std::memory_order_relaxed)) return false;
+    woken.store(0, std::memory_order_relaxed);
+    const double hh = 1 / (h * h);
+    D3 f = (p.to - p.x) * (p.m * hh);
+    S3 s{p.m * hh, 0, 0, p.m * hh, 0, p.m * hh};
+    if (p.dragged > 0) {
+        f += p.n * (dot(p.flown - p.x, p.n) * p.dragged * hh);
+        s += S3::about(p.n, p.dragged * hh, 0);
+    }
+    pulls(k, thing, i, f, s);
+    D3 by = F3(s).solve(f);
+    by = by * shareOf(thing, i, by);
+    p.x += by;
+    const double far = length(by);
+    if (l.settled <= 0) shifts[static_cast<std::size_t>(o) + i] = far;
+    if (far < std::max(kStill * p.radius, l.settled)) return false;
+    stir(thing, o + static_cast<std::int32_t>(i));
+    return true;
+}
 // A sheet's points, group after group (thin_colour.cpp).
 void ThinSolve::sheet(Thin& k, std::size_t thing, bool forward) {
     const Groups& g = groups[thing];
@@ -602,67 +499,7 @@ void ThinSolve::sheet(Thin& k, std::size_t thing, bool forward) {
     });
     restless = restless || moved.load(std::memory_order_relaxed);
     for (const std::int32_t i : g.alone) restless = sheetPoint(k, thing, static_cast<std::size_t>(i)) || restless;
-}
-
-// A body to where what touches it leaves it.
-void ThinSolve::press(std::int32_t body, const std::vector<std::int32_t>& by) {
-    Body& b = bodies[static_cast<std::size_t>(body)];
-    if (!(b.mass > 0) || by.empty()) return;
-    const double hh = 1 / (h * h);
-    double a[6][7] = {};
-    const auto rows = [&](const S3& s, int row, int col) {
-        const double v[3][3] = {{s.xx, s.xy, s.xz}, {s.xy, s.yy, s.yz}, {s.xz, s.yz, s.zz}};
-        for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) a[row + i][col + j] += v[i][j];
-    };
-    rows(S3{b.mass, 0, 0, b.mass, 0, b.mass} * hh, 0, 0);
-    rows(b.inertia * hh, 3, 3);
-    D3 f = b.pressed * -1.0, m = b.wrung * -1.0;
-    for (std::int32_t q : by) {
-        const Contact& c = contacts[static_cast<std::size_t>(q)];
-        double across;
-        const D3 g = forceOf(c, across) * -1.0;
-        if (across == 0 && dot(g, g) == 0) continue;
-        const D3 r = c.arm;
-        f += g;
-        m += cross(r, g);
-        // With J = [1, -[r]x]: its own part, what it does to the turning, and that turning's.
-        const S3 s = S3::about(c.n, c.stiff, across);
-        rows(s, 0, 0);
-        const D3 e[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-        for (int j = 0; j < 3; j++) {
-            const D3 turn = s * cross(e[j], r), back = cross(r, turn);
-            const double t3[3] = {turn.x, turn.y, turn.z}, b3[3] = {back.x, back.y, back.z};
-            for (int i = 0; i < 3; i++) {
-                a[i][3 + j] += t3[i];
-                a[3 + j][i] += t3[i];
-                a[3 + i][3 + j] += b3[i];
-            }
-        }
-    }
-    const double v[6] = {f.x, f.y, f.z, m.x, m.y, m.z};
-    for (int i = 0; i < 6; i++) a[i][6] = v[i];
-    for (int i = 0; i < 6; i++) {
-        for (int j = i + 1; j < 6; j++) {
-            const double u = a[j][i] / a[i][i];
-            for (int c = i; c < 7; c++) a[j][c] -= u * a[i][c];
-        }
-    }
-    double x[6];
-    for (int i = 5; i >= 0; i--) {
-        x[i] = a[i][6];
-        for (int j = i + 1; j < 6; j++) x[i] -= a[i][j] * x[j];
-        x[i] /= a[i][i];
-    }
-    const D3 go{x[0], x[1], x[2]}, turn{x[3], x[4], x[5]};
-    const D3 df = go * (b.mass * hh), dm = b.inertia * turn * hh;
-    b.pressed += df;
-    b.wrung += dm;
-    b.off += go;
-    b.turn += turn;
-    b.dvel += go * (1 / h);
-    b.dspin += turn * (1 / h);
-    b.push += df * h;
-    b.twist += dm * h;
+    hang(k, thing);
 }
 
 void ThinSolve::speeds() {
@@ -727,10 +564,11 @@ void ThinSolve::solve() {
     }
     sinks(g);
     std::vector<std::vector<std::int32_t>> onBody;
+    std::vector<std::size_t> bound;   // what is held on a body
+    for (std::size_t i = 0; i < pt.size(); i++) if (pt[i].body >= 0) bound.push_back(i);
     const auto carried = [&] {
-        for (std::size_t i = 0; i < pt.size(); i++) {
+        for (const std::size_t i : bound) {
             Point& p = pt[i];
-            if (p.body < 0) continue;
             const D3 was = p.x;
             carry(p);
             if (!(length(p.x - was) < kStill * p.radius)) stir(thingOf(static_cast<std::int32_t>(i)), static_cast<std::int32_t>(i));
@@ -757,7 +595,7 @@ void ThinSolve::solve() {
             b.turn += b.dspin * h;
         }
         const double share = (s + 1.0) / n;
-        for (std::size_t i = 0; i < pt.size(); i++) {
+        each(pt.size(), [&](std::size_t i) {
             Point& p = pt[i];
             p.p = p.x;
             p.given = {};
@@ -769,7 +607,7 @@ void ThinSolve::solve() {
                 p.x += (p.v + g[i] * (gg > 0 ? h * std::clamp(dot(p.gain, g[i]) / gg, 0.0, 1.0) : 0.0)) * h;
             }
             else if (p.body < 0) p.x = p.from + (p.at - p.from) * share;
-        }
+        });
         carried();
         touch();
         awake.assign(pt.size(), 1);
@@ -810,9 +648,6 @@ void ThinSolve::solve() {
             carried();
         }
         // (Only now that all lie where these forces leave them: taken from what has not settled, they grow.)
-        const auto each = [&](std::size_t many, const auto& job) {
-            team.run((many + kLot - 1) / kLot, [&](std::size_t lot) { for (std::size_t i = lot * kLot; i < std::min(many, (lot + 1) * kLot); i++) job(i); });
-        };
         each(contacts.size(), [&](std::size_t i) {
             double across;
             contacts[i].force = forceOf(contacts[i], across);

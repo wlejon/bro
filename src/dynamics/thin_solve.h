@@ -174,6 +174,7 @@ struct ThinSolve {
         double settled = 0;   // m: what goes less than this in a pass has settled
         bool led = false;     // all of it is held in the world: it is where it is led, whatever it meets
         std::vector<std::int32_t> edge, edgeAt, bend, bendAt, tied, tiedAt;
+        std::vector<std::int32_t> face, faceAt;   // the faces a point is a corner of: which of all their corners it is
         // What of them stays as it is through a step, by point (rows()): its edges, and what its bends come to
         // together: each other point's pull on it is `by` times how far off it is.
         struct To { std::int32_t to; Tie tie; };
@@ -223,10 +224,17 @@ struct ThinSolve {
     }
     std::tuple<std::vector<std::vector<Contact>>, std::vector<std::vector<thin_detail::Couple>>> lotsOf;
     Team team;
+    // job(i) for each i in [0, many), at once, in lots.
+    template <class Job>
+    void each(std::size_t many, const Job& job) {
+        constexpr std::size_t lot = 200;
+        team.run((many + lot - 1) / lot, [&](std::size_t q) { for (std::size_t i = q * lot; i < std::min(many, (q + 1) * lot); i++) job(i); });
+    }
     void colours();
     void rows();
     struct Groups {                   // of a sheet, cut into parts: group g's points in part p from at[g * parts + p] on; those worked out one by one
         std::vector<std::int32_t> points, at, alone;
+        std::vector<std::int32_t> hung;     // those held to bodies that move, by body
         std::vector<std::uint64_t> meets;   // by part: the others that have a point one of its own feels
     };
     std::vector<Groups> groups;       // by thing
@@ -237,11 +245,17 @@ struct ThinSolve {
     void strained();
     std::vector<Contact> heldIn;      // what held points met as the step began
     bool sheetPoint(Thin& k, std::size_t thing, std::size_t i);  // whether it moved
+    void pulls(const Thin& k, std::size_t thing, std::size_t i, D3& f, S3& s) const;
+    double shareOf(std::size_t thing, std::size_t i, D3 by) const;
+    void hang(const Thin& k, std::size_t thing);
+    void moved(Body& b, D3 go, D3 turn);
+    std::vector<std::pair<D3, S3>> pulled;  // hang()'s: each held point's force and how it stiffens
     void parts();
     void nearSelf();
 
     // thin_pairs.cpp
     void findPairs();
+    std::vector<std::uint8_t> lone;   // by thing: no thin thing can touch it, nor it itself
     void pairs();
     bool pairsOf();
     bool astray(std::size_t i) const;
@@ -270,7 +284,11 @@ struct ThinSolve {
     // thin_solver.cpp
     void gather();
     void air();                       // thin_air.cpp
-    void carriedAir(const Thin& k, std::size_t o);
+    void sheetAir(const Thin& k, std::size_t thing, std::size_t o);
+    struct About { D3 n, gives; double area = 0, w = 0, runs = 0, evened = 0, bent = 0; };       // a sheet's point
+    struct Flow { D3 twice, n, v; double area2 = 0, across = 0, along = 0, dw = 0, dl = 0, share[3] = {}; };  // and its faces
+    std::vector<About> about;
+    std::vector<Flow> flows;
     void sinks(std::vector<D3>& g);         // what of their weight water does not bear
     double wet(const Point& p) const;       // how much of it is under water
     struct Round { D3 v; double density; }; // what is round a point

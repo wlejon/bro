@@ -65,8 +65,11 @@ bool Thin::tear() {
     // What is torn goes on tearing more easily than it began: the points along a torn edge hold less.
     std::vector<bool> ragged(n, false);
     if (n > static_cast<std::size_t>(*std::max_element(source.begin(), source.end())) + 1) {
+        std::vector<std::uint8_t> copies(n, 0);   // by point as made: 2, more than one is of it
+        for (const std::int32_t p : source) if (auto& its = copies[static_cast<std::size_t>(p)]; its < 2) its++;
         std::map<std::pair<std::int32_t, std::int32_t>, const Edge*> one;   // by the points they were made between
         for (const Edge& e : edges) {
+            if (copies[static_cast<std::size_t>(source[static_cast<std::size_t>(e.a)])] < 2 && copies[static_cast<std::size_t>(source[static_cast<std::size_t>(e.b)])] < 2) continue;
             const auto [it, first] = one.emplace(std::minmax(source[static_cast<std::size_t>(e.a)], source[static_cast<std::size_t>(e.b)]), &e);
             if (!first) for (const std::int32_t p : {e.a, e.b, it->second->a, it->second->b}) ragged[static_cast<std::size_t>(p)] = true;
         }

@@ -52,7 +52,7 @@ void ThinSolve::parts() {
             if (those) led[kind] = elements.size();
             for (std::size_t q = 0; q < t.things.size(); q++) {
                 const Thin* k = t.things[q].get();
-                if (!k || lists[q].led != those) continue;
+                if (!k || lone[q] || lists[q].led != those) continue;
                 id = from[q];
                 each(q, *k);
             }
@@ -82,6 +82,7 @@ void ThinSolve::parts() {
 void ThinSolve::expect(std::size_t i) {
     going[i] = pt[i].v;
     listed[i] = pt[i].x - pt[i].v * (since * h);
+    if (lone[thingOf(static_cast<std::int32_t>(i))]) { roam[i] = 1e30; return; }   // (wherever it goes, it meets nothing)
     roam[i] = 0.5 * static_cast<double>(pt[i].radius) + std::min(kRoam, kAstray * length(pt[i].v - goes) * until * h);
 }
 
@@ -250,6 +251,7 @@ void ThinSolve::among(const Tree& one, const Tree& other, const Of& which) {
 }
 
 void ThinSolve::findPairs() {
+    if (elements.empty() && roam.size() == pt.size()) return;   // (nothing here can touch anything thin)
     if (roam.size() != pt.size() || since >= until) return pairs();
     strays.clear();
     for (std::size_t i = 0; i < pt.size(); i++) if (astray(i)) strays.push_back(static_cast<std::int32_t>(i));
@@ -298,6 +300,13 @@ bool ThinSolve::pairsOf() {
 
 // What of the thin things may come to touch before long.
 void ThinSolve::pairs() {
+    if (lone.empty()) {
+        const auto& all = t.things;
+        lone.assign(all.size(), 1);
+        for (std::size_t a = 0; a < all.size(); a++)
+            for (std::size_t b = 0; b < all.size() && all[a]; b++)
+                if (all[b] && (a == b ? all[a]->desc.touchSelf : (all[a]->desc.layers & all[b]->desc.mask) && (all[b]->desc.layers & all[a]->desc.mask))) lone[a] = 0;
+    }
     // (What all of them do together brings none of them nearer.)
     goes = {};
     for (const Point& p : pt) goes += p.v;
