@@ -43,7 +43,9 @@ function same(what) {
 play(() => match.stats().frame > 300, 'a while alone');
 worker.postMessage({ join: PORT });
 const joined = same('after joining');
-assert(joined.events.join() === 'restored', `joined with the state, once: ${joined.events}`);
+// (It may have caught up on the inputs alone by then, with the state still on its way.)
+play(() => ask(0).events.length, 'the state comes');
+assert(answer.events.join() === 'restored', `joined with the state, once: ${answer.events}`);
 const real = match.inputsAt(joined.at);
 assert(real[1] === pressed(1, joined.at) || real[1] === pressed(1, joined.at - joined.stats.delay), `the other's input counts: ${real}`);
 
