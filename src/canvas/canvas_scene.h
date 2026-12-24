@@ -228,6 +228,15 @@ public:
     void setDirection(int dir);
     int direction() const { return state_.directionVal; }
 
+    // Canvas2D `letterSpacing` and `wordSpacing`: a CSS length, read back as
+    // written; anything else is ignored. `fontKerning`: auto, normal or none.
+    void setLetterSpacing(const std::string& length) { setSpacing(state_.letterSpacingStr, length); }
+    void setWordSpacing(const std::string& length) { setSpacing(state_.wordSpacingStr, length); }
+    const std::string& letterSpacing() const { return state_.letterSpacingStr; }
+    const std::string& wordSpacing() const { return state_.wordSpacingStr; }
+    void setFontKerning(const std::string& v) { if (v == "auto" || v == "normal" || v == "none") state_.fontKerning = v; }
+    const std::string& fontKerning() const { return state_.fontKerning; }
+
     // Shadows. Negative or non-finite blur and non-finite offsets are
     // ignored, as the spec says for these attributes. A shadow is drawn only
     // while the colour is not fully transparent and the blur or an offset is
@@ -609,6 +618,7 @@ private:
         int textAlignVal = 0;
         int textBaselineVal = 0;
         int directionVal = 0;
+        std::string letterSpacingStr = "0px", wordSpacingStr = "0px", fontKerning = "auto";
         float shadowBlurVal = 0;
         uint8_t shadowR = 0, shadowG = 0, shadowB = 0, shadowA = 0;
         float shadowOX = 0, shadowOY = 0;
@@ -663,6 +673,8 @@ private:
     // null when there is nothing to draw. The pointer belongs to shaper_ and
     // dies at the next shape() that misses — use it and drop it.
     const render::ShapedRun* shapeCurrent(std::string_view text);
+    void setSpacing(std::string& to, const std::string& length);
+    render::Spacing spacing() const;
     render::TextDirection baseDirection() const;
     // Normalized OS/2 typographic ascent/descent — the em box. Returns false
     // when it had to fall back to the hhea ratio.

@@ -236,9 +236,39 @@ render::TextDirection CanvasScene::baseDirection() const {
     return state_.directionVal == 1 ? render::TextDirection::RTL : render::TextDirection::LTR;
 }
 
+// A CSS length in px; em and ch are of the font.
+static bool spacingPx(const std::string& length, float fontSize, float& px) {
+    char* end = nullptr;
+    const float v = std::strtof(length.c_str(), &end);
+    if (end == length.c_str() || !std::isfinite(v)) return false;
+    static constexpr struct { std::string_view name; float px; bool ofFont; } kUnits[] = {
+        {"px", 1, false}, {"em", 1, true}, {"rem", 16, false}, {"pt", 96 / 72.0f, false}, {"pc", 16, false},
+        {"in", 96, false}, {"cm", 96 / 2.54f, false}, {"mm", 96 / 25.4f, false}, {"ex", 0.5f, true}, {"ch", 0.5f, true}};
+    for (const auto& unit : kUnits) {
+        if (unit.name != end) continue;
+        px = v * unit.px * (unit.ofFont ? fontSize : 1.0f);
+        return true;
+    }
+    return false;
+}
+
 const render::ShapedRun* CanvasScene::shapeCurrent(std::string_view text) {
     if (text.empty()) return nullptr;
-    return shaper_.shape(text, font_, fontFamily_, fontStyle_, fallbackCache_, baseDirection());
+    return shaper_.shape(text, font_, fontFamily_, fontStyle_, fallbackCache_, baseDirection(),
+                         render::TextShapingEngine::ligaturesFor(spacing().letter != 0, true),
+                         state_.fontKerning == "none" ? "kern=0" : "");
+}
+
+void CanvasScene::setSpacing(std::string& to, const std::string& length) {
+    float px;
+    if (spacingPx(length, font_.size, px)) to = length;
+}
+
+render::Spacing CanvasScene::spacing() const {
+    render::Spacing s;
+    spacingPx(state_.letterSpacingStr, font_.size, s.letter);
+    spacingPx(state_.wordSpacingStr, font_.size, s.word);
+    return s;
 }
 
 // ---------------------------------------------------------------------------
@@ -450,8 +480,8 @@ void CanvasScene::recordText(bool stroke, const std::string& text, float x, floa
 
     const render::ShapedRun* run = shapeCurrent(t);
     if (!run) return;
-    const float tw = run->width();
-    cmd.blob = run->makeBlob();
+    const float tw = run->width(spacing());
+    cmd.blob = run->makeBlob(spacing());
     if (!cmd.blob) return;
 
     if (maxWidth > 0.0f && tw > maxWidth) {
@@ -485,8 +515,9 @@ CanvasTextMetrics CanvasScene::measureText(const std::string& text) {
     CanvasTextMetrics m;
     gfx::Rect ink;
     if (const render::ShapedRun* run = shapeCurrent(t)) {
-        m.width = run->width();
+        m.width = run->width(spacing());
         ink = run->bounds();
+        if (!ink.empty()) ink.right += m.width - run->width();
     }
 
     // Everything below is relative to the alignment point. `anchorX` is where

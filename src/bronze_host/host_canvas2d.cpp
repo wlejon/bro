@@ -208,6 +208,25 @@ double HostCanvas2DCell::canvasHeightGet() const noexcept {
     return 0.0;
 }
 
+// A property the scene keeps as the text it was given.
+template <auto Get, auto Set>
+static void textProp(auto& cls, const char* name, const char* initial) {
+    static const char* const fallback = initial;
+    cls.rawProp(name,
+        [](Value self, std::span<const Value>) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (auto* cs = cell->scene()) return ev::fromUtf8((cs->*Get)());
+            return ev::fromUtf8(fallback);
+        },
+        [](Value self, std::span<const Value> a) -> Value {
+            auto* cell = unwrapCanvas2D(self);
+            if (!cell) return ev::throwTypeError("Illegal invocation");
+            if (auto* cs = cell->scene(); cs && !a.empty()) (cs->*Set)(ev::toUtf8(a[0]));
+            return ev::undefined();
+        });
+}
+
 void installCanvas2DContextClass() {
     if (!firstInRealm(&g_canvas2DContextClass)) return;
 
@@ -420,6 +439,10 @@ void installCanvas2DContextClass() {
             }
             return ev::undefined();
         });
+
+    textProp<&canvas::CanvasScene::letterSpacing, &canvas::CanvasScene::setLetterSpacing>(cls, "letterSpacing", "0px");
+    textProp<&canvas::CanvasScene::wordSpacing, &canvas::CanvasScene::setWordSpacing>(cls, "wordSpacing", "0px");
+    textProp<&canvas::CanvasScene::fontKerning, &canvas::CanvasScene::setFontKerning>(cls, "fontKerning", "auto");
 
     cls.rawProp("font",
         [](Value self, std::span<const Value>) -> Value {

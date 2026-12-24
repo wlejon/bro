@@ -355,6 +355,25 @@ class CanvasRenderingContext2D {
   direction;
 
   /**
+   * A CSS length put between letters, none after the last. Part of
+   * measureText's width. What is not a length is ignored.
+   * @type {string}
+   */
+  letterSpacing;
+
+  /**
+   * A CSS length added to each space.
+   * @type {string}
+   */
+  wordSpacing;
+
+  /**
+   * "auto", "normal" or "none".
+   * @type {string}
+   */
+  fontKerning;
+
+  /**
    * false samples drawImage and patterns nearest-neighbour, whatever the
    * quality.
    * @type {boolean}
