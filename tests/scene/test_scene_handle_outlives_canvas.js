@@ -106,7 +106,7 @@ if (!probeScene) {
         const s = cv.getContext('scene');
         assert(s !== null && s !== undefined, 'a new canvas still gets a scene');
         s.setCamera({ fov: 50, near: 0.1, far: 500, position: [20, 20, 20], target: [0, 0, 0] });
-        const tw2 = s.createTileWorld({ width: 16, height: 16, tileSize: 1, shape: 'square' });
+        const tw2 = s.createTileWorld({ width: 16, height: 16, cellSize: 1 });
         tw2.fillTile(0, 0, 15, 15, 1);
         flush();
         tick(4);
