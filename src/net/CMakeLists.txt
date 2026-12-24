@@ -1,4 +1,7 @@
 add_library(bro_net STATIC
+    congestion.cpp
+    crypto.cpp
+    link.cpp
     net_service.cpp
     rollback_session.cpp
     bronze_api/net_rollback_api.cpp
@@ -25,7 +28,14 @@ else()
     target_link_libraries(bro_net PUBLIC GameNetworkingSockets::GameNetworkingSockets bro_util bronze_check)
 endif()
 
+target_link_libraries(bro_net PRIVATE OpenSSL::Crypto)
+
 if(BRO_BUILD_TESTS)
+    add_executable(bro_net_link_test ${bro_SOURCE_DIR}/tests/test_net_link.cpp)
+    target_link_libraries(bro_net_link_test PRIVATE bro_net)
+    target_compile_features(bro_net_link_test PRIVATE cxx_std_20)
+    add_test(NAME bro_net_link_test COMMAND bro_net_link_test)
+
     add_executable(bro_net_rollback_test
         ${bro_SOURCE_DIR}/tests/test_net_rollback.cpp
     )
