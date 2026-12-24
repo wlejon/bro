@@ -14,8 +14,13 @@ enum class ProgressState : int32_t {
     Paused = 4
 };
 
-/// Sets the taskbar progress indicator.
+/// Sets the taskbar's progress indicator (macOS: a bar on the Dock icon).
+/// False where there is none to set.
 bool setTaskbarProgress(const Window* window, ProgressState state, int value);
+
+#ifdef __APPLE__
+bool showDockProgress(ProgressState state, int value);  // desktop_progress_mac.mm
+#endif
 
 /// Headless inspection and query.
 ProgressState getHeadlessProgressState();

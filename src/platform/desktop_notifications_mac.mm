@@ -11,6 +11,7 @@
 #import <UserNotifications/UserNotifications.h>
 
 #include "platform/cocoa/cocoa_backend.h"
+#include "util/log.h"
 
 #include <functional>
 #include <mutex>
@@ -82,6 +83,21 @@ API_AVAILABLE(macos(10.14))
 namespace bro::platform::desktop {
 
 namespace {
+/// The picture beside the text. The center takes the file it is given away
+/// with it, so it gets a copy.
+UNNotificationAttachment* iconAttachment(const std::string& path) API_AVAILABLE(macos(10.14)) {
+    NSString* from = [NSString stringWithUTF8String:path.c_str()];
+    NSString* to = [NSTemporaryDirectory()
+        stringByAppendingPathComponent:[NSString stringWithFormat:@"bro-%@.%@", NSUUID.UUID.UUIDString, from.pathExtension]];
+    NSError* error = nil;
+    UNNotificationAttachment* icon = nil;
+    if ([NSFileManager.defaultManager copyItemAtPath:from toPath:to error:&error])
+        icon = [UNNotificationAttachment attachmentWithIdentifier:@"icon" URL:[NSURL fileURLWithPath:to] options:nil error:&error];
+    if (!icon)
+        LOG_WARN("bro.window.notify: could not show the icon '%s' (%s)", path.c_str(), error.localizedDescription.UTF8String ?: "");
+    return icon;
+}
+
 std::mutex g_categoryMutex;
 NSMutableSet* g_categories = nil;  // every action set this run posted with
 }  // namespace
@@ -118,6 +134,8 @@ bool showMacUserNotification(const std::string& title, const std::string& body,
             content.title = [NSString stringWithUTF8String:title.c_str()] ?: @"";
             content.body = [NSString stringWithUTF8String:body.c_str()] ?: @"";
             if (!options.silent) content.sound = [UNNotificationSound defaultSound];
+            if (!options.icon.empty())
+                if (UNNotificationAttachment* icon = iconAttachment(options.icon)) content.attachments = @[icon];
             // What the delegate hands back: this run, the id, the payload.
             NSString* args = [NSString stringWithUTF8String:encodeNotificationArgs(id, "", options.payload).c_str()];
             // And the app that posted it: every bro app is this one bundle,
@@ -162,11 +180,27 @@ bool showMacUserNotification(const std::string& title, const std::string& body,
             UNNotificationRequest* request = [UNNotificationRequest requestWithIdentifier:identifier
                                                                                   content:content
                                                                                   trigger:nil];
+            const int64_t timeoutMs = options.timeoutMs;
             // Asking is a no-op once the user has answered; the first
             // notification asks, and shows if they allow it.
             [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound)
                                   completionHandler:^(BOOL granted, NSError* _Nullable) {
-                                      if (granted) [center addNotificationRequest:request withCompletionHandler:nil];
+                                      if (!granted) {
+                                          LOG_WARN("bro.window.notify: not shown; notifications for this app are off "
+                                                   "(System Settings > Notifications)");
+                                          return;
+                                      }
+                                      [center addNotificationRequest:request
+                                               withCompletionHandler:^(NSError* _Nullable error) {
+                                                   if (error)
+                                                       LOG_WARN("bro.window.notify: not shown: %s",
+                                                                error.localizedDescription.UTF8String);
+                                               }];
+                                      if (timeoutMs <= 0) return;
+                                      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, timeoutMs * NSEC_PER_MSEC),
+                                                     dispatch_get_main_queue(), ^{
+                                          [center removeDeliveredNotificationsWithIdentifiers:@[identifier]];
+                                      });
                                   }];
             return true;
         }

@@ -66,12 +66,12 @@ bool setTaskbarProgress(const Window* window, ProgressState state, int value) {
         tb->SetProgressValue(hwnd, static_cast<ULONGLONG>(clampedValue), 100);
     }
     return true;
+#elif defined(__APPLE__)
+    (void)window;
+    return showDockProgress(state, clampedValue);
 #else
     (void)window;
-    // On Linux, Unity/GNOME launcher progress can be sent via D-Bus if available.
-    // If unavailable or unsupported, safely return true since headless/Linux desktop
-    // recorded the state.
-    return true;
+    return false;
 #endif
 }
 

@@ -429,6 +429,11 @@ void Gpu::collect() {
         const auto now = GpuCore::Clock::now();
         if (now - core_->swept < 100ms) return;
         core_->swept = now;
+        std::erase_if(core_->slots, [&](const std::unique_ptr<GpuCore::Slot>& s) {
+            if (now - s->used < kIdle || !core_->vulkan->queue().isComplete(s->ticket)) return false;
+            core_->destroy(*s);
+            return true;
+        });
         std::erase_if(core_->spares, [&](GpuCore::Spare& s) {
             if (s.texture.use_count() != 1 || now - s.used < kIdle) return false;
             gone.push_back(std::move(s.texture));

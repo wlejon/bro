@@ -73,6 +73,9 @@ void setupApplication();
 
 std::unique_ptr<EventLoop> createEventLoop();
 
+/// The key at one of the system's virtual key codes (cocoa_keys.mm).
+Scancode scancodeOfVirtualKey(int code);
+
 // --- Windows (cocoa_window.mm) ---
 
 /// A picture from rows of RGBA, its alpha not multiplied in; nil when it cannot be made.

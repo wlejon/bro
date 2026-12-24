@@ -50,8 +50,10 @@ elseif(APPLE)
         "-framework GameController" "-framework IOKit" "-framework QuartzCore"
         "-framework UniformTypeIdentifiers")
     # UNUserNotificationCenter (notifications from a bundled bro).
-    target_sources(bro_platform PRIVATE desktop_notifications_mac.mm desktop_tray_mac.mm)
-    set_source_files_properties(desktop_notifications_mac.mm desktop_tray_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_sources(bro_platform PRIVATE desktop_notifications_mac.mm desktop_tray_mac.mm
+                                                desktop_hotkeys_mac.mm desktop_progress_mac.mm)
+    set_source_files_properties(desktop_notifications_mac.mm desktop_tray_mac.mm desktop_hotkeys_mac.mm
+                                desktop_progress_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_link_libraries(bro_platform PRIVATE "-framework AppKit" "-framework UserNotifications")
     # The desktop's pixels (screen_grab.h): ScreenCaptureKit.
     target_sources(bro_platform PRIVATE screen_grab_mac.mm)
@@ -136,10 +138,10 @@ if(BRO_BUILD_TESTS AND APPLE)
     add_executable(bro_cocoa_window_test tests/test_cocoa_window.mm)
     set_source_files_properties(tests/test_cocoa_window.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_link_libraries(bro_cocoa_window_test PRIVATE bro_platform "-framework AppKit" "-framework Carbon")
-    # The icon in the menu bar, there for a moment.
-    add_executable(bro_tray_mac_test tests/test_tray_mac.mm)
-    set_source_files_properties(tests/test_tray_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    target_link_libraries(bro_tray_mac_test PRIVATE bro_platform "-framework AppKit")
+    # The menu bar's icon, global hotkeys and the Dock's progress bar, for real.
+    add_executable(bro_desktop_mac_test tests/test_desktop_mac.mm)
+    set_source_files_properties(tests/test_desktop_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(bro_desktop_mac_test PRIVATE bro_platform "-framework AppKit" "-framework Carbon")
 endif()
 
 if(BRO_BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")

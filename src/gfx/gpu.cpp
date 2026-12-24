@@ -148,14 +148,7 @@ void GpuCore::shutdown() {
     live.clear();
     vulkan->queue().waitIdle();
     collect();
-    for (auto& s : slots) {
-        vulkan->queue().waitSubmitted(s->ticket);
-        for (const Buffer* b : {&s->data, &s->staging})
-            if (b->buffer != VK_NULL_HANDLE) vulkan->destroyBuffer(b->buffer, b->alloc);
-        for (VkDescriptorPool p : s->sets) vkDestroyDescriptorPool(device, p, nullptr);
-        for (VkImageView v : s->views) vkDestroyImageView(device, v, nullptr);
-        vkDestroyCommandPool(device, s->pool, nullptr);
-    }
+    for (auto& s : slots) destroy(*s);
     slots.clear();
     for (auto& [key, p] : pipelines) vkDestroyPipeline(device, p, nullptr);
     pipelines.clear();
@@ -221,10 +214,25 @@ VkPipeline GpuCore::pipeline(GpuStage stage, GpuMix mix, VkFormat format) {
 
 // ---- Submissions -------------------------------------------------------------------
 
+void GpuCore::destroy(Slot& s) {
+    vulkan->queue().waitSubmitted(s.ticket);
+    for (const Buffer* b : {&s.data, &s.staging}) {
+        if (b->buffer == VK_NULL_HANDLE) continue;
+        bufferBytes -= size_t(b->size);
+        vulkan->destroyBuffer(b->buffer, b->alloc);
+    }
+    VkDevice device = vulkan->device();
+    for (VkDescriptorPool p : s.sets) vkDestroyDescriptorPool(device, p, nullptr);
+    for (VkImageView v : s.views) vkDestroyImageView(device, v, nullptr);
+    vkDestroyCommandPool(device, s.pool, nullptr);
+}
+
 std::unique_ptr<GpuCore::Slot> GpuCore::slot() {
     render::VulkanQueue& queue = vulkan->queue();
     std::unique_ptr<Slot> s;
-    for (size_t k = 0; k < slots.size(); ++k) {
+    // The one used last, so that those made while the GPU was behind lie
+    // unused and go (Gpu::collect).
+    for (size_t k = slots.size(); k-- > 0;) {
         if (!queue.isComplete(slots[k]->ticket)) continue;
         s = std::move(slots[k]);
         slots.erase(slots.begin() + ptrdiff_t(k));
@@ -254,6 +262,7 @@ std::unique_ptr<GpuCore::Slot> GpuCore::slot() {
             return nullptr;
         }
     }
+    s->used = Clock::now();
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(s->cmd, &begin);

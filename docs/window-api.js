@@ -294,11 +294,12 @@ bro.window.requestAttention = function(on) {};
 bro.window.beep = function() {};
 
 /**
- * Sets taskbar progress indicator state ('none', 'normal', 'error', 'indeterminate', 'paused')
- * and completion percentage (0 - 100).
+ * Sets the progress shown on the app's taskbar button (Windows) or, as a bar, on its Dock icon
+ * (macOS): 'none', 'normal', 'error', 'indeterminate' or 'paused', and how far it is (0 to 100).
+ * Another state throws a TypeError.
  * @param {string|number} state
  * @param {number} [value=0]
- * @returns {boolean}
+ * @returns {boolean} False where there is nothing to show it on (Linux).
  */
 bro.window.setProgress = function(state, value) {};
 
@@ -312,16 +313,21 @@ bro.window.setProgress = function(state, value) {};
  * app's own folders needs `files`, and a refusal throws an Error with
  * `code: 'EACCES'` and the absolute `path`. A bare icon-theme name is not a
  * file and is not asked about. The same holds for setTray's `icon`.
+ *
+ * On macOS only a program in an app bundle (an installed app) gets the whole:
+ * a bare `bro` shows title and text, without icon, actions, timeout or
+ * clicks, and a warning says so. A viewer who has turned the app's
+ * notifications off in System Settings sees none, which the log says.
  * @param {string} title
  * @param {string} [body=""]
  * @param {Object} [options]
  * @param {string} [options.icon]
- * @param {number} [options.timeout]
+ * @param {number} [options.timeout]  Milliseconds until it goes away by itself.
  * @param {boolean} [options.silent]
  * @param {number} [options.replacesId]
  * @param {Array<{action: string, title?: string}>} [options.actions]
  * @param {string} [options.payload]
- * @returns {number}
+ * @returns {number} Its id; 0 when it was not shown.
  */
 bro.window.notify = function(title, body, options) {};
 
@@ -397,7 +403,7 @@ bro.window.displayMode;
  * How registered global hotkeys reach the app (registerGlobalHotkey below): 'keyboard' when
  * the host sees every key first and taps, grabs and every chord work (DRM; the Windows desktop
  * shell's keyboard hook), 'system' when chords are only reserved with the OS (an ordinary
- * Windows app), 'none' otherwise (headless: simulate them). A shell registers its whole table
+ * app on Windows or macOS), 'none' otherwise (headless: simulate them). A shell registers its whole table
  * under 'keyboard', and only chords the desktop around it will not take otherwise.
  * @type {'keyboard'|'system'|'none'}
  * @readonly
@@ -538,9 +544,12 @@ bro.window.captureScreen({ display: 'all' });
  * untouched, and a Win or Alt release after a swallowed key is not taken for a tap (no Start
  * menu, no menu bar). Win+L cannot be had: the secure desktop takes it before any hook.
  * `bro.window.hotkeyRouting` says which delivery a host gives: 'keyboard' for both of these.
- * Other hosts accept the registration (an ordinary Windows app also reserves the chord with
- * RegisterHotKey; no hook) but do not deliver it yet ('system'), and headless only through
- * the test hook __host.window.simulateGlobalHotkey ('none'); keep a keydown handler for those.
+ * An ordinary app on Windows or macOS reserves its chords with the system ('system'): the
+ * callback runs whichever application is in front, and the key reaches no window. The system
+ * has no modifiers alone there, and on macOS no volume or media keys; those return 0, as does
+ * a chord the app has registered already on macOS. A Wayland client gets no hotkeys (0,
+ * 'none'); keep a keydown handler there. Headless accepts them, and fires them only through
+ * the test hook __host.window.simulateGlobalHotkey ('none').
  *
  * @param {string} accelerator e.g. "Super+L", "CommandOrControl+Shift+T", "Alt+Tab", "Super"
  * @param {function({id:number, accelerator:string})} callback runs only for this registration

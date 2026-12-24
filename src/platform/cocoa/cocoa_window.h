@@ -7,6 +7,8 @@
 
 #include "platform/cocoa/cocoa_backend.h"
 
+#include <optional>
+
 namespace bro::platform {
 class CocoaWindow;
 }
@@ -158,6 +160,7 @@ private:
     GraphicsBackend m_backend;
     bool m_vsyncPref, m_alwaysOnTop, m_borderless, m_resizable, m_transparent = false;
     bool m_creating = true, m_hidden = true, m_focused = false, m_zoomed = false, m_occluded = false;
+    std::optional<NSRect> m_beforeZoom;  // where maximize() found it
     enum class Show : uint8_t { Normal, Minimized, Maximized } m_showAs = Show::Normal;  // a hidden window's next show
 
     // Fullscreen is a space of its own, which macOS animates into: what was

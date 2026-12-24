@@ -37,6 +37,7 @@ struct GpuCore : std::enable_shared_from_this<GpuCore> {
         uint32_t setsLeft = 0;
         size_t setPool = 0;
         uint64_t ticket = 0;
+        Clock::time_point used{};
     };
     struct Retired {
         VkImage image;
@@ -79,6 +80,8 @@ struct GpuCore : std::enable_shared_from_this<GpuCore> {
     TextureRef takeSpare(VkFormat format, int width, int height);
     void retire(VkImage image, VkImageView view, uint64_t imageAlloc, const Buffer& buffer);
     std::unique_ptr<Slot> slot();
+    /// Destroys a slot the GPU is done with (the mutex held).
+    void destroy(Slot& s);
     uint64_t flushUploads();
     void smaller(Slot& s, const Texture& t);
     bool fromPlanes(Slot& s, const Upload& u);

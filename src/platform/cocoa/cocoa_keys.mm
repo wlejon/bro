@@ -295,4 +295,8 @@ void setGrabWindow(CocoaWindow* window) {
 
 CocoaWindow* grabWindow() { return g_grab; }
 
+Scancode scancodeOfVirtualKey(int code) {
+    return code < 0 ? Scancode(sc::Unknown) : scancodeOf(static_cast<unsigned short>(code));
+}
+
 }  // namespace bro::platform::cocoa

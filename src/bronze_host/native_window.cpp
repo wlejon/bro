@@ -229,7 +229,7 @@ std::string hotkeyRoutingGet() {
     if (eng->displayMode() == engine::DisplayMode::Drm || platform::desktop::desktopShellKeyboard()) {
         return "keyboard";
     }
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
     return "system";
 #else
     return "none";

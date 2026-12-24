@@ -1,15 +1,21 @@
-// The menu bar's tray icon, for real: it is put there for a moment, clicked,
-// its menu opened and chosen from, and taken away.
+// The desktop's own places, for real. The menu bar's tray icon is put there
+// for a moment, clicked, its menu opened and chosen from, and taken away.
+// Global hotkeys are registered with the system, and one is made to fire.
 #include "platform/cocoa/cocoa_backend.h"
+#include "platform/desktop_hotkeys.h"
+#include "platform/desktop_progress.h"
 #include "platform/desktop_tray.h"
 #include "platform/event_loop.h"
 #include "platform/window_system.h"
+
+#import <Carbon/Carbon.h>
 
 #include <cstdio>
 #include <string>
 #include <vector>
 
 using namespace bro::platform;
+namespace bro::platform::desktop { void pumpHotkeyEvents(); }
 
 namespace {
 
@@ -32,6 +38,65 @@ NSStatusBarButton* button() {
     for (NSWindow* w in NSApp.windows)
         if (NSStatusBarButton* b = findButton(w.contentView)) return b;
     return nil;
+}
+
+/// The system telling the application that hotkey `id` was pressed.
+void fire(uint32_t id) {
+    EventRef event = nullptr;
+    CreateEvent(nullptr, kEventClassKeyboard, kEventHotKeyPressed, GetCurrentEventTime(), kEventAttributeNone, &event);
+    const EventHotKeyID key{'bro ', id};
+    SetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, sizeof key, &key);
+    SendEventToEventTarget(event, GetApplicationEventTarget());
+    ReleaseEvent(event);
+    desktop::pumpHotkeyEvents();
+}
+
+void testHotkeys() {
+    std::vector<uint32_t> fired;
+    const auto on = [&](uint32_t id) { fired.push_back(id); };
+    // Chords nobody presses.
+    const uint32_t f19 = desktop::registerGlobalHotkey(nullptr, "Ctrl+Alt+Shift+F19", on);
+    const uint32_t k = desktop::registerGlobalHotkey(nullptr, "Ctrl+Alt+Shift+Cmd+K", on);
+    CHECK(f19 > 0 && k > 0 && f19 != k);
+    CHECK(desktop::registerGlobalHotkey(nullptr, "Ctrl+Alt+Shift+F19", on) == 0);
+    CHECK(desktop::registerGlobalHotkey(nullptr, "Cmd", on) == 0);
+    CHECK(desktop::registerGlobalHotkey(nullptr, "MediaPlayPause", on) == 0);
+    CHECK(desktop::registerGlobalHotkey(nullptr, "Ctrl+Nonsense", on) == 0);
+    fire(k);
+    fire(f19);
+    CHECK((fired == std::vector<uint32_t>{k, f19}));
+    CHECK(desktop::unregisterGlobalHotkey(f19));
+    fire(f19);
+    CHECK(fired.size() == 2);
+    // Free again.
+    CHECK(desktop::registerGlobalHotkey(nullptr, "Ctrl+Alt+Shift+F19", on) > 0);
+    desktop::unregisterAllGlobalHotkeys();
+}
+
+void testProgress(const char* picture) {
+    using desktop::ProgressState;
+    const NSSize size = NSApp.dockTile.size;
+    NSImage* all = [[NSImage alloc] initWithSize:NSMakeSize(size.width * 5, size.height)];
+    const struct { ProgressState state; int value; } shown[] = {
+        {ProgressState::Normal, 0}, {ProgressState::Normal, 60}, {ProgressState::Error, 60},
+        {ProgressState::Paused, 60}, {ProgressState::Indeterminate, 0}};
+    int at = 0;
+    for (const auto& s : shown) {
+        CHECK(desktop::setTaskbarProgress(nullptr, s.state, s.value));
+        NSView* view = NSApp.dockTile.contentView;
+        CHECK(view != nil);
+        NSBitmapImageRep* rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+        [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
+        [all lockFocus];
+        [rep drawAtPoint:NSMakePoint(size.width * at++, 0)];
+        [all unlockFocus];
+    }
+    if (picture)
+        [[[NSBitmapImageRep imageRepWithData:all.TIFFRepresentation] representationUsingType:NSBitmapImageFileTypePNG
+                                                                                  properties:@{}]
+            writeToFile:@(picture) atomically:YES];
+    CHECK(desktop::setTaskbarProgress(nullptr, ProgressState::None, 0));
+    CHECK(NSApp.dockTile.contentView == nil);
 }
 
 /// Runs the loop until it is so, a second at most.
@@ -58,7 +123,7 @@ void press(EventLoop& loop, NSEventType type) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     @autoreleasepool {
         [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyAccessory];
         selectWindowSystem(WindowSystemKind::Native);
@@ -134,7 +199,10 @@ int main() {
         CHECK(!desktop::hasTray());
         CHECK(until(*loop, [] { return !button() || !button().window.visible; }));
         [NSNotificationCenter.defaultCenter removeObserver:watch];
+
+        testHotkeys();
+        testProgress(argc > 1 ? argv[1] : nullptr);
     }
-    std::printf(g_failures ? "%d failure(s)\n" : "mac tray: all passed\n", g_failures);
+    std::printf(g_failures ? "%d failure(s)\n" : "mac desktop: all passed\n", g_failures);
     return g_failures ? 1 : 0;
 }

@@ -20,6 +20,7 @@
 #include "platform/desktop_single_instance.h"
 #include "platform/desktop_tray.h"
 #include "platform/window.h"
+#include "util/asset_path.h"
 #include "util/log.h"
 
 #include <algorithm>
@@ -66,14 +67,18 @@ PerCompartment& captureDesktopSlot() {
     return s_slot;
 }
 
-void requireIconAccess(const char* icon) {
-    if (!icon || !*icon || !ev::accessGateActive()) return;
-    const std::string s(icon);
+// A notification's icon: a file, or a name in the desktop's icon theme.
+// A file is found as any asset is, from the app's folder.
+std::string readableIcon(const std::string& icon) {
+    if (icon.empty()) return icon;
+    const std::string file = util::resolveAssetPath(icon);
     std::error_code ec;
     const bool namesFile =
-        s.find_first_of("/\\") != std::string::npos ||
-        std::filesystem::exists(std::filesystem::path(std::u8string(s.begin(), s.end())), ec);
-    if (namesFile) requirePathAccess(s, false);
+        icon.find_first_of("/\\") != std::string::npos ||
+        std::filesystem::exists(std::filesystem::path(std::u8string(file.begin(), file.end())), ec);
+    if (!namesFile) return icon;
+    requirePathAccess(file, false);
+    return file;
 }
 
 std::string jsonEscapeString(const std::string& s) {
@@ -226,7 +231,9 @@ int32_t parseProgressState(ev::Value v) {
         if (s == "error") return 2;
         if (s == "indeterminate") return 3;
         if (s == "paused") return 4;
-        return 0;
+        if (s == "none") return 0;
+        ev::throwTypeError("bro.window.setProgress: no state '" + s +
+                           "'; there are 'none', 'normal', 'error', 'indeterminate' and 'paused'");
     }
     if (ev::isNumber(v)) {
         const double d = ev::toDouble(v);
@@ -297,7 +304,7 @@ ev::Value notifyFn(ev::Value /*self*/, std::span<const ev::Value> args) {
         }
     }
 
-    requireIconAccess(opts.icon.c_str());
+    opts.icon = readableIcon(opts.icon);
     // The viewer's attention.notifications and quiet: none shows (0), or
     // shows without its sound.
     if (auto* eng = hostEngine(); eng && eng->settings()) {
@@ -463,6 +470,11 @@ ev::Value registerGlobalHotkeyFn(ev::Value /*self*/, std::span<const ev::Value> 
         ev::Value gV = ev::getProperty(args[2], "grab");
         grab = ev::toBool(gV);
     }
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+    // A Wayland client gets no key another window has.
+    if (auto* eng = hostEngine(); eng && eng->displayMode() == engine::DisplayMode::Windowed) return ev::fromDouble(0);
+#endif
 
     platform::desktop::HotkeyOptions opts;
     opts.grab = grab;

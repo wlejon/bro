@@ -1,5 +1,6 @@
 #include "platform/desktop_notifications.h"
 #include "platform/desktop_platform.h"
+#include "util/log.h"
 #include "util/main_loop_wake.h"
 
 #include <atomic>
@@ -385,8 +386,12 @@ uint32_t showNotification(
                          appleScriptString(title.empty() ? (options.appName.empty() ? "bro" : options.appName) : title);
     if (!options.silent) script += " sound name \"default\"";
     const bool shown = spawnQuiet({"osascript", "-e", script});
+    if (static std::atomic<bool> said{false};
+        (!options.icon.empty() || !options.actions.empty() || options.timeoutMs > 0 || options.replacesId) && !said.exchange(true))
+        LOG_WARN("bro.window.notify: macOS gives a program outside an app bundle title and text only: no icon, "
+                 "actions, timeout, replacesId or clicks (`bro --install` makes a bundle)");
     record(generatedId, title, body, options, shown ? "osascript" : "");
-    return generatedId;
+    return shown ? generatedId : 0;
 #else
     (void)window;
     uint32_t dbusId = sendDbusNotification(title, body, options);

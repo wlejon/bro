@@ -88,6 +88,10 @@ assert(__host.window.getProgressValue() === 99, 'progress value is 99');
 bro.window.setProgress('indeterminate', 0);
 assert(__host.window.getProgressState() === 3, 'progress state indeterminate is 3');
 
+let refused = '';
+try { bro.window.setProgress('busy', 10); } catch (e) { refused = e.message; }
+assert(refused.includes("no state 'busy'") && refused.includes('indeterminate'), 'an unknown state throws, naming those there are: ' + refused);
+
 bro.window.setProgress('none', 0);
 assert(__host.window.getProgressState() === 0, 'progress state none is 0');
 assert(__host.window.getProgressValue() === 0, 'progress value is 0');

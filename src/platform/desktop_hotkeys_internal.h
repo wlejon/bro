@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <string>
 
 namespace bro::platform::desktop {
 
@@ -20,6 +21,18 @@ void queueHotkeyTask(std::function<void()> task);
 size_t registeredHotkeyCount();
 /// The shell's key sink, or an empty function.
 ShellKeySink shellKeySink();
+
+/// What a key is called in an accelerator, "" for one that has no name there.
+std::string keyNameOfKeycode(int32_t key);
+
+#ifdef __APPLE__
+/// The system's own hotkeys (desktop_hotkeys_mac.mm; main thread). False when
+/// it will not have the chord: a modifier alone, a media key, one registered already.
+namespace hotkeys_native {
+bool add(uint32_t id, uint32_t mods, const std::string& key);
+void remove(uint32_t id);
+}
+#endif
 
 /// Starts or stops the keyboard hook to match the shell's routing being on
 /// and any hotkey registered (Windows; elsewhere nothing). Never call with

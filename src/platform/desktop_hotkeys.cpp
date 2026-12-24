@@ -205,6 +205,9 @@ uint32_t registerGlobalHotkey(
             RegisterHotKey(hwnd, static_cast<int>(id), fsModifiers, vk);
         }
     }
+#elif defined(__APPLE__)
+    (void)window;
+    if (!isHeadless() && !hotkeys_native::add(id, entry.mods, entry.key)) return 0;
 #else
     (void)window;
 #endif
@@ -227,6 +230,8 @@ bool unregisterGlobalHotkey(uint32_t id) {
         if (it->second.hwnd) {
             UnregisterHotKey(it->second.hwnd, static_cast<int>(id));
         }
+#elif defined(__APPLE__)
+        hotkeys_native::remove(id);
 #endif
 
         s_hotkeys.erase(it);
@@ -244,6 +249,8 @@ void unregisterAllGlobalHotkeys() {
                 UnregisterHotKey(entry.hwnd, static_cast<int>(id));
             }
         }
+#elif defined(__APPLE__)
+        for (const auto& [id, entry] : s_hotkeys) hotkeys_native::remove(id);
 #endif
         s_hotkeys.clear();
     }
@@ -351,6 +358,8 @@ uint32_t modifierBitOfKeycode(int32_t key) {
     }
 }
 
+} // namespace
+
 std::string keyNameOfKeycode(int32_t key) {
     if ((key >= 'a' && key <= 'z') || (key >= '0' && key <= '9')) return std::string(1, static_cast<char>(key));
     if (key >= kc::F1 && key <= kc::F12) return "f" + std::to_string(key - kc::F1 + 1);
@@ -384,6 +393,8 @@ std::string keyNameOfKeycode(int32_t key) {
     if (key > 0x20 && key < 0x7f) return std::string(1, static_cast<char>(key));
     return {};
 }
+
+namespace {
 
 // The registered entry `norm` names, or null. Caller holds s_hotkeyMutex.
 const HotkeyEntry* findEntry(const std::string& norm) {

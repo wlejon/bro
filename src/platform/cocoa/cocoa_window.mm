@@ -358,6 +358,7 @@ void CocoaWindow::zoomChanged() {
     const bool zoomed = m_resizable && !m_fullscreen && !m_inFullscreen && m_window.zoomed;
     if (zoomed == m_zoomed) return;
     m_zoomed = zoomed;
+    if (!zoomed) m_beforeZoom.reset();
     cocoa::post(event(zoomed ? Kind::Maximized : Kind::Restored));
 }
 
@@ -535,14 +536,21 @@ void CocoaWindow::minimize() {
 
 void CocoaWindow::maximize() {
     if (m_hidden) m_showAs = Show::Maximized;
-    else if (!m_fullscreen && !m_window.zoomed) [m_window zoom:nil];
+    else if (!m_fullscreen) {
+        if (!m_beforeZoom) m_beforeZoom = m_window.frame;
+        if (!m_window.zoomed) [m_window zoom:nil];
+    }
     zoomChanged();
 }
 
 void CocoaWindow::restore() {
     m_showAs = Show::Normal;
     if (m_window.miniaturized) [m_window deminiaturize:nil];
+    else if (m_beforeZoom) [m_window setFrame:*m_beforeZoom display:YES];
+    // (To where its user had it. AppKit makes a place up for a window that has
+    // been no other size, which is why the one above is kept.)
     else if (m_zoomed) [m_window zoom:nil];
+    m_beforeZoom.reset();
     zoomChanged();
 }
 
@@ -629,6 +637,7 @@ bool CocoaWindow::setIconPixels(int width, int height, const uint8_t* rgba) {
         NSImage* image = cocoa::imageFromRgba(width, height, rgba);
         if (!image) return false;
         NSApp.applicationIconImage = image;
+        if (NSApp.dockTile.contentView) [NSApp.dockTile display];  // the progress bar is drawn over it
     }
     return true;
 }
