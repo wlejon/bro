@@ -4054,6 +4054,7 @@ declare class World {
   broken(...args: any[]): any;
   collideCapsule(...args: any[]): any;
   contacts(...args: any[]): any;
+  cordTubes(...args: any[]): any;
   counts(...args: any[]): any;
   destroy(...args: any[]): any;
   harvestDebris(...args: any[]): any;

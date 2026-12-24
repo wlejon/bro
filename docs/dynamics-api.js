@@ -622,6 +622,20 @@ class World {
      */
     addThin(o) {}
 
+    /**
+     * Cords as `InstancedMesh.setTubeSegments` draws them, each a round tube of its own radius that
+     * bends without a crack: all the world's cords, or those given. Ask again after each step; it goes
+     * with a rope that is hauled or cut.
+     *
+     * @example
+     * const ropes = scene.createInstancedMesh({ color: [0.3, 0.27, 0.22, 1], roughness: 0.8 });
+     * w.step(dt);
+     * ropes.setTubeSegments(w.cordTubes());
+     * @param {Thin[]} [cords]
+     * @returns {{segments: Float32Array, tangents: Float32Array}}
+     */
+    cordTubes(cords) {}
+
     /** How many times a second thin things are solved (960). Fewer is cheaper and softer. @type {number} write only */
     thinRate;
 

@@ -297,6 +297,7 @@ struct HostDynamicsWorld {
     bronze::embed::Value countsGet();
     std::unique_ptr<HostDynamicsStructure> addStructure(bronze::embed::Value o);
     std::unique_ptr<HostDynamicsThin> addThin(bronze::embed::Value o);
+    bronze::embed::Value cordTubes(std::optional<bronze::embed::Value> cords);
     bronze::embed::Value thinRateGet() noexcept { return bronze::embed::undefined(); }
     void thinRateSet(double hertz) noexcept;
     // (native_dynamics_contacts.cpp)

@@ -793,6 +793,8 @@ Thin* World::thin(std::uint32_t thin) const {
     return thin < impl_->thin.things.size() ? impl_->thin.things[thin].get() : nullptr;
 }
 
+std::uint32_t World::thinCount() const { return static_cast<std::uint32_t>(impl_->thin.things.size()); }
+
 void World::setThinRate(float hertz) {
     if (std::isfinite(hertz)) impl_->thin.rate = std::clamp(hertz, 60.0f, 20000.0f);
 }

@@ -485,6 +485,7 @@ public:
     std::uint32_t addThin(ThinDesc d);
     void removeThin(std::uint32_t thin);
     Thin* thin(std::uint32_t thin) const;
+    std::uint32_t thinCount() const;   // (removed ones among them: thin() has none for those)
     // The substeps a second they are solved in (960).
     void setThinRate(float hertz);
 

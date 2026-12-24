@@ -594,6 +594,7 @@ void installDynamicsApi(ev::Value broRoot) {
         .method<&W::addCompound>("addCompound")
         .method<&W::addHeightField>("addHeightField")
         .method<&W::addThin>("addThin")
+        .method<&W::cordTubes>("cordTubes")
         .prop<&W::thinRateGet, &W::thinRateSet>("thinRate")
         .method<&W::removeBody>("removeBody")
         .method<&W::hasBody>("hasBody")

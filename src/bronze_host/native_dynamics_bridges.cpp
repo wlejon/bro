@@ -648,6 +648,28 @@ int32_t HostDynamicsWorld::syncInstances(ev::Value bodiesVal, ev::Value targetVa
         return static_cast<int32_t>(bodies.size());
     }
 
+    if (ev::isArray(tp.get())) {   // a node for each
+        std::vector<float> buf(bodies.size() * 7);
+        w->writeInstancesInterpolated(bodies.data(), bodies.size(), InstanceFormat::Pose7, frame.get(),
+                                      hasOrigin ? origin : nullptr, alpha, useSnapshot, nullptr, 0, nullptr, 0, buf.data());
+        const auto many = static_cast<std::size_t>(std::max(0.0, ev::toDouble(ev::getProperty(tp.get(), "length"))));
+        if (many != bodies.size()) ev::throwRangeError("bro.dynamics: syncInstances: as many nodes as bodies, null for one that has none");
+        std::int32_t put = 0;
+        for (std::size_t i = 0; i < many; i++) {
+            ev::Value v = ev::getElement(tp.get(), static_cast<std::uint32_t>(i));
+            if (ev::isNull(v) || ev::isUndefined(v)) continue;
+            auto* cell = unwrapSceneNodeCell(v);
+            if (!cell) ev::throwTypeError("bro.dynamics: syncInstances: an array target holds scene nodes, or null");
+            scene::SceneNode* node = cell->node();
+            if (!node || !w->hasBody(bodies[i])) continue;
+            const float* p = &buf[7 * i];
+            node->setPosition(p[0], p[1], p[2]);
+            node->setRotation(bromath::Quat{p[3], p[4], p[5], p[6]});
+            put++;
+        }
+        return put;
+    }
+
     const std::size_t floatsPerRow = (fmt == InstanceFormat::Pose7) ? 7
                                    : (fmt == InstanceFormat::Pose8) ? 8 : 16;
     if (auto gbuf = brokernel::api::bufferOf(tp.get())) {
@@ -682,7 +704,7 @@ int32_t HostDynamicsWorld::syncInstances(ev::Value bodiesVal, ev::Value targetVa
         return static_cast<int32_t>(n);
     }
 
-    ev::throwTypeError("bro.dynamics: syncInstances: target must be InstancedMesh, KernelBuffer, or Float32Array");
+    ev::throwTypeError("bro.dynamics: syncInstances: target must be InstancedMesh, KernelBuffer, Float32Array, or an array of nodes");
     return 0;
 }
 
