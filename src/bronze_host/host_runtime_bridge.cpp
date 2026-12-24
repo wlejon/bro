@@ -12,6 +12,7 @@
 #include "bronze_host/host_script_log.h"
 #include "bronze_host/host_repeatable.h"
 #include "bronze_host/host_popover.h"
+#include "bronze_host/host_template.h"
 #include "bronze_host/host_storage.h"
 #include "bronze_host/host_window_open.h"
 #include "bronze_host/native_window.h"
@@ -174,6 +175,7 @@ public:
     void deliverHostMediaQueryChanges() override { bro::bronze_host::deliverHostMediaQueryChanges(); }
     void buildingWork(std::vector<std::string>& out) override { bro::bronze_host::buildingWork(out); }
 
+    void closeDialog(dom::Element* dialog, dom::Element* button) override { closeDialogWith(dialog, button); }
     bool runButtonCommand(dom::Element* button) override { return bro::bronze_host::runButtonCommand(button); }
     void dismissPopovers(dom::Document* doc, dom::Element* pressed) override { bro::bronze_host::dismissPopovers(doc, pressed); }
     void hostFocusElement(dom::Element* el) override { bro::bronze_host::hostFocusElement(el); }

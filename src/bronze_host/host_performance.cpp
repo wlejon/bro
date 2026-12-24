@@ -12,7 +12,7 @@
 // it is kept on the SAME clock, because a `measure` between two marks
 // taken across advanceTime() steps must answer the virtual span, not a wall
 // one. Entries are PerformanceEntry-shaped plain objects: {name, entryType,
-// startTime, duration} plus `detail` on a mark, which is what every profiler
+// startTime, duration, detail}, which is what every profiler
 // helper and the odd library assertion reads.
 
 #include "embed/embed_repeatable.h"
@@ -36,12 +36,19 @@ struct Entry {
     std::string entryType;  // "mark" | "measure"
     double startTime = 0.0;
     double duration = 0.0;
+    std::shared_ptr<ev::Persistent> detail;  // what mark() or measure() was given
 };
 
 struct Timing {
     std::vector<Entry> entries;
     double timeOrigin = 0.0;  // wall ms at install, as the web's timeOrigin is
 };
+
+void takeDetail(Entry& e, std::span<const Value> a) {
+    if (a.size() < 2 || !ev::isObject(a[1])) return;
+    const Value d = ev::getProperty(a[1], "detail");
+    if (!ev::isUndefined(d) && !ev::isNull(d)) e.detail = std::make_shared<ev::Persistent>(d);
+}
 
 std::string stringArg(std::span<const Value> a, size_t i) {
     Value v = argAt(a, i);
@@ -63,7 +70,7 @@ Value entryValue(const Entry& e) {
     b.set("entryType", ev::fromUtf8(e.entryType));
     b.set("startTime", ev::fromDouble(e.startTime));
     b.set("duration", ev::fromDouble(e.duration));
-    if (e.entryType == "mark") b.set("detail", ev::null());
+    b.set("detail", e.detail ? e.detail->get() : ev::null());
     b.def("toJSON", 0, [](Value selfIn, std::span<const Value>) -> Value {
         const Rooted self(selfIn);  // read after each allocating set
         ObjectBuilder j;
@@ -122,6 +129,7 @@ Value makePerformanceValue() {
             Value st = ev::getProperty(a[1], "startTime");
             if (ev::isNumber(st)) e.startTime = ev::toDouble(st);
         }
+        takeDetail(e, a);
         timing->entries.push_back(e);
         return entryValue(e);
     });
@@ -170,6 +178,7 @@ Value makePerformanceValue() {
         }
         e.startTime = start;
         e.duration = end - start;
+        takeDetail(e, a);
         timing->entries.push_back(e);
         return entryValue(e);
     });

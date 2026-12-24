@@ -124,6 +124,8 @@ public:
     virtual void hostFocusElement(dom::Element*) {}
     /// A button's popovertarget or commandfor (host_popover.h); false when it has neither.
     virtual bool runButtonCommand(dom::Element*) { return false; }
+    /// Closes `dialog`; `button` (or null) is what it was answered with.
+    virtual void closeDialog(dom::Element* dialog, dom::Element* button) { (void)dialog; (void)button; }
     /// A press on an element (null: on none) closes the popovers it is outside of.
     virtual void dismissPopovers(dom::Document*, dom::Element*) {}
     virtual bool runAnchorDownload(dom::Element*) { return false; }

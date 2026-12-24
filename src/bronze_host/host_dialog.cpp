@@ -153,6 +153,16 @@ bool topLayerCloseRequest(dom::Element* el) {
 
 }  // namespace
 
+void closeDialogWith(dom::Element* dialog, dom::Element* button) {
+    ev::Persistent wrapper(hostElementValue(dialog));
+    HostNodeState* st = dialogState(wrapper.get());
+    if (!st) return;
+    // A button of no value leaves returnValue as it was.
+    ev::Persistent result(button && button->hasAttribute("value") ? ev::fromUtf8(button->getAttribute("value")) : ev::undefined());
+    const Value args[1] = {result.get()};
+    closeDialog(wrapper.get(), st, args, 0);
+}
+
 void installDialogHooks(engine::Engine& engine) {
     previouslyFocused().clear();
     engine.setTopLayerCloseRequestHandler(&topLayerCloseRequest);

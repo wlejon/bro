@@ -764,8 +764,69 @@
         activeMutationObservers.clear();
         activeResizeObservers.clear();
         activeIntersectionObservers.clear();
+        performanceObservers.clear();
         mutationMicrotaskQueued = false;
     });
+
+    // PerformanceObserver over User Timing: marks and measures, delivered in a
+    // microtask after they are made.
+    const performanceObservers = new Set();
+    const ENTRY_TYPES = Object.freeze(['mark', 'measure']);
+
+    class PerformanceObserverEntryList {
+        #entries;
+        constructor(entries) { this.#entries = entries; }
+        getEntries() { return this.#entries.slice(); }
+        getEntriesByType(type) { return this.#entries.filter((e) => e.entryType === type); }
+        getEntriesByName(name, type) {
+            return this.#entries.filter((e) => e.name === name && (type === undefined || e.entryType === type));
+        }
+    }
+
+    class PerformanceObserver {
+        #callback; #types = new Set(); #records = []; #queued = false;
+        static get supportedEntryTypes() { return ENTRY_TYPES; }
+        constructor(callback) {
+            if (typeof callback !== 'function') throw new TypeError('PerformanceObserver: the callback must be a function');
+            this.#callback = callback;
+        }
+        observe(options) {
+            const { entryTypes, type, buffered } = options || {};
+            if (entryTypes === undefined && type === undefined) throw new TypeError('PerformanceObserver.observe: entryTypes or type is needed');
+            const wanted = entryTypes !== undefined ? [...entryTypes] : [type];
+            const known = wanted.filter((t) => ENTRY_TYPES.includes(t));
+            if (known.length < wanted.length) {
+                console.warn('PerformanceObserver.observe: no entries of type ' + wanted.filter((t) => !known.includes(t)).join(', ') + ' are made here, only ' + ENTRY_TYPES.join(', '));
+            }
+            if (entryTypes !== undefined) this.#types.clear();
+            for (const t of known) this.#types.add(t);
+            if (this.#types.size) performanceObservers.add(this);
+            if (buffered && type !== undefined) for (const e of g.performance.getEntriesByType(type)) this.__take(e);
+        }
+        disconnect() { performanceObservers.delete(this); this.#records = []; this.#types.clear(); }
+        takeRecords() { const r = this.#records; this.#records = []; return r; }
+        __take(entry) {
+            if (!this.#types.has(entry.entryType)) return;
+            this.#records.push(entry);
+            if (this.#queued) return;
+            this.#queued = true;
+            g.queueMicrotask(() => {
+                this.#queued = false;
+                const list = this.takeRecords();
+                if (list.length) this.#callback.call(this, new PerformanceObserverEntryList(list), this);
+            });
+        }
+    }
+    for (const name of ENTRY_TYPES) {
+        const make = g.performance[name];
+        g.performance[name] = { [name](...args) {
+            const entry = make.apply(this, args);
+            for (const o of performanceObservers) o.__take(entry);
+            return entry;
+        } }[name];
+    }
+    g.PerformanceObserver = PerformanceObserver;
+    g.PerformanceObserverEntryList = PerformanceObserverEntryList;
 
     g.MutationObserver = MutationObserver;
     g.MutationRecord = MutationRecord;

@@ -105,9 +105,12 @@ struct NumberFormatOptions {
     std::string locale = "en-US";
     std::string style = "decimal";    // "decimal", "percent", "currency"
     std::string currency = "USD";
+    std::string unit, unitDisplay = "short";   // style "unit"
+    std::string notation = "standard";         // or "compact"
     bool useGrouping = true;
     int minFractionDigits = -1;
     int maxFractionDigits = -1;
+    bool fractionSet = false;   // the caller said how many
 };
 
 NumberFormatOptions parseNumberFormatOptions(std::span<const Value> a) {
@@ -119,6 +122,12 @@ NumberFormatOptions parseNumberFormatOptions(std::span<const Value> a) {
         if (ev::isString(v)) opt.style = ev::toUtf8(v);
         v = ev::getProperty(o, "currency");
         if (ev::isString(v)) opt.currency = ev::toUtf8(v);
+        v = ev::getProperty(o, "unit");
+        if (ev::isString(v)) opt.unit = ev::toUtf8(v);
+        v = ev::getProperty(o, "unitDisplay");
+        if (ev::isString(v)) opt.unitDisplay = ev::toUtf8(v);
+        v = ev::getProperty(o, "notation");
+        if (ev::isString(v)) opt.notation = ev::toUtf8(v);
         v = ev::getProperty(o, "useGrouping");
         if (ev::isBool(v)) opt.useGrouping = ev::toBool(v);
         v = ev::getProperty(o, "minimumFractionDigits");
@@ -131,6 +140,7 @@ NumberFormatOptions parseNumberFormatOptions(std::span<const Value> a) {
         else if (opt.style == "percent") opt.minFractionDigits = 0;
         else opt.minFractionDigits = 0;
     }
+    opt.fractionSet = opt.maxFractionDigits >= 0;
     if (opt.maxFractionDigits < 0) {
         if (opt.style == "currency") opt.maxFractionDigits = (opt.currency == "JPY") ? 0 : 2;
         else if (opt.style == "percent") opt.maxFractionDigits = 0;
@@ -138,6 +148,61 @@ NumberFormatOptions parseNumberFormatOptions(std::span<const Value> a) {
     }
     if (opt.maxFractionDigits < opt.minFractionDigits) opt.maxFractionDigits = opt.minFractionDigits;
     return opt;
+}
+
+// A unit as English writes it, and what stands before it. The locale's own
+// words are not known here.
+struct UnitName { const char *id, *shortOne, *shortMany, *narrow, *longOne; };
+constexpr UnitName kUnits[] = {
+    {"bit", "bit", "bit", "bit", "bit"}, {"kilobit", "kb", "kb", "kb", "kilobit"}, {"megabit", "Mb", "Mb", "Mb", "megabit"},
+    {"gigabit", "Gb", "Gb", "Gb", "gigabit"}, {"terabit", "Tb", "Tb", "Tb", "terabit"}, {"byte", "byte", "byte", "B", "byte"},
+    {"kilobyte", "kB", "kB", "kB", "kilobyte"}, {"megabyte", "MB", "MB", "MB", "megabyte"}, {"gigabyte", "GB", "GB", "GB", "gigabyte"},
+    {"terabyte", "TB", "TB", "TB", "terabyte"}, {"petabyte", "PB", "PB", "PB", "petabyte"},
+    {"microsecond", "\xCE\xBCs", "\xCE\xBCs", "\xCE\xBCs", "microsecond"}, {"nanosecond", "ns", "ns", "ns", "nanosecond"},
+    {"millisecond", "ms", "ms", "ms", "millisecond"}, {"second", "sec", "sec", "s", "second"}, {"minute", "min", "min", "m", "minute"},
+    {"hour", "hr", "hr", "h", "hour"}, {"day", "day", "days", "d", "day"}, {"week", "wk", "wks", "w", "week"},
+    {"month", "mth", "mths", "m", "month"}, {"year", "yr", "yrs", "y", "year"},
+    {"millimeter", "mm", "mm", "mm", "millimeter"}, {"centimeter", "cm", "cm", "cm", "centimeter"}, {"meter", "m", "m", "m", "meter"},
+    {"kilometer", "km", "km", "km", "kilometer"}, {"inch", "in", "in", "\xE2\x80\xB3", "inch"}, {"foot", "ft", "ft", "\xE2\x80\xB2", "foot"},
+    {"yard", "yd", "yd", "yd", "yard"}, {"mile", "mi", "mi", "mi", "mile"}, {"gram", "g", "g", "g", "gram"},
+    {"kilogram", "kg", "kg", "kg", "kilogram"}, {"ounce", "oz", "oz", "oz", "ounce"}, {"pound", "lb", "lb", "#", "pound"},
+    {"stone", "st", "st", "st", "stone"}, {"liter", "L", "L", "L", "liter"}, {"milliliter", "mL", "mL", "mL", "milliliter"},
+    {"gallon", "gal", "gal", "gal", "gallon"}, {"fluid-ounce", "fl oz", "fl oz", "fl oz", "fluid ounce"},
+    {"acre", "ac", "ac", "ac", "acre"}, {"hectare", "ha", "ha", "ha", "hectare"},
+    {"celsius", "\xC2\xB0" "C", "\xC2\xB0" "C", "\xC2\xB0" "C", "degree Celsius"}, {"fahrenheit", "\xC2\xB0" "F", "\xC2\xB0" "F", "\xC2\xB0", "degree Fahrenheit"},
+    {"degree", "deg", "deg", "\xC2\xB0", "degree"}, {"percent", "%", "%", "%", "percent"},
+};
+
+const UnitName* unitNamed(std::string_view id) {
+    for (const UnitName& u : kUnits) if (id == u.id) return &u;
+    return nullptr;
+}
+
+std::pair<std::string, std::string> unitText(const std::string& id, const std::string& display, bool one) {
+    const size_t per = id.find("-per-");
+    const UnitName* u = unitNamed(per == std::string::npos ? std::string_view(id) : std::string_view(id).substr(0, per));
+    if (!u) return {" ", id};
+    std::string name;
+    if (display == "long") {
+        name = u->longOne;
+        if (!one && std::string_view(u->id) != "percent") {
+            if (name == "foot") name = "feet";
+            else if (name == "inch") name = "inches";
+            else if (name == "stone") name = "stones";
+            else if (name.rfind("degree ", 0) == 0) name.insert(6, "s");
+            else name += "s";
+        }
+    } else {
+        name = display == "narrow" ? u->narrow : one ? u->shortOne : u->shortMany;
+    }
+    if (per != std::string::npos) {
+        const std::string_view under = std::string_view(id).substr(per + 5);
+        if (id == "mile-per-hour" && display != "long") name = "mph";
+        else if (id == "mile-per-gallon" && display != "long") name = "mpg";
+        else if (const UnitName* d = unitNamed(under)) name += display == "long" ? std::string(" per ") + d->longOne : std::string("/") + d->narrow;
+    }
+    const bool tight = display == "narrow" || (display != "long" && (name == "%" || name.rfind("\xC2\xB0", 0) == 0));
+    return {tight ? "" : " ", name};
 }
 
 struct FormattedNumber {
@@ -167,13 +232,22 @@ FormattedNumber formatNumberDetails(double num, const NumberFormatOptions& opt) 
     }
     fn.isNegative = std::signbit(num) && num != 0.0;
     double absNum = std::abs(num);
+    std::string compact;
+    int maxDigits = opt.maxFractionDigits;
+    if (opt.notation == "compact") {
+        // Two significant digits below 100 of a unit, as English writes them.
+        static constexpr std::pair<double, const char*> kScales[] = {{1e12, "T"}, {1e9, "B"}, {1e6, "M"}, {1e3, "K"}};
+        for (const auto& [scale, mark] : kScales)
+            if (absNum >= scale * 0.9995) { absNum /= scale; compact = mark; break; }
+        if (!opt.fractionSet) maxDigits = absNum < 9.95 ? 1 : 0;
+    }
     if (opt.style == "percent") absNum *= 100.0;
 
-    double factor = std::pow(10.0, opt.maxFractionDigits);
+    double factor = std::pow(10.0, maxDigits);
     double rounded = std::round(absNum * factor) / factor;
 
     std::ostringstream ss;
-    ss << std::fixed << std::setprecision(opt.maxFractionDigits) << rounded;
+    ss << std::fixed << std::setprecision(maxDigits) << rounded;
     std::string numStr = ss.str();
 
     size_t dot = numStr.find('.');
@@ -234,6 +308,16 @@ FormattedNumber formatNumberDetails(double num, const NumberFormatOptions& opt) 
         fn.parts.push_back({"fraction", fracPart});
     }
 
+    if (!compact.empty()) {
+        s += compact;
+        fn.parts.push_back({"compact", compact});
+    }
+    if (opt.style == "unit") {
+        const auto [gap, name] = unitText(opt.unit, opt.unitDisplay, rounded == 1.0 && compact.empty());
+        s += gap + name;
+        if (!gap.empty()) fn.parts.push_back({"literal", gap});
+        fn.parts.push_back({"unit", name});
+    }
     if (opt.style == "percent") {
         s += "%";
         fn.parts.push_back({"percentSign", "%"});
@@ -264,6 +348,11 @@ Value makeNumberFormatInstance(const NumberFormatOptions& opt) {
         r.set("locale", ev::fromUtf8(opt.locale));
         r.set("style", ev::fromUtf8(opt.style));
         if (opt.style == "currency") r.set("currency", ev::fromUtf8(opt.currency));
+        if (opt.style == "unit") {
+            r.set("unit", ev::fromUtf8(opt.unit));
+            r.set("unitDisplay", ev::fromUtf8(opt.unitDisplay));
+        }
+        r.set("notation", ev::fromUtf8(opt.notation));
         r.set("minimumFractionDigits", ev::fromDouble(opt.minFractionDigits));
         r.set("maximumFractionDigits", ev::fromDouble(opt.maxFractionDigits));
         r.set("useGrouping", ev::fromBool(opt.useGrouping));

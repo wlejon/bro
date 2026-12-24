@@ -73,8 +73,7 @@ std::string formValue(dom::Element* el) {
         // e.g. a headless script that creates a <select>, sets .value, and
         // reads it back without an intervening flush()/layout.
         dom::Element* first = nullptr;
-        for (auto* child : el->children()) {
-            if (!tagIs(child, "option", "OPTION")) continue;
+        for (auto* child : selectOptions(el)) {
             if (!first) first = child;
             if (child->hasAttribute("selected")) return optionValue(child);
         }
@@ -123,6 +122,8 @@ void setFormValue(dom::Element* el, std::string_view value) {
         }
         if (auto* sel = el->selectControl(); sel && matchIdx >= 0)
             sel->setSelectedIndex(matchIdx);
+        else if (el->hasPendingSelectedIndex() && matchIdx >= 0)
+            el->setPendingSelectedIndex(matchIdx);   // a clone's, or one selectedIndex set
         return;
     }
 
@@ -216,8 +217,7 @@ int selectedIndex(dom::Element* el) {
     if (!tagIs(el, "select", "SELECT")) return -1;
     if (el->hasPendingSelectedIndex()) return el->pendingSelectedIndex();
     int idx = -1, i = 0;
-    for (auto* child : el->children()) {
-        if (!tagIs(child, "option", "OPTION")) continue;
+    for (auto* child : selectOptions(el)) {
         if (idx < 0) idx = 0;                      // first option is the default
         if (child->hasAttribute("selected")) { idx = i; break; }
         ++i;
@@ -241,8 +241,7 @@ void setSelectedIndex(dom::Element* el, int index) {
         // properties disagreeing about one selection, and only until the first
         // layout pass, which is the worst kind of bug to reproduce.
         int i = 0;
-        for (auto* child : el->children()) {
-            if (!tagIs(child, "option", "OPTION")) continue;
+        for (auto* child : selectOptions(el)) {
             if (i == index) child->setAttribute("selected", "");
             else if (child->hasAttribute("selected")) child->removeAttribute("selected");
             ++i;

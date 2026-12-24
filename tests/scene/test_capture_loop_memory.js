@@ -22,16 +22,22 @@ const mesh = { positions, normals, indices };
 const node = scene.createMesh(mesh);
 
 const MB = 1024 * 1024;
-function grownBy(times, draw) {
-  for (let i = 0; i < 40; i++) { node.updateMesh(mesh); draw(); }   // the arenas reach their size
-  const before = perf.stats().processBytes;
-  for (let i = 0; i < times; i++) { node.updateMesh(mesh); draw(); }
-  return (perf.stats().processBytes - before) / MB;
+// The least a hundred pictures added, of four hundreds. What is held to the end
+// adds the same 360 MB to each; the pools and the driver grow in bursts (by
+// 900 MB in all on Windows) and then not at all.
+function grownBy(draw) {
+  let least = Infinity;
+  for (let round = 0; round < 4; round++) {
+    const before = perf.stats().processBytes;
+    for (let i = 0; i < 100; i++) { node.updateMesh(mesh); draw(); }
+    least = Math.min(least, (perf.stats().processBytes - before) / MB);
+  }
+  return least;
 }
 
-const captured = grownBy(200, () => { if (scene.captureFrame(320, 180).width !== 320) throw new Error('no picture'); });
-const flushed = grownBy(200, () => flush());
-console.log(`grown by ${captured.toFixed(0)} MB over 200 captures, ${flushed.toFixed(0)} MB over 200 flushes`);
-assert(captured < 250, `200 captures of a remade mesh held ${captured.toFixed(0)} MB`);
-assert(flushed < 250, `200 flushes of a remade mesh held ${flushed.toFixed(0)} MB`);
+const captured = grownBy(() => { if (scene.captureFrame(320, 180).width !== 320) throw new Error('no picture'); });
+const flushed = grownBy(() => flush());
+console.log(`grown by ${captured.toFixed(0)} MB over 100 captures, ${flushed.toFixed(0)} MB over 100 flushes`);
+assert(captured < 150, `100 captures of a remade mesh held ${captured.toFixed(0)} MB`);
+assert(flushed < 150, `100 flushes of a remade mesh held ${flushed.toFixed(0)} MB`);
 }

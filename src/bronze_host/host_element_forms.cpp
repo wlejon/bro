@@ -565,6 +565,7 @@ void decorateElementForms(ObjectBuilder& b) {
 // names (null when it names nothing, or something else); the engine shows its
 // options under the field as the user types (engine/input_datalist.cpp).
 void decorateInputProto(ObjectBuilder& b) {
+    decorateInputNumbers(b);
     b.accessor("list",
                [](Value self_, std::span<const Value>) {
                    HostNodeState* st = hostNodeStateOfValue(self_);

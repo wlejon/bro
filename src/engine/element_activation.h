@@ -51,6 +51,8 @@ KeyActivation keyActivationFor(dom::Element* el, bool enter, bool space);
 /// most one field that blocks implicit submission. True when `field` is in a
 /// form.
 bool implicitSubmission(dom::Element* field);
+/// A checkbox or a radio button.
+bool checkable(dom::Element* el);
 
 /// `form.requestSubmit(submitter)`: run constraint validation over the form's
 /// controls (unless the form has novalidate or the submitter formnovalidate),

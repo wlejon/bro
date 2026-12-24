@@ -28,49 +28,7 @@ std::string combinedTransformString(const htmlayout::css::ComputedStyle& style) 
     const std::string_view roV = propVal("rotate");
     const std::string_view scV = propVal("scale");
     const std::string_view tfV = propVal("transform");
-    if (trV.empty() && roV.empty() && scV.empty()) return std::string(tfV);
-
-    auto splitWs = [](std::string_view sv) {
-        std::vector<std::string_view> out;
-        for (size_t i = 0; i < sv.size(); ) {
-            while (i < sv.size() && (sv[i] == ' ' || sv[i] == '\t' || sv[i] == '\n' || sv[i] == '\r' || sv[i] == '\f')) ++i;
-            size_t j = i;
-            while (j < sv.size() && sv[j] != ' ' && sv[j] != '\t' && sv[j] != '\n' && sv[j] != '\r' && sv[j] != '\f') ++j;
-            if (j > i) out.push_back(sv.substr(i, j - i));
-            i = j;
-        }
-        return out;
-    };
-    std::string combined;
-    auto appendFn = [&](const std::string& fn) {
-        if (!combined.empty()) combined += ' ';
-        combined += fn;
-    };
-    if (!trV.empty()) {
-        auto t = splitWs(trV);
-        if (t.size() == 1) appendFn("translateX(" + std::string(t[0]) + ")");
-        else if (t.size() == 2) appendFn("translate(" + std::string(t[0]) + "," + std::string(t[1]) + ")");
-        else if (t.size() >= 3) appendFn("translate3d(" + std::string(t[0]) + "," + std::string(t[1]) + "," + std::string(t[2]) + ")");
-    }
-    if (!roV.empty()) {
-        auto r = splitWs(roV);
-        if (r.size() == 1) appendFn("rotate(" + std::string(r[0]) + ")");
-        else if (r.size() == 2 && (r[0] == "x" || r[0] == "X")) appendFn("rotateX(" + std::string(r[1]) + ")");
-        else if (r.size() == 2 && (r[0] == "y" || r[0] == "Y")) appendFn("rotateY(" + std::string(r[1]) + ")");
-        else if (r.size() == 2 && (r[0] == "z" || r[0] == "Z")) appendFn("rotateZ(" + std::string(r[1]) + ")");
-        else if (r.size() >= 4) appendFn("rotate3d(" + std::string(r[0]) + "," + std::string(r[1]) + "," + std::string(r[2]) + "," + std::string(r[3]) + ")");
-    }
-    if (!scV.empty()) {
-        auto s = splitWs(scV);
-        if (s.size() == 1) appendFn("scale(" + std::string(s[0]) + ")");
-        else if (s.size() == 2) appendFn("scale(" + std::string(s[0]) + "," + std::string(s[1]) + ")");
-        else if (s.size() >= 3) appendFn("scale3d(" + std::string(s[0]) + "," + std::string(s[1]) + "," + std::string(s[2]) + ")");
-    }
-    if (!tfV.empty()) {
-        if (!combined.empty()) combined += ' ';
-        combined += tfV;
-    }
-    return combined;
+    return htmlayout::css::combineTransform(trV, roV, scV, tfV);
 }
 
 bool establishesFixedContainingBlock(const Element* elem) {

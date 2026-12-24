@@ -106,6 +106,7 @@ void decorateElementDataset(ObjectBuilder& b);
 
 void decorateElementForms(ObjectBuilder& b);
 void decorateInputProto(ObjectBuilder& b);  // HTMLInputElement.prototype
+void decorateInputNumbers(ObjectBuilder& b);  // valueAsNumber and its kin (host_input_numbers.cpp)
 void decorateCanvasProto(ObjectBuilder& b);  // HTMLCanvasElement.prototype (dom_canvas.cpp)
 void decorateElementValidity(ObjectBuilder& b);
 void decorateElementMutate(ObjectBuilder& b);

@@ -286,6 +286,12 @@ KeyActivation keyActivationFor(dom::Element* el, bool enter, bool space) {
     return KeyActivation::None;
 }
 
+bool checkable(dom::Element* el) {
+    if (!el || !tagIs(el, "input", "INPUT")) return false;
+    const std::string t = inputTypeOf(el);
+    return t == "checkbox" || t == "radio";
+}
+
 bool implicitSubmission(dom::Element* field) {
     if (!field || !tagIs(field, "input", "INPUT")) return false;
     dom::Element* form = formOwnerFor(field);
@@ -343,7 +349,16 @@ void requestFormSubmit(dom::Element* form, dom::Element* submitter) {
     evt.setIsTrusted(true);
     evt.setSubmitter(submitter);
     dom::dispatchDomEvent(form, evt);
-    // Not cancelled: bro has no default navigation — the app owns it.
+    if (evt.defaultPrevented()) return;
+    // method=dialog closes the dialog it is in, with the button's value. Any
+    // other form has no default here: bro does not navigate, the app owns it.
+    const bool own = submitter && submitter->hasAttribute("formmethod");
+    if (lowered(own ? submitter->getAttribute("formmethod") : form->getAttribute("method")) != "dialog") return;
+    for (dom::Element* p = form->parentElement(); p; p = p->parentElement()) {
+        if (!tagIs(p, "dialog", "DIALOG")) continue;
+        hostRuntimeBridge().closeDialog(p, submitter);
+        return;
+    }
 }
 
 void resetForm(dom::Element* form) {
