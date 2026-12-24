@@ -17,6 +17,9 @@ std::string buildVjpCacheKey(const brokernel::CompileResult* res, const std::str
     return k;
 }
 
+/// Vulkan and Metal can add a knob's gradient up within a subgroup first; PTX has no such call.
+bool reduces(bool wanted, const brotensor::Device& dev) { return wanted && dev.type != brotensor::DeviceType::CUDA; }
+
 std::shared_ptr<const brokernel::CompileResult> getOrCompileVjp(
     DiffTapeState& st, Value modJs, const brokernel::CompileResult& modRes,
     const std::string& fnName, uint32_t gridDim,
@@ -259,7 +262,7 @@ Value js_tapeKernel(Value self, std::span<const Value> args) {
         if (needsVjp) {
             for (size_t wi : writeParamIndices) st->slots[specs[wi].slot].requiresGrad = true;
             vjpRes = getOrCompileVjp(*st, args[0], *modRes, fnName, fwdKernel->grid_dim, diffStores, diffKnobs,
-                                     maxLoopIters, subgroupReduceKnobs, &err);
+                                     maxLoopIters, reduces(subgroupReduceKnobs, activeDev), &err);
             if (!vjpRes) {
                 return ev::throwError("DiffTape.kernel: compile_vjp('" + fnName + "') failed: " + err);
             }
@@ -397,7 +400,7 @@ Value js_tapeKernelLoss(Value self, std::span<const Value> args) {
         std::shared_ptr<const brokernel::CompileResult> vjpRes;
         if (needsVjp) {
             vjpRes = getOrCompileVjp(*st, args[0], *modRes, fnName, sumKernel.grid_dim, diffStores, diffKnobs,
-                                     maxLoopIters, subgroupReduceKnobs, &err);
+                                     maxLoopIters, reduces(subgroupReduceKnobs, activeDev), &err);
             if (!vjpRes) {
                 return ev::throwError("DiffTape.kernelLoss: compile_vjp('" + fnName + "') failed: " + err);
             }
