@@ -83,11 +83,12 @@ assert(hotTotal > p.samples / 2, 'the hot function is on most stacks: ' + hotTot
 assert(hotSelf > 0, 'the hot function has self samples');
 assert(hot.every((f) => f.tier !== 'native'), 'a JS function is never billed as native');
 
-const burnRow = p.functions.findIndex((f) => f.name.indexOf('burn') >= 0 && f.tier !== 'native');
+// burn has a row for each tier it ran in, and the stub that enters its loop's code is named after it.
+const isBurn = (i) => p.functions[i].name === 'burn' && p.functions[i].tier !== 'native';
 const hotRow = p.functions.indexOf(hot[0]);
 assert(Array.isArray(p.callers), 'callers present with callers: true');
-if (burnRow >= 0) {
-    assert(p.callers.some((e) => e.caller === burnRow && p.functions[e.callee].name.indexOf('hotLoopForProfiler') >= 0),
+if (p.functions.some((f, i) => isBurn(i))) {
+    assert(p.callers.some((e) => isBurn(e.caller) && p.functions[e.callee].name.indexOf('hotLoopForProfiler') >= 0),
            'an edge burn -> hotLoopForProfiler');
 }
 assert(p.callers.every((e) => e.caller < p.functions.length && e.callee < p.functions.length && e.count > 0),
