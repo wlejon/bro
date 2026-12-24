@@ -187,6 +187,7 @@
  * for d the camera distance past `start`; otherwise a linear start..end ramp
  * when end > 0.
  * @typedef {Object} FogConfig
+ * @property {boolean} [enabled]  false turns fog off, whatever else is given.
  * @property {string} [mode]  "linear" ignores density; "none" (or "off") turns fog off. Any other value, or none, picks by density as above.
  * @property {Array<number>|string} [color]  [r, g, b], or a CSS colour string as createMesh takes.
  * @property {number} [density]  Exponential mode density per world unit.

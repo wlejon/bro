@@ -62,6 +62,10 @@ if (!scene) {
     assert(f0.r - f1.r > 150,
         `fog moved far box strongly toward fog color (${f0.r} -> ${f1.r})`);
 
+    scene.setFog({ enabled: false, density: 0.05, color: [0, 1, 0] });
+    const off = px(...farPx);
+    assert(off.r > 200, `enabled: false turns it off whatever else is given (r=${off.r})`);
+
     // --- startDistance: pushing the fog-free zone past the far box unfogs it
     scene.setFog({ density: 0.05, startDistance: 60, color: [0, 1, 0] });
     let f2 = px(...farPx);

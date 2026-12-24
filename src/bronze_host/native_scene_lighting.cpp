@@ -248,6 +248,8 @@ Value sgSetFog(Value self, std::span<const Value> a) {
         readOptFloat(opts.get(), "heightFalloff", hFalloff);
         v = ev::getProperty(opts.get(), "height");
         if (!ev::isUndefined(v)) { heightGiven = true; height = ev::toDouble(v); }
+        v = ev::getProperty(opts.get(), "enabled");
+        if (!ev::isUndefined(v) && !ev::toBool(v)) mode = "none";
     }
 
     if (heightGiven && hFalloff > 0.0f && density > 0.0f && std::isfinite(height)) {
