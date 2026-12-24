@@ -142,7 +142,7 @@ std::vector<util::DatePart> partsOf(const Moment& m, const DateTimeOptions& opt)
     std::vector<util::DatePart> parts = util::formatDateParts(fieldsOf(static_cast<int64_t>(std::floor(local / 1000.0))), req, localeDataFor(opt.locale));
     if (!opt.timeZoneName.empty() && !plain) {
         parts.push_back({"literal", req.hour || req.minute || req.second ? " " : ", "});
-        parts.push_back({"timeZoneName", ev::timeZoneAbbreviation(m.ms, zone)});
+        parts.push_back({"timeZoneName", opt.timeZoneName == "long" ? ev::timeZoneLongName(m.ms, zone) : ev::timeZoneAbbreviation(m.ms, zone)});
     }
     return parts;
 }
