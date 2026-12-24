@@ -74,6 +74,8 @@ struct AtmosphereParams {
     // The planet's surface, a Lambertian reflector: it lights the air (the
     // multiple scattering) and the lower hemisphere of everything on it.
     float groundAlbedo[3] = {0.3f, 0.3f, 0.3f};
+    // Or water of that colour, which mirrors the sky as well.
+    bool  groundWater = false;
 
     // World Y that sits on the planet's surface. Terrain built around y = 0
     // wants 0; a world whose ground sits at 1200 m wants 1200.

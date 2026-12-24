@@ -8,7 +8,7 @@
 module atmosphere;
 
 pub struct Atmosphere {
-    sun_dir: vec4<f32>,          // xyz the unit vector toward the sun, w 1 when the atmosphere is on
+    sun_dir: vec4<f32>,          // xyz the unit vector toward the sun, w 1 when the atmosphere is on, 2 when its ground is water
     sun_illuminance: vec4<f32>,  // rgb the sun's illuminance at the top of the air, w its angular radius
     rayleigh: vec4<f32>,         // rgb scattering a metre at the ground, w the scale height
     mie: vec4<f32>,              // rgb scattering a metre at the ground, w the scale height

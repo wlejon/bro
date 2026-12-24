@@ -314,6 +314,7 @@ struct World::Impl {
     std::vector<std::shared_ptr<InstanceTableState>> instanceTables;
     float baseGravity[3] = {0.0f, -9.81f, 0.0f};
     Sea sea;
+    WaterFaces waterFaces;                               // as waterMesh last had them, without the hulls' sides
     std::unordered_map<std::uint32_t, WaterSkin> skins;  // by body: what of it meets the water
     const WaterSkin* skinFor(std::uint32_t slot);
     void applyWater(const World& self, float dt, int parts);  // before Box3D's step (world_water.cpp)

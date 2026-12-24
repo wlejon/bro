@@ -66,13 +66,16 @@ class World {
      * The water's surface to draw as it is now: `{ positions, normals, indices }` for a mesh node (as
      * `createMesh({ mesh })` and `updateMesh` take it), in the world's space. A square about `size` m wide
      * (200) round `at` [x, z] ([0, 0]). Its edges are about `cell` m long (0.3) near `at` and near open hulls and
-     * longer the farther off, 4 % of how far, so a sea of 2 km has little more to it than one of 200 m; waves
+     * longer the farther off, 5 % of how far, so a sea of 2 km has little more to it than one of 200 m; waves
      * too short for the faces they lie on fade out there. Put `at` under what the camera looks at, or the
      * camera. The faces keep their places in the world as `at` moves.
      *
      * It has a hole where the inside of an open skin is (`setSkin`: a boat), to its side exactly, so no
      * sea stands in the boat, and the water it holds (`waterIn`) lies in there. Draw that hull with both its sides, or with an inner one. Closed bodies stand
      * in it as they are.
+     *
+     * With `scene.setAtmosphere({ groundWater: true, groundAlbedo: [0.02, 0.06, 0.07] })` what lies past its end and
+     * what its waves mirror under the horizon is water as well.
      *
      * @param {{at?: number[], size?: number, cell?: number}} [options]
      * @returns {{positions: Float32Array, normals: Float32Array, indices: Uint32Array}}

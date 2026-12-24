@@ -36,6 +36,16 @@ struct Sea {
     void turnTo(double t);
 };
 
+// Faces of its surface, seen from above.
+struct WaterFaces {
+    struct Flat { double x = 0, z = 0; };
+    struct Fine { double x = 0, z = 0, reach = 0; };
+    std::vector<Flat> v;
+    std::vector<std::uint32_t> t;
+    std::vector<Fine> about;          // where they are small, how far about,
+    double size = 0, cell = 0;        // and what World::waterMesh was asked for
+};
+
 struct WaterSkin {
     std::vector<thin_detail::D3> p;   // in the body's space
     std::vector<std::int32_t> t;      // three a face, seen from outside counter-clockwise
