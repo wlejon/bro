@@ -23,9 +23,10 @@ namespace {
 
 constexpr double kAir = 1.2;          // kg/m^3
 constexpr double kBackOut = 0.05;     // of what they are apart: how far out something is let in a substep that began inside
-constexpr std::size_t kLot = 12;      // points of a sheet to a thread at a time
+constexpr std::size_t kLot = 20;      // points of a sheet to a thread at a time
 constexpr std::size_t kFew = 256;     // points fewer than which are one thread's
 constexpr int kThreads = 8;           // at most: a group has no more to share out
+constexpr double kShare = 0.06;        // of what a substep's first pass moves a sheet: less than that is settled
 constexpr int kTimes = 20;            // over each substep's blocks, at most
 constexpr double kStill = 3e-5;       // of its radius: a point that moves less in one has settled (at 1e-4 folds stay standing)
 constexpr double kFastest = 300;      // m/s
@@ -524,7 +525,9 @@ bool ThinSolve::sheetPoint(Thin& k, std::size_t thing, std::size_t i) {
         carry(p);
     } else {
         p.x += by;
-        if (length(by) < kStill * p.radius) return false;
+        const double far = length(by);
+        if (l.settled <= 0) shifts[static_cast<std::size_t>(o) + i] = far;
+        if (far < std::max(kStill * p.radius, l.settled)) return false;
         stir(thing, o + static_cast<std::int32_t>(i));
         return true;
     }
@@ -695,6 +698,16 @@ void ThinSolve::run() {
     finish();
 }
 
+// How little is settled, by what the first pass moved: what flies about need not be worked out as
+// finely as what lies still.
+void ThinSolve::settle(std::size_t thing) {
+    const auto o = static_cast<std::size_t>(base[thing]);
+    const std::size_t n = t.things[thing]->count();
+    double all = 0;
+    for (std::size_t i = o; i < o + n; i++) all += shifts[i] * shifts[i];
+    lists[thing].settled = std::max(1e-300, kShare * std::sqrt(all / static_cast<double>(n)));
+}
+
 void ThinSolve::solve() {
     for (auto& k : t.things) if (k) for (Thin::Edge& e : k->edges) e.pull = 0;
     const int n = std::max(1, static_cast<int>(std::ceil(T * t.rate - 1e-3)));
@@ -757,6 +770,7 @@ void ThinSolve::solve() {
         carried();
         touch();
         awake.assign(pt.size(), 1);
+        shifts.assign(pt.size(), 0.0);
         for (Body& b : bodies) b.told = b.off, b.toldTurn = b.turn;
         restless = true;
         for (int again = 0; again < kTimes && restless; again++) {
@@ -765,7 +779,9 @@ void ThinSolve::solve() {
                 Thin* k = t.things[q].get();
                 if (!k) continue;
                 if (k->sheet()) {
+                    if (again == 0) lists[q].settled = 0;
                     sheet(*k, q, (s + again) % 2 == 0);
+                    if (again == 0) settle(q);
                 } else {
                     // From one cut to the next: a closed one's begin after its first cut.
                     const std::size_t all = k->edges.size();

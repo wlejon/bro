@@ -577,7 +577,8 @@ class World {
      * 1/60 s step, a knot in 240 points about 10 ms, 625 points of cloth folded on themselves
      * about 40 ms (`counts.thinMs`; `thinRate` trades that against stiffness). Cloth of 256 points
      * or more is shared among the world's `workers` (up to 8), to the same result: that one takes
-     * about 15 ms on 8, a skirt of 1456 points on a running figure 200 ms on one and 55 on 8.
+     * about 16 ms on 8, a skirt of 1456 points on a walking figure 63 ms on one and 17 on 8, and
+     * on a running one 95 and 26.
      *
      * @param {{points: number[]|Float32Array, triangles?: number[]|Int32Array, radius?: number,
      *          mass?: number, friction?: number, stretch?: number, bend?: number, keepShape?: boolean,

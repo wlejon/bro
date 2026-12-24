@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <algorithm>
 #include <tuple>
 #include <vector>
 
@@ -151,12 +152,30 @@ struct Couple {
     bool own;
 };
 
-// An edge, a point or a triangle, and the box it may be anywhere in until pairs are looked for again.
+// The box something is in now, and the one it will be in when pairs are looked for again: between
+// the two it goes straight from one to the other.
+struct Span {
+    D3 lo[2] = {{1e30, 1e30, 1e30}, {1e30, 1e30, 1e30}}, hi[2] = {{-1e30, -1e30, -1e30}, {-1e30, -1e30, -1e30}};
+    void take(int w, D3 a, D3 b) {
+        lo[w] = {std::min(lo[w].x, a.x), std::min(lo[w].y, a.y), std::min(lo[w].z, a.z)};
+        hi[w] = {std::max(hi[w].x, b.x), std::max(hi[w].y, b.y), std::max(hi[w].z, b.z)};
+    }
+    void take(int w, D3 x, double by) { take(w, x - D3{by, by, by}, x + D3{by, by, by}); }
+    void take(const Span& o) { for (int w = 0; w < 2; w++) take(w, o.lo[w], o.hi[w]); }
+    // (Apart the same way at both ends of the time, they are apart all through it.)
+    bool apart(const Span& o) const {
+        return (lo[0].x > o.hi[0].x && lo[1].x > o.hi[1].x) || (o.lo[0].x > hi[0].x && o.lo[1].x > hi[1].x) ||
+               (lo[0].y > o.hi[0].y && lo[1].y > o.hi[1].y) || (o.lo[0].y > hi[0].y && o.lo[1].y > hi[1].y) ||
+               (lo[0].z > o.hi[0].z && lo[1].z > o.hi[1].z) || (o.lo[0].z > hi[0].z && o.lo[1].z > hi[1].z);
+    }
+};
+
+// An edge, a point or a triangle.
 struct Element {
     std::int32_t a, b, c, thing, edge;
     std::uint32_t id;
     float reach;
-    D3 lo, hi;
+    Span in;
 };
 
 }  // namespace thin_detail
@@ -179,12 +198,14 @@ struct ThinSolve {
     std::size_t thingOf(std::int32_t i) const { return static_cast<std::size_t>(std::upper_bound(base.begin(), base.end(), i) - base.begin()) - 1; }
     std::vector<Contact> contacts;
     std::vector<std::int32_t> ofPoint, first;  // the contacts of each point: ofPoint[first[i] .. first[i + 1]]
-    std::vector<thin_detail::Couple> couples;  // what may touch before a point has gone further than its `roam` from where it was `listed`
+    std::vector<thin_detail::Couple> couples;  // what may touch until a point is further than its `roam` from where it was going when `listed`
     std::vector<thin_detail::Element> elements;  // edges, then points, then triangles: from `points` and `faces` on
     std::size_t points = 0, faces = 0;
-    std::vector<D3> listed;
+    std::vector<D3> listed, going;    // where each point was then, and its speed
+    int since = 0, until = 0;         // substeps since then, and how many it was for
     std::vector<double> roam;
     struct Lists {                    // a sheet's edges and bends by point, and the points they tie it to
+        double settled = 0;   // m: what goes less than this in a pass has settled
         std::vector<std::int32_t> edge, edgeAt, bend, bendAt, tied, tiedAt;
         // What of them stays as it is through a step, by point (rows()): its edges, and what its bends come to
         // together: each other point's pull on it is `by` times how far off it is.
@@ -197,6 +218,8 @@ struct ThinSolve {
     };
     std::vector<std::uint8_t> awake;  // points of sheets that something about has moved since they were last seen to
     std::vector<Lists> lists;
+    std::vector<double> shifts;       // how far each point went in the substep's first pass
+    void settle(std::size_t thing);
     bool restless = false;            // something still moved in the last pass
     std::vector<S3> diag, over, band, beside; // cord()'s
     std::vector<thin_detail::F3> solved;
@@ -250,7 +273,6 @@ struct ThinSolve {
     void nearSelf();
     void pairs();
     bool pairsHold() const;
-    std::pair<D3, D3> together() const;  // how far all have gone since `pairs`, on average, and how fast
     void inside(const std::vector<ThinSolver::Kept>& old, const std::vector<bool>& taken);
 
     // thin_solver.cpp

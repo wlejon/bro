@@ -2,6 +2,7 @@
 #include "thin_solve.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -14,8 +15,10 @@ using namespace thin_detail;
 namespace {
 
 constexpr std::size_t kBoxes = 512;   // to a thread at a time
+constexpr std::size_t kLeaf = 4;      // to a box of the tree they are looked for by
 constexpr double kFar = 0.1;          // m: as far as what may touch is looked for
-constexpr double kAhead = 6;          // substeps a point may go on as it does before that is looked for again
+constexpr int kAhead = 12;            // substeps, at most, that what may touch is looked for ahead
+constexpr double kAstray = 0.2;       // of how far a point goes by then: how far it may be from where it was going
 
 // The nearest places of two edges: s along a-b, t along c-d.
 void nearestOfEdges(D3 a, D3 b, D3 c, D3 d, double& s, double& t) {
@@ -106,6 +109,7 @@ bool nearStill(b3ShapeId shape, const b3PlaneResult* res, int count, void* conte
 struct Movers {
     ThinSolve* s;
     std::vector<std::int32_t> list;
+    bool still = false;   // and something that does not
 };
 
 bool findMovers(b3ShapeId shape, void* context) {
@@ -113,6 +117,7 @@ bool findMovers(b3ShapeId shape, void* context) {
     if (void* u = b3Body_GetUserData(b3Shape_GetBody(shape))) {
         const std::int32_t body = c.s->bodyOf(slotOf(u));
         if (body >= 0 && c.s->bodies[static_cast<std::size_t>(body)].moves) c.list.push_back(body);
+        else c.still = true;
     }
     return true;
 }
@@ -149,7 +154,7 @@ void ThinSolve::nearBodies() {
             if (!w.structures.empty()) w.holdStructuresForAABB(mn, mx, k->desc.mask);
         }
         // (As far as anything goes in a step, so that what its step took past it is found.)
-        Movers movers{this, {}};
+        Movers movers{this, {}, false};
         double far = 0;
         for (const Body& b : bodies) far = std::max(far, length(b.vel) * left);
         for (const Moved& m : w.moved) if (w.bodies[m.body].alive) far = std::max(far, length(of(b3Vec3{w.bodies[m.body].linVel[0], w.bodies[m.body].linVel[1], w.bodies[m.body].linVel[2]})) * left);
@@ -167,7 +172,7 @@ void ThinSolve::nearBodies() {
             Near c{this, k, o, a, b, (static_cast<std::uint64_t>(which) * 2 + (b >= 0 ? 1 : 0)) << 32, p.x, along, &out};
             const b3Pos origin{p.x.x, p.x.y, p.x.z};
             b3Capsule cap{{0, 0, 0}, toB3(along), static_cast<float>(1.5 * r + std::min(0.3, 1.5 * goes * h))};
-            b3World_CollideMover(w.world, origin, &cap, f, nearStill, &c);
+            if (movers.still) b3World_CollideMover(w.world, origin, &cap, f, nearStill, &c);
             for (std::size_t m = 0; m < movers.list.size(); m++) {
                 const Body& u = bodies[static_cast<std::size_t>(movers.list[m])];
                 const D3 its = u.vel + u.dvel;
@@ -228,25 +233,17 @@ void ThinSolve::inside(const std::vector<ThinSolver::Kept>& old, const std::vect
     }
 }
 
-// Whether all that can come to touch in the substep to come is still among what `pairs` found:
-// no point has gone, or is about to go, further than it was let roam. What all of them do
-// together (a cloth that falls) brings none of them nearer another.
+// Whether each point is still near enough to where it was going when pairs were looked for.
 bool ThinSolve::pairsHold() const {
-    if (roam.size() != pt.size()) return false;
-    const auto [gone, goes] = together();
-    for (std::size_t i = 0; i < pt.size(); i++)
-        if (length(pt[i].x - listed[i] - gone) + std::min(kFar, length(pt[i].v - goes) * h) > roam[i]) return false;
-    return true;
-}
-
-std::pair<D3, D3> ThinSolve::together() const {
-    D3 gone, goes;
+    if (roam.size() != pt.size() || since >= until) return false;
+    const double by = since * h, then = (since + 1) * h;
     for (std::size_t i = 0; i < pt.size(); i++) {
-        if (listed.size() == pt.size()) gone += pt[i].x - listed[i];
-        goes += pt[i].v;
+        const D3 off = pt[i].x - listed[i];
+        const double most = roam[i] * roam[i];
+        const D3 is = off - going[i] * by, will = off + pt[i].v * h - going[i] * then;
+        if (dot(is, is) > most || dot(will, will) > most) return false;
     }
-    const double one = 1.0 / static_cast<double>(std::max<std::size_t>(1, pt.size()));
-    return {gone * one, goes * one};
+    return true;
 }
 
 // The parts of the thin things that can touch.
@@ -254,7 +251,7 @@ void ThinSolve::parts() {
     std::uint32_t id = 0;
     const auto add = [&](std::size_t thing, std::int32_t edge, std::int32_t a, std::int32_t b, std::int32_t c) {
         const std::int32_t o = base[thing];
-        elements.push_back({o + a, o + b, o + c, static_cast<std::int32_t>(thing), edge, id, t.things[thing]->desc.radius * 1.25f, {}, {}});
+        elements.push_back({o + a, o + b, o + c, static_cast<std::int32_t>(thing), edge, id, t.things[thing]->desc.radius * 1.25f, {}});
     };
     bool sheets = false;
     for (std::size_t q = 0; q < t.things.size(); q++) {
@@ -280,12 +277,21 @@ void ThinSolve::parts() {
 
 // What of the thin things may come to touch before long, as contacts still to be worked out.
 void ThinSolve::pairs() {
-    listed.clear();
-    const D3 goes = together().second;
+    // (What all of them do together brings none of them nearer.)
+    D3 goes;
+    for (const Point& p : pt) goes += p.v;
+    goes = goes * (1.0 / static_cast<double>(std::max<std::size_t>(1, pt.size())));
+    double fastest = 0;
+    for (const Point& p : pt) fastest = std::max(fastest, length(p.v - goes));
+    until = static_cast<int>(std::clamp(kFar / std::max(1e-9, fastest * h), 2.0, static_cast<double>(kAhead)));
+    since = 0;
+    listed.resize(pt.size());
+    going.resize(pt.size());
     roam.resize(pt.size());
     for (std::size_t i = 0; i < pt.size(); i++) {
-        listed.push_back(pt[i].x);
-        roam[i] = std::min(kFar, std::max(0.5 * static_cast<double>(pt[i].radius), kAhead * length(pt[i].v - goes) * h));
+        listed[i] = pt[i].x;
+        going[i] = pt[i].v;
+        roam[i] = 0.5 * static_cast<double>(pt[i].radius) + kAstray * length(pt[i].v - goes) * until * h;
     }
     couples.clear();
     if (elements.empty()) parts();
@@ -295,14 +301,12 @@ void ThinSolve::pairs() {
     team.run((el.size() + kBoxes - 1) / kBoxes, [&](std::size_t lot) {
         for (std::size_t i = lot * kBoxes; i < std::min(el.size(), (lot + 1) * kBoxes); i++) {
             Element& e = el[i];
-            e.lo = {1e30, 1e30, 1e30};
-            e.hi = {-1e30, -1e30, -1e30};
-            for (std::int32_t q : {e.a, e.b, e.c}) {
-                const D3 x = pt[static_cast<std::size_t>(q)].x;
-                const double m = e.reach + roam[static_cast<std::size_t>(q)];
-                e.lo = {std::min(e.lo.x, x.x - m), std::min(e.lo.y, x.y - m), std::min(e.lo.z, x.z - m)};
-                e.hi = {std::max(e.hi.x, x.x + m), std::max(e.hi.y, x.y + m), std::max(e.hi.z, x.z + m)};
-            }
+            e.in = {};
+            for (int w = 0; w < 2; w++)
+                for (std::int32_t q : {e.a, e.b, e.c}) {
+                    const auto at = static_cast<std::size_t>(q);
+                    e.in.take(w, pt[at].x + (going[at] - goes) * (w * until * h), e.reach + roam[at]);
+                }
         }
     });
     const auto meet = [&](std::int32_t i, std::int32_t j, std::vector<Couple>& out) {
@@ -311,7 +315,7 @@ void ThinSolve::pairs() {
         const auto ui = static_cast<std::size_t>(i), uj = static_cast<std::size_t>(j);
         const bool edgeEdge = uj < edges, face = ui >= edges && ui < faces && uj >= faces;
         if (!edgeEdge && !face) return;
-        if (a.lo.x > b.hi.x || b.lo.x > a.hi.x || a.lo.y > b.hi.y || b.lo.y > a.hi.y || a.lo.z > b.hi.z || b.lo.z > a.hi.z) return;
+        if (a.in.apart(b.in)) return;
         const Thin &ka = *t.things[static_cast<std::size_t>(a.thing)], &kb = *t.things[static_cast<std::size_t>(b.thing)];
         Couple p;
         p.kind = face ? Contact::Face : Contact::Edges;
@@ -352,68 +356,84 @@ void ThinSolve::pairs() {
         p.key = static_cast<std::uint64_t>(a.id) << 32 | static_cast<std::uint64_t>(b.id) << 1;
         out.push_back(p);
     };
-    // By cells as wide as the widest of them: each looked for among those of the cells about it.
-    struct Cell {
-        std::uint64_t at;
-        std::int32_t i;
+    // Each lot of them that lie near each other in a box, those boxes by twos in others, up to one about
+    // them all: what misses a box misses all that is in it.
+    struct Tree {
+        std::vector<std::int32_t> order;
+        std::vector<Span> box;   // box[i] about box[2 i] and box[2 i + 1]; the lots' own from `lots` on
+        std::size_t lots = 1;
     };
-    std::vector<Cell> cells, sorted;
-    std::vector<std::uint64_t> places;   // of the cells there are, in order, and where in `cells` each begins
-    std::vector<std::size_t> starts;
-    const auto among = [&](std::size_t from, std::size_t to) {
-        if (to - from < 2) return;
-        double widest = 1e-6;
-        D3 lo = el[from].lo, hi = el[from].hi;
+    const auto grow = [&](std::size_t from, std::size_t to) {
+        Tree tree;
+        Span about;
+        for (std::size_t i = from; i < to; i++) about.take(el[i].in);
+        const D3 lo = about.lo[0];
+        const double wide = std::max({1e-9, about.hi[0].x - lo.x, about.hi[0].y - lo.y, about.hi[0].z - lo.z});
+        // By place: the bits of the three in turn, so that what is near in one number is near in all.
+        const auto spread = [](double u) {
+            auto v = static_cast<std::uint32_t>(std::clamp(u, 0.0, 1.0) * 1023);
+            v = (v | v << 16) & 0x030000ff;
+            v = (v | v << 8) & 0x0300f00f;
+            v = (v | v << 4) & 0x030c30c3;
+            return (v | v << 2) & 0x09249249;
+        };
+        struct Cell { std::uint32_t at; std::int32_t i; };
+        std::vector<Cell> cells, sorted(to - from);
         for (std::size_t i = from; i < to; i++) {
-            const Element& e = el[i];
-            widest = std::max({widest, e.hi.x - e.lo.x, e.hi.y - e.lo.y, e.hi.z - e.lo.z});
-            lo = {std::min(lo.x, e.lo.x), std::min(lo.y, e.lo.y), std::min(lo.z, e.lo.z)};
-            hi = {std::max(hi.x, e.hi.x), std::max(hi.y, e.hi.y), std::max(hi.z, e.hi.z)};
+            const D3 c = ((el[i].in.lo[0] + el[i].in.hi[0]) * 0.5 - lo) * (1 / wide);
+            cells.push_back({spread(c.x) << 2 | spread(c.y) << 1 | spread(c.z), static_cast<std::int32_t>(i)});
         }
-        // (One number a cell, with room about them all, so that the one beside is a cell too.)
-        while ((hi.x - lo.x) / widest > 2e6 || (hi.y - lo.y) / widest > 2e6 || (hi.z - lo.z) / widest > 2e6) widest *= 2;
-        const auto wide = [&](double l) { return static_cast<std::uint64_t>(l / widest) + 3; };
-        const std::uint64_t nz = wide(hi.z - lo.z), nyz = wide(hi.y - lo.y) * nz;
-        cells.resize(to - from);
-        std::uint64_t most = 0;
-        for (std::size_t i = from; i < to; i++) {
-            const D3 c = ((el[i].lo + el[i].hi) * 0.5 - lo) * (1 / widest);
-            const std::uint64_t at = (static_cast<std::uint64_t>(c.x) + 1) * nyz + (static_cast<std::uint64_t>(c.y) + 1) * nz + static_cast<std::uint64_t>(c.z) + 1;
-            cells[i - from] = {at, static_cast<std::int32_t>(i)};
-            most = std::max(most, at);
-        }
-        for (int by = 0; by < 64 && most >> by; by += 11) {   // eleven bits at a time, each keeping the order of the last
-            std::size_t many[2049] = {};
-            for (const Cell& c : cells) many[(c.at >> by & 2047) + 1]++;
-            for (int i = 0; i < 2048; i++) many[i + 1] += many[i];
-            sorted.resize(cells.size());
-            for (const Cell& c : cells) sorted[many[c.at >> by & 2047]++] = c;
+        for (int by = 0; by < 30; by += 10) {   // ten bits at a time, each keeping the order of the last
+            std::size_t many[1025] = {};
+            for (const Cell& c : cells) many[(c.at >> by & 1023) + 1]++;
+            for (int i = 0; i < 1024; i++) many[i + 1] += many[i];
+            for (const Cell& c : cells) sorted[many[c.at >> by & 1023]++] = c;
             cells.swap(sorted);
         }
-        starts.clear();
-        places.clear();
-        for (std::size_t i = 0; i < cells.size(); i++) if (!i || cells[i].at != cells[i - 1].at) starts.push_back(i), places.push_back(cells[i].at);
-        starts.push_back(cells.size());
-        gatherAll(places.size(), 32, couples, [&](std::size_t first, std::size_t last, std::vector<Couple>& out) {
+        for (const Cell& c : cells) tree.order.push_back(c.i);
+        while (tree.lots * kLeaf < to - from) tree.lots *= 2;
+        tree.box.resize(2 * tree.lots);
+        for (std::size_t i = 0; i < cells.size(); i++) tree.box[tree.lots + i / kLeaf].take(el[static_cast<std::size_t>(cells[i].i)].in);
+        for (std::size_t i = tree.lots - 1; i > 0; i--) tree.box[i].take(tree.box[2 * i]), tree.box[i].take(tree.box[2 * i + 1]);
+        return tree;
+    };
+    // Each lot of the one with those of the other that it may touch; of one with itself, each two once.
+    const auto among = [&](const Tree& one, const Tree& other) {
+        const bool itself = &one == &other;
+        const auto of = [](const Tree& t, std::size_t lot) { return std::pair{std::min(t.order.size(), lot * kLeaf), std::min(t.order.size(), (lot + 1) * kLeaf)}; };
+        gatherAll((one.order.size() + kLeaf - 1) / kLeaf, 32, couples, [&](std::size_t first, std::size_t last, std::vector<Couple>& out) {
             for (std::size_t s = first; s < last; s++) {
-                for (std::size_t i = starts[s]; i < starts[s + 1]; i++) for (std::size_t j = i + 1; j < starts[s + 1]; j++) meet(cells[i].i, cells[j].i, out);
-                // The half of the cells about it that comes after: by threes beside each other.
-                const std::uint64_t at = places[s];
-                const std::pair<std::uint64_t, std::uint64_t> rows[5] = {{at + 1, at + 1}, {at + nz - 1, at + nz + 1}, {at + nyz - nz - 1, at + nyz - nz + 1},
-                                                                         {at + nyz - 1, at + nyz + 1}, {at + nyz + nz - 1, at + nyz + nz + 1}};
-                for (const auto& [a, b] : rows)
-                    for (std::size_t q = static_cast<std::size_t>(std::lower_bound(places.begin(), places.end(), a) - places.begin()); q < places.size() && places[q] <= b; q++)
-                        for (std::size_t i = starts[s]; i < starts[s + 1]; i++) for (std::size_t j = starts[q]; j < starts[q + 1]; j++) meet(cells[i].i, cells[j].i, out);
+                const Span& mine = one.box[one.lots + s];
+                const auto [a0, a1] = of(one, s);
+                struct Part { std::size_t box, to; };   // and the first lot after those in it
+                Part todo[64];
+                int n = 0;
+                todo[n++] = {1, other.lots};
+                for (std::size_t wide = 0; n > 0;) {
+                    const Part p = todo[--n];
+                    if ((itself && p.to <= s) || mine.apart(other.box[p.box])) continue;
+                    if (p.box < other.lots) {
+                        wide = other.lots >> std::bit_width(p.box);   // how many lots each half has
+                        todo[n++] = {2 * p.box + 1, p.to};
+                        todo[n++] = {2 * p.box, p.to - wide};
+                        continue;
+                    }
+                    const auto [b0, b1] = of(other, p.box - other.lots);
+                    const bool same = itself && p.box - other.lots == s;
+                    for (std::size_t i = a0; i < a1; i++) for (std::size_t j = same ? i + 1 : b0; j < b1; j++) meet(one.order[i], other.order[j], out);
+                }
             }
         });
     };
-    among(0, edges);
-    among(edges, el.size());
+    const Tree lines = grow(0, edges);
+    among(lines, lines);
+    if (faces < el.size()) among(grow(edges, faces), grow(faces, el.size()));
 }
 
 // Of those of the thin things with each other, the ones that can come to touch in the substep to come.
 void ThinSolve::nearSelf() {
     if (!pairsHold()) pairs();
+    since++;
     gatherAll(couples.size(), 1024, contacts, [&](std::size_t from, std::size_t to, std::vector<Contact>& out) { for (std::size_t q = from; q < to; q++) {
         const Couple& u = couples[q];
         Contact c;
