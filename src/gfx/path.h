@@ -117,10 +117,10 @@ struct Stroke {
 /// be enlarged when drawn.
 Path strokeOutline(const Path& p, const Stroke& s, float scale = 1);
 
-/// Lengths along a path's first contour (SVG's textPath).
+/// Lengths along a path's first contour (SVG's textPath), or along them all.
 class PathMeasure {
 public:
-    explicit PathMeasure(const Path& p, float tolerance = 0.01f);
+    explicit PathMeasure(const Path& p, float tolerance = 0.01f, bool allContours = false);
     float length() const { return lengths_.empty() ? 0 : lengths_.back(); }
     /// The place `distance` along and the unit direction there.
     bool at(float distance, Point& pos, Point& tangent) const;

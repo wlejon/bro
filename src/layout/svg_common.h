@@ -49,8 +49,12 @@ gfx::Matrix viewportMatrix(float vpW, float vpH,
 // nested viewport transform for inner <svg> elements. `tag` must be lowercased.
 gfx::Matrix ownTransform(const dom::Element* el, const std::string& tag);
 
-// Depth-first search for a descendant (or self) with a matching id attribute.
+// The element an id names: under `root` (an <svg>), else anywhere in its
+// document, as a page keeps its icons as symbols in an <svg> of their own.
 const dom::Element* findById(const dom::Element* root, const std::string& id);
+// Whether findById looked past an <svg> since this was last asked: what it drew
+// then depends on more than the <svg> itself.
+bool takeReadOutside();
 
 // Convert an SVG basic shape (rect/circle/ellipse/line/polygon/polyline) or a
 // <path> into path data ('d') in the element's local user units. Returns "" if

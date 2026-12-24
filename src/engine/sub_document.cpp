@@ -103,6 +103,7 @@ void SubDocAnimations::deliverEvents() {
         dom::TransitionEvent tevt(ev.type, true, false);
         tevt.setPropertyName(ev.name);
         tevt.setElapsedTime(ev.elapsedTime);
+        tevt.setPseudoElement(dom::pseudoName(ev.pseudo));
         tevt.setIsTrusted(true);
         dom::dispatchDomEvent(ev.element, tevt);
     }
@@ -110,6 +111,7 @@ void SubDocAnimations::deliverEvents() {
         dom::AnimationEvent aevt(ev.type, true, false);
         aevt.setAnimationName(ev.name);
         aevt.setElapsedTime(ev.elapsedTime);
+        aevt.setPseudoElement(dom::pseudoName(ev.pseudo));
         aevt.setIsTrusted(true);
         dom::dispatchDomEvent(ev.element, aevt);
     }
@@ -185,6 +187,7 @@ void buildSubDocDocument(SubDocRef d, const SubDocSource& src, const std::string
     d.document->setMediaResolution(resolution);
     d.document->setMediaViewport(static_cast<float>(d.boxW), static_cast<float>(d.boxH));
     d.document->parse(src.html, src.authorStyles, kDefaultStyles);
+    d.document->markDirty();  // so a script that reads layout as it loads has it laid out
     d.document->setReadyState("loading");  // until runSubDocScripts' run ends
 }
 

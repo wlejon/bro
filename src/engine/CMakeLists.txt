@@ -64,6 +64,7 @@ add_library(bro_engine STATIC
     input_common.cpp
     input_editable.cpp
     input_keyboard.cpp
+    focus_order.cpp
     input_mouse.cpp
     input_mouse_move.cpp
     input_text.cpp
@@ -89,6 +90,7 @@ add_library(bro_engine STATIC
     overflow.cpp
     scrollbar.cpp
     app_loader.cpp
+    page_source.cpp
     app_exe.cpp
     app_exe_mac.cpp
     app_exe_win.cpp
@@ -157,10 +159,10 @@ if(BRO_BUILD_TESTS)
     # The reload preflight alone: it needs the manifest reader and nothing
     # else of the engine.
     add_executable(bro_source_preflight_test
-        tests/test_source_preflight.cpp source_preflight.cpp app_loader.cpp
+        tests/test_source_preflight.cpp source_preflight.cpp app_loader.cpp page_source.cpp
         ../bronze_host/eval_js_scan.cpp)
     target_include_directories(bro_source_preflight_test PRIVATE ${bro_SOURCE_DIR}/src)
-    target_link_libraries(bro_source_preflight_test PRIVATE bro_util)
+    target_link_libraries(bro_source_preflight_test PRIVATE bro_util htmlayout)
     target_compile_features(bro_source_preflight_test PRIVATE cxx_std_20)
 
     # The agent view's text model: lines, revisions, diffs (pure).

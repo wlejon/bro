@@ -1,3 +1,4 @@
+#include "layout/svg_hit.h"
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
 #include "engine/host_runtime_bridge.h"
@@ -74,7 +75,7 @@ dom::Element* Engine::Impl::iframeHitTest(IframeDoc* dp, float lx, float ly) {
     if (auto top = layout::hitTestTopLayer(dp->document.get(), root, lx, ly); top.handled)
         return top.element;
     auto* node = htmlayout::layout::hitTest(root, lx, ly);
-    auto* hit = layout::LayoutNodeAdapter::elementFor(node);
+    auto* hit = layout::hitElement(node, lx, ly);
     if (!hit || hit == dp->document->documentElement()) return nullptr;
     return hit;
 }
@@ -315,7 +316,8 @@ void Engine::handleMouseDown(float x, float y, int button) {
                 const std::string& tag = target->tagName();
                 replaced = tag == "CANVAS" || tag == "IMG" || tag == "VIDEO" || tag == "TERMINAL";
             }
-            bool suppressed = target && isSelectionSuppressed(target);
+            // A press on something draggable begins its drag, not a selection.
+            bool suppressed = target && (isSelectionSuppressed(target) || impl_->input_.dragDrop.armed());
             if (replaced && !isEditableControl && !suppressed) {
                 impl_->document_->selection()->removeAllRanges();
                 impl_->input_.selectionDragging = false;

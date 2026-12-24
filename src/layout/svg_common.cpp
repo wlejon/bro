@@ -1,4 +1,5 @@
 #include "layout/svg_common.h"
+#include "dom/document.h"
 #include "dom/element.h"
 #include "layout/draw_traversal.h"   // DrawTraversal::tryParseColor
 
@@ -160,12 +161,25 @@ gfx::Matrix ownTransform(const dom::Element* el, const std::string& tag) {
     return m;
 }
 
-const dom::Element* findById(const dom::Element* root, const std::string& id) {
+namespace {
+thread_local bool readOutside = false;
+
+const dom::Element* findWithin(const dom::Element* root, const std::string& id) {
     if (attrOf(root, "id") == id) return root;
     for (const dom::Element* c : root->children())
-        if (const dom::Element* hit = findById(c, id)) return hit;
+        if (const dom::Element* hit = findWithin(c, id)) return hit;
     return nullptr;
 }
+}  // namespace
+
+const dom::Element* findById(const dom::Element* root, const std::string& id) {
+    if (const dom::Element* hit = findWithin(root, id)) return hit;
+    readOutside = true;
+    dom::Document* doc = root->document();
+    return doc ? doc->getElementById(id) : nullptr;
+}
+
+bool takeReadOutside() { return std::exchange(readOutside, false); }
 
 std::string shapeToPathData(const dom::Element* el, float vpW, float vpH) {
     std::string tag = lower(el->tagName());

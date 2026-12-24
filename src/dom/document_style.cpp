@@ -450,6 +450,7 @@ void Document::resolveStyles() {
     // attribute (a dialog's `open` removed by hand) leaves before :modal is
     // matched again.
     pruneTopLayer();
+    if (cascade_.usesValidity()) refreshValidity();
     auto styleT0 = std::chrono::steady_clock::now();
     // A new stylesheet can restyle anything, and the elements it now matches
     // were never marked dirty (nobody touched them — the *rules* changed). So a
@@ -465,6 +466,7 @@ void Document::resolveStyles() {
     // inherit of a non-inherited property), the scoped restyle below can no
     // longer prove a clean subtree, for this document, for good.
     if (cascade_.usesForcedInherit()) forcedInherit_ = true;
+    if (sheetAdded && cascade_.usesValidity()) refreshValidity();
     ElementRefAdapter::clearCache();
     restyled_.clear();
     pseudoRestyled_.clear();
@@ -681,7 +683,8 @@ void Document::resolveStylesRecursive(Element* elem,
                 restyled_.push_back(elem);
                 // Its style is what it was; its pseudos' rules can still match
                 // differently if a selector input moved.
-                if (force || selDirty || selfMatchDirty || hoverResolve || focusResolve) pseudoRestyled_.push_back(elem);
+                if (force || selDirty || selfMatchDirty || hoverResolve || focusResolve || elem->pseudoAnimated())
+                    pseudoRestyled_.push_back(elem);
                 elem->clearDirty();
                 goto children;
             }
@@ -793,7 +796,7 @@ void Document::resolveStylesRecursive(Element* elem,
         // property), or a first style; a forced `inherit` reads anything.
         const bool firstStyle = elem->computedStyle().empty();
         const bool pseudoInputs = firstStyle || force || selDirty || selfMatchDirty || hoverResolve || focusResolve ||
-                                  change.inherited || displayFlipped || !keyable ||
+                                  change.inherited || displayFlipped || !keyable || elem->pseudoAnimated() ||
                                   elem->computedStyle().varsForChildren() != computed.varsForChildren();
         if (pseudoInputs) pseudoRestyled_.push_back(elem);
         elem->setComputedStyle(std::move(computed));

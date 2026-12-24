@@ -341,6 +341,9 @@ bool checkFormValidity(dom::Element* form) {
 
 void requestFormSubmit(dom::Element* form, dom::Element* submitter) {
     if (!form) return;
+    std::vector<dom::Element*> tried;
+    layout::collectFormElements(form, tried);
+    for (dom::Element* c : tried) c->setUserTouched(true);
     const bool noValidate = form->hasAttribute("novalidate") ||
                             (submitter && submitter->hasAttribute("formnovalidate"));
     if (!noValidate && !checkFormValidity(form)) return;
@@ -371,6 +374,7 @@ void resetForm(dom::Element* form) {
     std::vector<dom::Element*> items;
     layout::collectFormElements(form, items);
     for (dom::Element* c : items) {
+        c->setUserTouched(false);
         if (tagIs(c, "select", "SELECT")) {
             // Back to the option carrying `selected`, or the first one.
             int idx = 0, found = -1;

@@ -1,3 +1,4 @@
+#include "engine/focus_order.h"
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
 #include "engine/game_input.h"
@@ -508,6 +509,17 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
                     impl_->uiDirty_ = true;
                     return true;
                 }
+                // An arrow picks the next radio of the group, and goes to it.
+                if (const bool on = keycode == platform::kc::Down || keycode == platform::kc::Right;
+                    on || keycode == platform::kc::Up || keycode == platform::kc::Left) {
+                    if (dom::Element* radio = neighbourRadio(el, on)) {
+                        dom::ElementHandle keep(impl_->document_.get(), radio);
+                        impl_->focusByKey(radio);
+                        if (dom::Element* live = keep.get()) keyboardClick(live);
+                        impl_->uiDirty_ = true;
+                        return true;
+                    }
+                }
                 break;
         }
         return false;
@@ -693,50 +705,11 @@ void Engine::Impl::advanceFocus(bool reverse) {
 
     commitActiveComposition();
 
-    std::vector<dom::Element*> focusable;
-    auto* body = document_->body();
-    if (!body) return;
+    if (dom::Element* next = nextTabStop(*document_, document_->activeElement(), reverse)) focusByKey(next);
+}
 
-    std::function<void(dom::Node*)> walk = [&](dom::Node* node) {
-        if (!node) return;
-        if (node->nodeType() == dom::NodeType::Element) {
-            auto* el = static_cast<dom::Element*>(node);
-            std::string tag = el->tagName();
-            for (auto& c : tag) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            bool isFocusable = (tag == "input" || tag == "textarea" || tag == "select" || tag == "button" ||
-                                tag == "terminal" || tag == "remoteview");
-            if (isFocusable) {
-                auto* inp = getElInput(el);
-                if (inp && inp->inputType(el) == layout::ElInput::InputType::Hidden)
-                    isFocusable = false;
-                if (el->getAttribute("disabled") == "true" || el->attributes().count("disabled"))
-                    isFocusable = false;
-            }
-            // Outside a modal dialog (the top layer's blocking element) the
-            // page is inert: Tab cycles inside the dialog only.
-            if (isFocusable && document_->isInert(el)) isFocusable = false;
-            if (isFocusable) focusable.push_back(el);
-        }
-        for (auto* child : node->childNodes()) walk(child);
-    };
-    walk(body);
-
-    if (focusable.empty()) return;
-
+void Engine::Impl::focusByKey(dom::Element* nextEl) {
     auto* activeEl = document_->activeElement();
-    int currentIdx = -1;
-    for (int i = 0; i < static_cast<int>(focusable.size()); ++i) {
-        if (focusable[i] == activeEl) { currentIdx = i; break; }
-    }
-
-    int nextIdx;
-    if (reverse) {
-        nextIdx = (currentIdx <= 0) ? static_cast<int>(focusable.size()) - 1 : currentIdx - 1;
-    } else {
-        nextIdx = (currentIdx < 0 || currentIdx >= static_cast<int>(focusable.size()) - 1) ? 0 : currentIdx + 1;
-    }
-
-    auto* nextEl = focusable[nextIdx];
 
     if (activeEl) {
         if (takeValueChange(activeEl)) {
@@ -784,6 +757,7 @@ void Engine::Impl::advanceFocus(bool reverse) {
         safeStopTextInput(window_.get());
     }
 
+    hostRuntimeBridge().revealElement(nextEl);
     updateTextInputArea();
     uiDirty_ = true;
 }

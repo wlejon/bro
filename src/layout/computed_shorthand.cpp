@@ -51,8 +51,9 @@ std::vector<std::string> splitTop(const std::string& s, char sep) {
 
 }  // namespace
 
-bool computedShorthand(dom::Element* el, const std::string& prop, ShapedTextMetrics* metrics, std::string& out) {
-    auto get = [&](const std::string& p) { return computedProperty(el, p, metrics); };
+bool computedShorthand(dom::Element* el, const std::string& prop, ShapedTextMetrics* metrics, std::string& out,
+                       const char* pseudo) {
+    auto get = [&](const std::string& p) { return computedProperty(el, p, metrics, pseudo); };
     auto sides = [&](const std::string& pre, const std::string& post) {
         return std::array<std::string, 4>{get(pre + "top" + post), get(pre + "right" + post),
                                           get(pre + "bottom" + post), get(pre + "left" + post)};

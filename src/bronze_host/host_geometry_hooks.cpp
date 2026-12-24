@@ -79,6 +79,40 @@ void installGeometryHooks() {
         if (screen) m[5] -= viewportScrollOf(el);
         return numbersArray(m, 6);
     });
+    // svgLength(el): the outline's length; svgPointAt(el, distance): [x, y] on it.
+    b.def("svgLength", 1, [](Value, std::span<const Value> a) {
+        dom::Element* el = hostElementOf(argAt(a, 0));
+        gfx::Path path;
+        if (!el || !layout::svgElementPath(el, path)) return ev::fromDouble(0);
+        return ev::fromDouble(gfx::PathMeasure(path, 0.01f, true).length());
+    });
+    b.def("svgPointAt", 2, [](Value, std::span<const Value> a) {
+        dom::Element* el = hostElementOf(argAt(a, 0));
+        gfx::Path path;
+        gfx::Point at, along;
+        if (el && layout::svgElementPath(el, path))
+            gfx::PathMeasure(path, 0.01f, true).at(static_cast<float>(a.size() > 1 ? ev::toDouble(a[1]) : 0.0), at, along);
+        const double p[2] = {at.x, at.y};
+        return numbersArray(p, 2);
+    });
+    // svgInside(el, x, y, stroked): the point is in its fill, or on its stroke.
+    b.def("svgInside", 4, [](Value, std::span<const Value> a) {
+        dom::Element* el = hostElementOf(argAt(a, 0));
+        gfx::Path path;
+        if (a.size() < 3 || !el || !layout::svgElementPath(el, path)) return ev::fromBool(false);
+        if (engine::Engine* eng = hostEngine()) eng->flushLayoutForRead(el->document());
+        const auto& style = el->computedStyle();
+        const gfx::Point p{static_cast<float>(ev::toDouble(a[1])), static_cast<float>(ev::toDouble(a[2]))};
+        if (boolAt(a, 3)) {
+            gfx::Stroke stroke;
+            const auto w = style.find("stroke-width");
+            stroke.width = w == style.end() ? 1.0f : std::strtof(w->second.c_str(), nullptr);
+            path = gfx::strokeOutline(path, stroke);
+        } else if (const auto rule = style.find("fill-rule"); rule != style.end() && rule->second == "evenodd") {
+            path.rule = gfx::FillRule::EvenOdd;
+        }
+        return ev::fromBool(path.contains(p));
+    });
     ev::registerGlobal("__bro_geometry", b.get());
 }
 

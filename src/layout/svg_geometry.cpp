@@ -285,6 +285,24 @@ bool svgElementBBox(const dom::Element* el, float out[4], render::Renderer* rend
     return true;
 }
 
+bool svgElementPath(const dom::Element* el, gfx::Path& out) {
+    // Percentages are of the nearest <svg>'s viewBox, or its box.
+    float vpW = 0, vpH = 0;
+    for (const dom::Element* e = el->parentElement(); e; e = e->parentElement()) {
+        if (lower(e->tagName()) != "svg") continue;
+        const std::vector<float> vb = parseNumberList(attrOf(e, "viewBox"));
+        if (vb.size() == 4) { vpW = vb[2]; vpH = vb[3]; }
+        else { vpW = e->layoutBox().contentRect.width; vpH = e->layoutBox().contentRect.height; }
+        break;
+    }
+    const std::string d = svgcommon::shapeToPathData(el, vpW, vpH);
+    if (d.empty()) return false;
+    std::optional<gfx::Path> p = gfx::parseSvgPath(d);
+    if (!p) return false;
+    out = std::move(*p);
+    return true;
+}
+
 bool svgElementCTM(const dom::Element* el, bool screen, double out[6]) {
     if (!el) return false;
     const dom::Element* svgRoot = outermostSvg(el);

@@ -31,6 +31,8 @@ public:
     void leaveWindow(float x, float y);
 
     bool dragging() const { return active_; }
+    /// A press has gone down on something draggable: moving drags it.
+    bool armed() const { return armed_; }
     /// True once after update() started a drag (dragstart went through).
     bool takeStarted() { return std::exchange(started_, false); }
 

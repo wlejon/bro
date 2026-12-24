@@ -9,7 +9,10 @@
 
 #include "dom/document.h"
 #include "dom/document_internal.h"
+#include "dom/css_transitions.h"
 #include "dom/element_ref_adapter.h"
+#include "dom/web_animations.h"
+#include "layout/counter_style.h"
 #include "css/cascade.h"
 #include <algorithm>
 #include <cstdlib>
@@ -95,13 +98,13 @@ struct Document::GenContentState {
         if (it == counters.end() || it->second.empty()) return 0;
         return it->second.back().value;
     }
-    std::string countersValue(const std::string& name, const std::string& sep) const {
+    std::string countersValue(const std::string& name, const std::string& sep, const std::string& type) const {
         auto it = counters.find(name);
         if (it == counters.end() || it->second.empty()) return "";
         std::string out;
         for (size_t i = 0; i < it->second.size(); ++i) {
             if (i) out += sep;
-            out += std::to_string(it->second[i].value);
+            out += htmlayout::layout::counterText(static_cast<int>(it->second[i].value), type);
         }
         return out;
     }
@@ -267,8 +270,13 @@ void Document::applyPseudo(Element* elem, const char* which, int depth, GenConte
     // pseudo is a GEOMETRY change: without the promotions below, a
     // `:hover::before { content: "..." }` would restyle paint-only, skip layout
     // entirely, and never actually show up (or, once shown, never go away).
+    const PseudoId pseudo = which[0] == 'b' ? PseudoId::Before : PseudoId::After;
     auto dropPseudo = [&] {
         if (!elem->hasPseudo(which)) return;
+        if (elem->pseudoAnimated()) {
+            if (transitionManager_) transitionManager_->dropPseudo(elem, pseudo, transitionTime_);
+            if (animationManager_) animationManager_->dropPseudo(elem, pseudo, transitionTime_);
+        }
         elem->clearPseudo(which);
         layoutDirty_ = true;
         elem->markLayoutDirty();
@@ -351,17 +359,17 @@ void Document::applyPseudo(Element* elem, const char* which, int depth, GenConte
                 if (a != std::string::npos) an = an.substr(a, b - a + 1);
                 out += elem->getAttribute(an);
             } else if (tok == "counter") {
-                // counter( name [, style] ) — style ignored (decimal).
-                std::string name = args;
+                // counter( name [, style] )
+                std::string name = args, type;
                 auto comma = name.find(',');
-                if (comma != std::string::npos) name = name.substr(0, comma);
+                if (comma != std::string::npos) { type = name.substr(comma + 1); name = name.substr(0, comma); }
                 size_t a = name.find_first_not_of(" \t");
                 size_t b = name.find_last_not_of(" \t");
                 if (a != std::string::npos) name = name.substr(a, b - a + 1);
-                out += std::to_string(st.counterValue(name));
+                out += htmlayout::layout::counterText(static_cast<int>(st.counterValue(name)), type);
             } else if (tok == "counters") {
                 // counters( name, sep [, style] )
-                std::string name, sep;
+                std::string name, sep, type;
                 auto comma = args.find(',');
                 if (comma != std::string::npos) {
                     name = args.substr(0, comma);
@@ -371,7 +379,10 @@ void Document::applyPseudo(Element* elem, const char* which, int depth, GenConte
                     if (q != std::string::npos) {
                         char qc = rest[q];
                         size_t e = rest.find(qc, q + 1);
-                        if (e != std::string::npos) sep = rest.substr(q + 1, e - q - 1);
+                        if (e != std::string::npos) {
+                            sep = rest.substr(q + 1, e - q - 1);
+                            if (const size_t c2 = rest.find(',', e); c2 != std::string::npos) type = rest.substr(c2 + 1);
+                        }
                     }
                 } else {
                     name = args;
@@ -379,7 +390,7 @@ void Document::applyPseudo(Element* elem, const char* which, int depth, GenConte
                 size_t a = name.find_first_not_of(" \t");
                 size_t b = name.find_last_not_of(" \t");
                 if (a != std::string::npos) name = name.substr(a, b - a + 1);
-                out += st.countersValue(name, sep);
+                out += st.countersValue(name, sep, type);
             }
             // url(...) and other functions contribute no text.
             continue;
@@ -398,6 +409,12 @@ void Document::applyPseudo(Element* elem, const char* which, int depth, GenConte
         }
         // Bare idents (e.g. `normal`) contribute nothing.
     }
+
+    // Its transitions and animations, as an element's (document_style.cpp).
+    if (transitionManager_ && elem->hasPseudo(which))
+        transitionManager_->onStyleChange(elem, elem->pseudoStyle(which), pseudoStyle, transitionTime_, pseudo);
+    if (animationManager_) animationManager_->onStyleChange(elem, pseudoStyle, transitionTime_, pseudo);
+    if (webAnimationManager_) webAnimationManager_->applyOverrides(elem, pseudoStyle, transitionTime_, pseudo);
 
     // Same paint-only test the real elements get: a pseudo whose text changed —
     // or appeared — has moved geometry and needs a layout; one that only changed

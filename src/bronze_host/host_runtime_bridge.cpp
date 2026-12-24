@@ -12,6 +12,8 @@
 #include "bronze_host/host_script_log.h"
 #include "bronze_host/host_repeatable.h"
 #include "bronze_host/host_popover.h"
+#include "bronze_host/host_element.h"
+#include "bronze_host/host_runtime.h"
 #include "bronze_host/host_template.h"
 #include "bronze_host/host_storage.h"
 #include "bronze_host/host_window_open.h"
@@ -175,6 +177,16 @@ public:
     void deliverHostMediaQueryChanges() override { bro::bronze_host::deliverHostMediaQueryChanges(); }
     void buildingWork(std::vector<std::string>& out) override { bro::bronze_host::buildingWork(out); }
 
+    void revealElement(dom::Element* el) override {
+        ev::Persistent self(hostElementValue(el));
+        ev::Persistent scroll(ev::getProperty(self.get(), "scrollIntoView"));
+        if (!ev::isFunction(scroll.get())) return;
+        ObjectBuilder how;
+        how.set("block", ev::fromUtf8("nearest"));
+        const Value args[1] = {how.get()};
+        const ev::CallResult r = ev::call(scroll.get(), self.get(), args);
+        if (r.thrown) reportBronzeError("scrollIntoView", r.value);
+    }
     void closeDialog(dom::Element* dialog, dom::Element* button) override { closeDialogWith(dialog, button); }
     bool runButtonCommand(dom::Element* button) override { return bro::bronze_host::runButtonCommand(button); }
     void dismissPopovers(dom::Document* doc, dom::Element* pressed) override { bro::bronze_host::dismissPopovers(doc, pressed); }

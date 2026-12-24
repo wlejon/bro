@@ -37,7 +37,7 @@ bool compositeOrderLess(const WebAnimation& a, const WebAnimation& b) {
 }
 
 std::vector<const WebAnimation*> WebAnimationManager::stackFor(const dom::Element* elem,
-                                                               bool checkNode) const {
+                                                               bool checkNode, PseudoId pseudo) const {
     std::vector<const WebAnimation*> out;
     auto range = byElem_.equal_range(elem);
     for (auto it = range.first; it != range.second; ++it) {
@@ -46,7 +46,7 @@ std::vector<const WebAnimation*> WebAnimationManager::stackFor(const dom::Elemen
         const WebAnimation& a = rIt->second;
         // Generation check: the map key is a raw pointer; a recycled address
         // must not inherit the old element's animations.
-        if (a.elem != elem) continue;
+        if (a.elem != elem || a.pseudo != pseudo) continue;
         if (checkNode && a.nodeId != elem->nodeId()) continue;
         if (a.replaceState == WebAnimReplaceState::Removed) continue;
         out.push_back(&a);
@@ -201,14 +201,14 @@ bool WebAnimationManager::applyOne(const WebAnimation& a,
 
 void WebAnimationManager::applyOverrides(dom::Element* elem,
                                          htmlayout::css::ComputedStyle& style,
-                                         double now) const {
+                                         double now, PseudoId pseudo) const {
     auto range = byElem_.equal_range(elem);
     if (range.first == range.second) return;
     for (auto it = range.first; it != range.second; ++it) {
         auto rIt = records_.find(it->second);
-        if (rIt != records_.end()) rIt->second.settling = false;
+        if (rIt != records_.end() && rIt->second.pseudo == pseudo) rIt->second.settling = false;
     }
-    for (const WebAnimation* a : stackFor(elem, true)) applyOne(*a, style, now);
+    for (const WebAnimation* a : stackFor(elem, true, pseudo)) applyOne(*a, style, now);
 }
 
 bool WebAnimationManager::effectValues(
@@ -237,6 +237,7 @@ bool WebAnimationManager::activeAnimatesOnly(
         const WebAnimation& a = rIt->second;
         if (a.elem != elem || a.nodeId != elem->nodeId()) continue;
         if (a.state != WebAnimState::Running) continue;
+        if (a.pseudo != PseudoId::None) return false;  // painted with the element, not apart
         any = true;
         for (const auto& kf : a.keyframes)
             for (const auto& [p, v] : kf.props)
@@ -246,13 +247,13 @@ bool WebAnimationManager::activeAnimatesOnly(
 }
 
 bool WebAnimationManager::animatesProperty(const dom::Element* elem,
-                                           const std::string& prop) const {
+                                           const std::string& prop, PseudoId pseudo) const {
     auto range = byElem_.equal_range(elem);
     for (auto it = range.first; it != range.second; ++it) {
         auto rIt = records_.find(it->second);
         if (rIt == records_.end()) continue;
         const WebAnimation& a = rIt->second;
-        if (a.elem != elem || a.isCssTransition || !(a.settling || isRelevant(a, 0))) continue;
+        if (a.elem != elem || a.pseudo != pseudo || a.isCssTransition || !(a.settling || isRelevant(a, 0))) continue;
         for (const auto& kf : a.keyframes)
             for (const auto& [p, v] : kf.props)
                 if (p == prop) return true;

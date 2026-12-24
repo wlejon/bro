@@ -1,3 +1,4 @@
+#include "layout/svg_hit.h"
 #include "engine/engine.h"
 #include "render/surface_renderer.h"
 #include "engine/engine_impl.h"
@@ -556,7 +557,7 @@ bool Engine::Impl::pickHtmlNodeUnderMouse(dom::Element* canvasEl, float docX, fl
         if (!root) continue;
 
         auto* layoutNode = htmlayout::layout::hitTest(root, pick.localPxX, pick.localPxY);
-        auto* hitEl = layout::LayoutNodeAdapter::elementFor(layoutNode);
+        auto* hitEl = layout::hitElement(layoutNode, pick.localPxX, pick.localPxY);
         if (!hitEl) continue;
         const bool onBackdropBox =
             static_cast<layout::LayoutNodeAdapter*>(layoutNode)->element() == hitEl &&

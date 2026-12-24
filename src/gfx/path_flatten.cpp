@@ -136,15 +136,19 @@ std::vector<Polyline> flatten(const Path& path, const Matrix& m, float tolerance
     return std::move(f.out);
 }
 
-PathMeasure::PathMeasure(const Path& p, float tolerance) {
+PathMeasure::PathMeasure(const Path& p, float tolerance, bool allContours) {
     std::vector<Polyline> lines = flatten(p, {}, tolerance);
     if (lines.empty()) return;
-    points_ = std::move(lines[0].points);
-    if (lines[0].closed) points_.push_back(points_[0]);
     float length = 0;
-    for (size_t k = 0; k < points_.size(); ++k) {
-        if (k) length += (points_[k] - points_[k - 1]).length();
-        lengths_.push_back(length);
+    for (Polyline& line : lines) {
+        if (line.points.empty()) continue;
+        if (line.closed) line.points.push_back(line.points[0]);
+        for (size_t k = 0; k < line.points.size(); ++k) {
+            if (k) length += (line.points[k] - line.points[k - 1]).length();
+            points_.push_back(line.points[k]);
+            lengths_.push_back(length);  // the step to a next contour has none
+        }
+        if (!allContours) break;
     }
 }
 

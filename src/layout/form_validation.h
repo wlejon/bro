@@ -66,6 +66,9 @@ std::string controlValue(dom::Element* el);
 /// one installed by setDefaultPatternTester() is used.
 ValidityReport computeValidity(dom::Element* el, const PatternTester& testPattern = {});
 
+/// :valid, :invalid and :in-range as selectors read them (dom/form_validity_hook.h).
+void installValidityForSelectors();
+
 /// The browser-visible message for a failing report; "" for a valid one.
 std::string defaultValidationMessage(const ValidityReport& r, dom::Element* el);
 

@@ -88,6 +88,20 @@ struct StackingContext {
 };
 
 // Walks the DOM tree with layout boxes and issues Renderer draw calls.
+// A line text-decoration draws, resolved on the box that declares it.
+struct TextDecoration {
+    enum class Style : uint8_t { Solid, Double, Dotted, Dashed, Wavy };
+    bool underline = false, overline = false, lineThrough = false;
+    Style style = Style::Solid;
+    bromath::Color color{};
+    float thickness = 1;
+    float offset = 0;    // text-underline-offset; NaN: auto
+    bool under = false;  // text-underline-position: under
+};
+// Those that reach text in `from` (or in a pseudo-element of it with the style
+// `own`): its own and its in-flow ancestors', the outermost first.
+std::vector<TextDecoration> textDecorations(const htmlayout::css::ComputedStyle* own, dom::Element* from, float fontSize);
+
 class DrawTraversal {
 public:
     explicit DrawTraversal(render::Renderer* renderer);
@@ -389,6 +403,16 @@ private:
     void drawText(dom::Node* textNode, dom::Element* parent, float offsetX, float offsetY);
     void drawPseudo(dom::Element* host, const std::string& which,
                     float offsetX, float offsetY);
+    // Of a run of text on `baseline`, `width` long (draw_traversal_decoration.cpp).
+    void drawTextDecorations(const std::vector<TextDecoration>& layers, float x, float baseline, float width,
+                             float ascent, float descent);
+    // The text under `elem`, opaque, its content box at (x, y): the shape of
+    // background-clip: text.
+    void paintTextMask(dom::Element* elem, float x, float y);
+    bool maskText_ = false;
+    // A pseudo-element's transform, opacity, filter and clip-path around its
+    // border box. Returns how many restore() calls end them.
+    int beginPseudoEffects(dom::Element* host, const htmlayout::css::ComputedStyle& style, float bx, float by, float bw, float bh);
 
     // CSS 2.1 Appendix E painting (stacking contexts + z-index order).
     // buildStackingContextTree walks the DOM accumulating absolute offsets and

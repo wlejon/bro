@@ -1,4 +1,5 @@
 // Engine system panel input & inspection methods (split from system_panels.cpp).
+#include "layout/svg_hit.h"
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
 #include "engine/input_common.h"
@@ -42,7 +43,7 @@ dom::Element* Engine::Impl::systemHitTest(SystemDocument& doc, float x, float y)
     auto* root = doc.document->layoutRoot();
     if (!root) return nullptr;
     auto* node = htmlayout::layout::hitTest(root, x, y);
-    auto* hit = layout::LayoutNodeAdapter::elementFor(node);
+    auto* hit = layout::hitElement(node, x, y);
     if (!hit) return nullptr;
     if (hit == doc.document->documentElement()) return nullptr;
     auto& tag = hit->tagName();

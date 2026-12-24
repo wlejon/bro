@@ -78,7 +78,10 @@ Element* Document::topLayerBlockingElement() const {
 }
 
 bool Document::isInert(const Node* node) const {
-    if (!node || topLayer_.empty()) return false;
+    if (!node) return false;
+    for (const Node* n = node; n; n = n->parentNode())
+        if (n->nodeType() == NodeType::Element && static_cast<const Element*>(n)->hasAttribute("inert")) return true;
+    if (topLayer_.empty()) return false;
     // The blocking element and every entry above it stay live; everything
     // else in the document is inert.
     size_t blocking = topLayer_.size();

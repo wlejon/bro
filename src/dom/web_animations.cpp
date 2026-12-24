@@ -73,7 +73,7 @@ bool WebAnimationManager::isLive(const WebAnimationManager* m) {
 // Record management
 // ---------------------------------------------------------------------------
 
-WebAnimation& WebAnimationManager::create(dom::Element* elem, double now) {
+WebAnimation& WebAnimationManager::create(dom::Element* elem, double now, PseudoId pseudo) {
     // Unique across managers (the app document's and each sub-document's):
     // script wrappers are keyed by id alone.
     static std::atomic<uint64_t> nextId{1};
@@ -82,6 +82,8 @@ WebAnimation& WebAnimationManager::create(dom::Element* elem, double now) {
     a.id = id;
     a.elem = elem;
     a.nodeId = elem ? elem->nodeId() : 0;
+    a.pseudo = pseudo;
+    if (elem && pseudo != PseudoId::None) elem->notePseudoAnimated();
     a.doc = elem ? elem->document() : nullptr;
     a.startTime = now;
     a.hasStartTime = true;
@@ -522,12 +524,13 @@ void WebAnimationManager::removeReplaced() {
     if (elems.empty()) return;
 
     std::vector<uint64_t> doomed;
-    for (const dom::Element* elem : elems) {
+    for (const dom::Element* elem : elems)
+    for (PseudoId pseudo : {PseudoId::None, PseudoId::Before, PseudoId::After}) {
         std::vector<const WebAnimation*> stack;
         auto range = byElem_.equal_range(elem);
         for (auto it = range.first; it != range.second; ++it) {
             const WebAnimation* a = find(it->second);
-            if (a && replaceable(*a)) stack.push_back(a);
+            if (a && a->pseudo == pseudo && replaceable(*a)) stack.push_back(a);
         }
         if (stack.size() < 2) continue;
         std::sort(stack.begin(), stack.end(),
@@ -580,7 +583,7 @@ bool WebAnimationManager::isRelevant(const WebAnimation& a, double now) const {
 std::vector<uint64_t> WebAnimationManager::animationsFor(const dom::Element* elem,
                                                          double now) const {
     std::vector<uint64_t> out;
-    for (const WebAnimation* a : stackFor(elem, false))
+    for (const WebAnimation* a : stackFor(elem, false, PseudoId::None))
         if (isRelevant(*a, now)) out.push_back(a->id);
     return out;
 }

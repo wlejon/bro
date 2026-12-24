@@ -10,6 +10,7 @@
 #include "engine/host_runtime_bridge.h"
 #include "engine/default_styles.h"
 #include "engine/app_loader.h"
+#include "engine/page_source.h"
 #include "layout/box.h"
 #include "layout/layout_node_adapter.h"
 #include "engine/replaced_elements.h"
@@ -48,7 +49,6 @@
 #include <cstdio>
 #include <filesystem>
 #include <functional>
-#include <regex>
 #include <thread>
 
 namespace fs = std::filesystem;
@@ -237,27 +237,15 @@ void SystemPanels::load(SystemDocument& liveDoc) {
     // The author CSS: <link rel=stylesheet href> files (resolved like
     // <script src>, so panels share a stylesheet) and <style> blocks, in
     // document order.
+    PageSource page = readPageSource(html);
     std::string authorStyles;
-    {
-        std::regex styleRe(R"(<style[^>]*>([\s\S]*?)</style>|<link([^>]*)>)",
-                           std::regex_constants::icase);
-        std::regex relRe(R"(rel\s*=\s*["']?stylesheet)", std::regex_constants::icase);
-        std::regex hrefRe(R"(href\s*=\s*["']([^"']+)["'])", std::regex_constants::icase);
-        auto begin = std::sregex_iterator(html.begin(), html.end(), styleRe);
-        auto end = std::sregex_iterator();
-        for (auto it = begin; it != end; ++it) {
-            if ((*it)[1].matched) {
-                authorStyles += (*it)[1].str() + "\n";
-                continue;
-            }
-            const std::string attrs = (*it)[2].str();
-            std::smatch href;
-            if (!std::regex_search(attrs, relRe) || !std::regex_search(attrs, href, hrefRe)) continue;
-            const std::string path = AppLoader::resolvePath(dirPath, href[1].str(), &engine_.assetMounts());
-            std::string css = AppLoader::loadFile(path);
-            if (css.empty()) LOG_WARN("System panel '%s': stylesheet %s not found", liveDoc.name.c_str(), path.c_str());
-            authorStyles += css + "\n";
-        }
+    for (const PageItem& item : page.items) {
+        if (item.kind == PageItem::Kind::Style) authorStyles += item.text + "\n";
+        if (item.kind != PageItem::Kind::StyleLink) continue;
+        const std::string path = AppLoader::resolvePath(dirPath, item.url, &engine_.assetMounts());
+        std::string css = AppLoader::loadFile(path);
+        if (css.empty()) LOG_WARN("System panel '%s': stylesheet %s not found", liveDoc.name.c_str(), path.c_str());
+        authorStyles += css + "\n";
     }
 
     // Parse HTML — UA defaults at UserAgent origin, inline styles at Author
@@ -289,33 +277,15 @@ void SystemPanels::load(SystemDocument& liveDoc) {
 
     // Extract and execute scripts, external (src=) and inline, in document order.
     std::vector<engine::ScriptEntry> scripts;
-    {
-        std::regex scriptRe(R"(<script([^>]*)>([\s\S]*?)</script>)",
-                            std::regex_constants::icase);
-        std::regex srcRe(R"(src\s*=\s*["']([^"']+)["'])",
-                         std::regex_constants::icase);
-        std::regex moduleRe(R"(type\s*=\s*["']module["'])",
-                            std::regex_constants::icase);
-        auto begin = std::sregex_iterator(html.begin(), html.end(), scriptRe);
-        auto end = std::sregex_iterator();
-        for (auto it = begin; it != end; ++it) {
-            std::string attrs = (*it)[1].str();
-            std::string body = (*it)[2].str();
-            if (std::regex_search(attrs, moduleRe)) {
-                LOG_WARN("System panel '%s': <script type=module> not supported, skipping",
-                         liveDoc.name.c_str());
-                continue;
-            }
-
-            std::smatch srcMatch;
-            if (std::regex_search(attrs, srcMatch, srcRe)) {
-                std::string resolved = AppLoader::resolvePath(dirPath, srcMatch[1].str(),
-                                                               &engine.assetMounts());
-                scripts.push_back({resolved, {}, false});
-            } else if (!body.empty()) {
-                scripts.push_back({{}, body, false});
-            }
+    for (PageItem& item : page.items) {
+        if (item.kind != PageItem::Kind::Script) continue;
+        if (item.type == "module") {
+            LOG_WARN("System panel '%s': <script type=module> not supported, skipping", liveDoc.name.c_str());
+            continue;
         }
+        if (!AppLoader::isClassicScriptType(item.type)) continue;
+        if (!item.url.empty()) scripts.push_back({AppLoader::resolvePath(dirPath, item.url, &engine.assetMounts()), {}, false});
+        else scripts.push_back({{}, std::move(item.text), false, item.line});
     }
 
     if (!scripts.empty()) {

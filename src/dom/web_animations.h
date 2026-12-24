@@ -26,6 +26,7 @@
 // isLive() registry makes the release a no-op.
 
 #include "dom/document.h"
+#include "dom/pseudo_id.h"
 #include "dom/element.h"
 #include "dom/css_easing.h"
 
@@ -90,6 +91,7 @@ struct WebAnimation {
     dom::Element* elem = nullptr;
     uint32_t nodeId = 0;
     dom::Document* doc = nullptr;
+    PseudoId pseudo = PseudoId::None;  // effect.pseudoElement
 
     // Effect (timing + keyframes).
     std::vector<WebAnimKeyframe> keyframes; // sorted by offset
@@ -181,7 +183,7 @@ public:
 
     // Create a record targeting `elem`, auto-playing from `now` (element.animate
     // semantics). Caller fills effect fields on the returned record.
-    WebAnimation& create(dom::Element* elem, double now);
+    WebAnimation& create(dom::Element* elem, double now, PseudoId pseudo = PseudoId::None);
 
     WebAnimation* find(uint64_t id);
     const WebAnimation* find(uint64_t id) const;
@@ -229,7 +231,8 @@ public:
     // and is in effect (running, paused, or holding a forwards fill), or just
     // stopped (settling). A value an animation drives, or drops on ending, is
     // not a style change a transition answers.
-    bool animatesProperty(const dom::Element* elem, const std::string& prop) const;
+    bool animatesProperty(const dom::Element* elem, const std::string& prop,
+                          PseudoId pseudo = PseudoId::None) const;
 
     // Fresh play state including boundary crossings between ticks:
     // "idle" | "running" | "paused" | "finished".
@@ -252,7 +255,7 @@ public:
     // animation-name order, then script animations in creation order, so a
     // later one wins per property.
     void applyOverrides(dom::Element* elem, htmlayout::css::ComputedStyle& style,
-                        double now) const;
+                        double now, PseudoId pseudo = PseudoId::None) const;
 
     // What `a` alone contributes on top of `base` right now (commitStyles):
     // false when its effect is not in effect.
@@ -294,7 +297,8 @@ public:
     std::vector<uint64_t> takeReadyEvents() { return std::move(pendingReady_); }
 
     // Animation ids relevant to `elem` (running/paused, or finished while
-    // holding a forwards fill), composite order. For getAnimations().
+    // holding a forwards fill), composite order, its pseudo-elements' left
+    // out. For getAnimations().
     std::vector<uint64_t> animationsFor(const dom::Element* elem, double now) const;
     // Every relevant animation, in document composite order: CSS transitions,
     // then CSS animations, each by the tree order of their elements, then
@@ -319,7 +323,7 @@ private:
                   double now) const;
     void eraseIndex(const WebAnimation& a);
     // Records on `elem`, composite order.
-    std::vector<const WebAnimation*> stackFor(const dom::Element* elem, bool checkNode) const;
+    std::vector<const WebAnimation*> stackFor(const dom::Element* elem, bool checkNode, PseudoId pseudo) const;
     void removeReplaced();
     // Apply a pending rate now: a running animation's clock starts from
     // the held time at `now`.

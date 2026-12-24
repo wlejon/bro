@@ -128,6 +128,14 @@ static std::string storageFilePathFor(const std::string& rawBasePath) {
     return normalizePath((dataRoot / ".storage.json").string());
 }
 
+}  // namespace
+
+std::string hostStorageFolder(const std::string& base) {
+    return normalizePath(std::filesystem::path(storageFilePathFor(base)).parent_path().string());
+}
+
+namespace {
+
 static StorageState& currentStorage() {
     std::string path = storageFilePathFor(currentStorageBasePath());
     auto& st = storageTables().storages[path];

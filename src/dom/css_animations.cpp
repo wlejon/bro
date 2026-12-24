@@ -38,8 +38,8 @@ bool isElementAncestor(const dom::Element* ancestor, dom::Element* elem) {
 }
 
 void AnimationManager::displayToggled(dom::Element* ancestor) {
-    for (auto& [elem, ea] : elements_)
-        if (isElementAncestor(ancestor, elem)) elem->markDirty();
+    for (auto& [target, ea] : elements_)
+        if (isElementAncestor(ancestor, target.elem)) target.elem->markDirty();
 }
 
 namespace {
@@ -174,7 +174,7 @@ const htmlayout::css::KeyframeBlock* AnimationManager::findKeyframes(const std::
     return found;
 }
 
-void AnimationManager::dropLayer(dom::Element* elem, CssAnimationLayer& layer, double now,
+void AnimationManager::dropLayer(const AnimTarget& target, CssAnimationLayer& layer, double now,
                                  bool fireCancel) {
     if (!layer.id || !web_) return;
     if (WebAnimation* rec = web_->find(layer.id)) {
@@ -184,8 +184,8 @@ void AnimationManager::dropLayer(dom::Element* elem, CssAnimationLayer& layer, d
             double iteration = 0, local = 0;
             WebAnimPhase ph = rec->phaseAt(now, iteration, local);
             if (ph == WebAnimPhase::Before || ph == WebAnimPhase::Active) {
-                pendingEvents_.push_back({elem, "animationcancel", layer.name,
-                                          activeElapsed(*rec, local) / 1000.0});
+                pendingEvents_.push_back({target.elem, "animationcancel", layer.name,
+                                          activeElapsed(*rec, local) / 1000.0, target.pseudo});
             }
         }
         web_->cancelFromMarkup(layer.id);
@@ -195,8 +195,9 @@ void AnimationManager::dropLayer(dom::Element* elem, CssAnimationLayer& layer, d
 
 void AnimationManager::onStyleChange(dom::Element* elem,
                                      const htmlayout::css::ComputedStyle& newStyle,
-                                     double currentTime) {
+                                     double currentTime, PseudoId pseudo) {
     if (!web_) return;
+    const AnimTarget target{elem, pseudo};
 
     // The cascade expands the `animation` shorthand into its longhands
     // (htmlayout expandShorthand), so the longhands are the whole story. Each
@@ -217,14 +218,14 @@ void AnimationManager::onStyleChange(dom::Element* elem,
     // if the names had gone), and they start afresh once it is displayed.
     auto dispIt = newStyle.find("display");
     const bool hidden = (dispIt != newStyle.end() && dispIt->second == "none") ||
-                        inDisplayNoneSubtree(elem->parentElement());
+                        inDisplayNoneSubtree(pseudo == PseudoId::None ? elem->parentElement() : elem);
     if (hidden) signature += "\x1ehidden";
     static const std::vector<std::string> kNoNames;
     const std::vector<std::string>& names = hidden ? kNoNames : lists[0];
 
-    auto eit = elements_.find(elem);
+    auto eit = elements_.find(target);
     if (eit == elements_.end() && none) return;
-    ElementAnimations& ea = elements_[elem];
+    ElementAnimations& ea = elements_[target];
     ea.hidden = hidden;
     // Unchanged longhands: the per-frame re-resolve of an animating element,
     // or a finished animation whose name is still set (which must not
@@ -252,7 +253,7 @@ void AnimationManager::onStyleChange(dom::Element* elem,
         }
     }
     for (size_t j = 0; j < old.size(); ++j)
-        if (!used[j]) dropLayer(elem, old[j], currentTime, /*fireCancel=*/true);
+        if (!used[j]) dropLayer(target, old[j], currentTime, /*fireCancel=*/true);
 
     for (size_t i = 0; i < next.size(); ++i) {
         CssAnimationLayer& layer = next[i];
@@ -269,7 +270,7 @@ void AnimationManager::onStyleChange(dom::Element* elem,
             layer.id = 0;
             const htmlayout::css::KeyframeBlock* kb = findKeyframes(layer.name);
             if (!kb) continue;  // no @keyframes of that name: nothing runs
-            WebAnimation& created = web_->create(elem, currentTime);
+            WebAnimation& created = web_->create(elem, currentTime, pseudo);
             created.isCssAnimation = true;
             created.cssOwned = true;
             created.cssName = layer.name;
@@ -312,14 +313,23 @@ void AnimationManager::onStyleChange(dom::Element* elem,
     }
 
     ea.layers = std::move(next);
-    if (none) elements_.erase(elem);
+    if (none) elements_.erase(target);
+}
+
+void AnimationManager::dropPseudo(dom::Element* elem, PseudoId pseudo, double currentTime) {
+    auto it = elements_.find({elem, pseudo});
+    if (it == elements_.end()) return;
+    for (CssAnimationLayer& layer : it->second.layers) dropLayer(it->first, layer, currentTime, /*fireCancel=*/true);
+    elements_.erase(it);
 }
 
 bool AnimationManager::tick(double currentTime) {
     if (!web_) return false;
     const size_t before = pendingEvents_.size();
 
-    for (auto& [elem, ea] : elements_) {
+    for (auto& [target, ea] : elements_) {
+        dom::Element* elem = target.elem;
+        const PseudoId pseudo = target.pseudo;
         // display:none on an ancestor takes the element out of the rendering
         // without re-resolving it: cancel its animations here. Shown again,
         // it re-resolves and they start from the beginning.
@@ -334,7 +344,7 @@ bool AnimationManager::tick(double currentTime) {
         }
         if (hiddenNow) {
             for (CssAnimationLayer& layer : ea.layers)
-                dropLayer(elem, layer, currentTime, /*fireCancel=*/true);
+                dropLayer(target, layer, currentTime, /*fireCancel=*/true);
             ea.hidden = true;
             ea.signature.clear();
             elem->markDirty();  // drop the values the animations applied
@@ -377,7 +387,7 @@ bool AnimationManager::tick(double currentTime) {
             const double intervalEnd =
                 std::max(std::min(rec->endTimeMs() - rec->delay, active), 0.0) / 1000.0;
             auto queue = [&](const char* type, double elapsed) {
-                pendingEvents_.push_back({elem, type, layer.name, elapsed});
+                pendingEvents_.push_back({elem, type, layer.name, elapsed, pseudo});
             };
             const bool wasBeforeOrIdle = prev == WebAnimPhase::Idle || prev == WebAnimPhase::Before;
             switch (ph) {
@@ -420,8 +430,9 @@ bool AnimationManager::tick(double currentTime) {
 
 void AnimationManager::forgetElement(dom::Element* elem) {
     if (!elem) return;
-    auto it = elements_.find(elem);
-    if (it != elements_.end()) {
+    for (PseudoId p : {PseudoId::None, PseudoId::Before, PseudoId::After}) {
+        auto it = elements_.find({elem, p});
+        if (it == elements_.end()) continue;
         for (CssAnimationLayer& layer : it->second.layers)
             if (layer.id && web_) web_->cancelFromMarkup(layer.id);
         elements_.erase(it);
@@ -438,7 +449,7 @@ void AnimationManager::forgetDocument(const dom::Document* doc) {
     if (!doc) return;
     auto belongs = [doc](const dom::Element* e) { return e && e->document() == doc; };
     for (auto it = elements_.begin(); it != elements_.end();) {
-        if (!belongs(it->first)) { ++it; continue; }
+        if (!belongs(it->first.elem)) { ++it; continue; }
         for (CssAnimationLayer& layer : it->second.layers)
             if (layer.id && web_) web_->cancelFromMarkup(layer.id);
         it = elements_.erase(it);

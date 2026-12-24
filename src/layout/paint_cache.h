@@ -43,6 +43,7 @@ enum class SpanMiss : uint8_t {
     Terminal,       // an inline <terminal>
     AnimatedImage,
     PendingImage,   // an image still decoding: the gap paints nothing
+    SvgReference,   // an <svg> that uses something outside itself
     Count
 };
 const char* spanMissName(SpanMiss m);

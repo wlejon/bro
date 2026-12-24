@@ -264,8 +264,8 @@ void installBrokitGlobals(engine::Engine& engine) {
     // `fs.readFileSync('/app/data.json')` and `fetch('/app/data.json')` read
     // the file the engine's own loaders read (one mount table serves both),
     // and the app directory as the base a relative `fs` path or `fetch` URL
-    // resolves against. IndexedDB files land beside the app, where
-    // dom_storage.cpp keeps localStorage's `.storage.json`.
+    // resolves against. IndexedDB files land where dom_storage.cpp
+    // keeps localStorage's `.storage.json`.
     for (const auto& [prefix, target] : engine.assetMounts().mounts()) {
         bk::addFsPrefixMount(prefix, target);
     }
@@ -279,7 +279,7 @@ void installBrokitGlobals(engine::Engine& engine) {
         // no calling file on brokit's stack; it resolves against the app
         const std::string& app = engine.appDir();
         bk::setRequireBasePath(std::filesystem::path(std::u8string(app.begin(), app.end())));
-        bk::setIndexedDBPath(engine.appDir());
+        bk::setIndexedDBPath(hostStorageFolder(engine.appDir()));
     }
 
     // `document.createTreeWalker`: brokit's treewalker.js hands out an

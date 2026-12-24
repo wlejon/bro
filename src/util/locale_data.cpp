@@ -1,5 +1,6 @@
 #include "util/locale_data.h"
 
+#include <string_view>
 #include <cctype>
 #include <cstring>
 #include <vector>
@@ -308,7 +309,7 @@ std::string groupDigits(const std::string& digits, const LocaleData& d) {
     return out;
 }
 
-std::string formatDate(const DateFields& f, const DateRequest& rIn, const LocaleData& d) {
+std::vector<DatePart> formatDateParts(const DateFields& f, const DateRequest& rIn, const LocaleData& d) {
     DateRequest r = rIn;
     const bool anyDate = r.year || r.month || r.day || r.weekday;
     const bool anyTime = r.hour || r.minute || r.second;
@@ -317,48 +318,92 @@ std::string formatDate(const DateFields& f, const DateRequest& rIn, const Locale
     const int month = f.month < 0 ? 0 : f.month > 11 ? 11 : f.month;
     const int wd = ((f.weekday % 7) + 7) % 7;
 
-    std::string date;
+    std::vector<DatePart> out;
+    auto literal = [&out](const std::string& text) {
+        if (text.empty()) return;
+        if (!out.empty() && std::string_view(out.back().type) == "literal") out.back().text += text;
+        else out.push_back({"literal", text});
+    };
+    // A name's first character.
+    auto letter = [](const std::string& name) {
+        size_t end = name.empty() ? 0 : 1;
+        while (end < name.size() && (static_cast<unsigned char>(name[end]) & 0xC0) == 0x80) ++end;
+        return name.substr(0, end);
+    };
+    auto named = [&](char style, const char* full, const char* brief) { return style == 'l' ? std::string(full) : style == '1' ? letter(full) : std::string(brief); };
+    const DatePart weekday{"weekday", named(r.weekdayStyle, n.days[wd], n.daysShort[wd])};
+    const DatePart year{"year", r.twoDigitYear ? pad2(((f.year % 100) + 100) % 100, true) : std::to_string(f.year)};
+
     if (r.month && r.monthStyle != 'n') {
         std::string p = r.weekday ? (d.fullPattern ? d.fullPattern : n.fullPattern) : (d.longPattern ? d.longPattern : n.longPattern);
         if (!r.day) dropToken(p, "{d}");
         if (!r.year) dropToken(p, "{y}");
-        replaceAll(p, "{W}", r.weekdayStyle == 's' ? n.daysShort[wd] : n.days[wd]);
-        replaceAll(p, "{M}", r.monthStyle == 's' ? n.monthsShort[month] : n.months[month]);
-        replaceAll(p, "{d}", std::to_string(f.day));
-        replaceAll(p, "{y}", std::to_string(f.year));
-        date = p;
+        for (size_t i = 0; i < p.size();) {
+            const size_t at = p.find('{', i);
+            literal(p.substr(i, at == std::string::npos ? at : at - i));
+            if (at == std::string::npos || at + 2 >= p.size()) break;
+            switch (p[at + 1]) {
+            case 'W': out.push_back(weekday); break;
+            case 'M': out.push_back({"month", named(r.monthStyle, n.months[month], n.monthsShort[month])}); break;
+            case 'd': out.push_back({"day", pad2(f.day, r.twoDigitDay)}); break;
+            case 'y': out.push_back(year); break;
+            default: break;
+            }
+            i = at + 3;
+        }
     } else if (r.year || r.month || r.day) {
-        const std::string y = std::to_string(f.year), m = pad2(month + 1, d.padMonth), dd = pad2(f.day, d.padDay);
-        std::vector<std::string> parts;
-        auto add = [&](bool want, const std::string& v) { if (want) parts.push_back(v); };
-        if (d.dateOrder == 'Y') { add(r.year, y); add(r.month, m); add(r.day, dd); }
-        else if (d.dateOrder == 'M') { add(r.month, m); add(r.day, dd); add(r.year, y); }
-        else { add(r.day, dd); add(r.month, m); add(r.year, y); }
-        for (size_t i = 0; i < parts.size(); ++i) date += (i ? d.dateSep : "") + parts[i];
-        if (r.year) date += d.dateSuffix;
-        if (r.weekday) date = std::string(r.weekdayStyle == 's' ? n.daysShort[wd] : n.days[wd]) + ", " + date;
+        if (r.weekday) {
+            out.push_back(weekday);
+            literal(", ");
+        }
+        const DatePart m{"month", pad2(month + 1, d.padMonth || r.twoDigitMonth)}, dd{"day", pad2(f.day, d.padDay || r.twoDigitDay)};
+        std::vector<DatePart> parts;
+        auto add = [&](bool want, const DatePart& v) { if (want) parts.push_back(v); };
+        if (d.dateOrder == 'Y') { add(r.year, year); add(r.month, m); add(r.day, dd); }
+        else if (d.dateOrder == 'M') { add(r.month, m); add(r.day, dd); add(r.year, year); }
+        else { add(r.day, dd); add(r.month, m); add(r.year, year); }
+        for (size_t i = 0; i < parts.size(); ++i) {
+            if (i) literal(d.dateSep);
+            out.push_back(parts[i]);
+        }
+        if (r.year) literal(d.dateSuffix);
     } else if (r.weekday) {
-        date = r.weekdayStyle == 's' ? n.daysShort[wd] : n.days[wd];
+        out.push_back(weekday);
     }
 
-    std::string time;
     if (anyTime) {
+        if (!out.empty()) literal(n.dateTimeJoin);
         const bool h12 = r.hourCycle == 12 || (r.hourCycle == 0 && d.h12);
+        const DatePart period{"dayPeriod", f.hour >= 12 ? n.pm : n.am};
+        const bool withPeriod = h12 && r.hour;
+        if (withPeriod && n.periodFirst) {
+            out.push_back(period);
+            literal(" ");
+        }
         int h = f.hour;
         if (h12) { h %= 12; if (h == 0) h = 12; }
-        std::string t;
-        if (r.hour) t = pad2(h, !h12 && d.padHour);
-        if (r.minute) t += (t.empty() ? "" : d.timeSep) + pad2(f.minute, true);
-        if (r.second) t += (t.empty() ? "" : d.timeSep) + pad2(f.second, true);
-        if (h12 && r.hour) {
-            const char* period = f.hour >= 12 ? n.pm : n.am;
-            t = n.periodFirst ? std::string(period) + " " + t : t + " " + period;
+        bool first = true;
+        auto field = [&](bool want, const char* type, std::string text) {
+            if (!want) return;
+            if (!first) literal(d.timeSep);
+            first = false;
+            out.push_back({type, std::move(text)});
+        };
+        field(r.hour, "hour", pad2(h, r.twoDigitHour || (!h12 && d.padHour)));
+        field(r.minute, "minute", pad2(f.minute, r.hour || r.second));
+        field(r.second, "second", pad2(f.second, r.minute));
+        if (withPeriod && !n.periodFirst) {
+            literal(" ");
+            out.push_back(period);
         }
-        time = t;
     }
-    if (date.empty()) return time;
-    if (time.empty()) return date;
-    return date + n.dateTimeJoin + time;
+    return out;
+}
+
+std::string formatDate(const DateFields& f, const DateRequest& r, const LocaleData& d) {
+    std::string out;
+    for (const DatePart& p : formatDateParts(f, r, d)) out += p.text;
+    return out;
 }
 
 } // namespace bro::util

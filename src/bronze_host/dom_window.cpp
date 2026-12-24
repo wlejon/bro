@@ -73,7 +73,7 @@ std::vector<WindowListener>& windowListeners() {
 Value makeGetComputedStyle() {
     return ev::makeFunction(
         [](Value, std::span<const Value> a) {
-            return hostComputedStyleFor(argAt(a, 0));
+            return hostComputedStyleFor(argAt(a, 0), argAt(a, 1));
         },
         1);
 }

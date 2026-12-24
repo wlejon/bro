@@ -6,6 +6,7 @@
 // draw_traversal_css.cpp.
 
 #include "layout/draw_traversal.h"
+#include "layout/formatting_context.h"
 #include "layout/css_shadow.h"
 #include "css/transform.h"
 #include "dom/element.h"
@@ -166,11 +167,27 @@ bool overflowBelongsToViewport(dom::Element* elem);
 // ---------------------------------------------------------------------------
 
 // Parse a CSS length or percentage value into pixels. Percentage is relative to ref.
+//
+// Font-relative, viewport and calc() lengths resolve against the box being
+// painted: a PaintFont in scope says its font size.
+inline thread_local float paintFontSize = 16.0f;
+struct PaintFont {
+    explicit PaintFont(const htmlayout::css::ComputedStyle& style) : was(paintFontSize) {
+        const auto it = style.find("font-size");
+        const float v = it == style.end() ? 0.0f : std::strtof(it->second.c_str(), nullptr);
+        paintFontSize = v > 0 ? v : 16.0f;
+    }
+    ~PaintFont() { paintFontSize = was; }
+    PaintFont(const PaintFont&) = delete;
+    PaintFont& operator=(const PaintFont&) = delete;
+    float was;
+};
 inline float parseLengthPx(const std::string& val, float ref = 0) {
     if (val.empty()) return 0;
     char* end = nullptr;
     float v = std::strtof(val.c_str(), &end);
-    if (end == val.c_str()) return 0;
+    if (end == val.c_str())
+        return val.find('(') == std::string::npos ? 0 : htmlayout::layout::resolveLength(val, ref, paintFontSize);
     if (!end || *end == '\0') return v;
     if (*end == '%') return v * ref / 100.0f;
     std::string_view u(end);
@@ -181,7 +198,7 @@ inline float parseLengthPx(const std::string& val, float ref = 0) {
     if (u == "cm" || u == "CM") return v * (96.0f / 2.54f);
     if (u == "mm" || u == "MM") return v * (96.0f / 25.4f);
     if (u == "q"  || u == "Q")  return v * (96.0f / 101.6f);
-    return v;
+    return htmlayout::layout::resolveLength(val, ref, paintFontSize);
 }
 
 // Per-corner border radii for a box of (boxW, boxH), overlap-scaled.

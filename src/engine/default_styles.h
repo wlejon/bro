@@ -73,6 +73,13 @@ ul, ol { display: block; padding-left: 40px; margin-top: 1em; margin-bottom: 1em
 li { display: list-item; }
 ul { list-style-type: disc; }
 ol { list-style-type: decimal; }
+ol[type="a"], li[type="a"] { list-style-type: lower-alpha; }
+ol[type="A"], li[type="A"] { list-style-type: upper-alpha; }
+ol[type="i"], li[type="i"] { list-style-type: lower-roman; }
+ol[type="I"], li[type="I"] { list-style-type: upper-roman; }
+ul[type="disc"] { list-style-type: disc; }
+ul[type="circle"] { list-style-type: circle; }
+ul[type="square"] { list-style-type: square; }
 /* Nested lists: no vertical margins, and ul markers cycle disc → circle →
    square by nesting depth (matches the HTML rendering spec / Chromium). */
 ul ul, ul ol, ol ul, ol ol { margin-top: 0; margin-bottom: 0; }
@@ -92,7 +99,8 @@ col { display: table-column; }
 
 b, strong { font-weight: bold; }
 i, em { font-style: italic; }
-u { text-decoration: underline; }
+u, ins { text-decoration: underline; }
+abbr[title] { text-decoration: underline dotted; }
 s, strike, del { text-decoration: line-through; }
 small { font-size: 0.83em; }
 sub { font-size: 0.83em; vertical-align: sub; }
@@ -115,6 +123,7 @@ q::after  { content: close-quote; }
    page: a page in `font: bold 20px Monospace` still has 13.3333px regular
    buttons. */
 input, textarea, select, button {
+    appearance: auto;
     font-style: normal;
     font-weight: 400;
     font-size: 13.3333px;

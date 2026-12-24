@@ -40,6 +40,7 @@ void Engine::Impl::dispatchPendingCssEvents() {
         dom::TransitionEvent tevt(ev.type, true, false);
         tevt.setPropertyName(ev.name);
         tevt.setElapsedTime(ev.elapsedTime);
+        tevt.setPseudoElement(dom::pseudoName(ev.pseudo));
         tevt.setIsTrusted(true);
         dispatchEvent(ev.element, tevt);
     }
@@ -47,6 +48,7 @@ void Engine::Impl::dispatchPendingCssEvents() {
         dom::AnimationEvent aevt(ev.type, true, false);
         aevt.setAnimationName(ev.name);
         aevt.setElapsedTime(ev.elapsedTime);
+        aevt.setPseudoElement(dom::pseudoName(ev.pseudo));
         aevt.setIsTrusted(true);
         dispatchEvent(ev.element, aevt);
     }

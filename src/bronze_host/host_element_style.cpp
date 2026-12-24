@@ -129,6 +129,7 @@ constexpr uint32_t kHostProxyStyleDecl = 0x5354594Cu;
 struct StyleDeclState {
     StateRef st;
     bool computed = false;
+    const char* pseudo = nullptr;  // "before" or "after": that box's computed style
     StyleDeclState(HostNodeState* raw, bool isComputed) : st(raw), computed(isComputed) {}
 };
 
@@ -378,7 +379,7 @@ static std::string absoluteCssUrls(const std::string& value, dom::Document* doc)
 std::string resolveComputedCss(StyleDeclState* s, const std::string& css) {
     if (!s || !s->st->el) return std::string();
     hostEngine()->flushLayoutForRead(s->st->el->document());
-    return absoluteCssUrls(layout::computedProperty(s->st->el, css, hostEngine()->textMetrics()),
+    return absoluteCssUrls(layout::computedProperty(s->st->el, css, hostEngine()->textMetrics(), s->pseudo),
                            s->st->el->document());
 }
 
@@ -408,8 +409,9 @@ Value computedStyleMethods() {
     return g_computedStyleMethodsClass.prototype();
 }
 
-Value makeComputedStyleObject(HostNodeState* raw) {
+Value makeComputedStyleObject(HostNodeState* raw, const char* pseudo) {
     auto sd = std::make_shared<StyleDeclState>(raw, true);
+    sd->pseudo = pseudo;
     HostProxyTraps t;
     t.methods = computedStyleMethods();
     t.proto = styleDeclarationProto();
@@ -434,7 +436,7 @@ Value makeComputedStyleObject(HostNodeState* raw) {
     return makeHostProxy(std::move(t));
 }
 
-Value hostComputedStyleFor(Value elValue) {
+Value hostComputedStyleFor(Value elValue, Value pseudo) {
     HostNodeState* st = nullptr;
     if (ev::isObject(elValue)) {
         auto* candidate = static_cast<HostNodeState*>(elementHostClass().unwrap(elValue));
@@ -451,6 +453,14 @@ Value hostComputedStyleFor(Value elValue) {
             return ev::fromUtf8("");
         });
         return empty.get();
+    }
+    if (ev::isString(pseudo)) {
+        std::string_view which;
+        const std::string named = ev::toUtf8(pseudo);
+        which = named;
+        while (which.starts_with(':')) which.remove_prefix(1);
+        if (which == "before") return makeComputedStyleObject(st, "before");
+        if (which == "after") return makeComputedStyleObject(st, "after");
     }
     if (!st->hasComputed) {
         const Rooted el(elValue);

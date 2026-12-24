@@ -99,6 +99,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_performance.cpp
     host_css_namespace.cpp
     host_intl.cpp
+    host_intl_date.cpp
     host_web_animations.cpp
     host_web_animations_effect.cpp
     host_brokit.cpp

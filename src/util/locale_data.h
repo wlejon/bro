@@ -6,6 +6,7 @@
 // settings (engine/locale_prefs.h) resolve their `auto` values from it.
 
 #include <string>
+#include <vector>
 
 namespace bro::util {
 
@@ -78,11 +79,17 @@ struct DateFields {
 struct DateRequest {
     bool year = false, month = false, day = false, weekday = false;
     bool hour = false, minute = false, second = false;
-    char monthStyle = 'n';      // 'n' numeric, 'l' long, 's' short
-    char weekdayStyle = 'l';    // 'l' long, 's' short
+    bool twoDigitYear = false, twoDigitMonth = false, twoDigitDay = false, twoDigitHour = false;
+    char monthStyle = 'n';      // 'n' numeric, 'l' long, 's' short, '1' one letter
+    char weekdayStyle = 'l';    // 'l' long, 's' short, '1' one letter
     int hourCycle = 0;          // the request's own hour12/hourCycle: 0, 12 or 24
 };
 
+struct DatePart {
+    const char* type;           // "year", "month", "dayPeriod", "literal", ... as formatToParts names them
+    std::string text;
+};
+std::vector<DatePart> formatDateParts(const DateFields& f, const DateRequest& r, const LocaleData& d);
 std::string formatDate(const DateFields& f, const DateRequest& r, const LocaleData& d);
 
 } // namespace bro::util

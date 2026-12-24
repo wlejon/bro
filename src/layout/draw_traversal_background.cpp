@@ -10,36 +10,54 @@
 #include <cctype>
 #include <cmath>
 #include <sstream>
+#include <utility>
 
 namespace bro::layout {
 
-void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w, float h) {
+void DrawTraversal::drawBackground(const PaintBox& pb, float bx, float by, float bw, float bh) {
     auto& style = pb.style;
-    render::Radii radii = getRadii(style, w, h);
+    render::Radii radii = getRadii(style, bw, bh);
     bool rounded = !radii.isZero();
 
-    // Background color
-    auto bgIt = style.find("background-color");
-    if (bgIt != style.end() && !bgIt->second.empty()) {
-        bromath::Color c;
-        if (tryParseColor(bgIt->second, c) && c.a > 0) {
-            if (rounded)
-                renderer_->fillRoundRectRadii(x, y, w, h, radii, c);
-            else
-                renderer_->fillRect(x, y, w, h, c);
+    // The box background-clip or background-origin names: the border box less the
+    // border, less the padding too. The root's covers the viewport and has none.
+    struct Area { float x, y, w, h; render::Radii radii; bool inner; };
+    const std::string tag = pb.elem ? pb.elem->tagName() : std::string();
+    const bool viewport = tag == "html" || tag == "HTML" || tag == "body" || tag == "BODY";
+    const auto area = [&](const std::string& box) {
+        Area a{bx, by, bw, bh, radii, false};
+        const bool content = box == "content-box";
+        if (viewport || (!content && box != "padding-box")) return a;
+        const auto& b = pb.box.border;
+        const auto& p = pb.box.padding;
+        const float l = b.left + (content ? p.left : 0), t = b.top + (content ? p.top : 0);
+        const float rt = b.right + (content ? p.right : 0), bt = b.bottom + (content ? p.bottom : 0);
+        a.x += l; a.y += t;
+        a.w = std::max(0.0f, a.w - l - rt); a.h = std::max(0.0f, a.h - t - bt);
+        const float dx[4] = {l, rt, rt, l}, dy[4] = {t, t, bt, bt};  // TL, TR, BR, BL
+        for (int i = 0; i < 4; ++i) { a.radii.x[i] = std::max(0.0f, radii.x[i] - dx[i]); a.radii.y[i] = std::max(0.0f, radii.y[i] - dy[i]); }
+        a.inner = l > 0 || t > 0 || rt > 0 || bt > 0;
+        return a;
+    };
+    // background-clip: text: what `paint` draws shows through the glyphs only.
+    const auto throughText = [&](bool text, const auto& paint) {
+        if (!text) { paint(); return; }
+        if (maskText_ || !pb.host) return;
+        renderer_->saveLayerAlpha(255);
+        paint();
+        renderer_->saveLayerMask(render::MaskMode::Alpha);
+        const auto& box = pb.box;
+        const float cx = bx + box.border.left + box.padding.left, cy = by + box.border.top + box.padding.top;
+        if (pb.elem) {
+            paintTextMask(pb.elem, cx, cy);
+        } else {
+            const bool was = std::exchange(maskText_, true);
+            drawPseudo(pb.host, &box == &pb.host->pseudoBox("before") ? "before" : "after", cx - box.contentRect.x, cy - box.contentRect.y);
+            maskText_ = was;
         }
-    }
-
-    // For background image / gradient, clip to rounded bounds. Save the
-    // canvas state and pop after drawing the image/gradient.
-    bool clipped = false;
-    auto imgItCheck = style.find("background-image");
-    if (rounded && imgItCheck != style.end() && !imgItCheck->second.empty() &&
-        imgItCheck->second != "none") {
-        renderer_->save();
-        renderer_->setClipRRect(x, y, w, h, radii);
-        clipped = true;
-    }
+        renderer_->restore();
+        renderer_->restore();
+    };
 
     // Helper: split CSS multi-value at top-level commas (paren/quote-aware).
     auto splitLayers = [](const std::string& v) {
@@ -78,8 +96,23 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w
     };
 
     auto imgIt = style.find("background-image");
-    if (imgIt != style.end() && !imgIt->second.empty() && imgIt->second != "none") {
-        auto images   = splitLayers(imgIt->second);
+    const bool hasImages = imgIt != style.end() && !imgIt->second.empty() && imgIt->second != "none";
+    const std::vector<std::string> images = hasImages ? splitLayers(imgIt->second) : std::vector<std::string>{};
+    const auto clips = getLayerProp("background-clip", "border-box");
+
+    // The colour, in the box of the last layer.
+    auto bgIt = style.find("background-color");
+    if (bromath::Color c; bgIt != style.end() && !bgIt->second.empty() && tryParseColor(bgIt->second, c) && c.a > 0) {
+        const std::string& clip = clips[(images.empty() ? 0 : images.size() - 1) % clips.size()];
+        const Area a = area(clip);
+        throughText(clip == "text", [&] {
+            if (rounded) renderer_->fillRoundRectRadii(a.x, a.y, a.w, a.h, a.radii, c);
+            else renderer_->fillRect(a.x, a.y, a.w, a.h, c);
+        });
+    }
+
+    if (hasImages) {
+        const auto origins = getLayerProp("background-origin", "padding-box");
         auto positions= getLayerProp("background-position", "0% 0%");
         auto sizes    = getLayerProp("background-size", "auto");
         auto repeats  = getLayerProp("background-repeat", "repeat");
@@ -99,7 +132,14 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w
             render::BlendMode layerBlend = parseBlendMode(
                 li < blends.size() ? blends[li] : blends.back());
             bool layerBlended = (layerBlend != render::BlendMode::Normal);
+            // Painted into (x, y, w, h), placed and sized against the origin's.
+            const std::string& layerClip = clips[li % clips.size()];
+            const Area painted = area(layerClip), placed = area(origins[li % origins.size()]);
+            const float x = painted.x, y = painted.y, w = painted.w, h = painted.h;
+            const float ox = placed.x, oy = placed.y, ow = placed.w, oh = placed.h;
+            throughText(layerClip == "text", [&] {
             if (layerBlended) renderer_->saveLayerWithBlend(layerBlend);
+            if (rounded) { renderer_->save(); renderer_->setClipRRect(x, y, w, h, painted.radii); }
 
         if (val.substr(0, 4) == "url(") {
             // Extract URL
@@ -124,17 +164,17 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w
                     };
                     float imgW = static_cast<float>(pic->width);
                     float imgH = static_cast<float>(pic->height);
-                    float drawW = imgW > 0 ? imgW : w;
-                    float drawH = imgH > 0 ? imgH : h;
+                    float drawW = imgW > 0 ? imgW : ow;
+                    float drawH = imgH > 0 ? imgH : oh;
 
                     // background-size
                     {
                         const auto& bs = layerSize;
                         if (bs == "cover" && imgW > 0 && imgH > 0) {
-                            float scale = std::max(w / imgW, h / imgH);
+                            float scale = std::max(ow / imgW, oh / imgH);
                             drawW = imgW * scale; drawH = imgH * scale;
                         } else if (bs == "contain" && imgW > 0 && imgH > 0) {
-                            float scale = std::min(w / imgW, h / imgH);
+                            float scale = std::min(ow / imgW, oh / imgH);
                             drawW = imgW * scale; drawH = imgH * scale;
                         } else if (bs != "auto") {
                             // Parse "Wpx Hpx" or "W% H%"
@@ -143,32 +183,32 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w
                             bsIss >> wStr;
                             bsIss >> hStr;
                             if (!wStr.empty() && wStr != "auto")
-                                drawW = parseLengthPx(wStr, w);
+                                drawW = parseLengthPx(wStr, ow);
                             if (!hStr.empty() && hStr != "auto")
-                                drawH = parseLengthPx(hStr, h);
+                                drawH = parseLengthPx(hStr, oh);
                             else if (imgW > 0 && imgH > 0 && !wStr.empty() && wStr != "auto")
                                 drawH = drawW * imgH / imgW; // maintain aspect ratio
                         }
                     }
 
                     // background-position
-                    float posX = x, posY = y;
+                    float posX = ox, posY = oy;
                     if (!layerPosition.empty()) {
                         const auto& bp = layerPosition;
                         if (bp == "center") {
-                            posX = x + (w - drawW) / 2;
-                            posY = y + (h - drawH) / 2;
+                            posX = ox + (ow - drawW) / 2;
+                            posY = oy + (oh - drawH) / 2;
                         } else if (bp == "right") {
-                            posX = x + w - drawW;
+                            posX = ox + ow - drawW;
                         } else if (bp == "bottom") {
-                            posY = y + h - drawH;
+                            posY = oy + oh - drawH;
                         } else {
                             std::istringstream bpIss(bp);
                             std::string pxStr, pyStr;
                             bpIss >> pxStr;
                             bpIss >> pyStr;
-                            if (!pxStr.empty()) posX = x + parseLengthPx(pxStr, w);
-                            if (!pyStr.empty()) posY = y + parseLengthPx(pyStr, h);
+                            if (!pxStr.empty()) posX = ox + parseLengthPx(pxStr, ow);
+                            if (!pyStr.empty()) posY = oy + parseLengthPx(pyStr, oh);
                         }
                     }
 
@@ -555,27 +595,27 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w
                     // Compute per-cell box from background-size + position +
                     // repeat. Gradient is drawn into this cell, tiled per
                     // background-repeat.
-                    float cellW = w, cellH = h;
+                    float cellW = ow, cellH = oh;
                     {
                         const auto& bs = layerSize;
                         if (!bs.empty() && bs != "auto" && bs != "cover" && bs != "contain") {
                             std::istringstream iss(bs);
                             std::string ws, hs;
                             iss >> ws; iss >> hs;
-                            if (!ws.empty() && ws != "auto") cellW = parseLengthPx(ws, w);
-                            if (!hs.empty() && hs != "auto") cellH = parseLengthPx(hs, h);
+                            if (!ws.empty() && ws != "auto") cellW = parseLengthPx(ws, ow);
+                            if (!hs.empty() && hs != "auto") cellH = parseLengthPx(hs, oh);
                             else if (!ws.empty() && ws != "auto") cellH = cellW;
                         }
                     }
-                    if (!(cellW >= 0.5f) || !std::isfinite(cellW)) cellW = std::max(0.5f, w);
-                    if (!(cellH >= 0.5f) || !std::isfinite(cellH)) cellH = std::max(0.5f, h);
+                    if (!(cellW >= 0.5f) || !std::isfinite(cellW)) cellW = std::max(0.5f, ow);
+                    if (!(cellH >= 0.5f) || !std::isfinite(cellH)) cellH = std::max(0.5f, oh);
 
-                    float originX = x, originY = y;
+                    float originX = ox, originY = oy;
                     if (!layerPosition.empty() && layerPosition != "0% 0%") {
                         const auto& bp = layerPosition;
                         if (bp == "center") {
-                            originX = x + (w - cellW) / 2;
-                            originY = y + (h - cellH) / 2;
+                            originX = ox + (ow - cellW) / 2;
+                            originY = oy + (oh - cellH) / 2;
                         } else {
                             std::istringstream iss(bp);
                             std::string ps1, ps2;
@@ -592,13 +632,13 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w
                                 }
                                 return parseLengthPx(tok, box);
                             };
-                            if (!ps1.empty()) originX = x + resolvePos(ps1, true,  w, cellW);
-                            if (!ps2.empty()) originY = y + resolvePos(ps2, false, h, cellH);
-                            else originY = y + resolvePos(ps1, false, h, cellH);
+                            if (!ps1.empty()) originX = ox + resolvePos(ps1, true, ow, cellW);
+                            if (!ps2.empty()) originY = oy + resolvePos(ps2, false, oh, cellH);
+                            else originY = oy + resolvePos(ps1, false, oh, cellH);
                         }
                     }
-                    if (!std::isfinite(originX)) originX = x;
-                    if (!std::isfinite(originY)) originY = y;
+                    if (!std::isfinite(originX)) originX = ox;
+                    if (!std::isfinite(originY)) originY = oy;
 
                     bool tileX = (layerRepeat == "repeat" || layerRepeat == "repeat-x");
                     bool tileY = (layerRepeat == "repeat" || layerRepeat == "repeat-y");
@@ -667,11 +707,11 @@ void DrawTraversal::drawBackground(const PaintBox& pb, float x, float y, float w
                 }
             }
         }
-        if (layerBlended) renderer_->restore();
+            if (rounded) renderer_->restore();
+            if (layerBlended) renderer_->restore();
+            });
         } // for layer
     }
-
-    if (clipped) renderer_->restore();
 }
 
 void DrawTraversal::paintMaskImage(const htmlayout::css::ComputedStyle& style, float x, float y, float w, float h) {

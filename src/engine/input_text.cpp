@@ -41,6 +41,7 @@ void Engine::Impl::dispatchInputEvent(dom::Element* el, const std::string& data,
 void Engine::Impl::applyKeyResult(dom::Element* el, const layout::KeyHandleResult& r) {
     if (r.dispatchChange) {
         dom::Event changeEvt("change");
+        changeEvt.setIsTrusted(true);
         dispatchEvent(el, changeEvt);
     }
     if (r.dispatchInput) {

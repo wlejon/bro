@@ -316,6 +316,7 @@ void Element::setAttribute(const std::string& name, const std::string& val) {
     }
 
     attributes_[name] = val;
+    noteValidityInput();
     if (name == "slot" || name == "name") slotAttributeChanged(this, name);
     if (name == "id") {
         markPaintDirty();
@@ -365,6 +366,7 @@ void Element::removeAttribute(const std::string& name) {
         AttributeNoticeGuard notice(this, name, &oldValue);
         attributes_.erase(name);
     }
+    noteValidityInput();
     if (name == "slot" || name == "name") slotAttributeChanged(this, name);
     if (name == "class" || name == "id") markPaintDirty();  // see setAttribute
     else markDirty();

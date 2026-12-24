@@ -65,6 +65,41 @@ static std::vector<CssShadow> parseTextShadows(const std::string& val,
     return out;
 }
 
+namespace {
+
+// What text is painted with: its colour, or -webkit-text-fill-color, and the
+// stroke -webkit-text-stroke puts on it. As a mask it is all opaque.
+struct TextInk {
+    bromath::Color fill, stroke;
+    float strokeWidth = 0;
+};
+
+TextInk textInk(const htmlayout::css::ComputedStyle& style, bromath::Color color, bool mask) {
+    TextInk ink{color, color, 0};
+    const auto named = [&](const char* prop, bromath::Color& out) {
+        const auto it = style.find(prop);
+        if (it != style.end() && it->second != "currentcolor" && it->second != "currentColor") DrawTraversal::tryParseColor(it->second, out);
+    };
+    named("-webkit-text-fill-color", ink.fill);
+    if (const auto it = style.find("-webkit-text-stroke-width"); it != style.end()) {
+        ink.strokeWidth = it->second == "thin" ? 1.0f : it->second == "medium" ? 3.0f : it->second == "thick" ? 5.0f : parseLengthPx(it->second);
+        if (ink.strokeWidth > 0) named("-webkit-text-stroke-color", ink.stroke);
+    }
+    if (mask) ink.fill = ink.stroke = cfromColor8({0, 0, 0, 255});
+    return ink;
+}
+
+void strokeText(render::Renderer* r, std::string_view text, float x, float y, render::FontRef font, const TextInk& ink) {
+    render::GradientPaint none, stroke;
+    none.kind = render::GradientPaint::Kind::None;
+    stroke.color = ink.stroke;
+    render::StrokeStyle s;
+    s.width = ink.strokeWidth;
+    r->drawSvgText(text, x, y, font, {}, none, {}, stroke, {}, s, {});
+}
+
+}  // namespace
+
 void DrawTraversal::drawText(dom::Node* textNode, dom::Element* parent,
                              float offsetX, float offsetY) {
     if (!textNode || !parent) return;
@@ -138,11 +173,13 @@ void DrawTraversal::drawText(dom::Node* textNode, dom::Element* parent,
     bromath::Color color = cfromColor8({0, 0, 0, 255});
     auto cIt = style.find("color");
     if (cIt != style.end()) tryParseColor(cIt->second, color);
+    const TextInk ink = textInk(style, color, maskText_);
+    color = ink.fill;
 
     // Parse text-shadow
     std::vector<CssShadow> textShadows;
     auto tsIt = style.find("text-shadow");
-    if (tsIt != style.end())
+    if (tsIt != style.end() && !maskText_)
         textShadows = parseTextShadows(tsIt->second, color,
                                        shadowLengthContext(parent, style, viewportW_, viewportH_));
 
@@ -177,85 +214,7 @@ void DrawTraversal::drawText(dom::Node* textNode, dom::Element* parent,
         wordSpacing = resolveSpacing("word-spacing");
     }
 
-    // Collect text-decoration from this element and decorating ancestors
-    // (CSS Text Decoration 3 §3: decorations propagate from in-flow ancestors
-    // with the decorating element's color, thickness, and font size, stopping
-    // at atomic inlines / out-of-flow boxes).
-    struct DecoLayer {
-        bool underline = false;
-        bool overline = false;
-        bool lineThrough = false;
-        bromath::Color color{};
-        float thickness = 1.0f;
-    };
-    std::vector<DecoLayer> decoLayers;
-    {
-        auto parseDecoThickness = [](const htmlayout::css::ComputedStyle& s, float fs) -> float {
-            float defT = std::max(1.0f, std::round(fs / 15.0f));
-            auto it = s.find("text-decoration-thickness");
-            if (it == s.end() || it->second.empty() ||
-                it->second == "auto" || it->second == "from-font") {
-                return defT;
-            }
-            const std::string& v = it->second;
-            char* end = nullptr;
-            float n = std::strtof(v.c_str(), &end);
-            if (end == v.c_str() || !std::isfinite(n) || n <= 0.0f) return defT;
-            std::string unit(end);
-            if (unit == "em") return std::max(1.0f, n * fs);
-            if (unit == "rem") return std::max(1.0f, n * 16.0f);
-            if (unit == "%") return std::max(1.0f, n * 0.01f * fs);
-            return std::max(1.0f, n);
-        };
-        for (dom::Element* anc = parent; anc; anc = anc->parentElement()) {
-            const auto& as = anc->computedStyle();
-            std::string lineVal;
-            auto tdlIt = as.find("text-decoration-line");
-            if (tdlIt != as.end() && !tdlIt->second.empty()) lineVal = tdlIt->second;
-            if (lineVal.empty()) {
-                auto tdIt = as.find("text-decoration");
-                if (tdIt != as.end()) lineVal = tdIt->second;
-            }
-            if (!lineVal.empty() && lineVal != "none") {
-                DecoLayer layer;
-                layer.underline = lineVal.find("underline") != std::string::npos;
-                layer.overline = lineVal.find("overline") != std::string::npos;
-                layer.lineThrough = lineVal.find("line-through") != std::string::npos;
-                if (layer.underline || layer.overline || layer.lineThrough) {
-                    float ancFs = fontRef.size;
-                    auto fsIt = as.find("font-size");
-                    if (fsIt != as.end()) {
-                        char* end = nullptr;
-                        float v = std::strtof(fsIt->second.c_str(), &end);
-                        if (end != fsIt->second.c_str() && v > 0.0f) ancFs = v;
-                    }
-                    layer.color = cfromColor8({0, 0, 0, 255});
-                    auto dcIt = as.find("text-decoration-color");
-                    if (dcIt != as.end() && !dcIt->second.empty() &&
-                        dcIt->second != "currentcolor" && dcIt->second != "currentColor") {
-                        tryParseColor(dcIt->second, layer.color);
-                    } else {
-                        auto acIt = as.find("color");
-                        if (acIt != as.end()) tryParseColor(acIt->second, layer.color);
-                    }
-                    layer.thickness = parseDecoThickness(as, ancFs);
-                    decoLayers.push_back(layer);
-                }
-            }
-            // Stop propagation at atomic inlines, floats, abspos/fixed, or tables.
-            auto dIt = as.find("display");
-            if (dIt != as.end()) {
-                const auto& d = dIt->second;
-                if (d == "inline-block" || d == "inline-flex" || d == "inline-grid" ||
-                    d == "inline-table" || d == "table") break;
-            }
-            auto fIt = as.find("float");
-            if (fIt != as.end() && !fIt->second.empty() && fIt->second != "none") break;
-            auto pIt = as.find("position");
-            if (pIt != as.end() && (pIt->second == "absolute" || pIt->second == "fixed")) break;
-        }
-        std::reverse(decoLayers.begin(), decoLayers.end());
-    }
+    const std::vector<TextDecoration> decorations = textDecorations(nullptr, parent, fontRef.size);
 
     // Text-align: compute offset when layout provides a content width
     float textAlignOffset = 0;
@@ -309,22 +268,9 @@ void DrawTraversal::drawText(dom::Node* textNode, dom::Element* parent,
         } else {
             renderer_->drawText(line, lx, ly, fontRef, color);
         }
+        if (ink.strokeWidth > 0) strokeText(renderer_, line, lx, ly, fontRef, ink);
 
-        // Draw text-decoration layers (outermost ancestor first)
-        for (const auto& dl : decoLayers) {
-            if (dl.underline) {
-                float uy = ly + std::max(1.0f, std::round(descent * 0.45f)) + dl.thickness * 0.5f;
-                renderer_->drawLine(lx, uy, lx + tm.width, uy, dl.color, dl.thickness);
-            }
-            if (dl.overline) {
-                float oy = ly - ascent + dl.thickness * 0.5f;
-                renderer_->drawLine(lx, oy, lx + tm.width, oy, dl.color, dl.thickness);
-            }
-            if (dl.lineThrough) {
-                float sy = ly - ascent * 0.35f;
-                renderer_->drawLine(lx, sy, lx + tm.width, sy, dl.color, dl.thickness);
-            }
-        }
+        drawTextDecorations(decorations, lx, ly, tm.width, ascent, descent);
     };
 
     // Prefer the runs produced by the inline formatting context: one per
@@ -384,12 +330,16 @@ void DrawTraversal::drawPseudo(dom::Element* host, const std::string& which,
     // visible background, border or shadow (a badge dot, a selection frame).
     // The element painter paints it: shadows, gradients and images, rounded
     // corners and every border style, so a pseudo is not a lesser box.
+    const float bx = offsetX + pbox.contentRect.x - pbox.padding.left - pbox.border.left;
+    const float by = offsetY + pbox.contentRect.y - pbox.padding.top - pbox.border.top;
+    const float bw = pbox.fullWidth(), bh = pbox.fullHeight();
+    struct Effects {
+        render::Renderer* r;
+        int count;
+        ~Effects() { while (count-- > 0) r->restore(); }
+    } effects{renderer_, beginPseudoEffects(host, style, bx, by, bw, bh)};
     {
-        float bx = offsetX + pbox.contentRect.x - pbox.padding.left - pbox.border.left;
-        float by = offsetY + pbox.contentRect.y - pbox.padding.top - pbox.border.top;
-        float bw = pbox.fullWidth();
-        float bh = pbox.fullHeight();
-        if (bw > 0.0f && bh > 0.0f) {
+        if (bw > 0.0f && bh > 0.0f && !maskText_) {
             auto visIt = style.find("visibility");
             if (visIt == style.end() || visIt->second != "hidden")
                 paintBoxDecorations(PaintBox{style, pbox, nullptr, host}, bx, by, bw, bh);
@@ -439,10 +389,13 @@ void DrawTraversal::drawPseudo(dom::Element* host, const std::string& which,
     bromath::Color color = cfromColor8({0, 0, 0, 255});
     auto cIt = style.find("color");
     if (cIt != style.end()) tryParseColor(cIt->second, color);
+    const TextInk ink = textInk(style, color, maskText_);
+    color = ink.fill;
+    const std::vector<TextDecoration> decorations = textDecorations(&style, host, size);
 
     std::vector<CssShadow> textShadows;
     auto tsIt = style.find("text-shadow");
-    if (tsIt != style.end())
+    if (tsIt != style.end() && !maskText_)
         textShadows = parseTextShadows(tsIt->second, color,
                                        shadowLengthContext(host, style, viewportW_, viewportH_));
 
@@ -489,6 +442,9 @@ void DrawTraversal::drawPseudo(dom::Element* host, const std::string& which,
         } else {
             renderer_->drawText(run.text, lx, ly, fontRef, color);
         }
+        if (ink.strokeWidth > 0) strokeText(renderer_, run.text, lx, ly, fontRef, ink);
+        if (!decorations.empty())
+            drawTextDecorations(decorations, lx, ly, renderer_->measureText(run.text, fontRef).width, ascent, fm.descent);
     }
 }
 

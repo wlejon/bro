@@ -53,6 +53,11 @@ void ElInput::draw(render::Renderer* renderer,
 
     auto t = inputType(nullptr);
     if (t == InputType::Hidden) return;
+    // appearance: none leaves the box to the page's own CSS.
+    if ((t == InputType::Checkbox || t == InputType::Radio)) {
+        const auto look = elem_->computedStyle().find("appearance");
+        if (look == elem_->computedStyle().end() || look->second == "none") return;
+    }
 
     switch (t) {
         case InputType::Checkbox: drawCheckbox_(x, y, w, h); break;

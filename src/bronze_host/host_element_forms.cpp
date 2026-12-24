@@ -203,6 +203,7 @@ void decorateElementForms(ObjectBuilder& b) {
     defBoolAttr("required", "required");
     defBoolAttr("readOnly", "readonly");
     defBoolAttr("hidden", "hidden");
+    defBoolAttr("inert", "inert");
     defBoolAttr("autofocus", "autofocus");
 
     b.accessor("draggable",

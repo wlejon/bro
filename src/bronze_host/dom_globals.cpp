@@ -68,6 +68,7 @@
 #include "bronze_host/host_web_animations.h"
 
 #include "engine/engine.h"
+#include "layout/form_validation.h"
 #include "layout/image_loading.h"
 #include "render/animated_image.h"
 #include "dom/document.h"
@@ -547,6 +548,7 @@ void installWebHostGlobals(engine::Engine& engine) {
     // regex engine of its own. This is where it is handed the tester; until
     // it is, every `pattern` constraint silently matches everything.
     installHostPatternTester();
+    layout::installValidityForSelectors();
     // Notification clicks and dismissals, taken from the desktop once a frame.
     installNotificationPump(engine);
     // unhandledrejection / rejectionhandled at the window: bronze's

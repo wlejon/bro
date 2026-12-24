@@ -32,7 +32,8 @@ bool isColorProperty(const std::string& prop) {
            prop == "outline-color" || prop == "text-decoration-color" ||
            prop == "column-rule-color" || prop == "caret-color" ||
            prop == "accent-color" || prop == "text-emphasis-color" ||
-           prop == "-webkit-text-stroke-color" || prop == "-webkit-text-fill-color";
+           prop == "-webkit-text-stroke-color" || prop == "-webkit-text-fill-color" ||
+           prop == "stop-color" || prop == "flood-color" || prop == "lighting-color";
 }
 
 // Resolve a CSS color value to rgb(r, g, b) or rgba(r, g, b, a) notation.
@@ -145,8 +146,7 @@ std::string matrixNumber(float v) {
     return buf;
 }
 
-std::string resolvedTransform(dom::Element* el, const std::string& value) {
-    const auto& box = el->layoutBox();
+std::string resolvedTransform(const htmlayout::layout::LayoutBox& box, const std::string& value) {
     const float w = box.contentRect.width + box.padding.left + box.padding.right + box.border.left + box.border.right;
     const float h = box.contentRect.height + box.padding.top + box.padding.bottom + box.border.top + box.border.bottom;
     const htmlayout::css::Matrix3D m = htmlayout::css::parseTransform3D(value, w, h);
@@ -168,9 +168,11 @@ std::string resolvedTransform(dom::Element* el, const std::string& value) {
 }  // namespace
 
 std::string computedProperty(dom::Element* el, const std::string& prop,
-                             ShapedTextMetrics* metrics) {
+                             ShapedTextMetrics* metrics, const char* pseudo) {
     if (!el) return "";
-    auto& style = el->computedStyle();
+    auto& style = pseudo ? el->pseudoStyle(pseudo) : el->computedStyle();
+    const htmlayout::layout::LayoutBox& usedBox = pseudo ? el->pseudoBox(pseudo) : el->layoutBox();
+    if (pseudo && prop == "content" && !el->hasPseudo(pseudo)) return "none";
     // A custom property an ancestor declared is not in this element's map; it
     // is in the set the element inherited by pointer (htmlayout ComputedStyle).
     if (htmlayout::css::ComputedStyle::isCustom(prop)) {
@@ -179,8 +181,9 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
     }
     {
         std::string sh;
-        if (computedShorthand(el, prop, metrics, sh)) return sh;
+        if (computedShorthand(el, prop, metrics, sh, pseudo)) return sh;
     }
+    if (const std::string_view now = htmlayout::css::aliasedProperty(prop); !now.empty()) return computedProperty(el, std::string(now), metrics, pseudo);
     std::string value;
     auto it = style.find(prop);
     if (it != style.end()) {
@@ -194,7 +197,7 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
     // transform resolves to the matrix it amounts to (CSS Transforms:
     // matrix() for a 2D one, matrix3d() otherwise), percentages against the
     // border box, numbers as Chromium prints them.
-    if (prop == "transform" && !value.empty() && value != "none") return resolvedTransform(el, value);
+    if (prop == "transform" && !value.empty() && value != "none") return resolvedTransform(usedBox, value);
     if (prop == "font-stretch" && value == "normal") return "100%";
     if (prop == "word-spacing" && value == "normal") return "0px";
     if (prop == "outline-width") {
@@ -209,6 +212,11 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
             if (bp != style.end()) value = bp->second;
         }
         return backgroundPosition(prop, value);
+    }
+    // A number is written with its zero: "0.5" for ".5".
+    if (value.size() > 1 && value.find_first_not_of(".0123456789", value[0] == '-' ? 1 : 0) == std::string::npos) {
+        if (value[0] == '.') return "0" + value;
+        if (value[0] == '-' && value[1] == '.') return "-0" + value.substr(1);
     }
     // A zero length computes to 0px.
     if (value == "0" && isLengthProperty(prop)) return "0px";
@@ -264,7 +272,7 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
         // from the attribute for any element inside an <svg>.
         {
             bool insideSvg = false;
-            for (auto* p = el->parentElement(); p; p = p->parentElement()) {
+            for (auto* p = pseudo ? nullptr : el->parentElement(); p; p = p->parentElement()) {
                 const std::string& t = p->tagName();
                 if (t == "svg" || t == "SVG") { insideSvg = true; break; }
             }
@@ -305,7 +313,7 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
         auto dIt = style.find("display");
         std::string disp = (dIt != style.end()) ? dIt->second : "inline";
         const std::string& tag = el->tagName();
-        bool isReplaced =
+        bool isReplaced = !pseudo && (
             tag == "img" || tag == "IMG" ||
             tag == "video" || tag == "VIDEO" ||
             tag == "canvas" || tag == "CANVAS" ||
@@ -314,7 +322,7 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
             tag == "input" || tag == "INPUT" ||
             tag == "embed" || tag == "EMBED" ||
             tag == "object" || tag == "OBJECT" ||
-            tag == "svg" || tag == "SVG";
+            tag == "svg" || tag == "SVG");
         if (disp == "inline" && !isReplaced) {
             return "auto";
         }
@@ -331,7 +339,7 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
                 return value.empty() ? std::string("auto") : value;
             }
         }
-        auto& box = el->layoutBox();
+        const auto& box = usedBox;
         float v = (prop == "width")
             ? box.contentRect.width
             : box.contentRect.height;
@@ -368,7 +376,7 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
         // e.g. `margin-left: calc(10px - 30px)` as "-20px").
         bool isCalc = value.rfind("calc(", 0) == 0;
         if (isPct || isAuto || isCalc) {
-            auto& box = el->layoutBox();
+            const auto& box = usedBox;
             float v = 0;
             if (prop == "padding-top")    v = box.padding.top;
             else if (prop == "padding-right")  v = box.padding.right;
@@ -435,6 +443,8 @@ std::string computedProperty(dom::Element* el, const std::string& prop,
     // `currentcolor` (the initial value of the border, outline, decoration and
     // rule colours) resolves to the element's own `color`, as Chrome reports it;
     // so does caret-color's `auto`.
+    if ((prop == "fill" || prop == "stroke") && !value.empty() && value != "none" && value.find("url(") == std::string::npos)
+        value = resolveColorToRgb(value);
     if (isColorProperty(prop)) {
         std::string lower = value;
         for (auto& ch : lower) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));

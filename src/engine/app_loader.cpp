@@ -1,14 +1,15 @@
 #include "engine/app_loader.h"
+#include "engine/page_source.h"
 #include "util/asset_mounts.h"
 #include "util/json_in.h"
 #include "util/log.h"
 #include "util/remote_asset.h"
 #include "util/string_utils.h"
 #include "util/subresource_access.h"
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
-#include <regex>
 
 namespace bro::engine {
 
@@ -36,51 +37,10 @@ bool isExecutableScriptType(const std::string& type) {
     return false;
 }
 
-// `html` with its comments blanked out (each comment's characters but its
-// newlines become spaces, so offsets and line numbers hold), outside the raw
-// text of <script> and <style>, where `<!--` is text. A script in a comment
-// (an IE conditional comment, a commented-out tag) is not a script.
-std::string withoutComments(const std::string& html) {
-    std::string out = html;
-    auto startsWithCi = [&out](size_t i, const char* lit) {
-        for (size_t k = 0; lit[k]; ++k) {
-            if (i + k >= out.size() || std::tolower(static_cast<unsigned char>(out[i + k])) != lit[k]) return false;
-        }
-        return true;
-    };
-    size_t i = 0;
-    while (i < out.size()) {
-        if (out.compare(i, 4, "<!--") == 0) {
-            size_t end = out.find("-->", i + 4);
-            end = end == std::string::npos ? out.size() : end + 3;
-            for (size_t k = i; k < end; ++k) {
-                if (out[k] != '\n') out[k] = ' ';
-            }
-            i = end;
-            continue;
-        }
-        const char* rawEnd = startsWithCi(i, "<script") ? "</script" : startsWithCi(i, "<style") ? "</style" : nullptr;
-        if (rawEnd) {
-            size_t k = out.find('>', i);
-            while (k != std::string::npos && k < out.size() && !startsWithCi(k, rawEnd)) {
-                k = out.find('<', k + 1);
-            }
-            i = k == std::string::npos ? out.size() : k + 1;
-            continue;
-        }
-        ++i;
-    }
-    return out;
-}
-
 // The folder a `<base href>` makes the page's base: `href` resolved against
 // the page's folder, its last segment dropped unless it ends in '/'. Empty
 // for none, or a base that is a URL (the app's files are not under it).
-std::string baseFolderOf(const std::string& html, const std::string& pageDir, const util::AssetMounts* mounts) {
-    static const std::regex baseRe(R"(<base\b[^>]*\bhref\s*=\s*["']([^"']*)["'])", std::regex_constants::icase);
-    std::smatch m;
-    if (!std::regex_search(html, m, baseRe)) return {};
-    std::string href = m[1].str();
+std::string baseFolderOf(std::string href, const std::string& pageDir, const util::AssetMounts* mounts) {
     const size_t cut = href.find_first_of("?#");
     if (cut != std::string::npos) href.erase(cut);
     if (href.empty() || util::hasUrlScheme(href)) return {};
@@ -253,10 +213,12 @@ AppManifest AppLoader::loadApp(const std::string& appDir, const util::AssetMount
     const std::string& baseDir = manifest.basePath;
 
     std::string html;
+    PageSource page;
     if (std::filesystem::exists(manifest.htmlPath, ec)) {
-        html = withoutComments(loadFile(manifest.htmlPath));
+        html = loadFile(manifest.htmlPath);
+        page = readPageSource(html);
         // <base href>: every relative URL of the page resolves against it.
-        if (std::string base = baseFolderOf(html, manifest.basePath, mounts); !base.empty()) manifest.basePath = base;
+        if (std::string base = baseFolderOf(page.base, manifest.basePath, mounts); !base.empty()) manifest.basePath = base;
     }
 
     if (html.empty()) {
@@ -278,39 +240,7 @@ AppManifest AppLoader::loadApp(const std::string& appDir, const util::AssetMount
         return manifest;
     }
 
-    // Extract <link rel="stylesheet" href="...">
-    {
-        std::regex linkRe(R"(<link[^>]+rel\s*=\s*["']stylesheet["'][^>]+href\s*=\s*["']([^"']+)["'])",
-                          std::regex_constants::icase);
-        auto begin = std::sregex_iterator(html.begin(), html.end(), linkRe);
-        auto end = std::sregex_iterator();
-        for (auto it = begin; it != end; ++it) {
-            std::string href = (*it)[1].str();
-            manifest.stylePaths.push_back(resolvePath(baseDir, href, mounts));
-        }
-    }
-
-    // Also match href before rel (common ordering)
-    {
-        std::regex linkRe2(R"(<link[^>]+href\s*=\s*["']([^"']+)["'][^>]+rel\s*=\s*["']stylesheet["'])",
-                           std::regex_constants::icase);
-        auto begin = std::sregex_iterator(html.begin(), html.end(), linkRe2);
-        auto end = std::sregex_iterator();
-        for (auto it = begin; it != end; ++it) {
-            std::string href = (*it)[1].str();
-            std::string resolved = resolvePath(baseDir, href, mounts);
-            // Avoid duplicates
-            bool found = false;
-            for (auto& existing : manifest.stylePaths) {
-                if (existing == resolved) { found = true; break; }
-            }
-            if (!found) {
-                manifest.stylePaths.push_back(resolved);
-            }
-        }
-    }
-
-    // Extract all <script> tags in document order (both src="..." and inline).
+    // Stylesheets and scripts in document order.
     //
     // A <script>'s `type` decides whether it is code at all. Only a JavaScript
     // MIME type (or none) is executable; `module` is executable as an ES
@@ -320,52 +250,28 @@ AppManifest AppLoader::loadApp(const std::string& appDir, const util::AssetMount
     // not run. Running one is not a harmless no-op: an import map is JSON, and
     // JSON evaluated as JavaScript is a SyntaxError on the first `:`, which is
     // exactly what the page's real content looks like when it fails.
-    {
-        std::regex scriptRe(R"(<script([^>]*)>([\s\S]*?)</script>)",
-                            std::regex_constants::icase);
-        std::regex srcRe(R"(src\s*=\s*["']([^"']+)["'])",
-                         std::regex_constants::icase);
-        std::regex typeRe(R"(type\s*=\s*["']([^"']*)["'])",
-                          std::regex_constants::icase);
-        auto begin = std::sregex_iterator(html.begin(), html.end(), scriptRe);
-        auto end = std::sregex_iterator();
-        for (auto it = begin; it != end; ++it) {
-            std::string attrs = (*it)[1].str();
-            std::string body = (*it)[2].str();
-
-            std::string type;
-            std::smatch typeMatch;
-            if (std::regex_search(attrs, typeMatch, typeRe)) {
-                type = util::trim(util::toLower(typeMatch[1].str()));
-            }
-
-            if (type == "importmap") {
-                readImportMap(body, baseDir, mounts, manifest.importMap);
-                continue;
-            }
-
-            const bool isModule = (type == "module");
-            if (!isModule && !isExecutableScriptType(type)) {
-                // A data block. Skipped deliberately, and said out loud, so a
-                // page whose <script type="text/x-template"> never ran does not
-                // have to be discovered by its absence.
-                LOG_INFO("AppLoader: skipping <script type=\"%s\"> (not executable)",
-                         type.c_str());
-                continue;
-            }
-
-            std::smatch srcMatch;
-            if (std::regex_search(attrs, srcMatch, srcRe)) {
-                // External script
-                std::string resolved = resolvePath(baseDir, srcMatch[1].str(), mounts);
-                manifest.scripts.push_back({resolved, {}, isModule});
-            } else if (!body.empty()) {
-                // Inline script
-                const auto at = static_cast<std::ptrdiff_t>((*it).position(2));
-                manifest.scripts.push_back({{}, body, isModule,
-                                            1 + static_cast<uint32_t>(std::count(html.begin(), html.begin() + at, '\n'))});
-            }
+    for (PageItem& item : page.items) {
+        if (item.kind == PageItem::Kind::StyleLink) {
+            std::string path = resolvePath(baseDir, item.url, mounts);
+            if (std::find(manifest.stylePaths.begin(), manifest.stylePaths.end(), path) == manifest.stylePaths.end())
+                manifest.stylePaths.push_back(std::move(path));
+            continue;
         }
+        if (item.kind != PageItem::Kind::Script) continue;
+        if (item.type == "importmap") {
+            readImportMap(item.text, baseDir, mounts, manifest.importMap);
+            continue;
+        }
+        const bool isModule = item.type == "module";
+        if (!isModule && !isExecutableScriptType(item.type)) {
+            // A data block. Skipped deliberately, and said out loud, so a
+            // page whose <script type="text/x-template"> never ran does not
+            // have to be discovered by its absence.
+            LOG_INFO("AppLoader: skipping <script type=\"%s\"> (not executable)", item.type.c_str());
+            continue;
+        }
+        if (!item.url.empty()) manifest.scripts.push_back({resolvePath(baseDir, item.url, mounts), {}, isModule});
+        else manifest.scripts.push_back({{}, std::move(item.text), isModule, item.line});
     }
 
     LOG_INFO("AppLoader: loaded manifest from '%s' (%zu styles, %zu scripts)",

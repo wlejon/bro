@@ -18,6 +18,9 @@
 #include "bronze_host/host_values.h"
 #include "dom/element.h"
 #include "dom/node.h"
+#include "layout/form_control.h"
+#include "util/string_utils.h"
+#include <algorithm>
 
 #include <memory>
 #include <string>
@@ -30,6 +33,7 @@ HostClass g_nodeListClass;
 HostClass g_htmlCollectionClass;
 HostClass g_htmlOptionsCollectionClass;
 HostClass g_htmlFormControlsCollectionClass;
+HostClass g_radioNodeListClass;
 HostClass g_domTokenListClass;
 HostClass g_domStringMapClass;
 HostClass g_mediaQueryListClass;
@@ -73,6 +77,10 @@ bool elementNamed(const dom::Element* el, const std::string& name) {
     return el->ns() == dom::Element::Namespace::HTML && el->getAttribute("name") == name;
 }
 
+bool isRadio(const dom::Element* el) {
+    return util::toLower(el->tagName()) == "input" && util::toLower(el->getAttribute("type")) == "radio";
+}
+
 // namedItem(name): the first element whose id, or whose name, is `name`.
 Value listNamedItem(Value self, std::span<const Value> a) {
     if (a.empty() || ev::isUndefined(a[0]) || ev::isObject(a[0])) return ev::null();
@@ -110,6 +118,7 @@ const HostClass& collectionClass(CollectionKind kind) {
     switch (kind) {
         case CollectionKind::Options: return g_htmlOptionsCollectionClass;
         case CollectionKind::FormControls: return g_htmlFormControlsCollectionClass;
+        case CollectionKind::RadioNodes: return g_radioNodeListClass;
         case CollectionKind::HTMLCollection: break;
     }
     return g_htmlCollectionClass;
@@ -125,6 +134,8 @@ void installDomListInterfaces() {
     g_htmlFormControlsCollectionClass.install("HTMLFormControlsCollection", 0, illegalListConstructor,
                                               nullptr);
     g_htmlFormControlsCollectionClass.inherit(g_htmlCollectionClass);
+    g_radioNodeListClass.install("RadioNodeList", 0, illegalListConstructor, nullptr);
+    g_radioNodeListClass.inherit(g_nodeListClass);
     g_domTokenListClass.install("DOMTokenList", 0, illegalListConstructor, decorateDomTokenListProto);
     g_domStringMapClass.install("DOMStringMap", 0, illegalListConstructor, nullptr);
     g_mediaQueryListClass.install("MediaQueryList", 0, illegalListConstructor, nullptr);
@@ -231,7 +242,7 @@ Value makeLiveCollection(std::function<std::vector<dom::Element*>()> items, Coll
     auto src = std::make_shared<std::function<std::vector<dom::Element*>()>>(std::move(items));
     HostProxyTraps traps;
     traps.proto = collectionClass(kind).prototype();
-    traps.get = [src](const std::string& key, Value& out) -> bool {
+    traps.get = [src, kind](const std::string& key, Value& out) -> bool {
         if (key == "length") {
             out = ev::fromDouble(static_cast<double>((*src)().size()));
             return true;
@@ -242,6 +253,27 @@ Value makeLiveCollection(std::function<std::vector<dom::Element*>()> items, Coll
             out = idx < els.size() ? hostElementValue(els[idx]) : ev::undefined();
             return true;
         }
+        if (kind == CollectionKind::RadioNodes) {
+            if (key != "value") return false;
+            std::string value;
+            for (dom::Element* el : els) {
+                if (!isRadio(el) || !el->hasAttribute("checked")) continue;
+                value = el->hasAttribute("value") ? el->getAttribute("value") : "on";
+                break;
+            }
+            out = ev::fromUtf8(value);
+            return true;
+        }
+        // Several of one name (radios, checkboxes) are given together.
+        if (kind == CollectionKind::FormControls &&
+            std::count_if(els.begin(), els.end(), [&](dom::Element* el) { return elementNamed(el, key); }) > 1) {
+            out = makeLiveCollection([src, key]() {
+                std::vector<dom::Element*> all = (*src)();
+                std::erase_if(all, [&](dom::Element* el) { return !elementNamed(el, key); });
+                return all;
+            }, CollectionKind::RadioNodes);
+            return true;
+        }
         for (dom::Element* el : els) {
             if (elementNamed(el, key)) {
                 out = hostElementValue(el);
@@ -250,11 +282,12 @@ Value makeLiveCollection(std::function<std::vector<dom::Element*>()> items, Coll
         }
         return false;
     };
-    traps.has = [src](const std::string& key) -> bool {
+    traps.has = [src, kind](const std::string& key) -> bool {
         if (key == "length") return true;
         std::vector<dom::Element*> els = (*src)();
         size_t idx = 0;
         if (indexKey(key, idx)) return idx < els.size();
+        if (kind == CollectionKind::RadioNodes) return key == "value";
         for (dom::Element* el : els)
             if (elementNamed(el, key)) return true;
         return false;
@@ -267,6 +300,19 @@ Value makeLiveCollection(std::function<std::vector<dom::Element*>()> items, Coll
         return true;
     };
     traps.length = [src]() { return static_cast<uint32_t>((*src)().size()); };
+    if (kind == CollectionKind::RadioNodes) {
+        // The first radio of that value becomes the picked one.
+        traps.set = [src](const std::string& key, Value v) {
+            if (key != "value") return;
+            const std::string want = ev::toUtf8(v);
+            for (dom::Element* el : (*src)()) {
+                if (!isRadio(el) || (el->hasAttribute("value") ? el->getAttribute("value") : "on") != want) continue;
+                layout::clearRadioGroup(el);
+                el->setAttribute("checked", "");
+                return;
+            }
+        };
+    }
     if (kind == CollectionKind::Options) {
         // HTMLOptionsCollection's length setter: the options past the new
         // length leave their parents.

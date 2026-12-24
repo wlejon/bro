@@ -343,6 +343,15 @@
                 get() { return this.ownerSVGElement; }, enumerable: true, configurable: true,
             });
         }
+        const shape = g.SVGGeometryElement && g.SVGGeometryElement.prototype;
+        if (shape) {
+            defineMethods(shape, {
+                getTotalLength() { return hooks.svgLength(this); },
+                getPointAtLength(distance) { const p = hooks.svgPointAt(this, +distance); return svgPoint(p[0], p[1]); },
+                isPointInFill(point) { return hooks.svgInside(this, +point.x, +point.y, false); },
+                isPointInStroke(point) { return hooks.svgInside(this, +point.x, +point.y, true); },
+            });
+        }
         const svgSvg = g.SVGSVGElement && g.SVGSVGElement.prototype;
         if (svgSvg) {
             defineMethods(svgSvg, {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dom/element_geometry.h"
+#include "gfx/path.h"
 
 namespace bro::dom { class Element; }
 namespace bro::render { class Renderer; }
@@ -43,6 +44,10 @@ namespace bro::layout {
 /// element with no geometry. False when `el` is not an SVG element in an
 /// <svg> subtree.
 bool svgElementBBox(const dom::Element* el, float out[4], render::Renderer* renderer = nullptr);
+
+/// The outline of a shape or <path> in its own user space (what getTotalLength(),
+/// getPointAtLength() and isPointInFill() measure). False for any other element.
+bool svgElementPath(const dom::Element* el, gfx::Path& out);
 
 /// getCTM() / getScreenCTM(): the 2D matrix from `el`'s user space to the
 /// outermost <svg>'s viewport (its viewBox mapping and every transform on

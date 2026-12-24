@@ -56,6 +56,7 @@ bool reflectsValue(const dom::Element* el) {
 
 std::string formValue(dom::Element* el) {
     if (!el || !reflectsValue(el)) return std::string();
+    if (tagIs(el, "output", "OUTPUT")) return el->textContent();
 
     // For <select>, the value is the selected <option>'s.
     if (auto* sel = el->selectControl()) {
@@ -96,6 +97,7 @@ std::string formValue(dom::Element* el) {
 void setFormValue(dom::Element* el, std::string_view value) {
     if (!el || !reflectsValue(el)) return;
     std::string s(value);
+    if (tagIs(el, "output", "OUTPUT")) { el->setTextContent(s); return; }
 
     // For <select>, sync the selection with the new value. We do BOTH:
     //   1. Stamp the `selected` attribute on the matching <option> (and clear
@@ -310,6 +312,19 @@ void clearRadioGroup(dom::Element* el) {
         if (formOwnerOf(other) != owner) continue;
         other->removeAttribute("checked");
     }
+}
+
+std::vector<dom::Element*> radioGroup(dom::Element* el) {
+    if (!isRadioInput(el)) return {};
+    const std::string name = el->getAttribute("name");
+    auto* doc = el->document();
+    auto* root = doc ? doc->documentElement() : nullptr;
+    if (name.empty() || !root) return {el};
+    auto* owner = formOwnerOf(el);
+    std::vector<dom::Element*> group;
+    for (auto* other : root->querySelectorAll("input[type=\"radio\"]"))
+        if (other == el || (other->getAttribute("name") == name && formOwnerOf(other) == owner)) group.push_back(other);
+    return group;
 }
 
 dom::Element* checkedRadioInGroup(dom::Element* el) {

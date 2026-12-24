@@ -1,3 +1,4 @@
+#include "layout/svg_hit.h"
 #include "layout/top_layer_hit.h"
 
 #include "dom/document.h"
@@ -41,7 +42,7 @@ TopLayerHit hitTestTopLayer(dom::Document* doc, htmlayout::layout::LayoutNode* r
             auto pos = style.find("position");
             const bool fixed = pos != style.end() && pos->second == "fixed";
             auto* hit = htmlayout::layout::hitTestSubtree(node, x, fixed ? y - scrollY : y);
-            if (dom::Element* hitEl = LayoutNodeAdapter::elementFor(hit)) {
+            if (dom::Element* hitEl = hitElement(hit, x, fixed ? y - scrollY : y)) {
                 out.handled = true;
                 out.element = hitEl;
                 return out;

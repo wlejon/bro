@@ -4,10 +4,12 @@
 // and replaced content (form controls, <video>, <img>).
 
 #include "layout/draw_traversal_internal.h"
+#include "layout/counter_style.h"
 #include "layout/el_input.h"
 #include "layout/el_textarea.h"
 #include "layout/el_select.h"
 #include "layout/el_svg.h"
+#include "layout/svg_common.h"
 #include "layout/svg_image.h"
 #include "layout/el_video.h"
 #include "layout/el_terminal.h"
@@ -93,6 +95,7 @@ std::vector<htmlayout::layout::Rect> inlinePaintFragments(const dom::Element* el
 
 void DrawTraversal::paintBoxDecorations(const PaintBox& pb, float bx, float by, float bw, float bh) {
     auto& style = pb.style;
+    const PaintFont font(style);
     dom::Element* elem = pb.elem;  // null for a pseudo-element
 
     // Box shadows. CSS paint order:
@@ -164,6 +167,20 @@ void DrawTraversal::paintBoxDecorations(const PaintBox& pb, float bx, float by, 
             float oy = by - olw - olOff;
             float ow = bw + 2 * (olw + olOff);
             float oh = bh + 2 * (olw + olOff);
+            // Round corners go round with it, that much further out.
+            const render::Radii r = getRadii(style, bw, bh);
+            bool rounded = false;
+            for (int i = 0; i < 4; ++i) rounded = rounded || (r.x[i] > 0 && r.y[i] > 0);
+            if (rounded) {
+                render::Radii out = r;
+                for (int i = 0; i < 4; ++i) {
+                    const float grow = r.x[i] > 0 && r.y[i] > 0 ? olOff + olw / 2 : 0.0f;
+                    out.x[i] = std::max(0.0f, r.x[i] + grow);
+                    out.y[i] = std::max(0.0f, r.y[i] + grow);
+                }
+                renderer_->drawRoundRectRadii(ox + olw / 2, oy + olw / 2, ow - olw, oh - olw, out, olw, olc);
+                return;
+            }
             // Top, Bottom, Left, Right as filled rects
             renderer_->fillRect(ox, oy, ow, olw, olc);
             renderer_->fillRect(ox, oy + oh - olw, ow, olw, olc);
@@ -531,50 +548,7 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
                         }
                     }
 
-                    auto toAlpha = [](int n) {
-                        std::string s;
-                        while (n > 0) {
-                            int rem = (n - 1) % 26;
-                            s.insert(s.begin(), static_cast<char>('a' + rem));
-                            n = (n - 1) / 26;
-                        }
-                        return s.empty() ? std::string("a") : s;
-                    };
-                    auto toRoman = [](int n) {
-                        if (n <= 0 || n >= 4000) return std::to_string(n);
-                        static const int vals[] = {1000, 900, 500, 400, 100, 90,
-                                                   50, 40, 10, 9, 5, 4, 1};
-                        static const char* syms[] = {"m", "cm", "d", "cd", "c",
-                                                     "xc", "l", "xl", "x", "ix",
-                                                     "v", "iv", "i"};
-                        std::string s;
-                        for (int i = 0; i < 13; ++i)
-                            while (n >= vals[i]) { s += syms[i]; n -= vals[i]; }
-                        return s;
-                    };
-                    auto toUpper = [](std::string s) {
-                        for (auto& ch : s)
-                            ch = static_cast<char>(std::toupper(
-                                static_cast<unsigned char>(ch)));
-                        return s;
-                    };
-
-                    std::string text;
-                    if (listType == "decimal") {
-                        text = std::to_string(idx);
-                    } else if (listType == "decimal-leading-zero") {
-                        text = (idx >= 0 && idx < 10 ? "0" : "") + std::to_string(idx);
-                    } else if (listType == "lower-alpha" || listType == "lower-latin") {
-                        text = toAlpha(idx);
-                    } else if (listType == "upper-alpha" || listType == "upper-latin") {
-                        text = toUpper(toAlpha(idx));
-                    } else if (listType == "lower-roman") {
-                        text = toRoman(idx);
-                    } else if (listType == "upper-roman") {
-                        text = toUpper(toRoman(idx));
-                    } else {
-                        text = std::to_string(idx);
-                    }
+                    std::string text = htmlayout::layout::counterText(idx, listType);
                     text += ".";
                     auto tm = renderer_->measureText(text, font);
                     float tx = outside ? (bx - gap - tm.width) : bx;
@@ -621,7 +595,9 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
             const SvgImageResolver images = [this, elem](const std::string& href) {
                 return paintImage(href, true, elem);
             };
+            svgcommon::takeReadOutside();
             elem->svgControl()->draw(renderer_, elem, box, offsetX, offsetY, images);
+            if (svgcommon::takeReadOutside()) noteVolatile(SpanMiss::SvgReference);
         }
         if (needsClip) {
             renderer_->restore();

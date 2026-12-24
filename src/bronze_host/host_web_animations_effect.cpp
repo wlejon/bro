@@ -185,7 +185,11 @@ void decorateKeyframeEffectProto(ObjectBuilder& b) {
                    return el ? hostElementValue(el) : ev::null();
                },
                nullptr);
-    b.accessor("pseudoElement", [](Value, std::span<const Value>) { return ev::null(); },
+    b.accessor("pseudoElement", [](Value self, std::span<const Value>) -> Value {
+                   dom::WebAnimation* rec = effectRecord(self);
+                   if (!rec || rec->pseudo == dom::PseudoId::None) return ev::null();
+                   return ev::fromUtf8(dom::pseudoName(rec->pseudo));
+               },
                nullptr);
     b.accessor("composite", [](Value, std::span<const Value>) { return ev::fromUtf8("replace"); },
                nullptr);

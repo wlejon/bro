@@ -765,6 +765,16 @@ void decorateElementWebAnimations(ObjectBuilder& b) {
 
         dom::WebAnimation scratch;
         std::string name;
+        dom::PseudoId pseudo = dom::PseudoId::None;
+        if (a.size() >= 2 && ev::isObject(a[1])) {
+            const Value which = ev::getProperty(a[1], "pseudoElement");
+            if (ev::isString(which)) {
+                const std::string w = ev::toUtf8(which);
+                if (w == "::before" || w == ":before") pseudo = dom::PseudoId::Before;
+                else if (w == "::after" || w == ":after") pseudo = dom::PseudoId::After;
+                else return ev::throwTypeError(("Element.animate: pseudoElement '" + w + "' is not one that can be animated (::before, ::after)").c_str());
+            }
+        }
         if (a.size() >= 2 && !ev::isUndefined(a[1]) && !ev::isNull(a[1])) {
             if (ev::isNumber(a[1])) {
                 double d = ev::toDouble(a[1]);
@@ -780,7 +790,7 @@ void decorateElementWebAnimations(ObjectBuilder& b) {
         }
 
         double now = eng->clock().now();
-        dom::WebAnimation& rec = eng->webAnimationManagerFor(nst->el->document()).create(nst->el, now);
+        dom::WebAnimation& rec = eng->webAnimationManagerFor(nst->el->document()).create(nst->el, now, pseudo);
         rec.keyframes = std::move(frames);
         rec.duration = scratch.duration;
         rec.delay = scratch.delay;
@@ -794,7 +804,7 @@ void decorateElementWebAnimations(ObjectBuilder& b) {
         return wrapAnimation(rec.id, name);
     });
 
-    b.def("getAnimations", 0, [](Value self_, std::span<const Value>) {
+    b.def("getAnimations", 0, [](Value self_, std::span<const Value> a) {
         HostNodeState* nst = hostNodeStateOfValue(self_);
         if (!nst || !nst->el) return makeEmptyArray();
         engine::Engine* eng = hostEngine();
@@ -802,7 +812,20 @@ void decorateElementWebAnimations(ObjectBuilder& b) {
         // Style first, as on the web: an animation a class change just
         // started is listed by the getAnimations() that follows it.
         eng->flushLayoutForRead(nst->el->document());
-        auto ids = eng->webAnimationManagerFor(nst->el->document()).animationsFor(nst->el, eng->clock().now());
+        dom::WebAnimationManager& mgr = eng->webAnimationManagerFor(nst->el->document());
+        const double now = eng->clock().now();
+        std::vector<uint64_t> ids;
+        // { subtree: true }: its descendants' and its pseudo-elements' too.
+        if (!a.empty() && ev::isObject(a[0]) && ev::toBool(ev::getProperty(a[0], "subtree"))) {
+            ids = mgr.allAnimations(now);
+            std::erase_if(ids, [&](uint64_t id) {
+                const dom::WebAnimation* rec = mgr.find(id);
+                dom::Element* on = rec ? mgr.resolveElement(*rec) : nullptr;
+                return on != nst->el && !dom::isElementAncestor(nst->el, on);
+            });
+        } else {
+            ids = mgr.animationsFor(nst->el, now);
+        }
         return hostArrayOf(ids.size(), [&ids](size_t i) {
             return wrapAnimation(ids[i]);
         });

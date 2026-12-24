@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dom/css_easing.h"
+#include "dom/pseudo_id.h"
 
 #include <css/cascade.h>
 
@@ -16,6 +17,17 @@ namespace bro::dom { class Element; class Document; }
 namespace bro::dom {
 
 class WebAnimationManager;
+
+struct AnimTarget {
+    dom::Element* elem = nullptr;
+    PseudoId pseudo = PseudoId::None;
+    bool operator==(const AnimTarget&) const = default;
+};
+struct AnimTargetHash {
+    size_t operator()(const AnimTarget& t) const {
+        return std::hash<const void*>{}(t.elem) * 3 + static_cast<size_t>(t.pseudo);
+    }
+};
 
 // The element or an ancestor computes to display:none.
 bool inDisplayNoneSubtree(dom::Element* elem);
@@ -71,6 +83,7 @@ struct PendingCSSEvent {
     std::string type;   // "transitionstart", "transitionend", "animationstart", etc.
     std::string name;   // property name (transitions) or animation name (animations)
     double elapsedTime; // seconds
+    PseudoId pseudo = PseudoId::None;
 };
 
 // Manages CSS transitions for all elements.
@@ -88,7 +101,9 @@ public:
     void onStyleChange(dom::Element* elem,
                        const htmlayout::css::ComputedStyle& oldStyle,
                        htmlayout::css::ComputedStyle& newStyle,
-                       double currentTime);
+                       double currentTime, PseudoId pseudo = PseudoId::None);
+    // The pseudo-element is no longer generated.
+    void dropPseudo(dom::Element* elem, PseudoId pseudo, double currentTime);
 
     // Queue the transition* events due at `currentTime`, retire completed
     // transitions and cancel those display:none took out of the rendering.
@@ -149,19 +164,19 @@ public:
 
 private:
     std::vector<PendingCSSEvent> pendingEvents_;
-    std::unordered_map<dom::Element*, ElementTransitions> elements_;
+    std::unordered_map<AnimTarget, ElementTransitions, AnimTargetHash> elements_;
     WebAnimationManager* web_ = nullptr;
     uint64_t generation_ = 0;
 
     // Derive the events for `run`'s phase change since it was last seen.
     // True when the transition is over (completed, or cancelled by script);
     // it is then recorded in et.completed and its record let go of.
-    bool advance(dom::Element* elem, ElementTransitions& et, RunningTransition& run,
+    bool advance(const AnimTarget& target, ElementTransitions& et, RunningTransition& run,
                  double now);
     // Cancel a running transition from markup (transitioncancel if it had
     // not ended).
-    void cancel(dom::Element* elem, RunningTransition& run, double now);
-    void start(dom::Element* elem, ElementTransitions& et, const std::string& prop,
+    void cancel(const AnimTarget& target, RunningTransition& run, double now);
+    void start(const AnimTarget& target, ElementTransitions& et, const std::string& prop,
                const std::string& from, const std::string& to, double duration,
                double delay, const TimingFunction& timing, double now,
                const std::string& reversingAdjustedStart, double shorteningFactor);
@@ -214,7 +229,8 @@ public:
     // longhands with the records it owns.
     void onStyleChange(dom::Element* elem,
                        const htmlayout::css::ComputedStyle& newStyle,
-                       double currentTime);
+                       double currentTime, PseudoId pseudo = PseudoId::None);
+    void dropPseudo(dom::Element* elem, PseudoId pseudo, double currentTime);
 
     // Queue the animation* events due at `currentTime` and keep records on
     // their current @keyframes. Frame pumping is the WebAnimationManager's
@@ -256,11 +272,11 @@ public:
 private:
     std::vector<PendingCSSEvent> pendingEvents_;
     const std::vector<htmlayout::css::KeyframeBlock>* keyframes_ = nullptr;
-    std::unordered_map<dom::Element*, ElementAnimations> elements_;
+    std::unordered_map<AnimTarget, ElementAnimations, AnimTargetHash> elements_;
     WebAnimationManager* web_ = nullptr;
 
     const htmlayout::css::KeyframeBlock* findKeyframes(const std::string& name) const;
-    void dropLayer(dom::Element* elem, CssAnimationLayer& layer, double now, bool fireCancel);
+    void dropLayer(const AnimTarget& target, CssAnimationLayer& layer, double now, bool fireCancel);
 };
 
 } // namespace bro::dom

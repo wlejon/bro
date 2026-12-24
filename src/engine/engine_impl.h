@@ -313,6 +313,8 @@ struct Engine::Impl {
                                     float movX, float movY, bool bubbles,
                                     dom::Element* relatedTarget = nullptr);
     void advanceFocus(bool reverse);
+    /// Focus goes to `el`, as Tab and the arrow keys take it there: `change` on the one left, a caret at the end.
+    void focusByKey(dom::Element* el);
     void beginGpuFrame();
     void beginFrameComposite();
     void compositeLayers(const std::vector<UILayer>& layers, int offsetY = 0);

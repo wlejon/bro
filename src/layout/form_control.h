@@ -83,6 +83,9 @@ dom::Element* formOwnerOf(dom::Element* el);
 // Uncheck all same-named radio inputs sharing the same form owner.
 void clearRadioGroup(dom::Element* el);
 
+/// The radios of its group, itself among them, in document order.
+std::vector<dom::Element*> radioGroup(dom::Element* el);
+
 // Return the currently checked same-named radio input in the group, or nullptr.
 dom::Element* checkedRadioInGroup(dom::Element* el);
 

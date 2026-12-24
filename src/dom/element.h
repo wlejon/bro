@@ -721,7 +721,26 @@ public:
     void setCustomValidity(const std::string& m) {
         if (m.empty() && !rare_) return;
         ensureRare().customValidity = m;
+        noteValidityInput();
     }
+
+    // :valid and :invalid (0 neither, 1, 2), :in-range and :out-of-range, as
+    // the document's validity pass left them (Document::refreshValidity).
+    struct Validity {
+        uint8_t state = 0, range = 0;
+        bool operator==(const Validity&) const = default;
+    };
+    Validity validity() const { return validity_; }
+    void setValidity(Validity v);
+    // The user has edited it, or tried to submit its form: :user-invalid applies.
+    // Its ::before or ::after has carried an animation or a transition: they
+    // are resolved again with it.
+    bool pseudoAnimated() const { return pseudoAnimated_; }
+    void notePseudoAnimated() { pseudoAnimated_ = true; }
+    bool userTouched() const { return userTouched_; }
+    void setUserTouched(bool touched);
+    // Something its validity depends on may have changed.
+    void noteValidityInput();
 
     // Cached JS wrapper (opaque JSObject*, set by the binding layer). The DOM
     // holds a plain pointer with no ownership: the binding's element→wrapper map
@@ -894,6 +913,9 @@ private:
     bool scrollToBottom_ = false;
     bool styleSheetAdded_ = false;
     bool scriptStarted_ = false;
+    bool userTouched_ = false;
+    bool pseudoAnimated_ = false;
+    Validity validity_;
 };
 
 // Template implementation — must be in header

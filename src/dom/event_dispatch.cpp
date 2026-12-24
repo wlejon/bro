@@ -268,6 +268,7 @@ void dispatchAlongPath(Node* target, Document* targetDoc, Event& event) {
 
 void dispatchDomEvent(Element* target, Event& event) {
     if (!target) return;
+    if (event.isTrusted() && event.type() == "change") target->setUserTouched(true);
     dispatchAlongPath(target, target->document(), event);
 }
 

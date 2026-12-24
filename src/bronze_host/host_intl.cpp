@@ -1,6 +1,7 @@
 // ECMA-402 (Intl) runtime support for Bronze host.
 #include "embed/embed_repeatable.h"
 #include "bronze_host/host_intl.h"
+#include "bronze_host/host_intl_internal.h"
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_builder.h"
@@ -74,13 +75,15 @@ std::string languageOf(const std::string& tag) {
 // in it, and in it the viewer's own clock and date order hold.
 std::string defaultLocale() { return engine::viewerLocale()->tag; }
 
+}  // namespace
+
 util::LocaleData localeDataFor(const std::string& locale) {
     auto viewer = engine::viewerLocale();
     if (locale == viewer->tag) return viewer->data;
     return util::lookupLocale(locale);
 }
 
-std::string pickLocale(std::span<const Value> a, size_t idx = 0) {
+std::string pickLocale(std::span<const Value> a, size_t idx) {
     if (a.size() <= idx || ev::isUndefined(a[idx]) || ev::isNull(a[idx])) return defaultLocale();
     const Value& v = a[idx];  // the rooted slot, current across the reads
     if (ev::isString(v)) return canonicalize(ev::toUtf8(v));
@@ -96,6 +99,8 @@ std::string pickLocale(std::span<const Value> a, size_t idx = 0) {
     }
     return defaultLocale();
 }
+
+namespace {
 
 // ---------------------------------------------------------------------------
 // NumberFormat implementation
@@ -516,113 +521,12 @@ Value makeCollatorInstance(const CollatorOptions& opt) {
     return obj.get();
 }
 
-// ---------------------------------------------------------------------------
-// DateTimeFormat implementation
-// ---------------------------------------------------------------------------
-
-struct DateTimeOptions {
-    std::string locale = "en-US";
-    util::DateRequest req;
-    // The options as given, for resolvedOptions.
-    std::string dateStyle, timeStyle;
-};
-
-// The fields asked for (year, month: 'long', hour12, dateStyle, ...).
-// `defaults` is what toLocaleDateString / toLocaleTimeString / toLocaleString
-// add when none of a kind was asked for.
-DateTimeOptions parseDateTimeOptions(std::span<const Value> a, bool defDate = true, bool defTime = false) {
-    DateTimeOptions opt;
-    opt.locale = pickLocale(a, 0);
-    util::DateRequest& r = opt.req;
-    if (a.size() > 1 && ev::isObject(a[1])) {
-        const Value& o = a[1];  // the rooted slot, current across the reads
-        auto str = [&](const char* k) { Value v = ev::getProperty(o, k); return ev::isString(v) ? ev::toUtf8(v) : std::string(); };
-        const std::string month = str("month"), weekday = str("weekday");
-        if (!month.empty()) { r.month = true; r.monthStyle = month == "long" ? 'l' : (month == "short" || month == "narrow") ? 's' : 'n'; }
-        if (!weekday.empty()) { r.weekday = true; r.weekdayStyle = weekday == "long" ? 'l' : 's'; }
-        r.year = !ev::isUndefined(ev::getProperty(o, "year"));
-        r.day = !ev::isUndefined(ev::getProperty(o, "day"));
-        r.hour = !ev::isUndefined(ev::getProperty(o, "hour"));
-        r.minute = !ev::isUndefined(ev::getProperty(o, "minute"));
-        r.second = !ev::isUndefined(ev::getProperty(o, "second"));
-        Value h12 = ev::getProperty(o, "hour12");
-        if (ev::isBool(h12)) r.hourCycle = ev::toBool(h12) ? 12 : 24;
-        const std::string hc = str("hourCycle");
-        if (r.hourCycle == 0 && !hc.empty()) r.hourCycle = (hc == "h11" || hc == "h12") ? 12 : 24;
-        opt.dateStyle = str("dateStyle");
-        opt.timeStyle = str("timeStyle");
-        if (!opt.dateStyle.empty()) {
-            r.year = r.month = r.day = true;
-            r.monthStyle = opt.dateStyle == "short" ? 'n' : opt.dateStyle == "medium" ? 's' : 'l';
-            r.weekday = opt.dateStyle == "full";
-        }
-        if (!opt.timeStyle.empty()) {
-            r.hour = r.minute = true;
-            r.second = opt.timeStyle != "short";
-        }
-    }
-    const bool anyDate = r.year || r.month || r.day || r.weekday;
-    const bool anyTime = r.hour || r.minute || r.second;
-    if (!anyDate && !anyTime) {
-        if (defDate) r.year = r.month = r.day = true;
-        if (defTime) r.hour = r.minute = r.second = true;
-    }
-    return opt;
-}
-
-// The date's local fields: a Date's own getters, a number as ms since the
-// epoch, or now.
-util::DateFields dateFieldsOf(Value dateIn) {
-    util::DateFields f;
-    if (ev::isObject(dateIn)) {
-        // Rooted: each getter read and call below allocates.
-        const Rooted dateVal(dateIn);
-        auto callGetter = [&dateVal](const char* name) -> int {
-            Value fn = ev::getProperty(dateVal, name);
-            if (ev::isFunction(fn)) {
-                auto res = ev::call(fn, dateVal.get(), {});
-                if (!res.thrown) return satCast<int>(ev::toDouble(res.value));
-            }
-            return 0;
-        };
-        f.year = callGetter("getFullYear");
-        f.month = callGetter("getMonth");
-        f.day = callGetter("getDate");
-        f.weekday = callGetter("getDay");
-        f.hour = callGetter("getHours");
-        f.minute = callGetter("getMinutes");
-        f.second = callGetter("getSeconds");
-        return f;
-    }
-    const double ms = ev::isNumber(dateIn) ? ev::toDouble(dateIn) : bronze::embed::wallClockMs();
-    const auto t = static_cast<std::time_t>(std::floor(ms / 1000.0));
-    std::tm tm{};
-#ifdef _WIN32
-    localtime_s(&tm, &t);
-#else
-    localtime_r(&t, &tm);
-#endif
-    f.year = tm.tm_year + 1900;
-    f.month = tm.tm_mon;
-    f.day = tm.tm_mday;
-    f.weekday = tm.tm_wday;
-    f.hour = tm.tm_hour;
-    f.minute = tm.tm_min;
-    f.second = tm.tm_sec;
-    return f;
-}
-
-std::string formatDateTimeDetails(Value dateIn, const DateTimeOptions& opt) {
-    return util::formatDate(dateFieldsOf(dateIn), opt.req, localeDataFor(opt.locale));
-}
-
 // One `{type, value}` part — the shape every Intl formatToParts answers with.
 // A formatter that does not track where its pieces came from reports the whole
 // string as a single `literal`, which is what the spec permits and what
-// DateTimeFormat, ListFormat and RelativeTimeFormat return here:
-// a caller that maps over the parts and joins the values gets `format()` back,
-// which is the invariant it actually relies on. Without the method at all,
-// that same caller throws.
+// ListFormat and RelativeTimeFormat return here: a caller that maps over the
+// parts and joins the values gets `format()` back, which is the invariant it
+// actually relies on. Without the method at all, that same caller throws.
 Value singleLiteralPart(const std::string& text) {
     std::function<Value(size_t)> cb = [&text](size_t) -> Value {
         ObjectBuilder p;
@@ -633,10 +537,10 @@ Value singleLiteralPart(const std::string& text) {
     return hostArrayOf(1, cb);
 }
 
-// `formatToParts` for a formatter whose `format` is already on the instance:
-// call it with the same arguments and report the result as one literal part.
+}  // namespace
+
 // Written against the receiver rather than against a captured closure so the
-// two stay in step — there is no second copy of the formatting rules here.
+// two stay in step: there is no second copy of the formatting rules here.
 void defFormatToPartsViaFormat(ObjectBuilder& b, uint32_t arity) {
     b.def("formatToParts", arity, [](Value self, std::span<const Value> a) -> Value {
         // Everything that has to survive the `format` call is rooted first:
@@ -656,32 +560,7 @@ void defFormatToPartsViaFormat(ObjectBuilder& b, uint32_t arity) {
     });
 }
 
-Value makeDateTimeFormatInstance(const DateTimeOptions& opt) {
-    ObjectBuilder b;
-    b.def("format", 1, [opt](Value, std::span<const Value> a) {
-        Value d = a.empty() ? ev::undefined() : a[0];
-        return ev::fromUtf8(formatDateTimeDetails(d, opt));
-    });
-    b.def("formatToParts", 1, [opt](Value, std::span<const Value> a) {
-        Value d = a.empty() ? ev::undefined() : a[0];
-        return singleLiteralPart(formatDateTimeDetails(d, opt));
-    });
-    b.def("resolvedOptions", 0, [opt](Value, std::span<const Value>) {
-        ObjectBuilder r;
-        r.set("locale", ev::fromUtf8(opt.locale));
-        r.set("calendar", ev::fromUtf8("gregory"));
-        r.set("numberingSystem", ev::fromUtf8("latn"));
-        if (opt.req.hour) {
-            const bool h12 = opt.req.hourCycle == 12 || (opt.req.hourCycle == 0 && localeDataFor(opt.locale).h12);
-            r.set("hourCycle", ev::fromUtf8(h12 ? "h12" : "h23"));
-            r.set("hour12", ev::fromBool(h12));
-        }
-        if (!opt.dateStyle.empty()) r.set("dateStyle", ev::fromUtf8(opt.dateStyle));
-        if (!opt.timeStyle.empty()) r.set("timeStyle", ev::fromUtf8(opt.timeStyle));
-        return r.get();
-    });
-    return b.get();
-}
+namespace {
 
 // ---------------------------------------------------------------------------
 // ListFormat, RelativeTimeFormat, DisplayNames implementations
@@ -723,40 +602,6 @@ Value makeListFormatInstance(std::span<const Value> a) {
         ObjectBuilder r;
         r.set("locale", ev::fromUtf8(loc));
         r.set("type", ev::fromUtf8(type));
-        return r.get();
-    });
-    return b.get();
-}
-
-Value makeRelativeTimeFormatInstance(std::span<const Value> a) {
-    std::string loc = pickLocale(a, 0);
-    std::string numeric = "always";
-    if (a.size() > 1 && ev::isObject(a[1])) {
-        Value v = ev::getProperty(a[1], "numeric");
-        if (ev::isString(v)) numeric = ev::toUtf8(v);
-    }
-    ObjectBuilder b;
-    b.def("format", 2, [loc, numeric](Value, std::span<const Value> args) {
-        double val = args.size() > 0 ? ev::toDouble(args[0]) : 0.0;
-        std::string unit = args.size() > 1 ? ev::toUtf8(args[1]) : "day";
-        if (!unit.empty() && unit.back() == 's') unit.pop_back();
-        if (numeric == "auto" && unit == "day") {
-            if (val == -1.0) return ev::fromUtf8("yesterday");
-            if (val == 0.0) return ev::fromUtf8("today");
-            if (val == 1.0) return ev::fromUtf8("tomorrow");
-        }
-        long long count = static_cast<long long>(std::abs(val));
-        std::string pluralUnit = (count == 1) ? unit : unit + "s";
-        if (val < 0) {
-            return ev::fromUtf8(std::to_string(count) + " " + pluralUnit + " ago");
-        }
-        return ev::fromUtf8("in " + std::to_string(count) + " " + pluralUnit);
-    });
-    defFormatToPartsViaFormat(b, 2);
-    b.def("resolvedOptions", 0, [loc, numeric](Value, std::span<const Value>) {
-        ObjectBuilder r;
-        r.set("locale", ev::fromUtf8(loc));
-        r.set("numeric", ev::fromUtf8(numeric));
         return r.get();
     });
     return b.get();
@@ -857,7 +702,7 @@ void installIntlGlobals() {
 
     Value dateTimeFormatCtor = ev::makeFunction(
         [](Value, std::span<const Value> a) {
-            return makeDateTimeFormatInstance(parseDateTimeOptions(a));
+            return makeDateTimeFormat(a);
         }, 1, "DateTimeFormat");
     intl.set("DateTimeFormat", dateTimeFormatCtor);
 
@@ -869,7 +714,7 @@ void installIntlGlobals() {
 
     Value relativeTimeFormatCtor = ev::makeFunction(
         [](Value, std::span<const Value> a) {
-            return makeRelativeTimeFormatInstance(a);
+            return makeRelativeTimeFormat(a);
         }, 1, "RelativeTimeFormat");
     intl.set("RelativeTimeFormat", relativeTimeFormatCtor);
 
@@ -938,26 +783,7 @@ void installIntlGlobals() {
             return ev::fromUtf8(formatNumberDetails(n, opt).fullString);
         });
 
-    // Date.prototype.toLocaleString, toLocaleDateString, toLocaleTimeString:
-    // the fields asked for, else the date, the time, or both.
-    ev::setLocaleMethod(ev::LocaleMethod::DateToLocaleString,
-        [](Value thisValue, std::span<const Value> a) {
-            const Rooted date(thisValue);  // the option reads allocate
-            DateTimeOptions opt = parseDateTimeOptions(a, true, true);
-            return ev::fromUtf8(formatDateTimeDetails(date, opt));
-        });
-    ev::setLocaleMethod(ev::LocaleMethod::DateToLocaleDateString,
-        [](Value thisValue, std::span<const Value> a) {
-            const Rooted date(thisValue);  // the option reads allocate
-            DateTimeOptions opt = parseDateTimeOptions(a, true, false);
-            return ev::fromUtf8(formatDateTimeDetails(date, opt));
-        });
-    ev::setLocaleMethod(ev::LocaleMethod::DateToLocaleTimeString,
-        [](Value thisValue, std::span<const Value> a) {
-            const Rooted date(thisValue);  // the option reads allocate
-            DateTimeOptions opt = parseDateTimeOptions(a, false, true);
-            return ev::fromUtf8(formatDateTimeDetails(date, opt));
-        });
+    installDateLocaleMethods();
 
     // String.prototype.localeCompare
     ev::setLocaleMethod(ev::LocaleMethod::StringLocaleCompare,

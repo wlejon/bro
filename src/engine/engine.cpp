@@ -1,3 +1,4 @@
+#include "layout/svg_hit.h"
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
 #include "engine/audio_acoustics.h"
@@ -120,7 +121,7 @@ dom::Element* Engine::hitTest(float x, float y) {
     // A fixed box against the viewport is found where it paints, the
     // viewport scroll added back (x, y already carry it).
     auto* node = htmlayout::layout::hitTest(root, x, y, 0.0f, impl_->scrollY_);
-    auto* hit = layout::LayoutNodeAdapter::elementFor(node);
+    auto* hit = layout::hitElement(node, x, y);
     // The <html> element fills the viewport — stray clicks outside any
     // laid-out content should still resolve to the document element.
     if (!hit) return impl_->document_->documentElement();

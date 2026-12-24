@@ -310,7 +310,7 @@ void WorkerInstance::threadFunc() {
         brokit::api::addFsBasePath(workerBase);
         brokit::api::addFetchBasePath(workerBase);
         brokit::api::setRequireBasePath(std::filesystem::path(std::u8string(workerBase.begin(), workerBase.end())));
-        brokit::api::setIndexedDBPath(workerBase);
+        brokit::api::setIndexedDBPath(hostStorageFolder(workerBase));
     }
     // The page's `bro://app/` URLs are the app folder's files here too
     // (pixi's worker fetches its textures by the page's absolute URLs).

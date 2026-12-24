@@ -95,13 +95,14 @@ bool displayNone(const dom::Element* el) {
 
 // A <use>'s target with how it is instantiated: a symbol or svg becomes a
 // viewport of the use's width/height.
-gfx::Matrix useTransform(const dom::Element* use, const dom::Element* target) {
+gfx::Matrix useTransform(const SvgPaintCtx& ctx, const dom::Element* use, const dom::Element* target) {
     gfx::Matrix m = gfx::Matrix::translate(attrFloat(use, "x"), attrFloat(use, "y"));
     const std::string ttag = lower(target->tagName());
     if (ttag == "symbol" || ttag == "svg") {
         float w = attrFloat(use, "width", -1.0f), h = attrFloat(use, "height", -1.0f);
-        if (w < 0) w = attrFloat(target, "width", 100.0f);
-        if (h < 0) h = attrFloat(target, "height", 100.0f);
+        // 100% of the viewport it is used in.
+        if (w < 0) w = attrFloat(target, "width", ctx.vpW);
+        if (h < 0) h = attrFloat(target, "height", ctx.vpH);
         const std::string& vb = attrOf(target, "viewBox");
         if (w > 0 && h > 0 && !vb.empty())
             m = m * viewportMatrix(w, h, vb, attrOf(target, "preserveAspectRatio"));
@@ -187,7 +188,7 @@ gfx::Rect svgObjectBounds(SvgPaintCtx& ctx, const dom::Element* el) {
             tb = ownTransform(target, ttag).map(tb);
         }
         --ctx.depth;
-        tb = useTransform(el, target).map(tb);
+        tb = useTransform(ctx, el, target).map(tb);
         return tb;
     }
     if (tag == "text") {
@@ -691,7 +692,7 @@ void paintContent(SvgPaintCtx& ctx, const dom::Element* el, const std::string& t
             ~PopGuard() { s.pop_back(); }
         } pop{ctx.activeUse};
         ctx.r->save();
-        applyMatrix(ctx.r, useTransform(el, target));
+        applyMatrix(ctx.r, useTransform(ctx, el, target));
         ++ctx.depth;
         UseInstanceScope instance(target, el);
         if (lower(target->tagName()) == "symbol") {

@@ -40,6 +40,7 @@ static Document* findDocument(Node* node) {
 // it sets flags — so a caller that also marks explicitly costs nothing.
 static void notifyChildListChanged(Node* parent) {
     if (!parent) return;
+    if (Document* doc = parent->document()) doc->noteValidityChange();
     if (parent->nodeType() == NodeType::Element) {
         auto* el = static_cast<Element*>(parent);
         el->markStructureDirty();

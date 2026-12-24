@@ -205,7 +205,12 @@ void ElSelect::draw(render::Renderer* renderer,
         renderer_->drawText(label, x, textY, fontRef, color);
     }
 
-    // Dropdown arrow
+    // Dropdown arrow, which appearance: none leaves to the page
+    const auto look = elem_ ? elem_->computedStyle().find("appearance") : htmlayout::css::ComputedStyle::const_iterator{};
+    if (elem_ && (look == elem_->computedStyle().end() || look->second == "none")) {
+        renderer_->restore();
+        return;
+    }
     float arrowX = x + w - 16.0f;
     float arrowY = y + h / 2.0f;
     render::PointF arrowPts[3] = {

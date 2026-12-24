@@ -1,4 +1,5 @@
 #include "layout/form_validation.h"
+#include "dom/form_validity_hook.h"
 
 #include "dom/document.h"
 #include "dom/element.h"
@@ -199,6 +200,16 @@ ValidityReport computeValidity(dom::Element* el, const PatternTester& testPatter
     }
 
     return r;
+}
+
+void installValidityForSelectors() {
+    dom::setFormValidityHook([](dom::Element* el) -> dom::Element::Validity {
+        if (!willValidate(el)) return {};
+        const ValidityReport r = computeValidity(el);
+        const bool ranged = el->hasAttribute("min") || el->hasAttribute("max");
+        const uint8_t range = !ranged ? 0 : r.rangeUnderflow || r.rangeOverflow ? 2 : 1;
+        return {static_cast<uint8_t>(r.valid() ? 1 : 2), range};
+    });
 }
 
 std::string defaultValidationMessage(const ValidityReport& r, dom::Element* el) {

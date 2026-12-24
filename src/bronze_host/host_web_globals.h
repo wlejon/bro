@@ -27,6 +27,8 @@ using HostClass = bronze::embed::HostClass;
 // Storage & Gamepad (dom_storage.cpp / dom_gamepad.cpp)
 // ---------------------------------------------------------------------------
 Value makeLocalStorageValue();
+/// The folder an app based at `base` keeps its storage in: localStorage and IndexedDB.
+std::string hostStorageFolder(const std::string& base);
 Value makeScreenValue();
 Value makeNavigatorValue();
 // document.fonts over the document `docOf` answers (host_font_face_set.cpp).

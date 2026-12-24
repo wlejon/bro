@@ -46,7 +46,7 @@ dom::Element* hostElementOf(Value v);
 // bindings answer from. Anything that is not an element wrapper answers an
 // object whose properties are all the empty string, which is what those
 // bindings do too.
-Value hostComputedStyleFor(Value elValue);
+Value hostComputedStyleFor(Value elValue, Value pseudo = ev::undefined());
 
 // Record a wrapper this file did not build — dom_globals.cpp's canvas, which
 // is an element plus a drawing buffer — so it keeps its identity in the
@@ -96,7 +96,7 @@ Value describeTarget(dom::Element* el);
 // Style & dataset decomposition (host_element_style.cpp / dataset.cpp / forms.cpp)
 // ---------------------------------------------------------------------------
 Value makeStyleObject(HostNodeState* st);
-Value makeComputedStyleObject(HostNodeState* st);
+Value makeComputedStyleObject(HostNodeState* st, const char* pseudo = nullptr);
 void decorateElementStyle(ObjectBuilder& b);
 
 Value makeDatasetObject(HostNodeState* st);

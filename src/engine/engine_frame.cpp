@@ -671,7 +671,13 @@ void Engine::flushLayoutForRead(dom::Document* doc) {
             found = true;
             break;
         }
-        if (!found || width <= 0.0f) return;
+        if (!found) {
+            // A sub-document whose scripts run as it loads is in no list yet,
+            // but it has its viewport. One without (a DOMParser's) has no layout.
+            width  = doc->mediaContext().viewportWidth;
+            height = doc->mediaContext().viewportHeight;
+        }
+        if (width <= 0.0f) return;
     }
 
     const double tForced = util::currentTimeMs();

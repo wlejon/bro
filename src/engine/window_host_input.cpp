@@ -25,6 +25,8 @@
 // injection seam, i.e. outside the frame's record/replay window, so mutating a
 // host document here never races the raster worker.
 
+#include "layout/svg_hit.h"
+#include "engine/focus_order.h"
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
 #include "engine/game_input.h"
@@ -73,7 +75,7 @@ dom::Element* Engine::Impl::windowHostHitTest(WindowHost& h, float x, float y) {
     if (auto top = layout::hitTestTopLayer(h.document.get(), root, x, y); top.handled)
         return top.element;
     auto* node = htmlayout::layout::hitTest(root, x, y);
-    auto* hit = layout::LayoutNodeAdapter::elementFor(node);
+    auto* hit = layout::hitElement(node, x, y);
     // The documentElement itself is "no target", matching iframeHitTest: a
     // press on empty page background focuses nothing.
     if (!hit || hit == h.document->documentElement()) return nullptr;
@@ -375,42 +377,9 @@ void Engine::Impl::windowHostAdvanceFocus(WindowHost& h, bool reverse) {
     if (!h.document) return;
     windowHostCommitComposition(h);
 
-    auto* body = h.document->body();
-    if (!body) return;
-
-    std::vector<dom::Element*> focusable;
-    std::function<void(dom::Node*)> walk = [&](dom::Node* node) {
-        if (!node) return;
-        if (node->nodeType() == dom::NodeType::Element) {
-            auto* el = static_cast<dom::Element*>(node);
-            std::string tag = el->tagName();
-            for (auto& c : tag)
-                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            bool ok = (tag == "input" || tag == "textarea" || tag == "select" ||
-                       tag == "button");
-            if (ok) {
-                auto* inp = getElInput(el);
-                if (inp && inp->inputType(el) == layout::ElInput::InputType::Hidden)
-                    ok = false;
-                if (el->attributes().count("disabled")) ok = false;
-            }
-            if (ok && h.document->isInert(el)) ok = false;   // outside a modal dialog
-            if (ok) focusable.push_back(el);
-        }
-        for (auto* child : node->childNodes()) walk(child);
-    };
-    walk(body);
-    if (focusable.empty()) return;
-
     auto* activeEl = h.document->activeElement();
-    int currentIdx = -1;
-    for (int i = 0; i < static_cast<int>(focusable.size()); ++i)
-        if (focusable[static_cast<size_t>(i)] == activeEl) { currentIdx = i; break; }
-
-    const int last = static_cast<int>(focusable.size()) - 1;
-    int nextIdx = reverse ? ((currentIdx <= 0) ? last : currentIdx - 1)
-                          : ((currentIdx < 0 || currentIdx >= last) ? 0 : currentIdx + 1);
-    auto* nextEl = focusable[static_cast<size_t>(nextIdx)];
+    auto* nextEl = nextTabStop(*h.document, activeEl, reverse);
+    if (!nextEl) return;
 
     if (auto* prevInput = getElInput(activeEl)) prevInput->setFocused(false);
     if (auto* prevTa = getElTextarea(activeEl)) prevTa->setFocused(false);

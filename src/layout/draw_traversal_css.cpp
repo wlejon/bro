@@ -396,19 +396,16 @@ static void parseCornerRadius(const std::string& val, float boxW, float boxH,
         outY = parseLengthPx(firstToken(v), boxH);
         return;
     }
-    // Either "12px" or "h v" (two values, h then v)
-    std::string s = val;
-    size_t a = 0;
-    while (a < s.size() && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
-    size_t b = a;
-    while (b < s.size() && !std::isspace(static_cast<unsigned char>(s[b]))) ++b;
-    std::string t1 = s.substr(a, b - a);
-    while (b < s.size() && std::isspace(static_cast<unsigned char>(s[b]))) ++b;
-    size_t c = b;
-    while (c < s.size() && !std::isspace(static_cast<unsigned char>(s[c]))) ++c;
-    std::string t2 = (b < c) ? s.substr(b, c - b) : std::string();
-    outX = parseLengthPx(t1, boxW);
-    outY = t2.empty() ? outX : parseLengthPx(t2, boxH);
+    // Either "12px" or "h v" (two values, h then v), each perhaps a calc().
+    size_t cut = 0;
+    for (int depth = 0; cut < val.size(); ++cut) {
+        if (val[cut] == '(') ++depth;
+        else if (val[cut] == ')') --depth;
+        else if (depth == 0 && cut > 0 && std::isspace(static_cast<unsigned char>(val[cut]))) break;
+    }
+    const size_t second = val.find_first_not_of(" \t\n", cut);
+    outX = parseLengthPx(val.substr(0, cut), boxW);
+    outY = parseLengthPx(second == std::string::npos ? val : val.substr(second), boxH);
 }
 
 // Resolve full per-corner border radii for an element of size (boxW, boxH).
@@ -416,6 +413,7 @@ static void parseCornerRadius(const std::string& val, float boxW, float boxH,
 // side don't sum to more than the side length.
 render::Radii getRadii(const htmlayout::css::ComputedStyle& style,
                               float boxW, float boxH) {
+    const PaintFont font(style);
     render::Radii r;
     // Order: TL, TR, BR, BL — as gfx::RRect has them
     const char* props[4] = {

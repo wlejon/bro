@@ -52,7 +52,7 @@ Value makeLiveNodeList(std::function<std::vector<dom::Node*>()> items);
 // place at each read; `list` answers null once the node is gone.
 Value makeLiveNodeListOver(std::function<const std::vector<dom::Node*>*()> list);
 
-enum class CollectionKind { HTMLCollection, Options, FormControls };
+enum class CollectionKind { HTMLCollection, Options, FormControls, RadioNodes };
 
 // A live HTMLCollection (or one of its HTML subclasses) over what `items`
 // answers at each read: indices, then the named properties (an element's id,

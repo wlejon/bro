@@ -109,13 +109,13 @@ void eraseIf(Vec& v, Pred pred) {
 // Records
 // ---------------------------------------------------------------------------
 
-void TransitionManager::start(dom::Element* elem, ElementTransitions& et,
+void TransitionManager::start(const AnimTarget& target, ElementTransitions& et,
                               const std::string& prop, const std::string& from,
                               const std::string& to, double duration, double delay,
                               const TimingFunction& timing, double now,
                               const std::string& reversingAdjustedStart,
                               double shorteningFactor) {
-    WebAnimation& rec = web_->create(elem, now);
+    WebAnimation& rec = web_->create(target.elem, now, target.pseudo);
     rec.isCssTransition = true;
     rec.cssOwned = true;
     rec.cssProperty = prop;
@@ -146,7 +146,7 @@ void TransitionManager::start(dom::Element* elem, ElementTransitions& et,
     et.running.push_back(std::move(run));
 }
 
-void TransitionManager::cancel(dom::Element* elem, RunningTransition& run, double now) {
+void TransitionManager::cancel(const AnimTarget& target, RunningTransition& run, double now) {
     if (!run.id || !web_) return;
     if (WebAnimation* rec = web_->find(run.id)) {
         if (rec->cssOwned) {
@@ -155,15 +155,15 @@ void TransitionManager::cancel(dom::Element* elem, RunningTransition& run, doubl
             // transitionrun was dispatched for it (or is still queued) and it
             // has not ended: it ends in a transitioncancel.
             if (run.lastPhase >= 0 && (ph == WebAnimPhase::Before || ph == WebAnimPhase::Active))
-                pendingEvents_.push_back({elem, "transitioncancel", run.property,
-                                          activeElapsed(*rec, local) / 1000.0});
+                pendingEvents_.push_back({target.elem, "transitioncancel", run.property,
+                                          activeElapsed(*rec, local) / 1000.0, target.pseudo});
         }
         web_->cancelFromMarkup(run.id);
     }
     run.id = 0;
 }
 
-bool TransitionManager::advance(dom::Element* elem, ElementTransitions& et,
+bool TransitionManager::advance(const AnimTarget& target, ElementTransitions& et,
                                 RunningTransition& run, double now) {
     WebAnimation* rec = web_->find(run.id);
     if (!rec || !rec->cssOwned) return true;
@@ -175,7 +175,7 @@ bool TransitionManager::advance(dom::Element* elem, ElementTransitions& et,
     const double intervalEnd =
         std::max(std::min(rec->endTimeMs() - rec->delay, active), 0.0) / 1000.0;
     auto queue = [&](const char* type, double elapsed) {
-        pendingEvents_.push_back({elem, type, run.property, elapsed});
+        pendingEvents_.push_back({target.elem, type, run.property, elapsed, target.pseudo});
     };
 
     // CSS Transitions 2 §6.1: the events follow the phase, so a script seek,
@@ -227,18 +227,19 @@ bool TransitionManager::advance(dom::Element* elem, ElementTransitions& et,
 void TransitionManager::onStyleChange(dom::Element* elem,
                                       const htmlayout::css::ComputedStyle& oldStyle,
                                       htmlayout::css::ComputedStyle& newStyle,
-                                      double currentTime) {
+                                      double currentTime, PseudoId pseudo) {
     if (!web_) return;
+    const AnimTarget target{elem, pseudo};
     const TransitionLists lists = parseTransitionLists(newStyle);
     const bool declared = !lists.properties.empty() && !lists.durations.empty();
-    auto eit = elements_.find(elem);
+    auto eit = elements_.find(target);
     if (!declared && eit == elements_.end()) return;
 
-    ElementTransitions& et = elements_[elem];
+    ElementTransitions& et = elements_[target];
     ++generation_;
 
     // Settle what script or the clock finished since the last look.
-    eraseIf(et.running, [&](RunningTransition& r) { return advance(elem, et, r, currentTime); });
+    eraseIf(et.running, [&](RunningTransition& r) { return advance(target, et, r, currentTime); });
 
     // Going to display:none under a display transition that allows discrete
     // steps (CSS Transitions 2): the element stays rendered, its display held
@@ -258,10 +259,10 @@ void TransitionManager::onStyleChange(dom::Element* elem,
     // what was running is cancelled (CSS Transitions §3). Coming out of
     // display:none there is no before-change style to transition from.
     const bool hidden = (newNone && !displayExit) || oldNone ||
-                        inDisplayNoneSubtree(elem->parentElement());
+                        inDisplayNoneSubtree(pseudo == PseudoId::None ? elem->parentElement() : elem);
     if (hidden || !declared) {
-        for (RunningTransition& r : et.running) cancel(elem, r, currentTime);
-        elements_.erase(elem);
+        for (RunningTransition& r : et.running) cancel(target, r, currentTime);
+        elements_.erase(target);
         return;
     }
 
@@ -278,7 +279,7 @@ void TransitionManager::onStyleChange(dom::Element* elem,
         if (idx < 0) {
             // transition-property no longer names it.
             if (runIt != et.running.end()) {
-                cancel(elem, *runIt, currentTime);
+                cancel(target, *runIt, currentTime);
                 et.running.erase(runIt);
             }
             continue;
@@ -329,10 +330,10 @@ void TransitionManager::onStyleChange(dom::Element* elem,
                                     0.0, 1.0);
             }
             const std::string adjustedStart = reversing ? run.endValue : current;
-            cancel(elem, run, currentTime);
+            cancel(target, run, currentTime);
             et.running.erase(runIt);
             if (current == newVal || !canRun || !transitionable(current)) continue;
-            start(elem, et, prop, current, newVal, duration * factor,
+            start(target, et, prop, current, newVal, duration * factor,
                   delay < 0 ? delay * factor : delay, timing, currentTime, adjustedStart, factor);
             newStyle[prop] = oldVal;
             continue;
@@ -346,7 +347,7 @@ void TransitionManager::onStyleChange(dom::Element* elem,
 
         if (oldVal == newVal || !canRun) continue;
         // A value an animation drives is not a style change.
-        if (web_->animatesProperty(elem, prop)) continue;
+        if (web_->animatesProperty(elem, prop, pseudo)) continue;
         if (oldVal.empty()) {
             // A property missing from the computed style is at its initial
             // value (the cascade stores only what is set or inherited); the
@@ -356,7 +357,7 @@ void TransitionManager::onStyleChange(dom::Element* elem,
             if (oldVal.empty() || oldVal == newVal) continue;
         }
         if (!transitionable(oldVal)) continue;
-        start(elem, et, prop, oldVal, newVal, duration, delay, timing, currentTime, oldVal, 1.0);
+        start(target, et, prop, oldVal, newVal, duration, delay, timing, currentTime, oldVal, 1.0);
         // It shows its start value until the record's interpolation applies.
         newStyle[prop] = oldVal;
     }
@@ -364,16 +365,23 @@ void TransitionManager::onStyleChange(dom::Element* elem,
     // A running transition whose property left the computed style entirely.
     eraseIf(et.running, [&](RunningTransition& r) {
         if (newStyle.find(r.property) != newStyle.end()) return false;
-        cancel(elem, r, currentTime);
+        cancel(target, r, currentTime);
         return true;
     });
 
-    if (et.running.empty()) elements_.erase(elem);
+    if (et.running.empty()) elements_.erase(target);
+}
+
+void TransitionManager::dropPseudo(dom::Element* elem, PseudoId pseudo, double currentTime) {
+    auto it = elements_.find({elem, pseudo});
+    if (it == elements_.end()) return;
+    for (RunningTransition& r : it->second.running) cancel(it->first, r, currentTime);
+    elements_.erase(it);
 }
 
 void TransitionManager::displayToggled(dom::Element* ancestor) {
-    for (auto& [elem, et] : elements_)
-        if (!et.running.empty() && isElementAncestor(ancestor, elem)) elem->markDirty();
+    for (auto& [target, et] : elements_)
+        if (!et.running.empty() && isElementAncestor(ancestor, target.elem)) target.elem->markDirty();
 }
 
 bool TransitionManager::tick(double currentTime) {
@@ -382,20 +390,21 @@ bool TransitionManager::tick(double currentTime) {
     bool anyCompleted = false;
 
     for (auto it = elements_.begin(); it != elements_.end();) {
-        dom::Element* elem = it->first;
+        const AnimTarget target = it->first;
+        dom::Element* elem = target.elem;
         ElementTransitions& et = it->second;
         // display:none on an ancestor takes the element out of the
         // rendering without re-resolving it: its transitions are cancelled.
         // Re-resolved (hidden), it drops the value the transition last applied
         // for its own, so being shown again is no style change.
         if (inDisplayNoneSubtree(elem)) {
-            for (RunningTransition& r : et.running) cancel(elem, r, currentTime);
+            for (RunningTransition& r : et.running) cancel(target, r, currentTime);
             if (!et.running.empty()) elem->markDirty();
             it = elements_.erase(it);
             continue;
         }
         const size_t n = et.running.size();
-        eraseIf(et.running, [&](RunningTransition& r) { return advance(elem, et, r, currentTime); });
+        eraseIf(et.running, [&](RunningTransition& r) { return advance(target, et, r, currentTime); });
         if (et.running.size() != n) {
             // One more re-resolve so the finished transition's last
             // interpolated value gives way to the value it ended on.
@@ -419,8 +428,9 @@ bool TransitionManager::tick(double currentTime) {
 
 void TransitionManager::forgetElement(dom::Element* elem) {
     if (!elem) return;
-    auto it = elements_.find(elem);
-    if (it != elements_.end()) {
+    for (PseudoId p : {PseudoId::None, PseudoId::Before, PseudoId::After}) {
+        auto it = elements_.find({elem, p});
+        if (it == elements_.end()) continue;
         for (RunningTransition& r : it->second.running)
             if (r.id && web_) web_->cancelFromMarkup(r.id);
         elements_.erase(it);
@@ -434,7 +444,7 @@ void TransitionManager::forgetDocument(const dom::Document* doc) {
     if (!doc) return;
     auto belongs = [doc](const dom::Element* e) { return e && e->document() == doc; };
     for (auto it = elements_.begin(); it != elements_.end();) {
-        if (!belongs(it->first)) { ++it; continue; }
+        if (!belongs(it->first.elem)) { ++it; continue; }
         for (RunningTransition& r : it->second.running)
             if (r.id && web_) web_->cancelFromMarkup(r.id);
         it = elements_.erase(it);

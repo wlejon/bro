@@ -244,6 +244,17 @@ public:
         return elem_->hasAttribute("required");
     }
     bool isOptional() const override { return !isRequired(); }
+    int validity() const override {
+        if (!elem_) return 0;
+        if (Document* doc = elem_->document()) doc->refreshValidity();
+        return elem_->validity().state;
+    }
+    int range() const override {
+        if (!elem_) return 0;
+        if (Document* doc = elem_->document()) doc->refreshValidity();
+        return elem_->validity().range;
+    }
+    bool userTouched() const override { return elem_ && elem_->userTouched(); }
 
     bool isReadOnly() const override {
         if (!elem_) return false;

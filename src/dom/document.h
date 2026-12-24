@@ -464,6 +464,9 @@ public:
     bool classChangeAffectsSiblings(const std::string& oldCls,
                                     const std::string& newCls) const;
     bool siblingQualifiers() const;
+    // Form validity as selectors read it (document_validity.cpp).
+    void noteValidityChange() { validityStale_ = true; }
+    void refreshValidity();
     void promoteLayoutDirty() { layoutDirty_ = true; ++mutationEpoch_; }
     void markStyleElementChanged() { styleElsDirty_ = true; }
     bool isDirty() const { return dirty_; }
@@ -832,6 +835,7 @@ private:
     bool layoutDirty_ = false;
     bool structureDirty_ = false;
     bool rebuildLayoutTree_ = false;
+    bool validityStale_ = true;
     bool styleElsDirty_ = false;  // a <style> may need adding to the cascade
     bool hadGeneratedContent_ = false;
     bool fullLayout_ = true;

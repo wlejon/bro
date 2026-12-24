@@ -32,10 +32,12 @@ class ShapedTextMetrics;
 // binding layers already have the document handy and the engine's flush is
 // theirs to schedule (Engine::flushLayoutForRead).
 std::string computedProperty(dom::Element* el, const std::string& prop,
-                             ShapedTextMetrics* metrics);
+                             ShapedTextMetrics* metrics,
+                             const char* pseudo = nullptr);
 
 // A shorthand's resolved value, serialized from its longhands as Chromium does
 // (computed_shorthand.cpp); false when `prop` is not one it serializes.
-bool computedShorthand(dom::Element* el, const std::string& prop, ShapedTextMetrics* metrics, std::string& out);
+bool computedShorthand(dom::Element* el, const std::string& prop, ShapedTextMetrics* metrics, std::string& out,
+                       const char* pseudo = nullptr);
 
 }  // namespace bro::layout
