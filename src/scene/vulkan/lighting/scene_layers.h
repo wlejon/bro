@@ -73,6 +73,8 @@ public:
     /// Whether one of them dropped records that the next, its pool larger,
     /// will hold.
     bool overflowed() const;
+    /// Uses so far.
+    uint32_t uses() const { return use_; }
 
 private:
     static constexpr uint32_t kRecordWords = 13;   // layers::RECORD_WORDS

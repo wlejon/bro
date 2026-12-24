@@ -129,6 +129,8 @@ public:
     double latestGpuMs() { return timer_.latestMs(); }
     /// SceneLayers::overflowed, of the renders finished.
     bool layersOverflowed() const { return layers_.overflowed(); }
+    /// The same of the last render, waited for; at once when it had no layers.
+    bool lastRenderOverflowed();
     /// The last timed render's passes (SceneGpuTimer::lastPasses).
     bool gpuPasses(SceneGpuTimer::Passes& passes, SceneGpuTimer::Passes& compute, bool& computed) {
         return timer_.lastPasses(passes, compute, computed);
@@ -207,6 +209,7 @@ private:
     bool lastFixed_ = false;
     uint64_t readbackRecordedSerial_ = 0;   // render whose submission includes the copy
     uint64_t readbackTicket_ = 0;
+    uint32_t layerUsesBefore_ = 0;   // SceneLayers::uses as the last render began
     bool readSinceRender_ = false;
     bool skippedLastFrame_ = false;   // the last render skipped a draw for a pipeline not yet in
     double gatheredTime_ = -1.0e9;    // the wind's clock at the last render temporal antialiasing gathered

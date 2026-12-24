@@ -173,7 +173,13 @@ bool SceneVkBridge::init() {
     return true;
 }
 
+bool SceneVkBridge::lastRenderOverflowed() {
+    if (!ready_ || layers_.uses() == layerUsesBefore_ || device_.lastFrameTicket() == 0) return false;
+    return device_.context().queue().wait(device_.lastFrameTicket()) && layers_.overflowed();
+}
+
 bool SceneVkBridge::render3D(SceneGraph& graph, SceneRenderer& renderer, CullStats& stats) {
+    layerUsesBefore_ = layers_.uses();
     if (!ready_) return false;
     const uint32_t outWidth = static_cast<uint32_t>(renderer.targetWidth());
     const uint32_t outHeight = static_cast<uint32_t>(renderer.targetHeight());

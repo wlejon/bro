@@ -539,8 +539,9 @@ public:
     void renderPendingScenes(bool forRead = false);
     /// A read of a scene's pixels (a capture, captureFrame, toImageData) is
     /// its frame once that frame's work is in: every scene whose last render
-    /// skipped a draw for a pipeline still building renders again, waiting
-    /// for them (SceneGraph::renderForRead), in creation order, so a scene
+    /// skipped a draw for a pipeline still building, or had more blended
+    /// surface than there was room for, renders again, waiting for them
+    /// (SceneGraph::renderForRead), in creation order, so a scene
     /// sampling another's output (asTexture) samples the redrawn one. In a
     /// window as in headless; a frame skipping nothing costs nothing here.
     void redrawSkippedScenes();

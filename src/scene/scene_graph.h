@@ -208,7 +208,8 @@ public:
     /// render() for a frame whose pixels are read back at once (a script's
     /// captureFrame): it holds everything it draws, waiting for pipelines
     /// still building where a window's frames skip them (vk::pipeline_async::
-    /// Hold), so a capture in a window is the one headless takes.
+    /// Hold), so a capture in a window is the one headless takes. Drawn again
+    /// when it had more blended surface than there was room for.
     void renderForRead();
 
     /// Returns true if any MeshNodes were rendered this frame.

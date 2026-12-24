@@ -157,11 +157,6 @@ Value sgCaptureFrame(Value self, std::span<const Value> a) {
     if (auto* eng = hostEngine()) eng->redrawSkippedScenes();
     int w = 0, h = 0;
     std::vector<uint8_t> pixels = g->readTonemapPixelsRGBA(w, h);
-    // (Known only once it is finished, as it now is.)
-    if (g->renderer().blendedOverflowed()) {
-        g->renderForRead();
-        pixels = g->readTonemapPixelsRGBA(w, h);
-    }
     if (pixels.empty() || w <= 0 || h <= 0) return ev::null();
     return makeImageDataValue(w, h, pixels.data());
 }

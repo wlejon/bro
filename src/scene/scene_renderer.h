@@ -144,6 +144,8 @@ public:
     /// Whether a render finished lately had more blended surface than there
     /// was room for, so that it has holes; the next has the room.
     bool blendedOverflowed() const;
+    /// The same of the last render, waited for where it drew any.
+    bool lastRenderOverflowed();
     /// Every scene renderer's renders from now on time their passes
     /// (perf.gpuPasses(); nothing is stamped before the first call).
     static void timeGpuPasses();

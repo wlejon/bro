@@ -645,6 +645,7 @@ void SceneGraph::syncAgents(float dt) {
 void SceneGraph::renderForRead() {
     vk::pipeline_async::Hold hold;
     render();
+    if (renderer_.lastRenderOverflowed()) render();
 }
 
 void SceneGraph::render() {

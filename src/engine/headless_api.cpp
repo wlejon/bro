@@ -209,8 +209,10 @@ void Engine::renderPendingScenes(bool forRead) {
 }
 
 void Engine::redrawSkippedScenes() {
-    for (auto& sg : impl_->sceneGraphs_)
-        if (sg.graph && sg.graph->cullStats().pipelineSkips > 0) sg.graph->renderForRead();
+    for (auto& sg : impl_->sceneGraphs_) {
+        if (sg.graph && (sg.graph->cullStats().pipelineSkips > 0 || sg.graph->renderer().lastRenderOverflowed()))
+            sg.graph->renderForRead();
+    }
 }
 
 void Engine::advanceTime(double ms) {
