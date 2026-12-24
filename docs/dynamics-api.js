@@ -580,6 +580,13 @@ class World {
      * `if (c.torn !== seen) { seen = c.torn; indices = new Uint32Array(c.triangles()); }`, and
      * take a new point's texture place from the one it was torn from (`sources()`).
      *
+     * A rope that frays is made of its strands, each a cord: one straight for a core, six laid round
+     * it at 2.2 radii, a turn in some 50 radii, all held where the rope is, each of its own
+     * `strength`. The core, the shortest, takes the load and goes first, then the weakest of the
+     * others, and what has parted springs out of the lay. (Seven of 90 points, about 60 ms a step.)
+     * A cord that has parted has a gap between two points farther apart than they were: draw it in
+     * pieces.
+     *
      * Not in it: a cord does not twist, and the world's rays and queries do
      * not meet thin things. A snapshot (`bro.timeline.trackDynamics`) keeps them, for a world with
      * the same ones.

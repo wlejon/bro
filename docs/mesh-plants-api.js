@@ -97,7 +97,7 @@
  * @typedef {Object} MeshTubeOptions
  * @property {boolean} [capStart] -  default true.
  * @property {boolean} [capEnd] -  default true.
- * @property {boolean} [miterJoints] -  default true.
+ * @property {boolean} [miterJoints] -  default true: a bend keeps the width of what meets in it, up to a turn of 120 degrees; sharper, it narrows there.
  */
 
 /**
