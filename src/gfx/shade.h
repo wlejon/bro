@@ -1,0 +1,56 @@
+#pragma once
+
+// The arithmetic of a pixel on the CPU: what colour a shader has at a point and
+// how a blend mixes two. shaders/draw.bk says the same for the GPU.
+
+#include "gfx/display_list.h"
+
+#include <vector>
+
+namespace bro::gfx {
+
+struct Px {
+    float r = 0, g = 0, b = 0, a = 0;   // multiplied by a
+    Px operator*(float k) const { return {r * k, g * k, b * k, a * k}; }
+    Px operator+(const Px& o) const { return {r + o.r, g + o.g, b + o.b, a + o.a}; }
+};
+inline Px mix(const Px& p, const Px& q, float t) { return p * (1 - t) + q * t; }
+inline Px premultiplied(const Color& c) { return {c.r * c.a, c.g * c.a, c.b * c.a, c.a}; }
+
+/// `s` put onto `d` where all of the pixel is covered.
+Px blend(Blend mode, const Px& s, const Px& d);
+
+/// A fill made ready to be read along rows of pixels.
+class Shading {
+public:
+    explicit Shading(const Fill& fill);
+    /// The colour everywhere, if it has but one.
+    bool flat() const { return flat_; }
+    Px color() const { return color_; }
+    /// The colours at the centres of `n` pixels from (x, y).
+    void row(int x, int y, int n, Px* out) const;
+
+private:
+    Px at(Point p) const;
+    Px gradient(float t) const;
+    Px sample(Point p) const;
+    Px texel(int x, int y) const;
+
+    const Fill& fill_;
+    bool flat_ = true;
+    Px color_;
+    std::vector<Px> stops_;   // as they are mixed
+    // The image, or the level of its chain that is read.
+    const uint8_t* pixels_ = nullptr;
+    int width_ = 0, height_ = 0;
+    bool premultiplied_ = true;
+    float kx_ = 1, ky_ = 1;   // from the image's pixels to the level's
+    std::shared_ptr<const void> hold_;
+};
+
+/// The Gaussian's integral from minus infinity.
+inline float gaussian(float x) { return 0.5f * std::erfc(-x * 0.70710678f); }
+/// How far along [0, 1) `t` is under a tile rule; negative where there is nothing.
+float tiled(Tile tile, float t);
+
+} // namespace bro::gfx
