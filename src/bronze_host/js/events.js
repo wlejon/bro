@@ -199,6 +199,22 @@
         }
     }
 
+    class ToggleEvent extends Event {
+        constructor(type, opts) {
+            super(type, opts);
+            this.oldState = str(opts, 'oldState', '');
+            this.newState = str(opts, 'newState', '');
+        }
+    }
+
+    class CommandEvent extends Event {
+        constructor(type, opts) {
+            super(type, opts);
+            this.command = str(opts, 'command', '');
+            this.source = ref(opts, 'source');
+        }
+    }
+
     class ErrorEvent extends Event {
         constructor(type, opts) {
             super(type, opts);
@@ -351,6 +367,8 @@
     g.TransitionEvent = TransitionEvent;
     g.ClipboardEvent = ClipboardEvent;
     g.SubmitEvent = SubmitEvent;
+    g.ToggleEvent = ToggleEvent;
+    g.CommandEvent = CommandEvent;
     g.ErrorEvent = ErrorEvent;
     g.HashChangeEvent = HashChangeEvent;
     g.PopStateEvent = PopStateEvent;

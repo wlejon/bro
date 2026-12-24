@@ -42,7 +42,7 @@ bool makesObject(uint8_t tag) {
     case kArray: case kObject: case kObjectLayout: case kArrayBuffer: case kBufferBlock:
     case kSharedArrayBuffer: case kTypedArray: case kTransferImageBitmap: case kDate: case kRegExp:
     case kMap: case kSet: case kError: case kDataView: case kTransferMesh:
-    case kTableSnapshot: case kTransferTensor:
+    case kTableSnapshot: case kTransferTensor: case kTransferOffscreen:
         return true;
     default:
         return false;
@@ -227,6 +227,12 @@ Value ReaderState::tagged(uint8_t tag, size_t slot, int depth) {
         // upload here (wrapHostImageBitmap).
         const SerializedImage& simg = msg_.transferredImages[idx];
         return wrapHostImageBitmap(simg.pixels, simg.upload);
+    }
+    case kTransferOffscreen: {
+        if (!r_.ok(4)) return ev::throwTypeError("postMessage: truncated OffscreenCanvas index");
+        const uint32_t idx = r_.u32();
+        if (idx >= msg_.offscreens.size()) return ev::throwTypeError("postMessage: invalid OffscreenCanvas index");
+        return wrapOffscreenCanvas(msg_.offscreens[idx]);
     }
     case kTableSnapshot: {
         if (!r_.ok(4)) return ev::throwTypeError("postMessage: truncated table snapshot index");

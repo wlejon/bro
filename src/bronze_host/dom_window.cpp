@@ -375,8 +375,8 @@ void installWindowGlobal(engine::Engine* enginePtr) {
     // The window scrolls the document's root scroller: the viewport, or
     // <html> when that is a scroll container of its own
     // (rootScrollerElement). scrollY reads back what scrollTo wrote.
-    auto doWindowScrollTo = [](double, double y) {
-        scrollRootTo(static_cast<float>(y));
+    auto doWindowScrollTo = [](std::span<const Value> a, double y) {
+        scrollRootTo(static_cast<float>(y), scrollIsSmooth(a.empty() ? ev::undefined() : a[0], rootScrollerElement()));
     };
 
     defineReplaceableAttribute(b, "scrollX", [](Value, std::span<const Value>) { return ev::fromDouble(0.0); });
@@ -392,19 +392,19 @@ void installWindowGlobal(engine::Engine* enginePtr) {
     b.def("scrollTo", 2, [parseScrollArgs, doWindowScrollTo](Value, std::span<const Value> a) {
         double x = 0, y = rootScrollY();
         parseScrollArgs(a, x, y);
-        doWindowScrollTo(x, y);
+        doWindowScrollTo(a, y);
         return ev::undefined();
     });
     b.def("scroll", 2, [parseScrollArgs, doWindowScrollTo](Value, std::span<const Value> a) {
         double x = 0, y = rootScrollY();
         parseScrollArgs(a, x, y);
-        doWindowScrollTo(x, y);
+        doWindowScrollTo(a, y);
         return ev::undefined();
     });
     b.def("scrollBy", 2, [parseScrollArgs, doWindowScrollTo](Value, std::span<const Value> a) {
         double dx = 0, dy = 0;
         parseScrollArgs(a, dx, dy);
-        doWindowScrollTo(0, rootScrollY() + dy);
+        doWindowScrollTo(a, rootScrollY() + dy);
         return ev::undefined();
     });
 

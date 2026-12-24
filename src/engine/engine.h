@@ -122,6 +122,8 @@ public:
     void handleTextEditing(const std::string& text, int start, int length);
     void handleWheel(float x, float y, float dx, float dy);
     void drainWheelSmoothing(float frameDtSec);
+    /// The page's scrolls under way (dom/scroll_motion.h), one frame on.
+    void tickScrolls(float frameDtSec);
     void handleDropFile(const std::vector<std::string>& paths, float x = -1, float y = -1);
     void handleDropFile(const std::string& path, float x = -1, float y = -1) { handleDropFile(std::vector<std::string>{ path }, x, y); }
     void handleDropText(const std::string& text, float x = -1, float y = -1);
@@ -346,6 +348,8 @@ public:
     /// The WebGL contexts and 'kernel' canvas displays (gpu_canvases.h).
     GpuCanvases& gpuCanvases();
     canvas::CanvasScene* createCanvasContext(dom::Element* canvas);
+    /// A 2D canvas of no element (OffscreenCanvas on the page), drawn as an element's is.
+    std::shared_ptr<canvas::CanvasScene> makeOffscreenScene();
     void flushLayoutForRead(dom::Document* doc);
     /// The <iframe> and <appview> sub-documents (iframe.h).
     Iframes& iframes();
@@ -755,6 +759,8 @@ public:
     /// (what an event's clientY carries, and what elementFromPoint takes) are
     /// this much above document coordinates, which is what hitTest() wants.
     float viewportScrollY() const;
+    /// The furthest it can go.
+    float viewportMaxScrollY() const;
     /// Scroll the app document's root scroller (the viewport) to `y`, clamped
     /// to its scrollable range once layout is current: window.scrollTo and
     /// friends. Fires `scroll` on the document element when the offset moves.

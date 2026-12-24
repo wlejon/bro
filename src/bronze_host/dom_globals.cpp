@@ -31,6 +31,8 @@
 #include "bronze_host/host_image.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_eye_creative.h"
+#include "bronze_host/host_repeatable.h"
+#include "bronze_host/host_offscreen_canvas.h"
 #include "bronze_host/host_document.h"
 #include "bronze_host/host_brokit.h"
 #include "bronze_host/host_js_modules.h"
@@ -251,6 +253,7 @@ void hostFrame(double dtMs) {
     drainMicrotasksAndLocalFetches();                    // 1
     HostFrameState& fs = frameState();
     fs.clockMs += dtMs;                                  // 2
+    noteRunClock(fs.clockMs);
     drainHostTasks();                                    // 3
     pumpBrokitTicks();                                   // 3b
     drainWorkerMessages();                               // 3c
@@ -263,6 +266,7 @@ void hostFrame(double dtMs) {
     fireHostObserverFrame();                             // 6b
     deliverWebAnimationFinishEvents();
     drainMicrotasksAndLocalFetches(/*always=*/true);     // 6c
+    showOffscreenCanvases();
     fireEyeWatchFrame();                                 // 6d, what bro.eye.watch looks at
     hostDomSweepFrame(dtMs);                             // 7a
     hostNotifyIdleFrame(dtMs);                           // 7
@@ -550,6 +554,8 @@ void installWebHostGlobals(engine::Engine& engine) {
     installMainThreadRejectionTracking();
     // Escape → close request → the topmost modal dialog's cancel/close.
     installDialogHooks(engine);
+    installOffscreenCanvasHooks(engine);
+    installOffscreenCanvasGlobals();
     // A promise job runs in the compartment that subscribed it.
     installJobCompartmentHooks();
     // Wake the main event loop immediately when Atomics.notify resolves a main-thread waitAsync.

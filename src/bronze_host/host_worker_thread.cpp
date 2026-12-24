@@ -1,4 +1,6 @@
 #include "bronze_host/host_worker_internal.h"
+#include "bronze_host/host_repeatable.h"
+#include "bronze_host/host_offscreen_canvas.h"
 #include "bronze_host/app_aot.h"
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_access.h"
@@ -148,6 +150,7 @@ void WorkerInstance::threadFunc() {
     using BootClock = std::chrono::steady_clock;
     const BootClock::time_point bootStart = BootClock::now();
     BootClock::time_point bootMarks[4] = {bootStart, bootStart, bootStart, bootStart};
+    seedWorker(workerId_);
     const ProfilerThreadScope profiled(scriptPath_);  // bro.profiler {threads: 'workers'}
     installImageBitmapGlobals();
     // The bro.math classes BEFORE the roots, as in the main realm: the root
@@ -434,6 +437,8 @@ void WorkerInstance::threadFunc() {
         return ev::undefined();
     });
 
+    installOffscreenCanvasGlobals();   // over brokit's timers
+
     std::string scriptCode = inlineSource_;
     if (scriptCode.empty()) {
         std::ifstream ifs(resolvedPath, std::ios::binary);
@@ -696,6 +701,7 @@ void WorkerInstance::threadFunc() {
                 if (ev::isFunction(fsWatchTick.get())) ev::call(fsWatchTick.get(), ev::undefined(), {});
                 if (ev::isFunction(fsAsyncTick.get())) ev::call(fsAsyncTick.get(), ev::undefined(), {});
                 pollNet();
+                commitOffscreenCanvases();
                 tickWorkerCoreAndPackApis();
                 // A grant taken back while the app runs: what this Worker holds open
                 // under it closes here (embed/embed_access.h).

@@ -42,9 +42,10 @@ function ask(url, opts, message) {
 // What a confined realm holds beyond the language, brokit's plain data types
 // and the libraries bro lists (their classes are globals too). A name that
 // turns up here is a decision: what does it let a stranger's code reach?
-const FUNCTIONS = ['addEventListener', 'atob', 'btoa', 'cancelIdleCallback', 'clearInterval', 'clearTimeout', 'close',
+// (requestAnimationFrame there is setTimeout and performance.now, no more.)
+const FUNCTIONS = ['addEventListener', 'atob', 'btoa', 'cancelAnimationFrame', 'cancelIdleCallback', 'clearInterval', 'clearTimeout', 'close',
     'createImageBitmap', 'decodeURI', 'decodeURIComponent', 'encodeURI', 'encodeURIComponent', 'escape', 'eval', 'importScripts',
-    'isFinite', 'isNaN', 'parseFloat', 'parseInt', 'postMessage', 'queueMicrotask', 'removeEventListener', 'requestIdleCallback',
+    'isFinite', 'isNaN', 'parseFloat', 'parseInt', 'postMessage', 'queueMicrotask', 'removeEventListener', 'requestAnimationFrame', 'requestIdleCallback',
     'setInterval', 'setTimeout', 'structuredClone', 'unescape'];
 const OBJECTS = ['bro', 'console', 'crypto', 'globalThis', 'navigator', 'onerror', 'onmessage', 'performance', 'self', 'undefined'];
 const INNER = ['__bro_geometry', '__brokit_modules', '__brokit_next_timer', '__brokit_now', '__brokit_textdecoder_decode',

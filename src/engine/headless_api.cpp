@@ -253,6 +253,7 @@ void Engine::advanceTime(double ms) {
         }
 
         drainWheelSmoothing(static_cast<float>(step) / 1000.0f);
+        tickScrolls(static_cast<float>(step) / 1000.0f);
         impl_->tickInputAssist();
 
         // The step's sound, then the media, then rAF — the order the windowed

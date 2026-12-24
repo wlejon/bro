@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bronze_host/host_globals_internal.h"
+#include "bronze_host/host_offscreen_canvas.h"
 #include "gfx/gpu.h"
 #include <memory>
 #include <span>
@@ -67,6 +68,7 @@ struct Message {
     mutable std::vector<ByteBlock> buffers;
     std::vector<SharedBufferSlot> sharedBuffers;
     std::vector<SerializedImage> transferredImages;
+    std::vector<OffscreenTransfer> offscreens;
     std::vector<std::shared_ptr<const brotable::TableSnapshot>> sharedSnapshots;
     bool isError = false;
     std::string errorMessage;

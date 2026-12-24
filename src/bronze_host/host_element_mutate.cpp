@@ -14,6 +14,7 @@
 #include "dom/element.h"
 #include "dom/element_geometry.h"
 #include "dom/element_scroll.h"
+#include "dom/scroll_motion.h"
 #include "dom/event.h"
 #include "dom/node.h"
 #include "engine/engine.h"
@@ -24,26 +25,6 @@
 #include <vector>
 
 namespace bro::bronze_host {
-
-namespace {
-
-// An element's scroll-margin-* or scroll-padding-* sides in px: auto is 0, a
-// percentage is of the scrollport's size on that axis (w, h).
-struct Sides { float t = 0, r = 0, b = 0, l = 0; };
-Sides scrollInsets(const dom::Element* el, const char* prefix, float w, float h) {
-    const auto& cs = el->computedStyle();
-    float fontSize = 16.0f;
-    if (auto fs = cs.find("font-size"); fs != cs.end())
-        fontSize = htmlayout::layout::resolveLength(fs->second, 16.0f, 16.0f);
-    auto side = [&](const char* name, float basis) {
-        auto it = cs.find(std::string(prefix) + name);
-        if (it == cs.end() || it->second.empty() || it->second == "auto") return 0.0f;
-        return htmlayout::layout::resolveLength(it->second, basis, fontSize);
-    };
-    return {side("top", h), side("right", w), side("bottom", h), side("left", w)};
-}
-
-} // namespace
 
 void decorateElementMutate(ObjectBuilder& b) {
     b.def("append", 1, [](Value self_, std::span<const Value> a) {
@@ -314,7 +295,7 @@ void decorateElementMutate(ObjectBuilder& b) {
             }
         };
         // What is shown: the element's border box widened by its scroll-margin.
-        const Sides margin = scrollInsets(st->el, "scroll-margin-", 0.0f, 0.0f);
+        const dom::ScrollInsets margin = dom::scrollInsets(st->el, "scroll-margin-", 0.0f, 0.0f);
         auto shown = [&]() {
             const dom::AbsoluteRect b = borderBoxOf(st->el);
             return dom::AbsoluteRect{b.x - margin.l, b.y - margin.t, b.width + margin.l + margin.r,
@@ -322,6 +303,11 @@ void decorateElementMutate(ObjectBuilder& b) {
         };
         dom::AbsoluteRect target = shown();
         bool scrolled = false;
+        // Each scroller is put where it goes, for what the next one out has
+        // to show; one that goes there smoothly is then put back, to set off.
+        struct Journey { dom::Element* el; float fromX, fromY, toX, toY; };
+        std::vector<Journey> journeys;
+        const Value how = a.empty() ? ev::undefined() : a[0];
         for (auto* anc = st->el->parentElement(); anc; anc = anc->parentElement()) {
             const float maxTop = dom::elementClipsOverflow(anc) ? dom::maxScrollTopOf(anc) : 0.0f;
             const float maxLeft = dom::maxScrollLeftOf(anc);   // 0 unless it scrolls on x
@@ -330,11 +316,12 @@ void decorateElementMutate(ObjectBuilder& b) {
             // Shown in the scroller's view narrowed by its scroll-padding
             // (a sticky header's height, a fading foot).
             const dom::AbsoluteRect box = dom::absoluteContentBox(anc);
-            const Sides pad = scrollInsets(anc, "scroll-padding-", box.width, box.height);
+            const dom::ScrollInsets pad = dom::scrollInsets(anc, "scroll-padding-", box.width, box.height);
             const dom::AbsoluteRect view{box.x + pad.l, box.y + pad.t,
                                          std::max(0.0f, box.width - pad.l - pad.r),
                                          std::max(0.0f, box.height - pad.t - pad.b)};
             bool moved = false;
+            const float wasX = anc->scrollLeftValue(), wasY = anc->scrollTopValue();
             if (maxTop > 0.0f) {
                 const float prev = anc->scrollTopValue();
                 const float next = std::clamp(
@@ -349,7 +336,9 @@ void decorateElementMutate(ObjectBuilder& b) {
                     0.0f, maxLeft);
                 if (next != prev) { anc->setScrollLeftValue(next); moved = true; }
             }
-            if (moved) {
+            if (moved && scrollIsSmooth(how, anc)) {
+                journeys.push_back({anc, wasX, wasY, anc->scrollLeftValue(), anc->scrollTopValue()});
+            } else if (moved) {
                 scrolled = true;
                 dom::Event evt("scroll", false, false);
                 evt.setIsTrusted(true);
@@ -387,8 +376,13 @@ void decorateElementMutate(ObjectBuilder& b) {
                     break;
                 default: delta = top; break;
             }
-            if (delta != 0.0f) eng->scrollViewportTo(eng->viewportScrollY() + delta);
+            if (delta != 0.0f) scrollRootTo(eng->viewportScrollY() + delta, scrollIsSmooth(how, nullptr));
         }
+        for (const Journey& j : journeys) {
+            j.el->setScrollLeftValue(j.fromX);
+            j.el->setScrollTopValue(j.fromY);
+        }
+        for (const Journey& j : journeys) scrollElementTo(j.el, j.toX, j.toY, true);
         if (scrolled && st->el->document()) st->el->document()->markDirty();
         return ev::undefined();
     });

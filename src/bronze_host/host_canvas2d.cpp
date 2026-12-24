@@ -1,4 +1,5 @@
 #include "bronze_host/host_canvas2d.h"
+#include "bronze_host/host_offscreen_canvas.h"
 #include "gfx/gpu.h"
 #include "bronze_host/host_canvas2d_matrix.h"
 #include "bronze_host/host_canvas_gradient.h"
@@ -122,7 +123,7 @@ Value setCanvasStyle(HostCanvas2DCell* cell, bool fill, std::span<const Value> a
 }  // namespace
 
 canvas::CanvasScene* HostCanvas2DCell::scene() const noexcept {
-    return liveCanvasSceneFor(el);
+    return own ? own.get() : liveCanvasSceneFor(el);
 }
 
 double HostCanvas2DCell::lineWidthGet() const noexcept {
@@ -643,6 +644,8 @@ void installCanvas2DContextClass() {
             if (el->ok && (img = el->picture()) && int64_t(img->width()) * img->height() >= gfx::kWorthPreloading) {
                 upload = gfx::Gpu::preload(img);
             }
+        } else if (canvas::CanvasScene* off = offscreenSceneOf(src)) {
+            img = off->snapshotImage();
         } else if (dom::Element* srcEl = hostElementOf(src)) {
             if (auto* srcCs = static_cast<canvas::CanvasScene*>(srcEl->canvasScene())) {
                 img = srcCs->snapshotImage();
@@ -762,7 +765,7 @@ void installCanvas2DContextClass() {
     cls.install();
 }
 
-Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
+Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el, std::shared_ptr<canvas::CanvasScene> own) {
     ev::Persistent canvasRoot(canvasVal);
     installCanvas2DContextClass();
 
@@ -782,7 +785,7 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
             styles->strokeStack.pop_back();
         }
     });
-    if (auto* cs = liveCanvasSceneFor(el)) {
+    if (auto* cs = own ? own.get() : liveCanvasSceneFor(el)) {
         std::weak_ptr<Canvas2DTransformTracker> weakTracker = tracker;
         std::weak_ptr<Canvas2DCustomStyles> weakStyles = styles;
         cs->setResetHook([weakTracker, weakStyles]() {
@@ -793,6 +796,7 @@ Value makeCanvas2DContextValue(Value canvasVal, dom::Element* el) {
 
     auto* cell = new HostCanvas2DCell;
     cell->el = el;
+    cell->own = std::move(own);
     cell->tracker = std::move(tracker);
     cell->styles = std::move(styles);
 

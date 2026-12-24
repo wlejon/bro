@@ -81,11 +81,49 @@ float rootScrollY() {
     return eng->viewportScrollY();
 }
 
-void scrollRootTo(float y) {
+bool scrollIsSmooth(Value options, dom::Element* el) {
+    auto* eng = hostEngine();
+    if (!eng || !eng->document()) return false;
+    bool smooth = false, said = false;
+    if (ev::isObject(options)) {
+        Value b = ev::getProperty(options, "behavior");
+        if (!ev::isUndefined(b)) {
+            const std::string how = ev::toUtf8(b);
+            said = how == "smooth" || how == "instant";
+            smooth = how == "smooth";
+        }
+    }
+    if (!said) {
+        const dom::Element* scroller = el ? el : eng->document()->documentElement();
+        if (!scroller) return false;
+        const auto& cs = scroller->computedStyle();
+        const auto it = cs.find("scroll-behavior");
+        smooth = it != cs.end() && it->second == "smooth";
+    }
+    return smooth && !eng->reducedMotion();
+}
+
+void scrollElementTo(dom::Element* el, double left, double top, bool smooth) {
+    dom::Document* doc = el->document();
+    if (smooth && doc && doc->scrollMotion()) {
+        doc->scrollMotion()->start(el, std::clamp(static_cast<float>(left), 0.0f, dom::maxScrollLeftOf(el)),
+                                   std::clamp(static_cast<float>(top), 0.0f, dom::maxScrollTopOf(el)));
+        return;
+    }
+    if (top != static_cast<double>(el->scrollTopValue())) dom::setElementScrollTop(el, top);
+    if (left != static_cast<double>(el->scrollLeftValue())) dom::setElementScrollLeft(el, left);
+}
+
+void scrollRootTo(float y, bool smooth) {
     auto* eng = hostEngine();
     if (!eng) return;
     if (dom::Element* html = rootScrollerElement()) {
-        dom::setElementScrollTop(html, y);
+        scrollElementTo(html, html->scrollLeftValue(), y, smooth);
+        return;
+    }
+    if (smooth && eng->document() && eng->document()->scrollMotion()) {
+        eng->flushLayoutForRead(eng->document());
+        eng->document()->scrollMotion()->start(nullptr, 0.0f, std::clamp(y, 0.0f, eng->viewportMaxScrollY()));
         return;
     }
     eng->scrollViewportTo(y);
@@ -429,7 +467,10 @@ void decorateElementGeometry(ObjectBuilder& b) {
                    if (!st || !st->el) return ev::undefined();
                    const double v = ev::toDouble(argAt(a, 0));
                    if (scrollsViewport(st->el)) {
-                       hostEngine()->scrollViewportTo(static_cast<float>(v));
+                       scrollRootTo(static_cast<float>(v), scrollIsSmooth(ev::undefined(), nullptr));
+                   } else if (scrollIsSmooth(ev::undefined(), st->el)) {
+                       laidOutBox(st->el);
+                       scrollElementTo(st->el, st->el->scrollLeftValue(), v, true);
                    } else {
                        if (st->el->textareaControl()) laidOutBox(st->el);
                        dom::setElementScrollTop(st->el, v);
@@ -456,40 +497,58 @@ void decorateElementGeometry(ObjectBuilder& b) {
                    // content's real width, and content built in this same
                    // turn has none yet.
                    laidOutBox(st->el);
-                   dom::setElementScrollLeft(st->el, ev::toDouble(argAt(a, 0)));
+                   if (const double v = ev::toDouble(argAt(a, 0)); scrollIsSmooth(ev::undefined(), st->el))
+                       scrollElementTo(st->el, v, st->el->scrollTopValue(), true);
+                   else
+                       dom::setElementScrollLeft(st->el, v);
                    return ev::undefined();
                });
 
-    b.def("scrollTo", 2, [](Value self_, std::span<const Value> a) {
+    // Both axes in one scroll: a smooth one goes the straight way there.
+    const auto scroll = [](Value self_, std::span<const Value> a, bool by) {
         HostNodeState* st = hostNodeStateOfValue(self_);
         if (!st || !st->el) return ev::undefined();
         laidOutBox(st->el);   // the horizontal clamp needs a current width
-        double top = 0;
-        if (readScrollTopArg(a, top)) {
-            if (scrollsViewport(st->el))
-                hostEngine()->scrollViewportTo(static_cast<float>(top));
-            else
-                dom::setElementScrollTop(st->el, top);
+        const bool viewport = scrollsViewport(st->el);
+        const bool smooth = scrollIsSmooth(argAt(a, 0), viewport ? nullptr : st->el);
+        double top = 0, left = 0;
+        const bool hasTop = readScrollTopArg(a, top), hasLeft = readScrollLeftArg(a, left);
+        const double atTop = viewport ? hostEngine()->viewportScrollY() : st->el->scrollTopValue();
+        const double atLeft = st->el->scrollLeftValue();
+        top = hasTop ? (by ? atTop + top : top) : atTop;
+        left = hasLeft ? (by ? atLeft + left : left) : atLeft;
+        if (viewport) {
+            if (hasTop) scrollRootTo(static_cast<float>(top), smooth);
+        } else if (hasTop || hasLeft) {
+            scrollElementTo(st->el, left, top, smooth);
         }
-        double left = 0;
-        if (readScrollLeftArg(a, left)) dom::setElementScrollLeft(st->el, left);
         return ev::undefined();
-    });
-    b.def("scrollBy", 2, [](Value self_, std::span<const Value> a) {
+    };
+    for (const char* name : {"scrollTo", "scroll"})
+        b.def(name, 2, [scroll](Value self_, std::span<const Value> a) { return scroll(self_, a, false); });
+    b.def("scrollBy", 2, [scroll](Value self_, std::span<const Value> a) { return scroll(self_, a, true); });
+
+    // Whether it is rendered; with the options, seen as well (CSSOM View).
+    b.def("checkVisibility", 0, [](Value self_, std::span<const Value> a) {
         HostNodeState* st = hostNodeStateOfValue(self_);
-        if (!st || !st->el) return ev::undefined();
-        laidOutBox(st->el);   // the horizontal clamp needs a current width
-        double top = 0;
-        if (readScrollTopArg(a, top)) {
-            if (scrollsViewport(st->el))
-                hostEngine()->scrollViewportTo(
-                    hostEngine()->viewportScrollY() + static_cast<float>(top));
-            else
-                dom::scrollElementBy(st->el, top);
+        if (!st || !st->el || !isNodeConnected(st->el)) return ev::fromBool(false);
+        hostEngine()->flushLayoutForRead(st->el->document());
+        const auto style = [](const dom::Element* el, const char* name) {
+            const auto& cs = el->computedStyle();
+            const auto it = cs.find(name);
+            return it == cs.end() ? std::string() : it->second;
+        };
+        const auto asked = [&](const char* name) { return !a.empty() && ev::isObject(a[0]) && ev::toBool(ev::getProperty(a[0], name)); };
+        const bool opacity = asked("opacityProperty") || asked("checkOpacity");
+        const bool visibility = asked("visibilityProperty") || asked("checkVisibilityCSS");
+        if (style(st->el, "display") == "contents") return ev::fromBool(false);
+        if (visibility && !style(st->el, "visibility").empty() && style(st->el, "visibility") != "visible") return ev::fromBool(false);
+        for (const dom::Element* el = st->el; el; el = el->parentElement()) {
+            if (style(el, "display") == "none" || style(el, "-x-flow-collapse") == "collapse") return ev::fromBool(false);
+            if (el != st->el && style(el, "content-visibility") == "hidden") return ev::fromBool(false);
+            if (opacity && !style(el, "opacity").empty() && std::strtof(style(el, "opacity").c_str(), nullptr) == 0.0f) return ev::fromBool(false);
         }
-        double left = 0;
-        if (readScrollLeftArg(a, left)) dom::scrollElementLeftBy(st->el, left);
-        return ev::undefined();
+        return ev::fromBool(true);
     });
 
     // ---- serializations ---------------------------------------------------

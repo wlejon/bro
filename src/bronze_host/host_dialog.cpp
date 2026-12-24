@@ -24,6 +24,7 @@
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_node.h"
 #include "bronze_host/host_element.h"
+#include "bronze_host/host_popover.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/event.h"
@@ -140,7 +141,8 @@ void runDialogFocusingSteps(dom::Element* dialog) {
 }
 
 // Escape's close request, offered to each top-layer entry from the top.
-bool dialogCloseRequest(dom::Element* el) {
+bool topLayerCloseRequest(dom::Element* el) {
+    if (popoverCloseRequest(el)) return true;
     if (!el || el->tagName() != "DIALOG" || !el->hasAttribute("open")) return false;
     ev::Persistent wrapper(hostElementValue(el));
     if (!fireSimple(wrapper, "cancel", true)) return true;
@@ -153,7 +155,7 @@ bool dialogCloseRequest(dom::Element* el) {
 
 void installDialogHooks(engine::Engine& engine) {
     previouslyFocused().clear();
-    engine.setTopLayerCloseRequestHandler(&dialogCloseRequest);
+    engine.setTopLayerCloseRequestHandler(&topLayerCloseRequest);
 }
 
 void decorateDialogProto(ObjectBuilder& b) {

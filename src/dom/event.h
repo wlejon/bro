@@ -358,6 +358,31 @@ private:
     Element* submitter_ = nullptr;
 };
 
+/// beforetoggle and toggle: a popover, or a <details>, opening or closing.
+class ToggleEvent : public Event {
+public:
+    ToggleEvent(const std::string& type, bool cancelable) : Event(type, false, cancelable) {}
+    const std::string& oldState() const { return oldState_; }
+    const std::string& newState() const { return newState_; }
+    void setStates(std::string from, std::string to) { oldState_ = std::move(from); newState_ = std::move(to); }
+
+private:
+    std::string oldState_, newState_;
+};
+
+/// What a button with `command` asks of the element its `commandfor` names.
+class CommandEvent : public Event {
+public:
+    explicit CommandEvent(const std::string& type) : Event(type, false, true) {}
+    const std::string& command() const { return command_; }
+    Element* source() const { return source_; }
+    void setCommand(std::string command, Element* source) { command_ = std::move(command); source_ = source; }
+
+private:
+    std::string command_;
+    Element* source_ = nullptr;
+};
+
 class DragEvent : public MouseEvent {
 public:
     DragEvent(const std::string& type, bool bubbles = true, bool cancelable = true);

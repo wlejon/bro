@@ -27,7 +27,7 @@ void Engine::Impl::dispatchScrollEvent(dom::Element* el) {
 }
 
 void Engine::Impl::setViewportScrollY(float y) {
-    if (document_ && y != scrollY_) document_->noteScrolled();
+    if (document_ && y != scrollY_) document_->noteScrolled(nullptr, 0.0f, scrollY_);
     scrollY_ = y;
     if (document_) document_->setViewportScroll(0.0f, y);
 }
@@ -137,6 +137,7 @@ void Engine::handleWheel(float x, float y, float dx, float dy) {
     if (pxX != 0.0f) {
         bool movedX = false;
         scrolledX = wheelScrollChain(target, true, pxX, movedX);
+        if (movedX) impl_->noteUserScroll(scrolledX);
         if (movedX) impl_->dispatchScrollEvent(scrolledX);
         // A scroll the compositor took (Element::scrollAbsorbed) records nothing.
         if (scrolledX && !(movedX && scrolledX->scrollAbsorbed())) impl_->markAppBaseDirty();
@@ -170,6 +171,7 @@ void Engine::handleWheel(float x, float y, float dx, float dy) {
     {
         bool movedY = false;
         if (dom::Element* el = wheelScrollChain(target, false, -pxV, movedY)) {
+            if (movedY) impl_->noteUserScroll(el);
             if (movedY) impl_->dispatchScrollEvent(el);
             if (!(movedY && el->scrollAbsorbed())) impl_->markAppBaseDirty();
             return;
@@ -178,6 +180,23 @@ void Engine::handleWheel(float x, float y, float dx, float dy) {
 
     impl_->wheelResidualY_ -= pxV;
     impl_->uiDirty_ = true;
+}
+
+void Engine::Impl::noteUserScroll(dom::Element* el) {
+    if (document_ && document_->scrollMotion()) document_->scrollMotion()->noteUserScroll(el);
+}
+
+void Engine::tickScrolls(float frameDtSec) {
+    dom::ScrollMotion* motion = impl_->document_ ? impl_->document_->scrollMotion() : nullptr;
+    if (!motion) return;
+    dom::ScrollFrame f;
+    f.dtMs = frameDtSec * 1000.0f;
+    f.viewportH = static_cast<float>(contentHeight());
+    f.viewportMaxY = std::max(0.0f, impl_->documentHeight_ - f.viewportH);
+    f.scrollViewport = [this](float y) { scrollViewportTo(y); };
+    f.viewportHeld = impl_->viewportScrollbar_.isDragging() || impl_->wheelResidualY_ != 0.0f;
+    f.held = impl_->elementScrollbar_.isDragging() && impl_->input_.scrollbarDragTarget ? impl_->input_.scrollbarDragTarget.get() : nullptr;
+    motion->tick(f);
 }
 
 void Engine::drainWheelSmoothing(float frameDtSec) {
@@ -207,6 +226,7 @@ void Engine::drainWheelSmoothing(float frameDtSec) {
         impl_->wheelResidualY_ = 0.0f;
     }
     if (impl_->scrollY_ != prevScroll) {
+        impl_->noteUserScroll(nullptr);
         if (impl_->document_->documentElement()) {
             impl_->dispatchScrollEvent(impl_->document_->documentElement());
         }

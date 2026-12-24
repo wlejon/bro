@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <vector>
 
@@ -82,14 +83,20 @@ void ShapedRun::reorderRunsVisually() {
     runs_          = std::move(nr);
 }
 
-void ShapedRun::expandTabs() {
+void ShapedRun::expandTabs(std::string_view cssFeatures) {
     if (text_.find('\t') == std::string::npos || glyphs_.empty()) return;
-    constexpr float kTabSize = 8.0f;
+    // CSS tab-size: htmlayout's entry after the features, "tab=4" in spaces
+    // or "tabpx=30".
+    float spaces = 8.0f, px = -1.0f;
+    if (const std::size_t at = cssFeatures.rfind("tab="); at != std::string_view::npos)
+        spaces = std::strtof(std::string(cssFeatures.substr(at + 4)).c_str(), nullptr);
+    else if (const std::size_t in = cssFeatures.rfind("tabpx="); in != std::string_view::npos)
+        px = std::strtof(std::string(cssFeatures.substr(in + 6)).c_str(), nullptr);
     float shift = 0.0f;
     for (const auto& r : runs_) {
         const uint16_t space = r.font.glyph(U' ');
         const float spaceAdv = r.font.advance(space);
-        const float stop = spaceAdv * kTabSize;
+        const float stop = px >= 0.0f ? px : spaceAdv * spaces;
         for (std::size_t k = 0; k < r.count; ++k) {
             const std::size_t g = r.first + k;
             positions_[g].x += shift;
@@ -550,7 +557,7 @@ const ShapedRun* TextShapingEngine::shape(std::string_view utf8,
     run->text_.assign(utf8);
     run->baseDirection_ = direction;
     shapeInto(*run, primary, style, fallback, ligatures, cssFeatures);
-    run->expandTabs();
+    run->expandTabs(cssFeatures);
     // Rule L2 before the clusters are found: they are taken in the order the
     // glyphs are stored, which is the visual one only then.
     run->reorderRunsVisually();

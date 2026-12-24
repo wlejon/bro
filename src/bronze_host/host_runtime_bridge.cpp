@@ -10,6 +10,8 @@
 #include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_permissions.h"
 #include "bronze_host/host_script_log.h"
+#include "bronze_host/host_repeatable.h"
+#include "bronze_host/host_popover.h"
 #include "bronze_host/host_storage.h"
 #include "bronze_host/host_window_open.h"
 #include "bronze_host/native_window.h"
@@ -172,6 +174,8 @@ public:
     void deliverHostMediaQueryChanges() override { bro::bronze_host::deliverHostMediaQueryChanges(); }
     void buildingWork(std::vector<std::string>& out) override { bro::bronze_host::buildingWork(out); }
 
+    bool runButtonCommand(dom::Element* button) override { return bro::bronze_host::runButtonCommand(button); }
+    void dismissPopovers(dom::Document* doc, dom::Element* pressed) override { bro::bronze_host::dismissPopovers(doc, pressed); }
     void hostFocusElement(dom::Element* el) override { bro::bronze_host::hostFocusElement(el); }
     bool runAnchorDownload(dom::Element* el) override { return bro::bronze_host::runAnchorDownload(el); }
     void hostFollowHyperlink(dom::Element* anchor) override { bro::bronze_host::hostFollowHyperlink(anchor); }
@@ -191,6 +195,8 @@ public:
     void setScriptArgs(const std::vector<std::string>& args) override {
         bro::bronze_host::setScriptArgs(args);
     }
+    void seedRandom(uint64_t seed) override { bro::bronze_host::seedRun(seed); }
+    void startDateAt(double ms) override { bro::bronze_host::startDateAt(ms); }
     void setScriptLogPath(const std::string& path) override {
         bro::bronze_host::setScriptLogPath(path);
     }

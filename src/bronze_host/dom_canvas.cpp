@@ -1,4 +1,5 @@
 #include "bronze_host/bronze_host.h"
+#include "bronze_host/host_offscreen_canvas.h"
 #include "bronze_host/host_context.h"
 #include "bronze_host/webgl_internal.h"
 #include "bronze_host/host_canvas2d.h"
@@ -65,7 +66,7 @@ void resizeBacking(CanvasState* cs, int w, int h, bool widthChanged) {
     // A bitmaprenderer canvas displays the ImageBitmap it was handed at that
     // bitmap's own size; its width/height attributes do not resize or clear
     // it.
-    if (cs->contextType == "bitmaprenderer") return;
+    if (cs->contextType == "bitmaprenderer" || cs->contextType == "offscreen") return;
     if (auto* cScene = static_cast<canvas::CanvasScene*>(cs->el->canvasScene())) {
         if (widthChanged) cScene->setIntrinsicWidth(w); else cScene->setIntrinsicHeight(h);
         cScene->reset();
@@ -584,6 +585,18 @@ void decorateCanvasProto(ObjectBuilder& b) {
         return glRoot.get();
     });
 
+    b.def("transferControlToOffscreen", 0, [](Value self, std::span<const Value>) -> Value {
+        CanvasState* cs = canvasStateFor(hostElementOf(self));
+        auto* eng = hostEngine();
+        if (!cs || !cs->el || !eng) return ev::throwTypeError("Illegal invocation");
+        if (!cs->contextType.empty())
+            return ev::throwValue(hostMakeDomError("InvalidStateError", "transferControlToOffscreen: the canvas has a context, or was transferred"));
+        const int w = canvasWidthOf(cs), h = canvasHeightOf(cs);
+        eng->createCanvasContext(cs->el);
+        cs->contextType = "offscreen";
+        return transferCanvasControl(cs->el, w, h);
+    });
+
     b.def("toDataURL", 2, [](Value self, std::span<const Value> a) -> Value {
         dom::Element* el = hostElementOf(self);
         CanvasState* cs = canvasStateFor(el);
@@ -633,21 +646,7 @@ void decorateCanvasProto(ObjectBuilder& b) {
         std::string outType;
         if (readCanvasBitmap(cs, pixels, w, h) &&
             encodeCanvasBitmap(pixels, w, h, type, quality, bytes, outType)) {
-            {
-                ev::Persistent blobCtor(ev::globalValue("Blob").value);
-                if (ev::isFunction(blobCtor.get())) {
-                    ev::Persistent ab(ev::createArrayBuffer(std::span<const uint8_t>(bytes.data(), bytes.size())));
-                    ev::Persistent parts(ev::makeArray(0));
-                    parts.set(ev::setElement(parts.get(), 0, ab.get()));
-                    ObjectBuilder opts;
-                    opts.set("type", ev::fromUtf8(outType));
-                    const Value ctorArgs[2] = { parts.get(), opts.get() };
-                    auto res = ev::construct(blobCtor.get(), std::span<const Value>(ctorArgs, 2));
-                    if (!res.thrown) {
-                        blobVal.set(res.value);
-                    }
-                }
-            }
+            blobVal.set(makeBlobOf(bytes, outType));
         }
         ev::Persistent promise(ev::createPromise());
         ev::resolvePromise(promise.get(), blobVal.get());
@@ -658,6 +657,24 @@ void decorateCanvasProto(ObjectBuilder& b) {
         }
         return ev::undefined();
     });
+}
+
+bool encodeCanvasPixels(const std::vector<uint8_t>& rgba, int w, int h, const std::string& type, double quality,
+                        std::vector<uint8_t>& bytes, std::string& outType) {
+    return encodeCanvasBitmap(rgba, w, h, type, quality, bytes, outType);
+}
+
+Value makeBlobOf(const std::vector<uint8_t>& bytes, const std::string& type) {
+    ev::Persistent blobCtor(ev::globalValue("Blob").value);
+    if (!ev::isFunction(blobCtor.get())) return ev::null();
+    ev::Persistent ab(ev::createArrayBuffer(std::span<const uint8_t>(bytes.data(), bytes.size())));
+    ev::Persistent parts(ev::makeArray(0));
+    parts.set(ev::setElement(parts.get(), 0, ab.get()));
+    ObjectBuilder opts;
+    opts.set("type", ev::fromUtf8(type));
+    const Value args[2] = {parts.get(), opts.get()};
+    const auto made = ev::construct(blobCtor.get(), std::span<const Value>(args, 2));
+    return made.thrown ? ev::null() : made.value;
 }
 
 Value makeCanvasElementValue(dom::Element* el) {

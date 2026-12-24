@@ -481,6 +481,7 @@ void Engine::Impl::windowedFrame(bool modal) {
                 : 1.0f / 60.0f;
             if (wheelDt > 0.1f) wheelDt = 0.1f;
             engine_.drainWheelSmoothing(wheelDt);
+            engine_.tickScrolls(wheelDt);
             tickInputAssist();
         }
 
