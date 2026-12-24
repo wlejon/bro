@@ -6,6 +6,29 @@ add_library(bro_net STATIC
     net_service.cpp
     capsule.cpp
     udp_socket.cpp
+    rtc/session/data_transport.cpp
+    rtc/session/jsep.cpp
+    rtc/session/jsep_apply.cpp
+    rtc/session/jsep_create.cpp
+    rtc/session/reassembly.cpp
+    rtc/session/sctp_association.cpp
+    rtc/session/sctp_packet.cpp
+    rtc/session/sctp_receive.cpp
+    rtc/session/sctp_transmit.cpp
+    rtc/session/sdp_parse.cpp
+    rtc/session/sdp_write.cpp
+    rtc/transport/dtls.cpp
+    rtc/transport/ice_agent.cpp
+    rtc/transport/ice_candidate.cpp
+    rtc/transport/ice_gathering.cpp
+    rtc/transport/jitter_buffer.cpp
+    rtc/transport/peer_transport.cpp
+    rtc/transport/rtp.cpp
+    rtc/transport/rtp_session.cpp
+    rtc/transport/srtp.cpp
+    rtc/transport/stun.cpp
+    rtc/transport/transport_host.cpp
+    rtc/transport/turn_client.cpp
     bronze_api/net_capsule_api.cpp
 )
 target_include_directories(bro_net PUBLIC
@@ -14,9 +37,9 @@ target_include_directories(bro_net PUBLIC
 )
 target_compile_definitions(bro_net PRIVATE BRONZE_EMBED_SHARED)
 
-target_link_libraries(bro_net PUBLIC bro_util bronze_check PRIVATE OpenSSL::Crypto)
+target_link_libraries(bro_net PUBLIC bro_util bronze_check PRIVATE OpenSSL::SSL OpenSSL::Crypto)
 if(WIN32)
-    target_link_libraries(bro_net PRIVATE ws2_32)
+    target_link_libraries(bro_net PRIVATE ws2_32 iphlpapi)
 endif()
 
 if(BRO_BUILD_TESTS)
@@ -25,6 +48,17 @@ if(BRO_BUILD_TESTS)
     target_include_directories(bro_match_promises PRIVATE ${bro_SOURCE_DIR}/src)
     target_compile_features(bro_match_promises PRIVATE cxx_std_20)
     add_test(NAME bro_match_promises COMMAND bro_match_promises)
+
+    # Data channels over a bad link, descriptions, and offers and answers.
+    add_executable(bro_rtc_session_test ${bro_SOURCE_DIR}/tests/unit/test_rtc_session.cpp)
+    target_link_libraries(bro_rtc_session_test PRIVATE bro_net)
+    target_compile_features(bro_rtc_session_test PRIVATE cxx_std_20)
+    add_test(NAME bro_rtc_session_test COMMAND bro_rtc_session_test)
+
+    add_executable(bro_rtc_transport_test ${bro_SOURCE_DIR}/tests/unit/test_rtc_transport.cpp)
+    target_link_libraries(bro_rtc_transport_test PRIVATE bro_net)
+    target_compile_features(bro_rtc_transport_test PRIVATE cxx_std_20)
+    add_test(NAME bro_rtc_transport_test COMMAND bro_rtc_transport_test)
 
     add_executable(bro_net_link_test ${bro_SOURCE_DIR}/tests/test_net_link.cpp)
     target_link_libraries(bro_net_link_test PRIVATE bro_net)
