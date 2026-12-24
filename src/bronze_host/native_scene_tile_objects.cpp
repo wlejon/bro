@@ -117,9 +117,9 @@ scene::TileWorld::ObjectPlacement parsePlacement(Value optsIn) {
 
 Value addObjectKind(Value self, std::span<const Value> args) {
     auto* w = twOf(self);
-    if (!w || args.empty()) return ev::fromDouble(-1);
-    const auto* md = bromesh::api::meshDataOf(args[0]);
-    if (!md) return ev::fromDouble(-1);
+    const auto* md = args.empty() ? nullptr : bromesh::api::meshDataOf(args[0]);
+    if (!md) return ev::throwTypeError("addObjectKind: mesh is not a Mesh (bro.mesh)");
+    if (!w) return ev::fromDouble(-1);
     // Copy MeshData before reading JS `style` in case property access triggers GC.
     bromesh::MeshData meshCopy(*md);
     Value styleVal = args.size() > 1 ? args[1] : ev::undefined();
@@ -133,7 +133,8 @@ Value replaceObjectKind(Value self, std::span<const Value> args) {
         return ev::throwTypeError("bro.tile_world.TileWorld.prototype.replaceObjectKind: mesh is required");
     auto* w = twOf(self);
     const auto* md = bromesh::api::meshDataOf(args[1]);
-    if (!w || !md) return ev::fromBool(false);
+    if (!md) return ev::throwTypeError("replaceObjectKind: mesh is not a Mesh (bro.mesh)");
+    if (!w) return ev::fromBool(false);
     int32_t kind = satCast<int32_t>(ev::toDouble(args[0]));
     bromesh::MeshData meshCopy(*md);
     if (args.size() < 3 || ev::isUndefined(args[2]) || ev::isNull(args[2])) {
@@ -159,7 +160,8 @@ Value hasObjectKind(Value self, std::span<const Value> args) {
 
 Value addObject(Value self, std::span<const Value> args) {
     auto* w = twOf(self);
-    if (!w || args.size() < 3) return ev::fromDouble(-1);
+    if (args.size() < 3) return ev::throwTypeError("addObject: expected (kind, x, y, opts)");
+    if (!w) return ev::fromDouble(-1);
     const int32_t kind = satCast<int32_t>(ev::toDouble(args[0]));
     const int32_t x = satCast<int32_t>(ev::toDouble(args[1]));
     const int32_t y = satCast<int32_t>(ev::toDouble(args[2]));
@@ -168,7 +170,8 @@ Value addObject(Value self, std::span<const Value> args) {
 
 Value replaceObject(Value self, std::span<const Value> args) {
     auto* w = twOf(self);
-    if (!w || args.size() < 4) return ev::fromBool(false);
+    if (args.size() < 4) return ev::throwTypeError("replaceObject: expected (kind, index, x, y, opts)");
+    if (!w) return ev::fromBool(false);
     const int32_t kind = satCast<int32_t>(ev::toDouble(args[0]));
     const int32_t index = satCast<int32_t>(ev::toDouble(args[1]));
     const int32_t x = satCast<int32_t>(ev::toDouble(args[2]));

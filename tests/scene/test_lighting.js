@@ -301,8 +301,6 @@ if (!vis.scene) {
     assert(cleared === true, 'setEnvironment(null) clears env and returns true');
     const clearedAgain = scn.setEnvironment({ hdr: '' });
     assert(clearedAgain === true, 'setEnvironment({hdr:""}) also clears');
-    const invalid = scn.setEnvironment(42);
-    assert(invalid === false, 'setEnvironment(non-object, non-null) returns false');
     // Updating intensity/rotation without hdr shouldn't crash even with no env loaded.
     scn.setEnvironment({ intensity: 2.0 });
     scn.setEnvironment({ rotation: Math.PI / 2 });

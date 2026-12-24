@@ -584,6 +584,18 @@ void installSceneExtraMethods(ev::ClassBinding<HostSceneNodeCell>& sn);
 Value applySceneNodeExtras(Value nodeVal, Value opts);
 // What every node takes: name, place, turn, scale, visibility, origin, shadows.
 void applyCommonNodeOpts(scene::SceneNode* node, Value opts, scene::SceneGraph* g);
+// `fn` works on nodes of these kinds: throws a TypeError naming them when `n` is
+// of another. A destroyed node (null) is let by: an app takes itself down in any
+// order, and what it calls on what is gone does nothing.
+void requireNodeType(const scene::SceneNode* n, const char* fn, std::initializer_list<scene::SceneNode::Type> kinds);
+void requireSkinnedMesh(scene::SceneNode* n, const char* fn);
+// The options of a setter that null, false or nothing turns off: whether there
+// are any. Throws a TypeError saying what it `takes` when given anything else.
+bool givenOptions(std::span<const Value> args, const char* fn, const char* takes);
+// Three finite numbers, or a TypeError: `what` is the argument's name.
+bromath::Vec3 requireVec3(Value v, const char* fn, const char* what);
+// setInstances and its kin: `matrices` when 16 numbers an instance are taken too.
+Value takeInstances(Value self, std::span<const Value> args, const char* fn, bool matrices);
 // Throws a TypeError when `opts` has a key the create* method `fn` does not take.
 void requireSceneOptions(Value opts, std::string_view fn);
 /// A splat node's `opaque`: false or nothing, true, or { roughness, metallic }.

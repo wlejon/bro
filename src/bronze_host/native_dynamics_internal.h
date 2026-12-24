@@ -168,6 +168,9 @@ struct HostDynamicsWorld {
     void setWater(bronze::embed::Value o);
     double waterHeight(double x, double z);
     bronze::embed::Value waterHeights(bronze::embed::Value places);
+    double waterIn(int32_t body);
+    void setWaterIn(int32_t body, double volume);
+    bronze::embed::Value waterMesh(bronze::embed::Value options);
     void setSkin(int32_t body, bronze::embed::Value mesh);
     int32_t addBox(bronze::embed::Value o);
     int32_t addSphere(bronze::embed::Value o);

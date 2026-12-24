@@ -367,10 +367,19 @@ public:
         double density = 0;           // kg/m^3; 0: there is none
         double flow[3] = {0, 0, 0};   // m/s
         std::vector<Wave> waves;
+        // Those that bodies make, on a square of it: 0 wide, none. It goes along with `follow` when that is a body.
+        struct Wakes { double size = 0, cell = 0.25, at[2] = {0, 0}; std::uint32_t follow = kWorld; } wakes;
     };
     void setWater(const Water& water);
     // How high the water stands over a place now; -infinity: there is none.
     double waterHeight(double x, double z) const;
+    // How much water an open skin holds (m^3); and to put so much in it: false when it is not open.
+    double waterIn(std::uint32_t body) const;
+    bool setWaterIn(std::uint32_t body, double volume);
+    // Its surface to draw, `size` wide about a place: edges `cell` long there and at hulls, longer farther off,
+    // with holes where the insides of bodies are whose skins are open.
+    struct WaterMesh { std::vector<float> positions, normals; std::vector<std::uint32_t> indices; };
+    WaterMesh waterMesh(double atX, double atZ, double size, double cell);
     // What of a body meets the water, when that is not its shapes: faces in its space, closed, or open to
     // the sky as a boat is. None of them: its shapes again. False when they make no skin.
     bool setSkin(std::uint32_t body, const float* xyz, std::size_t points, const std::int32_t* indices, std::size_t count);

@@ -20,7 +20,11 @@
  * Image-based lighting from an HDR panorama, which also draws as the sky.
  * setEnvironment(null) clears it.
  * @typedef {Object} EnvironmentConfig
- * @property {string} [panorama]  Path to an equirectangular .hdr (`hdr` is an alias); "" clears. On a load failure the previous environment stays.
+ * @property {string|{pixels: (Float32Array|Uint8Array|Uint8ClampedArray), width: number, height: number}|ImageData} [panorama]
+ *   An equirectangular panorama (`hdr` is an alias): the path of an .hdr, or its pixels, 3 or 4 numbers
+ *   a texel, the zenith's row first. Floats are linear light, as bright as you like. Bytes, an
+ *   ImageData's among them, are a picture's, made linear by gamma 2.2. "" clears. On a load failure
+ *   the previous environment stays.
  * @property {number} [intensity]  IBL strength multiplier.
  * @property {number} [rotation]  Y-axis rotation in radians, to line the panorama's sun up with a directional light.
  * @property {boolean} [background=true]  Whether the panorama also draws as the sky. false: it only

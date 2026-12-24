@@ -134,6 +134,30 @@ int main() {
           "the good snapshot still restores after the refused ones");
     w.step(1.0f / 60, 4);
 
+    // The water in an open hull is of the world's state too.
+    {
+        World sea;
+        World::Water water;
+        water.density = 1000;
+        sea.setWater(water);
+        BodyDesc tub;
+        const float in[3] = {0.9f, 0.05f, 0.45f};
+        const std::uint32_t t = sea.addBox(tub, in);
+        const float p[] = {-1, -0.3f, -0.5f, 1, -0.3f, -0.5f, 1, -0.3f, 0.5f, -1, -0.3f, 0.5f, -1, 0.3f, -0.5f, 1, 0.3f, -0.5f, 1, 0.3f, 0.5f, -1, 0.3f, 0.5f};
+        const std::int32_t f[] = {0, 1, 2, 0, 2, 3, 0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0};
+        check(sea.setSkin(t, p, 8, f, 30) && sea.setWaterIn(t, 0.1), "an open skin holds water");
+        for (int i = 0; i < 5; ++i) sea.step(1.0f / 60, 4);
+        std::vector<std::uint8_t> with, then, again;
+        check(sea.takeWorldSnapshot(with), "taken with water in a hull");
+        const double held = sea.waterIn(t);
+        for (int i = 0; i < 20; ++i) sea.step(1.0f / 60, 4);
+        check(sea.takeWorldSnapshot(then), "and 20 steps on");
+        sea.setWaterIn(t, 0.7);
+        check(sea.restoreWorldSnapshot(with.data(), with.size()) && sea.waterIn(t) == held, "it holds what it held");
+        for (int i = 0; i < 20; ++i) sea.step(1.0f / 60, 4);
+        check(sea.takeWorldSnapshot(again) && again == then, "and goes on as it did");
+    }
+
     if (failures == 0) std::printf("PASS bro_world_snapshot_test: round trip and %zu malformed tables refused\n",
                                    sizeof(tampers) / sizeof(tampers[0]));
     return failures == 0 ? 0 : 1;
