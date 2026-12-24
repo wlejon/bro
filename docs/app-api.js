@@ -105,8 +105,8 @@ bro.app.manifest;
 /**
  * The command line after the app directory, verbatim. bro takes out only its
  * own flags (--no-splash, --splash, --drm, --new-instance) and only
- * before a `--`; the `--` itself is passed through. Under bro-headless it is
- * what follows `--`.
+ * before a `--`; the `--` itself is passed through. Under bro-headless and
+ * bro-server it is what follows `--`.
  * @readonly @type {string[]}
  * @example
  *   // bro ~/apps/editor --line 12 notes.txt

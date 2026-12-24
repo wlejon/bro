@@ -118,6 +118,7 @@ int bro::runtime::runServerMain(int argc, char* argv[]) {
         config.settingsPath = bro::util::defaultSettingsPath();
         config.displayMode = bro::engine::DisplayMode::Server;
         config.hostGrants = hostGrants;
+        config.appArgs = scriptArgs;
 
         if (!bro::engine::resolveLaunchTarget(target, config)) {
             // If target is directly a script file (.js/.mjs/.cjs/.ts/.mts):
