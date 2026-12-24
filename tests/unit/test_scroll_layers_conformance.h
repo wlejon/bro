@@ -179,12 +179,12 @@ inline int runScrollLayerSetConformance() {
         SL_CHECK(sh.parts.size() == 3);
         SL_CHECK(sh.generation == 1);
         SL_CHECK(std::fabs(sh.scrollY - 100.0f) < 1e-3f);
-        SL_CHECK(!sh.parts[1].gpu);  // Empty piece 0 has null picture!
+        SL_CHECK(!sh.parts[1]);  // Empty piece 0 has null picture!
         if (gpuActive) {
-            SL_CHECK(static_cast<bool>(sh.parts[0].gpu));
-            SL_CHECK(static_cast<bool>(sh.parts[2].gpu));
-            SL_CHECK(static_cast<bool>(sh.thumbs[0].picture.gpu));
-            SL_CHECK(static_cast<bool>(sh.thumbs[1].picture.gpu));
+            SL_CHECK(static_cast<bool>(sh.parts[0].texture));
+            SL_CHECK(static_cast<bool>(sh.parts[2].texture));
+            SL_CHECK(static_cast<bool>(sh.thumbs[0].picture.texture));
+            SL_CHECK(static_cast<bool>(sh.thumbs[1].picture.texture));
         }
 
         // 2b. scrollTo invariants: NaN/Inf/scale<=0 rejected; fractional rejected;
@@ -273,8 +273,8 @@ inline int runScrollLayerSetConformance() {
         SL_CHECK(layers.rasters() == rThumbPre);  // parts did NOT re-raster!
         SL_CHECK(layers.shown(id1, sh) && sh.generation == genAfterTrim + 1);
         if (gpuActive) {
-            SL_CHECK(static_cast<bool>(sh.thumbs[0].picture.gpu));
-            SL_CHECK(static_cast<bool>(sh.thumbs[1].picture.gpu));
+            SL_CHECK(static_cast<bool>(sh.thumbs[0].picture.texture));
+            SL_CHECK(static_cast<bool>(sh.thumbs[1].picture.texture));
         }
 
         //   (3) Isolated removal of BOTH thumbs (omit setThumb on pure-reuse pass) ->
@@ -290,7 +290,7 @@ inline int runScrollLayerSetConformance() {
         replayFrame(1.0f);
         SL_CHECK(layers.rasters() == rThumbPre);
         SL_CHECK(layers.shown(id1, sh) && sh.generation == genAfterTrim + 2);
-        SL_CHECK(!sh.thumbs[0].picture.gpu && !sh.thumbs[1].picture.gpu);
+        SL_CHECK(!sh.thumbs[0].picture.texture && !sh.thumbs[1].picture.texture);
 
         // 2d. Fixed-axis clip change must force full re-raster even when content is reused!
         const uint64_t rBeforeClip = layers.rasters();
