@@ -165,18 +165,26 @@ sk_sp<SkImage> SkiaRenderer::gpuImage(uint64_t id, const sk_sp<SkImage>& source)
 
 void SkiaRenderer::drawSharedPixels(const SharedPixels& px, float sx, float sy, float sw, float sh,
                                     float x, float y, float w, float h, ImageSampling sampling) {
-    if (!canvas_ || !px.rgba || px.id == 0) return;
+    if (!canvas_ || !px.data() || px.id == 0) return;
     SharedImage& e = sharedImages_[px.id];
-    if (e.rgba != px.rgba || !e.raster) {
+    if (e.data != px.data()) {
         e = SharedImage{};
-        e.raster = makeSharedPixelsImage(px);
-        e.rgba = px.rgba;
+        e.data = px.data();
     }
     e.lastFrame = imageFrame_;
-    if (!e.raster) return;
-    sk_sp<SkImage> image = e.raster;
     const bool wantMips = sampling == ImageSampling::Smooth;
-    if (recorder_) {
+    if (recorder_ && px.i420 && (!e.texture || (wantMips && !e.mipmapped))) {
+        SkiaGpu::Lock lock = gpu_->lock();
+        if (sk_sp<SkImage> tex = makePlanarTexture(gpu_->context(), px, wantMips)) {
+            e.texture = std::move(tex);
+            e.mipmapped = wantMips;
+        }
+    }
+    const bool planar = recorder_ && px.i420 && e.texture;
+    if (!planar && !e.raster) e.raster = makeSharedPixelsImage(px);
+    if (!planar && !e.raster) return;
+    sk_sp<SkImage> image = planar ? e.texture : e.raster;
+    if (recorder_ && !planar) {
         if (!e.texture && !e.upload) {
             if ((e.upload = gpu_->findUpload(px.id, /*claim=*/true)) && e.upload->ensureSubmitted()) {
                 SkiaGpu::Lock lock = gpu_->lock();

@@ -1,9 +1,9 @@
-#include "video/yuv_to_rgb.h"
+#include "util/yuv_to_rgb.h"
 
 #include <algorithm>
 #include <cstring>
 
-namespace bro::video {
+namespace bro::util {
 
 namespace {
 
@@ -32,7 +32,8 @@ inline uint8_t sat(int v) { return kClamp.v[v + 384]; }
 // wins by ~20%. MSVC does not auto-vectorize either form (the interleaved
 // RGBA store defeats it), so the compares are pure added work. Getting
 // meaningfully faster than this needs hand-written SIMD, or — better — not
-// doing the conversion on the CPU at all.
+// doing it on the CPU at all, which is how a <video> drawn on the GPU goes
+// (render::SharedPixels::i420).
 
 // Limited range, times 256: red from V, green from U and V, blue from U.
 struct Matrix { int rv, gu, gv, bu; };
@@ -176,4 +177,4 @@ void i420ToRgbaScaled(const uint8_t* y, const uint8_t* u, const uint8_t* v,
     }
 }
 
-} // namespace bro::video
+} // namespace bro::util

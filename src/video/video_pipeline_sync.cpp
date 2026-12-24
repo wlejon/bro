@@ -1,6 +1,6 @@
 #include "video/video_pipeline.h"
 
-#include "video/yuv_to_rgb.h"
+#include "util/yuv_to_rgb.h"
 
 #include <chrono>
 
@@ -338,8 +338,7 @@ void VideoPipeline::flush(TimeNs through) {
         cur_ = std::move(staged_.front());
         staged_.pop_front();
         pendingTarget_ = -1;
-        rgbaStale_ = true;
-        refreshRgba();
+        show();
     }
 }
 
@@ -448,21 +447,31 @@ void VideoPipeline::recycleCaller(Picture&& p) {
     p = Picture{};
 }
 
-void VideoPipeline::refreshRgba() {
-    if (!rgbaStale_ || !cur_.valid || cur_.w <= 0 || cur_.h <= 0) return;
-    rgbaStale_ = false;
-
+void VideoPipeline::show() {
+    if (!cur_.valid || cur_.w <= 0 || cur_.h <= 0) return;
+    const size_t cSize = static_cast<size_t>((cur_.w + 1) / 2) * ((cur_.h + 1) / 2);
+    if (cur_.yuv.size() < static_cast<size_t>(cur_.w) * cur_.h + cSize * 2) return;
     frameW_ = cur_.w;
     frameH_ = cur_.h;
-    const int cw = (cur_.w + 1) / 2;
-    const size_t ySize = static_cast<size_t>(cur_.w) * cur_.h;
-    const size_t cSize = static_cast<size_t>(cw) * ((cur_.h + 1) / 2);
-    if (cur_.yuv.size() < ySize + cSize * 2) return;
+    shownBt709_ = cur_.bt709;
+    // Moved, not copied: whoever draws the picture shares these very planes.
+    shown_ = std::make_shared<const std::vector<uint8_t>>(std::move(cur_.yuv));
+    cur_.yuv = {};
+}
 
+const std::vector<uint8_t>& VideoPipeline::currentRgba() {
+    std::lock_guard<std::recursive_mutex> lk(callerMu_);
+    if (rgbaOf_ == shown_) return rgba_;
+    rgbaOf_ = shown_;
+    if (!shown_) { rgba_.clear(); return rgba_; }
+    const int cw = (frameW_ + 1) / 2;
+    const size_t ySize = static_cast<size_t>(frameW_) * frameH_;
+    const size_t cSize = static_cast<size_t>(cw) * ((frameH_ + 1) / 2);
     rgba_.resize(ySize * 4);
-    const uint8_t* y = cur_.yuv.data();
-    i420ToRgba(y, y + ySize, y + ySize + cSize,
-               cur_.w, cw, cw, cur_.w, cur_.h, rgba_.data(), cur_.w * 4, cur_.bt709);
+    const uint8_t* y = shown_->data();
+    util::i420ToRgba(y, y + ySize, y + ySize + cSize, frameW_, cw, cw, frameW_, frameH_,
+                     rgba_.data(), frameW_ * 4, shownBt709_);
+    return rgba_;
 }
 
 /// `advanceTo` with the end-of-stream tail rule off: exactly the pictures whose
@@ -548,7 +557,6 @@ bool VideoPipeline::advanceTo(TimeNs nowNs) {
         recycleCaller(std::move(cur_));
         cur_ = std::move(staged_.front());
         staged_.pop_front();
-        rgbaStale_ = true;
         changed = true;
     }
 
@@ -556,13 +564,12 @@ bool VideoPipeline::advanceTo(TimeNs nowNs) {
         recycleCaller(std::move(cur_));
         cur_ = std::move(staged_.front());
         staged_.pop_front();
-        rgbaStale_ = true;
         changed = true;
     }
 
     if (changed) {
         pendingTarget_ = -1;   // a picture has been placed; `cur_` is the answer
-        refreshRgba();
+        show();
     }
     return changed;
 }

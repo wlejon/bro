@@ -181,7 +181,7 @@ void RecordingRenderer::drawSharedPixels(const SharedPixels& px, float sx, float
         measureRenderer_->drawSharedPixels(px, sx, sy, sw, sh, x, y, w, h, sampling);
         return;
     }
-    if (!px.rgba || px.width <= 0 || px.height <= 0) return;
+    if (!px.data() || px.width <= 0 || px.height <= 0) return;
     buffer_->append(Cmd_DrawSharedPixels{buffer_->pushSharedPixels(px), sx, sy, sw, sh, x, y, w, h, sampling});
 }
 

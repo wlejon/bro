@@ -103,7 +103,15 @@ public:
     // whichever of it, the pending seek's target and the clock is furthest on.
     void flush(TimeNs through = -1);
 
-    const std::vector<uint8_t>& currentRgba() const { return rgba_; }
+    /// The picture shown now as it was decoded, for a renderer to convert on
+    /// the GPU: the Y plane, then U and V at half size, rows packed. Null until
+    /// there is one; a new picture is a new buffer and this one is never
+    /// written again.
+    const std::shared_ptr<const std::vector<uint8_t>>& currentI420() const { return shown_; }
+    bool currentIsBt709() const { return shownBt709_; }
+    /// The same picture as RGBA8, converted here on the CPU when it is first
+    /// asked for: for a canvas or WebGL, which read the pixels.
+    const std::vector<uint8_t>& currentRgba();
     int frameWidth() const { return frameW_; }
     int frameHeight() const { return frameH_; }
     int rotationDegrees() const { return rotation_; }
@@ -114,7 +122,7 @@ public:
         std::lock_guard<std::recursive_mutex> lk(callerMu_);
         return cur_.valid || pendingSeekPts_.load(std::memory_order_relaxed) >= 0 || !staged_.empty();
     }
-    /// Acquire caller-side lock across advance() + currentRgba() when draw()
+    /// Acquire caller-side lock across advance() + currentI420() when draw()
     /// runs on the raster thread concurrently with main-thread seek/pump.
     std::unique_lock<std::recursive_mutex> lockCaller() const {
         return std::unique_lock<std::recursive_mutex>(callerMu_);
@@ -184,7 +192,7 @@ private:
     TimeNs frameIntervalNs() const;
     void stage(Picture&& p);
     void storeFrame(Picture& dst, const VideoFrame& frame);
-    void refreshRgba();
+    void show();
 
     bool popCurrent(Picture& out);
     Picture takePictureWorker();
@@ -230,10 +238,12 @@ private:
     mutable std::recursive_mutex callerMu_;
     Picture cur_;
     std::deque<Picture> staged_;
-    std::vector<uint8_t> rgba_;
+    std::shared_ptr<const std::vector<uint8_t>> shown_;   // currentI420()
+    bool shownBt709_ = false;
+    std::vector<uint8_t> rgba_;                           // currentRgba(), of rgbaOf_
+    std::shared_ptr<const std::vector<uint8_t>> rgbaOf_;
     int frameW_ = 0;
     int frameH_ = 0;
-    bool rgbaStale_ = false;
 
     // Worker thread & sync
     std::thread workerThread_;

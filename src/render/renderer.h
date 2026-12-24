@@ -250,15 +250,22 @@ struct SvgFilterPrimitive {
 // high-quality); Pixelated is nearest-neighbour (pixelated, crisp-edges).
 enum class ImageSampling : uint8_t { Smooth, Pixelated };
 
-// Immutable RGBA8 pixels drawn by reference (Renderer::drawSharedPixels):
+// Immutable pixels drawn by reference (Renderer::drawSharedPixels):
 // a recording keeps `owner`, never a copy, and a backend uploads them once
 // per `id` and reuses the texture until they stop being drawn. `id` must be
-// process-unique for these exact pixels (a new buffer, a new id).
+// process-unique for these exact pixels (a new buffer, a new id). They are RGBA8,
+// or a video frame's planes, which a GPU backend converts on the GPU.
 struct SharedPixels {
     uint64_t id = 0;
     int width = 0, height = 0;
     const uint8_t* rgba = nullptr;  // width * height * 4, rows packed, straight alpha
-    std::shared_ptr<const void> owner;  // keeps `rgba` alive
+    // In place of `rgba`: Y at full size, then U and V at half (rounded up), rows
+    // packed, limited range, by the BT.709 matrix or the BT.601 one.
+    const uint8_t* i420 = nullptr;
+    bool bt709 = false;
+    std::shared_ptr<const void> owner;  // keeps the pixels alive
+
+    const uint8_t* data() const { return i420 ? i420 : rgba; }
 };
 
 class Renderer {

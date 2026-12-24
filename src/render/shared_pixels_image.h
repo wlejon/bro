@@ -10,12 +10,18 @@
 #include <include/core/SkRefCnt.h>
 #include <include/core/SkSamplingOptions.h>
 
+class GrDirectContext;
 class SkCanvas;
 
 namespace bro::render {
 
-// Null when `px` has no pixels.
+// Null when `px` has no pixels. A video frame's planes are converted, on the
+// CPU, into pixels the image owns.
 sk_sp<SkImage> makeSharedPixelsImage(const SharedPixels& px);
+
+// A video frame's planes (px.i420) as an RGBA texture of `context`, uploaded
+// as they are and converted on the GPU. Null where that cannot be made.
+sk_sp<SkImage> makePlanarTexture(GrDirectContext* context, const SharedPixels& px, bool mipmaps);
 
 // The Skia sampling for `sampling`. Smooth is bilinear, and with `mipmaps`
 // trilinear (a level-0 lookup where the image is magnified, an averaged

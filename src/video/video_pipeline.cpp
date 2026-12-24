@@ -57,6 +57,7 @@ bool VideoPipeline::adoptSource(const MediaBackend& backend,
     staged_.clear();
     workerStaged_.clear();
     cur_ = Picture{};
+    shown_.reset();
 
     // Both rings, and the pool. A second `src` on the same element shares
     // nothing with the first: pictures left over are the previous file's,

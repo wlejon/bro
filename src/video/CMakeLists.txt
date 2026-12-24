@@ -9,7 +9,6 @@ add_library(bro_video STATIC
     camera_feed.cpp
     video_decoder.cpp
     audio_decoder.cpp
-    yuv_to_rgb.cpp
     rgba_to_yuv.cpp
     webm_encoder.cpp
     webm_encoder_codec.cpp

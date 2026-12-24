@@ -152,14 +152,10 @@ private:
     // AudioDecoder incomplete in this header without raw new/delete.
     std::unique_ptr<bro::video::VideoPipeline> pipeline_;
 
-    // Cached immutable RGBA snapshot of the latest decoded video frame so
-    // draw() passes SharedPixels by reference (avoiding copying full RGBA
-    // frames into CommandBuffer on every repaint).
-    std::shared_ptr<std::vector<uint8_t>> cachedFramePixels_;
-    uint64_t cachedFrameId_ = 0;
-    int cachedFrameW_ = 0;
-    int cachedFrameH_ = 0;
-    int64_t cachedFramePts_ = -1;
+    // The planes draw() last handed the renderer, and the id they went under:
+    // a picture keeps its id for as long as it is the one shown.
+    std::shared_ptr<const std::vector<uint8_t>> drawnFrame_;
+    uint64_t drawnFrameId_ = 0;
     void invalidateCachedFrame();
 
     int intrinsicWidth_ = 300;

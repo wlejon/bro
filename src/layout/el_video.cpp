@@ -47,11 +47,8 @@ ElVideo::~ElVideo() {
 }
 
 void ElVideo::invalidateCachedFrame() {
-    cachedFramePixels_.reset();
-    cachedFrameId_ = 0;
-    cachedFrameW_ = 0;
-    cachedFrameH_ = 0;
-    cachedFramePts_ = -1;
+    drawnFrame_.reset();
+    drawnFrameId_ = 0;
 }
 
 void ElVideo::unload() {
@@ -737,31 +734,25 @@ void ElVideo::draw(render::Renderer* renderer,
     // while the element is not being drawn, which is the whole of what a
     // pictureless <video> is.
     auto callerLock = pipeline_->lockCaller();
-    const bool advanced = pipeline_->hasVideo() ? pipeline_->advance() : false;
+    if (pipeline_->hasVideo()) pipeline_->advance();
     // DrawTraversal records into RecordingRenderer on the main thread, and
     // pumpEvents() runs on the main thread as well. Keep callerLock around
-    // advance() + frame snapshot so background decoding cannot race the copy.
+    // advance() + taking the frame so that both are of one moment.
 
-    if (pipeline_->hasFrame() && !pipeline_->currentRgba().empty()) {
+    if (pipeline_->hasFrame() && pipeline_->currentI420()) {
         const int frameW = pipeline_->frameWidth();
         const int frameH = pipeline_->frameHeight();
-        const int64_t framePts = pipeline_->currentPts();
-        const auto& rgba = pipeline_->currentRgba();
-        if (advanced || !cachedFramePixels_ || cachedFrameW_ != frameW ||
-            cachedFrameH_ != frameH || cachedFramePts_ != framePts ||
-            cachedFramePixels_->size() != rgba.size()) {
-            cachedFramePixels_ = std::make_shared<std::vector<uint8_t>>(rgba);
-            cachedFrameId_ = render::newPixelsId();
-            cachedFrameW_ = frameW;
-            cachedFrameH_ = frameH;
-            cachedFramePts_ = framePts;
+        if (drawnFrame_ != pipeline_->currentI420()) {
+            drawnFrame_ = pipeline_->currentI420();
+            drawnFrameId_ = render::newPixelsId();
         }
         render::SharedPixels sharedPx;
-        sharedPx.id = cachedFrameId_;
-        sharedPx.width = cachedFrameW_;
-        sharedPx.height = cachedFrameH_;
-        sharedPx.rgba = cachedFramePixels_->data();
-        sharedPx.owner = cachedFramePixels_;
+        sharedPx.id = drawnFrameId_;
+        sharedPx.width = frameW;
+        sharedPx.height = frameH;
+        sharedPx.i420 = drawnFrame_->data();
+        sharedPx.bt709 = pipeline_->currentIsBt709();
+        sharedPx.owner = drawnFrame_;
 
         // The picture is fitted at the size it is *shown*, which is the
         // decoded frame size swapped at a quarter turn. Fitting at the frame's

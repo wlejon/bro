@@ -97,7 +97,7 @@ bool sameCommand(const CommandBuffer& A, const DrawCommand& a, const CommandBuff
             } else if constexpr (std::is_same_v<T, Cmd_DrawSharedPixels>) {
                 const SharedPixels* pa = A.sharedPixelsAt(x.index);
                 const SharedPixels* pb = B.sharedPixelsAt(y.index);
-                return pa && pb && pa->id == pb->id && pa->rgba == pb->rgba && x.sx == y.sx && x.sy == y.sy &&
+                return pa && pb && pa->id == pb->id && pa->data() == pb->data() && x.sx == y.sx && x.sy == y.sy &&
                        x.sw == y.sw && x.sh == y.sh && x.x == y.x && x.y == y.y && x.w == y.w && x.h == y.h &&
                        x.sampling == y.sampling;
             } else if constexpr (std::is_same_v<T, Cmd_DrawPath>) {

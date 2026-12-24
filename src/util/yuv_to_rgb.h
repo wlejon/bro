@@ -2,15 +2,15 @@
 
 #include <cstdint>
 
-namespace bro::video {
+namespace bro::util {
 
 // Convert an I420 (YUV 4:2:0 planar) frame to tightly-packed RGBA8.
 // `dst` must have capacity for width*height*4 bytes. Limited
 // range, by the BT.709 matrix or the BT.601 one: VideoFrame::bt709.
 //
-// CPU conversion path; a GPU shader sampling the three planes directly
-// would be faster for large frames but this keeps the surface area small
-// and gives a reference to validate any future shader against.
+// For whoever needs the pixels themselves: a canvas or WebGL reading a video,
+// the CPU renderer. A video drawn on the GPU hands over its planes instead
+// (render::SharedPixels::i420).
 void i420ToRgba(const uint8_t* y, const uint8_t* u, const uint8_t* v,
                 int strideY, int strideU, int strideV,
                 int width, int height,
@@ -42,4 +42,4 @@ void i420ToRgbaScaled(const uint8_t* y, const uint8_t* u, const uint8_t* v,
                       uint8_t* dst, int dstStride, int dstW, int dstH,
                       int rotationDegrees, bool bt709);
 
-} // namespace bro::video
+} // namespace bro::util

@@ -4,7 +4,7 @@
 #include "video/media_backend.h"
 #include "video/media_source.h"
 #include "video/video_decoder.h"
-#include "video/yuv_to_rgb.h"
+#include "util/yuv_to_rgb.h"
 
 #include "util/log.h"
 
@@ -475,7 +475,7 @@ bool grabThumbnails(const std::string& path, int count, int height,
         if (!got) break;
         pos = frame.pts;
 
-        i420ToRgbaScaled(frame.y, frame.u, frame.v,
+        util::i420ToRgbaScaled(frame.y, frame.u, frame.v,
                          frame.strideY, frame.strideU, frame.strideV,
                          static_cast<int>(frame.width), static_cast<int>(frame.height),
                          out.rgba.data() + static_cast<size_t>(i) * tw * 4,

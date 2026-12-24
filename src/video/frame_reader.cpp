@@ -3,7 +3,7 @@
 #include "video/media_backend.h"
 #include "video/media_source.h"
 #include "video/video_decoder.h"
-#include "video/yuv_to_rgb.h"
+#include "util/yuv_to_rgb.h"
 
 #include <algorithm>
 #include <cstring>
@@ -162,7 +162,7 @@ bool VideoFrameReader::frameAt(TimeNs t, int outW, int outH, std::vector<uint8_t
     const int dw = outW > 0 ? outW : width();
     const int dh = outH > 0 ? outH : height();
     rgba.assign(static_cast<size_t>(dw) * dh * 4, 0);
-    i420ToRgbaScaled(f.y.data(), f.u.data(), f.v.data(), f.sy, f.su, f.sv, f.w, f.h,
+    util::i420ToRgbaScaled(f.y.data(), f.u.data(), f.v.data(), f.sy, f.su, f.sv, f.w, f.h,
                      rgba.data(), dw * 4, dw, dh, rotation(), f.bt709);
     pts = f.pts;
     return true;
