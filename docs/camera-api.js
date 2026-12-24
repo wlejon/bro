@@ -35,7 +35,8 @@
  */
 
 /**
- * The camera's own settings; one left out stays as it is.
+ * The camera's own settings; one left out stays as it is. macOS lets no program
+ * set a value, only `'auto'`, and that only on some cameras (not a MacBook's own).
  * @typedef {Object} CameraSettings
  * @property {number|'auto'} [exposure] - Milliseconds. On automatic, a dim room makes for long
  *   exposures: blurred pictures, and fewer of them. A short one (8) with more light tracks best.
