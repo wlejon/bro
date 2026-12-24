@@ -27,7 +27,8 @@ Prerequisites expand automatically (`-DBRO_PACKS="soundml"` enables `soundml;lm`
 | `browl` | `bro.wl` | Linux only | Unavailable stub on Windows/macOS |
 | `brodmabuf` | (C++ only: DMA-BUF import, KMS) | Linux only | Compiled on Linux |
 | `brodbus` | (C++ only: systemd user timers) | Linux (`libsystemd` present) | Fallback stub if `libsystemd` missing |
-| `brovideo` + `broremote` | `bro.remote`, `<remoteview>`, `bro-ctl --remote` | Linux & Windows | Unavailable stub on macOS |
+| `brovideo` | `bro.camera`, `VideoEncoder`'s AV1 | All | |
+| `broremote` | `bro.remote`, `<remoteview>`, `bro-ctl --remote` | Linux & Windows | Unavailable stub on macOS |
 | `brotensor` GPU backends | `bro.gpu` / `bro.tensor` | Linux/Windows: CUDA JIT + Vulkan<br>macOS: Metal | CUDA loads `libcuda.so.1` / `nvcuda.dll` dynamically at runtime; Vulkan loads `libvulkan.so.1` / `vulkan-1.dll` dynamically at runtime |
 
 Additional desktop extensions (`apps`, `vfs`, `thumb`, `cred`, `sys`, `portal`, `clip`, `mpris`, `pulse`, `conf`, `decor`, `keys`, `ime`) live in `helm` rather than `bro`, and expose unavailable stubs unless hosted by `helm`.

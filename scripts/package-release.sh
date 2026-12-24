@@ -419,6 +419,7 @@ if [[ "$PLATFORM" == "macos" ]]; then
     <key>LSMinimumSystemVersion</key>    <string>11.0</string>
     <key>NSHighResolutionCapable</key>   <true/>
     <key>NSMicrophoneUsageDescription</key><string>An app running in bro listens to the microphone.</string>
+    <key>NSCameraUsageDescription</key><string>An app running in bro sees through the camera.</string>
     <key>NSAudioCaptureUsageDescription</key><string>An app running in bro listens to what this Mac plays.</string>
     <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 </dict>

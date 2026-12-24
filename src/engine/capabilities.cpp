@@ -14,6 +14,7 @@ constexpr Capability kCatalogue[] = {
     {"net", K::Ask, "use the network"},
     {"spawn", K::Ask, "start programs and terminals, which run with all of your account's powers"},
     {"mic", K::Ask, "record from the microphone"},
+    {"camera", K::Ask, "see through the camera"},
     {"env", K::Ask, "read and change your environment variables, where tokens and passwords often live"},
     {"mpris", K::Ask, "see and control your media players, and publish one"},
     {"wl", K::Ask, "use Wayland desktop protocols (panels, window lists, screen capture)"},
@@ -60,11 +61,12 @@ std::string capabilityForNamespace(std::string_view ns) {
     // files, net, spawn and mic are exercised through many surfaces (checked
     // where each is exercised), never as one bro.<name> object (env is
     // process.env and /proc's environ files). bro.mic is
-    // one of mic's surfaces, gated at the capture itself. screen is
+    // one of mic's surfaces, gated at the capture itself, and bro.camera is
+    // gated where a camera is opened (one fed by the app needs nothing). screen is
     // bro.window.captureScreen's desktop capture and schedule
     // bro.app.schedule, each gated in that call.
-    if (ns == "shell" || ns == "files" || ns == "net" || ns == "spawn" || ns == "mic" || ns == "env" ||
-        ns == "screen" || ns == "schedule")
+    if (ns == "shell" || ns == "files" || ns == "net" || ns == "spawn" || ns == "mic" || ns == "camera" ||
+        ns == "env" || ns == "screen" || ns == "schedule")
         return {};
     const Capability* c = findCapability(ns);
     return c ? std::string(c->name) : std::string();

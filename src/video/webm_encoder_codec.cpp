@@ -116,7 +116,6 @@ bool WebmEncoderImpl::initVideoCodec(std::string* err) {
 // fallback: there is no software AV1 encoder here, and VP9 is the
 // software path). Its packets are temporal units of OBUs, one a frame.
 bool WebmEncoderImpl::initHardwareCodec(std::string* err) {
-#if BRO_VIDEO_HAS_BROVIDEO
     brovideo::EncoderConfig ec;
     ec.codec = brovideo::Codec::AV1;
     ec.color = cfg_.hdr ? brovideo::ColorSpace::Bt2100Pq : brovideo::ColorSpace::Bt709;
@@ -136,11 +135,6 @@ bool WebmEncoderImpl::initHardwareCodec(std::string* err) {
     if (backend_.empty()) backend_ = "hardware av1";
     hwInited_ = true;
     return true;
-#else
-    setErr("AV1 is encoded in hardware (brovideo), which this build does not have");
-    if (err) *err = lastErr_;
-    return false;
-#endif
 }
 
 bool WebmEncoderImpl::initAudioTrack() {
@@ -261,7 +255,6 @@ void WebmEncoderImpl::encodeLoop() {
 // delimiter dropped, the first keyframe's sequence header kept for the
 // track's CodecPrivate.
 bool WebmEncoderImpl::encodeHardware(const std::vector<uint8_t>& rgba, std::string& e) {
-#if BRO_VIDEO_HAS_BROVIDEO
     const uint64_t ptsNs = frameIndex_ * static_cast<uint64_t>(cfg_.fpsDen) * 1'000'000'000ULL /
                            static_cast<uint64_t>(cfg_.fpsNum);
     brovideo::Frame f;
@@ -298,11 +291,6 @@ bool WebmEncoderImpl::encodeHardware(const std::vector<uint8_t>& rgba, std::stri
     ++frameIndex_;
     ++framesQueuedHw_;
     return true;
-#else
-    (void)rgba;
-    e = "no hardware encoder";
-    return false;
-#endif
 }
 
 // Pull all available packets from the encoder and mux them. Returns true

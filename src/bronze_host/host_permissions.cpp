@@ -485,6 +485,7 @@ void installAccessPolicy() {
             case AccessKind::Spawn: return appPermissions().use("spawn", "start " + subject, mayAsk);
             case AccessKind::Net: return appPermissions().use("net", "connect to " + subject, mayAsk);
             case AccessKind::Capture: return appPermissions().use("mic", subject, mayAsk);
+            case AccessKind::Camera: return appPermissions().use("camera", subject, mayAsk);
             case AccessKind::EnvRead: return appPermissions().checkEnvRead(subject, mayAsk);
             case AccessKind::EnvWrite: return appPermissions().checkEnvWrite(subject);
             // The user's default apps and recent files are desktop

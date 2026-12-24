@@ -15,7 +15,7 @@ add_library(bro_platform STATIC
     # SDL window system
     sdl/sdl_window_system.cpp sdl/sdl_window.cpp sdl/sdl_runtime.cpp
     sdl/sdl_event_loop.cpp sdl/sdl_clipboard.cpp sdl/sdl_dialogs.cpp sdl/sdl_drag.cpp
-    sdl/sdl_click_through.cpp sdl/sdl_camera.cpp preferred_locales.cpp
+    sdl/sdl_click_through.cpp preferred_locales.cpp
     # DRM window system (the KMS/libinput halves are drm_seat / drm_input)
     drm_window_system.cpp
     # desktop integration

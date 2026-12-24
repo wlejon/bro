@@ -2,9 +2,7 @@
 
 #include "video/webm_encoder.h"
 
-#if BRO_VIDEO_HAS_BROVIDEO
 #include <brovideo/encoder.h>
-#endif
 
 #include <vpx/vp8cx.h>
 #include <vpx/vpx_encoder.h>
@@ -90,9 +88,7 @@ private:
     bool imgInited_ = false;
 
     // AV1: the hardware encoder, and the track's CodecPrivate from its first keyframe.
-#if BRO_VIDEO_HAS_BROVIDEO
     std::unique_ptr<brovideo::Encoder> hw_;
-#endif
     bool hwInited_ = false;
     std::vector<uint8_t> av1Private_;
     uint64_t framesQueuedHw_ = 0;

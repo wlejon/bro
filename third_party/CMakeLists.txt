@@ -118,7 +118,8 @@ bro_dependency(htmlayout)
 # display under --drm. SDL's driver went unresolved at link on GitHub's
 # ubuntu-24.04 image from 20261021 on (KMSDRM_bootstrap undefined).
 bro_dependency(SDL TARGET SDL3-static
-               OPTIONS SDL_SHARED=OFF SDL_STATIC=ON SDL_TEST_LIBRARY=OFF SDL_KMSDRM=OFF)
+               OPTIONS SDL_SHARED=OFF SDL_STATIC=ON SDL_TEST_LIBRARY=OFF SDL_KMSDRM=OFF
+                       SDL_AUDIO=OFF SDL_CAMERA=OFF)
 
 # --- broaudio (audio engine library) ---
 bro_dependency(broaudio)
@@ -225,15 +226,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 # --- brovideo + broremote (remote session hosting, bro.remote) ---
-# brovideo is the hardware video codec layer (VA-API, Media Foundation) that
+# brovideo is the cameras (bro.camera) and the hardware video codec layer that
 # broremote streams the composited frame through; on Linux it takes brodmabuf
 # from above. broremote's own tools, viewer and tests build in its own tree.
-if(NOT APPLE)
-    bro_dependency(brovideo OPTIONS BROVIDEO_BUILD_TESTS=OFF)
-    if("remote" IN_LIST BRO_ENABLED_PACKS)
-        bro_dependency(broremote OPTIONS BROREMOTE_BUILD_TESTS=OFF BROREMOTE_BUILD_TOOLS=OFF
-                                         BROREMOTE_BUILD_VIEWER=OFF)
-    endif()
+bro_dependency(brovideo OPTIONS BROVIDEO_BUILD_TESTS=OFF)
+if(NOT APPLE AND "remote" IN_LIST BRO_ENABLED_PACKS)
+    bro_dependency(broremote OPTIONS BROREMOTE_BUILD_TESTS=OFF BROREMOTE_BUILD_TOOLS=OFF
+                                     BROREMOTE_BUILD_VIEWER=OFF)
 endif()
 
 # --- Box3D ---

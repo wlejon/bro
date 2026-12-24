@@ -97,9 +97,7 @@ bool WebmEncoderImpl::open(const std::string& path, const Config& cfg, std::stri
             vpx_codec_destroy(&codec_);
             codecInited_ = false;
         }
-#if BRO_VIDEO_HAS_BROVIDEO
         hw_.reset();
-#endif
         hwInited_ = false;
         if (opusEnc_) {
             opus_encoder_destroy(opusEnc_);
@@ -312,9 +310,7 @@ bool WebmEncoderImpl::finish() {
         opus_encoder_destroy(opusEnc_);
         opusEnc_ = nullptr;
     }
-#if BRO_VIDEO_HAS_BROVIDEO
     hw_.reset();
-#endif
     hwInited_ = false;
     return ok;
 }

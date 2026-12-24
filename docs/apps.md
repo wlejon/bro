@@ -294,6 +294,7 @@ means. Nothing assumes an app is friendly. The catalogue is one table,
 | `net` | `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `net`, `http`'s servers and clients, `WebSocketServer`, `bro.models`' downloads, `bro.net`, the page's subresources over http(s) (`<img>`, CSS `url()`, `@import`, `@font-face`, scripts, `<video>`, `<iframe>`) | ask |
 | `spawn` | `child_process`, `bro.app.spawn`, `bro.app.open`, `bro.apps.launch`, `<terminal>` | ask |
 | `mic` | `getUserMedia`, `bro.mic`, `bro.listen`, system loopback capture | ask |
+| `camera` | opening a camera, and asking what it can do: `bro.camera.open`, `bro.camera.modes`. The cameras' names, and a camera the app feeds itself, need nothing | ask |
 | `env` | `process.env` beyond the variables every app sees (below), changing the real environment, and (Linux) any process's `/proc/<pid>/environ` | ask |
 | `mpris` | the `bro.mpris` namespace: media players' state and controls, and publishing one | ask |
 | `wl`, `displays`, `clip`, `pulse`, `remote` | the `bro.<name>` namespace | ask |

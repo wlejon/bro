@@ -84,14 +84,10 @@ declare namespace bro {
     [key: string]: any;
   };
   export const camera: {
-    available: any;
     devices: any;
-    feed: any;
-    isActive: any;
-    latestFrame: any;
-    start: any;
-    stats: any;
-    stop: any;
+    modes: any;
+    open: any;
+    virtual: any;
     [key: string]: any;
   };
   export const cas: {
@@ -1736,6 +1732,20 @@ declare class BroadcastStream {
   constructor(...args: any[]);
   close(...args: any[]): any;
   pushFrame(...args: any[]): any;
+  stats(...args: any[]): any;
+  [key: string]: any;
+}
+declare class Camera {
+  constructor(...args: any[]);
+  active(...args: any[]): any;
+  close(...args: any[]): any;
+  feed(...args: any[]): any;
+  frame(...args: any[]): any;
+  id(...args: any[]): any;
+  mode(...args: any[]): any;
+  name(...args: any[]): any;
+  read(...args: any[]): any;
+  set(...args: any[]): any;
   stats(...args: any[]): any;
   [key: string]: any;
 }

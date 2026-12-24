@@ -100,6 +100,22 @@ const micProbe =
     if (g.gum !== 'compiled out') assert(!refused(g.gum, 'mic'), 'getUserMedia not refused with mic: ' + g.gum);
 }
 
+// ---- camera ---------------------------------------------------------------------------
+// (A camera that is not plugged in, so none is switched on.)
+const cameraProbe =
+    'settle("open", bro.camera.open({ id: "no such camera" }));\n' +
+    'settle("modes", bro.camera.modes("no such camera"));\n' +
+    'attempt("fed", () => { const c = bro.camera.virtual(); c.feed(new Uint8Array(4), 1, 1); c.close(); });\n' +
+    'pump();\n';
+{
+    const r = run(cameraProbe);
+    assert(refused(r.open, 'camera'), 'bro.camera.open refused without camera: ' + r.open);
+    assert(refused(r.modes, 'camera'), 'and bro.camera.modes: ' + r.modes);
+    assert(r.fed === 'ok', 'a camera the app feeds needs nothing: ' + r.fed);
+    const g = run(cameraProbe, ['--grant', 'camera']);
+    assert(!refused(g.open, 'camera') && !refused(g.modes, 'camera'), 'not refused with camera: ' + g.open);
+}
+
 // ---- bro.displays and bro.remote gated by capability ---------------------------------
 const displaysProbe =
     'R.dispAvail = bro.displays.available;\n' +

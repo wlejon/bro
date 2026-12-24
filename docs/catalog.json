@@ -131,7 +131,7 @@
         },
         {
           "file": "camera-api.js",
-          "desc": "bro.camera: live webcam capture (SDL3) and virtual dataset replay"
+          "desc": "bro.camera: cameras, their pictures with when each was taken, and cameras the program feeds"
         },
         {
           "file": "broadcast-api.js",
@@ -939,7 +939,7 @@
       "name": "brovideo",
       "group": "desktop",
       "platforms": "win,linux,mac",
-      "role": "Hardware video encode/decode via platform APIs only: VA-API (Linux), Media Foundation (Windows), VideoToolbox (macOS), Raw fallback, and capability probe. Codec layer for broremote",
+      "role": "Cameras and hardware video encode/decode via platform APIs only: VA-API (Linux), Media Foundation (Windows), VideoToolbox (macOS), Raw fallback, and capability probe. Codec layer for broremote",
       "url": "https://github.com/wlejon/brovideo"
     },
     {

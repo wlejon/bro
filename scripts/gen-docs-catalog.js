@@ -68,7 +68,7 @@ const API_GROUPS = [
     ['video-api.js', '<video> playback, VideoEncoder (WebM/VP9), GifEncoder'],
     ['video-output-api.js', "bro.video.output: viewer video output settings, picture/color-vision pass, and device capabilities"],
     ['media-api.js', 'VideoEncoder, GifEncoder, and bro.media (peaks, thumbnails, probe, tags)'],
-    ['camera-api.js', 'bro.camera: live webcam capture (SDL3) and virtual dataset replay'],
+    ['camera-api.js', 'bro.camera: cameras, their pictures with when each was taken, and cameras the program feeds'],
     ['broadcast-api.js', 'bro.broadcast: alpha-capable outbound video stream publishing (PipeWire / OBS)'],
     ['iframe-api.js', '<iframe src=dir>: isolated sub-document'],
     ['appview-api.js', '<appview src=dir>: inline child app compartment with capability prompts'],

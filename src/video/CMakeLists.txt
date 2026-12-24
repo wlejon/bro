@@ -6,6 +6,7 @@ add_library(bro_video STATIC
     media_backend.cpp
     media_clock.cpp
     webm_demuxer.cpp
+    camera_feed.cpp
     video_decoder.cpp
     audio_decoder.cpp
     yuv_to_rgb.cpp
@@ -27,13 +28,10 @@ target_link_libraries(bro_video
             Opus::opus
 )
 
-# VideoEncoder's AV1 track is encoded in hardware by brovideo (Media
-# Foundation, VA-API), which bro builds on Windows and Linux; elsewhere AV1
-# is refused and VP9 is the encoder.
-if(TARGET brovideo)
-    target_link_libraries(bro_video PRIVATE brovideo)
-    target_compile_definitions(bro_video PRIVATE BRO_VIDEO_HAS_BROVIDEO=1)
-endif()
+# The cameras (camera_feed), and VideoEncoder's AV1 track, encoded in hardware
+# (Media Foundation, VA-API); where brovideo has no AV1 encoder, AV1 is refused
+# and VP9 is the encoder.
+target_link_libraries(bro_video PUBLIC brovideo)
 
 # Audio-only files (WAV, FLAC, MP3, Ogg Vorbis/Opus) have no WebM track for
 # the backend registry to find; analyzeAudioPeaks falls back to broaudio's
