@@ -93,8 +93,8 @@ struct WindowConfig {
     bool onScreenOnly = false;
     uint32_t displayId = 0;
     GraphicsBackend backend = GraphicsBackend::Vulkan;
-    /// The application's identity for the desktop: Wayland app_id, X11
-    /// WM_CLASS, Windows AppUserModelID. Empty leaves the backend's default.
+    /// The application's identity for the desktop: Wayland app_id,
+    /// Windows AppUserModelID. Empty leaves the backend's default.
     std::string appId;
     /// Per-pixel transparency: the window's frames carry premultiplied alpha
     /// and the desktop composites them over whatever is behind the window.
@@ -113,10 +113,8 @@ struct WindowRect {
 /// progress, tray, notifications, global hotkeys) that talks to the OS
 /// directly. Only the fields of `kind` are set.
 struct NativeHandle {
-    enum class Kind { None, Win32, X11, Wayland, Cocoa } kind = Kind::None;
+    enum class Kind { None, Win32, Wayland, Cocoa } kind = Kind::None;
     void* hwnd = nullptr;            // Win32 HWND
-    void* x11Display = nullptr;      // X11 Display*
-    uint64_t x11Window = 0;          // X11 Window
     void* waylandDisplay = nullptr;  // wl_display*
     void* waylandSurface = nullptr;  // wl_surface*
     void* cocoaWindow = nullptr;     // NSWindow*
@@ -238,7 +236,7 @@ public:
     /// while the button that began it is still held. From then on the drag
     /// is reported through EventLoop's onOwnDrag* handlers, not as pointer
     /// events. False where the window system cannot carry a drag out of a
-    /// window (X11): the drag stays inside the page.
+    /// window: the drag stays inside the page.
     virtual bool startDrag(const DragSource& drag) {
         (void)drag;
         return false;
@@ -265,8 +263,7 @@ public:
     virtual float getDisplayScale() const = 0;
     /// What window.devicePixelRatio reports for content in this window. On
     /// Apple and Windows it is the pixel density (the scale content renders
-    /// at). Elsewhere (X11) it stays getDisplayScale(), although
-    /// rendering there is 1 device px per CSS px.
+    /// at). Elsewhere it stays getDisplayScale().
     float getDevicePixelRatio() const;
     /// Resize the window (windowed mode only).
     virtual void setWindowSize(uint32_t width, uint32_t height) = 0;
@@ -343,7 +340,7 @@ public:
     virtual bool isClickThrough() const { return false; }
     /// How the window learns where the page takes input while click-through
     /// is on. True: as rectangles (setInputRegion), which the window system
-    /// routes by (Wayland's input region, X11's input shape, macOS). False:
+    /// routes by (Wayland's input region, macOS). False:
     /// point by point (setInputTest), asked as the pointer moves over the
     /// window (Windows, whose window takes or passes all input at once and
     /// so follows the pointer).

@@ -29,6 +29,7 @@ add_library(bro_engine STATIC
     locale_prefs.cpp
     power_saver.cpp
     window_placement.cpp
+    title_text_painter.cpp
     audio_acoustics.cpp
     audio_acoustics_env.cpp
     audio_dynamics_bridge.cpp

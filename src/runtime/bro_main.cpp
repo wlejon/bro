@@ -110,6 +110,12 @@ static void pruneInstanceLogs(const std::string& dir, const std::string& stem) {
     }
 }
 
+#ifndef _WIN32
+// Where stderr went before the log took it: a run that ends in a fatal error
+// says why there too.
+static int g_launcherStderr = -1;
+#endif
+
 // `logPath` is the file to take ("bro.log" in the working directory, or an
 // app's own log), `fallbackStem` + "-<pid>.log" beside it the one to use when
 // another process already writes there. Returns the path actually opened, ""
@@ -184,6 +190,7 @@ static std::string redirectLogToFile(const std::string& logPath = "bro.log",
         fd = openLocked(opened.c_str());
         if (fd < 0) return {};
     }
+    g_launcherStderr = fcntl(fileno(stderr), F_DUPFD_CLOEXEC, 3);
     dup2(fd, fileno(stderr));
     dup2(fd, fileno(stdout));
     close(fd);
@@ -579,6 +586,9 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
         else if (bro::bronze_host::wasTestSkipped()) exitCode = 77;
     } catch (const std::exception& e) {
         LOG_ERROR("Fatal: %s", e.what());
+#ifndef _WIN32
+        if (g_launcherStderr >= 0) dprintf(g_launcherStderr, "bro: %s\n", e.what());
+#endif
         exitCode = 1;
         fatal = true;
     }

@@ -1,5 +1,6 @@
 #include "platform/wayland/wayland_window.h"
 
+#include "platform/linux/linux_services.h"
 #include "platform/window_system.h"
 
 #include "util/log.h"
@@ -21,6 +22,11 @@ struct wl_surface;
 namespace bro::platform::wl {
 
 namespace {
+
+// The states whose size is the compositor's to say.
+constexpr uint32_t kPinned = browl::window_state::Maximized | browl::window_state::Fullscreen |
+                             browl::window_state::TiledLeft | browl::window_state::TiledRight |
+                             browl::window_state::TiledTop | browl::window_state::TiledBottom;
 
 browl::CursorShape browlCursor(CursorShape s) {
     using B = browl::CursorShape;
@@ -79,6 +85,8 @@ WaylandWindow::~WaylandWindow() {
         if (browl::Seat* seat = conn_.seat()) seat->unlock_pointer();
     }
     conn_.removeWindow(this);
+    keepAwake_.reset();
+    frame_.reset();
     window_.reset();
     conn_.display().flush();
 }
@@ -105,12 +113,30 @@ void WaylandWindow::spendLaunchToken() {
 
 bool WaylandWindow::applyConfigure(const browl::WindowSnapshot& snap) {
     bool changed = false;
-    if (snap.configured_size.width > 0 && snap.configured_size.height > 0 &&
-        (snap.configured_size.width != logicalW_ || snap.configured_size.height != logicalH_)) {
-        logicalW_ = snap.configured_size.width;
-        logicalH_ = snap.configured_size.height;
+    // Whether the frame is ours decides how much of the size is the page's.
+    using namespace browl::window_state;
+    const bool wantFrame = !borderless_ && !(snap.states & Fullscreen) &&
+                           snap.decoration != browl::DecorationMode::ServerSide;
+    const bool reframed = wantFrame != (frame_ != nullptr);
+    if (reframed) {
+        frame_ = wantFrame ? WindowFrame::make(conn_.display(), *window_) : nullptr;
+        framed_ |= frame_ != nullptr;
+    }
+    const browl::Size size = snap.configured_size;
+    const int contentH = std::max(1, size.height - barHeight());
+    if (size.width > 0 && size.height > 0 && (size.width != logicalW_ || contentH != logicalH_)) {
+        logicalW_ = size.width;
+        logicalH_ = contentH;
         changed = true;
     }
+    if (reframed) {
+        applyResizable();
+        updateLogicalSize();
+    }
+    // The display stays on while the window fills it, and only then.
+    const bool awake = (snap.states & Fullscreen) && !(snap.states & Suspended);
+    if (awake != (keepAwake_ != nullptr))
+        keepAwake_ = awake ? conn_.display().create_idle_inhibitor(window_->wl_surface_ptr()) : nullptr;
     const uint32_t nextScale = snap.scale120 ? snap.scale120 : 120;
     if (nextScale != scale120_) {
         scale120_ = nextScale;
@@ -121,7 +147,8 @@ bool WaylandWindow::applyConfigure(const browl::WindowSnapshot& snap) {
         updateLogicalSize();
         resized_ = true;
     }
-    if (snap.states & browl::window_state::Activated) minimized_ = false;
+    if (snap.states & Activated) minimized_ = false;
+    updateFrame();
     return changed;
 }
 
@@ -129,8 +156,13 @@ bool WaylandWindow::applyScale(uint32_t scale120) {
     if (!scale120 || scale120 == scale120_) return false;
     scale120_ = scale120;
     updateLogicalSize();
+    updateFrame();
     scaleChanged_ = true;
     return true;
+}
+
+void WaylandWindow::updateFrame() {
+    if (frame_) frame_->update(logicalW_, logicalH_, window_->snapshot(), title_, portalColorScheme() == 1, resizable_);
 }
 
 void WaylandWindow::updateLogicalSize() {
@@ -141,6 +173,8 @@ void WaylandWindow::updateLogicalSize() {
     } else {
         window_->set_buffer_scale(std::max(1, static_cast<int>(scale120_ / 120)));
     }
+    // The window is its content and the bar, not the margin around them.
+    if (framed_) window_->set_window_geometry({0, -barHeight(), logicalW_, logicalH_ + barHeight()});
 }
 
 // --- Presentation ---
@@ -306,18 +340,16 @@ float WaylandWindow::getDisplayScale() const { return static_cast<float>(scale12
 void WaylandWindow::setWindowSize(uint32_t width, uint32_t height) {
     width_ = width;
     height_ = height;
-    // The client picks its own size unless the compositor pinned it
-    // (maximized, fullscreen, tiled): the next commit shows it.
-    const uint32_t pinned = browl::window_state::Maximized | browl::window_state::Fullscreen |
-                            browl::window_state::TiledLeft | browl::window_state::TiledRight |
-                            browl::window_state::TiledTop | browl::window_state::TiledBottom;
-    if (window_->snapshot().states & pinned) return;
+    // The client picks its own size unless the compositor pinned it: the
+    // next commit shows it.
+    if (window_->snapshot().states & kPinned) return;
     const int w = std::max(1, static_cast<int>(width)), h = std::max(1, static_cast<int>(height));
     if (w == logicalW_ && h == logicalH_) return;
     logicalW_ = w;
     logicalH_ = h;
     if (!resizable_) applyResizable();
     updateLogicalSize();
+    updateFrame();
     resized_ = true;
 }
 
@@ -328,7 +360,7 @@ void WaylandWindow::getPosition(int& x, int& y) const { x = y = 0; }
 void WaylandWindow::setMinimumSize(int w, int h) {
     minW_ = std::max(0, w);
     minH_ = std::max(0, h);
-    if (resizable_) window_->set_min_size(minW_, minH_);
+    if (resizable_) applyResizable();
 }
 
 void WaylandWindow::getMinimumSize(int& w, int& h) const {
@@ -339,7 +371,7 @@ void WaylandWindow::getMinimumSize(int& w, int& h) const {
 void WaylandWindow::setMaximumSize(int w, int h) {
     maxW_ = std::max(0, w);
     maxH_ = std::max(0, h);
-    if (resizable_) window_->set_max_size(maxW_, maxH_);
+    if (resizable_) applyResizable();
 }
 
 void WaylandWindow::getMaximumSize(int& w, int& h) const {
@@ -348,14 +380,21 @@ void WaylandWindow::getMaximumSize(int& w, int& h) const {
 }
 
 void WaylandWindow::applyResizable() {
-    if (resizable_) {
-        window_->set_min_size(minW_, minH_);
-        window_->set_max_size(maxW_, maxH_);
-    } else {
-        // A fixed size is min == max (what xdg-shell has for "not resizable").
-        window_->set_min_size(logicalW_, logicalH_);
-        window_->set_max_size(logicalW_, logicalH_);
+    // A fixed size is min == max (what xdg-shell has for "not resizable").
+    if (resizable_) setSizeLimits(minW_, minH_, maxW_, maxH_);
+    else setSizeLimits(logicalW_, logicalH_, logicalW_, logicalH_);
+}
+
+// The page's limits as the window's, which has the bar on top; 0 is none.
+void WaylandWindow::setSizeLimits(int minW, int minH, int maxW, int maxH) {
+    const int bar = barHeight();
+    if (bar) {
+        minW = std::max(minW, kTitleBarMinWidth);
+        if (maxW) maxW = std::max(maxW, minW);
+        minH = std::max(minH, 1);
     }
+    window_->set_min_size(minW, minH ? minH + bar : 0);
+    window_->set_max_size(maxW, maxH ? maxH + bar : 0);
 }
 
 // --- Style and state ---
@@ -363,6 +402,7 @@ void WaylandWindow::applyResizable() {
 void WaylandWindow::setTitle(const std::string& title) {
     title_ = title;
     window_->set_title(title);
+    updateFrame();
 }
 
 void WaylandWindow::setOpacity(float opacity) {
@@ -373,11 +413,19 @@ void WaylandWindow::setOpacity(float opacity) {
 void WaylandWindow::setResizable(bool resizable) {
     resizable_ = resizable;
     applyResizable();
+    updateFrame();
 }
 
 void WaylandWindow::setBorderless(bool borderless) {
     borderless_ = borderless;
     window_->set_server_side_decorations(!borderless);
+    // A compositor with no say in it configures nothing: the frame comes and
+    // goes here, and the window keeps the size it was given.
+    browl::WindowSnapshot snap = window_->snapshot();
+    if (snap.configured && snap.decoration == browl::DecorationMode::Unknown) {
+        if (!(snap.states & kPinned)) snap.configured_size = {};
+        applyConfigure(snap);
+    }
 }
 
 void WaylandWindow::setFullscreen(bool fullscreen) { window_->set_fullscreen(fullscreen); }
@@ -413,6 +461,7 @@ void WaylandWindow::show() {
     window_->map();
     waitForConfigure();
     updateLogicalSize();
+    updateFrame();
 }
 
 void WaylandWindow::hide() {

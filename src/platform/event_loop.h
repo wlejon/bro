@@ -117,7 +117,9 @@ public:
     virtual bool canWaitEvents() const { return false; }
     /// Block until an OS event is queued, wake() is called, or `timeoutMs`
     /// passes (< 0: no limit). Returns at once if a wake() came since the
-    /// last wait. Leaves the events queued for pollEvents.
+    /// last wait. Leaves the events queued for pollEvents. Also asked, for a
+    /// frame at a time, where canWaitEvents is false and no window is on
+    /// screen to pace anything: there wake() may go unheard.
     virtual void waitEvents(double timeoutMs) { (void)timeoutMs; }
     /// Any thread: end the current waitEvents, or the next one at once.
     virtual void wake() {}

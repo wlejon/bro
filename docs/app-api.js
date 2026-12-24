@@ -58,7 +58,7 @@
 /**
  * The app's id: bro.json's `id` (reverse-DNS such as `org.example.Notes`, or a
  * slug), else the app folder's name reduced to `[A-Za-z0-9._-]`. It is the
- * window's Wayland app_id / X11 WM class / Windows AppUserModelID, the name of
+ * window's Wayland app_id / Windows AppUserModelID, the name of
  * its desktop entry (`<id>.desktop`), and the key of its directories.
  * @readonly @type {string}
  */

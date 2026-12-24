@@ -77,7 +77,7 @@ jobs:
       # commits its cmake/bro_lock.cmake locks instead.
       - uses: actions/checkout@v7
 
-      # Linux gets SDL3 from the pinned source, the Vulkan headers and
+      # Linux gets the Vulkan headers and
       # loader, Lavapipe (mesa-vulkan-drivers: the software Vulkan device the
       # headless tests run on, no Xvfb) and the Khronos validation layer, which
       # run_tests.sh turns on wherever it is installed. Shaders need nothing
@@ -100,8 +100,7 @@ jobs:
             sudo apt-get update -o Acquire::Retries=5 && sudo apt-get install -y -o Acquire::Retries=5 --no-install-recommends \
               ninja-build nasm libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers \
               libgl1-mesa-dev libegl1-mesa-dev \
-              libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
-              libxi-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev \
+              libwayland-dev libxkbcommon-dev \
               libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev \
               libfreetype-dev libfontconfig1-dev fonts-liberation libpng-dev libjpeg-dev libwebp-dev \
               libsystemd-dev libseat-dev libxcb-randr0-dev libxau-dev libinput-dev \

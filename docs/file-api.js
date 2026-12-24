@@ -93,7 +93,7 @@
  *   // dropEffect says what the target did ('copy', 'move', or 'none' when
  *   // it was cancelled). Dropped back on the page it is the page's own drag,
  *   // as above. effectAllowed 'move' / 'copyMove' / 'all' lets the target
- *   // move it. On X11 the drag stays inside the page.
+ *   // move it.
  *   file.draggable = true;
  *   file.addEventListener('dragstart', e => {
  *     e.dataTransfer.setData('text/uri-list', 'file://' + path);

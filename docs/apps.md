@@ -47,9 +47,9 @@ is [app-api.js](app-api.js) (`bro.app`).
 
 | Key | Meaning |
 |---|---|
-| `id` | Reverse-DNS (`org.example.Notes`) or a slug (`notes`): `[A-Za-z0-9._-]`, no leading/trailing `.`, no `..`. It becomes the window's Wayland `app_id` / X11 `WM_CLASS` / Windows AppUserModelID, the desktop entry's name (`<id>.desktop`), the single-instance channel and the key of the app's directories. Without one, the folder's name is the id, `bro.log` is written in the working directory, and settings live beside the executable. |
+| `id` | Reverse-DNS (`org.example.Notes`) or a slug (`notes`): `[A-Za-z0-9._-]`, no leading/trailing `.`, no `..`. It becomes the window's Wayland `app_id` / Windows AppUserModelID, the desktop entry's name (`<id>.desktop`), the single-instance channel and the key of the app's directories. Without one, the folder's name is the id, `bro.log` is written in the working directory, and settings live beside the executable. |
 | `name`, `version`, `description` | Shown by launchers (desktop entry `Name`, `Comment`). `name` is also the window's title until the page has one (below). |
-| `icon` | Path relative to the app folder: an SVG or any bitmap bro decodes. It is the window icon (title bar and taskbar on Windows, `_NET_WM_ICON` on X11, `xdg-toplevel-icon` where a Wayland compositor offers it), and the desktop entry names its absolute path, which is how a Wayland shell finds it through the window's `app_id`. |
+| `icon` | Path relative to the app folder: an SVG or any bitmap bro decodes. It is the window icon (title bar and taskbar on Windows, `xdg-toplevel-icon` where a Wayland compositor offers it), and the desktop entry names its absolute path, which is how a Wayland shell finds it through the window's `app_id`. |
 | `categories`, `keywords` | FreeDesktop menu categories and search keywords. |
 | `singleInstance` | A launch while the app runs hands its argv and working directory to the running instance and exits (below). |
 | `display` | `false` hides the app from launchers (`NoDisplay=true`): a helper started by another app. |
@@ -561,7 +561,7 @@ in `bin/` beside the install root (`~/.local/share/bro/bin`,
 | | |
 |---|---|
 | process name | the executable's name (`ps`, `top`, Task Manager, `pgrep helm-calculator`) |
-| window class / app_id | the id (Wayland `app_id`, X11 `WM_CLASS`, Windows AppUserModelID), as for any app with an id |
+| window class / app_id | the id (Wayland `app_id`, Windows AppUserModelID), as for any app with an id |
 | icon | Windows: embedded in the executable (every size, from the manifest's icon); Linux: the desktop entry's `Icon=` |
 | name and version | Windows: the executable's version resource (`FileDescription`, `ProductVersion`) |
 | control endpoint | `<id>-<pid>` ([agent-control.md](agent-control.md)) |

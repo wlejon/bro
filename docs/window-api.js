@@ -124,7 +124,7 @@ bro.window.alwaysOnTop;
  *   against an opaque window); a driver that offers only opaque composite
  *   alpha leaves the window opaque, and this reads false.
  * - Linux, Wayland (bro's own client): an ARGB buffer (premultiplied
- *   composite alpha) and no opaque region. X11: an ARGB visual.
+ *   composite alpha) and no opaque region.
  * - macOS: a non-opaque NSWindow over a non-opaque CAMetalLayer.
  * - Headless: captures (`screenshot()`, `frameImage()`, `getPixel()`) carry
  *   the real alpha, unpremultiplied as PNG and ImageData are; an ordinary
@@ -158,8 +158,7 @@ bro.window.transparent;
  *   edge), nothing while the pointer and the page are still. A press the
  *   window took keeps it taking input until the release (drags).
  * - Wayland: `wl_surface.set_input_region` from the rectangles where the hit
- *   test takes input. X11: the same rectangles as the XShape input shape
- *   (needs `transparent`). macOS: `ignoresMouseEvents` from the same
+ *   test takes input. macOS: `ignoresMouseEvents` from the same
  *   rectangles (needs `transparent`). Those rectangles cost a hit test per
  *   cell of the page's box grid: well under a millisecond for an overlay;
  *   a page whose region costs more than 2 ms has it redone at most every

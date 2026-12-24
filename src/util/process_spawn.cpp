@@ -10,6 +10,7 @@
 #include <windows.h>
 #else
 #include <cerrno>
+#include <cstdlib>
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -182,6 +183,20 @@ int runAndWait(const std::vector<std::string>& argv, std::string& err, const std
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     if (WIFEXITED(status)) return WEXITSTATUS(status);
     return 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+}
+
+std::string findOnPath(const std::string& name) {
+    const char* path = std::getenv("PATH");
+    const std::string all = path ? path : "";
+    for (size_t from = 0; from < all.size();) {
+        size_t to = all.find(':', from);
+        if (to == std::string::npos) to = all.size();
+        const std::string dir = all.substr(from, to - from);
+        const std::string file = dir + "/" + name;
+        if (!dir.empty() && ::access(file.c_str(), X_OK) == 0) return file;
+        from = to + 1;
+    }
+    return {};
 }
 #endif
 

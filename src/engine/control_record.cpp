@@ -16,7 +16,7 @@
 //   summary.txt        the pacing in a few lines
 //
 // Under DRM the frames are the scanout's, each with the vblank it landed on.
-// A windowed bro (Windows, macOS, X11/Wayland clients) records what its
+// A windowed bro (Windows, macOS, Wayland clients) records what its
 // presenter read back from each swapchain present (the control socket keeps
 // that readback on), stamped with the time the frame loop saw it: the
 // window system's compositor, not bro, decides the vblank there, so gaps are

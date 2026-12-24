@@ -6,11 +6,6 @@
 #include <system_error>
 #include <vector>
 
-#if !defined(_WIN32) && !defined(__APPLE__)
-#include <cstdlib>
-#include <unistd.h>
-#endif
-
 namespace bro::platform {
 
 namespace {
@@ -27,25 +22,6 @@ fs::path fromUtf8(const std::string& s) {
 }
 
 #if !defined(_WIN32) && !defined(__APPLE__)
-/// Resolve `name` to an executable path on PATH (spawnDetached uses execv).
-std::string findOnPath(const char* name) {
-    const char* path = std::getenv("PATH");
-    if (!path) return {};
-    std::string all(path);
-    size_t from = 0;
-    while (from <= all.size()) {
-        size_t to = all.find(':', from);
-        if (to == std::string::npos) to = all.size();
-        const std::string dir = all.substr(from, to - from);
-        if (!dir.empty()) {
-            const std::string cand = dir + "/" + name;
-            if (access(cand.c_str(), X_OK) == 0) return cand;
-        }
-        from = to + 1;
-    }
-    return {};
-}
-
 /// A file URI for FileManager1: every byte outside the unreserved set and '/'
 /// percent-encoded, so a name with spaces or non-ASCII letters arrives whole.
 std::string fileUri(const std::string& path) {
@@ -79,11 +55,11 @@ bool revealPath(const std::string& path, std::string& err) {
     // explorer's switch and the path are one argument, as it parses them.
     argv = {"explorer.exe", "/select," + utf8(fromUtf8(abs).make_preferred())};
 #else
-    if (const std::string dbusSend = findOnPath("dbus-send"); !dbusSend.empty()) {
+    if (const std::string dbusSend = util::findOnPath("dbus-send"); !dbusSend.empty()) {
         argv = {dbusSend, "--session", "--dest=org.freedesktop.FileManager1", "--type=method_call",
                 "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems",
                 "array:string:" + fileUri(abs), "string:"};
-    } else if (const std::string xdgOpen = findOnPath("xdg-open"); !xdgOpen.empty()) {
+    } else if (const std::string xdgOpen = util::findOnPath("xdg-open"); !xdgOpen.empty()) {
         const bool dir = fs::is_directory(p, ec);
         argv = {xdgOpen, dir ? abs : utf8(fromUtf8(abs).parent_path())};
     } else {

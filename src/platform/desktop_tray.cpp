@@ -32,8 +32,8 @@ bool isTrayAvailable() {
 #elif defined(__APPLE__)
     return true;
 #else
-    // On Linux, tray is available if running under X11 or a desktop with StatusNotifierItem
-    return getenv("DISPLAY") != nullptr || getenv("WAYLAND_DISPLAY") != nullptr;
+    // On Linux, tray is available in a desktop session with a StatusNotifierItem
+    return getenv("WAYLAND_DISPLAY") != nullptr;
 #endif
 }
 

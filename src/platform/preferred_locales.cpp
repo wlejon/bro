@@ -12,10 +12,10 @@
 #include <cwchar>
 #elif defined(__APPLE__)
 #include <CoreFoundation/CoreFoundation.h>
-#else
-#include <SDL3/SDL_locale.h>
-#include <SDL3/SDL_stdinc.h>
 #endif
+
+#include <algorithm>
+#include <cstdlib>
 
 namespace bro::platform {
 
@@ -46,19 +46,35 @@ std::vector<std::string> preferredLocales() {
 }
 #else
 std::vector<std::string> preferredLocales() {
-    std::vector<std::string> out;
-    int count = 0;
-    SDL_Locale** list = SDL_GetPreferredLocales(&count);
-    if (!list) return out;
-    for (int i = 0; i < count && list[i]; ++i) {
-        if (!list[i]->language) continue;
-        std::string tag = list[i]->language;
-        if (list[i]->country && *list[i]->country) tag += std::string("-") + list[i]->country;
-        out.push_back(tag);
-    }
-    SDL_free(list);
-    return out;
+    auto env = [](const char* name) {
+        const char* v = std::getenv(name);
+        return std::string(v ? v : "");
+    };
+    std::string locale = env("LC_ALL");
+    if (locale.empty()) locale = env("LC_MESSAGES");
+    if (locale.empty()) locale = env("LANG");
+    return localesFromEnvironment(env("LANGUAGE"), locale);
 }
 #endif
+
+std::vector<std::string> localesFromEnvironment(const std::string& language, const std::string& locale) {
+    std::vector<std::string> out;
+    auto add = [&out](std::string tag) {
+        tag = tag.substr(0, tag.find_first_of(".@"));
+        if (tag.empty() || tag == "C" || tag == "POSIX") return;
+        std::replace(tag.begin(), tag.end(), '_', '-');
+        if (std::find(out.begin(), out.end(), tag) == out.end()) out.push_back(std::move(tag));
+    };
+    add(locale);
+    if (out.empty()) return out;
+    out.clear();
+    for (size_t at = 0; at < language.size();) {
+        const size_t end = std::min(language.find(':', at), language.size());
+        add(language.substr(at, end - at));
+        at = end + 1;
+    }
+    add(locale);
+    return out;
+}
 
 } // namespace bro::platform

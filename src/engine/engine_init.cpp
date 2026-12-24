@@ -1,5 +1,6 @@
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
+#include "engine/title_text_painter.h"
 #include "engine/config_loader.h"
 #include "engine/app_runtime.h"
 #include "engine/audio_output.h"
@@ -158,7 +159,7 @@ void Engine::Impl::keepWindowPlacement() {
 
 // The manifest's icon (SVG rasterized, or any bitmap broimage reads), else
 // bro's own system/icon.png. The window system shows it: the window
-// and taskbar icon on Windows, _NET_WM_ICON on X11, xdg-toplevel-icon on a
+// and taskbar icon on Windows, xdg-toplevel-icon on a
 // Wayland compositor that has it (the others find the icon through the
 // app_id's desktop entry, which `bro --install` writes).
 void Engine::Impl::applyWindowIcon(const EngineConfig& config) {
@@ -232,8 +233,10 @@ void Engine::Impl::construct(const EngineConfig& config) {
     // A headless run's window exists in this process alone.
     else if (displayMode_ == DisplayMode::Headless)
         platform::selectWindowSystem(platform::WindowSystemKind::Offscreen);
-    else if (displayMode_ == DisplayMode::Windowed)
+    else if (displayMode_ == DisplayMode::Windowed) {
         platform::selectDesktopWindowSystem();
+        installTitleTextPainter();
+    }
 
     // Before the raster thread exists: it reads the pointer.
     terminalLayers_ = std::make_shared<TerminalLayers>();
@@ -385,7 +388,7 @@ void Engine::Impl::construct(const EngineConfig& config) {
     }
 
     // Graphics initialization.
-    // - Headless: an offscreen VulkanContext + presenter (no surface, no X11).
+    // - Headless: an offscreen VulkanContext + presenter (no surface).
     // - Windowed: a platform::Window and SkiaRenderer, presented through a
     //   VulkanSwapchain + VulkanPresenter.
     // - Server: never initializes graphics.

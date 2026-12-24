@@ -5,10 +5,12 @@
 // Sizes: window coordinates are the compositor's logical px. The drawable is
 // the logical size times the surface's preferred scale (fractional scale
 // through wp_viewporter), so getPixelDensity is that scale and the engine
-// renders at it.
+// renders at it. The title bar bro draws where the compositor draws none is
+// outside these sizes: the page's (0, 0) is below it.
 
 #include "platform/window.h"
 #include "platform/wayland/wayland_backend.h"
+#include "platform/wayland/window_frame.h"
 
 #include <mutex>
 #include <unordered_map>
@@ -119,6 +121,11 @@ public:
     bool relativeMode() const { return relative_; }
     int logicalWidth() const { return logicalW_; }
     int logicalHeight() const { return logicalH_; }
+    /// The frame bro draws around this window; null when the compositor does,
+    /// or there is none (borderless, fullscreen).
+    WindowFrame* frame() { return frame_.get(); }
+    /// Bring it up to date with the window's state (and the desktop's theme).
+    void updateFrame();
     /// What changed since the EventLoop last asked, for it to report.
     bool takeResized() { return std::exchange(resized_, false); }
     bool takeScaleChanged() { return std::exchange(scaleChanged_, false); }
@@ -141,10 +148,15 @@ private:
     void applyInputRegion();
     void updateLogicalSize();
     void applyResizable();
+    void setSizeLimits(int minW, int minH, int maxW, int maxH);
+    int barHeight() const { return frame_ ? kTitleBarHeight : 0; }
     void spendLaunchToken();
 
     Connection& conn_;
     std::unique_ptr<browl::Window> window_;
+    std::unique_ptr<WindowFrame> frame_;  // goes before the window
+    bool framed_ = false;                  // had a frame: the window geometry is ours to keep
+    std::unique_ptr<browl::IdleInhibitor> keepAwake_;  // while fullscreen
     std::string title_;
     uint32_t width_ = 0, height_ = 0;  // last size set through this interface
     int logicalW_ = 0, logicalH_ = 0;  // what the compositor configured

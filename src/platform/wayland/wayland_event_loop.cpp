@@ -1,13 +1,13 @@
 // The Wayland backend's EventLoop: browl's events in bro's terms.
 //
-// What the compositor leaves to clients is done here, the way SDL's Wayland
-// backend does it, so apps see the same events on either backend: key repeat
+// What the compositor leaves to clients is done here: key repeat
 // (from wl_keyboard.repeat_info), text from key presses while text input is
 // on, the left/right modifier bits, wheel detents, quitting when the last
 // window is asked to close, and "minimized until activated".
 #include "platform/evdev_keymap.h"
 #include "platform/event_loop.h"
-#include "platform/sdl/sdl_backend.h"
+#include "platform/linux/linux_services.h"
+#include "platform/linux/uri_list.h"
 #include "platform/wayland/wayland_backend.h"
 #include "platform/wayland/wayland_window.h"
 #include "util/interrupt.h"
@@ -24,7 +24,7 @@ namespace bro::platform::wl {
 
 namespace {
 
-constexpr double kWheelAxisUnit = 10.0;  // continuous scroll px per detent (SDL's WAYLAND_WHEEL_AXIS_UNIT)
+constexpr double kWheelAxisUnit = 10.0;  // continuous scroll px per detent
 
 // Utf-8 byte offset -> character count, for IME cursor positions.
 int32_t utf8Chars(const std::string& s, int32_t bytes) {
@@ -55,54 +55,13 @@ KeyMods modifierKeyBit(Scancode s) {
     }
 }
 
-std::string percentDecode(const std::string& s) {
-    std::string out;
-    for (size_t i = 0; i < s.size(); ++i) {
-        if (s[i] == '%' && i + 2 < s.size()) {
-            auto hex = [](char c) -> int {
-                if (c >= '0' && c <= '9') return c - '0';
-                if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-                if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-                return -1;
-            };
-            const int hi = hex(s[i + 1]), lo = hex(s[i + 2]);
-            if (hi >= 0 && lo >= 0) {
-                out.push_back(static_cast<char>(hi * 16 + lo));
-                i += 2;
-                continue;
-            }
-        }
-        out.push_back(s[i]);
-    }
-    return out;
-}
-
-// text/uri-list: one URI per line, '#' comments; file:// URIs become paths.
-std::vector<std::string> pathsFromUriList(const std::string& list) {
-    std::vector<std::string> paths;
-    size_t pos = 0;
-    while (pos < list.size()) {
-        size_t end = list.find('\n', pos);
-        if (end == std::string::npos) end = list.size();
-        std::string line = list.substr(pos, end - pos);
-        pos = end + 1;
-        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
-        if (line.empty() || line[0] == '#') continue;
-        if (line.rfind("file://", 0) == 0) {
-            std::string rest = line.substr(7);
-            const size_t slash = rest.find('/');  // skip a host part
-            if (slash != std::string::npos) rest = rest.substr(slash);
-            paths.push_back(percentDecode(rest));
-        }
-    }
-    return paths;
-}
-
 class WaylandEventLoop final : public EventLoop {
 public:
     explicit WaylandEventLoop(Connection& c) : c_(c) {}
 
     void pollEvents() override;
+    // (canWaitEvents stays false: frame callbacks pace a window on screen.)
+    void waitEvents(double timeoutMs) override;
     // Wayland has no modal OS loop: nothing ever keeps pollEvents from returning.
     void setModalWindowEventHook(std::function<void()>) override {}
 
@@ -111,6 +70,9 @@ private:
     void reportWindows();
     void keyRepeat();
     void quit();
+    void closeRequested(WaylandWindow& w);
+    bool handleFrame(const browl::ShellEvent& ev);
+    void frameAction(WaylandWindow& w, WindowFrame::Action action);
     void updateMods();
     uint32_t winId(browl::SurfaceId id) const { return static_cast<uint32_t>(id); }
     WaylandWindow* win(browl::SurfaceId id) const { return c_.window(id); }
@@ -148,6 +110,49 @@ void WaylandEventLoop::quit() {
     if (onQuit) onQuit();
 }
 
+void WaylandEventLoop::closeRequested(WaylandWindow& w) {
+    const bool last = c_.windowCount() == 1;
+    if (onCloseRequested) onCloseRequested(w.windowId());
+    if (last && (!onQuitRequested || onQuitRequested())) quit();
+}
+
+void WaylandEventLoop::frameAction(WaylandWindow& w, WindowFrame::Action action) {
+    using Action = WindowFrame::Action;
+    switch (action) {
+        case Action::None: break;
+        case Action::Close: closeRequested(w); break;
+        case Action::Minimize: w.minimize(); break;
+        case Action::ToggleMaximize:
+            if (w.isMaximized()) w.restore();
+            else w.maximize();
+            break;
+    }
+}
+
+// Input on the title bar and the margin bro draws itself (window_frame.h):
+// true when it was, and nothing of it is the page's.
+bool WaylandEventLoop::handleFrame(const browl::ShellEvent& ev) {
+    browl::Seat* seat = c_.seat();
+    return std::visit([&](auto&& e) {
+        using T = std::decay_t<decltype(e)>;
+        if constexpr (requires { e.surface_id; }) {
+            WaylandWindow* w = c_.windowOfFrame(e.surface_id);
+            if (!w || !seat) return false;
+            WindowFrame& frame = *w->frame();
+            if constexpr (std::is_same_v<T, browl::PointerEnterEvent> || std::is_same_v<T, browl::PointerMotionEvent>)
+                frame.pointerMoved(*seat, e.surface_id, e.x, e.y);
+            else if constexpr (std::is_same_v<T, browl::PointerLeaveEvent>)
+                frame.pointerLeft();
+            else if constexpr (std::is_same_v<T, browl::PointerButtonEvent>)
+                frameAction(*w, frame.pointerButton(*seat, e.surface_id, e.button, e.pressed, e.serial, e.time_ms));
+            else if constexpr (std::is_same_v<T, browl::TouchDownEvent>)
+                frameAction(*w, frame.touchDown(*seat, e.surface_id, e.x, e.y, e.serial, e.time_ms));
+            return true;
+        }
+        return false;
+    }, ev);
+}
+
 void WaylandEventLoop::updateMods() { c_.setModState(static_cast<KeyMods>(heldMods_ | lockMods_)); }
 
 void WaylandEventLoop::pollEvents() {
@@ -155,9 +160,17 @@ void WaylandEventLoop::pollEvents() {
     for (auto& ev : c_.takeBacklog()) handle(ev);
     reportWindows();
     keyRepeat();
-    if (sdlGamepadsStarted()) sdlPollGamepadEvents(*this);
-    if (portalColorSchemeChanged() && onSystemThemeChanged) onSystemThemeChanged();
+    pollLinuxGamepads(*this);
+    if (portalColorSchemeChanged()) {
+        for (auto& [id, w] : c_.windows()) w->updateFrame();
+        if (onSystemThemeChanged) onSystemThemeChanged();
+    }
     if (c_.lost() && !m_quit) quit();
+}
+
+void WaylandEventLoop::waitEvents(double timeoutMs) {
+    if (c_.frameWorthyPending() || c_.lost()) return;
+    c_.pump(timeoutMs < 0.0 ? -1 : static_cast<int>(std::ceil(timeoutMs)));
 }
 
 void WaylandEventLoop::reportWindows() {
@@ -216,6 +229,7 @@ void WaylandEventLoop::keyRepeat() {
 }
 
 void WaylandEventLoop::handle(const browl::ShellEvent& ev) {
+    if (handleFrame(ev)) return;
     std::visit([this](auto&& e) {
         using T = std::decay_t<decltype(e)>;
         browl::Seat* seat = c_.seat();
@@ -245,9 +259,7 @@ void WaylandEventLoop::handle(const browl::ShellEvent& ev) {
         } else if constexpr (std::is_same_v<T, browl::WindowCloseEvent>) {
             WaylandWindow* w = win(e.surface_id);
             if (!w) return;
-            const bool last = c_.windowCount() == 1;
-            if (onCloseRequested) onCloseRequested(w->windowId());
-            if (last && (!onQuitRequested || onQuitRequested())) quit();
+            closeRequested(*w);
         } else if constexpr (std::is_same_v<T, browl::PointerEnterEvent>) {
             WaylandWindow* w = win(e.surface_id);
             c_.pointerSurface = e.surface_id;
@@ -276,7 +288,7 @@ void WaylandEventLoop::handle(const browl::ShellEvent& ev) {
         } else if constexpr (std::is_same_v<T, browl::PointerButtonEvent>) {
             WaylandWindow* w = win(e.surface_id);
             if (!w) return;
-            if (e.button < kEvdevBtnLeft || e.button > kEvdevBtnExtra) return;  // as SDL: five buttons
+            if (e.button < kEvdevBtnLeft || e.button > kEvdevBtnExtra) return;  // the web's five buttons
             const auto b = static_cast<uint8_t>(evdevButtonToMouseButton(e.button));
             if (e.pressed) {
                 if (onMouseDown) onMouseDown(w->windowId(), lastX_, lastY_, b);

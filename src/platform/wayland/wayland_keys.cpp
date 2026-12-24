@@ -1,8 +1,7 @@
 // Keys from the seat's XKB keymap in bro's key model (platform/keys.h).
 //
-// A key's Keycode is what it types in the active layout, as SDL3 reports it
-// with its default SDL_HINT_KEYCODE_OPTIONS ("french_numbers,latin_letters"),
-// so shortcuts work the same on either backend: letter keys of a non-Latin
+// A key's Keycode is what it types in the active layout, with two
+// exceptions that keep shortcuts where users look for them: letter keys of a non-Latin
 // layout keep their Latin letter, and a number-row key whose unshifted symbol
 // is not a digit (AZERTY) reports the digit it types shifted. Keys that type
 // nothing (arrows, function keys, the keypad, modifiers) report their scancode.

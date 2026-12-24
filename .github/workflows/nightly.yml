@@ -84,7 +84,7 @@ jobs:
         with:
           fetch-depth: 0        # tags needed for package-release.sh's version fallback
 
-      # Linux gets SDL3 from the pinned source, the Vulkan headers and
+      # Linux gets the Vulkan headers and
       # loader and Lavapipe (mesa-vulkan-drivers), the software Vulkan device
       # the smoke tests run on. Shaders need nothing here: glslang is built
       # from source in-process (cmake/glslang.cmake).
@@ -100,8 +100,7 @@ jobs:
             sudo apt-get update -o Acquire::Retries=5 && sudo apt-get install -y -o Acquire::Retries=5 --no-install-recommends \
               ninja-build nasm libvulkan-dev mesa-vulkan-drivers \
               libgl1-mesa-dev libegl1-mesa-dev \
-              libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
-              libxi-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev \
+              libwayland-dev libxkbcommon-dev \
               libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev \
               libfreetype-dev libfontconfig1-dev fonts-liberation libpng-dev libjpeg-dev libwebp-dev \
               libsystemd-dev libseat-dev libxcb-randr0-dev libxau-dev libinput-dev \
@@ -555,8 +554,7 @@ jobs:
             sudo apt-get update -o Acquire::Retries=5 && sudo apt-get install -y -o Acquire::Retries=5 --no-install-recommends \
               ninja-build nasm libvulkan-dev mesa-vulkan-drivers \
               libgl1-mesa-dev libegl1-mesa-dev \
-              libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
-              libxi-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev \
+              libwayland-dev libxkbcommon-dev \
               libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev \
               libfreetype-dev libfontconfig1-dev fonts-liberation libpng-dev libjpeg-dev libwebp-dev \
               libsystemd-dev libseat-dev libxcb-randr0-dev libxau-dev libinput-dev \
@@ -710,8 +708,7 @@ jobs:
             sudo apt-get update -o Acquire::Retries=5 && sudo apt-get install -y -o Acquire::Retries=5 --no-install-recommends \
               ninja-build nasm libvulkan-dev mesa-vulkan-drivers \
               libgl1-mesa-dev libegl1-mesa-dev \
-              libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
-              libxi-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev \
+              libwayland-dev libxkbcommon-dev \
               libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev \
               libfreetype-dev libfontconfig1-dev fonts-liberation libpng-dev libjpeg-dev libwebp-dev \
               libsystemd-dev libseat-dev libxcb-randr0-dev libxau-dev libinput-dev \

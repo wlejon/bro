@@ -34,6 +34,8 @@ public:
     /// The process's connection, made on the first call. Null (with `why`)
     /// when there is no compositor, or it lacks xdg-shell.
     static Connection* get(std::string* why = nullptr);
+    /// The connection when there is one already; never makes it.
+    static Connection* current();
 
     browl::Display& display() { return *display_; }
     /// The seat input comes from (the first); null until the compositor
@@ -57,6 +59,8 @@ public:
     void addWindow(WaylandWindow* w);
     void removeWindow(WaylandWindow* w);
     WaylandWindow* window(browl::SurfaceId id) const;
+    /// The window whose own title bar or margin `id` is (window_frame.h).
+    WaylandWindow* windowOfFrame(browl::SurfaceId id) const;
     size_t windowCount() const { return windows_.size(); }
     const std::unordered_map<browl::SurfaceId, WaylandWindow*>& windows() const { return windows_; }
 
@@ -110,11 +114,5 @@ std::unique_ptr<EventLoop> createWaylandEventLoop(Connection& conn);
 
 /// bro's cursor shape as browl's (CSS-named) one.
 browl::CursorShape toBrowlCursor(CursorShape shape);
-
-/// The OS light/dark preference from the XDG desktop portal
-/// (org.freedesktop.appearance color-scheme): 1 dark, 2 light, 0 none / no
-/// portal. Read on a background thread; `changed` is set when it flips.
-int portalColorScheme();
-bool portalColorSchemeChanged();
 
 }  // namespace bro::platform::wl

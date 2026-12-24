@@ -27,8 +27,8 @@ VkSemaphore createBinarySemaphore(VkDevice device) {
 
 // Opaque windows take OPAQUE (or whatever a surface without it offers);
 // transparent ones take PRE_MULTIPLIED, the frames being premultiplied end
-// to end, else INHERIT, where the window system's own alpha setup (an ARGB
-// X11 visual) decides and premultiplied is what those compositors assume.
+// to end, else INHERIT, where the window system's own alpha setup
+// decides and premultiplied is what those compositors assume.
 // POST_MULTIPLIED would show premultiplied frames darkened at their edges.
 VkCompositeAlphaFlagBitsKHR VulkanSwapchain::chooseCompositeAlpha(VkCompositeAlphaFlagsKHR supported,
                                                                   bool transparent) {

@@ -14,7 +14,7 @@ namespace bro::engine {
 ///             times the CSS size. Windowed: the window's pixel density
 ///             (2 on a Retina Mac, 1 where windows are pixel-sized).
 ///   ratio     window.devicePixelRatio and the `resolution` media feature.
-///             Equal to `render` on Apple and in headless; on Windows/X11 it
+///             Equal to `render` on Apple and in headless; on Windows it
 ///             stays the OS display scale while rendering is 1:1 (see
 ///             Engine::updateDeviceScale).
 ///   drawableW/H  the default framebuffer in device px.

@@ -249,7 +249,7 @@ bro-ctl record 3 /tmp/rec [--scale=0.5]
 
 Under DRM, every frame the display presents for 3 s is copied off the
 scanout image on the GPU (scaled), with the kernel's flip timestamp and
-vblank counter. A windowed bro (Windows, macOS, a Wayland or X11 client)
+vblank counter. A windowed bro (Windows, macOS, a Wayland client)
 records each frame its presenter read back from the swapchain (the readback
 is on for the recording's length only), stamped with the time
 the frame loop saw the present: the system compositor owns the vblank there,

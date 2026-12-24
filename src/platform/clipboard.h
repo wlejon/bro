@@ -1,5 +1,5 @@
 #pragma once
-// The system clipboard (and, on X11/Wayland, the primary selection).
+// The system clipboard (and, on Wayland, the primary selection).
 
 #include <cstdint>
 #include <optional>

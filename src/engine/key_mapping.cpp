@@ -54,6 +54,32 @@ const char* mediaCodeName(int32_t scancode) {
     return nullptr;
 }
 
+std::string utf8Of(uint32_t c) {
+    std::string s;
+    if (c < 0x800) {
+        s += static_cast<char>(0xC0 | (c >> 6));
+    } else {
+        if (c < 0x10000) {
+            s += static_cast<char>(0xE0 | (c >> 12));
+        } else {
+            s += static_cast<char>(0xF0 | (c >> 18));
+            s += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+        }
+        s += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+    }
+    s += static_cast<char>(0x80 | (c & 0x3F));
+    return s;
+}
+
+// The capital of a letter keyboards have on a key: Latin-1, Greek, Cyrillic.
+uint32_t upperOf(uint32_t c) {
+    if (c >= 0xE0 && c <= 0xFE && c != 0xF7) return c - 0x20;
+    if (c >= 0x3B1 && c <= 0x3C9 && c != 0x3C2) return c - 0x20;
+    if (c >= 0x430 && c <= 0x44F) return c - 0x20;
+    if (c >= 0x450 && c <= 0x45F) return c - 0x50;
+    return c;
+}
+
 }  // namespace
 
 std::string sdlKeycodeToWebKey(int32_t keycode, int mod)
@@ -145,8 +171,11 @@ std::string sdlKeycodeToWebKey(int32_t keycode, int mod)
         default: break;
     }
 
-    // Fallback: return the numeric keycode as string
-    return std::to_string(keycode);
+    // A key of another layout: the character it types (ö, ж).
+    if (keycode >= 0x80 && keycode < 0x110000)
+        return utf8Of(mod & platform::kmod::Shift ? upperOf(static_cast<uint32_t>(keycode)) : static_cast<uint32_t>(keycode));
+    if (keycode > 0x20 && keycode < 0x7f) return std::string(1, static_cast<char>(keycode));
+    return "Unidentified";
 }
 
 std::string sdlScancodeToWebCode(int32_t scancode)

@@ -1,16 +1,6 @@
 # The platform layer: backend-neutral interfaces (window.h, event_loop.h,
 # keys.h, ...) and the backends behind them. See README.md.
 
-# SDL3 is private: only src/platform compiles against it. Every other bro
-# target has the SDL fence (cmake/sdl_fence.cmake) first on its include path;
-# this directory takes it off, before any target here copies the directory's
-# include path.
-if(BRO_SDL_FENCE_DIR)
-    get_property(_bro_platform_dirs DIRECTORY PROPERTY INCLUDE_DIRECTORIES)
-    list(REMOVE_ITEM _bro_platform_dirs "${BRO_SDL_FENCE_DIR}")
-    set_property(DIRECTORY PROPERTY INCLUDE_DIRECTORIES "${_bro_platform_dirs}")
-endif()
-
 add_library(bro_platform STATIC
     # interfaces and policy
     window_system.cpp keys.cpp dialogs.cpp evdev_keymap.cpp clipboard_image.cpp
@@ -22,15 +12,6 @@ add_library(bro_platform STATIC
     desktop_single_instance.cpp control_socket.cpp permission_prompts.cpp
     reveal_path.cpp broadcast_stream.cpp)
 target_include_directories(bro_platform PUBLIC ${bro_SOURCE_DIR}/src)
-if(NOT WIN32 AND NOT APPLE)
-    # SDL window system, and the DRM one (the KMS/libinput halves are drm_seat /
-    # drm_input), whose services are SDL's.
-    target_sources(bro_platform PRIVATE
-        sdl/sdl_window_system.cpp sdl/sdl_window.cpp sdl/sdl_runtime.cpp
-        sdl/sdl_event_loop.cpp sdl/sdl_clipboard.cpp sdl/sdl_dialogs.cpp sdl/sdl_drag.cpp
-        sdl/sdl_click_through.cpp drm_window_system.cpp)
-    target_link_libraries(bro_platform PRIVATE SDL3::SDL3-static)
-endif()
 if(WIN32)
     # The Win32 window system.
     target_sources(bro_platform PRIVATE
@@ -93,7 +74,8 @@ target_link_libraries(bro_platform PRIVATE broimage::broimage ${CMAKE_DL_LIBS})
 # unavailable (DrmInputPlatform::init returns false).
 set(_bro_have_libinput 0)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_sources(bro_platform PRIVATE drm_seat.cpp drm_input.cpp)
+    # The DRM window system (the KMS/libinput halves are drm_seat / drm_input).
+    target_sources(bro_platform PRIVATE drm_window_system.cpp drm_seat.cpp drm_input.cpp)
     target_link_libraries(bro_platform PUBLIC broseat)
     find_package(PkgConfig QUIET)
     if(PKG_CONFIG_FOUND)
@@ -118,17 +100,19 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 target_compile_definitions(bro_platform PUBLIC BRO_HAVE_LIBINPUT=${_bro_have_libinput})
 
-# The Wayland window system (wayland/) and desktop pixel grab (screen_grab_wayland.cpp):
-# Linux through browl; elsewhere waylandWindowSystem() reports it absent.
-set(_bro_have_wayland 0)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # The Wayland window system (through browl), the services it shares with
+    # the DRM one, and the desktop's pixels.
     target_sources(bro_platform PRIVATE
         wayland/wayland_window_system.cpp wayland/wayland_window.cpp
-        wayland/wayland_event_loop.cpp wayland/wayland_keys.cpp wayland/portal_theme.cpp
+        wayland/wayland_event_loop.cpp wayland/wayland_keys.cpp
+        wayland/window_frame.cpp wayland/title_bar.cpp
+        linux/linux_system_info.cpp linux/linux_gamepads.cpp linux/linux_dialogs.cpp
+        linux/portal_theme.cpp
         screen_grab_wayland.cpp)
     target_link_libraries(bro_platform PRIVATE browl)
-    set(_bro_have_wayland 1)
-    # Scheduled launches (app_schedule.h), portal theme, and desktop notifications over D-Bus.
+    # File dialogs, the theme, scheduled launches (app_schedule.h) and desktop
+    # notifications over D-Bus.
     set(_bro_have_brodbus 0)
     if(TARGET brodbus::brodbus)
         target_sources(bro_platform PRIVATE app_schedule_systemd.cpp)
@@ -139,7 +123,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     endif()
     target_compile_definitions(bro_platform PRIVATE BRO_HAVE_BRODBUS=${_bro_have_brodbus})
 endif()
-target_compile_definitions(bro_platform PRIVATE BRO_HAVE_WAYLAND_BACKEND=${_bro_have_wayland})
 
 if(BRO_BUILD_TESTS)
     # Where a window opening at a kept place goes (window_fit.h; pure).
@@ -156,6 +139,20 @@ if(BRO_BUILD_TESTS AND APPLE)
 endif()
 
 if(BRO_BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # The desktop services (linux/), against a fake portal and message box.
+    add_executable(bro_linux_services_test tests/test_linux_services.cpp)
+    target_link_libraries(bro_linux_services_test PRIVATE bro_platform bro_util)
+    if(TARGET brodbus::brodbus)
+        target_link_libraries(bro_linux_services_test PRIVATE brodbus::brodbus)
+        target_compile_definitions(bro_linux_services_test PRIVATE BRO_HAVE_BRODBUS=1)
+    endif()
+
+    # The title bar bro draws itself (wayland/title_bar.h; pure).
+    add_executable(bro_title_bar_test tests/test_title_bar.cpp wayland/title_bar.cpp)
+    target_include_directories(bro_title_bar_test PRIVATE ${bro_SOURCE_DIR}/src)
+    target_link_libraries(bro_title_bar_test PRIVATE browl)
+    target_compile_features(bro_title_bar_test PRIVATE cxx_std_20)
+
     add_executable(bro_drm_screen_test tests/test_drm_screen.cpp)
     target_link_libraries(bro_drm_screen_test PRIVATE
         bro_platform

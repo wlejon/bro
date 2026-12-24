@@ -366,7 +366,8 @@ NATIVE_TESTS=(bro_vulkan_test bro_vulkan_scene_test bro_vulkan_scene_passes_test
               bro_eye_test bro_eye_structure_test
               bro_state_model_test bro_net_rollback_test
               bro_host_class_realm_test bro_host_context_test bro_bind_test bro_glsl_compiler_test bro_voxel_dag_test
-              bro_software_cursor_test bro_window_fit_test bro_cocoa_window_test)
+              bro_software_cursor_test bro_window_fit_test bro_cocoa_window_test
+              bro_linux_services_test bro_title_bar_test)
 BRO_DIR="$(dirname "$BRO")"
 EXE_SUFFIX=""
 [[ "$BRO" == *.exe ]] && EXE_SUFFIX=".exe"
@@ -477,7 +478,7 @@ run_one_test() {
         RUN_CWD=$(mktemp -d "${TMPDIR:-/tmp}/bro_windowed.XXXXXX")
         local WS_ENV=(BRO_WINDOW_SYSTEM=offscreen)
         if [[ "${BRO_TEST_WINDOW_SYSTEM:-offscreen}" == "wayland" ]]; then
-            WS_ENV=(BRO_WINDOW_SYSTEM=wayland)
+            WS_ENV=(BRO_WINDOW_SYSTEM=native)
         fi
         if [[ -n "$TIMEOUT_BIN" ]]; then
             (cd "$RUN_CWD" && env "${WS_ENV[@]}" BROAUDIO_BACKEND=null BRO_CAPTURE_PRESENTS=1 \

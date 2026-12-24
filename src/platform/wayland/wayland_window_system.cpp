@@ -3,17 +3,22 @@
 // presentation time, xdg-activation, fractional scale, decorations). This
 // file holds the connection and the services; wayland_window.cpp the window,
 // wayland_event_loop.cpp the input. Gamepads, power, URL opening and native
-// dialogs still come from SDL used as a library (no SDL video).
+// dialogs are linux/'s.
+//
+// This is Linux's native window system, so it exists with no compositor to
+// connect to: headless runs take the services from it. It connects the first
+// time something needs the compositor, and making a window without one is the
+// error that says so.
 #include "platform/backends.h"
 #include "platform/clipboard.h"
 #include "platform/displays.h"
 #include "platform/event_loop.h"
 #include "platform/gamepads.h"
 #include "platform/keyboard.h"
-#include "platform/sdl/sdl_backend.h"
-#include "platform/system_info.h"
+#include "platform/linux/linux_services.h"
 #include "platform/wayland/wayland_backend.h"
 #include "platform/wayland/wayland_window.h"
+#include "util/interrupt.h"
 #include "util/log.h"
 
 #include <poll.h>
@@ -21,7 +26,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdlib>
-#include <cstring>
+#include <stdexcept>
 
 namespace bro::platform {
 
@@ -29,20 +34,26 @@ namespace wl {
 
 // --- Connection ---
 
+namespace {
+std::unique_ptr<Connection> g_conn;
+}  // namespace
+
+Connection* Connection::current() { return g_conn.get(); }
+
 Connection* Connection::get(std::string* why) {
-    static std::unique_ptr<Connection> s_conn;
     static bool s_tried = false;
     static std::string s_why;
     if (s_tried) {
-        if (!s_conn && why) *why = s_why;
-        return s_conn.get();
+        if (!g_conn && why) *why = s_why;
+        return g_conn.get();
     }
     s_tried = true;
 
     std::string err;
     auto display = browl::Display::connect("", &err);
     if (!display) {
-        s_why = err;
+        const char* name = std::getenv("WAYLAND_DISPLAY");
+        s_why = name && *name ? err : "$WAYLAND_DISPLAY is not set";
         if (why) *why = s_why;
         return nullptr;
     }
@@ -51,31 +62,20 @@ Connection* Connection::get(std::string* why) {
         if (why) *why = s_why;
         return nullptr;
     }
-    // Without xdg-decoration a window would need client-side decorations,
-    // which this backend does not draw (SDL draws them through libdecor).
-    // Forcing the backend accepts frameless windows there.
-    const char* force = std::getenv("BRO_WINDOW_SYSTEM");
-    const bool forced = force && std::strcmp(force, "wayland") == 0;
-    if (!display->has_decoration_manager() && !forced) {
-        s_why = "the compositor has no xdg-decoration (windows would have no frame); BRO_WINDOW_SYSTEM=wayland forces it";
-        if (why) *why = s_why;
-        return nullptr;
-    }
-
-    s_conn.reset(new Connection());
-    s_conn->display_ = std::move(display);
-    s_conn->display_->enable_input();
+    g_conn.reset(new Connection());
+    g_conn->display_ = std::move(display);
+    g_conn->display_->enable_input();
     // Seat capabilities, the keymap and the outputs' details arrive now.
-    s_conn->roundtrip();
-    s_conn->roundtrip();
+    g_conn->roundtrip();
+    g_conn->roundtrip();
 
-    auto& d = *s_conn->display_;
+    auto& d = *g_conn->display_;
     LOG_INFO("Wayland: connected; viewporter %d, fractional-scale %d, presentation %d, activation %d, "
              "cursor-shape %d, text-input %d, primary-selection %d, pointer-constraints %d, toplevel-icon %d",
              d.has_viewporter(), d.has_fractional_scale(), d.has_presentation(), d.has_activation(),
              d.has_cursor_shape(), d.has_text_input(), d.has_primary_selection(),
              d.has_pointer_constraints(), d.has_toplevel_icon());
-    return s_conn.get();
+    return g_conn.get();
 }
 
 browl::Seat* Connection::seat() const {
@@ -165,6 +165,12 @@ WaylandWindow* Connection::window(browl::SurfaceId id) const {
     return it == windows_.end() ? nullptr : it->second;
 }
 
+WaylandWindow* Connection::windowOfFrame(browl::SurfaceId id) const {
+    for (const auto& [windowId, w] : windows_)
+        if (w->frame() && w->frame()->owns(id)) return w;
+    return nullptr;
+}
+
 void Connection::activate(WaylandWindow* w, const std::string& token) {
     if (!display_->has_activation()) return;
     if (!token.empty()) {
@@ -203,13 +209,13 @@ using wl::Connection;
 
 class WaylandDisplays final : public Displays {
 public:
-    explicit WaylandDisplays(Connection& c) : c_(c) {}
-
     std::vector<DisplayInfo> list(const Window* window) override {
         std::vector<DisplayInfo> result;
+        Connection* c = Connection::get();
+        if (!c) return result;
         const uint32_t current = window ? window->currentDisplay() : 0;
         bool first = true;
-        for (const auto& out : c_.display().outputs()) {
+        for (const auto& out : c->display().outputs()) {
             const browl::OutputSnapshot s = out->snapshot();
             DisplayInfo info;
             info.id = s.id;
@@ -241,24 +247,24 @@ public:
 
     std::vector<DisplayModeInfo> fullscreenModes(uint32_t displayId) override {
         std::vector<DisplayModeInfo> result;
-        auto out = c_.display().output_by_id(displayId);
+        Connection* c = Connection::get();
+        if (!c) return result;
+        auto out = c->display().output_by_id(displayId);
         if (!out) return result;
         for (const auto& m : out->snapshot().modes)
             result.push_back({m.width, m.height, static_cast<float>(m.refresh_mhz) / 1000.0f});
         return result;
     }
-
-private:
-    Connection& c_;
 };
 
 // The active layout is the seat's keymap; until the compositor has sent one,
-// US-QWERTY (as SDL answers before it has a keymap).
+// US-QWERTY.
 class WaylandKeyboard final : public Keyboard {
 public:
-    explicit WaylandKeyboard(Connection& c) : c_(c) {}
-
-    KeyMods modState() override { return c_.modState(); }
+    KeyMods modState() override {
+        Connection* c = Connection::get();
+        return c ? c->modState() : kmod::None;
+    }
 
     Keycode eventKeycode(Scancode scancode) override {
         auto km = keymap();
@@ -270,46 +276,23 @@ public:
         return wl::layoutKeycode(km.get(), scancode, mods);
     }
 
-    Scancode scancodeFromKey(Keycode key, KeyMods* mods) override {
-        if (mods) *mods = kmod::None;
-        auto km = keymap();
-        if (!km || (key & (kScancodeMask | kExtendedMask)) || key == kc::Unknown)
-            return defaultScancodeFromKey(key, mods);
-        // The key that types `key` unshifted, else shifted.
-        for (KeyMods m : {kmod::None, kmod::LShift}) {
-            for (Scancode s = sc::A; s < sc::CapsLock; ++s) {
-                if (wl::layoutKeycode(km.get(), s, m) == key) {
-                    if (mods) *mods = m;
-                    return s;
-                }
-            }
-            for (Scancode s : {sc::NonUsBackslash, sc::International1, sc::International3}) {
-                if (wl::layoutKeycode(km.get(), s, m) == key) {
-                    if (mods) *mods = m;
-                    return s;
-                }
-            }
-        }
-        return defaultScancodeFromKey(key, mods);
-    }
+    Scancode scancodeFromKey(Keycode key, KeyMods* mods) override { return findKeyInLayout(*this, key, mods); }
 
 private:
     std::shared_ptr<const browl::Keymap> keymap() {
-        browl::Seat* s = c_.seat();
+        Connection* c = Connection::get();
+        browl::Seat* s = c ? c->seat() : nullptr;
         return s ? s->keymap() : nullptr;
     }
-    Connection& c_;
 };
 
 class WaylandClipboard final : public Clipboard {
 public:
-    explicit WaylandClipboard(Connection& c) : c_(c) {}
-
     bool setText(const std::string& text) override { return set(browl::Selection::Clipboard, text); }
     // Every representation in one offer: text under the usual text types,
     // everything else under its own MIME type.
     bool setData(const std::vector<ClipboardData>& items) override {
-        browl::Seat* s = c_.seat();
+        browl::Seat* s = seat();
         if (!s || !s->has_selection_protocol(browl::Selection::Clipboard)) return false;
         browl::SelectionContents contents;
         for (const auto& it : items) {
@@ -321,7 +304,7 @@ public:
             }
         }
         const bool ok = s->set_selection(browl::Selection::Clipboard, std::move(contents));
-        c_.display().flush();
+        Connection::get()->display().flush();
         return ok;
     }
     std::string getText(bool* ok) override {
@@ -329,13 +312,13 @@ public:
         return t ? *t : std::string();
     }
     std::optional<std::vector<uint8_t>> getData(const std::string& mimeType) override {
-        browl::Seat* s = c_.seat();
+        browl::Seat* s = seat();
         if (!s) return std::nullopt;
         return s->read_selection(browl::Selection::Clipboard, mimeType);
     }
     bool setPrimaryText(const std::string& text) override { return set(browl::Selection::Primary, text); }
     std::optional<std::string> getPrimaryText() override {
-        browl::Seat* s = c_.seat();
+        browl::Seat* s = seat();
         if (!s || !s->has_selection_protocol(browl::Selection::Primary)) return std::nullopt;
         bool ok = true;
         auto t = get(browl::Selection::Primary, &ok);
@@ -344,11 +327,16 @@ public:
     }
 
 private:
+    static browl::Seat* seat() {
+        Connection* c = Connection::get();
+        return c ? c->seat() : nullptr;
+    }
+
     bool set(browl::Selection which, const std::string& text) {
-        browl::Seat* s = c_.seat();
+        browl::Seat* s = seat();
         if (!s || !s->has_selection_protocol(which)) return false;
         const bool ok = s->set_selection(which, browl::text_selection(text));
-        c_.display().flush();
+        Connection::get()->display().flush();
         return ok;
     }
 
@@ -356,13 +344,13 @@ private:
     // failed (an offer that would not deliver).
     std::optional<std::string> get(browl::Selection which, bool* ok) {
         if (ok) *ok = true;
-        browl::Seat* s = c_.seat();
+        browl::Seat* s = seat();
         if (!s || !s->has_selection_protocol(which)) {
             if (ok) *ok = false;
             return std::nullopt;
         }
         // Pick up a selection change the compositor sent since the last poll.
-        c_.pump(0);
+        Connection::get()->pump(0);
         const auto types = s->selection_mime_types(which);
         if (types.empty()) return std::string();
         for (const char* mime : {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"}) {
@@ -376,73 +364,60 @@ private:
         }
         return std::string();  // no text in it (an image): an empty text clipboard
     }
-
-    Connection& c_;
-};
-
-// Power and URL opening are SDL's (no video needed); the light/dark
-// preference is the desktop portal's, which is where SDL reads it too.
-class WaylandSystemInfo final : public SystemInfo {
-public:
-    PowerInfo power() override { return sdlSystemInfo().power(); }
-    SystemTheme theme() override {
-        switch (wl::portalColorScheme()) {
-            case 1: return SystemTheme::Dark;
-            case 2: return SystemTheme::Light;
-            default: return SystemTheme::Unknown;
-        }
-    }
-    bool openUrl(const std::string& url, std::string* error) override {
-        return sdlSystemInfo().openUrl(url, error);
-    }
 };
 
 class WaylandWindowSystem final : public WindowSystem {
 public:
-    explicit WaylandWindowSystem(Connection& c)
-        : c_(c), displays_(c), keyboard_(c), clipboard_(c) {}
-
     const char* name() const override { return "wayland"; }
     std::string driverName() const override { return "wayland"; }
 
     std::unique_ptr<Window> createWindow(const WindowConfig& config) override {
-        return std::make_unique<wl::WaylandWindow>(c_, config);
+        return std::make_unique<wl::WaylandWindow>(connected(), config);
     }
 
-    std::unique_ptr<EventLoop> createEventLoop() override { return wl::createWaylandEventLoop(c_); }
+    std::unique_ptr<EventLoop> createEventLoop() override { return wl::createWaylandEventLoop(connected()); }
 
-    void pumpEvents() override { c_.pump(0); }
+    void pumpEvents() override {
+        if (Connection* c = Connection::current()) c->pump(0);
+    }
 
     std::vector<std::string> vulkanInstanceExtensions() override {
         return {"VK_KHR_surface", "VK_KHR_wayland_surface"};
     }
 
-    void setActivationToken(const std::string& token) override { c_.setPendingToken(token); }
+    void setActivationToken(const std::string& token) override {
+        if (Connection* c = Connection::current()) c->setPendingToken(token);
+    }
 
     Displays& displays() override { return displays_; }
     Keyboard& keyboard() override { return keyboard_; }
     Clipboard& clipboard() override { return clipboard_; }
-    DialogBackend& dialogs() override { return sdlDialogs(); }
-    SystemInfo& systemInfo() override { return systemInfo_; }
-    Gamepads& gamepads() override { return sdlGamepads(); }
+    DialogBackend& dialogs() override { return linuxDialogs(); }
+    SystemInfo& systemInfo() override { return linuxSystemInfo(); }
+    Gamepads& gamepads() override { return linuxGamepads(); }
 
 private:
-    Connection& c_;
+    static Connection& connected() {
+        // bro's SIGINT/SIGTERM handler, in every process and not only bro's
+        // own mains (an app that embeds the engine): a signal ends the loop.
+        util::installSignalHandler();
+        std::string why;
+        if (Connection* c = Connection::get(&why)) return *c;
+        throw std::runtime_error("no Wayland compositor to show a window on (" + why +
+                                 "). Run bro in a Wayland session, with --drm on a console of its own, or use "
+                                 "bro-headless for no window at all");
+    }
+
     WaylandDisplays displays_;
     WaylandKeyboard keyboard_;
     WaylandClipboard clipboard_;
-    WaylandSystemInfo systemInfo_;
 };
 
 }  // namespace
 
-WindowSystem* waylandWindowSystem(std::string* why) {
-    static std::unique_ptr<WaylandWindowSystem> s_system;
-    if (s_system) return s_system.get();
-    Connection* c = Connection::get(why);
-    if (!c) return nullptr;
-    s_system = std::make_unique<WaylandWindowSystem>(*c);
-    return s_system.get();
+WindowSystem& nativeWindowSystem() {
+    static WaylandWindowSystem s;
+    return s;
 }
 
 }  // namespace bro::platform

@@ -13,7 +13,7 @@
  *   - readText / writeText        src/bronze_host/host_navigator.cpp
  *   - ClipboardItem, write, read  src/bronze_host/js/clipboard.js
  *   - the OS clipboards           src/platform/clipboard.h (Win32, Cocoa, Wayland,
- *                                 SDL, the in-process one for DRM and headless)
+ *                                 the in-process one for DRM and headless)
  *
  * SUPPORTED TYPES: "text/plain" (UTF-8) and "image/png". `ClipboardItem.supports`
  * answers for exactly these; `write` refuses anything else with NotAllowedError.
@@ -24,7 +24,7 @@
  *     AND as CF_DIB + CF_DIBV5 (Paint and other native apps), in one write.
  *     `read()` takes "PNG" when it is there, else CF_DIBV5 / CF_DIB (a
  *     screenshot from PrtScn or Snipping Tool), converted to PNG.
- *   - Linux, Wayland or X11: every
+ *   - Linux: every
  *     representation is offered under its MIME type, text also under the
  *     usual text targets (UTF8_STRING, text/plain;charset=utf-8, ...).
  *     `read()` takes image/png, else image/bmp, image/jpeg, image/gif, ...,

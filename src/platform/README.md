@@ -6,15 +6,6 @@ backend-neutral interfaces in this directory (`window_system.h`, `window.h`,
 `dialogs.h`, `system_info.h`, `gamepads.h`, `desktop_*.h`). The rest of bro
 names only those. 
 
-## The SDL fence
-
-X11 windows are SDL's, in `sdl/`. Where it is built,
-`cmake/sdl_fence.cmake` generates `<build>/bro_sdl_fence/SDL3/*.h`, each an
-`#error` pointing here, and puts that directory first on the include path of
-every target under `src/` except this one. An `#include <SDL3/...>` in engine
-code fails the build. Use the interfaces; add to them if something is missing.
-Windows and macOS builds have no SDL.
-
 ## Keys
 
 One key model for every backend (`keys.h`): `Scancode` is a USB HID usage,
@@ -53,25 +44,30 @@ way back.
 - **Offscreen** (`offscreen/`): windows that exist in this process alone, one
   virtual 1920x1080 display, a US keyboard. Every headless run's
   (`--no-gpu` has no window at all).
-- **SDL** (`sdl/`): X11. Also used without video under DRM and Wayland
-  for gamepads, power, URL opening and native dialogs. Built without audio or
-  cameras (broaudio's and brovideo's).
 - **DRM** (`drm_*`): bro is the display server: KMS presentation, libinput
-  input, no windows and no `EventLoop`. US keyboard layout, process-local
-  clipboard, no native dialogs. `--drm` never starts SDL video.
+  input, no windows and no `EventLoop` (so no gamepads yet). US keyboard layout,
+  process-local clipboard, no native dialogs.
 - **Wayland** (`wayland/`, Linux): bro's own client, protocol code in
-  [browl](https://github.com/wlejon/browl). Chosen when `$WAYLAND_DISPLAY` is set
-  and the compositor offers xdg-shell and xdg-decoration, else SDL. Fractional
-  scale (renders at 1.5x on a 150% output), wp_presentation vblank stamps,
+  [browl](https://github.com/wlejon/browl). Connects when a window
+  is first wanted; with no compositor a windowed bro ends with an error that says
+  so. Fractional scale (renders at 1.5x on a 150% output), wp_presentation vblank stamps,
   xdg-activation (`$XDG_ACTIVATION_TOKEN`, forwarded on a single-instance
   hand-off), text-input-v3 IME, cursor-shape, pointer lock and touch. A hidden
   window (minimized, another workspace) reads as minimized and stops presenting.
   Not emulated: `setPosition` is a no-op and positions read 0,0, opacity and
   always-on-top only read back, and the work area is the whole output.
+  A compositor that leaves frames to the client (GNOME) gets bro's own title bar
+  (`title_bar.*` paints and hit-tests, `window_frame.*` puts it on screen): a
+  subsurface above the page, and an invisible one reaching a few px past every
+  edge for resizing, so the page's surface and coordinates are as without it.
+  The display is kept awake only while a window is fullscreen.
+- **Linux services** (`linux/`): power from sysfs and URLs through xdg-open for
+  Wayland and DRM alike; for Wayland, evdev gamepads, file dialogs through
+  xdg-desktop-portal and message boxes through zenity or kdialog (the portal has
+  none).
 
-`BRO_WINDOW_SYSTEM=native|wayland` forces one. `BRO_WINDOW_SYSTEM=offscreen` runs
-the windowed `bro` (frame loop, raster thread, swapchain, presents) with nothing
-shown: on a Vulkan headless surface, or on Windows, whose drivers lack
+`BRO_WINDOW_SYSTEM=offscreen` runs the windowed `bro` (frame loop, raster
+thread, swapchain, presents) with nothing shown: on a Vulkan headless surface, or on Windows, whose drivers lack
 `VK_EXT_headless_surface`, on real windows that are never shown.
 
 Transparent, click-through windows (`transparent` / `clickThrough` in
@@ -81,6 +77,6 @@ points take input by its own hit test (`engine/click_through.cpp`). How a
 backend lets the rest through: Windows toggles `WS_EX_TRANSPARENT` to follow
 the pointer, which a low-level mouse hook reports, asking the engine per move
 (`win32/win32_click_through.cpp`); Wayland sets the surface's input region,
-X11 the SDL window shape, and macOS toggles `ignoresMouseEvents` to follow the
-pointer, which an event monitor reports, all three from the rects
-`engine/hit_region.cpp` computes whenever layout changes (`wantsInputRegion()`).
+and macOS toggles `ignoresMouseEvents` to follow the pointer, which an event
+monitor reports, both from the rects `engine/hit_region.cpp` computes whenever
+layout changes (`wantsInputRegion()`).

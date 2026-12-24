@@ -8,6 +8,7 @@
 #include "platform/gamepads.h"
 #include "platform/keyboard.h"
 #include "platform/system_info.h"
+#include "platform/title_text.h"
 #include "platform/window.h"
 #include "util/log.h"
 #include "util/page_pump.h"
@@ -24,14 +25,8 @@ namespace bro::platform {
 
 namespace {
 WindowSystem* g_active = nullptr;
+TitleTextPainter g_titlePainter = nullptr;
 }  // namespace
-
-#if !BRO_HAVE_WAYLAND_BACKEND
-WindowSystem* waylandWindowSystem(std::string* why) {
-    if (why) *why = "this build has no Wayland window system (browl, xkbcommon)";
-    return nullptr;
-}
-#endif
 
 bool selectWindowSystem(WindowSystemKind kind) {
     WindowSystem* next = nullptr;
@@ -46,24 +41,14 @@ bool selectWindowSystem(WindowSystemKind kind) {
 #endif
             break;
         case WindowSystemKind::Drm:
-#if defined(_WIN32) || defined(__APPLE__)
-            LOG_WARN("Window system: DRM is Linux's");
+#if defined(__linux__)
+            next = &drmWindowSystem();
+#else
+            LOG_WARN("Window system: DRM is Linux only");
             next = &nativeWindowSystem();
             ok = false;
-#else
-            next = &drmWindowSystem();
 #endif
             break;
-        case WindowSystemKind::Wayland: {
-            std::string why;
-            next = waylandWindowSystem(&why);
-            if (!next) {
-                LOG_INFO("Wayland window system unavailable (%s); using %s", why.c_str(), nativeWindowSystem().name());
-                next = &nativeWindowSystem();
-                ok = false;
-            }
-            break;
-        }
     }
     if (g_active != next) LOG_INFO("Window system: %s", next->name());
     g_active = next;
@@ -82,15 +67,8 @@ void selectDesktopWindowSystem() {
 #endif
         return;
     }
-#if defined(__linux__)
-    const char* wl = std::getenv("WAYLAND_DISPLAY");
-    if (forced == "wayland" || (forced.empty() && wl && *wl)) {
-        selectWindowSystem(WindowSystemKind::Wayland);
-        return;
-    }
-#endif
-    if (!forced.empty() && forced != "wayland" && forced != "native")
-        LOG_WARN("BRO_WINDOW_SYSTEM=%s: unknown (native, wayland, offscreen)", forced.c_str());
+    if (!forced.empty() && forced != "native")
+        LOG_WARN("BRO_WINDOW_SYSTEM=%s: unknown (native, offscreen)", forced.c_str());
     selectWindowSystem(WindowSystemKind::Native);
 }
 
@@ -154,6 +132,11 @@ Scancode findKeyInLayout(Keyboard& layout, Keycode key, KeyMods* mods) {
             if (types(s)) return s;
     }
     return defaultScancodeFromKey(key, mods);
+}
+
+void setTitleTextPainter(TitleTextPainter painter) { g_titlePainter = painter; }
+TitleText paintTitleText(const std::string& text, float fontPx, int maxWidth) {
+    return g_titlePainter && !text.empty() && maxWidth > 0 ? g_titlePainter(text, fontPx, maxWidth) : TitleText{};
 }
 
 bool setClipboardText(const std::string& text) { return clipboard().setText(text); }

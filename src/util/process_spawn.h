@@ -20,6 +20,12 @@ bool spawnDetached(const std::vector<std::string>& argv, const std::string& cwd,
 /// instead (truncated first; stdin is then the null device).
 int runAndWait(const std::vector<std::string>& argv, std::string& err, const std::string& outputFile = std::string());
 
+#ifndef _WIN32
+/// The first executable called `name` on $PATH, whole ("" for none):
+/// spawnDetached and runAndWait want a path.
+std::string findOnPath(const std::string& name);
+#endif
+
 #ifdef _WIN32
 /// The command line CreateProcessW wants for `argv`, each argument quoted the
 /// way CommandLineToArgvW reads it back.

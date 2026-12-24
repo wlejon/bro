@@ -414,8 +414,10 @@ void testSwapchain() {
         return presenter.presentPixels(pixels.data(), w, h);
     };
     for (int i = 0; i < 4; ++i) CHECK(presentFrame(160, 120));
+    // A window that paces its own frames (Wayland) takes MAILBOX where offered.
     CHECK(swapchain.presentMode() == VK_PRESENT_MODE_FIFO_KHR ||
-          swapchain.presentMode() == VK_PRESENT_MODE_FIFO_RELAXED_KHR);
+          swapchain.presentMode() == VK_PRESENT_MODE_FIFO_RELAXED_KHR ||
+          (window.pacesPresents() && swapchain.presentMode() == VK_PRESENT_MODE_MAILBOX_KHR));
 
     // Resize: the swapchain follows the window, whatever size the frame is.
     window.setWindowSize(220, 170);

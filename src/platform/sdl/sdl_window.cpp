@@ -653,23 +653,8 @@ bool SdlWindow::setIconPixels(int width, int height, const uint8_t* rgba) {
 NativeHandle SdlWindow::nativeHandle() const {
     NativeHandle h;
     const SDL_PropertiesID props = SDL_GetWindowProperties(m_window);
-#if defined(_WIN32)
-    h.hwnd = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
-    if (h.hwnd) h.kind = NativeHandle::Kind::Win32;
-#elif defined(__APPLE__)
     h.cocoaWindow = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
     if (h.cocoaWindow) h.kind = NativeHandle::Kind::Cocoa;
-#else
-    h.waylandSurface = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr);
-    if (h.waylandSurface) {
-        h.kind = NativeHandle::Kind::Wayland;
-        h.waylandDisplay = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr);
-    } else {
-        h.x11Display = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr);
-        h.x11Window = static_cast<uint64_t>(SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
-        if (h.x11Display) h.kind = NativeHandle::Kind::X11;
-    }
-#endif
     return h;
 }
 

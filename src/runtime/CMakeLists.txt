@@ -114,7 +114,7 @@ else()
         libopus.a libvpx.a libdav1d.a libwebm.a libwebp_decode.a
         libssl.a libcrypto.a libcurl.a libsqlite3.a
         libprotobuf.a libutf8_validity.a libGameNetworkingSockets_s.a
-        libSDL3.a libskia.a libskia_harfbuzz.a libskia_icu_bidi.a libskia_shaper.a
+        libskia.a libskia_harfbuzz.a libskia_icu_bidi.a libskia_shaper.a
         libglslang.a libglslang-default-resource-limits.a
         libminiz.a libllhttp.a liblibremidi.a
         libdraco.a libmeshoptimizer.a libosqpstatic.a

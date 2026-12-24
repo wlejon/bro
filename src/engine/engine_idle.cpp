@@ -102,7 +102,7 @@ void Engine::releaseHeapOnHeldFrame() {
 // from other threads end the wait.
 void Engine::Impl::paceUnseen() {
     if (!window_ || headless_.pipeline || !(window_->isMinimized() || window_->isHidden())) return;
-    if (!eventLoop_ || !eventLoop_->canWaitEvents() || (windowHosts_ && windowHosts_->anyOnScreen())) return;
+    if (!eventLoop_ || (windowHosts_ && windowHosts_->anyOnScreen())) return;
     const double waitMs = clock_.lastWall() + 1000.0 / 60.0 - util::currentTimeMs();
     if (waitMs > 0.0) eventLoop_->waitEvents(waitMs);
 }

@@ -2,16 +2,15 @@
 // (engine_init_drm / the DRM presenter) and reads the seat's devices through
 // libinput (DrmInputPlatform), so it has no desktop windows and no event
 // loop of its own here. What a desktop session would supply is answered
-// locally: the keyboard layout is US-QWERTY (the same table SDL falls back
-// to without a keymap), the clipboard is this process's, and there are no
-// displays or native dialogs to show. Power, theme, URL opening and
-// gamepads use SDL as a library — none of it starts SDL's video subsystem.
+// locally: the keyboard layout is US-QWERTY, the clipboard is this process's,
+// and there are no displays or native dialogs to show. Power, theme, URL
+// opening and gamepads are the ones Wayland has too (linux/).
 #include "platform/backends.h"
 #include "platform/clipboard.h"
 #include "platform/displays.h"
 #include "platform/event_loop.h"
 #include "platform/keyboard.h"
-#include "platform/sdl/sdl_backend.h"
+#include "platform/linux/linux_services.h"
 #include "platform/window.h"
 
 #include <mutex>
@@ -83,8 +82,8 @@ public:
     // the compositor.
     Clipboard& clipboard() override { return localClipboard(); }
     DialogBackend& dialogs() override { return m_dialogs; }
-    SystemInfo& systemInfo() override { return sdlSystemInfo(); }
-    Gamepads& gamepads() override { return sdlGamepads(); }
+    SystemInfo& systemInfo() override { return linuxSystemInfo(); }
+    Gamepads& gamepads() override { return linuxGamepads(); }
 
 private:
     DrmDisplays m_displays;

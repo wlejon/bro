@@ -27,7 +27,7 @@ void installTerminalHost(bool headless) {
     // The clipboard is the one the page has (navigator.clipboard, execCommand,
     // the editing shortcuts): platform::setClipboardText / getClipboardText, in
     // headless as in a window, so a terminal's copy is the page's paste and the
-    // other way round. The primary selection is the OS's only on X11/Wayland in
+    // other way round. The primary selection is the OS's only on Wayland in
     // a window; everywhere else it falls back to this host-local string.
     auto primarySelection = std::make_shared<std::string>();
     layout::ElTerminal::Host h;

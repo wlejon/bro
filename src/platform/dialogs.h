@@ -91,8 +91,8 @@ public:
     static const char* blockedOn();
     /// Cancel the blocking dialog the main thread is parked in, from any
     /// thread — `bro-ctl pick --cancel` sent while one is up. The page's call
-    /// answers with a cancel (no paths; a message box as Cancel). On macOS the
-    /// panel or alert itself is closed; elsewhere a file dialog stops being
+    /// answers with a cancel (no paths; a message box as Cancel). On macOS and
+    /// Linux the dialog itself is closed; elsewhere a file dialog stops being
     /// waited on (the system's window may stay up until it is closed, its
     /// late answer dropped) and a message box holds until it is closed. False
     /// when no blocking dialog is up.

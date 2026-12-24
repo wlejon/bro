@@ -1,12 +1,11 @@
 // The desktop's light/dark preference from the XDG desktop portal
 // (org.freedesktop.portal.Settings, org.freedesktop.appearance color-scheme),
-// which is where SDL's Wayland backend reads it too. Uses brodbus (sd-bus)
-// on a dedicated session connection.
+// read with brodbus (sd-bus) on a session connection of its own.
 //
 // The first question is answered on the asking thread (with a short D-Bus
 // timeout, so a session without a portal costs ~nothing); after that a
 // background thread re-reads it every two seconds and flags a change.
-#include "platform/wayland/wayland_backend.h"
+#include "platform/linux/linux_services.h"
 
 #if defined(BRO_HAVE_BRODBUS) && BRO_HAVE_BRODBUS
 #include "brodbus/bus.h"
@@ -20,7 +19,7 @@
 #include <mutex>
 #include <thread>
 
-namespace bro::platform::wl {
+namespace bro::platform {
 
 namespace {
 
@@ -128,4 +127,4 @@ bool portalColorSchemeChanged() {
 #endif
 }
 
-}  // namespace bro::platform::wl
+}  // namespace bro::platform
