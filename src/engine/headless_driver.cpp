@@ -1,4 +1,5 @@
 #include "engine/headless_driver.h"
+#include "engine/build_compare.h"
 
 #include "engine/engine.h"
 #include "engine/config_loader.h"
@@ -120,6 +121,26 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         setScheduleRecordOnly(!(os && std::strcmp(os, "1") == 0));
     }
 
+    // The two that run no app here (build_compare.h). What is left of the
+    // command line is what each build is run with.
+    {
+        std::string against, compareOut;
+        int rounds = 2;
+        std::vector<std::string> rest;
+        bool theirs = false;
+        for (int i = 1; i < argc; ++i) {
+            const std::string arg = argv[i];
+            theirs = theirs || arg == "--";
+            const bool more = !theirs && i + 1 < argc;
+            if (more && arg == "--keep") return keepBuild(argv[i + 1]);
+            if (more && arg == "--against") against = argv[++i];
+            else if (more && arg == "--rounds") rounds = atoi(argv[++i]);
+            else if (more && arg == "--compare-out") compareOut = argv[++i];
+            else rest.push_back(arg);
+        }
+        if (!against.empty()) return compareBuilds(against, rest, rounds, compareOut);
+    }
+
     bool passThrough = false;
     for (int i = 1; i < argc; ++i) {
         if (passThrough) {
@@ -141,6 +162,11 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
                 "                  (fast pure-CPU mode; bro.kernel.gpu === false)\n"
                 "  --script-log <path>\n"
                 "                  Write script console.* output and uncaught errors to <path>\n"
+                "  --keep <dir>    Copy this build to <dir>, to compare against later\n"
+                "  --against <build> [--rounds N] [--compare-out <dir>]\n"
+                "                  Run the rest of the command line in the build at\n"
+                "                  <build> and in this one, and say what differs: each\n"
+                "                  picture taken, each line printed, the time\n"
                 "  --splash        Show splash screen during load\n"
                 "  --no-splash     Skip splash screen\n"
                 "  -e <expr>       Evaluate JavaScript and print its value (a string as\n"

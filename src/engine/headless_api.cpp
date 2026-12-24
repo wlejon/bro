@@ -500,10 +500,9 @@ std::vector<uint8_t> Engine::Impl::capturePixelsImpl(uint64_t* held) {
 
 bool Engine::screenshot(const std::string& path) {
     if (!impl_->document_) return false;
-    if (!ensureParentDir(path)) return false;
     auto pixels = capturePixels();
     if (pixels.empty()) return false;
-    return broimage::encode_png_file(path, pixels.data(), impl_->deviceScale_.drawableW, impl_->deviceScale_.drawableH, 4);
+    return writeCapture(path, pixels.data(), impl_->deviceScale_.drawableW, impl_->deviceScale_.drawableH);
 }
 
 bool Engine::screenshot(const std::string& path, int cx, int cy, int cw, int ch) {
@@ -538,8 +537,7 @@ bool Engine::screenshot(const std::string& path, int cx, int cy, int cw, int ch)
         memcpy(dst, src, cw * 4);
     }
 
-    if (!ensureParentDir(path)) return false;
-    return broimage::encode_png_file(path, cropped.data(), cw, ch, 4);
+    return writeCapture(path, cropped.data(), cw, ch);
 }
 
 // Sum of the scene graphs' last renders, each from its own timestamp pair;

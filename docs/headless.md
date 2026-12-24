@@ -48,6 +48,30 @@ A run of ten seconds or more says on stderr which lines of the page and script i
 
 A line is the call in progress, so work that is put off shows where it is waited for (here a canvas's drawing, at the read). The page's thread is sampled fifty times a second from the third second on; `BRO_SLOW_RUN=0` turns it off, and a `bro.profiler` profile takes the sampler over while it runs ([profiler-api.js](profiler-api.js): by function, with the engine's own).
 
+### What a change changed
+
+`--against <build>` runs a script in another build of bro and in this one, and says what differs. Keep the build before the change, change the engine, build, compare:
+
+```
+bro-headless --keep /tmp/before
+bro-headless --against /tmp/before <app-directory> script.js [-- args...]
+```
+
+```
+pictures: 3, 1 differ
+  002-panel.png: 1.4% of its pixels, by up to 61 of 255, in 2 places, most at 320,96 64x32
+      /tmp/bro-against-.../002-panel.png.compare.png
+  (in each: before | after | how far apart, a row for each place, most changed first)
+printed: 5 lines, 1 differ, 1 change from run to run of one build
+    frames in a second: 98
+        121 -> 97.5 (-19.4%)
+time: 3.31 s, was 3.20 s (the quicker of 2)
+```
+
+The pictures are those the script takes (`screenshot`, `screenshotCanvas`), in the order it takes them; the lines are what it prints with `console`. Each build runs the script `--rounds` times (2), in turn, and what changes between two runs of one build is counted apart, so a clock or a random number in the script is not taken for a change. A printed number counts as different when the builds are further apart than their own runs are; more rounds tell smaller differences. Every other option goes to both builds. The pictures, both builds' output and the comparison sheets are left in a new temporary directory, or in `--compare-out <dir>`. The exit code is 0 when nothing differs, 3 when something does.
+
+`<build>` is a directory with a `bro-headless` in it (one kept, another checkout's build, an unpacked release) or the executable itself. `--keep` copies the executable, the libraries beside it and `system/`.
+
 ## Headless globals
 
 These functions are available in addition to all standard DOM APIs.

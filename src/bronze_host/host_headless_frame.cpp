@@ -307,8 +307,7 @@ void installHeadlessFrame(engine::Engine& engine) {
             auto pixels = cs->getImageData(0, 0, w, h);
             if (pixels.empty()) return ev::throwError("screenshotCanvas: read failed");
 
-            bool ok = bro::ensureParentDir(path) &&
-                      broimage::encode_png_file(path, pixels.data(), w, h, 4);
+            const bool ok = bro::writeCapture(path, pixels.data(), w, h);
             if (!ok) {
                 return ev::throwError(std::string("screenshotCanvas: could not write ") + path);
             }
