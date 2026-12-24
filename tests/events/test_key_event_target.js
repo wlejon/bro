@@ -19,7 +19,7 @@ flush();
 const field = document.getElementById('field');
 const tabbable = document.getElementById('tabbable');
 
-const SDLK_a = 0x61, SDLK_LEFT = 0x40000050, SDLK_SPACE = 0x20, SDLK_RETURN = 0x0d;
+const KEY_a = 0x61, KEY_LEFT = 0x40000050, KEY_SPACE = 0x20, KEY_RETURN = 0x0d;
 
 function centre(el) {
     const b = el.getBoundingClientRect();
@@ -36,7 +36,7 @@ click(c[0], c[1]);
 flush();
 assert(document.activeElement === field, 'field focused');
 
-[SDLK_a, SDLK_LEFT, SDLK_SPACE, SDLK_RETURN].forEach(function (k) { keyDown(k); keyUp(k); });
+[KEY_a, KEY_LEFT, KEY_SPACE, KEY_RETURN].forEach(function (k) { keyDown(k); keyUp(k); });
 flush();
 
 ['down:a', 'down:ArrowLeft', 'down: ', 'down:Enter'].forEach(function (want) {
@@ -53,8 +53,8 @@ click(c[0], c[1]);
 flush();
 assert(document.activeElement === tabbable, 'the tabindex div is focused');
 
-keyDown(SDLK_a); keyUp(SDLK_a);
-keyDown(SDLK_LEFT); keyUp(SDLK_LEFT);
+keyDown(KEY_a); keyUp(KEY_a);
+keyDown(KEY_LEFT); keyUp(KEY_LEFT);
 flush();
 assert(onDiv.indexOf('a') !== -1 && onDiv.indexOf('ArrowLeft') !== -1,
        'a focused div receives keys, got ' + JSON.stringify(onDiv));
@@ -64,7 +64,7 @@ tabbable.blur();
 flush();
 const onBody = [];
 document.body.addEventListener('keydown', function (e) { onBody.push(e.target.tagName); });
-keyDown(SDLK_a); keyUp(SDLK_a);
+keyDown(KEY_a); keyUp(KEY_a);
 flush();
 assert(onBody.length >= 1 && onBody[0] === 'BODY',
        'with nothing focused the key targets the body, got ' + JSON.stringify(onBody));

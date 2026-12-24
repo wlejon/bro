@@ -97,12 +97,12 @@ GridHit gridHit(const ElTerminal::Impl& m, const dom::Element* el, float docX, f
     return h;
 }
 
-bropty::MouseEvent mouseEvent(bropty::MouseAction action, bropty::MouseButton button, int sdlMod,
+bropty::MouseEvent mouseEvent(bropty::MouseAction action, bropty::MouseButton button, int mod,
                               const GridHit& h) {
     bropty::MouseEvent ev;
     ev.action = action;
     ev.button = button;
-    ev.mods = terminal::translateMods(sdlMod);
+    ev.mods = terminal::translateMods(mod);
     ev.col = h.cell.col;
     ev.row = h.viewRow;
     ev.x = h.px;
@@ -132,25 +132,25 @@ std::string openTarget(const terminal::LinkInfo& link, const std::string& cwdUri
     return "file://" + p;
 }
 
-bool reportingMouse(const ElTerminal::Impl& m, int sdlMod) {
-    return m.session->mouseTracking() != bropty::MouseTracking::None && !(sdlMod & kModShift);
+bool reportingMouse(const ElTerminal::Impl& m, int mod) {
+    return m.session->mouseTracking() != bropty::MouseTracking::None && !(mod & kModShift);
 }
 
 } // namespace
 
-ElTerminal::MouseResult ElTerminal::mouseDown(float docX, float docY, int button, int sdlMod, int clicks) {
+ElTerminal::MouseResult ElTerminal::mouseDown(float docX, float docY, int button, int mod, int clicks) {
     Impl& m = *impl_;
     MouseResult res;
     if (!elem_) return res;
     m.lastDocX = docX;
     m.lastDocY = docY;
-    m.lastMod = sdlMod;
+    m.lastMod = mod;
     const GridHit h = gridHit(m, elem_, docX, docY);
 
-    if (reportingMouse(m, sdlMod)) {
+    if (reportingMouse(m, mod)) {
         const bropty::MouseButton b = toButton(button);
         if (b == bropty::MouseButton::None) return res;
-        m.session->sendMouse(mouseEvent(bropty::MouseAction::Press, b, sdlMod, h));
+        m.session->sendMouse(mouseEvent(bropty::MouseAction::Press, b, mod, h));
         m.reportHeld |= 1 << button;
         res.handled = true;
         res.capture = true;
@@ -172,7 +172,7 @@ ElTerminal::MouseResult ElTerminal::mouseDown(float docX, float docY, int button
     }
     if (button != 0) return res;
 
-    if (linkChord(sdlMod)) {
+    if (linkChord(mod)) {
         if (auto link = m.session->linkAt(h.cell)) {
             const std::string detail = "{\"uri\":" + termJsonString(link->target) + ",\"kind\":" +
                                        termJsonString(link->kind) + ",\"text\":" + termJsonString(link->text) + "}";
@@ -188,13 +188,13 @@ ElTerminal::MouseResult ElTerminal::mouseDown(float docX, float docY, int button
     m.drag = Impl::Drag{};
     m.drag.selecting = true;
     m.drag.anchor = h.cell;
-    if ((sdlMod & kModShift) && m.session->selectionActive()) {
+    if ((mod & kModShift) && m.session->selectionActive()) {
         m.drag.extend = true;
         m.session->selectExtend(h.cell, h.rightHalf);
     } else {
         const bropty::SelectionMode mode = clicks >= 3 ? bropty::SelectionMode::Line
                                          : clicks == 2 ? bropty::SelectionMode::Word
-                                         : (sdlMod & kModAlt) ? bropty::SelectionMode::Block
+                                         : (mod & kModAlt) ? bropty::SelectionMode::Block
                                          : bropty::SelectionMode::Character;
         m.drag.character = mode == bropty::SelectionMode::Character || mode == bropty::SelectionMode::Block;
         m.session->selectStart(h.cell, mode, h.rightHalf);
@@ -204,13 +204,13 @@ ElTerminal::MouseResult ElTerminal::mouseDown(float docX, float docY, int button
     return res;
 }
 
-ElTerminal::MouseResult ElTerminal::mouseMove(float docX, float docY, int sdlMod) {
+ElTerminal::MouseResult ElTerminal::mouseMove(float docX, float docY, int mod) {
     Impl& m = *impl_;
     MouseResult res;
     if (!elem_) return res;
     m.lastDocX = docX;
     m.lastDocY = docY;
-    m.lastMod = sdlMod;
+    m.lastMod = mod;
     m.pointerInside = true;
     const GridHit h = gridHit(m, elem_, docX, docY);
 
@@ -221,24 +221,24 @@ ElTerminal::MouseResult ElTerminal::mouseMove(float docX, float docY, int sdlMod
         res.capture = true;
         return res;
     }
-    if (m.reportHeld || reportingMouse(m, sdlMod)) {
+    if (m.reportHeld || reportingMouse(m, mod)) {
         // Motion: reported under ?1002 with a button held and always under
         // ?1003 (the session's reporter drops what the mode does not ask for
         // and motion that stays in its cell).
         if (h.above == 0 || m.reportHeld)
-            m.session->sendMouse(mouseEvent(bropty::MouseAction::Motion, bropty::MouseButton::None, sdlMod, h));
+            m.session->sendMouse(mouseEvent(bropty::MouseAction::Motion, bropty::MouseButton::None, mod, h));
         res.handled = true;
         res.capture = m.reportHeld != 0;
     }
     // Links under the pointer are underlined while it is there.
     std::optional<terminal::LinkInfo> link;
-    if (h.above == 0 && !reportingMouse(m, sdlMod)) link = m.session->linkAt(h.cell);
+    if (h.above == 0 && !reportingMouse(m, mod)) link = m.session->linkAt(h.cell);
     m.session->setHover(link ? std::optional<bropty::RowPos>(h.cell) : std::nullopt);
     m.hover = std::move(link);
     return res;
 }
 
-ElTerminal::MouseResult ElTerminal::mouseUp(float docX, float docY, int button, int sdlMod) {
+ElTerminal::MouseResult ElTerminal::mouseUp(float docX, float docY, int button, int mod) {
     Impl& m = *impl_;
     MouseResult res;
     if (!elem_) return res;
@@ -247,7 +247,7 @@ ElTerminal::MouseResult ElTerminal::mouseUp(float docX, float docY, int button, 
         m.reportHeld &= ~(1 << button);
         const bropty::MouseButton b = toButton(button);
         if (b != bropty::MouseButton::None)
-            m.session->sendMouse(mouseEvent(bropty::MouseAction::Release, b, sdlMod, h));
+            m.session->sendMouse(mouseEvent(bropty::MouseAction::Release, b, mod, h));
         res.handled = true;
         return res;
     }
@@ -270,7 +270,7 @@ ElTerminal::MouseResult ElTerminal::mouseUp(float docX, float docY, int button, 
     return res;
 }
 
-bool ElTerminal::wheel(float docX, float docY, float notches, int sdlMod) {
+bool ElTerminal::wheel(float docX, float docY, float notches, int mod) {
     Impl& m = *impl_;
     if (!elem_ || notches == 0.0f) return false;
     // Whole notches; a trackpad's fractions accumulate.
@@ -281,12 +281,12 @@ bool ElTerminal::wheel(float docX, float docY, float notches, int sdlMod) {
     const GridHit h = gridHit(m, elem_, docX, docY);
     const bropty::MouseButton b = steps > 0 ? bropty::MouseButton::WheelUp : bropty::MouseButton::WheelDown;
 
-    if (reportingMouse(m, sdlMod) || m.session->altScreen()) {
+    if (reportingMouse(m, mod) || m.session->altScreen()) {
         // Reported to the program; on the alternate screen without reporting
         // the session sends arrow keys under ?1007, and nothing else scrolls
         // (that screen has no history).
         for (int i = 0; i < std::abs(steps); ++i)
-            m.session->sendMouse(mouseEvent(bropty::MouseAction::Press, b, sdlMod, h));
+            m.session->sendMouse(mouseEvent(bropty::MouseAction::Press, b, mod, h));
         return true;
     }
     const terminal::ViewState before = m.session->viewState();
@@ -308,9 +308,9 @@ void ElTerminal::mouseLeave() {
     }
 }
 
-std::string ElTerminal::pointerCursor(int sdlMod) const {
+std::string ElTerminal::pointerCursor(int mod) const {
     const Impl& m = *impl_;
-    if (reportingMouse(m, sdlMod)) return "default";
+    if (reportingMouse(m, mod)) return "default";
     std::string shape = m.session->pointerShape();
     if (!shape.empty()) return shape;
     if (m.hover) return "pointer";

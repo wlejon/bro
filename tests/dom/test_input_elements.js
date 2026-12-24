@@ -4,17 +4,17 @@
 
 const root = document.getElementById('root');
 
-// SDL keycodes
-const SDLK_BACKSPACE = 0x08;
-const SDLK_DELETE = 0x7f;
-const SDLK_LEFT = 0x40000050;
-const SDLK_RIGHT = 0x4000004f;
-const SDLK_HOME = 0x4000004a;
-const SDLK_END = 0x4000004d;
-const SDLK_UP = 0x40000052;
-const SDLK_DOWN = 0x40000051;
-const SDLK_RETURN = 0x0d;
-const SDLK_SPACE = 0x20;
+// Keycodes
+const KEY_BACKSPACE = 0x08;
+const KEY_DELETE = 0x7f;
+const KEY_LEFT = 0x40000050;
+const KEY_RIGHT = 0x4000004f;
+const KEY_HOME = 0x4000004a;
+const KEY_END = 0x4000004d;
+const KEY_UP = 0x40000052;
+const KEY_DOWN = 0x40000051;
+const KEY_RETURN = 0x0d;
+const KEY_SPACE = 0x20;
 
 // =========================================================================
 // Text input — typing, backspace, delete, arrows, home/end
@@ -31,31 +31,31 @@ textInput('Hello');
 assert(t.value === 'Hello', 'typed Hello, got: ' + t.value);
 
 // Backspace deletes last char
-keyDown(SDLK_BACKSPACE);
-keyUp(SDLK_BACKSPACE);
+keyDown(KEY_BACKSPACE);
+keyUp(KEY_BACKSPACE);
 assert(t.value === 'Hell', 'backspace, got: ' + t.value);
 
 // Home moves cursor to start
-keyDown(SDLK_HOME);
-keyUp(SDLK_HOME);
+keyDown(KEY_HOME);
+keyUp(KEY_HOME);
 // Delete removes char at cursor
-keyDown(SDLK_DELETE);
-keyUp(SDLK_DELETE);
+keyDown(KEY_DELETE);
+keyUp(KEY_DELETE);
 assert(t.value === 'ell', 'home+delete removes first char, got: ' + t.value);
 
 // End + type appends
-keyDown(SDLK_END);
-keyUp(SDLK_END);
+keyDown(KEY_END);
+keyUp(KEY_END);
 textInput('o');
 assert(t.value === 'ello', 'end+type appends, got: ' + t.value);
 
 // Arrow keys (no value change expected)
-keyDown(SDLK_LEFT);  keyUp(SDLK_LEFT);
-keyDown(SDLK_RIGHT); keyUp(SDLK_RIGHT);
+keyDown(KEY_LEFT);  keyUp(KEY_LEFT);
+keyDown(KEY_RIGHT); keyUp(KEY_RIGHT);
 
 // Return key (may blur per impl) — just exercise, don't assert focus state
-keyDown(SDLK_RETURN);
-keyUp(SDLK_RETURN);
+keyDown(KEY_RETURN);
+keyUp(KEY_RETURN);
 
 // =========================================================================
 // Checkbox — click and space
@@ -109,8 +109,8 @@ const rRng = rng.getBoundingClientRect();
 click(rRng.left + rRng.width / 2, rRng.top + rRng.height / 2);
 
 const beforeRight = parseFloat(rng.value);
-keyDown(SDLK_RIGHT);
-keyUp(SDLK_RIGHT);
+keyDown(KEY_RIGHT);
+keyUp(KEY_RIGHT);
 const afterRight = parseFloat(rng.value);
 // The arrow handler increments by step (5) and clamps to max.
 // Some impls may dispatch through click path differently; just verify
@@ -118,8 +118,8 @@ const afterRight = parseFloat(rng.value);
 assert(afterRight >= beforeRight,
        'range right arrow does not decrease, before=' + beforeRight + ' after=' + afterRight);
 
-keyDown(SDLK_LEFT);
-keyUp(SDLK_LEFT);
+keyDown(KEY_LEFT);
+keyUp(KEY_LEFT);
 const afterLeft = parseFloat(rng.value);
 assert(afterLeft <= afterRight, 'range left arrow does not increase');
 
@@ -132,14 +132,14 @@ const n = document.getElementById('n');
 const rN = n.getBoundingClientRect();
 click(rN.left + 5, rN.top + 5);
 
-keyDown(SDLK_UP);
-keyUp(SDLK_UP);
+keyDown(KEY_UP);
+keyUp(KEY_UP);
 assert(n.value === '6' || parseFloat(n.value) === 6, 'number up increments, got ' + n.value);
 
-keyDown(SDLK_DOWN);
-keyUp(SDLK_DOWN);
-keyDown(SDLK_DOWN);
-keyUp(SDLK_DOWN);
+keyDown(KEY_DOWN);
+keyUp(KEY_DOWN);
+keyDown(KEY_DOWN);
+keyUp(KEY_DOWN);
 assert(parseFloat(n.value) === 4, 'number down decrements');
 
 // Typing non-numeric chars filtered
@@ -162,8 +162,8 @@ textInput('line one');
 assert(ta.value === 'line one', 'textarea typed, got: ' + ta.value);
 
 // Backspace works in textarea
-keyDown(SDLK_BACKSPACE);
-keyUp(SDLK_BACKSPACE);
+keyDown(KEY_BACKSPACE);
+keyUp(KEY_BACKSPACE);
 assert(ta.value === 'line on', 'backspace removes char, got: ' + ta.value);
 
 // =========================================================================

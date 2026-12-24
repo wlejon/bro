@@ -130,7 +130,7 @@ const fired = [];
 const handler = (e) => fired.push({ action: e.detail.action, phase: e.detail.phase });
 document.addEventListener('action', handler);
 
-// SDL keycode 'k' = 107
+// keycode of 'k' = 107
 keyDown(107);
 keyUp(107);
 

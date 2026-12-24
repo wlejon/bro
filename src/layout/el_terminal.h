@@ -227,8 +227,8 @@ public:
     // A key press / release. True when the terminal took it (it was sent, or
     // is held for the text input that follows it); false leaves it to the
     // engine (it is nothing a terminal encodes).
-    bool keyDown(int keycode, int scancode, int sdlMod, bool repeat);
-    bool keyUp(int keycode, int scancode, int sdlMod);
+    bool keyDown(int keycode, int scancode, int mod, bool repeat);
+    bool keyUp(int keycode, int scancode, int mod);
     // The page cancelled a keydown: the text input it would make is not typed.
     void keyCancelled();
     // Committed text (typing, an IME commit).
@@ -244,7 +244,7 @@ public:
 
     // ---- the mouse (el_terminal_mouse.cpp) -----------------------------------
     // Positions are in document CSS px (the element's absolute content box
-    // is the grid's origin). `sdlMod` the held modifiers, `clicks` the
+    // is the grid's origin). `mod` the held modifiers, `clicks` the
     // press's click count (2 = double click). True when the terminal used
     // the event (a selection gesture, a report to the program, a scroll).
     // Copy-on-select goes through Host::writeClipboard and a link click
@@ -255,14 +255,14 @@ public:
         bool capture = false;        // keep routing moves and the release here
         std::optional<std::string> pasteText;  // middle click: paste this
     };
-    MouseResult mouseDown(float docX, float docY, int button, int sdlMod, int clicks);
-    MouseResult mouseMove(float docX, float docY, int sdlMod);
-    MouseResult mouseUp(float docX, float docY, int button, int sdlMod);
+    MouseResult mouseDown(float docX, float docY, int button, int mod, int clicks);
+    MouseResult mouseMove(float docX, float docY, int mod);
+    MouseResult mouseUp(float docX, float docY, int button, int mod);
     // `notches` > 0 scrolls up (towards history), the wheel's sign.
-    bool wheel(float docX, float docY, float notches, int sdlMod);
+    bool wheel(float docX, float docY, float notches, int mod);
     void mouseLeave();
     // The CSS cursor the pointer shows over the element right now.
-    std::string pointerCursor(int sdlMod) const;
+    std::string pointerCursor(int mod) const;
     // The program changed the pointer shape since the last call (OSC 22).
     bool takeCursorChanged();
 

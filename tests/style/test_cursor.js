@@ -1,9 +1,9 @@
 // CSS `cursor` → OS cursor shape mapping, observed through the headless
 // currentCursor() seam. The engine re-resolves the hovered element's computed
 // cursor on every mouseMove; in headless the mapping runs (resolvedCursor_)
-// while the SDL cursor apply is windowed-only, so this asserts the full
+// while setting the real cursor is windowed-only, so this asserts the full
 // hit-test → computed-style → shape pipeline short of the actual OS call.
-// The windowed SDL_SetCursor half is verified manually.
+// The windowed half is verified manually.
 
 const root = document.getElementById('root');
 root.innerHTML = `
@@ -36,7 +36,7 @@ function at(y, expected, label) {
 // Author-styled keywords
 at(20,  'pointer',     'cursor:pointer');
 at(60,  'text',        'cursor:text');
-at(100, 'move',        'cursor:grab maps to move (SDL has no grab shape)');
+at(100, 'move',        'cursor:grab maps to move (there is no grab shape)');
 at(140, 'default',     'unstyled element');
 at(180, 'none',        'cursor:none resolves to hidden');
 at(220, 'crosshair',   'cursor inherits into child span');

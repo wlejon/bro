@@ -277,12 +277,12 @@ void ElTerminal::flushDeferredKey() {
     m.session->sendKey(m.deferred);  // no text came: the encoder derives it
 }
 
-bool ElTerminal::keyDown(int keycode, int scancode, int sdlMod, bool repeat) {
+bool ElTerminal::keyDown(int keycode, int scancode, int mod, bool repeat) {
     Impl& m = *impl_;
     flushDeferredKey();
     m.suppressText = false;
     const terminal::TranslatedKey tk = terminal::translateKey(
-        keycode, scancode, sdlMod, repeat ? bropty::KeyAction::Repeat : bropty::KeyAction::Press);
+        keycode, scancode, mod, repeat ? bropty::KeyAction::Repeat : bropty::KeyAction::Press);
     if (tk.kind == terminal::KeyKind::None) return false;
     m.blinkEpoch = m.nowMs;  // the cursor shows solid while typing
     m.layerDirty = true;
@@ -313,12 +313,12 @@ void ElTerminal::keyCancelled() {
     impl_->suppressText = true;
 }
 
-bool ElTerminal::keyUp(int keycode, int scancode, int sdlMod) {
+bool ElTerminal::keyUp(int keycode, int scancode, int mod) {
     flushDeferredKey();
     // The text a key makes arrives between its press and its release: past
     // the release, text is typed (an IME commit), not that key's echo.
     impl_->suppressText = false;
-    const terminal::TranslatedKey tk = terminal::translateKey(keycode, scancode, sdlMod, bropty::KeyAction::Release);
+    const terminal::TranslatedKey tk = terminal::translateKey(keycode, scancode, mod, bropty::KeyAction::Release);
     if (tk.kind == terminal::KeyKind::None) return false;
     impl_->session->sendKey(tk.ev);  // only the kitty protocol (flag 2) reports releases
     return true;

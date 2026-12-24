@@ -27,9 +27,9 @@ function probe(appDir, home, steps) {
     return JSON.parse(line.slice(line.indexOf('RESULT:') + 7));
 }
 
-const SDLK_F5 = 0x4000003E;
-const SDL_SCANCODE_F5 = 62;
-const steps = 'keyDown(' + SDLK_F5 + ', ' + SDL_SCANCODE_F5 + ', 0); keyUp(' + SDLK_F5 + ', ' + SDL_SCANCODE_F5 + ', 0); advanceTime(32);' +
+const KEY_F5 = 0x4000003E;
+const SCAN_F5 = 62;
+const steps = 'keyDown(' + KEY_F5 + ', ' + SCAN_F5 + ', 0); keyUp(' + KEY_F5 + ', ' + SCAN_F5 + ', 0); advanceTime(32);' +
     'globalThis.__r = { keys: bro.settings.getActionKeys("system_reload_app"),' +
     ' action: bro.settings.getKeyAction("F5"), seen: window.keysSeen || null }';
 

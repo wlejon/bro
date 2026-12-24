@@ -61,9 +61,9 @@ textInput('Hello');
 assert(a.value === 'Hello', 'textInput populates focused input, got: ' + a.value);
 
 // Tab moves focus (if supported)
-// SDL_SCANCODE_TAB = 43, SDL_KMOD_NONE = 0
+// SCAN_TAB = 43, KMOD_NONE = 0
 // Note: tab handling depends on engine input handling — just verify no crash.
-keyDown(0x09); // SDLK_TAB
+keyDown(0x09); // KEY_TAB
 keyUp(0x09);
 
 // --- input event on typing ---

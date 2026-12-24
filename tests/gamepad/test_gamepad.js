@@ -155,7 +155,7 @@ pad.vibrationActuator.playEffect('dual-rumble', {
 flush(); // run microtasks
 assert(effectResult === 'complete', 'playEffect resolves "complete", got ' + effectResult);
 
-// Trigger rumble (SDL_RumbleGamepadTriggers) — an advertised second effect;
+// Trigger rumble — an advertised second effect;
 // on a virtual pad the request is recorded and resolves like dual-rumble.
 assert(Array.isArray(pad.vibrationActuator.effects) &&
        pad.vibrationActuator.effects.indexOf('trigger-rumble') !== -1,

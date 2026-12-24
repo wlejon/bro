@@ -12,9 +12,8 @@
 //   character nor a HID position use kExtendedMask.
 // - KeyMods is the modifier state as left/right bits.
 //
-// The numbering is SDL3's (SDL_Scancode, SDL_Keycode, SDL_Keymod are the same
-// HID-based model), so the SDL backend passes its values through unchanged and
-// asserts the equivalence at compile time. Nothing here depends on SDL.
+// The numbering is this HID-based model, the one the headless hooks and the
+// tests write their keys in.
 
 #include <cstdint>
 

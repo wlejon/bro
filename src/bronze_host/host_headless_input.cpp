@@ -83,8 +83,8 @@ void installHeadlessInput(engine::Engine& engine) {
             int btn = a.size() > 2 && !ev::isUndefined(a[2]) ? satCast<int>(ev::toDouble(a[2])) : 0;
             const uint64_t wid = argWindowId(a, 3);
             const float fy = toWindowY(&engine, y, wid);
-            if (wid) engine.hostMouseDown(wid, static_cast<float>(x), fy, domToSdlButton(btn));
-            else engine.handleMouseDown(static_cast<float>(x), fy, domToSdlButton(btn));
+            if (wid) engine.hostMouseDown(wid, static_cast<float>(x), fy, domToPlatformButton(btn));
+            else engine.handleMouseDown(static_cast<float>(x), fy, domToPlatformButton(btn));
             engine.flush();
             return ev::undefined();
         }, 2, "mouseDown"));
@@ -98,8 +98,8 @@ void installHeadlessInput(engine::Engine& engine) {
             int btn = a.size() > 2 && !ev::isUndefined(a[2]) ? satCast<int>(ev::toDouble(a[2])) : 0;
             const uint64_t wid = argWindowId(a, 3);
             const float fy = toWindowY(&engine, y, wid);
-            if (wid) engine.hostMouseUp(wid, static_cast<float>(x), fy, domToSdlButton(btn));
-            else engine.handleMouseUp(static_cast<float>(x), fy, domToSdlButton(btn));
+            if (wid) engine.hostMouseUp(wid, static_cast<float>(x), fy, domToPlatformButton(btn));
+            else engine.handleMouseUp(static_cast<float>(x), fy, domToPlatformButton(btn));
             engine.flush();
             return ev::undefined();
         }, 2, "mouseUp"));
@@ -204,7 +204,7 @@ void installHeadlessInput(engine::Engine& engine) {
             const float x = static_cast<float>(ev::toDouble(a[1]));
             const float y = static_cast<float>(ev::toDouble(a[2]));
             const double extra = a.size() > 3 && !ev::isUndefined(a[3]) ? ev::toDouble(a[3]) : 0.0;
-            const int button = type == "wheel" ? 1 : domToSdlButton(satCast<int>(extra));
+            const int button = type == "wheel" ? 1 : domToPlatformButton(satCast<int>(extra));
             const bool shell = engine.injectHostPointer(type, x, y, button, type == "wheel" ? static_cast<float>(extra) : 0.0f);
             engine.flush();
             return ev::fromBool(shell);
@@ -226,13 +226,13 @@ void installHeadlessInput(engine::Engine& engine) {
             int btn = a.size() > 2 && !ev::isUndefined(a[2]) ? satCast<int>(ev::toDouble(a[2])) : 0;
             const uint64_t wid = argWindowId(a, 3);
             const float fy = toWindowY(&engine, y, wid);
-            int sdlBtn = domToSdlButton(btn);
+            int platformButton = domToPlatformButton(btn);
             if (wid) {
-                engine.hostMouseDown(wid, static_cast<float>(x), fy, sdlBtn);
-                engine.hostMouseUp(wid, static_cast<float>(x), fy, sdlBtn);
+                engine.hostMouseDown(wid, static_cast<float>(x), fy, platformButton);
+                engine.hostMouseUp(wid, static_cast<float>(x), fy, platformButton);
             } else {
-                engine.handleMouseDown(static_cast<float>(x), fy, sdlBtn);
-                engine.handleMouseUp(static_cast<float>(x), fy, sdlBtn);
+                engine.handleMouseDown(static_cast<float>(x), fy, platformButton);
+                engine.handleMouseUp(static_cast<float>(x), fy, platformButton);
             }
             engine.flush();
             return ev::undefined();

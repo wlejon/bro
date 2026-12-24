@@ -13,13 +13,13 @@
 // the glyph that is drawn; deletion has no such constraint and stays on the
 // simpler, font-independent domain.
 
-const SDLK_BACKSPACE = 8;
-const SDLK_DELETE = 127;
-const SDLK_RETURN = 13;
-const SDLK_LEFT = 0x40000050;
-const SDLK_RIGHT = 0x4000004F;
-const SDLK_Z = 122;
-const SDLK_Y = 121;
+const KEY_BACKSPACE = 8;
+const KEY_DELETE = 127;
+const KEY_RETURN = 13;
+const KEY_LEFT = 0x40000050;
+const KEY_RIGHT = 0x4000004F;
+const KEY_Z = 122;
+const KEY_Y = 121;
 const KMOD_LCTRL = 0x0040;
 
 const root = document.getElementById('root');
@@ -29,8 +29,8 @@ function press(key, mod) {
     keyUp(key, 0, mod || 0);
     flush();
 }
-function undo() { press(SDLK_Z, KMOD_LCTRL); }
-function redo() { press(SDLK_Y, KMOD_LCTRL); }
+function undo() { press(KEY_Z, KMOD_LCTRL); }
+function redo() { press(KEY_Y, KMOD_LCTRL); }
 
 function freshHost(html) {
     root.innerHTML =
@@ -62,7 +62,7 @@ function caret(ed, off, node) {
     for (const [text, want] of cases) {
         const ed = freshHost(text);
         caret(ed, ed.firstChild.data.length);
-        press(SDLK_BACKSPACE);
+        press(KEY_BACKSPACE);
         assert(ed.textContent === want,
                'backspace in ' + JSON.stringify(text) + ' gave ' +
                JSON.stringify(ed.textContent) + ', want ' + JSON.stringify(want));
@@ -82,7 +82,7 @@ function caret(ed, off, node) {
     for (const [text, want] of cases) {
         const ed = freshHost(text);
         caret(ed, 0);
-        press(SDLK_DELETE);
+        press(KEY_DELETE);
         assert(ed.textContent === want,
                'delete in ' + JSON.stringify(text) + ' gave ' +
                JSON.stringify(ed.textContent) + ', want ' + JSON.stringify(want));
@@ -99,7 +99,7 @@ function caret(ed, off, node) {
     const ed = freshHost(text);
     caret(ed, ed.firstChild.data.length);
     for (let i = 0; i < 5; i++) {
-        press(SDLK_BACKSPACE);
+        press(KEY_BACKSPACE);
         assert(ed.textContent.indexOf('�') === -1,
                'step ' + i + ' left a replacement char: ' +
                JSON.stringify(ed.textContent));
@@ -121,8 +121,8 @@ function caret(ed, off, node) {
     assert(ed.textContent === text,
            'typed the multi-byte string, got ' + JSON.stringify(ed.textContent));
 
-    press(SDLK_BACKSPACE);
-    press(SDLK_BACKSPACE);
+    press(KEY_BACKSPACE);
+    press(KEY_BACKSPACE);
     assert(ed.textContent === 'aé日',
            'two backspaces drop emoji then z, got ' +
            JSON.stringify(ed.textContent));
@@ -148,16 +148,16 @@ function caret(ed, off, node) {
     const ed = freshHost('a日b');
     const sel = window.getSelection();
     caret(ed, 0);
-    press(SDLK_RIGHT);
+    press(KEY_RIGHT);
     assert(sel.focusOffset === 1, 'right past "a" -> 1, got ' + sel.focusOffset);
-    press(SDLK_RIGHT);
+    press(KEY_RIGHT);
     assert(sel.focusOffset === 2,
            'right past the CJK char -> 2, got ' + sel.focusOffset);
-    press(SDLK_RIGHT);
+    press(KEY_RIGHT);
     assert(sel.focusOffset === 3, 'right past "b" -> 3, got ' + sel.focusOffset);
-    press(SDLK_LEFT);
+    press(KEY_LEFT);
     assert(sel.focusOffset === 2, 'left back over "b" -> 2, got ' + sel.focusOffset);
-    press(SDLK_LEFT);
+    press(KEY_LEFT);
     assert(sel.focusOffset === 1,
            'left back over the CJK char -> 1, got ' + sel.focusOffset);
 }
@@ -167,8 +167,8 @@ function caret(ed, off, node) {
     const ed = freshHost('a😀b');
     const sel = window.getSelection();
     caret(ed, 0);
-    press(SDLK_RIGHT);
-    press(SDLK_RIGHT);
+    press(KEY_RIGHT);
+    press(KEY_RIGHT);
     assert(sel.focusOffset === 3,
            'one step crosses the whole surrogate pair -> 3, got ' + sel.focusOffset);
 }
@@ -243,7 +243,7 @@ function clickAt(el, dx, dy) {
     const ed = freshHost('ab<b>cd</b>ef');
     const sel = window.getSelection();
     caret(ed, 0, ed.querySelector('b').firstChild);
-    press(SDLK_BACKSPACE);
+    press(KEY_BACKSPACE);
     assert(ed.innerHTML === 'a<b>cd</b>ef',
            'backspace at offset 0 crosses into the previous text node, got ' +
            JSON.stringify(ed.innerHTML));
@@ -254,7 +254,7 @@ function clickAt(el, dx, dy) {
     // Delete at the end of a text node takes the first character of the next.
     const ed = freshHost('ab<b>cd</b>ef');
     caret(ed, 2);
-    press(SDLK_DELETE);
+    press(KEY_DELETE);
     assert(ed.innerHTML === 'ab<b>d</b>ef',
            'delete at end of a text node crosses forward, got ' +
            JSON.stringify(ed.innerHTML));
@@ -265,7 +265,7 @@ function clickAt(el, dx, dy) {
     const ed = freshHost('ab<b>c</b>ef');
     const sel = window.getSelection();
     caret(ed, 1, ed.querySelector('b').firstChild);
-    press(SDLK_BACKSPACE);
+    press(KEY_BACKSPACE);
     assert(ed.querySelector('b') === null,
            'the emptied inline is removed, got ' + JSON.stringify(ed.innerHTML));
     assert(ed.textContent === 'abef',
@@ -285,7 +285,7 @@ function clickAt(el, dx, dy) {
     // Cross-node deletion round-trips through undo.
     const ed = freshHost('ab<b>c</b>ef');
     caret(ed, 1, ed.querySelector('b').firstChild);
-    press(SDLK_BACKSPACE);
+    press(KEY_BACKSPACE);
     assert(ed.textContent === 'abef', 'deleted across nodes');
     undo();
     assert(ed.textContent === 'abcef',
@@ -306,7 +306,7 @@ function clickAt(el, dx, dy) {
     flush();
     const ed = document.getElementById('ed');
     caret(ed, 0);
-    press(SDLK_BACKSPACE);
+    press(KEY_BACKSPACE);
     assert(ed.textContent === 'xy',
            'backspace at the host start is a no-op, got ' +
            JSON.stringify(ed.textContent));
@@ -322,7 +322,7 @@ function clickAt(el, dx, dy) {
     flush();
     const ed = document.getElementById('ed');
     caret(ed, 2);
-    press(SDLK_DELETE);
+    press(KEY_DELETE);
     assert(ed.textContent === 'xy',
            'delete at the host end is a no-op, got ' +
            JSON.stringify(ed.textContent));
@@ -335,14 +335,14 @@ function clickAt(el, dx, dy) {
     const ed = freshHost('');
     clickAt(ed, 4, 4);
     textInput('a');
-    press(SDLK_RETURN);
+    press(KEY_RETURN);
     textInput('b');
     flush();
     assert(ed.querySelector('br') !== null, 'Enter inserted a <br>');
 
     // Caret is after "b"; two backspaces remove "b" then the <br>.
-    press(SDLK_BACKSPACE);
-    press(SDLK_BACKSPACE);
+    press(KEY_BACKSPACE);
+    press(KEY_BACKSPACE);
     assert(ed.querySelector('br') === null,
            'backspace removes the <br>, got ' + JSON.stringify(ed.innerHTML));
     assert(ed.textContent === 'a',
@@ -355,8 +355,8 @@ function clickAt(el, dx, dy) {
     // it is structural, so it stands as its own undo entry.
     const ed = freshHost('ab<b>cd</b>ef');
     caret(ed, 2, ed.querySelector('b').firstChild);
-    press(SDLK_BACKSPACE);   // same-node: "cd" -> "c"
-    press(SDLK_BACKSPACE);   // same-node, empties: structural
+    press(KEY_BACKSPACE);   // same-node: "cd" -> "c"
+    press(KEY_BACKSPACE);   // same-node, empties: structural
     assert(ed.textContent === 'abef',
            'both characters gone, got ' + JSON.stringify(ed.textContent));
     undo();

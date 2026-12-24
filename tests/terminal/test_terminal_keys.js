@@ -11,7 +11,7 @@ const fs = require('fs');
 
 const CHILD = path.join(path.dirname(process.execPath),
                         process.platform === 'win32' ? 'bro_pty_child.exe' : 'bro_pty_child');
-const SDLK = { RETURN: 13, TAB: 9, BACKSPACE: 8, UP: 0x40000052, a: 97, c: 99, x: 120 };
+const KEY = { RETURN: 13, TAB: 9, BACKSPACE: 8, UP: 0x40000052, a: 97, c: 99, x: 120 };
 const KMOD_LCTRL = 0x0040;
 
 function waitFor(pred, what, ms) {
@@ -57,15 +57,15 @@ if (!fs.existsSync(CHILD)) {
     let seen = 0;
     const keep = (e) => { ++seen; if (e.key === 'x') e.preventDefault(); };
     t.addEventListener('keydown', keep);
-    typeKey(SDLK.x, 'x');
+    typeKey(KEY.x, 'x');
 
-    typeKey(SDLK.a, 'a');
-    typeKey(SDLK.RETURN);
-    typeKey(SDLK.TAB);
+    typeKey(KEY.a, 'a');
+    typeKey(KEY.RETURN);
+    typeKey(KEY.TAB);
     assert(document.activeElement === t, 'Tab went to the child, focus stayed');
-    typeKey(SDLK.c, null, KMOD_LCTRL);
-    typeKey(SDLK.BACKSPACE);
-    typeKey(SDLK.UP);
+    typeKey(KEY.c, null, KMOD_LCTRL);
+    typeKey(KEY.BACKSPACE);
+    typeKey(KEY.UP);
     textInput('é');  // committed text with no key behind it
 
     waitFor(() => !t.running, 'the child to report and exit');
@@ -90,7 +90,7 @@ if (!fs.existsSync(CHILD)) {
     k.focus();
     advanceTime(16);
     typeKey(27);                       // Escape: CSI 27 u
-    typeKey(SDLK.c, null, KMOD_LCTRL); // Ctrl+C: CSI 99 ; 5 u
+    typeKey(KEY.c, null, KMOD_LCTRL); // Ctrl+C: CSI 99 ; 5 u
     typeKey(98, 'b');                  // b
     waitFor(() => !k.running, 'the kitty child to report');
     const km = /KEYS:([0-9a-f]*)/.exec(k.screenText());
@@ -99,6 +99,6 @@ if (!fs.existsSync(CHILD)) {
     // Keys typed into a terminal that is not focused go elsewhere.
     before.focus();
     advanceTime(16);
-    typeKey(SDLK.a, 'a');
+    typeKey(KEY.a, 'a');
     assert(before.value === 'a', 'an unfocused terminal leaves typing to the focused input');
 }

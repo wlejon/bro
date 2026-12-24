@@ -30,7 +30,7 @@ namespace bro::engine {
 // W3C standard-layout name tables
 // ---------------------------------------------------------------------------
 
-// Indexed by W3C button index. Names are SDL's mapping-string fields
+// Indexed by W3C button index. Names are the common mapping-string fields
 // (leftshoulder, dpup, back, guide, ...) — the strings apps bind with in
 // bro.settings ("gamepad:south").
 static const char* kButtonNames[kGamepadButtonCount] = {

@@ -32,12 +32,12 @@ click((fr.left + fr.width / 2) | 0, (fr.top + fr.height / 2) | 0);
 flush();
 assert(document.activeElement === field, 'field is focused');
 
-// SDL keycodes.
-const SDLK_a = 0x61, SDLK_z = 0x7a, SDLK_1 = 0x31;
-const SDLK_RETURN = 0x0d, SDLK_BACKSPACE = 0x08, SDLK_ESCAPE = 0x1b;
-const SDLK_LEFT = 0x40000050, SDLK_SPACE = 0x20;
+// Keycodes.
+const KEY_a = 0x61, KEY_z = 0x7a, KEY_1 = 0x31;
+const KEY_RETURN = 0x0d, KEY_BACKSPACE = 0x08, KEY_ESCAPE = 0x1b;
+const KEY_LEFT = 0x40000050, KEY_SPACE = 0x20;
 
-[SDLK_a, SDLK_z, SDLK_1, SDLK_RETURN, SDLK_BACKSPACE, SDLK_ESCAPE, SDLK_LEFT, SDLK_SPACE]
+[KEY_a, KEY_z, KEY_1, KEY_RETURN, KEY_BACKSPACE, KEY_ESCAPE, KEY_LEFT, KEY_SPACE]
     .forEach(function (k) { keyDown(k); keyUp(k); });
 flush();
 

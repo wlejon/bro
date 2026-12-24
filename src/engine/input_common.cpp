@@ -44,8 +44,8 @@ dom::KeyboardEvent makeKeyboardEvent(const char* type,
                                      int keycode, int scancode,
                                      int mod, bool repeat) {
     dom::KeyboardEvent evt(type);
-    evt.setKey(sdlKeycodeToWebKey(keycode, mod));
-    evt.setCode(sdlScancodeToWebCode(scancode));
+    evt.setKey(keycodeToWebKey(keycode, mod));
+    evt.setCode(scancodeToWebCode(scancode));
     evt.setCtrlKey((mod & platform::kmod::Ctrl) != 0);
     evt.setShiftKey((mod & platform::kmod::Shift) != 0);
     evt.setAltKey((mod & platform::kmod::Alt) != 0);
@@ -65,14 +65,14 @@ dom::KeyboardEvent makeKeyboardEvent(const char* type,
     return evt;
 }
 
-int sdlToDomButton(int sdlButton) {
-    switch (sdlButton) {
+int platformToDomButton(int platformButton) {
+    switch (platformButton) {
         case 1: return 0;
         case 2: return 1;
         case 3: return 2;
         case 4: return 3;
         case 5: return 4;
-        default: return sdlButton - 1;
+        default: return platformButton - 1;
     }
 }
 

@@ -243,7 +243,7 @@ void WindowHosts::processPending() {
         h->boxW = w;
         h->boxH = ht;
         createPresenter(*h);
-        LOG_INFO("bro.window: opened secondary window id=%llu sdl=%u (%dx%d%s)",
+        LOG_INFO("bro.window: opened secondary window id=%llu window=%u (%dx%d%s)",
                  static_cast<unsigned long long>(h->id), h->windowId, w, ht,
                  h->opts.hidden ? ", hidden" : "");
         createDoc(*h, source);

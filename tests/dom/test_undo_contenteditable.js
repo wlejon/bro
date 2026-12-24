@@ -9,12 +9,12 @@
 // When script mutates the tree under a pending entry the stack refuses to
 // restore (and drops its history) rather than splicing into the wrong place.
 
-const SDLK_RETURN = 13;
-const SDLK_BACKSPACE = 8;
-const SDLK_DELETE = 127;
-const SDLK_Y = 121;
-const SDLK_Z = 122;
-const SDLK_LEFT = 0x40000050;
+const KEY_RETURN = 13;
+const KEY_BACKSPACE = 8;
+const KEY_DELETE = 127;
+const KEY_Y = 121;
+const KEY_Z = 122;
+const KEY_LEFT = 0x40000050;
 const KMOD_LSHIFT = 0x0001;
 const KMOD_LCTRL = 0x0040;
 
@@ -25,9 +25,9 @@ function press(key, mod) {
     keyUp(key, 0, mod || 0);
     flush();
 }
-function undo() { press(SDLK_Z, KMOD_LCTRL); }
-function redoY() { press(SDLK_Y, KMOD_LCTRL); }
-function redoShiftZ() { press(SDLK_Z, KMOD_LCTRL | KMOD_LSHIFT); }
+function undo() { press(KEY_Z, KMOD_LCTRL); }
+function redoY() { press(KEY_Y, KMOD_LCTRL); }
+function redoShiftZ() { press(KEY_Z, KMOD_LCTRL | KMOD_LSHIFT); }
 
 function freshHost(html, id) {
     root.innerHTML =
@@ -92,7 +92,7 @@ function selOffsets() {
     clickInto(ed);             // empty host: the press path plants the caret
     textInput('a'); textInput('b');
     flush();
-    press(SDLK_LEFT);                 // caret move breaks coalescing
+    press(KEY_LEFT);                 // caret move breaks coalescing
     textInput('c');
     flush();
     assert(ed.textContent === 'acb', 'typed a,b,Left,c -> acb, got: ' + JSON.stringify(ed.textContent));
@@ -107,7 +107,7 @@ function selOffsets() {
 {
     const ed = freshHost('hello');
     caret(ed, 5);
-    press(SDLK_BACKSPACE); press(SDLK_BACKSPACE);
+    press(KEY_BACKSPACE); press(KEY_BACKSPACE);
     assert(ed.textContent === 'hel', 'two backspaces -> hel, got: ' + JSON.stringify(ed.textContent));
     undo();
     assert(ed.textContent === 'hello',
@@ -117,7 +117,7 @@ function selOffsets() {
 {
     const ed = freshHost('hello');
     caret(ed, 0);
-    press(SDLK_DELETE); press(SDLK_DELETE);
+    press(KEY_DELETE); press(KEY_DELETE);
     assert(ed.textContent === 'llo', 'two deletes -> llo, got: ' + JSON.stringify(ed.textContent));
     undo();
     assert(ed.textContent === 'hello', 'one undo restores the delete run');
@@ -127,7 +127,7 @@ function selOffsets() {
 {
     const ed = freshHost('ab');
     caret(ed, 2);
-    press(SDLK_BACKSPACE);
+    press(KEY_BACKSPACE);
     textInput('z');
     flush();
     assert(ed.textContent === 'az', 'backspace then type -> az, got: ' + JSON.stringify(ed.textContent));
@@ -142,7 +142,7 @@ function selOffsets() {
     const ed = freshHost('');
     clickInto(ed);             // empty host: the press path plants the caret
     textInput('a');
-    press(SDLK_RETURN);
+    press(KEY_RETURN);
     textInput('b');
     flush();
     assert(ed.querySelector('br') !== null, 'Enter inserted a <br>');

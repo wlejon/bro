@@ -9,11 +9,11 @@
 // host and the flat value of a textarea are legitimately different (a <br>
 // vs a "\n"), so each surface reports its text through its own reader.
 
-const SDLK_RETURN = 13;
-const SDLK_BACKSPACE = 8;
-const SDLK_DELETE = 127;
-const SDLK_Z = 122;
-const SDLK_LEFT = 0x40000050;
+const KEY_RETURN = 13;
+const KEY_BACKSPACE = 8;
+const KEY_DELETE = 127;
+const KEY_Z = 122;
+const KEY_LEFT = 0x40000050;
 const KMOD_LCTRL = 0x0040;
 
 const root = document.getElementById('root');
@@ -23,7 +23,7 @@ function press(key, mod) {
     keyUp(key, 0, mod || 0);
     flush();
 }
-function undo() { press(SDLK_Z, KMOD_LCTRL); }
+function undo() { press(KEY_Z, KMOD_LCTRL); }
 
 // --- The two surfaces, behind one interface -------------------------------
 
@@ -119,28 +119,28 @@ parity('typing run', '', (s) => {
 // --- A caret move splits a typing run identically on both -----------------
 parity('typing split by caret move', '', (s) => {
     textInput('a'); textInput('b'); flush();
-    press(SDLK_LEFT);
+    press(KEY_LEFT);
     textInput('c'); flush();
 });
 
 // --- A backspace run is one entry; typing after it is another -------------
 parity('backspace run then typing', 'hello', (s) => {
     s.caret(5);
-    press(SDLK_BACKSPACE); press(SDLK_BACKSPACE);
+    press(KEY_BACKSPACE); press(KEY_BACKSPACE);
     textInput('p'); flush();
 });
 
 // --- A forward-delete run is one entry, distinct from a backspace run -----
 parity('delete run', 'hello', (s) => {
     s.caret(0);
-    press(SDLK_DELETE); press(SDLK_DELETE);
+    press(KEY_DELETE); press(KEY_DELETE);
 });
 
 // --- Backspaces and deletes do not merge with each other ------------------
 parity('backspace then delete', 'abcdef', (s) => {
     s.caret(3);
-    press(SDLK_BACKSPACE);
-    press(SDLK_DELETE);
+    press(KEY_BACKSPACE);
+    press(KEY_DELETE);
 });
 
 // --- Typing over a selection is discrete, then a fresh typing run ---------
@@ -176,7 +176,7 @@ parity('typing, paste, typing', '', (s) => {
     function enterTrace(makeSurface, read) {
         const s = makeSurface('');
         textInput('a'); flush();
-        press(SDLK_RETURN);
+        press(KEY_RETURN);
         textInput('b'); flush();
         const steps = [read(s)];
         for (let i = 0; i < 12; i++) {

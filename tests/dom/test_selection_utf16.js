@@ -9,8 +9,8 @@
 
 const root = document.getElementById('root');
 
-const SDLK_BACKSPACE = 0x08;
-const SDLK_Z = 122;
+const KEY_BACKSPACE = 0x08;
+const KEY_Z = 122;
 const KMOD_LCTRL = 0x0040;
 
 root.innerHTML = '<input id="t" type="text"><textarea id="ta"></textarea>';
@@ -109,17 +109,17 @@ assert(t.value === 'hé\u{1F600}', 'typed hé😀');
 assert(t.selectionStart === 4,
        'caret after emoji = 4 units, got ' + t.selectionStart);
 
-keyDown(SDLK_BACKSPACE); keyUp(SDLK_BACKSPACE);
+keyDown(KEY_BACKSPACE); keyUp(KEY_BACKSPACE);
 assert(t.value === 'hé', 'backspace removes whole emoji, got: ' + t.value);
 assert(t.selectionStart === 2, 'caret back to 2 units, got ' + t.selectionStart);
 
-keyDown(SDLK_BACKSPACE); keyUp(SDLK_BACKSPACE);
+keyDown(KEY_BACKSPACE); keyUp(KEY_BACKSPACE);
 assert(t.value === 'h', 'backspace removes é whole');
 assert(t.selectionStart === 1, 'caret at 1, got ' + t.selectionStart);
 
 // Undo (ctrl+z): the two backspaces coalesce into one delete entry, so undo
 // restores both characters; caret must stay coherent in UTF-16.
-keyDown(SDLK_Z, 0, KMOD_LCTRL); keyUp(SDLK_Z, 0, KMOD_LCTRL);
+keyDown(KEY_Z, 0, KMOD_LCTRL); keyUp(KEY_Z, 0, KMOD_LCTRL);
 assert(t.value === 'hé\u{1F600}', 'undo restores deleted run, got: ' + t.value);
 assert(t.selectionStart === 4, 'caret after undo = 4 units, got ' + t.selectionStart);
 

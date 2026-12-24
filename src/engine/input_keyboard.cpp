@@ -136,7 +136,7 @@ bool Engine::Impl::isPreferencesChord(int keycode, int mod) {
 
 bool Engine::Impl::handleGlobalHotkey(int keycode, int mod, bool repeat) {
     if (repeat || !settings_) return false;
-    const std::string webKey = sdlKeycodeToWebKey(keycode, mod);
+    const std::string webKey = keycodeToWebKey(keycode, mod);
     const std::string action = settings_->getActionForKey(webKey);
     if (action == "system_toggle_perf") {
         systemPanels_->togglePerf();
@@ -209,7 +209,7 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
     impl_->input_.dropTextAfterKeyDown = false;
     if (!modifierBitForKeycode(keycode)) dom::Document::noteInputModality(true);
     impl_->input_.heldModifierMask |= modifierBitForKeycode(keycode);
-    impl_->gameInput_->noteKeyHeld(keycode, sdlKeycodeToWebKey(keycode, mod));
+    impl_->gameInput_->noteKeyHeld(keycode, keycodeToWebKey(keycode, mod));
 
     // A captured <remoteview> takes every key, ahead of everything of bro's
     // own (input_remote.cpp).
@@ -235,7 +235,7 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
                 impl_->systemPanels_->toggleSettings();
                 impl_->uiDirty_ = true;
             } else if (impl_->settings_) {
-                std::string webKey = sdlKeycodeToWebKey(keycode, mod);
+                std::string webKey = keycodeToWebKey(keycode, mod);
                 if (impl_->settings_->getActionForKey(webKey) == "system_toggle_settings") {
                     impl_->systemPanels_->toggleSettings();
                     impl_->uiDirty_ = true;
@@ -635,7 +635,7 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
         }
     }
 
-    impl_->gameInput_->dispatchActionEventForKey(sdlKeycodeToWebKey(keycode, mod), "down", 1.0f);
+    impl_->gameInput_->dispatchActionEventForKey(keycodeToWebKey(keycode, mod), "down", 1.0f);
 }
 
 void Engine::handleKeyUp(int keycode, int scancode, int mod, bool repeat) {
@@ -657,7 +657,7 @@ void Engine::handleKeyUp(int keycode, int scancode, int mod, bool repeat) {
     if (!impl_->document_) return;
 
     if (impl_->terminalKeyUp(keycode, scancode, mod, repeat)) {
-        impl_->gameInput_->dispatchActionEventForKey(sdlKeycodeToWebKey(keycode, mod), "up", 0.0f);
+        impl_->gameInput_->dispatchActionEventForKey(keycodeToWebKey(keycode, mod), "up", 0.0f);
         return;
     }
 
@@ -679,7 +679,7 @@ void Engine::handleKeyUp(int keycode, int scancode, int mod, bool repeat) {
         }
     }
 
-    impl_->gameInput_->dispatchActionEventForKey(sdlKeycodeToWebKey(keycode, mod), "up", 0.0f);
+    impl_->gameInput_->dispatchActionEventForKey(keycodeToWebKey(keycode, mod), "up", 0.0f);
 }
 
 void Engine::Impl::advanceFocus(bool reverse) {

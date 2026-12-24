@@ -4,7 +4,7 @@
 // pointerId (≥ 2, never the mouse's 1), isPrimary on the first contact, and
 // TouchEvent touches/targetTouches/changedTouches lists. Driven through the
 // headless touchDown/touchUp injectors, which enter the engine at the same
-// point as SDL finger events.
+// point as finger events.
 
 var root = document.getElementById('root');
 root.innerHTML =

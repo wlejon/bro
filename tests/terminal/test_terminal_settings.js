@@ -21,7 +21,7 @@ const WIN = process.platform === 'win32';
 const ENTER = WIN ? '\r' : '\n';
 const CHILD = path.join(path.dirname(process.execPath), WIN ? 'bro_pty_child.exe' : 'bro_pty_child');
 const SERVER = 'bro-js-settings-' + Date.now() % 1000000;
-const SDLK = { c: 99, v: 118 };
+const KEY = { c: 99, v: 118 };
 const KMOD = { SHIFT: 0x0001, CTRL: 0x0040 };
 
 function waitFor(pred, what) {
@@ -164,8 +164,8 @@ if (!fs.existsSync(CHILD)) {
         t.select({ startRow: t.viewport.screenTopRow, startCol: 0, endRow: t.viewport.screenTopRow, endCol: 7 });
         t.focus();
         advanceTime(16);
-        keyDown(SDLK.c, 0, KMOD.CTRL | KMOD.SHIFT);
-        keyUp(SDLK.c, 0, KMOD.CTRL | KMOD.SHIFT);
+        keyDown(KEY.c, 0, KMOD.CTRL | KMOD.SHIFT);
+        keyUp(KEY.c, 0, KMOD.CTRL | KMOD.SHIFT);
         advanceTime(16);
         assert(navigator.clipboard.__read() === 'copy me', 'navigator.clipboard sees the copy: ' +
                JSON.stringify(navigator.clipboard.__read()));
@@ -177,8 +177,8 @@ if (!fs.existsSync(CHILD)) {
         navigator.clipboard.__write('from page');
         k.focus();
         advanceTime(16);
-        keyDown(SDLK.v, 0, KMOD.CTRL | KMOD.SHIFT);
-        keyUp(SDLK.v, 0, KMOD.CTRL | KMOD.SHIFT);
+        keyDown(KEY.v, 0, KMOD.CTRL | KMOD.SHIFT);
+        keyUp(KEY.v, 0, KMOD.CTRL | KMOD.SHIFT);
         waitFor(() => k.screenText().includes('KEYS:'), 'the child read the paste');
         assert(k.screenText().includes('KEYS:' + '66726f6d2070616765'), 'pasted "from page": ' + JSON.stringify(k.screenText()));
 

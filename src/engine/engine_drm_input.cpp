@@ -430,7 +430,7 @@ void Engine::Impl::deliverDrmInputToShell(const platform::DrmInputEvent& ev) {
         case EvType::KeyDown: {
             engine_.handleKeyDown(ev.keycode, ev.scancode, ev.modifiers, ev.repeat);
             if (!platform::hasPrimaryMod(ev.modifiers)) {
-                std::string webKey = sdlKeycodeToWebKey(ev.keycode, ev.modifiers);
+                std::string webKey = keycodeToWebKey(ev.keycode, ev.modifiers);
                 if (webKey.size() == 1) engine_.handleTextInput(webKey);
             }
             break;

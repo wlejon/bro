@@ -13,7 +13,7 @@ const fs = require('fs');
 
 const CHILD = path.join(path.dirname(process.execPath),
                         process.platform === 'win32' ? 'bro_pty_child.exe' : 'bro_pty_child');
-const SDLK_LSHIFT = 0x400000E1;
+const KEY_LSHIFT = 0x400000E1;
 
 function waitFor(pred, what, ms) {
     const end = Date.now() + (ms || 15000);
@@ -118,11 +118,11 @@ if (!fs.existsSync(CHILD)) {
     // Shift bypasses reporting: the drag selects and nothing is sent; the
     // plain click after it is reported.
     scenario('shift bypass', '\x1b[?1000h\x1b[?1006h', '\x1b[<0;2;1M\x1b[<0;2;1m', (t) => {
-        keyDown(SDLK_LSHIFT, 0, 0x0001);
+        keyDown(KEY_LSHIFT, 0, 0x0001);
         press(t, 0, 0);
         mouseMove(...cellPoint(t, 4, 0));
         release(t, 4, 0);
-        keyUp(SDLK_LSHIFT, 0, 0);
+        keyUp(KEY_LSHIFT, 0, 0);
         assert(t.selection !== null, 'Shift+drag selects while the program reports');
         clickAt(t, 1, 0);
     });

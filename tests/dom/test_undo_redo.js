@@ -4,11 +4,11 @@
 // apart. Undo restores text AND selection; programmatic `.value =` writes
 // clear the element's history. Empty-stack undo / spent redo are no-ops.
 
-const SDLK_RETURN = 13;
-const SDLK_Y = 121;
-const SDLK_Z = 122;
-const SDLK_LEFT = 0x40000050;
-const SDLK_END = 0x4000004d;
+const KEY_RETURN = 13;
+const KEY_Y = 121;
+const KEY_Z = 122;
+const KEY_LEFT = 0x40000050;
+const KEY_END = 0x4000004d;
 const KMOD_LSHIFT = 0x0001;
 const KMOD_LCTRL = 0x0040;
 
@@ -18,9 +18,9 @@ function press(key, mod) {
     keyDown(key, 0, mod || 0);
     keyUp(key, 0, mod || 0);
 }
-function undo() { press(SDLK_Z, KMOD_LCTRL); }
-function redoY() { press(SDLK_Y, KMOD_LCTRL); }
-function redoShiftZ() { press(SDLK_Z, KMOD_LCTRL | KMOD_LSHIFT); }
+function undo() { press(KEY_Z, KMOD_LCTRL); }
+function redoY() { press(KEY_Y, KMOD_LCTRL); }
+function redoShiftZ() { press(KEY_Z, KMOD_LCTRL | KMOD_LSHIFT); }
 
 function freshInput(id) {
     root.innerHTML = '<input id="' + id + '" type="text">';
@@ -59,7 +59,7 @@ function freshInput(id) {
 {
     const el = freshInput('in2');
     textInput('a'); textInput('b');
-    press(SDLK_LEFT);                       // caret 2 -> 1, breaks the run
+    press(KEY_LEFT);                       // caret 2 -> 1, breaks the run
     textInput('c');
     assert(el.value === 'acb', 'insert at moved caret, got: ' + el.value);
 
@@ -176,7 +176,7 @@ function freshInput(id) {
     click(r.left + 5, r.top + 5);
 
     textInput('ab');
-    press(SDLK_RETURN);
+    press(KEY_RETURN);
     textInput('cd');
     assert(ta.value === 'ab\ncd', 'textarea multi-line typed, got: ' + JSON.stringify(ta.value));
 
@@ -200,7 +200,7 @@ function freshInput(id) {
     const ta = document.getElementById('ta2');
     const r = ta.getBoundingClientRect();
     click(r.left + 5, r.top + 5);
-    press(SDLK_END);
+    press(KEY_END);
     textInput('ling');
     assert(ta.value === 'seedling', 'typed onto initial content, got: ' + ta.value);
     undo();

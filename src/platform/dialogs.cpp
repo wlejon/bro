@@ -78,7 +78,7 @@ std::vector<DialogBackend::FileFilter> filtersFrom(const std::string& filterStr)
     return list;
 }
 
-// The one rule every backend's file dialog shares (it is SDL's), applied
+// The one rule every backend's file dialog shares, applied
 // here so a bad pattern is refused with a sentence even on a backend that
 // would answer it with a silent cancel.
 const char* validateFilterPattern(const char* list) {

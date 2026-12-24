@@ -14,11 +14,11 @@
 
 const root = document.getElementById('root');
 
-const SDLK_RETURN = 0x0d;
-const SDLK_ESCAPE = 0x1b;
-const SDLK_TAB = 0x09;
-const SDLK_BACKSPACE = 0x08;
-const SDLK_END = 0x4000004d;
+const KEY_RETURN = 0x0d;
+const KEY_ESCAPE = 0x1b;
+const KEY_TAB = 0x09;
+const KEY_BACKSPACE = 0x08;
+const KEY_END = 0x4000004d;
 
 root.innerHTML =
     '<input id="a" type="text">' +
@@ -50,7 +50,7 @@ const clickOn = (el) => {
 const key = (code) => { keyDown(code); keyUp(code); };
 // Focus and type at the end, so where the press put the caret does not decide
 // what the value comes out as.
-const typeInto = (el, text) => { clickOn(el); key(SDLK_END); textInput(text); };
+const typeInto = (el, text) => { clickOn(el); key(KEY_END); textInput(text); };
 
 // ── typed, then clicked away ────────────────────────────────────────────────
 typeInto(a, 'one');
@@ -66,7 +66,7 @@ assert(log.join() === 'a:one', 'an untouched field is silent (got ' + log.join()
 // ── typed and undone: the value never changed, so neither did anything ─────
 log.length = 0;
 typeInto(a, 'X');
-key(SDLK_BACKSPACE);
+key(KEY_BACKSPACE);
 clickOn(b);
 assert(log.length === 0, 'a typed-then-deleted character reports nothing (got '
                          + log.join() + ')');
@@ -84,7 +84,7 @@ assert(log.join() === 'a:one!', 'and it is still owed on the way out (got '
 // ── Enter commits without leaving, and the departure after it is silent ────
 log.length = 0;
 typeInto(a, '?');
-key(SDLK_RETURN);
+key(KEY_RETURN);
 assert(log.join() === 'a:one!?', 'Enter reports the edit (got ' + log.join() + ')');
 assert(document.activeElement === a, 'Enter keeps the focus');
 clickOn(b);
@@ -97,7 +97,7 @@ assert(log.join() === 'a:one!?', 'the same edit is not reported twice (got '
 // owed, and the next departure is what reports it.
 log.length = 0;
 typeInto(a, 'esc');
-key(SDLK_ESCAPE);
+key(KEY_ESCAPE);
 assert(log.length === 0, 'Escape reports nothing (got ' + log.join() + ')');
 assert(document.activeElement === a, 'Escape keeps the focus');
 assert(a.value === 'one!?esc', 'Escape keeps the value (got ' + a.value + ')');
@@ -105,7 +105,7 @@ assert(a.value === 'one!?esc', 'Escape keeps the value (got ' + a.value + ')');
 // ── Tab out ────────────────────────────────────────────────────────────────
 log.length = 0;
 typeInto(a, '-tab');
-key(SDLK_TAB);
+key(KEY_TAB);
 assert(log.join() === 'a:one!?esc-tab', 'Tab reports the edit (got ' + log.join() + ')');
 
 // ── a script writing the value is not somebody changing it ─────────────────
@@ -180,7 +180,7 @@ assert(elseClicks === 0, 'a different control does not inherit the press (got '
 log.length = 0;
 clickOn(ta);
 textInput('line');
-key(SDLK_RETURN);
+key(KEY_RETURN);
 assert(log.length === 0, 'Enter in a textarea is a newline, not a commit (got '
                          + log.join() + ')');
 textInput('two');

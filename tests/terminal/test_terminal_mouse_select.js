@@ -12,7 +12,7 @@ const fs = require('fs');
 
 const CHILD = path.join(path.dirname(process.execPath),
                         process.platform === 'win32' ? 'bro_pty_child.exe' : 'bro_pty_child');
-const SDLK = { LSHIFT: 0x400000E1, LCTRL: 0x400000E0, LALT: 0x400000E2, v: 118 };
+const KEY = { LSHIFT: 0x400000E1, LCTRL: 0x400000E0, LALT: 0x400000E2, v: 118 };
 const KMOD = { SHIFT: 0x0001, CTRL: 0x0040 };
 
 function waitFor(pred, what) {
@@ -64,10 +64,10 @@ assert(t.selectionText() === 'beta gamma\nsecond', 'a drag over two lines: ' + J
 
 // Shift+click extends what is selected.
 drag(t, [0, 0, 0.2], [4, 0, 0.8]);
-keyDown(SDLK.LSHIFT, 0, KMOD.SHIFT);
+keyDown(KEY.LSHIFT, 0, KMOD.SHIFT);
 mouseDown(...cellPoint(t, 9, 0, 0.8), 0);
 mouseUp(...cellPoint(t, 9, 0, 0.8), 0);
-keyUp(SDLK.LSHIFT, 0, 0);
+keyUp(KEY.LSHIFT, 0, 0);
 advanceTime(16);
 assert(t.selectionText() === 'alpha beta', 'Shift+click extends: ' + JSON.stringify(t.selectionText()));
 
@@ -91,9 +91,9 @@ assert(t.selectionText() === 'third row text', 'triple click selects the line: '
 wallSleep(600);
 
 // Alt+drag: a block.
-keyDown(SDLK.LALT, 0, 0x0100);
+keyDown(KEY.LALT, 0, 0x0100);
 drag(t, [0, 0, 0.2], [4, 1, 0.8]);
-keyUp(SDLK.LALT, 0, 0);
+keyUp(KEY.LALT, 0, 0);
 assert(t.selectionText() === 'alpha\nsecon', 'Alt+drag selects a block: ' + JSON.stringify(t.selectionText()));
 
 // The pointer over text is an I-beam.
@@ -123,8 +123,8 @@ if (fs.existsSync(CHILD)) {
     waitFor(() => k.screenText().includes('READY'), 'READY');
     k.focus();
     advanceTime(16);
-    keyDown(SDLK.v, 0, KMOD.CTRL | KMOD.SHIFT);     // Ctrl+Shift+V: the clipboard
-    keyUp(SDLK.v, 0, KMOD.CTRL | KMOD.SHIFT);
+    keyDown(KEY.v, 0, KMOD.CTRL | KMOD.SHIFT);     // Ctrl+Shift+V: the clipboard
+    keyUp(KEY.v, 0, KMOD.CTRL | KMOD.SHIFT);
     mouseDown(...cellPoint(k, 5, 2), 1);            // middle click
     mouseUp(...cellPoint(k, 5, 2), 1);
     waitFor(() => k.screenText().includes('KEYS:'), 'the child read the pastes');

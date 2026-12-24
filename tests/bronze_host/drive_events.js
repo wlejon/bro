@@ -28,7 +28,7 @@ wheel(60, 70, 12, 0);
 // keydown has no element under a cursor to aim at: with nothing focused it
 // reaches the document element, which is where the compiled app's
 // `document.addEventListener('keydown')` registration actually lives. 97 is
-// SDL's 'a'; 1 is KMOD_LSHIFT.
+// the keycode of 'a'; 1 is KMOD_LSHIFT.
 keyDown(97, 0, 1);
 
 // --- The custom-event channel, both directions ----------------------------

@@ -56,7 +56,7 @@ function runClip(name, sampleRate, samples, chunkSize) {
     let first_fire_ms = -1;
     let peak = 0;
     // stop + listen is the public reset (clears smoothing/refractory and
-    // rebuilds the SDL_AudioStream against the current engine mic rate).
+    // rebuilds the audio stream against the current engine mic rate).
     bro.wake.stop();
     bro.wake.listen({
         weights:      WEIGHTS,
@@ -81,7 +81,7 @@ function runClip(name, sampleRate, samples, chunkSize) {
              durMs: Math.round(1000 * samples.length / sampleRate) };
 }
 
-console.log('--- 16 kHz native (skips SDL resampler) ---');
+console.log('--- 16 kHz native (skips resampler) ---');
 for (const name of CLIPS) {
     const wav = readWav16Mono(ROOT + '/' + name);
     assert(wav.sampleRate === wakeRate, name + ': expected 16 kHz');

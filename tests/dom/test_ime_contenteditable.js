@@ -14,7 +14,7 @@
 // tests/dom/test_undo_contenteditable.js: a commit records one discrete
 // entry, a cancel records none.
 
-const SDLK_TAB = 9;
+const KEY_TAB = 9;
 
 const root = document.getElementById('root');
 
@@ -205,8 +205,8 @@ function recordEvents(el, seq) {
     let ended = false;
     ed.addEventListener('compositionend', () => { ended = true; });
     imeCompose('た');
-    keyDown(SDLK_TAB, 0, 0);
-    keyUp(SDLK_TAB, 0, 0);
+    keyDown(KEY_TAB, 0, 0);
+    keyUp(KEY_TAB, 0, 0);
     flush();
     assert(ed.textContent === 'abた',
            'Tab commits the preedit, got: ' + JSON.stringify(ed.textContent));

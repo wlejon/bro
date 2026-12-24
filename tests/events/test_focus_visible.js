@@ -34,18 +34,18 @@ btn.focus();
 assert(!btn.matches(':focus-visible'), 'script focus after a click is not visible');
 
 // A key pressed while it has focus shows the indicator.
-keyDown(0x40000051); keyUp(0x40000051);   // SDLK_DOWN
+keyDown(0x40000051); keyUp(0x40000051);   // KEY_DOWN
 advanceTime(16);
 assert(btn.matches(':focus-visible'), 'a key press makes the focused button visible');
 
 // A modifier alone does not count as keyboard use.
 clickOn(btn2);
-keyDown(0x400000E0); keyUp(0x400000E0);   // SDLK_LCTRL
+keyDown(0x400000E0); keyUp(0x400000E0);   // KEY_LCTRL
 advanceTime(16);
 assert(!btn2.matches(':focus-visible'), 'a modifier alone does not show the indicator');
 
 // Tab moves focus by keyboard: visible.
-keyDown(0x09); keyUp(0x09);               // SDLK_TAB
+keyDown(0x09); keyUp(0x09);               // KEY_TAB
 advanceTime(16);
 assert(document.activeElement !== btn2, 'Tab moved focus');
 assert(document.activeElement.matches(':focus-visible'), 'focus moved by Tab is visible');

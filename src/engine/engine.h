@@ -206,7 +206,7 @@ public:
     WindowHosts& windowHosts();
     const WindowHosts& windowHosts() const;
     // A close request on the main window or a host's.
-    void handleWindowCloseRequested(uint32_t sdlWindowId);
+    void handleWindowCloseRequested(uint32_t windowId);
     // Ask the page whether the app may close: fires a cancelable
     // `beforeunload` at the main window and answers false when a listener
     // called preventDefault() (the app has work to save and will quit itself,
@@ -219,8 +219,8 @@ public:
     static bool capturePresentsRequested();
 
     // Per-window input routing (window_host_input.cpp)
-    void hostMouseDown(uint64_t hostId, float x, float y, int sdlButton);
-    void hostMouseUp(uint64_t hostId, float x, float y, int sdlButton);
+    void hostMouseDown(uint64_t hostId, float x, float y, int platformButton);
+    void hostMouseUp(uint64_t hostId, float x, float y, int platformButton);
     void hostMouseMove(uint64_t hostId, float x, float y, float xrel, float yrel);
     void hostKeyDown(uint64_t hostId, int keycode, int scancode, int mod, bool repeat);
     void hostKeyUp(uint64_t hostId, int keycode, int scancode, int mod, bool repeat);

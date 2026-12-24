@@ -112,7 +112,7 @@ assert(document.getElementById('parentField').value === '',
        document.getElementById('parentField').value + '"');
 
 // keydown routed to the child, not the parent.
-keyDown(97 /* SDLK_A */, 0, 0, false, win.id);
+keyDown(97 /* KEY_A */, 0, 0, false, win.id);
 keyUp(97, 0, 0, win.id);
 assert(parentKeys === 0, 'the parent saw no keydown, got ' + parentKeys);
 

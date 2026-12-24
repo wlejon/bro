@@ -173,7 +173,7 @@ void Engine::deliverDocumentKey(int32_t scancode, bool pressed, bool repeat) {
     }
     handleKeyDown(code, sc, impl_->input_.deviceInputMods, repeat);
     if (!platform::hasPrimaryMod(impl_->input_.deviceInputMods)) {
-        const std::string webKey = sdlKeycodeToWebKey(code, impl_->input_.deviceInputMods);
+        const std::string webKey = keycodeToWebKey(code, impl_->input_.deviceInputMods);
         if (webKey.size() == 1) handleTextInput(webKey);
     }
 }

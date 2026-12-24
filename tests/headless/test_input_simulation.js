@@ -6,10 +6,10 @@ var root = document.getElementById('root');
 // Keyboard: keyDown / keyUp
 // ==========================================================================
 
-// SDL keycodes: ASCII letters are their char codes (e.g. 'a' = 97)
-var SDLK_A = 97;
-var SDLK_RETURN = 0x0d;
-var SDLK_ESCAPE = 0x1b;
+// Keycodes: ASCII letters are their char codes (e.g. 'a' = 97)
+var KEY_A = 97;
+var KEY_RETURN = 0x0d;
+var KEY_ESCAPE = 0x1b;
 
 var keydownFired = false;
 var keyupFired = false;
@@ -24,45 +24,45 @@ document.body.addEventListener('keyup', function(e) {
 });
 
 // Fire a keydown for 'a'
-keyDown(SDLK_A);
+keyDown(KEY_A);
 assert(keydownFired, 'keyDown fires keydown event');
 assert(lastKeyEvent.key === 'a', 'keydown event.key is "a"');
 assert(lastKeyEvent.repeat === false, 'keydown repeat is false');
 
 // Fire keyup
-keyUp(SDLK_A);
+keyUp(KEY_A);
 assert(keyupFired, 'keyUp fires keyup event');
 
 // --- Repeat key ---
 keydownFired = false;
 lastKeyEvent = null;
-keyDown(SDLK_A, 0, 0, true);  // repeat = true
+keyDown(KEY_A, 0, 0, true);  // repeat = true
 assert(keydownFired, 'repeat keyDown fires');
 assert(lastKeyEvent.repeat === true, 'repeat keydown has repeat=true');
 
 // --- Modifier keys ---
 keydownFired = false;
 lastKeyEvent = null;
-// SDL_KMOD_CTRL = 0x0040 | 0x0080 = 0x00C0, but KMOD_LCTRL = 0x0040
-keyDown(SDLK_A, 0, 0x0040);
+// KMOD_CTRL = 0x0040 | 0x0080 = 0x00C0, but KMOD_LCTRL = 0x0040
+keyDown(KEY_A, 0, 0x0040);
 assert(lastKeyEvent.ctrlKey === true, 'ctrl modifier is set');
-keyUp(SDLK_A, 0, 0x0040);
+keyUp(KEY_A, 0, 0x0040);
 
 // --- Special keys ---
 keydownFired = false;
 lastKeyEvent = null;
-keyDown(SDLK_RETURN);
+keyDown(KEY_RETURN);
 assert(lastKeyEvent.key === 'Enter', 'Enter key maps correctly');
-keyUp(SDLK_RETURN);
+keyUp(KEY_RETURN);
 
 // Note: Escape is intercepted by system_toggle_settings and doesn't reach JS.
 // Test Backspace instead.
-var SDLK_BACKSPACE = 0x08;
+var KEY_BACKSPACE = 0x08;
 keydownFired = false;
 lastKeyEvent = null;
-keyDown(SDLK_BACKSPACE);
+keyDown(KEY_BACKSPACE);
 assert(lastKeyEvent.key === 'Backspace', 'Backspace key maps correctly');
-keyUp(SDLK_BACKSPACE);
+keyUp(KEY_BACKSPACE);
 
 // ==========================================================================
 // textInput

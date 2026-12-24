@@ -144,7 +144,7 @@ void Engine::handleMouseDown(float x, float y, int button) {
     // A press on a <remoteview> goes to its screen too, and captures it.
     if (!locked) impl_->remotePointer(x, y, 0.0f, 0.0f, button, true);
 
-    button = sdlToDomButton(button);
+    button = platformToDomButton(button);
 
     impl_->syncDatalist();  // a field's suggestions go with its focus
     if (const OverlayContext oc = impl_->overlayContextNow(); impl_->overlayMgr_->handleMouseDown(x, impl_->overlayMouseY(y), button)) {
@@ -411,7 +411,7 @@ void Engine::handleMouseUp(float x, float y, int button) {
 
     if (!lockedUp) impl_->remotePointer(x, y, 0.0f, 0.0f, button, false);
 
-    button = sdlToDomButton(button);
+    button = platformToDomButton(button);
     impl_->input_.pressedButtons &= ~domButtonMask(button);
     impl_->gameInput_->dispatchMouseButtonAction(button, false);
 

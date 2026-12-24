@@ -28,7 +28,7 @@ bool isCaretControl(dom::Element* el);
 dom::KeyboardEvent makeKeyboardEvent(const char* type, int keycode, int scancode,
                                      int mod, bool repeat);
 
-int sdlToDomButton(int sdlButton);
+int platformToDomButton(int platformButton);
 
 int domButtonMask(int domButton);
 

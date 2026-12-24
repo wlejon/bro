@@ -3,7 +3,7 @@
 // Regression: typing wrote to the "value" attribute but the JS getter read
 // textContent, so typed text was invisible to JS.
 
-const SDLK_END = 0x4000004d;
+const KEY_END = 0x4000004d;
 
 const root = document.getElementById('root');
 
@@ -34,6 +34,6 @@ ta3.value = 'pre';
 const r3 = ta3.getBoundingClientRect();
 click(r3.left + 10, r3.top + 10);
 // cursor lands somewhere in the value; press End to ensure append
-keyDown(SDLK_END); keyUp(SDLK_END);
+keyDown(KEY_END); keyUp(KEY_END);
 textInput('fix');
 assert(ta3.value === 'prefix', 'typing after set extends the value, got: ' + ta3.value);

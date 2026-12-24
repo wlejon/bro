@@ -12,11 +12,11 @@
 // plaintext-v1 with no inline-formatting model, and a caller needs to be able
 // to feature-detect that instead of discovering it from a no-op.
 
-const SDLK_BACKSPACE = 8;
-const SDLK_DELETE = 127;
-const SDLK_RETURN = 13;
-const SDLK_Z = 122;
-const SDLK_Y = 121;
+const KEY_BACKSPACE = 8;
+const KEY_DELETE = 127;
+const KEY_RETURN = 13;
+const KEY_Z = 122;
+const KEY_Y = 121;
 const KMOD_LCTRL = 0x0040;
 
 const root = document.getElementById('root');
@@ -168,7 +168,7 @@ function selectRange(ed, start, end, node) {
     // Same start state, one via key and one via command: identical results.
     const viaKey = freshHost('a😀b');
     caret(viaKey, 3);             // after the emoji (UTF-16: a=1, emoji=2)
-    press(SDLK_BACKSPACE);
+    press(KEY_BACKSPACE);
     const keyResult = viaKey.textContent;
 
     const viaCmd = freshHost('a😀b');
@@ -181,7 +181,7 @@ function selectRange(ed, start, end, node) {
 {
     const viaKey = freshHost('a😀b');
     caret(viaKey, 1);
-    press(SDLK_DELETE);
+    press(KEY_DELETE);
     const keyResult = viaKey.textContent;
 
     const viaCmd = freshHost('a😀b');
@@ -206,7 +206,7 @@ function selectRange(ed, start, end, node) {
 {
     const viaKey = freshHost('ab');
     caret(viaKey, 1);
-    press(SDLK_RETURN);
+    press(KEY_RETURN);
     const keyHTML = viaKey.innerHTML;
 
     const viaCmd = freshHost('ab');
@@ -242,7 +242,7 @@ function selectRange(ed, start, end, node) {
 
     // And a scripted edit is undoable by the keyboard: one shared history,
     // not one per entry point.
-    press(SDLK_Z, KMOD_LCTRL);
+    press(KEY_Z, KMOD_LCTRL);
     assert(ed.textContent === 'start', 'Ctrl+Z undid the scripted edit');
 }
 

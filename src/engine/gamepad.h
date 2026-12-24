@@ -57,7 +57,7 @@ inline constexpr float kGamepadTriggerPressThreshold = 0.1f;
 inline constexpr float kActionAxisReleaseFactor = 0.75f;
 
 /// Canonical button name for a W3C standard-layout index ("south", "start",
-/// "dpup", ...). These match SDL's mapping-string field names and are the
+/// "dpup", ...). These are the common mapping-string field names and are the
 /// names used in `bro.settings` bindings ("gamepad:south"). nullptr if out of
 /// range.
 const char* gamepadButtonName(int w3cIndex);

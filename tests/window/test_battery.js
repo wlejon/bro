@@ -1,5 +1,5 @@
 // navigator.getBattery() — BatteryManager-shaped snapshot over
-// SDL_GetPowerInfo. Headless always resolves the pinned desktop no-battery
+// the platform's power state. Headless always resolves the pinned desktop no-battery
 // shape {charging: true, chargingTime: 0, dischargingTime: Infinity,
 // level: 1}, so exact values are assertable.
 

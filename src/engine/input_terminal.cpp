@@ -107,7 +107,7 @@ bool Engine::Impl::terminalKeyDown(int keycode, int scancode, int mod, bool repe
     // Nothing a terminal encodes (a Cmd shortcut): the engine's hotkeys and
     // the action map still get it.
     if (!handleGlobalHotkey(keycode, mod, repeat))
-        gameInput_->dispatchActionEventForKey(sdlKeycodeToWebKey(keycode, mod), "down", 1.0f);
+        gameInput_->dispatchActionEventForKey(keycodeToWebKey(keycode, mod), "down", 1.0f);
     return true;
 }
 

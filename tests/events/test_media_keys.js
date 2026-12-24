@@ -8,7 +8,7 @@ document.addEventListener('keydown', function (e) {
     keys.push({ key: e.key, code: e.code, keyCode: e.keyCode });
 });
 
-// By scancode (pins the platform -> event tables): SDL's consumer-page and
+// By scancode (pins the platform -> event tables): the consumer-page and
 // volume scancodes.
 const SC = 0x40000000;
 const cases = [

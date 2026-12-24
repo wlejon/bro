@@ -10,7 +10,7 @@
 //     paged.
 
 const root = document.getElementById('root');
-const SDLK_LSHIFT = 0x400000E1;
+const KEY_LSHIFT = 0x400000E1;
 
 root.innerHTML =
     '<div id="outer" style="position:absolute;left:20px;top:20px;width:300px;height:100px;' +
@@ -63,7 +63,7 @@ assert(outer.scrollLeft === 0, `a vertical wheel leaves scrollLeft alone (got ${
 // macOS the OS turns it horizontal before bro hears it (platform/wheel.h), so
 // what reaches bro there is already the horizontal delta, and a vertical one
 // that arrives with Shift held is left vertical.
-keyDown(SDLK_LSHIFT);
+keyDown(KEY_LSHIFT);
 wheelDeltaX = null;
 if (process.platform === 'darwin') {
     wheel(cx, cy, 1, 0);
@@ -72,7 +72,7 @@ if (process.platform === 'darwin') {
 } else {
     wheel(cx, cy, 1, 0);
 }
-keyUp(SDLK_LSHIFT);
+keyUp(KEY_LSHIFT);
 assert(outer.scrollLeft === step, `shift+wheel-down scrolls right one step (got ${outer.scrollLeft})`);
 assert(wheelDeltaX > 0, `and reaches the page as deltaX (got ${wheelDeltaX})`);
 outer.scrollLeft = 0;

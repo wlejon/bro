@@ -428,7 +428,7 @@ public:
 
     bool key(layout::ElRemoteView& rv, int scancode, int mod, bool pressed, bool repeat) override {
         View& v = viewFor(rv.viewId());
-        if (pressed && !repeat && !v.chord.code.empty() && engine::sdlScancodeToWebCode(scancode) == v.chord.code &&
+        if (pressed && !repeat && !v.chord.code.empty() && engine::scancodeToWebCode(scancode) == v.chord.code &&
             chordModsHeld(v.chord.mods, mod)) {
             rv.setCaptured(false);  // the pump lets go of what is held and says so
             return true;

@@ -142,7 +142,7 @@ function perfGroup(dso, sym) {
       d.startsWith('libVkLayer') || s.toLowerCase().includes('radv')) {
     return 'vulkan-driver';
   }
-  if (d.startsWith('libSDL3') || d.startsWith('libwayland') || d.startsWith('libxkb') ||
+  if (d.startsWith('libwayland') || d.startsWith('libxkb') ||
       d.startsWith('libEGL') || d.startsWith('libdecor')) {
     return 'window-system';
   }

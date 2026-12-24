@@ -208,7 +208,7 @@ void Engine::Impl::windowHostUpdateCursor(WindowHost& h, dom::Element* target) {
 // Mouse
 // ---------------------------------------------------------------------------
 
-void Engine::hostMouseDown(uint64_t hostId, float x, float y, int sdlButton) {
+void Engine::hostMouseDown(uint64_t hostId, float x, float y, int platformButton) {
     WindowHost* hp = impl_->windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
@@ -216,7 +216,7 @@ void Engine::hostMouseDown(uint64_t hostId, float x, float y, int sdlButton) {
     const float prevX = h.lastMouseX, prevY = h.lastMouseY;
     h.lastMouseX = x;
     h.lastMouseY = y;
-    const int button = sdlToDomButton(sdlButton);
+    const int button = platformToDomButton(platformButton);
     h.pressedButtons |= domButtonMask(button);
 
     // A press moves the caret or the focus; either way an in-progress
@@ -251,7 +251,7 @@ void Engine::hostMouseDown(uint64_t hostId, float x, float y, int sdlButton) {
     impl_->windowHostRepaint(h);
 }
 
-void Engine::hostMouseUp(uint64_t hostId, float x, float y, int sdlButton) {
+void Engine::hostMouseUp(uint64_t hostId, float x, float y, int platformButton) {
     WindowHost* hp = impl_->windowHosts_->byId(hostId);
     if (!hp || !hp->document) return;
     WindowHost& h = *hp;
@@ -259,7 +259,7 @@ void Engine::hostMouseUp(uint64_t hostId, float x, float y, int sdlButton) {
     const float prevX = h.lastMouseX, prevY = h.lastMouseY;
     h.lastMouseX = x;
     h.lastMouseY = y;
-    const int button = sdlToDomButton(sdlButton);
+    const int button = platformToDomButton(platformButton);
     h.pressedButtons &= ~domButtonMask(button);
     if (button == 0) h.controlDragElement.reset();
 
@@ -453,7 +453,7 @@ void Engine::hostKeyDown(uint64_t hostId, int keycode, int scancode, int mod,
     // modifier/held-key bookkeeping that feeds simulated modifier state and
     // polled action queries current no matter which window has focus.
     impl_->input_.heldModifierMask |= modifierBitForKeycode(keycode);
-    impl_->gameInput_->noteKeyHeld(keycode, sdlKeycodeToWebKey(keycode, mod));
+    impl_->gameInput_->noteKeyHeld(keycode, keycodeToWebKey(keycode, mod));
 
     // System hotkeys stay GLOBAL — F8 (or whatever the user bound) toggles the
     // perf/settings panels while a secondary window has focus, exactly as it

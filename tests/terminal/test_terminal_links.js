@@ -4,7 +4,7 @@
 // cancellable `linkactivate`; its default opens the link through the OS,
 // which headless never does.
 
-const SDLK = { LCTRL: 0x400000E0, LGUI: 0x400000E3 };
+const KEY = { LCTRL: 0x400000E0, LGUI: 0x400000E3 };
 const MAC = process.platform === 'darwin';
 
 function waitFor(pred, what, ms) {
@@ -59,7 +59,7 @@ assert(currentCursor() === 'text', 'the I-beam off it: ' + currentCursor());
 // Ctrl/Cmd+click: linkactivate, cancellable.
 const seen = [];
 t.addEventListener('linkactivate', (e) => { seen.push(e.detail); e.preventDefault(); });
-const chordKey = MAC ? SDLK.LGUI : SDLK.LCTRL;
+const chordKey = MAC ? KEY.LGUI : KEY.LCTRL;
 const chordMod = MAC ? 0x0400 : 0x0040;
 keyDown(chordKey, 0, chordMod);
 click(...cellPoint(t, 15, 1));

@@ -82,7 +82,7 @@ uint32_t upperOf(uint32_t c) {
 
 }  // namespace
 
-std::string sdlKeycodeToWebKey(int32_t keycode, int mod)
+std::string keycodeToWebKey(int32_t keycode, int mod)
 {
     // Special keys (with platform::kScancodeMask = 0x40000000)
     switch (keycode) {
@@ -178,7 +178,7 @@ std::string sdlKeycodeToWebKey(int32_t keycode, int mod)
     return "Unidentified";
 }
 
-std::string sdlScancodeToWebCode(int32_t scancode)
+std::string scancodeToWebCode(int32_t scancode)
 {
     // Letters (platform::sc::A=4 through platform::sc::Z=29)
     if (scancode >= 4 && scancode <= 29) {
@@ -239,7 +239,7 @@ std::string sdlScancodeToWebCode(int32_t scancode)
         case 100: return "IntlBackslash";
         case 101: return "ContextMenu";
         case 103: return "NumpadEqual";
-        // Modifiers, in SDL's (= USB HID's) order: LCTRL, LSHIFT, LALT, LGUI,
+        // Modifiers, in USB HID's order: LCTRL, LSHIFT, LALT, LGUI,
         // then the right-hand four. GUI is the Windows key / Command (⌘),
         // which the web calls Meta.
         case 224: return "ControlLeft";
@@ -271,7 +271,7 @@ bool webKeyToKeycode(const std::string& name, int32_t& keycode, int32_t& scancod
     // A code name first ("KeyA", "MediaPlayPause", "ArrowLeft", ...): the
     // physical key, and the key it types unshifted.
     for (int32_t sc = 1; sc < platform::sc::Count; ++sc) {
-        if (sdlScancodeToWebCode(sc) != name) continue;
+        if (scancodeToWebCode(sc) != name) continue;
         scancode = sc;
         keycode = platform::defaultKeyFromScancode(sc);
         return true;
@@ -287,7 +287,7 @@ bool webKeyToKeycode(const std::string& name, int32_t& keycode, int32_t& scancod
     // first scancode whose keycode names it.
     for (int32_t sc = 1; sc < platform::sc::Count; ++sc) {
         const int32_t kc = platform::defaultKeyFromScancode(sc);
-        if (kc == 0 || sdlKeycodeToWebKey(kc, 0) != name) continue;
+        if (kc == 0 || keycodeToWebKey(kc, 0) != name) continue;
         scancode = sc;
         keycode = kc;
         return true;

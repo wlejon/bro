@@ -1,6 +1,6 @@
 // KeyboardEvent.code for the modifier keys and the numpad.
 //
-// The scancode table had the modifier block shifted by one: SDL (= USB HID)
+// The scancode table had the modifier block shifted by one: USB HID
 // orders it LCTRL 224, LSHIFT 225, LALT 226, LGUI 227, then the right-hand
 // four, but bro reported Left Shift as "ShiftRight", Left Control as
 // "ShiftLeft", Left Alt as "ControlLeft" and Right Control as "AltLeft", and
@@ -13,7 +13,7 @@ document.addEventListener('keydown', function (e) {
 });
 
 // keyDown(keycode, scancode): pass the scancode explicitly so the test pins
-// the scancode -> code table, not SDL's keycode -> scancode lookup.
+// the scancode -> code table, not the platform's keycode -> scancode lookup.
 const cases = [
     [0x400000e0, 224, 'Control', 'ControlLeft'],
     [0x400000e1, 225, 'Shift',   'ShiftLeft'],
@@ -39,7 +39,7 @@ assert(keys[3].keyCode === 91, 'MetaLeft keyCode is 91, got ' + keys[3].keyCode)
 assert(keys[7].keyCode === 93, 'MetaRight keyCode is 93, got ' + keys[7].keyCode);
 
 // Numpad and the extended function keys. `key` is the character the keypad
-// types (it used to be the decimal SDL keycode, e.g. "1073741913").
+// types (it used to be the decimal keycode, e.g. "1073741913").
 keys.length = 0;
 const more = [
     [0x40000059, 89,  'Numpad1',     '1',     97],

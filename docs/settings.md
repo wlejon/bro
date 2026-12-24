@@ -430,7 +430,7 @@ bro.settings.getActions();
 ### Gamepad bindings
 
 Gamepad buttons participate in the same binding system via `"gamepad:<name>"`
-strings, using the standard-layout button names (SDL's mapping-string
+strings, using the standard-layout button names (the common mapping-string
 fields): `south`, `east`, `west`, `north`, `leftshoulder`, `rightshoulder`,
 `lefttrigger`, `righttrigger`, `back`, `start`, `leftstick`, `rightstick`,
 `dpup`, `dpdown`, `dpleft`, `dpright`, `guide`. Keyboard and gamepad bindings

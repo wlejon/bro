@@ -1,5 +1,5 @@
 // IME composition (imeCompose / imeCommit / imeCancel — the headless seam for
-// SDL_EVENT_TEXT_EDITING / TEXT_INPUT). Browser-matching semantics:
+// composition and text events). Browser-matching semantics:
 //   - the preedit is visible in .value during composition (provisional text)
 //   - compositionstart/update/end and input(insertCompositionText) fire in
 //     Chrome's observable order
@@ -9,9 +9,9 @@
 // JS-visible offsets (selectionStart/End) are UTF-16 code units per spec;
 // each CJK character below is one unit (three UTF-8 bytes internally).
 
-const SDLK_LEFT = 0x40000050;
-const SDLK_Z = 122;
-const SDLK_Y = 121;
+const KEY_LEFT = 0x40000050;
+const KEY_Z = 122;
+const KEY_Y = 121;
 const KMOD_LCTRL = 0x0040;
 
 const root = document.getElementById('root');
@@ -20,8 +20,8 @@ function press(key, mod) {
     keyDown(key, 0, mod || 0);
     keyUp(key, 0, mod || 0);
 }
-function undo() { press(SDLK_Z, KMOD_LCTRL); }
-function redo() { press(SDLK_Y, KMOD_LCTRL); }
+function undo() { press(KEY_Z, KMOD_LCTRL); }
+function redo() { press(KEY_Y, KMOD_LCTRL); }
 
 function freshInput(id) {
     root.innerHTML = '<input id="' + id + '" type="text" style="width:260px">';
@@ -167,7 +167,7 @@ function freshInput(id) {
 {
     const el = freshInput('c7');
     imeCompose('あ');                  // あ
-    press(SDLK_LEFT);
+    press(KEY_LEFT);
     assert(el.value === 'あ', 'arrow key commits the preedit, got: ' + JSON.stringify(el.value));
     assert(el.selectionStart === 0, 'then the arrow moves the caret (1 → 0), got: ' + el.selectionStart);
     // Committed = one undo entry.
@@ -202,7 +202,7 @@ function freshInput(id) {
     const r = ta.getBoundingClientRect();
     click(r.left + 5, r.top + 5);
     textInput('ab');
-    press(13 /* SDLK_RETURN */);
+    press(13 /* KEY_RETURN */);
     textInput('cd');
     ta.setSelectionRange(3, 3);            // start of "cd", after the newline
     imeCompose('ほ');                  // ほ

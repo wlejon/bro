@@ -1,4 +1,4 @@
-# Compile-time architectural layer fences (mirrors cmake/sdl_fence.cmake).
+# Compile-time architectural layer fences.
 #
 # Each fence creates a small directory under CMAKE_BINARY_DIR containing
 # `#error` stub headers that shadow forbidden headers when placed BEFORE

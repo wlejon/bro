@@ -84,7 +84,7 @@ const CASES = [
     { label: 'AM 500 Hz / 5 Hz @ 0.30 peak',   samples: makeAmModulated(2.0, 500, 5, wakeRate, 0.30) },
 ];
 
-console.log('--- 16 kHz native (skips SDL resampler, exercises AGC + model only) ---');
+console.log('--- 16 kHz native (skips resampler, exercises AGC + model only) ---');
 for (const c of CASES) {
     const r = runStream(c.samples, wakeRate, 160);
     console.log(c.label.padEnd(38),
