@@ -65,6 +65,13 @@ void dumpBacktrace(const char* reason);
 // arm64 macOS; elsewhere it says it cannot.
 void dumpThreadBacktrace(uint64_t threadId, const char* reason);
 
+// How dumpThreadBacktrace reads a suspended thread's stack on Windows x64:
+// from its CONTEXT, innermost first, at most `cap` addresses. It must take no
+// lock the thread may hold, the loader's and the JIT's tables' included; the
+// compiler has that walk (bronze::embed::walkSuspendedStack). Set at start.
+using SuspendedStackWalker = uint32_t (*)(const void* context, uint64_t* pcs, uint32_t cap);
+void setSuspendedStackWalker(SuspendedStackWalker walker);
+
 // A minidump of the running process (every thread's stack, the modules) at
 // the crash dump path (setCrashDumpPath), for a hang. At most one dump a run,
 // crash or hang. False when none was written (no path, not Windows).

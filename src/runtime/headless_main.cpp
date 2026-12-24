@@ -23,6 +23,7 @@ int bro::runtime::runHeadlessMain(int argc, char* argv[]) {
     // that renders for an hour and then segfaults used to discard every line
     // it had written along with the reason it died.
     bro::util::installCrashHandler("bro-headless");
+    bro::util::setSuspendedStackWalker(&bronze::embed::walkSuspendedStack);
     bro::bronze_host::registerHostRuntimeBridge();
     bro::bronze_host::warnOfUnreadOptions();
 

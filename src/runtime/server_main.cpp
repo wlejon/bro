@@ -13,6 +13,7 @@
 #include "bronze_host/unread_options.h"
 #include "bronze_host/host_script_log.h"
 #include "util/exe_dir.h"
+#include "embed/embed_profiler.h"
 #include "util/crash_handler.h"
 #include "util/interrupt.h"
 #include "util/log.h"
@@ -29,6 +30,7 @@
 int bro::runtime::runServerMain(int argc, char* argv[]) {
     // Says why it crashed, and writes each line of the log as it is said.
     bro::util::installCrashHandler("bro-server");
+    bro::util::setSuspendedStackWalker(&bronze::embed::walkSuspendedStack);
     bro::util::installSignalHandler();
     bro::bronze_host::registerHostRuntimeBridge();
     bro::bronze_host::warnOfUnreadOptions();

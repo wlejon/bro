@@ -13,6 +13,7 @@
 #include "engine/app_schedule.h"
 #include "engine/capabilities.h"
 #include "engine/grant_store.h"
+#include "embed/embed_profiler.h"
 #include "util/crash_handler.h"
 #include "util/crash_reports.h"
 #include "util/exe_dir.h"
@@ -313,6 +314,7 @@ int runWindowed(int argc, char* argv[], const AppExeLaunch* exe, const WindowedH
     // machine ends with why, not mid-line.
     const std::string prog = hooks.programName.empty() ? std::string("bro") : hooks.programName;
     bro::util::installCrashHandler(prog.c_str(), bro::util::CrashMode::System);
+    bro::util::setSuspendedStackWalker(&bronze::embed::walkSuspendedStack);
     const std::vector<std::string> args = utf8Args(argc, argv);
 
     // App management (`bro --install <dir>`, docs/apps.md) prints and exits,
