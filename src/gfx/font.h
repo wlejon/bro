@@ -90,6 +90,9 @@ FaceRef matchCharacter(const std::string& family, FontStyle style, char32_t c);
 FaceRef loadFace(std::shared_ptr<const void> keep, const void* data, size_t size);
 std::vector<std::string> fontFamilies();
 
+/// A glyph's outline at a size, made bolder: for faces that are not bold where one was asked for.
+Path bolder(const Path& p, float size);
+
 /// A face at a size.
 struct Font {
     FaceRef face;
@@ -98,9 +101,12 @@ struct Font {
     bool bold = false;             // made bolder than the face is
     Hint hint = Hint::Slight;
 
-    FontMetrics metrics() const { return face ? face->metrics(size, hint) : FontMetrics{}; }
+    static constexpr float kLargestMask = 256;   // beyond it glyphs are drawn as paths
+    /// What leans, or is so large, is not moved onto whole pixels.
+    Hint fitted() const { return skewX != 0 || size > kLargestMask ? Hint::None : hint; }
+    FontMetrics metrics() const { return face ? face->metrics(size, fitted()) : FontMetrics{}; }
     uint16_t glyph(char32_t c) const { return face ? face->glyph(c) : uint16_t(0); }
-    float advance(uint16_t glyph) const { return face ? face->advance(glyph, size, hint) * scaleX : 0; }
+    float advance(uint16_t glyph) const { return face ? face->advance(glyph, size, fitted()) * scaleX : 0; }
     Path outline(uint16_t glyph) const;
     /// Where it leaves a mark, colours included.
     Rect inkBounds(uint16_t glyph) const;

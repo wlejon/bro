@@ -50,16 +50,9 @@ float boldness(float size) {
     return size * (1 / 24.0f + t * (1 / 32.0f - 1 / 24.0f));
 }
 
-Path bolder(const Path& p, float extra) {
-    Stroke s;
-    s.width = extra;
-    Path out = simplified(p);
-    return out.addPath(simplified(strokeOutline(p, s)));
-}
-
-Path outlineAt(const Font& f, uint16_t glyph, float size) {
-    Path p = f.face->outline(glyph, size, f.hint);
-    return f.bold && !p.empty() ? bolder(p, boldness(size)) : p;
+Path outlineAt(const Font& f, uint16_t glyph, float size, Hint hint) {
+    Path p = f.face->outline(glyph, size, hint);
+    return f.bold && !p.empty() ? bolder(p, size) : p;
 }
 
 Rect inkOf(const GlyphMask& m) {
@@ -77,9 +70,16 @@ Rect inkOf(const GlyphMask& m) {
 
 } // namespace
 
+Path bolder(const Path& p, float size) {
+    Stroke s;
+    s.width = boldness(size);
+    Path out = simplified(p);
+    return out.addPath(simplified(strokeOutline(p, s)));
+}
+
 Path Font::outline(uint16_t g) const {
     if (!face) return {};
-    Path p = outlineAt(*this, g, size);
+    Path p = outlineAt(*this, g, size, fitted());
     return scaleX == 1 && skewX == 0 ? p : p.transformed({scaleX, 0, skewX, 1, 0, 0});
 }
 
@@ -272,7 +272,8 @@ std::unique_ptr<GlyphMask> Strike::make(uint16_t g, Point origin) const {
         }
     }
     if (f.bold || !f.face->mask(g, size_, rest_, origin, f.hint, *out)) {
-        const Path p = outlineAt(f, g, size_);
+        const bool upright = (rest_.b == 0 && rest_.c == 0) || (rest_.a == 0 && rest_.d == 0);
+        const Path p = outlineAt(f, g, size_, upright ? f.hint : Hint::None);
         if (p.empty()) return nullptr;
         Matrix m = rest_;
         m.e = origin.x, m.f = origin.y;
@@ -298,9 +299,8 @@ void drawGlyphs(Canvas& canvas, const Font& font, std::span<const uint16_t> glyp
     if (!font.face || !(font.size > 0) || glyphs.empty()) return;
     const Matrix m = canvas.toPixels();
     // Beyond this a mask is mostly solid, and costs more than its outline.
-    constexpr float kLargest = 256;
     const bool masks = !m.perspective() && !paint.stroke && paint.blur <= 0 &&
-                       font.size * std::max(1.0f, std::fabs(font.scaleX)) * m.maxScale() <= kLargest;
+                       font.size * std::max(1.0f, std::fabs(font.scaleX)) * m.maxScale() <= Font::kLargestMask;
     if (masks) {
         if (m.determinant() == 0) return;
         auto strike = Strike::find(font, m, paint);
@@ -315,6 +315,8 @@ void drawGlyphs(Canvas& canvas, const Font& font, std::span<const uint16_t> glyp
         return;
     }
     Path all;
+    Font plain = font;
+    plain.hint = Hint::None;   // (fitted to the pixels of one size, it would show at another)
     for (size_t k = 0; k < glyphs.size(); ++k) {
         if (font.face->colored()) {
             const int count = canvas.save();
@@ -323,7 +325,7 @@ void drawGlyphs(Canvas& canvas, const Font& font, std::span<const uint16_t> glyp
             canvas.restoreToCount(count);
             if (drawn) continue;
         }
-        all.addPath(font.outline(glyphs[k]), Matrix::translate(at[k].x, at[k].y));
+        all.addPath(plain.outline(glyphs[k]), Matrix::translate(at[k].x, at[k].y));
     }
     if (!all.empty()) canvas.drawPath(all, paint);
 }
