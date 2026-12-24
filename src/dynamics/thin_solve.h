@@ -100,6 +100,7 @@ struct Body {
     D3 pressed, wrung;                // by what touches it, in this substep (N, N m)
     std::int32_t touches = 0;
     b3WorldTransform end = b3WorldTransform_identity;  // where its step took it
+    D3 told, toldTurn;                // where it was when what touches it was last woken
     double size = 0;                  // no part of it is further from its centre
     bool moves = false;
     D3 seen;                          // its turn, when what is near was last looked for
@@ -107,6 +108,7 @@ struct Body {
 
 struct Point {
     D3 x, p, to, v;                   // place, place at the substep's start, where it would go by itself, speed
+    D3 last, gain;                    // its speed as the last substep left it, and how fast that changed in it
     double m = 0;
     std::int32_t body = kNone;        // held by it, `r` from its centre
     D3 arm;                           // `r` as the body has turned by now
@@ -154,11 +156,16 @@ struct ThinSolve {
     std::vector<Body> bodies;
     std::vector<std::int32_t> bodyAt; // slot -> bodies
     std::vector<std::int32_t> base;   // thing -> its first point
+    std::size_t thingOf(std::int32_t i) const { return static_cast<std::size_t>(std::upper_bound(base.begin(), base.end(), i) - base.begin()) - 1; }
     std::vector<Contact> contacts;
     std::vector<std::int32_t> ofPoint, first;  // the contacts of each point: ofPoint[first[i] .. first[i + 1]]
-    struct Lists {                    // a sheet's edges and bends by point
-        std::vector<std::int32_t> edge, edgeAt, bend, bendAt;
+    std::vector<Contact> couples;     // what may touch before a point has gone further than its `roam` from where it was `listed`
+    std::vector<D3> listed;
+    std::vector<double> roam;
+    struct Lists {                    // a sheet's edges and bends by point, and the points they tie it to
+        std::vector<std::int32_t> edge, edgeAt, bend, bendAt, tied, tiedAt;
     };
+    std::vector<std::uint8_t> awake;  // points of sheets that something about has moved since they were last seen to
     std::vector<Lists> lists;
     bool restless = false;            // something still moved in the last pass
     std::vector<S3> diag, over, band, beside; // cord()'s
@@ -182,6 +189,9 @@ struct ThinSolve {
     void keep();
     void nearBodies();
     void nearSelf();
+    void pairs();
+    bool pairsHold() const;
+    std::pair<D3, D3> together() const;  // how far all have gone since `pairs`, on average, and how fast
     void inside(const std::vector<ThinSolver::Kept>& old, const std::vector<bool>& taken);
 
     // thin_solver.cpp
@@ -193,6 +203,8 @@ struct ThinSolve {
     void bendOf(const Thin& k, const Thin::Bend& b, std::int32_t o, int e, bool cord, D3& f, S3& s) const;
     S3 massOf(const Point& p) const;
     void carry(Point& p);
+    void stir(std::size_t thing, std::int32_t i);   // a point has moved: what that is felt by is awake
+    void stirBy(Body& b, const std::vector<std::int32_t>& by);
     void pushBody(Body& b, D3 r, D3 force);
     void cord(Thin& k, std::size_t thing, std::size_t from, std::size_t n, bool ring);
     double firmOf(const Thin& k, std::int32_t o, const Thin::Edge& e) const;

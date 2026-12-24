@@ -13,6 +13,9 @@ using namespace thin_detail;
 
 namespace {
 
+constexpr double kFar = 0.1;          // m: as far as what may touch is looked for
+constexpr double kAhead = 6;          // substeps a point may go on as it does before that is looked for again
+
 struct Element {
     std::int32_t a, b, thing, edge;
     std::uint32_t id;                 // the same from step to step
@@ -215,20 +218,48 @@ void ThinSolve::inside(const std::vector<ThinSolver::Kept>& old, const std::vect
     }
 }
 
-void ThinSolve::nearSelf() {
+// Whether all that can come to touch in the substep to come is still among what `pairs` found:
+// no point has gone, or is about to go, further than it was let roam. What all of them do
+// together (a cloth that falls) brings none of them nearer another.
+bool ThinSolve::pairsHold() const {
+    if (roam.size() != pt.size()) return false;
+    const auto [gone, goes] = together();
+    for (std::size_t i = 0; i < pt.size(); i++)
+        if (length(pt[i].x - listed[i] - gone) + std::min(kFar, length(pt[i].v - goes) * h) > roam[i]) return false;
+    return true;
+}
+
+std::pair<D3, D3> ThinSolve::together() const {
+    D3 gone, goes;
+    for (std::size_t i = 0; i < pt.size(); i++) {
+        if (listed.size() == pt.size()) gone += pt[i].x - listed[i];
+        goes += pt[i].v;
+    }
+    const double one = 1.0 / static_cast<double>(std::max<std::size_t>(1, pt.size()));
+    return {gone * one, goes * one};
+}
+
+// What of the thin things may come to touch before long, as contacts still to be worked out.
+void ThinSolve::pairs() {
+    listed.clear();
+    const D3 goes = together().second;
+    roam.resize(pt.size());
+    for (std::size_t i = 0; i < pt.size(); i++) {
+        listed.push_back(pt[i].x);
+        roam[i] = std::min(kFar, std::max(0.5 * static_cast<double>(pt[i].radius), kAhead * length(pt[i].v - goes) * h));
+    }
+    couples.clear();
     std::vector<Element> el;
     std::size_t edges = 0;
-    double widest = 0;
     std::uint32_t id = 0;
     const auto add = [&](std::int32_t thing, std::int32_t edge, std::int32_t a, std::int32_t b, std::int32_t c, double r) {
         Element e{a, b, thing, edge, id, {1e30, 1e30, 1e30}, {-1e30, -1e30, -1e30}};
         for (std::int32_t i : {a, b, c}) {
             const Point& p = pt[static_cast<std::size_t>(i)];
-            const double m = r * 1.25 + std::min(0.1, length(p.v) * h);
+            const double m = r * 1.25 + roam[static_cast<std::size_t>(i)];
             e.lo = {std::min(e.lo.x, p.x.x - m), std::min(e.lo.y, p.x.y - m), std::min(e.lo.z, p.x.z - m)};
             e.hi = {std::max(e.hi.x, p.x.x + m), std::max(e.hi.y, p.x.y + m), std::max(e.hi.z, p.x.z + m)};
         }
-        widest = std::max({widest, e.hi.x - e.lo.x, e.hi.y - e.lo.y, e.hi.z - e.lo.z});
         el.push_back(e);
     };
     bool faces = false;
@@ -267,20 +298,6 @@ void ThinSolve::nearSelf() {
         }
     }
     if (el.size() < 2) return;
-    // By cells as wide as the widest: each looked for among those of the cells about it.
-    struct Cell {
-        std::int64_t x, y, z;
-        std::int32_t i;
-        bool operator<(const Cell& o) const { return x != o.x ? x < o.x : y != o.y ? y < o.y : z != o.z ? z < o.z : i < o.i; }
-    };
-    const double inv = 1 / std::max(1e-6, widest);
-    std::vector<Cell> cells(el.size());
-    for (std::size_t i = 0; i < el.size(); i++) {
-        const D3 c = (el[i].lo + el[i].hi) * (0.5 * inv);
-        cells[i] = {static_cast<std::int64_t>(std::floor(c.x)), static_cast<std::int64_t>(std::floor(c.y)),
-                    static_cast<std::int64_t>(std::floor(c.z)), static_cast<std::int32_t>(i)};
-    }
-    std::sort(cells.begin(), cells.end());
     const auto meet = [&](std::int32_t i, std::int32_t j) {
         if (i > j) std::swap(i, j);
         const Element &a = el[static_cast<std::size_t>(i)], &b = el[static_cast<std::size_t>(j)];
@@ -327,15 +344,67 @@ void ThinSolve::nearSelf() {
         }
         p.friction = std::sqrt(static_cast<double>(ka.desc.friction) * kb.desc.friction);
         p.key = static_cast<std::uint64_t>(a.id) << 32 | static_cast<std::uint64_t>(b.id) << 1;
-        contacts.push_back(p);
+        couples.push_back(p);
     };
-    for (std::size_t i = 0; i < cells.size(); i++) {
-        const Cell& c = cells[i];
-        for (std::size_t j = i + 1; j < cells.size() && cells[j].x == c.x && cells[j].y == c.y && cells[j].z == c.z; j++) meet(c.i, cells[j].i);
-        for (int d = 14; d < 27; d++) {  // the half of the cells about it that comes after
-            const Cell to{c.x + d / 9 - 1, c.y + d / 3 % 3 - 1, c.z + d % 3 - 1, -1};
-            for (auto j = std::lower_bound(cells.begin(), cells.end(), to); j != cells.end() && j->x == to.x && j->y == to.y && j->z == to.z; ++j) meet(c.i, j->i);
+    // By cells as wide as the widest of them: each looked for among those of the cells about it.
+    struct Cell {
+        std::int64_t x, y, z;
+        std::int32_t i;
+        bool operator<(const Cell& o) const { return x != o.x ? x < o.x : y != o.y ? y < o.y : z != o.z ? z < o.z : i < o.i; }
+        bool with(const Cell& o) const { return x == o.x && y == o.y && z == o.z; }
+    };
+    std::vector<Cell> cells;
+    std::vector<std::size_t> starts;
+    const auto among = [&](std::size_t from, std::size_t to) {
+        double widest = 1e-6;
+        for (std::size_t i = from; i < to; i++) widest = std::max({widest, el[i].hi.x - el[i].lo.x, el[i].hi.y - el[i].lo.y, el[i].hi.z - el[i].lo.z});
+        cells.clear();
+        for (std::size_t i = from; i < to; i++) {
+            const D3 c = (el[i].lo + el[i].hi) * (0.5 / widest);
+            cells.push_back({static_cast<std::int64_t>(std::floor(c.x)), static_cast<std::int64_t>(std::floor(c.y)),
+                             static_cast<std::int64_t>(std::floor(c.z)), static_cast<std::int32_t>(i)});
         }
+        std::sort(cells.begin(), cells.end());
+        starts.clear();
+        for (std::size_t i = 0; i < cells.size(); i++) if (!i || !cells[i].with(cells[i - 1])) starts.push_back(i);
+        starts.push_back(cells.size());
+        for (std::size_t s = 0; s + 1 < starts.size(); s++) {
+            const Cell& c = cells[starts[s]];
+            for (std::size_t i = starts[s]; i < starts[s + 1]; i++) for (std::size_t j = i + 1; j < starts[s + 1]; j++) meet(cells[i].i, cells[j].i);
+            for (int d = 14; d < 27; d++) {  // the half of the cells about it that comes after
+                const Cell to{c.x + d / 9 - 1, c.y + d / 3 % 3 - 1, c.z + d % 3 - 1, -1};
+                const auto at = std::lower_bound(starts.begin(), starts.end() - 1, to, [&](std::size_t a, const Cell& b) { return cells[a] < b; });
+                if (at == starts.end() - 1 || !cells[*at].with(to)) continue;
+                for (std::size_t i = starts[s]; i < starts[s + 1]; i++) for (std::size_t j = *at; j < *(at + 1); j++) meet(cells[i].i, cells[j].i);
+            }
+        }
+    };
+    among(0, edges);
+    among(edges, el.size());
+}
+
+// Of those of the thin things with each other, the ones that can come to touch in the substep to come.
+void ThinSolve::nearSelf() {
+    if (!pairsHold()) pairs();
+    for (Contact& c : couples) {
+        const Point* p[4];
+        double goes = 0;
+        for (int i = 0; i < 4; i++) {
+            p[i] = &pt[static_cast<std::size_t>(c.p[i])];
+            goes = std::max(goes, dot(p[i]->v, p[i]->v));
+        }
+        if (c.kind == Contact::Face) {
+            double o[3];
+            nearestOfFace(p[0]->x, p[1]->x, p[2]->x, p[3]->x, o);
+            c.k[0] = 1; c.k[1] = -o[0]; c.k[2] = -o[1]; c.k[3] = -o[2];
+        } else {
+            double s, u;
+            nearestOfEdges(p[0]->x, p[1]->x, p[2]->x, p[3]->x, s, u);
+            c.k[0] = 1 - s; c.k[1] = s; c.k[2] = u - 1; c.k[3] = -u;
+        }
+        const D3 d = p[0]->x * c.k[0] + p[1]->x * c.k[1] + p[2]->x * c.k[2] + p[3]->x * c.k[3];
+        const double most = 1.25 * c.apart + 3 * std::sqrt(goes) * h;
+        if (dot(d, d) <= most * most) contacts.push_back(c);
     }
 }
 
@@ -347,28 +416,6 @@ void ThinSolve::near() {
     nearBodies();
     nearSelf();
     for (Body& b : bodies) b.seen = turnOf(b);  // (those found just now too)
-    // Of those of the thin things with each other, the ones that can come to touch.
-    std::erase_if(contacts, [&](Contact& c) {
-        if (c.kind == Contact::Surface) return false;
-        const Point* p[4];
-        for (int i = 0; i < 4; i++) p[i] = &pt[static_cast<std::size_t>(c.p[i])];
-        if (c.kind == Contact::Face) {
-            double o[3];
-            nearestOfFace(p[0]->x, p[1]->x, p[2]->x, p[3]->x, o);
-            c.k[0] = 1; c.k[1] = -o[0]; c.k[2] = -o[1]; c.k[3] = -o[2];
-        } else {
-            double s, u;
-            nearestOfEdges(p[0]->x, p[1]->x, p[2]->x, p[3]->x, s, u);
-            c.k[0] = 1 - s; c.k[1] = s; c.k[2] = u - 1; c.k[3] = -u;
-        }
-        D3 d;
-        double goes = 0;
-        for (int i = 0; i < 4; i++) {
-            d += p[i]->x * c.k[i];
-            goes = std::max(goes, length(p[i]->v));
-        }
-        return length(d) > 1.25 * c.apart + 3 * goes * h;
-    });
     const std::vector<Kept>& old = t.kept;
     std::vector<bool> taken(old.size(), false);
     for (Contact& c : contacts) {
