@@ -236,6 +236,12 @@ void VideoPipeline::performWorkerSeek(TimeNs target, bool near, uint64_t epoch) 
     // where it lands.
     const TimeNs pruneBeforePts = near ? 0 : target > 200 * 1000000LL ? target - 200 * 1000000LL : 0;
 
+    // The newest picture of those left behind. It is what the target shows when
+    // the next is after it: a screen recording can hold one for many seconds,
+    // and a picture track can end before its sound does.
+    Picture held;
+    bool prune = true;
+
     bool reachedTarget = false;
     while (!stopWorker_.load(std::memory_order_relaxed)) {
         if (pendingSeekPts_.load(std::memory_order_relaxed) >= 0) {
@@ -252,9 +258,21 @@ void VideoPipeline::performWorkerSeek(TimeNs target, bool near, uint64_t epoch) 
                 reachedTarget = true;
             }
 
-            if (p.pts < pruneBeforePts && !reachedTarget) {
-                recycleWorker(std::move(p));
+            if (prune && p.pts < pruneBeforePts && !reachedTarget) {
+                if (held.valid) recycleWorker(std::move(held));
+                held = std::move(p);
                 continue;
+            }
+            if (held.valid) {
+                Picture before = std::move(held);
+                held = Picture{};
+                if (p.pts > target) {
+                    prune = false;
+                    workerStaged_.push_front(std::move(p));
+                    p = std::move(before);
+                } else {
+                    recycleWorker(std::move(before));
+                }
             }
 
             if (!decodedQueue_.tryPush(std::move(p))) {
@@ -268,6 +286,14 @@ void VideoPipeline::performWorkerSeek(TimeNs target, bool near, uint64_t epoch) 
 
         if (!workerStaged_.empty()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            continue;
+        }
+
+        // Ahead of the read that says there are no more.
+        if (drained_ && held.valid) {
+            prune = false;
+            workerStaged_.push_back(std::move(held));
+            held = Picture{};
             continue;
         }
 

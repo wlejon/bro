@@ -505,7 +505,8 @@ bool ElVideo::isPlaying() const { return pipeline_ && pipeline_->isPlaying(); }
 // the audio ring, which `reanchorAudio` still defers while paused.
 void ElVideo::seekTo(double seconds) {
     if (!pipeline_ || !std::isfinite(seconds)) return;
-    if (seconds < 0.0) seconds = 0.0;
+    seconds = std::max(0.0, seconds);
+    if (duration() > 0.0) seconds = std::min(seconds, duration());
     auto ns = static_cast<bro::video::TimeNs>(seconds * 1e9);
     const bool deferAudio = !pipeline_->isPlaying();
     pipeline_->seekTo(ns);
@@ -515,7 +516,8 @@ void ElVideo::seekTo(double seconds) {
 
 double ElVideo::fastSeek(double seconds) {
     if (!pipeline_ || !std::isfinite(seconds)) return currentTime();
-    if (seconds < 0.0) seconds = 0.0;
+    seconds = std::max(0.0, seconds);
+    if (duration() > 0.0) seconds = std::min(seconds, duration());
     const bool deferAudio = !pipeline_->isPlaying();
     const auto landed = pipeline_->seekNear(static_cast<bro::video::TimeNs>(seconds * 1e9));
     const double at = landed / 1e9;

@@ -714,8 +714,11 @@ void Mp4Demuxer::fragment(const std::vector<uint8_t>& moof, uint64_t moofAt) {
 
 void Mp4Demuxer::finish() {
     for (Track& t : tracks_) {
-        // Fragments say how long they are only by being there.
-        const int64_t length = std::max(t.mediaDuration, t.fragEnd);
+        // To where the last picture is done being shown. What the header says
+        // is how long they all last together, which with pictures shown out of
+        // order is less, and of fragments nothing.
+        int64_t length = t.samples.empty() ? t.mediaDuration : 0;
+        for (const Sample& s : t.samples) length = std::max(length, s.dts + s.shown + int64_t(s.duration));
         TimeNs whole = toNs(std::max<int64_t>(0, length - t.editStart), t.timescale);
         if (t.editDurationNs > 0) whole = std::min(whole, t.editDurationNs);
         t.info.durationNs = whole + t.waitNs;
