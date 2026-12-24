@@ -163,6 +163,13 @@ void ThinSolve::nearBodies() {
         b3World_OverlapAABB(w.world, b3AABB{{lo(0), lo(1), lo(2)}, {hi(0), hi(1), hi(2)}}, f, findMovers, &movers);
         std::sort(movers.list.begin(), movers.list.end(), [&](std::int32_t a, std::int32_t b) { return bodies[static_cast<std::size_t>(a)].slot < bodies[static_cast<std::size_t>(b)].slot; });
         movers.list.erase(std::unique(movers.list.begin(), movers.list.end()), movers.list.end());
+        // (What is led where it goes feels nothing: only what it can move is asked for.)
+        const bool led = lists[q].led;
+        if (led) {
+            movers.still = false;
+            std::erase_if(movers.list, [&](std::int32_t m) { return !(bodies[static_cast<std::size_t>(m)].mass > 0); });
+        }
+        if (!movers.still && movers.list.empty()) continue;
         std::vector<b3WorldTransform> pose;
         for (std::int32_t m : movers.list) pose.push_back(poseNow(bodies[static_cast<std::size_t>(m)]));
         const auto ask = [&](std::int32_t a, std::int32_t b, std::int32_t which, std::vector<Contact>& out) {
@@ -187,9 +194,9 @@ void ThinSolve::nearBodies() {
             }
         };
         gatherAll(k->count(), 32, contacts, [&](std::size_t from, std::size_t to, std::vector<Contact>& out) {
-            for (std::size_t i = from; i < to; i++) if (!pt[static_cast<std::size_t>(o) + i].held) ask(o + static_cast<std::int32_t>(i), kNone, o + static_cast<std::int32_t>(i), out);
+            for (std::size_t i = from; i < to; i++) if (led || !pt[static_cast<std::size_t>(o) + i].held) ask(o + static_cast<std::int32_t>(i), kNone, o + static_cast<std::int32_t>(i), out);
         });
-        if (left > T - 0.5 * h)
+        if (!led && left > T - 0.5 * h)
             for (const Thin::Hold& g : k->holds) ask(o + g.point, kNone, o + g.point, heldIn);
         // (What is longer between two points than it is thick can have something between them.)
         gatherAll(k->edges.size(), 64, contacts, [&](std::size_t from, std::size_t to, std::vector<Contact>& out) {
@@ -254,25 +261,40 @@ void ThinSolve::parts() {
         elements.push_back({o + a, o + b, o + c, static_cast<std::int32_t>(thing), edge, id, t.things[thing]->desc.radius * 1.25f, {}});
     };
     bool sheets = false;
-    for (std::size_t q = 0; q < t.things.size(); q++) {
-        const Thin* k = t.things[q].get();
-        if (!k) continue;
-        sheets = sheets || k->sheet();
-        for (std::size_t i = 0; i < k->edges.size(); i++, id++)
-            if (const Thin::Edge& e = k->edges[i]; !e.cut) add(q, static_cast<std::int32_t>(i), e.a, e.b, e.b);
-    }
+    // Each thing's of one kind, the led ones' last; their numbers go by the things alone, so that what
+    // is known of two stays theirs when a thing begins or ends to be led.
+    const auto all = [&](int kind, auto many, auto each) {
+        std::vector<std::uint32_t> from;
+        for (const auto& k : t.things) { from.push_back(id); if (k) id += static_cast<std::uint32_t>(many(*k)); }
+        const std::uint32_t next = id;
+        for (const bool those : {false, true}) {
+            if (those) led[kind] = elements.size();
+            for (std::size_t q = 0; q < t.things.size(); q++) {
+                const Thin* k = t.things[q].get();
+                if (!k || lists[q].led != those) continue;
+                id = from[q];
+                each(q, *k);
+            }
+        }
+        id = next;
+    };
+    all(0, [](const Thin& k) { return k.edges.size(); }, [&](std::size_t q, const Thin& k) {
+        sheets = sheets || k.sheet();
+        for (std::size_t i = 0; i < k.edges.size(); i++, id++)
+            if (const Thin::Edge& e = k.edges[i]; !e.cut) add(q, static_cast<std::int32_t>(i), e.a, e.b, e.b);
+    });
     // (A point meets triangles alone.)
     points = elements.size();
-    for (std::size_t q = 0; q < t.things.size() && sheets; q++)
-        if (const Thin* k = t.things[q].get())
-            for (std::int32_t i = 0; i < static_cast<std::int32_t>(k->count()); i++, id++) add(q, kNone, i, i, i);
+    all(1, [&](const Thin& k) { return sheets ? k.count() : 0; }, [&](std::size_t q, const Thin& k) {
+        for (std::int32_t i = 0; i < static_cast<std::int32_t>(sheets ? k.count() : 0); i++, id++) add(q, kNone, i, i, i);
+    });
     faces = elements.size();
-    for (std::size_t q = 0; q < t.things.size() && sheets; q++)
-        if (const Thin* k = t.things[q].get())
-            for (std::size_t i = 0; i < k->desc.triangles.size(); i += 3, id++) {
-                const std::int32_t* c = &k->desc.triangles[i];
-                add(q, static_cast<std::int32_t>(i), c[0], c[1], c[2]);
-            }
+    all(2, [](const Thin& k) { return k.desc.triangles.size() / 3; }, [&](std::size_t q, const Thin& k) {
+        for (std::size_t i = 0; i < k.desc.triangles.size(); i += 3, id++) {
+            const std::int32_t* c = &k.desc.triangles[i];
+            add(q, static_cast<std::int32_t>(i), c[0], c[1], c[2]);
+        }
+    });
 }
 
 // What of the thin things may come to touch before long, as contacts still to be worked out.
@@ -363,10 +385,17 @@ void ThinSolve::pairs() {
         std::vector<Span> box;   // box[i] about box[2 i] and box[2 i + 1]; the lots' own from `lots` on
         std::size_t lots = 1;
     };
-    const auto grow = [&](std::size_t from, std::size_t to) {
+    // (Of those from `led` on, which only the others can meet, the ones where any of the others are.)
+    Span others;
+    const auto grow = [&](std::size_t from, std::size_t to, bool led = false) {
         Tree tree;
         Span about;
-        for (std::size_t i = from; i < to; i++) about.take(el[i].in);
+        std::vector<std::int32_t> those;
+        for (std::size_t i = from; i < to; i++) {
+            if (led && others.apart(el[i].in)) continue;
+            those.push_back(static_cast<std::int32_t>(i));
+            about.take(el[i].in);
+        }
         const D3 lo = about.lo[0];
         const double wide = std::max({1e-9, about.hi[0].x - lo.x, about.hi[0].y - lo.y, about.hi[0].z - lo.z});
         // By place: the bits of the three in turn, so that what is near in one number is near in all.
@@ -378,10 +407,11 @@ void ThinSolve::pairs() {
             return (v | v << 2) & 0x09249249;
         };
         struct Cell { std::uint32_t at; std::int32_t i; };
-        std::vector<Cell> cells, sorted(to - from);
-        for (std::size_t i = from; i < to; i++) {
-            const D3 c = ((el[i].in.lo[0] + el[i].in.hi[0]) * 0.5 - lo) * (1 / wide);
-            cells.push_back({spread(c.x) << 2 | spread(c.y) << 1 | spread(c.z), static_cast<std::int32_t>(i)});
+        std::vector<Cell> cells, sorted(those.size());
+        for (const std::int32_t i : those) {
+            const Span& in = el[static_cast<std::size_t>(i)].in;
+            const D3 c = ((in.lo[0] + in.hi[0]) * 0.5 - lo) * (1 / wide);
+            cells.push_back({spread(c.x) << 2 | spread(c.y) << 1 | spread(c.z), i});
         }
         for (int by = 0; by < 30; by += 10) {   // ten bits at a time, each keeping the order of the last
             std::size_t many[1025] = {};
@@ -391,7 +421,7 @@ void ThinSolve::pairs() {
             cells.swap(sorted);
         }
         for (const Cell& c : cells) tree.order.push_back(c.i);
-        while (tree.lots * kLeaf < to - from) tree.lots *= 2;
+        while (tree.lots * kLeaf < those.size()) tree.lots *= 2;
         tree.box.resize(2 * tree.lots);
         for (std::size_t i = 0; i < cells.size(); i++) tree.box[tree.lots + i / kLeaf].take(el[static_cast<std::size_t>(cells[i].i)].in);
         for (std::size_t i = tree.lots - 1; i > 0; i--) tree.box[i].take(tree.box[2 * i]), tree.box[i].take(tree.box[2 * i + 1]);
@@ -425,9 +455,15 @@ void ThinSolve::pairs() {
             }
         });
     };
-    const Tree lines = grow(0, edges);
+    const Tree lines = grow(0, led[0]);
     among(lines, lines);
-    if (faces < el.size()) among(grow(edges, faces), grow(faces, el.size()));
+    for (std::size_t i = 0; i < led[0]; i++) others.take(el[i].in);
+    if (led[0] < edges) among(lines, grow(led[0], edges, true));
+    if (faces == el.size()) return;
+    const Tree dots = grow(edges, led[1]), sides = grow(faces, led[2]);
+    among(dots, sides);
+    if (led[2] < el.size()) among(dots, grow(led[2], el.size(), true));
+    if (led[1] < faces) among(grow(led[1], faces, true), sides);
 }
 
 // Of those of the thin things with each other, the ones that can come to touch in the substep to come.

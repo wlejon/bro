@@ -128,7 +128,7 @@ void ThinSolve::doubtful() {
 void ThinSolve::strained() {
     for (std::size_t q = 0; q < t.things.size(); q++) {
         const Thin* k = t.things[q].get();
-        if (!k || k->desc.stretch > 0) continue;
+        if (!k || lists[q].led || k->desc.stretch > 0) continue;
         double most = kLonger;
         const Thin::Edge* worst = nullptr;
         for (const Thin::Edge& e : k->edges) {

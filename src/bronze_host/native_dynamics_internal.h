@@ -131,6 +131,7 @@ struct HostDynamicsThin {
     bronze::embed::Value velocities(std::optional<bronze::embed::Value> out);
     void place(bronze::embed::Value positions, std::optional<bronze::embed::Value> velocities);
     void hold(int32_t point, std::optional<bronze::embed::Value> where);
+    void lead(bronze::embed::Value positions);
     void letGo(int32_t point) noexcept;
     void setWind(bronze::embed::Value wind);
     bronze::embed::Value pulls(std::optional<bronze::embed::Value> out);

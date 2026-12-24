@@ -569,6 +569,9 @@ class World {
      * points still touches along the whole of it. Points must not begin inside a body, or nearer
      * than the thickness to another part of it.
      *
+     * A body meets a sheet at its points and edges, not inside its triangles: make those no larger
+     * than what is to lie on it.
+     *
      * Not in it: a cord does not twist, a sheet does not tear, and the world's rays and queries do
      * not meet thin things. A snapshot (`bro.timeline.trackDynamics`) keeps them, for a world with
      * the same ones.
@@ -765,6 +768,28 @@ class Thin {
      * @param {number[]|{body: number, at?: number[]}} [where]
      */
     hold(point, where) {}
+
+    /**
+     * Leads every point: each is held in the world and carried to its place in `positions` (x y z a
+     * point) over the next step. A sheet led each step is a surface that goes and changes its shape
+     * as it is told, whatever it meets: an animated body's skin, for clothes to be worn on. It costs
+     * only where something thin is near it. Bodies that can move feel it; give it a `mask` of the
+     * clothes' layer alone if none should. `letGo` its points and it is cloth again.
+     *
+     * Lead the skin as finely as it is drawn: what is drawn finer than what the cloth lies on shows
+     * through it by the difference (2 mm for a figure led by 3 cm triangles, none by 1.8 cm). A
+     * figure of 7500 points walking or running in a sleeve and a cape (2840 points) takes about
+     * 37 ms a step on 8 threads, one of 2700 about 28.
+     *
+     * @example
+     * const skin = w.addThin({ points: body.positions, triangles: body.indices, radius: 0.003, touchSelf: false });
+     * // each frame, before w.step:
+     * const now = body.clone();
+     * now.applySkinning(weights, clip.evaluate(skeleton, t).computeSkinningMatrices(skeleton));
+     * skin.lead(now.positions);
+     * @param {number[]|Float32Array} positions
+     */
+    lead(positions) {}
 
     /** @param {number} point */
     letGo(point) {}

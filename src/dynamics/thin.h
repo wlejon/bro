@@ -75,6 +75,11 @@ public:
     bool sheet() const { return !desc.triangles.empty(); }
     // Holds a point; of one held already, where it is held changes.
     void hold(const Hold& h);
+    // Holds every point in the world, each carried from where it is to its place in `to` (x y z a
+    // point) over the next step.
+    void lead(const std::vector<float>& to);
+    // Whether all of it is held in the world: nothing moves it, and it is only a surface to the rest.
+    bool led() const;
     void letGo(std::int32_t point);
     void letGoOf(std::uint32_t body);
     const Hold* held(std::int32_t point) const;

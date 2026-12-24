@@ -164,6 +164,14 @@ void HostDynamicsThin::hold(int32_t point, std::optional<ev::Value> where) {
     t->hold(h);
 }
 
+void HostDynamicsThin::lead(ev::Value positions) {
+    const std::vector<float> to = readF32List(positions, "lead");
+    Thin* t = get();
+    if (!t) return;
+    if (to.size() != t->x.size() || !finite(to)) ev::throwRangeError("bro.dynamics: Thin.lead: x y z for every point");
+    t->lead(to);
+}
+
 void HostDynamicsThin::letGo(int32_t point) noexcept {
     if (Thin* t = get()) t->letGo(point);
 }
@@ -194,6 +202,7 @@ void installDynamicsThinClass() {
         .method<&T::velocities>("velocities")
         .method<&T::place>("place")
         .method<&T::hold>("hold")
+        .method<&T::lead>("lead")
         .method<&T::letGo>("letGo")
         .method<&T::setWind>("setWind")
         .method<&T::pulls>("pulls")

@@ -199,13 +199,16 @@ struct ThinSolve {
     std::vector<Contact> contacts;
     std::vector<std::int32_t> ofPoint, first;  // the contacts of each point: ofPoint[first[i] .. first[i + 1]]
     std::vector<thin_detail::Couple> couples;  // what may touch until a point is further than its `roam` from where it was going when `listed`
-    std::vector<thin_detail::Element> elements;  // edges, then points, then triangles: from `points` and `faces` on
-    std::size_t points = 0, faces = 0;
+    // Edges, then points, then triangles: from `points` and `faces` on. In each, those of the things that
+    // are led come last: from `led[0]`, `led[1]` and `led[2]` on.
+    std::vector<thin_detail::Element> elements;
+    std::size_t points = 0, faces = 0, led[3] = {0, 0, 0};
     std::vector<D3> listed, going;    // where each point was then, and its speed
     int since = 0, until = 0;         // substeps since then, and how many it was for
     std::vector<double> roam;
     struct Lists {                    // a sheet's edges and bends by point, and the points they tie it to
         double settled = 0;   // m: what goes less than this in a pass has settled
+        bool led = false;     // all of it is held in the world: it is where it is led, whatever it meets
         std::vector<std::int32_t> edge, edgeAt, bend, bendAt, tied, tiedAt;
         // What of them stays as it is through a step, by point (rows()): its edges, and what its bends come to
         // together: each other point's pull on it is `by` times how far off it is.

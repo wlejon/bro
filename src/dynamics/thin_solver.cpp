@@ -113,6 +113,7 @@ void ThinSolve::gather() {
         const Thin* k = t.things[q].get();
         if (!k) continue;
         Lists& l = lists[q];
+        if ((l.led = k->led())) continue;
         // Which of `n` each point is in, by point.
         const auto by = [&](std::size_t n, int most, auto point, std::vector<std::int32_t>& of, std::vector<std::int32_t>& at) {
             at.assign(k->count() + 1, 0);
@@ -616,7 +617,7 @@ void ThinSolve::press(std::int32_t body, const std::vector<std::int32_t>& by) {
 void ThinSolve::air() {
     for (std::size_t q = 0; q < t.things.size(); q++) {
         const Thin* k = t.things[q].get();
-        if (!k || !(k->desc.drag > 0)) continue;
+        if (!k || lists[q].led || !(k->desc.drag > 0)) continue;
         const std::size_t o = static_cast<std::size_t>(base[q]);
         const auto wind = [&](std::size_t i) -> D3 {
             if (k->wind.empty()) return {};
@@ -676,7 +677,7 @@ void ThinSolve::speeds() {
     }
     for (std::size_t q = 0; q < t.things.size(); q++) {
         const Thin* k = t.things[q].get();
-        if (!k || !(k->desc.damping > 0)) continue;
+        if (!k || lists[q].led || !(k->desc.damping > 0)) continue;
         const double c = k->desc.damping * h, share = c / (1 + c);
         for (const Thin::Edge& e : k->edges) {
             if (e.cut) continue;
@@ -776,7 +777,7 @@ void ThinSolve::solve() {
             restless = false;
             for (std::size_t q = 0; q < t.things.size(); q++) {
                 Thin* k = t.things[q].get();
-                if (!k) continue;
+                if (!k || lists[q].led) continue;
                 if (k->sheet()) {
                     if (again == 0) lists[q].settled = 0;
                     sheet(*k, q, (s + again) % 2 == 0);
@@ -815,7 +816,7 @@ void ThinSolve::solve() {
         });
         for (std::size_t q = 0; q < t.things.size(); q++) {
             Thin* k = t.things[q].get();
-            if (!k) continue;
+            if (!k || lists[q].led) continue;
             each(k->edges.size(), [&](std::size_t i) {
                 Thin::Edge& e = k->edges[i];
                 if (k->sheet()) e.now = pullOf(*k, base[q], e, length(pt[static_cast<std::size_t>(base[q] + e.b)].x - pt[static_cast<std::size_t>(base[q] + e.a)].x));

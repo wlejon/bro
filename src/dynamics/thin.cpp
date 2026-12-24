@@ -159,6 +159,20 @@ void Thin::hold(const Hold& h) {
     else holds.insert(it, h);
 }
 
+void Thin::lead(const std::vector<float>& to) {
+    holds.resize(count());
+    for (std::size_t i = 0; i < count(); i++) {
+        Hold& h = holds[i];
+        h.point = static_cast<std::int32_t>(i);
+        h.body = 0xffffffffu;
+        for (std::size_t e = 0; e < 3; e++) { h.from[e] = x[3 * i + e]; h.at[e] = to[3 * i + e]; }
+    }
+}
+
+bool Thin::led() const {
+    return holds.size() == count() && std::all_of(holds.begin(), holds.end(), [](const Hold& h) { return h.body == 0xffffffffu; });
+}
+
 void Thin::letGo(std::int32_t point) {
     std::erase_if(holds, [&](const Hold& h) { return h.point == point; });
 }

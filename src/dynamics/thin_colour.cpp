@@ -18,7 +18,7 @@ constexpr std::size_t kParts = 24;   // to a sheet, at most
 void ThinSolve::rows() {
     for (std::size_t q = 0; q < t.things.size(); q++) {
         const Thin* k = t.things[q].get();
-        if (!k || !k->sheet()) continue;
+        if (!k || !k->sheet() || lists[q].led) continue;
         Lists& l = lists[q];
         const std::int32_t o = base[q];
         for (std::int32_t at : l.edge) {
@@ -66,7 +66,7 @@ void ThinSolve::colours() {
         g.at.assign(1, 0);
         g.alone.clear();
         g.meets.clear();
-        if (!k || !k->sheet()) continue;
+        if (!k || !k->sheet() || lists[q].led) continue;
         const std::size_t parts = std::clamp<std::size_t>(k->count() / kPart, 1, kParts);
         g.meets.assign(parts, 0);
         const auto partOf = [&](std::int32_t i) { return static_cast<std::size_t>(i) * parts / k->count(); };
