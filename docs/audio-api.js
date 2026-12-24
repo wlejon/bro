@@ -804,12 +804,25 @@ class AudioBufferSourceNode extends AudioNode {
  * source. The distance settings (refDistance, maxDistance, rolloffFactor,
  * distanceModel) are copied onto the source at `start()`; changing them
  * afterwards does not affect it. The engine uses its own head model
- * (`setHeadModel*`) whatever `panningModel` says, and ignores orientation and
- * the cone settings.
+ * (`setHeadModel*`, or the `HRTF` of `setSpatialPanningModel`) whatever
+ * `panningModel` says, and ignores orientation and the cone settings.
+ *
+ * In an OfflineAudioContext the node follows Web Audio, orientation, cone and
+ * all. 'equalpower' pans by level alone. 'HRTF' is a head: each ear hears the
+ * sound at its own time, the far one in a shadow that low sounds go round;
+ * above and below move a notch, and what is behind is duller. No delay for
+ * distance and no loss to the air: those are yours to add.
+ *
+ * 
+ *   // A sound 4 m off to the left, for headphones.
+ *   const ctx = new OfflineAudioContext(2, 48000 * 3, 48000), from = ctx.createPanner();
+ *   from.panningModel = 'HRTF';
+ *   from.setPosition(-4, 0, 0);
+ *   from.connect(ctx.destination);
  */
 class PannerNode extends AudioNode {
 
-  /** 'equalpower' (default) | 'HRTF'. Stored only; other values are ignored. @type {string} */
+  /** 'equalpower' (default) | 'HRTF'. What it does offline is above; live it is stored only. Other values are ignored. @type {string} */
   panningModel;
 
   /** 'inverse' (default) | 'linear' | 'exponential'; other values are ignored. @type {string} */

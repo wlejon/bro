@@ -40,6 +40,9 @@
  *   bro.ear.fit(graph, opts)              search a SynthGraph's parameters until
  *                                         its render meets a target (a reference,
  *                                         measurements, a scorer, CLAP prompts)
+ *   bro.ear.spatial(clip, opts?)          where a stereo clip places its sound: time and
+ *                                         level between the ears, how alike they are,
+ *                                         the angle, over time
  *   bro.ear.loadClap(dir?)                the CLAP text-prompt scorer (ML builds
  *                                         only; see the section at the end)
  *   bro.ear.beat(audio, opts)             the beat's phase at a known period, a
@@ -65,7 +68,7 @@
  *   - {samples: Float32Array, sampleRate, channels?}: interleaved samples,
  *     which is what decodeAudioFile and the bro.tts synthesizers return;
  *   - a bare Float32Array (mono), with `opts.sampleRate` giving its rate.
- * Multichannel clips are averaged to mono before analysis.
+ * Multichannel clips are averaged to mono before analysis, except by `spatial`.
  *
  * UNITS. Times are seconds; levels are dBFS (0 dB = a full-scale sample for
  * peaks, the RMS of a full-scale square wave for RMS, so a full-scale sine is
@@ -1431,8 +1434,9 @@ bro.ear.beat = function(audio, opts) {};
 
 /**
  * Stereo / binaural spatial analysis preserving both channels (no mono mixdown):
- * measures ITD (regularized GCC-PHAT), IACC, broadband & band-split ILD, Woodworth
- * spherical-head azimuth (`-90..+90` deg, `+` = right), and delay-aligned Mid/Side
+ * measures ITD (regularized GCC-PHAT), IACC, broadband & band-split ILD,
+ * spherical-head azimuth (`-90..+90` deg, `+` = right; it can't tell front from
+ * behind; low sounds read by the low law, 3a/c sin, high ones by Woodworth's), and delay-aligned Mid/Side
  * spectral metrics (`alignedCentroidHz`, `highBandShareDb`, `sideToMidDb`, `combLossDb`).
  * @param {EarClip} clip
  * @param {{sampleRate?: number, channels?: number, maxItdSec?: number, headRadiusMeters?: number, speedOfSound?: number, slices?: number}} [opts]
