@@ -3,6 +3,7 @@
 #include "bronze_host/host_extensions.h"
 
 #include "bronze_host/host_bro_namespaces.h"
+#include "bronze_host/host_element_video.h"
 #include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_natives.h"
 #include "engine/engine.h"
@@ -42,6 +43,7 @@ void installCoreMediaApis(engine::Engine& engine, bool installHooks) {
         return eng ? eng->audioEngine() : nullptr;
     });
     setPathResolverOnce<&broaudio::api::setPathResolver, &brokit::api::resolveAssetPath>();
+    broaudio::api::setMediaElementOutput(&mediaElementOutputOf);
     broaudio::api::installMic();
 
     setPathResolverOnce<&broimage::api::setPathResolver, &brokit::api::resolveAssetPath>();

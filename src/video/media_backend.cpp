@@ -2,6 +2,7 @@
 
 #include "util/log.h"
 #include "video/mp4_demuxer.h"
+#include "video/sound_file_source.h"
 #include "video/webm_demuxer.h"
 
 #include <algorithm>
@@ -55,6 +56,13 @@ void ensureBuiltinsLocked() {
     mp4.makeVideoDecoder = createVideoDecoder;
     mp4.makeAudioDecoder = createAudioDecoder;
     registry().push_back(std::move(mp4));
+
+    MediaBackend sound;
+    sound.name = "sound";
+    sound.priority = 0;
+    sound.open = openSoundFile;
+    sound.makeAudioDecoder = createAudioDecoder;
+    registry().push_back(std::move(sound));
 }
 
 } // namespace

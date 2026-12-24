@@ -328,7 +328,7 @@ void Element::setAttribute(const std::string& name, const std::string& val) {
         // the old dimensions and leave the image sized for its predecessor, so
         // this is one of the few attribute writes that genuinely restructures.
         markStructureDirty();
-    } else if (name == "src" && (tag_ == "VIDEO" || tag_ == "video")) {
+    } else if (name == "src" && (tag_ == "VIDEO" || tag_ == "video" || tag_ == "AUDIO" || tag_ == "audio")) {
         // `video.setAttribute('src', url)` is the same instruction as
         // `video.src = url` and has to start the same load. When the control
         // does not exist yet the attribute alone suffices —

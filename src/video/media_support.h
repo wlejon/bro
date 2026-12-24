@@ -16,4 +16,8 @@ bool decodesVideo(Codec codec);
 /// "maybe" for a container named without them, "" otherwise.
 std::string canPlayType(std::string_view type);
 
+/// The same of the files of sound alone that broaudio reads, for a MIME type or
+/// a file extension (".m4a", "flac").
+std::string audioDecodeSupport(std::string type);
+
 }  // namespace bro::video

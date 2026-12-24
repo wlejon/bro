@@ -1246,6 +1246,18 @@ class AudioContext {
    */
   createMediaStreamSource(stream) {}
 
+  /**
+   * An <audio> or <video> element's sound as a node. From then on it is heard
+   * only as far as the graph leads to `destination`, at the element's volume
+   * times the GainNodes and StereoPannerNodes on the way. As for every live
+   * source, other effects on the way are the master bus's, and an analyser
+   * reads the output mix. TypeError for anything else, InvalidStateError for
+   * an element that has a node.
+   * @param {HTMLMediaElement} element
+   * @returns {MediaElementAudioSourceNode}
+   */
+  createMediaElementSource(element) {}
+
   /** See `audio-engine-api.js`. @param {number} [maxVoices=16] @returns {VoiceAllocator} */
   createVoiceAllocator(maxVoices) {}
 

@@ -1397,6 +1397,7 @@ declare class AudioContext {
   createDelay(...args: any[]): any;
   createDynamicsCompressor(...args: any[]): any;
   createGain(...args: any[]): any;
+  createMediaElementSource(...args: any[]): any;
   createMediaStreamSource(...args: any[]): any;
   createMidiInput(...args: any[]): any;
   createModMatrix(...args: any[]): any;

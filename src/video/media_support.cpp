@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <initializer_list>
+#include <vector>
 
 namespace bro::video {
 namespace {
@@ -43,7 +45,87 @@ bool decodesAudio(Codec codec) {
     return createAudioDecoder(track) != nullptr;
 }
 
+// A MIME type in lower case: what is before its first semicolon, and what its
+// codecs= lists.
+struct MimeType {
+    std::string base;
+    std::vector<std::string> codecs;
+};
+
+MimeType readMimeType(std::string type) {
+    for (auto& c : type) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    auto trim = [](std::string s) {
+        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
+        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
+        return s;
+    };
+    MimeType out;
+    out.base = trim(type.substr(0, type.find(';')));
+    std::vector<std::string>& codecs = out.codecs;
+    if (size_t at = type.find("codecs="); at != std::string::npos) {
+        std::string list = type.substr(at + 7);
+        if (size_t semi = list.find(';'); semi != std::string::npos) list.resize(semi);
+        std::string cur;
+        for (char c : list) {
+            if (c == '"' || c == '\'') continue;
+            if (c == ',') { codecs.push_back(trim(cur)); cur.clear(); }
+            else cur += c;
+        }
+        if (!trim(cur).empty()) codecs.push_back(trim(cur));
+    }
+    return out;
+}
+
 }  // namespace
+
+// bro.media.canDecode(type) -> '' | 'maybe' | 'probably', shaped like
+// HTMLMediaElement.canPlayType: whether broaudio decodes a file of `type`
+// (decodeAudioData, createClipFromFile, createStreamFromFile, bro.media.peaks)
+// on this machine. `type` is a MIME type, with or without codecs=
+// ('audio/mp4; codecs="mp4a.40.2"'), or a file extension ('.m4a', 'flac').
+// AAC is LC, HE and HE v2; Opus only in a build with libopus.
+std::string audioDecodeSupport(std::string type) {
+    auto [base, codecs] = readMimeType(std::move(type));
+    const bool opus = BROAUDIO_HAS_OPUS != 0;
+    // An extension, with or without its dot.
+    if (base.find('/') == std::string::npos) {
+        if (!base.empty() && base[0] == '.') base.erase(0, 1);
+        if (base == "wav" || base == "mp3" || base == "flac") return "probably";
+        if (base == "ogg" || base == "oga") return opus ? "probably" : "maybe";  // Vorbis or Opus inside
+        if (base == "opus") return opus ? "probably" : "";
+        if (base == "m4a" || base == "m4b" || base == "mp4") return "probably";
+        return "";
+    }
+    auto allCodecs = [&](std::initializer_list<const char*> prefixes) {
+        for (const auto& c : codecs) {
+            bool ok = false;
+            for (const char* p : prefixes) ok = ok || c.rfind(p, 0) == 0;
+            if (!ok) return false;
+        }
+        return true;
+    };
+    if (base == "audio/wav" || base == "audio/x-wav" || base == "audio/wave" || base == "audio/vnd.wave")
+        return codecs.empty() || allCodecs({"1", "3"}) ? "probably" : "";
+    if (base == "audio/mpeg" || base == "audio/mp3")
+        return codecs.empty() || allCodecs({"mp3", "mp4a.6b", "mp4a.69"}) ? "probably" : "";
+    if (base == "audio/flac" || base == "audio/x-flac") return "probably";
+    if (base == "audio/ogg" || base == "application/ogg") {
+        if (codecs.empty()) return opus ? "probably" : "maybe";
+        for (const auto& c : codecs) {
+            if (c == "vorbis") continue;
+            if (c == "opus" && opus) continue;
+            return "";
+        }
+        return "probably";
+    }
+    if (base == "audio/opus") return opus ? "probably" : "";
+    if (base == "audio/mp4" || base == "audio/x-m4a" || base == "audio/m4a" || base == "audio/x-m4b") {
+        if (codecs.empty()) return "maybe";  // MP4 can hold more than AAC
+        const bool known = std::all_of(codecs.begin(), codecs.end(), [](const std::string& c) { return isPlayableAac(c); });
+        return known ? "probably" : "";
+    }
+    return "";
+}
 
 bool decodesVideo(Codec codec) {
     switch (codec) {
@@ -63,6 +145,8 @@ bool decodesVideo(Codec codec) {
 
 std::string canPlayType(std::string_view type) {
     std::string t(type);
+    if (t.find('/') != std::string::npos)
+        if (std::string sound = audioDecodeSupport(t); !sound.empty()) return sound;
     std::transform(t.begin(), t.end(), t.begin(), [](unsigned char c) { return char(std::tolower(c)); });
     const std::string_view all = t;
     const std::string_view container = trimmed(all.substr(0, all.find(';')));

@@ -4,12 +4,14 @@
 #include "layout/box.h"
 #include "render/renderer.h"
 
+#include <future>
 #include <memory>
 #include <string>
 
 namespace bro::dom { class Element; }
 namespace bro::video { class VideoPipeline; class MediaSource; class AudioReader; struct MediaBackend; }
-namespace broaudio { class Engine; }
+namespace broaudio { class Engine; struct MediaElementOutput; }
+namespace bro::util { struct MediaFile; }
 
 namespace bro::layout {
 
@@ -45,11 +47,31 @@ public:
     // shared broaudio graph. Null in contexts without an audio engine.
     void setAudioEngine(broaudio::Engine* eng) { audioEngine_ = eng; }
 
+    // The element's source: its `src`, else the first <source> child of a
+    // type that can be played. "" when it has none.
+    static std::string sourceOf(const dom::Element* el);
+
     // The media element load algorithm: drop the current resource (queueing
-    // `emptied` when there was one), then open `path`, a WebM file. On
-    // success `loadedmetadata` follows; on failure error() becomes
-    // MEDIA_ERR_SRC_NOT_SUPPORTED and `error` is queued. Does not auto-play.
+    // `emptied` when there was one), then open `path`: a file, or a blob:,
+    // data: or http(s) URL. A URL of the network is fetched on a thread, and
+    // opened by the pumpEvents that finds it there; the rest is open when this
+    // returns. On success `loadedmetadata` follows, and an element with
+    // `autoplay` starts; on failure error() becomes MEDIA_ERR_SRC_NOT_SUPPORTED
+    // and `error` is queued.
     bool load(const std::string& path);
+    /// A source is being fetched: play() is remembered until it is here.
+    bool isFetching() const { return fetch_.valid(); }
+    /// Events are due, or a source is: the element is kept until they were told.
+    bool hasPendingEvents() const {
+        return isFetching() || pendingLoadStart_ || pendingLoadedMetadata_ || pendingCanPlayThrough_ || pendingEmptied_ || pendingError_;
+    }
+
+    /// Whether the element was in the document when it was last looked at: one
+    /// taken out of it stops (Engine::pumpVideoEvents), one never in it plays.
+    bool inDocument = false;
+
+    /// What a Web Audio graph makes of the sound (createMediaElementSource).
+    const std::shared_ptr<broaudio::MediaElementOutput>& graphOutput();
 
     // The reset half of load(): back to HAVE_NOTHING / NETWORK_EMPTY with no
     // resource, no error, the 300x150 fallback size. Queues `emptied` if
@@ -170,7 +192,17 @@ private:
     bool hasPicture_ = true;
 
     // Event-lifecycle bookkeeping.
+    bool pendingLoadStart_ = false;
     bool pendingLoadedMetadata_ = false;
+    bool pendingPlaying_ = false;
+    bool playWhenHere_ = false;   // play() was called while the source was being fetched
+    bool openFile(const std::string& path);
+    bool failLoad(const std::string& why);
+    void abandonFetch();   // it ends on its own thread: waiting for the network would stop the page
+    std::shared_ptr<util::MediaFile> file_;
+    std::future<std::shared_ptr<util::MediaFile>> fetch_;
+    std::shared_ptr<broaudio::MediaElementOutput> graph_;
+    float graphGain_ = 1.0f, graphPan_ = 0.0f;   // as last applied
     bool pendingCanPlayThrough_ = false;
     bool pendingEmptied_ = false;
     bool pendingError_ = false;

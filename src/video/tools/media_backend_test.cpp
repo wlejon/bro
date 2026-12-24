@@ -218,8 +218,8 @@ int main() {
     std::printf("media backend registry\n");
 
     // The built-ins are present before anything registers, and nothing else is.
-    check(mediaBackends().size() == 2 && mediaBackends()[0].name == "webm" && mediaBackends()[1].name == "mp4",
-          "the built-ins, webm and mp4, are registered by default");
+    check(mediaBackends().size() == 3 && mediaBackends()[0].name == "webm" && mediaBackends()[1].name == "mp4" && mediaBackends()[2].name == "sound",
+          "the built-ins, webm, mp4 and sound, are registered by default");
 
     // A backend that recognises nothing must not disturb the order or the
     // outcome.
@@ -228,7 +228,7 @@ int main() {
     declines.priority = 50;
     declines.open = [](const std::string&) -> std::unique_ptr<MediaSource> { return nullptr; };
     registerMediaBackend(declines);
-    check(mediaBackends().size() == 3, "another backend registered");
+    check(mediaBackends().size() == 4, "another backend registered");
     check(mediaBackends()[0].name == "declines-everything",
           "higher priority sorts first");
     check(mediaBackends()[1].name == "webm", "built-in sorts after");

@@ -321,8 +321,15 @@ gif.addViewportFrame();
 //
 //   <video id="clip" src="assets/intro.webm"></video>
 //
-// Sources: local files only, resolved like other element URLs (relative to
-// the document base; asset mounts like /lib and /system work). The sound is
+// <audio> and `new Audio(url)` are the same element without a picture. They
+// also open files of sound alone (WAV, FLAC, MP3, Ogg), as <video> does, and
+// play out of the document. One that is taken out of the document pauses.
+//
+// Sources: files, resolved like other element URLs (relative to the document
+// base; asset mounts like /lib and /system work), blob: and data: URLs, and
+// http(s) URLs, which are fetched whole before they open (a stream without an
+// end never does). Without `src`, the first <source> child whose `type` can be
+// played. The sound is
 // decoded as it plays, whatever the film's length; 5.1 and 7.1 are mixed to
 // stereo. canPlayType() answers for this machine: 'probably' when each codec
 // named has a decoder here, 'maybe' for a container with none named, ''
@@ -335,7 +342,9 @@ gif.addViewportFrame();
 // A src attribute present at parse time loads immediately (metadata + first
 // frame are primed synchronously, so videoWidth/duration are readable right
 // after layout). Assigning `v.src = url`, or calling v.load() with a src
-// attribute set, (re)loads the same way. Loading does NOT auto-play.
+// attribute set, (re)loads the same way. An http(s) source loads later: wait
+// for 'loadedmetadata'; play() before then is remembered. With `autoplay` the
+// element starts when it can, sound or not.
 //
 // Clock behavior (matters for testing): a video that is playing its sound
 // follows that sound, and headless advanceTime() renders the sound, so it
