@@ -521,7 +521,7 @@ class SceneNode {
   /** @type {Function|null} */ onAnimationFinished;
   /** @type {Function|null} */ onStateChanged;
   /** @type {number} */ alphaCutoff;
-  /** @type {boolean} */ doubleSided;
+  /** Mesh / InstancedMesh. @type {boolean} */ doubleSided;
   /** @type {number} */ nearClipDist;
   /**
    * Mesh, InstancedMesh: drawn out to this distance from the eye and
@@ -1272,7 +1272,8 @@ class SceneNode {
    * instance is 16 floats: a row-major 4x3 affine [m00 m01 m02 tx, m10 m11
    * m12 ty, m20 m21 m22 tz] then an RGBA tint that multiplies the material
    * color. Otherwise, with a multiple of 9, it is the setInstancesFromTransforms
-   * layout. (A length divisible by both is read as 16-float records.)
+   * layout. (A length divisible by both is read as 16-float records, and one
+   * divisible by neither throws.)
    *
    * @param {Float32Array|number[]} data
    * @returns {SceneNode}

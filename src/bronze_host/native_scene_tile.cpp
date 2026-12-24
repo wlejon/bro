@@ -329,12 +329,12 @@ Value twComputeRegions(Value self, std::span<const Value> args) {
 
 Value twRaycastCell(Value self, std::span<const Value> args) {
     auto* w = twOf(self);
-    if (!w || args.size() < 2) return ev::null();
     std::vector<float> orig, dir;
-    if (!readFloatVector(args[0], orig) || orig.size() < 3 ||
+    if (args.size() < 2 || !readFloatVector(args[0], orig) || orig.size() < 3 ||
         !readFloatVector(args[1], dir) || dir.size() < 3) {
-        return ev::null();
+        return ev::throwTypeError("raycastCell: origin and direction are [x, y, z]");
     }
+    if (!w) return ev::null();
     float maxDist = (args.size() > 2 && !ev::isUndefined(args[2]))
                         ? static_cast<float>(ev::toDouble(args[2]))
                         : 1e6f;
@@ -441,7 +441,9 @@ Value twLoad(Value self, std::span<const Value> args) {
     } else if (auto ab = ev::arrayBufferInfo(args[0]); ab.data && ab.byteLength > 0) {
         bytes.assign(ab.data, ab.data + ab.byteLength);
     }
-    if (bytes.empty()) return ev::fromBool(false);
+    else if (!ev::typedArrayInfo(args[0]).data) {
+        return ev::throwTypeError("load: expected the bytes save() gave, a typed array or an ArrayBuffer");
+    }
     auto grid = bro::tile::deserialize(bytes);
     if (!grid) return ev::fromBool(false);
     w->loadGrid(std::move(*grid));
@@ -462,9 +464,9 @@ Value twSetShadeMap(Value self, std::span<const Value> args) {
         }
     }
     std::vector<float> vals;
-    if (readFloatVector(args[0], vals) && !vals.empty()) {
-        w->setShadeMap(vals.data(), static_cast<uint32_t>(vals.size()));
-    }
+    if (!readFloatVector(args[0], vals) || vals.empty())
+        return ev::throwTypeError("setShadeMap: expected a Float32Array, Uint8Array or array of numbers");
+    w->setShadeMap(vals.data(), static_cast<uint32_t>(vals.size()));
     return ev::undefined();
 }
 

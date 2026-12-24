@@ -631,6 +631,12 @@ public:
     /// empty path clears and returns true. A bake that still fails (out of
     /// device memory) clears the environment, so hasEnvironment() turns false.
     bool loadEnvironment(const std::string& hdrPath);
+    /// The same from pixels: linear radiance, `channels` floats a texel (1 to
+    /// 4; alpha is not looked at), row 0 the zenith. False with the reason in
+    /// `err`, and the previous environment kept, when the device cannot hold
+    /// them as one image. `name` is what the log calls it, not empty.
+    bool setEnvironmentPixels(const float* pixels, int width, int height, int channels, const std::string& name,
+                              std::string& err);
     void clearEnvironment();
     bool hasEnvironment() const { return !envPath_.empty(); }
     const std::string& environmentPath() const { return envPath_; }

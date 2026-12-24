@@ -19,7 +19,7 @@ bro.tensor.init();
         missingGpuContext('scene');
         return;
     }
-    scene.setToneMap('linear', 1.0);
+    scene.setToneMap({ mode: 'linear', gamma: 1 });
     scene.setAmbient(0.25, 0.25, 0.30);
     scene.setCamera({
         fov: 50, near: 0.1, far: 100,

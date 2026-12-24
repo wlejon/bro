@@ -1167,7 +1167,7 @@ class SceneGraph {
   /**
    * Loads a colour-grading LUT strip (`path`, `size` inferred from the strip
    * when 0, `amount` 0..1) and applies it as the last tonemap stage; false
-   * when the strip fails to decode. Call with no options (or null) to clear.
+   * when the strip fails to decode (the log says why). Call with no options (or null) to clear.
    *
    * @param {ColorLUTConfig} [opts]
    * @returns {boolean}
@@ -1266,11 +1266,16 @@ class SceneGraph {
 
   /**
    * Image-based lighting and sky from an HDR panorama (`panorama` or `hdr`),
-   * plus its `intensity` and `rotation`; null clears it. The panorama is
-   * decoded now and baked on the next frame.
+   * plus its `intensity` and `rotation`; null clears it. The panorama is a
+   * file, decoded now, or pixels, copied now; it is baked on the next frame.
+   *
+   *     const pixels = new Float32Array(256 * 128 * 3);   // linear light, the zenith's row first
+   *     scene.setEnvironment({ panorama: { pixels, width: 256, height: 128 } });
+   *
    * @param {EnvironmentConfig} [opts]
-   * @returns {boolean} false when the panorama does not decode or is larger
-   *   than the GPU's image limit (the previous environment stays)
+   * @returns {boolean} false when the panorama's file does not decode or is
+   *   larger than the GPU's image limit (the previous environment stays, and
+   *   the log says why). Pixels it cannot use, and any other wrong argument, throw.
    */
   setEnvironment(opts) {}
 
@@ -1288,9 +1293,9 @@ class SceneGraph {
 
   /**
    * @param {Array<number>} origin
-   * @param {Array<number>} direction
+   * @param {Array<number>} direction  Of any length but zero.
    * @param {number} [maxDist]
-   * @returns {SceneRaycastResult|null}
+   * @returns {SceneRaycastResult|null} null when it meets nothing
    */
   raycast(origin, direction, maxDist) {}
 

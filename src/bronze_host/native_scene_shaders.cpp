@@ -520,11 +520,13 @@ bool setShaderTextureImpl(scene::SceneNode* n, const char* name, int32_t x, int3
 }
 
 Value nodeSetShaderTexture(Value self, std::span<const Value> args) {
-    if (args.size() < 2 || !ev::toBool(args[0]) || !ev::toBool(args[1])) return self;
+    if (args.size() < 2 || !ev::isString(args[0]) || !ev::isObject(args[1]))
+        return ev::throwTypeError("setShaderTexture: expected (name, { data or buffer, width, height, ... })");
     std::string name = ev::toUtf8(args[0]);
-    if (name.empty() || !ev::isObject(args[1])) return self;
+    if (name.empty()) return ev::throwTypeError("setShaderTexture: the name is empty");
 
     auto* n = unwrapSceneNode(self);
+    requireNodeType(n, "setShaderTexture", {scene::SceneNode::Type::Mesh, scene::SceneNode::Type::InstancedMesh});
     const ev::Persistent opts(args[1]);
 
     Value depthV = ev::getProperty(opts.get(), "depth");
@@ -635,10 +637,11 @@ Value nodeSetShaderTexture(Value self, std::span<const Value> args) {
 }
 
 Value nodeSetShaderBuffer(Value self, std::span<const Value> args) {
-    if (args.empty() || !ev::toBool(args[0])) return self;
+    if (args.empty() || !ev::isString(args[0]) || ev::toUtf8(args[0]).empty())
+        return ev::throwTypeError("setShaderBuffer: expected (name, buffer)");
     std::string name = ev::toUtf8(args[0]);
-    if (name.empty()) return self;
     auto* n = unwrapSceneNode(self);
+    requireNodeType(n, "setShaderBuffer", {scene::SceneNode::Type::Mesh, scene::SceneNode::Type::InstancedMesh});
     if (!n) return self;
     Value bufV = args.size() > 1 ? args[1] : ev::undefined();
     std::shared_ptr<bro::render::ComputeBuffer> buffer;
@@ -658,7 +661,8 @@ Value nodeSetShaderBuffer(Value self, std::span<const Value> args) {
 
 Value nodeSetInstanceCountBuffer(Value self, std::span<const Value> args) {
     auto* n = unwrapSceneNode(self);
-    if (!n || n->type() != scene::SceneNode::Type::InstancedMesh) return self;
+    requireNodeType(n, "setInstanceCountBuffer", {scene::SceneNode::Type::InstancedMesh});
+    if (!n) return self;
     Value bufV = args.empty() ? ev::undefined() : args[0];
     int32_t word = args.size() > 1 ? satCast<int32_t>(ev::toDouble(args[1])) : 0;
     std::shared_ptr<bro::render::ComputeBuffer> buffer;
@@ -678,7 +682,8 @@ Value nodeSetInstanceCountBuffer(Value self, std::span<const Value> args) {
 
 Value nodeSetInstanceRows(Value self, std::span<const Value> args) {
     auto* n = unwrapSceneNode(self);
-    if (!n || n->type() != scene::SceneNode::Type::InstancedMesh) return self;
+    requireNodeType(n, "setInstanceRows", {scene::SceneNode::Type::InstancedMesh});
+    if (!n) return self;
     auto* m = static_cast<scene::InstancedMeshNode*>(n);
     const Value bufV = args.empty() ? ev::undefined() : args[0];
     if (ev::isNull(bufV) || ev::isUndefined(bufV)) {
@@ -735,7 +740,8 @@ Value nodeSetInstanceRows(Value self, std::span<const Value> args) {
 // its max a block with nothing in it; per null takes them away.
 Value nodeSetInstanceBlocks(Value self, std::span<const Value> args) {
     auto* n = unwrapSceneNode(self);
-    if (!n || n->type() != scene::SceneNode::Type::InstancedMesh) return self;
+    requireNodeType(n, "setInstanceBlocks", {scene::SceneNode::Type::InstancedMesh});
+    if (!n) return self;
     auto* m = static_cast<scene::InstancedMeshNode*>(n);
     if (args.empty() || ev::isNull(args[0]) || ev::isUndefined(args[0])) {
         m->setInstanceBlocks(nullptr);
@@ -758,7 +764,8 @@ Value nodeSetInstanceBlocks(Value self, std::span<const Value> args) {
 
 Value nodeSetInstanceCullSpheres(Value self, std::span<const Value> args) {
     auto* n = unwrapSceneNode(self);
-    if (!n || n->type() != scene::SceneNode::Type::InstancedMesh) return self;
+    requireNodeType(n, "setInstanceCullSpheres", {scene::SceneNode::Type::InstancedMesh});
+    if (!n) return self;
     Value bufV = args.empty() ? ev::undefined() : args[0];
     double maxDist = 0.0, fade = 0.0, minDist = 0.0;
     if (args.size() > 1 && ev::isObject(args[1])) {
@@ -825,21 +832,17 @@ Value nodeSetVertexBuffer(Value self, std::span<const Value> args) {
 
 Value nodeSetCullBounds(Value self, std::span<const Value> args) {
     auto* n = unwrapSceneNode(self);
-    if (!n || n->type() != scene::SceneNode::Type::InstancedMesh) return self;
+    requireNodeType(n, "setCullBounds", {scene::SceneNode::Type::InstancedMesh});
+    if (!n) return self;
     auto* m = static_cast<scene::InstancedMeshNode*>(n);
-    if (args.size() < 2 || !ev::toBool(args[0]) || !ev::toBool(args[1])) {
+    if (args.empty() || !ev::toBool(args[0])) {
         m->setCullBounds(std::nullopt);
         return self;
     }
-    std::vector<double> bmin, bmax;
-    if (!readSceneDoubles(args[0], bmin) || !readSceneDoubles(args[1], bmax) || bmin.size() < 3 || bmax.size() < 3) {
-        m->setCullBounds(std::nullopt);
-        return self;
-    }
-    float x0 = static_cast<float>(bmin[0]), y0 = static_cast<float>(bmin[1]), z0 = static_cast<float>(bmin[2]);
-    float x1 = static_cast<float>(bmax[0]), y1 = static_cast<float>(bmax[1]), z1 = static_cast<float>(bmax[2]);
-    m->setCullBounds(bromath::AABB3{{std::min(x0, x1), std::min(y0, y1), std::min(z0, z1)},
-                                    {std::max(x0, x1), std::max(y0, y1), std::max(z0, z1)}});
+    const bromath::Vec3 a = requireVec3(args[0], "setCullBounds", "min");
+    const bromath::Vec3 b = requireVec3(args.size() > 1 ? args[1] : ev::undefined(), "setCullBounds", "max");
+    m->setCullBounds(bromath::AABB3{{std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)},
+                                    {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)}});
     return self;
 }
 
@@ -848,7 +851,9 @@ Value nodeSetCullBounds(Value self, std::span<const Value> args) {
 Value nodeEditBoxes(Value self, std::span<const Value> args) {
     auto* n = unwrapSceneNode(self);
     std::vector<double> v;
-    if (!n || args.empty() || !readSceneDoubles(args[0], v)) return self;
+    if (args.empty() || !readSceneDoubles(args[0], v) || v.size() % 6 != 0)
+        return ev::throwTypeError("editBoxes: the boxes are six numbers each (min x, y, z, max x, y, z)");
+    if (!n) return self;
     if (v.empty()) n->addEditBox(bromath::aempty3());
     for (size_t k = 0; k + 6 <= v.size(); k += 6) {
         const auto f = [&](size_t i) { return static_cast<float>(v[k + i]); };
@@ -871,6 +876,7 @@ void installSceneShaderMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
     });
     sn.rawMethod("clearShader", 0, [](Value self, std::span<const Value>) -> Value {
         auto* n = unwrapSceneNode(self);
+        requireNodeType(n, "clearShader", {scene::SceneNode::Type::Mesh, scene::SceneNode::Type::InstancedMesh});
         if (n && n->type() == scene::SceneNode::Type::Mesh)
             static_cast<scene::MeshNode*>(n)->clearCustomShader();
         else if (n && n->type() == scene::SceneNode::Type::InstancedMesh)
@@ -891,7 +897,9 @@ void installSceneShaderMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
         Value v = args.size() > 1 ? args[1] : ev::undefined();
         if (!parseUniformNumericValue(v, vals))
             return ev::throwTypeError("Uniform values must be numeric");
-        applyShaderUniform(unwrapSceneNode(self), name, vals);
+        auto* n = unwrapSceneNode(self);
+        requireNodeType(n, "setShaderUniform", {scene::SceneNode::Type::Mesh, scene::SceneNode::Type::InstancedMesh});
+        applyShaderUniform(n, name, vals);
         return self;
     });
     sn.rawMethod("setShaderBuffer", 2, nodeSetShaderBuffer);
@@ -903,9 +911,12 @@ void installSceneShaderMethods(ev::ClassBinding<HostSceneNodeCell>& sn) {
     sn.rawMethod("setShaderTexture", 2, nodeSetShaderTexture);
     sn.rawMethod("setCullMode", 1, [](Value self, std::span<const Value> args) -> Value {
         auto* n = unwrapSceneNode(self);
-        if (!n || n->type() != scene::SceneNode::Type::Mesh) return self;
+        requireNodeType(n, "setCullMode", {scene::SceneNode::Type::Mesh});
+        if (!n) return self;
         auto* mn = static_cast<scene::MeshNode*>(n);
-        std::string s = (!args.empty() && ev::isString(args[0])) ? ev::toUtf8(args[0]) : "back";
+        const std::string s = args.empty() || ev::isUndefined(args[0]) ? "back" : ev::toUtf8(args[0]);
+        if (s != "none" && s != "front" && s != "back")
+            return ev::throwTypeError("setCullMode: expected 'back', 'front' or 'none', got '" + s + "'");
         if (s == "none") { mn->setTwoSided(true); mn->setFrontCull(false); }
         else if (s == "front") { mn->setTwoSided(false); mn->setFrontCull(true); }
         else { mn->setTwoSided(false); mn->setFrontCull(false); }

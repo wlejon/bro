@@ -303,20 +303,13 @@ Value sgRaycast(Value self, std::span<const Value> a) {
     bool hasMax = a.size() >= 3 && !ev::isUndefined(a[2]);
     double maxDist = hasMax ? ev::toDouble(a[2]) : 0.0;
 
-    std::vector<double> originV, dirV;
-    if (!readSceneDoubles(origP.get(), originV) || originV.size() < 3 ||
-        !readSceneDoubles(dirP.get(), dirV) || dirV.size() < 3) {
-        return ev::null();
-    }
+    const bromath::Vec3 o = requireVec3(origP.get(), "raycast", "origin");
+    bromath::Vec3 d = bromath::vnorm(requireVec3(dirP.get(), "raycast", "direction"));
+    if (bromath::vlen2(d) < 1e-12f) return ev::throwTypeError("raycast: direction has no length");
 
     auto* g = unwrapSceneGraph(selfP.get());
     if (!g || !g->root()) return ev::null();
     g->rebaseOrigins();
-
-    bromath::Vec3 o{static_cast<float>(originV[0]), static_cast<float>(originV[1]), static_cast<float>(originV[2])};
-    bromath::Vec3 d{static_cast<float>(dirV[0]), static_cast<float>(dirV[1]), static_cast<float>(dirV[2])};
-    d = bromath::vnorm(d);
-    if (bromath::vlen2(d) < 1e-12f) return ev::null();
 
     float closestDist = 1e30f;
     scene::SceneNode* closestNode = nullptr;
@@ -427,8 +420,9 @@ Value sgUnprojectLocal(Value self, std::span<const Value> a) {
     double y = ev::toDouble(a[1]);
     auto* g = unwrapSceneGraph(selfP.get());
     bromath::Vec3 origin, dir;
-    if (!g || !std::isfinite(x) || !std::isfinite(y) ||
-        !g->unprojectLocal(static_cast<float>(x), static_cast<float>(y), origin, dir)) {
+    if (!std::isfinite(x) || !std::isfinite(y))
+        return ev::throwTypeError("unprojectLocal: x and y are finite numbers");
+    if (!g || !g->unprojectLocal(static_cast<float>(x), static_cast<float>(y), origin, dir)) {
         return ev::null();
     }
     ev::ObjectBuilder res;
@@ -457,8 +451,9 @@ Value sgProjectLocal(Value self, std::span<const Value> a) {
     }
     auto* g = unwrapSceneGraph(selfP.get());
     float px = 0.0f, py = 0.0f, depth = 0.0f;
-    if (!g || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) ||
-        !g->projectLocal(bromath::Vec3(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)),
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
+        return ev::throwTypeError("projectLocal: x, y and z are finite numbers");
+    if (!g || !g->projectLocal(bromath::Vec3(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)),
                          px, py, depth)) {
         return ev::null();
     }

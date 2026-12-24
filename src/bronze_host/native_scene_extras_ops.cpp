@@ -191,13 +191,17 @@ void installSceneExtraOps(ev::ClassBinding<HostSceneNodeCell>& sn) {
     // ---- Methods ----------------------------------------------------------
     sn.rawMethod("setAlphaCutoff", 1, [](Value self, std::span<const Value> a) -> Value {
         auto* n = unwrapSceneNode(self);
+        requireNodeType(n, "setAlphaCutoff", {scene::SceneNode::Type::Mesh, scene::SceneNode::Type::InstancedMesh});
         float v = static_cast<float>(toNum(arg0(a)));
         if (auto* m = meshOf(n)) m->setAlphaCutoff(v);
         else if (auto* im = instancedOf(n)) im->setAlphaCutoff(v);
         return self;
     });
     sn.rawMethod("setDoubleSided", 1, [](Value self, std::span<const Value> a) -> Value {
-        if (auto* im = instancedOf(unwrapSceneNode(self))) im->setDoubleSided(ev::toBool(arg0(a)));
+        auto* n = unwrapSceneNode(self);
+        requireNodeType(n, "setDoubleSided", {scene::SceneNode::Type::Mesh, scene::SceneNode::Type::InstancedMesh});
+        if (auto* m = meshOf(n)) m->setTwoSided(ev::toBool(arg0(a)));
+        else if (auto* im = instancedOf(n)) im->setDoubleSided(ev::toBool(arg0(a)));
         return self;
     });
     sn.rawMethod("updateInstance", 2, [](Value self, std::span<const Value> a) -> Value {
@@ -216,17 +220,7 @@ void installSceneExtraOps(ev::ClassBinding<HostSceneNodeCell>& sn) {
         return ev::undefined();
     });
     sn.rawMethod("updateInstances", 1, [](Value self, std::span<const Value> a) -> Value {
-        if (auto* im = instancedOf(unwrapSceneNode(self))) {
-            std::vector<float> data;
-            if (!a.empty()) readSceneFloats(a[0], data);
-            if (!data.empty() && data.size() % 16 != 0 && data.size() % 9 == 0) {
-                im->setInstancesFromPosQuatScale(data.data(), data.size() / 9);
-            } else {
-                static float none = 0.0f;
-                im->setInstances(data.empty() ? &none : data.data(), data.size() / 16);
-            }
-        }
-        return self;
+        return takeInstances(self, a, "updateInstances", true);
     });
     sn.rawMethod("setInstancedMesh", 1, [](Value self, std::span<const Value> a) -> Value {
         if (a.empty() || ev::isUndefined(a[0]) || ev::isNull(a[0])) {

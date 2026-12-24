@@ -149,7 +149,7 @@ Value terrainRaycast(Value self, std::span<const Value> args) {
     std::vector<double> origin, direction;
     if (!readNumberList(args[0], origin) || origin.size() < 3 ||
         !readNumberList(args[1], direction) || direction.size() < 3) {
-        return ev::null();
+        return ev::throwTypeError("raycast: origin and direction are [x, y, z]");
     }
     bromath::Vec3 o{static_cast<float>(origin[0]), static_cast<float>(origin[1]), static_cast<float>(origin[2])};
     bromath::Vec3 d{static_cast<float>(direction[0]), static_cast<float>(direction[1]), static_cast<float>(direction[2])};
