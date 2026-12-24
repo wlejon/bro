@@ -39,14 +39,16 @@ fn sky_atmosphere_color(in_world_dir: vec3<f32>, frag_xy: vec2<f32>) -> vec4<f32
     let uv = atmosphere::sky_view_uv(atm, atm.sky_view.x, dot(rd, up), cos_az);
     let jitter = (vec2<f32>(atmosphere::noise(frag_xy), atmosphere::noise(frag_xy.yx + 17.0)) - 0.5);
     let sky_size = vec2<f32>(atmosphere::SKYVIEW_W, atmosphere::SKYVIEW_H);
+    let g = atmosphere::ground_hit(atm, ro, rd);
+    let at = uv + jitter / sky_size;
+    let from_sky = vec2<f32>(at.x, atmosphere::sky_view_half(at.y, g >= 0.0));
     var col: vec3<f32> = atmosphere::sphere_near(ro, rd, atm.shell.y) < 0.0
         ? vec3<f32>(0.0)
-        : lighting::atm_sky_view.sample_lod(lighting::linear, uv + jitter / sky_size, 0.0).xyz * (e / atmosphere::TABLE_SCALE);
+        : lighting::atm_sky_view.sample_lod(lighting::linear, from_sky, 0.0).xyz * (e / atmosphere::TABLE_SCALE);
     if (atm.sky_view.z > 0.0) {
         col = atmosphere::closed_dome(atm, col, lighting::sky_along(up), dot(rd, up));
     }
 
-    let g = atmosphere::ground_hit(atm, ro, rd);
     if (g >= 0.0) {
         col += lighting::ground_along(ro, rd, g);
     } else {
