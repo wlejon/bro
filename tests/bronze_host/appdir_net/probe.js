@@ -92,7 +92,7 @@ say('ws.has_removeEventListener', typeof ws.removeEventListener === 'function');
 
 // Close the WebSocket
 ws.close(1000, 'Test Done');
-say('ws.readyState_after_close', ws.readyState === 3);
+say('ws.readyState_after_close', ws.readyState === 2);   // closing; closed when 'close' fires
 
 // ---------------------------------------------------------------------------
 // 3. Remote HTTP fetch() & XMLHttpRequest
