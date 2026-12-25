@@ -155,14 +155,15 @@ private:
 
 class CocoaDialogs final : public DialogBackend {
 public:
-    std::optional<bool> messageBox(Window* parent, const std::string& message, bool withCancel) override {
+    std::optional<bool> messageBox(Window* parent, const std::string& message, const Buttons& buttons) override {
         setupApplication();
         @autoreleasepool {
             NSAlert* alert = [[NSAlert alloc] init];
             alert.messageText = parent ? nsString(parent->getTitle()) : @"";
             alert.informativeText = nsString(message);
-            [alert addButtonWithTitle:@"OK"];
-            if (withCancel) [alert addButtonWithTitle:@"Cancel"];
+            [alert addButtonWithTitle:nsString(buttons.yes)];
+            // (Escape is AppKit's own only for a button called Cancel.)
+            if (!buttons.no.empty()) [alert addButtonWithTitle:nsString(buttons.no)].keyEquivalent = @"\033";
             // The alert's own loop looks at nothing else, so this does.
             NSTimer* watch = [NSTimer timerWithTimeInterval:0.05
                                                     repeats:YES

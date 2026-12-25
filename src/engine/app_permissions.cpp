@@ -366,9 +366,9 @@ std::string AppPermissions::use(std::string_view cap, const std::string& what, b
     const std::string appDirCopy = appDir_;
     lock.unlock();
     const Capability* c = findCapability(cap);
-    const std::string question = appNameCopy + " wants to " + c->summary + " (" + std::string(cap) + ").\n\n" +
-                                 (what.empty() ? std::string() : "It is trying to: " + what + "\n\n") +
-                                 "Allow it? Your answer is remembered for this app.";
+    const std::string question = appNameCopy + " wants to " + c->summary + ".\n\n" +
+                                 (what.empty() ? std::string() : "Now: " + what + "\n\n") +
+                                 "Your answer is remembered.";
     std::optional<bool> answer;
     const AskAnswer hosted = asker ? asker(cap, question, what) : AskAnswer::Unhandled;
     if (hosted == AskAnswer::Allow) answer = true;

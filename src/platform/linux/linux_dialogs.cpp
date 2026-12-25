@@ -264,16 +264,17 @@ std::string kdialogText(const std::string& text) {
     return out + "</qt>";
 }
 
-std::vector<std::string> messageBoxCommand(const std::string& message, bool withCancel) {
+std::vector<std::string> messageBoxCommand(const std::string& message, const DialogBackend::Buttons& buttons) {
+    const bool question = !buttons.no.empty();
     if (const std::string zenity = util::findOnPath("zenity"); !zenity.empty()) {
-        std::vector<std::string> argv = {zenity, withCancel ? "--question" : "--info", "--no-markup",
-                                         "--title=", "--text=" + message, "--ok-label=OK"};
-        if (withCancel) argv.push_back("--cancel-label=Cancel");
+        std::vector<std::string> argv = {zenity, question ? "--question" : "--info", "--no-markup",
+                                         "--title=", "--text=" + message, "--ok-label=" + buttons.yes};
+        if (question) argv.push_back("--cancel-label=" + buttons.no);
         return argv;
     }
     if (const std::string kdialog = util::findOnPath("kdialog"); !kdialog.empty()) {
-        if (withCancel)
-            return {kdialog, "--yes-label", "OK", "--no-label", "Cancel", "--yesno", kdialogText(message)};
+        if (question)
+            return {kdialog, "--yes-label", buttons.yes, "--no-label", buttons.no, "--yesno", kdialogText(message)};
         return {kdialog, "--msgbox", kdialogText(message)};
     }
     return {};
@@ -281,8 +282,8 @@ std::vector<std::string> messageBoxCommand(const std::string& message, bool with
 
 class LinuxDialogs final : public DialogBackend {
 public:
-    std::optional<bool> messageBox(Window*, const std::string& message, bool withCancel) override {
-        const std::vector<std::string> argv = messageBoxCommand(message, withCancel);
+    std::optional<bool> messageBox(Window*, const std::string& message, const Buttons& buttons) override {
+        const std::vector<std::string> argv = messageBoxCommand(message, buttons);
         if (argv.empty()) {
             LOG_WARN("[dialog] no message box here (install zenity or kdialog): %s", message.c_str());
             return std::nullopt;

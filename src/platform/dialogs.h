@@ -18,11 +18,16 @@ class DialogBackend {
 public:
     virtual ~DialogBackend() = default;
 
-    /// An OK (or OK / Cancel) message box over `parent` (may be null).
-    /// Answers whether OK was chosen; nullopt when no message box could be
-    /// shown at all.
+    /// The words on a message box's buttons; no `no` is a box with one button.
+    struct Buttons {
+        std::string yes = "OK";
+        std::string no;
+    };
+    /// A message box over `parent` (may be null). Answers whether `yes` was
+    /// chosen (closing a box that has a `no` is `no`); nullopt when no message
+    /// box could be shown at all.
     virtual std::optional<bool> messageBox(Window* parent, const std::string& message,
-                                           bool withCancel) = 0;
+                                           const Buttons& buttons) = 0;
 
     struct FileFilter {
         std::string name;
@@ -126,10 +131,11 @@ public:
     using PickHook = std::function<void(const std::vector<std::string>& paths)>;
     static void setPickHook(PickHook hook);
 
-    /// Ask the user whether the app may have a capability: OK / Cancel.
-    /// nullopt when there is no answer: no message box could be shown, or a
-    /// headless run whose script never chose one with setDialogAnswer() (an
-    /// unanswered prompt is a deny the caller does not keep).
+    /// Ask the user whether the app may have a capability: Allow / Don't allow.
+    /// nullopt when there is no answer: no message box could be shown, the
+    /// process was told to stop while it was up, or a headless run whose
+    /// script never chose one with setDialogAnswer() (an unanswered prompt is
+    /// a deny the caller does not keep).
     static std::optional<bool> askPermission(const std::string& message);
 
     static void showAlert(const std::string& message);

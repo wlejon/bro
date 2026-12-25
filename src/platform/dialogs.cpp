@@ -4,6 +4,7 @@
 #include "platform/dialogs.h"
 #include "platform/printing.h"
 #include "platform/window_system.h"
+#include "util/interrupt.h"
 #include "util/log.h"
 #include "util/page_pump.h"
 
@@ -141,13 +142,13 @@ struct Blocked {
     const bool inPump = util::pageThreadInOsPump();
 };
 
-std::optional<bool> blockingMessageBox(const std::string& message, bool withCancel) {
+std::optional<bool> blockingMessageBox(const std::string& message, const DialogBackend::Buttons& buttons) {
     Blocked b("message");
-    return windowSystem().dialogs().messageBox(s_window, message, withCancel);
+    return windowSystem().dialogs().messageBox(s_window, message, buttons);
 }
 
 bool showMessageBox(const std::string& message, bool withCancel) {
-    const std::optional<bool> ok = blockingMessageBox(message, withCancel);
+    const std::optional<bool> ok = blockingMessageBox(message, {"OK", withCancel ? "Cancel" : ""});
     // No message box at all: an alert has been "seen", a question declined.
     return ok ? *ok : !withCancel;
 }
@@ -249,7 +250,10 @@ std::optional<bool> Dialogs::askPermission(const std::string& message) {
         if (!s_autoAnswerChosen) return std::nullopt;
         return s_autoAccept;
     }
-    return blockingMessageBox(message, /*withCancel=*/true);
+    const std::optional<bool> answer = blockingMessageBox(message, {"Allow", "Don't allow"});
+    // Closed because the process is stopping: the user decided nothing.
+    if (answer && !*answer && util::interrupted()) return std::nullopt;
+    return answer;
 }
 
 const char* Dialogs::blockedOn() { return s_blockedOn.load(std::memory_order_acquire); }

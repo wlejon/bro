@@ -7,6 +7,7 @@
 #include "util/interrupt.h"
 #include "util/log.h"
 
+#include <commctrl.h>
 #include <shobjidl.h>
 #include <shlobj.h>
 
@@ -182,12 +183,50 @@ private:
     std::shared_ptr<Answer> answer_;
 };
 
+// A message box whose buttons say what they do (MessageBox has only its own
+// words): the message's first paragraph is its headline. nullopt where there is
+// none: Common Controls 6 has it, which a host's manifest may not ask for, so
+// it is looked up rather than linked.
+std::optional<bool> taskDialog(HWND owner, const std::wstring& title, const std::string& message,
+                               const DialogBackend::Buttons& buttons) {
+    const HMODULE controls = LoadLibraryW(L"comctl32.dll");
+    const auto show = controls ? reinterpret_cast<decltype(&TaskDialogIndirect)>(
+                                     GetProcAddress(controls, "TaskDialogIndirect"))
+                               : nullptr;
+    if (!show) return std::nullopt;
+    const size_t end = message.find("\n\n");
+    const std::wstring head = desktop::utf8ToWide(message.substr(0, end));
+    const std::wstring rest = end == std::string::npos ? L"" : desktop::utf8ToWide(message.substr(end + 2));
+    const std::wstring yes = desktop::utf8ToWide(buttons.yes), no = desktop::utf8ToWide(buttons.no);
+    constexpr int kYes = 100, kNo = 101;
+    const TASKDIALOG_BUTTON choices[] = {{kYes, yes.c_str()}, {kNo, no.c_str()}};
+    TASKDIALOGCONFIG config = {sizeof config};
+    config.hwndParent = owner;
+    config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW | TDF_SIZE_TO_CONTENT;
+    config.pszWindowTitle = title.c_str();
+    config.pszMainInstruction = head.c_str();
+    config.pszContent = rest.empty() ? nullptr : rest.c_str();
+    config.cButtons = no.empty() ? 1 : 2;
+    config.pButtons = choices;
+    config.nDefaultButton = kYes;
+    int pressed = 0;
+    const HRESULT hr = show(&config, &pressed, nullptr, nullptr);
+    if (FAILED(hr)) {
+        LOG_WARN("[dialog] task dialog failed (0x%08lx)", static_cast<unsigned long>(hr));
+        return std::nullopt;
+    }
+    return pressed == kYes;
+}
+
 class Win32Dialogs final : public DialogBackend {
 public:
-    std::optional<bool> messageBox(Window* parent, const std::string& message, bool withCancel) override {
+    std::optional<bool> messageBox(Window* parent, const std::string& message, const Buttons& buttons) override {
         HWND owner = ownerOf(parent);
         // The title is the app's: a dialog with none looks like malware's.
         std::wstring title(parent ? desktop::utf8ToWide(parent->getTitle()) : L"bro");
+        const bool withCancel = !buttons.no.empty();
+        if (buttons.yes != "OK" || (withCancel && buttons.no != "Cancel"))
+            if (const std::optional<bool> answer = taskDialog(owner, title, message, buttons)) return answer;
         UINT flags = (withCancel ? MB_OKCANCEL : MB_OK) | MB_ICONINFORMATION | MB_SETFOREGROUND;
         if (!owner) flags |= MB_TASKMODAL;
         const int r = MessageBoxW(owner, desktop::utf8ToWide(message).c_str(), title.c_str(), flags);
