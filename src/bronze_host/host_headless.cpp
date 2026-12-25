@@ -329,7 +329,7 @@ void installHeadlessGlobals(engine::Engine& engine) {
                 // forgets the engine it cached: script audio made after this
                 // lands on the new one. (Nodes made before still belong to
                 // the old engine; switch realAudio on before making them.)
-                engine.configureHeadlessRealtimeAudio(opts.audioLatencyMs);
+                engine.configureHeadlessRealtimeAudio(opts.audioLatencyMs, [] { broaudio::api::setAudioEngine(nullptr); });
                 broaudio::api::setAudioEngine(engine.audioEngine());
             }
             engine::Engine::PipelineRun run;
