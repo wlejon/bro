@@ -94,6 +94,14 @@ function onePage(contents, { page = '', catalog = '', more = [], ...options } = 
     assert(page.lines().map((l) => l.text).join('|') === 'A first line|and a second|a\tb|1\t2', JSON.stringify(page.lines().map((l) => l.text)));
 }
 
+// ── A page of contents is read across, entry and number, also with a page number under it ──
+{
+    let s = text(50, 350, 'Contents', 16) + text(198, 20, '1');
+    ['One', 'Part', 'Two'].forEach((t, i) => { s += text(50, 320 - i * 16, t) + text(340, 319.6 - i * 16, String(2 + i)); });
+    const lines = bro.pdf.open(onePage(s)).page(1).lines().map((l) => l.text.replace(/\s+/g, ' '));
+    assert(lines.join('|') === 'Contents|One 2|Part 3|Two 4|1', JSON.stringify(lines));
+}
+
 // ── Information, outline, links and fields ──
 {
     const doc = bro.pdf.open(onePage(text(50, 350, 'x'), {

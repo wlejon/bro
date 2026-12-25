@@ -147,6 +147,10 @@ TextHit hitTestText(dom::Document* doc, float x, float y,
     return result;
 }
 
+void toLayoutPoint(dom::Document* doc, dom::Element* el, float& x, float& y) {
+    if (const auto* node = doc && el ? findAdapterForElement(doc->layoutRoot(), el) : nullptr) htmlayout::layout::toLayoutPoint(node, x, y);
+}
+
 bool getCaretRect(dom::Document* doc, dom::TextNode* textNode, int srcOffset,
                   htmlayout::layout::TextMetrics& metrics,
                   float& x, float& y, float& height) {

@@ -241,6 +241,7 @@ Place placeAt(dom::Document* doc, htmlayout::layout::TextMetrics& metrics, dom::
     std::vector<Place> empty;
     emptyLines(root, root, empty);
     if (empty.empty()) return best;
+    layout::toLayoutPoint(doc, root, x, y);
     float least = distance(best);
     for (const Place& at : empty)
         if (const float d = distance(at); d < least) {
