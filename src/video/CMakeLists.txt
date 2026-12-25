@@ -32,6 +32,7 @@ add_library(bro_video STATIC
     webm_encoder.cpp
     webm_encoder_codec.cpp
     av1_obu.cpp
+    avc_config.cpp
     gif_encoder.cpp
     video_pipeline.cpp
     video_pipeline_sync.cpp

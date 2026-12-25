@@ -3,6 +3,7 @@
 #include "video/media_writer.h"
 #include "video/webm_encoder.h"
 
+#include <broaudio/codec/aac_encoder.h>
 #include <brovideo/encoder.h>
 
 #include <vpx/vp8cx.h>
@@ -55,6 +56,9 @@ private:
     bool initVideoCodec(std::string* err);
     bool initHardwareCodec(std::string* err);
     bool initAudioTrack();
+    bool initAacTrack();
+    void enqueueAac(const std::vector<std::vector<uint8_t>>& packets, int over);
+    bool hasSound() const { return opusEnc_ || aacEnc_; }
     void encodeLoop();
     bool encodeHardware(const std::vector<uint8_t>& rgba, std::string& e);
     bool drainPackets();
@@ -74,11 +78,10 @@ private:
     bool codecInited_ = false;
     bool imgInited_ = false;
 
-    // AV1: the hardware encoder, and the track's CodecPrivate from its first keyframe.
+    // AV1 and H.264: the system's encoder. The track's CodecPrivate is of its first keyframe.
     std::unique_ptr<brovideo::Encoder> hw_;
     bool hwInited_ = false;
-    std::vector<uint8_t> av1Private_;
-    uint64_t framesQueuedHw_ = 0;
+    bool described_ = false;
     std::string backend_;
 
     std::vector<WriterTrack> writerTracks_;
@@ -88,6 +91,7 @@ private:
     static constexpr uint32_t audioTrackId_ = 2;
 
     OpusEncoder* opusEnc_ = nullptr;
+    std::unique_ptr<broaudio::AacEncoder> aacEnc_;
     int audioPreSkip48k_ = 0;           // encoder lookahead, in 48 kHz samples
     int audioFrameSize_ = 0;            // samples per channel per Opus packet
     int64_t audioFramesEncoded_ = 0;    // running PTS in input samples

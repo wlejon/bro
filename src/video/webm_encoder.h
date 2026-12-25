@@ -7,9 +7,10 @@
 namespace bro::video {
 
 // Video encoder into WebM or MP4. Single video track, RGBA in, file out. The
-// video is VP9 encoded in software (libvpx), or AV1 encoded in hardware
-// through brovideo (Media Foundation on Windows, VA-API on Linux; there is
-// no software AV1 encoder, so AV1 is refused where neither has one).
+// video is VP9 encoded in software (libvpx), AV1 encoded in hardware through
+// brovideo (Media Foundation on Windows, VA-API on Linux; there is no software
+// AV1 encoder, so AV1 is refused where neither has one), or H.264 by the
+// system's encoder, in MP4, with AAC beside it: what every player takes.
 //
 // Frames are encoded in submission order with a monotonically increasing
 // timestamp derived from (frameIndex / fps), on the encoder's own thread:
@@ -29,7 +30,9 @@ public:
     enum class Codec {
         VP9,  // libvpx, on the CPU
         AV1,  // a hardware encoder (brovideo), constant bitrate; quality and threads do not apply
+        H264, // the system's encoder (brovideo), hardware first; MP4 only, otherwise as AV1
     };
+    enum class Sound { Opus, AAC };   // AAC (broaudio's encoder): MP4 only
 
     struct Config {
         Codec codec = Codec::VP9;
@@ -37,7 +40,8 @@ public:
         int height = 0;
         int fpsNum = 30;
         int fpsDen = 1;
-        // 0 = auto: ~width*height*fps*0.07 bits/pixel/frame, capped to 8000.
+        // 0 = auto: ~width*height*fps*0.07 bits/pixel/frame, capped to 8000;
+        // for H.264 0.12, capped to 24000.
         int targetBitrateKbps = 0;
         int keyframeIntervalSec = 2;
         Quality quality = Quality::Good;
@@ -59,7 +63,9 @@ public:
         // addFrameRGBA refuses them, as 8-bit sRGB is not what it encodes.
         bool hdr = false;
 
-        // Audio. 0 = no audio track. Opus only accepts 8/12/16/24/48 kHz.
+        // Audio. 0 = no audio track. Opus only accepts 8/12/16/24/48 kHz, AAC
+        // its own rates, 44.1 kHz among them.
+        Sound sound = Sound::Opus;
         int audioSampleRate = 0;
         int audioChannels   = 2;
         int audioBitrateKbps = 96;
@@ -88,7 +94,7 @@ public:
     // thread); call lastError() for details.
     virtual bool addFrameRGBA(const uint8_t* rgba, int srcStride) = 0;
 
-    // The hardware encoder (Codec::AV1) also takes what it encodes, so a
+    // The system's encoder (Codec::AV1, H264) also takes what it encodes, so a
     // frame converted on the GPU skips the CPU conversion: NV12 (BT.709
     // limited range: Y rows then interleaved CbCr rows, `width` bytes each),
     // or with `hdr` P010 (BT.2020 PQ limited range, the same layout in

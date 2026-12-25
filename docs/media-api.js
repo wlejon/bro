@@ -4,7 +4,7 @@
  * =============================================================================
  *
  * Media encoding and timeline analysis pipeline:
- *   - VideoEncoder: WebM or MP4 video (VP9 in software, or AV1 in hardware) + Opus audio encoding
+ *   - VideoEncoder: WebM or MP4 video (VP9 in software, AV1 in hardware or H.264) + Opus or AAC audio encoding
  *   - GifEncoder: Animated GIF89a export with median-cut quantization
  *   - bro.media: Audio waveform peak and thumbnail strip extraction
  *
@@ -36,7 +36,8 @@
 
 /**
  * WebM video and Opus audio encoder: VP9 on the CPU (libvpx, the default) or
- * AV1 on the GPU's hardware encoder (`codec: 'av1'`; docs/video-api.js).
+ * AV1 on the GPU's hardware encoder (`codec: 'av1'`), or H.264 and AAC in an
+ * .mp4, which every player takes (`codec: 'h264'`; docs/video-api.js).
  */
 class VideoEncoder {
 
@@ -76,7 +77,7 @@ class VideoEncoder {
   lastError;
 
   /**
-   *  The video codec: 'vp9' or 'av1' ('' for a sound-only file).
+   *  The video codec: 'vp9', 'av1' or 'h264' ('' for a sound-only file).
    * @readonly
    * @type {string}
    */
@@ -116,7 +117,7 @@ class VideoEncoder {
   /**
    *  Snapshot and encode full composited viewport frame. The readback is
    *  taken when the next frame is added (or at finish), not waited for now;
-   *  with codec 'av1' the frame becomes NV12 on the GPU, or P010 with
+   *  with codec 'av1' or 'h264' the frame becomes NV12 on the GPU, or P010 with
    *  `hdr`. See video-api.js.
    */
   addViewportFrame() {}

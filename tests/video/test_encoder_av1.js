@@ -44,8 +44,8 @@ const has = (bytes, s) => {
 // An unknown codec is the caller's mistake.
 {
     let threw = null;
-    try { new VideoEncoder({ path: tmp('bad'), width: W, height: H, codec: 'h264' }); } catch (e) { threw = e; }
-    assert(threw instanceof TypeError, 'codec h264 is a TypeError: ' + threw);
+    try { new VideoEncoder({ path: tmp('bad'), width: W, height: H, codec: 'h263' }); } catch (e) { threw = e; }
+    assert(threw instanceof TypeError, 'codec h263 is a TypeError: ' + threw);
 }
 
 // AV1 in hardware, where there is one.

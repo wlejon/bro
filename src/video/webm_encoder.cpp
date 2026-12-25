@@ -16,18 +16,17 @@ namespace detail {
 
 namespace {
 
-unsigned int autoBitrateKbps(int width, int height, int fpsNum, int fpsDen) {
+unsigned int autoBitrateKbps(int width, int height, int fpsNum, int fpsDen, bool h264) {
     // ~0.07 bits per pixel per frame is a reasonable VP9 visually-lossless
     // floor for synthetic / pixel-art content. We're encoding from RGBA in
     // a sprite/screen-recording context, not natural video, so we err on
     // the side of preserving sharp edges. Cap at 8 Mbit/s so an unconfigured
     // 4K capture doesn't produce a 50 MB/s file by accident.
     const double bps = double(width) * height *
-                       (double(fpsNum) / std::max(1, fpsDen)) * 0.07;
+                       (double(fpsNum) / std::max(1, fpsDen)) * (h264 ? 0.12 : 0.07);
     unsigned int kbps = static_cast<unsigned int>(bps / 1000.0);
     if (kbps < 200) kbps = 200;
-    if (kbps > 8000) kbps = 8000;
-    return kbps;
+    return std::min(kbps, h264 ? 24000u : 8000u);
 }
 
 // Frames copied and waiting for the encoding thread. A caller that runs
@@ -82,7 +81,7 @@ bool WebmEncoderImpl::open(const std::string& path, const Config& cfg, std::stri
     if (cfg_.keyframeIntervalSec <= 0) cfg_.keyframeIntervalSec = 2;
     if (cfg_.targetBitrateKbps <= 0) {
         cfg_.targetBitrateKbps = static_cast<int>(
-            autoBitrateKbps(cfg_.width, cfg_.height, cfg_.fpsNum, cfg_.fpsDen));
+            autoBitrateKbps(cfg_.width, cfg_.height, cfg_.fpsNum, cfg_.fpsDen, cfg_.codec == Codec::H264));
     }
     deadline_ = qualityToDeadline(cfg_.quality);
     if (cfg_.hdr && (!hasVideo_ || cfg_.codec != Codec::AV1)) {
@@ -91,7 +90,13 @@ bool WebmEncoderImpl::open(const std::string& path, const Config& cfg, std::stri
         return false;
     }
 
-    if (hasVideo_ && !(cfg_.codec == Codec::AV1 ? initHardwareCodec(err) : initVideoCodec(err))) return false;
+    if (!namedMp4(path) && ((hasVideo_ && cfg_.codec == Codec::H264) || (cfg_.audioSampleRate > 0 && cfg_.sound == Sound::AAC))) {
+        setErr("H.264 and AAC go into an MP4 file: name it .mp4 (or .m4a, sound alone)");
+        if (err) *err = lastErr_;
+        return false;
+    }
+
+    if (hasVideo_ && !(cfg_.codec == Codec::VP9 ? initVideoCodec(err) : initHardwareCodec(err))) return false;
 
     auto abortOpen = [&] {
         if (imgInited_) {
@@ -156,7 +161,7 @@ bool WebmEncoderImpl::addFrameRGBA(const uint8_t* rgba, int srcStride) {
 
 bool WebmEncoderImpl::addFrameYuv(const uint8_t* yuv) {
     if (!hwInited_ || !writerOpen_) {
-        setErr("NV12 / P010 frames are the hardware encoder's (codec 'av1')");
+        setErr("NV12 / P010 frames are the system encoder's (codec 'av1' or 'h264')");
         return false;
     }
     if (!yuv) {
@@ -209,12 +214,19 @@ bool WebmEncoderImpl::queueFrame(const uint8_t* src, int srcStride, size_t row, 
 }
 
 bool WebmEncoderImpl::addAudioFramesPCM(const float* interleaved, int frameCount) {
-    if (!opusEnc_) return true;  // no audio track configured — silent no-op
+    if (!hasSound()) return true;  // no audio track configured — silent no-op
     if (finished_) {
         setErr("addAudioFramesPCM after finish");
         return false;
     }
     if (!interleaved || frameCount <= 0) return true;
+
+    if (aacEnc_) {
+        std::vector<std::vector<uint8_t>> packets;
+        aacEnc_->add(interleaved, static_cast<size_t>(frameCount), packets);
+        enqueueAac(packets, 0);
+        return true;
+    }
 
     const int ch = cfg_.audioChannels;
     const size_t total = static_cast<size_t>(frameCount) * ch;
@@ -258,19 +270,14 @@ bool WebmEncoderImpl::finish() {
     }
     if (codecInited_ && ok && !flushVideoCodec()) ok = false;
     if (opusEnc_ && !audioPcmBuf_.empty() && !flushAudioCodec()) ok = false;
+    if (aacEnc_) {
+        std::vector<std::vector<uint8_t>> packets;
+        const int over = aacEnc_->finish(packets);
+        enqueueAac(packets, over);
+        aacEnc_.reset();
+    }
 
     if (writerOpen_) {
-        // An AV1 track's CodecPrivate (av1C) is read from the first
-        // keyframe's sequence header: set before the first block is muxed,
-        // which writes the track header.
-        if (hwInited_ && ok && framesQueuedHw_ > 0) {
-            if (av1Private_.empty()) {
-                setErr("AV1: no sequence header in the first keyframe for the track's CodecPrivate");
-                ok = false;
-            } else {
-                writer_->setCodecPrivate(videoTrackId_, av1Private_);
-            }
-        }
         if (ok) {
             std::lock_guard<std::mutex> lock(packetMutex_);
             writePending(std::numeric_limits<int64_t>::max());
@@ -303,7 +310,7 @@ bool WebmEncoderImpl::finish() {
 WriterTrack WebmEncoderImpl::videoTrack() const {
     WriterTrack t;
     t.info.id = videoTrackId_;
-    t.info.codec = cfg_.codec == Codec::AV1 ? video::Codec::AV1 : video::Codec::VP9;
+    t.info.codec = cfg_.codec == Codec::AV1 ? video::Codec::AV1 : cfg_.codec == Codec::H264 ? video::Codec::H264 : video::Codec::VP9;
     t.info.width = static_cast<uint32_t>(cfg_.width);
     t.info.height = static_cast<uint32_t>(cfg_.height);
     t.info.frameRate = double(cfg_.fpsNum) / double(cfg_.fpsDen);
@@ -360,10 +367,10 @@ void WebmEncoderImpl::enqueuePacket(uint64_t pts_ns, uint32_t trackId, bool isKe
         hasAudioWatermark_ = true;
         if (pts_ns > audioWatermarkNs_) audioWatermarkNs_ = pts_ns;
     }
-    // Stream-mux packets below the safe monotonic watermark for non-AV1
-    // recordings (AV1 must write its av1C CodecPrivate before the first
-    // block) so long recordings stay bounded in RAM.
-    if (!hwInited_ && writerOpen_ && pending_.size() >= 64) {
+    // Stream-mux packets below the safe monotonic watermark so long
+    // recordings stay bounded in RAM. AV1 and H.264 wait for their first
+    // keyframe, which says the track's CodecPrivate.
+    if ((!hwInited_ || described_) && writerOpen_ && pending_.size() >= 64) {
         const bool needBoth = hasVideo_ && (cfg_.audioSampleRate > 0);
         if (!needBoth)
             writePending(std::numeric_limits<int64_t>::max());
