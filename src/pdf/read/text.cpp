@@ -419,7 +419,7 @@ private:
             const auto it = std::lower_bound(many.begin(), many.end(), v - 0.25f * size);
             level += it != many.end() && *it < v + 0.25f * size ? 1 : 0;
         }
-        const bool aligned = level * 4 > few.size() * 3;
+        const bool aligned = level * 3 >= few.size() * 2;   // not all: there may be a line above them, or a page number below
         return !aligned || (a.full() > 0.55f && b.full() > 0.55f && a.width() > 7 * size && b.width() > 7 * size);
     }
 
