@@ -198,6 +198,7 @@ bool caretBox(dom::Document* doc, htmlayout::layout::TextMetrics& metrics, dom::
     }
     if (t && layout::getCaretRect(doc, t, offset, metrics, out.x, out.y, out.height)) {
         out.in = t->parentElement();
+        out.ofElement = false;
         return true;
     }
 
@@ -208,6 +209,7 @@ bool caretBox(dom::Document* doc, htmlayout::layout::TextMetrics& metrics, dom::
     const float width = line->layoutBox().contentRect.width;
     const std::string align = styleOf(line, "text-align");
     out.in = line;
+    out.ofElement = true;
     out.x = frame.ox + (align == "center" ? width / 2 : align == "right" || align == "end" ? width - 1 : 0.0f);
     out.height = std::min(row, size * 1.2f);
     out.y = frame.oy + (row - out.height) / 2;

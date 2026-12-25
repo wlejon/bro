@@ -14,6 +14,7 @@
 #include "engine/pointer_track.h"
 #include "engine/scroll_layers.h"
 #include "engine/ui_layer.h"
+#include "layout/selection_paint.h"
 #include "platform/pointer_sample.h"
 #include "render/command_buffer.h"
 #include "render/damage.h"
@@ -167,7 +168,7 @@ struct EngineInputState {
     InputConfig config;
     dom::ElementHandle terminalCapture;
     bool datalistPicking = false;
-    SelectionSnapshot selectionSnapshot;
+    layout::SelectionPaint selectionPaint;
     std::string resolvedCursor = "default";
     bool systemMouseConsumed = false;
     int panelGesture = 0;

@@ -116,7 +116,7 @@ void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double w
         if ((uiDirty_ || !hasRenderedOnce_ || promotedActive) && !uiThrottled) {
             systemPanels_->stageCanvases();
             syncDatalist();
-            updateSelectionSnapshot();
+            updateSelectionPaint();
 
             auto& backBuf = framePresenter_->backBuffer();
             auto rsnap = buildRasterSnapshot();

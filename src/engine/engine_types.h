@@ -32,20 +32,6 @@ struct LoadedFont {
     uint64_t id = 0;
 };
 
-/// Selection geometry snapshot — computed on the main thread from live
-/// Range/Node pointers, then consumed by the raster thread without
-/// touching the DOM.
-struct SelectionSnapshot {
-    struct Rect { float x, y, w, h; };
-    std::vector<Rect> rects;
-    bool hasCaret = false;
-    float caretX = 0, caretY = 0, caretHeight = 0;
-    bromath::Color caretColor{0.0f, 0.0f, 0.0f, 1.0f};
-    bromath::Color highlight{0.0f, 0.0f, 0.0f, 0.0f};
-    std::vector<Rect> compUnderlines;
-    bromath::Color compColor{0.0f, 0.0f, 0.0f, 1.0f};
-};
-
 struct SceneGraphEntry {
     std::unique_ptr<scene::SceneGraph> graph;
     dom::Element* element = nullptr;

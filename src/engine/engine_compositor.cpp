@@ -119,11 +119,9 @@ void Engine::Impl::recordAppLayers(render::CommandBuffer& outBuffer,
         else drawWithElementScrollbars(*drawTraversal_, recordingRenderer_.get(), document_->documentElement(),
                                        0.0f, -scrollY, deviceScale_.render, scrollLayers, recordingRenderer_.get(), walk);
 
-        // Selection / inspector / overlay are base-only chrome —
+        // Inspector / overlay are base-only chrome —
         // they belong to the cached base, never the on-top promoted layer.
         if (!promotedOnly) {
-            drawSelectionHighlight(recordingRenderer_.get(), -scrollY);
-
             if (dom::Element* highlight = inspector_->outlined()) {
                 drawInspectorHighlight(recordingRenderer_.get(), highlight, scrollY,
                                        /*insetLeft=*/0, /*insetTop=*/0,
@@ -173,10 +171,8 @@ bool Engine::Impl::absorbLayerScroll(dom::Element* e, float scrollLeft, float sc
     if (!e || !document_ || e->document() != document_.get() || !raster_.baseValid ||
         !layout::DrawTraversal::paintCacheEnabled() || (viewTransitions_ && viewTransitions_->showing()))
         return false;
-    // What the base paints where a scroll inside it puts it: a selection
-    // highlight or caret, the inspector's highlight, an overlay.
-    const auto& sel = input_.selectionSnapshot;
-    if (!sel.rects.empty() || sel.hasCaret || !sel.compUnderlines.empty()) return false;
+    // What the base paints where a scroll inside it puts it: the inspector's
+    // highlight, an overlay.
     if (inspector_->visible() || inspector_->outlined() || !inspector_->layoutOverlays().empty() ||
         overlayMgr_->hasActive())
         return false;

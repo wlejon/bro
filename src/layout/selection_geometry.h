@@ -57,6 +57,21 @@ getSelectionRects(dom::Document* doc,
                   htmlayout::layout::TextMetrics& metrics,
                   bool clipToOverflow = true);
 
+// A rectangle over text, where the block the text is in puts its children.
+struct BlockRect {
+    dom::Element* block = nullptr;
+    float x = 0, y = 0, width = 0, height = 0;
+};
+
+// getSelectionRects for painting: each with its block, whole (the block is
+// painted under the clips it is in).
+std::vector<BlockRect> selectionBlockRects(dom::Document* doc, dom::Node* startNode, int startOff, dom::Node* endNode,
+                                           int endOff, htmlayout::layout::TextMetrics& metrics);
+
+// The block `el` is or is in, and where layout puts its children in the space
+// of getCaretRect and getSelectionRects. A null block when it is not laid out.
+BlockRect blockOrigin(dom::Document* doc, dom::Element* el);
+
 // The border boxes of a `display: inline` element's fragments, one per line
 // box it occupies (CSSOM getClientRects), in document space — not projected
 // through transforms, not offset by the viewport scroll. Built from the

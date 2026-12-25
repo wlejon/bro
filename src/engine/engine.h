@@ -81,7 +81,6 @@ public:
     void stopBackgroundServices();
     void shutdown();
     using ContentInsets = bro::engine::ContentInsets; using LoadedFont = bro::engine::LoadedFont;
-    using SelectionSnapshot = bro::engine::SelectionSnapshot;
     using SceneGraphEntry = bro::engine::SceneGraphEntry;
     using EditableComposition = bro::engine::EditableComposition; using IframeDoc = bro::engine::IframeDoc;
     using SystemDocument = bro::engine::SystemDocument; using WindowHost = bro::engine::WindowHost; using WindowHostOptions = bro::engine::WindowHostOptions;

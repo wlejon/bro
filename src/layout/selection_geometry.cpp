@@ -158,12 +158,12 @@ bool getCaretRect(dom::Document* doc, dom::TextNode* textNode, int srcOffset,
                                            metrics, x, y, height);
 }
 
-std::vector<htmlayout::layout::Rect>
-getSelectionRects(dom::Document* doc,
-                  dom::Node* startNode, int startOff,
-                  dom::Node* endNode,   int endOff,
-                  htmlayout::layout::TextMetrics& metrics,
-                  bool clipToOverflow) {
+static std::vector<htmlayout::layout::Rect>
+rangeRects(dom::Document* doc,
+           dom::Node* startNode, int startOff,
+           dom::Node* endNode,   int endOff,
+           htmlayout::layout::TextMetrics& metrics,
+           bool clipToOverflow, std::vector<htmlayout::layout::LayoutNode*>* blocks) {
     std::vector<htmlayout::layout::Rect> out;
     if (!doc || !startNode || !endNode) return out;
 
@@ -181,7 +181,56 @@ getSelectionRects(dom::Document* doc,
 
     return htmlayout::layout::getSelectionRects(root, sAdapter, sOff,
                                                 eAdapter, eOff, metrics,
-                                                clipToOverflow);
+                                                clipToOverflow, blocks);
+}
+
+std::vector<htmlayout::layout::Rect>
+getSelectionRects(dom::Document* doc,
+                  dom::Node* startNode, int startOff,
+                  dom::Node* endNode,   int endOff,
+                  htmlayout::layout::TextMetrics& metrics,
+                  bool clipToOverflow) {
+    return rangeRects(doc, startNode, startOff, endNode, endOff, metrics, clipToOverflow, nullptr);
+}
+
+std::vector<BlockRect> selectionBlockRects(dom::Document* doc, dom::Node* startNode, int startOff, dom::Node* endNode,
+                                           int endOff, htmlayout::layout::TextMetrics& metrics) {
+    std::vector<htmlayout::layout::LayoutNode*> blocks;
+    const auto rects = rangeRects(doc, startNode, startOff, endNode, endOff, metrics, /*clipToOverflow=*/false, &blocks);
+    std::vector<BlockRect> out;
+    out.reserve(rects.size());
+    for (size_t i = 0; i < rects.size() && i < blocks.size(); ++i) {
+        BlockRect r{nullptr, rects[i].x, rects[i].y, rects[i].width, rects[i].height};
+        // A box layout made of its own has no element: its parent's then.
+        for (auto* n = blocks[i]; n; n = n->parent()) {
+            if ((r.block = static_cast<LayoutNodeAdapter*>(n)->element())) break;
+            r.x += n->box.contentRect.x - n->scrollLeftPx();
+            r.y += n->box.contentRect.y - n->scrollTopPx();
+        }
+        if (r.block) out.push_back(r);
+    }
+    return out;
+}
+
+BlockRect blockOrigin(dom::Document* doc, dom::Element* el) {
+    BlockRect out;
+    if (!doc || !el) return out;
+    htmlayout::layout::LayoutNode* n = findAdapterForElement(doc->layoutRoot(), el);
+    for (; n; n = n->parent()) {
+        auto* e = static_cast<LayoutNodeAdapter*>(n)->element();
+        if (!e) continue;
+        const auto it = e->computedStyle().find("display");
+        const bool inlined = it == e->computedStyle().end() || it->second == "inline" || it->second == "contents" || it->second == "ruby";
+        if (!inlined || !n->parent()) {
+            out.block = e;
+            break;
+        }
+    }
+    for (; n; n = n->parent()) {
+        out.x += n->box.contentRect.x - n->scrollLeftPx();
+        out.y += n->box.contentRect.y - n->scrollTopPx();
+    }
+    return out;
 }
 
 std::vector<htmlayout::layout::Rect>
