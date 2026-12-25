@@ -297,16 +297,26 @@
                 h = num(h, (m.fontBoundingBoxAscent || 9) + (m.fontBoundingBoxDescent || 3));
             }
             const gap = num(l.radius, 0) + (l.radius ? 3 : 0);
+            let cut = null;
+            const put = (p) => {
+                take(p.box);
+                out.push({ index: i, label: l, x: p.x, y: p.y, width: w, height: h, spot: p.spot });
+            };
             for (const spot of l.spots || o.spots || (l.radius ? ['right', 'left', 'top', 'bottom', 'topRight', 'bottomRight', 'topLeft', 'bottomLeft'] : ['center'])) {
                 const [sx, sy] = SPOTS[spot];
                 const x = l.x + sx * (w / 2 + gap), y = l.y + sy * (h / 2 + gap);
                 const box = [x - w / 2 - pad, y - h / 2 - pad, x + w / 2 + pad, y + h / 2 + pad];
-                if (o.bounds && (box[0] < o.bounds[0] || box[1] < o.bounds[1] || box[2] > o.bounds[2] || box[3] > o.bounds[3])) continue;
+                const outside = o.bounds && (box[0] < o.bounds[0] || box[1] < o.bounds[1] || box[2] > o.bounds[2] || box[3] > o.bounds[3]);
+                if (outside && (!o.cut || cut)) continue;
                 if (!free(box)) continue;
-                take(box);
-                out.push({ index: i, label: l, x, y, width: w, height: h, spot });
+                cut = { box, x, y, spot };
+                if (outside) continue;
+                put(cut);
+                cut = null;
                 break;
             }
+            // Nowhere all of it is seen: over the edge, if that may be.
+            if (cut) put(cut);
         }
         return out;
     }

@@ -534,7 +534,7 @@
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             const said = new Map();
-            this.labels = placeLabels(list, { context: ctx, padding: 3 }).filter(({ label, x, y }) => {
+            this.labels = placeLabels(list, { context: ctx, padding: 3, bounds: [0, 0, w, h], cut: true }).filter(({ label, x, y }) => {
                 // The same name from two tiles is one thing.
                 const near = (said.get(label.text) || []).some((p) => Math.hypot(p[0] - x, p[1] - y) < 250);
                 if (!near) said.set(label.text, [...(said.get(label.text) || []), [x, y]]);

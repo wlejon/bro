@@ -46,6 +46,11 @@ assert(/^M[-\d.,LMZ]+$/.test(flat.svg(across)), flat.svg(across).slice(0, 60));
 const placed = g.placeLabels([{ x: 50, y: 50, width: 40, height: 10 }, { x: 55, y: 52, width: 40, height: 10, priority: 2 }, { x: 200, y: 50, width: 40, height: 10 }]);
 assert(placed.map((l) => l.index).join() === '1,2', placed.map((l) => l.index).join());
 
+// By an edge a label goes to the side where all of it is seen, and over the edge only where there is none.
+const dot = (x, width) => ({ x, y: 50, width, height: 10, radius: 3 }), spots = (o) => g.placeLabels([dot(190, 60), dot(100, 400)], { bounds: [0, 0, 200, 100], ...o }).map((l) => l.spot).join();
+assert(spots({}) === 'left', spots({}));
+assert(spots({ cut: true }) === 'left,left',spots({ cut: true }));
+
 const mercator = g.projection('mercator', { center: [0, 0], scale: 6371.0088, translate: [0, 0] });
 const bar = g.scaleBar(mercator, { at: [0, 0], maxWidth: 120 });
 assert(bar.label === '100 km', bar.label);
