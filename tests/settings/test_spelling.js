@@ -9,6 +9,10 @@ if (english) {
     assert(JSON.stringify(wrong) === '["teh","huose"]', `wrong: ${JSON.stringify(wrong)}`);
     const again = bro.spelling.wrong(['the', 'the', 'The', '', 'teh', 'teh', 'cat'], english);
     assert(JSON.stringify(again) === '["teh","teh"]', `words there twice: ${JSON.stringify(again)}`);
+    // Many at once say what each says alone, also where wrong ones stand side by side.
+    const many = Array.from({ length: 500 }, (_, i) => ['the', 'teh', 'huose', 'house', 'recieve'][i % 5]);
+    const found = bro.spelling.wrong(many, english);
+    assert(JSON.stringify(found) === JSON.stringify(many.filter((w) => w !== 'the' && w !== 'house')), `of 500: ${found.length}`);
     assert(bro.spelling.suggest('teh', english)[0] === 'the', `teh: ${bro.spelling.suggest('teh', english)}`);
     assert(bro.spelling.suggest('huose', english).includes('house'), `huose: ${bro.spelling.suggest('huose', english)}`);
     assert(bro.spelling.wrong(['teh'], 'en-ZZ').length === 1, 'the nearest English serves for another');
