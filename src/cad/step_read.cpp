@@ -64,7 +64,7 @@ public:
                 e.push_back(value(0));
             }
             past(';');
-            all.emplace(id, std::move(e));
+            if (!e.empty()) all.emplace(id, std::move(e));
         }
         return all;
     }

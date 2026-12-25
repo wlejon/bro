@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <vector>
 
 namespace bro::office {
@@ -429,9 +430,10 @@ std::string numberText(const Section& s, double v) {
     }
     for (int i = 0; i < percent; ++i) v *= 100;
     for (int i = 0; i < commasAfter; ++i) v /= 1000;  // a comma after the digits scales
+    v = std::fmin(v, std::numeric_limits<double>::max());
 
     int exp = 0;
-    if (exponent && v != 0) {
+    if (exponent && v > 1e-300) {
         const int step = std::max<int>(1, static_cast<int>(whole.size()));
         exp = static_cast<int>(std::floor(std::log10(v)));
         exp = static_cast<int>(std::floor(static_cast<double>(exp) / step)) * step;

@@ -68,4 +68,11 @@ for (const b of [bro.sheet.open(xls), bro.sheet.open(bro.sheet.open(xls).toBytes
     eq([a.get('D1'), a.get('E1')], [12, 4], 'xls calculated');
 }
 eq(bro.sheet.read(xls, { header: false, sheet: 'Other' }), [[2], [4]], 'its rows');
+{   // Numbers at the ends of what there is, scaled past them by the format.
+    const s = bro.sheet.create().add('A');
+    for (const v of [1.7e308, -1.7e308, 5e-324]) for (const format of ['0.0E+0%%', '#####0.0E+00', '0%%%', '0,,,', '# ?/?']) {
+        s.set('A1', v).style('A1', { format });
+        assert(typeof s.cell('A1').text === 'string', `${v} as ${format}`);
+    }
+}
 console.log('bro.sheet formats ok');

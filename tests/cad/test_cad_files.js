@@ -47,6 +47,7 @@ assert(other.warnings.length === 1 && other.warnings[0].includes('TEXT'), `what 
     const bare = text.replace(/REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION\s*\(\s*#\d+\s*\)/, 'REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION()');
     assert(bare !== text, 'the file has a transformation');
     c.read(bare);
+    c.read(text.replace('DATA;', 'DATA;\n#900001=();'));
 }
 
 // Edges that are neither straight nor round.
