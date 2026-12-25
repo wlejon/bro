@@ -125,3 +125,8 @@ bro_add_fuzzer(bro_fuzz_linalg fuzz_linalg.cpp
 bro_add_fuzzer(bro_fuzz_ocr fuzz_ocr.cpp
     bro_ocr
 )
+
+bro_add_fuzzer(bro_fuzz_avif_encode fuzz_avif_encode.cpp
+    bro_avif
+    broimage
+)

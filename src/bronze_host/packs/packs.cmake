@@ -78,7 +78,11 @@ function(bro_define_pack pack)
                 target_link_options(${_target} PRIVATE "LINKER:--exclude-libs=${_excsv}")
             endif()
             # What is missing is missing here, not when an app first needs the pack.
-            target_link_options(${_target} PRIVATE "LINKER:-Bsymbolic-functions" "LINKER:--no-undefined")
+            target_link_options(${_target} PRIVATE "LINKER:-Bsymbolic-functions")
+            # clang's sanitizer runtime is the executable's, and undefined here.
+            if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang" OR BRO_SANITIZE STREQUAL "OFF")
+                target_link_options(${_target} PRIVATE "LINKER:--no-undefined")
+            endif()
         endif()
         set_property(TARGET ${_target} APPEND PROPERTY BUILD_RPATH "${_rpath}")
         set_property(TARGET ${_target} APPEND PROPERTY INSTALL_RPATH "${_rpath}")

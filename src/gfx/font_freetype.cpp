@@ -251,7 +251,7 @@ public:
             return float(face_->glyph->advance.x) / 64 * size / float(face_->size->metrics.x_ppem);
         }
         const float more = lean_.a * leftOver(size, face_->size->metrics.x_scale);
-        if (hint == Hint::Full && upright(lean_)) {
+        if (most(hint) == Hint::Full && upright(lean_)) {
             // (Its instructions move this too: to whole pixels.)
             return FT_Load_Glyph(face_, g, flagsFor(hint)) ? 0 : more * float(face_->glyph->advance.x) / 64;
         }
@@ -316,7 +316,11 @@ public:
 private:
     static bool upright(const Matrix& m) { return (m.b == 0 && m.c == 0) || (m.a == 0 && m.d == 0); }
 
+    /// What is installed follows fontconfig's slight hinting; a page's own faces
+    /// are hinted in full, as Chromium has them.
+    Hint most(Hint hint) const { return hint == Hint::Full && !file_.empty() ? Hint::Slight : hint; }
     FT_Int32 flagsFor(Hint hint) const {
+        hint = most(hint);
         const FT_Int32 flags = FT_LOAD_IGNORE_GLOBAL_ADVANCE_WIDTH |
                                (hint == Hint::None     ? FT_LOAD_NO_HINTING
                                 : hint == Hint::Slight ? FT_LOAD_TARGET_LIGHT   // up and down alone

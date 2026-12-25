@@ -75,12 +75,11 @@ for (var k = 0; k < sizes.length; k++) {
         console.log('no emoji ink drawn at ' + px + 'px; skipping its size check');
         continue;
     }
-    // An emoji fills about one em: its box is no wider or taller than the
-    // font size plus a pixel. The padded mask box was ~3 px over.
-    assert(m.left + m.right <= px + 1,
-           'emoji ink width ' + (m.left + m.right) + ' <= ' + px + 'px + 1');
-    assert(m.ascent + m.descent <= px + 1,
-           'emoji ink height ' + (m.ascent + m.descent) + ' <= ' + px + 'px + 1');
+    // An emoji fills about one em; Noto Color Emoji's are a fifth larger.
+    assert(m.left + m.right <= px * 1.2 + 1,
+           'emoji ink width ' + (m.left + m.right) + ' <= ' + px + 'px * 1.2 + 1');
+    assert(m.ascent + m.descent <= px * 1.2 + 1,
+           'emoji ink height ' + (m.ascent + m.descent) + ' <= ' + px + 'px * 1.2 + 1');
     assert(m.left + m.right >= px * 0.75 && m.ascent + m.descent >= px * 0.75,
            'emoji ink box is roughly an em, got ' + (m.left + m.right) + 'x' +
            (m.ascent + m.descent) + ' at ' + px + 'px');
