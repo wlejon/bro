@@ -6,7 +6,14 @@
 #include <system_error>
 #include <utility>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <fcntl.h>
+#include <io.h>
+#else
 #include <sys/types.h>
 #endif
 
@@ -23,7 +30,16 @@ std::filesystem::path pathOf(const std::string& utf8) {
 
 FileHandle openFile(const std::string& path, bool write) {
 #ifdef _WIN32
-    return FileHandle(_wfopen(pathOf(path).c_str(), write ? L"w+b" : L"rb"));
+    if (write) return FileHandle(_wfopen(pathOf(path).c_str(), L"w+b"));
+    // One that is only read can be renamed, moved or deleted meanwhile, as elsewhere; the C runtime's own files cannot.
+    const HANDLE file = CreateFileW(pathOf(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return FileHandle(nullptr);
+    const int fd = _open_osfhandle(reinterpret_cast<intptr_t>(file), _O_RDONLY | _O_BINARY);
+    if (fd < 0) { CloseHandle(file); return FileHandle(nullptr); }
+    std::FILE* const f = _fdopen(fd, "rb");
+    if (!f) _close(fd);
+    return FileHandle(f);
 #else
     return FileHandle(std::fopen(path.c_str(), write ? "w+b" : "rb"));
 #endif
