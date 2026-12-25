@@ -14,6 +14,8 @@ struct Mass {
     std::array<double, 6> inertia{};
     std::vector<double> faceArea;
     std::vector<V3> faceCentre;
+    /// Of a flat face with holes, the centre it has without them; of others the same as faceCentre.
+    std::vector<V3> faceMiddle;
 };
 /// By integrals over the exact faces (over the mesh, where the solid has none).
 Mass massOf(const Body& b);

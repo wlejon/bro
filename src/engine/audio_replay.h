@@ -23,12 +23,15 @@ struct RecordedExcitation {
     double simTime = 0.0;
     uint32_t emitterId = 0;
     uint16_t materialId = 0;
+    uint16_t partnerMaterialId = 0xFFFFu;
     dynamics::BodyShape shape = dynamics::BodyShape::Box;
     AudioExciteKind kind = AudioExciteKind::Impact;
     float sizeMetres = 1.0f;
     float massKg = 0.0f;
+    bool explicitMass = false;
     float magnitude = 0.0f;
     float contactHardness = -1.0f;
+    float impactSpeed = 0.0f;
     float position[3] = {0.0f, 0.0f, 0.0f};
     float velocity[3] = {0.0f, 0.0f, 0.0f};
 };
@@ -37,6 +40,12 @@ struct ReplayCapture {
     double startSimTime = 0.0;
     float listenerPos[3] = {0.0f, 0.0f, 0.0f};
     std::vector<RecordedExcitation> events;
+};
+
+enum class ReplayQualityMode : uint8_t {
+    Auto = 0,     // Cached 3D continuum/FEM for dynamic massed bodies + multi-stage fracture cascades
+    Film = 1,     // Force cached 3D continuum/FEM on all non-static impacts + fracture cascades
+    Realtime = 2, // Strictly realtime 16-mode SynthGraph voices
 };
 
 struct ReplayRenderOptions {
@@ -51,6 +60,7 @@ struct ReplayRenderOptions {
     bool useListenerOverride = false;
     bool compiled = true;
     bool acoustics = false;
+    ReplayQualityMode quality = ReplayQualityMode::Auto;
     const WorldAudio* worldAudio = nullptr;
 };
 

@@ -48,6 +48,7 @@ Value faceValue(CadSolid& s, size_t i) {
     o.set("tags", textsOf(f.tags));
     o.set("area", ev::fromDouble(m.faceArea[i]));
     o.set("center", cadPoint(m.faceCentre[i]));
+    if (g.flat()) o.set("middle", cadPoint(m.faceMiddle[i]));
     o.set("normal", cadPoint(f.out(g.flat() ? g.f.o : g.nearest(m.faceCentre[i]))));
     if (g.turns() || g.kind == cad::SurfaceKind::Helix) {
         o.set("axis", cadPoint(g.f.z));

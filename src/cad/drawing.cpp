@@ -25,7 +25,9 @@ std::vector<V2> straightened(const std::vector<V2>& p, double chord) {
         double most = chord;
         size_t at = 0;
         for (size_t k = i + 1; k < j; ++k) {
-            const double e = l > 1e-12 ? std::abs(cross(d, p[k] - p[i])) / l : len(p[k] - p[i]);
+            // From the piece itself: a round edge seen from its side goes out past its ends and comes back.
+            const V2 to = p[k] - p[i];
+            const double e = len(to - d * (l > 1e-12 ? std::clamp(dot(to, d) / (l * l), 0.0, 1.0) : 0.0));
             if (e > most) most = e, at = k;
         }
         if (!at) continue;

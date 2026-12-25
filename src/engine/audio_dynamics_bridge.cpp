@@ -89,6 +89,7 @@ uint32_t DynamicsAudioBridge::ensureWorldEmitter(WorldAudio& audio, BoundWorld& 
     desc.material = mat.empty() ? "concrete" : mat;
     desc.sizeMetres = info.extentSize;
     desc.massKg = info.mass;
+    desc.explicitMass = true;
     desc.shape = info.shape;
     desc.clockId = bw.clockId;
     for (int i = 0; i < 3; ++i) { desc.position[i] = pose.p[i]; desc.velocity[i] = lin[i]; }
@@ -136,7 +137,8 @@ void DynamicsAudioBridge::tickWorld(WorldAudio& audio, BoundWorld& bw) {
         // across the map; dynamic bodies and compact static props keep their smooth
         // body pose (no Mach-speed contact-corner Doppler pitch warping).
         auto exciteHitBody = [&](uint32_t body, const dynamics::BodyShapeInfo& info,
-                                 const dynamics::BodyShapeInfo& otherInfo, float share) {
+                                 const dynamics::BodyShapeInfo& otherInfo,
+                                 uint16_t otherMat, float share) {
             const float hitMag = mag * (0.4f + 0.85f * share);
             const bool largeStatic = (info.mass <= 0.0f && info.extentSize > 4.0f);
             uint32_t eid = 0;
@@ -145,6 +147,8 @@ void DynamicsAudioBridge::tickWorld(WorldAudio& audio, BoundWorld& bw) {
                 const std::string& mat = w.bodyMaterial(body);
                 desc.material = mat.empty() ? "concrete" : mat;
                 desc.sizeMetres = std::clamp(otherInfo.extentSize * 1.25f, 0.4f, 2.5f);
+                desc.massKg = 0.0f;
+                desc.explicitMass = true;
                 desc.shape = dynamics::BodyShape::Slab;
                 desc.clockId = bw.clockId;
                 desc.autoPrune = true;
@@ -160,11 +164,14 @@ void DynamicsAudioBridge::tickWorld(WorldAudio& audio, BoundWorld& bw) {
             ex.magnitude = hitMag;
             ex.simTime = simTime;
             ex.contactHardness = pair.effectiveHardness;
+            ex.partnerMaterialId = otherMat;
+            ex.impactSpeed = h.speed;
+            ex.partnerAlreadyVoiced = true;
             audio.exciteEmitter(eid, ex);
         };
 
-        exciteHitBody(h.a, infoA, infoB, pair.energyShareA);
-        exciteHitBody(h.b, infoB, infoA, pair.energyShareB);
+        exciteHitBody(h.a, infoA, infoB, matB, pair.energyShareA);
+        exciteHitBody(h.b, infoB, infoA, matA, pair.energyShareB);
     }
 
     // 3. Continuous sliding & rolling from activeContacts() (the newest step's state).
@@ -187,6 +194,8 @@ void DynamicsAudioBridge::tickWorld(WorldAudio& audio, BoundWorld& bw) {
         EmitterExciteInput ex;
         ex.simTime = clockNow;
         ex.contactHardness = pair.effectiveHardness;
+        ex.partnerMaterialId = (body == c.a) ? matB : matA;
+        ex.partnerAlreadyVoiced = true;
         ex.kind = AudioExciteKind::Slide;
         ex.magnitude = slideMag >= 0.005f ? slideMag : 0.0f;
         audio.exciteEmitter(eid, ex);

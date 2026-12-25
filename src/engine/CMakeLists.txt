@@ -33,6 +33,7 @@ add_library(bro_engine STATIC
     audio_acoustics.cpp
     audio_acoustics_env.cpp
     audio_dynamics_bridge.cpp
+    audio_pair_cache.cpp
     audio_replay.cpp
     scene_audio_sync.cpp
     engine_compositor.cpp

@@ -46,7 +46,7 @@
         else if (v === 'xz') p = { origin: [0, 0, 0], x: [1, 0, 0], normal: [0, -1, 0] };
         else if (v === 'yz') p = { origin: [0, 0, 0], x: [0, 1, 0], normal: [1, 0, 0] };
         else if (v && typeof v === 'object' && v.normal) {
-            const normal = direction(v.normal), origin = (v.origin || v.center || [0, 0, 0]).slice();
+            const normal = direction(v.normal), origin = (v.origin || v.middle || v.center || [0, 0, 0]).slice();
             let x = v.x ? direction(v.x) : Math.abs(normal[2]) > 0.9 ? [1, 0, 0] : cross([0, 0, 1], normal);
             x = add(x, normal, -dot(x, normal));
             p = { origin, x: unit(x), normal };
@@ -584,7 +584,7 @@
     method('outline', function (q) {
         const f = oneOf(this, q, pickFaces, 'face');
         if (f.type !== 'plane') throw new TypeError(`CadSolid.outline: the face is a ${f.type}; a flat one is needed`);
-        return outlineOn(this, f.id, plane({ origin: f.center, normal: f.normal }));
+        return outlineOn(this, f.id, plane(f));
     });
 
     // Copies side by side or round an axis, united with `this` or cut from it.

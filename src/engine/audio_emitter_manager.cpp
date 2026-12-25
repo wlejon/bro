@@ -105,6 +105,7 @@ uint32_t WorldAudio::createEmitter(const EmitterDesc& desc) {
     e.contactKey = contactKey;
     if (desc.autoPrune) contactEmitters_[contactKey] = id;
     e.massKg = std::max(0.0f, desc.massKg);
+    e.explicitMass = desc.explicitMass;
     if (materials_.hearsStop(materialId, e.shape, e.massKg)) materials_.prepareStops(materialId);
     for (int i = 0; i < 3; ++i) {
         e.pos[i] = desc.position[i];
@@ -161,12 +162,14 @@ void WorldAudio::setEmitterMaterial(uint32_t emitterId, std::string_view materia
     }
 }
 
-void WorldAudio::setEmitterGeometry(uint32_t emitterId, float sizeMetres, dynamics::BodyShape shape, float massKg) {
+void WorldAudio::setEmitterGeometry(uint32_t emitterId, float sizeMetres, dynamics::BodyShape shape,
+                                    float massKg, bool explicitMass) {
     auto it = emitters_.find(emitterId);
     if (it == emitters_.end()) return;
     it->second.sizeMetres = std::clamp(sizeMetres, 0.05f, 32.0f);
     it->second.shape = shape;
     it->second.massKg = std::max(0.0f, massKg);
+    it->second.explicitMass = explicitMass;
 }
 
 void WorldAudio::setEmitterOcclusion(uint32_t emitterId, float occlusion) {
@@ -204,9 +207,18 @@ void WorldAudio::exciteEmitter(uint32_t emitterId, const EmitterExciteInput& inp
         e.pos[1] = input.point[1];
         e.pos[2] = input.point[2];
     }
+    const bool hasPartner = input.partnerMaterialId < materials_.count();
+    float effHardness = input.contactHardness;
+    ContactPairAcoustics pair{};
+    if (hasPartner) {
+        pair = materials_.contactPair(e.materialId, input.partnerMaterialId);
+        if (effHardness < 0.0f) effHardness = pair.effectiveHardness;
+        e.lastPartnerMaterialId = input.partnerMaterialId;
+    }
+
     const double t = input.simTime >= 0.0 ? input.simTime : clockNow(e.clockId);
     if (e.pending.size() < 16) {
-        e.pending.push_back({input.kind, input.magnitude, t, input.contactHardness});
+        e.pending.push_back({input.kind, input.magnitude, t, effHardness});
     } else {
         // Full (a shared contact point struck many times in a frame): an impulse joins the
         // latest queued one of its kind, as two strikes that close together sum.
@@ -227,25 +239,61 @@ void WorldAudio::exciteEmitter(uint32_t emitterId, const EmitterExciteInput& inp
     } else {
         e.virtualEnergy = std::min(4.0f, e.virtualEnergy + input.magnitude);
     }
-    if (input.contactHardness >= 0.0f) e.lastContactHardness = input.contactHardness;
+    if (effHardness >= 0.0f) e.lastContactHardness = effHardness;
     e.lastActiveSec = t;
+
+    const uint16_t selfMat = e.materialId;
+    const float selfSize = e.sizeMetres;
+    const uint32_t selfClock = e.clockId;
+    const float selfPos[3] = {e.pos[0], e.pos[1], e.pos[2]};
 
     if (capturing_) {
         RecordedExcitation rec;
         rec.simTime = t;
         rec.emitterId = e.id;
         rec.materialId = e.materialId;
+        rec.partnerMaterialId = input.partnerMaterialId;
         rec.shape = e.shape;
         rec.kind = input.kind;
         rec.sizeMetres = e.sizeMetres;
         rec.massKg = e.massKg;
+        rec.explicitMass = e.explicitMass;
         rec.magnitude = input.magnitude;
-        rec.contactHardness = input.contactHardness;
+        rec.contactHardness = effHardness;
+        rec.impactSpeed = input.impactSpeed;
         for (int i = 0; i < 3; ++i) {
             rec.position[i] = e.pos[i];
             rec.velocity[i] = e.vel[i];
         }
         capture_.events.push_back(rec);
+    }
+
+    // When a single emitter is struck with an explicit `strikerMaterial` (not already voiced
+    // as a separate physics body), excite a localized static partner surface response so
+    // both colliding materials are heard in the contact.
+    if (hasPartner && !input.partnerAlreadyVoiced &&
+        input.kind == AudioExciteKind::Impact && input.magnitude >= 0.02f) {
+        EmitterDesc pDesc;
+        pDesc.material = materials_.get(input.partnerMaterialId).name;
+        pDesc.sizeMetres = std::clamp(selfSize * 1.35f, 0.22f, 2.4f);
+        pDesc.massKg = 0.0f;
+        pDesc.explicitMass = true;
+        pDesc.shape = dynamics::BodyShape::Slab;
+        pDesc.clockId = selfClock;
+        pDesc.autoPrune = true;
+        pDesc.position[0] = selfPos[0];
+        pDesc.position[1] = selfPos[1];
+        pDesc.position[2] = selfPos[2];
+        const uint32_t pid = createEmitter(pDesc);
+        EmitterExciteInput pEx;
+        pEx.kind = AudioExciteKind::Impact;
+        pEx.magnitude = input.magnitude * (0.26f + 0.58f * pair.energyShareB);
+        pEx.simTime = t;
+        pEx.contactHardness = effHardness;
+        pEx.partnerMaterialId = selfMat;
+        pEx.impactSpeed = input.impactSpeed;
+        pEx.partnerAlreadyVoiced = true;
+        exciteEmitter(pid, pEx);
     }
 }
 
@@ -448,13 +496,16 @@ void WorldAudio::configureSlotForEmitter(broaudio::Engine* audio, VoiceSlot& slo
     const bool needsReconfig =
         slot.configuredMat != e.materialId ||
         slot.configuredRev != materials_.revision(e.materialId) ||
+        slot.configuredPartnerMat != e.lastPartnerMaterialId ||
         slot.configuredShape != e.shape ||
         std::fabs(slot.configuredSize - e.sizeMetres) > 0.04f * std::max(0.2f, slot.configuredSize) ||
         std::fabs(slot.configuredHardness - h) > 0.08f ||
         std::fabs(slot.configuredMass - e.massKg) > 0.1f * std::max(0.1f, slot.configuredMass);
     if (needsReconfig) {
-        const auto trig = materials_.buildBodyTrigger(e.materialId, e.sizeMetres, e.shape, h, e.id + 1u, e.massKg);
+        const auto trig = materials_.buildBodyTrigger(
+            e.materialId, e.sizeMetres, e.shape, h, e.id + 1u, e.massKg, true, e.lastPartnerMaterialId);
         slot.configuredMass = e.massKg;
+        slot.configuredPartnerMat = e.lastPartnerMaterialId;
         audio->reconfigureSynth(slot.playbackId, trig);
         slot.configuredMat = e.materialId;
         slot.configuredShape = e.shape;
