@@ -105,18 +105,21 @@ void Engine::handleProgrammaticFocus(dom::Document* doc, dom::Element* oldEl,
     impl_->commitActiveComposition();
 
     if (takeValueChange(oldEl)) {
-        dom::ElementHandle keepNew(impl_->document_.get(), newEl);
+        // Handles: a listener may remove and free either.
+        dom::ElementHandle keepOld(impl_->document_.get(), oldEl), keepNew(impl_->document_.get(), newEl);
         dom::Event changeEvt("change");
         changeEvt.setIsTrusted(true);
         impl_->dispatchEvent(oldEl, changeEvt);
+        oldEl = keepOld.get();
         newEl = keepNew.get();
     }
-    armValueChange(newEl);
 
     if (auto* prevInput = getElInput(oldEl)) prevInput->setFocused(false);
     if (auto* prevTa = getElTextarea(oldEl)) prevTa->setFocused(false);
 
+    // One made a moment ago has no control to arm before this.
     if (newEl) impl_->ensureReplacedElements(newEl);
+    armValueChange(newEl);
 
     auto* newInput = getElInput(newEl);
     auto* newTa = getElTextarea(newEl);
