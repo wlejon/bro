@@ -50,7 +50,7 @@ function launch() {
 function until(what, pred) {
     const end = Date.now() + 90000;
     while (!pred()) {
-        assert(Date.now() < end, 'in time: ' + what);
+        if (Date.now() > end) throw new Error('not in time: ' + what);
         advanceTime(16);
         wallSleep(20);
     }
@@ -63,7 +63,7 @@ function builds(parent) {
             "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)\" }"],
             { encoding: 'utf8', maxBuffer: 1 << 26 })
         : cp.execFileSync('ps', ['-Ao', 'pid,ppid,args'], { encoding: 'utf8', maxBuffer: 1 << 26 });
-    return out.split('\n').map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l))
+    return out.split(/\r?\n/).map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l))
         .filter((m) => m && / --bro-build-native-module\s*$/.test(m[3]) && (!parent || Number(m[2]) === parent))
         .map((m) => Number(m[1]));
 }
