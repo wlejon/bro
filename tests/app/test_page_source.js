@@ -14,5 +14,5 @@ const name = 'page_source_test', done = await new Promise((resolve) => {
     r.onsuccess = () => { const p = r.result.transaction('s', 'readwrite').objectStore('s').put('v', 'k'); p.onsuccess = () => { r.result.close(); resolve('put'); }; p.onerror = () => resolve('error ' + p.error); };
 });
 assert(done === 'put', 'IndexedDB: ' + done);
-indexedDB.deleteDatabase(name);
+await new Promise((resolve) => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = resolve; });
 console.log('page source ok');
