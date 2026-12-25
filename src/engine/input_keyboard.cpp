@@ -708,16 +708,17 @@ void Engine::Impl::focusByKey(dom::Element* nextEl) {
     if (newInput) {
         newInput->setFocused(true);
         if (newInput->isTextType(nextEl)) {
-            std::string v = dom::editText(nextEl);
-            newInput->setCursorPos(static_cast<int>(v.size()));
+            // Gone to by key, a field is picked whole: what is typed replaces it.
+            newInput->selectAll();
             safeStartTextInput(window_.get());
         } else {
             safeStopTextInput(window_.get());
         }
     } else if (newTa) {
+        // A text area keeps the place one was at.
         newTa->setFocused(true);
-        std::string v = dom::editText(nextEl);
-        newTa->setCursorPos(static_cast<int>(v.size()));
+        if (newTa->selectionStart() == 0 && newTa->selectionEnd() == 0)
+            newTa->setCursorPos(static_cast<int>(dom::editText(nextEl).size()));
         safeStartTextInput(window_.get());
     } else if (nextEl->controlKind() == dom::ControlKind::Terminal || inEditableHost(nextEl)) {
         placeCaretIn(*document_, nextEl);
