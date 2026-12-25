@@ -14,6 +14,7 @@
 #include "bronze_host/host_file_system.h"
 #include "bronze_host/host_headless.h"
 #include "bronze_host/host_global_kinds.h"
+#include "bronze_host/host_intl.h"
 #include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_media_hooks.h"
 #include "bronze_host/host_natives.h"
@@ -376,6 +377,10 @@ void WorkerInstance::threadFunc() {
     installGlobalPrototype(role_ ? role_->globalClass() : "DedicatedWorkerGlobalScope");
     // DOMRect, DOMPoint, DOMMatrix, DOMQuad (js/geometry.js), as on the page.
     installGeometryModule();
+    // The page's Intl (and with it the builtins' locale methods), in place of
+    // the smaller one bronze has of its own.
+    installIntlGlobals();
+    installIntlLocaleModule();
     if (!confined_) registerImageClones();
     // File system handles and navigator.storage, with createSyncAccessHandle.
     if (!confined_) installFileSystemModule(/*worker=*/true);
