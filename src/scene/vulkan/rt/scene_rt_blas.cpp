@@ -438,6 +438,7 @@ SceneRayWorld::StaticBlas* SceneRayWorld::ensureStaticBlas(SceneGpu& gpu, VkComm
     addrInfo.accelerationStructure = entry.as;
     entry.deviceAddress = rt.getAccelerationStructureDeviceAddress(dev, &addrInfo);
     entry.geometry = draw.geometry;
+    entry.vertices = draw.vertices;
     entry.vertexCount = draw.vertexCount;
     entry.indexCount = draw.indexCount;
     entry.triOffset = triOffset;
@@ -693,6 +694,20 @@ bool SceneRayWorld::ensureAtlasTile(SceneGpu& gpu, uint32_t nodeId, const NodeTe
     outUv[2] = invGrid - 2.0f * halfTexel;
     outUv[3] = invGrid - 2.0f * halfTexel;
     return true;
+}
+
+// A mesh that is given new vertices every frame leaves one of these behind a
+// frame: kept until they were idle, 240 of 35,000 triangles filled the arena.
+void SceneRayWorld::dropFreedBlas(SceneGpu& gpu, std::vector<VkBuffer> freed, uint64_t currentFrame) {
+    if (freed.empty()) return;
+    std::sort(freed.begin(), freed.end());
+    std::erase_if(staticBlas_, [&](auto& e) {
+        StaticBlas& b = e.second;
+        if (b.lastUsedFrame == currentFrame || !std::binary_search(freed.begin(), freed.end(), b.vertices)) return false;
+        destroyAsDeferred(gpu, b.as, b.storage);
+        releaseTriRange(gpu, b.triOffset, b.triCount);
+        return true;
+    });
 }
 
 void SceneRayWorld::pruneUnusedBlas(SceneGpu& gpu, uint64_t currentFrame) {

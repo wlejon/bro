@@ -249,7 +249,7 @@ void NurbsSurface::prepare() {
         double across = 0, along = 0;
         for (size_t i = 0; i <= su_; ++i) {
             if (i < su_) across = std::max(across, len(row[i + 1] - row[i]));
-            if (j > 0) along = std::max(along, len(row[i] - row[i - (su_ + 1)]));
+            if (j > 0) along = std::max(along, len(row[i] - (row - (su_ + 1))[i]));
             if (j < sv_) along = std::max(along, len(row[i + (su_ + 1)] - row[i]));
         }
         reach_[j] = 0.55 * (across + along);
