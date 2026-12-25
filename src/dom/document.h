@@ -655,6 +655,10 @@ public:
     // The viewport the last layout ran against (a sticky box against the
     // viewport is clamped inside it).
     float layoutViewportWidth() const { return layoutViewportW_; }
+    /// Makes this document's viewport and root font size what vw and rem resolve
+    /// against. The bases are one per thread, and another document (a frame, the
+    /// page round it) leaves its own behind.
+    void useLengthBases() const;
     float layoutViewportHeight() const { return layoutViewportH_; }
 
     // Viewport for @media evaluation. Call before parse() so stylesheets are

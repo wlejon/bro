@@ -171,6 +171,8 @@ std::string longhandValue(dom::Element* el, const std::string& prop, ShapedTextM
 std::string computedProperty(dom::Element* el, const std::string& prop,
                              ShapedTextMetrics* metrics, const char* pseudo) {
     if (!el) return "";
+    // Another document may have been styled or laid out since.
+    if (const dom::Document* doc = el->document()) doc->useLengthBases();
     // ::details-content is an element, where the page styles it.
     if (pseudo && std::string_view(pseudo) == "details-content")
         if (dom::Element* box = dom::detailsContentOf(el)) return computedProperty(box, prop, metrics, nullptr);

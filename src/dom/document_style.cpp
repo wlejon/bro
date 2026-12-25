@@ -40,6 +40,12 @@
 
 namespace bro::dom {
 
+void Document::useLengthBases() const {
+    htmlayout::css::setLengthViewport(hasMediaContext_ ? mediaContext_.viewportWidth : layoutViewportW_,
+                                      hasMediaContext_ ? mediaContext_.viewportHeight : layoutViewportH_);
+    htmlayout::css::setLengthRootFontSize(rootFontSize_);
+}
+
 void Document::setActiveElement(Element* el) {
     if (focusedElement_ == el) return;
     // A focus change adds/removes :focus (and :focus-within on ancestors)
@@ -236,11 +242,6 @@ void Document::finishComputedStyle(Element* elem, htmlayout::css::ComputedStyle&
     const auto isPx = [](const std::string& v) {
         return v.size() > 2 && v.compare(v.size() - 2, 2, "px") == 0 && v.find('(') == std::string::npos;
     };
-    const auto useLengthBases = [&] {
-        htmlayout::css::setLengthViewport(hasMediaContext_ ? mediaContext_.viewportWidth : layoutViewportW_,
-                                          hasMediaContext_ ? mediaContext_.viewportHeight : layoutViewportH_);
-        htmlayout::css::setLengthRootFontSize(rootFontSize_);
-    };
     // math-depth computes to a number, which `font-size: math` scales by.
     int parentDepth = 0, depth = 0;
     if (auto it = computed.find("math-depth"); it != computed.end()) {
@@ -372,9 +373,7 @@ void Document::resolveStyles() {
     // invalidation, not just a re-resolve of the values already matched.
     styleDonors_.clear();
     // (The lengths of @container conditions, met before the first element is finished.)
-    htmlayout::css::setLengthViewport(hasMediaContext_ ? mediaContext_.viewportWidth : layoutViewportW_,
-                                      hasMediaContext_ ? mediaContext_.viewportHeight : layoutViewportH_);
-    htmlayout::css::setLengthRootFontSize(rootFontSize_);
+    useLengthBases();
     // A running animation re-resolves its element every frame without anyone
     // marking it (animatingSelf below): put the walk's path to it back.
     if (webAnimationManager_)
