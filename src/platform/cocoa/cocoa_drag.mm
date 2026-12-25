@@ -5,6 +5,7 @@
 // AppKit carries the session from inside the event pump. A window is a drop
 // target itself, so inside this application the source offers no operation
 // at all, and a release over a window of ours is the page's own drop.
+#include "platform/clipboard_html.h"
 #include "platform/cocoa/cocoa_window.h"
 #include "util/log.h"
 
@@ -155,7 +156,8 @@ NSArray<NSPasteboardItem*>* pasteboardItems(const DragSource& drag, bool& files)
             continue;
         NSPasteboardType type = typeForMime(mime);
         if (!type || [first.types containsObject:type]) continue;
-        [first setData:[NSData dataWithBytes:bytes.data() length:bytes.size()] forType:type];
+        const std::string data = mime == "text/html" ? markupOffered(bytes) : bytes;
+        [first setData:[NSData dataWithBytes:data.data() length:data.size()] forType:type];
     }
     return items;
 }

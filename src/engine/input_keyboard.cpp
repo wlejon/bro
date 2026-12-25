@@ -409,50 +409,15 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
             if ((mod & platform::kmod::Shift) && keycode != platform::kc::V) return;
         }
 
-        auto* activeEl = impl_->document_->activeElement();
-        dom::Element* target = activeEl ? activeEl : impl_->document_->body();
-
         if (keycode == platform::kc::V) {
-            std::string text = platform::getClipboardText();
-
-            dom::ClipboardEvent pasteEvt("paste", true, true);
-            pasteEvt.setClipboardText(text);
-            if (!text.empty()) {
-                pasteEvt.addItem({"text/plain", {}, text});
-            }
+            PastedText pasted = pastedFromClipboard();
+            if (mod & platform::kmod::Shift) pasted.html.clear();
             // An image as PNG whatever the OS holds it as (a Windows
             // screenshot is CF_DIB), the one image type the web pastes.
-            if (auto png = platform::getClipboardImagePng())
-                pasteEvt.addItem({"image/png", std::move(*png), ""});
-            pasteEvt.setIsTrusted(true);
-            impl_->dispatchEvent(target, pasteEvt);
-
-            if (!pasteEvt.defaultPrevented()) impl_->editPaste(text, "insertFromPaste", pasteEvt.formats());
+            impl_->paste(pasted, platform::getClipboardImagePng());
         } else {
-            std::string text;
-            bool fromFormField = false;
-            if (activeEl) {
-                if (auto* input = getElInput(activeEl); input && input->isFocused()) {
-                    text = input->selectedText();
-                    fromFormField = true;
-                } else if (auto* textarea = getElTextarea(activeEl); textarea && textarea->isFocused()) {
-                    text = textarea->selectedText();
-                    fromFormField = true;
-                }
-            }
-            if (!fromFormField) {
-                if (auto* sel = impl_->document_->selection(); sel && !sel->isCollapsed()) {
-                    text = sel->toString();
-                }
-            }
-
-            std::string evtType = (keycode == platform::kc::C) ? "copy" : "cut";
-            dom::ClipboardEvent clipEvt(evtType, true, true);
-            clipEvt.setClipboardText(text);
-            clipEvt.setIsTrusted(true);
-            impl_->dispatchEvent(target, clipEvt);
-
-            if (storeCopied(clipEvt, text) && !clipEvt.defaultPrevented() && keycode == platform::kc::X) impl_->editCut();
+            bool stored = false;
+            impl_->copySelection(keycode == platform::kc::X, /*anywhere=*/true, &stored);
         }
         return;
     }

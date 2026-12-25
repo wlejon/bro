@@ -21,11 +21,18 @@ public:
     /// A press landed on `target`. Records the nearest draggable ancestor.
     void arm(dom::Element* target, float x, float y);
 
+    /// A press landed on the selected text in `target`: moving drags it.
+    /// `offer` fills the data store as the drag starts, before dragstart.
+    void armSelection(dom::Element* target, float x, float y, std::function<void()> offer);
+    bool selectionArmed() const { return armed_ && offer_; }
+    /// The drag that is on is of the selection.
+    bool ofSelection() const { return active_ && selection_; }
+
     /// A move while the button is held. Starts the drag once past the threshold.
     bool update(dom::Element* under, float x, float y, int buttons);
 
-    /// What a drop the page left alone does with the drag's text.
-    using TakeText = std::function<void(dom::Element* target, const std::string& text)>;
+    /// What a drop the page left alone does with the text in the data store.
+    using TakeText = std::function<void(dom::Element* target)>;
 
     /// The button came up. Fires `drop` when the target accepted, or takes
     /// text and the drag has some; then `takeText`, unless the drop was
@@ -67,7 +74,9 @@ private:
     dom::ElementHandle candidate_;   // draggable element under the press
     dom::ElementHandle source_;      // the element actually being dragged
     dom::ElementHandle target_;      // element the pointer is over now
+    std::function<void()> offer_;    // the selection's, while a press on it is held
     float startX_ = 0.0f, startY_ = 0.0f;
+    bool selection_ = false;
     bool armed_ = false;
     bool active_ = false;
     bool started_ = false;

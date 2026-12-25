@@ -18,11 +18,9 @@
 // is opened, so it is held only as long as the copy itself takes.
 
 #include "platform/clipboard.h"
+#include "platform/clipboard_html.h"
 #include "platform/win32/win32_backend.h"
 
-#include <algorithm>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
 
 namespace bro::platform::win32 {
@@ -70,41 +68,6 @@ HGLOBAL textGlobal(const std::vector<uint8_t>& utf8) {
         crlf.push_back(w[i]);
     }
     return toGlobal(crlf.c_str(), (crlf.size() + 1) * sizeof(wchar_t));
-}
-
-// Markup as the "HTML Format": a header of byte offsets, ten digits each so
-// that their own length is known, then the document around the fragment.
-std::string htmlFormat(const std::vector<uint8_t>& html) {
-    const std::string open = "<html><body><!--StartFragment-->", close = "<!--EndFragment--></body></html>";
-    const auto header = [](size_t start, size_t end, size_t from, size_t to) {
-        char buf[160];
-        snprintf(buf, sizeof buf,
-                 "Version:0.9\r\nStartHTML:%010zu\r\nEndHTML:%010zu\r\nStartFragment:%010zu\r\nEndFragment:%010zu\r\n",
-                 start, end, from, to);
-        return std::string(buf);
-    };
-    const size_t start = header(0, 0, 0, 0).size(), from = start + open.size(), to = from + html.size();
-    return header(start, to + close.size(), from, to) + open + std::string(html.begin(), html.end()) + close;
-}
-
-// The markup of an "HTML Format" block: what its header says the fragment is,
-// else all that follows the header.
-std::vector<uint8_t> htmlFragment(const std::vector<uint8_t>& block) {
-    const std::string s(block.begin(), std::find(block.begin(), block.end(), uint8_t{0}));
-    const size_t markup = std::min(s.find('<'), s.size());
-    const auto offset = [&](const char* key) -> size_t {
-        const size_t at = s.find(key);
-        if (at == std::string::npos || at >= markup) return std::string::npos;
-        const char* digits = s.c_str() + at + std::strlen(key);
-        const long long v = std::strtoll(digits, nullptr, 10);
-        return v < 0 ? std::string::npos : static_cast<size_t>(v);
-    };
-    size_t from = offset("StartFragment:"), to = offset("EndFragment:");
-    if (from > to || to > s.size()) {
-        from = markup;
-        to = s.size();
-    }
-    return std::vector<uint8_t>(s.begin() + from, s.begin() + to);
 }
 
 // A PNG's length up to the end of its IEND chunk: GlobalSize rounds a block
@@ -163,7 +126,7 @@ Result setData(const std::vector<ClipboardData>& items) {
         } else {
             // What Office and browsers paste as rich text, beside the MIME name.
             if (it.mimeType == "text/html") {
-                const std::string html = htmlFormat(it.bytes);
+                const std::string html = htmlFormatOf(std::string(it.bytes.begin(), it.bytes.end()));
                 add(RegisterClipboardFormatW(L"HTML Format"), toGlobal(html.c_str(), html.size() + 1));
             }
             add(RegisterClipboardFormatA(it.mimeType.c_str()), toGlobal(it.bytes.data(), it.bytes.size()));
@@ -277,7 +240,10 @@ std::optional<std::vector<uint8_t>> getData(const std::string& mimeType, bool* b
     } else {
         out = globalBytes(format);
         if (out && mimeType == "image/png") out->resize(pngLength(out->data(), out->size()));
-        if (out && wrappedHtml) out = htmlFragment(*out);
+        if (out && wrappedHtml) {
+            const std::string html = htmlFormatFragment(*out);
+            out->assign(html.begin(), html.end());
+        }
     }
     CloseClipboard();
     return out;

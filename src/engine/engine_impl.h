@@ -57,6 +57,7 @@
 #include <broaudio/engine.h>
 
 #include <atomic>
+#include <functional>
 #include <map>
 #include <optional>
 #include <future>
@@ -68,6 +69,8 @@
 namespace bro::dom { struct ClipboardFormats; }
 
 namespace bro::engine {
+
+struct PastedText;
 
 struct Engine::Impl {
     explicit Impl(Engine& engine, const EngineConfig& config);
@@ -316,12 +319,30 @@ struct Engine::Impl {
     bool editInsertLineBreak(bool typed);
     bool editInsertParagraph();
     bool editInsertParagraph(bool typed);
-    // Paste, cut and a drop of text (edit_transfer.cpp). False where nothing
-    // is edited; `formats` is the event's dataTransfer in an editing host.
-    bool editPaste(const std::string& text, const char* inputType,
+    // Copy, cut, paste and a drop of text (edit_transfer.cpp). copySelection
+    // gives the copied text, of any selection with `anywhere`, else of an
+    // editable one; `stored`, when given, puts it on the clipboard and says
+    // whether it took it.
+    std::string copySelection(bool cut, bool anywhere, bool* stored);
+    void paste(const PastedText& pasted, std::optional<std::vector<uint8_t>> png);
+    // False where nothing is edited; `formats` is the event's dataTransfer in
+    // an editing host.
+    bool editPaste(const PastedText& pasted, const char* inputType,
                    const std::shared_ptr<dom::ClipboardFormats>& formats);
     bool editCut();
-    bool editDrop(dom::Element* target, const std::string& text, float x, float y);
+    // `beforeInsert` runs once the place is known, which is kept through what
+    // it does to the document.
+    bool editDrop(dom::Element* target, const PastedText& dropped, float x, float y,
+                  const std::function<void()>& beforeInsert = nullptr);
+    // The selected text as the source of a drag (selection_drag.cpp). A press
+    // on it at (x, y) of the window arms the drag; one that ends where it
+    // began puts the caret there.
+    bool armSelectionDrag(dom::Element* target, float docX, float docY, float x, float y);
+    void caretToPress(dom::Element* target, float docX, float docY);
+    // The page left alone a drop on `target`; and the drag's text went to
+    // another program, which took it as its own.
+    void dropDragged(dom::Element* target, float x, float y);
+    void deleteDragged(bool undo = true);
     void editInsertPlain(dom::Element* host, const std::string& text);
     bool editFormat(const std::string& command, const std::string& value);
     bool editBlocks(const std::string& command, const std::string& value);

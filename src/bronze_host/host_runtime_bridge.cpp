@@ -18,6 +18,7 @@
 #include "bronze_host/host_popover.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_element_internals.h"
+#include "bronze_host/host_events.h"
 #include "bronze_host/host_realm_link.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_service_worker.h"
@@ -29,6 +30,7 @@
 #include "cdp/cdp.h"
 #include "embed/embed.h"
 #include "engine/host_runtime_bridge.h"
+#include "util/remote_asset.h"
 
 namespace bro::bronze_host {
 
@@ -226,6 +228,9 @@ public:
     void hostFocusElement(dom::Element* el) override { bro::bronze_host::hostFocusElement(el); }
     bool runAnchorDownload(dom::Element* el) override { return bro::bronze_host::runAnchorDownload(el); }
     void hostFollowHyperlink(dom::Element* anchor) override { bro::bronze_host::hostFollowHyperlink(anchor); }
+    std::string absoluteUrl(dom::Document* doc, const std::string& url) override {
+        return util::resolveUrl(bro::bronze_host::documentBaseUrl(doc), url);
+    }
     void dispatchWindowFocus(bool gained) override { bro::bronze_host::dispatchWindowFocus(gained); }
     void drainHostWindowMessages() override { bro::bronze_host::drainHostWindowMessages(); }
     void windowHostNotifyClosed(uint64_t id) override { bro::bronze_host::windowHostNotifyClosed(id); }

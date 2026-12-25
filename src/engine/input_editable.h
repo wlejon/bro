@@ -58,6 +58,8 @@ ActiveTextControl activeTextControlOf(dom::Document* doc);
 /// Whether the host takes paragraphs and formats: not where it is `plaintext-only`, or runs along in a line.
 bool isRichHost(dom::Element* host);
 
+/// White space at the ends of the text, and runs of it, written so that it shows. The caret is in `tn`.
+void rebalanceAfterEdit(dom::Document* doc, dom::TextNode* tn, int caret);
 void selectionInsertText(dom::Document* doc, const std::string& text);
 dom::TextNode* selectionCaretTextPosition(dom::Document* doc, int& off, bool& created);
 

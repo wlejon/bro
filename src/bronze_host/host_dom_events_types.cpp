@@ -337,6 +337,8 @@ void populateInputAndFormEvents(ObjectBuilder& b, dom::Event& e) {
         if (inp->transfer()) {
             Value transfer = transferValue(inp->transfer());
             b.set("dataTransfer", transfer);
+        } else {
+            b.set("dataTransfer", ev::null());
         }
     }
 
@@ -414,7 +416,9 @@ void populateClipboardEvent(ObjectBuilder& b, dom::Event& e) {
             formats->clear(format);
             return ev::undefined();
         });
-        const auto textHolder = std::make_shared<std::string>(clip->clipboardText());
+        std::vector<std::pair<std::string, std::string>> texts;
+        for (const char* type : {"text/plain", "text/html"})
+            if (std::string s = formats->get(type); !s.empty()) texts.emplace_back(type, std::move(s));
         // A pasted image is a file on the web: `files` holds an
         // "image.png" File, `items` a {kind: 'file'} entry whose getAsFile
         // gives it, and `types` says "Files" — what a paste handler written
@@ -424,7 +428,7 @@ void populateClipboardEvent(ObjectBuilder& b, dom::Event& e) {
             if (!it.bytes.empty() && it.mime.rfind("image/", 0) == 0) images->push_back(it);
 
         std::vector<std::string> typeList;
-        if (!textHolder->empty()) typeList.push_back("text/plain");
+        for (const auto& t : texts) typeList.push_back(t.first);
         if (!images->empty()) typeList.push_back("Files");
         Value typesArr = hostArrayOf(typeList.size(), [&typeList](size_t i) {
             return ev::fromUtf8(typeList[i]);
@@ -435,7 +439,7 @@ void populateClipboardEvent(ObjectBuilder& b, dom::Event& e) {
             return makeClipboardFile((*images)[i]);
         });
         dt.set("files", filesArr);
-        const size_t textItems = textHolder->empty() ? 0 : 1;
+        const size_t textItems = texts.size();
         Value itemsArr = hostArrayOf(textItems + images->size(), [&](size_t i) -> Value {
             ObjectBuilder item;
             // Nothing pasted is a file on the disk.
@@ -446,13 +450,12 @@ void populateClipboardEvent(ObjectBuilder& b, dom::Event& e) {
             });
             if (i < textItems) {
                 item.set("kind", ev::fromUtf8("string"));
-                item.set("type", ev::fromUtf8("text/plain"));
+                item.set("type", ev::fromUtf8(texts[i].first));
                 item.def("getAsFile", 0, [](Value, std::span<const Value>) { return ev::null(); });
-                item.def("getAsString", 1, [textHolder](Value, std::span<const Value> a) {
+                item.def("getAsString", 1, [text = texts[i].second](Value, std::span<const Value> a) {
                     Value cb = argAt(a, 0);
                     if (!ev::isFunction(cb)) return ev::undefined();
                     auto held = std::make_shared<ev::Persistent>(cb);
-                    const std::string text = *textHolder;
                     const uint32_t compId = currentCompartmentId();
                     postHostTask([held, text, compId]() {
                         CompartmentScope scope(compartmentById(compId));

@@ -233,6 +233,23 @@ void commentMarkup(std::string& out, const Node* node, bool xml) {
     else out += "<!--" + data + "-->";
 }
 
+void startTag(std::string& out, const Element* el, const AttributeRewrite* rewrite) {
+    const auto put = [&](const std::string& name, const std::string& value) {
+        out += " " + name + "=\"";
+        escapeHtml(out, rewrite ? (*rewrite)(name, value) : value, true);
+        out += "\"";
+    };
+    out += "<" + htmlName(el);
+    if (serializesRegistry(el)) out += " customelementregistry=\"\"";
+    for (const auto& [key, val] : el->attributes()) put(attrSpelling(key), val);
+    // "style" never lives in attributes_ (Element::setAttribute routes it into
+    // the StyleProxy); it is written from there.
+    if (el->hasAttribute("style")) put("style", el->style().attributeText());
+    if (const NamespacedAttributes* extra = el->namespacedAttributes())
+        for (const NamespacedAttribute& a : extra->list) put(a.name, a.value);
+    out += ">";
+}
+
 void htmlNode(std::string& out, const Node* node, const HtmlShadowOptions* shadow = nullptr);
 void htmlChildren(std::string& out, const Node* node, const HtmlShadowOptions* shadow = nullptr);
 
@@ -290,33 +307,12 @@ void htmlNode(std::string& out, const Node* node, const HtmlShadowOptions* shado
         htmlChildren(out, node, shadow);
         return;
     }
-    const std::string name = htmlName(el);
-    out += "<" + name;
-    if (serializesRegistry(el)) out += " customelementregistry=\"\"";
-    for (const auto& [key, val] : el->attributes()) {
-        out += " " + attrSpelling(key) + "=\"";
-        escapeHtml(out, val, true);
-        out += "\"";
-    }
-    // "style" never lives in attributes_ (Element::setAttribute routes it into
-    // the StyleProxy); it is written from there.
-    if (el->hasAttribute("style")) {
-        out += " style=\"";
-        escapeHtml(out, el->style().attributeText(), true);
-        out += "\"";
-    }
-    if (const NamespacedAttributes* extra = el->namespacedAttributes()) {
-        for (const NamespacedAttribute& a : extra->list) {
-            out += " " + a.name + "=\"";
-            escapeHtml(out, a.value, true);
-            out += "\"";
-        }
-    }
-    out += ">";
-    if (el->ns() == Element::Namespace::HTML && isVoidElement(name)) return;
+    startTag(out, el, nullptr);
+    const std::string end = htmlEndTag(el);
+    if (end.empty()) return;
     htmlShadowRoot(out, el, shadow);
     htmlChildren(out, node, shadow);
-    out += "</" + name + ">";
+    out += end;
 }
 
 constexpr const char* kXhtmlNs = "http://www.w3.org/1999/xhtml";
@@ -446,6 +442,23 @@ void xmlNode(std::string& out, const Node* node, const std::string& defaultNs, P
 std::string serializeHtmlChildren(const Node* node) {
     std::string out;
     if (node) htmlChildren(out, node);
+    return out;
+}
+
+std::string htmlStartTag(const Element* el, const AttributeRewrite& rewrite) {
+    std::string out;
+    startTag(out, el, &rewrite);
+    return out;
+}
+
+std::string htmlEndTag(const Element* el) {
+    const std::string name = htmlName(el);
+    return el->ns() == Element::Namespace::HTML && isVoidElement(name) ? std::string() : "</" + name + ">";
+}
+
+std::string htmlText(const std::string& text) {
+    std::string out;
+    escapeHtml(out, text, false);
     return out;
 }
 

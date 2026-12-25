@@ -11,6 +11,7 @@
 // error that says so.
 #include "platform/backends.h"
 #include "platform/clipboard.h"
+#include "platform/clipboard_html.h"
 #include "platform/displays.h"
 #include "platform/event_loop.h"
 #include "platform/gamepads.h"
@@ -304,6 +305,9 @@ public:
             if (it.mimeType == "text/plain") {
                 for (auto& t : browl::text_selection(std::string(it.bytes.begin(), it.bytes.end())))
                     contents.push_back(std::move(t));
+            } else if (it.mimeType == "text/html") {
+                const std::string html = markupOffered(std::string(it.bytes.begin(), it.bytes.end()));
+                contents.emplace_back(it.mimeType, std::vector<uint8_t>(html.begin(), html.end()));
             } else {
                 contents.emplace_back(it.mimeType, it.bytes);
             }
@@ -319,7 +323,12 @@ public:
     std::optional<std::vector<uint8_t>> getData(const std::string& mimeType) override {
         browl::Seat* s = seat();
         if (!s) return std::nullopt;
-        return s->read_selection(browl::Selection::Clipboard, mimeType);
+        auto bytes = s->read_selection(browl::Selection::Clipboard, mimeType);
+        if (bytes && mimeType == "text/html") {
+            const std::string html = markupReceived(*bytes);
+            bytes->assign(html.begin(), html.end());
+        }
+        return bytes;
     }
     bool setPrimaryText(const std::string& text) override { return set(browl::Selection::Primary, text); }
     std::optional<std::string> getPrimaryText() override {

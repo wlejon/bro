@@ -1,5 +1,6 @@
 #include "platform/wayland/wayland_window.h"
 
+#include "platform/clipboard_html.h"
 #include "platform/linux/linux_services.h"
 #include "platform/window_system.h"
 
@@ -240,8 +241,10 @@ bool WaylandWindow::startDrag(const DragSource& drag) {
     if (!seat || !window_ || drag.data.empty()) return false;
     browl::SelectionContents contents;
     contents.reserve(drag.data.size());
-    for (const auto& [mime, bytes] : drag.data)
-        contents.emplace_back(mime, std::vector<uint8_t>(bytes.begin(), bytes.end()));
+    for (const auto& [mime, bytes] : drag.data) {
+        const std::string data = mime == "text/html" ? markupOffered(bytes) : bytes;
+        contents.emplace_back(mime, std::vector<uint8_t>(data.begin(), data.end()));
+    }
     browl::Seat::DragIcon icon;
     const bool hasIcon = drag.iconWidth > 0 && drag.iconHeight > 0 &&
                          drag.iconBgra.size() >= static_cast<size_t>(drag.iconWidth) * drag.iconHeight * 4;

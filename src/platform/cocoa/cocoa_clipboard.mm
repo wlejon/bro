@@ -2,6 +2,7 @@
 // per type. A write replaces it whole and cannot be refused by another
 // application holding it, so there is nothing to retry.
 #include "platform/clipboard.h"
+#include "platform/clipboard_html.h"
 #include "platform/cocoa/cocoa_backend.h"
 
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -23,6 +24,10 @@ public:
             for (const auto& it : items) {
                 NSPasteboardType type = typeForMime(it.mimeType);
                 NSData* bytes = [NSData dataWithBytes:it.bytes.data() length:it.bytes.size()];
+                if (it.mimeType == "text/html") {
+                    const std::string html = markupOffered(std::string(it.bytes.begin(), it.bytes.end()));
+                    bytes = [NSData dataWithBytes:html.data() length:html.size()];
+                }
                 ok = type && [item setData:bytes forType:type] && ok;
             }
             NSPasteboard* board = NSPasteboard.generalPasteboard;
@@ -51,7 +56,12 @@ public:
             }
             if (!bytes.length) return std::nullopt;
             const auto* p = static_cast<const uint8_t*>(bytes.bytes);
-            return std::vector<uint8_t>(p, p + bytes.length);
+            std::vector<uint8_t> out(p, p + bytes.length);
+            if (mimeType == "text/html") {
+                const std::string html = markupReceived(out);
+                out.assign(html.begin(), html.end());
+            }
+            return out;
         }
     }
 

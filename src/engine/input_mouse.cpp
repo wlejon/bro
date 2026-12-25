@@ -329,6 +329,10 @@ void Engine::handleMouseDown(float x, float y, int button) {
                 impl_->input_.selectionDragging = false;
                 impl_->input_.selectionAnchorNode.reset();
                 impl_->markAppBaseDirty();
+            } else if (!isEditableControl && !suppressed && intent.ordinal == 1 && !intent.extend &&
+                       impl_->armSelectionDrag(target, docX, docY, evtX, evtY)) {
+                impl_->input_.selectionDragging = false;
+                impl_->input_.selectionAnchorNode.reset();
             } else if (!isEditableControl && !suppressed) {
                 // The caret goes into the text of the element pressed, not
                 // the nearest text anywhere: a press on an empty block used to
@@ -521,12 +525,14 @@ void Engine::handleMouseUp(float x, float y, int button) {
                             &impl_->uiDirty_, impl_->overlayMgr_.get(), OverlayContext::App,
                             contentWidth(), contentHeight()};
 
-        if (impl_->input_.dragDrop.finish(target, evtX, evtY, [&](dom::Element* on, const std::string& text) {
-                impl_->editDrop(on, text, evtX, clientY);
-            })) {
+        const bool onSelection = button == 0 && impl_->input_.dragDrop.selectionArmed();
+        if (impl_->input_.dragDrop.finish(target, evtX, evtY,
+                                          [&](dom::Element* on) { impl_->dropDragged(on, evtX, clientY); })) {
             impl_->markAppBaseDirty();
             return;
         }
+        // The selected text was pressed and not dragged.
+        if (onSelection) impl_->caretToPress(target, docX, docY);
 
         impl_->dispatchPointerAlias("pointerup", target, upEvt);
         dispatchDocMouseRelease(cctx, impl_->input_.appMouseState, target, upEvt,

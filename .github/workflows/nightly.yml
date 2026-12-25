@@ -274,7 +274,7 @@ jobs:
                    bro_mediaclocktest bro_a11y_test bro_crash_reports_test \
                    bro_source_preflight_test bro_shadow_ninepatch_test bro_webgl_ring_test \
                    bro_net_capsule_test bro_match_promises bro_state_model_test \
-                   bro_window_fit_test; do
+                   bro_window_fit_test bro_clipboard_html_test; do
             if [ -x "./build/$t.exe" ]; then
               echo "=== $t ==="
               # The runner has no Vulkan device: the ring test runs its CPU part.
@@ -631,6 +631,7 @@ jobs:
             bro_eye_test \
             bro_tile_test \
             bro_window_fit_test \
+            bro_clipboard_html_test \
             bro_state_model_test \
             bro_a11y_test \
             bro_mediaclocktest \
@@ -661,7 +662,7 @@ jobs:
           UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
         run: |
           for t in bro_bind_test bro_host_class_realm_test bro_eye_test bro_tile_test \
-                   bro_window_fit_test bro_state_model_test \
+                   bro_window_fit_test bro_clipboard_html_test bro_state_model_test \
                    bro_a11y_test bro_mediaclocktest \
                    bro_tilecache_test bro_frame_damage_test bro_crash_reports_test \
                    bro_source_preflight_test bro_shadow_ninepatch_test \

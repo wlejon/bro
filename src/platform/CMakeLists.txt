@@ -4,6 +4,7 @@
 add_library(bro_platform STATIC
     # interfaces and policy
     window_system.cpp keys.cpp dialogs.cpp evdev_keymap.cpp clipboard_image.cpp
+    clipboard_html.cpp
     # headless: windows in this process alone
     offscreen/offscreen_window_system.cpp preferred_locales.cpp
     # desktop integration
@@ -178,6 +179,10 @@ if(BRO_BUILD_TESTS)
     add_executable(bro_window_fit_test tests/test_window_fit.cpp)
     target_include_directories(bro_window_fit_test PRIVATE ${bro_SOURCE_DIR}/src)
     target_compile_features(bro_window_fit_test PRIVATE cxx_std_20)
+    # Markup as each system's clipboard holds it (clipboard_html.h; pure).
+    add_executable(bro_clipboard_html_test tests/test_clipboard_html.cpp clipboard_html.cpp)
+    target_include_directories(bro_clipboard_html_test PRIVATE ${bro_SOURCE_DIR}/src)
+    target_compile_features(bro_clipboard_html_test PRIVATE cxx_std_20)
 endif()
 
 if(BRO_BUILD_TESTS AND APPLE)

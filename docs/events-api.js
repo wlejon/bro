@@ -327,9 +327,12 @@ class KeyboardLayoutMap {
  * fires `beforeinput`, then `input` once it is done: typing, deleting
  * ('deleteContentBackward', 'deleteWordBackward' ...), Enter, undo and redo,
  * paste ('insertFromPaste'), cut ('deleteByCut') and a drop of text
- * ('insertFromDrop'). Cancelling `beforeinput` stops the edit, except of an
- * IME's provisional text ('insertCompositionText'). For what a key typed,
- * `textInput` (a TextEvent) comes between the two and can be cancelled too.
+ * ('insertFromDrop'). A selection in a contenteditable host dragged to another
+ * place moves there, 'deleteByDrag' before 'insertFromDrop', or is copied with
+ * Ctrl (Option on macOS) held or where it may not be deleted. Cancelling
+ * `beforeinput` stops the edit, except of an IME's provisional text
+ * ('insertCompositionText'). For what a key typed, `textInput` (a TextEvent)
+ * comes between the two and can be cancelled too.
  */
 class InputEvent extends UIEvent {
   /** The text; null for a paste or drop into a contenteditable host.
@@ -403,6 +406,12 @@ class TransitionEvent extends Event {
 
 /**
  * Clipboard copy/cut/paste event.
+ *
+ * A selection of the page is copied and cut as 'text/html' beside 'text/plain'.
+ * A paste into a contenteditable host puts the markup in, sanitised: no scripts,
+ * event handlers or script addresses, no frames, plugins, form controls or
+ * style sheets. Into one that is "plaintext-only", an <input> or a <textarea>
+ * goes the text. `clipboardData` at a paste has the markup as it came.
  */
 class ClipboardEvent extends Event {
   /** @readonly @type {Object|null} */ clipboardData;

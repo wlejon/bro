@@ -160,6 +160,7 @@ void Engine::handleOwnDragEnd(const std::string& action) {
     // Over somewhere else: dragend says what that application did with it.
     impl_->input_.dragDrop.leaveWindow(impl_->input_.lastMouseX, impl_->input_.lastMouseY);
     dom::dragDataStore().dropEffect = action;
+    if (action == "move" && impl_->input_.dragDrop.ofSelection()) impl_->deleteDragged();
     handleMouseUp(impl_->input_.lastMouseX, impl_->input_.lastMouseY, 1);
 }
 

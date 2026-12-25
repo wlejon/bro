@@ -72,6 +72,9 @@ add_library(bro_engine STATIC
     edit_blocks.cpp
     edit_commands.cpp
     edit_transfer.cpp
+    edit_insert.cpp
+    edit_markup.cpp
+    selection_drag.cpp
     caret_moves.cpp
     selection_paint.cpp
     caret_keys.cpp

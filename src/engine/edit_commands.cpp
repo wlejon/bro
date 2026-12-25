@@ -4,6 +4,7 @@
 
 #include "engine/edit_blocks.h"
 #include "engine/edit_inline.h"
+#include "engine/edit_insert.h"
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
 #include "engine/input_common.h"
@@ -176,7 +177,21 @@ void Engine::Impl::editDeleteSelected() {
     dom::Node* after = nullptr;
     int off = 0;
     deleteRangeContents(document_.get(), *r, after, off);
-    if (after) document_->selection()->collapse(after, off);
+    if (!after) return;
+    // An element that held only what went, a bold word's, goes with it.
+    Place at{after, off};
+    dom::Element* host = editableHostOf(after);
+    dom::Node* shell = nullptr;
+    for (dom::Node* n = after; host && n != host && !edit::isBlock(n) && !edit::hasContent(n); n = n->parentNode())
+        if (edit::asElement(n)) shell = n;
+    if (shell) {
+        at = edit::before(shell);
+        shell->parentNode()->removeChild(shell);
+        dom::Element* line = edit::holderOf(at.node, host);
+        edit::keepOpen(document_.get(), edit::blockOf(at.node, host));
+        edit::tidy(line, {&at});
+    }
+    document_->selection()->collapse(at.node, at.offset);
 }
 
 bool Engine::Impl::editInsertParagraph() { return editInsertParagraph(/*typed=*/false); }
@@ -320,53 +335,7 @@ bool Engine::Impl::editInsertHtml(const std::string& html, const char* inputType
         dom::Range* r = now.sel->getRangeAt(0);
         dom::Node* fragment = r ? r->createContextualFragment(html) : nullptr;
         if (!fragment || fragment->childNodes().empty()) return;
-        const std::vector<dom::Node*> nodes = fragment->childNodes();
-        const bool blocks = std::any_of(nodes.begin(), nodes.end(), [](dom::Node* n) { return edit::isBlock(n); });
-        Place at{now.sel->focusNode(), now.sel->focusOffset()};
-        dom::Element* line = edit::holderOf(at.node, now.host);
-        dom::Element* rest = nullptr;
-        dom::Node* filler = edit::fillerAt(now.host, at);
-        if (blocks) {
-            // Between what stands before the caret and what stands after it.
-            rest = edit::blockOf(edit::newParagraph(doc, now.host, at, editSeparator_).node, now.host);
-        } else if (dom::TextNode* t = edit::asText(at.node)) {
-            if (at.offset > 0 && at.offset < static_cast<int>(t->length())) {
-                dom::TextNode* tail = doc->createTextNode(t->data().substr(static_cast<size_t>(at.offset)));
-                t->deleteData(static_cast<size_t>(at.offset), t->length() - static_cast<size_t>(at.offset));
-                const Place p = edit::after(t);
-                at = p;
-                const auto& kids = p.node->childNodes();
-                p.node->insertBefore(tail, p.offset < static_cast<int>(kids.size()) ? kids[static_cast<size_t>(p.offset)] : nullptr);
-            } else {
-                at = at.offset > 0 ? edit::after(t) : edit::before(t);
-            }
-        }
-        for (dom::Node* n : nodes) {
-            fragment->removeChild(n);
-            if (rest) {
-                rest->parentNode()->insertBefore(n, rest);
-            } else {
-                const auto& kids = at.node->childNodes();
-                at.node->insertBefore(n, at.offset < static_cast<int>(kids.size()) ? kids[static_cast<size_t>(at.offset)] : nullptr);
-                ++at.offset;
-            }
-        }
-        Place caret;
-        if (rest) {
-            // An empty line the insertion took the place of goes; under a rule or a picture one stays to type in.
-            if (line != now.host && edit::fillerOf(line)) line->parentNode()->removeChild(line);
-            const bool typable = edit::isBlock(nodes.back()) && !edit::isTag(nodes.back(), {"HR"});
-            if (typable && edit::fillerOf(rest)) {
-                rest->parentNode()->removeChild(rest);
-                caret = edit::backOf(nodes.back());
-            } else {
-                caret = edit::frontOf(rest);
-            }
-        } else {
-            if (filler) filler->parentNode()->removeChild(filler);
-            caret = edit::asText(nodes.back()) ? edit::backOf(nodes.back()) : edit::after(nodes.back());
-        }
-        edit::tidy(now.host, {&caret});
+        const Place caret = edit::insertNodes(doc, now.host, {now.sel->focusNode(), now.sel->focusOffset()}, fragment, editSeparator_);
         now.sel->collapse(caret.node, caret.offset);
         undo.commit();
     });
@@ -520,11 +489,11 @@ bool Engine::execCommand(const std::string& name, bool /*showUI*/, const std::st
         return stored;
     }
     if (cmd == "paste") {
-        const std::string text = platform::getClipboardText();
-        if (text.empty()) return false;
+        const PastedText pasted = pastedFromClipboard();
+        if (pasted.text.empty() && pasted.html.empty()) return false;
         if (const auto tc = activeTextControlOf(impl_->document_.get()); tc ? !tc.editable : !editCaretOf(impl_->document_.get(), true))
             return false;
-        simulatePaste(text);
+        if (!impl_->terminalPaste(pasted.text)) impl_->paste(pasted, std::nullopt);
         return true;
     }
     return false;

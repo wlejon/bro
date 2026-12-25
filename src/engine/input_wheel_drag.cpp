@@ -332,7 +332,7 @@ void Engine::handleDropText(const std::string& text, float x, float y) {
         cancelled = evt.defaultPrevented();
     }
     // A drop the page left alone goes into the field it is on.
-    if (!cancelled && keep.get()) impl_->editDrop(keep.get(), text, dropX, clientY);
+    if (!cancelled && keep.get()) impl_->editDrop(keep.get(), {text, ""}, dropX, clientY);
 }
 
 } // namespace bro::engine

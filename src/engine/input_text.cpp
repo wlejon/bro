@@ -490,99 +490,11 @@ void Engine::handleTextInput(const std::string& text) {
 
 void Engine::simulatePaste(const std::string& text) {
     if (!impl_->document_) return;
-    if (impl_->terminalPaste(text)) return;
-
-    auto* activeEl = impl_->document_->activeElement();
-    dom::Element* target = activeEl ? activeEl : impl_->document_->body();
-
-    dom::ClipboardEvent pasteEvt("paste", true, true);
-    pasteEvt.setClipboardText(text);
-    if (!text.empty()) {
-        pasteEvt.addItem({"text/plain", {}, text});
-    }
-    pasteEvt.setIsTrusted(true);
-    impl_->dispatchEvent(target, pasteEvt);
-
-    if (!pasteEvt.defaultPrevented()) impl_->editPaste(text, "insertFromPaste", pasteEvt.formats());
+    if (!impl_->terminalPaste(text)) impl_->paste({text, ""}, std::nullopt);
 }
 
-// The text a copy or cut answers with: its listener's, else the selection's.
-static std::string copiedText(const dom::ClipboardEvent& evt, const std::string& selection) {
-    return evt.defaultPrevented() && evt.formats()->written ? evt.clipboardText() : selection;
-}
+std::string Engine::simulateCopy(bool* stored) { return impl_->copySelection(/*cut=*/false, /*anywhere=*/false, stored); }
 
-std::string Engine::simulateCopy(bool* stored) {
-    if (stored) *stored = false;
-    if (!impl_->document_) return "";
-
-    auto* activeEl = impl_->document_->activeElement();
-    dom::Element* target = activeEl ? activeEl : impl_->document_->body();
-
-    std::string text;
-    bool fromFormField = false;
-    if (activeEl) {
-        if (auto* input = getElInput(activeEl); input && input->isFocused()) {
-            text = input->selectedText();
-            fromFormField = true;
-        } else if (auto* textarea = getElTextarea(activeEl); textarea && textarea->isFocused()) {
-            text = textarea->selectedText();
-            fromFormField = true;
-        }
-    }
-    if (!fromFormField) {
-        auto* sel = impl_->document_->selection();
-        if (sel && sel->rangeCount() > 0 && !sel->isCollapsed()) {
-            auto* fn = sel->focusNode();
-            if (fn && editableHostOf(fn)) text = sel->toString();
-        }
-    }
-
-    dom::ClipboardEvent clipEvt("copy", true, true);
-    clipEvt.setClipboardText(text);
-    clipEvt.setIsTrusted(true);
-    impl_->dispatchEvent(target, clipEvt);
-    if (stored) *stored = storeCopied(clipEvt, text);
-
-    return copiedText(clipEvt, text);
-}
-
-std::string Engine::simulateCut(bool* stored) {
-    if (stored) *stored = false;
-    if (!impl_->document_) return "";
-
-    auto* activeEl = impl_->document_->activeElement();
-    dom::Element* target = activeEl ? activeEl : impl_->document_->body();
-
-    std::string text;
-    bool fromFormField = false;
-    if (activeEl) {
-        if (auto* input = getElInput(activeEl); input && input->isFocused()) {
-            text = input->selectedText();
-            fromFormField = true;
-        } else if (auto* textarea = getElTextarea(activeEl); textarea && textarea->isFocused()) {
-            text = textarea->selectedText();
-            fromFormField = true;
-        }
-    }
-    auto* sel = impl_->document_->selection();
-    if (!fromFormField && sel && sel->rangeCount() > 0 && !sel->isCollapsed() && editableHostOf(sel->focusNode()))
-        text = sel->toString();
-
-    dom::ClipboardEvent clipEvt("cut", true, true);
-    clipEvt.setClipboardText(text);
-    clipEvt.setIsTrusted(true);
-    impl_->dispatchEvent(target, clipEvt);
-
-    // Before anything is deleted: the clipboard can refuse a write, and the
-    // text would be gone with nowhere to paste it back from.
-    if (stored) {
-        *stored = storeCopied(clipEvt, text);
-        if (!*stored) return std::string();
-    }
-
-    if (!clipEvt.defaultPrevented() && !text.empty()) impl_->editCut();
-
-    return copiedText(clipEvt, text);
-}
+std::string Engine::simulateCut(bool* stored) { return impl_->copySelection(/*cut=*/true, /*anywhere=*/false, stored); }
 
 } // namespace bro::engine

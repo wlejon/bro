@@ -263,6 +263,8 @@ bool collapsesWhitespace(bro::dom::Node* textNode) {
     return true;
 }
 
+} // namespace
+
 void rebalanceAfterEdit(bro::dom::Document* doc,
                         bro::dom::TextNode* tn, int caret) {
     if (!tn || !collapsesWhitespace(tn)) return;
@@ -272,8 +274,6 @@ void rebalanceAfterEdit(bro::dom::Document* doc,
     tn->setData(data);
     doc->selection()->collapse(tn, newCaret);
 }
-
-} // namespace
 
 EditCaret editCaretOf(bro::dom::Document* doc, bool asked) {
     EditCaret c;

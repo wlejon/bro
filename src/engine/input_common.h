@@ -38,9 +38,19 @@ inline bool keyTypesText(const dom::KeyboardEvent& evt) {
 }
 
 // Put on the clipboard what a dispatched copy or cut leaves there: the formats
-// its listener set, when it cancelled the event, else `selection`. False with
-// nothing to put there, or when the clipboard refused it.
-bool storeCopied(const dom::ClipboardEvent& evt, const std::string& selection);
+// its listener set, when it cancelled the event, else `selection` and, when it
+// has any, its markup. False with nothing to put there, or when the clipboard
+// refused it.
+bool storeCopied(const dom::ClipboardEvent& evt, const std::string& selection, const std::string& markup = "");
+
+// What a paste or a drop brings.
+struct PastedText {
+    std::string text;
+    std::string html;    // text/html, "" for none
+    bool own = false;    // the html is this document's, dragged within it
+    bool undo = true;    // a step of its own in the undo history
+};
+PastedText pastedFromClipboard();
 
 int platformToDomButton(int platformButton);
 

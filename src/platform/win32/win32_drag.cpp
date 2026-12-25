@@ -8,6 +8,7 @@
 // the engine as OwnDrag events while it runs (the modal tick draws the
 // frames). Released over our own window, the source cancels it and the page
 // takes its own drop.
+#include "platform/clipboard_html.h"
 #include "platform/desktop_platform.h"
 #include "platform/event_loop.h"
 #include "platform/win32/win32_window.h"
@@ -116,22 +117,6 @@ HGLOBAL duplicateGlobal(HGLOBAL src) {
     HGLOBAL h = globalFrom(p, size);
     GlobalUnlock(src);
     return h;
-}
-
-// CF_HTML around a fragment.
-std::string cfHtml(const std::string& fragment) {
-    static const char* kHeader =
-        "Version:0.9\r\nStartHTML:%010d\r\nEndHTML:%010d\r\nStartFragment:%010d\r\nEndFragment:%010d\r\n";
-    const std::string pre = "<html><body>\r\n<!--StartFragment-->";
-    const std::string post = "<!--EndFragment-->\r\n</body></html>";
-    char header[256];
-    const int headerLen = std::snprintf(header, sizeof header, kHeader, 0, 0, 0, 0);
-    const int startHtml = headerLen;
-    const int startFrag = startHtml + static_cast<int>(pre.size());
-    const int endFrag = startFrag + static_cast<int>(fragment.size());
-    const int endHtml = endFrag + static_cast<int>(post.size());
-    std::snprintf(header, sizeof header, kHeader, startHtml, endHtml, startFrag, endFrag);
-    return std::string(header) + pre + fragment + post;
 }
 
 // --- IDataObject ---
@@ -438,7 +423,7 @@ void fillData(DataObject& obj, const DragSource& drag) {
         // By its MIME name, for programs that look for that.
         obj.putBytes(registered("text/plain;charset=utf-8"), text, true);
     }
-    if (haveHtml) obj.putBytes(registered("HTML Format"), cfHtml(html), true);
+    if (haveHtml) obj.putBytes(registered("HTML Format"), htmlFormatOf(html), true);
 
     for (const auto& [mime, bytes] : drag.data) {
         if (mime == "text/plain" || mime == "text/uri-list" || mime == "text/html") continue;

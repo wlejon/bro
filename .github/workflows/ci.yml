@@ -374,7 +374,7 @@ jobs:
                    bro_mediaclocktest bro_a11y_test bro_crash_reports_test \
                    bro_source_preflight_test bro_shadow_ninepatch_test \
                    bro_net_capsule_test bro_match_promises bro_state_model_test \
-                   bro_window_fit_test; do
+                   bro_window_fit_test bro_clipboard_html_test; do
             if [ -x "./build/$t.exe" ]; then
               echo "=== $t ==="
               "./build/$t.exe"

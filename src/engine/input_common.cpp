@@ -71,8 +71,21 @@ dom::KeyboardEvent makeKeyboardEvent(const char* type,
     return evt;
 }
 
-bool storeCopied(const dom::ClipboardEvent& evt, const std::string& selection) {
-    if (!evt.defaultPrevented()) return !selection.empty() && platform::setClipboardText(selection);
+PastedText pastedFromClipboard() {
+    PastedText out;
+    out.text = platform::getClipboardText();
+    if (const auto html = platform::clipboard().getData("text/html")) out.html.assign(html->begin(), html->end());
+    return out;
+}
+
+bool storeCopied(const dom::ClipboardEvent& evt, const std::string& selection, const std::string& markup) {
+    if (!evt.defaultPrevented() && markup.empty()) return !selection.empty() && platform::setClipboardText(selection);
+    if (!evt.defaultPrevented()) {
+        std::vector<platform::ClipboardData> items;
+        if (!selection.empty()) items.push_back({"text/plain", {selection.begin(), selection.end()}});
+        items.push_back({"text/html", {markup.begin(), markup.end()}});
+        return platform::clipboard().setData(items);
+    }
     const dom::ClipboardFormats& set = *evt.formats();
     if (!set.written || set.byType.empty()) return false;
     std::vector<platform::ClipboardData> items;

@@ -274,7 +274,7 @@ void testDrag(Fixture& f) {
     unsetenv("BRO_DRAG_TEST_PASTEBOARD");
     CHECK(board.pasteboardItems.count == 2);
     CHECK([[board stringForType:NSPasteboardTypeString] isEqualToString:@"plain"]);
-    CHECK([[board stringForType:NSPasteboardTypeHTML] isEqualToString:@"<b>h</b>"]);
+    CHECK([[board stringForType:NSPasteboardTypeHTML] isEqualToString:@"<meta charset=\"utf-8\"><b>h</b>"]);
     CHECK([[board dataForType:NSPasteboardTypePNG] isEqualToData:[@"png" dataUsingEncoding:NSUTF8StringEncoding]]);
     CHECK([board dataForType:cocoa::typeForMime("application/x-bro-test")].length == 3);
     CHECK([[NSURL URLWithString:[board.pasteboardItems[0] stringForType:NSPasteboardTypeFileURL]].path isEqualToString:@"/tmp/a b.txt"]);

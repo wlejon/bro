@@ -163,6 +163,8 @@ public:
     virtual bool loseInterest(dom::Element*) { return true; }
     virtual bool runAnchorDownload(dom::Element*) { return false; }
     virtual void hostFollowHyperlink(dom::Element*) {}
+    /// An address written in the document, in full.
+    virtual std::string absoluteUrl(dom::Document*, const std::string& url) { return url; }
     virtual void dispatchWindowFocus(bool) {}
     virtual void drainHostWindowMessages() {}
     virtual void windowHostNotifyClosed(uint64_t) {}
