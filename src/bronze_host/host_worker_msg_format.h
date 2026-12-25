@@ -59,6 +59,7 @@ enum Tag : uint8_t {
     kCryptoKey       = 0x21,  // u32 length + brokit's cryptoKeyToBytes (never on a wire)
     kVideoFrame      = 0x22,  // u32 index in Message::videoFrames
     kMediaData       = 0x23,  // a value: an AudioData or a chunk, as js/webcodecs_data.js packs it
+    kBoxed           = 0x24,  // a primitive: the Boolean, Number, String or BigInt object of it
 };
 
 inline constexpr uint32_t kLiteralKey = 0xFFFFFFFFu;

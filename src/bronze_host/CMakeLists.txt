@@ -125,6 +125,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_performance.cpp
     host_css_namespace.cpp
     host_css_register.cpp
+    host_css_units.cpp
     host_intl.cpp
     host_intl_date.cpp
     host_keyframes.cpp
@@ -147,6 +148,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_focus_delegate.cpp
     host_attr_elements.cpp
     host_offscreen_canvas.cpp
+    host_offscreen_webgl.cpp
     host_input_numbers.cpp
     host_headless_test_hooks.cpp
     host_mem_probe.cpp
@@ -164,6 +166,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_worker_msg_read.cpp
     host_worker.cpp
     host_worker_thread.cpp
+    host_worker_scope.cpp
     host_worker_role.cpp
     host_realm_link.cpp
     host_message_ports.cpp
@@ -219,6 +222,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_html_globals.cpp
     host_table_elements.cpp
     host_js_modules.cpp
+    host_module_groups.cpp
     host_app.cpp
     host_app_instance.cpp
     host_notification.cpp
@@ -261,6 +265,8 @@ set(BRO_BRONZE_HOST_SOURCES
     ${bro_SOURCE_DIR}/src/office/calc_math.cpp
     ${bro_SOURCE_DIR}/src/office/calc_bonds.cpp
     ${bro_SOURCE_DIR}/src/office/calc_arrays.cpp
+    ${bro_SOURCE_DIR}/src/office/calc_group.cpp
+    ${bro_SOURCE_DIR}/src/office/calc_odd.cpp
     ${bro_SOURCE_DIR}/src/office/formula_functions.cpp
     ${bro_SOURCE_DIR}/src/office/formula_scalar.cpp
     ${bro_SOURCE_DIR}/src/office/formula_finance.cpp
@@ -463,6 +469,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_voxeldag_archetypes.cpp
     ${bro_SOURCE_DIR}/src/cdp/agent_css_js.cpp
     ${bro_SOURCE_DIR}/src/cdp/agent_dom_js.cpp
+    ${bro_SOURCE_DIR}/src/cdp/agent_geolocation_js.cpp
     ${bro_SOURCE_DIR}/src/cdp/agent_network_js.cpp
     ${bro_SOURCE_DIR}/src/cdp/agent_runtime_js.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_agent.cpp
@@ -470,11 +477,13 @@ set(BRO_BRONZE_HOST_SOURCES
     ${bro_SOURCE_DIR}/src/cdp/cdp_dialogs.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_emulation.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_frames.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_history.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_host.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_input.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_intercept.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_network.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_page.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_permissions.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_print.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_profile.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_screencast.cpp
@@ -482,6 +491,7 @@ set(BRO_BRONZE_HOST_SOURCES
     ${bro_SOURCE_DIR}/src/cdp/cdp_server.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_target.cpp
     ${bro_SOURCE_DIR}/src/cdp/cdp_tracing.cpp
+    ${bro_SOURCE_DIR}/src/cdp/cdp_windows.cpp
 )
 
 add_library(bro_bronze_host STATIC ${BRO_BRONZE_HOST_SOURCES})
@@ -722,6 +732,8 @@ else()
     bro_compile_js(intl_locale bro_intl_locale_main)
     bro_compile_js(interface_tags bro_interface_tags_main)
     bro_compile_js(events     bro_events_main)
+    bro_compile_js(common_events bro_common_events_main)
+    bro_compile_js(worker_scope bro_worker_scope_main)
     bro_compile_js(clipboard  bro_clipboard_main)
     bro_compile_js(file_system bro_file_system_main)
     bro_compile_js(notification bro_notification_main)
@@ -767,6 +779,8 @@ else()
     bro_compile_js(office_formats bro_office_formats_main)
     bro_compile_js(office_compound bro_office_compound_main)
     bro_compile_js(office_odf bro_office_odf_main)
+    bro_compile_js(office_odf_chart bro_office_odf_chart_main)
+    bro_compile_js(office_ods_rules bro_office_ods_rules_main)
     bro_compile_js(office_ods bro_office_ods_main)
     bro_compile_js(office_xls bro_office_xls_main)
     bro_compile_js(office_markdown bro_office_markdown_main)
@@ -795,9 +809,11 @@ else()
     bro_compile_js(webcodecs_data bro_webcodecs_data_main)
     bro_compile_js(codecs     bro_codecs_main)
     bro_compile_js(image_decoder bro_image_decoder_main)
+    bro_compile_js(media_capabilities bro_media_capabilities_main)
     bro_compile_js(media_capture bro_media_capture_main)
     bro_compile_js(media_recorder bro_media_recorder_main)
     bro_compile_js(media_play bro_media_play_main)
+    bro_compile_js(media_tracks bro_media_tracks_main)
     bro_compile_js(media_source bro_media_source_main)
     bro_compile_js(media_devices bro_media_devices_main)
     bro_compile_js(webvtt     bro_webvtt_main)

@@ -57,9 +57,21 @@ static Element* paintingElement(Node* node) {
     return p && p->nodeType() == NodeType::Element ? static_cast<Element*>(p) : nullptr;
 }
 
+// The element round the slot this text is shown in, when it is a shadow host's
+// child: it is laid out there and not in the host.
+static Element* slotHolder(Node* node) {
+    Node* p = node->parentNode();
+    if (!p || p->nodeType() != NodeType::Element) return nullptr;
+    ShadowRoot* root = static_cast<Element*>(p)->shadowRoot();
+    Element* slot = root ? root->assignedSlot(node) : nullptr;
+    return slot ? slot->layoutParent() : nullptr;
+}
+
 void TextNode::setLayoutBox(const htmlayout::layout::LayoutBox& box) {
-    if (paintGeometryDiffers(layoutBox_, box))
+    if (paintGeometryDiffers(layoutBox_, box)) {
         if (Element* e = paintingElement(this)) e->notePaintChanged();
+        if (Element* e = slotHolder(this)) e->notePaintChanged();
+    }
     layoutBox_ = box;
 }
 
@@ -69,8 +81,12 @@ void TextNode::noteDataChanged(bool wasEmpty) {
     Element* e = paintingElement(this);
     if (!e) return;
     if (e->tagName() == "STYLE") {
-        if (Document* doc = e->document()) doc->markStyleElementChanged();
+        if (Document* doc = e->document()) {
+            doc->markStyleElementChanged();
+            doc->forgetSheetEdit(e);
+        }
     }
+    if (Element* holder = slotHolder(this)) holder->markLayoutDirty();
     if (wasEmpty != data_.empty()) {
         e->markDirty();
         if (Document* doc = e->document()) {

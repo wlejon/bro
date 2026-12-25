@@ -367,27 +367,28 @@ ActiveTextControl activeTextControlOf(dom::Document* doc) {
     return out;
 }
 
-namespace {
-
-bool dispatchBeforeInput(dom::Element* el, const std::string& inputType,
-                         const std::string& data) {
+bool editAllowed(dom::Element* el, const std::string& inputType, const std::string& data, bool typed) {
     if (!el) return false;
+    const dom::ElementHandle keep(el->document(), el);
     dom::InputEvent beforeEvt("beforeinput", /*bubbles=*/true, /*cancelable=*/true);
     beforeEvt.setInputType(inputType);
     beforeEvt.setData(data);
     beforeEvt.setIsTrusted(true);
     dom::dispatchDomEvent(el, beforeEvt);
-    return !beforeEvt.defaultPrevented();
+    if (beforeEvt.defaultPrevented() || !keep.get()) return false;
+    if (!typed) return true;
+    dom::TextEvent textEvt(data);
+    textEvt.setIsTrusted(true);
+    dom::dispatchDomEvent(keep.get(), textEvt);
+    return !textEvt.defaultPrevented() && keep.get();
 }
-
-} // namespace
 
 bool Engine::Impl::editDeleteAtCaret(bool backward) {
     if (const auto tc = activeTextControlOf(document_.get())) {
         if (!tc.editable) return false;
         const std::string inputType =
             backward ? "deleteContentBackward" : "deleteContentForward";
-        if (!dispatchBeforeInput(tc.el, inputType, "")) return true;
+        if (!editAllowed(tc.el, inputType, "", /*typed=*/false)) return true;
         const int keycode = backward ? platform::kc::Backspace : platform::kc::Delete;
         auto r = tc.input ? tc.input->handleKeyDown(tc.el, keycode, 0)
                           : tc.textarea->handleKeyDown(tc.el, keycode, 0);
@@ -467,7 +468,7 @@ bool Engine::Impl::editDeleteAtCaret(bool backward) {
 bool Engine::Impl::editInsertLineBreak() {
     if (const auto tc = activeTextControlOf(document_.get())) {
         if (!tc.editable || !tc.textarea) return false;
-        if (!dispatchBeforeInput(tc.el, "insertLineBreak", "\n")) return true;
+        if (!editAllowed(tc.el, "insertLineBreak", "\n", /*typed=*/false)) return true;
         auto r = tc.textarea->handleKeyDown(tc.el, platform::kc::Return, 0);
         if (r.handled) applyKeyResult(tc.el, r);
         return r.handled;
@@ -509,10 +510,14 @@ bool Engine::Impl::editInsertLineBreak() {
     return true;
 }
 
-bool Engine::Impl::editInsertTextAtSelection(const std::string& text) {
-    if (const auto tc = activeTextControlOf(document_.get())) {
-        if (!tc.editable) return false;
-        if (!dispatchBeforeInput(tc.el, "insertText", text)) return true;
+bool Engine::Impl::editInsertTextAtSelection(const std::string& text, bool typed) {
+    if (activeTextControlOf(document_.get())) {
+        dom::Element* const el = document_->activeElement();
+        if (!activeTextControlOf(document_.get()).editable) return false;
+        if (!editAllowed(el, "insertText", text, typed)) return true;
+        // A listener may have moved the focus, or made the control anew.
+        const auto tc = activeTextControlOf(document_.get());
+        if (tc.el != el || !tc.editable) return true;
         auto r = tc.input ? tc.input->handleTextInput(tc.el, text)
                           : tc.textarea->handleTextInput(tc.el, text);
         if (r.handled) applyKeyResult(tc.el, r);
@@ -550,7 +555,8 @@ bool Engine::Impl::editInsertTextAtSelection(const std::string& text) {
             document_->selection()->collapse(tn, caret);
             rebalanceAfterEdit(document_.get(), tn, caret);
             undo.commit();
-        });
+        },
+        typed);
     uiDirty_ = true;
     return true;
 }

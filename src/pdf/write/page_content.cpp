@@ -161,7 +161,7 @@ std::string contentOf(const dom::Element* el, std::string_view value, const std:
 }
 
 void Carried::give(const Flow& flow, float from, float to, std::vector<Sheet>& sheets, size_t first) {
-    size_t at = 0;
+    std::vector<bool> given(flow.sets.size(), false);
     const auto within = [&](const Flow::Set& s) { return s.top >= from - 0.5f && s.top < to; };
     for (size_t i = first; i < sheets.size(); ++i) {
         Sheet& sheet = sheets[i];
@@ -188,10 +188,12 @@ void Carried::give(const Flow& flow, float from, float to, std::vector<Sheet>& s
         // What is set before the page's end is set on it; in the space a cut
         // dropped, on the next.
         const bool last = i + 1 == sheets.size();
-        for (; !sheet.kind.blank && at < flow.sets.size(); ++at) {
+        for (size_t at = 0; !sheet.kind.blank && at < flow.sets.size(); ++at) {
             const Flow::Set& s = flow.sets[at];
-            if (!within(s)) continue;
-            if (!last && s.top >= sheet.to - 0.05f) break;
+            // Beside a column that goes on to the next page, the one after it
+            // begins on this one: what comes later is not always further down.
+            if (given[at] || !within(s) || (!last && s.top >= sheet.to - 0.05f)) continue;
+            given[at] = true;
             switch (s.kind) {
                 case Flow::Set::Kind::String:
                     put(sheet.strings[s.name], s.text, s.top);

@@ -70,6 +70,8 @@ bool DrawTraversal::placeablePromoted(dom::Element* root, float rbx, float rby, 
     if (!styleIs(style, "mix-blend-mode", {"normal"}) || !styleIs(style, "filter", {"none"}) ||
         !styleIs(style, "backdrop-filter", {"none"}) || hasMaskImage(style))
         return false;
+    // Nor place each plane of a 3D rendering context by it.
+    if (htmlayout::css::asksForDepth(style)) return false;
     // Painted untransformed into a surface the viewport's size: all of it has
     // to be on that surface.
     if (rbx < 0.0f || rby < 0.0f || rbx + rbw > static_cast<float>(viewportW_) ||

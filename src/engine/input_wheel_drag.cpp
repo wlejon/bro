@@ -11,6 +11,7 @@
 #include "dom/element_geometry.h"
 #include "dom/event.h"
 #include "dom/event_dispatch.h"
+#include "dom/scroll_controls.h"
 #include "layout/el_textarea.h"
 #include "platform/keys.h"
 #include "platform/wheel.h"
@@ -32,7 +33,10 @@ void Engine::Impl::setViewportScrollY(float y) {
     if (!document_) return;
     const bool moved = document_->viewportScrollY() != y;
     document_->setViewportScroll(0.0f, y);
-    if (moved) dom::noteAnchorScroll(*document_);
+    if (moved) {
+        dom::noteAnchorScroll(*document_);
+        dom::noteScrollControls(*document_, nullptr);
+    }
 }
 
 void Engine::Impl::updateDocumentHeight() {

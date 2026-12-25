@@ -2,6 +2,7 @@
 
 #include "css/container_query.h"
 #include "css/selector.h"
+#include "dom/base_select.h"
 #include "dom/control_state.h"
 #include "dom/element.h"
 #include "dom/element_internals.h"
@@ -9,6 +10,7 @@
 #include "dom/namespaced_attributes.h"
 #include "dom/node.h"
 #include "dom/node_handle.h"
+#include "dom/scroll_controls.h"
 #include "dom/shadow_root.h"
 #include "dom/view_transition.h"
 #include <string>
@@ -286,14 +288,19 @@ public:
         const InputKind kind = inputKindOf(elem_);
         return (kind == InputKind::Checkbox || kind == InputKind::Radio) && dom::isChecked(elem_);
     }
+    // A ::scroll-button() is an element, which matches :disabled by its
+    // attribute; a ::scroll-marker, or a link in a scroll-target-group, may
+    // be the one scrolled to.
+    bool isInState(std::string_view name) const override { return inScrollTargetState(elem_, name); }
     bool isDisabled() const override {
+        if (isScrollControl(elem_)) return elem_->hasAttribute("disabled");
         if (!canBeDisabled(elem_)) return false;
         if (elem_->hasAttribute("disabled")) return true;
         if (isHtmlTag(elem_, "OPTION")) return isOptionDisabled(elem_);
         // A control in a <fieldset disabled>.
         return !isHtmlTag(elem_, "OPTGROUP") && isDisabledControl(elem_);
     }
-    bool isEnabled() const override { return canBeDisabled(elem_) && !isDisabled(); }
+    bool isEnabled() const override { return (isScrollControl(elem_) || canBeDisabled(elem_)) && !isDisabled(); }
 
     bool isRequired() const override { return canBeRequired() && elem_->hasAttribute("required"); }
     bool isOptional() const override {
@@ -302,7 +309,13 @@ public:
     int validity() const override { return elem_ ? elem_->currentValidity().state : 0; }
     int range() const override { return elem_ ? elem_->currentValidity().range : 0; }
     bool userTouched() const override { return elem_ && elem_->userTouched(); }
-    bool hasCustomState(std::string_view name) const override { return dom::hasCustomState(elem_, name); }
+    // (Two are bro's own, for the user agent style sheet: base_select.h.)
+    bool hasCustomState(std::string_view name) const override {
+        return name == "-x-base"        ? inBaseSelect(elem_)
+               : name == "-x-base-list" ? inBaseListBox(elem_)
+                                        : dom::hasCustomState(elem_, name);
+    }
+    bool isPickerOpen() const override { return dom::isPickerOpen(elem_); }
 
     // :defined: every element but one that names a custom element whose class
     // has not made it one.

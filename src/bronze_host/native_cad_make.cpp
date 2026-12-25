@@ -62,6 +62,28 @@ Value loftFn(Value, std::span<const Value> a) {
     return makeCadSolid(cad::loft(std::move(s), boolAt(a, 3)));
 }
 
+// fold(thickness, flats, bends), each a list of [outline, names, frame, name], a bend's
+// with [inner radius, angle, length] after them.
+Value foldFn(Value, std::span<const Value> a) {
+    const auto each = [&](size_t i, auto one) {
+        const Value all = argAt(a, i);
+        const auto n = satCast<uint32_t>(ev::toDouble(ev::getProperty(all, "length")));
+        for (uint32_t k = 0; k < n; ++k) {
+            const Value q = ev::getElement(all, k);
+            const Value v[5] = {ev::getElement(q, 0), ev::getElement(q, 1), ev::getElement(q, 2), ev::getElement(q, 3), ev::getElement(q, 4)};
+            one(std::span<const Value>(v, 5));
+        }
+    };
+    std::vector<cad::FoldFlat> flats;
+    std::vector<cad::FoldBend> bends;
+    each(1, [&](std::span<const Value> v) { flats.push_back({profileAt(v, 0), cadFrameAt(v, 2), cadTextAt(v, 3)}); });
+    each(2, [&](std::span<const Value> v) {
+        const auto b = cadNumbersAt(v, 4, 3);
+        bends.push_back({profileAt(v, 0), cadFrameAt(v, 2), cadTextAt(v, 3), b[0], b[1], b[2]});
+    });
+    return makeCadSolid(cad::fold(numAt(a, 0), std::move(flats), std::move(bends)));
+}
+
 Value boxFn(Value, std::span<const Value> a) {
     const auto v = cadNumbersAt(a, 0, 6);
     return makeCadSolid(cad::box(v3(v, 0), v3(v, 3)));
@@ -153,6 +175,7 @@ void installCadMake(ObjectBuilder& b) {
     b.def("sweep", 4, sweepFn);
     b.def("sweepSpline", 4, sweepSplineFn);
     b.def("loft", 4, loftFn);
+    b.def("fold", 3, foldFn);
     b.def("box", 1, boxFn);
     b.def("ball", 1, ballFn);
     b.def("threadCut", 2, threadCutFn);

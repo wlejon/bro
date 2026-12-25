@@ -51,6 +51,7 @@ public:
     const CertFingerprint& fingerprint() const { return fingerprint_; }  // SHA-256
     x509_st* x509() const { return x509_; }
     evp_pkey_st* key() const { return key_; }
+    ByteBuffer der() const;
 
 private:
     Certificate() = default;
@@ -96,6 +97,8 @@ public:
     const std::string& error() const { return error_; }  // why it Failed
     /// The peer's certificate as DER; empty before there is one.
     ByteBuffer peerCertificate() const;
+    /// Its name in the standard ("TLS_ECDHE_..."), empty before it Connected.
+    std::string cipher() const;
     /// Of the SRTP that was agreed on; nullopt when there is none.
     std::optional<SrtpProfile> srtpProfile() const;
     /// Our key for sending, and the peer's.

@@ -275,6 +275,7 @@ void populateInputAndFormEvents(ObjectBuilder& b, dom::Event& e) {
     if (auto* comp = dynamic_cast<dom::CompositionEvent*>(&e)) {
         b.set("data", ev::fromUtf8(comp->data()));
     }
+    if (auto* text = dynamic_cast<dom::TextEvent*>(&e)) b.set("data", ev::fromUtf8(text->data()));
 
     // SubmitEvent — which control triggered the submit.
     if (auto* sub = dynamic_cast<dom::SubmitEvent*>(&e)) {

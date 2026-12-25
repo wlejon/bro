@@ -141,6 +141,7 @@ private:
         int weight;
         bool italic;
         bool geometric;
+        std::string request;   // font_request.h
         bool operator==(const FontKey&) const = default;
     };
     struct FontKeyHash {
@@ -153,6 +154,7 @@ private:
             mix(std::hash<int>{}(k.weight));
             mix(std::hash<bool>{}(k.italic));
             mix(std::hash<bool>{}(k.geometric));
+            if (!k.request.empty()) mix(std::hash<std::string>{}(k.request));
             return h;
         }
     };

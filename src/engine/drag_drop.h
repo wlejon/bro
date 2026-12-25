@@ -36,7 +36,23 @@ public:
     /// True once after update() started a drag (dragstart went through).
     bool takeStarted() { return std::exchange(started_, false); }
 
+    // A drag held by a tool that drives the page (Engine::interceptDrags): it
+    // starts, and then goes where carry() says and not where the pointer does.
+    /// Whether a drag that starts now is held.
+    void setHolding(bool on) { holding_ = on; }
+    bool held() const { return active_ && held_; }
+    /// True once after a drag that is held started.
+    bool takeHeld() { return std::exchange(heldNow_, false) && held(); }
+    /// One that comes from outside the page is on now, and held. The data store
+    /// is the caller's to fill.
+    void holdOutside();
+    /// The drag is over `under`: drag, dragleave, dragenter and dragover.
+    void carry(dom::Element* under, float x, float y);
+    dom::Element* over() { return target_.get(); }
+
 private:
+    void end();
+
     dom::ElementHandle candidate_;   // draggable element under the press
     dom::ElementHandle source_;      // the element actually being dragged
     dom::ElementHandle target_;      // element the pointer is over now
@@ -45,6 +61,7 @@ private:
     bool active_ = false;
     bool started_ = false;
     bool dropAllowed_ = false;
+    bool holding_ = false, held_ = false, heldNow_ = false;
 };
 
 } // namespace bro::engine

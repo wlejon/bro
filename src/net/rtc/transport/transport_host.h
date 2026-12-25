@@ -2,6 +2,7 @@
 // A thread that gives PeerTransports what they lack: a UDP socket each, the
 // time, and a call when their time has come. It sleeps in between.
 
+#include "net/rtc/transport/address_watch.h"
 #include "net/rtc/transport/peer_transport.h"
 #include "net/rtc/transport/server_stream.h"
 #include "net/udp_socket.h"
@@ -41,6 +42,8 @@ public:
             std::unique_ptr<ServerStream> stream;
         };
         std::vector<Stream> streams;
+        std::vector<NetAddress> hosts;  // this machine's, as last seen
+        bool follows = false;           // they are what the transport goes by
         bool gone = false;
     };
 
@@ -55,8 +58,9 @@ public:
     // --- On the thread ---
 
     /// Opens a socket and makes a transport on it. `callbacks.send` is filled
-    /// in here, and so are the hosts of `config` when it has none. Null when
-    /// there is no socket to be had.
+    /// in here, and so are the hosts of `config` when it has none; they then
+    /// follow this machine to other networks. Null when there is no socket to
+    /// be had.
     Peer* add(TransportConfig config, PeerTransport::Callbacks callbacks, uint16_t port = 0);
     /// Closes it. The peer is freed once nothing on the thread is using it.
     void remove(Peer* peer);
@@ -68,12 +72,14 @@ private:
     void receive(Peer& peer);
     void send(Peer& peer, const NetAddress& to, ByteView datagram);
     void open(Peer& peer, size_t stream);
+    void lookAtAddresses();
 
     std::mutex mutex_;  // guards the two below
     std::vector<std::function<void(Micros)>> work_;
     bool running_ = true;
 
     NetWaiter waiter_;
+    AddressWatch watch_{waiter_};
     std::vector<std::unique_ptr<Peer>> peers_;
     std::vector<uint8_t> buffer_;
     std::thread thread_;  // last: it uses the rest

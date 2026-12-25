@@ -1,7 +1,9 @@
 #include "dom/element.h"
 #include "dom/anchor_follow.h"
+#include "dom/base_select.h"
 #include "dom/document.h"
 #include "dom/element_scroll.h"
+#include "dom/scroll_controls.h"
 #include "dom/shadow_root.h"
 
 #include <algorithm>
@@ -23,7 +25,22 @@ void Element::setScrollToBottom(bool v) {
 
 namespace {
 std::atomic<uint64_t> g_paintEpoch{1};
+
+// The slot `child` is shown in, when `parent` is a shadow host: what is round
+// that slot in the shadow tree holds the child too, though the child's parents
+// do not lead through it. Every slot while the assignment is to be worked out.
+template <class Fn>
+void forSlotsShowing(const Node* child, Node* parent, Fn&& fn) {
+    if (!child || !parent || parent->nodeType() != NodeType::Element) return;
+    ShadowRoot* root = static_cast<Element*>(parent)->shadowRoot();
+    if (!root) return;
+    if (root->slotsValid()) {
+        if (Element* slot = root->assignedSlot(const_cast<Node*>(child))) fn(slot);
+        return;
+    }
+    for (Element* slot : root->findSlots()) fn(slot);
 }
+}  // namespace
 
 uint64_t Element::paintEpoch() { return g_paintEpoch.load(std::memory_order_relaxed); }
 uint64_t Element::advancePaintEpoch() { return g_paintEpoch.fetch_add(1, std::memory_order_relaxed) + 1; }
@@ -37,6 +54,7 @@ void Element::stampPaint(Node* from) {
             auto* e = static_cast<Element*>(p);
             if (e->paintStamp_.load(std::memory_order_relaxed) == epoch) return;
             e->paintStamp_.store(epoch, std::memory_order_relaxed);
+            forSlotsShowing(p, p->parentNode(), [](Element* slot) { stampPaint(slot); });
             p = p->parentNode();
         } else if (p->nodeType() == NodeType::DocumentFragment) {
             auto* sr = dynamic_cast<ShadowRoot*>(p);
@@ -68,25 +86,37 @@ void Element::noteScrollContainerStyle() {
 void Element::setScrollTopValue(float v) {
     if (v != scrollTop_) {
         scrollAbsorbed_ = document_ && !hasAnchoredBoxes(*document_) && document_->absorbScroll(this, scrollLeft_, v);
-        if (!scrollAbsorbed_) stampPaint(parentNode());
+        if (!scrollAbsorbed_) {
+            forSlotsShowing(this, parentNode(), [](Element* slot) { stampPaint(slot); });
+            stampPaint(parentNode());
+        }
         if (document_) document_->noteScrolled(this, scrollLeft_, scrollTop_);
     }
     const bool moved = v != scrollTop_;
     scrollTop_ = v;
     if (document_) document_->noteScrollOffset(this, scrollTop_ != 0.0f || scrollLeft_ != 0.0f);
-    if (moved && document_) noteAnchorScroll(*document_);
+    if (moved && document_) {
+        noteAnchorScroll(*document_);
+        noteScrollControls(*document_, this);
+    }
 }
 
 void Element::setScrollLeftValue(float v) {
     if (v != scrollLeft_) {
         scrollAbsorbed_ = document_ && !hasAnchoredBoxes(*document_) && document_->absorbScroll(this, v, scrollTop_);
-        if (!scrollAbsorbed_) stampPaint(parentNode());
+        if (!scrollAbsorbed_) {
+            forSlotsShowing(this, parentNode(), [](Element* slot) { stampPaint(slot); });
+            stampPaint(parentNode());
+        }
         if (document_) document_->noteScrolled(this, scrollLeft_, scrollTop_);
     }
     const bool moved = v != scrollLeft_;
     scrollLeft_ = v;
     if (document_) document_->noteScrollOffset(this, scrollTop_ != 0.0f || scrollLeft_ != 0.0f);
-    if (moved && document_) noteAnchorScroll(*document_);
+    if (moved && document_) {
+        noteAnchorScroll(*document_);
+        noteScrollControls(*document_, this);
+    }
 }
 
 void Element::notePathDirty(bool style, bool layout) {
@@ -96,6 +126,7 @@ void Element::notePathDirty(bool style, bool layout) {
     for (Node* p = parent_; p; ) {
         if (p->nodeType() == NodeType::Element) {
             auto* e = static_cast<Element*>(p);
+            forSlotsShowing(child, p, [style, layout](Element* slot) { slot->notePathDirty(style, layout); });
             e->noteMarkedChild(child, style, layout);
             if (style) e->styleDescDirty_ = true;
             if (layout) e->layoutDescDirty_ = true;
@@ -106,6 +137,9 @@ void Element::notePathDirty(bool style, bool layout) {
             auto* sr = dynamic_cast<ShadowRoot*>(p);
             child = nullptr;
             p = sr ? static_cast<Node*>(sr->host()) : nullptr;
+            // One laid out beside its host is among what holds the host.
+            if (p && sr->options().beside)
+                if (Element* around = sr->host()->layoutParent()) around->noteMarkedChild(nullptr, style, layout);
         } else {
             child = p;
             p = p->parentNode();
@@ -227,7 +261,7 @@ void Element::markInlineStyleDirty() {
 // control, so redirect there.
 static bool layoutOwnsChildren(const Element* e) {
     std::string_view tag = e->tagName();
-    return tag != "SELECT" && tag != "TEXTAREA" && tag != "SVG" && !e->isFrameHost();
+    return (tag != "SELECT" || isBaseSelect(e)) && tag != "TEXTAREA" && tag != "SVG" && !e->isFrameHost();
 }
 
 void Element::markStructureDirty() {

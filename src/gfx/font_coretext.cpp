@@ -115,14 +115,15 @@ FontStyle styleOf(CTFontRef font) {
     if (!traits) return {};
     const double weight = number(CFDictionaryGetValue(traits.get(), kCTFontWeightTrait)).value_or(0);
     const double slant = number(CFDictionaryGetValue(traits.get(), kCTFontSlantTrait)).value_or(0);
-    return {cssOf(weight), slant != 0};
+    const double width = number(CFDictionaryGetValue(traits.get(), kCTFontWidthTrait)).value_or(0);
+    return {cssOf(weight), slant != 0, float(100 + 100 * width)};
 }
 
 /// What to ask for. Without a family, the system's own.
 Ref<CTFontDescriptorRef> descriptor(CFStringRef family, FontStyle style) {
     const auto attributes = dictionary(), traits = dictionary();
     set(traits, kCTFontWeightTrait, weightOf(style.weight));
-    set(traits, kCTFontWidthTrait, 0);
+    set(traits, kCTFontWidthTrait, std::max(-1.0, std::min((double(style.stretch) - 100) / 100, 1.0)));
     set(traits, kCTFontSlantTrait, style.italic ? 0.07 : 0);   // as much as CoreText takes for italic
     CFDictionarySetValue(attributes.get(), kCTFontTraitsAttribute, traits.get());
     if (family) CFDictionarySetValue(attributes.get(), kCTFontFamilyNameAttribute, family);
@@ -264,6 +265,41 @@ public:
             }
         });
         return axes_;
+    }
+
+    FaceRef varied(std::span<const std::pair<uint32_t, float>> wanted) const override {
+        std::vector<std::pair<uint32_t, float>> all = axes();
+        if (all.empty()) return nullptr;
+        FontStyle style = style_;
+        const Ref<CFArrayRef> list(CTFontCopyVariationAxes(font_.get()));
+        const auto values = dictionary();
+        for (CFIndex k = 0, n = list ? CFArrayGetCount(list.get()) : 0; k < n; ++k) {
+            const auto axis = static_cast<CFDictionaryRef>(CFArrayGetValueAtIndex(list.get(), k));
+            const void* tag = CFDictionaryGetValue(axis, kCTFontVariationAxisIdentifierKey);
+            const auto id = number(tag);
+            if (!id) continue;
+            const double low = number(CFDictionaryGetValue(axis, kCTFontVariationAxisMinimumValueKey)).value_or(-1e6);
+            const double high = number(CFDictionaryGetValue(axis, kCTFontVariationAxisMaximumValueKey)).value_or(1e6);
+            for (auto& [has, value] : all) {
+                if (has != uint32_t(*id)) continue;
+                for (const auto& [asked, to] : wanted) {
+                    if (asked == has) value = float(std::max(low, std::min(double(to), high)));
+                }
+                if (has == tagOf("wght")) style.weight = int(value + 0.5f);
+                if (has == tagOf("wdth")) style.stretch = value;
+                const double v = value;
+                const Ref<CFNumberRef> boxed(CFNumberCreate(nullptr, kCFNumberDoubleType, &v));
+                CFDictionarySetValue(values.get(), tag, boxed.get());
+            }
+        }
+        const auto attributes = dictionary();
+        CFDictionarySetValue(attributes.get(), kCTFontVariationAttribute, values.get());
+        const Ref<CTFontDescriptorRef> d(CTFontDescriptorCreateWithAttributes(attributes.get()));
+        Ref<CTFontRef> made(CTFontCreateCopyWithAttributes(font_.get(), 0, nullptr, d.get()));
+        if (!made) return nullptr;
+        auto face = std::make_shared<CoreTextFace>(std::move(made), true);
+        face->style_ = style;
+        return face;
     }
 
     FontMetrics metrics(float size, Hint) const override {

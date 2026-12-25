@@ -72,6 +72,25 @@ struct Section {
 /// them, or smooth through three or more.
 Body loft(std::vector<Section> sections, bool ruled);
 
+/// A flat part of a sheet, on the lower side of which its frame lies, and a bend of it
+/// laid flat: its outline has x along the bend and y from 0 to `length` into it, from
+/// where the frame is; it bends toward z of the frame, or with an angle below nothing
+/// away from it. A line named "|name" is where a flat part and a bend go on into each
+/// other: both have it, with the same ends.
+struct FoldFlat {
+    Profile p;
+    Frame at;
+    std::string name;
+};
+struct FoldBend {
+    Profile p;
+    Frame at;
+    std::string name;
+    double r = 0, angle = 0, length = 0;  // the inner radius
+};
+/// A sheet `t` thick, folded.
+Body fold(double t, std::vector<FoldFlat> flats, std::vector<FoldBend> bends);
+
 Body box(V3 lo, V3 hi);
 Body ball(V3 o, double r);
 

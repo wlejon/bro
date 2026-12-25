@@ -11,6 +11,7 @@
 // dialog (bronze_host/host_dialog.cpp), a popover (host_popover.cpp) or an
 // element shown fullscreen (host_fullscreen.cpp).
 
+#include "dom/base_select.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/shadow_root.h"
@@ -51,6 +52,7 @@ void Document::addToTopLayer(Element* el, bool modal, std::string requiredAttrib
     // :modal and the paint order both changed; the element also leaves its
     // ancestors' stacking contexts, which is a re-record, not only a restyle.
     el->markDirty();
+    if (Element* select = selectOfPart(el)) select->markDirty();   // its :open
     markDirty();
 }
 
@@ -105,6 +107,7 @@ bool Document::removeFromTopLayer(Element* el) {
     if (ownsNode(el)) {
         if (hasOverlay(el)) leavingTopLayer_.push_back({el, el->nodeId(), under});
         el->markDirty();
+        if (Element* select = selectOfPart(el)) select->markDirty();
     }
     markDirty();
     return true;

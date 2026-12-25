@@ -71,7 +71,16 @@ public:
     /// it is no longer there, or went out a moment ago.
     bool resendRtp(uint32_t ssrc, uint16_t sequence, Micros now);
 
+    /// Of DTLS, RTP and RTCP, without the checks of ICE.
+    struct Counts {
+        uint64_t packetsSent = 0, packetsReceived = 0, bytesSent = 0, bytesReceived = 0;
+    };
+    const Counts& counts() const { return counts_; }
+
     TransportState state() const { return state_; }
+    std::optional<DtlsRole> dtlsRole() const { return role_; }  // once setRemote() has said
+    std::string dtlsCipher() const { return dtls_.cipher(); }
+    ByteBuffer certificate() const { return certificate_->der(); }  // ours, as DER
     const std::string& error() const { return dtls_.error(); }
     std::optional<SrtpProfile> srtpProfile() const { return profile_; }
     /// As DER; empty before DTLS has it.
@@ -91,6 +100,7 @@ private:
         int times = 0;
     };
 
+    bool out(ByteView datagram);
     void arrived(ByteView datagram);
     void iceChanged(IceState state);
     void dtlsChanged(DtlsState state);
@@ -109,6 +119,7 @@ private:
     std::optional<SrtpSender> sealer_;
     std::optional<SrtpReceiver> opener_;
     std::map<uint32_t, std::vector<Sent>> sent_;  // by source; a ring each
+    Counts counts_;
     Micros now_ = 0;
     bool closing_ = false;
 };

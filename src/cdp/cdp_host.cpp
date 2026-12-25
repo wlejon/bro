@@ -214,11 +214,14 @@ std::string Host::newId() {
 
 void Host::registerAll() {
     registerTargetMethods(*this);
+    registerWindowMethods(*this);
     registerPageMethods(*this);
+    registerHistoryMethods(*this);
     registerScreenshotMethods(*this);
     registerScreencastMethods(*this);
     registerInputMethods(*this);
     registerEmulationMethods(*this);
+    registerPermissionMethods(*this);
     registerProfileMethods(*this);
     registerAgentMethods(*this);
     registerNetworkMethods(*this);
@@ -271,7 +274,10 @@ bool Host::start(engine::Engine& engine, int port) {
 
 void Host::publishTargets() {
     if (!serving()) return;
-    server_.setTargets({{pageTarget_, "page", title_, url_.empty() ? "bro://app/" : url_}});
+    std::vector<Server::Target> targets = {{pageTarget_, "page", title_, url_.empty() ? "bro://app/" : url_}};
+    for (const WindowPage& w : windows_)
+        if (w.comp != 0) targets.push_back({w.id, "page", w.title, w.url});
+    server_.setTargets(std::move(targets));
 }
 
 // Between frames, on the page thread. A compile a call starts can pump frames
@@ -323,17 +329,24 @@ void Host::pageLeaving() {
 
 void Host::runPaused(const std::string& domain, const std::function<bool()>& done,
                      const std::function<bool(const std::string& method)>& answers) {
+    runPaused({}, domain, done, answers);
+}
+
+void Host::runPaused(const std::string& page, const std::string& domain, const std::function<bool()>& done,
+                     const std::function<bool(const std::string& method)>& answers) {
     struct Guard {
         bool& on;
         bool was;
         explicit Guard(bool& b) : on(b), was(b) { on = true; }
         ~Guard() { on = was; }
-    } guard{pumping_};
+    } guard{pumping_}, script{inScript_};
     std::vector<Server::Message> later;
     std::set<uint64_t> closed;
     const auto attended = [&] {
         for (const auto& s : sessions_)
-            if (s->kind == Session::Kind::Page && s->domains.count(domain) && !closed.count(s->conn)) return true;
+            if (s->kind == Session::Kind::Page && s->domains.count(domain) && !closed.count(s->conn) &&
+                (page.empty() || s->targetId == page))
+                return true;
         return false;
     };
     const auto step = [&](int ms) {
@@ -440,7 +453,10 @@ void Host::eachPageSession(const std::string& domain, const std::function<void(S
 }
 
 void Host::event(const std::string& method, std::string_view params) {
-    eachPageSession(method.substr(0, method.find('.')), [&](Session& s) { eventTo(s, method, params); });
+    const std::string domain = method.substr(0, method.find('.'));
+    eachPageSession(domain, [&](Session& s) {
+        if (domain == "Debugger" || s.targetId == pageTarget_) eventTo(s, method, params);
+    });
 }
 
 bool Host::anyEnabled(const std::string& domain) const {

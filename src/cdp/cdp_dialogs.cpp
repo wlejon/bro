@@ -31,24 +31,26 @@ std::optional<Dialogs::ScriptAnswer> onScriptDialog(const char* type, const std:
                                                     const std::string& defaultText) {
     if (!bh::onPageRealmThread()) return std::nullopt;
     Host& h = Host::get();
-    if (g_open || !h.serving() || !h.hasEngine() || !h.anyEnabled("Page")) return std::nullopt;
+    if (g_open || !h.serving() || !h.hasEngine()) return std::nullopt;
+    const std::string page = h.targetOf(bh::currentCompartmentId());
+    if (!h.enabledAt(page, "Page")) return std::nullopt;
     const Frame* f = h.frameOf(bh::currentCompartmentId());
-    if (!f && !h.frames().empty()) f = &h.frames().front();
-    const std::string frame = f ? f->id : h.pageTarget(), url = f ? f->url : std::string("bro://app/");
+    if (!f) f = h.frameById(page);
+    const std::string frame = f ? f->id : page, url = f ? f->url : std::string("bro://app/");
     g_open = true;
     g_answer.reset();
-    h.event("Page.javascriptDialogOpening", object([&](JsonOut& j) {
+    h.eventAt(page, "Page.javascriptDialogOpening", object([&](JsonOut& j) {
         j.key("url").string(url).key("frameId").string(frame).key("message").string(message).key("type").string(type);
         j.key("hasBrowserHandler").boolean(false).key("defaultPrompt").string(defaultText);
     }));
-    h.runPaused("Page", [] { return g_answer.has_value(); }, [](const std::string& method) {
+    h.runPaused(page, "Page", [] { return g_answer.has_value(); }, [](const std::string& method) {
         return method == "Page.handleJavaScriptDialog" || method == "Page.enable" ||
                method.rfind("Browser.", 0) == 0 || method.rfind("Target.", 0) == 0;
     });
     g_open = false;
     // The clients went away: as a person closes it.
     const Dialogs::ScriptAnswer answer = g_answer.value_or(Dialogs::ScriptAnswer{});
-    h.event("Page.javascriptDialogClosed", object([&](JsonOut& j) {
+    h.eventAt(page, "Page.javascriptDialogClosed", object([&](JsonOut& j) {
         j.key("frameId").string(frame).key("result").boolean(answer.accepted).key("userInput").string(answer.text);
     }));
     return answer;
@@ -57,12 +59,13 @@ std::optional<Dialogs::ScriptAnswer> onScriptDialog(const char* type, const std:
 bool onFilePicker(dom::Element* el) {
     Host& h = Host::get();
     if (!h.serving() || !h.hasEngine()) return false;
-    bool wanted = false;
-    h.eachPageSession({}, [&](Session& s) { wanted = wanted || s.interceptFiles; });
-    if (!wanted) return false;
     const bh::Compartment* c = bh::compartmentForDocument(el->document());
     const Frame* f = c ? h.frameOf(c->id) : nullptr;
     if (!f) return false;
+    const std::string page = f->target;
+    bool wanted = false;
+    h.eachSessionAt(page, {}, [&](Session& s) { wanted = wanted || s.interceptFiles; });
+    if (!wanted) return false;
     bh::CompartmentScope scope(el->document());
     ev::Persistent id;
     if (!scope.entered() || !h.callAgent(c->id, "nodeIdOf", {ev::Persistent(bh::hostElementValue(el))}, &id)) return false;
@@ -70,7 +73,7 @@ bool onFilePicker(dom::Element* el) {
         j.key("frameId").string(f->id).key("backendNodeId").raw(number(ev::toDouble(id.get())));
         j.key("mode").string(el->hasAttribute("multiple") ? "selectMultiple" : "selectSingle");
     });
-    h.eachPageSession({}, [&](Session& s) {
+    h.eachSessionAt(page, {}, [&](Session& s) {
         if (s.interceptFiles) h.eventTo(s, "Page.fileChooserOpened", params);
     });
     return true;

@@ -47,6 +47,24 @@ boxOf('level', [10, 20, 80, 0]);
 boxOf('lines', [10, 5, 80, 40]);
 boxOf('kept', [1, 2, 3, 4]);
 
+const partOf = (id, options, want, what) => {
+    const b = $(id).getBBox(options);
+    ['x', 'y', 'width', 'height'].forEach((k, i) =>
+        assert(Math.abs(b[k] - want[i]) < 0.1, `${what}, ${k}: ${b[k]}, not ${want[i]}`));
+};
+show('<svg width="400" height="300"><marker id="m" markerWidth="4" markerHeight="4" refX="2" refY="2"><rect width="4" height="4"/></marker>'
+    + '<clipPath id="k"><rect x="20" y="20" width="10" height="10"/></clipPath>'
+    + '<rect id="r" x="10" y="10" width="40" height="20" stroke="red" stroke-width="4"/>'
+    + '<path id="l" d="M100 50H150" stroke="red" stroke-width="2" marker-end="url(#m)"/>'
+    + '<g id="g" transform="translate(5 5)"><rect x="10" y="10" width="40" height="40" clip-path="url(#k)"/></g></svg>');
+partOf('r', {}, [10, 10, 40, 20], 'the fill');
+partOf('r', { stroke: true }, [8, 8, 44, 24], 'with the stroke');
+partOf('r', { fill: false }, [0, 0, 0, 0], 'nothing asked for');
+partOf('l', { stroke: true }, [100, 49, 50, 2], 'a stroked line');
+partOf('l', { markers: true }, [100, 46, 54, 8], 'its marker, twice as large as written');
+partOf('g', { clipped: true }, [20, 20, 10, 10], 'what a clip path leaves');
+partOf('g', {}, [10, 10, 40, 40], 'and all of it');
+
 // --- ownerSVGElement --------------------------------------------------------
 
 show('<svg id="outer"><g><svg id="inner"><rect id="deep"/></svg></g>'

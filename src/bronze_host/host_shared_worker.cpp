@@ -10,6 +10,7 @@
 #include "bronze_host/host_worker_internal.h"
 #include "bronze_host/host_worker_msg.h"
 #include "bronze_host/host_worker_role.h"
+#include "bronze_host/host_worker_scope.h"
 #include "engine/engine.h"
 #include "util/log.h"
 #include "util/object_url.h"
@@ -19,6 +20,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <system_error>
@@ -80,13 +82,13 @@ public:
     const char* globalClass() const override { return "SharedWorkerGlobalScope"; }
     std::shared_ptr<Mailbox> mailbox() const override { return run_->box; }
     WebOrigin origin() const override { return origin_; }
+    std::string url() const override { return url_; }
+    std::optional<std::string> name() const override { return run_->name; }
 
     void install() override {
         ev::setGlobalValue("onconnect", ev::null());
         const ev::Persistent global(ev::globalValue("globalThis").value);
         ObjectBuilder n;
-        n.set("name", ev::fromUtf8(run_->name));
-        n.set("url", ev::fromUtf8(url_));
         n.def("on", 1, [](Value, std::span<const Value> a) -> Value {
             setRealmHook("shared worker scope", argAt(a, 0));
             return ev::undefined();
@@ -94,8 +96,6 @@ public:
         ev::setProperty(global.get(), "__bro_shared_worker_scope", n.get());
         ev::runEntry(bro_shared_worker_scope_main);
         ev::deleteProperty(global.get(), "__bro_shared_worker_scope");
-        for (const char* name : {"name", "location", "addEventListener", "removeEventListener"})
-            adoptGlobalProperty(name);
         if (!inline_) attachServiceWorkerToWorker(run_->script, "sharedworker");
     }
 
@@ -121,6 +121,7 @@ public:
         return run_->owners.empty();
     }
 
+    void closing() override { forget(run_); }
     void ended() override { forget(run_); }
 
 private:
@@ -173,13 +174,13 @@ Value connectNative(Value, std::span<const Value> a) {
         full = fs::weakly_canonical(fs::absolute(full, ec), ec);
         script.path = textOf(full);
         requirePathAccess(script.path, false);
-        const fs::path inside = full.lexically_relative(fs::weakly_canonical(fs::absolute(pathOf(origin.appDir), ec), ec));
-        location = inside.empty() || *inside.begin() == ".." ? "file:///" + script.path : "bro://app/" + textOf(inside);
+        location = workerScriptUrl(script.path, origin.appDir, url);
     }
     script.baseFolder = base;
     script.appDir = origin.appDir;
     script.mounts = eng ? &eng->assetMounts() : nullptr;
     script.module = module;
+    script.gpu = mayDrawWithGpu();
 
     const Value port = argAt(a, 4);
     auto msg = std::make_shared<Message>();

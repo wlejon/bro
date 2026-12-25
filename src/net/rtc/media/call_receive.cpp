@@ -26,7 +26,6 @@ std::optional<uint32_t> companionOf(const LinkMedia& m, const char* semantics, u
 }  // namespace
 
 void CallMedia::receiveRtp(ByteView packet, Micros now) {
-    wireReceived_ += packet.size();
     if (numberExtension_) {
         if (const auto p = RtpPacket::parse(packet)) {
             heardFrom_ = p->ssrc;
@@ -89,7 +88,11 @@ void CallMedia::received(const RtpPacket& p, Micros now) {
         ++in.repeated;
         in.repeatedBytes += p.payload.size();
         const ExtensionIds& ids = s->media.extensions;
-        if (const auto packet = unrepeat(p, of ? *of : *in.from, *type, ids.repairedRid, ids.rid)) take(*packet, now);
+        const uint32_t source = of ? *of : *in.from;
+        if (const auto packet = unrepeat(p, source, *type, ids.repairedRid, ids.rid)) {
+            rtp_->repeated(source, wire::get16(p.payload.data()), now);
+            take(*packet, now);
+        }
         return;
     }
     const bool repairs = codecNamed(s->media.receiveCodecs, "flexfec-03") != nullptr;

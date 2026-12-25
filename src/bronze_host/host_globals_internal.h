@@ -56,6 +56,9 @@ Value wrapHostImageBitmap(std::shared_ptr<const render::DecodedImage> pixels,
 // upload when it has one; null on the page thread or for a small bitmap.
 gfx::PreloadRef startTransferUpload(const HostImageBitmap& bmp);
 void installImageBitmapGlobals();
+// structuredClone copies an ImageBitmap (sharing its pixels) and an ImageData.
+// Once per realm, after both classes and brokit's structuredClone.
+void registerImageClones();
 
 // ImageData helpers. `space` is the one the pixels are in already.
 Value makeImageDataValue(int width, int height, Value dataArr, CanvasColorSpace space = CanvasColorSpace::Srgb);

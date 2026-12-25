@@ -47,6 +47,8 @@ CallMedia::CallMedia(CallMediaConfig config, Callbacks callbacks)
         Stream* const s = streamBySsrc(ssrc, &e);
         if (!s) return;
         ++e->keyAsked;
+        // Asked before the last one can have arrived there: that one is the answer.
+        if (e->keyAt != 0 && callbacks_.now() - e->keyAt < roundTrip()) return;
         if (s->media.advice) s->media.advice->keyFrames.fetch_or(1u << (e - s->out.encodings.data()));
     };
     c.goodbye = [this](uint32_t ssrc) {
@@ -192,7 +194,10 @@ void CallMedia::sendFrame(uint32_t transceiver, EncodedFrame frame, Micros now) 
     } else {
         if (frame.layers.spatial == 0) {
             ++e.frames;
-            if (frame.key) ++e.keyFrames;
+            if (frame.key) {
+                ++e.keyFrames;
+                e.keyAt = now;
+            }
         }
         queuePictures(s, *codec, e, frame, timestamp, now);
     }

@@ -1,6 +1,7 @@
 #include "bronze_host/host_worker_internal.h"
 #include "bronze_host/host_repeatable.h"
 #include "bronze_host/host_offscreen_canvas.h"
+#include "bronze_host/host_offscreen_webgl.h"
 #include "bronze_host/app_aot.h"
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_access.h"
@@ -15,12 +16,14 @@
 #include "bronze_host/host_js_modules.h"
 #include "bronze_host/host_media_hooks.h"
 #include "bronze_host/host_natives.h"
+#include "bronze_host/host_performance_entries.h"
 #include "bronze_host/host_rejection_events.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_script_log.h"
 #include "bronze_host/host_service_worker.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_web_globals.h"
+#include "bronze_host/host_worker_scope.h"
 #include "engine/engine.h"
 #include "eval/eval.h"
 #include "util/log.h"
@@ -157,6 +160,12 @@ std::function<void()> threadLoopWake() {
     };
 }
 
+bool reportToWorkerScope(Value thrown) {
+    if (!t_uncaught) return false;
+    t_uncaught(thrown);
+    return true;
+}
+
 void WorkerInstance::wakeFromAtomics(void* arg) {
     auto* self = static_cast<WorkerInstance*>(arg);
     if (!self) return;
@@ -212,8 +221,10 @@ void WorkerInstance::threadFunc() {
     // What the script gave addEventListener. The on* attributes are read off the
     // global object at each dispatch.
     WorkerListeners listeners;
-    const auto scopeHandler = [](const std::string& type) -> Value {
-        if (type != "error" && type != "message" && type != "messageerror" && type != "rtctransform") return ev::undefined();
+    const auto scopeHandler = [this](const std::string& type) -> Value {
+        if (type != "error" && type != "message" && type != "messageerror" && type != "rtctransform" &&
+            !(role_ && type == "connect"))
+            return ev::undefined();
         const Value global = ev::globalValue("globalThis").value;
         return ev::isObject(global) ? ev::getProperty(global, "on" + type) : ev::undefined();
     };
@@ -280,6 +291,7 @@ void WorkerInstance::threadFunc() {
         ev::setGlobalFunction("postMessage", 2, jsPostMessage);
     }
     ev::setGlobalFunction("close", 0, [this](Value, std::span<const Value>) -> Value {
+        if (role_) role_->closing();
         terminated_.store(true, std::memory_order_release);
         return ev::undefined();
     });
@@ -303,10 +315,14 @@ void WorkerInstance::threadFunc() {
     });
 
     bootMarks[0] = BootClock::now();
+    installWorkerClock();
     if (!confined_) {
         installWorkerWebApis();
         // process.exit() ends this worker, as a Node worker's does, not the app.
-        brokit::api::setProcessExitHook([this](int) { terminate(); });
+        brokit::api::setProcessExitHook([this](int) {
+            if (role_) role_->closing();
+            terminate();
+        });
     }
     auto* eng = hostEngine();
     if (mounts_) {
@@ -347,8 +363,21 @@ void WorkerInstance::threadFunc() {
     installGlobalPrototype(role_ ? role_->globalClass() : "DedicatedWorkerGlobalScope");
     // DOMRect, DOMPoint, DOMMatrix, DOMQuad (js/geometry.js), as on the page.
     installGeometryModule();
+    if (!confined_) registerImageClones();
     // File system handles and navigator.storage, with createSyncAccessHandle.
     if (!confined_) installFileSystemModule(/*worker=*/true);
+    // `location`, `name`, `origin`, ErrorEvent and the others every worker has.
+    // (An --aot-build's worker was given no URL.)
+    {
+        std::string url = role_ ? role_->url() : url_;
+        if (url.empty()) {
+            const std::filesystem::path script(std::u8string(scriptPath_.begin(), scriptPath_.end()));
+            const std::filesystem::path base(std::u8string(workerBase.begin(), workerBase.end()));
+            const std::u8string file = (script.is_absolute() ? script : base / script).u8string();
+            url = workerScriptUrl(std::string(file.begin(), file.end()), appDir_, std::string());
+        }
+        installWorkerScope(url, role_ ? role_->name() : std::optional<std::string>(name_), confined_);
+    }
     // WebCodecs, over this thread's VideoEncoder.
     if (!confined_) installWebCodecsModule();
     // caches and navigator.locks, on the page's own.
@@ -408,10 +437,8 @@ void WorkerInstance::threadFunc() {
                 std::string path, err;
                 if (!workerScriptPath(url, path, err))
                     return ev::throwValue(hostMakeDomError("NetworkError", "importScripts: " + url + ": " + err));
-                std::filesystem::path full(std::u8string(path.begin(), path.end()));
-                if (!full.is_absolute()) full = importBase / full;
-                const std::u8string u = full.u8string();
-                name.assign(u.begin(), u.end());
+                const std::u8string folder = importBase.u8string();
+                name = workerScriptFile(url, path, std::string(folder.begin(), folder.end()), appDir_, mounts_);
                 if (name.find('\0') != std::string::npos)
                     return ev::throwValue(hostMakeDomError("NetworkError", "importScripts: path contains NUL byte"));
                 const ev::ResolvedAccessPath resolved = ev::resolveAccessPath(name);
@@ -452,6 +479,21 @@ void WorkerInstance::threadFunc() {
     });
 
     installOffscreenCanvasGlobals();   // over brokit's timers
+    allowOffscreenWebGL(gpu_);
+    // Workers of its own, which end with it. (A service worker has none.)
+    if (!confined_ && !(role_ && std::string_view(role_->globalClass()) == "ServiceWorkerGlobalScope")) {
+        installWorkerClass([this, importBase, workerBase] {
+            const std::u8string folder = importBase.u8string();
+            WorkerMaker m;
+            m.folder.assign(folder.begin(), folder.end());
+            m.base = workerBase;
+            m.appDir = appDir_;
+            m.aotDir = aotDir_;
+            m.mounts = mounts_;
+            m.gpu = gpu_;
+            return m;
+        });
+    }
 
     // Its own events and globals; or, for a page's worker, its fetches going
     // the way the page's do.
@@ -648,11 +690,6 @@ void WorkerInstance::threadFunc() {
     ev::Persistent fsWatchTick(ev::globalValue("__brokit_fs_watch_tick").value);
     ev::Persistent timersTick(ev::globalValue("__brokit_tick_timers").value);
     ev::Persistent timersNext(ev::globalValue("__brokit_next_timer").value);
-    auto wallNowMs = [] {
-        return static_cast<double>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                       std::chrono::system_clock::now().time_since_epoch())
-                                       .count());
-    };
     ev::Persistent fetchHasPending(ev::globalValue("__brokit_fetch_has_pending").value);
     ev::Persistent wsHasPending(ev::globalValue("__brokit_ws_has_pending").value);
     ev::Persistent netHasPending(ev::globalValue("__brokit_net_has_pending").value);
@@ -698,8 +735,9 @@ void WorkerInstance::threadFunc() {
                                        /*scopeError=*/false, reportThrown);
                     if (ev::microtasksPending()) ev::drainMicrotasks();
                 }
+                drainWorkerMessages();  // from the workers it made
 
-                const double nowMs = wallNowMs();
+                const double nowMs = workerClockMs();
                 if (ev::isFunction(timersTick.get())) {
                     Value args[2] = {ev::fromDouble(nowMs), ev::fromDouble(1.0)};
                     for (int fired = 0; fired < 256; ++fired) {
@@ -718,6 +756,7 @@ void WorkerInstance::threadFunc() {
                 pollNet();
                 commitOffscreenCanvases();
                 tickWorkerCoreAndPackApis();
+                tellWorkerPerformance();
                 // A grant taken back while the app runs: what this Worker holds open
                 // under it closes here (embed/embed_access.h).
                 bronze::embed::revalidateHeldAccess();
@@ -743,7 +782,7 @@ void WorkerInstance::threadFunc() {
                 checkPending(fsAsyncHasPending);
 
                 if (ev::isFunction(timersNext.get())) {
-                    Value nowVal = ev::fromDouble(wallNowMs());
+                    Value nowVal = ev::fromDouble(workerClockMs());
                     ev::CallResult res =
                         ev::call(timersNext.get(), ev::undefined(), std::span<const Value>(&nowVal, 1));
                     if (!res.thrown && ev::isNumber(res.value)) nextTimerMs = ev::toDouble(res.value);
@@ -805,6 +844,7 @@ void WorkerInstance::threadFunc() {
     }
 
     terminated_.store(true, std::memory_order_release);
+    endWorkersMadeHere();
     // What it shares with other realms ends while its own still stands.
     if (role_) role_->ended();
     endRealmSharing();
@@ -828,6 +868,7 @@ void WorkerInstance::threadFunc() {
         settleWorkerAot(workerAot_);
     }
 
+    releaseOffscreenCanvases();
     shutdownWorkerCoreAndPackApis();
     brokit::api::uninstallFetch();
     brokit::api::uninstallWebSocket();

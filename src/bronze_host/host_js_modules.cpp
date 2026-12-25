@@ -22,6 +22,7 @@
 // installer nine times.
 
 #include "bronze_host/host_js_modules.h"
+#include "bronze_host/host_module_groups.h"
 #include "platform/desktop_notifications.h"
 #include "bronze_host/host_web_globals.h"
 #include "bronze_host/host_bro_namespaces.h"
@@ -83,6 +84,7 @@ extern "C" void bro_svg_dom_main();
 extern "C" void bro_svg_dom_elements_main();
 extern "C" void bro_intl_locale_main();
 extern "C" void bro_events_main();
+extern "C" void bro_common_events_main();
 extern "C" void bro_clipboard_main();
 extern "C" void bro_notification_main();
 extern "C" void bro_image_gpu_main();
@@ -218,22 +220,27 @@ void installInterfaceTags() {
     adoptGlobalProperty("XMLSerializer");
 }
 
+void installCommonEventsModule() {
+    bronze::embed::runEntry(bro_common_events_main);
+    // (It puts the legacy `*_ERR` codes and `code` on the DOMException brokit
+    // installed; re-registering the same object keeps a compiled bare
+    // `DOMException` resolving to it.)
+    for (const char* name : {"ErrorEvent", "ProgressEvent", "PromiseRejectionEvent", "DOMException"})
+        adoptGlobalProperty(name);
+}
+
 void installEventsModule() {
+    installCommonEventsModule();
     bronze::embed::runEntry(bro_events_main);
     for (const char* name : {"UIEvent", "MouseEvent", "KeyboardEvent", "InputEvent", "FocusEvent",
                              "WheelEvent", "PointerEvent", "DragEvent", "CompositionEvent",
                              "TextEvent", "BeforeUnloadEvent", "DeviceMotionEvent", "DeviceOrientationEvent",
                              "AnimationEvent", "AnimationPlaybackEvent", "TransitionEvent", "ClipboardEvent",
                              "SubmitEvent", "ToggleEvent", "CommandEvent", "SnapEvent",
-                             "ErrorEvent", "HashChangeEvent", "PopStateEvent", "FormDataEvent",
-                             "ProgressEvent", "PromiseRejectionEvent", "StorageEvent",
+                             "HashChangeEvent", "PopStateEvent", "FormDataEvent", "StorageEvent",
                              "MediaQueryListEvent", "TrackEvent"}) {
         adoptGlobalProperty(name);
     }
-    // events.js also puts the 25 legacy `*_ERR` codes and `code` on the
-    // DOMException brokit installed; re-registering the (same) object keeps a
-    // compiled bare `DOMException` resolving to it.
-    adoptGlobalProperty("DOMException");
 }
 
 // js/clipboard.js puts write()/read() on the navigator.clipboard that
@@ -298,226 +305,7 @@ void installSceneModule() {
     bronze::embed::runEntry(bro_scene_impostor_main);
 }
 
-// ---- deferred groups ---------------------------------------------------------
-//
-// installDeferredModules (host_js_modules.h). A group runs once, from
-// whichever trigger a program reaches first: one of its globals (bronze
-// forces a lazy global on its first read), one of its `bro.<ns>` accessors,
-// or a host path that needs it (ensure3DModules). Its install is the same
-// sequence of entries the eager boot ran, in the same order.
-
-namespace {
-
-// A `bro.<ns>` (or `bro.image.gpu`, ...) member standing in as an accessor
-// until its group runs, and what the member held before (the empty
-// placeholder makeRoot made, or nothing).
-struct DeferredMember {
-    ev::Persistent parent;
-    std::string member;
-    bool hadValue = false;
-    ev::Persistent previous;
-};
-
-struct ModuleGroup {
-    const char* label = "";
-    bool started = false;
-    void (*install)() = nullptr;
-    std::vector<DeferredMember> members;
-    std::vector<std::string> globals;
-    // The group's members and globals, for isDeferredName; emptied when it runs.
-    std::vector<std::string> names;
-};
-
-// Each compartment's groups: every realm installs its own, and a group runs
-// in the realm that installed it. Per thread (a Worker installs none, and
-// reads its own empty map), and never freed, like every root this layer
-// keeps (its Persistents must not be destroyed by teardown after the heap);
-// a compartment's groups go with it (dropModuleGroups).
-using Groups = std::vector<std::unique_ptr<ModuleGroup>>;
-std::unordered_map<uint64_t, Groups>& groupsByCompartment() {
-    thread_local auto* all = new std::unordered_map<uint64_t, Groups>();
-    return *all;
-}
-
-Groups& groups() { return groupsByCompartment()[currentCompartment()->id]; }
-
-ModuleGroup* findGroup(const char* label) {
-    for (const auto& g : groups())
-        if (std::string_view(g->label) == label) return g.get();
-    return nullptr;
-}
-
-void runGroup(ModuleGroup& g) {
-    if (g.started) return;
-    g.started = true;
-    ev::runAsLazyInit([&g] {
-        // The members as data properties again, before any module reads them:
-        // a module mounts onto `bro.<ns>` (makeRoot's placeholder) the way it
-        // did at boot.
-        for (DeferredMember& m : g.members) {
-            ev::deleteProperty(m.parent.get(), m.member);
-            if (m.hadValue) m.parent.set(ev::setProperty(m.parent.get(), m.member, m.previous.get()));
-        }
-        for (const std::string& gn : g.globals) {
-            ev::forceLazyGlobal(gn);
-        }
-        g.install();
-        g.names.clear();
-        // `available: true` on what the group mounted.
-        markAvailableNamespaces();
-    });
-}
-
-void deferMember(ModuleGroup& g, Value parentIn, const char* member) {
-    if (!ev::isObject(parentIn)) return;
-    DeferredMember m;
-    m.parent.set(parentIn);
-    m.member = member;
-    {
-        Value cur = ev::getProperty(m.parent.get(), member);
-        if (!ev::isUndefined(cur)) {
-            m.hadValue = true;
-            m.previous.set(cur);
-        }
-    }
-    ModuleGroup* gp = &g;
-    const std::string name(member);
-    // The parent is read back through its own Persistent in the group, which
-    // outlives these functions.
-    const size_t index = g.members.size();
-    // Each callback copies its captures first: running the group deletes the
-    // accessor, after which a collection may free the function object and
-    // this closure with it while the callback is still running.
-    const ev::Persistent getter(ev::makeFunction(
-        [gp, index](Value, std::span<const Value>) -> Value {
-            ModuleGroup* group = gp;
-            const size_t at = index;
-            runGroup(*group);
-            const DeferredMember& dm = group->members[at];
-            return ev::getProperty(dm.parent.get(), dm.member);
-        },
-        0));
-    const ev::Persistent setter(ev::makeFunction(
-        [gp, index](Value, std::span<const Value> a) -> Value {
-            ModuleGroup* group = gp;
-            const size_t at = index;
-            const ev::Persistent v(a.empty() ? ev::undefined() : a[0]);
-            runGroup(*group);
-            DeferredMember& dm = group->members[at];
-            dm.parent.set(ev::setProperty(dm.parent.get(), dm.member, v.get()));
-            return ev::undefined();
-        },
-        1));
-    ev::deleteProperty(m.parent.get(), member);
-    m.parent.set(ev::defineAccessor(m.parent.get(), member, getter.get(), setter.get(), /*enumerable=*/true));
-    // Only top-level `bro.<ns>` names belong in `g.names` (checked by
-    // markAvailableNamespaces); sub-properties and `__brokit_modules` entries
-    // such as `require('net')` must not shadow `bro.net`.
-    const ev::GlobalValue broG = ev::globalValue("bro");
-    if (broG.found && m.parent.get() == broG.value) {
-        g.names.push_back(name);
-    }
-    g.members.push_back(std::move(m));
-}
-
-void deferGlobal(ModuleGroup& g, const char* name) {
-    ModuleGroup* gp = &g;
-    g.names.emplace_back(name);
-    g.globals.emplace_back(name);
-    ev::registerLazyGlobal(name, [gp] { runGroup(*gp); });
-}
-
-ModuleGroup& newGroup(const char* label, void (*install)()) {
-    auto g = std::make_unique<ModuleGroup>();
-    g->label = label;
-    g->install = install;
-    ModuleGroup& out = *g;
-    groups().push_back(std::move(g));
-    return out;
-}
-
-// bro.<sub>, or undefined.
-Value broMember(const char* sub) {
-    ev::GlobalValue broG = ev::globalValue("bro");
-    if (!broG.found || !ev::isObject(broG.value)) return ev::undefined();
-    return ev::getProperty(broG.value, sub);
-}
-
-}  // namespace
-
-bool isDeferredName(const char* name) {
-    for (const auto& g : groups()) {
-        if (g->started) continue;
-        for (const std::string& n : g->names) {
-            if (n == name) return true;
-        }
-    }
-    return false;
-}
-
-void ensure3DModules() {
-    if (ModuleGroup* g = findGroup("3d")) runGroup(*g);
-}
-
-void ensureTensorApi() {
-    if (ModuleGroup* g = findGroup("tensor")) runGroup(*g);
-}
-
-void ensureWebGLGlobals() {
-    if (ModuleGroup* g = findGroup("webgl")) runGroup(*g);
-}
-
-void ensureWebGPUGlobals() {
-    if (ModuleGroup* g = findGroup("webgpu")) runGroup(*g);
-}
-
-void ensureMeshApi() {
-    if (ModuleGroup* g = findGroup("mesh")) runGroup(*g);
-}
-
-void ensureAudioApi() {
-    if (ModuleGroup* g = findGroup("audio")) runGroup(*g);
-}
-
-void ensureNetApi() {
-    if (ModuleGroup* g = findGroup("net")) runGroup(*g);
-}
-
-void deferVisionWildlifeMember() {
-    ModuleGroup* wg = findGroup("vision.wildlife");
-    if (wg && !wg->started && wg->members.empty()) {
-        deferMember(*wg, broMember("vision"), "wildlife");
-    }
-}
-
-void deferEarLoadClapMember() {
-    ModuleGroup* sg = findGroup("soundml");
-    if (sg && !sg->started) {
-        deferMember(*sg, broMember("ear"), "loadClap");
-    }
-}
-
-void dropModuleGroups(uint64_t compartmentId) { groupsByCompartment().erase(compartmentId); }
-
-std::string deferredModuleGroups() {
-    std::string out;
-    for (const auto& g : groups()) {
-        if (g->started) continue;
-        if (!out.empty()) out += ' ';
-        out += g->label;
-    }
-    return out;
-}
-
-std::string loadedModuleGroups() {
-    std::string out;
-    for (const auto& g : groups()) {
-        if (!g->started) continue;
-        if (!out.empty()) out += ' ';
-        out += g->label;
-    }
-    return out;
-}
+// ---- the deferred groups (host_module_groups.h) ------------------------------
 
 namespace {
 
@@ -646,7 +434,26 @@ void deferWebWorkerModules(bool worker) {
         deferMember(g, navigator.get(), "permissions");
     }
     installAppBadge(navigator.get());
-    if (worker) return;
+    {
+        ModuleGroup& g = newGroup("webgl", &installWebGLGlobals);
+        for (const char* name : {"WebGL2RenderingContext", "WebGLRenderingContext",
+                                 "WebGLBuffer", "WebGLTexture", "WebGLProgram",
+                                 "WebGLShader", "WebGLFramebuffer", "WebGLRenderbuffer",
+                                 "WebGLVertexArrayObject", "WebGLUniformLocation",
+                                 "WebGLSampler", "WebGLSync", "WebGLTransformFeedback",
+                                 "WebGLQuery"}) {
+            deferGlobal(g, name);
+        }
+    }
+    if (worker) {
+        ModuleGroup& g = newGroup("performance", &installPerformanceEntriesModule);
+        for (const char* name : kWorkerPerformanceGlobals) deferGlobal(g, name);
+        const ev::Persistent performance(ev::globalValue("performance").value);
+        for (const char* member : {"mark", "measure", "clearMarks", "clearMeasures", "getEntries", "getEntriesByType",
+                                   "getEntriesByName", "clearResourceTimings", "setResourceTimingBufferSize", "toJSON"})
+            deferMember(g, performance.get(), member);
+        return;
+    }
     {
         ModuleGroup& g = newGroup("cookie_store", &installCookieStoreModule);
         for (const char* name : {"cookieStore", "CookieStore", "CookieChangeEvent"}) deferGlobal(g, name);
@@ -673,10 +480,6 @@ void deferWebWorkerModules(bool worker) {
             deferGlobal(g, name);
         deferMember(g, navigator.get(), "serviceWorker");
     }
-}
-
-void ensureServiceWorkerModule() {
-    if (ModuleGroup* g = findGroup("service_worker")) runGroup(*g);
 }
 
 void installDeferredModules() {
@@ -845,17 +648,6 @@ void installDeferredModules() {
         for (const char* name : kRtcGlobals) deferGlobal(g, name);
         deferMember(g, bro.get(), "net");
     }
-    {
-        ModuleGroup& g = newGroup("webgl", &installWebGLGlobals);
-        for (const char* name : {"WebGL2RenderingContext", "WebGLRenderingContext",
-                                 "WebGLBuffer", "WebGLTexture", "WebGLProgram",
-                                 "WebGLShader", "WebGLFramebuffer", "WebGLRenderbuffer",
-                                 "WebGLVertexArrayObject", "WebGLUniformLocation",
-                                 "WebGLSampler", "WebGLSync", "WebGLTransformFeedback",
-                                 "WebGLQuery"}) {
-            deferGlobal(g, name);
-        }
-    }
     // navigator.gpu and the GPU* classes, where a canvas may show what they draw.
     if (mayDrawWithGpu()) {
         ModuleGroup& g = newGroup("webgpu", &installWebGPUGlobals);
@@ -929,6 +721,7 @@ void installDeferredModules() {
                                  "OfflineAudioCompletionEvent", "PeriodicWave", "VoiceAllocator",
                                  "ModMatrix", "MidiInput", "MediaStream",
                                  "MediaStreamAudioSourceNode", "MediaStreamAudioDestinationNode", "Sequence", "SynthGraph",
+                                 "AudioListener", "ScriptProcessorNode", "AudioProcessingEvent",
                                  "VerifiedDspNode", "__nativeGetUserMedia"}) {
             deferGlobal(g, name);
         }

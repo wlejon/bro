@@ -21,12 +21,13 @@ namespace bro::net::rtc {
 
 /// One entry of getStats().
 struct StatRow {
-    using Value = std::variant<double, bool, std::string>;
+    using Value = std::variant<double, bool, std::string, std::monostate>;  // the last is null
     std::string type, id;
     std::vector<std::pair<std::string, Value>> values;
     void add(std::string name, double v) { values.emplace_back(std::move(name), v); }
     void addText(std::string name, std::string v) { values.emplace_back(std::move(name), std::move(v)); }
     void addFlag(std::string name, bool v) { values.emplace_back(std::move(name), v); }
+    void addNull(std::string name) { values.emplace_back(std::move(name), std::monostate{}); }
 };
 
 /// What takes the packets of one receiver, on the network's thread. They come

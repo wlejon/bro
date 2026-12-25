@@ -1,6 +1,7 @@
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
 #include "a11y/a11y_bridge.h"
+#include "css/depth.h"
 #include "engine/frame_presenter.h"
 #include "engine/layout_pipeline.h"
 #include "engine/terminal_layers.h"
@@ -42,6 +43,14 @@ bool subtreeHasBackdropFilter(const dom::Node* node) {
     }
     for (const dom::Node* child : node->childNodes())
         if (subtreeHasBackdropFilter(child)) return true;
+    return false;
+}
+
+// Whether `elem` is in a 3D rendering context of an ancestor's: its place in
+// front of or behind the other planes is found as they are painted together.
+bool insideDepth(const dom::Element* elem) {
+    for (const dom::Element* p = elem->layoutParent(); p; p = p->layoutParent())
+        if (htmlayout::css::preserves3D(p->computedStyle())) return true;
     return false;
 }
 
@@ -209,7 +218,7 @@ void Engine::Impl::runLayoutPass(const LayoutPassSnapshot& snap) {
             };
             for (auto* e : webAnimationManager_.activeThisTick()) {
                 if (!topLayerActive && dom::isTransformOpacityOnly(e, webAnimationManager_) &&
-                    !insideSvg(e) && !subtreeHasBackdropFilter(e))
+                    !insideSvg(e) && !insideDepth(e) && !subtreeHasBackdropFilter(e))
                     raster_.promotedElements.insert(e);
                 else
                     paintIn(e);

@@ -142,6 +142,50 @@ public:
         return out;
     }
 
+    FaceRef varied(std::span<const std::pair<uint32_t, float>> wanted) const override {
+        // Its file is opened again: an FT_Face stands at one place only.
+        if (!FT_HAS_MULTIPLE_MASTERS(face_) || (file_.empty() && (!keep_ || !face_->stream || !face_->stream->base))) return nullptr;
+        const std::vector<std::pair<uint32_t, float>> stands = axes();
+        FT_Face face = nullptr;
+        FT_MM_Var* all = nullptr;
+        std::lock_guard lock(sys().mutex);
+        // (The upper half of an index is an instance of the font's own.)
+        if (file_.empty() ? FT_New_Memory_Face(sys().library, face_->stream->base, FT_Long(face_->stream->size), 0, &face)
+                          : FT_New_Face(sys().library, file_.c_str(), index_ & 0xFFFF, &face)) {
+            return nullptr;
+        }
+        if (FT_Get_MM_Var(face, &all)) {
+            FT_Done_Face(face);
+            return nullptr;
+        }
+        FontStyle style = style_;
+        std::vector<FT_Fixed> at(all->num_axis);
+        bool ok = !FT_Get_Var_Design_Coordinates(face, all->num_axis, at.data());
+        for (FT_UInt k = 0; ok && k < all->num_axis; ++k) {
+            const FT_Var_Axis& axis = all->axis[k];
+            for (const auto& [tag, value] : stands) {
+                if (uint32_t(axis.tag) == tag) at[k] = std::clamp(fixed(value), axis.minimum, axis.maximum);
+            }
+            for (const auto& [tag, value] : wanted) {
+                if (uint32_t(axis.tag) != tag) continue;
+                at[k] = std::clamp(fixed(value), axis.minimum, axis.maximum);
+                if (tag == FT_MAKE_TAG('w', 'g', 'h', 't')) style.weight = int(float(at[k]) / 65536 + 0.5f);
+                if (tag == FT_MAKE_TAG('w', 'd', 't', 'h')) style.stretch = float(at[k]) / 65536;
+            }
+        }
+        ok = ok && !FT_Set_Var_Design_Coordinates(face, all->num_axis, at.data());
+        FT_Done_MM_Var(sys().library, all);
+        if (!ok) {
+            FT_Done_Face(face);
+            return nullptr;
+        }
+        auto made = std::make_shared<FreeTypeFace>(face, keep_, family_, style, bold_, lean_);
+        made->file_ = file_, made->index_ = index_;
+        return made;
+    }
+    /// The file it was opened from, which varied() opens again.
+    void from(const std::string& file, int index) { file_ = file, index_ = index; }
+
     FontMetrics metrics(float size, Hint hint) const override {
         std::lock_guard lock(mutex_);
         FontMetrics m;
@@ -355,6 +399,8 @@ private:
     mutable std::mutex mutex_;   // a FreeType face is one thread's at a time
     FT_Face face_;
     std::shared_ptr<const void> keep_;
+    std::string file_;
+    int index_ = 0;
     bool bold_;
     Matrix lean_;
     mutable std::vector<Sized> sizes_;   // the latest first
@@ -379,7 +425,7 @@ int number(const FcPattern* p, const char* what, int otherwise) {
 Pattern asked(FontStyle style) {
     Pattern p(FcPatternCreate());
     FcPatternAddInteger(p.get(), FC_WEIGHT, int(FcWeightFromOpenTypeDouble(style.weight)));
-    FcPatternAddInteger(p.get(), FC_WIDTH, FC_WIDTH_NORMAL);
+    FcPatternAddInteger(p.get(), FC_WIDTH, int(style.stretch + 0.5f));   // (fontconfig has them in percent)
     FcPatternAddInteger(p.get(), FC_SLANT, style.italic ? FC_SLANT_ITALIC : FC_SLANT_ROMAN);
     return p;
 }
@@ -424,7 +470,8 @@ FaceRef faceOf(const Pattern& found) {
     made.file = reinterpret_cast<const char*>(file);
     made.index = number(found.get(), FC_INDEX, 0);
     made.style = {int(FcWeightToOpenTypeDouble(number(found.get(), FC_WEIGHT, FC_WEIGHT_REGULAR)) + 0.5),
-                  number(found.get(), FC_SLANT, FC_SLANT_ROMAN) != FC_SLANT_ROMAN};
+                  number(found.get(), FC_SLANT, FC_SLANT_ROMAN) != FC_SLANT_ROMAN,
+                  float(number(found.get(), FC_WIDTH, FC_WIDTH_NORMAL))};
     FcBool is = FcFalse;
     made.bold = FcPatternGetBool(found.get(), FC_EMBOLDEN, 0, &is) == FcResultMatch && is;
     // (Of a font of bitmaps the matrix is what its size was asked for by.)
@@ -445,8 +492,10 @@ FaceRef faceOf(const Pattern& found) {
         std::lock_guard opening(sys().mutex);
         if (FT_New_Face(sys().library, made.file.c_str(), made.index, &face)) return nullptr;
     }
-    made.face = std::make_shared<FreeTypeFace>(face, nullptr, family ? reinterpret_cast<const char*>(family) : "", made.style,
-                                               made.bold, made.lean);
+    auto opened = std::make_shared<FreeTypeFace>(face, nullptr, family ? reinterpret_cast<const char*>(family) : "", made.style,
+                                                 made.bold, made.lean);
+    opened->from(made.file, made.index);
+    made.face = std::move(opened);
     sys().faces.push_back(made);
     return made.face;
 }

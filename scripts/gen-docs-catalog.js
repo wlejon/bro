@@ -76,7 +76,9 @@ const API_GROUPS = [
     ['media-devices-api.js', 'navigator.mediaDevices: microphones and outputs, getUserMedia, echo cancellation, levels, setSinkId'],
     ['media-recorder-api.js','MediaRecorder, MediaStream and its tracks, captureStream() of canvases and media elements'],
     ['media-source-api.js', 'MediaSource and SourceBuffer: WebM and fragmented MP4 in pieces, for a <video> or <audio> to play'],
-    ['text-track-api.js', 'Text tracks: subtitles and captions over a video, <track>, WebVTT and SRT, VTTCue, ::cue'],
+    ['media-tracks-api.js', 'audioTracks and videoTracks: which sound and which pictures of a file or a MediaSource play'],
+    ['media-capabilities-api.js', 'navigator.mediaCapabilities: what plays smoothly here, and getVideoPlaybackQuality(), the pictures dropped'],
+    ['text-track-api.js','Text tracks: subtitles and captions over a video, <track>, WebVTT and SRT, VTTCue, ::cue'],
     ['webcodecs-api.js', 'WebCodecs: VideoFrame, AudioData, the video and audio encoders and decoders, ImageDecoder'],
     ['webrtc-api.js', 'WebRTC: RTCPeerConnection, data channels, and tracks sent and received'],
     ['camera-api.js', 'bro.camera: cameras, their pictures with when each was taken, and cameras the program feeds'],
@@ -381,6 +383,15 @@ function buildRepos() {
   return repos;
 }
 
+// The lines of the comment a file begins with.
+function firstComment(src) {
+  const text = src.trimStart();
+  if (text.startsWith('/*')) return text.slice(0, text.indexOf('*/')).split('\n');
+  const lines = text.split('\n');
+  const end = lines.findIndex((l) => !l.startsWith('//'));
+  return end < 0 ? lines : lines.slice(0, end);
+}
+
 // An API file whose first comment lists its calls, a line each (`bro.eye.fit(renderFn, opts)
 // deterministic search ...`, three or more), lists all that it documents: a call left
 // out is one that nobody finds. Returns what is missing.
@@ -388,10 +399,9 @@ function missingFromIndexes() {
   const out = [];
   for (const file of [...listDocsByExt('.js')].sort(lexCmp)) {
     const src = Bronze.fs.readText(Bronze.path.join(DOCS_DIR, file));
-    const head = /^\s*(\/\*[\s\S]*?\*\/|(?:\/\/[^\n]*\n)+)/.exec(src);
-    if (!head) continue;
+    const head = firstComment(src);
     const listed = new Set();
-    for (const line of head[1].split('\n')) {
+    for (const line of head) {
       const m = /^\s*(?:\*|\/\/)\s+(bro\.[\w$.]+)\(.*?\)\s+\S/.exec(line);
       if (m) listed.add(m[1]);
     }

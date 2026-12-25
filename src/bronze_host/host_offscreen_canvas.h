@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bronze_host/host_class.h"
+#include "bronze_host/host_worker_listeners.h"
 
 #include <cstdint>
 #include <memory>
@@ -23,11 +24,18 @@ struct OffscreenTransfer {
     int width = 0, height = 0;
 };
 
+struct OffscreenWebGL;   // host_offscreen_webgl.h
+
 struct HostOffscreenCanvas {
     int width = 0, height = 0;
-    std::shared_ptr<canvas::CanvasScene> scene;   // made by getContext('2d')
+    // What getContext('2d') draws on; or, of a WebGL one, its picture for
+    // whatever takes the canvas as an image.
+    std::shared_ptr<canvas::CanvasScene> scene;
+    std::unique_ptr<OffscreenWebGL> gl;
     std::shared_ptr<OffscreenLink> link;
+    bool has2d = false;
     bool detached = false;                        // transferred away
+    WorkerListeners events;
 
     HostOffscreenCanvas();
     ~HostOffscreenCanvas();
@@ -52,10 +60,14 @@ std::string takeOffscreenCanvas(bronze::embed::Value v, OffscreenTransfer& out);
 bronze::embed::Value transferCanvasControl(dom::Element* el, int width, int height);
 
 /// The end of a thread's turn: what its OffscreenCanvases have drawn goes to
-/// the canvases they draw.
+/// the canvases they draw, and their WebGL contexts' events are told.
 void commitOffscreenCanvases();
-/// Once a frame on the page: those canvases take it.
+/// Once a frame on the page: the same, and those canvases take it.
 void showOffscreenCanvases();
+/// A worker runs no more script: its WebGL contexts go, before the device can.
+void releaseOffscreenCanvases();
+/// What a listener of a canvas threw, to the realm's `error`.
+void reportOffscreenThrow(bronze::embed::Value thrown);
 
 /// PNG or JPEG bytes of straight RGBA pixels, and a Blob of bytes (dom_canvas.cpp).
 bool encodeCanvasPixels(const std::vector<uint8_t>& rgba, int w, int h, const std::string& type, double quality,

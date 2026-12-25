@@ -104,6 +104,7 @@ void startCast(Host& h, const CallPtr& c) {
     const std::string format = c->str("format", "png");
     if (format != "png" && format != "jpeg")
         return h.fail(c, kInvalidParams, "Screencasts are png or jpeg, not " + format);
+    if (h.windowOf(c)) return h.fail(c, kServerError, "bro casts the app's own window only");
     std::erase_if(g_casts, [&](const CastPtr& o) { return o->conn == c->conn && o->session == c->session; });
     auto cast = std::make_shared<Cast>();
     cast->conn = c->conn;

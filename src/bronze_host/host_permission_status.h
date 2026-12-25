@@ -14,6 +14,11 @@ void installPermissionStatusModule();
 // last heard look again. The page's thread.
 void checkPermissionStatuses();
 
+// What a tool (src/cdp) has one compartment's document told of the permission
+// `name`, whether bro has it or not: 'granted', 'denied' or 'prompt'; empty:
+// bro's own answer again. The page's thread.
+void overridePermissionStatus(uint64_t compartment, const std::string& name, const std::string& state);
+
 // The realm hears of no more changes.
 void forgetRealmPermissionStatuses(const RealmLink& link);
 

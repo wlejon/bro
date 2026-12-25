@@ -10,7 +10,7 @@
 
     const g = globalThis;
     const hooks = __bro_fonts;
-    const inner = new WeakMap();   // FontFace -> { family, style, weight, display, status, bytes, urls, loaded, settle, fail, css }
+    const inner = new WeakMap();   // FontFace -> { family, DESCRIPTORS' names, status, bytes, urls, loaded, settle, fail, css }
 
     function domException(message, name) {
         return typeof g.DOMException === 'function' ? new g.DOMException(message, name) : Object.assign(new Error(message), { name });
@@ -20,11 +20,19 @@
         if (!s) throw new TypeError('not a FontFace');
         return s;
     }
-    function weightOf(w) {
-        const text = String(w).trim();
-        const n = text === 'normal' ? 400 : text === 'bold' ? 700 : parseFloat(text);
-        if (!(n >= 1 && n <= 1000)) throw domException("FontFace: weight '" + text + "' is not 1 to 1000, normal or bold", 'SyntaxError');
-        return n;
+    /** What a FontFace says of itself: its name in CSS, and what it is unless said. */
+    const DESCRIPTORS = {
+        style: ['font-style', 'normal'], weight: ['font-weight', 'normal'], stretch: ['font-stretch', 'normal'],
+        unicodeRange: ['unicode-range', 'U+0-10FFFF'], featureSettings: ['font-feature-settings', 'normal'],
+        variationSettings: ['font-variation-settings', 'normal'], display: ['font-display', 'auto'],
+        ascentOverride: ['ascent-override', 'normal'], descentOverride: ['descent-override', 'normal'],
+        lineGapOverride: ['line-gap-override', 'normal'], sizeAdjust: ['size-adjust', '100%'],
+    };
+    function descriptor(name, given) {
+        const css = DESCRIPTORS[name][0], text = String(given).trim();
+        const value = hooks.descriptor(css, text);
+        if (value === undefined) throw domException("FontFace: '" + text + "' is no " + css, 'SyntaxError');
+        return value;
     }
     const unquote = (name) => name.trim().replace(/^(["'])(.*)\1$/, '$2');
 
@@ -32,10 +40,9 @@
         constructor(family, source, descriptors) {
             if (arguments.length < 2) throw new TypeError('new FontFace(family, source, descriptors): a family and a source (a font file\'s bytes, or url(...)) are needed');
             const d = descriptors || {}, s = {
-                family: unquote(String(family)), style: String(d.style ?? 'normal'), weight: String(d.weight ?? 'normal'),
-                display: String(d.display ?? 'auto'), status: 'unloaded', bytes: null, urls: [], css: false,
+                family: unquote(String(family)), status: 'unloaded', bytes: null, urls: [], css: false,
             };
-            weightOf(s.weight);
+            for (const name in DESCRIPTORS) s[name] = d[name] === undefined ? DESCRIPTORS[name][1] : descriptor(name, d[name]);
             s.loaded = new Promise((settle, fail) => { s.settle = settle; s.fail = fail; });
             s.loaded.catch(() => {});   // a page that never looks is not told of an unhandled rejection
             inner.set(this, s);
@@ -49,9 +56,7 @@
             if (!s.urls.length) throw domException("FontFace: source '" + text.slice(0, 60) + "' is not a font file's bytes and names no url(...)", 'SyntaxError');
         }
         get family() { return of(this).family; }
-        get style() { return of(this).style; }
-        get weight() { return of(this).weight; }
-        get display() { return of(this).display; }
+        set family(name) { change(this, 'family', unquote(String(name))); }
         get status() { return of(this).status; }
         get loaded() { return of(this).loaded; }
         load() {
@@ -77,6 +82,24 @@
         }
     }
 
+    for (const name in DESCRIPTORS) {
+        Object.defineProperty(FontFace.prototype, name, {
+            get() { return of(this)[name]; },
+            set(value) { change(this, name, descriptor(name, value)); },
+            enumerable: true, configurable: true,
+        });
+    }
+    /** What is drawn follows what a script's face says of itself; a rule's own is not to be changed here. */
+    function change(face, name, value) {
+        const s = of(face);
+        if (s.css) throw domException("FontFace: '" + s.family + "' is a @font-face rule's: change the rule", 'InvalidModificationError');
+        s[name] = value;
+        if (!s.registered) return;
+        hooks.remove(s.registered);
+        s.registered = 0;
+        register(null, s);
+    }
+
     function take(face, s, bytes) {
         if (!hooks.readable(bytes)) {
             s.status = 'error';
@@ -88,14 +111,15 @@
     }
     function register(set, s) {
         if (s.registered) return;
-        s.registered = hooks.add(s.family, weightOf(s.weight), s.style !== 'normal', s.bytes);
+        const says = Object.keys(DESCRIPTORS).map((name) => DESCRIPTORS[name][0] + ':' + s[name].replace(/\n/g, ' ')).join('\n');
+        s.registered = hooks.add(s.family, says, s.bytes);
     }
     /** A @font-face rule's face. */
     function cssFace(f) {
         const face = Object.create(FontFace.prototype), loaded = f.loaded ? Promise.resolve(face)
             : Promise.reject(domException("@font-face '" + f.family + "': no source of it could be loaded", 'NetworkError'));
         loaded.catch(() => {});
-        inner.set(face, { family: f.family, style: f.italic ? 'italic' : 'normal', weight: String(f.weight), display: 'auto', status: f.loaded ? 'loaded' : 'error', loaded, css: true });
+        inner.set(face, { ...f, status: f.loaded ? 'loaded' : 'error', loaded, css: true });
         return face;
     }
 
@@ -111,7 +135,7 @@
         const s = sets.get(set), seen = new Map();
         const css = s.native.faces().map((f) => {
             // One object for a rule as long as it says the same.
-            const key = [f.family, f.weight, f.italic, f.loaded].join('\n'), face = s.css.get(key) ?? cssFace(f);
+            const key = JSON.stringify(f), face = s.css.get(key) ?? cssFace(f);
             seen.set(key, face);
             return face;
         });

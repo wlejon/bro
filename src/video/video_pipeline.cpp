@@ -1,5 +1,6 @@
 #include "video/video_pipeline.h"
 
+#include "video/decode_limits.h"
 #include "video/media_backend.h"
 
 #include "util/log.h"
@@ -84,17 +85,25 @@ bool VideoPipeline::adoptSource(const MediaBackend& backend,
     // A different file is a different frame interval, and nothing measured about
     // the last one says anything about this one.
     seenIntervalNs_ = -1;
+    counts_ = {};
+    shownTook_ = -1;
+    submitted_.clear();
+    decodeNs_ = 0;
+    codec_ = Codec::Unknown;
 
     TimeNs videoDuration = 0;
     TimeNs audioDuration = 0;
 
-    for (const auto& t : source->tracks()) {
+    tracks_ = source->tracks();
+    for (const auto& t : tracks_) {
         if (t.kind == TrackKind::Video && videoTrackId_ == 0) {
+            if (wantedVideo_ && t.id != wantedVideo_) continue;
             auto dec = backend.makeVideoDecoder ? backend.makeVideoDecoder(t) : nullptr;
             if (!dec) continue;
             vdec_ = std::move(dec);
             vdec_->keepOnDevice(true);
             videoTrackId_ = t.id;
+            codec_ = t.codec;
             frameW_ = static_cast<int>(t.width);
             frameH_ = static_cast<int>(t.height);
             videoDuration = t.durationNs;
@@ -214,6 +223,7 @@ void VideoPipeline::beginNextRound() {
     ++workerEpoch_;
     source_->seekTo(0);
     vdec_->flush();
+    submitted_.clear();
     if (adec_) adec_->flush();
     drained_ = false;
     // `decodedThroughNs_` stands until the first picture of this round is made:
@@ -240,6 +250,7 @@ void VideoPipeline::performWorkerSeek(TimeNs target, bool near, uint64_t epoch) 
 
     source_->seekTo(target);
     if (vdec_) vdec_->flush();
+    submitted_.clear();
     if (adec_) adec_->flush();
     drained_ = false;
     workerNewestPts_ = -1;   // the pictures after this one are a new position
@@ -323,11 +334,22 @@ void VideoPipeline::performWorkerSeek(TimeNs target, bool near, uint64_t epoch) 
 bool VideoPipeline::collectFramesWorker() {
     if (!vdec_) return false;
     VideoFrame frame;
-    bool collectedAny = false;
+    bool collectedAny = false, inSoftware = true;
+    uint64_t pixels = 0;
+    const auto began = std::chrono::steady_clock::now();
     while (vdec_->nextFrame(frame)) {
         Picture p = takePictureWorker();
         storeFrame(p, frame);
         p.epoch = workerEpoch_;
+        p.took = -1;
+        for (auto it = submitted_.begin(); it != submitted_.end(); ++it) {
+            if (it->first != frame.pts) continue;
+            p.took = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - it->second).count();
+            submitted_.erase(it);
+            break;
+        }
+        pixels += static_cast<uint64_t>(frame.width) * frame.height;
+        if (frame.device) inSoftware = false;
         // During a seek every picture goes through the staging deque, because
         // that is where the seek decides whether it is still behind its target
         // (throw it away) or past it (stop). Pushing into the ring here instead
@@ -344,6 +366,11 @@ bool VideoPipeline::collectFramesWorker() {
             workerStaged_.push_back(std::move(p));
         }
         collectedAny = true;
+    }
+    decodeNs_ += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - began).count();
+    if (pixels) {
+        if (inSoftware) noteSoftwareDecode(codec_, pixels, decodeNs_);
+        decodeNs_ = 0;
     }
     return collectedAny;
 }
@@ -366,9 +393,13 @@ bool VideoPipeline::pumpOneWorker(bool* changed) {
         return false;
     }
     if (pkt.trackId != videoTrackId_) return true;
-    if (vdec_ && vdec_->decode(pkt)) {
-        if (collectFramesWorker() && changed) *changed = true;
-    }
+    if (!vdec_) return true;
+    const auto began = std::chrono::steady_clock::now();
+    if (submitted_.size() >= 64) submitted_.pop_front();   // packets no picture came of
+    submitted_.emplace_back(pkt.pts, began);
+    const bool decoded = vdec_->decode(pkt);
+    decodeNs_ += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - began).count();
+    if (decoded && collectFramesWorker() && changed) *changed = true;
     return true;
 }
 

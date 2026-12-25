@@ -19,7 +19,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace bro::dom { class Element; }
+namespace bro::dom { class Document; class Element; }
 
 namespace bro::cdp {
 
@@ -49,6 +49,7 @@ struct Session {
     bool discover = false;
     bool autoAttach = false;
     bool interceptFiles = false;  // Page.setInterceptFileChooserDialog
+    bool interceptDrags = false;  // Input.setInterceptDrags
     struct FilterEntry {
         std::string type;    // empty: any
         bool exclude = false;
@@ -74,8 +75,8 @@ struct Call {
 };
 using CallPtr = std::shared_ptr<Call>;
 
-/// A document shown in the page: the app's (compartment 0), an <iframe>'s or
-/// an <appview>'s.
+/// A document shown in a page: the app's (compartment 0), a secondary
+/// window's, an <iframe>'s or an <appview>'s.
 struct Frame {
     uint64_t comp = 0;
     const dom::Element* host = nullptr;  // the element it is shown in; only compared
@@ -105,6 +106,7 @@ struct WindowPage {
     uint64_t window = 0;     // engine::WindowHost::id
     uint64_t comp = 0;       // its document's; 0 until there is one
     std::string title, url;
+    std::string context;     // the browser context it is in; empty: the default one
     CallPtr asked;           // Target.createTarget, answered once it is there
     int width = 0, height = 0;  // before Emulation changed them; 0: it has not
 };
@@ -129,6 +131,12 @@ public:
     /// A method `answers` refuses waits until the page goes on.
     void runPaused(const std::string& domain, const std::function<bool()>& done,
                    const std::function<bool(const std::string& method)>& answers);
+    /// The same, until no session of the page target `page` ("": of any) has
+    /// `domain` enabled.
+    void runPaused(const std::string& page, const std::string& domain, const std::function<bool()>& done,
+                   const std::function<bool(const std::string& method)>& answers);
+    /// In runPaused: a script is under way, and no frame can be made.
+    bool inScript() const { return inScript_; }
 
     engine::Engine& engine() { return *engine_; }
     bool hasEngine() const { return engine_ != nullptr; }
@@ -136,7 +144,8 @@ public:
     // ---- replies and events -------------------------------------------------
     void reply(const CallPtr& call, std::string_view resultJson = "{}");
     void fail(const CallPtr& call, int code, const std::string& message);
-    /// To every page session with the method's domain enabled.
+    /// To the app page's sessions with the method's domain enabled; Debugger's,
+    /// to every page's, since one page thread stops for all of them.
     void event(const std::string& method, std::string_view params);
     void eventTo(const Session& s, const std::string& method, std::string_view params);
     /// True when a page session has `domain` enabled.
@@ -154,17 +163,17 @@ public:
     void forward(std::initializer_list<const char*> methods);
 
     // ---- targets (cdp_target.cpp) -------------------------------------------
-    std::string targetInfo(Session::Kind kind) const;
-    void targetChanged();   // the page's title or URL
+    void targetChanged();   // the app page's title or URL
     void connectionOpened(uint64_t conn, const std::string& path);
     void connectionClosed(uint64_t conn);
     void autoAttachFrom(Session& from);
-    std::string attach(Session& from, Session::Kind kind);
     void detach(Session& s);
     const std::string& pageTarget() const { return pageTarget_; }
     const std::string& tabTarget() const { return tabTarget_; }
     const std::string& browserTarget() const { return browserId_; }
     const std::string& browserContext() const { return browserContext_; }
+    /// The browser context a page or tab target is in.
+    std::string contextOf(const std::string& targetId);
 
     // By target id: the browser's, a tab's or a page's.
     std::string targetInfo(const std::string& targetId) const;
@@ -271,7 +280,6 @@ public:
     int nextScriptId = 1;
 
     // Fetch.enable's patterns and Network's settings, as JSON for the agents.
-    std::string fetchPatterns = "null";
     std::map<std::string, std::string> fetchAt;  // by page target; none: "null"
     std::string fetchPatternsOf(const std::string& pageId) const {
         const auto it = fetchAt.find(pageId);
@@ -296,6 +304,7 @@ private:
     engine::Engine* engine_ = nullptr;
     Server server_;
     bool pumping_ = false;
+    bool inScript_ = false;
     bool pageLeaving_ = false;     // from what asked for a new page to pageStarting
     bool pageLoading_ = false;     // from pageStarting to its document's end
     double loadingSince_ = 0;
@@ -394,6 +403,24 @@ void settleWindows(Host& h);
 /// `url` as a page of the app (a file: URL in its folder becomes the app's
 /// own), or the net:: error that says why it is none (cdp_page.cpp).
 const char* appPageUrl(Host& h, std::string& url);
+
+/// The navigation history of each page target (cdp_history.cpp): it shows a new
+/// document, its reload was asked for, its document `doc` is looked at again,
+/// and it is gone.
+void registerHistoryMethods(Host& h);
+void historyDocument(const std::string& page, const std::string& url);
+void historyReloading(const std::string& page);
+void historySync(const std::string& page, dom::Document* doc);
+void historyForget(const std::string& page);
+
+/// Where a client says a page is, and whether the page may know
+/// (cdp_permissions.cpp): `page`'s agents' setting, as JSON. Every document of
+/// it is told of the permission too.
+void registerPermissionMethods(Host& h);
+std::string geolocationOf(Host& h, const std::string& page);
+void syncPermissions(Host& h, uint64_t comp);
+void permissionsForget(const std::string& page);
+void permissionsReset();
 
 /// The screencasts (cdp_screencast.cpp): once a pump, and whether any runs.
 void registerScreencastMethods(Host& h);

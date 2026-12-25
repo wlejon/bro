@@ -20,7 +20,7 @@
 namespace bro::canvas { class CanvasScene; }
 namespace bro::render { class CommandBuffer; struct DecodedImage; class ImageRequest; class RecordingRenderer; }
 namespace bro::dom { class Element; class Node; }
-namespace htmlayout::css { class ComputedStyle; }
+namespace htmlayout::css { class ComputedStyle; struct Matrix3D; }
 namespace htmlayout::layout { struct LayoutBox; struct PlacedTextRun; struct Rect; }
 
 namespace bro::layout {
@@ -527,6 +527,27 @@ private:
     // already inside a promoted SC subtree; false at the top. Ignored in All /
     // BaseSkipPromoted modes.
     void paintStackingContext(StackingContext* sc, bool withinPromoted = false, bool isRoot = false);
+    // The clips between a stacking context's root and something painted out of
+    // line in it, to the renderer and the clip stack, and off them again.
+    void pushClips(const std::vector<ClipRect>& clips);
+    void popClips(const std::vector<ClipRect>& clips);
+
+    // 3D rendering contexts (draw_traversal_depth.cpp). An element that keeps
+    // depth (css::preserves3D) paints, in place of its stacking context's
+    // steps, every plane of its 3D rendering context: its own, and those of its
+    // children's stacking contexts, each placed by all of the transforms from
+    // here to it, the farthest first (orderByDepth). `bare`: without its own
+    // transform, which is applied already or not wanted.
+    struct DepthItem;
+    void paintDepth(StackingContext* sc, bool withinPromoted, bool bare);
+    void collectDepth(StackingContext* sc, const htmlayout::css::Matrix3D& through, bool withinPromoted,
+                      std::vector<DepthItem>& out);
+    // A context's transform about its origin, then its parent's perspective.
+    htmlayout::css::Matrix3D ownMatrix(const StackingContext* sc) const;
+    // backface-visibility: hidden, and its back seen through `m`.
+    static bool backHidden(const StackingContext* sc, const htmlayout::css::Matrix3D& m);
+    // The context about to be painted under a matrix with its transform in it.
+    const StackingContext* depthPlaced_ = nullptr;
 
     // The top layer (dom::Document::topLayer, draw_traversal_top_layer.cpp).
     // buildStackingContextTree lifts each entry's subtree out of its ancestors

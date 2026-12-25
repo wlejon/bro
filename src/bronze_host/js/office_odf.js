@@ -91,6 +91,7 @@
             this.names = new Map();
             this.prefix = '';
             this.pictures = new Map();
+            this.objects = new Map();  // by name { xml, mime }: files within the file
             this.count = 0;
             this.notes = 0;
             this.codeStyle = null;
@@ -100,7 +101,7 @@
         auto(family, inner, attrs = {}) {
             const key = this.prefix + family + JSON.stringify(attrs) + inner;
             if (this.names.has(key)) return this.names.get(key);
-            const name = this.prefix + { paragraph: 'P', text: 'T', table: 'Ta', 'table-column': 'co', 'table-row': 'ro', 'table-cell': 'ce', graphic: 'gr', presentation: 'pr', 'drawing-page': 'dp' }[family] + ++this.count;
+            const name = this.prefix + { paragraph: 'P', text: 'T', table: 'Ta', 'table-column': 'co', 'table-row': 'ro', 'table-cell': 'ce', graphic: 'gr', presentation: 'pr', 'drawing-page': 'dp', section: 'Sect' }[family] + ++this.count;
             this.list.push(el('style:style', { 'style:name': name, 'style:family': family, ...attrs }, inner));
             this.names.set(key, name);
             return name;
@@ -121,6 +122,12 @@
             const name = 'Pictures/image' + (this.pictures.size + 1) + '.' + info.type;
             this.pictures.set(name, { bytes, info });
             return { name, ...info };
+        }
+        // Puts a chart's or formula's content into the file, and answers its name there.
+        object(xml, mime) {
+            const name = 'Object ' + (this.objects.size + 1);
+            this.objects.set(name, { xml, mime });
+            return name;
         }
         frame(attrs, m, alt) {
             return el('draw:frame', { 'draw:name': 'Picture ' + ++this.count, ...attrs }, el('draw:image', { 'xlink:href': m.name, 'xlink:type': 'simple', 'xlink:show': 'embed', 'xlink:actuate': 'onLoad' }) + (alt ? '<svg:desc>' + esc(alt) + '</svg:desc>' : ''));
@@ -169,6 +176,10 @@
             ])), 'text/xml');
             if (more.settings) add('settings.xml', root('document-settings', el('office:settings', {}, more.settings)), 'text/xml');
             for (const [name, m] of this.pictures) add(name, m.bytes, IMAGES[m.info.type]);
+            for (const [name, o] of this.objects) {
+                add(name + '/content.xml', o.xml, 'text/xml');
+                files.push(el('manifest:file-entry', { 'manifest:full-path': name + '/', 'manifest:version': '1.3', 'manifest:media-type': o.mime }));
+            }
             out.add('META-INF/manifest.xml', HEAD + el('manifest:manifest', { 'xmlns:manifest': URN + 'manifest:1.0', 'manifest:version': '1.3' }, [el('manifest:file-entry', { 'manifest:full-path': '/', 'manifest:version': '1.3', 'manifest:media-type': mime }), ...files]));
             return out.finish();
         }
@@ -234,6 +245,8 @@
             }
             return null;
         }
+        // Takes what only one kind of document has in its paragraphs, and answers whether it did.
+        special() { return false; }
         // What a paragraph holds, as runs. Boxes go to `this.boxes`; the first bookmark to `mark.id`.
         inline(node, props, out, mark = {}) {
             const text = (t) => out.push({ ...props, text: t });
@@ -245,6 +258,7 @@
                     if (t) out.push({ ...props, text: t, flow: true });
                     continue;
                 }
+                if (this.special(c, props, out)) continue;
                 const a = c.attrs;
                 switch (c.name) {
                     case 'text:s': text(' '.repeat(Math.min(10000, Number(a['text:c'] || 1)))); break;
@@ -286,7 +300,10 @@
                 return;
             }
             const box = kid(node, 'draw:text-box'), bytes = box ? null : this.image(node), a = node.attrs;
-            if (box) this.boxes.push(box);
+            if (box) {
+                box.frame = node;
+                this.boxes.push(box);
+            }
             if (!bytes || !office.imageInfo(bytes)) return;
             const run = { image: bytes }, w = pts(a['svg:width']), h = pts(a['svg:height']), alt = textOf(kid(node, 'svg:desc')) || textOf(kid(node, 'svg:title'));
             if (w) run.width = Math.round(w / 0.75);

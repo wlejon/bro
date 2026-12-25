@@ -198,6 +198,14 @@ void installNavigatorGlobal() {
         nav.set("appVersion", ev::fromUtf8("5.0 (Bro/1.0)"));
         nav.set("doNotTrack", ev::null());
         nav.set("pdfViewerEnabled", ev::fromBool(false));
+        // Empty where no PDF viewer is, as in browsers (HTML 8.9.1.6).
+        for (const char* list : {"plugins", "mimeTypes"}) {
+            ObjectBuilder none(hostArrayOf(0, [](size_t) { return ev::null(); }));
+            none.def("item", 1, [](Value, std::span<const Value>) { return ev::null(); });
+            none.def("namedItem", 1, [](Value, std::span<const Value>) { return ev::null(); });
+            none.def("refresh", 0, [](Value, std::span<const Value>) { return ev::undefined(); });
+            nav.set(list, none.get());
+        }
         nav.set("webdriver", ev::fromBool(false));
         // (`mediaDevices` is js/media_devices.js's.)
     }

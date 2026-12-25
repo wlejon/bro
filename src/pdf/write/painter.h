@@ -80,8 +80,9 @@ struct Recolour {
 class Painter {
 public:
     /// `backdrops`: something on the page filters what lies under it, so what
-    /// is drawn is also kept as pixels.
-    Painter(Pool& pool, float width, float height, bool backdrops);
+    /// is drawn is also kept as pixels. `bleed`: how far past its edges the page
+    /// is drawn.
+    Painter(Pool& pool, float width, float height, bool backdrops, float bleed = 0);
     ~Painter();
 
     void save();
@@ -272,6 +273,7 @@ private:
 
     Pool& pool_;
     float width_, height_;
+    float bleed_ = 0;
     State now_;
     std::vector<State> stack_;
     std::vector<Stream> streams_;

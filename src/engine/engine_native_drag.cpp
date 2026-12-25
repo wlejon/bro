@@ -163,4 +163,36 @@ void Engine::handleOwnDragEnd(const std::string& action) {
     handleMouseUp(impl_->input_.lastMouseX, impl_->input_.lastMouseY, 1);
 }
 
+void Engine::interceptDrags(bool on) { impl_->input_.dragDrop.setHolding(on); }
+bool Engine::takeHeldDrag() { return impl_->input_.dragDrop.takeHeld(); }
+bool Engine::dragHeld() const { return impl_->input_.dragDrop.held(); }
+
+void Engine::holdOutsideDrag(const std::vector<std::pair<std::string, std::string>>& items) {
+    impl_->input_.dragDrop.holdOutside();
+    dom::DragDataStore& store = dom::dragDataStore();
+    store.reset();
+    for (const auto& [mime, text] : items) store.data[mime] = text;
+}
+
+void Engine::moveHeldDrag(float x, float y) {
+    if (!dragHeld() || !impl_->document_) return;
+    impl_->input_.lastMouseX = x;
+    impl_->input_.lastMouseY = y;
+    impl_->input_.dragDrop.carry(hitTest(x, y - static_cast<float>(contentTop()) + impl_->scrollY_), x, y);
+}
+
+void Engine::dropHeldDrag(float x, float y) {
+    if (!dragHeld() || !impl_->document_) return;
+    if (hitTest(x, y - static_cast<float>(contentTop()) + impl_->scrollY_) != impl_->input_.dragDrop.over())
+        moveHeldDrag(x, y);
+    // As the button coming up over the page: drop, then dragend.
+    if (dragHeld()) handleMouseUp(x, y, 1);
+}
+
+void Engine::cancelHeldDrag() {
+    if (!dragHeld()) return;
+    impl_->input_.dragDrop.cancel();
+    impl_->markAppBaseDirty();
+}
+
 }  // namespace bro::engine

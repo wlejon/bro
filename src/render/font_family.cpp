@@ -1,11 +1,17 @@
 #include "render/font_family.h"
+#include "render/font_request.h"
 #include "render/system_fonts.h"
 
-
+#include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
+#include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
+#include <tuple>
+#include <unordered_map>
 #include <utility>
 
 namespace bro::render {
@@ -69,27 +75,44 @@ int weightRank(int desired, int face) {
 
 } // namespace
 
-CustomFontMatch matchCustomFontFace(const FontFaceList& faces, std::string_view family, int weight, bool italic) {
+// How far a face's width is from the one wanted: up to normal, the narrower
+// ones come before the wider.
+static float stretchRank(float desired, const CustomFontFace& f) {
+    const float has = std::clamp(desired, f.stretch, std::max(f.stretch, f.stretchMax));
+    const bool first = desired <= 100 ? has <= desired : has >= desired;
+    return std::fabs(has - desired) + (first ? 0.0f : 10000.0f);
+}
+
+CustomFontMatch matchCustomFontFace(const FontFaceList& faces, std::string_view family, const gfx::FontStyle& style) {
+    const int weight = style.weight;
+    const bool italic = style.italic;
     CustomFontMatch best;
-    bool bestStyleMatches = false;
-    int bestRank = 0;
+    std::vector<const CustomFontFace*> alike;
+    // Width narrows first, then style: a face of the wanted style beats any
+    // weight of the other style.
+    std::tuple<float, bool, int> bestRank;
     for (const auto& f : faces) {
         if (!f.face || !equalsIgnoreAsciiCase(f.family, family)) continue;
-        const bool styleMatches = f.italic == italic;
-        const int rank = weightRank(weight, f.weight);
-        // Style narrows first: a face of the wanted style beats any weight
-        // of the other style.
-        if (!best.face || (styleMatches && !bestStyleMatches) ||
-            (styleMatches == bestStyleMatches && rank <= bestRank)) {
-            best.face = &f;
-            bestStyleMatches = styleMatches;
-            bestRank = rank;
-        }
+        const std::tuple<float, bool, int> rank{
+            stretchRank(style.stretch, f), f.italic != italic,
+            weightRank(weight, std::clamp(weight, f.weight, std::max(f.weight, f.weightMax)))};
+        if (!alike.empty() && rank > bestRank) continue;
+        if (rank != bestRank) alike.clear();
+        alike.push_back(&f);
+        bestRank = rank;
     }
-    if (best.face) {
-        best.syntheticBold = weight >= 600 && best.face->weight < 600;
-        best.syntheticItalic = italic && !best.face->italic;
+    if (alike.empty()) return best;
+    std::reverse(alike.begin(), alike.end());
+    auto chosen = alike.begin();
+    if (alike.size() > 1) {
+        const auto spaced = std::find_if(alike.begin(), alike.end(), [](const CustomFontFace* f) { return f->face->has(U' '); });
+        if (spaced != alike.end()) chosen = spaced;
     }
+    best.face = *chosen;
+    alike.erase(chosen);
+    best.others = std::move(alike);
+    best.syntheticBold = weight >= 600 && std::max(best.face->weight, best.face->weightMax) < 600;
+    best.syntheticItalic = italic && !best.face->italic;
     return best;
 }
 
@@ -117,35 +140,145 @@ static gfx::FaceRef installed(const std::string& name, gfx::FontStyle style) {
     return face;
 }
 
-static gfx::FaceRef installedFace(std::string_view cssFamily, gfx::FontStyle style, const FontFaceList* faces,
-                                  CustomFontMatch& match) {
+// The names in a font-family value.
+static std::vector<std::string> namesIn(std::string_view cssFamily) {
     std::istringstream stream{std::string(cssFamily)};
+    std::vector<std::string> out;
     std::string name;
     while (std::getline(stream, name, ',')) {
         while (!name.empty() && (name.front() == ' ' || name.front() == '\'' || name.front() == '"')) name.erase(name.begin());
         while (!name.empty() && (name.back() == ' ' || name.back() == '\'' || name.back() == '"')) name.pop_back();
-        if (name.empty()) continue;
-        if (faces) {
-            match = matchCustomFontFace(*faces, name, style.weight, style.italic);
-            if (match.face) return match.face->face;
-        }
-        if (const char* resolved = resolveGenericFamily(name)) {
-            if (auto face = installed(resolved, style)) return face;
-        }
-        // Faces with an OpenType MATH table, on every platform.
-        if (name == "math")
-            for (const char* known : {"Cambria Math", "STIX Two Math", "Latin Modern Math", "Noto Sans Math",
-                                      "TeX Gyre DejaVu Math", "Asana Math"})
-                if (auto face = installed(known, style)) return face;
-        if (auto face = installed(name, style)) return face;
-#if !defined(_WIN32) && !defined(__APPLE__)
-        if (name == "monospace") {
-            if (auto face = installed("Liberation Mono", style)) return face;
-        }
-#endif
-        if (const char* alternate = alternateFamilyName(name))
-            if (auto face = installed(alternate, style)) return face;
+        if (!name.empty()) out.push_back(name);
     }
+    return out;
+}
+
+// The installed face one of those names stands for, or null.
+static gfx::FaceRef installedAs(const std::string& name, gfx::FontStyle style) {
+    if (const char* resolved = resolveGenericFamily(name)) {
+        if (auto face = installed(resolved, style)) return face;
+    }
+    // Faces with an OpenType MATH table, on every platform.
+    if (name == "math")
+        for (const char* known : {"Cambria Math", "STIX Two Math", "Latin Modern Math", "Noto Sans Math",
+                                  "TeX Gyre DejaVu Math", "Asana Math"})
+            if (auto face = installed(known, style)) return face;
+    if (auto face = installed(name, style)) return face;
+#if !defined(_WIN32) && !defined(__APPLE__)
+    if (name == "monospace") {
+        if (auto face = installed("Liberation Mono", style)) return face;
+    }
+#endif
+    if (const char* alternate = alternateFamilyName(name))
+        if (auto face = installed(alternate, style)) return face;
+    return nullptr;
+}
+
+namespace {
+
+constexpr uint32_t kWeightAxis = 0x77676874, kWidthAxis = 0x77647468;   // wght, wdth
+
+// A variable font at `axes`; of those it has not, or stands at already, nothing.
+gfx::FaceRef placed(const gfx::FaceRef& face, const htmlayout::css::FontAxes& axes) {
+    if (!face || axes.empty()) return face;
+    htmlayout::css::FontAxes moved;
+    for (const auto& [tag, at] : face->axes())
+        for (const auto& [asked, to] : axes)
+            if (asked == tag && to != at) moved.emplace_back(tag, to);
+    if (moved.empty()) return face;
+    static std::mutex mutex;
+    static auto& made = *new std::unordered_map<std::string, gfx::FaceRef>;   // fonts are used until the process ends
+    const std::string key = std::to_string(face->id()) + ' ' + htmlayout::css::fontAxesText(moved);
+    std::lock_guard lock(mutex);
+    if (const auto it = made.find(key); it != made.end()) return it->second;
+    if (made.size() >= 512) made.clear();
+    gfx::FaceRef varied = face->varied(moved);
+    return made[key] = varied ? std::move(varied) : face;
+}
+
+// The style and design of the text a font is for.
+struct Wanted {
+    gfx::FontStyle style;
+    float size = 0;
+    FontRequest request;
+
+    gfx::FaceRef of(const PageFace& page) const {
+        return placed(page.at(style, request.opticalSizing ? size : 0), request.axes);
+    }
+    gfx::FaceRef installed(const std::string& name) const { return standing(installedAs(name, style)); }
+    // One of the system's variable fonts comes at the nearest of its named designs.
+    gfx::FaceRef standing(gfx::FaceRef face) const {
+        if (!face) return face;
+        htmlayout::css::FontAxes axes;
+        if (face->style().weight != style.weight) axes.emplace_back(kWeightAxis, static_cast<float>(style.weight));
+        if (face->style().stretch != style.stretch) axes.emplace_back(kWidthAxis, style.stretch);
+        for (const auto& [tag, to] : request.axes) {
+            std::erase_if(axes, [tag](const auto& a) { return a.first == tag; });
+            axes.emplace_back(tag, to);
+        }
+        return placed(face, axes);
+    }
+};
+
+// What comes after a font's own face: a page's faces, and installed families,
+// which are looked up when a character is first wanted of them.
+class RestOfFamilies final : public gfx::MoreFaces {
+public:
+    explicit RestOfFamilies(const Wanted& wanted) : wanted_(wanted) {}
+
+    void add(PageFaceRef page) { rest_.push_back({nullptr, std::move(page), {}}); }
+    void add(std::string name) { rest_.push_back({nullptr, nullptr, std::move(name)}); }
+    bool empty() const { return rest_.empty(); }
+
+    gfx::FaceRef faceWith(char32_t c) const override {
+        std::lock_guard lock(mutex_);
+        for (Entry& e : rest_) {
+            if (e.page) {
+                if (!e.page->has(c)) continue;
+                if (!e.face) e.face = wanted_.of(*e.page);
+            } else if (!e.name.empty()) {
+                e.face = wanted_.installed(e.name);
+                e.name.clear();
+            }
+            if (e.face && e.face->glyph(c) != 0) return e.face;
+        }
+        return nullptr;
+    }
+
+private:
+    struct Entry {
+        gfx::FaceRef face;
+        PageFaceRef page;
+        std::string name;   // still to be looked up
+    };
+    const Wanted wanted_;
+    mutable std::mutex mutex_;
+    mutable std::vector<Entry> rest_;
+};
+
+}  // namespace
+
+static gfx::FaceRef firstFace(std::string_view cssFamily, const Wanted& wanted, const FontFaceList* faces,
+                              CustomFontMatch& match, std::shared_ptr<const gfx::MoreFaces>& more) {
+    const gfx::FontStyle& style = wanted.style;
+    gfx::FaceRef first;
+    auto rest = std::make_shared<RestOfFamilies>(wanted);
+    std::vector<std::string> names = namesIn(cssFamily);
+    for (std::string& name : names) {
+        CustomFontMatch found;
+        if (faces) found = matchCustomFontFace(*faces, name, style);
+        if (!first) {
+            first = found.face ? wanted.of(*found.face->face) : wanted.installed(name);
+            if (first && found.face) match = found;
+        } else if (found.face) {
+            rest->add(found.face->face);
+        } else {
+            rest->add(std::move(name));
+        }
+        for (const CustomFontFace* other : found.others) rest->add(other->face);
+    }
+    if (!rest->empty()) more = std::move(rest);
+    if (first) return first;
 #if !defined(_WIN32) && !defined(__APPLE__)
     // Blink/Chromium falls back to the UA default serif face (Liberation Serif
     // on Linux) when no family in the CSS list is installed, rather than
@@ -158,14 +291,16 @@ static gfx::FaceRef installedFace(std::string_view cssFamily, gfx::FontStyle sty
 }
 
 gfx::Font resolveFont(std::string_view cssFamily, float size, gfx::FontStyle style, const FontFaceList* faces,
-                      bool geometric) {
+                      bool geometric, std::string_view features) {
+    Wanted wanted{style, size, readFontRequest(features)};
+    if (wanted.request.stretch != 100) wanted.style.stretch = wanted.request.stretch;
     CustomFontMatch match;
     gfx::Font font;
-    font.face = installedFace(cssFamily, style, faces, match);
-    font.size = size;
-    font.bold = match.syntheticBold;
+    font.face = firstFace(cssFamily, wanted, faces, match, font.more);
+    font.size = font.face ? size * font.face->sizeAdjust() : size;
+    font.bold = match.syntheticBold && !(wanted.request.unsynthesized & 1);
     // The slant browsers synthesize: a quarter of the height.
-    if (match.syntheticItalic) font.skewX = -0.25f;
+    if (match.syntheticItalic && !(wanted.request.unsynthesized & 2)) font.skewX = -0.25f;
 #if !defined(_WIN32) && !defined(__APPLE__)
     // What is installed follows fontconfig's slight hinting; a page's own faces
     // are hinted in full, as Chromium has them.

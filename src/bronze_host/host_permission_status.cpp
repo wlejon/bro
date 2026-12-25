@@ -7,6 +7,7 @@
 #include "engine/app_permissions.h"
 
 #include <algorithm>
+#include <map>
 #include <mutex>
 #include <span>
 #include <string>
@@ -63,11 +64,30 @@ struct Watcher {
 };
 std::mutex g_mu;
 std::vector<Watcher> g_watchers;
+// overridePermissionStatus: name to state, by compartment.
+std::map<uint64_t, std::map<std::string, std::string>> g_overrides;
+
+// What a watcher compares; g_mu is held.
+std::string statesFor(const engine::AppPermissions& permissions, const RealmLink& link) {
+    std::string out = statesOf(permissions);
+    if (const auto it = g_overrides.find(link.compartment); link.page && it != g_overrides.end())
+        for (const auto& [name, state] : it->second) out += "," + name + "=" + state;
+    return out;
+}
 
 // (name) -> 'granted' | 'denied' | 'prompt', or undefined for a name bro does
 // not know
 Value stateCall(Value, std::span<const Value> a) {
     const std::string name = ev::toUtf8(argAt(a, 0));
+    if (const RealmLink link = currentRealmLink(); link.page) {
+        std::string state;
+        {
+            std::lock_guard<std::mutex> lock(g_mu);
+            if (const auto it = g_overrides.find(link.compartment); it != g_overrides.end())
+                if (const auto own = it->second.find(name); own != it->second.end()) state = own->second;
+        }
+        if (!state.empty()) return ev::fromUtf8(state);
+    }
     for (const Feature& f : kFeatures) {
         if (f.name != name) continue;
         if (f.capability.empty()) return ev::fromUtf8("granted");
@@ -80,8 +100,9 @@ Value stateCall(Value, std::span<const Value> a) {
 
 Value watchCall(Value, std::span<const Value>) {
     if (threadConfined()) return ev::undefined();
-    Watcher w{currentRealmLink(), statesOf(engine::appPermissions())};
+    Watcher w{currentRealmLink(), {}};
     std::lock_guard<std::mutex> lock(g_mu);
+    w.states = statesFor(engine::appPermissions(), w.link);
     const bool known = std::any_of(g_watchers.begin(), g_watchers.end(),
                                    [&w](const Watcher& o) { return o.link.sameRealm(w.link); });
     if (!known) g_watchers.push_back(std::move(w));
@@ -98,7 +119,7 @@ void checkPermissionStatuses() {
             // (A worker's are the app's own: host code on its thread has no
             // compartment.)
             const Compartment* c = w.link.page ? compartmentById(w.link.compartment) : nullptr;
-            std::string now = statesOf(c && c->permissions ? *c->permissions : engine::processPermissions());
+            std::string now = statesFor(c && c->permissions ? *c->permissions : engine::processPermissions(), w.link);
             if (now == w.states) continue;
             w.states = std::move(now);
             changed.push_back(w.link);
@@ -111,6 +132,22 @@ void checkPermissionStatuses() {
             callRealmHook(kHook, args);
         });
     }
+}
+
+void overridePermissionStatus(uint64_t compartment, const std::string& name, const std::string& state) {
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        std::map<std::string, std::string>& own = g_overrides[compartment];
+        const auto had = own.find(name);
+        if (state == (had == own.end() ? std::string() : had->second)) {
+            if (own.empty()) g_overrides.erase(compartment);
+            return;
+        }
+        if (state.empty()) own.erase(had);
+        else own[name] = state;
+        if (own.empty()) g_overrides.erase(compartment);
+    }
+    checkPermissionStatuses();
 }
 
 void forgetRealmPermissionStatuses(const RealmLink& link) {

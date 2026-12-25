@@ -40,7 +40,7 @@ bool hasPaintEffect(const htmlayout::css::ComputedStyle& s) {
     };
     auto opIt = s.find("opacity");
     if (opIt != s.end() && !opIt->second.empty() && std::strtof(opIt->second.c_str(), nullptr) < 1.0f) return true;
-    return hasAnyTransform(s) || set("filter", "none") || set("backdrop-filter", "none") ||
+    return hasAnyTransform(s) || htmlayout::css::asksForDepth(s) || set("filter", "none") || set("backdrop-filter", "none") ||
            set("mix-blend-mode", "normal") || set("clip-path", "none") || set("perspective", "none") ||
            set("mask", "none") || set("mask-image", "none");
 }

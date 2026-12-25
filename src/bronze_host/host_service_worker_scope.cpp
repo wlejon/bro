@@ -104,6 +104,7 @@ public:
     const char* globalClass() const override { return "ServiceWorkerGlobalScope"; }
     std::shared_ptr<Mailbox> mailbox() const override { return setup_.box; }
     WebOrigin origin() const override { return setup_.origin; }
+    std::string url() const override { return setup_.scriptUrl; }
 
     void install() override {
         t_run = setup_.run;
@@ -116,8 +117,8 @@ public:
         ev::runEntry(bro_service_worker_scope_main);
         ev::deleteProperty(global.get(), "__bro_service_worker");
         for (const char* name :
-             {"ServiceWorker", "ServiceWorkerRegistration", "registration", "serviceWorker", "clients", "location",
-              "skipWaiting", "addEventListener", "removeEventListener", "dispatchEvent", "ExtendableEvent",
+             {"ServiceWorker", "ServiceWorkerRegistration", "registration", "serviceWorker", "clients", "skipWaiting",
+ "addEventListener", "removeEventListener", "dispatchEvent", "ExtendableEvent",
               "FetchEvent", "ExtendableMessageEvent", "Client", "WindowClient", "Clients"})
             adoptGlobalProperty(name);
     }

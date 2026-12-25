@@ -8,6 +8,7 @@
 #include "engine/engine.h"
 #include "engine/iframe.h"
 #include "engine/inspector.h"
+#include "engine/window_host.h"
 #include "platform/window.h"
 
 #include <functional>
@@ -31,6 +32,25 @@ void resize(engine::Engine& e, int w, int h) {
     if (platform::Window* win = e.window()) win->setWindowSize(static_cast<uint32_t>(w), static_cast<uint32_t>(h));
 }
 
+// A secondary window's size, which its WindowPage keeps the first of.
+bool resizeWindow(Host& h, WindowPage& page, int w, int t) {
+    engine::Engine& e = h.engine();
+    engine::WindowHost* host = e.windowHosts().byId(page.window);
+    if (!host || !host->window) return false;
+    if (page.width == 0) {
+        page.width = host->width;
+        page.height = host->height;
+    }
+    if (e.displayMode() == engine::DisplayMode::Headless) e.windowHosts().resized(host->windowId, w, t);
+    else host->window->setWindowSize(static_cast<uint32_t>(w), static_cast<uint32_t>(t));
+    return true;
+}
+
+void clearWindowMetrics(Host& h, WindowPage& page) {
+    if (page.width > 0 && page.height > 0) resizeWindow(h, page, page.width, page.height);
+    page.width = page.height = 0;
+}
+
 void clearMetrics(Host& h) {
     engine::Engine& e = h.engine();
     if (g_emulated.scaled) e.setDeviceScaleFactor(1.0f);
@@ -44,6 +64,12 @@ void setMetrics(Host& h, const CallPtr& c) {
     const double scale = c->num("deviceScaleFactor");
     if (w < 0 || t < 0 || w > 16384 || t > 16384 || scale < 0)
         return h.fail(c, kInvalidParams, "Width and height values must be positive, not greater than 16384");
+    if (WindowPage* own = h.windowOf(c)) {
+        // Its scale is the display's, with a window or without.
+        if (w > 0 && t > 0 && !resizeWindow(h, *own, w, t)) return h.fail(c, kServerError, "The window is closed");
+        settleWindows(h);
+        return h.reply(c);
+    }
     if (w > 0 && t > 0) {
         if (!g_emulated.viewport) {
             g_emulated.width = e.viewportWidth();
@@ -108,7 +134,8 @@ void setMedia(Host& h, const CallPtr& c) {
 void setUserAgent(Host& h, const CallPtr& c) {
     static const std::string kId = "user-agent";
     if (!c->param("userAgent").isString()) return h.fail(c, kInvalidParams, "Invalid parameters: userAgent is a string");
-    std::erase_if(h.newDocumentScripts, [&](const auto& s) { return s.id == kId; });
+    const std::string page = h.pageOf(c);
+    std::erase_if(h.newDocumentScripts, [&](const auto& s) { return s.id == kId && s.target == page; });
     // An empty one is no override: back to the object's own.
     const std::string agent = c->str("userAgent"), platform = c->str("platform");
     const auto define = [](const char* name, const std::string& value) {
@@ -124,8 +151,10 @@ void setUserAgent(Host& h, const CallPtr& c) {
         s.source = source;
         s.conn = c->conn;
         s.session = c->session;
+        s.target = page;
         h.newDocumentScripts.push_back(s);
-        for (const Frame& f : h.frames()) h.tellAgent(f.comp, "runScript", source, "<user agent>");
+        for (const Frame& f : h.frames())
+            if (f.target == page) h.tellAgent(f.comp, "runScript", source, "<user agent>");
     }
     h.reply(c);
 }
@@ -164,6 +193,8 @@ void applyMediaEmulation(Host& h) {
     if (e.document()) applyTo(e, *e.document());
     for (const auto& d : e.iframes().docs())
         if (d && d->document) applyTo(e, *d->document);
+    for (const auto& w : e.windowHosts().all())
+        if (w && w->document) applyTo(e, *w->document);
     e.deliverMediaQueryChangesAllRealms();
     e.requestPresent();
 }
@@ -171,6 +202,7 @@ void applyMediaEmulation(Host& h) {
 void resetEmulation(Host& h) {
     if (!h.hasEngine()) return;
     clearMetrics(h);
+    for (WindowPage& w : h.windows()) clearWindowMetrics(h, w);
     h.engine().inspector().setHighlight(nullptr);
     if (g_emulated.mediaType.empty() && g_emulated.features.empty()) return;
     g_emulated.mediaType.clear();
@@ -183,7 +215,12 @@ void resetEmulation(Host& h) {
 void registerEmulationMethods(Host& h) {
     h.on("Emulation.setDeviceMetricsOverride", setMetrics);
     h.on("Emulation.clearDeviceMetricsOverride", [](Host& h, const CallPtr& c) {
-        clearMetrics(h);
+        if (WindowPage* own = h.windowOf(c)) {
+            clearWindowMetrics(h, *own);
+            settleWindows(h);
+        } else {
+            clearMetrics(h);
+        }
         h.reply(c);
     });
     h.on("Emulation.setEmulatedMedia", setMedia);
@@ -202,7 +239,7 @@ void registerEmulationMethods(Host& h) {
     // window has, and there is no other thread to hold a page's scripts on.
     h.accept({"Emulation.setTouchEmulationEnabled", "Emulation.setFocusEmulationEnabled",
               "Emulation.setEmitTouchEventsForMouse", "Emulation.setDefaultBackgroundColorOverride",
-              "Emulation.setAutoDarkModeOverride", "Emulation.clearGeolocationOverride"});
+              "Emulation.setAutoDarkModeOverride"});
 
     for (const char* name : {"Overlay.enable", "Overlay.disable"}) h.accept({name});
     h.accept({"Overlay.setInspectMode", "Overlay.setShowViewportSizeOnResize", "Overlay.setPausedInDebuggerMessage"});

@@ -45,6 +45,18 @@ namespace bro::layout {
 /// <svg> subtree.
 bool svgElementBBox(const dom::Element* el, float out[4], render::Renderer* renderer = nullptr);
 
+/// What of an element getBBox(options) takes the box of.
+struct SvgBoxParts {
+    bool fill = true;
+    bool stroke = false;
+    bool markers = false;
+    bool clipped = false;   // only what its clip paths leave
+};
+
+/// getBBox(options): the same with strokes, markers and clip paths
+/// (svg_bbox.cpp).
+bool svgElementBBox(const dom::Element* el, const SvgBoxParts& parts, float out[4], render::Renderer* renderer = nullptr);
+
 /// The outline of a shape or <path> in its own user space (what getTotalLength(),
 /// getPointAtLength() and isPointInFill() measure). False for any other element.
 bool svgElementPath(const dom::Element* el, gfx::Path& out);

@@ -207,7 +207,13 @@ private:
             const auto& call = el->pseudoBox("footnote-call");
             const float top = originY + call.contentRect.y;
             const float height = std::max(0.0f, box.margin.top) + box.fullHeight() + std::max(0.0f, box.margin.bottom);
-            f_.notes.push_back({top, top + std::max(1.0f, call.contentRect.height), el, height});
+            float paragraph = -1;
+            if (valueOf(el->computedStyle(), "footnote-policy") == "block") {
+                const dom::Element* in = el->layoutParent();
+                while (in && in != root_ && valueOf(in->computedStyle(), "display") == "inline") in = in->layoutParent();
+                if (in) paragraph = dom::absoluteBorderBox(in).y;
+            }
+            f_.notes.push_back({top, top + std::max(1.0f, call.contentRect.height), el, height, paragraph});
             return;
         }
         Flow::Set set;
@@ -408,6 +414,9 @@ Flow flowOf(dom::Element* root, float originY) {
         Walker walker(flow, root);
         walker.element(root, originY);
         walker.finish();
+        const std::string_view mode = valueOf(root->computedStyle(), "writing-mode");
+        flow.leftFirst = mode == "vertical-rl" || mode == "sideways-rl" ||
+                         (!mode.starts_with("vertical") && !mode.starts_with("sideways") && valueOf(root->computedStyle(), "direction") == "rtl");
     } else {
         flow.names.push_back({});
     }
@@ -419,13 +428,14 @@ void paginate(const Flow& flow, float from, float to, float width, const std::st
     const auto begin = [&](bool blank) {
         Sheet s;
         s.number = s.counter = int(sheets.size()) + 1;
-        s.kind = {name, s.number == 1, s.number % 2 == 0, blank};
+        s.kind = {name, s.number == 1, (s.number % 2 == 0) != flow.leftFirst, blank};
         s.style = styleOf(s.kind);
         s.scale = width > 0 ? std::min(1.0f, s.style.contentWidth() / width) : 1.0f;
         return s;
     };
     for (float at = from;;) {
-        if (side != Side::Any && ((sheets.size() + 1) % 2 == 0) != (side == Side::Left)) sheets.push_back(begin(true));
+        const bool left = ((sheets.size() + 1) % 2 == 0) != flow.leftFirst;
+        if (side != Side::Any && left != (side == Side::Left)) sheets.push_back(begin(true));
         side = Side::Any;
         Sheet sheet = begin(false);
         const float page = std::max(8.0f, sheet.style.contentHeight() / sheet.scale);
@@ -494,6 +504,7 @@ void paginate(const Flow& flow, float from, float to, float width, const std::st
             const float most = page * 0.7f;   // of them on a page
 
             decide(page - used);
+            const float without = end;        // where the page would end but for the notes
             float feet = 0, notes = 0;
             for (int turn = 0; turn < 40; ++turn) {
                 feet = 0;
@@ -509,6 +520,12 @@ void paginate(const Flow& flow, float from, float to, float width, const std::st
                 decide(before - at);   // no less can be on it
                 notes = notesHeight();
                 break;
+            }
+            for (const Flow::Note& n : flow.notes) {
+                if (n.paragraph <= at + kEps || n.paragraph >= end - kEps || n.top >= without || called(n)) continue;
+                if (!flow.hasContent(at, n.paragraph)) continue;
+                decide(n.paragraph - at);
+                notes = notesHeight();
             }
             sheet.pieces.push_back({at, end, used, 1});
             if (notes > 0) {

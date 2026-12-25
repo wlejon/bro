@@ -507,6 +507,8 @@ void VideoPipeline::recycleCaller(Picture&& p) {
 
 void VideoPipeline::show() {
     if (!cur_.valid || cur_.w <= 0 || cur_.h <= 0) return;
+    ++counts_.shown;
+    shownTook_ = cur_.took;
     if (cur_.device) {
         frameW_ = cur_.w;
         frameH_ = cur_.h;
@@ -610,7 +612,8 @@ bool VideoPipeline::advanceTo(TimeNs nowNs) {
     // A seek shows its own picture and none on the way to it, at the instant it
     // was sent to however long it took: a clock that runs by itself goes on from
     // there. One slaved to the sound has stood, as the sound was held.
-    if (landing_) {
+    const bool sought = landing_;
+    if (sought) {
         if (!landingIsHere()) return false;
         landing_ = false;
         if (landingNear_ && !staged_.empty()) {
@@ -651,6 +654,8 @@ bool VideoPipeline::advanceTo(TimeNs nowNs) {
         recycleCaller(std::move(cur_));
         cur_ = std::move(staged_.front());
         staged_.pop_front();
+        // The one before it was never shown.
+        if (changed && !sought && !tail && isPlaying()) ++counts_.dropped;
         changed = true;
     }
 

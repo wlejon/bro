@@ -96,6 +96,21 @@ void ShadowRoot::distributeSlots() {
     for (Element* slot : slots_) slotAssignments_.push_back({slot, {}, slot->nodeId()});
     if (!host_ || slots_.empty()) return;
 
+    if (options_.ownTree()) {
+        if (slots_.size() != 2) return;
+        bool found = false;
+        for (Node* child : host_->childNodes()) {
+            if (!isSlottable(child)) continue;
+            const bool element = child->nodeType() == NodeType::Element;
+            const bool first = !found && element &&
+                               static_cast<const Element*>(child)->tagName() == (options_.selectTree ? "BUTTON" : "SUMMARY");
+            // (Of a <select>, only its first element is asked.)
+            if (first || (options_.selectTree && element)) found = true;
+            slotAssignments_[first ? 0 : 1].assignedNodes.push_back(child);
+            nodeToSlot_[child] = slots_[first ? 0 : 1];
+        }
+        return;
+    }
     if (!options_.manualSlots) {
         for (Node* child : host_->childNodes()) {
             if (!isSlottable(child)) continue;
@@ -123,7 +138,7 @@ void ShadowRoot::distributeSlots() {
 void ShadowRoot::invalidateSlots() {
     slotListValid_ = false;
     slotsValid_ = false;
-    if (!g_slotSignalHook || !host_) return;
+    if (!g_slotSignalHook || !host_ || options_.ownTree()) return;
     const std::vector<SlotAssignment> before = std::move(slotAssignments_);
     slotAssignments_.clear();
     distributeSlots();
@@ -154,7 +169,7 @@ void ShadowRoot::lightChildChanged(Node* child, bool added) {
         return;
     }
     slotsValid_ = false;
-    if (g_slotSignalHook) signal(slotNamed(slotNameOf(child)));
+    if (g_slotSignalHook && !options_.ownTree()) signal(slotNamed(slotNameOf(child)));
 }
 
 void ShadowRoot::shadowChildChanged(Node* parent, Node* child, bool hadSlots) {

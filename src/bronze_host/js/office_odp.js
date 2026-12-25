@@ -132,7 +132,10 @@
             if (typeof o === 'string') return this.textBox(o, { x: 0.7, y: 0.7, w: this.w - 1.4, h: 1 }, { text: { size: 18 } });
             if (!o || typeof o !== 'object') throw new TypeError('slides: an item is an object');
             if (o.table) return this.table(o);
-            if (o.chart) throw new TypeError('slides: an .odp is written without charts; use a picture or a table of it');
+            if (o.chart) {
+                const b = this.at(o, this.w - 1.4, this.h - 2.3);
+                return Odf.chartFrame(this, { 'draw:layer': 'layout', ...this.box({ ...b, rotate: undefined }) }, Odf.chartXml(Odf.chartOf(o.chart), b.w * 72, b.h * 72, () => null, o), o.alt);
+            }
             if (o.image !== undefined) return this.image(o);
             if ((o.shape && o.shape !== 'line') && !(o.shape in SHAPES)) throw new TypeError("slides: there is no shape '" + o.shape + "'; there are " + Object.keys(office.slides.SHAPES).join(', '));
             if (o.shape && o.shape !== 'line') {
@@ -267,8 +270,9 @@
                             else if (outline && s.subtitle === undefined) s.content = list;
                             else s.items.push({ ...this.spot(a), ...this.look(c), text: list });
                         } else {
-                            const bytes = this.image(c), alt = textOf(kid(c, 'svg:desc')) || textOf(kid(c, 'svg:title'));
-                            if (bytes) s.items.push({ image: bytes, ...this.spot(a), ...(alt ? { alt } : {}) });
+                            const object = Odf.objectOf(this.archive, c), read = object && Odf.readChart(object), chart = read && Odf.valuesOf(read), bytes = chart ? null : this.image(c), alt = textOf(kid(c, 'svg:desc')) || textOf(kid(c, 'svg:title'));
+                            if (chart) s.items.push({ chart, ...this.spot(a), ...(alt ? { alt } : {}) });
+                            else if (bytes) s.items.push({ image: bytes, ...this.spot(a), ...(alt ? { alt } : {}) });
                         }
                     } else if (/^draw:(custom-shape|rect|ellipse|circle)$/.test(c.name)) {
                         const type = (kid(c, 'draw:enhanced-geometry') || { attrs: {} }).attrs['draw:type'] || '', list = this.paragraphs(c), item = { ...this.spot(a), ...this.look(c) };
@@ -316,7 +320,7 @@
     office.deckOf = (slides, more = {}) => {
         const plain = (v) => typeof v === 'string' ? v : listOf(wrap(v).text).map((p) => runsOf(p).map((r) => r.text || '').join('')).join('\n');
         const deck = { size: [10, 7.5], properties: {}, ...more, slides };
-        deck.text = () => slides.map((s) => [s.title && plain(s.title), s.subtitle && plain(s.subtitle), s.content && plain({ text: s.content }), ...(s.items || []).map((i) => i.table ? i.table.map((r) => r.map((c) => c.text).join('\t')).join('\n') : i.text ? plain({ text: i.text }) : '')].filter((t) => t).join('\n')).join('\n\n');
+        deck.text = () => slides.map((s) => [s.title && plain(s.title), s.subtitle && plain(s.subtitle), s.content && plain({ text: s.content }), ...(s.items || []).map((i) => i.table ? i.table.map((r) => r.map((c) => c.text).join('\t')).join('\n') : i.chart ? i.chart.title || '' : i.text ? plain({ text: i.text }) : '')].filter((t) => t).join('\n')).join('\n\n');
         return deck;
     };
 

@@ -40,7 +40,17 @@ void ElVideo::showLive(std::shared_ptr<const bro::video::Picture> picture) {
     hasPicture_ = live_->video = true;
     live_->picture = std::move(picture);
     live_->rgba.clear();
+    ++live_->shown;
     if (resized && elem_) elem_->markLayoutDirty();
+}
+
+void ElVideo::hideLive() {
+    if (!live_ || !live_->picture) return;
+    hasPicture_ = live_->video = false;
+    live_->picture.reset();
+    live_->rgba.clear();
+    invalidateCachedFrame();
+    if (elem_) elem_->markLayoutDirty();
 }
 
 gfx::ImageRef ElVideo::liveImage() {

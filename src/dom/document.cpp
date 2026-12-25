@@ -14,6 +14,7 @@
 #include "dom/details_group.h"
 #include "dom/document.h"
 #include "dom/range.h"
+#include "dom/scroll_controls.h"
 #include "dom/selection.h"
 #include "dom/event.h"
 #include "dom/event_dispatch.h"
@@ -545,6 +546,21 @@ void Document::performLayout(float viewportWidth, float viewportHeight, htmlayou
         htmlayout::layout::layoutTree(layoutRoot_.get(), vp, metrics);
         perf_.boxesSynced += layoutRoot_->syncChangedBoxes();
     });
+
+    // How far a scroller scrolls, and which of its marked elements is reached,
+    // are known now: its buttons and markers may match other rules for it.
+    if (settleScrollControls(*this)) {
+        resolveStyles();
+        if (rebuildLayoutTree_) {   // one of the boxes came or went
+            layoutRoot_ = LayoutNodeAdapter::buildTree(documentElement_);
+            rebuildLayoutTree_ = false;
+            fullLayout_ = true;
+        }
+        applyLayoutInvalidation();
+        structureDirty_ = false;
+        htmlayout::layout::layoutTree(layoutRoot_.get(), vp, metrics);
+        perf_.boxesSynced += layoutRoot_->syncChangedBoxes();
+    }
 
     // The scroll clamps read the elements' boxes, which were the last layout's
     // until the sync: a box held by an anchor may turn out to fit another way.

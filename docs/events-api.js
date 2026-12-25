@@ -367,7 +367,7 @@ class ErrorEvent extends Event {
   /** @readonly @type {string} */ filename;
   /** @readonly @type {number} */ lineno;
   /** @readonly @type {number} */ colno;
-  /** @readonly @type {*} */ error;
+  /** @readonly @type {*} */ error;   // what was thrown; undefined when not given
 }
 
 /**

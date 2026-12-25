@@ -4,8 +4,9 @@
 //   playTime(element, seconds, known, video, over)
 //                                           how far it is, whether it has had a track, has one with
 //                                           pictures now, and has none left
-//   playShow(element, frame)                a VideoFrame
-//   playSound(element, lead)                a sound that is made as it comes (layout/live_sound.h), at the
+//   playShow(element, frame)                a VideoFrame; null for no picture
+//   pictureCounts(element) -> [shown, dropped]   of any media element
+//   playSound(element, lead)               a sound that is made as it comes (layout/live_sound.h), at the
 //                                           element's volume, or for a graph (null); null without audio.
 //                                           It has put(samples, channels, rate), enable(on), follow(output)
 //                                           and close()
@@ -131,9 +132,18 @@ void addPlayHooks(ObjectBuilder& b) {
         const HostVideoFrame* f = hostVideoFrameOf(argAt(a, 1));
         layout::ElVideo* v = mediaControlOf(argAt(a, 0), false);
         if (v && f && f->picture) v->showLive(f->upright());
+        else if (v && ev::isNull(argAt(a, 1))) v->hideLive();
         return ev::undefined();
     });
-    b.def("playSound", 2, [](Value, std::span<const Value> a) {
+    b.def("pictureCounts", 1, [](Value, std::span<const Value> a) {
+        const layout::ElVideo* v = mediaControlOf(argAt(a, 0), false);
+        const auto counts = v ? v->pictureCounts() : std::pair<uint64_t, uint64_t>{0, 0};
+        ArrayBuilder out;
+        out.push(ev::fromDouble(static_cast<double>(counts.first)));
+        out.push(ev::fromDouble(static_cast<double>(counts.second)));
+        return out.get();
+    });
+    b.def("playSound", 2,[](Value, std::span<const Value> a) {
         engine::Engine* eng = hostEngine();
         broaudio::Engine* audio = eng ? eng->audioEngine() : nullptr;
         if (!audio) return ev::null();

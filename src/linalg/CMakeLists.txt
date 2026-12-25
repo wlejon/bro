@@ -13,6 +13,7 @@ add_library(bro_linalg STATIC
     precondition.cpp
     krylov.cpp
     sparse_eigen.cpp
+    bounded.cpp
 )
 
 target_include_directories(bro_linalg PUBLIC ${bro_SOURCE_DIR}/src)

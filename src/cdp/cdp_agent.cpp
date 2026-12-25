@@ -13,6 +13,7 @@
 #include "bronze_host/eval_jit.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_element.h"
+#include "bronze_host/host_permission_status.h"
 #include "bronze_host/host_runtime.h"
 #include "a11y/a11y_bridge.h"
 #include "css/properties.h"
@@ -161,13 +162,13 @@ struct AgentNatives {
                                    textAt(a, 2));
             return ev::undefined();
         });
-        // event(method, json, session): to every session with the domain
-        // enabled, or to the one named.
-        define(native, "event", 3, [](Value, std::span<const Value> a) -> Value {
+        // event(method, json, session): to every session of the page with the
+        // domain enabled, or to the one named.
+        define(native, "event", 3, [comp](Value, std::span<const Value> a) -> Value {
             Host& h = Host::get();
             const std::string method = textAt(a, 0), json = textAt(a, 1), to = textAt(a, 2);
             if (to.empty()) {
-                h.event(method, json);
+                h.eventAt(h.targetOf(comp), method, json);
             } else if (const size_t bar = to.find('|'); bar != std::string::npos) {
                 if (const Session* s = h.session(std::strtoull(to.c_str(), nullptr, 10), to.substr(bar + 1)))
                     h.eventTo(*s, method, json);
@@ -193,7 +194,7 @@ struct AgentNatives {
                 if (b.name != name) continue;
                 const Context* c = h.contextNamed(comp, b.world);
                 if (!c) c = h.contextNamed(comp, {});
-                h.event("Runtime.bindingCalled", object([&](JsonOut& j) {
+                h.eventAt(h.targetOf(comp), "Runtime.bindingCalled", object([&](JsonOut& j) {
                     j.key("name").string(name).key("payload").string(payload);
                     j.key("executionContextId").integer(c ? c->id : 0);
                 }));
@@ -316,9 +317,9 @@ void Host::shutdown() {
 }
 
 void Host::realmReady(engine::Engine& engine, bh::Compartment& c) {
-    // A system panel or a secondary window is no part of the page.
+    // A system panel is no part of a page.
     if (c.kind != bh::CompartmentKind::App && c.kind != bh::CompartmentKind::Frame &&
-        c.kind != bh::CompartmentKind::AppView)
+        c.kind != bh::CompartmentKind::AppView && c.kind != bh::CompartmentKind::Window)
         return;
     engine_ = &engine;
     const uint64_t comp = c.id;
@@ -355,6 +356,7 @@ void Host::realmReady(engine::Engine& engine, bh::Compartment& c) {
 
     if (comp == 0) return;
     c.teardownHooks.push_back([comp] { Host::get().dropRealm(comp, "Execution context was destroyed."); });
+    if (c.kind == bh::CompartmentKind::Window) windowReady(c);
     if (!serving()) return;
     // Before the document's own scripts, as the page's have it.
     syncAgents();
@@ -375,6 +377,7 @@ void Host::dropRealm(uint64_t comp, const char* why) {
         it = waitingAt_.erase(it);
     }
     agents_.erase(comp);
+    bh::overridePermissionStatus(comp, "geolocation", {});
     std::erase_if(nodeOwner_, [&](const auto& e) { return e.second == comp; });
 }
 
@@ -425,12 +428,19 @@ void Host::tellAgents(const char* fn, const std::string& json) {
 
 void Host::syncAgents() {
     syncInterception(*this);
-    tellAgents("configure", object([&](JsonOut& j) {
-        j.key("runtime").boolean(anyEnabled("Runtime")).key("dom").boolean(anyEnabled("DOM"));
-        j.key("css").boolean(anyEnabled("CSS")).key("network").boolean(anyEnabled("Network"));
-        j.key("fetch").raw(anyEnabled("Fetch") ? fetchPatterns : std::string("null"));
-        j.key("headers").raw(extraHeaders).key("offline").boolean(offline);
-    }));
+    std::vector<uint64_t> comps;
+    for (const auto& [comp, agent] : agents_) comps.push_back(comp);
+    for (uint64_t comp : comps) {
+        const std::string page = targetOf(comp);
+        tellAgent(comp, "configure", object([&](JsonOut& j) {
+            j.key("runtime").boolean(enabledAt(page, "Runtime")).key("dom").boolean(enabledAt(page, "DOM"));
+            j.key("css").boolean(enabledAt(page, "CSS")).key("network").boolean(enabledAt(page, "Network"));
+            j.key("fetch").raw(fetchPatternsOf(page));
+            j.key("headers").raw(extraHeaders).key("offline").boolean(offline);
+            j.key("geolocation").raw(geolocationOf(*this, page));
+        }));
+        syncPermissions(*this, comp);
+    }
 }
 
 void Host::syncAgentContexts() {
@@ -478,7 +488,8 @@ bool Host::compartmentOf(const CallPtr& call, uint64_t& comp, std::string& why) 
         if (const Frame* f = frameById(id)) return comp = f->comp, true;
         return why = "Frame with the given id was not found.", false;
     }
-    comp = 0;
+    const WindowPage* window = windowOf(call);
+    comp = window ? window->comp : 0;
     return true;
 }
 
@@ -506,8 +517,9 @@ void Host::installBindings(uint64_t comp) {
 
 void Host::runNewDocumentScripts(uint64_t comp) {
     const std::vector<NewDocumentScript> scripts = newDocumentScripts;
+    const std::string page = targetOf(comp);
     for (const NewDocumentScript& s : scripts)
-        if (!s.source.empty()) tellAgent(comp, "runScript", s.source, "<new document script " + s.id + ">");
+        if (!s.source.empty() && s.target == page) tellAgent(comp, "runScript", s.source, "<new document script " + s.id + ">");
 }
 
 // ---------------------------------------------------------------------------
@@ -523,12 +535,20 @@ void enableDomain(Host& h, const std::string& domain, bool replay) {
         Session* s = h.sessionOf(c);
         const bool first = s->domains.insert(domain).second;
         h.syncAgents();
+        const std::string page = h.pageOf(c);
         if (domain == "Runtime" && first)
             for (const Context& ctx : h.contexts())
-                h.eventTo(*s, "Runtime.executionContextCreated", "{\"context\":" + h.contextJson(ctx) + "}");
-        if (replay && first) h.tellAgents("replay", object([&](JsonOut& j) {
-            j.key("domain").string(domain).key("session").string(sessionKey(c->conn, c->session));
-        }));
+                if (h.targetOf(ctx.comp) == page)
+                    h.eventTo(*s, "Runtime.executionContextCreated", "{\"context\":" + h.contextJson(ctx) + "}");
+        if (replay && first) {
+            std::vector<uint64_t> comps;
+            for (const bh::Compartment* held : bh::allCompartments())
+                if (h.hasAgent(held->id) && h.targetOf(held->id) == page) comps.push_back(held->id);
+            const std::string what = object([&](JsonOut& j) {
+                j.key("domain").string(domain).key("session").string(sessionKey(c->conn, c->session));
+            });
+            for (uint64_t comp : comps) h.tellAgent(comp, "replay", what);
+        }
         h.reply(c);
     });
     h.on(domain + ".disable", [domain](Host& h, const CallPtr& c) {
@@ -616,8 +636,17 @@ void registerAgentMethods(Host& h) {
                "DOM.setFileInputFiles", "DOM.pushNodesByBackendIdsToFrontend", "DOM.collectClassNamesFromSubtree"});
     h.forward({"CSS.getComputedStyleForNode", "CSS.getMatchedStylesForNode", "CSS.getInlineStylesForNode",
                "CSS.getStyleSheetText"});
-    h.forward({"Accessibility.getFullAXTree", "Accessibility.getRootAXNode", "Accessibility.getPartialAXTree",
-               "Accessibility.getChildAXNodes", "Accessibility.getAXNodeAndAncestors", "Accessibility.queryAXTree"});
+    for (const char* name : {"Accessibility.getFullAXTree", "Accessibility.getRootAXNode",
+                             "Accessibility.getPartialAXTree", "Accessibility.getChildAXNodes",
+                             "Accessibility.getAXNodeAndAncestors", "Accessibility.queryAXTree"}) {
+        h.on(name, [](Host& h, const CallPtr& c) {
+            if (h.windowOf(c)) return h.fail(c, kServerError, "bro keeps an accessibility tree of the app's own window only");
+            uint64_t comp = 0;
+            std::string why;
+            if (!h.compartmentOf(c, comp, why)) return h.fail(c, kServerError, why);
+            h.toAgent(comp, c);
+        });
+    }
 }
 
 }  // namespace bro::cdp

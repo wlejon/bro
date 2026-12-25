@@ -32,6 +32,18 @@ public:
     struct Options {
         bool delegatesFocus = false, clonable = false, serializable = false, declarative = false;
         bool manualSlots = false;  // slotAssignment: "manual"
+        // bro's own tree of a <details> (details_content.h): its first slot
+        // takes the first <summary>, its second everything else.
+        bool summarySlot = false;
+        // bro's own tree of a <select> (base_select.h): its first slot takes
+        // the first element when that is a <button>, its second everything
+        // else. `selectInUse`: the select is laid out from it; `selectList`: as
+        // a list box.
+        bool selectTree = false, selectInUse = false, selectList = false;
+        // bro's own tree of the boxes laid out beside its host, not in it
+        // (scroll_controls.h). No element's shadowRoot() answers it.
+        bool beside = false;
+        bool ownTree() const { return summarySlot || selectTree || beside; }
         // Its custom element registry (custom_registry.h), and whether having
         // none is what its markup asked for, which adoption then keeps.
         bool keepNullRegistry = false;

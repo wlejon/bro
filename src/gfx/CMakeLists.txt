@@ -16,6 +16,7 @@ add_library(bro_gfx STATIC
     shade.cpp
     soft.cpp
     font.cpp
+    font_adjusted.cpp
     font_color.cpp
     image_file.cpp
     woff.cpp

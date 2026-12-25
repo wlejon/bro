@@ -132,6 +132,7 @@ void setWindowBounds(Host& h, const CallPtr& c) {
 }  // namespace
 
 void settleWindows(Host& h) {
+    if (h.inScript()) return;  // the frames that follow it do
     if (h.engine().displayMode() == engine::DisplayMode::Headless) h.engine().flush();
     h.pollFrames();
 }
@@ -218,6 +219,8 @@ void Host::windowForget(const std::string& pageId) {
     std::erase_if(frames_, [&](const Frame& f) { return f.target == pageId; });
     std::erase_if(newDocumentScripts, [&](const NewDocumentScript& s) { return s.target == pageId; });
     fetchAt.erase(pageId);
+    historyForget(pageId);
+    permissionsForget(pageId);
     std::erase_if(windows_, [&](const WindowPage& o) { return o.id == pageId; });
     publishTargets();
     if (!announced) return;
@@ -238,6 +241,11 @@ WindowPage* Host::windowOf(const std::string& targetId) {
 WindowPage* Host::windowOf(const CallPtr& call) {
     const Session* s = sessionOf(call);
     return s ? windowOf(s->targetId) : nullptr;
+}
+
+std::string Host::contextOf(const std::string& targetId) {
+    const WindowPage* w = windowOf(targetId);
+    return w && !w->context.empty() ? w->context : browserContext_;
 }
 
 std::string Host::pageOf(const CallPtr& call) {
@@ -293,10 +301,10 @@ void Host::connectionClosed(uint64_t conn) {
         // Nobody is left: the page is its own again.
         profilerClosed();
         bindings.clear();
-        fetchPatterns = "null";
         fetchAt.clear();
         extraHeaders = "{}";
         offline = false;
+        permissionsReset();
         tellAgents("reset", "{}");
         resetEmulation(*this);
     }
@@ -390,8 +398,7 @@ void registerTargetMethods(Host& h) {
         h.reply(c, "{\"bounds\":" + windowBounds(h, id > 1 ? static_cast<uint64_t>(id - 1) : 0) + "}");
     });
     h.on("Browser.setWindowBounds", setWindowBounds);
-    h.accept({"Browser.setDownloadBehavior", "Browser.grantPermissions", "Browser.resetPermissions",
-              "Browser.setPermission", "Target.setRemoteLocations", "Target.activateTarget"});
+    h.accept({"Browser.setDownloadBehavior", "Target.setRemoteLocations", "Target.activateTarget"});
 
     h.on("Target.getTargets", [](Host& h, const CallPtr& c) {
         const auto filter = filterOf(c->param("filter"));

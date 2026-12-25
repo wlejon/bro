@@ -123,9 +123,15 @@ void Engine::Impl::windowHostDispatchFocus(WindowHost& h, dom::Element* oldEl,
                                      dom::Element* newEl) {
     if (oldEl == newEl) return;
     // Same four-event order as the app document's dispatchFocusEvents:
-    // blur → focus → focusout → focusin.
+    // blur → focusout → focus → focusin.
     if (oldEl) {
         dom::FocusEvent evt("blur", false, false);
+        evt.setRelatedTarget(newEl);
+        evt.setIsTrusted(true);
+        windowHostDispatch(h, oldEl, evt);
+    }
+    if (oldEl) {
+        dom::FocusEvent evt("focusout", true, false);
         evt.setRelatedTarget(newEl);
         evt.setIsTrusted(true);
         windowHostDispatch(h, oldEl, evt);
@@ -135,12 +141,6 @@ void Engine::Impl::windowHostDispatchFocus(WindowHost& h, dom::Element* oldEl,
         evt.setRelatedTarget(oldEl);
         evt.setIsTrusted(true);
         windowHostDispatch(h, newEl, evt);
-    }
-    if (oldEl) {
-        dom::FocusEvent evt("focusout", true, false);
-        evt.setRelatedTarget(newEl);
-        evt.setIsTrusted(true);
-        windowHostDispatch(h, oldEl, evt);
     }
     if (newEl) {
         dom::FocusEvent evt("focusin", true, false);

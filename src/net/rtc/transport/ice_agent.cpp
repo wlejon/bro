@@ -334,6 +334,8 @@ void IceAgent::onAnswer(Base base, const NetAddress& from, const StunMessage& m,
             const auto when = route_->askedAt.begin() + (it - route_->asked.begin());
             const Micros askedAt = *when;
             route_->rtt = now - askedAt;
+            route_->rttInAll += route_->rtt;
+            ++route_->answers;
             route_->answeredAt = route_->heardAt = now;
             if (askedAt < std::max(doubtAt_, movedAt_)) {
                 // Of the time before; the later question is still open.
@@ -482,7 +484,9 @@ void IceAgent::select(Pair& p, Micros now) {
         r.local = local_;
         r.theirs = *remote_;
         r.askAt = now + 1 * kSecond;
-        r.rtt = p.rtt;
+        // The check that led here was answered.
+        r.rtt = r.rttInAll = p.rtt;
+        r.questions = r.answers = 1;
         route_ = std::move(r);
     }
     route_->priority = priorityOf(p);
@@ -612,6 +616,7 @@ void IceAgent::keepConsent(Micros now) {
         route_->asked.erase(route_->asked.begin());
         route_->askedAt.erase(route_->askedAt.begin());
     }
+    ++route_->questions;
     route_->asked.push_back(id);
     route_->askedAt.push_back(now);
     sendOn(route_->base, route_->remote, w.finish(keyOf(route_->theirs.password)));
@@ -631,6 +636,10 @@ std::optional<IceAgent::Selected> IceAgent::selected() const {
     s.remote = route_->remote;
     s.relayed = route_->base != 0;
     s.rtt = route_->rtt;
+    s.ufrag = route_->theirs.ufrag;
+    s.questions = route_->questions;
+    s.answers = route_->answers;
+    s.rttInAll = route_->rttInAll;
     for (const Remote& r : remotes_) {
         if (r.address != route_->remote) continue;
         s.type = r.type;

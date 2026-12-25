@@ -194,6 +194,7 @@ void runHostSubDocScripts(engine::Engine& engine, dom::Document* subDoc,
         } else if (engine::WindowHost* wh = engine.windowHosts().forDocument(subDoc)) {
             setup.kind = CompartmentKind::Window;
             setup.windowHostId = wh->id;
+            setup.storageFolder = wh->opts.storageFolder;
         } else {
             setup.kind = CompartmentKind::Panel;
         }

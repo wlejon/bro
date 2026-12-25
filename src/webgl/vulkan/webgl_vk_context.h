@@ -65,6 +65,11 @@ public:
     /// reads or copies it (WebGL 1.0 2.2) — unless that is a clear() of all
     /// of it, which makes the clear redundant.
     void presented() { canvasClearPending_ = !preserveDrawingBuffer_; }
+    /// Shown, and not used since: it reads as blank, though readCanvasPixels
+    /// still answers what was shown.
+    bool canvasClearDue() const { return canvasClearPending_; }
+    /// Used since the last endFrame().
+    bool canvasDrawn() const { return canvasFrontStale_; }
 
     /// A frame's end, for the compositor: the drawing buffer copied into the
     /// canvas's front when anything used it since the last copy, everything

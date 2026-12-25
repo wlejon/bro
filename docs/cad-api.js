@@ -612,6 +612,33 @@ bro.cad.sweep = function(outline, path, options) {};
 /** Through outlines of one ring and as many pieces each, the first piece to the first; smooth through three or more unless `ruled`. @param {Array<{outline: CadOutline, plane?: CadPlane, offset?: number}>} sections @param {{ruled?: boolean, name?: string}} [options] @returns {CadSolid} */
 bro.cad.loft = function(sections, options) {};
 
+/**
+ * A folded sheet, made at once and exact at any angle. A flat part is its outline on the
+ * lower side of the sheet, whose plane's normal goes through the sheet. A bend is given laid
+ * flat: x along it and y into it, from 0 to `length`, its plane where the sheet is at its
+ * start; it turns toward the normal by `angle` degrees, or away from it with one below
+ * nothing. A line named '|' and the bend's name is where a flat part and the bend go on
+ * into each other, and both have it with the same ends. Outlines may have holes and be cut
+ * into; the wall of a cut that runs askew through a bend is a spline through its places.
+ * Tagged name:top, name:bottom, name:side, and for a bend name:side:inner and
+ * name:side:outer. lib/sheetmetal in broworkshop works out all of this from flanges.
+ * @param {number} thickness
+ * @param {Array<{outline: CadOutline, plane: CadPlane, name?: string}>} flats
+ * @param {Array<{outline: CadOutline, plane: CadPlane, radius: number, angle: number, length: number, name?: string}>} [bends] - `radius`: the inner one
+ * @param {{name?: string}} [options]
+ * @returns {CadSolid}
+ *
+ * @example
+ *   // 40 mm of 2 mm sheet, bent up by 90 degrees round 2 mm at x = 20
+ *   const line = (a, b, name = '') => ({ k: 0, a, b, name });
+ *   const part = (w, h, first, last) => new bro.cad.CadOutline([[line([0, 0], [w, 0], first), line([w, 0], [w, h]), line([w, h], [0, h], last), line([0, h], [0, 0])]]);
+ *   const s = bro.cad.foldSheet(2,
+ *     [{ name: 'a', outline: part(30, 20, '', '|lip'), plane: { origin: [0, 0, 0], x: [0, -1, 0], normal: [0, 0, 1] } },
+ *      { name: 'b', outline: part(30, 20, '|lip', ''), plane: { origin: [24, 0, 4], x: [0, -1, 0], normal: [-1, 0, 0] } }],
+ *     [{ name: 'lip', outline: part(30, 4.2, '|lip', '|lip'), plane: { origin: [20, 0, 0], x: [0, -1, 0], normal: [0, 0, 1] }, radius: 2, angle: 90, length: 4.2 }]);
+ */
+bro.cad.foldSheet = function(thickness, flats, bends, options) {};
+
 /** On z = 0 about `at`; with `centered` true about its middle, false from its corner. @param {number} width @param {number} depth @param {number} height @param {{at?: CadPoint, centered?: boolean, name?: string}} [options] @returns {CadSolid} */
 bro.cad.box = function(width, depth, height, options) {};
 
@@ -700,6 +727,8 @@ bro.cad.readOutlines = function(source, options) {};
  * @property {number} [supportAngle=50]
  * @property {number} [supportGap=0.4]
  * @property {number} [skirt=1] - lines round the first layer
+ * @property {number} [brim=0] - how many mm the first layer goes on round the part, to hold it down; there is no skirt then
+ * @property {number} [bridgeSpeed=25] - of what hangs in the air between two sides, whose beads go from one to the other
  * @property {number} [filament=1.75]
  * @property {number} [hot=210]
  * @property {number} [bed=60]
@@ -721,7 +750,8 @@ bro.cad.readOutlines = function(source, options) {};
 
 /**
  * G-code for a plain printer with one nozzle and relative extrusion (Marlin, Klipper,
- * RepRap), the solid as it stands. The time leaves out acceleration.
+ * RepRap), the solid as it stands. The time leaves out acceleration. The kinds of beads are
+ * 'outer', 'inner', 'solid', 'infill', 'support', 'skirt', 'brim' and 'bridge'.
  * @param {(CadSolid|CadPart)} solid
  * @param {CadSliceOptions} [options]
  * @returns {{gcode: string, layers: number, seconds: number, filament: number, volume: number, grams: number, warnings: Array<string>, paths: (layer: number) => Array<{kind: string, points: Float64Array}>}}

@@ -199,7 +199,7 @@
  * @property {function(): string} text
  */
 
-/** @param {(string|Uint8Array|ArrayBuffer)} source - a path or bytes @param {{changes?: boolean, boxes?: boolean}} [options] - for a docx: `changes` gives tracked changes, not their outcome; `boxes` gives text boxes as 'textbox' blocks @returns {DocContent} */
+/** @param {(string|Uint8Array|ArrayBuffer)} source - a path or bytes @param {{changes?: boolean, boxes?: boolean}} [options] - `changes`, for a docx, gives tracked changes, not their outcome; `boxes`, for a docx or an odt, gives text boxes as 'textbox' blocks @returns {DocContent} */
 bro.doc.read = function(source, options) {};
 
 /** Writes a docx, or what the path's ending says. @param {string} path @param {(string|Array<DocBlock>|DocContent)} content - HTML, blocks, or what `read` answered @param {DocOptions} [options] */

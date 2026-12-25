@@ -40,24 +40,30 @@ struct Problem {
     }
 };
 
-/// Puts the pairs in order and measures each against A v = w B v.
-EigenPairs finish(const Problem& P, Vec values, const Dense& vectors, Index iterations, double tolerance) {
+/// Measures each vector against A v = w B v, and puts them in the order of their w.
+EigenPairs finish(const Problem& P, Dense vectors, Index iterations, double tolerance) {
+    const Index count = vectors.n;
+    Vec av(static_cast<size_t>(P.n)), bv(av.size()), values;
+    for (Index k = 0; k < count; ++k) {
+        double* const v = vectors.col(k);
+        P.timesB(v, bv.data());
+        const double size = std::sqrt(std::max(dot(P.n, v, bv.data()), 1e-300));
+        for (Index i = 0; i < P.n; ++i) v[i] /= size;
+        P.timesA(v, av.data());
+        values.push_back(dot(P.n, v, av.data()));  // nearer than what the method had
+    }
     std::vector<Index> order(values.size());
     std::iota(order.begin(), order.end(), Index{0});
     std::sort(order.begin(), order.end(), [&](Index i, Index j) { return values[static_cast<size_t>(i)] < values[static_cast<size_t>(j)]; });
     EigenPairs out;
-    out.vectors = Dense(P.n, static_cast<Index>(values.size()));
+    out.vectors = Dense(P.n, count);
     out.iterations = iterations;
     out.converged = true;
-    Vec av(static_cast<size_t>(P.n)), bv(av.size());
     for (size_t k = 0; k < order.size(); ++k) {
         double* const v = out.vectors.col(static_cast<Index>(k));
         std::copy(vectors.col(order[k]), vectors.col(order[k]) + P.n, v);
-        P.timesB(v, bv.data());
-        const double size = std::sqrt(std::max(dot(P.n, v, bv.data()), 1e-300));
-        for (Index i = 0; i < P.n; ++i) v[i] /= size, bv[static_cast<size_t>(i)] /= size;
-        P.timesA(v, av.data());
-        const double w = dot(P.n, v, av.data());  // nearer than what the method had
+        P.timesB(v, bv.data()), P.timesA(v, av.data());
+        const double w = values[static_cast<size_t>(order[k])];
         out.values.push_back(w);
         axpy(P.n, -w, bv.data(), av.data());
         const double all = P.sizeA * norm2(P.n, v) + std::fabs(w) * norm2(P.n, bv.data()), r = all > 0 ? norm2(P.n, av.data()) / all : 0;
@@ -68,17 +74,27 @@ EigenPairs finish(const Problem& P, Vec values, const Dense& vectors, Index iter
 }
 
 /// The `count` eigenpairs of `op` that are largest in size (or largest), where op is
-/// symmetric in the product x' B y.
-void lanczos(const Problem& P, const Map& op, bool bySize, const EigenOptions& o, Vec& values, Dense& vectors, Index& rounds) {
-    const Index n = P.n, k = o.count, m = std::min(n, std::max(2 * k + 20, k + 40));
+/// symmetric in the product x' B y, among what is square to the columns of `known`.
+/// Fewer when there are no more.
+void lanczos(const Problem& P, const Map& op, bool bySize, const EigenOptions& o, const Dense& known, Vec& values, Dense& vectors, Index& rounds) {
+    const Index n = P.n, space = n - known.n, k = std::min(o.count, space), m = std::min(space, std::max(2 * k + 20, k + 40));
+    values.clear(), vectors = Dense(n, 0), rounds = 0;
+    if (k < 1) return;
+    Dense BK(n, known.n);
+    for (Index c = 0; c < known.n; ++c) P.timesB(known.col(c), BK.col(c));
     Dense V(n, m + 1), BV(n, m + 1), T(m, m);  // BV = B V
     Random random(o.seed);
     Vec h(static_cast<size_t>(m) + 1);
     // Takes out of w what is along the first `have` columns, twice; adds up what it was.
     const auto clean = [&](double* w, Index have) {
         std::fill(h.begin(), h.end(), 0.0);
-        Vec c(static_cast<size_t>(have) + 1), t(static_cast<size_t>(n));
+        Vec c(static_cast<size_t>(std::max(have, known.n)) + 1), t(static_cast<size_t>(n));
         for (int again = 0; again < 2; ++again) {
+            if (known.n) {
+                gemvT(n, known.n, BK.a.data(), n, w, c.data());
+                gemv(n, known.n, known.a.data(), n, c.data(), t.data());
+                axpy(n, -1, t.data(), w);
+            }
             gemvT(n, have, BV.a.data(), n, w, c.data());
             gemv(n, have, V.a.data(), n, c.data(), t.data());
             axpy(n, -1, t.data(), w);
@@ -90,7 +106,7 @@ void lanczos(const Problem& P, const Map& op, bool bySize, const EigenOptions& o
         double* const v = V.col(j);
         P.timesB(v, BV.col(j));
         const double s = dot(n, v, BV.col(j));
-        if (P.b.n && s < 0) throw Failure("indefinite", "eigs: B is not positive definite");
+        if (P.b.n && s < -1e-10 * norm2(n, v) * norm2(n, BV.col(j))) throw Failure("indefinite", "eigs: B has a negative eigenvalue");
         const double size = std::sqrt(std::max(s, 0.0));
         if (size > 0) for (Index i = 0; i < n; ++i) v[i] /= size, BV(i, j) /= size;
         return size;
@@ -98,6 +114,13 @@ void lanczos(const Problem& P, const Map& op, bool bySize, const EigenOptions& o
     const auto fresh = [&](Index j) {
         for (int tries = 0; tries < 5; ++tries) {
             for (Index i = 0; i < n; ++i) V(i, j) = random.next();
+            if (P.b.n) {
+                // Where B is singular a vector may hold parts that B does not see, and
+                // that would stay; those that op makes have none.
+                Vec made(static_cast<size_t>(n));
+                op(V.col(j), made.data());
+                std::copy(made.begin(), made.end(), V.col(j));
+            }
             place(j);
             clean(V.col(j), j);
             if (place(j) > 1e-8) return true;
@@ -105,8 +128,7 @@ void lanczos(const Problem& P, const Map& op, bool bySize, const EigenOptions& o
         return false;
     };
     Index have = 0;  // columns of T that stand
-    if (!fresh(0)) throw Failure("diverged", "eigs: no direction to start in");
-    values.clear();
+    if (!fresh(0)) return;
     double scale = 0;
     for (rounds = 1;; ++rounds) {
         Index size = m;
@@ -118,7 +140,7 @@ void lanczos(const Problem& P, const Map& op, bool bySize, const EigenOptions& o
             beta = place(j + 1);
             if (!(beta > 1e-13 * scale)) {  // the space is closed: what is in it is exact
                 beta = 0;
-                if (j + 1 >= n || !fresh(j + 1)) {
+                if (j + 1 >= space || !fresh(j + 1)) {
                     size = j + 1;
                     break;
                 }
@@ -135,7 +157,7 @@ void lanczos(const Problem& P, const Map& op, bool bySize, const EigenOptions& o
         const Index want = std::min(k, size);
         Index good = 0;
         while (good < want && std::fabs(beta * e.vectors(size - 1, order[static_cast<size_t>(good)])) <= o.tolerance * std::max(std::fabs(e.values[static_cast<size_t>(order[static_cast<size_t>(good)])]), 1e-300)) ++good;
-        const bool end = good >= want || size < m || size == n || rounds >= o.most;
+        const bool end = good >= want || size < m || size == space || rounds >= o.most;
         const Index keep = end ? want : std::min(size - 1, std::max(k + good / 2 + 8, (k + m) / 2));
         Dense S(size, keep), X(n, keep);
         for (Index c = 0; c < keep; ++c) std::copy(e.vectors.col(order[static_cast<size_t>(c)]), e.vectors.col(order[static_cast<size_t>(c)]) + size, S.col(c));
@@ -153,6 +175,31 @@ void lanczos(const Problem& P, const Map& op, bool bySize, const EigenOptions& o
         if (!(place(keep) > 0.1) && !fresh(keep)) throw Failure("diverged", "eigs: the directions are lost");
         have = keep;  // the next column's products fill in what joins it to these
     }
+}
+
+/// Lanczos from one start sees one vector of a repeated eigenvalue, the others by
+/// chance. So what is square to those found is searched for a better one, until
+/// there is none.
+Dense lanczosAll(const Problem& P, const Map& op, bool bySize, const EigenOptions& o, Index& rounds) {
+    Vec values, more;
+    Dense vectors, extra;
+    lanczos(P, op, bySize, o, Dense(P.n, 0), values, vectors, rounds);
+    const auto rank = [&](double v) { return bySize ? std::fabs(v) : v; };
+    EigenOptions one = o;
+    one.count = 1;
+    for (Index tries = 0; tries < o.count && vectors.n == o.count && vectors.n < P.n; ++tries) {
+        Index spent = 0;
+        one.seed = o.seed + static_cast<uint64_t>(tries) + 1;
+        lanczos(P, op, bySize, one, vectors, more, extra, spent);
+        rounds += spent;
+        size_t least = 0;
+        for (size_t c = 1; c < values.size(); ++c)
+            if (rank(values[c]) < rank(values[least])) least = c;
+        if (more.empty() || !(rank(more[0]) > rank(values[least]) + 1e-8 * std::fabs(values[least]))) break;
+        values[least] = more[0];
+        std::copy(extra.a.begin(), extra.a.begin() + P.n, vectors.col(static_cast<Index>(least)));
+    }
+    return vectors;
 }
 
 /// Columns of S (n by k) with S' B S = 1, and as many as are independent. BS goes along.
@@ -254,9 +301,7 @@ EigenPairs lobpcg(const Problem& P, const Preconditioner* M, const EigenOptions&
     }
     Dense out(n, o.count);
     std::copy(X.a.begin(), X.a.begin() + o.count * n, out.a.begin());
-    w.resize(static_cast<size_t>(o.count));
-    if (sign < 0) for (double& v : w) v = -v;
-    return finish(P, w, out, step, o.tolerance);
+    return finish(P, std::move(out), step, o.tolerance);
 }
 
 }  // namespace
@@ -275,18 +320,23 @@ EigenPairs eigenPairs(const Csc& a, const Csc* b, const Preconditioner* M, const
     if (o.method == "lobpcg") return lobpcg(P, M, o);
     if (o.method != "lanczos") throw Failure("input", "eigs: the method is 'lanczos' or 'lobpcg'");
 
-    Vec values;
-    Dense vectors;
     Index rounds = 0;
     std::unique_ptr<Factor> f;
     Vec t(static_cast<size_t>(P.n));
     if (o.which == "largest") {
-        if (P.b.n) f = std::make_unique<SparseCholesky>(P.b);
-        lanczos(P, [&](const double* x, double* y) {
+        if (P.b.n) {
+            try {
+                f = std::make_unique<SparseCholesky>(P.b);
+            } catch (const Failure& e) {
+                if (std::string(e.kind) == "input") throw;
+                throw Failure("indefinite", "eigs: B is singular or has a negative eigenvalue; with a singular B the largest eigenvalues are infinite: ask for 'smallest' or 'near'", e.at);
+            }
+        }
+        const Dense vectors = lanczosAll(P, [&](const double* x, double* y) {
             P.timesA(x, y);
             if (f) f->apply(y);
-        }, false, o, values, vectors, rounds);
-        return finish(P, values, vectors, rounds, o.tolerance);
+        }, false, o, rounds);
+        return finish(P, vectors, rounds, o.tolerance);
     }
 
     // The largest of (A - s B)^-1 B are those next to s. For the smallest s lies below
@@ -319,11 +369,12 @@ EigenPairs eigenPairs(const Csc& a, const Csc* b, const Preconditioner* M, const
             break;
         }
     }
-    lanczos(P, [&](const double* x, double* y) {
+    const Dense vectors = lanczosAll(P, [&](const double* x, double* y) {
         P.timesB(x, y);
         f->apply(y);
-    }, true, o, values, vectors, rounds);
-    return finish(P, values, vectors, rounds, o.tolerance);
+    }, true, o, rounds);
+    if (!vectors.n) throw Failure("indefinite", "eigs: B is zero, so there is no finite eigenvalue");
+    return finish(P, vectors, rounds, o.tolerance);
 }
 
 }  // namespace bro::linalg

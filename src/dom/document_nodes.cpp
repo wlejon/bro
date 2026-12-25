@@ -16,6 +16,7 @@
 #include "dom/namespaced_attributes.h"
 #include "dom/node_iterator.h"
 #include "dom/range.h"
+#include "dom/scroll_controls.h"
 #include "dom/selection.h"
 #include "dom/css_transitions.h"
 #include "dom/svg_animation.h"
@@ -246,6 +247,7 @@ void Document::adoptOne(Node* node, Document* src) {
             auto* elem = static_cast<Element*>(node);
             if (!elem->id().empty()) src->unregisterElementId(elem->id(), elem);
             if (elem == src->focusedElement_) src->focusedElement_ = nullptr;
+            forgetScrollControls(*src, elem);
             // A scroll offset moves with it, into our registry.
             src->forgetScrolled(elem);
             if (elem->scrollTopValue() != 0.0f || elem->scrollLeftValue() != 0.0f)
@@ -400,6 +402,7 @@ void Document::freeNode(Node* node) {
             sr->setHost(nullptr);
             freeNode(sr);
         }
+        forgetScrollControls(*this, elem);
         // And the top layer, which the paint and hit-test paths walk.
         if (!topLayer_.empty()) removeFromTopLayer(elem);
         removeScrollToBottomElement(elem);
@@ -500,6 +503,7 @@ void Document::collectDetachedRoots(std::vector<Node*>& out) const {
     for (const auto& [n, _] : ownedNodes_) {
         if (n == root_ || n->parentNode() || isTopLevel(n)) continue;
         if (pointedAt.count(n)) continue;
+        if (const auto* sr = dynamic_cast<const ShadowRoot*>(n); sr && sr->options().beside) continue;  // its host's to free
         out.push_back(n);
     }
 }

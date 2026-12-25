@@ -73,6 +73,7 @@ struct ControlState {
     uint32_t contentOption = kNoContentYet;
     SelectionDirection direction = SelectionDirection::None;
     bool caretAtEnd = false;  // script set the value before there was a text control to have a cursor
+    int clickX = 0, clickY = 0;  // where in its picture an image button was clicked last
 };
 
 /// The value sanitization algorithm, which layout has (layout/control_value.h).

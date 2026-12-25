@@ -3,6 +3,7 @@
 #include "render/image_store.h"
 #include "render/renderer.h"
 
+#include <algorithm>
 #include <cmath>
 #include <future>
 #include <limits>
@@ -51,6 +52,7 @@ ElVideo::~ElVideo() {
     if (live_)
         for (const auto& sound : live_->sounds) sound->close();
     abandonFetch();
+    abandonOpening();
     closeStreamingAudio();
     endStream();
     pipeline_.reset();
@@ -65,7 +67,7 @@ void ElVideo::invalidateCachedFrame() {
 
 gfx::ImageRef ElVideo::picture() {
     if (live_) return liveImage();
-    if (!pipeline_ || !pipeline_->hasVideo()) return nullptr;
+    if (!pipeline_ || !pipeline_->hasVideo() || pictureOff()) return nullptr;
     auto lock = pipeline_->lockCaller();
     if (!pipeline_->currentI420()) pipeline_->advance();
     const auto planes = pipeline_->currentI420();
@@ -98,6 +100,11 @@ void ElVideo::unload() {
     file_.reset();
     invalidateCachedFrame();
     currentSrc_.clear();
+    openPath_.clear();
+    abandonOpening();
+    wantSounds_.reset();
+    wantPicture_.reset();
+    pictureTrack_ = 0;
     hasPicture_ = true;
     intrinsicWidth_ = 300;
     intrinsicHeight_ = 150;
@@ -178,11 +185,14 @@ bool ElVideo::openFile(const std::string& resolved) {
     std::future<OpenedSource> audioOpen;
     if (audioEngine_) audioOpen = std::async(std::launch::async, [resolved] { return openSource(resolved); });
     auto p = std::make_unique<bro::video::VideoPipeline>();
+    p->preferVideo(wantPicture_.value_or(0));
     if (!p->open(resolved)) {
         if (audioOpen.valid()) audioOpen.get();
         return failLoad("cannot open '" + currentSrc_ + "' (missing, or unsupported media container/codec)");
     }
     pipeline_ = std::move(p);
+    openPath_ = resolved;
+    pictureTrack_ = wantPicture_.value_or(pipeline_->videoTrack());
     // displayWidth/Height rather than frameWidth/Height: a clip recorded
     // sideways is 1920x1080 in the file and 1080x1920 on the page, and the
     // intrinsic size is what the page lays out against.
@@ -191,7 +201,7 @@ bool ElVideo::openFile(const std::string& resolved) {
     // layout — a box of zero would collapse the element out of the page —
     // while videoWidth/videoHeight report 0, which is what "there is no
     // picture" means to a script.
-    hasPicture_ = pipeline_->hasVideo();
+    hasPicture_ = pipeline_->hasVideo() && !pictureOff();
     rotation_ = pipeline_->rotationDegrees();
     if (hasPicture_) {
         intrinsicWidth_ = pipeline_->displayWidth() > 0 ? pipeline_->displayWidth() : intrinsicWidth_;
@@ -231,24 +241,41 @@ ElVideo::OpenedSource ElVideo::openSource(const std::string& resolvedPath) {
     return out;
 }
 
+std::unique_ptr<bro::video::AudioReader> ElVideo::openSounds(const std::string& path, std::vector<uint32_t>& ids,
+                                                             OpenedSource first, uint32_t rate) {
+    if (!first.source) first = openSource(path);
+    if (!first.source || !first.backend || !first.backend->makeAudioDecoder) return nullptr;
+    std::unique_ptr<bro::video::AudioReader> all;
+    const bool any = ids.empty();
+    const std::vector<bro::video::TrackInfo> tracks = first.source->tracks();
+    for (const auto& t : tracks) {
+        if (t.kind != bro::video::TrackKind::Audio) continue;
+        if (!any && std::find(ids.begin(), ids.end(), t.id) == ids.end()) continue;
+        if (!first.source) first = openSource(path);
+        if (!first.source || !first.backend || !first.backend->makeAudioDecoder) break;
+        auto decoder = first.backend->makeAudioDecoder(t);
+        if (!decoder) continue;
+        auto one = bro::video::AudioReader::open(std::move(first.source), std::move(decoder), t, rate, kMaxStreamChannels);
+        first = {};
+        if (any) {
+            ids.push_back(t.id);
+            return one;
+        }
+        if (!one) continue;
+        if (all) all->join(std::move(one));
+        else all = std::move(one);
+    }
+    return all;
+}
+
 // ── Streaming audio ────────────────────────────────────────────────────────
 
 void ElVideo::openStreamingAudio(const std::string& resolvedPath, OpenedSource opened) {
     closeStreamingAudio();
-    if (!audioEngine_) return;
+    if (!audioEngine_ || (wantSounds_ && wantSounds_->empty())) return;
 
-    if (!opened.source) opened = openSource(resolvedPath);
-    if (!opened.source || !opened.backend || !opened.backend->makeAudioDecoder) return;
-
-    const uint32_t engineRate = static_cast<uint32_t>(audioEngine_->sampleRate());
-    const std::vector<bro::video::TrackInfo> tracks = opened.source->tracks();
-    for (const auto& t : tracks) {
-        if (t.kind != bro::video::TrackKind::Audio) continue;
-        auto decoder = opened.backend->makeAudioDecoder(t);
-        if (!decoder) continue;
-        audioReader_ = bro::video::AudioReader::open(std::move(opened.source), std::move(decoder), t, engineRate, kMaxStreamChannels);
-        break;
-    }
+    if (wantSounds_) soundTracks_ = *wantSounds_;
+    audioReader_ = openSounds(resolvedPath, soundTracks_, std::move(opened), static_cast<uint32_t>(audioEngine_->sampleRate()));
     if (!audioReader_ || !createAudioRing()) {
         audioReader_.reset();
         return;
@@ -277,6 +304,7 @@ void ElVideo::closeStreamingAudio() {
     if (audioEngine_ && audioStreamId_ >= 0) audioEngine_->closeStream(audioStreamId_);
     audioStreamId_ = -1;
     audioReader_.reset();
+    soundTracks_.clear();
     audioSeekPending_ = -1.0;
     dropAudioGate();
     updateClockSelection();
@@ -615,7 +643,7 @@ void ElVideo::draw(render::Renderer* renderer,
     const auto& onDevice = pipeline_->currentDevicePicture();
     std::shared_ptr<const void> now = onDevice;
     if (!now) now = pipeline_->currentI420();
-    if (pipeline_->hasFrame() && now) {
+    if (pipeline_->hasFrame() && now && !pictureOff()) {
         const int frameW = pipeline_->frameWidth();
         const int frameH = pipeline_->frameHeight();
         if (drawnFrame_ != now) {
@@ -699,7 +727,7 @@ const uint8_t* ElVideo::currentFrameRgba(int* outW, int* outH) {
         if (outH) *outH = live_->picture->height;
         return live_->rgba.data();
     }
-    if (pipeline_) {
+    if (pipeline_ && !pictureOff()) {
         if (!pipeline_->hasFrame() || pipeline_->currentRgba().empty()) {
             pipeline_->flush();
             pipeline_->advance();
@@ -748,6 +776,7 @@ void ElVideo::pumpEvents(bool advanceClock) {
     if (live_) return pumpLive();
     if (!pipeline_) return;
     land();
+    landTracks();
     if (graph_ && (graph_->gain != graphGain_ || graph_->pan != graphPan_ || graph_->bus != graphBus_)) {
         applyAudioVolume();
     }

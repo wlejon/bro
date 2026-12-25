@@ -296,6 +296,28 @@ Value sparseLeastFn(Value, std::span<const Value> v) {
     });
 }
 
+// boundedLeast(async, A, b, lower, upper, [damp, tolerance, most])
+Value boundedLeastFn(Value, std::span<const Value> v) {
+    const Args a(v);
+    la::BoundedOptions o;
+    o.damp = a.number(9);
+    if (a.number(10) > 0) o.tolerance = a.number(10);
+    o.most = a.size(11);
+    return launch(a, [A = a.sparse(1), b = a.numbers(6), lo = a.numbers(7), hi = a.numbers(8), o]() -> Build {
+        const Csc c = A.checked();
+        fits(b, c.m, 1), fits(lo, c.n, 1), fits(hi, c.n, 1);
+        return answer(la::boundedLeastSquares(c, b.d, lo.d, hi.d, o), [](la::BoundedLeastSquares& r) {
+            ObjectBuilder s;
+            s.set("x", numbersOut(std::move(r.x)));
+            s.set("residual", r.residual), s.set("optimality", r.optimality);
+            s.set("active", makeInt32Array(r.active));
+            s.set("iterations", static_cast<double>(r.iterations));
+            s.set("converged", r.converged), s.set("polished", r.polished);
+            return s.get();
+        });
+    });
+}
+
 // eigSymmetric(async, n, A, vectors)
 Value eigSymmetricFn(Value, std::span<const Value> v) {
     const Args a(v);
@@ -636,6 +658,7 @@ void installLinalgModule() {
     b.def("qr", 5, qrFn);
     b.def("leastSquares", 7, leastFn);
     b.def("sparseLeast", 8, sparseLeastFn);
+    b.def("boundedLeast", 12, boundedLeastFn);
     b.def("eigSymmetric", 4, eigSymmetricFn);
     b.def("eig", 4, eigFn);
     b.def("svd", 5, svdFn);

@@ -33,6 +33,7 @@ A.configure = (text) => {
   if (config.dom) watchDocument();
   else if (before.dom) unwatchDocument();
   if (before.fetch && !config.fetch) releasePaused();
+  syncGeolocation();
 };
 
 const headersJson = (headers) => {

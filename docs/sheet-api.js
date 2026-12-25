@@ -14,9 +14,9 @@
  * empty cell, or `{ error: '#DIV/0!' }`. To write a cell, a string that starts
  * with `=` is a formula; `{ text: '=x' }` is that text, and `{ formula, range }`
  * a formula that fills a range. Formulas use the English names and commas.
- * Nearly all of Excel's functions are calculated, LET, LAMBDA and those that
- * spill among them. A formula with another function keeps the value it had, and
- * `calculate()` names it.
+ * Nearly all of Excel's functions are calculated, LET, LAMBDA, GROUPBY, PIVOTBY
+ * and the others that spill among them. A formula with another function keeps the
+ * value it had, and `calculate()` names it.
  *
  * Pivot tables, chart values, conditional formats, validation, and explaining and
  * checking formulas are in docs/sheet-data-api.js; putting rows and columns in and

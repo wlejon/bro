@@ -147,9 +147,39 @@ Value inputDimension(Value self, const char* attr, bool width) {
     return imageDimension(self, attr, width);
 }
 
+// The {x, y} an image button submits, which brokit's FormData asks for by
+// Symbol.for('brokit.clickPoint'): where its picture was clicked last.
+Value clickPoint(Value self, std::span<const Value>) {
+    HostNodeState* st = hostNodeStateOfValue(self);
+    const dom::ControlState* state = st && st->el ? st->el->controlState() : nullptr;
+    const int x = state ? state->clickX : 0, y = state ? state->clickY : 0;
+    ObjectBuilder point;
+    point.set("x", static_cast<int32_t>(x));
+    point.set("y", static_cast<int32_t>(y));
+    return point.get();
+}
+
+// (A property keyed by a symbol is Object.defineProperty's to make.)
+void defineClickPoint(Value proto) {
+    const ev::Persistent target(proto);
+    const ev::Persistent symbols(ev::globalValue("Symbol").value), objects(ev::globalValue("Object").value);
+    const Value name = ev::fromUtf8("brokit.clickPoint");
+    const ev::CallResult key =
+        ev::call(ev::getProperty(symbols.get(), "for"), symbols.get(), std::span<const Value>(&name, 1));
+    if (key.thrown) return;
+    const ev::Persistent keyP(key.value);
+    ObjectBuilder descriptor;
+    descriptor.set("value", ev::makeFunction(clickPoint, 0, "clickPoint"));
+    descriptor.set("writable", true);
+    descriptor.set("configurable", true);
+    const Value args[3] = {target.get(), keyP.get(), descriptor.get()};
+    ev::call(ev::getProperty(objects.get(), "defineProperty"), objects.get(), std::span<const Value>(args, 3));
+}
+
 }  // namespace
 
 void decorateInputPicture(ObjectBuilder& b) {
+    defineClickPoint(b.get());
     b.accessor(
         "width", [](Value self, std::span<const Value>) { return inputDimension(self, "width", true); },
         [](Value self, std::span<const Value> a) { return setImageDimension(self, "width", argAt(a, 0)); });

@@ -9,6 +9,7 @@ add_library(bro_net STATIC
     udp_socket.cpp
     rtc/connection.cpp
     rtc/link.cpp
+    rtc/link_stats.cpp
     rtc/media/allocation.cpp
     rtc/media/bandwidth.cpp
     rtc/media/call_media.cpp
@@ -35,6 +36,7 @@ add_library(bro_net STATIC
     rtc/session/sctp_transmit.cpp
     rtc/session/sdp_parse.cpp
     rtc/session/sdp_write.cpp
+    rtc/transport/address_watch.cpp
     rtc/transport/dtls.cpp
     rtc/transport/ice_agent.cpp
     rtc/transport/ice_candidate.cpp

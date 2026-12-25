@@ -90,7 +90,14 @@ Rings foldRings(const Rings& rings) {
         out = west;
         out.insert(out.end(), east.begin(), east.end());
     }
-    for (auto& r : out) soften(r);
+    for (auto& r : out) {
+        // combine() works on a grid of up to 2e-6 degrees; what it cut at the edge of the world is on it.
+        for (Pt& p : r) {
+            if (std::fabs(std::fabs(p.x) - 180) < 2e-6) p.x = std::copysign(180.0, p.x);
+            if (std::fabs(std::fabs(p.y) - 90) < 2e-6) p.y = std::copysign(90.0, p.y);
+        }
+        soften(r);
+    }
     return out;
 }
 

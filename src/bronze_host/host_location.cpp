@@ -101,11 +101,18 @@ std::string withoutFragment(const std::string& url) {
 struct HistoryEntry {
     std::string url;
     ev::Persistent state;
+    uint64_t serial = 0;
 };
 struct SessionHistory {
     std::vector<std::shared_ptr<HistoryEntry>> entries;
     size_t index = 0;
+    uint64_t changes = 0;  // documentHistoryChanges
 };
+
+uint64_t nextHistorySerial() {
+    static uint64_t serial = 0;  // page thread
+    return ++serial;
+}
 
 SessionHistory& historyOf(dom::Document* doc) {
     auto& slot = doc->hostSlots()["history"];
@@ -114,7 +121,9 @@ SessionHistory& historyOf(dom::Document* doc) {
         auto first = std::make_shared<HistoryEntry>();
         first->url = documentUrl(doc);
         first->state.set(ev::null());
+        first->serial = nextHistorySerial();
         h->entries.push_back(first);
+        h->changes = nextHistorySerial();
         slot = h;
     }
     return *std::static_pointer_cast<SessionHistory>(slot);
@@ -148,9 +157,12 @@ void addHistoryEntry(dom::Document* doc, const std::string& url, Value state, bo
     auto entry = std::make_shared<HistoryEntry>();
     entry->url = url;
     entry->state.set(stateP.get());
+    h.changes = nextHistorySerial();
     if (replace) {
+        entry->serial = h.entries[h.index]->serial;
         h.entries[h.index] = entry;
     } else {
+        entry->serial = nextHistorySerial();
         h.entries.resize(h.index + 1);
         h.entries.push_back(entry);
         h.index = h.entries.size() - 1;
@@ -275,6 +287,7 @@ Value traverse(dom::Document* doc, int delta) {
     if (target < 0 || target >= static_cast<long>(h.entries.size())) return ev::undefined();
     const std::string oldUrl = documentUrl(doc);
     h.index = static_cast<size_t>(target);
+    h.changes = nextHistorySerial();
     auto entry = h.entries[h.index];  // kept: a listener may push entries
     doc->setUrl(entry->url);
     fireWindowEvent(doc, "PopStateEvent", "popstate", {{"state", entry->state.get()}});
@@ -313,6 +326,26 @@ Value makeHistory(uint64_t home) {
 }
 
 }  // namespace
+
+DocumentHistory documentHistory(dom::Document* doc) {
+    DocumentHistory out;
+    if (!doc) return out;
+    const SessionHistory& h = historyOf(doc);
+    for (const auto& entry : h.entries) out.entries.push_back({entry->serial, entry->url});
+    out.index = h.index;
+    return out;
+}
+
+uint64_t documentHistoryChanges(dom::Document* doc) {
+    if (!doc) return 0;
+    const auto& slots = doc->hostSlots();
+    const auto it = slots.find("history");
+    return it == slots.end() || !it->second ? 0 : std::static_pointer_cast<SessionHistory>(it->second)->changes;
+}
+
+void traverseDocumentHistory(dom::Document* doc, int delta) {
+    if (delta != 0) traverse(doc, delta);
+}
 
 std::string documentBaseUrl(dom::Document* doc) {
     std::string url = documentUrl(doc);

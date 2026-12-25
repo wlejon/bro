@@ -5,7 +5,7 @@
 
     const g = globalThis;
     const N = g.__bro_rtc;
-    const { state, own, guard, inside, inTask, entry } = N.objects;
+    const { state, own, guard, inside, inTask, entry, sourceRow } = N.objects;
     const { tag } = g.__bro_media.shared;
 
     class RTCStatsReport {
@@ -37,15 +37,26 @@
             else kept.push(row);
         }
         const all = kept.filter((row) => !(row.localId && dropped.has(row.localId)));
+        const sources = [];   // {mid, row}
+        if (!p.closed && type !== 'inbound-rtp') {
+            for (const each of t ? [t] : p.transceivers.values()) {
+                const source = sourceRow(each);
+                if (source) sources.push({ mid: entry(each).mid, row: source });
+            }
+        }
         for (const row of all) {
             row.timestamp = timestamp;
             if (row.mid === undefined) continue;
+            if (row.type === 'outbound-rtp') {
+                const source = sources.find((s) => s.mid === row.mid);
+                if (source) row.mediaSourceId = source.row.id;
+                continue;
+            }
             for (const each of p.transceivers.values()) {
-                if (each.last.mid !== row.mid) continue;
-                const { track } = row.type === 'inbound-rtp' ? each.receiver : each.sender;
-                if (track) row.trackIdentifier = track.id;
+                if (each.last.mid === row.mid && each.receiver.track) row.trackIdentifier = each.receiver.track.id;
             }
         }
+        for (const source of sources) all.push(Object.assign(source.row, { timestamp }));
         if (!t) {
             all.push({ id: 'P', type: 'peer-connection', timestamp, dataChannelsOpened: p.opened, dataChannelsClosed: p.ended });
         }

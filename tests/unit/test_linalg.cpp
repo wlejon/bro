@@ -7,6 +7,7 @@
 //   sparse     Cholesky and LU agree with dense ones, and are reused for new values
 //   iterates   each method gets there with each preconditioner that suits it
 //   eigen      a few eigenpairs of a grid are those of its formula
+//   bounded    least squares within bounds end where the slope says they should
 //   refuses    what has no answer is a Failure of its kind
 //   threads    one factor solves on several threads at a time
 //
@@ -23,6 +24,7 @@
 #include <random>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -209,7 +211,7 @@ void testIterates() {
 }
 
 void testEigen() {
-    const Index w = 25, h = 16;
+    for (const auto& [w, h] : {std::pair<Index, Index>{25, 16}, {20, 20}}) {  // the square one has each twice
     const Sparse a = grid(w, h);
     Vec all;
     const double pi = std::acos(-1.0);
@@ -222,7 +224,64 @@ void testEigen() {
         const auto m = makePreconditioner("ic", a);
         const EigenPairs e = eigenPairs(a, nullptr, o.which == "smallest" ? m.get() : nullptr, o);
         const Vec want = o.which == "smallest" ? Vec(all.begin(), all.begin() + 5) : Vec(all.end() - 5, all.end());
-        PROMISE("eigen", e.converged && apart(e.values, want) < 1e-7, std::string(method) + ", " + which + ": off by " + std::to_string(apart(e.values, want)) + " after " + std::to_string(e.iterations));
+        PROMISE("eigen", e.converged && apart(e.values, want) < 1e-7, std::string(method) + ", " + which + " of " + std::to_string(w) + " by " + std::to_string(h) + (e.converged ? "" : ", not converged") + ": off by " + std::to_string(apart(e.values, want)) + " after " + std::to_string(e.iterations));
+    }
+    }
+    // A chain of springs with masses at every second place: what has none follows, so
+    // it is a chain of half as many, and its eigenvalues are known.
+    const Index n = 41;
+    const double pi = std::acos(-1.0);
+    std::vector<int32_t> i, j, k;
+    Vec x, one;
+    for (int32_t r = 0; r < n; ++r) {
+        i.push_back(r), j.push_back(r), x.push_back(2);
+        if (r) i.push_back(r), j.push_back(r - 1), x.push_back(-1), i.push_back(r - 1), j.push_back(r), x.push_back(-1);
+        if (r % 2) k.push_back(r), one.push_back(1);
+    }
+    const Sparse chain = fromTriplets(n, n, i.data(), j.data(), x.data(), static_cast<Index>(x.size()));
+    const Sparse mass = fromTriplets(n, n, k.data(), k.data(), one.data(), static_cast<Index>(one.size()));
+    const auto known = [&](Index q) { return 1 - std::cos(static_cast<double>(q) * pi / 21); };
+    const Csc b = mass.view();
+    EigenOptions o;
+    o.count = 4;
+    EigenPairs e = eigenPairs(chain, &b, nullptr, o);
+    PROMISE("eigen", e.converged && apart(e.values, {known(1), known(2), known(3), known(4)}) < 1e-9, "masses missing: off by " + std::to_string(apart(e.values, {known(1), known(2), known(3), known(4)})));
+    o.count = 30;
+    e = eigenPairs(chain, &b, nullptr, o);
+    PROMISE("eigen", e.values.size() == 20 && std::fabs(e.values.back() - known(20)) < 1e-9, "20 masses have " + std::to_string(e.values.size()) + " eigenvalues");
+}
+
+void testBounded() {
+    // The least is known by its conditions: a slope of zero between the bounds, inward at them.
+    const double inf = INFINITY;
+    for (const auto& [m, n, damp] : {std::tuple<Index, Index, double>{60, 40, 0}, {400, 300, 0}, {30, 50, 0}, {30, 50, 0.1}}) {
+        std::vector<int32_t> i, j;
+        Vec x;
+        for (Index c = 0; c < n; ++c)
+            for (int k = 0; k < 4; ++k) i.push_back(static_cast<int32_t>(gRandom() % static_cast<uint64_t>(m))), j.push_back(static_cast<int32_t>(c)), x.push_back(any() * (c % 7 ? 1 : 1000));
+        const Sparse a = fromTriplets(m, n, i.data(), j.data(), x.data(), static_cast<Index>(x.size()));
+        const Vec b = anyVec(m);
+        Vec lo(u(n)), hi(u(n));
+        for (Index c = 0; c < n; ++c) lo[u(c)] = c % 3 ? -0.05 * (1 + any()) : -inf, hi[u(c)] = c % 5 == 0 ? inf : c % 11 == 0 ? lo[u(c)] = 0.02 : 0.05 * (1 + any()) + 0.01;
+        BoundedOptions o;
+        o.damp = damp;
+        const BoundedLeastSquares s = boundedLeastSquares(a, b.data(), lo.data(), hi.data(), o);
+        const std::string at = std::to_string(m) + " by " + std::to_string(n) + ", damp " + std::to_string(damp);
+        PROMISE("bounded", s.converged, at + ": not converged, optimality " + std::to_string(s.optimality * 1e9) + "e-9 after " + std::to_string(s.iterations));
+        Vec r(u(m)), g(u(n));
+        multiply(a, s.x.data(), r.data());
+        for (size_t k = 0; k < r.size(); ++k) r[k] -= b[k];
+        multiplyT(a, r.data(), g.data());
+        Index held = 0;
+        for (Index c = 0; c < n; ++c) {
+            const size_t k = u(c);
+            const double slope = (g[k] + damp * damp * s.x[k]) / (c % 7 ? 1 : 1000);
+            PROMISE("bounded", s.x[k] >= lo[k] && s.x[k] <= hi[k], at + ": unknown " + std::to_string(c) + " is outside its range");
+            held += s.active[k] != 0;
+            const bool right = lo[k] == hi[k] || (s.active[k] == 0 ? std::fabs(slope) < 1e-7 : s.active[k] < 0 ? slope > -1e-7 : slope < 1e-7);
+            PROMISE("bounded", right, at + ": unknown " + std::to_string(c) + " (" + std::to_string(s.active[k]) + ") has a slope of " + std::to_string(slope));
+        }
+        PROMISE("bounded", held > 0, at + ": no bound is reached, so this tests nothing");
     }
 }
 
@@ -265,7 +324,7 @@ void testThreads() {
 
 const std::vector<std::pair<std::string, void (*)()>> kParts = {
     {"kernels", testKernels}, {"dense", testDense}, {"order", testOrder}, {"sparse", testSparse},
-    {"iterates", testIterates}, {"eigen", testEigen}, {"refuses", testRefuses}, {"threads", testThreads},
+    {"iterates", testIterates}, {"eigen", testEigen}, {"bounded", testBounded}, {"refuses", testRefuses}, {"threads", testThreads},
 };
 
 }  // namespace

@@ -8,6 +8,7 @@
 // it; this header is private to src/dom.
 
 #include "css/cascade.h"
+#include "css/depth.h"
 #include "css/properties.h"
 
 #include <cstdint>
@@ -68,7 +69,7 @@ inline uint8_t propFlags(const std::string& p) {
             "animation", "animation-name", "animation-duration",
             "animation-timing-function", "animation-delay",
             "animation-iteration-count", "animation-direction",
-            "animation-fill-mode", "animation-play-state",
+            "animation-fill-mode", "animation-play-state", "animation-composition",
             "cursor", "text-decoration", "text-decoration-color",
             "text-decoration-line", "text-decoration-style",
             "text-decoration-thickness", "text-underline-offset",
@@ -148,19 +149,26 @@ struct StyleChange {
 // cached bounds (see Element::markHitBoundsDirty).
 inline bool hitTransformChanged(const htmlayout::css::ComputedStyle& a,
                                 const htmlayout::css::ComputedStyle& b) {
-    static const char* kProps[] = {"transform", "transform-origin", "translate", "rotate", "scale", "offset-path"};
+    // (perspective moves what is inside, which is in its bounds.)
+    static const char* kProps[] = {"transform", "transform-origin", "translate", "rotate", "scale", "offset-path",
+                                   "perspective", "perspective-origin"};
     for (const char* k : kProps) {
         auto ia = a.find(k), ib = b.find(k);
         const bool ha = ia != a.end(), hb = ib != b.end();
         if (ha != hb || (ha && ia->second != ib->second)) return true;
     }
+    // In depth or flattened, what is inside is seen elsewhere, and
+    // preserve-3d is the containing block of the fixed boxes in it.
+    if (htmlayout::css::asksForDepth(a) != htmlayout::css::asksForDepth(b) ||
+        htmlayout::css::preserves3D(a) != htmlayout::css::preserves3D(b))
+        return true;
     // These, set or not, say whether the fixed boxes inside are placed against
     // it (establishesFixedContainingBlock): what they are set to does not matter.
     const auto isSet = [](const htmlayout::css::ComputedStyle& s, const char* k, const char* none) {
         auto it = s.find(k);
         return it != s.end() && !it->second.empty() && it->second != none;
     };
-    for (const char* k : {"filter", "backdrop-filter", "perspective"})
+    for (const char* k : {"filter", "backdrop-filter"})
         if (isSet(a, k, "none") != isSet(b, k, "none")) return true;
     if (isSet(a, "will-change", "auto") != isSet(b, "will-change", "auto")) return true;
     // Where on its offset-path it is: read only for a box that has one.

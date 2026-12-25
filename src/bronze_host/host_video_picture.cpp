@@ -14,7 +14,6 @@
 
 #include <algorithm>
 #include <memory>
-#include <unordered_map>
 #include <vector>
 
 namespace bro::bronze_host {
@@ -31,14 +30,6 @@ struct FrameCallback {
 };
 std::vector<FrameCallback> g_callbacks;
 int32_t g_nextId = 1;
-
-// The pictures each video was seen to present, while callbacks waited for them.
-struct Presented {
-    const dom::Document* doc = nullptr;
-    std::weak_ptr<const void> last;
-    uint64_t count = 0;
-};
-std::unordered_map<const dom::Element*, Presented> g_presented;
 
 // What a <video> shows now, to tell one picture from the next.
 std::shared_ptr<const void> shownBy(dom::Element* el) {
@@ -79,7 +70,6 @@ void fireVideoFrameCallbacks(double nowMs) {
         auto it = std::find_if(g_callbacks.begin(), g_callbacks.end(), [id](const FrameCallback& c) { return c.id == id; });
         if (it == g_callbacks.end()) continue;
         if (!it->videoDoc || !it->videoDoc->ownsNode(it->el)) {
-            g_presented.erase(it->el);
             g_callbacks.erase(it);
             continue;
         }
@@ -90,15 +80,9 @@ void fireVideoFrameCallbacks(double nowMs) {
         auto* v = c.el->videoControl();
         const double mediaTime = v->pictureTime();
         const int width = v->videoWidth(), height = v->videoHeight();
-        // Every callback of a frame is told of the one picture.
-        Presented& presented = g_presented[c.el];
-        presented.doc = c.videoDoc;
-        if (presented.last.lock() != shown) {
-            presented.last = shown;
-            ++presented.count;
-        }
-        const auto count = static_cast<double>(presented.count);
-        runEntry(c.doc, EntryKind::Async, [fn = c.fn, nowMs, mediaTime, width, height, count] {
+        const auto count = static_cast<double>(v->pictureCounts().first);
+        const double took = v->pictureTook();
+        runEntry(c.doc, EntryKind::Async, [fn = c.fn, nowMs, mediaTime, width, height, count, took] {
             ObjectBuilder meta;
             meta.set("presentationTime", ev::fromDouble(nowMs));
             meta.set("expectedDisplayTime", ev::fromDouble(nowMs));
@@ -106,6 +90,7 @@ void fireVideoFrameCallbacks(double nowMs) {
             meta.set("width", ev::fromDouble(width));
             meta.set("height", ev::fromDouble(height));
             meta.set("presentedFrames", ev::fromDouble(count));
+            if (took >= 0.0) meta.set("processingDuration", ev::fromDouble(took));
             const Value args[2] = {ev::fromDouble(nowMs), meta.get()};
             ev::CallResult r = ev::call(fn.get(), ev::undefined(), args);
             if (r.thrown) {
@@ -117,8 +102,6 @@ void fireVideoFrameCallbacks(double nowMs) {
 }
 
 void clearVideoFrameCallbacks(const dom::Document* doc) {
-    std::erase_if(g_callbacks, [doc](const FrameCallback& c) { return !doc || c.doc == doc || c.videoDoc == doc; });
-    std::erase_if(g_presented, [doc](const auto& entry) { return !doc || entry.second.doc == doc; });
-}
+    std::erase_if(g_callbacks, [doc](const FrameCallback& c) { return !doc || c.doc == doc || c.videoDoc == doc; });}
 
 }  // namespace bro::bronze_host

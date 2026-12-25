@@ -22,13 +22,14 @@
 //     const crypto = require('crypto');   // createHash, createHmac, randomBytes, ...; webcrypto, subtle
 //     const download = require('download'); // brokit's own: a URL to a file on a native thread
 //   and the rest of Node's, each loaded when first required: assert,
-//   async_hooks, console, constants, diagnostics_channel, dns, https, module,
-//   perf_hooks, process, punycode, querystring, readline, stream,
+//   async_hooks, cluster, console, constants, diagnostics_channel, dns, http2,
+//   https, module, perf_hooks, process, punycode, querystring, readline, stream,
 //   string_decoder, test, timers, tls, tty, v8, vm, worker_threads, and
 //   assert/strict, dns/promises, fs/promises, path/posix, path/win32,
 //   readline/promises, stream/promises, stream/consumers, stream/web,
 //   timers/promises, util/types. They are as Node documents them; brokit's
-//   docs/node.md lists what differs (https and tls are clients only).
+//   docs/node.md lists what differs. require('better-sqlite3') gives the npm
+//   package's API over brokit's SQLite.
 //
 //   These are not globals, in any kind of script: a page <script>, a
 //   headless classic script, a headless ES module script (one with a
@@ -339,6 +340,8 @@ cp.execFile(file, args?, options?, callback?);     // async version of execFileS
 cp.spawnSync(command, args?, options?);            // → { stdout, stderr, status, signal, error }. BLOCKS. A program
                                                    // that is not there: error.code 'ENOENT'. options.input: text or bytes
 cp.spawn(file, args?, options?);                   // → ChildProcess (non-blocking, see below)
+cp.fork(script, args?, options?);                  // → ChildProcess running options.execPath (process.execPath) with the script:
+                                                   // .send(value) and .on('message'), process.send and process.on('message') in it
 
 // ── Which of these involves a shell (it matters) ──
 //
@@ -589,8 +592,14 @@ ins.run('alpha');                             // → { changes: 1, lastInsertRow
 const row = db.prepare('SELECT * FROM items WHERE id = ?').get(1);
 const all = db.prepare('SELECT * FROM items').all();
 const tx = db.transaction((names) => { for (const n of names) ins.run(n); });
-tx(['beta', 'gamma']);
+tx(['beta', 'gamma']);                        // undone when it throws; brokit's own, as Node has none
+for (const item of db.prepare('SELECT * FROM items').iterate()) { /* a row at a time */ }
+db.prepare('SELECT * FROM items WHERE name = $name').get({ name: 'beta' });
+db.function('shout', (s) => s.toUpperCase()); // SELECT shout(name) ...; aggregates: db.aggregate(name, { start, step, result })
 db.close();
+// A failure throws: err.code 'ERR_SQLITE_ERROR', err.errcode SQLite's number.
+// An integer past 2^53 throws ERR_OUT_OF_RANGE: read it with
+// db.prepare(sql, { readBigInts: true }). Blobs are Uint8Arrays.
 
 
 // -----------------------------------------------------------------------------
@@ -991,7 +1000,9 @@ const tail = b.slice(7);      // Blob of 'world'
 
 new FormData();
 new FormData(form, submitter?);   // what the form would submit, with the button that submits it. The form hears
-                                  // `formdata` first, whose listeners may change event.formData
+                                  // `formdata` first, whose listeners may change event.formData.
+                                  // A hidden `_charset_` is 'UTF-8', a `dirname` adds the text's 'ltr' or 'rtl',
+                                  // and an image button is `name.x` and `name.y`, where its picture was clicked
 // Methods: append, set, get, getAll, has, delete, entries, forEach, keys, values
 
 
@@ -1083,6 +1094,8 @@ console.timeLog(label, ...args);
 // Timers
 // -----------------------------------------------------------------------------
 
+// On a page, a callback that is not a function is code: its text runs as a
+// script. A delay past 32 bits wraps, as in browsers (Infinity is 0).
 setTimeout(callback, delay?, ...args);   // → id
 clearTimeout(id);
 setInterval(callback, delay?, ...args);  // → id

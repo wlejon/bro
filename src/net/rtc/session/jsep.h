@@ -74,7 +74,9 @@ struct Transceiver {
     uint32_t ssrc = 0;
     uint32_t rtxSsrc = 0;
     uint32_t fecSsrc = 0;
-    std::vector<std::string> sendRids;  // more than one for simulcast
+    /// For simulcast: those that were asked for, here or in an offer of the
+    /// other end; once it was agreed on, those that were agreed on.
+    std::vector<std::string> sendRids;
 
     // the receiver
     bool receiving = false;
@@ -293,6 +295,10 @@ private:
     uint32_t nextTransport_ = 1;
     std::string cname_;
 };
+
+/// Those of `ours` that a section of the other end takes, in the order of
+/// `ours`. Of alternatives it is the first that we have.
+std::vector<std::string> agreedRids(const std::vector<std::string>& ours, const MediaSection& theirs);
 
 /// Whether two descriptions can mean the same certificate: they share a digest.
 bool sameCertificate(const std::vector<Fingerprint>& a, const std::vector<Fingerprint>& b);

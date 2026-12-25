@@ -17,6 +17,10 @@
         return p.trim() === '' && m !== '&nbsp;' ? m : p;
     }) : s;
 
+    const formula = (latex, display) => {
+        const { tree } = office.math.formula({ latex: latex.trim(), display }), math = office.math.toMathML(tree, display);
+        return { math, text: office.math.plain({ math }), ...(display ? { display } : {}) };
+    };
     // Runs from a line of Markdown. `refs`: link definitions and footnotes.
     const inline = (text, refs, base = {}) => {
         const parts = [];  // runs, and the marks that may turn out to be emphasis
@@ -64,6 +68,10 @@
                 const code = text.slice(i + n.length, end).replace(/\n/g, ' ');
                 parts.push({ run: { ...base, code: true, text: /^ .*[^ ].* $/.test(code) ? code.slice(1, -1) : code } });
                 i = end + n.length;
+            } else if (c === '$' && ((m = /^\$\$((?:\\[^]|[^$\\])+)\$\$/.exec(rest)) || ((m = /^\$(?!\s)((?:\\[^]|[^$\\])+)\$(?!\d)/.exec(rest)) && !/\s$/.test(m[1])))) {
+                flush();
+                parts.push({ run: { ...base, ...formula(m[1], m[0].startsWith('$$')) } });
+                i += m[0].length;
             } else if (c === '<' && (m = /^<([a-z][a-z0-9+.-]{1,31}:[^\s<>]*|[\w.!#$%&'*+/=?^`{|}~-]+@[\w.-]+)>/i.exec(rest))) {
                 flush();
                 parts.push({ run: { ...base, text: m[1], link: /^[a-z][a-z0-9+.-]+:/i.test(m[1]) ? m[1] : 'mailto:' + m[1] } });
@@ -186,7 +194,12 @@
                 flush();
                 const code = [], end = new RegExp('^ {0,3}\\' + m[2][0] + '{' + m[2].length + ',} *$'), strip = new RegExp('^ {0,' + m[1].length + '}');
                 for (i++; i < lines.length && !end.test(lines[i]); i++) code.push(lines[i].replace(strip, ''));
-                out.push({ type: 'code', text: code.join('\n') });
+                out.push(m[3] === 'math' ? { type: 'paragraph', align: 'center', runs: [formula(code.join('\n'), true)] } : { type: 'code', text: code.join('\n') });
+            } else if (/^ {0,3}\$\$/.test(line) && (/^ {0,3}\$\$(?:(?!\$\$).)+\$\$\s*$/.test(line) || (!/\$\$.*\$\$/.test(line) && lines.slice(i + 1).some((l) => /\$\$\s*$/.test(l))))) {
+                flush();
+                const latex = [line.replace(/^ *\$\$/, '')];
+                while (!/\$\$\s*$/.test(latex[latex.length - 1])) latex.push(lines[++i]);
+                out.push({ type: 'paragraph', align: 'center', runs: [formula(latex.join('\n').replace(/\$\$\s*$/, ''), true)] });
             } else if (!para.length && /^ {4}/.test(line)) {
                 const code = [];
                 for (; i < lines.length && (/^ {4}/.test(lines[i]) || !lines[i].trim()); i++) code.push(lines[i].slice(4));
@@ -288,7 +301,10 @@
 
     // ---- Markdown out ------------------------------------------------------------------------
 
-    const guard = (s) => s.replace(/([\\`*_[\]<])/g, '\\$1').replace(/&(?=#?\w+;)/g, '\\&').replace(/~~/g, '\\~~');
+    const guard = (s) => {
+        const t = s.replace(/([\\`*_[\]<])/g, '\\$1').replace(/&(?=#?\w+;)/g, '\\&').replace(/~~/g, '\\~~');
+        return /\$[^]*\$/.test(s) ? t.replace(/\$/g, () => '\\$') : t;  // two could be around a formula
+    };
     const toMarkdown = (content, options = {}) => {
         const notes = [];
         // `flat`: on one line, for a cell or a heading.

@@ -1,6 +1,6 @@
 #pragma once
 
-// What build.cpp and build_sweep.cpp share.
+// What build.cpp, build_sweep.cpp and build_fold.cpp share.
 
 #include "cad/build.h"
 

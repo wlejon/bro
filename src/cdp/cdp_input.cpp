@@ -3,14 +3,19 @@
 
 #include "cdp/cdp_host.h"
 
+#include "dom/document.h"
+#include "dom/drag_data_store.h"
 #include "engine/engine.h"
 #include "engine/key_mapping.h"
 #include "engine/settings.h"
 #include "engine/touch_input.h"
+#include "engine/window_host.h"
 #include "platform/keys.h"
 #include "platform/wheel.h"
 
 #include <map>
+#include <utility>
+#include <vector>
 
 namespace bro::cdp {
 
@@ -51,28 +56,114 @@ void moveTo(engine::Engine& e, Point p) {
     if (dx != 0 || dy != 0) e.handleMouseMove(p.x, p.y, dx, dy);
 }
 
+// The secondary window the call's session is on, by the engine's id; 0 for the
+// app's own.
+uint64_t windowOf(Host& h, const CallPtr& c) {
+    const WindowPage* w = h.windowOf(c);
+    return w ? w->window : 0;
+}
+
+void moveIn(engine::Engine& e, uint64_t window, Point p) {
+    const engine::WindowHost* host = window ? e.windowHosts().byId(window) : nullptr;
+    if (!host) return moveTo(e, p);
+    const float dx = p.x - host->lastMouseX, dy = p.y - host->lastMouseY;
+    if (dx != 0 || dy != 0) e.hostMouseMove(window, p.x, p.y, dx, dy);
+}
+
+void typeText(Host& h, const CallPtr& c, const std::string& text) {
+    if (const uint64_t window = windowOf(h, c)) h.engine().hostTextInput(window, text);
+    else h.engine().handleTextInput(text);
+}
+
+// A client's move that begins a drag: with Input.setInterceptDrags on, the
+// client is handed what is dragged and carries it from there.
+void moveAndIntercept(Host& h, const CallPtr& c, Point p) {
+    engine::Engine& e = h.engine();
+    bool wanted = false;
+    h.eachSessionAt(h.pageOf(c), {}, [&](Session& s) { wanted = wanted || s.interceptDrags; });
+    e.interceptDrags(wanted);
+    moveTo(e, p);
+    e.interceptDrags(false);
+    if (!e.takeHeldDrag()) return;
+    const dom::DragDataStore& store = dom::dragDataStore();
+    std::string allowed = store.effectAllowed;
+    for (char& ch : allowed) ch = static_cast<char>(ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch);
+    const bool all = allowed == "all" || allowed == "uninitialized";
+    const auto may = [&](const char* effect, int bit) { return all || allowed.find(effect) != std::string::npos ? bit : 0; };
+    const std::map<std::string, std::string> items(store.data.begin(), store.data.end());  // in order
+    const std::string params = object([&](JsonOut& j) {
+        j.key("data").beginObject().key("items").beginArray();
+        for (const auto& [mime, text] : items)
+            j.beginObject().key("mimeType").string(mime).key("data").string(text).endObject();
+        j.endArray().key("files").beginArray().endArray();
+        j.key("dragOperationsMask").integer(may("copy", 1) | may("link", 2) | may("move", 16)).endObject();
+    });
+    h.eachSessionAt(h.pageOf(c), {}, [&](Session& s) {
+        if (s.interceptDrags) h.eventTo(s, "Input.dragIntercepted", params);
+    });
+}
+
+void dispatchDrag(Host& h, const CallPtr& c) {
+    engine::Engine& e = h.engine();
+    const std::string type = c->str("type");
+    if (type != "dragEnter" && type != "dragOver" && type != "drop" && type != "dragCancel")
+        return h.fail(c, kInvalidParams, "Unexpected event type '" + type + "'");
+    if (h.windowOf(c)) return h.fail(c, kServerError, "bro drags in the app's own window only");
+    const Point p = windowPoint(e, c->num("x"), c->num("y"));
+    if (e.document()) e.flushLayoutForRead(e.document());
+    if (type == "dragCancel") {
+        e.cancelHeldDrag();
+        return h.reply(c);
+    }
+    const JsonValue& data = c->param("data");
+    std::vector<std::string> files;
+    for (const JsonValue& f : data.get("files").array) files.push_back(f.string);
+    if (!files.empty()) {
+        // Files come from outside, and go in where a person drops them.
+        if (type == "drop") e.handleDropFile(files, p.x, p.y);
+        return h.reply(c);
+    }
+    if (!e.dragHeld()) {
+        // Not one the page began: the client's own data.
+        std::vector<std::pair<std::string, std::string>> items;
+        for (const JsonValue& i : data.get("items").array) items.emplace_back(i.get("mimeType").string, i.get("data").string);
+        e.holdOutsideDrag(items);
+    }
+    if (type == "drop") e.dropHeldDrag(p.x, p.y);
+    else e.moveHeldDrag(p.x, p.y);
+    h.reply(c);
+}
+
 void dispatchMouse(Host& h, const CallPtr& c) {
     engine::Engine& e = h.engine();
     const std::string type = c->str("type");
     if (!c->param("x").isNumber() || !c->param("y").isNumber())
         return h.fail(c, kInvalidParams, "Invalid parameters: x and y are numbers");
-    const Point p = windowPoint(e, c->num("x"), c->num("y"));
+    const uint64_t window = windowOf(h, c);
+    const engine::WindowHost* host = window ? e.windowHosts().byId(window) : nullptr;
+    if (window && (!host || !host->document)) return h.fail(c, kServerError, "The window has no page now");
+    const Point p = window ? Point{static_cast<float>(c->num("x")), static_cast<float>(c->num("y"))}
+                           : windowPoint(e, c->num("x"), c->num("y"));
     // What the calls before did to the page is not drawn yet, and is there to hit.
-    if (e.document()) e.flushLayoutForRead(e.document());
+    if (dom::Document* doc = window ? host->document.get() : e.document()) e.flushLayoutForRead(doc);
     if (type == "mouseMoved") {
-        moveTo(e, p);
+        if (window) moveIn(e, window, p);
+        else moveAndIntercept(h, c, p);
     } else if (type == "mousePressed" || type == "mouseReleased") {
         const int button = buttonOf(c->str("button", "none"));
         if (button == 0) return h.fail(c, kInvalidParams, "Invalid parameters: which button?");
-        moveTo(e, p);
-        if (type == "mousePressed") e.handleMouseDown(p.x, p.y, button);
-        else e.handleMouseUp(p.x, p.y, button);
+        moveIn(e, window, p);
+        const bool down = type == "mousePressed";
+        if (window) down ? e.hostMouseDown(window, p.x, p.y, button) : e.hostMouseUp(window, p.x, p.y, button);
+        else down ? e.handleMouseDown(p.x, p.y, button) : e.handleMouseUp(p.x, p.y, button);
     } else if (type == "mouseWheel") {
-        moveTo(e, p);
+        moveIn(e, window, p);
         // The engine counts in the wheel's detents, up and right positive.
         const float speed = e.settings() ? e.settings()->input().scrollSpeed : 48.0f;
         const float px = platform::wheelDeltaToPixels(1.0f, speed > 0 ? speed : 48.0f);
-        e.handleWheel(p.x, p.y, static_cast<float>(c->num("deltaX")) / px, static_cast<float>(-c->num("deltaY")) / px);
+        const float dx = static_cast<float>(c->num("deltaX")) / px, dy = static_cast<float>(-c->num("deltaY")) / px;
+        if (window) e.hostWheel(window, p.x, p.y, dx, dy);
+        else e.handleWheel(p.x, p.y, dx, dy);
     } else {
         return h.fail(c, kInvalidParams, "Unexpected event type '" + type + "'");
     }
@@ -94,11 +185,17 @@ void dispatchKey(Host& h, const CallPtr& c) {
         const bool known = (!code.empty() && engine::webKeyToKeycode(code, keycode, scancode)) ||
                            (!key.empty() && engine::webKeyToKeycode(key, keycode, scancode));
         const int mods = modsOf(c);
-        if (known && type == "keyUp") e.handleKeyUp(keycode, scancode, mods, false);
-        else if (known) e.handleKeyDown(keycode, scancode, mods, c->flag("autoRepeat"));
+        const uint64_t window = windowOf(h, c);
+        if (known && type == "keyUp") {
+            if (window) e.hostKeyUp(window, keycode, scancode, mods, false);
+            else e.handleKeyUp(keycode, scancode, mods, false);
+        } else if (known) {
+            if (window) e.hostKeyDown(window, keycode, scancode, mods, c->flag("autoRepeat"));
+            else e.handleKeyDown(keycode, scancode, mods, c->flag("autoRepeat"));
+        }
     }
     // Enter, Tab and Backspace carry a control character: their keydown did it.
-    if (type != "keyUp" && isTyped(text)) e.handleTextInput(text);
+    if (type != "keyUp" && isTyped(text)) typeText(h, c, text);
     h.reply(c);
 }
 
@@ -109,6 +206,7 @@ void dispatchTouch(Host& h, const CallPtr& c) {
     const std::string type = c->str("type");
     if (type != "touchStart" && type != "touchMove" && type != "touchEnd" && type != "touchCancel")
         return h.fail(c, kInvalidParams, "Unexpected event type '" + type + "'");
+    if (h.windowOf(c)) return h.fail(c, kServerError, "bro takes touches in the app's own window only");
     struct Touch {
         Point at;
         float force;
@@ -152,15 +250,20 @@ void registerInputMethods(Host& h) {
     h.on("Input.dispatchKeyEvent", dispatchKey);
     h.on("Input.dispatchTouchEvent", dispatchTouch);
     h.on("Input.insertText", [](Host& h, const CallPtr& c) {
-        h.engine().handleTextInput(c->str("text"));
+        typeText(h, c, c->str("text"));
         h.reply(c);
     });
     h.on("Input.imeSetComposition", [](Host& h, const CallPtr& c) {
         const int from = static_cast<int>(c->num("selectionStart")), to = static_cast<int>(c->num("selectionEnd"));
-        h.engine().handleTextEditing(c->str("text"), from, to - from);
+        if (const uint64_t window = windowOf(h, c)) h.engine().hostTextEditing(window, c->str("text"), from, to - from);
+        else h.engine().handleTextEditing(c->str("text"), from, to - from);
         h.reply(c);
     });
-    h.accept({"Input.setInterceptDrags"});
+    h.on("Input.dispatchDragEvent", dispatchDrag);
+    h.on("Input.setInterceptDrags", [](Host& h, const CallPtr& c) {
+        h.sessionOf(c)->interceptDrags = c->flag("enabled");
+        h.reply(c);
+    });
 }
 
 }  // namespace bro::cdp

@@ -99,13 +99,13 @@ public:
             mathGeneration_ = renderer_->fontGeneration();
         }
         const render::FontRef ref = makeRef(fontFamily, fontSize, fontWeight);
-        auto& font = mathFonts_[Key{{}, std::string{ref.family}, ref.size, ref.weight, {}}];
+        auto& font = mathFonts_[Key{{}, std::string{ref.family}, ref.size, ref.weight, std::string{ref.features}}];
         if (!font) {
             const render::FontFaces faces = renderer_->fontFaces();
             gfx::FontStyle style;
             style.weight = ref.weight;
             font = std::make_shared<render::MathFont>(
-                render::resolveFont(ref.family, ref.size, style, faces.get(), /*geometric=*/true));
+                render::resolveFont(ref.family, ref.size, style, faces.get(), /*geometric=*/true, ref.features));
         }
         return font;
     }

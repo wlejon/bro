@@ -555,6 +555,7 @@ void PageStream::attach(bool on) {
     buffers_.clear();
     duration_ = std::numeric_limits<double>::quiet_NaN();
     live_ = {};
+    chosen_.reset();
     failure_ = 0;
     failureTold_ = ended_ = false;
 }
@@ -572,6 +573,21 @@ std::vector<TrackInfo> PageStream::tracks() const {
     for (const auto& [id, b] : buffers_)
         for (const Track& t : b.tracks) out.push_back(*t.info);
     return out;
+}
+std::vector<TrackInfo> PageStream::tracks(int id) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<TrackInfo> out;
+    if (const Buffer* b = bufferOf(id))
+        for (const Track& t : b->tracks) out.push_back(*t.info);
+    return out;
+}
+void PageStream::choose(StreamChoice choice) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    chosen_ = std::move(choice);
+}
+std::optional<StreamChoice> PageStream::chosen() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return chosen_;
 }
 bool PageStream::ended() const {
     std::lock_guard<std::mutex> lock(mutex_);

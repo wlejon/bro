@@ -34,6 +34,8 @@ extern "C" void bro_office_sheet_shown_main();
 extern "C" void bro_office_formats_main();
 extern "C" void bro_office_compound_main();
 extern "C" void bro_office_odf_main();
+extern "C" void bro_office_odf_chart_main();
+extern "C" void bro_office_ods_rules_main();
 extern "C" void bro_office_ods_main();
 extern "C" void bro_office_xls_main();
 extern "C" void bro_office_markdown_main();
@@ -281,6 +283,7 @@ void installFormatModules() {
     ev::runEntry(bro_office_formats_main);
     ev::runEntry(bro_office_compound_main);
     ev::runEntry(bro_office_odf_main);
+    ev::runEntry(bro_office_odf_chart_main);
 }
 
 }  // namespace
@@ -308,6 +311,7 @@ void installSheetModule() {
     ev::runEntry(bro_office_sheet_edit_main);
     ev::runEntry(bro_office_sheet_shown_main);
     installFormatModules();
+    ev::runEntry(bro_office_ods_rules_main);
     ev::runEntry(bro_office_ods_main);
     ev::runEntry(bro_office_xls_main);  // has the formats opened: the last
 }

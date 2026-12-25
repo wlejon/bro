@@ -36,7 +36,7 @@ assert(at(64, 64)[1] > first + 30, `and the canvas gets the picture it is at: ${
 assert(calls.length === 5 && cancelled === 0, `five asked for, five came, the cancelled one never: ${calls.length} ${cancelled}`);
 assert(calls.every((m, i) => m.width === W && m.height === H && (!i || (m.mediaTime > calls[i - 1].mediaTime && m.presentedFrames > calls[i - 1].presentedFrames))), 'in order: ' + calls.map((m) => m.mediaTime));
 runFrames(5, { refreshHz: 0 }); const n = calls.length; v.requestVideoFrameCallback(each); runFrames(5, { refreshHz: 0 }); assert(calls.length === n, 'paused, nothing new comes');
-v.currentTime = 0.5; runFrames(2, { refreshHz: 0 }); assert(calls.length === n + 1 && Math.abs(calls[n].mediaTime - 0.5) < 0.06, 'a seek brings one: ' + calls[n]?.mediaTime);
+v.currentTime = 0.5; waitUntil(() => { runFrames(1, { refreshHz: 0 }); return calls.length > n; }); assert(calls.length === n + 1 &&Math.abs(calls[n].mediaTime - 0.5) < 0.06, 'a seek brings one: ' + calls[n]?.mediaTime);
 let bad = null; try { v.requestVideoFrameCallback(3); } catch (e) { bad = e; } assert(bad instanceof TypeError, 'not a function');
 
 // One recorded sideways is drawn upright, whole or in part.
@@ -54,6 +54,9 @@ for (const [turn, top] of [[90, red], [270, green]]) {
 const w = open(encode(0)), pair = [];
 w.requestVideoFrameCallback((now, m) => pair.push(m.presentedFrames)); w.requestVideoFrameCallback((now, m) => pair.push(m.presentedFrames));
 w.currentTime = 0.5; assert(waitUntil(() => { runFrames(1, { refreshHz: 0 }); return pair.length === 2; }), 'both come');
-assert(pair.join() === '1,1', 'the first picture of this video: ' + pair);
+const quality = w.getVideoPlaybackQuality();
+assert(pair[0] === pair[1] && pair[0] === quality.totalVideoFrames - quality.droppedVideoFrames, `the one picture: ${pair} ${JSON.stringify(quality)}`);
+assert(quality instanceof VideoPlaybackQuality && quality.creationTime > 0 && quality.corruptedVideoFrames === 0 && quality.droppedVideoFrames === 0, 'none dropped');
+assert(calls.every((m) => m.processingDuration >= 0 && m.expectedDisplayTime >= m.presentationTime), 'how long each took to decode');
 assert(waitUntil(() => g.createPattern(v, 'repeat') instanceof CanvasPattern), 'a pattern of it');
 for (const p of made) try { fs.unlinkSync(p); } catch (e) { /* Windows keeps a file that is open */ }

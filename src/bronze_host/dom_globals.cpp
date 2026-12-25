@@ -726,6 +726,7 @@ void installRealmHostGlobals(engine::Engine& engine, Compartment& c) {
     // (js/geometry.js), over the SVG element interfaces.
     installGeometryModule();
     installPlatformExtensions(engine);
+    registerImageClones();
     installRangeGlobals();
     installSelectionGlobals();
     // Highlights, XPath, the caret from a point: over Range, CSS and Attr above.

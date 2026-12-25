@@ -19,6 +19,7 @@ HostClass g_pointerEventClass;
 HostClass g_dragEventClass;
 HostClass g_inputEventClass;
 HostClass g_compositionEventClass;
+HostClass g_textEventClass;
 HostClass g_transitionEventClass;
 HostClass g_animationEventClass;
 HostClass g_clipboardEventClass;
@@ -45,6 +46,7 @@ const HostClass& classOf(const dom::Event& e) {
     if (type == "gamepadconnected" || type == "gamepaddisconnected") return gamepadEventHostClass();
     if (is<dom::InputEvent>(e)) return g_inputEventClass;
     if (is<dom::CompositionEvent>(e)) return g_compositionEventClass;
+    if (is<dom::TextEvent>(e)) return g_textEventClass;
     if (is<dom::TransitionEvent>(e)) return g_transitionEventClass;
     if (is<dom::AnimationEvent>(e)) return g_animationEventClass;
     if (is<dom::ClipboardEvent>(e)) return g_clipboardEventClass;
@@ -64,6 +66,7 @@ void bindEventClasses() {
     g_dragEventClass.bind("DragEvent");
     g_inputEventClass.bind("InputEvent");
     g_compositionEventClass.bind("CompositionEvent");
+    g_textEventClass.bind("TextEvent");
     g_transitionEventClass.bind("TransitionEvent");
     g_animationEventClass.bind("AnimationEvent");
     g_clipboardEventClass.bind("ClipboardEvent");

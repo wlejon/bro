@@ -20,12 +20,16 @@ namespace {
 
 // The ArrayBuffers mapBufferRange handed out, by buffer: each points into
 // the backend's memory, so it is detached when the mapping ends — unmapped,
-// the buffer deleted, the context lost or destroyed.
-std::unordered_map<webgl::WebGL2RenderingContext*, std::unordered_map<GLuint, ev::Persistent>> s_mappedBuffers;
+// the buffer deleted, the context lost or destroyed. This thread's contexts'.
+using MappedBuffers = std::unordered_map<webgl::WebGL2RenderingContext*, std::unordered_map<GLuint, ev::Persistent>>;
+MappedBuffers& mappedBuffers() {
+    static thread_local auto* m = new MappedBuffers();
+    return *m;
+}
 
 void detachMapping(webgl::WebGL2RenderingContext* c, GLuint buffer) {
-    auto ctxIt = s_mappedBuffers.find(c);
-    if (ctxIt == s_mappedBuffers.end()) return;
+    auto ctxIt = mappedBuffers().find(c);
+    if (ctxIt == mappedBuffers().end()) return;
     auto it = ctxIt->second.find(buffer);
     if (it == ctxIt->second.end()) return;
     ev::detachArrayBuffer(it->second.get());
@@ -35,18 +39,18 @@ void detachMapping(webgl::WebGL2RenderingContext* c, GLuint buffer) {
 // The buffer bound to `target`, when any mapping is outstanding (a round
 // trip only then): the one whose mapping a bufferData ends.
 GLuint mappedBufferAt(webgl::WebGL2RenderingContext* c, webgl::WebGLClient* cl, GLenum target) {
-    auto it = s_mappedBuffers.find(c);
-    if (it == s_mappedBuffers.end() || it->second.empty()) return 0;
+    auto it = mappedBuffers().find(c);
+    if (it == mappedBuffers().end() || it->second.empty()) return 0;
     return cl->sync([target](WebGLBackend& gl) { return gl.boundBuffer(target); });
 }
 
 }  // namespace
 
 void detachWebGLMappings(webgl::WebGL2RenderingContext* c) {
-    auto it = s_mappedBuffers.find(c);
-    if (it == s_mappedBuffers.end()) return;
+    auto it = mappedBuffers().find(c);
+    if (it == mappedBuffers().end()) return;
     for (auto& [buffer, mapping] : it->second) ev::detachArrayBuffer(mapping.get());
-    s_mappedBuffers.erase(it);
+    mappedBuffers().erase(it);
 }
 
 void WebGLContextCell::bindBuffer(double target, Value buf) noexcept {
@@ -294,7 +298,7 @@ void installWebGLBuffers(WebGLProtoBinder<HcPtr>& b) {
                                                         static_cast<uint32_t>(length), [](void*, uint8_t*) {},
                                                         nullptr));
         Value out = ab.get();
-        s_mappedBuffers[c].insert_or_assign(bufId, std::move(ab));
+        mappedBuffers()[c].insert_or_assign(bufId, std::move(ab));
         return out;
     });
 

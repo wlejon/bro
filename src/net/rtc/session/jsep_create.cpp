@@ -209,7 +209,7 @@ void JsepSession::addSender(const Transceiver& t, const std::vector<std::string>
     if (!sends(s.direction)) return;
     for (const std::string& stream : t.senderStreams) s.msids.push_back({stream, t.senderId});
     if (s.msids.empty()) s.msids.push_back({"-", t.senderId});
-    if (rids.size() > 1) {
+    if (!rids.empty()) {
         for (const std::string& rid : rids) {
             s.rids.push_back({rid, true, {}});
             s.simulcastSend.push_back({rid});
@@ -283,15 +283,7 @@ void JsepSession::answerMedia(const Transceiver& t, const MediaSection& theirs, 
         if (ours == t.extensions.end() || !used.insert(e.id).second) continue;
         s.extensions.push_back({e.id, e.uri, intersect(*ours->direction, reversed(e.direction))});
     }
-    std::vector<std::string> rids;
-    for (const std::vector<std::string>& choices : theirs.simulcastReceive) {
-        for (const std::string& rid : choices) {
-            if (std::find(t.sendRids.begin(), t.sendRids.end(), rid) == t.sendRids.end()) continue;
-            rids.push_back(rid);
-            break;
-        }
-    }
-    addSender(t, rids, s);
+    addSender(t, agreedRids(t.sendRids, theirs), s);
 }
 
 // ---- offers ---------------------------------------------------------------

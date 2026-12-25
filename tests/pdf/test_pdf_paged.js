@@ -50,6 +50,12 @@ assert(/Beta\s*\.{10,}\s*10/.test(texts[0]), said);
 ['Leaf 1 of 3', 'Leaf 2 of 3', 'Leaf 10 of 3'].forEach((t, i) => assert(texts[i].includes(t), `${t}: ${said}`));
 assert(!texts[0].includes('Ch.') && texts[1].includes('Ch. Alpha part') && texts[2].includes('Ch. Beta part'), said);
 texts.forEach((t) => assert(t.split('Running along').length === 2, 'once a page: ' + said));
+{
+    // Each in its own box: the running element at the right edge of the content.
+    const [hit] = doc.search('Running along', { pages: [2] });
+    const [box] = hit.boxes;
+    assert(Math.abs(box.x + box.width - (5 * 72 - 36)) < 2, 'in the right box: ' + JSON.stringify(hit));
+}
 
 // ── Footnotes, each on the page that calls it, numbered ──
 assert(/1\.\s*The note itself/.test(texts[1]) && !texts[1].includes('Another note'), said);
@@ -59,5 +65,4 @@ assert(doc.page(2).links().some((l) => l.page === 2), 'the call leads to its not
 
 // ── Bookmarks ──
 const outline = JSON.stringify(doc.outline);
-assert(doc.outline.map((o) => `${o.title}@${o.page}`).join() === 'Alpha part@2,Renamed@3', outline);
-assert(outline.includes('A marked line'), outline);
+assert(doc.outline.map((o) => `${o.depth} ${o.title}@${o.page}`).join() === '0 Alpha part@2,1 A marked line@2,0 Renamed@3', outline);

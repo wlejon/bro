@@ -148,6 +148,26 @@ bool computedShorthand(dom::Element* el, const std::string& prop, ShapedTextMetr
         out = get("text-emphasis-style") + " " + get("text-emphasis-color");
         return true;
     }
+    if (prop == "font-variant") {
+        out.clear();
+        const std::string ligatures = get("font-variant-ligatures");
+        for (const char* p : {"font-variant-caps", "font-variant-alternates", "font-variant-numeric",
+                              "font-variant-east-asian", "font-variant-position"}) {
+            const std::string v = get(p);
+            if (!v.empty() && v != "normal") out += (out.empty() ? "" : " ") + v;
+        }
+        if (ligatures == "none") out = out.empty() ? "none" : "";   // no shorthand says `none` and another
+        else if (!ligatures.empty() && ligatures != "normal") out = out.empty() ? ligatures : ligatures + " " + out;
+        else if (out.empty()) out = "normal";
+        return true;
+    }
+    if (prop == "font-synthesis") {
+        out.clear();
+        for (const char* kind : {"weight", "style", "small-caps"})
+            if (get(std::string("font-synthesis-") + kind) != "none") out += (out.empty() ? "" : " ") + std::string(kind);
+        if (out.empty()) out = "none";
+        return true;
+    }
     if (prop == "font") {
         std::string s;
         auto add = [&](const std::string& v, const char* skip) {

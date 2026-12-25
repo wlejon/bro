@@ -23,7 +23,7 @@ ContextAttributes granted(ContextAttributes a) {
 
 WebGL2RenderingContext::WebGL2RenderingContext(int width, int height, render::VulkanContext& device,
                                                const ContextAttributes& requested,
-                                               std::shared_ptr<WebGLThread> thread, int version)
+                                               std::shared_ptr<WebGLThread> thread, int version, bool framed)
     : width_(width), height_(height), version_(version), device_(device), attributes_(granted(requested)),
       caps_(version == 1 ? vk::webgl1Caps(*vk::buildWebGLCaps(device)) : vk::buildWebGLCaps(device)),
       client_(thread ? std::move(thread) : std::make_shared<WebGLThread>(), device, caps_, attributes_) {
@@ -31,7 +31,7 @@ WebGL2RenderingContext::WebGL2RenderingContext(int width, int height, render::Vu
     // What a frame encoded is replayed and submitted by its end at the
     // latest (a canvas not composited included), so nothing the backend
     // holds outlives the frame it was for and a headless step sees it done.
-    frameEndHook_ = device_.frames().addFrameEndHook([this] { client_.settle(); });
+    if (framed) frameEndHook_ = device_.frames().addFrameEndHook([this] { client_.settle(); });
 }
 
 WebGL2RenderingContext::~WebGL2RenderingContext() { letGo(); }

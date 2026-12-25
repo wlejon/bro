@@ -11,6 +11,7 @@
 #include "bronze_host/host_realm_link.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_values.h"
+#include "bronze_host/host_worker_scope.h"
 #include "cdp/cdp.h"
 #include "dom/document.h"
 #include "dom/element.h"
@@ -291,12 +292,16 @@ void takeLoads(const engine::Engine* eng) {
     }
 }
 
+// A worker's own entries, the fetches it made: on its thread, and its clock.
+thread_local std::vector<Entry> t_workerWaiting;
+
 void noteFetch(const brokit::api::FetchTiming& t) {
-    if (!onPageRealmThread()) return;
+    const bool worker = !onPageRealmThread();
+    if (worker && !hasWorkerClock()) return;
     Entry e;
     e.type = "resource";
     e.name = urlOf(t.url, hostEngine());
-    const double now = hostClockMs();
+    const double now = worker ? workerClockMs() : hostClockMs();
     e.start = std::max(0.0, now - t.totalMs);
     e.duration = t.totalMs;
     // A phase curl did not have is where the one before it ended.
@@ -322,7 +327,8 @@ void noteFetch(const brokit::api::FetchTiming& t) {
                  {"responseStatus", static_cast<double>(t.status)}};
     e.texts.emplace_back("initiatorType", "fetch");
     e.texts.emplace_back("nextHopProtocol", t.protocol);
-    add(std::move(e));
+    if (!worker) add(std::move(e));
+    else if (t_workerWaiting.size() < kWaiting) t_workerWaiting.push_back(std::move(e));
 }
 
 // ---- paint and layout ---------------------------------------------------------
@@ -640,10 +646,11 @@ Value entryValue(const Entry& e) {
     return o.get();
 }
 
-// The entries made since the last call. Only the app's page has any.
+// The entries made since the last call. The app's page has them, and a worker.
 Value takeEntries(Value, std::span<const Value>) {
     std::vector<Entry> entries;
-    if (currentCompartmentId() == 0) entries.swap(page().waiting);
+    if (hasWorkerClock()) entries.swap(t_workerWaiting);
+    else if (currentCompartmentId() == 0) entries.swap(page().waiting);
     return hostArrayOf(entries.size(), [&entries](size_t i) { return entryValue(entries[i]); });
 }
 
@@ -767,6 +774,10 @@ bool performanceFrameDue() {
            (p.document != doc || p.passes != doc->perf().passes);
 }
 
+void tellWorkerPerformance() {
+    if (!t_workerWaiting.empty()) callRealmHook("performance", {});
+}
+
 void installPerformanceEntriesModule() {
     const ev::Persistent global(ev::globalValue("globalThis").value);
     ObjectBuilder native;
@@ -775,6 +786,15 @@ void installPerformanceEntriesModule() {
         return ev::undefined();
     });
     native.def("take", 0, takeEntries);
+    if (hasWorkerClock()) {
+        native.set("worker", ev::fromBool(true));
+        native.def("navigation", 0, [](Value, std::span<const Value>) -> Value { return ev::null(); });
+        ev::setProperty(global.get(), "__bro_performance", native.get());
+        ev::runEntry(bro_performance_entries_main);
+        ev::deleteProperty(global.get(), "__bro_performance");
+        for (const char* name : kWorkerPerformanceGlobals) adoptGlobalProperty(name);
+        return;
+    }
     native.def("navigation", 0, navigationValue);
     native.def("eventCounts", 0, eventCounts);
     native.def("interactions", 0, [](Value, std::span<const Value>) -> Value {

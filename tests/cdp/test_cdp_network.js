@@ -3,7 +3,7 @@
 
 const { launch, page, fixture } = require('./cdp_client.js');
 
-const served = launch(fixture);
+const served = launch(fixture, 'net');   // its WebSocket reaches a server of ours
 const c = page(served);
 
 // Nothing listens on port 9 of this machine: only an answer of ours arrives.

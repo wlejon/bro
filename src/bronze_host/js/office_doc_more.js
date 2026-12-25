@@ -65,7 +65,7 @@
     };
 
     // Blocks for a writer that has a word only for what `keep` names among 'math',
-    // 'check', 'ref', 'comments', 'changes', 'section' and 'textbox'.
+    // 'check', 'ref', 'fields', 'comments', 'changes', 'section' and 'textbox'.
     const settle = (blocks, keep = []) => {
         const has = (k) => keep.includes(k), plan = survey(blocks);
         const run = (r) => {
@@ -73,6 +73,7 @@
             const { comments, changes, instr, ref, show, ...o } = r;
             if (has('changes') && changes) o.changes = changesOf(r);
             if (has('comments') && comments) o.comments = comments;
+            if (has('fields') && instr !== undefined) o.instr = instr;
             if (office.math.isMath(o)) {
                 o.text = office.math.plain(o);
                 if (!has('math')) {

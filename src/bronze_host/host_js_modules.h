@@ -79,6 +79,9 @@ void markProcessBrowser();
 // primitives); `__bro_image_gpu` (colormap, fbm2D).
 void installObserversModule();
 void installEventsModule();
+// js/common_events.js: the event classes and DOMException codes of a page and
+// a worker alike. The page's comes with installEventsModule.
+void installCommonEventsModule();
 // js/clipboard.js: ClipboardItem and navigator.clipboard.write/read.
 void installClipboardModule();
 // js/notification.js: the web Notification API over bro.window.notify.

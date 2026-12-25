@@ -18,9 +18,10 @@ struct SliceOptions {
     bool supports = false;
     double supportAngle = 50 * kPi / 180;  // hung further over than this from upright, held up
     double supportGap = 0.4;               // beside the part
-    int skirt = 1;
+    int skirt = 1;    // lines round the first layer, not touching it
+    double brim = 0;  // how far the first layer goes on round the part; then there is no skirt
     double hot = 210, bed = 60;
-    double speed = 50, wallSpeed = 30, firstSpeed = 20, travel = 150;  // mm/s
+    double speed = 50, wallSpeed = 30, firstSpeed = 20, bridgeSpeed = 25, travel = 150;  // mm/s
     double retract = 0.8, retractSpeed = 35;
     double x = 110, y = 110;  // where the middle of the part goes on the bed
     double bedX = 220, bedY = 220, height = 250;
@@ -33,7 +34,7 @@ struct SliceStats {
     std::vector<std::string> warnings;
 };
 
-enum class Bead : uint8_t { Outer, Inner, Solid, Sparse, Support, Skirt };
+enum class Bead : uint8_t { Outer, Inner, Solid, Sparse, Support, Skirt, Brim, Bridge };
 struct Path {
     Bead bead = Bead::Outer;
     int layer = 0;

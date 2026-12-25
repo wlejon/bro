@@ -64,25 +64,24 @@ void markHoverChainDirty(const htmlayout::css::Cascade& cascade,
 void deleteRangeContents(dom::Document* doc, dom::Range& r,
                          dom::Node*& node, int& off);
 
+// Tells the page of an edit about to happen in `el`: `beforeinput`, and for
+// text a key typed `textInput` after it. False when a listener cancelled
+// either, or took `el` away.
+bool editAllowed(dom::Element* el, const std::string& inputType, const std::string& data, bool typed);
+
 template <typename EditFn>
 void runEditableMutation(dom::Document* doc,
                          dom::Node* focusNode,
                          const std::string& inputType,
                          const std::string& data,
-                         EditFn&& runEdit) {
+                         EditFn&& runEdit,
+                         bool typed = false) {
     if (!doc || !focusNode) return;
     // The editing host hears of it, as the block the caret is in may be gone after.
     dom::Element* hostEl = editableHostOf(focusNode);
     if (!hostEl) hostEl = doc->body();
 
-    dom::InputEvent beforeEvt("beforeinput", /*bubbles=*/true, /*cancelable=*/true);
-    beforeEvt.setInputType(inputType);
-    beforeEvt.setData(data);
-    beforeEvt.setIsTrusted(true);
-    if (hostEl) {
-        dom::dispatchDomEvent(hostEl, beforeEvt);
-    }
-    if (beforeEvt.defaultPrevented()) return;
+    if (hostEl && !editAllowed(hostEl, inputType, data, typed)) return;
 
     runEdit();
 

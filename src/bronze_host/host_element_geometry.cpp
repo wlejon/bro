@@ -49,7 +49,8 @@ std::vector<dom::AbsoluteRect> clientRectsOf(dom::Element* el) {
     const std::string display = it != style.end() ? it->second : std::string();
     // No box, no rects (CSSOM).
     if (display == "none" || display == "contents") return out;
-    if ((display == "inline" || display == "ruby") && el->document() && eng->textMetrics()) {
+    // (A style without a display is an inline box's: `inline` is initial.)
+    if ((display.empty() || display == "inline" || display == "ruby") && el->document() && eng->textMetrics()) {
         for (const auto& f : layout::inlineFragmentRects(el->document(), el,
                                                          *eng->textMetrics())) {
             out.push_back(dom::projectRectThroughAncestors(el, f.x, f.y,
@@ -320,6 +321,7 @@ dom::Element* computeOffsetParent(dom::Element* el) {
         if (pPosIt != pStyle.end() && pPosIt->second != "static" && !pPosIt->second.empty()) {
             return p;
         }
+        if (styleIs(p, "transform-style", "preserve-3d")) return p;
         if (pTag == "TABLE" || pTag == "TH" || pTag == "TD" ||
             pTag == "table" || pTag == "th" || pTag == "td") {
             return p;
@@ -331,7 +333,9 @@ dom::Element* computeOffsetParent(dom::Element* el) {
 // The corner of an inline box's first fragment; false for any other box.
 bool firstFragmentCorner(dom::Element* el, dom::AbsolutePoint& out) {
     auto* eng = hostEngine();
-    if (!isInlineDisplay(el) || !el->document() || !eng->textMetrics()) return false;
+    // (No display is an inline box's too; one that is replaced has no fragments.)
+    if (!isInlineDisplay(el) && el->computedStyle().find("display") != el->computedStyle().end()) return false;
+    if (!el->document() || !eng->textMetrics()) return false;
     const auto fragments = layout::inlineFragmentRects(el->document(), el, *eng->textMetrics());
     if (fragments.empty()) return false;
     out = {fragments.front().x, fragments.front().y};
@@ -622,7 +626,7 @@ void decorateElementGeometry(ObjectBuilder& b) {
         const bool visibility = asked("visibilityProperty") || asked("checkVisibilityCSS");
         if (style(st->el, "display") == "contents") return ev::fromBool(false);
         if (visibility && !style(st->el, "visibility").empty() && style(st->el, "visibility") != "visible") return ev::fromBool(false);
-        for (const dom::Element* el = st->el; el; el = el->parentElement()) {
+        for (const dom::Element* el = st->el; el; el = el->layoutParent()) {
             if (style(el, "display") == "none" || style(el, "-x-flow-collapse") == "collapse") return ev::fromBool(false);
             if (el != st->el && style(el, "content-visibility") == "hidden") return ev::fromBool(false);
             if (opacity && !style(el, "opacity").empty() && std::strtof(style(el, "opacity").c_str(), nullptr) == 0.0f) return ev::fromBool(false);

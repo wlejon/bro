@@ -94,12 +94,19 @@ static std::string legacyStoragePathFor(const std::string& rawBasePath) {
     return normalizePath(rawBasePath.empty() ? std::string(".") : rawBasePath) + "/.storage.json";
 }
 
+// The running document's own, when it does not share the app's storage
+// (Compartment::storageFolder).
+static std::string ownStorageFolder() {
+    return onPageRealmThread() ? currentCompartment()->storageFolder : std::string();
+}
+
 // Where the app's state lives when it is not beside the app: the scratch
 // profile's data (BRO_APP_HOME), else the data directory of an app that
 // declares an id (bro.app.dataDir). "" for an anonymous app, whose storage
 // stays beside its document: an app directory is often read-only, shared by
 // every user and every test run, so state an app owns does not belong in it.
 static std::string storageDataRoot() {
+    if (std::string own = ownStorageFolder(); !own.empty()) return own;
     const std::string scratchHome = engine::scratchProfileHome();
     if (!scratchHome.empty()) return (std::filesystem::path(scratchHome) / "data").string();
     const auto& app = engine::currentApp();
@@ -155,7 +162,7 @@ static StorageState& currentStorage() {
             // its data directory. Never under a scratch profile, whose whole
             // point is not to see the app's real state.
             const std::string legacy = legacyStoragePathFor(currentStorageBasePath());
-            if (engine::scratchProfileHome().empty() && legacy != path &&
+            if (engine::scratchProfileHome().empty() && ownStorageFolder().empty() && legacy != path &&
                 util::readStorageFile(legacy, st.items) && !st.items.empty())
                 scheduleSaveStorage(st);
         }
@@ -163,10 +170,12 @@ static StorageState& currentStorage() {
     return st;
 }
 
-static StorageState& currentSessionStorage() {
-    std::string basePath = currentStorageBasePath();
-    return storageTables().sessionStorages[basePath];
+static std::string sessionStorageKey() {
+    const std::string own = ownStorageFolder();
+    return own.empty() ? currentStorageBasePath() : own + "|" + currentStorageBasePath();
 }
+
+static StorageState& currentSessionStorage() { return storageTables().sessionStorages[sessionStorageKey()]; }
 
 static void saveStorage(StorageState& st) {
     if (st.path.empty()) return;
@@ -210,6 +219,13 @@ void flushHostStorage() {
     }
 }
 
+void forgetHostStorage(const std::string& folder) {
+    auto* tbl = storageTablesIfPresent();
+    if (!tbl || folder.empty()) return;
+    std::erase_if(tbl->storages, [&](const auto& e) { return e.first.rfind(folder + "/", 0) == 0; });
+    std::erase_if(tbl->sessionStorages, [&](const auto& e) { return e.first.rfind(folder + "|", 0) == 0; });
+}
+
 void reloadHostStorage(const std::string& basePath) {
     std::string path = storageFilePathFor(basePath);
     auto& st = storageTables().storages[path];
@@ -237,8 +253,7 @@ struct StorageChange {
 
 // Names the storage the running document's localStorage or sessionStorage is.
 std::string storageKey(bool isSession) {
-    const std::string base = currentStorageBasePath();
-    return isSession ? base : storageFilePathFor(base);
+    return isSession ? sessionStorageKey() : storageFilePathFor(currentStorageBasePath());
 }
 
 Value textOrNull(const std::optional<std::string>& text) { return text ? ev::fromUtf8(*text) : ev::null(); }

@@ -24,6 +24,19 @@ JsepError invalid(std::string message) { return {JsepError::Kind::InvalidAccess,
 
 bool isKnownMedia(const MediaSection& s) { return s.kind != MediaKind::Application; }
 
+/// The encodings an offer asks for; none when it does not want several.
+std::vector<std::string> askedRids(const MediaSection& theirs) {
+    constexpr size_t kMost = 4;
+    std::vector<std::string> out;
+    if (theirs.kind != MediaKind::Video) return out;
+    for (const std::vector<std::string>& choices : theirs.simulcastReceive) {
+        if (choices.empty() || out.size() == kMost) continue;
+        if (std::find(out.begin(), out.end(), choices.front()) == out.end()) out.push_back(choices.front());
+    }
+    if (out.size() < 2) out.clear();
+    return out;
+}
+
 bool sameUse(const MediaSection& a, const MediaSection& b) {
     return a.kind == b.kind && a.unknownMedia == b.unknownMedia;
 }
@@ -72,6 +85,7 @@ void JsepSession::rollback(JsepResult& result) {
                 continue;
             }
             t.mid.clear();
+            if (t.byRemote) t.sendRids.clear();
             t.currentDirection.reset();
             t.receiving = false;
             t.receiverTrack.clear();
@@ -82,6 +96,7 @@ void JsepSession::rollback(JsepResult& result) {
                 result.tracks.push_back({t.id, true, before->receiverTrack, before->receiverStreams});
             }
             t.mid = before->mid;
+            t.sendRids = before->sendRids;
             t.currentDirection = before->currentDirection;
             t.receiving = before->receiving;
             t.receiverTrack = before->receiverTrack;
@@ -220,6 +235,12 @@ void JsepSession::becomeStable(JsepResult& result) {
         const bool refused = !t.mid.empty() && live.count(t.mid) == 0;
         const bool neverUsed = t.mid.empty() && t.stopping;
         if (!refused && !neverUsed) {
+            // What the other end does not take is not offered to it again.
+            const MediaSection* const ours = t.mid.empty() ? nullptr : currentLocal_->sdp.find(t.mid);
+            if (ours != nullptr && t.currentDirection && sends(*t.currentDirection)) {
+                t.sendRids = ours->rids.empty() ? std::vector<std::string>{}
+                                                : agreedRids(t.sendRids, *currentRemote_->sdp.find(t.mid));
+            }
             kept.push_back(std::move(t));
             continue;
         }
@@ -449,6 +470,7 @@ void JsepSession::applyRemoteOffer(SessionDescription sdp, std::string text, Jse
             t = byId(id);
             t->byRemote = true;
         }
+        if (t->mid.empty() && t->sendRids.empty()) t->sendRids = askedRids(s);
         t->mid = s.mid;
         t->proposedMid.clear();
         dropExtensions(*t, s);

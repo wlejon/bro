@@ -12,6 +12,12 @@
  *   - ICE over UDP, with STUN servers over UDP and TURN servers over UDP, TCP
  *     (`?transport=tcp`) and TLS (`turns:`). An end that no longer agrees to
  *     be sent to is not sent to.
+ *   - a call goes on when this machine changes to another network: the other
+ *     end follows within about two seconds where it can be reached from there.
+ *     The new addresses come as `icecandidate` events, as at the beginning, so
+ *     that candidates should be passed on for as long as the call lasts.
+ *     Without any network the state is 'disconnected' at once. Where neither
+ *     end can reach the other's old address, call `restartIce()`.
  *   - data channels, reliable or not, with priorities
  *   - sound as Opus, pictures as VP8 or VP9, each in several encodings
  *     (simulcast) or in layers (`scalabilityMode`). Lost packets are sent
@@ -438,7 +444,10 @@ class RTCRtpSender {
 
   /**
    * `encodings` has an entry for each of `sendEncodings`, one if there were
-   * none; sound has one, pictures up to four. Each has `rid` (of several),
+   * none; sound has one, pictures up to four. An offer that asks for several
+   * (`a=simulcast:recv`, as a server's may) makes several of the one that
+   * `addTrack` made, each half as wide as the next. Those the other end does
+   * not take are gone once an answer is applied. Each has `rid` (of several),
    * `active`, `maxBitrate` in bits a second, `priority` and `networkPriority`
    * ('very-low', 'low', 'medium' or 'high') and `codec`. For pictures also
    * `scaleResolutionDownBy` (1 or more), `maxFramerate` and `scalabilityMode`
@@ -785,8 +794,13 @@ class RTCIceTransport extends EventTarget {
  * What `getStats()` gives: a read-only Map of objects by their `id`, each with
  * a `type` and a `timestamp`. The types: 'peer-connection', 'transport',
  * 'candidate-pair', 'local-candidate', 'remote-candidate', 'data-channel',
- * 'codec', 'inbound-rtp', 'outbound-rtp' (one for each encoding) and
- * 'remote-inbound-rtp'. Of a call over a bad network these say the most:
+ * 'codec', 'certificate', 'media-source' (a track that is sent),
+ * 'inbound-rtp', 'outbound-rtp' (one for each encoding), and what the other
+ * end reports of the two: 'remote-outbound-rtp' and 'remote-inbound-rtp'. A
+ * member whose name ends in `Id` is the `id` of another. The `address` of a
+ * remote candidate that signalling did not bring is null.
+ * `selectedCandidatePairChanges` of the transport counts the ways taken.
+ * Of a call over a bad network these say the most:
  * `availableOutgoingBitrate` of the pair; `targetBitrate`,
  * `retransmittedPacketsSent`, `fecPacketsSent`, `qualityLimitationReason` and
  * `totalPacketSendDelay` of what is sent; `packetsLost`, `jitter`,

@@ -47,19 +47,19 @@ float widthOf(const std::string& text, const htmlayout::css::ComputedStyle& s, r
     return width + pxOf(s, "letter-spacing", 0) * float(letters);
 }
 
-// Where the line at `y` in `el` ends.
-std::optional<float> lineEnd(const dom::Element* el, float y) {
+// Where the line at `y` in `el` ends: on the left, where it is read from the right.
+std::optional<float> lineEnd(const dom::Element* el, float y, bool rtl) {
     for (const dom::Element* a = el; a; a = a->layoutParent()) {
         const std::string display = valueOf(a->computedStyle(), "display");
         if (display.find("flex") != std::string::npos || display.find("grid") != std::string::npos) {
             const dom::AbsoluteRect box = dom::absoluteContentBox(a);
-            return box.x + box.width;
+            return rtl ? box.x : box.x + box.width;
         }
         const auto& lines = a->layoutBox().lineBoxes;
         if (lines.empty()) continue;
         const dom::AbsolutePoint at = dom::absoluteContentOrigin(a);
         for (const auto& l : lines)
-            if (y >= at.y + l.top - 0.5f && y <= at.y + l.top + l.height + 0.5f) return at.x + l.left + l.width;
+            if (y >= at.y + l.top - 0.5f && y <= at.y + l.top + l.height + 0.5f) return at.x + l.left + (rtl ? 0.0f : l.width);
     }
     return std::nullopt;
 }
@@ -76,9 +76,15 @@ bool fillLeaders(dom::PagedContent& paged, render::Renderer& shaper) {
         const auto& run = box.textRuns.back();
         const dom::AbsolutePoint at = dom::absoluteContentOrigin(el);
         const float one = widthOf(leader.text, el->pseudoStyle(which), shaper);
-        const auto end = lineEnd(el, at.y + box.contentRect.y + run.y + run.height / 2);
+        const bool rtl = valueOf(el->computedStyle(), "direction") == "rtl";
+        const auto end = lineEnd(el, at.y + box.contentRect.y + run.y + run.height / 2, rtl);
         if (!end || !(one > 0.01f)) continue;
-        const float room = *end - (at.x + box.contentRect.x + run.x + run.width) + leader.indent + float(leader.count) * one - 0.1f;
+        // How far its last line reaches: dots and digits can be runs of their own.
+        float reach = rtl ? run.x : run.x + run.width;
+        for (const auto& r : box.textRuns)
+            if (std::abs(r.y - run.y) < 0.5f * run.height) reach = rtl ? std::min(reach, r.x) : std::max(reach, r.x + r.width);
+        reach += at.x + box.contentRect.x;
+        const float room = (rtl ? reach - *end : *end - reach) + leader.indent + float(leader.count) * one - 0.1f;
         const int count = std::clamp(int(std::floor(room / one)), 0, 4000);
         const float indent = std::max(0.0f, room - float(count) * one);
         if (count == leader.count && std::abs(indent - leader.indent) < 0.25f) continue;

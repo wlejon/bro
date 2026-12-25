@@ -355,6 +355,11 @@ enum class WebGL1Enum : uint8_t {
 bool webgl1Refuses(webgl::WebGL2RenderingContext* c, WebGL1Enum kind, uint32_t value);
 // Whether getExtension(name) has answered an object on this context.
 bool webglExtensionEnabled(webgl::WebGL2RenderingContext* c, const std::string& name);
+// Whether any has: those objects name the context by its address.
+bool webglGaveExtensions(webgl::WebGL2RenderingContext* c);
+// getContext's WebGLContextAttributes (dom_canvas.cpp). False for a
+// powerPreference that is none, a TypeError.
+bool contextAttributesOf(Value options, webgl::ContextAttributes& out);
 // The members of a WebGL 1 extension (makeExtension's part for them); false
 // for a name that is not one.
 bool makeWebGL1Extension(webgl::WebGL2RenderingContext* c, const std::string& name, ObjectBuilder& o);

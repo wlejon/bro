@@ -318,9 +318,10 @@ template {
 
 /* ---------- <details> / <summary> ---------- */
 /* When the <details> element is not open, everything except its <summary>
-   flow-collapses: still laid out (geometry queries return real boxes, the
-   way Chromium's content-visibility:hidden ::details-content behaves) but
-   contributing no height, never painted and never hit. Clicking the
+   flow-collapses: still laid out (geometry queries return real boxes) but
+   contributing no height, never painted and never hit. On a page with a
+   ::details-content rule its box does that for all of it instead
+   (dom/details_content.h). Clicking the
    <summary> toggles the [open] attribute (see the click handler in
    replaced_elements.cpp), and CSS does the rest. */
 
@@ -535,6 +536,122 @@ input[type="image"]:focus-visible {
     outline: 2px solid #1a73e8;
     outline-offset: 1px;
 }
+
+/* ---------- Base selects ---------- */
+
+/* A drop-down select of `appearance: base-select`, and what is in it, laid out
+   from elements (dom/base_select.h); :state(-x-base) is all of those. */
+select:state(-x-base) {
+    display: inline-flex;
+    box-sizing: border-box;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0.25em 0.5em;
+    gap: 0.5em;
+    border: 1px solid currentcolor;
+    border-radius: 0.5em;
+    background-color: transparent;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    word-spacing: inherit;
+    white-space: normal;
+    user-select: none;
+}
+select:state(-x-base):hover { background-color: rgba(128, 128, 128, 0.12); }
+select:state(-x-base):active { background-color: rgba(128, 128, 128, 0.24); }
+select:state(-x-base):disabled {
+    color: GrayText;
+    background-color: transparent;
+    cursor: not-allowed;
+}
+
+select:state(-x-base) > button:first-child {
+    display: contents;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    word-spacing: inherit;
+    text-align: inherit;
+    cursor: inherit;
+}
+
+select::picker-icon {
+    content: counter(fake-counter-name, disclosure-open);
+    display: block;
+    margin-left: auto;
+}
+
+select::picker(select) {
+    display: block;
+    box-sizing: border-box;
+    position: fixed;
+    top: auto;
+    right: auto;
+    bottom: auto;
+    left: auto;
+    margin: 0;
+    padding: 0;
+    min-width: anchor-size(width);
+    max-height: 100%;
+    border: 1px solid CanvasText;
+    overflow: auto;
+    background-color: Canvas;
+    color: CanvasText;
+    cursor: default;
+    position-area: block-end span-inline-end;
+    position-try-order: most-block-size;
+    position-try-fallbacks: block-start span-inline-end, block-end span-inline-start, block-start span-inline-start;
+}
+
+option:state(-x-base) {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0 0.5em;
+    white-space: nowrap;
+    user-select: none;
+}
+option:state(-x-base):hover { background-color: rgba(128, 128, 128, 0.16); }
+option:state(-x-base):active { background-color: rgba(128, 128, 128, 0.32); }
+option:state(-x-base):disabled {
+    color: GrayText;
+    background-color: transparent;
+}
+option:state(-x-base):focus-visible {
+    outline: 2px solid #1a73e8;
+    outline-offset: -2px;
+}
+option:state(-x-base)::checkmark { content: "\2713" / ""; }
+option:state(-x-base):not(:checked)::checkmark { visibility: hidden; }
+
+optgroup:state(-x-base) {
+    display: block;
+    font-weight: 700;
+}
+optgroup:state(-x-base)[label]::before {
+    content: attr(label);
+    display: block;
+    padding: 0 0.5em;
+}
+optgroup:state(-x-base) option:state(-x-base) { font-weight: 400; }
+legend:state(-x-base) {
+    display: block;
+    padding: 0 0.5em;
+    font-weight: 700;
+}
+
+/* A list box: as many options high as `size` says. */
+select:state(-x-base-list) {
+    display: inline-block;
+    height: calc(24px * attr(size type(<number>), 4) + 2px);
+    padding: 0;
+    overflow: auto;
+}
+select:state(-x-base-list):hover, select:state(-x-base-list):active { background-color: transparent; }
+select:state(-x-base-list) > button:first-child { display: none; }
 
 /* ---------- View transitions ---------- */
 

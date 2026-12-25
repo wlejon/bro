@@ -135,6 +135,17 @@ public:
     void handleOwnDragLeave();
     void handleOwnDragDrop(float x, float y);
     void handleOwnDragEnd(const std::string& action);
+    // A drag held for a tool that drives the page (src/cdp). While `on`, a drag
+    // the page starts gets its dragstart and then waits for these calls;
+    // takeHeldDrag is true once when one has.
+    void interceptDrags(bool on);
+    bool takeHeldDrag();
+    bool dragHeld() const;
+    /// A held drag of `items` (mime type, text), from outside the page.
+    void holdOutsideDrag(const std::vector<std::pair<std::string, std::string>>& items);
+    void moveHeldDrag(float x, float y);
+    void dropHeldDrag(float x, float y);
+    void cancelHeldDrag();
 
     /// Input from a device bro's platform layer does not own (a remote
     /// viewer, bro.remote), as such a device reports it: evdev KEY_* / BTN_*
@@ -362,7 +373,8 @@ public:
     const std::vector<LoadedFont>& loadedFonts() const;
     // A face made from a font file's bytes (document.fonts.add); 0 when they
     // are not a font.
-    uint64_t addFontFace(const std::string& family, int weight, bool italic, const uint8_t* data, size_t size);
+    uint64_t addFontFace(const std::string& family, const htmlayout::css::FontFaceDescriptors& says, const uint8_t* data,
+                         size_t size);
     // Take back what addFontFace gave `id` for.
     void removeFontFace(uint64_t id);
     // True when `data` is a font file the renderers can read.

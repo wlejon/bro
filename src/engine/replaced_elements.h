@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dom/base_select.h"
 #include "dom/element.h"
 #include "dom/event.h"
 #include "dom/node_handle.h"
@@ -160,8 +161,9 @@ inline layout::ElInput* getElInput(dom::Element* el) {
 inline layout::ElTextarea* getElTextarea(dom::Element* el) {
     return el ? el->textareaControl() : nullptr;
 }
+/// (A base select has none in use: engine/base_select_input.h.)
 inline layout::ElSelect* getElSelect(dom::Element* el) {
-    return el ? el->selectControl() : nullptr;
+    return el && !dom::isBaseSelect(el) ? el->selectControl() : nullptr;
 }
 
 /// Dispatch an "input" DOM event on an element.

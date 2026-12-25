@@ -123,6 +123,35 @@ public:
         return out;
     }
 
+    FaceRef varied(std::span<const std::pair<uint32_t, float>> at) const override {
+        ComPtr<IDWriteFontFace5> f, made;
+        ComPtr<IDWriteFontResource> file;
+        if (FAILED(face_.As(&f)) || !f->HasVariations() || FAILED(f->GetFontResource(&file))) return nullptr;
+        std::vector<DWRITE_FONT_AXIS_VALUE> values(f->GetFontAxisValueCount());
+        std::vector<DWRITE_FONT_AXIS_RANGE> ranges(file->GetFontAxisCount());
+        if (FAILED(f->GetFontAxisValues(values.data(), UINT32(values.size()))) ||
+            FAILED(file->GetFontAxisRanges(ranges.data(), UINT32(ranges.size())))) {
+            return nullptr;
+        }
+        FontStyle style = style_;
+        for (const auto& [tag, wanted] : at) {
+            const auto axis = DWRITE_FONT_AXIS_TAG(_byteswap_ulong(tag));
+            for (const auto& r : ranges) {
+                if (r.axisTag != axis) continue;
+                const float value = std::max(r.minValue, std::min(wanted, r.maxValue));
+                for (auto& v : values) {
+                    if (v.axisTag == axis) v.value = value;
+                }
+                if (axis == DWRITE_FONT_AXIS_TAG_WEIGHT) style.weight = int(value + 0.5f);
+                if (axis == DWRITE_FONT_AXIS_TAG_WIDTH) style.stretch = value;
+            }
+        }
+        if (FAILED(file->CreateFontFace(DWRITE_FONT_SIMULATIONS_NONE, values.data(), UINT32(values.size()), &made))) return nullptr;
+        ComPtr<IDWriteFontFace> face;
+        if (FAILED(made.As(&face))) return nullptr;
+        return std::make_shared<DWriteFace>(std::move(face), family_, style);
+    }
+
     FontMetrics metrics(float size, Hint) const override {
         const float k = size / float(unitsPerEm_);
         FontMetrics m;
@@ -227,6 +256,9 @@ FaceRef faceOf(ComPtr<IDWriteFontFace> face, const std::string& family, FontStyl
     return made;
 }
 
+// DWRITE_FONT_STRETCH in percent; 0 is one that is not said.
+constexpr float kWidths[10] = {100, 50, 62.5f, 75, 87.5f, 100, 112.5f, 125, 150, 200};
+
 FaceRef faceOf(IDWriteFont* font) {
     ComPtr<IDWriteFontFace> face;
     ComPtr<IDWriteFontFamily> family;
@@ -234,7 +266,15 @@ FaceRef faceOf(IDWriteFont* font) {
     if (!font || FAILED(font->CreateFontFace(&face))) return nullptr;
     if (SUCCEEDED(font->GetFontFamily(&family))) family->GetFamilyNames(&names);
     return faceOf(std::move(face), narrow(names.Get()),
-                  {int(font->GetWeight()), font->GetStyle() != DWRITE_FONT_STYLE_NORMAL});
+                  {int(font->GetWeight()), font->GetStyle() != DWRITE_FONT_STYLE_NORMAL, kWidths[font->GetStretch() % 10]});
+}
+
+DWRITE_FONT_STRETCH widthOf(FontStyle s) {
+    int best = 5;
+    for (int k = 1; k <= 9; ++k) {
+        if (std::fabs(kWidths[k] - s.stretch) < std::fabs(kWidths[best] - s.stretch)) best = k;
+    }
+    return DWRITE_FONT_STRETCH(best);
 }
 
 DWRITE_FONT_STYLE slant(FontStyle s) { return s.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL; }
@@ -282,7 +322,7 @@ FaceRef matchFamily(const std::string& family, FontStyle style) {
     ComPtr<IDWriteFont> font;
     if (!sys().fonts || FAILED(sys().fonts->FindFamilyName(wide(family).c_str(), &at, &exists)) || !exists ||
         FAILED(sys().fonts->GetFontFamily(at, &found)) ||
-        FAILED(found->GetFirstMatchingFont(DWRITE_FONT_WEIGHT(style.weight), DWRITE_FONT_STRETCH_NORMAL, slant(style), &font))) {
+        FAILED(found->GetFirstMatchingFont(DWRITE_FONT_WEIGHT(style.weight), widthOf(style), slant(style), &font))) {
         return nullptr;
     }
     return faceOf(font.Get());
@@ -319,7 +359,7 @@ FaceRef matchCharacter(const std::string& family, FontStyle style, char32_t c) {
     // One made bold or slanted, where no such face has the character.
     if (FAILED(sys().fallback->MapCharacters(asked.Get(), 0, UINT32(asked->text.size()), sys().fonts.Get(),
                                              wide(family).c_str(), DWRITE_FONT_WEIGHT(style.weight), slant(style),
-                                             DWRITE_FONT_STRETCH_NORMAL, &length, &font, &scale)) || !font) {
+                                             widthOf(style), &length, &font, &scale)) || !font) {
         return nullptr;
     }
     return faceOf(font.Get());
@@ -346,7 +386,7 @@ FaceRef loadFace(std::shared_ptr<const void>, const void* data, size_t size) {
         ComPtr<IDWriteLocalizedStrings> names;
         named->GetFamilyNames(&names);
         family = narrow(names.Get());
-        style = {int(named->GetWeight()), named->GetStyle() != DWRITE_FONT_STYLE_NORMAL};
+        style = {int(named->GetWeight()), named->GetStyle() != DWRITE_FONT_STYLE_NORMAL, kWidths[named->GetStretch() % 10]};
     }
     return std::make_shared<DWriteFace>(std::move(face), std::move(family), style);
 }

@@ -233,8 +233,10 @@
         return m ? kit.svgMatrix(m[0], m[1], m[2], m[3], m[4], m[5]) : null;
     }
     defineMethods(protoOf('SVGGraphicsElement'), {
-        getBBox() {
-            const r = hooks.svgBBox(this);
+        getBBox(options) {
+            const { fill = true, stroke = false, markers = false, clipped = false } = options || {};
+            const r = !fill || stroke || markers || clipped
+                ? hooks.svgBBox(this, !!fill, !!stroke, !!markers, !!clipped) : hooks.svgBBox(this);
             return r ? kit.rect(r[0], r[1], r[2], r[3]) : kit.rect(0, 0, 0, 0);
         },
         getCTM() { return ctm(this, false); },

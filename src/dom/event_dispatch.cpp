@@ -4,6 +4,7 @@
 #include "dom/event_target.h"
 #include "dom/event.h"
 #include "dom/node_handle.h"
+#include "dom/scroll_controls.h"
 #include "dom/shadow_root.h"
 #include "dom/svg_animation.h"
 #include "util/time.h"
@@ -45,6 +46,12 @@ Node* rootOf(Node* n) {
     return n;
 }
 
+// What the shadow tree `n` is in belongs to: its host, or the element a
+// ::scroll-marker is for (dom/scroll_controls.h).
+Element* hostOf(ShadowRoot* root, Node* n) {
+    return root->options().beside ? scrollControlOwner(n) : root->host();
+}
+
 // DOM "retarget" `a` against `b` (null: against something outside every
 // tree): out of each shadow tree `b` is not in too.
 Node* retarget(Node* a, Node* b) {
@@ -56,7 +63,7 @@ Node* retarget(Node* a, Node* b) {
             if (bRoot == sr) return a;
             n = bRoot ? bRoot->host() : nullptr;
         }
-        a = sr->host();
+        a = hostOf(sr, a);
     }
     return a;
 }
@@ -79,7 +86,7 @@ void buildPathNodes(Node* target, Event& event, EventPath& path, bool& shadows) 
         if (ShadowRoot* sr = asShadowRoot(current)) {
             shadows = true;
             path.nodes.back().closedRoot = sr->mode() == ShadowRoot::Mode::Closed;
-            Element* host = sr->host();
+            Element* host = hostOf(sr, seen);
             if (!host) return;
             const bool leavesTargetTree = rootOf(seen) == sr;
             if (leavesTargetTree && !event.composed()) return;

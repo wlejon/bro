@@ -494,4 +494,46 @@ void installImageBitmapGlobals() {
     ev::setGlobalFunction("createImageBitmap", 1, js_createImageBitmap);
 }
 
+void registerImageClones() {
+    const ev::Persistent registry(ev::globalValue("__brokitPlatformObjects").value);
+    if (!ev::isObject(registry.get())) return;
+    const ev::Persistent add(ev::getProperty(registry.get(), "register"));
+    if (!ev::isFunction(add.get())) return;
+
+    ObjectBuilder bitmap;
+    bitmap.set("name", "ImageBitmap");
+    bitmap.def("is", 1, [](Value, std::span<const Value> a) { return ev::fromBool(hostImageBitmapOf(argAt(a, 0)) != nullptr); });
+    bitmap.def("clone", 1, [](Value, std::span<const Value> a) -> Value {
+        const HostImageBitmap* bmp = hostImageBitmapOf(argAt(a, 0));
+        if (!bmp || bmp->closed) ev::throwValue(hostMakeDomError("DataCloneError", "structuredClone: the ImageBitmap is closed"));
+        return makeBitmapValue(bmp->pixels, bmp->upload);
+    });
+    Value kind = bitmap.get();
+    ev::call(add.get(), registry.get(), std::span<const Value>(&kind, 1));
+
+    ObjectBuilder data;
+    data.set("name", "ImageData");
+    data.def("is", 1, [](Value, std::span<const Value> a) -> Value {
+        const ev::Persistent value(argAt(a, 0));
+        const ev::Persistent proto(g_imageDataClass.prototype());
+        for (Value p = ev::getPrototype(value.get()); ev::isObject(p); p = ev::getPrototype(p))
+            if (ev::toBits(p) == ev::toBits(proto.get())) return ev::fromBool(true);
+        return ev::fromBool(false);
+    });
+    data.def("clone", 1, [](Value, std::span<const Value> a) -> Value {
+        const ev::Persistent source(argAt(a, 0));
+        const CanvasColorSpace space = readColorSpace(source.get(), CanvasColorSpace::Srgb);
+        const int width = satCast<int>(ev::toDouble(ev::getProperty(source.get(), "width")));
+        const int height = satCast<int>(ev::toDouble(ev::getProperty(source.get(), "height")));
+        const ev::Persistent pixels(ev::getProperty(source.get(), "data"));
+        const auto info = ev::typedArrayInfo(pixels.get());
+        if (!info.data || width <= 0 || height <= 0 || info.byteLength != static_cast<size_t>(width) * height * 4)
+            ev::throwValue(hostMakeDomError("DataCloneError", "structuredClone: the ImageData has no pixels"));
+        const std::vector<uint8_t> copy(info.data, info.data + info.byteLength);
+        return makeImageDataValue(width, height, copy.data(), space);
+    });
+    kind = data.get();
+    ev::call(add.get(), registry.get(), std::span<const Value>(&kind, 1));
+}
+
 } // namespace bro::bronze_host

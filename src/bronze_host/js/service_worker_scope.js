@@ -325,7 +325,6 @@
     g.registration = registrationOf(mine.registration);
     g.serviceWorker = workerOf({ id: mine.version, state: mine.state, scriptURL: base });
     g.clients = new Clients(construction);
-    g.location = new g.URL(base);
     g.skipWaiting = async function skipWaiting() { native.skipWaiting(); };
     g.addEventListener = addEventListener;
     g.removeEventListener = removeEventListener;

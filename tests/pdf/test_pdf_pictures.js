@@ -1,5 +1,6 @@
 // Pictures in a PDF (docs/pdf-read-api.js) in formats that nothing here writes:
-// JPEG 2000, as the example in its standard (T.800 J.10), and a JBIG2 one coded
+// JPEG 2000, after the example in its standard (T.800 J.10; the last two bytes of
+// its first code block were worked out by hand from the samples), and a JBIG2 one coded
 // with Huffman tables, whose symbol is the one of its standard's example (T.88 H).
 
 function pdf(objects) {
@@ -35,7 +36,7 @@ function greys(hex, w, h, dict) {
         FF5C 0007 40 40 48 48 50
         FF52 000C 00 00 0001 00 01 03 03 00 01
         FF90 000A 0000 0000001E 00 01 FF93
-        C7D4 0C 018F0DC8F8C0
+        C7D4 0C 018F0DC87580
         C07C2180 0FB176
         FFD9`;
     const want = [101, 103, 104, 105, 96, 97, 96, 102, 109].join();

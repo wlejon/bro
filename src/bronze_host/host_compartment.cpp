@@ -327,6 +327,8 @@ Compartment* createCompartment(engine::Engine& engine, CompartmentSetup setup) {
     c->name = setup.name.empty() ? appSlot().name : setup.name;
     c->appDir = std::move(setup.appDir);
     c->basePath = std::move(setup.basePath);
+    c->storageFolder = std::move(setup.storageFolder);
+    if (c->storageFolder.empty() && setup.parent) c->storageFolder = setup.parent->storageFolder;
     c->aotDir = std::move(setup.aotDir);
     c->aotExe = std::move(setup.aotExe);
     if (setup.permissions) {

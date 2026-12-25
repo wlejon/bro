@@ -332,6 +332,14 @@ PageStyle PageRules::of(const PageKind& kind, const PageDefaults& defaults) cons
         page.width = w;
         page.height = h;
     }
+    for (const std::string& word : words(keyword(page.own, "marks"))) {
+        if (word == "crop") page.crop = true;
+        if (word == "cross") page.cross = true;
+    }
+    page.bleed = page.crop ? 8.0f : 0.0f;   // 6pt
+    if (const std::string bleed = keyword(page.own, "bleed"); !bleed.empty() && bleed != "auto")
+        lengthPx(bleed, 0, fontSize, page.bleed);
+    page.bleed = std::clamp(page.bleed, 0.0f, 192.0f);
     const auto margin = [&](const char* name, float whole, float fallback) {
         float v = fallback;
         const auto it = page.own.find(name);

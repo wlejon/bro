@@ -52,7 +52,7 @@
  *   - currentScale and currentTranslate of an outermost <svg> keep what they
  *     are given and draw nothing differently. On a nested one they are 1 and
  *     0 0, and the point is read only.
- *   - Not there: <use>'s instance tree; getBBox's options.
+ *   - Not there: <use>'s instance tree.
  *
  * THE POINTER hits what is drawn, the topmost first: a shape on its fill and
  *   its stroke (caps, joins and dashes with it), text on its characters' cells,
@@ -118,6 +118,8 @@ svg.preserveAspectRatio.baseVal.align = SVGPreserveAspectRatio.SVG_PRESERVEASPEC
 shape.getBBox();                                 // SVGRect: its fill's box in its own units
                                                  // (no stroke, without its own transform);
                                                  // 0 0 0 0 for one with no size or display: none
+shape.getBBox({ stroke: true, markers: true });  // with those parts; fill: false leaves the fill out,
+                                                 // clipped: true cuts it to the box of its clip path
 shape.getCTM(); shape.getScreenCTM();            // SVGMatrix to the outermost <svg>'s viewport, viewBox
                                                  // included, or to client coordinates, with
                                                  // the CSS transforms around it

@@ -52,6 +52,69 @@ class CanvasPattern {
 }
 
 /**
+ * A canvas with no element, on the page or in a Worker, or one that draws a
+ * canvas of the page: `canvas.transferControlToOffscreen()` makes that one, and
+ * `postMessage(oc, [oc])` sends it to a worker, before it has a context. What it
+ * drew by the end of each of its thread's turns shows at the page's next frame.
+ *
+ * On the page the 2D context draws with the engine's renderer; in a worker, in
+ * memory on the worker's thread. The WebGL contexts are on the GPU on both. A
+ * WebGL picture for the page, for `drawImage` or for a bitmap is read back from
+ * the GPU, so a `<canvas>`'s own context is the faster one for a scene that
+ * fills the window.
+ *
+ * It hears `webglcontextlost` and `webglcontextrestored`, as a `<canvas>` does.
+ *
+ * @example
+ *   const oc = canvas.transferControlToOffscreen();
+ *   worker.postMessage({ canvas: oc }, [oc]);
+ *   // worker.js
+ *   onmessage = (e) => {
+ *     const gl = e.data.canvas.getContext('webgl2');
+ *     requestAnimationFrame(function frame() { draw(gl); requestAnimationFrame(frame); });
+ *   };
+ */
+class OffscreenCanvas extends EventTarget {
+
+  /**
+   * @param {number} width
+   * @param {number} height
+   */
+  constructor(width, height) {}
+
+  /** @type {number} Setting it, or `height`, blanks the canvas. */
+  width;
+
+  /** @type {number} */
+  height;
+
+  /**
+   * The canvas's one context: the same object each time, null for another type
+   * than the first. WebGL is null where nothing may draw with the GPU, in a
+   * confined worker and in a service worker.
+   * @param {'2d'|'webgl'|'webgl2'} type
+   * @param {Object} [attributes]  as for `canvas.getContext`
+   * @returns {(CanvasRenderingContext2D|WebGLRenderingContext|WebGL2RenderingContext|null)}
+   */
+  getContext(type, attributes) {}
+
+  /**
+   * Its picture, which leaves the canvas blank. InvalidStateError without a
+   * context, or at no size.
+   * @returns {ImageBitmap}
+   */
+  transferToImageBitmap() {}
+
+  /**
+   * @param {{type?: string, quality?: number}} [options]  'image/png' (the
+   *   default) or 'image/jpeg'
+   * @returns {Promise<Blob>}
+   */
+  convertToBlob(options) {}
+
+}
+
+/**
  * The context of a `canvas.getContext('bitmaprenderer')` canvas: it shows an
  * ImageBitmap handed to it, at that bitmap's size. See imagebitmap-api.js.
  */
@@ -708,6 +771,18 @@ class CanvasRenderingContext2D {
    * @returns {CanvasGradient}
    */
   createRadialGradient(x0, y0, r0, x1, y1, r1) {}
+
+  /**
+   * A gradient about the point (x, y): its stops go once round it, clockwise
+   * from `startAngle`, in radians from the right. TypeError for an argument
+   * that is not finite.
+   *
+   * @param {number} startAngle
+   * @param {number} x
+   * @param {number} y
+   * @returns {CanvasGradient}
+   */
+  createConicGradient(startAngle, x, y) {}
 
   /**
    * Make a pattern from an image: an HTMLImageElement / Image, an

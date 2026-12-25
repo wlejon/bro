@@ -676,6 +676,17 @@ void installCanvas2DContextClass() {
         return makeRadialGradientValue(x0, y0, r0, x1, y1, r1);
     });
 
+    cls.rawMethod("createConicGradient", 3, [](Value self, std::span<const Value> a) -> Value {
+        if (!unwrapCanvas2D(self)) return ev::throwTypeError("Illegal invocation");
+        if (a.size() < 3) return ev::throwTypeError("createConicGradient: 3 arguments required");
+        const double angle = ev::toDouble(a[0]), x = ev::toDouble(a[1]), y = ev::toDouble(a[2]);
+        if (!std::isfinite(angle) || !std::isfinite(x) || !std::isfinite(y))
+            return ev::throwTypeError("createConicGradient: the arguments must be finite");
+        // (Whole turns come off while there is still a double's precision.)
+        return makeConicGradientValue(static_cast<float>(std::remainder(angle, 6.283185307179586)),
+                                      static_cast<float>(x), static_cast<float>(y));
+    });
+
     cls.rawMethod("createPattern", 2, [](Value self, std::span<const Value> a) -> Value {
         if (!unwrapCanvas2D(self)) return ev::throwTypeError("Illegal invocation");
         return createCanvasPatternValue(a);

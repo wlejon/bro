@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <functional>
 #include <unordered_set>
+#include <utility>
 
 namespace bro::layout {
 
@@ -210,6 +211,8 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     // Recorded apart (drawCaptured), without what places it on the page: its
     // transform, blend mode and backdrop filter.
     const bool captured = sc->captured;
+    // A plane of a 3D rendering context: its transform is applied (paintDepth).
+    const bool inDepth = std::exchange(depthPlaced_, nullptr) == sc;
     if (captured && sc != capturedRoot_) {
         capturedFound_.push_back(sc);
         return;
@@ -258,6 +261,16 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
                 rootBox.padding.top - rootBox.border.top;
     float rbw = rootBox.fullWidth();
     float rbh = rootBox.fullHeight();
+
+    const bool bare = captured || inDepth || scRootSkipWrap_.count(sc->root) != 0;
+    // Turned away with its back hidden: nothing of it shows. (One that keeps
+    // depth may still show what is in it.)
+    const bool depth = !suppressSelf && !(isRoot && shellClientWindows_) && htmlayout::css::preserves3D(rootStyle);
+    if (!bare && !depth && htmlayout::css::hidesBackface(rootStyle) && backHidden(sc, ownMatrix(sc))) {
+        if (placeNext_ == sc) placeNext_ = nullptr;
+        return;
+    }
+    if (depth && placeNext_ != sc) return paintDepth(sc, withinPromoted, bare);
 
     // A promoted root painted as it is untransformed and opaque, into a
     // recording of its own, for the compositor to place (setPromotedPlaced):
@@ -313,9 +326,9 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     }
 
     {
-        const std::string trStr = captured ? std::string() : boxTransform(sc->root, rootStyle, rbw, rbh);
+        const std::string trStr = bare ? std::string() : boxTransform(sc->root, rootStyle, rbw, rbh);
         const bool hasT = !trStr.empty();
-        float persp = captured ? 0.0f : parentPerspective(sc->root);
+        float persp = bare ? 0.0f : parentPerspective(sc->root);
         bool wants3D = (persp > 0) || (hasT && transformHas3D(trStr));
 
         if (wants3D) {
@@ -418,7 +431,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     } // if (!suppressSelf)
     // No clip under its transform is snapped to device pixels (snapClip).
     const TransformScope transformScope(transformDepth_, wrappedTransform);
-    bool didWrap = wrappedBlend || wrappedTransform || wrappedOpacity || wrappedFilter || wrappedMask || wrappedClip || placed || captured;
+    bool didWrap = wrappedBlend || wrappedTransform || wrappedOpacity || wrappedFilter || wrappedMask || wrappedClip || placed || captured || inDepth;
     if (didWrap) scRootSkipWrap_.insert(sc->root);
     if (wrappedClip) scRootClipped_.insert(sc->root);
 
@@ -444,32 +457,9 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
         if (a->zIndex != b->zIndex) return a->zIndex < b->zIndex;
         return a->treeOrder < b->treeOrder;
     });
-    // Inside a piece of a scroll layer, the clips of its scroller and those
-    // above it are the compositor's (clipInPiece).
-    auto pushClips = [this](const std::vector<ClipRect>& clips) {
-        for (auto& c : clips) {
-            if (!clipInPiece(c)) continue;
-            renderer_->save();
-            float x = c.bx, y = c.by, w = c.bw, h = c.bh;
-            if (!c.radii.isZero()) {
-                renderer_->setClipRRect(x, y, w, h, c.radii);
-            } else {
-                snapClip(x, y, w, h);  // as the element's own clip is (paintElement)
-                renderer_->setClip(x, y, w, h);
-            }
-            // Mirror onto the layer-break clip stack so a canvas/WebGL break in
-            // an out-of-line (positioned / nested-SC) subtree still scissors to
-            // the ancestor overflow clip the compositor would otherwise ignore.
-            pushClipRect(x, y, w, h);
-        }
-    };
-    auto popClips = [this](const std::vector<ClipRect>& clips) {
-        for (auto& c : clips)
-            if (clipInPiece(c)) { renderer_->restore(); popClipRect(); }
-    };
     // A child context under its ancestors' clips, or placed by the
     // compositor with those clips its own (placeChild).
-    auto paintChild = [this, &pushClips, &popClips](StackingContext* c, bool within) {
+    auto paintChild = [this](StackingContext* c, bool within) {
         if (placeChild(c)) {
             paintStackingContext(c, within);
             return;
@@ -493,7 +483,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
         std::vector<WalkItem> floatItems;
         floatItems.reserve(sc->floatsNonSC.size());
         for (auto& fe : sc->floatsNonSC) {
-            floatItems.push_back({fe.elem, [this, &fe, &pushClips, &popClips]() {
+            floatItems.push_back({fe.elem, [this, &fe]() {
                 pushClips(fe.ancestorClips);
                 drawElementContent(fe.elem, fe.offsetX, fe.offsetY);
                 popClips(fe.ancestorClips);
@@ -516,7 +506,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     // reached via the autoSCs/posSCs recursion below regardless.
     if (!suppressSelf) {
         for (auto& pe : sc->positionedNonSC) {
-            step6.push_back({pe.tieBreaker, pe.elem, [this, &pe, &pushClips, &popClips]() {
+            step6.push_back({pe.tieBreaker, pe.elem, [this, &pe]() {
                 pushClips(pe.ancestorClips);
                 drawElementContent(pe.elem, pe.offsetX, pe.offsetY);
                 popClips(pe.ancestorClips);

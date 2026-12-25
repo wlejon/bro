@@ -38,12 +38,15 @@ std::string originOf(const std::string& url) {
     return url.substr(0, url.find('/', scheme + 3));
 }
 
-// Whether `c` is shown in the page: every compartment up to the app's is a
-// frame or an appview (a window's or a panel's are not).
+bool isWindow(const bh::Compartment* c) { return c->kind == bh::CompartmentKind::Window; }
+
+// Whether `c` is shown in a page: every compartment up to the app's or a
+// window's is a frame or an appview (a panel's is not).
 bool inPage(const bh::Compartment* c) {
     for (; c && c->id != 0; c = c->parent) {
-        if (c->dying || (c->kind != bh::CompartmentKind::Frame && c->kind != bh::CompartmentKind::AppView))
-            return false;
+        if (c->dying) return false;
+        if (isWindow(c)) return true;
+        if (c->kind != bh::CompartmentKind::Frame && c->kind != bh::CompartmentKind::AppView) return false;
     }
     return c != nullptr;
 }
@@ -116,7 +119,7 @@ int Host::addContext(uint64_t comp, const std::string& world) {
     c.comp = comp;
     c.world = world;
     contexts_.push_back(c);
-    event("Runtime.executionContextCreated", "{\"context\":" + contextJson(c) + "}");
+    eventAt(targetOf(comp), "Runtime.executionContextCreated", "{\"context\":" + contextJson(c) + "}");
     if (world.empty()) syncAgentContexts();
     return c.id;
 }
@@ -127,12 +130,13 @@ std::string Host::nextLoader(Frame& f) {
 }
 
 void Host::dropFrame(uint64_t comp) {
+    const std::string target = targetOf(comp);
     for (auto it = contexts_.begin(); it != contexts_.end();) {
         if (it->comp != comp) {
             ++it;
             continue;
         }
-        event("Runtime.executionContextDestroyed", object([&](JsonOut& j) {
+        eventAt(target, "Runtime.executionContextDestroyed", object([&](JsonOut& j) {
             j.key("executionContextId").integer(it->id).key("executionContextUniqueId").string(it->uniqueId);
         }));
         it = contexts_.erase(it);
@@ -143,12 +147,14 @@ void Host::dropFrame(uint64_t comp) {
 // new-document script names.
 static void addContexts(Host& h, uint64_t comp) {
     h.addContext(comp, {});
+    const std::string target = h.targetOf(comp);
     for (const auto& s : h.newDocumentScripts)
-        if (!s.world.empty()) h.addContext(comp, s.world);
+        if (!s.world.empty() && s.target == target) h.addContext(comp, s.world);
 }
 
 void Host::pollFrames() {
     if (!engine_ || pageLoading_) return;
+    pollWindows();
     std::vector<bh::Compartment*> live;
     for (bh::Compartment* c : bh::allCompartments())
         if (inPage(c) && hasAgent(c->id)) live.push_back(c);
@@ -162,11 +168,17 @@ void Host::pollFrames() {
             continue;
         }
         dropFrame(f.comp);
+        const WindowPage* window = f.parent.empty() ? windowOf(f.id) : nullptr;
         const auto next = std::find_if(live.begin(), live.end(), [&](const bh::Compartment* c) {
+            if (window) return isWindow(c) && c->windowHostId == window->window;
             return c->hostElement && c->hostElement == f.host && !frameOf(c->id);
         });
         if (next == live.end()) {
-            event("Page.frameDetached", "{\"frameId\":" + JsonOut::quoted(f.id) + ",\"reason\":\"remove\"}");
+            if (window) {  // between two documents
+                ++i;
+                continue;
+            }
+            eventAt(f.target, "Page.frameDetached", "{\"frameId\":" + JsonOut::quoted(f.id) + ",\"reason\":\"remove\"}");
             frames_.erase(frames_.begin() + static_cast<std::ptrdiff_t>(i));
             continue;
         }
@@ -175,8 +187,18 @@ void Host::pollFrames() {
         f.nextLoader.clear();
         f.domReady = f.loaded = f.idle = false;
         f.url = urlOfCompartment(f.comp);
-        event("Page.frameNavigated", "{\"frame\":" + frameJson(f) + ",\"type\":\"Navigation\"}");
+        if (window) {
+            historyDocument(f.id, f.url);
+            eventAt(f.target, "Page.frameStartedLoading", "{\"frameId\":" + JsonOut::quoted(f.id) + "}");
+            lifecycle(f, "init");
+        }
+        eventAt(f.target, "Page.frameNavigated", "{\"frame\":" + frameJson(f) + ",\"type\":\"Navigation\"}");
         documentLoaded(f);
+        if (window) {
+            eventAt(f.target, "DOM.documentUpdated", "{}");
+            lifecycle(f, "commit");
+            applyMediaEmulation(*this);
+        }
         const uint64_t comp = f.comp;
         syncAgentContexts();
         addContexts(*this, comp);
@@ -188,26 +210,40 @@ void Host::pollFrames() {
         Frame f;
         f.comp = c->id;
         f.host = c->hostElement;
-        f.id = c->id == 0 ? pageTarget_ : newId();
+        WindowPage* window = isWindow(c) ? windowOf(targetOf(c->id)) : nullptr;
+        if (isWindow(c) && !window) continue;
+        f.id = c->id == 0 ? pageTarget_ : window ? window->id : newId();
+        f.target = f.id;
         f.loaderId = newId();
         f.url = c->id == 0 ? engine_->pageUrl() : urlOfCompartment(c->id);
         if (c->id == 0 && f.url.empty()) f.url = "bro://app/";
         if (c->hostElement) f.name = c->hostElement->getAttribute("name");
-        if (c->id != 0) {
+        if (c->id != 0 && !window) {
             const Frame* parent = c->parent ? frameOf(c->parent->id) : nullptr;
             if (!parent) continue;  // it comes first; the next poll finds this one
             f.parent = parent->id;
+            f.target = parent->target;
         }
         frames_.push_back(f);
+        if (f.parent.empty()) historyDocument(f.id, f.url);
         if (c->id != 0) {
-            event("Page.frameAttached", object([&](JsonOut& j) {
+            if (!window) eventAt(f.target, "Page.frameAttached", object([&](JsonOut& j) {
                 j.key("frameId").string(f.id).key("parentFrameId").string(f.parent);
             }));
-            event("Page.frameNavigated", "{\"frame\":" + frameJson(f) + ",\"type\":\"Navigation\"}");
+            eventAt(f.target, "Page.frameNavigated", "{\"frame\":" + frameJson(f) + ",\"type\":\"Navigation\"}");
             documentLoaded(f);
         }
         syncAgentContexts();
         addContexts(*this, c->id);
+        if (!window) continue;
+        applyMediaEmulation(*this);
+        server_.setWantTick(true);
+        // Found again: what was sent above may have changed the list.
+        window = windowOf(f.id);
+        if (window && window->asked) {
+            const CallPtr asked = std::exchange(window->asked, nullptr);
+            reply(asked, "{\"targetId\":" + JsonOut::quoted(f.id) + "}");
+        }
     }
 }
 
@@ -230,12 +266,14 @@ void Host::pageStarting() {
     inFlight_ = 0;
     server_.setWantTick(true);
 
+    // The app's windows closed with its page.
+    while (!windows_.empty()) windowForget(std::string(windows_.back().id));
     contexts_.clear();
-    event("Runtime.executionContextsCleared", "{}");
+    eventAt(pageTarget_, "Runtime.executionContextsCleared", "{}");
     std::erase_if(frames_, [](const Frame& f) { return f.comp != 0; });
     if (frames_.empty()) {
         Frame f;
-        f.id = pageTarget_;
+        f.id = f.target = pageTarget_;
         frames_.push_back(f);
     }
     Frame& f = frames_.front();
@@ -243,6 +281,7 @@ void Host::pageStarting() {
     f.nextLoader.clear();
     f.url = engine_->pageUrl().empty() ? std::string("bro://app/") : engine_->pageUrl();
     url_ = f.url;
+    historyDocument(pageTarget_, f.url);
 
     event("Page.frameStartedLoading", "{\"frameId\":" + JsonOut::quoted(f.id) + "}");
     lifecycle("init");
@@ -267,10 +306,10 @@ void Host::documentOpened(uint64_t comp) {
     if (comp == 0) domReady_ = loaded_ = almostIdle_ = idle_ = false;
     else f->domReady = f->loaded = f->idle = false;
     server_.setWantTick(true);
-    event("Page.frameStartedLoading", "{\"frameId\":" + JsonOut::quoted(f->id) + "}");
-    event("Page.documentOpened", "{\"frame\":" + frameJson(*f) + "}");
+    eventAt(f->target, "Page.frameStartedLoading", "{\"frameId\":" + JsonOut::quoted(f->id) + "}");
+    eventAt(f->target, "Page.documentOpened", "{\"frame\":" + frameJson(*f) + "}");
     lifecycle(*f, "init");
-    event("DOM.documentUpdated", "{}");
+    eventAt(f->target, "DOM.documentUpdated", "{}");
 }
 
 void Host::lifecycleTo(const Session& s,const Frame& f, const char* name) {
@@ -282,7 +321,7 @@ void Host::lifecycleTo(const Session& s,const Frame& f, const char* name) {
 }
 
 void Host::lifecycle(const Frame& f, const char* name) {
-    eachPageSession("Page", [&](Session& s) { lifecycleTo(s, f, name); });
+    eachSessionAt(f.target, "Page", [&](Session& s) { lifecycleTo(s, f, name); });
 }
 
 void Host::lifecycle(const char* name) {
@@ -292,6 +331,7 @@ void Host::lifecycle(const char* name) {
 // What a client that turns the events on has missed, as Chrome replays it.
 void Host::replayLifecycle(const Session& s) {
     for (const Frame& f : frames_) {
+        if (f.target != s.targetId) continue;
         const bool page = f.comp == 0;
         lifecycleTo(s, f, "commit");
         if (page ? domReady_ : f.domReady) lifecycleTo(s, f, "DOMContentLoaded");
@@ -301,20 +341,43 @@ void Host::replayLifecycle(const Session& s) {
     }
 }
 
-// The frames' documents. Their network is the page's: they are idle with it.
+// The frames' documents and the windows'. Their network is the page's: they
+// are idle with it.
 void Host::pollChildDocuments() {
     for (Frame& f : frames_) {
-        if (f.comp == 0 || f.idle) continue;
-        const dom::Document* doc = bh::compartmentDocument(f.comp);
+        if (f.comp == 0) continue;
+        dom::Document* doc = bh::compartmentDocument(f.comp);
         if (!doc || doc->readyState() == "loading") continue;
+        WindowPage* window = f.parent.empty() ? windowOf(f.id) : nullptr;
+        if (window) {
+            historySync(f.id, doc);
+            // It changed its own URL or title.
+            const std::string url = urlOfCompartment(f.comp), title = doc->title();
+            const bool moved = url != f.url;
+            if (moved) {
+                f.url = url;
+                eventAt(f.target, "Page.navigatedWithinDocument", object([&](JsonOut& j) {
+                    j.key("frameId").string(f.id).key("url").string(url).key("navigationType").string("other");
+                }));
+            }
+            if (url != window->url || title != window->title) {
+                window->url = url;
+                window->title = title;
+                targetChanged(f.id);
+            }
+        }
+        if (f.idle) continue;
+        const std::string stamp = "{\"timestamp\":" + number(monotonicSeconds()) + "}";
         if (!f.domReady) {
             f.domReady = true;
+            if (window) eventAt(f.target, "Page.domContentEventFired", stamp);
             lifecycle(f, "DOMContentLoaded");
         }
         if (!f.loaded && doc->readyState() == "complete") {
             f.loaded = true;
+            if (window) eventAt(f.target, "Page.loadEventFired", stamp);
             lifecycle(f, "load");
-            event("Page.frameStoppedLoading", "{\"frameId\":" + JsonOut::quoted(f.id) + "}");
+            eventAt(f.target, "Page.frameStoppedLoading", "{\"frameId\":" + JsonOut::quoted(f.id) + "}");
         }
         if (f.loaded && idle_) {
             f.idle = true;
@@ -366,8 +429,10 @@ void Host::pollDocument() {
         }
     }
     pollChildDocuments();
-    server_.setWantTick(!idle_ || screencasting());
+    const bool settled = std::all_of(frames_.begin(), frames_.end(), [](const Frame& f) { return f.comp == 0 || f.idle; });
+    server_.setWantTick(!idle_ || !settled || screencasting());
 
+    historySync(pageTarget_, doc);
     // The page changed its own URL (history.pushState, a hash) or its title.
     std::string url = doc->url().empty() ? std::string("bro://app/") : doc->url();
     std::string title = doc->title();

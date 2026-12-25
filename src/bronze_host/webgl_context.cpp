@@ -54,8 +54,9 @@ struct Wrappers {
     // WebGLVertexArrayObjectOES: no interface a page can name, as in Chromium.
     ev::Persistent vertexArrayOESProto;
 };
+// Of this thread's contexts (a worker's OffscreenCanvas has them too).
 std::unordered_map<webgl::WebGL2RenderingContext*, Wrappers>& wrappersMap() {
-    static auto* m = new std::unordered_map<webgl::WebGL2RenderingContext*, Wrappers>();
+    static thread_local auto* m = new std::unordered_map<webgl::WebGL2RenderingContext*, Wrappers>();
     return *m;
 }
 
@@ -120,6 +121,11 @@ Value webglExtension(webgl::WebGL2RenderingContext* c, const std::string& name,
 bool webglExtensionEnabled(webgl::WebGL2RenderingContext* c, const std::string& name) {
     const auto& extensions = wrappersOf(c).extensions;
     return extensions.find(name) != extensions.end();
+}
+
+bool webglGaveExtensions(webgl::WebGL2RenderingContext* c) {
+    const auto it = wrappersMap().find(c);
+    return it != wrappersMap().end() && !it->second.extensions.empty();
 }
 
 Value wrapUniformLocation(webgl::WebGLUniformLocation loc) {

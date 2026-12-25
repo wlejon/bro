@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
-#include <limits>
 #include <utility>
 
 #ifdef _WIN32
@@ -25,7 +24,6 @@ namespace bro::net::rtc {
 namespace {
 
 constexpr int kMostAtOnce = 64;  // datagrams, before the other peers have their turn
-constexpr Micros kNever = std::numeric_limits<Micros>::max();
 constexpr Micros kLongestSleep = 60'000'000;
 constexpr size_t kMostAddresses = 16;
 
@@ -115,7 +113,9 @@ void TransportHost::post(std::function<void(Micros)> work) {
 TransportHost::Peer* TransportHost::add(TransportConfig config, PeerTransport::Callbacks callbacks, uint16_t port) {
     auto socket = UdpSocket::open(port, waiter_);
     if (!socket) return nullptr;
-    if (config.ice.hosts.empty()) config.ice.hosts = localAddresses(socket->port());
+    const bool follows = config.ice.hosts.empty();
+    if (follows) config.ice.hosts = localAddresses(socket->port());
+    const std::vector<NetAddress> hosts = config.ice.hosts;
     if (config.ice.hosts.empty()) {
         // On no network: whoever else is on this machine can still be reached.
         NetAddress self;
@@ -128,6 +128,8 @@ TransportHost::Peer* TransportHost::add(TransportConfig config, PeerTransport::C
     }
     auto peer = std::make_unique<Peer>();
     peer->socket = std::move(socket);
+    peer->hosts = hosts;
+    peer->follows = follows;
     for (IceServer& s : config.ice.servers) {
         if (s.way == ServerWay::Udp) continue;
         const size_t index = peer->streams.size();
@@ -148,7 +150,6 @@ void TransportHost::open(Peer& peer, size_t i) {
 void TransportHost::send(Peer& peer, const NetAddress& to, ByteView datagram) {
     for (size_t i = 0; i < peer.streams.size(); ++i) {
         if (to != standInFor(i)) continue;
-        // (After one that ended the agent asks again only when it restarts.)
         const auto& stream = peer.streams[i].stream;
         if (!stream || stream->over()) {
             if (peer.gone) return;
@@ -185,6 +186,26 @@ void TransportHost::receive(Peer& peer) {
     waiter_.wake();
 }
 
+void TransportHost::lookAtAddresses() {
+    const std::vector<NetAddress> found = localAddresses(0);
+    for (size_t i = 0; i < peers_.size(); ++i) {
+        Peer& p = *peers_[i];
+        if (p.gone || !p.follows) continue;
+        std::vector<NetAddress> hosts = found;
+        for (NetAddress& h : hosts) h.port = p.socket->port();
+        if (std::is_permutation(hosts.begin(), hosts.end(), p.hosts.begin(), p.hosts.end())) continue;
+        const bool fewer = std::any_of(p.hosts.begin(), p.hosts.end(), [&](const NetAddress& h) {
+            return std::find(hosts.begin(), hosts.end(), h) == hosts.end();
+        });
+        p.hosts = hosts;
+        // A connection from an address that is gone would only fall silent.
+        // The next message to the server opens another.
+        if (fewer)
+            for (Peer::Stream& s : p.streams) s.stream.reset();
+        p.transport->ice().setHosts(std::move(hosts), now());
+    }
+}
+
 void TransportHost::run() {
     for (;;) {
         std::vector<std::function<void(Micros)>> work;
@@ -196,6 +217,7 @@ void TransportHost::run() {
         }
         for (const auto& w : work) w(now());
         if (!running) break;
+        if (!peers_.empty() && watch_.due(now())) lookAtAddresses();
 
         // Callbacks may add peers, so by index; they are freed only below.
         for (size_t i = 0; i < peers_.size(); ++i) {
@@ -206,7 +228,7 @@ void TransportHost::run() {
         }
         std::erase_if(peers_, [](const std::unique_ptr<Peer>& p) { return p->gone; });
 
-        Micros at = kNever;
+        Micros at = watch_.wake();
         for (const auto& p : peers_) {
             at = std::min(at, p->transport->wake());
             if (p->session) at = std::min(at, p->session->wake());

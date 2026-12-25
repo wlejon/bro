@@ -81,7 +81,7 @@ int matchIndex(const TransitionLists& l, const std::string& prop) {
 }
 
 bool skipProperty(const std::string& prop) {
-    return prop.rfind("transition", 0) == 0 || prop.rfind("animation", 0) == 0 ||
+    return prop.rfind("transition", 0) == 0 || prop.rfind("animation", 0) == 0 || prop.rfind("-x-", 0) == 0 ||
            prop.rfind("scroll-timeline", 0) == 0 || prop.rfind("view-timeline", 0) == 0 || prop == "timeline-scope";
 }
 

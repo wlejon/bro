@@ -218,6 +218,8 @@ std::span<const FunctionEntry> engineeringFunctions();  // calc_engineering.cpp
 std::span<const FunctionEntry> bondFunctions();         // calc_bonds.cpp
 std::span<const FunctionEntry> matrixFunctions();       // calc_math.cpp
 std::span<const FunctionEntry> arrayFunctions();        // calc_arrays.cpp
+std::span<const FunctionEntry> groupFunctions();        // calc_group.cpp
+std::span<const FunctionEntry> oddBondFunctions();      // calc_odd.cpp
 
 // ---- coercions (formula_functions.cpp) ---------------------------------------------
 

@@ -8,6 +8,7 @@
 #include "layout/draw_traversal.h"
 #include "layout/formatting_context.h"
 #include "layout/css_shadow.h"
+#include "css/depth.h"
 #include "css/transform.h"
 #include "dom/element.h"
 #include "dom/element_geometry.h"

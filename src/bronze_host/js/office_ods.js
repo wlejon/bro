@@ -11,7 +11,7 @@
     // ---- formulas --------------------------------------------------------------------------
 
     // Functions OpenFormula has under Microsoft's name.
-    const MS = new Set(['CONCAT', 'TEXTJOIN', 'IFS', 'SWITCH', 'MAXIFS', 'MINIFS', 'XLOOKUP', 'XMATCH', 'FILTER', 'SORT', 'SORTBY', 'UNIQUE', 'SEQUENCE', 'RANDARRAY', 'LET', 'LAMBDA', 'CHOOSECOLS', 'CHOOSEROWS', 'DROP', 'TAKE', 'EXPAND', 'HSTACK', 'VSTACK', 'TOCOL', 'TOROW', 'WRAPCOLS', 'WRAPROWS', 'TEXTAFTER', 'TEXTBEFORE', 'TEXTSPLIT', 'ENCODEURL']);
+    const MS = new Set(['CONCAT', 'TEXTJOIN', 'IFS', 'SWITCH', 'MAXIFS', 'MINIFS', 'XLOOKUP', 'XMATCH', 'FILTER', 'SORT', 'SORTBY', 'UNIQUE', 'SEQUENCE', 'RANDARRAY', 'LET', 'LAMBDA', 'CHOOSECOLS', 'CHOOSEROWS', 'DROP', 'TAKE', 'EXPAND', 'HSTACK', 'VSTACK', 'TOCOL', 'TOROW', 'WRAPCOLS', 'WRAPROWS', 'TEXTAFTER', 'TEXTBEFORE', 'TEXTSPLIT', 'ENCODEURL', 'GROUPBY', 'PIVOTBY', 'PERCENTOF']);
     const CELL = '\\$?[A-Za-z]{1,3}\\$?\\d{1,7}', SPAN = CELL + '(?::' + CELL + ')?|\\$?[A-Za-z]{1,3}:\\$?[A-Za-z]{1,3}|\\$?\\d{1,7}:\\$?\\d{1,7}';
     const TOKENS = new RegExp([
         '("(?:[^"]|"")*")', "((?:'(?:[^']|'')+'|[A-Za-z_\\u0080-\\uffff][\\w.\\u0080-\\uffff]*(?::[A-Za-z_\\u0080-\\uffff][\\w.\\u0080-\\uffff]*)?)!(?:#REF!|" + SPAN + '))(?![\\w.(])',
@@ -226,7 +226,27 @@
         const t = Math.round(days * 86400), two = (n) => String(n).padStart(2, '0');
         return 'PT' + two(Math.floor(t / 3600)) + 'H' + two(Math.floor(t / 60) % 60) + 'M' + two(t % 60) + 'S';
     };
-    const writeSheet = (w, sheet, looks) => {
+    const TOOLS = { toOdf, fromOdf };
+    const chartAddress = (book, ref) => {
+        const m = /^(?:'((?:[^']|'')+)'|([^'!]+))!(.+)$/.exec(ref || ''), name = m && (m[1] ? m[1].replace(/''/g, "'") : m[2]), a = m && P.parseRef(m[3]);
+        return a && book.has(name) ? P.absolute(a).split(':').map((x) => quoted(name) + '.' + x).join(':') : null;
+    };
+    // A sheet's charts, those of its file first, as js/office_odf_chart.js takes them.
+    const chartsOf = (sheet) => {
+        const drawn = sheet.charts, range = (ref, cells, format) => ({ ref: ref || '', cells, format });
+        const old = drawn.slice(0, drawn.length - sheet._charts.length).map((c) => ({
+            ...c, series: c.series.map((s) => ({ name: s.name, nameRef: s.nameRef ? range(s.nameRef, [s.name]) : null, color: s.color, type: s.type, values: range(s.values, s.data, s.format), categories: s.labels.length ? range(s.categories, s.labels) : null })),
+        }));
+        // A name that stands above its values is that cell.
+        const named = (s) => {
+            if (s.nameRef || !s.name || !s.values.ref) return s;
+            const { sheet: on, area: a } = sheet._chartRange(s.values.ref);
+            return a.c0 === a.c1 && a.r0 > 0 && on._cells.get(on._index, a.r0 - 1, a.c0) === s.name ? { ...s, nameRef: sheet._chartCells(on, { ...a, r0: a.r0 - 1, r1: a.r0 - 1 }) } : s;
+        };
+        return [...old, ...sheet._charts.map((o) => ({ ...o, series: sheet._chartSeries(o).map(named) }))].filter((c) => Odf.hasChart(c.type));
+    };
+    // `checks`: the ranges of its cells that are under a validation.
+    const writeSheet = (w, sheet, looks, checks, ruleStyles) => {
         const book = sheet._book, cells = book._cells, index = sheet._index, used = cells.used(index), attrs = { 'table:name': sheet.name };
         const ends = [used ? used[2] : 0, used ? used[3] : 0], merged = new Map(), covered = new Set();
         for (const m of sheet._merges) {
@@ -239,6 +259,8 @@
             const a = P.parseRef(ref);
             [ends[0], ends[1]] = [Math.max(ends[0], a.r0), Math.max(ends[1], a.c0)];
         }
+        for (const v of checks) ends[1] = Math.max(ends[1], Math.min(v.c1, 1023));
+        const checked = (r, c) => (checks.find((v) => r >= v.r0 && r <= v.r1 && c >= v.c0 && c <= v.c1) || {}).name;
         const width = Math.min(P.MAX_COL, Math.max(ends[1], ...[...sheet._cols.keys()].filter((c) => c < P.MAX_COL)) + 1), look = (id) => {
             if (!looks.has(id)) looks.set(id, id ? cellStyle(w, book._styles.get(id)) : undefined);
             return looks.get(id);
@@ -262,7 +284,7 @@
         for (let r = 0; r <= ends[0]; r++) {
             const values = cells.getRows(index, r, 0, r, ends[1])[0], info = cells.row(index, r), line = [];
             for (let c = 0; c <= ends[1]; c++) {
-                const id = cells.style(index, r, c), v = values[c], formula = cells.formula(index, r, c), m = merged.get(r + ' ' + c), link = sheet._links.get(P.refName(r, c)), raw = cells.raw(index, r, c), a = { 'table:style-name': look(id) || ((sheet._cols.get(c) || {}).style ? 'Default' : undefined) };
+                const id = cells.style(index, r, c), v = values[c], formula = cells.formula(index, r, c), m = merged.get(r + ' ' + c), link = sheet._links.get(P.refName(r, c)), raw = cells.raw(index, r, c), a = { 'table:style-name': look(id) || ((sheet._cols.get(c) || {}).style ? 'Default' : undefined), 'table:content-validation-name': checks.length ? checked(r, c) : undefined };
                 if (formula) a['table:formula'] = 'of:=' + toOdf(book, formula, r);
                 if (m) Object.assign(a, { 'table:number-columns-spanned': m.c1 - m.c0 + 1, 'table:number-rows-spanned': m.r1 - m.r0 + 1 });
                 let text = '';
@@ -282,20 +304,34 @@
             const height = info.height ? w.auto('table-row', el('style:table-row-properties', { 'style:row-height': pt(info.height), 'style:use-optimal-row-height': 'false' })) : undefined;
             lines.push(el('table:table-row', { 'table:style-name': height, 'table:visibility': info.hidden ? 'collapse' : undefined }, repeat(line, 'table:number-columns-repeated')));
         }
-        const pictures = sheet.images.map((i) => {
-            const m = w.picture(i.data, 'image'), own = sheet._images.find((x) => x.at === i.at) || {}, at = P.needRef(i.at);
-            let x = 0, y = 0;
+        // Below them, the rows that have nothing but a validation, as many at once as are alike.
+        const turns = [...new Set([ends[0] + 1, ...checks.flatMap((v) => [v.r0, v.r1 + 1])])].filter((r) => r > ends[0]).sort((a, b) => a - b);
+        const below = turns.slice(0, -1).map((r, i) => {
+            const n = turns[i + 1] - r, line = Array.from({ length: ends[1] + 1 }, (_, c) => el('table:table-cell', { 'table:content-validation-name': checked(r, c) }));
+            return el('table:table-row', { 'table:number-rows-repeated': n > 1 ? n : undefined }, repeat(line, 'table:number-columns-repeated'));
+        });
+        const corner = (o) => {
+            const at = P.needRef(o.at);
+            let x = (o.dx || 0) * 0.75, y = (o.dy || 0) * 0.75;
             for (let c = 0; c < at.c0; c++) x += ((sheet._cols.get(c) || {}).width || 9.14) * CHAR;
             for (let r = 0; r < Math.min(at.r0, 100000); r++) y += cells.row(index, r).height || 15;
-            return w.frame({ 'svg:x': pt(x), 'svg:y': pt(y), 'svg:width': pt((own.width || m.width) * 0.75), 'svg:height': pt((own.height || m.height) * 0.75), 'table:end-cell-address': undefined }, m, own.alt);
+            return { 'svg:x': pt(x), 'svg:y': pt(y) };
+        };
+        const pictures = sheet.images.map((i) => {
+            const m = w.picture(i.data, 'image'), own = sheet._images.find((x) => x.at === i.at) || {};
+            return w.frame({ ...corner(i), 'svg:width': pt((i.width || m.width) * 0.75), 'svg:height': pt((i.height || m.height) * 0.75) }, m, own.alt);
         });
+        for (const c of chartsOf(sheet)) {
+            const wide = c.width * 0.75, high = c.height * 0.75, refs = c.series.flatMap((s) => [s.nameRef, s.values, s.categories]).map((x) => x && chartAddress(book, x.ref)).filter((x) => x);
+            pictures.push(Odf.chartFrame(w, { ...corner(c), 'svg:width': pt(wide), 'svg:height': pt(high) }, Odf.chartXml(c, wide, high, (ref) => chartAddress(book, ref)), undefined, [...new Set(refs)]));
+        }
         if (sheet.state !== 'visible') attrs['table:style-name'] = w.auto('table', '<style:table-properties table:display="false"/>', { 'style:master-page-name': 'Default' });
-        return el('table:table', attrs, [pictures.length && el('table:shapes', {}, pictures), repeat(columns, 'table:number-columns-repeated'), repeat(lines, 'table:number-rows-repeated')]);
+        return el('table:table', attrs, [pictures.length && el('table:shapes', {}, pictures), repeat(columns, 'table:number-columns-repeated'), repeat(lines, 'table:number-rows-repeated'), ...below, office.odsRules.writeFormats(sheet, ruleStyles, TOOLS)]);
     };
     const write = (book) => {
         if (!book.sheets.length) book.add();
         book._calculated();
-        const w = new Odf.Writer(), looks = new Map(), tables = book.sheets.map((s) => writeSheet(w, s, looks)), names = Object.entries(book.names), base = book._styles.base;
+        const w = new Odf.Writer(), looks = new Map(), ruleStyles = [], checks = office.odsRules.writeValidations(book, TOOLS), tables = book.sheets.map((s) => writeSheet(w, s, looks, checks.on.get(s), ruleStyles)), names = Object.entries(book.names), base = book._styles.base;
         const address = (s, a) => '$' + quoted(s.name) + '.' + P.absolute(a).split(':').map((x, i) => i ? '$' + quoted(s.name) + '.' + x : x).join(':');
         const named = names.map(([name, text]) => {
             const m = /^(?:'((?:[^']|'')+)'|([^'!]+))!(\$?[A-Z]+\$?\d+(?::\$?[A-Z]+\$?\d+)?)$/i.exec(text), on = m && (m[1] ? m[1].replace(/''/g, "'") : m[2]), origin = '$' + quoted(book.sheets[0].name) + '.$A$1';
@@ -311,9 +347,9 @@
             + item('ZoomType', 'short', 0) + item('ZoomValue', 'int', s.zoom) + item('ShowGrid', 'boolean', s.gridLines) + '</config:config-item-map-entry>').join('');
         const settings = '<config:config-item-set config:name="ooo:view-settings"><config:config-item-map-indexed config:name="Views"><config:config-item-map-entry>' + item('ViewId', 'string', 'view1') + '<config:config-item-map-named config:name="Tables">' + views + '</config:config-item-map-named>'
             + item('ActiveTable', 'string', esc((book.active || book.sheets[0]).name)) + '</config:config-item-map-entry></config:config-item-map-indexed></config:config-item-set>';
-        const body = el('office:spreadsheet', {}, [book.date1904 && '<table:calculation-settings><table:null-date table:date-value="1904-01-01"/></table:calculation-settings>', ...tables, named.length && el('table:named-expressions', {}, named), ranges.length && el('table:database-ranges', {}, ranges)]);
+        const body = el('office:spreadsheet', {}, [book.date1904 && '<table:calculation-settings><table:null-date table:date-value="1904-01-01"/></table:calculation-settings>', checks.xml, ...tables, named.length && el('table:named-expressions', {}, named), ranges.length && el('table:database-ranges', {}, ranges)]);
         return w.finish('spreadsheet', body, book.properties, {
-            styles: el('style:default-style', { 'style:family': 'table-cell' }, el('style:text-properties', textAttrs({ font: base.font, size: base.size }))) + '<style:style style:name="Default" style:family="table-cell"/>',
+            styles: el('style:default-style', { 'style:family': 'table-cell' }, el('style:text-properties', textAttrs({ font: base.font, size: base.size }))) + '<style:style style:name="Default" style:family="table-cell"/>' + ruleStyles.join(''),
             masterStyles: '<style:page-layout style:name="pm1"/>', master: '<style:master-page style:name="Default" style:page-layout-name="pm1"/>', settings,
         });
     };
@@ -344,8 +380,29 @@
         if (format && format !== 'General') s.format = format;
         return s;
     };
+    // Gives a sheet a chart that was read: by the block its ranges make, if they make one.
+    const addChart = (sheet, { series, ...o }, at) => {
+        const lead = series[0] && series[0].categories, on = lead && lead.ref ? lead.sheet : null, a = on ? lead.area : null, text = (s) => s.nameRef ? String(sheet._chartRange(s.nameRef.ref).sheet._cells.get(sheet._chartRange(s.nameRef.ref).sheet._index, s.nameRef.area.r0, s.nameRef.area.c0) || '') : s.name;
+        const block = !!a && a.c0 === a.c1 && a.r0 > 0 && series.every((s, i) => {
+            const v = s.values.area, n = s.nameRef && s.nameRef.area;
+            return s.values.ref && n && s.categories.ref === lead.ref && s.values.sheet === on && s.nameRef.sheet === on && v.r0 === a.r0 && v.r1 === a.r1 && v.c0 === a.c0 + 1 + i && v.c1 === v.c0 && n.r0 === a.r0 - 1 && n.c0 === v.c0;
+        });
+        const page = sheet._book.has(on) ? sheet._book.sheet(on) : null, heads = block && page ? series.map((s) => page._cells.get(page._index, a.r0 - 1, s.values.area.c0)) : [];
+        if (heads.some((v) => typeof v === 'string')) {
+            Object.assign(o, { data: P.quoteSheet(on) + '!' + P.absolute({ r0: a.r0 - 1, c0: a.c0, r1: a.r1, c1: a.c0 + series.length }) });
+            if (series.every((s) => s.color)) o.colors = series.map((s) => s.color);
+        } else {
+            const of = (x) => x ? x.ref || x.cells : undefined;
+            o.series = series.map((s) => ({ name: text(s) || undefined, values: of(s.values), categories: of(s.categories), color: s.color }));
+        }
+        try {
+            sheet.chart({ ...o, at });
+        } catch {
+            return;  // of ranges that are not there
+        }
+    };
     const readSheet = (book, reader, node) => {
-        const sheet = book.add(node.attrs['table:name']), index = sheet._index, ids = new Map(), cells = book._cells, late = [];
+        const sheet = book.add(node.attrs['table:name']), index = sheet._index, ids = new Map(), cells = book._cells, late = [], charts = [], checks = new office.odsRules.Named();
         const styleId = (name) => {
             if (!name) return 0;
             if (!ids.has(name)) ids.set(name, book._styles.add(P.checkStyle(readStyle(reader, name))));
@@ -406,6 +463,7 @@
                 for (const x of kids(line)) {
                     if (x.name !== 'table:table-cell' && x.name !== 'table:covered-table-cell') continue;
                     const a = x.attrs, n = Math.min(P.MAX_COL - c, Number(a['table:number-columns-repeated'] || 1)), v = value(a, x), f = a['table:formula'], full = v !== null || f;
+                    if (a['table:content-validation-name']) checks.add(a['table:content-validation-name'], r, c, count, n);
                     // What only fills the rest of the sheet has no cells.
                     if (!full && n > 1000) {
                         c += n;
@@ -441,7 +499,12 @@
             }
         };
         const picture = (f, at) => {
-            const bytes = reader.image(f), w = pts(f.attrs['svg:width']), h = pts(f.attrs['svg:height']);
+            const object = Odf.objectOf(reader.archive, f), chart = object && Odf.readChart(object), w = pts(f.attrs['svg:width']), h = pts(f.attrs['svg:height']);
+            if (chart && P.CHARTS.includes(chart.type)) {
+                charts.push([{ ...chart, ...(w && h ? { width: w / 0.75, height: h / 0.75 } : {}) }, at]);
+                return;
+            }
+            const bytes = reader.image(f);
             if (bytes && office.imageInfo(bytes)) sheet.image(at, bytes, w && h ? { width: w / 0.75, height: h / 0.75, alt: textOf(kid(f, 'svg:desc')) || undefined } : {});
         };
         rows(node);
@@ -460,6 +523,9 @@
                     continue;  // one Excel has no words for: the value stays
                 }
             }
+            for (const [chart, at] of charts) addChart(sheet, chart, at);
+            office.odsRules.readFormats(reader, sheet, node, TOOLS);
+            checks.apply(sheet, reader.body('spreadsheet'), TOOLS);
         };
     };
     const read = (probe) => {

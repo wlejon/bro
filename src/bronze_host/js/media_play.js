@@ -3,7 +3,8 @@
 //
 // Once a frame each element that shows a stream is looked at (host_media_play.cpp
 // has the native half): while it plays, its pictures are those of the stream's
-// first video track, and each audio track has a sound of its own. A source that
+// first video track, and each audio track has a sound of its own, unless the
+// page chose others of them (media_tracks.js). A source that
 // feeds a sound by itself has attach(track, sound), which returns what ends it;
 // from the others what they give is taken and put in.
 (function () {
@@ -85,7 +86,15 @@
         if (playing && p.last) p.played += (time - p.last) / 1e6;
         p.last = time;
 
-        const video = live(p.stream, 'video')[0];
+        // Those the page chose, once it has asked for the lists of them.
+        const on = M.shared.streamChoice ? M.shared.streamChoice(element) : null;
+        const chosen = (kind) => live(p.stream, kind).filter((t) => !on || on.includes(t));
+        const video = chosen('video')[0];
+        if (video !== p.video) {
+            p.video = video;
+            p.shown = false;
+        }
+        if (on && !video && live(p.stream, 'video').length) M.playShow(element, null);
         const has = ownStream(p.stream).tracks.length > 0;
         if (has) p.known = true;
         const over = p.known && !p.stream.active;
@@ -102,8 +111,19 @@
             p.picture = { track, taker };
             take(track, taker);
         }
-        match(p.sounds, playing ? live(p.stream, 'audio') : [], element);
+        match(p.sounds, playing ? chosen('audio') : [], element);
     }
+
+    // For media_tracks.js: the live tracks of the stream an element shows, null
+    // when it shows none, and another choice of them taken up at once.
+    M.shared.streamTracks = (element) => {
+        const p = playerOf.get(element);
+        return p ? ownStream(p.stream).tracks.filter((t) => t.readyState === 'live') : null;
+    };
+    M.shared.streamChosen = (element) => {
+        const p = playerOf.get(element);
+        if (p && players.has(p)) poll(p, M.capture.now());
+    };
 
     function pollPlayers(time) {
         for (const p of Array.from(players)) {
@@ -143,7 +163,7 @@
                 M.playBegin(this);
                 const p = {
                     ref: new WeakRef(this), stream, picture: null, sounds: new Map(),
-                    played: 0, last: 0, known: false, shown: false,
+                    played: 0, last: 0, known: false, shown: false, video: undefined,
                 };
                 playerOf.set(this, p);
                 players.add(p);

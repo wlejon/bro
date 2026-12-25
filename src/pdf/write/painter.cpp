@@ -34,9 +34,10 @@ const char* blendName(gfx::Blend b) {
     }
 }
 
-Painter::Painter(Pool& pool, float width, float height, bool backdrops) : pool_(pool), width_(width), height_(height) {
+Painter::Painter(Pool& pool, float width, float height, bool backdrops, float bleed)
+    : pool_(pool), width_(width), height_(height), bleed_(bleed) {
     streams_.emplace_back();
-    now_.clip = {0, 0, width, height};
+    now_.clip = {-bleed, -bleed, width + bleed, height + bleed};
     if (backdrops) startUnder();
 }
 
@@ -422,8 +423,8 @@ std::string Painter::resourcesOf(const Stream& s) {
 }
 
 int Painter::form(Stream& s, const char* colourSpace) {
-    std::string dict = "/Type /XObject /Subtype /Form /BBox [0 0 " + num(width_) + " " + num(height_) +
-                       "] /Group << /S /Transparency /CS " + colourSpace + " /I true >> /Resources " + resourcesOf(s);
+    std::string dict = "/Type /XObject /Subtype /Form /BBox [" + num(-bleed_) + " " + num(-bleed_) + " " + num(width_ + bleed_) + " " +
+                       num(height_ + bleed_) + "] /Group << /S /Transparency /CS " + colourSpace + " /I true >> /Resources " + resourcesOf(s);
     if (!tags_ || s.marks.empty()) return pool_.doc.addStream(dict, s.out);
     const int key = tags_->newKey();
     const int object = pool_.doc.addStream(dict + " /StructParents " + std::to_string(key), s.out);

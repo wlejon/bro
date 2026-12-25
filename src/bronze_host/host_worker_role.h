@@ -24,6 +24,9 @@ public:
     virtual const char* globalClass() const = 0;
     virtual std::shared_ptr<Mailbox> mailbox() const = 0;
     virtual WebOrigin origin() const = 0;
+    // The global's `location`, and its `name` for the kinds that have one.
+    virtual std::string url() const = 0;
+    virtual std::optional<std::string> name() const { return std::nullopt; }
     // After the realm's globals, before the script.
     virtual void install() = 0;
     // The script has run to its end, or it could not be read, did not compile
@@ -33,6 +36,8 @@ public:
     virtual void reportError(const std::string& message, const std::string& file, int line) = 0;
     // Once a turn of the loop: true ends the worker.
     virtual bool idle() = 0;
+    // Its script called close(): it takes nothing more, and ends.
+    virtual void closing() {}
     // The thread is ending and its realm still stands.
     virtual void ended() = 0;
 
@@ -49,6 +54,7 @@ struct RoleWorkerScript {
     std::string appDir;
     const util::AssetMounts* mounts = nullptr;
     bool module = false;
+    bool gpu = false;        // WorkerInstance::setGpu
 };
 
 // Starts the thread. The answer names it for stopRoleWorker. Any thread.

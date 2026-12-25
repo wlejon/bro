@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <functional>
 #include <optional>
@@ -213,6 +214,46 @@ private:
     std::vector<std::array<float, 3>> at_;
 };
 
+/// How many bits are set of the `n` from `at` on.
+uint32_t onesIn(const uint8_t* row, size_t stride, size_t at, size_t n) {
+    uint32_t count = 0;
+    while (n) {
+        const size_t byte = at >> 3, in = at & 7, some = std::min<size_t>(n, 24);
+        uint32_t v = 0;
+        for (size_t i = 0; i < 4; ++i) v = v << 8 | (byte + i < stride ? row[byte + i] : 0u);
+        count += static_cast<uint32_t>(std::popcount((v << in) >> (32 - some)));
+        at += some;
+        n -= some;
+    }
+    return count;
+}
+
+/// A scan in black and white, `step` samples either way in one pixel, by counting.
+void twoColours(const Samples& s, uint32_t zero, uint32_t one, int step, Plane& out) {
+    const auto mixed = [&](uint32_t ones, uint32_t all) {
+        uint32_t rgba = 0xFF000000u;
+        for (int k = 0; k < 24; k += 8) rgba |= (((zero >> k & 255) * (all - ones) + (one >> k & 255) * ones + all / 2) / all) << k;
+        return rgba;
+    };
+    const uint32_t full = static_cast<uint32_t>(step) * static_cast<uint32_t>(step);
+    std::vector<uint32_t> shades(full + 1), ones(static_cast<size_t>(out.w));
+    for (uint32_t i = 0; i <= full; ++i) shades[i] = mixed(i, full);
+    for (int y = 0; y < out.h; ++y) {
+        std::fill(ones.begin(), ones.end(), 0u);
+        const int from = y * step, to = std::min(s.h, from + step);
+        for (int j = from; j < to; ++j) {
+            const uint8_t* row = s.data.data() + static_cast<size_t>(j) * s.stride;
+            for (int x = 0; x < out.w; ++x) ones[static_cast<size_t>(x)] += onesIn(row, s.stride, static_cast<size_t>(x) * static_cast<size_t>(step), static_cast<size_t>(std::min(s.w, (x + 1) * step) - x * step));
+        }
+        uint8_t* p = out.px.data() + static_cast<size_t>(y) * static_cast<size_t>(out.w) * 4;
+        for (int x = 0; x < out.w; ++x, p += 4) {
+            const uint32_t all = static_cast<uint32_t>((to - from) * (std::min(s.w, (x + 1) * step) - x * step)), v = ones[static_cast<size_t>(x)];
+            const uint32_t rgba = all == full ? shades[v] : mixed(v, all);
+            for (int k = 0; k < 4; ++k) p[k] = static_cast<uint8_t>(rgba >> (8 * k));
+        }
+    }
+}
+
 /// The picture's colours; those within `key` (a low and a high for each component) are clear.
 std::optional<Plane> colours(Document& doc, const Object& o, const Object& resources, float width, float height, const std::vector<double>& key, const Rendering& how) {
     int bits = doc.at(o, o.dict().has("BitsPerComponent") ? "BitsPerComponent" : "BPC").integer(8);
@@ -269,6 +310,10 @@ std::optional<Plane> colours(Document& doc, const Object& o, const Object& resou
     doc.budget.take(static_cast<uint64_t>(out.w) * static_cast<uint64_t>(out.h) * 4);
     if (doc.budget.spent()) return std::nullopt;
     out.px.resize(static_cast<size_t>(out.w) * static_cast<size_t>(out.h) * 4);
+    if (n == 1 && s.bits == 1 && !keyed) {
+        twoColours(s, table[0], table[1], step, out);
+        return out;
+    }
     std::vector<std::array<uint32_t, 4>> sum(static_cast<size_t>(out.w));
     std::vector<int> v(n), last(n, -1);
     uint32_t lastColour = 0;

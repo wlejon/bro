@@ -7,6 +7,7 @@
 #include <future>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -69,7 +70,7 @@ public:
     bool isFetching() const { return fetch_.valid() || (stream_ && !pipeline_ && !errorCode_); }
     /// Events are due, or a source is: the element is kept until they were told.
     bool hasPendingEvents() const {
-        return isFetching() || seeking_ || pendingLoadStart_ || pendingLoadedMetadata_ || pendingCanPlayThrough_ || pendingEmptied_ || pendingError_;
+        return isFetching() || opening_.valid() || seeking_ || pendingLoadStart_ || pendingLoadedMetadata_ || pendingCanPlayThrough_ || pendingEmptied_ || pendingError_;
     }
 
     /// Whether the element was in the document when it was last looked at: one
@@ -141,6 +142,19 @@ public:
     /// There is a resource: an open source, or a live one.
     bool hasPipeline() const { return pipeline_ || live_ || streamTold_; }
 
+    // ── Its tracks (el_video_tracks.cpp) ───────────────────────────────────
+    struct Track {
+        uint32_t id = 0;
+        bool picture = false;
+        bool first = false;     // the one of its kind that plays unless told otherwise
+        std::string language;   // as the file writes it
+    };
+    /// Those of an open file; a page's own stream knows its own.
+    std::vector<Track> tracks() const;
+    /// Play these, by their ids, until another resource is loaded: every one of
+    /// `sounds` together, and the picture, 0 for none.
+    void chooseTracks(std::vector<uint32_t> sounds, uint32_t picture);
+
     // ── A MediaStream (srcObject; el_video_live.cpp) ───────────────────────
     //
     // The script side gives what its tracks give: pictures, a sound for each
@@ -154,12 +168,15 @@ public:
         std::shared_ptr<const bro::video::Picture> picture;
         std::vector<std::shared_ptr<LiveSound>> sounds;
         std::vector<uint8_t> rgba;   // of `picture`, once asked for
+        uint64_t shown = 0;          // pictures so far
     };
     Live* live() { return live_.get(); }
     void beginLive();
     void endLive();
     /// Another picture; the element becomes its size.
     void showLive(std::shared_ptr<const bro::video::Picture> picture);
+    /// None of its pictures is to be shown, until another is.
+    void hideLive();
     /// The live picture to draw, the same image while it is shown. Null for none.
     gfx::ImageRef liveImage();
     /// The picture shown, as an image over the decoder's own planes: one, for
@@ -202,6 +219,11 @@ public:
     int videoRotation() const { return rotation_; }
 
     bro::video::VideoPipeline* pipeline() const { return pipeline_.get(); }
+
+    /// The resource's pictures so far: those shown, and those there was no time for.
+    std::pair<uint64_t, uint64_t> pictureCounts() const;
+    /// Seconds the picture shown was in the decoder; negative when that is not known.
+    double pictureTook() const;
 
     /// Current decoded frame RGBA pixels and dimensions (or nullptr if unavailable).
     const uint8_t* currentFrameRgba(int* outW, int* outH);
@@ -246,8 +268,23 @@ private:
     double streamDuration() const;
     bool pumpStream();
 
+    std::string openPath_;                              // what the pipeline was opened from
+    std::optional<std::vector<uint32_t>> wantSounds_;   // as chosen; else the first there is
+    std::optional<uint32_t> wantPicture_;
+    std::vector<uint32_t> soundTracks_;                 // those audioReader_ was opened for
+    uint32_t pictureTrack_ = 0;                         // the one the pipeline was
+    // Tracks chosen later are opened on a thread; what played goes on until they are there.
+    struct Opening;
+    std::shared_ptr<Opening> opened_;
+    std::future<void> opening_;
+    void openWanted();
+    void landTracks();
+    void abandonOpening();
+    void showPicture();
+    bool pictureOff() const { return wantPicture_ && *wantPicture_ == 0; }
+
     struct Seek {
-        double at = -1.0;    // seconds; negative for none
+        double at = -1.0;   // seconds; negative for none
         bool near = false;
     };
     Seek seekAt_;                // posted, and still to land
@@ -335,6 +372,11 @@ private:
         std::shared_ptr<const bro::video::MediaBackend> backend;
     };
     static OpenedSource openSource(const std::string& resolvedPath);
+    /// The tracks of these ids as one sound, each from a source of its own, the
+    /// first from `first` if that is one. With no ids it is the first track that
+    /// can be decoded, whose id is put there. Null when none can. For any thread.
+    static std::unique_ptr<bro::video::AudioReader> openSounds(const std::string& resolvedPath, std::vector<uint32_t>& ids,
+                                                               OpenedSource first, uint32_t rate);
     void openStreamingAudio(const std::string& resolvedPath, OpenedSource opened);
     bool createAudioRing();
     void closeStreamingAudio();

@@ -39,6 +39,9 @@ struct WindowHostOptions {
     bool hidden = false;   // forced true in headless (deterministic tests)
     int minWidth = 0, minHeight = 0;   // 0 = unconstrained
     int maxWidth = 0, maxHeight = 0;
+    /// A folder the window's pages keep their storage and cookies in, apart
+    /// from the app's; empty: with the app's.
+    std::string storageFolder;
 
     /// Which of the above the CALLER passed explicitly.
     struct Provided {

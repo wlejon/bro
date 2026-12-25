@@ -5,7 +5,7 @@ const book = bro.sheet.create();
 const s = book.add('My data', [['item', '2024', '2025'], ['Tea', 3, 4], ['Cake', 5, 2], ['Milk', 2, 10]]);
 s.chart({ type: 'bar', data: 'A1:C4', at: 'E2', title: 'Sales', stacked: true, y: { title: 'Pieces', min: 0, max: 20 }, width: 400, height: 300 });
 s.chart({ type: 'line', data: [['', 'a'], ['x', 1], ['y', null], ['z', 3]], at: 'E20', markers: true, legend: 'bottom', labels: true });
-s.chart({ type: 'scatter', series: [{ name: 'pairs', values: [4, 5, 6], categories: [1, 2, 4], color: '#112233' }], at: 'N2' });
+s.chart({ type: 'scatter', series: [{ name: 'pairs', values: [4, 5, 6], categories: [1, 2, 4], color: '#112233' }], lines: true, at: 'N2' });
 s.highlight('B2:B4', { when: '>', value: 4, style: { bold: true, fill: '#FFEEDD', color: '#AA0000' } }).highlight('B2:C4', { when: 'between', value: [1, '=$B$2'] });
 s.highlight('A2:A4', { when: 'begins', value: 'T "x", y' }).highlight('A2:A4', { formula: '=AND($B2>$C2,$B2<>7)' }).highlight('A2:A4', { when: 'blank' });
 s.highlight('C2:C4', { scale: ['#FF0000', '#FFFFFF', '#00FF00'], at: ['min', '50p', 9] }).highlight('B2:B4', { bars: '#638EC6' }).highlight('C2:C4', { icons: '3Arrows' });

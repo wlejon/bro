@@ -122,7 +122,7 @@ public:
     void closeChannel(uint32_t channel, Micros now);
     void sendFrame(uint32_t transceiver, EncodedFrame frame, Micros now);
     void playTone(uint32_t transceiver, uint8_t key, Micros lasts, Micros now);
-    void stats(std::vector<StatRow>& rows, Micros now) const;
+    void report(std::vector<StatRow>& rows) const;  // the rows of getStats()
     void close(Micros now);
 
     void tick(Micros now) override;
@@ -152,6 +152,11 @@ private:
     }
     void lookAtRoute(Micros now);
 
+    // link_stats.cpp
+    std::string localStats(std::vector<StatRow>& rows, const std::string& name) const;
+    void pairStats(std::vector<StatRow>& rows, const std::string& name, const std::string& local) const;
+    void channelStats(std::vector<StatRow>& rows) const;
+
     void startData(Micros now);
     void deliver(uint32_t channel, bool text, Buffer data, bool mayWait, Micros now);
     void sendWaiting(Micros now);
@@ -171,6 +176,8 @@ private:
     IceState iceState_ = IceState::New;     // as told last
     std::optional<NetAddress> toldRemote_;  // of the pair the page knows of
     bool toldRelayed_ = false;
+    int pairChanges_ = 0;
+    PeerTransport::Counts pairFrom_;  // what was counted before that pair
 
     std::unique_ptr<DataTransport> data_;
     std::optional<SctpPlan> plan_;

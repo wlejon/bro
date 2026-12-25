@@ -21,6 +21,7 @@ namespace bro::gfx {
 struct FontStyle {
     int weight = 400;
     bool italic = false;
+    float stretch = 100;   // how wide, in percent of a normal face
     bool operator==(const FontStyle&) const = default;
 };
 
@@ -48,12 +49,20 @@ public:
     const std::string& family() const { return family_; }
     FontStyle style() const { return style_; }
     int unitsPerEm() const { return unitsPerEm_; }
+    /// What the size text is set in is multiplied by to set it in this face
+    /// (render/font_family.h does), and the OpenType features it is shaped with
+    /// unless the text asks otherwise: a page's face has them (font_adjusted.h).
+    float sizeAdjust() const { return sizeAdjust_; }
+    const std::string& features() const { return features_; }
 
     /// 0 when it has none.
     virtual uint16_t glyph(char32_t c) const = 0;
     virtual std::vector<uint8_t> table(uint32_t tag) const = 0;
     /// A variable font's axes and where this face is on them.
     virtual std::vector<std::pair<uint32_t, float>> axes() const { return {}; }
+    /// A variable font's file at other places on some of its axes, each as far
+    /// as the axis goes. Null for any other face.
+    virtual std::shared_ptr<const Face> varied(std::span<const std::pair<uint32_t, float>>) const { return nullptr; }
 
     virtual FontMetrics metrics(float size, Hint hint) const = 0;
     virtual float advance(uint16_t glyph, float size, Hint hint) const = 0;
@@ -75,6 +84,8 @@ protected:
     std::string family_;
     FontStyle style_;
     int unitsPerEm_ = 1000;
+    float sizeAdjust_ = 1;
+    std::string features_;
 
 private:
     const uint32_t id_;
@@ -94,6 +105,14 @@ FaceRef loadFace(std::shared_ptr<const void> keep, const void* data, size_t size
 /// The same, or one packed as WOFF or WOFF2 (woff.h).
 FaceRef loadFontFile(std::shared_ptr<const void> keep, const void* data, size_t size);
 std::vector<std::string> fontFamilies();
+
+/// Faces to look for a character in before the system is asked for one.
+class MoreFaces {
+public:
+    virtual ~MoreFaces() = default;
+    /// Null when none has it.
+    virtual FaceRef faceWith(char32_t c) const = 0;
+};
 #ifdef __APPLE__
 /// Whether CoreGraphics draws glyphs smoothed, which is a setting of the user's.
 bool systemSmoothsGlyphs();
@@ -109,6 +128,7 @@ struct Font {
     float scaleX = 1, skewX = 0;   // x' = scaleX x + skewX y
     bool bold = false;             // made bolder than the face is
     Hint hint = Hint::Slight;
+    std::shared_ptr<const MoreFaces> more = nullptr;   // the rest of what a page asked for
 
     static constexpr float kLargestMask = 256;   // beyond it glyphs are drawn as paths
     /// What leans, or is so large, is not moved onto whole pixels.

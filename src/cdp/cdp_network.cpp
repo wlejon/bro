@@ -27,6 +27,8 @@ void common(JsonOut& j, const NetworkLoad& r, double at) {
     j.key("requestId").string(r.id).key("timestamp").raw(number(at)).key("type").string(r.type);
 }
 
+const std::string& pageOf(Host& h, const NetworkLoad& r) { return r.target.empty() ? h.pageTarget() : r.target; }
+
 // The events of a load that is over: what was asked, and how it went.
 void report(Host& h, const NetworkLoad& r) {
     reportRequest(h, r);
@@ -36,7 +38,7 @@ void report(Host& h, const NetworkLoad& r) {
 }  // namespace
 
 void reportRequest(Host& h, const NetworkLoad& r) {
-    h.event("Network.requestWillBeSent", object([&](JsonOut& j) {
+    h.eventAt(pageOf(h, r), "Network.requestWillBeSent", object([&](JsonOut& j) {
         common(j, r, r.start);
         j.key("loaderId").string(r.loaderId).key("documentURL").string(r.documentUrl).key("frameId").string(r.frameId);
         j.key("request").beginObject().key("url").string(r.url).key("method").string("GET");
@@ -50,20 +52,20 @@ void reportRequest(Host& h, const NetworkLoad& r) {
 
 void reportResponse(Host& h, const NetworkLoad& r) {
     if (r.failed) {
-        h.event("Log.entryAdded", object([&](JsonOut& j) {
+        h.eventAt(pageOf(h, r), "Log.entryAdded", object([&](JsonOut& j) {
             j.key("entry").beginObject().key("source").string("network").key("level").string("error");
             j.key("text").string("Failed to load resource: " + r.url).key("url").string(r.url);
             j.key("timestamp").raw(number(epochSeconds() * 1000)).key("networkRequestId").string(r.id).endObject();
         }));
     }
     if (r.failed) {
-        h.event("Network.loadingFailed", object([&](JsonOut& j) {
+        h.eventAt(pageOf(h, r), "Network.loadingFailed", object([&](JsonOut& j) {
             common(j, r, r.end);
             j.key("errorText").string(r.error).key("canceled").boolean(false);
         }));
         return;
     }
-    h.event("Network.responseReceived", object([&](JsonOut& j) {
+    h.eventAt(pageOf(h, r), "Network.responseReceived", object([&](JsonOut& j) {
         common(j, r, r.end);
         j.key("loaderId").string(r.loaderId).key("frameId").string(r.frameId).key("hasExtraInfo").boolean(false);
         j.key("response").beginObject().key("url").string(r.url).key("status").integer(r.status);
@@ -74,7 +76,7 @@ void reportResponse(Host& h, const NetworkLoad& r) {
         j.key("fromPrefetchCache").boolean(false).key("protocol").string("bro").key("securityState").string("secure");
         j.endObject();
     }));
-    h.event("Network.loadingFinished", object([&](JsonOut& j) {
+    h.eventAt(pageOf(h, r), "Network.loadingFinished", object([&](JsonOut& j) {
         j.key("requestId").string(r.id).key("timestamp").raw(number(r.end)).key("encodedDataLength").integer(r.bytes);
     }));
 }
@@ -197,11 +199,12 @@ void Host::documentLoaded(const Frame& f) {
     Response r;
     r.id = r.loaderId = f.loaderId;
     r.frameId = f.id;
-    r.documentUrl = r.url = f.url.substr(0, f.url.find('#'));
+    r.target = f.target;
+    r.documentUrl = r.url =f.url.substr(0, f.url.find('#'));
     r.type = "Document";
     r.mime = "text/html";
     r.start = r.end = monotonicSeconds();
-    if (interceptsDocument(r.url)) return;  // told of as it is asked about
+    if (f.target == pageTarget_ && interceptsDocument(r.url)) return;  // told of as it is asked about
     std::string path = engine_->pathForAppUrl(r.url);
     std::error_code ec;
     if (!path.empty() && std::filesystem::is_directory(std::filesystem::path(std::u8string(path.begin(), path.end())), ec))
@@ -278,7 +281,7 @@ void registerNetworkMethods(Host& h) {
                     if (p.get(key).isString()) j.key(key).string(p.get(key).string);
             });
         }
-        h.fetchPatterns = "[" + (list.empty() ? std::string("{}") : list) + "]";
+        h.fetchAt[h.pageOf(c)] = "["+ (list.empty() ? std::string("{}") : list) + "]";
         h.sessionOf(c)->domains.insert("Fetch");
         h.syncAgents();
         h.reply(c);

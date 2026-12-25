@@ -49,7 +49,7 @@ bool makesObject(uint8_t tag) {
     case kMap: case kSet: case kError: case kDataView: case kTransferMesh:
     case kTableSnapshot: case kTransferTensor: case kTransferOffscreen:
     case kFileSystemHandle: case kMessagePort: case kSharedWasm: case kCryptoKey:
-    case kVideoFrame: case kMediaData:
+    case kVideoFrame: case kMediaData: case kBoxed:
         return true;
     default:
         return false;
@@ -246,6 +246,14 @@ Value ReaderState::tagged(uint8_t tag, size_t slot, int depth) {
         const ev::CallResult made = callMediaHook("unpackMedia", value(depth + 1));
         if (made.thrown) return ev::throwValue(made.value);
         return ev::isObject(made.value) ? made.value : ev::throwTypeError("postMessage: there is no WebCodecs here");
+    }
+    case kBoxed: {
+        const ev::Persistent primitive(value(depth + 1));
+        if (ev::isObject(primitive.get())) return ev::throwTypeError("postMessage: invalid boxed value");
+        const Value ctor = getGlobal("Object");
+        const Value arg = primitive.get();
+        const auto made = ev::call(ctor, ev::undefined(), std::span<const Value>(&arg, 1));
+        return made.thrown ? ev::throwValue(made.value) : made.value;
     }
     case kTransferOffscreen: {
         if (!r_.ok(4)) return ev::throwTypeError("postMessage: truncated OffscreenCanvas index");

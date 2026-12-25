@@ -24,6 +24,7 @@ struct PathLimits {
 class BadPath {
 public:
     PathLimits limits;
+    Micros silent = 0;   // the longest time in which all that was sent was lost by chance
 
     /// When a packet that is sent now arrives, or nothing.
     std::optional<Micros> pass(size_t bytes, Micros now, std::mt19937& random) {
@@ -45,7 +46,12 @@ public:
             const double begins = limits.loss / (limits.burst * (1 - limits.loss));
             losing_ = losing_ ? chance() >= 1 / limits.burst : chance() < begins;
         }
-        if (losing_) return std::nullopt;
+        if (losing_) {
+            if (!since_) since_ = now;
+            return std::nullopt;
+        }
+        if (since_) silent = std::max(silent, now - *since_);
+        since_.reset();
         return out + limits.delay + static_cast<Micros>(chance() * static_cast<double>(limits.jitter));
     }
     uint64_t full() const { return full_; }
@@ -53,6 +59,7 @@ public:
 private:
     Micros free_ = 0;
     bool losing_ = false;
+    std::optional<Micros> since_;   // the first of those lost in a row
     uint64_t full_ = 0;
 };
 

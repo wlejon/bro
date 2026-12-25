@@ -212,6 +212,7 @@ private:
     bool plain(uint32_t m, int depth);
     bool props(uint32_t m, const void* token, const std::vector<clone::PropSlot>& props, int depth);
     bool generic(uint32_t m, int depth);
+    bool boxed(uint32_t m, int depth, bool& wrote);
     bool array(uint32_t m, int depth);
     bool collection(uint32_t m, bool isMap, int depth);
     bool handle(uint32_t m);
@@ -388,6 +389,11 @@ bool Writer::object(Value val, int depth) {
     case clone::Kind::Handle: return handle(m);
     default:
         if (isMessagePort(val)) return port(val);
+        if (kind == clone::Kind::Other) {
+            bool wrote = false;
+            if (!boxed(m, depth, wrote)) return false;
+            if (wrote) return true;
+        }
         return generic(m, depth);  // a Proxy, or an exotic the primitives do not read
     }
 }
@@ -654,6 +660,24 @@ bool Writer::collection(uint32_t m, bool isMap, int depth) {
         ++count;
     }
     out_.patch32(countAt, count);
+    return true;
+}
+
+// A Boolean, Number, String or BigInt object, as the primitive in it.
+// `wrote` is false for anything else.
+bool Writer::boxed(uint32_t m, int depth, bool& wrote) {
+    wrote = false;
+    for (const char* name : {"Boolean", "Number", "String", "BigInt"}) {
+        if (!isInstanceOf(mem_, m, name)) continue;
+        const ev::Persistent proto(ev::getProperty(ev::globalValue(name).value, "prototype"));
+        const ev::Persistent valueOf(ev::getProperty(proto.get(), "valueOf"));
+        // One made by Object.create(Number.prototype) has none: it throws.
+        const ev::CallResult inside = ev::call(valueOf.get(), mem_.at(m), {});
+        if (inside.thrown || ev::isObject(inside.value)) return true;
+        wrote = true;
+        out_.u8(kBoxed);
+        return value(inside.value, depth + 1);
+    }
     return true;
 }
 

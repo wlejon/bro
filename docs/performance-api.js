@@ -21,7 +21,9 @@
  *
  * Layout shifts are measured from the first observer that asks for them. Marks
  * and measures work in every realm; the rest is of the app's own page, not of
- * iframes, and workers have no PerformanceObserver.
+ * iframes. A worker has PerformanceObserver with `mark`, `measure`, and
+ * `resource` for its own fetches, on a clock that runs on real time from its
+ * start.
  *
  * @example
  *   new PerformanceObserver((list) => {

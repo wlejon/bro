@@ -22,12 +22,17 @@ constexpr size_t kMostInNack = 128;
 constexpr size_t kMostInReport = 8;
 constexpr Micros kReorder = 5'000;       // before a gap counts as missing
 constexpr Micros kMissingFor = 800'000;  // after which it is too late anyway
-constexpr int kMostAsked = 6;
+constexpr int kMostAsked = 12;
 
 uint64_t& wordOf(std::vector<uint64_t>& seen, int64_t sequence) {
     return seen[static_cast<size_t>((sequence & (kWindow - 1)) / 64)];
 }
 uint64_t bitOf(int64_t sequence) { return uint64_t{1} << (sequence & 63); }
+
+int64_t unixOf(uint64_t ntp) {
+    return (static_cast<int64_t>(ntp >> 32) - kNtpToUnix) * kSecond +
+           static_cast<int64_t>((ntp & 0xFFFFFFFFu) * static_cast<uint64_t>(kSecond) >> 32);
+}
 
 }  // namespace
 
@@ -110,7 +115,7 @@ bool RtpSession::count(In& in, uint32_t ssrc, int64_t sequence, Micros now) {
         // One of our own streams come back says nothing about the network.
         if (in.nack && !out_.contains(ssrc))
             for (int64_t s = from; s < sequence && in.missing.size() < kMostMissing; ++s)
-                in.missing.emplace(s, Missing{now, now + kReorder, 0});
+                in.missing.emplace(s, Missing{now, now + kReorder});
         in.highest = sequence;
     } else if (in.highest - sequence >= kWindow || (wordOf(in.seen, sequence) & bitOf(sequence))) {
         ++in.stats.repeated;
@@ -161,6 +166,11 @@ void RtpSession::receiveRtcp(ByteView packet, Micros now) {
                 it->second.reportNtp = sr->ntp;
                 it->second.reportTimestamp = sr->timestamp;
                 it->second.reportAt = now;
+                RtpReceiveStats& stats = it->second.stats;
+                ++stats.reports;
+                stats.sentPackets = sr->packets;
+                stats.sentBytes = sr->octets;
+                stats.reportedAt = unixOf(sr->ntp);
             }
             for (const ReportBlock& b : sr->blocks) take(b, now);
         } else if (const auto* const rr = std::get_if<ReceiverReport>(&item)) {
@@ -197,6 +207,17 @@ void RtpSession::take(const ReportBlock& b, Micros now) {
 
 // --- Asking and reporting ---
 
+void RtpSession::repeated(uint32_t ssrc, uint16_t sequence, Micros now) {
+    const auto it = in_.find(ssrc);
+    if (it == in_.end() || it->second.seen.empty()) return;
+    const auto m = it->second.missing.find(it->second.sequences.peek(sequence));
+    if (m == it->second.missing.end() || m->second.asked == 0) return;
+    // Asked for more than once, it does not say which time it answers. But two
+    // askings in vain are rare, unless the way is longer than was thought.
+    if (m->second.asked == 1) rtt_ = std::max<Micros>((rtt_ * 3 + now - m->second.askedAt) / 4, 1'000);
+    else if (m->second.asked > 2) rtt_ = std::min<Micros>(rtt_ * 9 / 8, kSecond);
+}
+
 void RtpSession::ask(Micros now) {
     for (auto& [ssrc, in] : in_) {
         Nack nack{ourSsrc(), ssrc, {}};
@@ -208,7 +229,7 @@ void RtpSession::ask(Micros now) {
             }
             if (now >= missing.askAt && nack.sequences.size() < kMostInNack) {
                 nack.sequences.push_back(static_cast<uint16_t>(m->first));
-                ++missing.asked;
+                if (missing.asked++ == 0) missing.askedAt = now;
                 missing.askAt = now + std::max<Micros>(rtt_ * 3 / 2, 20'000);
             }
             ++m;
@@ -326,10 +347,8 @@ std::optional<int64_t> RtpSession::capturedAt(uint32_t ssrc, uint32_t timestamp)
     const auto it = in_.find(ssrc);
     if (it == in_.end() || it->second.reportAt == 0) return std::nullopt;
     const In& in = it->second;
-    const int64_t wall = (static_cast<int64_t>(in.reportNtp >> 32) - kNtpToUnix) * kSecond +
-                         static_cast<int64_t>((in.reportNtp & 0xFFFFFFFFu) * static_cast<uint64_t>(kSecond) >> 32);
     const auto ticks = static_cast<int32_t>(timestamp - in.reportTimestamp);
-    return wall + int64_t{ticks} * kSecond / in.clockRate;
+    return unixOf(in.reportNtp) + int64_t{ticks} * kSecond / in.clockRate;
 }
 
 }  // namespace bro::net::rtc

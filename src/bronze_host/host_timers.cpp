@@ -23,14 +23,19 @@
 #include "bronze_host/host_document.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_compartment.h"
-#include "bronze_host/host_builder.h"  // argAt / numAt / i32At
+#include "bronze_host/eval_jit.h"
+#include "bronze_host/host_builder.h"  // argAt / i32At
+#include "bronze_host/host_reflect.h"  // hostNumber
+#include "bronze_host/host_trusted_types.h"
 
 #include "dom/document.h"
 #include "util/log.h"
 
 #include <algorithm>
+#include <cmath>
 #include <deque>
 #include <limits>
+#include <string>
 #include <vector>
 
 namespace bro::bronze_host {
@@ -39,13 +44,16 @@ namespace {
 
 struct TimerEntry {
     int32_t id = 0;
-    // Exactly one of these fires. `native` is host work scheduled by this layer
-    // (AbortSignal.timeout's deadline); `fn` is the app's own callback. They
-    // share the table so they share the ordering — a host deadline and an app
+    // Exactly one of `native`, `fn` and `code` fires. `native` is host work
+    // scheduled by this layer (AbortSignal.timeout's deadline); `fn` is the
+    // app's own callback. They share the table so they share the ordering — a host deadline and an app
     // setTimeout set for the same moment fire in creation order, as two tables
     // could not have agreed on.
     std::function<void()> native;
     ev::Persistent fn;
+    // setTimeout("code"): run in place of `fn`.
+    std::string code;
+    bool isCode = false;
     // setTimeout(fn, delay, a, b) hands a and b to fn. three.js never uses
     // them, but a callback silently called with none is the kind of divergence
     // that surfaces as a wrong render rather than an error.
@@ -83,26 +91,38 @@ HostTimerState* timerStateIfPresent() {
 std::vector<TimerEntry>& timers() { return timerState().timers; }
 std::deque<std::function<void()>>& tasks() { return timerState().tasks; }
 
-Value addTimer(std::span<const Value> a, bool repeating) {
-    Value fn = argAt(a, 0);
-    if (!ev::isFunction(fn)) {
-        // The web coerces a string first argument to code. bronze has no eval
-        // and never will, so this is a named refusal rather than a timer that
-        // silently never fires.
-        return ev::throwTypeError(
-            "setTimeout/setInterval: the first argument must be a function");
+// A timer's delay is a 32-bit integer on the web: one past its range wraps,
+// and a negative or non-finite one is 0. Fractions are kept.
+double webDelay(double given) {
+    constexpr double kRange = 4294967296.0;
+    if (!std::isfinite(given)) return 0.0;
+    if (given >= kRange / 2 || given < -kRange / 2) {
+        given = std::fmod(std::trunc(given), kRange);
+        if (given >= kRange / 2) given -= kRange;
+        else if (given < -kRange / 2) given += kRange;
     }
+    return std::max(given, 0.0);
+}
+
+Value addTimer(std::span<const Value> a, bool repeating) {
+    if (a.empty()) return ev::throwTypeError("setTimeout/setInterval: 1 argument required");
+    TimerEntry entry;
+    entry.fn = ev::Persistent(a[0]);
+    for (size_t i = 2; i < a.size(); ++i) entry.args.emplace_back(a[i]);
+    const ev::Persistent delayArg(argAt(a, 1));
+    // Anything but a function is code: its text, compiled each time it runs.
+    // Reading it, and the delay, may run the page's toString and valueOf.
+    if (!ev::isFunction(entry.fn.get())) {
+        entry.code = trustedSinkText(entry.fn.get(), TrustedKind::Script,
+                                     repeating ? "Window setInterval" : "Window setTimeout");
+        entry.isCode = true;
+        entry.fn.set(ev::undefined());
+        entry.args.clear();
+    }
+    const double delay = webDelay(ev::isUndefined(delayArg.get()) ? 0.0 : hostNumber(delayArg.get()));
 
     HostTimerState& ts = timerState();
-    TimerEntry entry;
     entry.id = ts.nextTimerId++;
-    entry.fn = ev::Persistent(fn);
-    for (size_t i = 2; i < a.size(); ++i) entry.args.emplace_back(a[i]);
-
-    // HTML clamps a negative or non-finite delay to 0; NaN takes the same road
-    // because every comparison against it is false.
-    double delay = numAt(a, 1);
-    if (!(delay > 0.0)) delay = 0.0;
     entry.dueMs = hostClockMs() + delay;
     entry.intervalMs = delay;
     entry.repeating = repeating;
@@ -253,6 +273,8 @@ void fireHostTimers(double nowMs) {
         ev::Persistent fn = it->fn;
         std::vector<ev::Persistent> args = it->args;
         dom::Document* entryDoc = it->doc;
+        const bool isCode = it->isCode;
+        std::string code = it->code;
         const bool idle = it->idle;
         const bool didTimeout = idle && it->idleTimeoutMs > 0.0 && nowMs - it->dueMs >= it->idleTimeoutMs;
         if (it->repeating) {
@@ -273,6 +295,17 @@ void fireHostTimers(double nowMs) {
 
         if (native) {
             native();
+            continue;
+        }
+
+        if (isCode) {
+            runEntry(entryDoc, EntryKind::Async, [code = std::move(code)] {
+                engine::Engine* eng = hostEngine();
+                if (!eng) return;
+                const ev::CallResult r = evalScriptJitResult(*eng, code, "<timer>", nullptr, /*moduleFile=*/false,
+                                                             ScriptGoal::ClassicScript);
+                if (r.thrown) reportBronzeError("timer", r.value);
+            });
             continue;
         }
 

@@ -54,6 +54,7 @@ void DragDrop::arm(dom::Element* target, float x, float y) {
 }
 
 bool DragDrop::update(dom::Element* under, float x, float y, int buttons) {
+    if (held()) return true;
     if (active_ && (buttons & 1) == 0) {
         cancel();
         return false;
@@ -78,9 +79,21 @@ bool DragDrop::update(dom::Element* under, float x, float y, int buttons) {
         target_.reset();
         dropAllowed_ = false;
         active_ = true;
+        held_ = heldNow_ = holding_;
+        if (held_) return true;
         started_ = true;
     }
+    carry(under, x, y);
+    return true;
+}
 
+void DragDrop::holdOutside() {
+    cancel();
+    active_ = held_ = true;
+}
+
+void DragDrop::carry(dom::Element* under, float x, float y) {
+    if (!active_) return;
     if (dom::Element* src = source_.get())
         fireDrag(src, "drag", x, y);
 
@@ -99,7 +112,13 @@ bool DragDrop::update(dom::Element* under, float x, float y, int buttons) {
     if (dom::Element* t = target_.get()) {
         if (fireDrag(t, "dragover", x, y)) dropAllowed_ = true;
     }
-    return true;
+}
+
+void DragDrop::end() {
+    dom::dragDataStore().reset();
+    source_.reset();
+    target_.reset();
+    active_ = started_ = dropAllowed_ = held_ = heldNow_ = false;
 }
 
 bool DragDrop::finish(dom::Element* under, float x, float y) {
@@ -111,13 +130,7 @@ bool DragDrop::finish(dom::Element* under, float x, float y) {
     if (dropAllowed_ && t) fireDrag(t, "drop", x, y);
 
     if (dom::Element* src = source_.get()) fireDrag(src, "dragend", x, y);
-    dom::dragDataStore().reset();
-
-    source_.reset();
-    target_.reset();
-    active_ = false;
-    started_ = false;
-    dropAllowed_ = false;
+    end();
     return true;
 }
 
@@ -135,12 +148,7 @@ void DragDrop::cancel() {
     if (dom::Element* prev = target_.get()) fireDrag(prev, "dragleave", 0, 0);
     dom::dragDataStore().dropEffect = "none";
     if (dom::Element* src = source_.get()) fireDrag(src, "dragend", 0, 0);
-    dom::dragDataStore().reset();
-    source_.reset();
-    target_.reset();
-    active_ = false;
-    started_ = false;
-    dropAllowed_ = false;
+    end();
 }
 
 } // namespace bro::engine

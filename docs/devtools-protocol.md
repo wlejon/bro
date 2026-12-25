@@ -24,30 +24,30 @@ The endpoint is off unless the option is given. It listens on 127.0.0.1 only, re
 | Path | What it is |
 |---|---|
 | `/json/version` | The version and the browser's WebSocket |
-| `/json/list`, `/json` | The page and its WebSocket |
+| `/json/list`, `/json` | The pages and their WebSockets |
 | `/devtools/browser/<id>` | The browser, whose sessions are flattened |
-| `/devtools/page/<id>` | The page |
+| `/devtools/page/<id>` | A page |
 
 ## How it runs
 
 Sockets have a thread of their own. Every method runs on the page thread between frames, one after another. While a page loads, messages wait until its document is complete.
 
-There is one browser, one tab and one page. The page's `<iframe>`s and `<appview>`s are its frames, each with its own execution context.
+There is one browser. The app's page is a tab with one page in it, and so is each secondary window, whether the app opened it (`window.open`, `bro.window.open`) or a client did (`Target.createTarget`, with `about:blank` or a page of the app). A page's `<iframe>`s and `<appview>`s are its frames, each with its own execution context. System panels are not listed.
 
 ## What is there
 
 | Domain | Methods and events |
 |---|---|
-| Browser, Target | Version, window bounds, close; targets, attaching, auto-attach, discovery |
-| Page | Frame tree, lifecycle events, navigate, reload, setting the document's content, new-document scripts, isolated worlds, layout metrics, screenshots (png, jpeg; clips; the whole page), screencasts, PDFs, file contents, `alert`, `confirm` and `prompt`, file choosers |
+| Browser, Target | Version, window bounds, close, the geolocation permission; targets, attaching, auto-attach, discovery |
+| Page | Frame tree, lifecycle events, navigate, reload, history, setting the document's content, new-document scripts, isolated worlds, layout metrics, screenshots (png, jpeg; clips; the whole page), screencasts, PDFs, file contents, `alert`, `confirm` and `prompt`, file choosers |
 | Runtime | `evaluate` (with top-level `await`), `callFunctionOn`, `getProperties`, previews, object groups, bindings, console calls and exceptions, the last 200 of them replayed on `enable` |
 | DOM | Tree, queries, attributes, editing, focus, boxes and quads, search, file inputs, mutation events |
 | CSS | Computed, matched, inherited and inline styles; style sheets' text |
 | Accessibility | Full and partial trees, queries by name and role |
-| Input | Mouse, wheel, keys, touch, inserted text, composition |
+| Input | Mouse, wheel, keys, touch, inserted text, composition, drags (also of files, and with `setInterceptDrags`) |
 | Network | Requests of `fetch()` and `XMLHttpRequest` with bodies; the page's documents, scripts, sheets, images, fonts and media once each has loaded; WebSockets and their frames; extra headers; offline; cookies |
 | Fetch | Pausing, continuing, changing, fulfilling and failing `fetch()` and `XMLHttpRequest`, at the request and the response, and the page's documents, scripts, sheets, images, fonts and media, at the request |
-| Emulation | Viewport, device scale (headless), media type, `prefers-*` and `forced-colors`, `navigator.userAgent` and `navigator.platform` |
+| Emulation | Viewport, device scale (headless), media type, `prefers-*` and `forced-colors`, `navigator.userAgent` and `navigator.platform`, geolocation |
 | Debugger | Scripts and their text; breakpoints by URL, pattern and place, with conditions; stepping; pausing on exceptions; the stack, its scopes and `this`; evaluating in a frame and setting its variables |
 | Log | Loads that failed, breakpoint conditions that could not be evaluated |
 | Performance, Profiler, HeapProfiler | Metrics; a CPU profile; function coverage; garbage collection, heap snapshots |
@@ -85,7 +85,8 @@ While a client has `Page` enabled, `alert()`, `confirm()` and `prompt()` open no
 - **A CPU profile's samples are grouped by function**, not in the order they were taken. Its tree and times are right; its timeline is not.
 - **A screenshot of the whole page scrolls it** a view at a time, so a fixed element appears in each part.
 - **A changed user agent is what the page reads**, not what its requests send.
-- **CPU throttling, time zone, locale, vision deficiency and disabling scripts** answer an error unless what is asked for changes nothing. There is no geolocation.
+- **CPU throttling, time zone, locale, vision deficiency and disabling scripts** answer an error unless what is asked for changes nothing.
+- **`navigator.geolocation` is there only while a client gives a place**, and geolocation is the only permission a client can grant. The others are what the app was granted; asking for them answers `{}` and changes nothing.
 - **Touch emulation changes nothing the page can read**: `navigator.maxTouchPoints` stays 0. Touches are delivered either way.
 - **Modifiers come from key events.** A mouse event's `modifiers` are not read; hold the key with `Input.dispatchKeyEvent`.
 - **The product is `Chrome/140.0.0.0`**, since clients read a Chrome version from it. The user agent also says `bro`.
@@ -97,7 +98,15 @@ While a client has `Page` enabled, `alert()`, `confirm()` and `prompt()` open no
 - **Cookies are the app page's own**, of the domain `app`. One for another site, or an HttpOnly one, is refused, and requests carry none.
 - **`Page.printToPDF` prints every page at scale 1, backgrounds included.** Page ranges, another scale, and header and footer templates answer an error; `@page` margin boxes make headers and footers.
 - **A screencast sends a frame when the picture has changed**, 20 a second at most, and waits once two are unacknowledged.
-- **There are no downloads**, and no second page: `Target.createTarget` answers an error.
+- **There are no downloads**, and no second browser context.
+
+### Pages in secondary windows
+
+- Such a page is as big as its window and does not scroll as a whole, so its screenshots show the window. `Emulation.setDeviceMetricsOverride` changes the window's size, not its scale.
+- Touches, drag events, screencasts and the accessibility tree are the app's own window's. Asked for in another, they answer an error.
+- The scripts, sheets, images, fonts and media the engine loads for it are told of, and intercepted, under the app's page. Its document and its own `fetch()` are told of under it.
+- Media emulation, extra headers and offline hold for every page.
+- Closing one closes its window. Closing the app's page, or `Browser.close`, ends the app. Loading the app's page again closes the others.
 
 ## The code
 

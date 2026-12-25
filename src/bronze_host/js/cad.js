@@ -338,6 +338,14 @@
         return named(s, o.name);
     }
 
+    // A sheet's flat parts and bends as one solid. A line named '|bend' is where a
+    // flat part and that bend go on into each other.
+    function foldSheet(thickness, flats, bends, options) {
+        const part = (q) => [...outline(q.outline)._flat(), frame(plane(q.plane)), q.name || ''];
+        const s = N.fold(positive(thickness, 'the thickness'), flats.map(part), (bends || []).map((b) => [...part(b), [positive(b.radius, 'the inner radius'), need(b.angle, 'the angle') * RAD, positive(b.length, 'the length of a bend')]]));
+        return named(s, options && options.name);
+    }
+
     function box(w, d, h, options) {
         const o = options || {}, at = o.at || [0, 0, 0];
         positive(w, 'a width'), positive(d, 'a depth'), positive(h, 'a height');
@@ -869,7 +877,7 @@
         return N.stepTree(solids, nodes.map((n) => String(n.name || 'part')), new Float64Array(numbers), ap242);
     }
 
-    const BEADS = ['outer', 'inner', 'solid', 'infill', 'support', 'skirt'];
+    const BEADS = ['outer', 'inner', 'solid', 'infill', 'support', 'skirt', 'brim', 'bridge'];
     function slice(solid, options) {
         const r = N.slice(solidOf(solid), options || {});
         const all = { gcode: r.gcode, layers: r.layers, seconds: r.seconds, filament: r.filament, volume: r.volume, grams: r.volume * num(options && options.density, 1240) * 1e-6, warnings: r.warnings };
@@ -886,7 +894,7 @@
     globalThis.bro.cad = {
         CadSolid: Solid, CadOutline, plane, direction, rect, circle, polygon, regular, slot,
         path: (start) => new CadPath(start || [0, 0]),
-        extrude, revolve, sweep, loft, box, cylinder, cone, sphere, torus,
+        extrude, revolve, sweep, loft, foldSheet, box, cylinder, cone, sphere, torus,
         union: (...s) => N.unite(s.flat().map(solidOf)),
         show, encode, encodeOutline: encodeFlat, write, read, readOutlines, slice,
     };

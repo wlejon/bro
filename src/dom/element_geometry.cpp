@@ -1,9 +1,11 @@
 #include "dom/element_geometry.h"
 #include "dom/anchor_follow.h"
+#include "dom/base_select.h"
 #include "dom/element.h"
 #include "dom/element_scroll.h"
 #include "dom/motion_path.h"
 #include "dom/document.h"
+#include "css/depth.h"
 #include "layout/formatting_context.h"
 #include <algorithm>
 #include <vector>
@@ -36,7 +38,7 @@ std::string combinedTransformString(const htmlayout::css::ComputedStyle& style) 
 bool establishesFixedContainingBlock(const Element* elem) {
     if (!elem) return false;
     auto& s = elem->computedStyle();
-    if (hasAnyTransform(s)) return true;
+    if (hasAnyTransform(s) || htmlayout::css::asksForDepth(s)) return true;
     auto has = [&s](const char* prop) {
         auto it = s.find(prop);
         return it != s.end() && !it->second.empty() && it->second != "none";
@@ -178,6 +180,9 @@ AbsoluteFrame computeAbsoluteFrame(const Element* el) {
         float pbx = 0, pby = 0, pbw = 0, pbh = 0;
         if (auto* parent = f.el->layoutParent()) {
             auto& pcs = parent->computedStyle();
+            // Out of a 3D rendering context: the parent is one flat picture.
+            if (result.hasTransform && !result.transform.is2D() && !htmlayout::css::preserves3D(pcs))
+                result.transform = htmlayout::css::flattened(result.transform);
             auto pit = pcs.find("perspective");
             if (pit != pcs.end()) persp = htmlayout::css::parsePerspective(pit->second);
             if (persp > 0) {
@@ -270,10 +275,11 @@ AbsoluteRect absoluteBorderBox(const Element* el) {
     if (dIt != cs.end() && (dIt->second == "none" || dIt->second == "contents"))
         return {};
     // Descendants of widget-replaced <select> (<option>, <optgroup>) live in
-    // the popup rather than document flow and generate no document box.
+    // the popup rather than document flow and generate no document box. A base
+    // select's are elements like others.
     for (const Element* p = el->parentElement(); p; p = p->parentElement()) {
         const std::string& pt = p->tagName();
-        if (pt == "select" || pt == "SELECT") return {};
+        if ((pt == "select" || pt == "SELECT") && !isBaseSelect(p)) return {};
     }
 
     AbsoluteFrame frame = computeAbsoluteFrame(el);

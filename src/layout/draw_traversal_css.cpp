@@ -55,8 +55,6 @@ htmlayout::css::Matrix3D buildElementTransform4x4(
     Matrix3D result; // identity
 
     const bool hasT = !trStr.empty();
-    bool wants3D = (persp > 0) || (hasT && transformHas3D(trStr));
-    if (!wants3D) return result;
 
     // Element transform about transform-origin (3D form).
     if (hasT) {

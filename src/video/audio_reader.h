@@ -25,7 +25,7 @@ public:
     ~AudioReader();
 
     uint32_t sampleRate() const { return rate_; }
-    uint32_t channels() const { return channels_; }
+    uint32_t channels() const;
 
     enum class Got { Sound, NotYet, End };
     /// The next stretch, up to a quarter of a second, in place of what `out` had.
@@ -34,8 +34,23 @@ public:
 
     void seek(TimeNs at);
 
+    /// Another track heard with this one, opened for the same rate: read() gives
+    /// their sum, in the most channels any has, until the longest of them ends.
+    void join(std::unique_ptr<AudioReader> other);
+
 private:
     AudioReader() = default;
+    /// One of those that are mixed, and what it gave that is not mixed yet.
+    struct Part {
+        std::unique_ptr<AudioReader> reader;   // null for this one itself
+        std::vector<float> have;
+        uint32_t channels = 0;
+        bool ended = false;
+    };
+    std::vector<Part> parts_;   // empty while there is nothing to mix
+    Got readOwn(std::vector<float>& out);
+    Got readMixed(std::vector<float>& out);
+    void seekOwn(TimeNs at);
     bool next(bool& waiting);
     void put(const std::vector<float>& samples, std::vector<float>& out);
 

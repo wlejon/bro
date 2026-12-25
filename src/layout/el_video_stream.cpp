@@ -79,11 +79,13 @@ bool ElVideo::pumpStream() {
         return true;
     }
 
+    if (const auto chosen = stream->chosen()) chooseTracks(chosen->sounds, chosen->picture);
+
     if (!streamTold_) {
         if (!stream->described()) return true;
         hasPicture_ = false;
         for (const bro::video::TrackInfo& t : stream->tracks()) {
-            if (t.kind != bro::video::TrackKind::Video || hasPicture_) continue;
+            if (t.kind != bro::video::TrackKind::Video || hasPicture_ || (wantPicture_ && *wantPicture_ != t.id)) continue;
             hasPicture_ = true;
             rotation_ = t.rotationDegrees;
             const bool turned = rotation_ == 90 || rotation_ == 270;

@@ -159,7 +159,9 @@
         for (const id of changes.removed) p.transceivers.delete(id);
         if (p.closed) return;
         for (const t of p.transceivers.values()) {
-            if (signaling === 'stable') settleEncodings(t);
+            settleEncodings(t, signaling);
+            // Parameters that were given out before are of another agreement.
+            if (signaling !== 'have-local-offer') state.get(t.sender).transaction = '';
             feed(t);
         }
         lookAtStates(p);

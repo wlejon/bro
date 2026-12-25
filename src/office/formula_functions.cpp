@@ -240,7 +240,7 @@ const FunctionEntry* findFunction(std::string_view name) {
         std::unordered_map<std::string_view, const FunctionEntry*> all;
         for (const auto list : {mathFunctions(), scalarFunctions(), financeFunctions(), textDateFunctions(), lookupFunctions(),
                                 distributionFunctions(), statisticFunctions(), engineeringFunctions(), bondFunctions(),
-                                matrixFunctions(), arrayFunctions()})
+                                matrixFunctions(), arrayFunctions(), groupFunctions(), oddBondFunctions()})
             for (const FunctionEntry& f : list) all.emplace(f.name, &f);
         return all;
     }();

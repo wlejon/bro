@@ -85,6 +85,10 @@ struct Compartment {
     // and refusals name.
     std::string name;
     std::string appDir, basePath;
+    // Where a window's storage and cookies are when they are not the app's
+    // (WindowHostOptions::storageFolder); what it hosts has the same. Empty:
+    // the app's.
+    std::string storageFolder;
     std::string aotDir, aotExe;
     std::map<std::string, int> aotRunOrdinals;
     std::vector<ev::ModuleHandle> moduleHandles;
@@ -168,6 +172,7 @@ struct CompartmentSetup {
     dom::Element* hostElement = nullptr;
     uint64_t windowHostId = 0;
     std::string name, appDir, basePath;
+    std::string storageFolder;  // empty: its parent's
     std::string aotDir, aotExe;
     // An appview's own grants and identity; null shares the app's.
     std::unique_ptr<engine::AppPermissions> permissions;

@@ -7,6 +7,7 @@
 
 #include "css/cascade.h"
 
+#include <functional>
 #include <map>
 #include <string>
 #include <string_view>
@@ -37,6 +38,10 @@ struct PagedContent {
     using Counters = std::map<std::string, std::vector<long>>;
     std::map<std::string, Counters> targets;
 
+    // By the name of a running element, how much narrower than the page's
+    // content the margin box is that it stands in, px.
+    std::map<std::string, float, std::less<>> insets;
+
     // Whether some content is made from the above.
     bool used = false;
 };
@@ -48,9 +53,9 @@ std::string_view pagedRole(const Element* el);
 inline bool isFootnote(const Element* el) { return pagedRole(el) == "footnote"; }
 
 // `float: footnote` and `position: running(name)` as computed: printed, a box
-// out of the flow as wide as the page's content, with its role noted; on the
-// screen, neither is anything.
-void computePagedRole(htmlayout::css::ComputedStyle& style, bool printing);
+// out of the flow as wide as the page's content (or its margin box), with its
+// role noted; on the screen (`paged` null), neither is anything.
+void computePagedRole(htmlayout::css::ComputedStyle& style, const PagedContent* paged);
 
 // What target-counter(), target-counters() and target-text() in the content of
 // `el` say; `args` is what is between the parentheses.

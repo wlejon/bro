@@ -15,6 +15,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace bro::video {
@@ -42,6 +43,13 @@ public:
     // and plays as sound, with no picture, and a file whose audio codec is
     // unsupported plays silently.
     bool open(const std::string& path);
+    // The one video track the next open() takes, by its id; 0 for the first
+    // that can be decoded.
+    void preferVideo(uint32_t id) { wantedVideo_ = id; }
+    /// What the file has, and which of it was taken (0 for none).
+    const std::vector<TrackInfo>& tracks() const { return tracks_; }
+    uint32_t videoTrack() const { return videoTrackId_; }
+    uint32_t audioTrack() const { return audioTrackId_; }
 
     void play();
     void pause();
@@ -164,6 +172,28 @@ public:
     double frameRate() const { return frameRate_; }
     bool isEnded() const;
 
+    /// Pictures since the file was opened: those shown, and those whose time
+    /// had passed, as it played, before anything asked for them.
+    struct Counts {
+        uint64_t shown = 0, dropped = 0;
+    };
+    Counts counts() const {
+        std::lock_guard<std::recursive_mutex> lk(callerMu_);
+        return counts_;
+    }
+    /// Go on from those of a pipeline this one replaces.
+    void addCounts(Counts of) {
+        std::lock_guard<std::recursive_mutex> lk(callerMu_);
+        counts_.shown += of.shown;
+        counts_.dropped += of.dropped;
+    }
+    /// How long the picture shown took, from its packet's going into the
+    /// decoder to its coming out; negative when that is not known.
+    TimeNs shownTook() const {
+        std::lock_guard<std::recursive_mutex> lk(callerMu_);
+        return shownTook_;
+    }
+
     // Is there a picture for `pts` — decoded, on hand, and not waiting behind a
     // seek? Callable from any thread.
     //
@@ -193,6 +223,7 @@ private:
         int w = 0;
         int h = 0;
         TimeNs pts = -1;
+        TimeNs took = -1;   // shownTook()
         bool valid = false;
         util::YuvColour colour;
         // Which stretch of playing this picture belongs to, stamped by the
@@ -233,6 +264,8 @@ private:
     std::unique_ptr<AudioDecoder> adec_;
     std::unique_ptr<MediaClock> clock_;
 
+    std::vector<TrackInfo> tracks_;
+    uint32_t wantedVideo_ = 0;
     uint32_t videoTrackId_ = 0;
     uint32_t audioTrackId_ = 0;
     uint32_t audioRate_ = 0;
@@ -280,6 +313,8 @@ private:
     std::shared_ptr<const std::vector<uint8_t>> rgbaOf_;
     int frameW_ = 0;
     int frameH_ = 0;
+    Counts counts_;
+    TimeNs shownTook_ = -1;
 
     // Worker thread & sync
     std::thread workerThread_;
@@ -375,6 +410,11 @@ private:
     // already past `decodeCeiling_`. Worker-thread only.
     TimeNs workerNewestPts_ = -1;
     bool drained_ = false;
+    // When each packet still in the decoder went in, by its time; and what the
+    // decoder has cost since it last gave a picture (video/decode_limits.h).
+    std::deque<std::pair<TimeNs, std::chrono::steady_clock::time_point>> submitted_;
+    int64_t decodeNs_ = 0;
+    Codec codec_ = Codec::Unknown;
 
     // Bounded queues between worker and caller
     SpscRing<Picture> decodedQueue_{32};

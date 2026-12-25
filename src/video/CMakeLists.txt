@@ -20,6 +20,7 @@ add_library(bro_video STATIC
     video_decoder.cpp
     av1_decoder.cpp
     device_decoder.cpp
+    decode_limits.cpp
     vulkan_decoder.cpp
     h264_stream.cpp
     h265_stream.cpp

@@ -9,6 +9,8 @@
 #include "dom/element_geometry.h"
 #include "dom/event.h"
 #include "dom/event_dispatch.h"
+#include "dom/scroll_controls.h"
+#include "engine/base_select_input.h"
 #include "engine/element_activation.h"
 #include "engine/color_picker_overlay.h"
 #include "engine/dropdown_overlay.h"
@@ -73,6 +75,7 @@ static bool insideEditableHost(dom::Element* el) {
 // taken straight back by whatever the pointer happened to land on, so the
 // editor accepted no typing at all. Nearest focusable ancestor, or nothing.
 static dom::Element* clickFocusTarget(dom::Element* target) {
+    if (dom::Element* of = baseSelectFocus(target)) return of;
     for (auto* e = target; e; e = e->parentElement()) {
         const std::string& tag = e->tagName();
         if (tag == "INPUT" || tag == "input") {
@@ -130,17 +133,17 @@ void dispatchFocusEvents(const ControlContext& ctx,
         blurEvt.setIsTrusted(true);
         dispatchControlEvent(ctx, oldTarget, blurEvt);
     }
-    if (newTarget) {
-        dom::FocusEvent focusEvt("focus", false, false);
-        focusEvt.setRelatedTarget(oldTarget);
-        focusEvt.setIsTrusted(true);
-        dispatchControlEvent(ctx, newTarget, focusEvt);
-    }
     if (oldTarget) {
         dom::FocusEvent focusoutEvt("focusout", true, false);
         focusoutEvt.setRelatedTarget(newTarget);
         focusoutEvt.setIsTrusted(true);
         dispatchControlEvent(ctx, oldTarget, focusoutEvt);
+    }
+    if (newTarget) {
+        dom::FocusEvent focusEvt("focus", false, false);
+        focusEvt.setRelatedTarget(oldTarget);
+        focusEvt.setIsTrusted(true);
+        dispatchControlEvent(ctx, newTarget, focusEvt);
     }
     if (newTarget) {
         dom::FocusEvent focusinEvt("focusin", true, false);
@@ -279,9 +282,19 @@ void focusNewControl(
     float x, float y,
     PressIntent intent)
 {
+    if (intent.primary && pressBaseSelect(target)) {
+        safeStopTextInput(ctx.window);
+        *ctx.dirtyFlag = true;
+        return;
+    }
     auto* newInput = getElInput(target);
     auto* newTextarea = getElTextarea(target);
     auto* newSelect = getElSelect(target);
+    // A base select whose list has not the base look: the list others have.
+    if (dom::Element* select = intent.primary ? selectWithPlainList(target) : nullptr) {
+        target = select;
+        newSelect = select->selectControl();
+    }
 
     if (newInput) {
         newInput->setFocused(true);
@@ -654,7 +667,7 @@ static bool isInDisabledControl(dom::Element* el) {
             tag == "SELECT"   || tag == "select"   ||
             tag == "TEXTAREA" || tag == "textarea" ||
             tag == "FIELDSET" || tag == "fieldset";
-        if (formControl && e->hasAttribute("disabled")) return true;
+        if ((formControl || dom::isScrollControl(e)) && e->hasAttribute("disabled")) return true;
         if (dom::isFormAssociatedCustom(e) && dom::isDisabledControl(e)) return true;
     }
     return false;

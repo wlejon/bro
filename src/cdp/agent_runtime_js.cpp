@@ -8,7 +8,7 @@ namespace bro::cdp {
 const std::string& agentSource() {
     static const std::string source = std::string("(function (native) {\n'use strict';\n") + kAgentValues +
                                       kAgentRuntime + kAgentNodes + kAgentDom + kAgentCss + kAgentAccessibility +
-                                      kAgentNetwork + kAgentRequests + "\nreturn A;\n})";
+                                      kAgentNetwork + kAgentRequests + kAgentGeolocation + "\nreturn A;\n})";
     return source;
 }
 

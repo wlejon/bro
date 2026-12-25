@@ -67,6 +67,25 @@ near(c.slice(c.box(20, 20, 10), { infill: 1 }).volume, 4000, 400, 'plastic for a
 assert(g.paths(25).some((p) => p.kind === 'infill') && g.paths(0).some((p) => p.kind === 'solid') && !g.paths(0).some((p) => p.kind === 'infill'), 'what is where');
 const held = c.box(10, 10, 20).add(c.box(10, 10, 4, { at: [10, 0, 16] }));
 assert(c.slice(held, { supports: true }).paths(20).some((p) => p.kind === 'support') && !c.slice(held).paths(20).some((p) => p.kind === 'support'), 'supports');
+// A roof from one wall to another: its beads go across, and not where it hangs out.
+const gate = c.box(30, 20, 14).subtract(c.box(16, 30, 10)), first = c.slice(gate).paths(50), across = first.filter((p) => p.kind === 'bridge');
+assert(across.length > 20 && across.every((p) => Math.abs(p.points[1] - p.points[3]) < 1e-6 && Math.abs(p.points[0] - p.points[2]) > 16), 'a bridge');
+assert(!c.slice(held).paths(80).some((p) => p.kind === 'bridge'), 'with one end free it is none');
+const brim = c.slice(c.box(20, 20, 2), { brim: 5 }).paths(0), wide = Math.max(...brim.filter((p) => p.kind === 'brim').flatMap((p) => Array.from(p.points)));
+near(wide, 110 + 10 + 5, 0.5, 'a brim of 5 mm');
+assert(!brim.some((p) => p.kind === 'skirt'), 'in place of the skirt');
+
+// A sheet of two flat parts and a bend.
+const edge = (a, b, name = '') => ({ k: 0, a, b, name }), strip = (h, from, to) => new c.CadOutline([[edge([0, 0], [30, 0], from), edge([30, 0], [30, h]), edge([30, h], [0, h], to), edge([0, h], [0, 0])]]);
+for (const angle of [30, 90, 137]) {
+    const a = angle * Math.PI / 180, s = Math.sin(a), k = Math.cos(a), x = [0, -1, 0];
+    const bent = c.foldSheet(2, [
+        { name: 'a', outline: strip(20, '', '|lip'), plane: { origin: [0, 0, 0], x, normal: [0, 0, 1] } },
+        { name: 'b', outline: strip(20, '|lip', ''), plane: { origin: [20 + 4 * s, 0, 4 - 4 * k], x, normal: [-s, 0, k] } },
+    ], [{ name: 'lip', outline: strip(4.2, '|lip', '|lip'), plane: { origin: [20, 0, 0], x, normal: [0, 0, 1] }, radius: 2, angle, length: 4.2 }]);
+    assert(bent.check().ok, `${angle} degrees: ${bent.check().problems.join('; ')}`);
+    near(bent.volume, 2 * 20 * 30 * 2 + a / 2 * 12 * 30, 1e-3, 'as much as is in it');
+}
 
 // An assembly: a lid on a hinge that would hit a post.
 const asm = c.assembly('case');

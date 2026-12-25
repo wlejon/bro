@@ -253,7 +253,9 @@ void installBrokitGlobals(engine::Engine& engine) {
         // no calling file on brokit's stack; it resolves against the app
         const std::string& app = engine.appDir();
         bk::setRequireBasePath(std::filesystem::path(std::u8string(app.begin(), app.end())));
-        bk::setIndexedDBPath(hostStorageFolder(engine.appDir()));
+        // brokit keeps one folder for the thread, so a window with storage of
+        // its own (Compartment::storageFolder) has the app's databases.
+        if (currentCompartment()->storageFolder.empty()) bk::setIndexedDBPath(hostStorageFolder(engine.appDir()));
     }
 
     if (currentCompartmentId() == 0) {

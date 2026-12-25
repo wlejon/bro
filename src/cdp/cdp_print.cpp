@@ -49,7 +49,8 @@ void printToPdf(Host& h, const CallPtr& c) {
     options.tagged = c->flag("generateTaggedPDF", true);
     options.outline = c->flag("generateDocumentOutline");
 
-    dom::Document* doc = h.engine().document();
+    const WindowPage* window = h.windowOf(c);
+    dom::Document* doc = window ? bronze_host::compartmentDocument(window->comp) : h.engine().document();
     if (!doc) return h.fail(c, kServerError, "There is no page");
     std::string bytes, error;
     bool made = false;

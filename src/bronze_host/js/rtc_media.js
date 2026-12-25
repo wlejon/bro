@@ -145,13 +145,28 @@
 
     const copyOf = (e) => (e.codec ? Object.assign({}, e, { codec: Object.assign({}, e.codec) }) : Object.assign({}, e));
 
-    // What was agreed may leave out encodings, or the codec of one.
-    function settleEncodings(t) {
-        const plan = t.p.native.plan(t.id);
+    // An offer may ask for several encodings where there was one, until it is
+    // taken back; what was agreed may leave out some, or the codec of one.
+    function settleEncodings(t, signaling) {
         const s = state.get(t.sender);
+        const { rids } = entry(t);
+        const stable = signaling === 'stable';
+        if (s.before && (!rids.length || (!stable && rids.join() !== s.encodings.map((e) => e.rid).join()))) {
+            s.encodings = s.before;
+            s.before = null;
+        }
+        if (!stable) {
+            if (rids.length > 1 && s.encodings.length === 1 && s.encodings[0].rid === undefined) {
+                s.before = s.encodings;
+                s.encodings = rids.map((rid, i) => encodingOf('video', { rid, scaleResolutionDownBy: 2 ** (rids.length - 1 - i) }));
+            }
+            return;
+        }
+        s.before = null;
+        const plan = t.p.native.plan(t.id);
         if (!sending(plan)) return;
         if (s.encodings.length > 1) {
-            s.encodings = plan.rids.length > 1 ? s.encodings.filter((e) => plan.rids.includes(e.rid)) : s.encodings.slice(0, 1);
+            s.encodings = plan.rids.length ? s.encodings.filter((e) => plan.rids.includes(e.rid)) : s.encodings.slice(0, 1);
         }
         for (const e of s.encodings) if (e.codec && !plan.send.some((c) => sameCodec(c, e.codec))) delete e.codec;
     }
@@ -199,7 +214,7 @@
         const [first] = s.encodings;
         const main = !sending(plan) ? null
             : (first.codec && plan.send.find((c) => sameCodec(c, first.codec))) || plan.send.find((c) => !HELPER.test(c.mimeType));
-        const several = main && plan.rids.length > 1 ? s.encodings.filter((e) => plan.rids.includes(e.rid)) : s.encodings.slice(0, 1);
+        const several = main && plan.rids.length && s.encodings.length > 1 ? s.encodings.filter((e) => plan.rids.includes(e.rid)) : s.encodings.slice(0, 1);
         const encodings = main ? several.map(forEncoder) : [];
         let key = '', codec = '';
         if (encodings.some((e) => e.active)) {
@@ -216,10 +231,72 @@
         }
         const native = p.native.sending(t.id, codec, encodings);
         const taker = t.kind === 'audio'
-            ? (what) => native.sound(what.samples, what.timestamp, what.rate, what.channels)
-            : (what) => native.picture(what.frame, what.timestamp);
+            ? (what) => {
+                measure(track, what);
+                native.sound(what.samples, what.timestamp, what.rate, what.channels);
+            }
+            : (what) => {
+                measure(track, what);
+                native.picture(what.frame, what.timestamp);
+            };
         s.feeding = { key, told, track, taker, native };
         take(track, taker);
+    }
+
+    // ---- what the tracks that are sent give, for getStats() ----------------
+
+    const measures = new WeakMap();   // MediaStreamTrack -> what it gave
+    let measured = 0;
+
+    function measureOf(track) {
+        let m = measures.get(track);
+        if (!m) {
+            m = {
+                id: 'S' + ++measured, last: null, level: 0, energy: 0, seconds: 0,
+                width: 0, height: 0, frames: 0, times: [],
+            };
+            measures.set(track, m);
+        }
+        return m;
+    }
+
+    // Several senders of one track are all given the same: it counts once.
+    function measure(track, what) {
+        const m = measureOf(track);
+        if (what.timestamp === m.last) return;
+        m.last = what.timestamp;
+        if (what.kind === 'video') {
+            m.width = what.frame.displayWidth;
+            m.height = what.frame.displayHeight;
+            m.frames++;
+            m.times.push(g.performance.now());
+            if (m.times.length > 240) m.times.shift();
+            return;
+        }
+        const { samples, rate, channels } = what;
+        if (!samples.length) return;
+        let sum = 0;
+        for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+        const square = sum / samples.length;
+        const seconds = samples.length / channels / rate;
+        m.level = Math.min(Math.sqrt(square), 1);
+        m.energy += square * seconds;
+        m.seconds += seconds;
+    }
+
+    // The 'media-source' row of a sender's track, without its timestamp; null without a track.
+    function sourceRow(t) {
+        const { track } = state.get(t.sender);
+        if (!track) return null;
+        const m = measureOf(track);
+        const row = { id: m.id, type: 'media-source', trackIdentifier: track.id, kind: t.kind };
+        if (t.kind === 'audio') {
+            return Object.assign(row, { audioLevel: m.level, totalAudioEnergy: m.energy, totalSamplesDuration: m.seconds });
+        }
+        row.frames = m.frames;
+        if (!m.frames) return row;
+        const from = g.performance.now() - 1000;
+        return Object.assign(row, { width: m.width, height: m.height, framesPerSecond: m.times.filter((at) => at > from).length });
     }
 
     const planOf = (t) => (t.p.closed ? null : t.p.native.plan(t.id));
@@ -247,7 +324,9 @@
             const dtmf = t.kind === 'audio'
                 ? new RTCDTMFSender(inside, () => canPlay(t), (tone, ms) => t.p.native.tone(t.id, tone, ms)) : null;
             state.set(this, {
-                t, track, dtmf, transform: null, feeding: null, encodings: encodings || encodingsOf(t.kind, null), transaction: '', given: '',
+                t, track, dtmf, transform: null, feeding: null, encodings: encodings || encodingsOf(t.kind, null),
+                before: null,   // the one encoding, while an offer asks for several
+                transaction: '', given: '',
             });
         }
         static getCapabilities(kind) { return capabilities(String(kind)); }
@@ -517,7 +596,7 @@
 
     Object.assign(N.objects, {
         idsOf, encodingsOf, settleEncodings, entry, feed, halt, transportFor, makeTransceiver, lookAtTransceivers, DIRECTIONS,
-        RTCRtpSender,
+        sourceRow, RTCRtpSender,
     });
     Object.assign(g, { RTCRtpSender, RTCRtpReceiver, RTCRtpTransceiver });
 })();

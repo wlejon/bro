@@ -95,7 +95,7 @@ class MediaSource extends EventTarget {
   sourceBuffers;
 
   /**
-   * Those that have had an init segment.
+   * Those with a track that plays: `enabled` sound, or `selected` pictures.
    * @readonly
    * @type {SourceBufferList}
    */
@@ -178,6 +178,20 @@ class SourceBuffer extends EventTarget {
    * @type {TimeRanges}
    */
   buffered;
+
+  /**
+   * Its tracks, there once it has had its init segment: the very objects the
+   * element's `audioTracks` and `videoTracks` have (docs/media-tracks-api.js).
+   * @readonly
+   * @type {AudioTrackList}
+   */
+  audioTracks;
+
+  /**
+   * @readonly
+   * @type {VideoTrackList}
+   */
+  videoTracks;
 
   /**
    * Seconds added to the times of what is appended from now on.

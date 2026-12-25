@@ -63,6 +63,17 @@ ByteBuffer digestOf(const X509* x509, const EVP_MD* hash) {
     return digest;
 }
 
+/// Empty for none.
+ByteBuffer derOf(const X509* x509) {
+    ByteBuffer der;
+    const int size = x509 ? i2d_X509(x509, nullptr) : 0;
+    if (size <= 0) return der;
+    der.resize(static_cast<size_t>(size));
+    unsigned char* to = der.data();
+    if (i2d_X509(x509, &to) != size) der.clear();
+    return der;
+}
+
 int hexDigit(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
@@ -165,6 +176,8 @@ Certificate::~Certificate() {
     X509_free(x509_);
     EVP_PKEY_free(key_);
 }
+
+ByteBuffer Certificate::der() const { return derOf(x509_); }
 
 // --- What OpenSSL calls ---
 
@@ -429,15 +442,12 @@ void DtlsConnection::setState(DtlsState state) {
     if (callbacks_.state) callbacks_.state(state);
 }
 
-ByteBuffer DtlsConnection::peerCertificate() const {
-    ByteBuffer der;
-    const X509* const x509 = ssl_ ? SSL_get0_peer_certificate(ssl_) : nullptr;
-    const int size = x509 ? i2d_X509(x509, nullptr) : 0;
-    if (size <= 0) return der;
-    der.resize(static_cast<size_t>(size));
-    unsigned char* to = der.data();
-    if (i2d_X509(x509, &to) != size) der.clear();
-    return der;
+ByteBuffer DtlsConnection::peerCertificate() const { return derOf(ssl_ ? SSL_get0_peer_certificate(ssl_) : nullptr); }
+
+std::string DtlsConnection::cipher() const {
+    const SSL_CIPHER* const chosen = state_ == DtlsState::Connected ? SSL_get_current_cipher(ssl_) : nullptr;
+    const char* const name = chosen ? SSL_CIPHER_standard_name(chosen) : nullptr;
+    return name ? name : "";
 }
 
 std::optional<SrtpProfile> DtlsConnection::srtpProfile() const {

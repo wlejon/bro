@@ -293,6 +293,8 @@ public:
     bool frameWaiting() const {
         return attached_ && (framesEncoded_ == rebuiltAt_ || channel_.ring.written() != frameEndAt_);
     }
+    /// Bytes encoded since the client was made.
+    uint64_t written() const { return channel_.ring.written(); }
     /// Submit what is recorded and wait until the WebGL thread has replayed
     /// it (not for the GPU): the frame's end, so what a frame encoded is
     /// replayed and submitted with that frame. Nothing to wait for when no

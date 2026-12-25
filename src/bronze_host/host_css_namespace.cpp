@@ -1,5 +1,5 @@
-// The `CSS` namespace object: CSS.supports(), CSS.escape() and (in
-// host_css_register.cpp) CSS.registerProperty().
+// The `CSS` namespace object: CSS.supports(), CSS.escape(), CSS.registerProperty()
+// (host_css_register.cpp), and CSS.px() and the other units (host_css_units.cpp).
 //
 // supports() runs the same probes @supports does (htmlayout's parser), so a
 // feature test in script and one in a stylesheet agree. escape() is the
@@ -17,6 +17,7 @@
 namespace bro::bronze_host {
 
 void defineRegisterProperty(ObjectBuilder& css);   // host_css_register.cpp
+void defineUnitFactories(ObjectBuilder& css);      // host_css_units.cpp
 
 namespace {
 
@@ -68,6 +69,7 @@ void installCssNamespace() {
         return ev::fromUtf8(cssEscape(ev::toUtf8(a[0])));
     });
     defineRegisterProperty(b);
+    defineUnitFactories(b);
     ev::registerGlobal("CSS", b.get());
 }
 

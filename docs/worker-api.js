@@ -46,14 +46,29 @@
  * `onerror` is called as the window's is, `(message, filename, lineno, colno,
  * error)`, and a listener gets the event, with `error`. Answering true from
  * `onerror`, or `preventDefault()`, ends it there; otherwise the page's Worker
- * hears `error`, with the message and file but not `error` itself. (A throw in a
- * timer's callback goes to the console.)
+ * hears `error`, with the message and file but not `error` itself.
+ *
+ * `self.name` is the `name` it was made with, `self.location` (a
+ * WorkerLocation) its script's URL: `bro://app/...` for one in the app's folder,
+ * with the query and fragment `new Worker` was given, a file: URL for another, or
+ * the blob: or data: URL. `self.origin` is 'bro://app'. ErrorEvent, ProgressEvent,
+ * PromiseRejectionEvent and DOMException's codes are as on the page.
+ *
+ * `performance.now()` runs on real time from the worker's start, `timeOrigin`,
+ * and so do its timers; the page's follows its frames. `PerformanceObserver`,
+ * marks, measures and a `resource` entry for each fetch the worker makes are its
+ * own (docs/performance-api.js); a confined worker has marks and measures only.
  *
  * Listeners on either side take `once`, `signal` and objects with
  * `handleEvent`. A message that does not read back in the realm it was sent to
  * is `messageerror`.
  *
  * `process.exit()` in a worker ends that worker, not the app.
+ *
+ * A worker, and a SharedWorker, can make workers of its own with `new Worker`: a
+ * relative path is of the worker script's folder, messages and errors go to the
+ * worker that made it, and it ends when that one does. A confined worker and a
+ * service worker have no `Worker`.
  *
  * A worker has `navigator.storage` and takes file system handles posted to it;
  * `createSyncAccessHandle` is only here (docs/file-system-api.js).
@@ -96,7 +111,8 @@ class Worker extends EventTarget {
 
   /**
    * @param {string|URL} url  a path relative to the app directory
-   *   ('sim/worker.js'), or a URL: the standard module form
+   *   ('sim/worker.js') or under a mount ('/lib/worker.js'), or a URL: the
+   *   standard module form
    *   `new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })`
    *   (a file: URL, since import.meta.url is the module's file URL), a
    *   `bro://app/...` URL, or a `blob:` URL (`URL.createObjectURL(new
@@ -105,6 +121,7 @@ class Worker extends EventTarget {
    *   folder. A revoked object URL and other schemes throw a TypeError.
    * @param {Object} [options]
    * @param {'classic'|'module'} [options.type='classic']
+   * @param {string} [options.name='']  its `self.name`
    * @param {boolean} [options.confined=false]  nothing in it reaches outside
    *   the worker but reading the app's own folder (above)
    */

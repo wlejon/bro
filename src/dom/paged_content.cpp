@@ -86,8 +86,8 @@ std::string_view pagedRole(const Element* el) {
     return it == style.end() ? std::string_view() : std::string_view(it->second);
 }
 
-void computePagedRole(htmlayout::css::ComputedStyle& style, bool printing) {
-    std::string role;
+void computePagedRole(htmlayout::css::ComputedStyle& style, const PagedContent* paged) {
+    std::string role, right = "0px";
     if (const auto it = style.find("float"); it != style.end() && it->second == "footnote") {
         it->second = "none";
         role = "footnote";
@@ -96,15 +96,18 @@ void computePagedRole(htmlayout::css::ComputedStyle& style, bool printing) {
         std::string_view name;
         if (called(trim(it->second), "running", name)) {
             role = "running " + std::string(name);
+            if (paged)
+                if (const auto inset = paged->insets.find(name); inset != paged->insets.end())
+                    right = std::to_string(inset->second) + "px";
             it->second = "static";
         }
     }
-    if (role.empty() || !printing) return;
+    if (role.empty() || !paged) return;
     style[kPagedRole] = role;
     style["position"] = "fixed";
     style["top"] = "0px";
     style["left"] = "0px";
-    style["right"] = "0px";
+    style["right"] = right;
     style["bottom"] = "auto";
     const auto display = style.find("display");
     if (display == style.end() || display->second == "inline" || display->second == "inline-block" ||

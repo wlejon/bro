@@ -318,7 +318,8 @@ struct Engine::Impl {
     EditPending editPending_;
     EditPending* editPendingAt(dom::Node* node, int offset);
     std::string editSeparator_ = "div";  // defaultParagraphSeparator
-    bool editInsertTextAtSelection(const std::string& text);
+    // `typed`: a key's text, of which the page also hears `textInput`.
+    bool editInsertTextAtSelection(const std::string& text, bool typed = false);
     bool editHistoryStep(bool redo);
     // Arrows, Home and End, with the modifiers that go by words and to the ends.
     bool caretKey(int keycode, int mod);

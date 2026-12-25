@@ -227,7 +227,20 @@ class HTMLButtonElement {
  * what the selected option holds, without its scripts and frames. It follows
  * the selection before the call that changed it returns, and in a microtask
  * when the selected option was removed. The select itself draws the option's
- * text and not that element.
+ * text and not that element, unless it is a base select.
+ *
+ * With `appearance: base-select` a select is laid out from elements,
+ * which the page styles as any others: a <button> that is its first child, or
+ * else the selected option's label; select::picker-icon; and the list,
+ * select::picker(select), holding the options and whatever else is in the
+ * select. The list is in the top layer, placed by the select as by an anchor.
+ * select:open and select::picker(select):popover-open match while it is shown,
+ * and option::checkmark is before each option's content; ::before and ::after
+ * may follow ::picker(select), and @starting-style is for it as well. The list
+ * is these elements when ::picker(select) has `appearance: base-select` too,
+ * and otherwise the one other selects open. A list box (`multiple`, or `size`
+ * above 1) has its options in it: a click on one selects it, and with
+ * `multiple` deselects it again. Typing finds an option by how its label begins.
  */
 class HTMLSelectElement {
 

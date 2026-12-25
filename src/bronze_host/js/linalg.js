@@ -176,6 +176,16 @@
             leastSquares(a, b, options) {
                 const A = anyOf(a, 'leastSquares'), s = sideOf(b, 'leastSquares'), o = options || {};
                 if (s.rows !== A.rows) throw new RangeError(`bro.linalg.leastSquares: the matrix has ${A.rows} rows and the right side ${s.rows}`);
+                if (o.lower !== undefined || o.upper !== undefined || o.damp) {
+                    if (!isVector(b)) throw new TypeError('bro.linalg.leastSquares: with bounds or damp it takes one right side, an array of numbers');
+                    const bound = (v, none) => {
+                        if (v === undefined || v === null || typeof v === 'number') return new Float64Array(A.cols).fill(num(v, none));
+                        if (v.length !== A.cols) throw new RangeError(`bro.linalg.leastSquares: ${v.length} bounds for ${A.cols} unknowns`);
+                        return f64(v);
+                    };
+                    const lower = bound(o.lower, -Infinity), upper = bound(o.upper, Infinity);
+                    return after(A instanceof Sparse ? A : api.sparse(A), (m) => run('boundedLeast', [...parts(m), s.data, lower, upper, num(o.damp, 0), num(o.tolerance, 1e-9), num(o.iterations, 0)], (r) => r));
+                }
                 const done = (r) => Object.assign(r, { x: s.back(r.x) });
                 if (A instanceof Sparse) return run('sparseLeast', [...parts(A), s.k, s.data], done);
                 return run('leastSquares', [A.rows, A.cols, A.data, s.k, s.data, o.tolerance], done);
@@ -230,7 +240,7 @@
                 return after(turn(a), (A) => after(turn(o.b), (B) => after(o.preconditioner ? api.preconditioner(o.preconditioner, A) : null, (p) => {
                     const count = Math.min(num(o.count, 6), A.cols);
                     return run('eigs', [...parts(A), ...parts(B), p && p._h, o.method || 'lanczos', o.near !== undefined ? 'near' : o.which || 'smallest', count, num(o.near, 0), num(o.tolerance, 1e-9), num(o.iterations, 0), num(o.seed, 1)],
-                        (r) => Object.assign(r, { vectors: new Matrix(A.cols, count, r.vectors) }));
+                        (r) => Object.assign(r, { vectors: new Matrix(A.cols, r.values.length, r.vectors) }));
                 })));
             },
         };

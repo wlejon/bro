@@ -80,6 +80,13 @@ eq(s.width, '', 'a value the property cannot take is not set');
 s.setProperty('margin', '1px 2px');
 eq(s.marginLeft, '2px', 'a longhand of a shorthand');
 
+// The sheet was edited; its text node's own change still gives a new one.
+const edited = style.sheet;
+style.firstChild.data = '.a { color: rgb(7, 8, 9); }';
+assert(style.sheet !== edited, 'new text in the same node, new sheet');
+eq(style.sheet.cssRules[0].cssText, '.a { color: rgb(7, 8, 9); }', 'of that text');
+eq(getComputedStyle(box).color, 'rgb(7, 8, 9)', 'which applies');
+
 style.remove();
 box.remove();
 console.log('test_cssom_rules: OK');

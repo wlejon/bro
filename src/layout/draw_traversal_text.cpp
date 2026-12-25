@@ -28,25 +28,17 @@ std::string DrawTraversal::applyTextTransform(const std::string& text,
     return htmlayout::layout::transformText(text, transform, context).text;
 }
 
-// The OpenType features a style selects (font-variant-numeric,
+// The OpenType features a style selects (font-variant, font-synthesis,
 // font-feature-settings, font-kerning, math-depth), resolved and interned by htmlayout — the same
 // string layout measured the text with, so paint and measurement agree.
 static std::string_view styleFontFeatures(const htmlayout::css::ComputedStyle& style) {
-    auto numIt = style.find("font-variant-numeric");
-    auto ffsIt = style.find("font-feature-settings");
-    auto kernIt = style.find("font-kerning");
-    auto tabIt = style.find("tab-size");
-    auto depthIt = style.find("math-depth");
-    auto spaceIt = style.find("text-autospace");
-    auto trimIt = style.find("text-spacing-trim");
+    const auto get = [&style](const char* name) {
+        const auto it = style.find(name);
+        return it != style.end() ? std::string_view(it->second) : std::string_view{};
+    };
     return htmlayout::css::internFontFeatures(
-        numIt != style.end() ? std::string_view(numIt->second) : std::string_view{},
-        ffsIt != style.end() ? std::string_view(ffsIt->second) : std::string_view{},
-        kernIt != style.end() ? std::string_view(kernIt->second) : std::string_view{},
-        tabIt != style.end() ? std::string_view(tabIt->second) : std::string_view{},
-        depthIt != style.end() ? std::string_view(depthIt->second) : std::string_view{},
-        htmlayout::css::cjkSpacing(spaceIt != style.end() ? std::string_view(spaceIt->second) : std::string_view{},
-                                   trimIt != style.end() ? std::string_view(trimIt->second) : std::string_view{}));
+        htmlayout::css::fontVariantsOf(get), get("font-feature-settings"), get("font-kerning"), get("tab-size"),
+        get("math-depth"), htmlayout::css::cjkSpacing(get("text-autospace"), get("text-spacing-trim")));
 }
 
 // Parse text-shadow: a list of `offsetX offsetY [blur] [color]`, each colour

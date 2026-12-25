@@ -159,6 +159,20 @@ run(async () => {
     assert(pictures.framesDecoded > 0 && pictures.frameWidth === 160, `pictures: ${JSON.stringify(pictures)}`);
     const sender = a.getSenders().find((s) => s.track.kind === 'audio');
     assert([...(await sender.getStats()).values()].some((r) => r.type === 'outbound-rtp' && r.packetsSent > 0), 'and what was sent');
+    for (const report of [await a.getStats(), await b.getStats()]) {
+        for (const row of report.values()) {
+            for (const key of Object.keys(row)) {
+                if (key.endsWith('Id')) assert(report.has(row[key]), `${row.type}.${key} names a row: ${row[key]}`);
+            }
+        }
+        const by = (type) => [...report.values()].find((r) => r.type === type) || {};
+        const way = report.get(by('transport').selectedCandidatePairId);
+        assert(way.localCandidateId && way.bytesSent > 0 && way.bytesReceived > 0 && way.responsesReceived > 0, `the way: ${JSON.stringify(way)}`);
+        assert(by('transport').localCertificateId !== by('transport').remoteCertificateId, 'each end has its certificate');
+    }
+    const source = [...(await sender.getStats()).values()].find((r) => r.type === 'media-source');
+    assert(source.trackIdentifier === sender.track.id && Math.abs(source.audioLevel - Math.SQRT1_2) < 0.1,
+        `the tone as it is sent: ${JSON.stringify(source)}`);
     await sender.replaceTrack(null);
 }, 'the statistics');
 until(() => heard().level < 0.001, 'without a track it is silent');

@@ -108,6 +108,8 @@ HostCanvasesState* hostCanvasesIfPresent() {
     return hostContext().slotIfPresent<HostCanvasesState>(HostSlot::Canvases);
 }
 
+}  // namespace
+
 // getContext('webgl2', attributes): the WebGLContextAttributes dictionary,
 // each member its IDL default when absent. A value read from the dictionary
 // may run a getter; each is converted before the next is read. False for a
@@ -139,6 +141,8 @@ bool contextAttributesOf(Value options, webgl::ContextAttributes& out) {
     }
     return true;
 }
+
+namespace {
 
 CanvasState* canvasStateFor(dom::Element* el) {
     if (!el) return nullptr;

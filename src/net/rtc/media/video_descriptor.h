@@ -11,11 +11,12 @@
 
 namespace bro::net::rtc {
 
-enum class VideoPayload : uint8_t { Vp8, Vp9 };
+enum class VideoPayload : uint8_t { Vp8, Vp9, H264, Av1 };
 
 struct VideoDescriptor {
-    size_t size = 0;               // of itself
-    bool start = false, end = false;   // of a frame; VP8 does not say the end
+    size_t size = 0;               // of itself; 0 for H.264 and AV1, whose units joinFrame() takes apart
+    bool start = false, end = false;   // of a frame; only VP9 says the end
+    bool perhaps = false;          // the start, if the packet before is of another picture
     bool key = false;              // the frame needs no other
     std::optional<uint16_t> picture;   // its number, of `pictureBits`
     int pictureBits = 15;

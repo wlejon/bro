@@ -73,9 +73,10 @@ double bearing(Pt a, Pt b) {
 
 Pt destination(Pt p, double bearingDeg, double metres) {
     const double d = metres / kEarth, t = bearingDeg * kRad, y = p.y * kRad;
-    const double sy = std::clamp(std::sin(y) * std::cos(d) + std::cos(y) * std::sin(d) * std::cos(t), -1.0, 1.0);
-    const double dx = std::atan2(std::sin(t) * std::sin(d) * std::cos(y), std::cos(d) - std::sin(y) * sy);
-    return {p.x + dx * kDeg, std::asin(sy) * kDeg};
+    // By sums that keep their figures at a pole, where the bearing is that along p's meridian.
+    const double up = std::sin(y) * std::cos(d) + std::cos(y) * std::sin(d) * std::cos(t);
+    const double east = std::sin(t) * std::sin(d), on = std::cos(y) * std::cos(d) - std::sin(y) * std::sin(d) * std::cos(t);
+    return {p.x + std::atan2(east, on) * kDeg, std::atan2(up, std::hypot(east, on)) * kDeg};
 }
 
 Pt between(Pt a, Pt b, double t) {

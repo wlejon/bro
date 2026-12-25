@@ -10,6 +10,7 @@
 #include "bronze_host/host_service_worker.h"
 #include "bronze_host/host_web_globals.h"
 #include "bronze_host/host_worker_role.h"
+#include "bronze_host/host_worker_scope.h"
 #include "engine/engine.h"
 #include "util/asset_mounts.h"
 #include "util/log.h"
@@ -21,6 +22,7 @@
 #include <cctype>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -36,6 +38,30 @@ static std::vector<WorkerInstance*> s_activeWorkers;
 static std::atomic<uint64_t> s_workerIdSeq{1};
 
 static HostClass g_workerClass;
+
+// The calling thread, among all there have been (the system's ids are used
+// again once a thread is gone).
+static uint64_t makerThread() {
+    static std::atomic<uint64_t> next{1};
+    thread_local const uint64_t id = next.fetch_add(1, std::memory_order_relaxed);
+    return id;
+}
+
+// Those whose Worker objects this thread holds: only it may touch them.
+static std::vector<WorkerInstance*> workersMadeHere() {
+    const uint64_t me = makerThread();
+    std::vector<WorkerInstance*> out;
+    std::lock_guard<std::mutex> lock(s_workersMutex);
+    for (WorkerInstance* w : s_activeWorkers)
+        if (w->maker() == me) out.push_back(w);
+    return out;
+}
+
+// What a handler of a Worker object threw.
+static void reportHandlerError(const char* what, Value thrown) {
+    const ev::Persistent error(thrown);
+    if (!reportToWorkerScope(error.get())) reportBronzeError(what, error.get());
+}
 
 static void hostWorkerDtor(void* p) {
     auto* w = static_cast<WorkerInstance*>(p);
@@ -128,12 +154,25 @@ bool workerScriptPath(const std::string& url, std::string& path, std::string& er
     return true;
 }
 
+std::string workerScriptFile(const std::string& url, const std::string& path, const std::string& folder,
+                             const std::string& appDir, const util::AssetMounts* mounts) {
+    if (mounts && url.rfind("file://", 0) != 0 && mounts->isMountedPath(path)) {
+        if (std::string file = mounts->resolve(path); !file.empty()) return file;
+    }
+    const std::string& from = url.rfind("bro://app/", 0) == 0 && !appDir.empty() ? appDir : folder;
+    const std::filesystem::path script(std::u8string(path.begin(), path.end()));
+    const std::u8string file =
+        (script.is_absolute() ? script : std::filesystem::path(std::u8string(from.begin(), from.end())) / script).u8string();
+    return std::string(file.begin(), file.end());
+}
+
 void WorkerInstance::postToMain(std::unique_ptr<Message> msg) {
     {
         std::lock_guard<std::mutex> lock(toMainMutex_);
         toMainQueue_.push_back(std::move(msg));
     }
-    util::wakeMainLoop();
+    if (wakeMaker_) wakeMaker_();
+    else util::wakeMainLoop();
 }
 
 void WorkerInstance::drainMessagesToMain() {
@@ -160,7 +199,7 @@ void WorkerInstance::drainMessagesToMain() {
 
     const auto tell = [&](Value event, const char* type, Value handler) {
         page().events.dispatch(drainScope.selfPin.get(), event, type, handler, /*scopeError=*/false,
-                               [type](Value thrown) { reportBronzeError((std::string("Worker ") + type).c_str(), thrown); });
+                               [type](Value thrown) { reportHandlerError((std::string("Worker ") + type).c_str(), thrown); });
     };
     for (auto& msg : batch) {
         if (gcFreed_) break;
@@ -183,12 +222,7 @@ void WorkerInstance::drainMessagesToMain() {
 }
 
 void drainWorkerMessages() {
-    std::vector<WorkerInstance*> workers;
-    {
-        std::lock_guard<std::mutex> lock(s_workersMutex);
-        workers = s_activeWorkers;
-    }
-    for (auto* w : workers) {
+    for (auto* w : workersMadeHere()) {
         {
             std::lock_guard<std::mutex> lock(s_workersMutex);
             if (std::find(s_activeWorkers.begin(), s_activeWorkers.end(), w) == s_activeWorkers.end()) {
@@ -205,32 +239,28 @@ void terminateAllWorkers() {
     // The shared and service workers' first: nothing starts one again.
     closeServiceWorkers();
     stopAllRoleWorkers();
-    std::vector<WorkerInstance*> workers;
-    {
-        std::lock_guard<std::mutex> lock(s_workersMutex);
-        workers = s_activeWorkers;
-    }
-    for (auto* w : workers) {
-        if (w) {
-            w->terminate();
-            w->unpinWrapper();
-        }
+    // (Each ends the workers it made itself: endWorkersMadeHere.)
+    for (auto* w : workersMadeHere()) {
+        w->terminate();
+        w->unpinWrapper();
     }
 }
 
 void detachAllWorkersForReload() {
-    std::vector<WorkerInstance*> workers;
-    {
-        std::lock_guard<std::mutex> lock(s_workersMutex);
-        workers = s_activeWorkers;
-    }
-    for (auto* w : workers)
-        if (w) w->detachFromPage();
+    for (auto* w : workersMadeHere()) w->detachFromPage();
 }
 
-void installWorkerGlobals(engine::Engine& engine) {
+void endWorkersMadeHere() {
+    const std::vector<WorkerInstance*> workers = workersMadeHere();
+    for (auto* w : workers) w->requestStop();
+    for (auto* w : workers) w->detachFromPage();
+    std::lock_guard<std::mutex> lock(s_workersMutex);
+    std::erase_if(s_activeWorkers, [&](WorkerInstance* w) { return std::find(workers.begin(), workers.end(), w) != workers.end(); });
+}
+
+void installWorkerClass(std::function<WorkerMaker()> maker) {
     g_workerClass.install("Worker", 1,
-        [&engine](Value, std::span<const Value> a) -> Value {
+        [maker = std::move(maker)](Value, std::span<const Value> a) -> Value {
             std::string url;
             if (!a.empty() && ev::isString(a[0])) {
                 url = ev::toUtf8(a[0]);
@@ -255,38 +285,37 @@ void installWorkerGlobals(engine::Engine& engine) {
             } else if (!workerScriptPath(url, script, err)) {
                 return ev::throwTypeError("new Worker('" + url + "'): " + err);
             }
-            // Relative to the document that made it: an <appview>'s worker is
-            // its app's script, not one from the page's folder.
-            const Compartment* comp = currentCompartment();
-            std::string base = comp && !comp->basePath.empty() ? comp->basePath : engine.appDir();
-            if (base.empty()) base = ".";
+            const WorkerMaker from = maker();
             // The script is read where the worker thread will read it: the
             // host's gate first (host_access.h).
+            std::string file;
             if (!inlineUrl) {
-                const std::filesystem::path sp(std::u8string(script.begin(), script.end()));
-                const std::filesystem::path full = sp.is_absolute() ? sp : std::filesystem::path(base) / sp;
-                const std::u8string u = full.u8string();
-                requirePathAccess(std::string(u.begin(), u.end()), false);
+                file = workerScriptFile(url, script, from.folder, from.appDir, from.mounts);
+                requirePathAccess(file, false);
+                // (A script given relative to the base stays so: it names the
+                // worker's unit of an ahead-of-time build.)
+                if (file != workerScriptFile({}, script, from.base, {}, nullptr)) script = file;
             }
             uint64_t wid = nextWorkerId();
             // An inline script is named as a file of the page's folder (it
             // has no path of its own), which is where its imports resolve.
             if (inlineUrl) script = "blob-worker-" + std::to_string(wid) + ".js";
             bool moduleScript = false, confined = false;
+            std::string name;
             if (a.size() > 1 && ev::isObject(a[1])) {
+                const Value given = ev::getProperty(a[1], "name");
+                if (!ev::isUndefined(given)) name = ev::toUtf8(given);
                 Value type = ev::getProperty(a[1], "type");
                 moduleScript = ev::isString(type) && ev::toUtf8(type) == "module";
                 confined = ev::toBool(ev::getProperty(a[1], "confined"));
             }
-            const std::string workerAotDir = comp && !comp->aotDir.empty() ? comp->aotDir : engine.aotDir();
-            const std::string workerAppDir =
-                (comp && comp->kind == CompartmentKind::AppView && !comp->appDir.empty())
-                    ? comp->appDir
-                    : engine.appDir();
-            auto* w = new WorkerInstance(script, base, &engine.assetMounts(), wid, std::move(inlineSource),
-                                         moduleScript, workerAotDir, workerAppDir);
+            auto* w = new WorkerInstance(script, from.base, from.mounts, wid, std::move(inlineSource), moduleScript,
+                                         from.aotDir, from.appDir);
             w->setConfined(confined);
+            w->setGpu(!confined && from.gpu);
+            w->setScope(inlineUrl ? url : workerScriptUrl(file, from.appDir, url), std::move(name));
             w->setOrigin(currentWebOrigin());
+            w->setMaker(makerThread(), threadLoopWake());
             {
                 std::lock_guard<std::mutex> lock(s_workersMutex);
                 s_activeWorkers.push_back(w);
@@ -296,6 +325,7 @@ void installWorkerGlobals(engine::Engine& engine) {
             // A sub-document's workers end with it: stopped, terminated or
             // removed, the compartment terminates each it made that still runs
             // (found again by id, as the wrapper's sweep may have freed it).
+            // (On a worker's thread this is the app's, id 0.)
             if (Compartment* owner = currentCompartment(); owner && owner->id != 0) {
                 owner->teardownHooks.push_back([wid] {
                     WorkerInstance* found = nullptr;
@@ -345,7 +375,7 @@ void installWorkerGlobals(engine::Engine& engine) {
                         const ev::Persistent* slot = w->handler(type);
                         return slot ? slot->get() : ev::undefined();
                     },
-                    [](Value thrown) { reportBronzeError("Worker event", thrown); });
+                    [](Value thrown) { reportHandlerError("Worker event", thrown); });
             });
 
             proto.def("postMessage", 1, [](Value thisVal, std::span<const Value> a) -> Value {
@@ -378,8 +408,26 @@ void installWorkerGlobals(engine::Engine& engine) {
     const ev::GlobalValue target = ev::globalValue("EventTarget");
     if (target.found && ev::isFunction(target.value)) {
         ev::setPrototype(g_workerClass.prototype(), ev::getProperty(target.value, "prototype"));
-        ev::setPrototype(g_workerClass.constructor(), target.value);
+        ev::setPrototype(g_workerClass.constructor(), ev::globalValue("EventTarget").value);
     }
+}
+
+void installWorkerGlobals(engine::Engine& engine) {
+    installWorkerClass([&engine] {
+        // Relative to the document that makes it: an <appview>'s worker is
+        // its app's script, not one from the page's folder.
+        const Compartment* comp = currentCompartment();
+        WorkerMaker m;
+        m.base = comp && !comp->basePath.empty() ? comp->basePath : engine.appDir();
+        if (m.base.empty()) m.base = ".";
+        m.folder = m.base;
+        m.appDir = comp && comp->kind == CompartmentKind::AppView && !comp->appDir.empty() ? comp->appDir
+                                                                                         : engine.appDir();
+        m.aotDir = comp && !comp->aotDir.empty() ? comp->aotDir : engine.aotDir();
+        m.mounts = &engine.assetMounts();
+        m.gpu = mayDrawWithGpu();
+        return m;
+    });
 
     if (!ev::globalValue("postMessage").found) {
         ev::registerGlobal("postMessage", ev::makeFunction(

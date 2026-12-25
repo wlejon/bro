@@ -4,7 +4,9 @@
     const office = globalThis.__bro_office;
     const Odf = office.Odf;
     const { esc, el, kids, kid, textOf } = office;
-    const { pt, pts, rgb, fromRgb, encode, textAttrs, paraAttrs, readText, readPara, clean, any } = Odf;
+    const { pt, pts, rgb, fromRgb, encode, decode, textAttrs, paraAttrs, readText, readPara, clean, any, spaces } = Odf;
+    const HEAD = '<?xml version="1.0" encoding="UTF-8"?>\n', SEQ = /^\s*SEQ\s+"?([^\s"\\]+)"?/i;
+    const MARK = /\u0001([se])(\d+)\u0002/g;  // where a comment begins and ends, around each run it is on
     const { runsOf, blocksOf, styleKey, STYLES } = office.doc;
 
     // bro.doc's names of styles by the ones LibreOffice has for the same.
@@ -33,8 +35,104 @@
             this.lists = [];
             this.listIds = new Map();
             this.tables = 0;
-            this.broken = false;  // a page break waits for the next paragraph
-            this.first = '';      // the master page the first paragraph begins
+            this.broken = false;  // a page break, or 'column', waits for the next paragraph
+            this.first = '';      // the master page the next paragraph begins
+            this.pages = [];      // those of sections with a page of their own: { name, layout, page }
+            this.sequences = new Set();
+            this.sections = 0;
+            this.known = office.doc.survey(blocksOf(c.blocks)).known;
+            this.comments = [].concat(this.o.comments || []);
+            this.commentAt = new Map(this.comments.map((x, i) => [String(x.id), i]));
+        }
+        // Formulas, boxes to tick, references and numbers of captions are elements of
+        // their own; the other runs are Odf.Writer's.
+        runs(list, base = {}, width = 1000) {
+            return list.map((given) => {
+                const r = { ...base, ...given }, own = this.own(r, width), xml = own === null ? super.runs([given], base, width) : own;
+                const on = [].concat(r.comments || []).map((id) => this.commentAt.get(String(id))).filter((n) => n !== undefined);
+                return on.map((n) => '\u0001s' + n + '\u0002').join('') + xml + on.map((n) => '\u0001e' + n + '\u0002').join('');
+            }).join('');
+        }
+        own(r, width) {
+            const attrs = textAttrs(r), dress = (inner) => any(attrs) ? el('text:span', { 'text:style-name': this.auto('text', el('style:text-properties', attrs)) }, inner) : inner;
+            if (office.math.isMath(r)) {
+                const { tree, display } = office.math.formula(r), xml = office.math.toMathML(tree, display), long = xml.replace(/<[^>]*>/g, '').replace(/&\w+;/g, ' ').length;
+                const tall = /<(mfrac|munder|mover|munderover|mtable|mroot)[\s>]/.test(xml), name = this.object(HEAD + xml, 'application/vnd.oasis.opendocument.formula');
+                return el('draw:frame', { 'draw:name': 'Formula ' + ++this.count, 'text:anchor-type': 'as-char', 'svg:width': pt(Math.min(width, Math.max(10, 7 * long))), 'svg:height': pt(tall ? 32 : 14) },
+                    el('draw:object', { 'xlink:href': './' + name, 'xlink:type': 'simple', 'xlink:show': 'embed', 'xlink:actuate': 'onLoad' }) + '<svg:desc>' + esc(office.math.toLatex(tree)) + '</svg:desc>');
+            }
+            if (office.doc.isCheck(r)) return el('loext:content-control', { 'loext:checkbox': 'true', 'loext:checked': r.check ? 'true' : 'false', 'loext:checked-state': '\u2612', 'loext:unchecked-state': '\u2610' }, dress(r.check ? '\u2612' : '\u2610'));
+            if (r.ref !== undefined && this.known(r.ref)) return dress(el('text:bookmark-ref', { 'text:reference-format': r.show === 'page' || r.show === 'number' ? r.show : 'text', 'text:ref-name': encode(r.ref) }, spaces(r.text || '')));
+            const counted = r.instr !== undefined && SEQ.exec(r.instr);
+            if (!counted) return null;
+            this.sequences.add(counted[1]);
+            return dress(el('text:sequence', { 'text:ref-name': 'ref' + counted[1] + ++this.count, 'text:name': counted[1], 'text:formula': 'ooow:' + counted[1] + '+1', 'style:num-format': '1' }, esc(r.text || '')));
+        }
+        // Puts the comments where their first runs begin and their last ones end.
+        annotated(xml) {
+            const first = new Map(), last = new Map();
+            let n = 0;
+            for (const m of xml.matchAll(MARK)) {
+                if (m[1] === 's' && !first.has(m[2])) first.set(m[2], n);
+                last.set(m[1] + m[2], n++);
+            }
+            const one = (c, name, parent) => {
+                const date = office.doc.stamp(c.date), text = c.text !== undefined ? String(c.text) : globalThis.bro.doc.toText(blocksOf(c.blocks || c.runs)), author = c.author || 'Unknown';
+                return el('office:annotation', { 'office:name': name, 'loext:resolved': c.done ? 'true' : undefined, 'loext:parent-name': parent }, [
+                    el('dc:creator', {}, esc(author)), date && el('dc:date', {}, date.replace(/Z$/, '')), c.initials && el('meta:creator-initials', {}, esc(c.initials)), ...text.split('\n').map((t) => el('text:p', {}, spaces(t))),
+                ]);
+            };
+            n = 0;
+            return xml.replace(MARK, (m, half, i) => {
+                const at = n++, name = 'comment' + i, c = this.comments[Number(i)];
+                if (half === 'e') return last.get('e' + i) === at ? el('office:annotation-end', { 'office:name': name }) : '';
+                if (first.get(i) !== at) return '';
+                const replies = (list, parent) => (list || []).map((r, k) => one(r, parent + '.' + (k + 1), name) + replies(r.replies, parent + '.' + (k + 1))).join('');
+                return one(c, name) + replies(c.replies, name);
+            });
+        }
+        textbox(b, at) {
+            if (at.boxed) return this.blocks(office.doc.inBox(b), at);
+            const { attrs, props } = this.start(), width = office.points(b.width === undefined ? Math.min(216, at.width) : b.width, 'pt'), height = office.points(b.height === undefined ? 36 : b.height, 'pt'), placed = b.x !== undefined || b.y !== undefined, floats = placed || !!b.float;
+            if (!(width > 0 && height > 0)) throw new RangeError('doc: a text box has a width and a height in points');
+            const look = this.auto('graphic', el('style:graphic-properties', {
+                'fo:background-color': b.fill ? rgb(b.fill) : undefined, 'draw:fill': b.fill ? 'solid' : undefined, 'draw:fill-color': b.fill ? rgb(b.fill) : undefined, 'fo:border': b.border === false ? 'none' : '0.5pt solid ' + rgb(typeof b.border === 'string' ? b.border : '#000000'), 'fo:padding': '4pt',
+                'style:wrap': floats ? b.wrap === false ? 'run-through' : 'parallel' : undefined, 'style:horizontal-pos': placed ? 'from-left' : floats ? (b.float === 'left' || b.float === 'center' ? b.float : 'right') : undefined, 'style:horizontal-rel': placed ? 'page' : floats ? 'paragraph' : undefined,
+                'style:vertical-pos': placed ? 'from-top' : 'top', 'style:vertical-rel': placed ? 'page' : floats ? 'paragraph' : 'baseline',
+            }));
+            const inner = this.blocks(office.doc.inBox(b), { width: Math.max(9, width - 8), para: {}, run: {}, boxed: true }) || '<text:p/>', style = this.auto('paragraph', el('style:paragraph-properties', { ...paraAttrs({ align: b.align }), ...props }), { 'style:parent-style-name': 'Standard', ...attrs });
+            return el('text:p', { 'text:style-name': style }, el('draw:frame', {
+                'draw:style-name': look, 'draw:name': 'Text Box ' + ++this.count, 'text:anchor-type': floats ? 'paragraph' : 'as-char', 'svg:x': placed ? pt(office.points(b.x || 0, 'pt')) : undefined, 'svg:y': placed ? pt(office.points(b.y || 0, 'pt')) : undefined, 'svg:width': pt(width), 'svg:height': b.height === undefined ? undefined : pt(height),
+            }, el('draw:text-box', { 'fo:min-height': b.height === undefined ? pt(height) : undefined }, inner)));
+        }
+        // The document's blocks, section by section.
+        body(blocks) {
+            const parts = [{ columns: this.o.columns, blocks: [] }];
+            for (const b of blocks) {
+                if (b.type === 'section') parts.push({ ...b, blocks: [] });
+                else parts[parts.length - 1].blocks.push(b);
+            }
+            let page = office.pageOf(this.o.page), out = '';
+            parts.forEach((part, i) => {
+                if (part.page && part.start !== 'continuous') {
+                    page = office.pageOf(part.page);
+                    this.pages.push({ name: 'Section' + i, layout: 'Mpm' + (i + 1), page });
+                    this.first = 'Section' + i;
+                } else if (i && part.start !== 'continuous') {
+                    this.broken = part.start === 'column' ? 'column' : 'page';
+                }
+                const { count, gap, line } = office.doc.columnsOf(part.columns), width = (page.w - page.left - page.right - gap * (count - 1)) / count;
+                if (!(width >= 36)) throw new RangeError('doc: the margins leave no room for text');
+                const xml = this.blocks(part.blocks, { width, para: {}, run: {} });
+                if (count === 1 || !xml) {
+                    out += xml;
+                    return;
+                }
+                const columns = Array.from({ length: count }, (_, k) => el('style:column', { 'style:rel-width': '1000*', 'fo:start-indent': pt(k ? gap / 2 : 0), 'fo:end-indent': pt(k < count - 1 ? gap / 2 : 0) }));
+                const style = this.auto('section', el('style:section-properties', { 'text:dont-balance-text-columns': 'false', 'style:editable': 'false' }, el('style:columns', { 'fo:column-count': count, 'fo:column-gap': pt(gap) }, [line && '<style:column-sep style:width="0.5pt" style:color="#000000" style:height="100%"/>', ...columns])));
+                out += el('text:section', { 'text:style-name': style, 'text:name': 'Section' + ++this.sections }, xml);
+            });
+            return out;
         }
         id(name) {
             const s = this.named.get(styleKey(name));
@@ -56,7 +154,7 @@
         }
         // What the next paragraph or table begins: { attrs, props }.
         start() {
-            const out = { attrs: this.first ? { 'style:master-page-name': this.first } : {}, props: this.broken && !this.first ? { 'fo:break-before': 'page' } : {} };
+            const out = { attrs: this.first ? { 'style:master-page-name': this.first } : {}, props: this.broken && !this.first ? { 'fo:break-before': this.broken === 'column' ? 'column' : 'page' } : {} };
             this.broken = false;
             this.first = '';
             return out;
@@ -65,7 +163,9 @@
             const { attrs, props } = this.start(), own = { ...at.para, ...b }, all = { ...paraAttrs(own), ...(b.pageBreakBefore ? { 'fo:break-before': 'page' } : {}), ...props };
             const base = b.style ? this.id(b.style) : parent || at.style || 'Standard';
             const style = any(all) || any(attrs) ? this.auto('paragraph', el('style:paragraph-properties', all), { 'style:parent-style-name': base, ...attrs }) : base;
-            const inner = (b.id ? el('text:bookmark', { 'text:name': encode(b.id) }) : '') + this.runs(runsOf(b.runs !== undefined ? b.runs : b.text), at.run, at.width);
+            // A caption's bookmark ends after its number, so that a reference says that much.
+            const runs = runsOf(b.runs !== undefined ? b.runs : b.text), end = runs.findIndex((r) => r.instr && SEQ.test(r.instr)) + 1 || runs.length, mark = (half) => b.id ? el('text:bookmark-' + half, { 'text:name': encode(b.id) }) : '';
+            const inner = mark('start') + this.runs(runs.slice(0, end), at.run, at.width) + mark('end') + this.runs(runs.slice(end), at.run, at.width);
             return el(outline ? 'text:h' : 'text:p', { 'text:style-name': style, 'text:outline-level': outline }, inner);
         }
         listStyle(key) {
@@ -134,7 +234,10 @@
                     case 'quote': return this.blocks(blocksOf(b.blocks || b.runs || b.text), { ...at, style: this.id('Quote') });
                     case 'code': return this.para({ runs: [{ text: b.text || '' }], style: b.style }, at, this.id('Code Block'));
                     case 'rule': return '<text:p text:style-name="Horizontal_20_Line"/>';
-                    case 'pageBreak': this.broken = true; return '';
+                    case 'pageBreak': this.broken = 'page'; return '';
+                    case 'columnBreak': this.broken = 'column'; return '';
+                    case 'textbox': return this.textbox(b, at);
+                    case 'section': throw new TypeError('doc: a section begins between the blocks of the document itself, not inside of another');
                     case 'image': return this.para({ align: b.align, runs: [{ ...b, type: undefined, image: b.image !== undefined ? b.image : b.data }] }, at);
                     case 'toc': return this.toc(b, at);
                     default: throw new TypeError("doc: there is no block of type '" + b.type + "'; there are paragraph, heading, list, table, image, quote, code, rule, pageBreak and toc");
@@ -142,37 +245,167 @@
             }).join('');
         }
         write() {
-            const o = this.o, page = office.pageOf(o.page), width = page.w - page.left - page.right, blocks = blocksOf(this.content.blocks), at = { width, para: {}, run: {} };
+            const o = this.o, blocks = [...blocksOf(this.content.blocks)];
+            // A section that begins the document says what its first pages are.
+            while (blocks[0] && blocks[0].type === 'section') {
+                const s = blocks.shift();
+                o.columns = s.columns;
+                if (s.page) o.page = s.page;
+            }
+            const page = office.pageOf(o.page), width = page.w - page.left - page.right, at = { width, para: {}, run: {} };
             if (width < 36) throw new RangeError('doc: the margins leave no room for text');
             this.headings = blocks.filter((b) => b.type === 'heading');
             const first = o.firstHeader !== undefined || o.firstFooter !== undefined;
             if (first) this.first = 'First_20_Page';
-            const body = this.blocks(blocks, at) + (this.broken || this.first ? this.para({ runs: [] }, at) : '');
-            const edge = (kind, content) => content === undefined || content === '' ? '' : el('style:' + kind, {}, this.blocks(office.withFields(typeof content === 'string' && /<[a-z][^>]*>/i.test(content) ? globalThis.bro.doc.fromHTML(content, { base: o.base }) : blocksOf(content)), { ...at, style: this.id(kind) }));
+            const text = this.body(blocks) + (this.broken || this.first ? this.para({ runs: [] }, at) : ''), body = [this.sequences.size && el('text:sequence-decls', {}, [...this.sequences].map((name) => el('text:sequence-decl', { 'text:display-outline-level': '0', 'text:name': name }))), this.annotated(text)];
+            const edge = (kind, content, room = width) => content === undefined || content === '' ? '' : el('style:' + kind, {}, this.blocks(office.withFields(typeof content === 'string' && /<[a-z][^>]*>/i.test(content) ? globalThis.bro.doc.fromHTML(content, { base: o.base }) : blocksOf(content)), { ...at, width: room, style: this.id(kind) }).replace(MARK, ''));
+            const pages = [{ name: 'Standard', layout: 'Mpm1', page }, ...this.pages];
             const [masters, masterStyles] = this.apart(() => {
                 this.listIds = new Map();
-                return el('style:master-page', { 'style:name': 'Standard', 'style:page-layout-name': 'Mpm1' }, edge('header', o.header) + edge('footer', o.footer))
+                return pages.map((m) => el('style:master-page', { 'style:name': m.name, 'style:page-layout-name': m.layout }, edge('header', o.header, m.page.w - m.page.left - m.page.right) + edge('footer', o.footer, m.page.w - m.page.left - m.page.right))).join('')
                     + (first ? el('style:master-page', { 'style:name': 'First_20_Page', 'style:display-name': 'First Page', 'style:page-layout-name': 'Mpm1', 'style:next-style-name': 'Standard' }, edge('header', o.firstHeader) + edge('footer', o.firstFooter)) : '');
             });
             // Headers and footers stand inside the margins.
-            const head = o.header || o.firstHeader ? Math.min(36, page.top / 2) : page.top, foot = o.footer || o.firstFooter ? Math.min(36, page.bottom / 2) : page.bottom;
             const zone = (kind, side, room) => room > 0 ? el('style:' + kind + '-style', {}, el('style:header-footer-properties', { 'fo:min-height': pt(room), ['fo:margin-' + side]: '0pt', 'style:dynamic-spacing': 'false' })) : '';
-            const layout = el('style:page-layout', { 'style:name': 'Mpm1' }, el('style:page-layout-properties', {
-                'fo:page-width': pt(page.w), 'fo:page-height': pt(page.h), 'style:print-orientation': page.w > page.h ? 'landscape' : 'portrait', 'fo:margin-top': pt(head), 'fo:margin-right': pt(page.right), 'fo:margin-bottom': pt(foot), 'fo:margin-left': pt(page.left),
-            }) + zone('header', 'bottom', page.top - head) + zone('footer', 'top', page.bottom - foot));
-            return this.finish('text', el('office:text', {}, body), o.properties, { styles: this.namedStyles(), masterStyles: [layout, ...masterStyles], master: masters });
+            const layout = ({ layout: name, page }) => {
+                const head = o.header || o.firstHeader ? Math.min(36, page.top / 2) : page.top, foot = o.footer || o.firstFooter ? Math.min(36, page.bottom / 2) : page.bottom;
+                return el('style:page-layout', { 'style:name': name }, el('style:page-layout-properties', {
+                    'fo:page-width': pt(page.w), 'fo:page-height': pt(page.h), 'style:print-orientation': page.w > page.h ? 'landscape' : 'portrait', 'fo:margin-top': pt(head), 'fo:margin-right': pt(page.right), 'fo:margin-bottom': pt(foot), 'fo:margin-left': pt(page.left),
+                }) + zone('header', 'bottom', page.top - head) + zone('footer', 'top', page.bottom - foot));
+            };
+            return this.finish('text', el('office:text', {}, body), o.properties, { styles: this.namedStyles(), masterStyles: [...pages.map(layout), ...masterStyles], master: masters });
         }
     }
 
     // ---- reading ---------------------------------------------------------------------------------
 
     class TextReader extends Odf.Reader {
+        // `boxes`: text boxes are blocks of their own, not what is in them.
+        constructor(archive, { boxes = false } = {}) {
+            super(archive);
+            this.boxed = boxes;
+            this.comments = new Map();  // by name
+            this.open = new Set();      // those the text now read is under
+            this.ended = new Set();     // those that say where they end
+            const walk = (n) => {
+                for (const c of kids(n)) {
+                    if (c.name === 'office:annotation-end') this.ended.add(c.attrs['office:name']);
+                    else walk(c);
+                }
+            };
+            walk(this.body('text'));
+        }
+        special(c, props, out) {
+            const a = c.attrs;
+            if (c.name === 'draw:frame' && kid(c, 'draw:object')) {
+                const root = Odf.objectOf(this.archive, c);
+                if (!root || !/(^|:)math$/.test(root.name)) return false;
+                const tree = office.math.treeOf(root), display = tree.attrs.display === 'block', math = office.math.toMathML(tree, display);
+                out.push({ ...props, math, ...(display ? { display } : {}), text: office.math.plain({ math }) });
+                return true;
+            }
+            if (c.name === 'loext:content-control' && a['loext:checkbox'] === 'true') {
+                const check = a['loext:checked'] === 'true';
+                out.push({ ...props, check, text: office.doc.signOf({ check }) });
+                return true;
+            }
+            if (c.name === 'text:bookmark-ref') {
+                const how = a['text:reference-format'] || '', show = how === 'page' ? 'page' : how.startsWith('number') ? 'number' : null;
+                out.push({ ...props, ref: decode(a['text:ref-name'] || ''), ...(show ? { show } : {}), text: textOf(c) });
+                return true;
+            }
+            if (c.name === 'text:sequence') {
+                out.push({ ...props, instr: 'SEQ ' + (a['text:name'] || 'Figure') + ' \\* ARABIC', text: textOf(c) });
+                return true;
+            }
+            if (c.name === 'office:annotation-end') {
+                out.push({ comment: a['office:name'], end: true });
+                return true;
+            }
+            if (c.name !== 'office:annotation') return false;
+            const id = a['office:name'] || 'comment-' + (this.comments.size + 1), said = (name) => textOf(kid(c, name)), date = said('dc:date') ? new Date(said('dc:date').replace(/(\.\d{3})\d+/, '$1').replace(/^([^Z+]*)$/, '$1Z')) : null;
+            const text = kids(c, 'text:p').map((p) => {
+                const runs = [];
+                this.inline(p, {}, runs);
+                return runs.map((r) => r.text || '').join('');
+            }).join('\n');
+            const one = { id, author: said('dc:creator'), ...(said('meta:creator-initials') ? { initials: said('meta:creator-initials') } : {}), ...(date && !Number.isNaN(date.getTime()) ? { date } : {}), text, ...(a['loext:resolved'] === 'true' ? { done: true } : {}) }, to = this.comments.get(a['loext:parent-name']);
+            this.comments.set(id, one);
+            if (to) (to.replies = to.replies || []).push(one);
+            else {
+                one.root = true;
+                out.push({ comment: id });
+            }
+            return true;
+        }
+        // Gives the runs the comments that are on them.
+        finished(runs) {
+            const out = [];
+            let next = [];  // comments at a place with no text before it
+            for (const r of runs) {
+                const last = out[out.length - 1];
+                if (r.comment === undefined) {
+                    const on = [...this.open, ...next];
+                    next = [];
+                    out.push(on.length ? { ...r, comments: on } : r);
+                } else if (r.end) this.open.delete(r.comment);
+                else if (this.ended.has(r.comment)) this.open.add(r.comment);
+                else if (last) last.comments = [...(last.comments || []), r.comment];
+                else next.push(r.comment);
+            }
+            return super.finished(out);
+        }
+        // A text box's content, or the box itself when boxes are asked for.
+        boxOf(box) {
+            const blocks = this.blocks(box);
+            if (!this.boxed || !box.frame) return blocks;
+            const a = box.frame.attrs, g = this.properties(this.chain('graphic', a['draw:style-name']), 'graphic'), round = (v) => Math.round(v * 100) / 100, out = { type: 'textbox' }, width = pts(a['svg:width']), height = pts(a['svg:height'] || box.attrs['fo:min-height']), fill = fromRgb(g['fo:background-color']) || (g['draw:fill'] === 'solid' ? fromRgb(g['draw:fill-color']) : undefined), edge = /^\S+\s+\S+\s+(#\w+)/.exec(g['fo:border'] || '');
+            if (width) out.width = round(width);
+            if (height) out.height = round(height);
+            if (a['text:anchor-type'] !== 'as-char') {
+                if (/^(left|center|right)$/.test(g['style:horizontal-pos'] || '')) out.float = g['style:horizontal-pos'];
+                else if (g['style:horizontal-rel'] === 'page' && pts(a['svg:x']) !== undefined) Object.assign(out, { x: round(pts(a['svg:x'])), y: round(pts(a['svg:y']) || 0) });
+                else out.float = 'left';
+                if (g['style:wrap'] === 'run-through') out.wrap = false;
+            }
+            if (fill) out.fill = fill;
+            if (!edge) out.border = false;
+            else if (!/^#0{6}$/.test(edge[1])) out.border = fromRgb(edge[1]);
+            return [{ ...out, blocks }];
+        }
+        // The page a master page has.
+        pageFor(master, head = kid(master, 'style:header'), foot = kid(master, 'style:footer')) {
+            const layout = master && kids(kid(this.styles, 'office:automatic-styles'), 'style:page-layout').find((l) => l.attrs['style:name'] === master.attrs['style:page-layout-name']), p = (kid(layout, 'style:page-layout-properties') || { attrs: {} }).attrs;
+            if (!pts(p['fo:page-width'])) return {};
+            const zone = (kind, side) => {
+                const z = (kid(kid(layout, 'style:' + kind + '-style'), 'style:header-footer-properties') || { attrs: {} }).attrs;
+                return (pts(z['fo:min-height'] || z['svg:height']) || 0) + (pts(z['fo:margin-' + side]) || 0);
+            };
+            const m = (side) => pts(p['fo:margin-' + side] || p['fo:margin']) || 0, round = (v) => Math.round(v * 100) / 100, size = [round(pts(p['fo:page-width'])), round(pts(p['fo:page-height']))];
+            return { size, margin: { top: round(m('top') + (head ? zone('header', 'bottom') : 0)), right: round(m('right')), bottom: round(m('bottom') + (foot ? zone('footer', 'top') : 0)), left: round(m('left')) }, landscape: size[0] > size[1] };
+        }
+        // What a paragraph or table of a style begins by going to another master page:
+        // a section with a page of its own, or a new page; null when it stays.
+        turned(family, name) {
+            const s = this.known.get(family + '/' + name), to = s && s.auto && s.node.attrs['style:master-page-name'], master = to && this.masters.find((m) => m.attrs['style:name'] === to);
+            if (!master) return null;
+            const page = this.pageFor(master), was = this.page;
+            this.page = page;
+            return JSON.stringify(page) === JSON.stringify(was) ? { type: 'pageBreak' } : { type: 'section', start: 'page', page };
+        }
+        // The columns of a text:section, or null for one.
+        columnsOf(name) {
+            const node = this.chain('section', name).map((s) => kid(kid(s.node, 'style:section-properties'), 'style:columns')).filter((n) => n).pop(), count = node ? Number(node.attrs['fo:column-count'] || 1) : 1;
+            if (!(count > 1)) return null;
+            const inner = kids(node, 'style:column'), gap = pts(node.attrs['fo:column-gap']) || (pts((inner[0] || { attrs: {} }).attrs['fo:end-indent']) || 0) * 2;
+            return { count, gap: Math.round(gap * 100) / 100, ...(kid(node, 'style:column-sep') ? { line: true } : {}) };
+        }
         // A paragraph's style: the name of the first that is not automatic, and what the automatic ones add.
         look(name) {
             const chain = this.chain('paragraph', name), own = chain.filter((s) => s.auto), named = chain.filter((s) => !s.auto).pop(), para = this.properties(own, 'paragraph');
             const title = named ? named.title : 'Standard', bdoc = TITLES[title] || title;
             if (named) (this.used = this.used || new Map()).set(bdoc, named);
-            return { name: bdoc, para: clean(readPara(para)), run: clean(readText(this.properties(own, 'text'))), broken: para['fo:break-before'] === 'page', after: para['fo:break-after'] === 'page', line: !!named && title === 'Horizontal Line' };
+            return { name: bdoc, para: clean(readPara(para)), run: clean(readText(this.properties(own, 'text'))), broken: para['fo:break-before'] === 'page', column: para['fo:break-before'] === 'column', after: para['fo:break-after'] === 'page', line: !!named && title === 'Horizontal Line' };
         }
         level(list, depth, inherited) {
             const style = this.lists.get(this.scope + list.attrs['text:style-name']) || this.lists.get(list.attrs['text:style-name']) || inherited;
@@ -236,13 +469,35 @@
                 else if (last && last.type === 'quote') last.blocks.push(b);
                 else out.push({ type: 'quote', blocks: [b] });
             };
+            const main = root === this.main, fresh = new Set();  // sections begun by columns
+            let past = false;                                    // columns ended before what comes now
+            const begin = (columns) => {
+                past = false;
+                const s = { type: 'section', start: 'continuous', ...(columns ? { columns } : {}) };
+                fresh.add(s);
+                out.push(s);
+            };
+            const turn = (family, name) => {
+                const to = main ? this.turned(family, name) : null;
+                if (to && out.length) out.push(to);
+                return !!to;
+            };
             const walk = (node) => {
                 for (const c of kids(node)) {
-                    const a = c.attrs;
+                    const a = c.attrs, columns = main && c.name === 'text:section' ? this.columnsOf(a['text:style-name']) : null;
+                    if (columns) {
+                        if (out.length) begin(columns);
+                        else this.columns = columns;
+                        walk(c);
+                        past = true;
+                        continue;
+                    }
+                    if (past && /^(text:(p|h|list|table-of-content)|table:table|draw:.*)$/.test(c.name)) begin(null);
                     if (c.name === 'text:p' || c.name === 'text:h') {
                         const look = this.look(a['text:style-name']), key = styleKey(look.name), runs = [], mark = this.inline(c, look.run, runs), boxes = this.boxes;
                         this.boxes = [];
-                        if (look.broken) out.push({ type: 'pageBreak' });
+                        if (!turn('paragraph', a['text:style-name']) && look.broken) out.push({ type: 'pageBreak' });
+                        if (main && look.column) out.push({ type: 'columnBreak' });
                         const list = this.finished(runs), level = c.name === 'text:h' ? Math.min(6, Number(a['text:outline-level'] || 1)) : 0, code = key === 'codeblock', last = out[out.length - 1];
                         if (look.line && !list.length) {
                             out.push({ type: 'rule' });
@@ -251,19 +506,24 @@
                             if (last && last.type === 'code' && last.open) last.text += '\n' + text;
                             else out.push({ type: 'code', text, open: true });
                         } else {
+                            // LibreOffice calls every formula one of its own line.
+                            if (list.length > 1) for (const r of list) if (r.math) delete r.display;
                             const b = { type: level ? 'heading' : 'paragraph', ...look.para, runs: list };
                             if (level) b.level = level;
                             if (mark.id) b.id = mark.id;
                             if (!level && !/^(normal|textbody|listparagraph|quote|quotations|header|footer|tablecontents|tableheading|footnotetext|heading[1-6]?|horizontalline)$/.test(key)) b.style = look.name;
-                            push(b, key === 'quote');
+                            if (list.length || !boxes.length || !this.boxed) push(b, key === 'quote');
                         }
-                        for (const box of boxes) out.push(...this.blocks(box));
+                        for (const box of boxes) out.push(...this.boxOf(box));
                         if (look.after) out.push({ type: 'pageBreak' });
                     } else if (c.name === 'text:list') {
+                        let first = c;
+                        while (first && first.name !== 'text:p' && first.name !== 'text:h') first = kids(first)[0];
+                        if (first) turn('paragraph', first.attrs['text:style-name']);
                         out.push(this.readList(c, depth, list));
                     } else if (c.name === 'table:table') {
                         const p = this.properties(this.chain('table', a['table:style-name']), 'table');
-                        if (p['fo:break-before'] === 'page') out.push({ type: 'pageBreak' });
+                        if (!turn('table', a['table:style-name']) && p['fo:break-before'] === 'page') out.push({ type: 'pageBreak' });
                         out.push(this.readTable(c));
                     } else if (c.name === 'text:table-of-content') {
                         const source = kid(c, 'text:table-of-content-source'), title = textOf(kid(kid(c, 'text:index-body'), 'text:index-title')).trim(), b = { type: 'toc', levels: Number((source || { attrs: {} }).attrs['text:outline-level'] || 3) };
@@ -275,7 +535,7 @@
                         if (runs.length) out.push({ type: 'paragraph', runs });
                         const boxes = this.boxes;
                         this.boxes = [];
-                        for (const box of boxes) out.push(...this.blocks(box));
+                        for (const box of boxes) out.push(...this.boxOf(box));
                     } else if (/^text:(section|index-body|numbered-paragraph|.*-index|bibliography)$/.test(c.name)) {
                         walk(c);
                     }
@@ -283,14 +543,27 @@
             };
             walk(root);
             for (const b of out) if (b.open) delete b.open;
+            // A section whose first paragraph begins a page begins with it.
+            for (let i = 0; i + 1 < out.length; i++) {
+                const s = out[i], next = out[i + 1];
+                if (!fresh.has(s) || (next.type !== 'pageBreak' && !(next.type === 'section' && next.page))) continue;
+                s.start = 'page';
+                if (next.page) s.page = next.page;
+                out.splice(i + 1, 1);
+            }
             return out;
         }
         read() {
             const body = this.body('text');
             if (!body) throw new Error('bro.doc.read: the file has no text');
-            const out = { blocks: this.blocks(body), properties: this.meta(), page: {}, styles: {} };
-            const masters = kids(kid(this.styles, 'office:master-styles'), 'style:master-page'), main = masters.find((m) => m.attrs['style:name'] === 'Standard') || masters[0];
-            const layouts = kids(kid(this.styles, 'office:automatic-styles'), 'style:page-layout'), layout = main && layouts.find((l) => l.attrs['style:name'] === main.attrs['style:page-layout-name']), p = (kid(layout, 'style:page-layout-properties') || { attrs: {} }).attrs;
+            const masters = this.masters = kids(kid(this.styles, 'office:master-styles'), 'style:master-page'), main = masters.find((m) => m.attrs['style:name'] === 'Standard') || masters[0];
+            this.main = body;
+            this.page = this.pageFor(main);
+            const out = { blocks: this.blocks(body), properties: this.meta(), page: {}, styles: {} }, threads = [...this.comments.values()].filter((c) => c.root);
+            for (const c of threads) delete c.root;
+            if (threads.length) out.comments = threads;
+            if (this.columns) out.columns = this.columns;
+            this.open.clear();
             this.scope = 'M:';
             const edge = (m, kind) => kid(m, 'style:' + kind) ? this.blocks(kid(m, 'style:' + kind)) : undefined;
             const began = kids(body).find((n) => n.name === 'text:p' || n.name === 'text:h' || n.name === 'text:list' || n.name === 'table:table'), at = began && this.known.get((began.name === 'table:table' ? 'table' : 'paragraph') + '/' + (began.attrs['text:style-name'] || began.attrs['table:style-name']));
@@ -301,15 +574,7 @@
                 if (other !== undefined) out[kind === 'header' ? 'firstHeader' : 'firstFooter'] = other;
             }
             this.scope = '';
-            if (pts(p['fo:page-width'])) {
-                const zone = (kind, side) => {
-                    const z = (kid(kid(layout, 'style:' + kind + '-style'), 'style:header-footer-properties') || { attrs: {} }).attrs;
-                    return out[kind] || out[kind === 'header' ? 'firstHeader' : 'firstFooter'] ? (pts(z['fo:min-height'] || z['svg:height']) || 0) + (pts(z['fo:margin-' + side]) || 0) : 0;
-                };
-                const m = (side) => pts(p['fo:margin-' + side] || p['fo:margin']) || 0, round = (v) => Math.round(v * 100) / 100;
-                out.page = { size: [round(pts(p['fo:page-width'])), round(pts(p['fo:page-height']))], margin: { top: round(m('top') + zone('header', 'bottom')), right: round(m('right')), bottom: round(m('bottom') + zone('footer', 'top')), left: round(m('left')) } };
-                out.page.landscape = out.page.size[0] > out.page.size[1];
-            }
+            out.page = this.pageFor(main, out.header || out.firstHeader, out.footer || out.firstFooter);
             for (const [name, s] of this.used || []) {
                 const chain = this.chain('paragraph', s.name);
                 out.styles[name] = { ...clean(readPara(this.properties(chain, 'paragraph'))), ...clean(readText(this.properties(chain, 'text'))) };
@@ -320,7 +585,7 @@
     }
 
     office.addFormat('doc', {
-        ext: ['odt', 'ott'], is: (p) => /opendocument\.text/.test(p.mime), read: (p) => new TextReader(p.archive).read(),
-        write: (content, options) => new TextWriter(office.settled(content, options), options).write(),
+        ext: ['odt', 'ott'], is: (p) => /opendocument\.text/.test(p.mime), read: (p, options) => new TextReader(p.archive, options || {}).read(),
+        write: (content, options) => new TextWriter(office.settled(content, options, ['math', 'check', 'ref', 'fields', 'comments', 'section', 'textbox']), options).write(),
     });
 })();

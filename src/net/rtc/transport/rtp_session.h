@@ -33,6 +33,10 @@ struct RtpReceiveStats {
     int64_t lost = 0;
     Micros jitter = 0;
     uint64_t nacked = 0;
+    // By the peer's reports: how many there were, and what the last one says.
+    uint64_t reports = 0;
+    uint32_t sentPackets = 0, sentBytes = 0;
+    int64_t reportedAt = 0;  // by the peer's clock, in Unix time
 };
 
 class RtpSession {
@@ -62,6 +66,10 @@ public:
 
     void receiveRtp(ByteView packet, Micros now);
     void receiveRtcp(ByteView packet, Micros now);
+    /// A repeat of that packet came, before the packet it stands for is
+    /// received. An end that only receives learns the round trip by it, and so
+    /// how soon to ask again.
+    void repeated(uint32_t ssrc, uint16_t sequence, Micros now);
     void tick(Micros now);
     Micros wake() const;
 
@@ -85,6 +93,7 @@ private:
         Micros since;
         Micros askAt;
         int asked = 0;
+        Micros askedAt = 0;  // the first time
     };
     struct In {
         uint32_t clockRate;

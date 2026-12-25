@@ -100,6 +100,7 @@ private:
     std::set<int64_t> empty_;  // sequence numbers without a picture in them
     std::vector<Given> given_;
     bool needKey_ = true, heard_ = false;
+    bool stuck_ = false;  // for so long that a key frame is asked for; what is missing may still come first
     Micros askAt_ = 0, stuckSince_ = 0;
     Micros extra_ = 0;
 

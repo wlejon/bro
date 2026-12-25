@@ -33,7 +33,7 @@ PeerTransport::PeerTransport(TransportConfig config, Callbacks callbacks)
            }),
       dtls_(certificate_, config.media,
             DtlsConnection::Callbacks{
-                [this](ByteView d) { ice_.send(d); },
+                [this](ByteView d) { out(d); },
                 [this](ByteView d) { if (callbacks_.data) callbacks_.data(d); },
                 [this](DtlsState s) { dtlsChanged(s); },
             }) {}
@@ -76,8 +76,17 @@ void PeerTransport::startDtls() {
     for (const ByteBuffer& d : std::exchange(early_, {})) dtls_.receive(d, now_);
 }
 
+bool PeerTransport::out(ByteView d) {
+    if (!ice_.send(d)) return false;
+    ++counts_.packetsSent;
+    counts_.bytesSent += d.size();
+    return true;
+}
+
 void PeerTransport::arrived(ByteView d) {
     if (d.empty() || state_ == TransportState::Closed) return;
+    ++counts_.packetsReceived;
+    counts_.bytesReceived += d.size();
     const uint8_t first = d[0];
     if (first >= 20 && first <= 63) {
         if (dtls_.state() == DtlsState::New) {
@@ -137,7 +146,7 @@ bool PeerTransport::sendRtp(ByteView packet, Micros now) {
     const uint16_t sequence = wire::get16(packet.data() + 2);
     ByteBuffer sealed(packet.begin(), packet.end());
     if (!sealer_->protectRtp(sealed)) return false;
-    const bool gone = ice_.send(sealed);
+    const bool gone = out(sealed);
     if (sent_.contains(ssrc) || sent_.size() < kMostSources) {
         std::vector<Sent>& ring = sent_[ssrc];
         if (ring.empty()) ring.resize(kKept);
@@ -154,13 +163,13 @@ bool PeerTransport::resendRtp(uint32_t ssrc, uint16_t sequence, Micros now) {
         return false;
     ++s.times;
     s.againAt = now + kNotAgainFor;
-    return ice_.send(s.packet);
+    return out(s.packet);
 }
 
 bool PeerTransport::sendRtcp(ByteView packet) {
     if (!sealer_ || packet.size() > kMostRtp || state_ == TransportState::Closed) return false;
     ByteBuffer sealed(packet.begin(), packet.end());
-    return sealer_->protectRtcp(sealed) && ice_.send(sealed);
+    return sealer_->protectRtcp(sealed) && out(sealed);
 }
 
 void PeerTransport::receive(const NetAddress& from, ByteView datagram, Micros now) {

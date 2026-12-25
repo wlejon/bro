@@ -4,6 +4,7 @@
 #include "dom/document.h"
 #include "dom/embedded_content.h"
 #include "dom/namespaced_attributes.h"
+#include "dom/scroll_controls.h"
 #include "dom/shadow_root.h"
 #include "util/log.h"
 
@@ -558,6 +559,7 @@ std::vector<Node*> Element::composedChildNodes() const {
         }
         result.push_back(child);
     }
+    insertScrollControls(result);
     return result;
 }
 
@@ -577,6 +579,7 @@ Element* Element::layoutParent() const {
     // If parent is a ShadowRoot, layout parent is the host element
     if (parent_->nodeType() == NodeType::DocumentFragment) {
         auto* sr = dynamic_cast<ShadowRoot*>(parent_);
+        if (sr && sr->options().beside) return sr->host() ? sr->host()->layoutParent() : nullptr;
         return sr ? sr->host() : nullptr;
     }
 

@@ -700,11 +700,11 @@ bool needsPrefix(const std::string& f) {
         "COMBINA", "CONCAT", "CONFIDENCE.NORM", "CONFIDENCE.T", "COT", "COTH", "COVARIANCE.P", "COVARIANCE.S", "CSC", "CSCH", "DAYS",
         "DECIMAL", "DROP", "ENCODEURL", "ERF.PRECISE", "ERFC.PRECISE", "EXPAND", "EXPON.DIST", "F.DIST", "F.DIST.RT", "F.INV",
         "F.INV.RT", "F.TEST", "FILTER", "FLOOR.MATH", "FLOOR.PRECISE", "FORECAST.LINEAR", "FORMULATEXT", "GAMMA", "GAMMA.DIST",
-        "GAMMA.INV", "GAMMALN.PRECISE", "GAUSS", "HSTACK", "HYPGEOM.DIST", "IFNA", "IFS", "IMCOSH", "IMCOT", "IMCSC", "IMCSCH", "IMSEC",
+        "GAMMA.INV", "GAMMALN.PRECISE", "GAUSS", "GROUPBY", "HSTACK", "HYPGEOM.DIST", "IFNA", "IFS", "IMCOSH", "IMCOT", "IMCSC", "IMCSCH", "IMSEC",
         "IMSECH", "IMSINH", "IMTAN", "ISFORMULA", "ISOMITTED", "ISOWEEKNUM", "LAMBDA", "LET", "LOGNORM.DIST", "LOGNORM.INV", "MAKEARRAY",
         "MAP", "MAXIFS", "MINIFS", "MODE.MULT", "MODE.SNGL", "MUNIT", "NEGBINOM.DIST", "NORM.DIST", "NORM.INV", "NORM.S.DIST",
         "NORM.S.INV", "NUMBERVALUE", "PDURATION", "PERCENTILE.EXC", "PERCENTILE.INC", "PERCENTOF", "PERCENTRANK.EXC", "PERCENTRANK.INC",
-        "PERMUTATIONA", "PHI", "POISSON.DIST", "QUARTILE.EXC", "QUARTILE.INC", "RANDARRAY", "RANK.AVG", "RANK.EQ", "REDUCE",
+        "PERMUTATIONA", "PHI", "PIVOTBY", "POISSON.DIST", "QUARTILE.EXC", "QUARTILE.INC", "RANDARRAY", "RANK.AVG", "RANK.EQ", "REDUCE",
         "REGEXEXTRACT", "REGEXREPLACE", "REGEXTEST", "RRI", "SCAN", "SEC", "SECH", "SEQUENCE", "SHEET", "SHEETS", "SINGLE", "SKEW.P",
         "SORT", "SORTBY", "STDEV.P", "STDEV.S", "SWITCH", "T.DIST", "T.DIST.2T", "T.DIST.RT", "T.INV", "T.INV.2T", "T.TEST", "TAKE",
         "TEXTAFTER", "TEXTBEFORE", "TEXTJOIN", "TEXTSPLIT", "TOCOL", "TOROW", "TRIMRANGE", "UNICHAR", "UNICODE", "UNIQUE",
@@ -882,12 +882,24 @@ std::vector<std::string> letNames(std::string_view text) {
     return out;
 }
 
+constexpr std::string_view kTakeFunctions[] = {"byrow(", "bycol(", "map(", "reduce(", "scan(", "makearray(", "groupby(", "pivotby("};
+
 }  // namespace
 
 std::string formulaToFile(std::string_view typed, const TableRef* table) {
     const std::string text = anchorsToFile(typed);
     const std::vector<std::string> given = letNames(text);
+    // Those that are handed a function, which may be there by its name alone.
+    const std::string low = foldCase(text);
+    const bool handed = std::any_of(std::begin(kTakeFunctions), std::end(kTakeFunctions), [&](std::string_view f) { return low.find(f) != std::string::npos; });
     return rewrite(text, [&](const Token& t, const Token& next, bool& keep) -> std::string {
+        if (handed && t.kind == Token::Kind::Name && !t.onSheet && (next.kind == Token::Kind::Comma || next.kind == Token::Kind::Close)) {
+            const std::string f = upper(t.text);
+            if (f != "TRUE" && f != "FALSE" && functionInfo(f) && std::find(given.begin(), given.end(), foldCase(t.text)) == given.end()) {
+                keep = false;
+                return "_xleta." + f;
+            }
+        }
         if (t.kind == Token::Kind::Name && !t.onSheet && !(next.kind == Token::Kind::Open && functionInfo(upper(t.text))) &&
             std::find(given.begin(), given.end(), foldCase(t.text)) != given.end()) {
             keep = false;
@@ -928,7 +940,7 @@ std::string formulaFromFile(std::string_view text) {
             keep = false;
             return "[" + std::string(s.substr(6)) + "]";
         }
-        for (const std::string_view p : {std::string_view("_xlfn."), std::string_view("_xlws."), std::string_view("_xlpm.")})
+        for (const std::string_view p : {std::string_view("_xlfn."), std::string_view("_xlws."), std::string_view("_xlpm."), std::string_view("_xleta.")})
             if (s.starts_with(p)) s.remove_prefix(p.size());
         if (s.size() == t.text.size() || t.onSheet) return {};
         keep = false;

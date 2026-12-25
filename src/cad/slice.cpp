@@ -98,6 +98,59 @@ std::vector<std::vector<V2>> hatch(const Rings& r, double angle, double gap) {
     return out;
 }
 
+bool holds(const Rings& r, V2 p) {
+    bool in = false;
+    for (const auto& ring : r)
+        for (size_t i = 0, j = ring.size() - 1; i < ring.size(); j = i++)
+            if ((ring[i].y > p.y) != (ring[j].y > p.y) && p.x < (ring[j].x - ring[i].x) * (p.y - ring[i].y) / (ring[j].y - ring[i].y) + ring[i].x) in = !in;
+    return in;
+}
+
+struct Bridge {
+    Rings over;
+    double angle = 0;
+};
+
+// What of a layer's inside hangs in the air between two things that carry it, and which
+// way its beads go to reach from one to the other: the way in which most of them are held
+// at both ends, and of such the one with the shortest beads. What hangs out with one end
+// free is none.
+std::vector<Bridge> bridgesOf(Rings air, const Rings& inside, const Rings& below, const SliceOptions& o) {
+    std::vector<Bridge> out;
+    air = opened(air, o.width);
+    const Rings all = air;
+    for (const auto& ring : all) {
+        if (area({ring}) < 4 * o.width * o.width || air.empty()) continue;
+        const Rings island = both(air, {ring});
+        if (island.empty()) continue;
+        air = less(air, island);
+        Bridge best;
+        best.over = both(grown(island, std::max(1.0, 2 * o.width)), inside);
+        double most = 0, shortest = kInf;
+        for (int k = 0; k < 12; ++k) {
+            const double angle = k * kPi / 12;
+            double whole = 0, held = 0, longest = 0;
+            for (const auto& l : hatch(best.over, angle, o.width)) {
+                const V2 a = l.front(), b = l.back(), d = norm(b - a);
+                // The walls beside its ends carry it as well.
+                const auto rests = [&](V2 p, V2 on) {
+                    for (int s = 0; s <= 2; ++s)
+                        if (holds(below, p + on * (s * 0.5 * o.walls * o.width))) return true;
+                    return false;
+                };
+                const double length = len(b - a);
+                whole += length;
+                longest = std::max(longest, length);
+                if (rests(b, d) && rests(a, d * -1)) held += length;
+            }
+            const double share = whole > 0 ? held / whole : 0;
+            if (share > most + 0.02 || (share > most - 0.02 && longest < shortest - 1e-6)) most = std::max(most, share), shortest = longest, best.angle = angle;
+        }
+        if (most > 0.6) out.push_back(std::move(best));
+    }
+    return out;
+}
+
 class Writer {
 public:
     Writer(const SliceOptions& o, Sliced& out) : o_(o), out_(out) {}
@@ -134,11 +187,13 @@ public:
             if (pull) line("G1 E" + num(o_.retract, 3) + " F" + num(o_.retractSpeed * 60, 0));
             out_.stats.seconds += far / o_.travel + (pull ? 2 * o_.retract / o_.retractSpeed : 0);
         }
-        static const char* names[] = {"WALL-OUTER", "WALL-INNER", "SKIN", "FILL", "SUPPORT", "SKIRT"};
+        static const char* names[] = {"WALL-OUTER", "WALL-INNER", "SKIN", "FILL", "SUPPORT", "SKIRT", "BRIM", "BRIDGE"};
         if (bead != last_ || !any_) line(std::string(";TYPE:") + names[static_cast<size_t>(bead)]);
+        // What hangs in the air is to be stiff soon.
+        if (o_.fan > 0 && o_.fan < 255 && (bead == Bead::Bridge) != (last_ == Bead::Bridge)) line("M106 S" + std::to_string(bead == Bead::Bridge ? 255 : o_.fan));
         last_ = bead;
         any_ = true;
-        const double speed = layer_ == 0 ? o_.firstSpeed : bead == Bead::Outer ? o_.wallSpeed : o_.speed;
+        const double speed = layer_ == 0 ? o_.firstSpeed : bead == Bead::Outer ? o_.wallSpeed : bead == Bead::Bridge ? o_.bridgeSpeed : o_.speed;
         // A bead with round sides: as wide as it is meant, less the corners.
         const double through = (o_.width - h_) * h_ + kPi * h_ * h_ / 4, feed = through / (kPi * o_.filament * o_.filament / 4);
         std::string f = " F" + num(speed * 60, 0);
@@ -195,7 +250,7 @@ private:
 
 Sliced slice(const Body& b, const SliceOptions& o) {
     if (!(o.layer > 0.02 && o.width > o.layer && o.nozzle > 0 && o.filament > 0)) fail("slice: the bead must be wider than the layer is high, and both above nothing");
-    if (o.walls < 1 || !(o.speed > 0 && o.wallSpeed > 0 && o.firstSpeed > 0 && o.travel > 0 && o.retractSpeed > 0)) fail("slice: there must be a wall or more, and speeds above nothing");
+    if (o.walls < 1 || !(o.speed > 0 && o.wallSpeed > 0 && o.firstSpeed > 0 && o.bridgeSpeed > 0 && o.travel > 0 && o.retractSpeed > 0)) fail("slice: there must be a wall or more, and speeds above nothing");
     const Skin s = skin(b, std::min(0.02, 1e-3 * b.scale()));
     Bounds box;
     for (const V3& p : s.p) box.add(p);
@@ -206,6 +261,7 @@ Sliced slice(const Body& b, const SliceOptions& o) {
     Sliced out;
     const V3 move{o.x - (box.lo.x + box.hi.x) / 2, o.y - (box.lo.y + box.hi.y) / 2, -box.lo.z};
     if (box.hi.x - box.lo.x > o.bedX || box.hi.y - box.lo.y > o.bedY) out.stats.warnings.push_back("the part is larger than the bed");
+    else if (o.brim > 0 && (box.hi.x - box.lo.x + 2 * o.brim > o.bedX || box.hi.y - box.lo.y + 2 * o.brim > o.bedY)) out.stats.warnings.push_back("the brim reaches past the bed");
     if (tall > o.height) out.stats.warnings.push_back("the part is taller than the printer reaches");
 
     const auto count = static_cast<size_t>(layers);
@@ -253,12 +309,17 @@ Sliced slice(const Body& b, const SliceOptions& o) {
     for (size_t i = 0; i < count; ++i) {
         w.layer(static_cast<int>(i), (static_cast<double>(i) + 1) * o.layer, o.layer);
         if (i == 1 && o.fan > 0) w.line("M106 S" + std::to_string(std::clamp(o.fan, 0, 255)));
-        if (i == 0)
-            for (int k = o.skirt; k > 0; --k) {
-                Rings r = grown(with(shape[0], under[0]), 4 + k * o.width);
+        if (i == 0) {
+            const Rings foot = with(shape[0], under[0]);
+            const auto round = [&](Bead bead, double by) {
+                Rings r = grown(foot, by);
                 std::erase_if(r, [](const std::vector<Pt>& p) { return area({p}) < 0; });
-                w.rings(Bead::Skirt, r);
-            }
+                w.rings(bead, r);
+            };
+            const int brim = o.brim > 0 ? std::max(1, static_cast<int>(std::floor(std::min(o.brim, 100.0) / o.width + 0.5))) : 0;
+            for (int k = brim; k > 0; --k) round(Bead::Brim, (k - 0.5) * o.width);
+            for (int k = brim ? 0 : o.skirt; k > 0; --k) round(Bead::Skirt, 4 + k * o.width);
+        }
         // What is solid here: whatever is not covered by as many layers above and
         // below as the top and the bottom have.
         Rings covered = inner[i];
@@ -270,9 +331,22 @@ Sliced slice(const Body& b, const SliceOptions& o) {
         Rings solidPart = opened(less(inner[i], covered), o.width);
         // Solid a little way into the filling, to hold on to it.
         solidPart = both(grown(solidPart, 2 * o.width), inner[i]);
+        std::vector<Bridge> bridges;
+        if (i > 0) {
+            Rings air = less(inner[i], shape[i - 1]);
+            // Supports end one layer below what they hold.
+            if (o.supports)
+                for (size_t k = 1; k <= std::min<size_t>(i, 2); ++k) air = less(air, grown(under[i - k], o.width + o.supportGap));
+            if (!air.empty()) bridges = bridgesOf(std::move(air), inner[i], shape[i - 1], o);
+            for (const Bridge& b : bridges) solidPart = with(solidPart, b.over);
+        }
         const Rings sparse = less(inner[i], solidPart);
         for (size_t k = wall[i].size(); k-- > 1;) w.rings(Bead::Inner, wall[i][k]);
         if (!wall[i].empty()) w.rings(Bead::Outer, wall[i][0]);
+        for (const Bridge& b : bridges) {
+            w.lines(Bead::Bridge, hatch(both(b.over, solidPart), b.angle, o.width));
+            solidPart = less(solidPart, b.over);
+        }
         const double way = i % 2 ? kPi / 4 : -kPi / 4;
         w.lines(Bead::Solid, hatch(solidPart, way, o.width));
         if (o.infill > 0 && o.pattern == Pattern::Concentric) {

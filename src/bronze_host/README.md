@@ -17,7 +17,7 @@ page and Worker scripts are compiled ahead of time on its first run's profile
 1. leftover microtask and local-fetch drain
 2. clock advance
 3. host tasks (image loads, `webkitGetAsEntry` / settings callbacks), `brokit` ticks (XHR/fetch, WebSocket, sockets, `fs`), Worker messages, `bro.net`, Steam, and window messages
-4. timers
+4. timers, then the animation update: a microtask checkpoint, and the animations' events
 5. rAF callbacks
 6. microtask checkpoint (promise continuations and `MutationObserver` records)
 7. `ResizeObserver` / `IntersectionObserver` pass and Web Animation finish events, followed by their microtask checkpoint
@@ -26,8 +26,9 @@ page and Worker scripts are compiled ahead of time on its first run's profile
 So polled I/O and input-turn microtasks resolve at frame boundaries: an abort
 of an in-flight remote fetch rejects on the next frame's tick, and a mutation
 in an input event handler outside `hostFrame` delivers at step 1 of the next
-frame, whereas one made in a timer or rAF callback delivers at step 6 of the
-same frame before `ResizeObserver` measures layout.
+frame, whereas one made in a timer delivers before the same frame's rAF
+callbacks, and one made in an rAF callback at step 6, before `ResizeObserver`
+measures layout.
 
 ## Collecting between frames
 

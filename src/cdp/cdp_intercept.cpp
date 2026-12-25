@@ -279,9 +279,9 @@ void keepDone(State& s, const ItemPtr& item) {
 std::optional<InterceptedResource> askOnPageThread(const ItemPtr& item, ResourceKind kind) {
     State& s = state();
     Host& h = Host::get();
-    if (!h.serving() || !h.anyEnabled("Fetch")) return std::nullopt;
+    if (!h.serving() || !h.enabledAt(h.pageTarget(), "Fetch")) return std::nullopt;
     announce(h, item);
-    h.runPaused("Fetch", [&] {
+    h.runPaused(h.pageTarget(), "Fetch", [&] {
         announceQueued(h);
         std::lock_guard<std::mutex> lock(s.mutex);
         return item->decision.has_value();
@@ -377,7 +377,8 @@ std::string otherSource(Host& h, const std::string& url, std::string& why) {
 
 void syncInterception(Host& h) {
     State& s = state();
-    const std::string text = h.hasEngine() && h.anyEnabled("Fetch") ? h.fetchPatterns : std::string("null");
+    // The engine's loads are told of under the app's page, whichever they are for.
+    const std::string text = h.hasEngine() ? h.fetchPatternsOf(h.pageTarget()) : std::string("null");
     if (text == s.patternText) return;
     s.patternText = text;
     std::vector<Pattern> patterns;

@@ -13,6 +13,7 @@
 // -----------------------------------------------------------------------------
 
 #include "gfx/font.h"
+#include "render/small_caps.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -53,7 +54,10 @@ public:
         map_.clear();
         fallbacksByPrimary_.clear();
         sharedFallbacks_.clear();
+        smallCaps.clear();
     }
+
+    SmallCaps smallCaps;
 
 private:
     struct Key {
@@ -75,13 +79,17 @@ private:
     std::vector<gfx::FaceRef> sharedFallbacks_;
 };
 
-/// Split `utf8` into runs of characters one face has. Each run's font is
-/// `primary` with only the face changed. `cache` is filled as they are found.
+/// Split `utf8` into runs of characters one face has: `primary`'s own, one of
+/// those the page names after it (Font::more), then the system's. Each run's
+/// font is `primary` with the face changed, and the size as that face adjusts
+/// it; letters `caps` wants small get one of their capitals. `cache` is filled
+/// as they are found.
 ///
 /// Returns an empty vector for empty input. Malformed UTF-8 sequences are
 /// consumed byte-by-byte with replacement character semantics (no throw).
 std::vector<TextRun> splitTextForFallback(std::string_view utf8, const gfx::Font& primary,
-                                          gfx::FontStyle primaryStyle, FontFallbackCache& cache);
+                                          gfx::FontStyle primaryStyle, FontFallbackCache& cache,
+                                          const SmallCapsWanted& caps = {});
 
 /// `text` as valid UTF-8, which everything that shapes or measures relies on.
 /// Every text entry point passes its input through this first.

@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,6 +19,12 @@ struct MediaBackend;
 /// A stretch of a stream that is there, `end` excluded.
 struct StreamRange {
     TimeNs start = 0, end = 0;
+};
+
+/// Which of a stream's tracks an element is to play, by their ids.
+struct StreamChoice {
+    std::vector<uint32_t> sounds;   // heard together; empty for silence
+    uint32_t picture = 0;           // 0 for none
 };
 
 /// How a page's buffer takes what is appended (W3C Media Source Extensions).
@@ -89,6 +96,10 @@ public:
     bool failureTold() const;
     /// Seconds there are from where the element is on; infinite when no more is to come.
     double ahead() const;
+    /// Of one buffer. A track's id is its own in the whole stream.
+    std::vector<TrackInfo> tracks(int id) const;
+    /// Which tracks the element is to play.
+    void choose(StreamChoice choice);
 
     // ── The element's side ───────────────────────────────────────────────
     /// It begins empty for each element that takes it.
@@ -97,6 +108,8 @@ public:
     /// Every buffer has had its tracks.
     bool described() const;
     std::vector<TrackInfo> tracks() const;
+    /// As choose() had it; nothing until then.
+    std::optional<StreamChoice> chosen() const;
     /// `at`, or what begins shortly after it, is there in every buffer, and
     /// `ahead` beyond it; or no more is to come.
     bool holds(TimeNs at, TimeNs ahead) const;
@@ -167,6 +180,7 @@ private:
     double duration_;
     TimeNs played_ = 0;
     StreamRange live_;
+    std::optional<StreamChoice> chosen_;
     int failure_ = 0, reopened_ = 0, attachments_ = 0;
     mutable int looks_ = 0;
     mutable bool failureTold_ = false;

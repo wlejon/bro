@@ -31,9 +31,12 @@ public:
     /// `requested` is what getContext was asked for; attributes() is what
     /// the context grants (ContextAttributes). The backend lives on `thread`
     /// (the engine's, shared by its contexts; null: one of its own).
+    /// `framed`: the device's frame end settles what was encoded. A context
+    /// used on another thread than the device's frames' is not, and its owner
+    /// settles it (client()->settle()).
     WebGL2RenderingContext(int width, int height, render::VulkanContext& device,
                            const ContextAttributes& requested = {},
-                           std::shared_ptr<WebGLThread> thread = nullptr, int version = 2);
+                           std::shared_ptr<WebGLThread> thread = nullptr, int version = 2, bool framed = true);
     ~WebGL2RenderingContext();
 
     /// What getContextAttributes answers.
@@ -80,6 +83,9 @@ public:
     render::LayerImage frameEnd(bool mayLag = false);
     /// Whether anything was drawn since the last frameEnd().
     bool frameWaiting() const { return !lost_ && client_.frameWaiting(); }
+    /// How much has been encoded: the same answer, the same drawing buffer.
+    /// 0 while lost.
+    uint64_t written() const { return lost_ ? 0 : client_.written(); }
     /// The canvas as tightly packed, top-down RGBA (canvasWidth() x
     /// canvasHeight()). False while lost.
     bool readCanvasPixels(std::vector<uint8_t>& out);

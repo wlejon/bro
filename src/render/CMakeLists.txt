@@ -78,6 +78,9 @@ add_library(bro_render STATIC
     raster_renderer.cpp
     font_fallback.cpp
     font_family.cpp
+    font_request.cpp
+    page_face.cpp
+    small_caps.cpp
     system_fonts.cpp
     hb_font.cpp
     math_font.cpp

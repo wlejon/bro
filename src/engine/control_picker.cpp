@@ -1,6 +1,7 @@
 // The pickers of form controls: the calendar of a date or time field, opened by
 // a press on its glyph, and showPicker(), which opens any control's.
 
+#include "engine/base_select_input.h"
 #include "engine/date_picker_overlay.h"
 #include "engine/element_activation.h"
 #include "engine/engine.h"
@@ -92,6 +93,12 @@ void Engine::showControlPicker(dom::Element* el) {
     // The overlays are drawn over the app's own document.
     if (!impl_->document_ || el->document() != impl_->document_.get()) return;
     flushLayoutForRead(el->document());
+    if (dom::isBaseListBox(el)) return;
+    if (dom::hasBasePicker(el)) {
+        showBaseSelectPicker(el);
+        impl_->markAppBaseDirty();
+        return;
+    }
     if (!el->inputControl() && !el->selectControl()) impl_->ensureReplacedElements(el);
 
     const ControlContext ctx{impl_->document_.get(), impl_->renderer_.get(), impl_->window_.get(),
@@ -100,7 +107,7 @@ void Engine::showControlPicker(dom::Element* el) {
     layout::ElInput* input = getElInput(el);
     if (input && input->inputType(el) != layout::ElInput::InputType::Color) {
         openDatePicker(ctx, el);
-    } else if (input || getElSelect(el)) {
+    } else if (input || el->selectControl()) {
         // The list and the colours open as a press on the control opens them.
         MouseDispatchState scratch;
         focusNewControl(ctx, scratch, el, 0, 0);

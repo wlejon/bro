@@ -37,6 +37,8 @@ public:
         d_ += buf;
         return *this;
     }
+    // An arc's flags are one character each: "1.000" would be read as a flag and a number.
+    PathText& flag(bool v) { d_ += v ? "1 " : "0 "; return *this; }
     std::string take() { return std::move(d_); }
 
 private:
@@ -59,8 +61,8 @@ std::array<T, 4> fourOf(const std::vector<T>& v) {
 }
 
 void ellipse(PathText& d, float cx, float cy, float rx, float ry) {
-    d.cmd('M').at(cx - rx, cy).cmd('A').at(rx, ry).num(0).num(1).num(0).at(cx + rx, cy);
-    d.cmd('A').at(rx, ry).num(0).num(1).num(0).at(cx - rx, cy).cmd('Z');
+    d.cmd('M').at(cx - rx, cy).cmd('A').at(rx, ry).num(0).flag(true).flag(false).at(cx + rx, cy);
+    d.cmd('A').at(rx, ry).num(0).flag(true).flag(false).at(cx - rx, cy).cmd('Z');
 }
 
 // A rectangle with the radii after `round`, if any.
@@ -83,7 +85,7 @@ void roundedRect(PathText& d, float l, float t, float r, float b, const Words& r
     fit(rx[0] + rx[1], w); fit(rx[3] + rx[2], w); fit(ry[0] + ry[3], h); fit(ry[1] + ry[2], h);
     for (size_t i = 0; i < 4; ++i) { rx[i] *= k; ry[i] *= k; }
     const auto corner = [&](size_t i, float x, float y) {
-        if (rx[i] > 0 && ry[i] > 0) d.cmd('A').at(rx[i], ry[i]).num(0).num(0).num(1).at(x, y);
+        if (rx[i] > 0 && ry[i] > 0) d.cmd('A').at(rx[i], ry[i]).num(0).flag(false).flag(true).at(x, y);
         else d.cmd('L').at(x, y);
     };
     d.cmd('M').at(l + rx[0], t).cmd('L').at(r - rx[1], t);
@@ -267,7 +269,7 @@ private:
                 else if (w[i] == "rotate" && i + 1 < w.size() && cssAngle(w[i + 1], turn)) ++i;
                 else if (w[i] != "ccw" && w[i] != "small") return false;
             }
-            d_.cmd('A').at(rx, ry).num(turn).num(large ? 1.0f : 0.0f).num(clockwise ? 1.0f : 0.0f).at(to.x, to.y);
+            d_.cmd('A').at(rx, ry).num(turn).flag(large).flag(clockwise).at(to.x, to.y);
         } else {
             return false;
         }

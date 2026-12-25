@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace bro::video {
 
@@ -90,7 +91,7 @@ std::unique_ptr<AudioReader> AudioReader::open(std::unique_ptr<MediaSource> sour
     return r;
 }
 
-void AudioReader::seek(TimeNs at) {
+void AudioReader::seekOwn(TimeNs at) {
     from_ = std::max<TimeNs>(0, at);
     source_->seekTo(from_);
     decoder_->flush();
@@ -144,7 +145,65 @@ void AudioReader::put(const std::vector<float>& samples, std::vector<float>& out
     out.resize(at + static_cast<size_t>(got) * channels_);
 }
 
-AudioReader::Got AudioReader::read(std::vector<float>& out) {
+void AudioReader::join(std::unique_ptr<AudioReader> other) {
+    if (!other || other->rate_ != rate_) return;
+    if (parts_.empty()) parts_.push_back({nullptr, {}, channels_, false});
+    parts_.push_back({std::move(other), {}, 0, false});
+    parts_.back().channels = parts_.back().reader->channels_;
+}
+
+uint32_t AudioReader::channels() const {
+    uint32_t most = channels_;
+    for (const Part& p : parts_) most = std::max(most, p.channels);
+    return most;
+}
+
+void AudioReader::seek(TimeNs at) {
+    seekOwn(at);
+    for (Part& p : parts_) {
+        if (p.reader) p.reader->seek(at);
+        p.have.clear();
+        p.ended = false;
+    }
+}
+
+AudioReader::Got AudioReader::read(std::vector<float>& out) { return parts_.empty() ? readOwn(out) : readMixed(out); }
+
+/// As much as all of them have that have not ended.
+AudioReader::Got AudioReader::readMixed(std::vector<float>& out) {
+    out.clear();
+    const size_t enough = rate_ / 50;
+    size_t most = 0, ready = SIZE_MAX;
+    std::vector<float> got;
+    for (Part& p : parts_) {
+        while (!p.ended && p.have.size() / p.channels < enough) {
+            const Got what = p.reader ? p.reader->read(got) : readOwn(got);
+            if (what == Got::NotYet) break;
+            p.ended = what == Got::End;
+            if (!p.ended) p.have.insert(p.have.end(), got.begin(), got.end());
+        }
+        const size_t frames = p.have.size() / p.channels;
+        most = std::max(most, frames);
+        if (!p.ended) ready = std::min(ready, frames);
+    }
+    if (ready == SIZE_MAX) ready = most;   // all have ended
+    if (!ready) return std::all_of(parts_.begin(), parts_.end(), [](const Part& p) { return p.ended; }) ? Got::End : Got::NotYet;
+
+    const uint32_t channels = this->channels();
+    out.assign(ready * channels, 0.0f);
+    for (Part& p : parts_) {
+        const size_t n = std::min(ready, p.have.size() / p.channels);
+        for (size_t i = 0; i < n; ++i)
+            for (uint32_t c = 0; c < channels; ++c) {
+                // One channel is heard on both sides.
+                if (p.channels == 1 ? c < 2 : c < p.channels) out[i * channels + c] += p.have[i * p.channels + (p.channels == 1 ? 0 : c)];
+            }
+        p.have.erase(p.have.begin(), p.have.begin() + static_cast<ptrdiff_t>(n * p.channels));
+    }
+    return Got::Sound;
+}
+
+AudioReader::Got AudioReader::readOwn(std::vector<float>& out) {
     out.clear();
     while (out.empty()) {
         if (silence_ > 0) {

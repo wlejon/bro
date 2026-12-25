@@ -22,7 +22,8 @@ for (const s of ['<w:ins ', '<w:del ', '<w:delText>old<', '<w:rPrChange ', '<w:p
 assert(z.has('word/comments.xml') && /w15:done="1"/.test(z.text('word/commentsExtended.xml')), 'comments and their state');
 
 const d = bro.doc.read(bytes);
-eq(d.text(), 'Plain noted and new\nbig\nkept\nhere\nJoined line\nstays', 'read as accepted');
+// The last line is the empty paragraph Word wants after a table that ends a document.
+eq(d.text(), 'Plain noted and new\nbig\nkept\nhere\nJoined line\nstays\n', 'read as accepted');
 eq([d.comments.length, d.comments[0].author, d.comments[0].text, d.comments[0].done, d.comments[0].replies[0].text], [1, 'Bob', 'Why?\nReally', true, 'Because'], 'a thread');
 eq(d.blocks[0].runs.find((r) => r.comments).text, 'noted', 'what it is on');
 

@@ -8,6 +8,7 @@ add_library(bro_cad STATIC
     combine.cpp
     build.cpp
     build_sweep.cpp
+    build_fold.cpp
     blend.cpp
     blend_roll.cpp
     tweak.cpp

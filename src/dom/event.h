@@ -369,6 +369,18 @@ private:
     bool isComposing_ = false;
 };
 
+// `textInput`: the text a key typed, between its beforeinput and its input.
+class TextEvent : public Event {
+public:
+    explicit TextEvent(const std::string& data) : Event("textInput", /*bubbles=*/true, /*cancelable=*/true), data_(data) {}
+    ~TextEvent() override = default;
+
+    const std::string& data() const { return data_; }
+
+private:
+    std::string data_;
+};
+
 // IME composition events (compositionstart / compositionupdate /
 // compositionend). `data` is the current preedit for updates, the text being
 // replaced for compositionstart, and the committed text ("" on cancel) for

@@ -633,6 +633,8 @@ void setVideoDevice(render::VulkanContext* vulkan) {
 #endif
 }
 
+render::VulkanContext* videoDevice() { return g_device.load(); }
+
 bool vulkanDecodes(Codec codec) {
     render::VulkanContext* const vulkan = g_device.load();
     if (!vulkan || !vulkan->videoQueue()) return false;

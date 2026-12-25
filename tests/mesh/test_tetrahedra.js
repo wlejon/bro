@@ -48,9 +48,10 @@ const box = (lo, hi, inward = false) => {
     for (let i = 0; i < 8; ++i) positions.push(i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]);
     const indices = [0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5];
     if (inward) for (let k = 0; k < indices.length; k += 3) [indices[k], indices[k + 1]] = [indices[k + 1], indices[k]];
-    return { positions, indices };
+    // (An Array would be read as float32, and 0.2 is no such number.)
+    return { positions: Float64Array.from(positions), indices };
 };
-const both = (a, b) => ({ positions: [...a.positions, ...b.positions], indices: [...a.indices, ...b.indices.map((v) => v + a.positions.length / 3)] });
+const both = (a, b) => ({ positions: Float64Array.from([...a.positions, ...b.positions]), indices: [...a.indices, ...b.indices.map((v) => v + a.positions.length / 3)] });
 
 // A box stays a box, whichever way it faces.
 {

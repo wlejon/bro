@@ -71,8 +71,6 @@ public:
     /// Rows of getStats(), whose ids begin with `transport`.
     void stats(std::vector<StatRow>& rows, const std::string& transport) const;
     const Bandwidth& bandwidth() const { return bandwidth_; }
-    uint64_t bytesSent() const { return wireSent_; }
-    uint64_t bytesReceived() const { return wireReceived_; }
 
 private:
     struct Encoding {
@@ -85,6 +83,7 @@ private:
         // With a FrameTap those two are of what goes into it, and these of
         // what comes back.
         bool backNeedsKey = true;
+        Micros keyAt = 0;      // when the last key frame went out
         uint16_t keyWent = 0;  // the number of the last key frame that went in
         std::optional<int64_t> backAt;
         std::array<uint16_t, 5> widths{}, heights{};  // of the last key frame's layers
@@ -177,7 +176,7 @@ private:
     ByteBuffer went_;              // the last that was sent
     Micros sharedAt_ = 0, syncAt_ = 0;
     RateWindow sentRate_{1'000'000};
-    uint64_t wireSent_ = 0, wireReceived_ = 0;
+    uint64_t wireSent_ = 0;
     Micros reportedAt_ = 0;
     uint64_t reportedBytes_ = 0;
 };

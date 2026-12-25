@@ -200,7 +200,11 @@ function checkEventLoopAndMicrotaskOrdering() {
            'timers fire in (dueTime, FIFO) order: ' + JSON.stringify(log));
     assert(idxT12 < idxRaf1 && idxRaf1 < idxRaf3,
            'step-4 timers fire before step-5 rAF: ' + JSON.stringify(log));
-    assert(idxRaf3 < idxMtTimer && idxMtTimer < idxMtRaf && idxMo > idxRaf3,
+    // The animation update between timers and rAF has a microtask checkpoint of its own.
+    assert(idxT5 < idxMtTimer && idxMtTimer < idxRaf1,
+           'microtasks of step-4 timers drain before step-5 rAF: ' + JSON.stringify(log));
+    // The observer's microtask was queued by the attribute, ahead of the callback's own.
+    assert(idxRaf3 < idxMo && idxMo < idxMtRaf,
            'step-6 microtasks and MutationObserver drain after step-5 rAF in FIFO order: ' + JSON.stringify(log));
     assert(idxRo > idxMtRaf && idxRo > idxMo && Math.abs(measuredRoWidth - 120) < 1,
            'step-6b ResizeObserver fires after step-6 with updated 120px width (got ' + measuredRoWidth + '): ' +

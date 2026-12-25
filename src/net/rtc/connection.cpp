@@ -690,12 +690,12 @@ void Connection::requestStats(uint32_t id) {
     if (closed_) return;
     std::vector<std::shared_ptr<LinkRef>> refs;
     for (const auto& [key, t] : transports_) refs.push_back(t.ref);
-    service_->host.post([refs = std::move(refs), id, events = events_](Micros now) {
+    service_->host.post([refs = std::move(refs), id, events = events_](Micros) {
         RtcEvent e;
         e.kind = RtcEvent::Kind::Stats;
         e.id = id;
         for (const auto& ref : refs)
-            if (ref->link) ref->link->stats(e.rows, now);
+            if (ref->link) ref->link->report(e.rows);
         events->push(std::move(e));
     });
 }

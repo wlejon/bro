@@ -16,13 +16,17 @@
 // owns (its window's list, its own).
 //
 // The window's onerror, onmessage, onmessageerror, onunhandledrejection and
-// onrejectionhandled only hold their value here: their own dispatches read
-// them as properties and call them (host_error_events.cpp,
-// host_window_message.cpp, host_rejection_events.cpp).
+// onrejectionhandled hear only the events script dispatches here: the user
+// agent's own dispatches read them as properties and call them
+// (host_error_events.cpp, host_window_message.cpp, host_rejection_events.cpp).
+//
+// Where script set none, the window's handler is the `<body on...>` content
+// attribute's.
 
 #include "bronze_host/host_events.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_element.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_membrane.h"
 #include "bronze_host/host_node.h"
@@ -68,6 +72,30 @@ constexpr const char* kDocumentHandlerTypes[] = {
     "error", "fullscreenchange", "fullscreenerror", "pointerlockchange", "pointerlockerror",
     "readystatechange", "visibilitychange",
 };
+
+// The window's that the user agent's own dispatches read as properties.
+constexpr const char* kValueHandlerTypes[] = {"error", "message", "messageerror", "unhandledrejection",
+                                              "rejectionhandled"};
+
+bool isValueHandler(std::string_view type) {
+    for (const char* t : kValueHandlerTypes)
+        if (type == t) return true;
+    return false;
+}
+
+// The window's that <body> and <frameset> reflect.
+constexpr const char* kReflectedTypes[] = {
+    "blur", "error", "focus", "load", "resize", "scroll", "afterprint", "beforeprint",
+    "beforeunload", "hashchange", "languagechange", "message", "messageerror", "offline",
+    "online", "pagehide", "pageshow", "popstate", "rejectionhandled", "storage",
+    "unhandledrejection", "unload",
+};
+
+bool isReflected(std::string_view type) {
+    for (const char* t : kReflectedTypes)
+        if (type == t) return true;
+    return false;
+}
 
 struct HandlerSlot {
     ev::Persistent fn;    // the attribute's value; undefined when it holds none
@@ -124,72 +152,55 @@ void writeHandler(dom::Document* doc, const std::string& type, bool onWindow, co
     slot->onWindow = onWindow;
     std::weak_ptr<HandlerSlot> weak = slot;
     const std::string origin = (onWindow ? "window on" : "document on") + type + " handler";
-    auto call = [weak, origin, doc](dom::Event& evt) {
+    const bool readElsewhere = onWindow && isValueHandler(type);
+    const ListenerCall how = onWindow && type == "error" ? ListenerCall::WindowError : ListenerCall::Handler;
+    auto call = [weak, origin, doc, readElsewhere, how](dom::Event& evt) {
         auto s = weak.lock();
         if (!s || !ev::isFunction(s->fn.get())) return;
+        if (readElsewhere && evt.isTrusted()) return;
         // Copies: the handler may set the attribute again, which
         // replaces what the slot holds while it runs.
         ev::Persistent handler(s->fn.get());
         ev::Persistent thisObj(s->self.get());
-        callBronzeListener(handler, thisObj, evt, origin.c_str(), doc, ListenerCall::Handler);
+        callBronzeListener(handler, thisObj, evt, origin.c_str(), doc, how);
     };
     slot->handle = listOf(doc, onWindow).add(type, call);
     if (!slot->handle) return;
     doc->hostSlots()[key] = slot;
 }
 
+// The function of `<body on<type>="...">`, the window's handler while script
+// has set none; null without one.
+Value bodyAttributeHandler(dom::Document* doc, const std::string& type) {
+    dom::Element* body = doc ? doc->body() : nullptr;
+    if (!body || !body->hasAttribute("on" + type)) return ev::null();
+    const CompartmentScope scope(doc);
+    const ev::Persistent wrapper(hostElementValue(body));
+    return attributeHandlerValue(wrapper.get(), type);
+}
+
 // One attribute of the window or, `onWindow` false, the document. `targetOf`
 // answers the document whose slot it is.
 void installHandlerAttribute(ObjectBuilder& b, const std::string& type, bool onWindow,
                              const DocumentSource& targetOf) {
+    const bool reflected = onWindow && isReflected(type);
     const std::string key = slotKey(type, onWindow);
     const std::string prop = "on" + type;
     b.accessor(
         prop.c_str(),
-        [key, targetOf](Value, std::span<const Value>) -> Value { return readHandler(targetOf(), key); },
-        [type, onWindow, targetOf](Value self_, std::span<const Value> a) -> Value {
+        [key, type, reflected, targetOf](Value, std::span<const Value>) -> Value {
+            dom::Document* doc = targetOf();
+            const Value set = readHandler(doc, key);
+            return reflected && ev::isNull(set) ? bodyAttributeHandler(doc, type) : set;
+        },
+        [type, onWindow, reflected, targetOf](Value self_, std::span<const Value> a) -> Value {
             ev::Persistent self(self_);
             ev::Persistent fn(argAt(a, 0));
-            writeHandler(targetOf(), type, onWindow, self, fn);
+            dom::Document* doc = targetOf();
+            writeHandler(doc, type, onWindow, self, fn);
+            if (reflected && doc && !holds(fn.get())) silenceAttributeHandler(doc->body(), type);
             return ev::undefined();
         });
-}
-
-std::string valueKey(const std::string& type) { return "window-value:" + type; }
-
-Value readValueHandler(dom::Document* doc, const std::string& key) {
-    if (!doc) return ev::null();
-    auto it = doc->hostSlots().find(key);
-    if (it == doc->hostSlots().end()) return ev::null();
-    return std::static_pointer_cast<ev::Persistent>(it->second)->get();
-}
-
-void writeValueHandler(dom::Document* doc, const std::string& key, Value v) {
-    if (!doc) return;
-    if (!holds(v)) doc->hostSlots().erase(key);
-    else doc->hostSlots()[key] = std::make_shared<ev::Persistent>(v);
-}
-
-// An attribute that holds its value for a dispatch that reads it.
-void installValueHandlerAttribute(ObjectBuilder& b, const std::string& type, const DocumentSource& targetOf) {
-    const std::string key = valueKey(type);
-    const std::string prop = "on" + type;
-    b.accessor(
-        prop.c_str(),
-        [key, targetOf](Value, std::span<const Value>) -> Value { return readValueHandler(targetOf(), key); },
-        [key, targetOf](Value, std::span<const Value> a) -> Value {
-            writeValueHandler(targetOf(), key, argAt(a, 0));
-            return ev::undefined();
-        });
-}
-
-constexpr const char* kValueHandlerTypes[] = {"error", "message", "messageerror", "unhandledrejection",
-                                              "rejectionhandled"};
-
-bool isValueHandler(std::string_view type) {
-    for (const char* t : kValueHandlerTypes)
-        if (type == t) return true;
-    return false;
 }
 
 // The document whose window a <body> or <frameset> reflects the handlers of.
@@ -202,27 +213,25 @@ dom::Document* reflectedWindow(Value self) {
 // An attribute of <body> and <frameset> that is the window's. Set, it is
 // called on the window, as window.on<type> = f would have it.
 void installReflectingAttribute(ObjectBuilder& b, const std::string& type) {
-    const bool byValue = isValueHandler(type);
-    const std::string key = byValue ? valueKey(type) : slotKey(type, /*onWindow=*/true);
+    const std::string key = slotKey(type, /*onWindow=*/true);
     const std::string prop = "on" + type;
     b.accessor(
         prop.c_str(),
-        [byValue, key, type](Value self_, std::span<const Value>) -> Value {
-            dom::Document* doc = reflectedWindow(self_);
+        [key, type](Value self_, std::span<const Value>) -> Value {
+            const ev::Persistent self(self_);
+            dom::Document* doc = reflectedWindow(self.get());
             if (!doc) return ev::null();
-            const ev::Persistent set(byValue ? readValueHandler(doc, key) : readHandler(doc, key));
-            return ev::isNull(set.get()) ? attributeHandlerValue(self_, type) : set.get();
+            const ev::Persistent set(readHandler(doc, key));
+            return ev::isNull(set.get()) ? attributeHandlerValue(self.get(), type) : set.get();
         },
-        [byValue, key, type](Value self_, std::span<const Value> a) -> Value {
+        [type](Value self_, std::span<const Value> a) -> Value {
+            const ev::Persistent self(self_);
             const ev::Persistent fn(argAt(a, 0));
-            dom::Document* doc = reflectedWindow(self_);
+            dom::Document* doc = reflectedWindow(self.get());
             if (!doc) return ev::undefined();
-            if (byValue) {
-                writeValueHandler(doc, key, fn.get());
-                return ev::undefined();
-            }
             const ev::Persistent window(windowProxyFor(compartmentForDocument(doc)));
             writeHandler(doc, type, /*onWindow=*/true, window, fn);
+            if (!holds(fn.get())) silenceAttributeHandler(hostNodeStateOfValue(self.get())->el, type);
             return ev::undefined();
         });
 }
@@ -233,26 +242,19 @@ bool windowDispatchReads(const std::string& type) { return isValueHandler(type);
 
 bool windowHandlerSet(dom::Document* doc, const std::string& type) {
     if (!doc) return false;
-    return doc->hostSlots().count(isValueHandler(type) ? valueKey(type) : slotKey(type, /*onWindow=*/true)) != 0;
+    return doc->hostSlots().count(slotKey(type, /*onWindow=*/true)) != 0;
 }
 
 void eraseDocumentHandlers(dom::Document* doc) {
     if (!doc) return;
     std::vector<std::string> listening;
-    std::erase_if(doc->hostSlots(), [&](const auto& slot) {
-        const std::string& key = slot.first;
+    for (const auto& [key, slot] : doc->hostSlots())
         if (key.starts_with("window:") || key.starts_with("document:")) listening.push_back(key);
-        return key.starts_with("window-value:");
-    });
     for (const std::string& key : listening) dropSlot(doc, key);
 }
 
 void decorateWindowReflectingProto(ObjectBuilder& b) {
-    for (const char* t : {"blur", "error", "focus", "load", "resize", "scroll", "afterprint", "beforeprint",
-                          "beforeunload", "hashchange", "languagechange", "message", "messageerror", "offline",
-                          "online", "pagehide", "pageshow", "popstate", "rejectionhandled", "storage",
-                          "unhandledrejection", "unload"})
-        installReflectingAttribute(b, t);
+    for (const char* t : kReflectedTypes) installReflectingAttribute(b, t);
 }
 
 void installWindowEventHandlers(ObjectBuilder& window) {
@@ -262,7 +264,7 @@ void installWindowEventHandlers(ObjectBuilder& window) {
     const DocumentSource target = [home] { return compartmentDocument(home); };
     for (const char* t : kGlobalHandlerTypes) installHandlerAttribute(window, t, /*onWindow=*/true, target);
     for (const char* t : kWindowHandlerTypes) installHandlerAttribute(window, t, /*onWindow=*/true, target);
-    for (const char* t : kValueHandlerTypes) installValueHandlerAttribute(window, t, target);
+    for (const char* t : kValueHandlerTypes) installHandlerAttribute(window, t, /*onWindow=*/true, target);
 }
 
 void installDocumentEventHandlers(ObjectBuilder& document, const DocumentSource& source) {

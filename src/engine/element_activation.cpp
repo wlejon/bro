@@ -1,13 +1,16 @@
 #include "engine/element_activation.h"
 
+#include "engine/base_select_input.h"
 #include "engine/host_runtime_bridge.h"
 #include "dom/control_state.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/element_geometry.h"
 #include "dom/element_internals.h"
 #include "dom/event.h"
 #include "dom/event_dispatch.h"
 #include "dom/node_handle.h"
+#include "dom/scroll_controls.h"
 #include "dom/shadow_root.h"
 #include "layout/form_control.h"
 #include "layout/form_validation.h"
@@ -15,6 +18,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <filesystem>
 #include <string>
 #include <system_error>
@@ -103,6 +107,8 @@ std::string inputTypeOf(const dom::Element* el) {
 // Whether `el` has activation behaviour (HTML 6.2.1 / DOM 2.9): the click
 // that reaches it does something once dispatched.
 bool hasActivationBehavior(dom::Element* el) {
+    if (choosableOption(el) || dom::isScrollControl(el)) return true;
+    if (isSelectButton(el)) return false;
     if (tagIs(el, "a", "A") || tagIs(el, "area", "AREA")) return el->hasAttribute("href");
     if (tagIs(el, "button", "BUTTON") || tagIs(el, "label", "LABEL")) return true;
     if (tagIs(el, "input", "INPUT")) {
@@ -190,6 +196,14 @@ void labelActivation(dom::Element* label, const dom::MouseEvent& click, dom::Ele
 // The activation behaviour of `el`, its click, at `clicked`, dispatched and not
 // cancelled.
 void runActivationBehavior(dom::Element* el, const dom::MouseEvent& click, dom::Element* clicked) {
+    if (tagIs(el, "option", "OPTION")) {
+        chooseOption(el);
+        return;
+    }
+    if (dom::isScrollControl(el)) {
+        dom::activateScrollControl(el);
+        return;
+    }
     const std::string t = inputTypeOf(el);
     if (t == "button") {
         if (!activationDisabled(el)) hostRuntimeBridge().runButtonCommand(el);
@@ -209,6 +223,17 @@ void runActivationBehavior(dom::Element* el, const dom::MouseEvent& click, dom::
     if (tagIs(el, "button", "BUTTON") || t == "submit" || t == "reset" || t == "image") {
         const dom::ButtonKind kind = dom::buttonKindOf(el);
         dom::Element* owner = dom::formOwner(el);
+        if (t == "image") {
+            // The coordinate it submits: (0, 0) unless a pointer chose one.
+            const dom::AbsolutePoint at = dom::absoluteContentOrigin(el);
+            const bool chosen = click.isTrusted() && click.detail() > 0;
+            const auto within = [chosen](double client, float origin) {
+                return chosen ? static_cast<int>(std::clamp(std::floor(client - origin), 0.0, 1.0e6)) : 0;
+            };
+            dom::ControlState& state = el->ensureControlState();
+            state.clickX = within(click.clientX(), at.x);
+            state.clickY = within(click.clientY(), at.y);
+        }
         if (owner && kind == dom::ButtonKind::Submit) requestFormSubmit(owner, el);
         else if (owner && kind == dom::ButtonKind::Reset) resetForm(owner);
         // One with a command in a form does it only when its type says so:
@@ -325,7 +350,7 @@ KeyActivation keyActivationFor(dom::Element* el, bool enter, bool space) {
     const std::string t = inputTypeOf(el);
     const bool buttonLike = tagIs(el, "button", "BUTTON") || t == "submit" || t == "reset" ||
                             t == "image" || t == "button" || t == "color" || t == "file" ||
-                            detailsOfSummary(el) != nullptr;
+                            detailsOfSummary(el) != nullptr || dom::isScrollControl(el);
     if (enter) {
         if (buttonLike) return KeyActivation::Now;
         if ((tagIs(el, "a", "A") || tagIs(el, "area", "AREA")) && el->hasAttribute("href"))

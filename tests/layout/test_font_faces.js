@@ -1,0 +1,87 @@
+// What a @font-face rule says of its font (unicode-range, size-adjust,
+// ascent-override), the families after the first, small capitals and
+// font-synthesis, and FontFace's descriptors.
+
+const path = require('path');
+const fs = require('fs');
+const dir = path.join(process.env.BRO_APP_DIR, '..', 'style', 'font_face_app', 'ui', 'fonts');
+const file = path.join(dir, 'Inter-Regular.ttf');
+const src = `src: url("${file.replace(/\\/g, '/')}")`;
+
+const style = document.createElement('style');
+style.textContent = `
+@font-face { font-family: Plain; ${src}; }
+@font-face { font-family: Half; ${src}; size-adjust: 50%; }
+@font-face { font-family: Tall; ${src}; ascent-override: 200%; descent-override: 100%; line-gap-override: 0%; }
+@font-face { font-family: Digits; ${src}; unicode-range: U+30-39; }
+@font-face { font-family: Widths; ${src}; font-stretch: 75%; size-adjust: 50%; }
+@font-face { font-family: Widths; ${src}; font-stretch: 100% 125%; }
+@font-face { font-family: Split; ${src}; unicode-range: U+20-7E; }
+@font-face { font-family: Split; ${src}; unicode-range: U+30-39; size-adjust: 200%; }`;
+document.head.appendChild(style);
+const root = document.createElement('div');
+document.body.appendChild(root);
+
+function box(css, text) {
+  root.innerHTML = `<span style="${css}">${text}</span>`;
+  return root.firstChild.getBoundingClientRect();
+}
+const width = (css, text) => box(css, text).width;
+function near(got, want, what, within = 0.6) {
+  assert(Math.abs(got - want) <= within, `${what}: ${got}, not ${want}`);
+}
+
+const letters = width('font: 40px Plain', 'nnnn'), digits = width('font: 40px Plain', '1234');
+assert(letters > 40 && digits > 40, 'the font is there');
+
+near(width('font: 40px Half', 'nnnn'), letters / 2, 'size-adjust: 50%');
+near(box('font: 40px Tall', 'nnnn').height, 120, 'ascent- and descent-override make the line');
+near(width('font: 40px Tall', 'nnnn'), letters, 'and leave the advances');
+
+// Characters outside a face's range come from the next family, those in it do not.
+near(width('font: 40px Digits, Half', 'nnnn'), letters / 2, 'letters, which Digits is not for');
+near(width('font: 40px Digits, Half', '1234'), digits, 'digits, which it is for');
+near(width('font: 40px Digits, Half', '1234nnnn'), digits + letters / 2, 'both');
+// Two rules with one family are one font.
+near(width('font: 40px Split', 'nnnn'), letters, 'the letters of one rule');
+near(width('font: 40px Split', '1234'), digits * 2, 'the digits of the later one');
+
+// The width picks among a family's faces.
+near(width('font: 40px Widths', 'nnnn'), letters, 'normal width');
+near(width('font: 40px Widths; font-stretch: condensed', 'nnnn'), letters / 2, 'condensed');
+near(width('font: 40px Widths; font-stretch: 90%', 'nnnn'), letters / 2, 'the narrower first, up to normal');
+near(width('font: 40px Widths; font-stretch: ultra-expanded', 'nnnn'), letters, 'the widest there is');
+near(width('font: 40px Plain; font-variation-settings: "wght" 900', 'nnnn'), letters, 'a font that is not variable');
+
+// Small capitals: made at 0.7, or the font's own; none where neither may be.
+const caps = width('font: 40px Plain', 'NNNN');
+const small = width('font: 40px Plain; font-variant-caps: small-caps', 'nnnn');
+assert(small > caps * 0.5 && small < caps * 0.95, `small capitals lie below capitals: ${small} of ${caps}`);
+near(width('font: 40px Plain; font-variant-caps: small-caps', 'NNNN'), caps, 'capitals stay');
+
+const computed = (css, name) => { box(css, 'x'); return getComputedStyle(root.firstChild)[name]; };
+assert(computed('font-variant: small-caps tabular-nums', 'fontVariant') === 'small-caps tabular-nums', 'font-variant is read back');
+assert(computed('font-variant: none', 'fontVariantLigatures') === 'none', 'none is about ligatures');
+assert(computed('font-synthesis: style', 'fontSynthesis') === 'style', 'font-synthesis is read back');
+assert(computed('font-synthesis: style', 'fontSynthesisWeight') === 'none', 'what is not named is off');
+
+assert(computed('font-stretch: semi-condensed', 'fontStretch') === '87.5%', 'font-stretch in percent');
+assert(computed('font-variation-settings: "wdth" 80', 'fontVariationSettings') === '"wdth" 80', 'font-variation-settings');
+
+// A script's face says the same things.
+const raw = fs.readFileSync(file);
+const bytes = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+const face = new FontFace('Mine', bytes, { sizeAdjust: '50%', unicodeRange: 'u+20-7e', weight: '100 900' });
+assert(face.sizeAdjust === '50%' && face.unicodeRange === 'U+20-7E' && face.weight === '100 900', 'descriptors: ' + face.unicodeRange);
+assert(face.ascentOverride === 'normal' && face.display === 'auto' && face.stretch === 'normal', 'and what they are unless said');
+document.fonts.add(face);
+near(width('font: 40px Mine', 'nnnn'), letters / 2, 'its size-adjust');
+face.sizeAdjust = '100%';
+near(root.firstChild.getBoundingClientRect().width, letters, 'set anew, the text follows');
+function thrown(fn) { try { fn(); } catch (e) { return e.name; } return null; }
+assert(thrown(() => { face.unicodeRange = 'nonsense'; }) === 'SyntaxError', 'a range that is none');
+assert(thrown(() => new FontFace('X', bytes, { weight: 'heavy' })) === 'SyntaxError', 'a weight that is none');
+const rule = [...document.fonts].find((f) => f.family === 'Half');
+assert(rule && rule.sizeAdjust === '50%' && rule.status === 'loaded', "a rule's face says what the rule does");
+assert(thrown(() => { rule.weight = '700'; }) === 'InvalidModificationError', 'and is changed by its rule');
+console.log('font faces: ok');

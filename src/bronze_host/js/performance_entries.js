@@ -186,7 +186,7 @@
         'first-input': PerformanceEventTiming,
         'layout-shift': LayoutShift,
     };
-    const ENTRY_TYPES = Object.freeze([
+    const ENTRY_TYPES = Object.freeze(native.worker ? ['mark', 'measure', 'resource'] : [
         'event', 'first-input', 'largest-contentful-paint', 'layout-shift', 'long-animation-frame', 'longtask',
         'mark', 'measure', 'navigation', 'paint', 'resource',
     ]);
@@ -341,6 +341,12 @@
             return { timeOrigin: performance.timeOrigin, timing: timing.toJSON(), navigation: pageNavigation.toJSON() };
         },
     };
+    if (native.worker) {
+        // No document, and so nothing of one's loading.
+        delete own.timing;
+        delete own.navigation;
+        own.toJSON = function toJSON() { return { timeOrigin: performance.timeOrigin }; };
+    }
     for (const name of Object.keys(own)) performance[name] = own[name];
     performance.onresourcetimingbufferfull = null;
 
@@ -360,11 +366,13 @@
         [Symbol.iterator]() { return this.entries(); }
         get [Symbol.toStringTag]() { return 'EventCounts'; }
     }
-    const counts = new EventCounts(construction);
-    Object.defineProperty(performance, 'eventCounts', { value: counts, enumerable: true, configurable: true });
-    Object.defineProperty(performance, 'interactionCount', {
-        get() { return native.interactions(); }, enumerable: true, configurable: true,
-    });
+    if (!native.worker) {
+        const counts = new EventCounts(construction);
+        Object.defineProperty(performance, 'eventCounts', { value: counts, enumerable: true, configurable: true });
+        Object.defineProperty(performance, 'interactionCount', {
+            get() { return native.interactions(); }, enumerable: true, configurable: true,
+        });
+    }
 
     // ---- the observer ---------------------------------------------------------
 
@@ -481,7 +489,11 @@
 
     Object.assign(g, {
         PerformanceObserver, PerformanceObserverEntryList, PerformanceEntry, PerformanceMark, PerformanceMeasure,
-        PerformanceResourceTiming, PerformanceNavigationTiming, PerformancePaintTiming, LargestContentfulPaint,
+        PerformanceResourceTiming,
+    });
+    if (native.worker) return;
+    Object.assign(g, {
+        PerformanceNavigationTiming, PerformancePaintTiming, LargestContentfulPaint,
         PerformanceLongTaskTiming, TaskAttributionTiming, PerformanceLongAnimationFrameTiming, PerformanceScriptTiming,
         PerformanceEventTiming, LayoutShift, LayoutShiftAttribution, EventCounts,
     });

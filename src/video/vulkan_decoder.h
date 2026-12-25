@@ -16,6 +16,9 @@ namespace bro::video {
 /// (device_decoder.h).
 void setVideoDevice(render::VulkanContext* vulkan);
 
+/// That device, or null.
+render::VulkanContext* videoDevice();
+
 /// Whether that device decodes `codec`.
 bool vulkanDecodes(Codec codec);
 

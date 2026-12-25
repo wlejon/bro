@@ -13,9 +13,11 @@ const until = (pred, what, timeoutMs = 60000) => {
     return got;
 };
 
-// The app served; `browser` is the address it printed.
-function launch(app) {
-    const child = cp.spawn(headless, [app, '--remote-debugging-port=0'], { stdio: ['ignore', 'pipe', 'pipe'] });
+// The app served; `browser` is the address it printed. The fixture declares no
+// permissions: `grants` are capabilities its host gives it ('net').
+function launch(app, grants = '') {
+    const options = grants ? ['--grant', grants] : [];
+    const child = cp.spawn(headless, [...options, app, '--remote-debugging-port=0'], { stdio: ['ignore', 'pipe', 'pipe'] });
     const served = { child, log: '', exit: undefined, browser: '', port: 0 };
     const keep = (d) => { served.log = (served.log + d).slice(-20000); };
     child.stdout.on('data', keep);

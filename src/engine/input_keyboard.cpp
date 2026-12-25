@@ -1,4 +1,5 @@
 #include "engine/focus_order.h"
+#include "engine/base_select_input.h"
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
 #include "engine/game_input.h"
@@ -29,6 +30,7 @@
 #include <algorithm>
 #include <cctype>
 #include <functional>
+#include <string_view>
 #include <vector>
 
 namespace bro::engine {
@@ -43,18 +45,18 @@ void Engine::Impl::dispatchFocusEvents(dom::Element* oldTarget, dom::Element* ne
         dispatchEvent(oldTarget, blurEvt);
     }
 
-    if (newTarget) {
-        dom::FocusEvent focusEvt("focus", false, false);
-        focusEvt.setRelatedTarget(oldTarget);
-        focusEvt.setIsTrusted(true);
-        dispatchEvent(newTarget, focusEvt);
-    }
-
     if (oldTarget) {
         dom::FocusEvent focusoutEvt("focusout", true, false);
         focusoutEvt.setRelatedTarget(newTarget);
         focusoutEvt.setIsTrusted(true);
         dispatchEvent(oldTarget, focusoutEvt);
+    }
+
+    if (newTarget) {
+        dom::FocusEvent focusEvt("focus", false, false);
+        focusEvt.setRelatedTarget(oldTarget);
+        focusEvt.setIsTrusted(true);
+        dispatchEvent(newTarget, focusEvt);
     }
 
     if (newTarget) {
@@ -64,6 +66,32 @@ void Engine::Impl::dispatchFocusEvents(dom::Element* oldTarget, dom::Element* ne
         dispatchEvent(newTarget, focusinEvt);
     }
 }
+
+namespace {
+
+// The inputType of what a key does to a focused text control's value; null for
+// one that leaves it alone.
+const char* editOfKey(const ActiveTextControl& tc, int keycode, int mod) {
+    if (keycode == platform::kc::Backspace) return "deleteContentBackward";
+    if (keycode == platform::kc::Delete) return "deleteContentForward";
+    if (tc.textarea && (keycode == platform::kc::Return || keycode == platform::kc::KpEnter)) return "insertLineBreak";
+    if (!platform::hasPrimaryMod(mod) || (keycode != platform::kc::Z && keycode != platform::kc::Y)) return nullptr;
+    if (keycode == platform::kc::Y || (mod & platform::kmod::Shift))
+        return (tc.input ? tc.input->canRedo() : tc.textarea->canRedo()) ? "historyRedo" : nullptr;
+    return (tc.input ? tc.input->canUndo() : tc.textarea->canUndo()) ? "historyUndo" : nullptr;
+}
+
+// Focus brings the caret into an editing host that has none.
+void placeCaretIn(dom::Document& doc, dom::Element* host) {
+    dom::Selection* sel = doc.selection();
+    if (!sel || editableHostOf(host) != host) return;
+    if (sel->rangeCount() > 0)
+        for (dom::Node* n = sel->focusNode(); n; n = n->parentNode())
+            if (n == host) return;
+    sel->collapse(host, 0);
+}
+
+}  // namespace
 
 void Engine::handleProgrammaticFocus(dom::Document* doc, dom::Element* oldEl,
                                      dom::Element* newEl) {
@@ -106,6 +134,7 @@ void Engine::handleProgrammaticFocus(dom::Document* doc, dom::Element* oldEl,
         }
         safeStartTextInput(impl_->window_.get());
     } else if (newEl && (inEditableHost(newEl) || newEl->controlKind() == dom::ControlKind::Terminal)) {
+        placeCaretIn(*impl_->document_, newEl);
         safeStartTextInput(impl_->window_.get());
     } else {
         safeStopTextInput(impl_->window_.get());
@@ -323,6 +352,8 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
         if (target) impl_->dispatchEvent(target, evt);
 
         if (!evt.defaultPrevented()) {
+            // (An open base select closes, and Tab goes on from it.)
+            baseSelectKey(impl_->document_->activeElement(), keycode, mod);
             impl_->advanceFocus((mod & platform::kmod::Shift) != 0);
             impl_->uiDirty_ = true;
         }
@@ -338,7 +369,8 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
         if (!target) target = impl_->document_->body();
         if (target) impl_->dispatchEvent(target, evt);
         if (!evt.defaultPrevented() && !repeat) {
-            requestTopLayerClose(impl_->document_.get());
+            if (!baseSelectKey(impl_->document_->activeElement(), keycode, mod))
+                requestTopLayerClose(impl_->document_.get());
             impl_->uiDirty_ = true;
         }
         return;
@@ -501,7 +533,11 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
     bool keydownDispatched = false;
     // A key that activates the focused element (keyActivationFor): Enter
     // clicks a button or a link now, Space arms the click of its keyup.
-    auto keyActivates = [this, keycode](dom::Element* el) {
+    auto keyActivates = [this, keycode, mod](dom::Element* el) {
+        if (baseSelectKey(el, keycode, mod)) {
+            impl_->uiDirty_ = true;
+            return true;
+        }
         const bool enter = keycode == platform::kc::Return || keycode == platform::kc::KpEnter;
         switch (keyActivationFor(el, enter, keycode == platform::kc::Space)) {
             case KeyActivation::Now:
@@ -559,6 +595,14 @@ void Engine::handleKeyDown(int keycode, int scancode, int mod, bool repeat) {
         }
         if (keyActivates(activeEl)) return;
         const bool isInput = getElInput(activeEl) != nullptr;
+        if (const auto tc = activeTextControlOf(impl_->document_.get()); tc.editable) {
+            if (const char* edit = editOfKey(tc, keycode, mod)) {
+                const bool breaks = std::string_view(edit) == "insertLineBreak";
+                if (!editAllowed(activeEl, edit, breaks ? "\n" : "", /*typed=*/breaks)) return;
+                activeEl = handle.get();
+                if (!activeEl || activeEl != impl_->document_->activeElement()) return;
+            }
+        }
         if (auto* input = getElInput(activeEl); input && input->isFocused()) {
             result = input->handleKeyDown(activeEl, keycode, mod);
         } else if (auto* textarea = getElTextarea(activeEl); textarea && textarea->isFocused()) {
@@ -737,7 +781,8 @@ void Engine::Impl::focusByKey(dom::Element* nextEl) {
         std::string v = dom::editText(nextEl);
         newTa->setCursorPos(static_cast<int>(v.size()));
         safeStartTextInput(window_.get());
-    } else if (nextEl->controlKind() == dom::ControlKind::Terminal) {
+    } else if (nextEl->controlKind() == dom::ControlKind::Terminal || inEditableHost(nextEl)) {
+        placeCaretIn(*document_, nextEl);
         safeStartTextInput(window_.get());
     } else {
         safeStopTextInput(window_.get());

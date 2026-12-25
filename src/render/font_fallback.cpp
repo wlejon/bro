@@ -139,7 +139,8 @@ void FontFallbackCache::rememberFallback(uint32_t primaryId, const gfx::FaceRef&
 // -----------------------------------------------------------------------------
 
 std::vector<TextRun> splitTextForFallback(std::string_view utf8, const gfx::Font& primary,
-                                          gfx::FontStyle primaryStyle, FontFallbackCache& cache) {
+                                          gfx::FontStyle primaryStyle, FontFallbackCache& cache,
+                                          const SmallCapsWanted& caps) {
     std::vector<TextRun> runs;
     if (utf8.empty()) return runs;
 
@@ -154,6 +155,7 @@ std::vector<TextRun> splitTextForFallback(std::string_view utf8, const gfx::Font
     auto flushRun = [&](std::size_t end) {
         if (end <= runStart || !runFace) return;
         gfx::Font f = primary;
+        if (runFace != primaryFace) f.size = primary.size / primaryFace->sizeAdjust() * runFace->sizeAdjust();
         f.face = runFace;
         runs.push_back(TextRun{runStart, end - runStart, std::move(f)});
         runFace.reset();
@@ -164,7 +166,12 @@ std::vector<TextRun> splitTextForFallback(std::string_view utf8, const gfx::Font
         int32_t cp = nextUtf8(utf8, i);
         if (cp <= 0) continue;
 
-        gfx::FaceRef face = cache.lookup(primaryId, cp);
+        // Not from the cache, which other lists that begin with this face share.
+        gfx::FaceRef face;
+        const bool control = cp < 0x20 || (cp >= 0x7F && cp < 0xA0);
+        if (primary.more && !control && primaryFace->glyph(static_cast<char32_t>(cp)) == 0)
+            face = primary.more->faceWith(static_cast<char32_t>(cp));
+        if (!face) face = cache.lookup(primaryId, cp);
         if (!face) {
             // Primary first — covers the vast majority of ASCII / CJK when
             // the primary is a full-coverage font.
@@ -189,6 +196,7 @@ std::vector<TextRun> splitTextForFallback(std::string_view utf8, const gfx::Font
             }
             cache.store(primaryId, cp, face);
         }
+        if (caps) face = cache.smallCaps.faceFor(face, static_cast<char32_t>(cp), caps);
 
         if (!runFace) {
             runFace = face;

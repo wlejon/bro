@@ -23,6 +23,7 @@ uint64_t startRoleWorker(RoleWorkerScript script, std::unique_ptr<WorkerRole> ro
     auto worker = std::make_unique<WorkerInstance>(std::move(script.path), std::move(script.baseFolder), script.mounts,
                                                    id, std::move(script.source), script.module, std::string(),
                                                    std::move(script.appDir));
+    worker->setGpu(script.gpu);
     worker->setRole(std::move(role));
     std::lock_guard<std::mutex> lock(g_mu);
     worker->start();

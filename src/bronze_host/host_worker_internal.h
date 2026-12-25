@@ -13,6 +13,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -28,20 +29,16 @@ inline Value trustedEvent(Value event) {
 }
 
 // A cancelable `error` event; `error` is what was thrown, which only the
-// worker's own side has. A realm without the ErrorEvent class gets an Event
-// with its members.
+// worker's own side has.
 inline Value makeWorkerErrorEvent(const std::string& message, const std::string& filename, int lineno,
                                   Value error = ev::null()) {
     const ev::Persistent thrown(error);
-    const bool hasClass = ev::isFunction(ev::globalValue("ErrorEvent").value);
-    ObjectBuilder b(hasClass ? ev::createObject()
-                             : ev::makeEvent(ev::undefined(), "error", ev::EventFlag::Cancelable));
+    ObjectBuilder b;
     b.set("message", ev::fromUtf8(message));
     b.set("filename", ev::fromUtf8(filename));
     b.set("lineno", ev::fromDouble(lineno));
     b.set("colno", ev::fromDouble(0));
     b.set("error", thrown.get());
-    if (!hasClass) return trustedEvent(b.get());
     b.set("cancelable", ev::fromBool(true));
     return trustedEvent(makeHostEvent("ErrorEvent", "error", b.get()));
 }
@@ -123,6 +120,13 @@ public:
     void setAotBuild(WorkerAotBuild* build) { aotBuild_ = build; }
     // {confined: true} (host_confine.h): set before start().
     void setConfined(bool confined) { confined_ = confined; }
+    // Whether an OffscreenCanvas of its may draw with the GPU: before start().
+    void setGpu(bool gpu) { gpu_ = gpu; }
+    // Its global's `location` and `name` (a role has its own): before start().
+    void setScope(std::string url, std::string name) {
+        url_ = std::move(url);
+        name_ = std::move(name);
+    }
     void waitForExit() {
         if (workerThread_.joinable()) workerThread_.join();
     }
@@ -131,6 +135,13 @@ public:
     // uses (host_realm_link.h): set before start().
     void setRole(std::unique_ptr<WorkerRole> role) { role_ = std::move(role); }
     void setOrigin(WebOrigin origin) { origin_ = std::move(origin); }
+    // The thread that holds its Worker object (makerThread()) and what wakes
+    // that thread's loop: before start().
+    void setMaker(uint64_t thread, std::function<void()> wake) {
+        maker_ = thread;
+        wakeMaker_ = std::move(wake);
+    }
+    uint64_t maker() const { return maker_; }
 
     // Has the thread end, without waiting for it.
     void requestStop() {
@@ -195,7 +206,7 @@ public:
         return type == "error" ? &page().onerror : nullptr;
     }
 
-    // The `Worker` object's side, in the realm of the page that made it. Made
+    // The `Worker` object's side, in the realm of the page or worker that made it. Made
     // on first use, there: a role's worker, which no page has an object of,
     // is made and freed on any thread and must hold no root.
     struct PageSide {
@@ -223,6 +234,9 @@ private:
     std::string aotDir_;
     std::string appDir_;
     bool confined_ = false;
+    bool gpu_ = false;
+    std::string url_;
+    std::string name_;
     WorkerAotBuild* aotBuild_ = nullptr;
     WorkerAotRun workerAot_;
 
@@ -244,11 +258,36 @@ private:
     std::unique_ptr<PageSide> page_;
     std::unique_ptr<WorkerRole> role_;
     WebOrigin origin_;
+    uint64_t maker_ = 0;
+    std::function<void()> wakeMaker_;
     int drainDepth_ = 0;
     bool gcFreed_ = false;
 };
 
 uint64_t nextWorkerId();
+
+// What `new Worker` takes from the page or worker that calls it.
+struct WorkerMaker {
+    std::string folder;  // a relative script path is of this one
+    std::string base;    // the worker's own base folder (its fs, fetch and storage)
+    std::string appDir;
+    std::string aotDir;
+    const util::AssetMounts* mounts = nullptr;
+    bool gpu = false;
+};
+// The `Worker` class of the current realm; `maker` is asked at each `new`.
+void installWorkerClass(std::function<WorkerMaker()> maker);
+// The calling worker is ending: those it made end first, and nothing of them
+// reaches its realm again.
+void endWorkersMadeHere();
+
+// An exception for the calling worker's own `error` event. False on the page.
+bool reportToWorkerScope(Value thrown);
+
+// The file `path` (workerScriptPath's, of `url`) is: under a mount, in the app's
+// folder for a bro://app/ URL, or relative to `folder`.
+std::string workerScriptFile(const std::string& url, const std::string& path, const std::string& folder,
+                             const std::string& appDir, const util::AssetMounts* mounts);
 
 // The file a Worker or importScripts URL names: a file:// or bro://app/ URL's
 // path (percent-decoded, query and fragment dropped), or a path as given.

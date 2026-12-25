@@ -38,6 +38,8 @@ void bro_cad_drawing_main() {}
 void bro_cad_assembly_main() {}
 void bro_intl_locale_main() {}
 void bro_events_main() {}
+void bro_common_events_main() {}
+void bro_worker_scope_main() {}
 void bro_clipboard_main() {}
 void bro_file_system_main() {}
 void bro_notification_main() {}
@@ -83,6 +85,8 @@ void bro_office_sheet_shown_main() {}
 void bro_office_formats_main() {}
 void bro_office_compound_main() {}
 void bro_office_odf_main() {}
+void bro_office_odf_chart_main() {}
+void bro_office_ods_rules_main() {}
 void bro_office_ods_main() {}
 void bro_office_xls_main() {}
 void bro_office_markdown_main() {}
@@ -111,9 +115,11 @@ void bro_scene_impostor_main() {}
 void bro_webcodecs_data_main() {}
 void bro_codecs_main() {}
 void bro_image_decoder_main() {}
+void bro_media_capabilities_main() {}
 void bro_media_capture_main() {}
 void bro_media_recorder_main() {}
 void bro_media_play_main() {}
+void bro_media_tracks_main() {}
 void bro_media_source_main() {}
 void bro_media_devices_main() {}
 void bro_webvtt_main() {}

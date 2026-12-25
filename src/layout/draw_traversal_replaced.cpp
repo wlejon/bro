@@ -12,6 +12,7 @@
 #include "layout/line_clamp.h"
 #include "layout/math_paint.h"
 #include "layout/svg_image.h"
+#include "dom/base_select.h"
 #include "dom/element_geometry.h"
 #include "render/image_store.h"
 
@@ -33,7 +34,9 @@ void DrawTraversal::paintReplacedContent(dom::Element* elem,
     // its own scroll, which move with no stamp: then it is recorded every
     // pass. It notes where it was drawn in the document for its overlays
     // (IME, popups), so it is never moved for a document scroll.
-    if (inputCtrl || elem->textareaControl() || elem->selectControl()) {
+    // (A base select is drawn from its elements: dom/base_select.h.)
+    auto* selectCtrl = dom::isBaseSelect(elem) ? nullptr : elem->selectControl();
+    if (inputCtrl || elem->textareaControl() || selectCtrl) {
         spanPinned_ = true;
         if (controlCb_ && controlCb_(elem, offsetX, offsetY)) return;
         const bool live = (inputCtrl && (inputCtrl->isFocused() || inputCtrl->isDragging())) ||
@@ -50,7 +53,6 @@ void DrawTraversal::paintReplacedContent(dom::Element* elem,
         textareaCtrl->draw(renderer_, box, style, offsetX, offsetY,
                            rootOffsetX_, rootOffsetY_);
     }
-    auto* selectCtrl = elem->selectControl();
     if (selectCtrl) {
         selectCtrl->draw(renderer_, box, style, offsetX, offsetY,
                          rootOffsetX_, rootOffsetY_);
@@ -203,7 +205,8 @@ void DrawTraversal::paintContent(dom::Element* elem, const htmlayout::css::Compu
     // would cull the rest, by the same measure).
     ChildIndex* index = nullptr;
     // (Not printed, where footnotes' calls are among them.)
-    if (!elem->textareaControl() && !elem->selectControl() && !clipRectStack_.empty() &&
+    const bool ownsContent = elem->textareaControl() || (elem->selectControl() && !dom::isBaseSelect(elem));
+    if (!ownsContent && !clipRectStack_.empty() &&
         clipRectStack_.back().depth == transformDepth_ && !dom::Element::anyFootnoteCall())
         index = childIndexOf(elem);
     if (index) {
@@ -213,7 +216,7 @@ void DrawTraversal::paintContent(dom::Element* elem, const htmlayout::css::Compu
         const auto& kids = elem->childNodes();
         index->forEachBetween(top, bottom, [&](size_t i) { drawNode(kids[i], childOffsetX, childOffsetY); });
         for (uint32_t i : index->floats()) drawNode(kids[i], childOffsetX, childOffsetY);
-    } else if (!elem->textareaControl() && !elem->selectControl()) {
+    } else if (!ownsContent) {
         std::vector<dom::Node*> floatedChildren;
         for (auto* child : elem->composedChildNodes()) {
             if (child && child->nodeType() == dom::NodeType::Element) {

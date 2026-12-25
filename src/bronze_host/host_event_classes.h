@@ -32,7 +32,7 @@ bool isPointerEventType(const std::string& type);
 bool hasEventSource(bronze::Value event);
 
 // `new <className>(type, init)` for an event the host makes itself. A realm
-// without the class (a worker has no ErrorEvent) gets `init`, or a new object,
+// without the class (a worker has no FocusEvent) gets `init`, or a new object,
 // with the type on it. `init` may be undefined.
 bronze::Value makeHostEvent(const char* className, const std::string& type, bronze::Value init);
 

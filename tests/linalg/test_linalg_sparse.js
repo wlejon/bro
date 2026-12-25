@@ -87,6 +87,21 @@ const tall = L.sparse(40, 5, Array.from({ length: 120 }, (_, k) => k % 40), Arra
 const target = Float64Array.from({ length: 40 }, random), least = L.leastSquares(tall, target);
 assert(least.trust.ok && most(least.x, L.leastSquares(tall.toDense(), target).x) < 1e-10, `sparse least squares: ${JSON.stringify(least.trust)}`);
 
+// Within bounds: two unknowns by hand, then against the free answer.
+{
+    const r = L.leastSquares([[1, 0], [0, 1]], [3, -2], { lower: 0, upper: [1, 5] });
+    assert(r.converged && r.x[0] === 1 && r.x[1] === 0 && r.active.join() === '1,-1', `bounds: ${r.x}, ${r.active}`);
+    near(r.residual, Math.sqrt(8), 1e-12, 'bounds: residual');
+    // Minimise (x + y - 2)^2 + (x - y)^2 with x <= 0.5: y is 1.
+    const line = L.leastSquares([[1, 1], [1, -1]], [2, 0], { upper: [0.5, Infinity] });
+    assert(line.converged && line.x[0] === 0.5, `one bound: ${line.x}`);
+    near(line.x[1], 1, 1e-9, 'one bound: the other unknown');
+    const loose = L.leastSquares(tall, target, { lower: -100, upper: 100 });
+    assert(loose.converged && most(loose.x, least.x) < 1e-8, `bounds out of reach: off by ${most(loose.x, least.x)}`);
+    near(L.leastSquares([[1]], [2], { damp: 1 }).x[0], 1, 1e-12, 'damped');
+    fails(() => L.leastSquares([[1]], [2], { lower: 3, upper: 1 }), 'input', 'an empty range');
+}
+
 // Iterations.
 const field = grid(60, 50, 0), rhs = Float64Array.from({ length: 3000 }, random), exact = L.solve(field, rhs).x, steps = {};
 for (const [method, preconditioner] of [['cg'], ['cg', 'jacobi'], ['cg', 'ic'], ['cg', 'amg'], ['minres'], ['minres', 'ic'], ['gmres', 'ilu'], ['bicgstab', 'ilu'], ['bicgstab']]) {

@@ -301,7 +301,7 @@ Value sliceFn(Value, std::span<const Value> a) {
     num("supportAngle", angle);
     o.supportAngle = std::clamp(angle, 0.0, 85.0) * cad::kPi / 180;
     num("supportGap", o.supportGap), num("hot", o.hot), num("bed", o.bed), num("speed", o.speed), num("wallSpeed", o.wallSpeed), num("firstSpeed", o.firstSpeed);
-    num("travel", o.travel), num("retract", o.retract), num("retractSpeed", o.retractSpeed);
+    num("brim", o.brim), num("bridgeSpeed", o.bridgeSpeed), num("travel", o.travel), num("retract", o.retract), num("retractSpeed", o.retractSpeed);
     num("bedX", o.bedX), num("bedY", o.bedY), num("height", o.height);
     o.x = o.bedX / 2, o.y = o.bedY / 2;
     num("x", o.x), num("y", o.y);

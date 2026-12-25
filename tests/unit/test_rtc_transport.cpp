@@ -9,6 +9,7 @@
 //   named      by an mDNS name that the caller resolves
 //   media      RTP arrives, what was lost is sent again, and plays in order
 //   restarts   ICE starts over while the data goes on
+//   moves      to another network, or away and back, without signalling
 //   hands over ICE starts over for another peer, with another certificate
 //   lets go    a peer that is gone is not sent to for long
 //   trusts     only the certificate that was announced
@@ -282,6 +283,8 @@ struct TurnServer {
             yes.addXorAddress(stun::kXorRelayedAddress, c.relay).addXorAddress(stun::kXorMappedAddress, from);
             yes.add32(stun::kLifetime, 600);
         } else if (it == clients.end()) {
+            // From an address that has nothing here.
+            w.send(at, from, StunWriter(StunClass::Error, m->method(), m->id()).addError(437, "Allocation Mismatch").finish());
             return;
         } else if (const auto peer = m->xorAddress(stun::kXorPeerAddress)) {
             it->second.allowed.insert(hostOf(*peer));
@@ -490,6 +493,68 @@ void restarts() {
     talk(w, a, b, "afterwards");
 }
 
+void goTo(World& w, Side& s, const std::string& where) {
+    w.at.erase(s.address.toString());
+    s.address = addr(where);
+    w.at[s.address.toString()] = [&w, &s](const NetAddress& from, ByteView d) { s.t->receive(from, d, w.now); };
+    s.t->ice().setHosts({s.address}, w.now);
+}
+
+// Nothing is told to the peer but by the checks themselves.
+void moves() {
+    for (const bool leads : {true, false}) {
+        gWhere = leads ? "moves, the one in control" : "moves, the other one";
+        World w;
+        Side a(w, "192.168.1.10:5000", offering()), b(w, "192.168.1.11:5001", answering());
+        join(w, a, b);
+        talk(w, a, b, "here");
+        Side& mover = leads ? a : b;
+        Side& other = leads ? b : a;
+        mover.found.clear();
+        const auto followed = [&] {
+            const auto way = other.t->ice().selected();
+            return way && way->remote == mover.address && both(a, b, TransportState::Connected);
+        };
+        const Micros since = w.now;
+        goTo(w, mover, "172.16.0.5:5000");
+        // The other end doubts for 1.5 s and two round trips of up to 30 ms,
+        // and has to ask and be answered before and after.
+        const bool found = w.run(5 * kSec, followed);
+        const Micros took = w.now - since;
+        PROMISE("moves", found && took <= 2 * kSec, "it was followed after " + std::to_string(took / kMs) + " ms, if at all");
+        PROMISE("moves", !a.states.contains(TransportState::Disconnected) && !b.states.contains(TransportState::Disconnected),
+                "the way was given up in between");
+        PROMISE("moves", mover.found.size() == 1 && mover.found.front().host == "172.16.0.5", "the new candidate was not told");
+        std::printf("        followed after %lld ms\n", static_cast<long long>(took / kMs));
+        talk(w, a, b, "there");
+
+        // No network for longer than consent lasts, and then another.
+        w.cut = true;
+        mover.t->ice().setHosts({}, w.now);
+        PROMISE("moves", mover.t->state() == TransportState::Disconnected, "it does not say that there is no network");
+        PROMISE("moves", w.run(45 * kSec, [&] { return both(a, b, TransportState::Failed); }), "it goes on without a network");
+        w.cut = false;
+        goTo(w, mover, "10.9.8.7:5000");
+        PROMISE("moves", w.run(10 * kSec, followed), "it does not come back");
+        talk(w, a, b, "again");
+    }
+
+    gWhere = "moves, through a relay";
+    World w;
+    TurnServer server(w, "203.0.113.1:3478");
+    IceConfig ca = offering({{server.at, true, "user", "secret"}}), cb = answering({{server.at, true, "user", "secret"}});
+    ca.relayOnly = cb.relayOnly = true;
+    Side a(w, "198.51.100.1:7000", ca), b(w, "198.51.100.2:7000", cb);
+    join(w, a, b);
+    const NetAddress before = b.t->ice().selected()->remote;
+    goTo(w, a, "198.51.100.9:7000");
+    PROMISE("moves", w.run(20 * kSec, [&] {
+        const auto way = b.t->ice().selected();
+        return way && way->remote != before && both(a, b, TransportState::Connected);
+    }), "no new address on the relay is used");
+    talk(w, a, b, "around");
+}
+
 void handsOver() {
     // To one with another certificate; what the first still says is nobody's any more.
     for (const bool honest : {true, false}) {
@@ -592,7 +657,8 @@ int main(int argc, char** argv) {
     const std::vector<std::pair<std::string, void (*)()>> parts = {
         {"formats", formats},     {"joins", joins},       {"both offer", bothOffer}, {"reflexive", reflexive},
         {"relayed", relayed},     {"named", named},       {"media", media},          {"restarts", restarts},
-        {"hands over", handsOver}, {"lets go", letsGo},   {"trusts", trusts},       {"no harm", noHarm},
+        {"moves", moves},         {"hands over", handsOver}, {"lets go", letsGo},   {"trusts", trusts},
+        {"no harm", noHarm},
     };
     bool any = false;
     for (const auto& [name, part] : parts) {

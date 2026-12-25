@@ -31,7 +31,11 @@ struct PageKind {
 struct PageStyle {
     float width = 0, height = 0;                  // px
     float top = 0, right = 0, bottom = 0, left = 0;   // margins
-    Declarations own;                             // of the page itself: font, colour, background
+    float bleed = 0;                              // drawn past the edges, to be cut off
+    bool crop = false, cross = false;             // marks outside that, for who cuts it
+    /// How much larger on each side the sheet is that all this is on.
+    float around() const { return bleed + (crop || cross ? 24.0f : 0.0f); }
+    Declarations own;                            // of the page itself: font, colour, background
     std::map<std::string, Declarations> boxes;    // "top-left" and its fifteen others
 
     float contentWidth() const { return width - left - right; }

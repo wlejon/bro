@@ -11,7 +11,7 @@ namespace bro::net::rtc {
 namespace {
 
 constexpr Micros kNever = std::numeric_limits<Micros>::max();
-constexpr Micros kAskEvery = 500'000;       // for a key frame
+constexpr Micros kAskEvery = 200'000;       // for a key frame; the asking may be lost, too
 constexpr Micros kPatience = 300'000;       // past its time, for a picture that others need
 constexpr size_t kMostPictures = 300;
 constexpr size_t kGiven = 32;
@@ -211,6 +211,7 @@ WholePicture FrameBuffer::take(Pictures::iterator it, Micros now) {
         askAt_ = 0;
     }
     stuckSince_ = 0;
+    stuck_ = false;
     drop(it);
     pictures_.erase(pictures_.begin());
     return out;
@@ -240,7 +241,7 @@ std::optional<WholePicture> FrameBuffer::next(Micros now) {
     if (stuckSince_ == 0) stuckSince_ = now;
     // The oldest is not whole, or needs one that has not come.
     const Micros until = std::max(due(pictures_.begin()->first), stuckSince_) + kPatience;
-    if (now >= until) needKey_ = true;
+    if (now >= until) stuck_ = true;
     return std::nullopt;
 }
 
@@ -250,19 +251,20 @@ void FrameBuffer::lost() {
 }
 
 bool FrameBuffer::wantsKeyFrame(Micros now) {
-    if (!needKey_ || !heard_ || now < askAt_) return false;
+    if ((!needKey_ && !stuck_) || !heard_ || now < askAt_) return false;
     askAt_ = now + kAskEvery;
     return true;
 }
 
 Micros FrameBuffer::wake() const {
     if (!heard_) return kNever;
-    Micros at = needKey_ ? askAt_ : kNever;
+    Micros at = needKey_ || stuck_ ? askAt_ : kNever;
     if (pictures_.empty()) return at;
     const auto first = std::find_if(pictures_.begin(), pictures_.end(),
                                     [&](const auto& p) { return p.second.whole && ready(p.second); });
     if (first != pictures_.end()) return std::min(at, due(first->first));
     if (needKey_) return std::min(at, pictures_.begin()->second.firstAt + 2 * kPatience + 1);
+    if (stuck_) return at;
     return std::min(at, std::max(due(pictures_.begin()->first), stuckSince_) + kPatience);
 }
 

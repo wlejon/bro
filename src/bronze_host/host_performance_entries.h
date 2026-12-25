@@ -35,6 +35,15 @@ void endFrameTiming();
 // to take them.
 bool performanceFrameDue();
 
+// js/performance_entries.js in this realm. A worker's has marks, measures and
+// the fetches the worker made, timed on its own clock (host_worker_scope.h),
+// and these classes only.
 void installPerformanceEntriesModule();
+inline constexpr const char* kWorkerPerformanceGlobals[] = {
+    "PerformanceObserver", "PerformanceObserverEntryList", "PerformanceEntry",
+    "PerformanceMark",     "PerformanceMeasure",           "PerformanceResourceTiming",
+};
+// Each turn of a worker's loop: hands over the entries that wait.
+void tellWorkerPerformance();
 
 }  // namespace bro::bronze_host

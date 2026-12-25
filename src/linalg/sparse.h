@@ -136,7 +136,27 @@ private:
 /// holds x and the residual together. Its trust is as leastSquares'.
 LeastSquares sparseLeastSquares(const Csc& a, const Dense& b);
 
-// ---- iterative (precondition.cpp, krylov.cpp) ----------------------------------------------------
+// ---- least squares within bounds (bounded.cpp) ---------------------------------------------------
+
+struct BoundedOptions {
+    double damp = 0;          // adds |damp x|^2
+    double tolerance = 1e-9;  // of the optimality
+    Index most = 0;           // steps; 0: 200
+};
+struct BoundedLeastSquares {
+    std::vector<double> x;
+    double residual = 0;          // |A x - b|
+    double optimality = 0;        // how far a step down the slope would still go, beside |b|, with columns of length 1
+    std::vector<int32_t> active;  // -1 at the lower bound, 1 at the upper, 0 between
+    Index iterations = 0;
+    bool converged = false;
+    bool polished = false;        // the free unknowns were solved for by themselves
+};
+/// The x of least |A x - b|^2 + |damp x|^2 with lo <= x <= hi, for sparse A of any shape
+/// and rank. The bounds may be infinite.
+BoundedLeastSquares boundedLeastSquares(const Csc& a, const double* b, const double* lo, const double* hi, const BoundedOptions& o);
+
+// ---- iterative (precondition.cpp, krylov.cpp)----------------------------------------------------
 
 class Preconditioner {
 public:
@@ -186,7 +206,9 @@ struct EigenPairs {
 };
 /// A v = w B v for symmetric A, and B symmetric with positive eigenvalues, or empty
 /// for the identity. Lanczos goes by a factorisation for 'smallest' and 'near';
-/// lobpcg needs none, and takes a preconditioner.
+/// lobpcg needs none, and takes a preconditioner. For Lanczos's 'smallest' and 'near'
+/// some of B's eigenvalues may be zero: what has no mass has no eigenvalue, and there
+/// can be fewer pairs than were asked for.
 EigenPairs eigenPairs(const Csc& a, const Csc* b, const Preconditioner* m, const EigenOptions& o);
 
 }  // namespace bro::linalg

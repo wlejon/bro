@@ -129,6 +129,22 @@ void installLocationAndHistory(ObjectBuilder& window);
 // The document's URL (dom::Document::url, else the app's root page).
 std::string documentUrl(dom::Document* doc);
 std::string documentBaseUrl(dom::Document* doc);
+// The document's session history, for a tool that shows it or moves in it
+// (src/cdp). An entry keeps its serial when it is replaced; a new one has a new
+// one (host_location.cpp).
+struct DocumentHistory {
+    struct Entry {
+        uint64_t serial = 0;
+        std::string url;
+    };
+    std::vector<Entry> entries;
+    size_t index = 0;
+};
+DocumentHistory documentHistory(dom::Document* doc);
+// Another number after every change; 0 while script has not touched it.
+uint64_t documentHistoryChanges(dom::Document* doc);
+// history.go(delta) of `doc`, whose realm is entered.
+void traverseDocumentHistory(dom::Document* doc, int delta);
 
 // Hand `evt` to one compiled listener, as the one event object of its dispatch
 // (host_dom_events_internal.h JsEvent), current for this listener. A throw out
@@ -152,8 +168,8 @@ dom::Document* listenerRealm(const ListenerRef& ref);
 
 // hostDispatchEvent at the running realm's window.
 Value hostDispatchToWindow(Value desc, bool trusted = false);
-// element.focus()'s steps (host_element_interaction.cpp): focus, blur,
-// focusin, focusout. A no-op for an inert element (outside a modal dialog).
+// element.focus()'s steps (host_element_interaction.cpp): blur, focusout,
+// focus, focusin. A no-op for an inert element (outside a modal dialog).
 void hostFocusElement(dom::Element* el);
 // A link's activation (engine/element_activation.cpp): its href, resolved
 // against the document's base URL, navigated to as location.href = url

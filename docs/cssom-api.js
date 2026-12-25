@@ -79,6 +79,40 @@
  * `interpolate-size: allow-keywords` lets width and height transition to and
  * from `auto`, `min-content`, `max-content` and `fit-content`.
  *
+ * 3D transforms: `transform-style: preserve-3d` keeps an element's children in
+ * depth with it and with each other, through any run of such elements. Each is
+ * a plane placed by all of their transforms and perspectives; the nearest is
+ * painted last and is the one `elementFromPoint` and the pointer find, planes
+ * that pass through one another are cut where they meet, and z-index and tree
+ * order decide only within one plane. The element is flat all the same when it
+ * has an opacity below 1, an overflow other than visible (`clip` too), a
+ * filter, backdrop-filter, clip-path, mask, mix-blend-mode, `isolation:
+ * isolate`, paint containment or a content-visibility. `backface-visibility:
+ * hidden` leaves out a box turned away, by the transforms of its 3D rendering
+ * context, though not the planes in one that keeps depth. `::before` and
+ * `::after` lie in their element's plane, turned in it but not in depth, and
+ * show from both sides. A canvas or a 3D scene composites over its bounding
+ * rectangle, not turned.
+ *
+ * `details::details-content` styles the box round what a <details> shows besides
+ * its summary: a block, `content-visibility: hidden` while closed. With
+ * `height: 0` closed and `auto` open it opens and closes smoothly under
+ * `transition: height .2s, content-visibility .2s allow-discrete` and
+ * `interpolate-size: allow-keywords`. Its transition events reach no listener.
+ *
+ * `scroller::scroll-button(down)` (up, left, right, prev, next and the logical
+ * sides too) with a `content` is a button beside the scroller that scrolls it by
+ * most of a page and is `:disabled` where there is no further.
+ * `scroll-marker-group: before | after` on a scroller makes a
+ * `::scroll-marker-group` box beside it, with an `item::scroll-marker` for each
+ * element inside that gives one `content`: a click scrolls to the item, and the
+ * marker of the item scrolled to is `:target-current` (those round it
+ * `:target-before` and `:target-after`). In an element with
+ * `scroll-target-group: auto` the links to `#ids` match those too. Events on a
+ * marker are the item's, on a button the scroller's. The page's own scroller has
+ * no such boxes, their `content` takes strings and attr(), and they have no
+ * transitions.
+ *
  * Leaving the top layer: with `transition: opacity .2s, display .2s
  * allow-discrete, overlay .2s allow-discrete` a dialog or popover stays shown,
  * above the page, until its closing transition is over. `@starting-style` gives
@@ -98,10 +132,32 @@
  *   `local()` is skipped, and so is what `format()` or `tech()` says is of a
  *   kind there is no reader for (`embedded-opentype`, `svg`, `color-svg`,
  *   `features-graphite`, `incremental-*`).
- * - `new FontFace(family, source, { weight, style })`: `source` a font file's
+ * - A rule's `font-weight` and `font-stretch` may be ranges (`100 900`, `75%
+ *   125%`), which a variable font's weight and width follow. Text sets the other
+ *   axes with `font-variation-settings: "GRAD" 80`; an `opsz` axis of a page's
+ *   font follows the font size unless `font-optical-sizing: none`. Of a
+ *   family's faces the nearest in width comes first, then style, then weight.
+ *   `unicode-range` says which characters it is for; `size-adjust`,
+ *   `ascent-override`, `descent-override` and `line-gap-override` change its size
+ *   and line; `font-feature-settings` and `font-variation-settings` are what its
+ *   text has unless it says otherwise. `font-display` is kept and changes
+ *   nothing, as a font is there before the text is drawn.
+ * - A character the first family lacks is looked for in the ones named after it,
+ *   then in the system's fonts.
+ * - `font-variant` with its longhands (`-ligatures`, `-caps`, `-numeric`,
+ *   `-east-asian`, `-position`, `-alternates: historical-forms`) selects the
+ *   font's own forms. Small capitals a font has none of are its capitals at 0.7
+ *   of the size. `font-synthesis` (`-weight`, `-style`, `-small-caps`) turns off
+ *   made bold, slant and small capitals.
+ * - `new FontFace(family, source, descriptors)`: `source` a font file's
  *   bytes (ArrayBuffer or a view; loaded at once, `status` 'loaded' or 'error')
  *   or `url(...)`, read by `load()`. `loaded` is a Promise of the face, rejected
  *   with a reason. It draws nothing until `document.fonts.add(face)`.
+ *   Descriptors, which are properties too: `style`, `weight`, `stretch`,
+ *   `unicodeRange`, `featureSettings`, `variationSettings`, `display`,
+ *   `ascentOverride`, `descentOverride`, `lineGapOverride`, `sizeAdjust`. A value
+ *   one cannot have is a SyntaxError. Setting one of an added face lays its text
+ *   out again; a rule's face refuses with an InvalidModificationError.
  * - `document.fonts`: a FontFaceSet of the rules' faces and the added ones:
  *   `add`, `has`, `delete`, `clear`, `size`, `forEach`, iteration, `status`,
  *   `ready`, `check('16px Name')` (false when a face of that family failed or is
@@ -110,8 +166,8 @@
  *   refuse anything else with a SyntaxError.
  * - `delete` of an added face returns true, and text in it is laid out again
  *   without it; a rule's face goes with its rule, and `delete` of one is false.
- *   Of two with the same family, weight and style the first is drawn: delete a
- *   face before adding the one made again.
+ *   Of two with the same family, weight and style a character is drawn with the
+ *   later one that has it.
  * - A 2D canvas draws with these fonts too.
  *
  * Custom highlights (src/bronze_host/js/dom_extras.js over

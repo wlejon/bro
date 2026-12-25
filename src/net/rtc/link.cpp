@@ -120,8 +120,12 @@ void Link::tellIce() {
     e.id = id_;
     e.state = static_cast<int>(iceState_);
     e.flag = ice.controlling();
-    toldRemote_.reset();
+    const std::optional<NetAddress> before = std::exchange(toldRemote_, std::nullopt);
     if (const auto way = ice.selected()) {
+        if (before != way->remote || toldRelayed_ != way->relayed) {
+            ++pairChanges_;
+            pairFrom_ = transport_->counts();
+        }
         e.route = IceRoute{way->remote, way->type, way->priority, way->relayed};
         toldRemote_ = way->remote;
         toldRelayed_ = way->relayed;
@@ -458,72 +462,6 @@ Micros Link::wake() const {
     Micros at = kNoWake;
     if (data_) at = std::min(at, fromMs(data_->nextTimeout()));
     return media_ ? std::min(at, media_->wake()) : at;
-}
-
-// --- Statistics ---
-
-void Link::stats(std::vector<StatRow>& rows, Micros) const {
-    static constexpr const char* kStates[] = {"new", "connecting", "connected", "connected", "failed", "closed"};
-    const std::string name = "T" + std::to_string(id_);
-    StatRow transport{"transport", name, {}};
-    transport.addText("dtlsState", kStates[static_cast<size_t>(state_)]);
-    const IceAgent& ice = transport_->ice();
-    transport.addText("iceRole", ice.controlling() ? "controlling" : "controlled");
-    transport.addText("iceLocalUsernameFragment", ice.local().ufrag);
-    uint64_t sent = 0, got = 0;
-    if (const auto way = ice.selected()) {
-        transport.addText("selectedCandidatePairId", name + "P");
-        StatRow pair{"candidate-pair", name + "P", {}};
-        pair.addText("transportId", name);
-        pair.addText("state", "succeeded");
-        pair.addFlag("nominated", true);
-        pair.addText("remoteCandidateId", name + "R");
-        pair.add("currentRoundTripTime", static_cast<double>(way->rtt) / 1e6);
-        if (media_) pair.add("availableOutgoingBitrate", media_->bandwidth().kbps() * 1000);
-        rows.push_back(std::move(pair));
-        StatRow remote{"remote-candidate", name + "R", {}};
-        remote.addText("transportId", name);
-        remote.add("port", way->remote.port);
-        remote.addText("protocol", "udp");
-        if (!hideHosts_) remote.addText("address", hostOf(way->remote));
-        rows.push_back(std::move(remote));
-    }
-    size_t number = 0;
-    for (const Candidate& c : ice.localCandidates()) {
-        StatRow row{"local-candidate", name + "L" + std::to_string(number++), {}};
-        row.addText("transportId", name);
-        row.addText("candidateType", iceTypeName(c.type));
-        row.addText("protocol", "udp");
-        row.add("port", c.port);
-        row.add("priority", c.priority);
-        if (!hideHosts_) row.addText("address", c.host);
-        rows.push_back(std::move(row));
-    }
-    if (media_) {
-        media_->stats(rows, name);
-        sent += media_->bytesSent();
-        got += media_->bytesReceived();
-    }
-    for (const auto& [id, c] : channels_) {
-        static constexpr const char* kChannelStates[] = {"connecting", "open", "closing", "closed"};
-        StatRow row{"data-channel", "D" + std::to_string(id), {}};
-        row.addText("label", c.label);
-        if (const ChannelInit* const init = data_->channelInit(c.handle)) {
-            row.addText("protocol", init->protocol);
-            if (init->id) row.add("dataChannelIdentifier", *init->id);
-        }
-        row.addText("state", kChannelStates[static_cast<size_t>(data_->channelState(c.handle))]);
-        row.add("messagesSent", static_cast<double>(c.sent));
-        row.add("bytesSent", static_cast<double>(c.sentBytes));
-        row.add("messagesReceived", static_cast<double>(c.received));
-        row.add("bytesReceived", static_cast<double>(c.receivedBytes));
-        sent += c.sentBytes;
-        got += c.receivedBytes;
-        rows.push_back(std::move(row));
-    }
-    transport.add("bytesSent", static_cast<double>(sent));
-    transport.add("bytesReceived", static_cast<double>(got));
-    rows.push_back(std::move(transport));
 }
 
 }  // namespace bro::net::rtc

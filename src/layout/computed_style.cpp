@@ -6,6 +6,7 @@
 #include "layout/computed_style.h"
 
 #include "css/color.h"
+#include "css/font_design.h"
 #include "css/properties.h"
 #include "css/math_functions.h"
 #include "css/ratio.h"
@@ -13,7 +14,10 @@
 #include "css/value_functions.h"
 #include "css/zoom.h"
 #include "css/cascade.h"
+#include "dom/base_select.h"
+#include "dom/details_content.h"
 #include "dom/document.h"
+#include "dom/scroll_controls.h"
 #include "layout/computed_lengths.h"
 #include "layout/element_ref_adapter.h"
 #include "layout/formatting_context.h"
@@ -71,9 +75,7 @@ constexpr std::pair<const char*, const char*> kUntracked[] = {
     {"background-repeat", "repeat"}, {"background-size", "auto"},
     {"background-origin", "padding-box"}, {"background-clip", "border-box"},
     {"list-style-image", "none"}, {"text-emphasis-style", "none"}, {"font-kerning", "auto"},
-    {"font-optical-sizing", "auto"}, {"font-size-adjust", "none"}, {"font-variant", "normal"},
-    {"font-variant-ligatures", "normal"}, {"font-variant-east-asian", "normal"},
-    {"font-variant-alternates", "normal"}, {"font-variant-position", "normal"},
+    {"font-size-adjust", "none"},
     {"column-width", "auto"}, {"column-count", "auto"}, {"outline-style", "none"},
     {"outline-width", "medium"}, {"transition-property", "all"}, {"transition-duration", "0s"},
     {"transition-timing-function", "ease"}, {"transition-delay", "0s"},
@@ -82,7 +84,7 @@ constexpr std::pair<const char*, const char*> kUntracked[] = {
 // What the rules give a pseudo-element of `el`, empty when none is about it.
 // ("view-transition-old(card)" is among the rules by its bare name.)
 htmlayout::css::ComputedStyle matchedPseudoStyle(dom::Element* el, const std::string& name) {
-    if (!el->document()) return {};
+    if (!el->document() || (name == "picker:select" && !dom::hasPicker(el)) || name == "scroll-marker") return {};
     auto& cascade = el->document()->cascade();
     if (!cascade.hasPseudoElementRules(name.substr(0, name.find('(')))) return {};
     auto* adapter = ElementRefAdapter::getOrCreate(el);
@@ -170,6 +172,13 @@ std::string longhandValue(dom::Element* el, const std::string& prop, ShapedTextM
 std::string computedProperty(dom::Element* el, const std::string& prop,
                              ShapedTextMetrics* metrics, const char* pseudo) {
     if (!el) return "";
+    // ::details-content is an element, where the page styles it.
+    if (pseudo && std::string_view(pseudo) == "details-content")
+        if (dom::Element* box = dom::detailsContentOf(el)) return computedProperty(box, prop, metrics, nullptr);
+    // As are a base select's picker and its icon.
+    if (dom::Element* box = dom::hasPicker(el) ? dom::baseSelectPart(el, pseudo) : nullptr) return computedProperty(box, prop, metrics, nullptr);
+    // And a scroller's buttons and markers.
+    if (dom::Element* box = pseudo ? dom::scrollControlOf(el, pseudo) : nullptr) return computedProperty(box, prop, metrics, nullptr);
     // A pseudo-element the document keeps no style for (one that generates no
     // box, or is not a box) is resolved here.
     const bool styleless = pseudo && !el->hasPseudo(pseudo);
@@ -234,7 +243,7 @@ const std::vector<std::string>& computedLonghands() {
             if (name.starts_with("--") || !htmlayout::css::aliasedProperty(name).empty()) return;
             // The flow-relative longhands are expanded, into their physical ones.
             if (htmlayout::css::isShorthandProperty(name) && physicalLonghand(name, none).empty()) return;
-            if (name == "background-position" || name == "font-variant") return;
+            if (name == "background-position") return;
             out.push_back(name);
         };
         for (const auto& def : htmlayout::css::knownProperties()) add(def.name);
@@ -277,7 +286,13 @@ std::string longhandValue(dom::Element* el, const std::string& prop, ShapedTextM
         return computedGridValue(prop, value, fontSize > 0 ? fontSize : 16.0f, container ? usedBox : kNoBox);
     }
     if (std::string resolved; computedTransform(el, prop, value, style, usedBox, pseudo, resolved)) return resolved;
-    if (prop == "font-stretch" && value == "normal") return "100%";
+    if (prop == "font-stretch") {
+        const auto percent = htmlayout::css::fontStretchOf(value);
+        if (!percent) return value;
+        char text[32];
+        std::snprintf(text, sizeof text, "%g%%", static_cast<double>(*percent));
+        return text;
+    }
     if (prop == "word-spacing" && value == "normal") return "0px";
     if (prop == "letter-spacing" && (value == "0" || value == "0px")) return "normal";
     if (prop == "text-justify" && value == "distribute") return "inter-character";
@@ -451,7 +466,7 @@ std::string longhandValue(dom::Element* el, const std::string& prop, ShapedTextM
         }
         for (auto* p = el->parentElement(); p; p = p->parentElement()) {
             const std::string& pt = p->tagName();
-            if (pt == "select" || pt == "SELECT") {
+            if ((pt == "select" || pt == "SELECT") && !dom::isBaseSelect(p)) {
                 return value.empty() ? std::string("auto") : value;
             }
         }

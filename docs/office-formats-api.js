@@ -17,12 +17,16 @@
  * two that nothing in the bytes tells, 'md' and 'txt'.
  *
  * What a format has no place for is left out. Tracked changes are written as accepted
- * everywhere but in a .docx, and comments only there; references, captions and lists of
- * figures are written as their text. HTML, Markdown, .epub and .pdf have formulas and
- * boxes to tick; in the others they are text. Markdown has a formula between dollar
- * signs, which it does not read. An .ods has the cells, formulas,
- * looks, pictures and names, not the charts, rules and pivots. A file that is
- * encrypted, or older than Office 97, is refused with an Error that says so.
+ * everywhere but in a .docx. An .odt has comments with their replies, formulas, boxes to
+ * tick, references, numbered captions, text boxes and sections with columns, both ways
+ * (`boxes` of `read` is for it as well); a list of figures is its text. Elsewhere there
+ * are no comments, and references and captions are their text. HTML, Markdown, .epub and
+ * .pdf have formulas and boxes to tick too. Markdown has a formula between dollar
+ * signs, or two of them for one on its own line. An .ods has the cells, formulas, looks, pictures,
+ * names, charts, conditional formats and validation; a pivot is the cells it made. A
+ * chart in one follows its cells, and one on an .odp's slide has its numbers with it.
+ * An .odp has no builds and transitions. A file that is encrypted, or older than
+ * Office 97, is refused with an Error that says so.
  *
  * @example
  *   bro.doc.write('letter.docx', bro.doc.read('letter.doc'));
@@ -60,6 +64,17 @@
  * @property {(string|Uint8Array)} [cover] - a picture
  * @property {string} [css] - added to the book's style sheet
  * @property {string} [identifier] - an ISBN or the like; a new one is made without it
+ * @property {Array<{family: string, source: (string|Uint8Array), bold?: boolean, italic?: boolean}>} [fonts] - TrueType, OpenType or WOFF files to put in the book for the text in that `font`; one that says it may not be embedded is refused
+ * @property {boolean} [accessible] - refuse pictures without an `alt`; '' is that of one that only decorates
+ */
+
+/**
+ * What `read` answers for an .epub has these beside its `blocks`. A chapter begins
+ * with a 'pageBreak', and a note stands where it is referred to.
+ * @typedef {Object} EpubBook
+ * @property {Array<{text: string, level: number, link?: string}>} contents - the book's own list; `link` is '#id' of a block
+ * @property {string} [language]
+ * @property {Uint8Array} [cover]
  */
 
 /**

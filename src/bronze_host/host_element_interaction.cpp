@@ -61,34 +61,47 @@ void hostFocusElement(dom::Element* target) {
     if (doc->isInert(target)) return;
     dom::Element* prev = doc->activeElement();
     if (prev == target) return;
+    // With no element focused, activeElement is the body, which hears nothing.
+    const auto unfocused = [doc] {
+        dom::Element* body = doc->body();
+        return doc->activeElement() == (body ? body : doc->documentElement());
+    };
+    if (unfocused()) prev = nullptr;
     // Handles, not raw pointers: a listener below may remove and free either.
     dom::ElementHandle el(doc, target);
     dom::ElementHandle prevH(doc, prev);
-    if (auto* eng = hostEngine()) eng->handleProgrammaticFocus(doc, prev, target);
-    doc->setActiveElement(target);
+    auto* eng = hostEngine();
 
-    if (prevH.get()) {
-        dom::FocusEvent blurEvt("blur", false, false);
-        blurEvt.setRelatedTarget(el.get());
-        blurEvt.setIsTrusted(true);
-        dom::dispatchDomEvent(prevH.get(), blurEvt);
+    // The old one loses it first: no element has the focus while blur and
+    // focusout are heard.
+    if (prev) {
+        if (eng) eng->handleProgrammaticFocus(doc, prev, nullptr);
+        if (!dom::Document::isLiveDocument(doc)) return;
+        doc->setActiveElement(nullptr);
+        const struct { const char* type; bool bubbles; } leaving[] = {{"blur", false}, {"focusout", true}};
+        for (const auto& e : leaving) {
+            // One a listener moved to another document is no part of this.
+            dom::Element* was = prevH.get();
+            if (!was || was->document() != doc) break;
+            dom::FocusEvent evt(e.type, e.bubbles, false);
+            evt.setRelatedTarget(el.get());
+            evt.setIsTrusted(true);
+            dom::dispatchDomEvent(was, evt);
+        }
+        if (dom::Element* was = prevH.get(); was && was->document() != doc) prevH.reset();
+        // A listener that moved the focus on has had the events of that.
+        if (!el.get() || !unfocused()) return;
     }
-    // A listener that moved the focus on has had the events of that.
-    if (!el.get() || doc->activeElement() != el.get()) return;
+    if (eng) eng->handleProgrammaticFocus(doc, nullptr, el.get());
+    if (!el.get()) return;
+    doc->setActiveElement(el.get());
     {
         dom::FocusEvent focusEvt("focus", false, false);
         focusEvt.setIsTrusted(true);
         focusEvt.setRelatedTarget(prevH.get());
         dom::dispatchDomEvent(el.get(), focusEvt);
     }
-    if (!el.get()) return;
-    if (prevH.get()) {
-        dom::FocusEvent focusoutEvt("focusout", true, false);
-        focusoutEvt.setIsTrusted(true);
-        focusoutEvt.setRelatedTarget(el.get());
-        dom::dispatchDomEvent(prevH.get(), focusoutEvt);
-    }
-    if (!el.get()) return;
+    if (!el.get() || doc->activeElement() != el.get()) return;
     {
         dom::FocusEvent focusinEvt("focusin", true, false);
         focusinEvt.setIsTrusted(true);

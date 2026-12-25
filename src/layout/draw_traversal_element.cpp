@@ -380,7 +380,7 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
         std::vector<htmlayout::layout::Rect> frags;
         {
             auto dIt = style.find("display");
-            if (dIt != style.end() && (dIt->second == "inline" || dIt->second == "ruby"))
+            if (dIt == style.end() || dIt->second == "inline" || dIt->second == "ruby")
                 frags = inlinePaintFragments(elem);
         }
         // A block divided over columns has its pieces from layout, about its

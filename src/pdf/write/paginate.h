@@ -48,6 +48,9 @@ struct Flow {
         float top = 0, bottom = 0;
         const dom::Element* element = nullptr;
         float height = 0;    // with its margins
+        // Where the paragraph begins that goes to the next page whole when the
+        // note does (footnote-policy: block); below 0: only the line does.
+        float paragraph = -1;
     };
     struct Name {            // from here on, pages of this name
         float top = 0;
@@ -65,6 +68,7 @@ struct Flow {
     std::vector<Note> notes;      // likewise
     std::map<const dom::Element*, std::string> labels;   // what bookmark-label says, where it is set
     float bottom = 0;             // where the last thing shown ends
+    bool leftFirst = false;       // read from the right: the first page is a left one
 
     /// Whether anything begins and ends in [from, to].
     bool hasContent(float from, float to) const;

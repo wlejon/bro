@@ -7,6 +7,7 @@
 //   hostile     damaged packets with a right checksum, and rubbish, harm nothing
 //   sdp         descriptions survive being written and read; bad ones are refused
 //   jsep        offers, answers, bundling, renegotiation, rollback and glare
+//   simulcast   which encodings both ends agree on, whoever asked for them
 //
 //   bro_rtc_session_test [part [seed]]    a part by its name, or all of them
 
@@ -533,13 +534,75 @@ void jsep(uint32_t seed) {
     CHECK(a.transports()[0].local == b.transports()[0].remote && b.transports()[0].local == a.transports()[0].remote);
 }
 
+/// `text` as one that receives simulcast would have written it.
+std::string takes(const std::string& text, const std::string& list, const std::vector<std::string>& rids) {
+    SessionDescription d;
+    SdpError error;
+    CHECK(parseSdp(text, d, error));
+    std::string lines;
+    for (const std::string& rid : rids) lines += "a=rid:" + rid + " recv\r\n";
+    CHECK(parseSdp(writeSdp(d) + lines + "a=simulcast:recv " + list + "\r\n", d, error));
+    return writeSdp(d);
+}
+
+void simulcast(uint32_t seed) {
+    using Rids = std::vector<std::string>;
+    std::mt19937 rng(seed);
+    const auto sent = [](const JsepSession& s) { return s.media().at(0).sendRids; };
+    const auto said = [](const std::string& text) {
+        SessionDescription d;
+        SdpError error;
+        CHECK(parseSdp(text, d, error));
+        Rids rids;
+        for (const auto& choices : d.media.at(0).simulcastSend) rids.push_back(choices.at(0));
+        return rids;
+    };
+    const auto offerTo = [&](JsepSession& a, JsepSession& b, const std::string& list, const Rids& rids) {
+        CHECK(!a.setLocal(std::nullopt, "").error);
+        CHECK(!b.setRemote(SdpType::Offer, a.pendingLocal()->sdp).error);
+        CHECK(!b.setLocal(std::nullopt, "").error);
+        const std::string answer = b.currentLocal()->sdp;
+        CHECK(!a.setRemote(SdpType::Answer, rids.empty() ? answer : takes(answer, list, rids)).error);
+    };
+    {
+        // The answer takes less, and in another order. What it left out stays out.
+        JsepSession a(jsepConfig(rng)), b(jsepConfig(rng));
+        a.addTransceiver(MediaKind::Video, Direction::SendOnly, "cam", {"s"}, {"q", "h", "f"});
+        offerTo(a, b, "f;q", {"f", "q"});
+        CHECK((sent(a) == Rids{"q", "f"}));
+        offerTo(a, b, "q;h;f", {"q", "h", "f"});
+        CHECK((sent(a) == Rids{"q", "f"} && said(a.currentLocal()->sdp) == Rids{"q", "f"}));
+        offerTo(a, b, "f", {"f"});
+        CHECK((sent(a) == Rids{"f"}));
+        offerTo(a, b, "f", {"f"});
+        CHECK((sent(a) == Rids{"f"} && said(a.currentLocal()->sdp) == Rids{"f"}));
+        offerTo(a, b, "", {});
+        CHECK(sent(a).empty() && a.transceivers().at(0).sendRids.empty());
+    }
+    {
+        // The offer asks for it, as a server's does; one name twice, and with alternatives.
+        JsepSession server(jsepConfig(rng)), a(jsepConfig(rng));
+        server.addTransceiver(MediaKind::Video, Direction::RecvOnly, "", {});
+        a.addTrack(MediaKind::Video, "cam", {"s"});
+        CHECK(!server.setLocal(std::nullopt, "").error);
+        const std::string offer = takes(server.pendingLocal()->sdp, "l,x;m;l", {"l", "x", "m"});
+        CHECK(!a.setRemote(SdpType::Offer, offer).error);
+        CHECK((a.transceivers().size() == 1 && a.transceivers()[0].sendRids == Rids{"l", "m"}));
+        CHECK(!a.setRemote(SdpType::Rollback, "").error && a.transceivers().at(0).sendRids.empty());
+        CHECK(!a.setRemote(SdpType::Offer, offer).error && !a.setLocal(std::nullopt, "").error);
+        CHECK((sent(a) == Rids{"l", "m"} && said(a.currentLocal()->sdp) == Rids{"l", "m"}));
+        CHECK(!server.setRemote(SdpType::Answer, a.currentLocal()->sdp).error);
+    }
+}
+
 struct Part {
     const char* name;
     void (*run)(uint32_t seed);
     uint32_t seeds;
 };
 constexpr Part kParts[] = {
-    {"channels", channels, 12}, {"shutdown", goodEnd, 8}, {"hostile", hostile, 20}, {"sdp", sdp, 2}, {"jsep", jsep, 4}};
+    {"channels", channels, 12}, {"shutdown", goodEnd, 8}, {"hostile", hostile, 20}, {"sdp", sdp, 2}, {"jsep", jsep, 4},
+    {"simulcast", simulcast, 2}};
 
 }  // namespace
 

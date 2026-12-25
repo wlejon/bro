@@ -45,9 +45,17 @@ gfx::ShaderRef HostCanvasGradient::buildShader() const {
     std::vector<gfx::GradientStop> sorted = stops;
     std::stable_sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.at < b.at; });
     // Colours mix before alpha is multiplied in, as canvas gradients do.
-    std::shared_ptr<const gfx::Shader> made =
-        kind == kLinear ? gfx::Shader::linear({p[0], p[1]}, {p[2], p[3]}, std::move(sorted))
-                        : gfx::Shader::radial({p[0], p[1]}, p[2], {p[3], p[4]}, p[5], std::move(sorted));
+    std::shared_ptr<const gfx::Shader> made;
+    if (kind == kLinear) {
+        made = gfx::Shader::linear({p[0], p[1]}, {p[2], p[3]}, std::move(sorted));
+    } else if (kind == kRadial) {
+        made = gfx::Shader::radial({p[0], p[1]}, p[2], {p[3], p[4]}, p[5], std::move(sorted));
+    } else {
+        // Both turn clockwise from the right; the start angle turns the whole.
+        const gfx::Matrix turned = gfx::Matrix::translate(p[1], p[2]) * gfx::Matrix::rotate(p[0]) *
+                                   gfx::Matrix::translate(-p[1], -p[2]);
+        made = gfx::Shader::sweep({p[1], p[2]}, 0, 1, std::move(sorted), gfx::Tile::Clamp, turned);
+    }
     if (!made) return nullptr;
     auto straight = std::make_shared<gfx::Shader>(*made);
     straight->straightMix = true;
@@ -78,6 +86,14 @@ Value makeRadialGradientValue(float x0, float y0, float r0, float x1, float y1, 
     g->kind = HostCanvasGradient::kRadial;
     g->p[0] = x0; g->p[1] = y0; g->p[2] = r0;
     g->p[3] = x1; g->p[4] = y1; g->p[5] = r1;
+    return g_canvasGradientClass.make(g, hostCanvasGradientDtor);
+}
+
+Value makeConicGradientValue(float startAngle, float x, float y) {
+    installCanvasGradientClass();
+    auto* g = new HostCanvasGradient();
+    g->kind = HostCanvasGradient::kConic;
+    g->p[0] = startAngle; g->p[1] = x; g->p[2] = y;
     return g_canvasGradientClass.make(g, hostCanvasGradientDtor);
 }
 

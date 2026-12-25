@@ -258,6 +258,7 @@ Value transceiverValue(const Transceiver& t) {
     o.set("mid", t.mid.empty() ? ev::null() : ev::fromUtf8(t.mid));
     o.set("stopping", ev::fromBool(t.stopping));
     o.set("stopped", ev::fromBool(t.stopped));
+    o.set("rids", textsValue(t.sendRids));
     return o.get();
 }
 
@@ -331,7 +332,8 @@ Value eventValue(Held& h, RtcEvent& e) {
                 for (const auto& [name, value] : row.values) {
                     if (const auto* number = std::get_if<double>(&value)) b.set(name, ev::fromDouble(*number));
                     else if (const auto* flag = std::get_if<bool>(&value)) b.set(name, ev::fromBool(*flag));
-                    else b.set(name, std::get<std::string>(value));
+                    else if (const auto* text = std::get_if<std::string>(&value)) b.set(name, *text);
+                    else b.set(name, ev::null());
                 }
                 return b.get();
             }));

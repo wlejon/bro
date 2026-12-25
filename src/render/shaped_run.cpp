@@ -694,7 +694,7 @@ void TextShapingEngine::shapeInto(ShapedRun& run, const gfx::Font& primary, gfx:
     // Split on font coverage using the caller's FontFallbackCache, so repeated
     // fallbacks across DOM nodes (e.g. a Unicode grid) find their faces again
     // instead of asking the system per run.
-    const std::vector<TextRun> fonts = splitTextForFallback(utf8, primary, style, fallback);
+    const std::vector<TextRun> fonts = splitTextForFallback(utf8, primary, style, fallback, smallCapsWanted(cssFeatures));
     if (fonts.empty()) return;
 
     std::vector<bidi::LevelRun> levels;
@@ -728,7 +728,10 @@ void TextShapingEngine::shapeInto(ShapedRun& run, const gfx::Font& primary, gfx:
     // CSS-selected features (font-variant-numeric / font-feature-settings)
     // last, so an explicit setting of a tag above wins as later features
     // do in HarfBuzz.
+    const auto beforeCss = static_cast<std::ptrdiff_t>(features.size());
     appendCssFeatures(cssFeatures, features);
+    // With a @font-face rule's own before the text's.
+    std::vector<hb_feature_t> withFace;
     // A font lists its forms for scripts under the script of mathematics.
     const bool mathematical = cssFeatures.find("ssty=") != std::string_view::npos;
 
@@ -760,7 +763,14 @@ void TextShapingEngine::shapeInto(ShapedRun& run, const gfx::Font& primary, gfx:
         hb_buffer_set_script(buffer, mathematical && letters ? HB_SCRIPT_MATH : script);
         hb_buffer_set_language(buffer, language);
         hb_buffer_guess_segment_properties(buffer);
-        hb_shape(font.get(), buffer, features.data(), static_cast<unsigned>(features.size()));
+        const std::vector<hb_feature_t>* asked = &features;
+        if (const std::string& own = fonts[f].font.face->features(); !own.empty()) {
+            withFace.assign(features.begin(), features.begin() + beforeCss);
+            appendCssFeatures(own, withFace);
+            withFace.insert(withFace.end(), features.begin() + beforeCss, features.end());
+            asked = &withFace;
+        }
+        hb_shape(font.get(), buffer, asked->data(), static_cast<unsigned>(asked->size()));
 
         unsigned count = 0;
         const hb_glyph_info_t* info = hb_buffer_get_glyph_infos(buffer, &count);

@@ -390,7 +390,6 @@ void Engine::handleTextInput(const std::string& text) {
     if (impl_->terminalTextInput(text)) return;
 
     auto* activeEl = impl_->document_->activeElement();
-    layout::KeyHandleResult result;
 
     {
         layout::KeyHandleResult commit;
@@ -424,18 +423,11 @@ void Engine::handleTextInput(const std::string& text) {
         }
     }
 
-    if (auto* textarea = getElTextarea(activeEl); textarea && textarea->isFocused()) {
-        result = textarea->handleTextInput(activeEl, text);
-    } else if (auto* input = getElInput(activeEl); input && input->isFocused()) {
-        result = input->handleTextInput(activeEl, text);
-    }
-
-    if (result.handled) {
-        impl_->applyKeyResult(activeEl, result);
+    if (activeTextControlOf(impl_->document_.get())) {
+        impl_->editInsertTextAtSelection(text, /*typed=*/true);
         return;
     }
-
-    if (impl_->editInsertTextAtSelection(text)) impl_->showCaret();
+    if (impl_->editInsertTextAtSelection(text, /*typed=*/true)) impl_->showCaret();
 }
 
 void Engine::simulatePaste(const std::string& text) {

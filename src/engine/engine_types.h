@@ -3,6 +3,7 @@
 #include "dom/node_handle.h"
 #include "engine/dom_undo_sel.h"
 #include "gfx/font.h"
+#include "render/page_face.h"
 #include <bromath/color.h>
 #include <cstddef>
 #include <cstdint>
@@ -22,9 +23,9 @@ struct ContentInsets { int top = 0, right = 0, bottom = 0, left = 0; };
 /// (document.fonts.add).
 struct LoadedFont {
     std::string family;
-    gfx::FaceRef face;
-    int weight;
-    bool italic;
+    gfx::FaceRef face;             // the file's
+    htmlayout::css::FontFaceDescriptors says;
+    render::PageFaceRef page;      // the file's as `says` has it
     // The @font-face rule's sources, which tell it from another rule for the
     // same family; empty for a face a script made (document.fonts.add).
     std::string source;

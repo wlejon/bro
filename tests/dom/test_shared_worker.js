@@ -73,6 +73,39 @@ let failed = null;
 bad.onerror = (e) => { failed = e; };
 assert(until(() => failed) && failed.message.includes('on purpose'), 'a script that throws is an error');
 
+// ---- `connect` as any other event of its global
+const events = script(`const log = [];
+addEventListener('connect', () => log.push('once'), { once: true });
+const gone = new AbortController();
+addEventListener('connect', () => log.push('never'), { signal: gone.signal });
+gone.abort();
+onerror = (message) => { log.push('error ' + /thrown/.test(message)); return true; };
+onconnect = (e) => {
+    e.ports[0].onmessage = (m) => m.data === 'close' ? close() : e.ports[0].postMessage(log);
+    log.push('on ' + (e.source === e.ports[0]) + ' ' + location.protocol);
+    throw new Error('thrown');
+};`);
+const first = new SharedWorker(events, 'events');
+const firstHeard = listen(first.port);
+first.port.postMessage('');
+assert(until(() => firstHeard.length === 1) && firstHeard[0].join() === 'on true blob:,error true,once',
+       'listeners, and a throw is an error there: ' + firstHeard[0]);
+const second = new SharedWorker(events, 'events');
+const secondHeard = listen(second.port);
+second.port.postMessage('');
+assert(until(() => secondHeard.length === 1) && secondHeard[0].length === 5, 'once was once: ' + secondHeard[0]);
+// One that closed itself takes no more: the next of its name is a new one.
+first.port.postMessage('close');
+let fresh = null;
+assert(until(() => {
+    if (!fresh || fresh.heard.length && fresh.heard[0].length !== 3) {
+        const port = new SharedWorker(events, 'events').port;
+        fresh = { heard: listen(port) };
+        port.postMessage('');
+    }
+    return fresh.heard.length && fresh.heard[0].length === 3;
+}), 'a new worker after close()');
+
 // ---- locks, held against the worker
 const locks = navigator.locks;
 let release = null;

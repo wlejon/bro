@@ -116,6 +116,38 @@ void step(const ShotPtr& s) {
     });
 }
 
+// A secondary window's, in CSS px. It does not scroll: a clip is cut to it.
+void captureWindow(Host& h, const WindowPage& page, const ShotPtr& s) {
+    int w = 0, t = 0;
+    std::vector<uint8_t> all = h.engine().captureWindowHost(page.window, w, t);
+    if (w <= 0 || t <= 0 || all.size() < static_cast<size_t>(w) * t * 4)
+        return h.fail(s->call, kServerError, "Unable to capture screenshot: the window has no picture");
+    int x0 = 0, y0 = 0, x1 = w, y1 = t;
+    if (const JsonValue& clip = s->call->param("clip"); clip.isObject()) {
+        const auto edge = [&](const char* from, const char* size, int most) {
+            const double at = clip.get(from).number + (size ? clip.get(size).number : 0);
+            return static_cast<int>(std::lround(std::clamp(at, 0.0, static_cast<double>(most))));
+        };
+        x0 = edge("x", nullptr, w);
+        x1 = edge("x", "width", w);
+        y0 = edge("y", nullptr, t);
+        y1 = edge("y", "height", t);
+        if (clip.get("scale").isNumber()) s->scale = clip.get("scale").number;
+        if (!(s->scale > 0)) return h.fail(s->call, kInvalidParams, "Invalid clip");
+    }
+    if (x1 <= x0 || y1 <= y0)
+        return h.fail(s->call, kServerError, "Unable to capture screenshot: the clip is not on the page");
+    s->w = x1 - x0;
+    s->h = y1 - y0;
+    const size_t row = static_cast<size_t>(s->w) * 4;
+    s->pixels.reserve(row * s->h);
+    for (int y = y0; y < y1; ++y) {
+        const uint8_t* from = all.data() + (static_cast<size_t>(y) * w + x0) * 4;
+        s->pixels.insert(s->pixels.end(), from, from + row);
+    }
+    finish(s);
+}
+
 void captureScreenshot(Host& h, const CallPtr& c) {
     const std::string format = c->str("format", "png");
     if (format != "png" && format != "jpeg")
@@ -123,11 +155,12 @@ void captureScreenshot(Host& h, const CallPtr& c) {
     if (g_encodes.load(std::memory_order_relaxed) >= kMostEncodes)
         return h.fail(c, kServerError, "Too many screenshots are being encoded; wait for one");
     engine::Engine& e = h.engine();
-    if (e.document()) e.flushLayoutForRead(e.document());
     auto s = std::make_shared<Shot>();
     s->call = c;
     s->jpeg = format == "jpeg";
     s->quality = std::clamp(static_cast<int>(c->num("quality", 80)), 1, 100);
+    if (const WindowPage* own = h.windowOf(c)) return captureWindow(h, *own, s);
+    if (e.document()) e.flushLayoutForRead(e.document());
     s->scrolledFrom = e.viewportScrollY();
     s->width = e.contentWidth();
     s->height = e.contentHeight();

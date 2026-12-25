@@ -7,6 +7,7 @@
 #include "bronze_host/host_element_video.h"
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_class.h"
+#include "bronze_host/host_compartment.h"
 #include "bronze_host/host_custom_elements.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_events.h"
@@ -21,11 +22,13 @@
 #include "bronze_host/host_document.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_html_interfaces.h"
+#include "bronze_host/host_membrane.h"
 #include "bronze_host/host_node_sweep.h"
 #include "bronze_host/host_shadow_dom.h"
 #include "bronze_host/host_trusted_types.h"
 #include "bronze_host/host_window_open.h"
 
+#include "dom/custom_registry.h"
 #include "dom/document.h"
 #include "dom/document_fragment.h"
 #include "dom/element.h"
@@ -171,36 +174,54 @@ std::string handlerName(const std::string& type) {
 
 // An event handler content attribute's function (HTML §8.1.8.1, "getting
 // the current value of the event handler"): the attribute's text compiled as
-// the body of a function of `event`, `this` the element, whose `false` return
-// cancels the event. Compiled on first use and again when the text changes;
-// null, with the SyntaxError reported, when it does not compile. The scope is
-// the global one: the element, its form and the document are not on the
-// handler's scope chain (bronze has no `with`), so a bare `submit()` in the
-// text does not reach the form's.
+// the body of a function named for the attribute, in the realm of the
+// element's document. Its parameter is `event`; a <body>'s onerror, the
+// window's, has the five of window.onerror. Compiled on first use and again
+// when the attribute is written; null, with the SyntaxError reported, when it
+// does not compile, and null in a document without a window and in template
+// content, where no script runs. The scope is the global one: the element, its
+// form and the document are not on the handler's scope chain (bronze has no
+// `with`), so a bare `submit()` in the text does not reach the form's.
 std::shared_ptr<ListenerRef> attributeHandlerFor(HostNodeState* st, Value self_, const std::string& type) {
     if (!st || !st->el) return nullptr;
-    ev::Persistent self(self_);
     const std::string name = handlerName(type);
     if (!st->el->hasAttribute(name)) return nullptr;
+    // These two are handlers of the document alone.
+    if (type == "readystatechange" || type == "visibilitychange") return nullptr;
+    ev::Persistent self(self_);
     const std::string source = st->el->getAttribute(name);
     auto it = st->attributeHandlers.find(type);
     if (it != st->attributeHandlers.end() && it->second.first == source) return it->second.second;
-    const std::string body = "if ((function (event) {\n" + source +
-                             "\n}).call(this, event) === false) event.preventDefault();";
+    dom::Document* doc = st->el->document();
+    if (!doc || !doc->hasWindow() || dom::inTemplateContent(st->el)) return nullptr;
+    const CompartmentScope scope(doc);
+    const std::string& tag = st->el->tagName();
+    const bool ofWindow = type == "error" && (tag == "BODY" || tag == "FRAMESET");
+    // An event's type may be no identifier; its handler goes without a name.
+    const bool named = std::all_of(name.begin(), name.end(),
+                                   [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '$'; });
+    const std::string body = "return function " + (named ? name : std::string()) + "(" +
+                             (ofWindow ? "event, source, lineno, colno, error" : "event") + ") {\n" + source + "\n}";
     ev::Persistent ctor(ev::globalValue("Function").value);
-    ev::Persistent argName(ev::fromUtf8("event"));
     ev::Persistent argBody(ev::fromUtf8(body));
-    const Value args[2] = {argName.get(), argBody.get()};
-    ev::CallResult made = ev::construct(ctor.get(), std::span<const Value>(args, 2));
+    const Value args[1] = {argBody.get()};
+    ev::CallResult made = ev::construct(ctor.get(), std::span<const Value>(args, 1));
+    if (!made.thrown) {
+        const ev::Persistent factory(made.value);
+        made = ev::call(factory.get(), ev::undefined(), {});
+    }
     std::shared_ptr<ListenerRef> ref;
     if (made.thrown) {
-        reportBronzeError((st->el->tagName() + " " + name + " attribute").c_str(), made.value);
-    } else {
-        ref = std::make_shared<ListenerRef>();
-        ref->fn.set(made.value);
-        ref->self.set(self.get());
-        ref->realm = currentHostDocument();
+        const ev::Persistent error(made.value);
+        // Kept first: the report reads window.onerror, which may be this one.
+        st->attributeHandlers.insert_or_assign(type, std::make_pair(source, ref));
+        reportBronzeError((tag + " " + name + " attribute").c_str(), error.get());
+        return ref;
     }
+    ref = std::make_shared<ListenerRef>();
+    ref->fn.set(made.value);
+    ref->self.set(self.get());
+    ref->realm = currentHostDocument();
     st->attributeHandlers.insert_or_assign(type, std::make_pair(source, ref));
     return ref;
 }
@@ -213,11 +234,34 @@ void runAttributeHandler(dom::Element* el, dom::Event& evt) {
     HostNodeState* st = nodeStateOf(self.get());
     if (!st || st->inlineFns.count(evt.type())) return;
     // A <body>'s called for the window, whose own attribute replaces it.
-    if (evt.currentTargetIsWindow() && windowHandlerSet(el->document(), evt.type())) return;
+    const bool atWindow = evt.currentTargetIsWindow();
+    if (atWindow && (windowHandlerSet(el->document(), evt.type()) ||
+                     (evt.isTrusted() && windowDispatchReads(evt.type()))))
+        return;
     std::shared_ptr<ListenerRef> ref = attributeHandlerFor(st, self.get(), evt.type());
     if (!ref) return;
     const std::string origin = el->tagName() + " on" + evt.type() + " attribute";
-    callBronzeListener(ref->fn, ref->self, evt, origin.c_str(), listenerRealm(*ref));
+    if (!atWindow) {
+        callBronzeListener(ref->fn, ref->self, evt, origin.c_str(), listenerRealm(*ref), ListenerCall::Handler);
+        return;
+    }
+    const CompartmentScope scope(el->document());
+    const ev::Persistent window(windowProxyFor(compartmentForDocument(el->document())));
+    callBronzeListener(ref->fn, window, evt, origin.c_str(), listenerRealm(*ref),
+                       evt.type() == "error" ? ListenerCall::WindowError : ListenerCall::Handler);
+}
+
+// The content attribute `name` was written: its handler is compiled anew, and
+// takes the place of one script set.
+void handlerAttributeWritten(HostNodeState* st, const std::string& name) {
+    std::string type = name.substr(2);
+    if (type == "begin" || type == "end" || type == "repeat") type += "Event";
+    st->attributeHandlers.erase(type);
+    const auto handle = st->inlineHandles.find(type);
+    if (handle == st->inlineHandles.end()) return;
+    if (st->el && handle->second != 0) st->el->removeEventListener(dom::ListenerHandle{handle->second});
+    st->inlineHandles.erase(handle);
+    st->inlineFns.erase(type);
 }
 
 void installInlineEventHandler(ObjectBuilder& b, const char* propName, const char* eventType) {
@@ -274,12 +318,22 @@ void installInlineEventHandler(ObjectBuilder& b, const char* propName, const cha
                     // entry behind would hand the getter the previous function.
                     st->inlineFns.insert_or_assign(type, ref);
                 }
+            } else {
+                silenceAttributeHandler(st->el, type);
             }
             return ev::undefined();
         });
 }
 
 }  // namespace
+
+void silenceAttributeHandler(dom::Element* el, const std::string& type) {
+    const std::string name = handlerName(type);
+    if (!el || !el->hasAttribute(name)) return;
+    if (HostNodeState* st = hostNodeStateFor(el))
+        st->attributeHandlers.insert_or_assign(type,
+                                               std::make_pair(el->getAttribute(name), std::shared_ptr<ListenerRef>()));
+}
 
 Value attributeHandlerValue(Value element, const std::string& type) {
     const std::shared_ptr<ListenerRef> ref = attributeHandlerFor(nodeStateOf(element), element, type);
@@ -557,6 +611,7 @@ void decorateElementProto(ObjectBuilder& b) {
         bool had = st->el->hasAttribute(name);
         if (had) oldVal = st->el->getAttribute(name);
         if (name != "src" || !setMediaSource(st->el, val)) st->el->setAttribute(name, val);
+        if (name.size() > 2 && name[0] == 'o' && name[1] == 'n') handlerAttributeWritten(st, name);
         onCustomElementAttributeChanged(st->el, name, had ? oldVal.c_str() : nullptr, val.c_str());
         return ev::undefined();
     });

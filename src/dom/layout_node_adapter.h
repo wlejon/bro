@@ -3,6 +3,7 @@
 #include "css/zoom.h"
 #include "layout/box.h"
 #include "layout/long_flow.h"
+#include "dom/base_select.h"
 #include "dom/box_sync.h"
 #include "dom/element.h"
 #include "dom/element_scroll.h"
@@ -10,6 +11,7 @@
 #include "dom/motion_path.h"
 #include "dom/text_node.h"
 #include "dom/node.h"
+#include "dom/scroll_controls.h"
 #include "dom/shadow_root.h"
 #include <algorithm>
 #include <atomic>
@@ -165,7 +167,7 @@ public:
 
     bool naturalSize(float& w, float& h, float maxWidth) const {
         if (!elem_) return false;
-        if (auto* ctrl = elem_->replacedControl()) {
+        if (auto* ctrl = elem_->replacedControl(); ctrl && !isBaseSelect(elem_)) {
             ctrl->intrinsicSize(w, h, maxWidth);
             return true;
         }
@@ -400,7 +402,7 @@ public:
 
     static bool widgetHidesChildren(dom::Element* elem) {
         std::string_view tag = elem->tagName();
-        return tag == "select" || tag == "SELECT" ||
+        return ((tag == "select" || tag == "SELECT") && !isBaseSelect(elem)) ||
                tag == "textarea" || tag == "TEXTAREA";
     }
 
@@ -711,8 +713,8 @@ private:
         // null on the layout pass that first builds this subtree.
         {
             std::string_view tag = elem->tagName();
-            if (tag == "select" || tag == "SELECT" ||
-                tag == "textarea" || tag == "TEXTAREA") return;
+            // (A base select is laid out from elements: base_select.h.)
+            if (widgetHidesChildren(elem)) return;
             // <iframe> hosts an isolated sub-document rendered into its box; its
             // markup children (fallback content) are not laid out by the host.
             // A stopped one with a shadow root lays that out instead: bro's
@@ -739,6 +741,7 @@ private:
         } else {
             childNodes = elem->childNodes();
         }
+        dom::insertScrollControls(childNodes);
 
         // Check if we're inside a shadow tree — needed for nested slot replacement
         dom::ShadowRoot* enclosingSR = containingShadow(elem);
@@ -757,7 +760,9 @@ private:
 
                 // Replace <slot> elements with their assigned nodes or fallback
                 if (enclosingSR && dom::ShadowRoot::isSlot(childElem)) {
-                    for (auto* n : dom::ShadowRoot::flattenedNodes(childElem)) addNodeToParent(parent, n, childElem);
+                    std::vector<dom::Node*> shown = dom::ShadowRoot::flattenedNodes(childElem);
+                    dom::insertScrollControls(shown);
+                    for (auto* n : shown) addNodeToParent(parent, n, childElem);
                     continue;
                 }
 

@@ -1,6 +1,7 @@
 #include "render/canvas_renderer.h"
 
 #include "render/filter_chain.h"
+#include "render/font_request.h"
 #include "render/paint_helpers.h"
 #include "render/text_blob.h"
 
@@ -92,7 +93,9 @@ void CanvasRenderer::setClipRRect(float x, float y, float w, float h, const Radi
 
 const ShapedRun* CanvasRenderer::shapeText(std::string_view text, FontRef font,
                                            bool disableLigatures, TextDirection direction) {
-    return shaper_.shape(text, fontFor(font), font.family, {font.weight, font.italic}, fallbackCache_, direction,
+    const std::string_view request = fontRequestIn(font.features);
+    const float stretch = request.empty() ? 100.0f : readFontRequest(request).stretch;
+    return shaper_.shape(text, fontFor(font), font.family, {font.weight, font.italic, stretch}, fallbackCache_, direction,
                          TextShapingEngine::ligaturesFor(disableLigatures, font.ligatures), font.features);
 }
 
@@ -128,14 +131,15 @@ TextMetrics CanvasRenderer::measureText(std::string_view text, FontRef font, Tex
 }
 
 const gfx::Font& CanvasRenderer::fontFor(const FontRef& ref) {
-    FontKey key{std::string(ref.family), ref.size, ref.weight, ref.italic, ref.geometric};
+    FontKey key{std::string(ref.family), ref.size, ref.weight, ref.italic, ref.geometric, std::string(fontRequestIn(ref.features))};
     auto it = fonts_.find(key);
     if (it != fonts_.end()) return it->second;
     if (fonts_.size() >= 1024) {
         shaper_.clear();
         fonts_.clear();
     }
-    gfx::Font font = resolveFont(ref.family, ref.size, {ref.weight, ref.italic}, faces_.get(), ref.geometric);
+    gfx::Font font = resolveFont(ref.family, ref.size, {ref.weight, ref.italic}, faces_.get(), ref.geometric,
+                                 key.request);
     return fonts_.emplace(std::move(key), std::move(font)).first->second;
 }
 

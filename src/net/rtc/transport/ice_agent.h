@@ -99,6 +99,10 @@ public:
         // What the other end's address was told, or found, to be.
         Candidate::Type type = Candidate::Type::PeerReflexive;
         uint32_t priority = 0;
+        std::string ufrag;  // the other end's
+        // Since it was chosen: the questions on it, and their answers.
+        uint64_t questions = 0, answers = 0;
+        Micros rttInAll = 0;
     };
     std::optional<Selected> selected() const;
 
@@ -168,6 +172,8 @@ private:
         Micros askAt = 0;
         Micros heardAt = 0;
         Micros rtt = 0;
+        uint64_t questions = 0, answers = 0;
+        Micros rttInAll = 0;
     };
     struct Early {  // a check that came before the peer's credentials did
         Base base;

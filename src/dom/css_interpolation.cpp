@@ -499,7 +499,7 @@ bool TransitionManager::isInterpolable(const std::string& from, const std::strin
                                        const std::string& property) {
     // Discrete by animation type (CSS Display 4: display animates discretely,
     // none-aware).
-    if (property == "display" || property == "overlay") return false;
+    if (property == "display" || property == "overlay" || property == "content-visibility") return false;
     // visibility interpolates when one end is visible (it stays visible
     // throughout); hidden ↔ collapse is a plain discrete flip.
     if (property == "visibility") return from == "visible" || to == "visible";
@@ -517,11 +517,13 @@ std::string TransitionManager::interpolate(const std::string& fromIn, const std:
     // The discrete types with a none-aware rule: between the endpoints (0 < p
     // < 1) the value is the visible one; at or past an endpoint, that
     // endpoint (CSS Display 4 for display, CSS Transitions for visibility);
-    // overlay is `auto` as display is what it shows as.
-    if (property == "display" || property == "visibility" || property == "overlay") {
+    // overlay is `auto` as display is what it shows as, and content-visibility
+    // is not `hidden`.
+    if (property == "display" || property == "visibility" || property == "overlay" || property == "content-visibility") {
         const char* shown = property == "visibility" ? "visible" : nullptr;
-        const bool fromSpecial = shown ? fromIn == shown : fromIn == "none";
-        const bool toSpecial = shown ? toIn == shown : toIn == "none";
+        const char* gone = property == "content-visibility" ? "hidden" : "none";
+        const bool fromSpecial = shown ? fromIn == shown : fromIn == gone;
+        const bool toSpecial = shown ? toIn == shown : toIn == gone;
         if (fromSpecial != toSpecial) {
             if (t <= 0.0f) return fromIn;
             if (t >= 1.0f) return toIn;

@@ -297,7 +297,7 @@ gfx::Color paperOf(const Job& job, const Sheet& sheet) {
 
 void drawSheet(Job& job, Painter& p, const Sheet& sheet, bool first, bool last) {
     const PageStyle& style = sheet.style;
-    const gfx::Rect paper{0, 0, style.width, style.height};
+    const gfx::Rect paper{-style.bleed, -style.bleed, style.width + style.bleed, style.height + style.bleed};
     if (const gfx::Color c = paperOf(job, sheet); c.a > 0) {
         gfx::Paint paint;
         paint.color = c;
@@ -313,9 +313,9 @@ void drawSheet(Job& job, Painter& p, const Sheet& sheet, bool first, bool last) 
         p.save();
         p.concat(gfx::Matrix::translate(style.left, style.top) * gfx::Matrix::scale(sheet.scale, sheet.scale));
         // The document's own edges may be drawn over into the margins.
-        const float top = first && k == 0 ? -style.top / sheet.scale : piece.at;
-        const float bottom = last && k + 1 == sheet.pieces.size() ? (style.height - style.top) / sheet.scale : piece.at + high;
-        p.clipRect({-style.left / sheet.scale, top, (style.width - style.left) / sheet.scale, bottom});
+        const float top = first && k == 0 ? (paper.top - style.top) / sheet.scale : piece.at;
+        const float bottom = last && k + 1 == sheet.pieces.size() ? (paper.bottom - style.top) / sheet.scale : piece.at + high;
+        p.clipRect({(paper.left - style.left) / sheet.scale, top, (paper.right - style.left) / sheet.scale, bottom});
         p.keepLines(style.top + piece.at * sheet.scale - 0.01f, style.top + (piece.at + high) * sheet.scale + 0.01f);
         float y = piece.at - piece.from;
         if (piece.scale != 1) {
@@ -372,6 +372,47 @@ int formOf(Doc& doc, const PageStyle& style, Painter& p) {
     return doc.addStream(dict + "] /Resources " + c.resources, c.operators);
 }
 
+// The marks a sheet is cut and laid over another by, outside what bleeds.
+std::string marksOf(const PageStyle& s) {
+    if (!s.crop && !s.cross) return {};
+    std::string out = "/Artifact BMC\n0 0 0 RG 0.5 w\n";
+    const auto line = [&](float x0, float y0, float x1, float y1) {
+        putNums(out, {x0, y0});
+        out += "m ";
+        putNums(out, {x1, y1});
+        out += "l\n";
+    };
+    const float from = s.bleed + 4, to = s.bleed + 20;
+    if (s.crop)
+        for (const bool right : {false, true})
+            for (const bool bottom : {false, true}) {
+                const float x = right ? s.width : 0, y = bottom ? s.height : 0, dx = right ? 1.0f : -1.0f, dy = bottom ? 1.0f : -1.0f;
+                line(x + dx * from, y, x + dx * to, y);
+                line(x, y + dy * from, x, y + dy * to);
+            }
+    if (s.cross) {
+        const float r = 5, away = s.bleed + 12;
+        const std::pair<float, float> places[] = {
+            {s.width / 2, -away}, {s.width / 2, s.height + away}, {-away, s.height / 2}, {s.width + away, s.height / 2}};
+        for (const auto& [x, y] : places) {
+            line(x - 8, y, x + 8, y);
+            line(x, y - 8, x, y + 8);
+            const float k = r * 0.5523f;
+            putNums(out, {x + r, y});
+            out += "m ";
+            putNums(out, {x + r, y + k, x + k, y + r, x, y + r});
+            out += "c ";
+            putNums(out, {x - k, y + r, x - r, y + k, x - r, y});
+            out += "c ";
+            putNums(out, {x - r, y - k, x - k, y - r, x, y - r});
+            out += "c ";
+            putNums(out, {x + k, y - r, x + r, y - k, x + r, y});
+            out += "c\n";
+        }
+    }
+    return out + "S\nEMC\n";
+}
+
 // A sheet once it is drawn: its content's object, what it draws from, and its
 // key in the parent tree, or -1.
 struct Drawn {
@@ -383,7 +424,9 @@ Drawn contentOf(Doc& doc, const PageStyle& style, Painter& p, int marginBoxes, T
     Painter::Content c = p.finish(marginBoxes);
     std::string all = "q\n0.75 0 0 -0.75 0 ";   // from CSS px, y down
     putNums(all, {style.height * 0.75});
-    all += "cm\n" + c.operators + "Q\n";
+    const std::string place = all + "cm\n", marks = marksOf(style);
+    all = place + c.operators + "Q\n";
+    if (!marks.empty()) all += place + marks + "Q\n";
     Drawn out;
     out.content = doc.addStream("", all);
     out.resources = std::move(c.resources);
@@ -477,6 +520,7 @@ bool print(dom::Document& doc, dom::Element* only, const PrintOptions& options, 
     };
 
     const layout::PaintWaitsHold hold;
+    RunningWidths running;
     // Cuts the document into sheets and, once there are `total` of them for
     // certain, draws them; 0: not yet.
     const auto run = [&](int total) {
@@ -505,13 +549,12 @@ bool print(dom::Document& doc, dom::Element* only, const PrintOptions& options, 
                 // The margin boxes here, while what runs in them is laid out as it is now.
                 Painter round(pool, sheet.style.width, sheet.style.height, false);
                 job.again = true;
-                drawMarginBoxes(round, *host.renderer, sheet, total, family, [&](const dom::Element* el, float x, float y) {
-                    drawApart(job, round, el, x, y, sheet.scale);
-                });
+                drawMarginBoxes(round, *host.renderer, sheet, total, family, running,
+                                [&](const dom::Element* el, float x, float y) { drawApart(job, round, el, x, y, sheet.scale); });
                 job.again = false;
                 const int boxes = formOf(file, sheet.style, round);
                 for (bool backdrops = false, pictures = false;;) {
-                    Painter p(pool, sheet.style.width, sheet.style.height, backdrops);
+                    Painter p(pool, sheet.style.width, sheet.style.height, backdrops, sheet.style.bleed);
                     p.setTags(job.tags);
                     if (pictures) p.drawFiltersAsPictures();
                     fields.begin();
@@ -529,6 +572,14 @@ bool print(dom::Document& doc, dom::Element* only, const PrintOptions& options, 
         }
     };
     run(0);
+    const auto fit = [&] {
+        for (int turn = 0; turn < 3 && fitRunning(*host.renderer, sheets, family, running, paged); ++turn) {
+            state.refill();
+            laidWidth = -1;
+            run(0);
+        }
+    };
+    fit();
     // Page numbers in the text can move what they count.
     for (int turn = 0; turn < 5 && paged.used; ++turn) {
         std::unordered_map<std::string, int> numbers;
@@ -540,6 +591,7 @@ bool print(dom::Document& doc, dom::Element* only, const PrintOptions& options, 
         laidWidth = -1;
         run(0);
     }
+    fit();
     run(int(sheets.size()));
 
     const int tree = file.reserve();
@@ -548,9 +600,18 @@ bool print(dom::Document& doc, dom::Element* only, const PrintOptions& options, 
     const int form = fields.write(file, pages, job.tags);
     for (size_t i = 0; i < sheets.size(); ++i) {
         const Sheet& sheet = sheets[i];
-        std::string page = "<< /Type /Page /Parent " + Doc::ref(tree) + " /MediaBox [0 0 ";
-        putNums(page, {sheet.style.width * 0.75, sheet.style.height * 0.75});
-        page += "] /Resources " + drawn[i].resources + " /Group << /S /Transparency /CS /DeviceRGB >> /Contents " +
+        std::string page = "<< /Type /Page /Parent " + Doc::ref(tree);
+        const auto box = [&](const char* name, float past) {
+            page += std::string(" /") + name + " [";
+            putNums(page, {-past * 0.75, -past * 0.75, (sheet.style.width + past) * 0.75, (sheet.style.height + past) * 0.75});
+            page += "]";
+        };
+        box("MediaBox", sheet.style.around());
+        if (sheet.style.around() > 0) {
+            box("BleedBox", sheet.style.bleed);
+            box("TrimBox", 0);
+        }
+        page += " /Resources " + drawn[i].resources + " /Group << /S /Transparency /CS /DeviceRGB >> /Contents " +
                 Doc::ref(drawn[i].content);
         if (drawn[i].key >= 0) page += " /StructParents " + std::to_string(drawn[i].key);
         std::string notes = options.links ? marks.annotations(file, i, sheets, pages, job.tags) : std::string();
@@ -577,7 +638,9 @@ bool print(dom::Document& doc, dom::Element* only, const PrintOptions& options, 
                    " /OutputIntents [" + outputIntent(file) + "]";
     }
     if (!language.empty()) catalog += " /Lang " + textString(language);
-    if (!title.empty()) catalog += " /ViewerPreferences << /DisplayDocTitle true >>";
+    if (!title.empty() || flow.leftFirst)
+        catalog += std::string(" /ViewerPreferences <<") + (title.empty() ? "" : " /DisplayDocTitle true") +
+                   (flow.leftFirst ? " /Direction /R2L" : "") + " >>";
     const int top = file.add(catalog + " >>");
     out = file.finish(top, file.add(infoOf(options, title)));
     return true;

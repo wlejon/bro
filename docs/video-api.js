@@ -10,7 +10,8 @@
 //      GPU's decoder on Windows and Linux, macOS's own there); audio is Opus,
 //      AAC (LC, HE, HE v2) or PCM. HDR (PQ, HLG) is shown as SDR. See the
 //      "<video> playback" section at the bottom of this file. Subtitles,
-//      captions and other text tracks are in docs/text-track-api.js.
+//      captions and other text tracks are in docs/text-track-api.js,
+//      audioTracks and videoTracks in docs/media-tracks-api.js.
 //   2. VideoEncoder / GifEncoder, RGBA frames in, .webm / .mp4 / .gif file out.
 //
 // Both reach files as `fs` would (docs/apps.md, Permissions): a <video> src
@@ -526,14 +527,20 @@ v.stepFrame(-1);                        // back to where you were, exactly
 //                          frame that has a new picture, before that frame's
 //                          requestAnimationFrame callbacks. metadata:
 //                          { mediaTime, width, height, presentedFrames,
-//                          presentationTime, expectedDisplayTime }: the
-//                          picture's own time in seconds, and `now` for the
-//                          last two. presentedFrames counts this video's
-//                          pictures that callbacks were called for; every
-//                          callback of one picture gets the same number.
+//                          presentationTime, expectedDisplayTime,
+//                          processingDuration }: the picture's own time in
+//                          seconds, and `now` for the two after
+//                          presentedFrames, which counts the pictures shown
+//                          since the video was loaded: a number left out is a
+//                          picture no callback was called for. The last is
+//                          the seconds the picture was in the decoder; a
+//                          MediaStream's has none.
 //                          Ask again from fn for the next. Paused,
 //                          only a seek brings one. Returns a number for
 // v.cancelVideoFrameCallback(id).
+// v.getVideoPlaybackQuality(), how many pictures were shown and dropped, and
+//                          whether another size would play smoothly:
+//                          docs/media-capabilities-api.js.
 
 const drawEach = (now, m) => {
     ctx.drawImage(v, 0, 0, 640, 360);

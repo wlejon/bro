@@ -207,12 +207,31 @@ bro.linalg.preconditioner = function(kind, a) {};
  * The x for which |A x - b| is least. A dense matrix may have any shape and rank: of
  * several such x it is the shortest. A sparse one needs full rank and no fewer rows than
  * columns.
+ *
+ * With `lower`, `upper` or `damp` it is the x within those bounds for which
+ * |A x - b|^2 + |damp x|^2 is least, for one right side, and the answer is a
+ * LinalgBounded. The matrix may then be sparse and of any shape and rank; where several
+ * x are as good one of them is given, and a little `damp` settles which. A'A is formed, so
+ * a row that is nearly full makes it slow.
  * @param {LinalgInput} a
  * @param {(Array<number>|Float64Array|LinalgInput)} b
- * @param {{tolerance?: number}} [options] - of the rank: what is under this part of the largest counts as nothing
- * @returns {{x: (Float64Array|LinalgMatrix), residuals: Float64Array, rank: number, trust: LinalgTrust}} `residuals`: |A x - b| for each column
+ * @param {{tolerance?: number, lower?: (number|Array<number>|Float64Array), upper?: (number|Array<number>|Float64Array), damp?: number, iterations?: number}} [options] -
+ *   `tolerance` is of the rank (what is under this part of the largest counts as nothing); with bounds, of `optimality` (1e-9). `lower`, `upper`: one number for all, or one for each; -Infinity and Infinity are none
+ * @returns {({x: (Float64Array|LinalgMatrix), residuals: Float64Array, rank: number, trust: LinalgTrust}|LinalgBounded)} `residuals`: |A x - b| for each column
  */
 bro.linalg.leastSquares = function(a, b, options) {};
+
+/**
+ * Least squares within bounds.
+ * @typedef {Object} LinalgBounded
+ * @property {Float64Array} x
+ * @property {number} residual - |A x - b|
+ * @property {number} optimality - how far a step down the slope would still move x, beside |b|; 0 at the least
+ * @property {Int32Array} active - for each unknown -1 at its lower bound, 1 at the upper, 0 between
+ * @property {number} iterations
+ * @property {boolean} converged
+ * @property {boolean} polished - the unknowns between their bounds were solved for by themselves at the end
+ */
 
 /** A P = Q R. Q has min(rows, cols) columns; column k of A P is column `order[k]` of A. @param {LinalgInput} a - dense @param {{pivot?: boolean}} [options] - `pivot`: largest first, which shows the rank @returns {{q: LinalgMatrix, r: LinalgMatrix, order: Int32Array, rank: number}} */
 bro.linalg.qr = function(a, options) {};
@@ -228,7 +247,7 @@ bro.linalg.eig = function(a, options) {};
  * (vibration: stiffness and mass).
  * @param {LinalgInput} a
  * @param {{count?: number, which?: ('smallest'|'largest'), near?: number, b?: LinalgInput, method?: ('lanczos'|'lobpcg'), preconditioner?: (string|LinalgPreconditioner), tolerance?: number, iterations?: number, seed?: number}} [options] -
- *   `count` (6); `near`: those next to a number, instead of `which`; `b`: symmetric with positive eigenvalues. 'lanczos' factors the matrix, but for the largest; 'lobpcg' does not, and wants a `preconditioner`
+ *   `count` (6); `near`: those next to a number, instead of `which`; `b`: symmetric with positive eigenvalues; for lanczos's 'smallest' and `near` some may be zero (parts without mass), and there may then be fewer pairs than `count`. 'lanczos' factors the matrix, but for the largest; 'lobpcg' does not, and wants a `preconditioner`
  * @returns {{values: Float64Array, vectors: LinalgMatrix, residuals: Float64Array, iterations: number, converged: boolean}} values rising, vectors as columns with v' B v = 1
  */
 bro.linalg.eigs = function(a, options) {};

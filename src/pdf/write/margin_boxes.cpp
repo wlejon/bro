@@ -1,13 +1,18 @@
 #include "pdf/write/margin_boxes.h"
 
 #include "dom/element.h"
+#include "dom/element_geometry.h"
+#include "dom/paged_content.h"
+#include "dom/text_node.h"
 #include "layout/counter_style.h"
 #include "layout/draw_traversal.h"
+#include "pdf/write/marks.h"
 #include "pdf/write/page_content.h"
 #include "pdf/write/pdf_renderer.h"
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <optional>
 #include <string_view>
@@ -74,7 +79,8 @@ struct Box {
     float widest = 0;                         // of its lines unbroken, padding and border with it
     float tallest = 0;
     std::optional<float> width, height;
-    const dom::Element* element = nullptr;    // drawn in it, in place of lines
+    const dom::Element* element = nullptr;    // drawn in it, in place of lines,
+    float elementWidth = 0;                   // and as wide, with its margins
 
     render::FontRef font() const {
         render::FontRef f;
@@ -107,7 +113,7 @@ float fontSizeOf(const std::string* value, float inherited) {
 }
 
 std::optional<Box> readBox(const Sheet& sheet, const std::string& name, int pages, const std::string& family,
-                           render::Renderer& shaper) {
+                           render::Renderer& shaper, const RunningWidths& widths) {
     const auto found = sheet.style.boxes.find(name);
     if (found == sheet.style.boxes.end()) return std::nullopt;
     const Declarations& own = found->second;
@@ -176,7 +182,13 @@ std::optional<Box> readBox(const Sheet& sheet, const std::string& name, int page
         else lengthPx(*v, b.size, b.size, b.lineHeight);
     }
     for (const std::string& t : b.paragraphs) b.widest = std::max(b.widest, shaper.measureText(t, b.font()).width);
-    if (b.element) b.widest = sheet.style.contentWidth();   // as it is laid out
+    if (b.element) {
+        const auto& box = b.element->layoutBox();
+        b.elementWidth = (std::max(0.0f, box.margin.left) + box.border.left + box.padding.left + box.contentRect.width +
+                          box.padding.right + box.border.right + std::max(0.0f, box.margin.right)) * sheet.scale;
+        const auto wide = widths.find(b.element);
+        b.widest = wide == widths.end() ? sheet.style.contentWidth() : std::min(wide->second * sheet.scale, sheet.style.contentWidth());
+    }
     b.widest += b.across();
     b.tallest = (b.element ? heightOf(b.element) * sheet.scale : float(b.paragraphs.size()) * b.lineHeight) + b.down();
     return b;
@@ -222,7 +234,9 @@ void drawBox(PdfRenderer& r, render::Renderer& shaper, const Box& b, const gfx::
     if (b.element) {
         const float height = b.tallest - b.down();
         const float y = where == "top" ? in.top : where == "bottom" ? in.bottom - height : (in.top + in.bottom - height) / 2;
-        if (drawElement) drawElement(b.element, in.left, y);
+        const float room = in.width() - b.elementWidth;   // where another sheet's box is narrower
+        const float x = how == "right" || how == "end" ? in.left + room : how == "center" ? in.left + room / 2 : in.left;
+        if (drawElement) drawElement(b.element, x, y);
         return;
     }
     const std::vector<std::string> lines = broken(b, in.width(), shaper);
@@ -266,18 +280,16 @@ void share(float room, const float (&needs)[3], const std::optional<float> (&giv
     out[2] = {room - size[2], size[2]};
 }
 
-} // namespace
-
-void drawMarginBoxes(Painter& p, render::Renderer& shaper, const Sheet& sheet, int pages, const std::string& family,
-                     const DrawElement& drawElement) {
+// Calls put(box, its place, align, vertical) for each margin box there is.
+template <typename Put>
+void eachBox(render::Renderer& shaper, const Sheet& sheet, int pages, const std::string& family, const RunningWidths& widths, Put&& put) {
     const PageStyle& s = sheet.style;
     if (s.boxes.empty()) return;
-    PdfRenderer r(p, shaper);
-    const auto read = [&](const std::string& name) { return readBox(sheet, name, pages, family, shaper); };
+    const auto read = [&](const std::string& name) { return readBox(sheet, name, pages, family, shaper, widths); };
     const float right = s.width - s.right, bottom = s.height - s.bottom;
 
     const auto corner = [&](const char* name, const gfx::Rect& at, const char* align) {
-        if (const auto b = read(name)) drawBox(r, shaper, *b, at, align, "middle", drawElement);
+        if (const auto b = read(name)) put(*b, at, align, "middle");
     };
     corner("top-left-corner", {0, 0, s.left, s.top}, "right");
     corner("top-right-corner", {right, 0, s.width, s.top}, "left");
@@ -303,8 +315,7 @@ void drawMarginBoxes(Painter& p, render::Renderer& shaper, const Sheet& sheet, i
         for (int k = 0; k < 3; ++k) {
             if (!box[k]) continue;
             const float x = s.left + out[k].from, h = box[k]->height.value_or(top ? s.top : s.bottom);
-            drawBox(r, shaper, *box[k], gfx::Rect::xywh(x, top ? s.top - h : bottom, out[k].size, h), kAcross[k], "middle",
-                    drawElement);
+            put(*box[k], gfx::Rect::xywh(x, top ? s.top - h : bottom, out[k].size, h), kAcross[k], "middle");
         }
     }
     for (const bool left : {true, false}) {
@@ -324,10 +335,92 @@ void drawMarginBoxes(Painter& p, render::Renderer& shaper, const Sheet& sheet, i
         for (int k = 0; k < 3; ++k) {
             if (!box[k]) continue;
             const float y = s.top + out[k].from, w = box[k]->width.value_or(left ? s.left : s.right);
-            drawBox(r, shaper, *box[k], gfx::Rect::xywh(left ? s.left - w : right, y, w, out[k].size), "center", kDown[k],
-                    drawElement);
+            put(*box[k], gfx::Rect::xywh(left ? s.left - w : right, y, w, out[k].size), "center", kDown[k]);
         }
     }
+}
+
+// How wide what is in a running element is, on lines as long as the page is wide.
+float widthOf(const dom::Element* el) {
+    float left = 1e30f, right = -1e30f;
+    const auto runs = [&](const std::vector<htmlayout::layout::PlacedTextRun>& all, float x) {
+        for (const auto& run : all) {
+            if (run.text.empty()) continue;
+            left = std::min(left, x + run.x);
+            right = std::max(right, x + run.x + run.width);
+        }
+    };
+    walkElements(const_cast<dom::Element*>(el), [&](dom::Element* e) {
+        const dom::AbsolutePoint at = dom::absoluteContentOrigin(e);
+        if (e->controlKind() != dom::ControlKind::None || e->tagName() == "IMG" || e->canvasScene()) {
+            const dom::AbsoluteRect box = dom::absoluteBorderBox(e);
+            left = std::min(left, box.x);
+            right = std::max(right, box.x + box.width);
+        }
+        for (const char* part : {"before", "after"})
+            if (e->hasPseudo(part)) {
+                const auto& box = e->pseudoBox(part);
+                runs(box.textRuns, at.x + box.contentRect.x);
+            }
+        for (const dom::Node* child : e->composedChildNodes())
+            if (child->nodeType() == dom::NodeType::Text) runs(static_cast<const dom::TextNode*>(child)->layoutBox().textRuns, at.x);
+        return true;
+    });
+    const auto& box = el->layoutBox();
+    const float edges = box.padding.left + box.padding.right + box.border.left + box.border.right + std::max(0.0f, box.margin.left) +
+                        std::max(0.0f, box.margin.right);
+    float width = right > left ? right - left : 0.0f;
+    const auto& style = el->computedStyle();
+    if (const auto own = style.find("width"); own != style.end() && !own->second.empty() && own->second != "auto")
+        width = std::max(width, box.contentRect.width);
+    return std::ceil(width + edges) + 1;
+}
+
+} // namespace
+
+void drawMarginBoxes(Painter& p, render::Renderer& shaper, const Sheet& sheet, int pages, const std::string& family,
+                     const RunningWidths& widths, const DrawElement& drawElement) {
+    PdfRenderer r(p, shaper);
+    eachBox(shaper, sheet, pages, family, widths, [&](const Box& b, const gfx::Rect& at, const char* align, const char* vertical) {
+        drawBox(r, shaper, b, at, align, vertical, drawElement);
+    });
+}
+
+bool fitRunning(render::Renderer& shaper, const std::vector<Sheet>& sheets, const std::string& family, RunningWidths& widths,
+                dom::PagedContent& paged) {
+    for (const Sheet& sheet : sheets)
+        for (const auto& [name, at] : sheet.running)
+            for (const dom::Element* el : {at.entry, at.first, at.last})
+                if (el && !widths.count(el)) widths[el] = widthOf(el);
+    if (widths.empty()) return false;
+
+    // A name can be in boxes of several widths: the element is as wide as the
+    // narrowest that has it unbroken, else as the widest.
+    struct Inset {
+        float widest = 1e30f, narrowest = 0, unbroken = 1e30f;
+    };
+    std::map<std::string, Inset, std::less<>> insets;
+    for (const Sheet& sheet : sheets)
+        eachBox(shaper, sheet, int(sheets.size()), family, widths, [&](const Box& b, const gfx::Rect& at, const char*, const char*) {
+            const std::string_view role = b.element ? dom::pagedRole(b.element) : std::string_view();
+            if (role.find(' ') == std::string_view::npos || !(sheet.scale > 0)) return;
+            const float full = sheet.style.contentWidth() / sheet.scale;
+            const float inset = std::max(0.0f, full - (at.width() - b.across()) / sheet.scale);
+            Inset& of = insets[std::string(role.substr(role.find(' ') + 1))];
+            of.widest = std::min(of.widest, inset);
+            of.narrowest = std::max(of.narrowest, inset);
+            if (const auto wide = widths.find(b.element); wide != widths.end())
+                of.unbroken = std::min(of.unbroken, std::max(0.0f, full - wide->second));
+        });
+    bool changed = false;
+    for (const auto& [name, of] : insets) {
+        const float inset = std::max(of.widest, std::min(of.narrowest, of.unbroken));
+        float& now = paged.insets.try_emplace(name, 0.0f).first->second;
+        if (std::abs(now - inset) < 0.5f) continue;
+        now = inset;
+        changed = true;
+    }
+    return changed;
 }
 
 } // namespace bro::pdf::write

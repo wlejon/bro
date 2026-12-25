@@ -107,6 +107,57 @@
     }
     const allOf = (s) => lists.get(s.all).items;
 
+    // ---- the tracks (media_tracks.js) ----------------------------------------
+
+    const { makeTracks, makeTrackGroup, setTracks, dropTracks, chosen } = M.shared;
+    const bySrc = new Map();   // what an element may have as its currentSrc -> the source, until it closes
+
+    const tracksOf = (s) => allOf(s).flatMap((buffer) => buffers.get(buffer).tracks);
+    M.shared.sourceTracks = (element) => {
+        const s = bySrc.get(element.currentSrc);
+        return s ? tracksOf(s) : null;
+    };
+
+    // A buffer has had its init segment. The first of a kind anywhere is what plays.
+    function describe(b) {
+        const s = b.source, seen = new Set(tracksOf(s).map((t) => t.picture));
+        const infos = s.stream.tracks(b.id);
+        for (const info of infos) {
+            info.first = !seen.has(info.picture);
+            seen.add(info.picture);
+        }
+        b.tracks = makeTracks(infos, b.object, () => tracksOf(s));
+        b.group.sync();
+        // The element would take the first in the order of the buffers.
+        const all = tracksOf(s);
+        if (all.some((t) => !t.on)) s.stream.choose(...chosen(all));
+        noteActive(s);
+    }
+
+    // The page turned a track of it on or off.
+    function turned(b) {
+        const s = b.source;
+        if (!s) return;
+        s.stream.choose(...chosen(tracksOf(s)));
+        noteActive(s);
+    }
+
+    // The active buffers are those with a track that plays.
+    function noteActive(s) {
+        const before = lists.get(s.active).items;
+        const now = allOf(s).filter((buffer) => buffers.get(buffer).tracks.some((t) => t.on));
+        setList(s.active, now);
+        if (now.some((buffer) => !before.includes(buffer))) later(s.active, 'addsourcebuffer');
+        if (before.some((buffer) => !now.includes(buffer))) later(s.active, 'removesourcebuffer');
+    }
+
+    // Takes a removed buffer's tracks from it.
+    function takeTracks(b) {
+        const gone = b.tracks;
+        b.tracks = [];
+        return gone;
+    }
+
     // ---- stretches of time ---------------------------------------------------
 
     function pairsOf(ranges) {
@@ -228,11 +279,7 @@
             console.error('SourceBuffer.appendBuffer: ' + wrong);
             return done(false);
         }
-        if (stream.described(b.id) && !lists.get(s.active).items.includes(b.object)) {
-            const active = lists.get(s.active).items.concat([b.object]);
-            setList(s.active, allOf(s).filter((buffer) => active.includes(buffer)));
-            later(s.active, 'addsourcebuffer');
-        }
+        if (!b.tracks.length && stream.described(b.id)) describe(b);
         let tries = 0;
         const wait = () => {
             if (!going()) return;
@@ -247,8 +294,13 @@
         constructor(made, source, id) {
             super();
             if (made !== MADE) throw new TypeError('Illegal constructor');
-            buffers.set(this, { object: this, source, id, job: null, timeless: false, managed: false, told: [] });
+            const b = { object: this, source, id, job: null, timeless: false, managed: false, told: [], tracks: [], group: null };
+            b.group = makeTrackGroup(() => setTracks(b.group, b.tracks, false), () => turned(b));
+            buffers.set(this, b);
         }
+
+        get audioTracks() { return bufferOf(this).group.audio; }
+        get videoTracks() { return bufferOf(this).group.video; }
 
         get updating() { return !!bufferOf(this).job; }
 
@@ -435,14 +487,18 @@
             s.streaming = false;
             later(s.object, 'endstreaming');
         }
+        const gone = [];
         for (const buffer of allOf(s)) {
             const b = buffers.get(buffer);
             stopJob(b);
             b.source = null;
             s.stream.drop(b.id);
+            gone.push(...takeTracks(b));
         }
         empty(s.active);
         empty(s.all);
+        for (const [url, source] of Array.from(bySrc)) if (source === s && !s.urls.has(url)) bySrc.delete(url);
+        dropTracks(gone);
         s.stream.clear();
         later(s.object, 'sourceclose');
     }
@@ -519,6 +575,7 @@
             s.stream.drop(b.id);
             takeFrom(s.active, buffer);
             takeFrom(s.all, buffer);
+            dropTracks(takeTracks(b));
         }
 
         endOfStream(error) {
@@ -575,6 +632,7 @@
         else s.stream = M.pageStream(url);
         s.urls.add(url);
         byUrl.set(url, s);
+        bySrc.set(url, s);
         looked.add(s);
         arm();
         return url;
@@ -584,12 +642,14 @@
         if (!s) return dropUrl.call(g.URL, url);
         byUrl.delete(String(url));
         s.urls.delete(String(url));
+        if (!s.stream.attached()) bySrc.delete(String(url));
         M.pageStreamRevoke(String(url));
     };
 
     M.resetMediaSource = () => {
         looked.clear();
         byUrl.clear();
+        bySrc.clear();
         timer = 0;
     };
 

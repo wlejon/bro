@@ -297,7 +297,7 @@ Value buildEventValue(dom::Event& e) {
         b.set("relatedTarget", related);
     }
     if (mouse || focus || dynamic_cast<dom::KeyboardEvent*>(&e) || dynamic_cast<dom::InputEvent*>(&e) ||
-        dynamic_cast<dom::CompositionEvent*>(&e)) {
+        dynamic_cast<dom::CompositionEvent*>(&e) || dynamic_cast<dom::TextEvent*>(&e)) {
         Value view = windowObjectValue();
         b.set("view", view);
         if (!mouse) b.set("detail", ev::fromDouble(0));

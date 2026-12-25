@@ -105,6 +105,14 @@ bool createsStackingContext(dom::Element* elem, bool isRoot) {
     if (hasAnyTransform(s))
         return true;
 
+    // transform-style: preserve-3d, and a box that hides its back in one that
+    // keeps depth: it shows or not on its own.
+    if (htmlayout::css::asksForDepth(s)) return true;
+    if (htmlayout::css::hidesBackface(s)) {
+        const dom::Element* parent = elem->layoutParent();
+        if (parent && htmlayout::css::preserves3D(parent->computedStyle())) return true;
+    }
+
     // filter != none
     auto fIt = s.find("filter");
     if (fIt != s.end() && !fIt->second.empty() && fIt->second != "none")
@@ -352,7 +360,9 @@ std::unique_ptr<StackingContext> DrawTraversal::buildStackingContextTree(
         elem->forEachComposedChild([&](dom::Element* child) {
             if (visit(child, descendantSC, childOffX, childOffY, childClips, childInPositionedNonSC)) foundAny = true;
         });
-        elem->setStackScan(scanEpoch, foundAny, !isSC && !positioned && !isFloat && !box.anchor);
+        // (Whether one that hides its back is lifted out is its parent's to say.)
+        elem->setStackScan(scanEpoch, foundAny, !isSC && !positioned && !isFloat && !box.anchor &&
+                                                    !htmlayout::css::hidesBackface(style));
 
         if (inTopLayer && !topHolder.children.empty()) {
             topLayerSCs_[elem] = std::move(topHolder.children.back());

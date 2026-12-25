@@ -7,6 +7,7 @@
 // document_internal.h with the restyle pass, because a pseudo-element whose
 // content or box moved owes a layout for the same reasons a real element does.
 
+#include "dom/base_select.h"
 #include "dom/document.h"
 #include "dom/document_internal.h"
 #include "dom/css_transitions.h"
@@ -410,8 +411,15 @@ void Document::applyPseudo(Element* elem, const char* which, int depth, GenConte
     // entirely, and never actually show up (or, once shown, never go away).
     const PseudoId pseudo = which[0] == 'b' ? PseudoId::Before : PseudoId::After;
     const bool call = which[0] == 'f';   // ::footnote-call, which nothing animates
-    // The rules that make it: a printed footnote begins with its ::footnote-marker.
-    const char* const rules = pagedContent_ && which[0] == 'b' && isFootnote(elem) ? "footnote-marker" : which;
+    // The rules that make it: a printed footnote begins with its
+    // ::footnote-marker, an option of a base select with its ::checkmark.
+    // What stands in a base select's picker is the rules' for its <select>.
+    Element* const picks = selectOfPart(elem);
+    const bool inPicker = picks && elem == pickerOf(picks);
+    const char* const rules = inPicker ? (which[0] == 'b' ? "picker:select::before" : "picker:select::after")
+                            : which[0] != 'b' ? which
+                            : pagedContent_ && isFootnote(elem) ? "footnote-marker"
+                            : showsCheckmark(cascade_, elem) ? "checkmark" : which;
     auto dropPseudo = [&] {
         if (!elem->hasPseudo(which)) return;
         if (call) markCallDirty(elem);
@@ -427,7 +435,7 @@ void Document::applyPseudo(Element* elem, const char* which, int depth, GenConte
     // Cheapest possible miss: a sheet with no ::after rule shouldn't cost an
     // adapter allocation per element just to be told nothing matched.
     if (!cascade_.hasPseudoElementRules(rules)) { dropPseudo(); return; }
-    auto* adapter = ElementRefAdapter::getOrCreate(elem);
+    auto* adapter = ElementRefAdapter::getOrCreate(inPicker ? picks : elem);
     perf_.pseudoResolves++;
     // A footnote's call inherits from what the note is in, where it stands.
     const Element* over = call && elem->layoutParent() ? elem->layoutParent() : elem;
@@ -549,7 +557,11 @@ void Document::applyPseudo(Element* elem, const char* which, int depth, GenConte
                 PagedContent::Leader& leader = pagedContent_->leaders[{elem, which}];
                 leader.text = leaderText(args);
                 for (int n = 0; n < leader.count; ++n) out += leader.text;
-                if (leader.indent > 0) pseudoStyle["margin-left"] = std::to_string(leader.indent) + "px";
+                if (leader.indent > 0) {
+                    const auto direction = elem->computedStyle().find("direction");
+                    const bool rtl = direction != elem->computedStyle().end() && direction->second == "rtl";
+                    pseudoStyle[rtl ? "margin-right" : "margin-left"] = std::to_string(leader.indent) + "px";
+                }
             }
             // url(...) and other functions contribute no text.
             continue;

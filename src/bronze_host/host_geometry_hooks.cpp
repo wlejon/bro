@@ -5,7 +5,8 @@
 // (layout/svg_geometry.h), and this is the door:
 //
 //   svgBBox(el)          [x, y, width, height] in the element's user space,
-//                        or undefined outside an <svg> subtree
+//                        or undefined outside an <svg> subtree; with fill,
+//                        stroke, markers and clipped after it, of those parts
 //   svgCTM(el, screen)   [a, b, c, d, e, f] to the outermost <svg>'s
 //                        viewport, or (screen) to client coordinates
 //
@@ -66,7 +67,12 @@ void installGeometryHooks() {
         if (!el || !eng) return ev::undefined();
         eng->flushLayoutForRead(el->document());
         float r[4];
-        if (!layout::svgElementBBox(el, r, eng->renderer())) return ev::undefined();
+        if (a.size() > 4) {
+            const layout::SvgBoxParts parts{boolAt(a, 1), boolAt(a, 2), boolAt(a, 3), boolAt(a, 4)};
+            if (!layout::svgElementBBox(el, parts, r, eng->renderer())) return ev::undefined();
+        } else if (!layout::svgElementBBox(el, r, eng->renderer())) {
+            return ev::undefined();
+        }
         const double d[4] = {r[0], r[1], r[2], r[3]};
         return numbersArray(d, 4);
     });

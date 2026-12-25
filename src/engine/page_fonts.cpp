@@ -1,6 +1,6 @@
 // The page's fonts: its sheets' @font-face faces and the ones a script made
 // (document.fonts.add), handed as one set to every renderer. Of two with the same
-// family, weight and style the first is drawn.
+// family, weight and style a character is drawn with the later one that has it.
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
 #include "engine/app_loader.h"
@@ -39,7 +39,10 @@ const std::vector<std::string> sourcesOf(const htmlayout::css::FontFaceRule& ff)
 // What tells one @font-face rule from another: a rule is loaded once however
 // often the cascade is rebuilt.
 std::string keyOf(const htmlayout::css::FontFaceRule& ff) {
-    std::string key = ff.family + '\n' + std::to_string(ff.weight) + (ff.italic ? "i\n" : "\n") + ff.baseUrl;
+    std::string key = ff.family + '\n' + std::to_string(ff.weight) + '-' + std::to_string(ff.weightMax) +
+                      (ff.italic ? "i\n" : "\n") + htmlayout::css::unicodeRangeText(ff.unicodeRange);
+    for (const float v : {ff.stretch, ff.stretchMax, ff.sizeAdjust,ff.ascentOverride, ff.descentOverride, ff.lineGapOverride}) key += ' ' + std::to_string(v);
+    key += '\n' + ff.featureSettings + '\n' + ff.variationSettings + '\n' + ff.display + '\n' + ff.baseUrl;
     for (const std::string& src : sourcesOf(ff)) key += '\n' + src;
     return key;
 }
@@ -84,12 +87,7 @@ void Engine::Impl::loadCustomFonts() {
             if (src.starts_with("data:") || util::isObjectURL(src)) {
                 std::vector<uint8_t> bytes;
                 if (util::inlineURLBytes(src, bytes)) font.face = faceOf(bytes.data(), bytes.size());
-                if ((ok = font.face != nullptr)) {
-                    font.family = ff.family;
-                    font.weight = ff.weight;
-                    font.italic = ff.italic;
-                    break;
-                }
+                if ((ok = font.face != nullptr)) break;
                 LOG_WARN("@font-face '%s': '%s' is not a font the renderer reads", ff.family.c_str(), named(src).c_str());
                 continue;
             }
@@ -100,6 +98,9 @@ void Engine::Impl::loadCustomFonts() {
             failedFonts_.insert(key);
             continue;
         }
+        font.family = ff.family;
+        font.says = ff;
+        font.page = std::make_shared<render::PageFace>(font.face, font.says);
         font.source = key;
         font.id = nextFontId_++;
         next.push_back(std::move(font));
@@ -125,7 +126,8 @@ void Engine::Impl::setLoadedFonts(std::vector<LoadedFont> next) {
                    [](const LoadedFont& a, const LoadedFont& b) { return a.id == b.id; }))
         return;
     auto faces = std::make_shared<render::FontFaceList>();
-    for (const LoadedFont& lf : next) faces->push_back({lf.family, lf.weight, lf.italic, lf.face});
+    for (const LoadedFont& lf : next)
+        faces->push_back({lf.family, lf.says.weight, lf.says.weightMax, lf.says.italic, lf.page, lf.says.stretch, lf.says.stretchMax});
     loadedFonts_ = std::move(next);
     {
         std::lock_guard<std::mutex> flk(loadedFontsMu_);
@@ -145,13 +147,14 @@ bool Engine::readableFont(const uint8_t* data, size_t size) {
     return faceOf(data, size) != nullptr;
 }
 
-uint64_t Engine::addFontFace(const std::string& family, int weight, bool italic, const uint8_t* data, size_t size) {
+uint64_t Engine::addFontFace(const std::string& family, const htmlayout::css::FontFaceDescriptors& says, const uint8_t* data,
+                             size_t size) {
     LoadedFont font;
     font.face = faceOf(data, size);
     if (!font.face) return 0;
     font.family = family;
-    font.weight = weight;
-    font.italic = italic;
+    font.says = says;
+    font.page = std::make_shared<render::PageFace>(font.face, says);
     font.id = impl_->nextFontId_++;
     const uint64_t id = font.id;
     std::vector<LoadedFont> next = impl_->loadedFonts_;
@@ -191,9 +194,6 @@ bool Engine::Impl::readFontFace(const htmlayout::css::FontFaceRule& ff, const st
             LOG_WARN("@font-face '%s': the service worker answered '%s' with no font", ff.family.c_str(), path.c_str());
             return false;
         }
-        out.family = ff.family;
-        out.weight = ff.weight;
-        out.italic = ff.italic;
         return true;
     }
     if (util::isHttpUrl(path)) {
@@ -237,9 +237,6 @@ bool Engine::Impl::readFontFace(const htmlayout::css::FontFaceRule& ff, const st
         return false;
     }
     LOG_INFO("Loaded @font-face '%s' from '%s'", ff.family.c_str(), path.c_str());
-    out.family = ff.family;
-    out.weight = ff.weight;
-    out.italic = ff.italic;
     return true;
 }
 

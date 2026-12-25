@@ -35,6 +35,11 @@ show('#p{width:300px} #a{width:calc-size(max-content, size + 20px);font:16px mon
     '<div id=p><div id=a>word</div><div id=m>word</div><div id=c><div></div></div></div>');
 near(w('a'), w('m') + 20, 'calc-size() over max-content');
 near(h('c'), 40, 'calc-size() over an automatic height');
+for (const display of ['block', 'flex', 'inline-block', 'grid']) {
+    show(`#x,#y,#z{display:${display}} #x{max-height:calc-size(auto, size / 4)} #y{min-height:calc-size(auto, size + 20px)} #z{height:calc-size(auto, size - 10px)} i{display:block;height:80px;width:9px}`,
+        '<div id=x><i></i></div><div id=y><i></i></div><div id=z><i></i></div>');
+    is([h('x'), h('y'), h('z')], '20,100,70', `calc-size() heights of ${display}`);
+}
 
 // Halfway between 0 and auto is half of what auto comes to.
 const steps = 'transition:height 1s linear;';

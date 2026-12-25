@@ -187,6 +187,23 @@ std::optional<DescriptionText> JsepSession::textOf(const Description& d) const {
     return DescriptionText{d->type, d->text.empty() ? writeSdp(d->sdp) : d->text};
 }
 
+std::vector<std::string> agreedRids(const std::vector<std::string>& ours, const MediaSection& theirs) {
+    std::vector<bool> taken(ours.size(), false);
+    for (const std::vector<std::string>& choices : theirs.simulcastReceive) {
+        for (const std::string& rid : choices) {
+            const auto at = std::find(ours.begin(), ours.end(), rid);
+            if (at == ours.end()) continue;
+            taken[static_cast<size_t>(at - ours.begin())] = true;
+            break;
+        }
+    }
+    std::vector<std::string> out;
+    for (size_t i = 0; i < ours.size(); ++i) {
+        if (taken[i]) out.push_back(ours[i]);
+    }
+    return out;
+}
+
 const MediaSection& transportSection(const SessionDescription& sdp, const MediaSection& section) {
     const std::vector<std::string>* const group = sdp.bundleOf(section.mid);
     if (group == nullptr) return section;
@@ -400,13 +417,7 @@ std::vector<MediaPlan> JsepSession::media() const {
         plan.rtxSsrc = t->rtxSsrc;
         plan.fecSsrc = t->fecSsrc;
         // Layers go out as far as both ends spoke of them.
-        for (const RidInfo& rid : ours.rids) {
-            const bool wanted = std::any_of(theirs->simulcastReceive.begin(), theirs->simulcastReceive.end(),
-                                            [&](const std::vector<std::string>& choices) {
-                                                return std::find(choices.begin(), choices.end(), rid.id) != choices.end();
-                                            });
-            if (rid.send && wanted) plan.sendRids.push_back(rid.id);
-        }
+        if (!ours.rids.empty()) plan.sendRids = agreedRids(t->sendRids, *theirs);
         plan.remoteSsrcs = theirs->ssrcs;
         plan.remoteSsrcGroups = theirs->ssrcGroups;
         out.push_back(std::move(plan));

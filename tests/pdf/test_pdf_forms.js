@@ -54,9 +54,10 @@ const bytes = bro.pdf.print(document, options);
     assert(size.length === 2 && size.map((f) => `${f.value} ${f.checked}`).join() === 's false,l true', said);
     assert(named('turned').length === 0 && named('bare').length === 0 && fields.length === 9, `others are drawn: ${said}`);
 
-    // Where the page has it, and what it shows is not the page's own.
-    const at = document.getElementById('text').getBoundingClientRect();
-    assert(Math.abs(name.width / name.height - at.width / at.height) < 1.5, `${name.width} by ${name.height}`);
+    // As large as the control inside its border, in points.
+    const { clientWidth, clientHeight } = document.getElementById('text');
+    assert(Math.abs(name.width - clientWidth * 0.75) < 1 && Math.abs(name.height - clientHeight * 0.75) < 1,
+        `${name.width} by ${name.height} of ${clientWidth} by ${clientHeight} px`);
     assert(pdf.page(1).text().includes('Aslant'), 'one that is turned is drawn');
 
     pdf.fill({ 'person.city': 'Lima', land: 'no', 'extra-2': true, size: 's' });

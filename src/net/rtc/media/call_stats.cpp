@@ -47,6 +47,7 @@ void CallMedia::sentStats(std::vector<StatRow>& rows, const std::string& transpo
         row.addText("transportId", transport);
         row.addText("remoteId", other);
         if (!e.rid.empty()) row.addText("rid", e.rid);
+        row.add("encodingIndex", number(i));
         if (const RtpCodec* const codec = mainCodec(s.media.sendCodecs))
             row.addText("codecId", transport + "C" + std::to_string(codec->payloadType));
         const EncodingSettings& set = settings[std::min(i, settings.size() - 1)];
@@ -84,6 +85,8 @@ void CallMedia::sentStats(std::vector<StatRow>& rows, const std::string& transpo
         there.addText("kind", kind);
         there.addText("localId", key);
         there.addText("transportId", transport);
+        if (const RtpCodec* const codec = mainCodec(s.media.sendCodecs))
+            there.addText("codecId", transport + "C" + std::to_string(codec->payloadType));
         there.add("packetsLost", static_cast<double>(out->lost));
         there.add("fractionLost", out->fractionLost);
         there.add("jitter", seconds(out->jitter));
@@ -111,6 +114,22 @@ void CallMedia::receivedStats(std::vector<StatRow>& rows, const std::string& tra
     row.add("retransmittedPacketsReceived", number(s.in.repeated));
     row.add("retransmittedBytesReceived", number(s.in.repeatedBytes));
     if (s.in.repeats) row.add("rtxSsrc", *s.in.repeats);
+    if (in->reports > 0) {
+        const std::string other = "R" + std::to_string(*s.in.from);
+        row.addText("remoteId", other);
+        StatRow there{"remote-outbound-rtp", other, {}};
+        there.add("ssrc", *s.in.from);
+        there.addText("kind", kind);
+        there.addText("localId", key);
+        there.addText("transportId", transport);
+        if (const RtpCodec* const codec = codecNamed(s.media.receiveCodecs, s.in.codec))
+            there.addText("codecId", transport + "C" + std::to_string(codec->payloadType));
+        there.add("packetsSent", in->sentPackets);
+        there.add("bytesSent", in->sentBytes);
+        there.add("reportsSent", number(in->reports));
+        there.add("remoteTimestamp", static_cast<double>(in->reportedAt) / 1000.0);
+        rows.push_back(std::move(there));
+    }
     if (s.in.fec) {
         row.add("fecPacketsReceived", number(s.in.fec->repairs()));
         row.add("fecPacketsDiscarded", number(s.in.fec->unused()));

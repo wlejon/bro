@@ -83,8 +83,21 @@ std::string cellAttributes(const dom::Element* cell, bool heads) {
         const bool ofRow = scope == "row" || scope == "rowgroup" || (scope.empty() && begins);
         out += ofRow ? " /Scope /Row" : " /Scope /Column";
     }
-    return out.empty() ? out : " /A << /O /Table" + out + " >>";
+    return out.empty() ? out : "<< /O /Table" + out + " >> ";
 }
+
+// How the text of an element runs, as a structure's WritingMode.
+std::string_view writingOf(const dom::Element* el) {
+    const auto& style = el->computedStyle();
+    if (const auto mode = style.find("writing-mode"); mode != style.end()) {
+        if (mode->second == "vertical-rl" || mode->second == "sideways-rl") return "TbRl";
+        if (mode->second == "vertical-lr" || mode->second == "sideways-lr") return "TbLr";
+    }
+    const auto direction = style.find("direction");
+    return direction != style.end() && direction->second == "rtl" ? "RlTb" : "LrTb";
+}
+
+std::string writingAttribute(std::string_view mode) { return "<< /O /Layout /WritingMode /" + std::string(mode) + " >> "; }
 
 } // namespace
 
@@ -186,13 +199,19 @@ void Tags::walk(const dom::Element* el, int at, const dom::Element* block, const
         return;
     }
     const std::string type = typeOf(el, tag);
+    std::string attributes;
+    // Said where it changes, by what is not inside a line.
+    if (const dom::Element* parent = el->layoutParent(); display != "inline" && display != "contents")
+        if (const std::string_view mode = writingOf(el); mode != (parent ? writingOf(parent) : std::string_view("LrTb")))
+            attributes += writingAttribute(mode);
+    if (type == "TD" || type == "TH") attributes += cellAttributes(el, type == "TH");
+    if (type == "L")
+        attributes += std::string("<< /O /List /ListNumbering /") + (tag == "ol" ? "Decimal" : tag == "dl" ? "None" : "Disc") + " >> ";
+    if (!attributes.empty()) more += " /A [ " + attributes + "]";
     if (annotationsOf_.count(std::pair<const dom::Element*, bool>(el, false))) {
         at = add(lineIn(at, block), "Link", more);
         putAnnotations(at, el, false);
     } else if (!type.empty()) {
-        if (type == "TD" || type == "TH") more += cellAttributes(el, type == "TH");
-        if (type == "L")
-            more += std::string(" /A << /O /List /ListNumbering /") + (tag == "ol" ? "Decimal" : tag == "dl" ? "None" : "Disc") + " >>";
         at = add(isInline(type) ? lineIn(at, block) : at, type, more);
         if (type == "Note") {
             char id[24];

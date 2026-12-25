@@ -14,11 +14,15 @@
 //     duration(), setDuration(seconds), latest(), highest(), setLive(start, end)
 //     end(), reopen(), fail(code), clear(), known()
 //     attached(), attachments(), looks(), failureTold(), ahead()   as PageStream has them
+//     tracks(id) -> [{id, picture, first, language}], choose(picture, ...sounds)   of js/media_tracks.js, as are
+//   trackInfos(element)      those of its file; `first`: it plays unless told otherwise
+//   chooseTracks(element, picture, ...sounds)   by their ids; picture 0 for none
 // Times are in seconds.
 
 #include "bronze_host/host_element_video.h"
 #include "bronze_host/host_media_hooks.h"
 #include "bronze_host/host_values.h"
+#include "layout/el_video.h"
 #include "video/media_support.h"
 #include "video/page_stream.h"
 #include "video/page_stream_parser.h"
@@ -116,8 +120,43 @@ Value bufferedOf(PageStream& s, std::span<const Value> a) {
     return makeTimeRanges(std::move(out));
 }
 
+std::vector<uint32_t> idsFrom(std::span<const Value> a, size_t first) {
+    std::vector<uint32_t> ids;
+    for (size_t i = first; i < a.size(); ++i) ids.push_back(u32At(a, i));
+    return ids;
+}
+
+void pushTrack(ArrayBuilder& to, uint32_t id, bool picture, bool first, const std::string& language) {
+    ObjectBuilder t;
+    t.set("id", ev::fromDouble(id));
+    t.set("picture", ev::fromBool(picture));
+    t.set("first", ev::fromBool(first));
+    t.set("language", ev::fromUtf8(language));
+    to.push(t.get());
+}
+
+Value tracksOf(PageStream& s, std::span<const Value> a) {
+    ArrayBuilder out;
+    for (const video::TrackInfo& t : s.tracks(i32At(a, 0)))
+        if (t.kind == video::TrackKind::Video || t.kind == video::TrackKind::Audio)
+            pushTrack(out, t.id, t.kind == video::TrackKind::Video, false, t.language);
+    return out.get();
+}
+
+Value trackInfos(Value, std::span<const Value> a) {
+    ArrayBuilder out;
+    if (const layout::ElVideo* v = mediaControlOf(argAt(a, 0), false))
+        for (const layout::ElVideo::Track& t : v->tracks()) pushTrack(out, t.id, t.picture, t.first, t.language);
+    return out.get();
+}
+
 void decorateStream(ObjectBuilder& b) {
     using Args = std::span<const Value>;
+    b.def("tracks", 1, method(tracksOf));
+    b.def("choose", 2, method([](PageStream& s, Args a) {
+        s.choose({idsFrom(a, 1), u32At(a, 0)});
+        return ev::undefined();
+    }));
     b.def("add", 1, method([](PageStream& s, Args a) {
         const std::string type = ev::toUtf8(argAt(a, 0));
         return ev::fromDouble(readsType(type) ? s.addBuffer(type) : 0);
@@ -196,6 +235,11 @@ void addMediaSourceHooks(ObjectBuilder& b) {
     });
     b.def("pageStreamType", 1, [](Value, std::span<const Value> a) { return ev::fromBool(readsType(ev::toUtf8(argAt(a, 0)))); });
     b.def("pageStreamTimeless", 1, [](Value, std::span<const Value> a) { return ev::fromBool(video::saysNoTimes(ev::toUtf8(argAt(a, 0)))); });
+    b.def("trackInfos", 1, trackInfos);
+    b.def("chooseTracks", 3, [](Value, std::span<const Value> a) {
+        if (layout::ElVideo* v = mediaControlOf(argAt(a, 0), false)) v->chooseTracks(idsFrom(a, 2), u32At(a, 1));
+        return ev::undefined();
+    });
     installTimeRangesClass();
     b.def("timeRanges", 0, [](Value, std::span<const Value> a) {
         std::vector<std::pair<double, double>> out;

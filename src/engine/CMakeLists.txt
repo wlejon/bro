@@ -44,6 +44,7 @@ add_library(bro_engine STATIC
     classic_scripts.cpp
     engine_init_subsystems.cpp
     page_fonts.cpp
+    page_text.cpp
     engine_init_drm.cpp
     engine_run_drm.cpp
     engine_drm_cursor.cpp
@@ -61,6 +62,7 @@ add_library(bro_engine STATIC
     engine_idle.cpp
     hang_watchdog.cpp
     engine_memory.cpp
+    base_select_input.cpp
     element_activation.cpp
     input_common.cpp
     input_editable.cpp

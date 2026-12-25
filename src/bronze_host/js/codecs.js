@@ -232,30 +232,32 @@
     const AVC_LEVELS = [9, 10, 11, 12, 13, 20, 21, 22, 30, 31, 32, 40, 41, 42, 50, 51, 52, 60, 61, 62];
     const AVC_PROFILES = ['42', '4d', '58', '64'];
 
-    // { name, profile } of a string that names one codec and no other; null
-    // for the rest.
+    // { name, profile, depth } of a string that names one codec and no other;
+    // null for the rest.
     function videoCodec(s) {
-        if (s === 'vp8') return { name: 'vp8', profile: 0 };
+        if (s === 'vp8') return { name: 'vp8', profile: 0, depth: 8 };
         const vp9 = /^vp09\.0([0-3])\.(\d\d)\.(\d\d)(?:\.(\d\d)(?:\.\d\d){0,4})?$/.exec(s);
         if (vp9) {
             const profile = Number(vp9[1]), halved = vp9[4] === undefined ? profile % 2 === 0 : vp9[4] === '00' || vp9[4] === '01';
             const deep = vp9[3] === '10' || vp9[3] === '12';
             const right = VP9_LEVELS.includes(vp9[2]) && (deep || vp9[3] === '08') && deep === profile > 1 &&
                 halved === (profile % 2 === 0) && (halved || vp9[4] === undefined || vp9[4] === '02' || vp9[4] === '03');
-            return right ? { name: 'vp9', profile } : null;
+            return right ? { name: 'vp9', profile, depth: Number(vp9[3]) } : null;
         }
         const av1 = /^av01\.([0-2])\.(\d\d)[MH]\.(08|10|12)(?:\.|$)/.exec(s);
         if (av1) {
             const profile = Number(av1[1]), level = Number(av1[2]);
-            return (level <= 23 || level === 31) && (av1[3] !== '12' || profile === 2) ? { name: 'av1', profile } : null;
+            return (level <= 23 || level === 31) && (av1[3] !== '12' || profile === 2) ?
+                { name: 'av1', profile, depth: Number(av1[3]) } : null;
         }
         const avc = /^avc[13]\.([0-9a-f]{2})[0-9a-f]{2}([0-9a-f]{2})$/i.exec(s);
         if (avc) {
             const right = AVC_PROFILES.includes(avc[1].toLowerCase()) && AVC_LEVELS.includes(parseInt(avc[2], 16));
-            return right ? { name: 'h264', profile: 0 } : null;
+            return right ? { name: 'h264', profile: 0, depth: 8 } : null;
         }
         const hevc = /^(?:hvc1|hev1)\.([1-3])\.[0-9a-f]{1,8}\.[LH](\d{1,3})(?:\.[0-9a-f]{1,2}){0,6}$/i.exec(s);
-        return hevc && Number(hevc[2]) % 3 === 0 && Number(hevc[2]) >= 30 && Number(hevc[2]) <= 186 ? { name: 'h265', profile: 0 } : null;
+        return hevc && Number(hevc[2]) % 3 === 0 && Number(hevc[2]) >= 30 && Number(hevc[2]) <= 186 ?
+            { name: 'h265', profile: 0, depth: hevc[1] === '2' ? 10 : 8 } : null;
     }
 
     function requireCodec(config, what) {
@@ -636,7 +638,7 @@
     tag(AudioDecoder, 'AudioDecoder');
 
     // For the modules after this one, and for a reload.
-    Object.assign(M.shared, { handler, watch, unwatch });
+    Object.assign(M.shared, { handler, watch, unwatch, videoCodec });
     M.resetCodecs = () => {
         active.clear();
         timer = 0;

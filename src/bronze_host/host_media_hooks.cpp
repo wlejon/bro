@@ -8,6 +8,8 @@
 //   images(bytes)                      -> a session
 //   trust(event)                       isTrusted is true from here on (dispatchEvent() begins by making it false)
 //   decodes(codec)                     whether this machine has a decoder for "vp9", "h264", "mp4a.40.2"...
+//   canPlay(type)                      whether canPlayType() says anything but ""
+//   deviceLimits(codec, depth), softwareSpeed(codec)   as in video/decode_limits.h; null where no device decodes it
 // A session: picture(frame, timestamp, duration, key), sound(samples, timestamp, rate, channels),
 // stretch(media, length, timestamp, speed), chunk(bytes, timestamp, duration, key), frame(index, token),
 // flush(token, last, timestamp), busy(), poll() for what came since (null once closed), close(). Times are
@@ -28,6 +30,7 @@
 #include "render/image_codecs.h"
 #include "video/audio_decoder.h"
 #include "video/codec_works.h"
+#include "video/decode_limits.h"
 #include "video/media_support.h"
 #include "video/packet_decoders.h"
 
@@ -41,9 +44,11 @@
 extern "C" void bro_webcodecs_data_main();
 extern "C" void bro_codecs_main();
 extern "C" void bro_image_decoder_main();
+extern "C" void bro_media_capabilities_main();
 extern "C" void bro_media_capture_main();
 extern "C" void bro_media_recorder_main();
 extern "C" void bro_media_play_main();
+extern "C" void bro_media_tracks_main();
 extern "C" void bro_media_source_main();
 extern "C" void bro_media_devices_main();
 extern "C" void bro_webvtt_main();
@@ -423,6 +428,21 @@ void addCodecHooks(ObjectBuilder& b) {
         return ev::fromBool(codec == video::Codec::Unknown ? name == "opus" || video::isPlayableAac(name)
                                                            : video::decodesVideo(codec));
     });
+    b.def("canPlay", 1, [](Value, std::span<const Value> a) { return ev::fromBool(!video::canPlayType(ev::toUtf8(argAt(a, 0))).empty()); });
+    b.def("deviceLimits", 2, [](Value, std::span<const Value> a) {
+        const video::DeviceLimits limits = video::deviceLimits(codecNamed(ev::toUtf8(argAt(a, 0))), i32At(a, 1));
+        if (!limits.decodes) return ev::null();
+        ObjectBuilder o;
+        o.set("minWidth", ev::fromDouble(limits.minWidth));
+        o.set("minHeight", ev::fromDouble(limits.minHeight));
+        o.set("maxWidth", ev::fromDouble(limits.maxWidth));
+        o.set("maxHeight", ev::fromDouble(limits.maxHeight));
+        o.set("rate", ev::fromDouble(limits.pixelsPerSecond));
+        return o.get();
+    });
+    b.def("softwareSpeed", 1, [](Value, std::span<const Value> a) {
+        return ev::fromDouble(video::softwareSpeed(codecNamed(ev::toUtf8(argAt(a, 0)))));
+    });
 }
 
 }  // namespace
@@ -466,8 +486,10 @@ void installWebCodecsModule() {
     ev::runEntry(bro_webcodecs_data_main);
     ev::runEntry(bro_codecs_main);
     ev::runEntry(bro_image_decoder_main);
+    ev::runEntry(bro_media_capabilities_main);
+    if (!onWorkerThread()) adoptGlobalProperty("VideoPlaybackQuality");
     for (const char* name : {"VideoColorSpace", "EncodedVideoChunk", "EncodedAudioChunk", "AudioData", "VideoDecoder",
-                             "AudioDecoder", "AudioEncoder", "ImageDecoder", "ImageTrack", "ImageTrackList"})
+                             "AudioDecoder", "AudioEncoder", "ImageDecoder", "ImageTrack", "ImageTrackList", "MediaCapabilities"})
         adoptGlobalProperty(name);
 }
 
@@ -475,6 +497,7 @@ void installMediaCaptureModule() {
     ev::runEntry(bro_media_capture_main);
     ev::runEntry(bro_media_recorder_main);
     ev::runEntry(bro_media_play_main);
+    ev::runEntry(bro_media_tracks_main);
     ev::runEntry(bro_media_source_main);
     ev::runEntry(bro_media_devices_main);
     ev::runEntry(bro_webvtt_main);
@@ -483,6 +506,7 @@ void installMediaCaptureModule() {
     for (const char* name : {"MediaStreamTrack", "CanvasCaptureMediaStreamTrack", "MediaStreamTrackEvent",
                              "MediaRecorder", "BlobEvent", "MediaSource", "SourceBuffer", "SourceBufferList",
                              "ManagedMediaSource", "ManagedSourceBuffer", "BufferedChangeEvent",
+                             "AudioTrack", "AudioTrackList", "VideoTrack", "VideoTrackList",
                              "MediaDevices", "MediaDeviceInfo", "InputDeviceInfo", "OverconstrainedError",
                              "TextTrack", "TextTrackList", "TextTrackCue", "TextTrackCueList", "VTTCue", "VTTRegion"})
         adoptGlobalProperty(name);
