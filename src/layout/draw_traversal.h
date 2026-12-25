@@ -469,14 +469,17 @@ private:
     bool spanReadsParent_ = false;
     PaintCache* beginPaintCache(dom::Element* root);
     void prunePaintCache(PaintCache& cache);
-    // Box shadows (outset, then inset over the background), background,
-    // borders and outline of the border box (bx, by, bw, bh), in CSS paint
-    // order. One painter for elements and pseudo-elements alike.
+    // What is under a box's content: box shadows (outset, then inset over the
+    // background), background and borders of the border box (bx, by, bw, bh), in
+    // CSS paint order. One painter for elements and pseudo-elements alike.
     void paintBoxDecorations(const PaintBox& pb, float bx, float by, float bw, float bh);
-    // The same for a box in pieces (draw_traversal_fragments.cpp), one per line
-    // or per column, by its box-decoration-break.
-    void paintFragmentedDecorations(const PaintBox& pb, const std::vector<htmlayout::layout::Rect>& pieces,
-                                    bool acrossLines);
+    // And its outline, which lies over the content.
+    void paintOutline(const PaintBox& pb, float bx, float by, float bw, float bh);
+    // Either of them for a box in pieces (draw_traversal_fragments.cpp), one per
+    // line or per column, by its box-decoration-break.
+    using BoxPainter = void (DrawTraversal::*)(const PaintBox&, float, float, float, float);
+    void paintFragments(BoxPainter paint, const PaintBox& pb, const std::vector<htmlayout::layout::Rect>& pieces,
+                        bool acrossLines);
     void drawBackground(const PaintBox& pb, float x, float y, float w, float h);
     // list-style-image as a list item's marker, on `baseline`: before `x`, or
     // from it for an inside one. False when there is none to draw, and the
