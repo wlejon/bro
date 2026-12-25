@@ -19,6 +19,11 @@ struct Mass {
 };
 /// By integrals over the exact faces (over the mesh, where the solid has none).
 Mass massOf(const Body& b);
+/// What massOf says of a body it said `of`, once that is moved (and not mirrored).
+Mass movedMass(const Mass& of, const Motion& m);
+/// Whether two bodies are one shape in one place, whatever their faces are called:
+/// the same mesh, its vertices within `near` of each other.
+bool sameShape(const Body& a, const Body& b, double near);
 /// The box of the exact solid.
 Bounds boxOf(const Body& b);
 

@@ -213,6 +213,32 @@ Mass massOf(const Body& b) {
     return m;
 }
 
+Mass movedMass(const Mass& of, const Motion& m) {
+    Mass r = of;
+    const double k = m.scale();
+    r.volume *= k * k * k;
+    r.area *= k * k;
+    r.centre = m.point(of.centre);
+    for (double& a : r.faceArea) a *= k * k;
+    for (V3& p : r.faceCentre) p = m.point(p);
+    for (V3& p : r.faceMiddle) p = m.point(p);
+    // The tensor turned: its rows, then its columns.
+    const auto& i = of.inertia;
+    const V3 row[3] = {{i[0], i[3], i[5]}, {i[3], i[1], i[4]}, {i[5], i[4], i[2]}};
+    const V3 rx = m.dir(row[0]), ry = m.dir(row[1]), rz = m.dir(row[2]);
+    const V3 x = m.dir({rx.x, ry.x, rz.x}), y = m.dir({rx.y, ry.y, rz.y}), z = m.dir({rx.z, ry.z, rz.z});
+    const double g = k * k * k;   // `dir` twice has two of its five scales
+    r.inertia = {x.x * g, y.y * g, z.z * g, x.y * g, y.z * g, z.x * g};
+    return r;
+}
+
+bool sameShape(const Body& a, const Body& b, double near) {
+    if (a.p.size() != b.p.size() || a.faces.size() != b.faces.size() || a.tri != b.tri) return false;
+    for (size_t i = 0; i < a.p.size(); ++i)
+        if (!(len(a.p[i] - b.p[i]) <= near)) return false;
+    return true;
+}
+
 Bounds boxOf(const Body& b) {
     Bounds r;
     if (!b.exact) return b.box();

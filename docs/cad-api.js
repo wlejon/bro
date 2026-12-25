@@ -303,6 +303,8 @@ class CadSolid {
   interference(other) {}
   /** @param {CadPoint} point @returns {boolean} */
   contains(point) {}
+  /** Whether the other is the same solid in the same place, but for the names of its faces: one that was given names, or moved away and back. Quick, for it measures nothing; one made in another way is not found the same. @param {CadSolid} other @returns {boolean} */
+  sameAs(other) {}
   /** For a mould opened along `pull`: each face's angles to it, its draft, and the share that neither half lets go. `ok` with `min` degrees (1) and no undercut. @param {CadDirection} [pull='z'] @param {{min?: number}} [options] @returns {Array<{face: number, tags: Array<string>, min: number, max: number, draft: number, undercut: number, ok: boolean}>} */
   draftAngles(pull, options) {}
   /** Faces that hang over more than `angle` from upright, printed as it stands. For flat ones, the widest gap bridged between two supports and the furthest reach held at one side alone. `ok`: a bridge of `bridge` (10) or less. @param {{up?: CadDirection, angle?: number, bridge?: number}} [options] @returns {Array<{face: number, tags: Array<string>, area: number, angle: number, at: CadPoint, bridge: number, cantilever: number, ok: boolean}>} */

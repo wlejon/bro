@@ -56,6 +56,25 @@ assert(cube.add(c.box(2, 2, 2, { at: [50, 0, 0] })).check().lumps === 2, 'two lu
 near(cube.rotate('z', 30).move(3, 4, 5).volume, 1000, 1e-6, 'turned and moved');
 near(good(c.cone(5, 2, 10).mirror('z'), 'mirrored').volume, c.cone(5, 2, 10).volume, 1e-6, 'mirrored');
 near(cube.scale(2).volume, 8000, 1e-6, 'scaled');
+// What was measured goes along with a move: the same as measuring where it is now.
+{
+    const make = () => c.box(30, 20, 10).subtract(c.cylinder(3, 40, { at: [8, 4, -5] })).add(c.cone(4, 1, 9, { at: [-9, 2, 10] }));
+    const go = (q) => q.rotate([1, 2, 3], 40).scale(1.5).move(7, -4, 11).rotate('x', -25, [3, 0, 2]);
+    const from = make(), asked = from.mass().volume, along = go(from), fresh = go(make());   // `fresh` is measured first
+    for (const [q, what] of [[along, 'moved'], [go(make().mirror('y')).mirror('y'), 'mirrored']]) {
+        const a = q.mass(2700), b = what === 'moved' ? fresh.mass(2700) : a, [f, g] = [q.faces(), (what === 'moved' ? fresh : q).faces()];
+        near(a.volume, asked * 1.5 ** 3, 1e-5, `${what}: volume`);
+        near(a.area, b.area, 1e-5, `${what}: area`);
+        for (let i = 0; i < 3; i++) {
+            near(a.center[i], b.center[i], 1e-7, `${what}: centre`);
+            for (let k = 0; k < 3; k++) near(a.inertia[i][k], b.inertia[i][k], 1e-5 * b.inertia[0][0], `${what}: inertia ${i}${k}`);
+        }
+        f.forEach((p, i) => { near(p.area, g[i].area, 1e-5, `${what}: a face's area`); for (let k = 0; k < 3; k++) near(p.center[k], g[i].center[k], 1e-6, `${what}: a face's centre`); });
+    }
+    const back = from.move(3, 4, 5).move(-3, -4, -5);
+    assert(from.sameAs(back) && back.sameAs(from) && from.sameAs(make()), 'the same, moved away and back, and made again');
+    assert(!from.sameAs(along) && !from.sameAs(from.move(0.001, 0, 0)) && !from.sameAs(cube), 'not the same in another place, or another solid');
+}
 
 // Picking.
 assert(cube.face('cube:top').normal[2] === 1 && cube.face('>z').id === cube.face('top').id, 'the top');

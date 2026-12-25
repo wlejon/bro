@@ -114,6 +114,15 @@ struct Motion {
                std::abs(dot(y, z)) < 1e-9 * s * s && std::abs(dot(x, z)) < 1e-9 * s * s;
     }
 };
+/// `a`, and `b` after it.
+inline Motion then(const Motion& a, const Motion& b) { return {b.dir(a.x), b.dir(a.y), b.dir(a.z), b.point(a.t)}; }
+/// The way back.
+inline Motion inverse(const Motion& m) {
+    const double k = 1 / dot(m.x, m.x);
+    Motion r{V3{m.x.x, m.y.x, m.z.x} * k, V3{m.x.y, m.y.y, m.z.y} * k, V3{m.x.z, m.y.z, m.z.z} * k, {}};
+    r.t = r.dir(m.t) * -1;
+    return r;
+}
 
 struct Bounds {
     V3 lo{kInf, kInf, kInf}, hi{-kInf, -kInf, -kInf};

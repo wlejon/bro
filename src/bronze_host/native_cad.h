@@ -23,10 +23,19 @@ void installCadModule();
 /// it stays.
 struct CadSolid {
     explicit CadSolid(cad::Body from) : b(std::move(from)) {}
+    /// `like`, moved by `m` or given names. All that come from one solid so are
+    /// measured once: what it weighs goes along.
+    CadSolid(cad::Body from, const CadSolid& like, const cad::Motion& m) : b(std::move(from)) {
+        if (m.mirrored() || b.faces.size() != like.b.faces.size()) return;
+        weighed_ = like.weighed_, at_ = cad::then(like.at_, m);
+    }
     cad::Body b;
 
     const cad::Mass& mass() {
-        if (!mass_) mass_ = cad::massOf(b);
+        if (mass_) return *mass_;
+        if (weighed_->mass) return mass_.emplace(cad::movedMass(*weighed_->mass, cad::then(cad::inverse(weighed_->at), at_)));
+        mass_ = cad::massOf(b);
+        weighed_->mass = mass_, weighed_->at = at_;
         return *mass_;
     }
     const cad::Bounds& box() {
@@ -40,6 +49,12 @@ struct CadSolid {
     }
 
 private:
+    struct Weighed {
+        std::optional<cad::Mass> mass;
+        cad::Motion at;   // where the one that was measured is
+    };
+    std::shared_ptr<Weighed> weighed_ = std::make_shared<Weighed>();
+    cad::Motion at_;      // where this one is, of those that share it
     std::optional<cad::Mass> mass_;
     std::optional<cad::Bounds> box_;
     std::unique_ptr<cad::Tree> tree_;
@@ -47,6 +62,8 @@ private:
 };
 
 Value makeCadSolid(cad::Body b);
+/// `b`, which is `like` moved by `m`.
+Value makeCadSolid(cad::Body b, const CadSolid& like, const cad::Motion& m);
 /// Argument `i` as a solid, or a TypeError.
 CadSolid& cadSolidAt(std::span<const Value> a, size_t i);
 std::vector<const cad::Body*> cadSolidsAt(std::span<const Value> a, size_t i);
