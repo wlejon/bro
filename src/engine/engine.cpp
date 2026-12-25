@@ -852,7 +852,7 @@ SceneAudioSync& Engine::sceneAudioSync() {
     return impl_->sceneAudioSync_;
 }
 
-void Engine::configureHeadlessRealtimeAudio(double simulatedLatencyMs) {
+void Engine::configureHeadlessRealtimeAudio(double simulatedLatencyMs, const std::function<void()>& beforeReplacing) {
     if (impl_->displayMode_ != DisplayMode::Headless) return;
     // Opened once and kept while the latency stays the same: a new engine
     // closes every stream the page opened and frees the buffers its analysers
@@ -862,6 +862,7 @@ void Engine::configureHeadlessRealtimeAudio(double simulatedLatencyMs) {
     if (impl_->audioEngine_ && impl_->headless_.realtimeAudioLatencyMs == latencyMs) return;
     impl_->headless_.realtimeAudioLatencyMs = latencyMs;
     if (impl_->audioEngine_) {
+        if (beforeReplacing) beforeReplacing();
         impl_->audioEngine_->shutdown();
         impl_->audioEngine_.reset();
         // Its voices and buses went with it.

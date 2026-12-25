@@ -25,5 +25,8 @@ struct FontRequest {
 std::string_view fontRequestIn(std::string_view cssFeatures);
 /// Read from the whole list, or that part of it.
 FontRequest readFontRequest(std::string_view cssFeatures);
+/// Whether the list asks for a slanted font: how text is measured in one, whose
+/// letters have widths of their own (FontRef::italic says it where text is drawn).
+bool readFontSlant(std::string_view cssFeatures);
 
 } // namespace bro::render

@@ -53,3 +53,14 @@ for (const [what, css] of Object.entries({
     const number = texts[3].match(/\b(IV|V)\b/);
     assert(number && number[1] === (page === 4 ? 'IV' : 'V'), said);
 }
+
+// ── Glyphs taller than their line stand into the one above: a page is cut by the
+//    lines all the same, whether their text is written or generated. ──
+{
+    const css = `p { font-size: 16px; line-height: 14px; orphans: 1; widows: 1; } .new { break-before: page; } .at::after { content: "IV"; }`;
+    const texts = (at) => {
+        const doc = print(css, `<p>1</p><p class="new">A<br>${at}</p>${'<p>x</p>'.repeat(14)}`);
+        return Array.from({ length: doc.pageCount }, (_, i) => doc.page(i + 1).text().split(/\s+/).filter(Boolean).length);
+    };
+    for (const at of ['<a class="at"></a>', '<a>IV</a>']) assert(JSON.stringify(texts(at)) === '[1,13,3]', `${at}: ${JSON.stringify(texts(at))}`);
+}

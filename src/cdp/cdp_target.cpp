@@ -114,7 +114,7 @@ void setWindowBounds(Host& h, const CallPtr& c) {
         if (w < 1 || t < 1) return h.fail(c, kInvalidParams, "Invalid bounds");
         engine::Engine& e = h.engine();
         const bool headless = e.displayMode() == engine::DisplayMode::Headless;
-        const int id = static_cast<int>(c->num("windowId", 1));
+        const int id = c->integer("windowId", 1);
         if (id > 1) {
             engine::WindowHost* host = e.windowHosts().byId(static_cast<uint64_t>(id - 1));
             if (!host || !host->window) return h.fail(c, kServerError, "Browser window not found");
@@ -395,7 +395,7 @@ void registerTargetMethods(Host& h) {
                        windowBounds(h, w ? w->window : 0) + "}");
     });
     h.on("Browser.getWindowBounds", [](Host& h, const CallPtr& c) {
-        const int id = static_cast<int>(c->num("windowId", 1));
+        const int id = c->integer("windowId", 1);
         if (id > 1 && !h.engine().windowHosts().byId(static_cast<uint64_t>(id - 1)))
             return h.fail(c, kServerError, "Browser window not found");
         h.reply(c, "{\"bounds\":" + windowBounds(h, id > 1 ? static_cast<uint64_t>(id - 1) : 0) + "}");

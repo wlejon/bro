@@ -509,7 +509,7 @@ bool answerIntercepted(Host& h, const CallPtr& c) {
         d.error = netError(c->str("errorReason"));
     } else if (c->method == "Fetch.fulfillRequest") {
         d.kind = Decision::Kind::Fulfill;
-        d.status = static_cast<int>(c->num("responseCode", 200));
+        d.status = c->integer("responseCode", 200);
         if (d.status >= 300 && d.status < 400)
             return h.fail(c, kInvalidParams, "bro follows no redirect for a page's own load; continue it with another url"), true;
         d.mime = item->load.mime;

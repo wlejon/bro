@@ -63,7 +63,7 @@ void clearMetrics(Host& h) {
 
 void setMetrics(Host& h, const CallPtr& c) {
     engine::Engine& e = h.engine();
-    const int w = static_cast<int>(c->num("width")), t = static_cast<int>(c->num("height"));
+    const int w = c->integer("width"), t = c->integer("height");
     const double scale = c->num("deviceScaleFactor");
     if (w < 0 || t < 0 || w > 16384 || t > 16384 || scale < 0)
         return h.fail(c, kInvalidParams, "Width and height values must be positive, not greater than 16384");

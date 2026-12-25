@@ -498,7 +498,7 @@ public:
     void setAppAlwaysOnTop(bool on);
     /// Switch or open headless audio on the Null realtime thread with simulated latency (ms)
     /// for real-paced AV-sync tests.
-    void configureHeadlessRealtimeAudio(double simulatedLatencyMs);
+    void configureHeadlessRealtimeAudio(double simulatedLatencyMs, const std::function<void()>& beforeReplacing = {});
     /// audioEngine() as a callable, for a consumer that may never need it.
     AudioEngineSource audioEngineSource();
     AudioInference* audioInference();

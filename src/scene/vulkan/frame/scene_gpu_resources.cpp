@@ -106,6 +106,9 @@ void SceneGpuResources::eraseNode(Map& map, uint32_t id, Destroy&& destroy) {
 }
 
 void SceneGpuResources::destroy(GpuMesh& m) {
+    // (With no ray world to ask, the list is let go of rather than grown.)
+    if (freedVertices_.size() >= 4096) freedVertices_.clear();
+    if (m.vertices.isValid()) freedVertices_.push_back(m.vertices.buffer);
     allocator_.destroyBuffer(m.vertices);
     allocator_.destroyBuffer(m.indices);
     allocator_.destroyBuffer(m.vegetation);

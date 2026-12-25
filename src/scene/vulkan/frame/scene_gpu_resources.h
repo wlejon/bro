@@ -28,6 +28,7 @@
 #include <string>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace bro::scene {
@@ -120,6 +121,9 @@ public:
     /// (keyed by its own generation, never a node's), `chunked` as chunked()
     /// is; kept while anything holds the geometry (pruneShared).
     const GpuMesh* sharedMesh(const std::shared_ptr<const SharedGeometry>& geometry, bool chunked = false);
+    /// The vertex buffers freed since this was last asked, for what was built
+    /// of them (the ray world's BLASes) to go with them.
+    std::vector<VkBuffer> takeFreedVertices() { return std::exchange(freedVertices_, {}); }
     /// Drop the copies of shared geometry nothing holds any more.
     void pruneShared();
 
@@ -212,6 +216,7 @@ private:
     /// `entry`'s triangles sorted into chunks (GpuMesh::chunks), when it is big enough.
     void buildChunks(GpuMesh& entry, const bromesh::MeshData& data);
     void destroy(GpuMesh& m);
+    std::vector<VkBuffer> freedVertices_;
 
     static uint64_t key(uint32_t id, uint32_t slot) { return (static_cast<uint64_t>(id) << 32) | slot; }
     template <typename Map, typename Destroy>

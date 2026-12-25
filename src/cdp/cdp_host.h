@@ -71,6 +71,8 @@ struct Call {
     bool has(const char* name) const { return params.find(name) != nullptr; }
     std::string str(const char* name, const std::string& fallback = {}) const;
     double num(const char* name, double fallback = 0) const;
+    /// The same as a whole number: what no int holds is the nearest one that does, and NaN is the fallback.
+    int integer(const char* name, int fallback = 0) const;
     bool flag(const char* name, bool fallback = false) const;
 };
 using CallPtr = std::shared_ptr<Call>;

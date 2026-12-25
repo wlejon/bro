@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iterator>
+#include <limits>
 #include <random>
 #include <thread>
 
@@ -193,6 +194,12 @@ std::string Call::str(const char* name, const std::string& fallback) const {
 double Call::num(const char* name, double fallback) const {
     const JsonValue& v = param(name);
     return v.isNumber() ? v.number : fallback;
+}
+
+int Call::integer(const char* name, int fallback) const {
+    const double v = num(name, fallback);
+    if (std::isnan(v)) return fallback;
+    return static_cast<int>(std::clamp(v, double(std::numeric_limits<int>::min()), double(std::numeric_limits<int>::max())));
 }
 
 bool Call::flag(const char* name, bool fallback) const {

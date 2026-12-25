@@ -506,7 +506,7 @@ bool Host::compartmentOf(const CallPtr& call, uint64_t& comp, std::string& why) 
     }
     for (const char* name : {"executionContextId", "contextId"}) {
         if (!call->param(name).isNumber()) continue;
-        if (const Context* c = context(static_cast<int>(call->num(name)))) return comp = c->comp, true;
+        if (const Context* c = context(call->integer(name))) return comp = c->comp, true;
         return why = "Cannot find context with specified id", false;
     }
     if (const std::string id = call->str("uniqueContextId"); !id.empty()) {
@@ -516,7 +516,7 @@ bool Host::compartmentOf(const CallPtr& call, uint64_t& comp, std::string& why) 
     }
     for (const char* name : {"nodeId", "backendNodeId"}) {
         if (!call->param(name).isNumber() || call->num(name) == 0) continue;
-        const auto it = nodeOwner_.find(static_cast<uint32_t>(call->num(name)));
+        const auto it = nodeOwner_.find(static_cast<uint32_t>(std::max(0, call->integer(name))));
         if (it != nodeOwner_.end()) return comp = it->second, true;
         return why = "Could not find node with given id", false;
     }
@@ -603,7 +603,7 @@ void addBinding(Host& h, const CallPtr& c) {
     b.world = c->str("executionContextName");
     if (b.name.empty()) return h.fail(c, kInvalidParams, "Invalid parameters");
     if (c->param("executionContextId").isNumber()) {
-        const Context* ctx = h.context(static_cast<int>(c->num("executionContextId")));
+        const Context* ctx = h.context(c->integer("executionContextId"));
         if (!ctx) return h.fail(c, kServerError, "Cannot find execution context with given executionContextId");
         b.world = ctx->world;
     }

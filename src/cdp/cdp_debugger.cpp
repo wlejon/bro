@@ -498,8 +498,8 @@ void Debugger::setByUrl(Host& h, const CallPtr& c) {
         return h.fail(c, kInvalidParams, "Either url or urlRegex must be specified.");
     flush(h);
     Break b;
-    b.line = static_cast<uint32_t>(c->num("lineNumber")) + 1;
-    b.column = c->num("columnNumber") > 0 ? static_cast<uint32_t>(c->num("columnNumber")) + 1 : 0;
+    b.line = static_cast<uint32_t>(std::max(0, c->integer("lineNumber"))) + 1;
+    b.column = c->integer("columnNumber") > 0 ? static_cast<uint32_t>(c->integer("columnNumber")) + 1 : 0;
     b.condition = c->str("condition");
     b.id = (regex.empty() ? "1:" : "2:") + std::to_string(b.line - 1) + ":" +
            std::to_string(b.column ? b.column - 1 : 0) + ":" + (regex.empty() ? url : regex);
@@ -847,7 +847,7 @@ void Debugger::setVariable(Host& h, const CallPtr& c) {
     if (!needsPaused(h, c)) return;
     size_t frame = 0;
     if (!frameOf(c->str("callFrameId"), frame)) return h.fail(c, kServerError, "Invalid call frame id");
-    const auto scope = static_cast<size_t>(std::max(0.0, c->num("scopeNumber")));
+    const auto scope = static_cast<size_t>(std::max(0, c->integer("scopeNumber")));
     if (scope >= at_->scopes(frame).size())
         return h.fail(c, kServerError, "Could not find scope with given number");
     ev::Persistent value;
