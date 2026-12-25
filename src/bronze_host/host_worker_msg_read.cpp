@@ -235,7 +235,7 @@ Value ReaderState::tagged(uint8_t tag, size_t slot, int depth) {
         // receiving thread. In the page realm a big one starts its texture
         // upload here (wrapHostImageBitmap).
         const SerializedImage& simg = msg_.transferredImages[idx];
-        return wrapHostImageBitmap(simg.pixels, simg.upload);
+        return wrapHostImageBitmap(simg.pixels, simg.upload, simg.straight);
     }
     case kVideoFrame: {
         if (!r_.ok(4)) return ev::throwTypeError("postMessage: truncated VideoFrame index");

@@ -105,6 +105,10 @@ struct VkBufferResource {
     VkDeviceSize mappedLength = 0;
     GLbitfield mappedAccess = 0;
     bool everBound = false;  // isBuffer: true once bound
+    // What its first bind made it, for good (WebGL 2 5.1): indices, or
+    // anything else. A bind to a copy target does not decide it.
+    enum class Holds : uint8_t { Undecided, Indices, Other };
+    Holds holds = Holds::Undecided;
 
     bool isValid() const { return buffer != VK_NULL_HANDLE; }
 };
@@ -252,6 +256,7 @@ struct VkVAOResource {
     std::array<VkBufferResource*, 16> attributeBuffers{};
     uint64_t attributeBuffersVersion = 0;
     uint64_t attributeBuffersSerial = 0;
+    int bufferless = -1;  // an enabled array that was given no buffer, as of attributeBuffersVersion
     VkBufferResource* elementBuffer = nullptr;
     GLuint elementBufferId = 0;
     uint64_t elementBufferSerial = 0;

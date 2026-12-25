@@ -436,6 +436,7 @@ bool Writer::handle(uint32_t m) {
         simg.width = bmp->width;
         simg.height = bmp->height;
         simg.pixels = bmp->pixels;
+        simg.straight = bmp->straight;
         if (isTransferred(val, transfers_)) {
             simg.upload = startTransferUpload(*bmp);
             bmp->detach();

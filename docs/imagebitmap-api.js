@@ -197,9 +197,13 @@ class ImageBitmapRenderingContext {
  *
  * Then it is resized: with one of `resizeWidth` and `resizeHeight` the other
  * follows the shape. Smaller, it is averaged; larger, `resizeQuality` says how
- * ('low' if left out). 'flipY' turns it upside down at last. `premultiplyAlpha`
- * and `colorSpaceConversion` are taken and change nothing: a bitmap's pixels
- * are straight sRGB.
+ * ('low' if left out). 'flipY' turns it upside down at last.
+ *
+ * `premultiplyAlpha` says what a WebGL texture made of the bitmap holds:
+ * colour multiplied by alpha, or straight colour with 'none'. The context's
+ * UNPACK_PREMULTIPLY_ALPHA_WEBGL and UNPACK_FLIP_Y_WEBGL do nothing to a
+ * bitmap. A 2D canvas draws both kinds alike. `colorSpaceConversion` is taken
+ * and changes nothing: a bitmap is sRGB.
  *
  * It rejects with a RangeError for a part of size 0, a TypeError for a source
  * that is none, and an InvalidStateError for one without pixels (closed, not

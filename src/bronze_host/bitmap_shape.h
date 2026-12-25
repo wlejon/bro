@@ -21,7 +21,8 @@ struct BitmapShape {
     int width = 0, height = 0;            // to be resized to; 0: as it comes
     Quality quality = Quality::Low;
     bool flipY = false;
-    bool upright = true;                  // a Blob's EXIF orientation is applied
+    bool straight = false;                // premultiplyAlpha: 'none': WebGL gets straight alpha
+    bool upright = true;                 // a Blob's EXIF orientation is applied
 };
 
 /// The arguments after the source. Throws what WebIDL and the standard do.

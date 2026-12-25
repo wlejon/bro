@@ -48,6 +48,16 @@ struct ContextAttributes {
     enum class PowerPreference : uint8_t { Default, LowPower, HighPerformance } powerPreference = PowerPreference::Default;
 };
 
+/// What a DOM texture source's RGBA is, and what an upload does to it.
+enum class SourcePixelKind : uint8_t {
+    Image,          // straight alpha; UNPACK_FLIP_Y and UNPACK_PREMULTIPLY_ALPHA apply
+    Premultiplied,  // colour multiplied by alpha already; UNPACK_FLIP_Y applies
+    // An ImageBitmap, which was flipped and multiplied when it was made, or
+    // not: neither parameter applies.
+    Bitmap,          // straight alpha here, to be multiplied
+    StraightBitmap,  // made with premultiplyAlpha: 'none'
+};
+
 /// One getTexParameter answer: an integer (enums included), a float or a
 /// boolean, as the parameter is typed.
 struct TexParameterValue {

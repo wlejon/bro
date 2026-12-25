@@ -129,7 +129,7 @@ WebGLBlob* WebGLClient::copyToBlob(const void* data, uint64_t bytes) {
 
 // --- DOM sources and lists --------------------------------------------------
 
-rec::PixelRef WebGLClient::copiedPixels(const uint8_t* rgba, uint32_t width, uint32_t height, bool premultiplied) {
+rec::PixelRef WebGLClient::copiedPixels(const uint8_t* rgba, uint32_t width, uint32_t height, SourcePixelKind kind) {
     const size_t pixels = static_cast<size_t>(width) * height;
     if (width != 0 && pixels / width != height) throw std::bad_alloc();
     if (pixels > std::numeric_limits<size_t>::max() / 4) throw std::bad_alloc();
@@ -142,12 +142,14 @@ rec::PixelRef WebGLClient::copiedPixels(const uint8_t* rgba, uint32_t width, uin
     ref.width = width;
     ref.height = height;
     ref.counted = bytes;
-    ref.premultiplied = premultiplied;
+    ref.kind = kind;
     return ref;
 }
 
-rec::PixelRef WebGLClient::heldPixels(std::shared_ptr<const uint8_t> rgba, uint32_t width, uint32_t height) {
+rec::PixelRef WebGLClient::heldPixels(std::shared_ptr<const uint8_t> rgba, uint32_t width, uint32_t height,
+                                      SourcePixelKind kind) {
     rec::PixelRef ref;
+    ref.kind = kind;
     ref.rgba = std::move(rgba);
     ref.width = width;
     ref.height = height;

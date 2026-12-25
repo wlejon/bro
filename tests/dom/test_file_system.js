@@ -104,7 +104,7 @@ const stored = get(new Promise((resolve, reject) => {
         const store = open.result.transaction('handles', 'readwrite').objectStore('handles');
         store.put({ file: a, n: 1 }, 'k');
         const read = store.get('k');
-        read.onsuccess = () => resolve(read.result);
+        read.onsuccess = () => { open.result.close(); resolve(read.result); };
         read.onerror = () => reject(read.error);
     };
 }), 'IndexedDB');
@@ -195,7 +195,11 @@ assert(!('createSyncAccessHandle' in a), 'synchronous files are for workers');
 worker.terminate();
 
 get(root.removeEntry('fs-test', { recursive: true }), 'clean up');
-indexedDB.deleteDatabase('fs-test');
+get(new Promise((resolve, reject) => {
+    const gone = indexedDB.deleteDatabase('fs-test');
+    gone.onsuccess = resolve;
+    gone.onerror = gone.onblocked = () => reject(gone.error || new Error('blocked'));
+}), 'its database');
 fs.rmSync(scratch, { recursive: true, force: true });
 fs.rmSync(elsewhere, { recursive: true, force: true });
 document.getElementById('root').innerHTML = '';

@@ -197,10 +197,16 @@ if (!gl) {
     gl.drawRangeElements(gl.TRIANGLES, 2, 1, 3, gl.UNSIGNED_SHORT, 0);
     expectError(gl.INVALID_VALUE, 'drawRangeElements end < start');
     gl.enableVertexAttribArray(3);
+    const tooSmall = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, tooSmall);
+    gl.bufferData(gl.ARRAY_BUFFER, 4, gl.STATIC_DRAW);
+    gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    expectError(gl.NO_ERROR, 'an enabled array the program does not read may be too short');
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 0, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    expectError(gl.NO_ERROR, 'an enabled array the program does not read is ignored');
+    expectError(gl.INVALID_OPERATION, 'but not without a buffer');
     gl.disableVertexAttribArray(3);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 4);
     expectError(gl.INVALID_OPERATION, 'a non-zero offset with no ARRAY_BUFFER');
