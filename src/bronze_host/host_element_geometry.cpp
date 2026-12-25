@@ -551,7 +551,7 @@ void decorateElementGeometry(ObjectBuilder& b) {
             if (!st->el || isInlineDisplay(st->el)) return ev::fromDouble(0.0).rawBits();
             const auto& box = laidOutBox(st->el);
             double clientH = box.contentRect.height + box.padding.top + box.padding.bottom;
-            double contentH = box.naturalHeight;
+            double contentH = std::max(box.naturalHeight, box.unclampedHeight);
             if (auto* ta = st->el->textareaControl()) {
                 contentH = std::max<double>(contentH, ta->contentScrollHeight());
             }
