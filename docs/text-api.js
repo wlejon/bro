@@ -179,6 +179,19 @@ bro.text.cacheStats = function() {};
 bro.text.bidi = function(text, base, override) {};
 
 /**
+ * Where a word may be divided at the end of a line: by the rules `hyphens: auto` goes by, and at
+ * its soft hyphens (which stay in the parts). Punctuation about it stays with the part it touches.
+ *
+ * @param {string} word
+ * @param {string} [lang='en'] - Its language, as 'en-GB'. One there are no rules for is divided at soft hyphens only.
+ * @returns {string[]} Its parts in order; the whole word alone where it is not divided.
+ *
+ * @example
+ *   bro.text.hyphenate('typography');   // ['ty', 'pog', 'ra', 'phy'] or fewer
+ */
+bro.text.hyphenate = function(word, lang) {};
+
+/**
  * Reorder character levels to visual indices (UAX #9 Rule L2).
  *
  * @param {Array<number>} levels - Sequence of resolved embedding levels per character
