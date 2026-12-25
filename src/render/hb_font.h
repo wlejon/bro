@@ -10,7 +10,8 @@
 #include <cstdint>
 #include <unordered_map>
 
-struct hb_font_t;
+namespace bro_hb { struct hb_font_t; }
+using bro_hb::hb_font_t;
 
 namespace bro::render {
 

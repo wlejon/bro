@@ -2,6 +2,7 @@
 // values together: sums, statistics and logic.
 
 #include "office/calc.h"
+#include "util/from_chars.h"
 
 #include <algorithm>
 #include <charconv>
@@ -62,7 +63,7 @@ bool textToNumber(std::string_view s, bool date1904, double& out) {
     good = good && (point || since < 0 || since == 3);
     if (good && (plain[0] == '.' || (plain[0] >= '0' && plain[0] <= '9'))) {
         double v = 0;
-        const auto r = std::from_chars(plain.data(), plain.data() + plain.size(), v);
+        const auto r = util::from_chars(plain.data(), plain.data() + plain.size(), v);
         if (r.ec == std::errc{} && r.ptr == plain.data() + plain.size()) {
             out = sign * v * scale;
             return true;

@@ -2,6 +2,7 @@
 // surfaces, meshed between their edges and worked out as any other solid is.
 
 #include "cad/files.h"
+#include "util/from_chars.h"
 
 #include <cctype>
 #include <charconv>
@@ -137,7 +138,7 @@ private:
         } else {
             v.kind = Item::Number;
             if (c == '+') ++at_;
-            const auto r = std::from_chars(s_.data() + at_, s_.data() + s_.size(), v.num);
+            const auto r = util::from_chars(s_.data() + at_, s_.data() + s_.size(), v.num);
             if (r.ec != std::errc()) fail("the STEP file has a value that is not read");
             at_ = static_cast<size_t>(r.ptr - s_.data());
         }

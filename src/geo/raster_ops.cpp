@@ -2,6 +2,7 @@
 
 #include "geo/crs.h"
 #include "geo/raster.h"
+#include "util/from_chars.h"
 #include "util/parallel.h"
 
 #include <algorithm>
@@ -401,7 +402,7 @@ private:
         const char c = s_[at_];
         if ((c >= '0' && c <= '9') || c == '.') {
             float v = 0;
-            const auto r = std::from_chars(s_.data() + at_, s_.data() + s_.size(), v);
+            const auto r = util::from_chars(s_.data() + at_, s_.data() + s_.size(), v);
             if (r.ec != std::errc()) bad("that is no number");
             at_ = static_cast<size_t>(r.ptr - s_.data());
             steps_.push_back({Op::Number, v});

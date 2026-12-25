@@ -1,4 +1,5 @@
 #include "office/formula.h"
+#include "util/from_chars.h"
 
 #include <algorithm>
 #include <charconv>
@@ -213,7 +214,7 @@ std::vector<Token> formulaTokens(std::string_view s) {
             t.to = end;
         } else if ((isDigit(c) || c == '.') && !readRef(s, p, t)) {
             const char* end = s.data() + s.size();
-            const auto r = std::from_chars(s.data() + p, end, t.num);
+            const auto r = util::from_chars(s.data() + p, end, t.num);
             if (r.ptr == s.data() + p) return bad(p, "a number is not finished");
             t.kind = Token::Kind::Number;
             t.to = static_cast<size_t>(r.ptr - s.data());

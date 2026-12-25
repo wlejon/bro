@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <utility>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -155,6 +156,9 @@ void VulkanQueue::shutdown() {
         thread_.join();  // after making everything still queued
         unregisterQueue(this);
     }
+    for (VkFence fence : std::exchange(lateFences_, {}))
+        if (isDeviceLost() || vkWaitForFences(device_, 1, &fence, VK_TRUE, 5'000'000'000ull) == VK_SUCCESS)
+            vkDestroyFence(device_, fence, nullptr);
     if (immediatePool_ != VK_NULL_HANDLE) {
         vkDestroyCommandPool(device_, immediatePool_, nullptr);
         immediatePool_ = VK_NULL_HANDLE;
@@ -511,8 +515,13 @@ bool VulkanQueue::waitCompletionHandlers(uint64_t timeoutNs) {
         }
         ok = !failed && vkWaitForFences(device_, 1, &fence, VK_TRUE, timeoutNs) == VK_SUCCESS;
     }
-    // (A fence still pending is not destroyed: the queue may yet signal it.)
-    if (ok || failed || isDeviceLost()) vkDestroyFence(device_, fence, nullptr);
+    // (A fence still pending is not destroyed yet: the queue may still signal it.)
+    if (ok || failed || isDeviceLost()) {
+        vkDestroyFence(device_, fence, nullptr);
+    } else {
+        std::lock_guard<std::mutex> lock(mutex_);
+        lateFences_.push_back(fence);
+    }
     return ok;
 }
 

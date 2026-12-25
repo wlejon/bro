@@ -1,5 +1,6 @@
 #include "bronze_host/eval_reads.h"
 #include "bronze_host/host_list_iteration.h"
+#include "util/from_chars.h"
 
 #include <charconv>
 #include <cstdint>
@@ -94,7 +95,7 @@ private:
             end = r.ptr;
         } else {
             if (first[0] == '0' && last - first > 1 && isDigit(first[1])) return false;
-            const auto r = std::from_chars(first, last, out);
+            const auto r = util::from_chars(first, last, out);
             if (r.ec != std::errc()) return false;
             end = r.ptr;
         }

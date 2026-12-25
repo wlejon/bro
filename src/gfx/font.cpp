@@ -4,8 +4,7 @@
 #include "gfx/woff.h"
 #include "util/log.h"
 
-#include <hb-ot.h>
-#include <hb.h>
+#include <bro_hb.h>
 
 #include <array>
 #include <list>

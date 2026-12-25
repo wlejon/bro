@@ -3,6 +3,7 @@
 
 #include "geo/formats.h"
 #include "geo/topology.h"
+#include "util/from_chars.h"
 #include "util/json_in.h"
 #include "util/json_out.h"
 
@@ -41,7 +42,7 @@ public:
         space();
         if (at_ < s_.size() && s_[at_] == '+') ++at_;
         double v = 0;
-        const auto r = std::from_chars(s_.data() + at_, s_.data() + s_.size(), v);
+        const auto r = util::from_chars(s_.data() + at_, s_.data() + s_.size(), v);
         if (r.ec == std::errc::invalid_argument) bad("a number is missing");
         at_ = static_cast<size_t>(r.ptr - s_.data());
         return v;

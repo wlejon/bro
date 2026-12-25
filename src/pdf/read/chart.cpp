@@ -2,6 +2,7 @@
 // ticks where exactly they hold, and its lines, marks and bars the values.
 
 #include "pdf/read/vectors.h"
+#include "util/from_chars.h"
 
 #include <algorithm>
 #include <charconv>
@@ -54,7 +55,7 @@ std::optional<double> numberOf(const std::string& text) {
     const auto parsed = [](std::string_view v) -> std::optional<double> {
         if (!v.empty() && v[0] == '+') v.remove_prefix(1);
         double out = 0;
-        const auto [end, error] = std::from_chars(v.data(), v.data() + v.size(), out);
+        const auto [end, error] = util::from_chars(v.data(), v.data() + v.size(), out);
         return error == std::errc() && end == v.data() + v.size() && std::isfinite(out) ? std::optional<double>(out) : std::nullopt;
     };
     if (const size_t power = s.find('^'); power != std::string::npos) {

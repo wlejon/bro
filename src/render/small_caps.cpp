@@ -4,9 +4,7 @@
 
 #include "layout/text_case.h"
 
-#include <hb-aat.h>
-#include <hb-ot.h>
-#include <hb.h>
+#include <bro_hb.h>
 
 #include <algorithm>
 #include <iterator>

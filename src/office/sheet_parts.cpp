@@ -4,6 +4,7 @@
 #include "office/formula.h"
 #include "office/sheet_book.h"
 #include "office/xml.h"
+#include "util/from_chars.h"
 
 #include <algorithm>
 #include <charconv>
@@ -29,7 +30,7 @@ bool readDouble(std::string_view s, double& out) {
     while (!s.empty() && (s.front() == ' ' || s.front() == '\n' || s.front() == '+')) s.remove_prefix(1);
     while (!s.empty() && (s.back() == ' ' || s.back() == '\n')) s.remove_suffix(1);
     if (s.empty() || !(isDigit(s[0]) || s[0] == '-' || s[0] == '.')) return false;
-    const auto r = std::from_chars(s.data(), s.data() + s.size(), out);
+    const auto r = util::from_chars(s.data(), s.data() + s.size(), out);
     if (r.ptr != s.data() + s.size()) return false;
     if (r.ec == std::errc::result_out_of_range) out = 0;
     return r.ec == std::errc{} || r.ec == std::errc::result_out_of_range;
@@ -562,7 +563,7 @@ bool plainNumber(std::string_view s, double& v) {
     if (s[first] == '0' && first + 1 < s.size() && isDigit(s[first + 1])) return false;
     // A long run of digits is a card or account number a double would change.
     if (s.size() - first > 15 && std::all_of(s.begin() + static_cast<std::ptrdiff_t>(first), s.end(), isDigit)) return false;
-    const auto r = std::from_chars(s.data(), s.data() + s.size(), v);
+    const auto r = util::from_chars(s.data(), s.data() + s.size(), v);
     return r.ec == std::errc{} && r.ptr == s.data() + s.size() && std::isfinite(v);
 }
 

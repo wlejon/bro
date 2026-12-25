@@ -1,8 +1,6 @@
 #include "pdf/write/subset.h"
 
-#include <hb-ot.h>
-#include <hb-subset.h>
-#include <hb.h>
+#include <bro_hb.h>
 
 #include <algorithm>
 #include <cstdint>

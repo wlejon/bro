@@ -15,7 +15,8 @@
 #include <utility>
 #include <vector>
 
-struct hb_face_t;
+namespace bro_hb { struct hb_face_t; }
+using bro_hb::hb_face_t;
 
 namespace bro::gfx {
 

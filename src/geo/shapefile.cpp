@@ -3,6 +3,7 @@
 #include "geo/crs.h"
 #include "geo/formats.h"
 #include "office/archive.h"
+#include "util/from_chars.h"
 
 #include <algorithm>
 #include <bit>
@@ -88,7 +89,7 @@ struct Table {
             if (f.type == 'N' || f.type == 'F') {
                 while (!s.empty() && (s.front() == ' ' || s.front() == '+')) s.remove_prefix(1);
                 double d = 0;
-                if (!s.empty() && s[0] != '*' && std::from_chars(s.data(), s.data() + s.size(), d).ec == std::errc()) c = Cell::number(d);
+                if (!s.empty() && s[0] != '*' && util::from_chars(s.data(), s.data() + s.size(), d).ec == std::errc()) c = Cell::number(d);
             } else if (f.type == 'L') {
                 if (!s.empty() && std::strchr("TtYyFfNn", s[0])) c = Cell::boolean(std::strchr("TtYy", s[0]) != nullptr);
             } else if (f.type == 'D') {

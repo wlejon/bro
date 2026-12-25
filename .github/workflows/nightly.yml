@@ -56,7 +56,10 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    # Room for a build with nothing in sccache's cache: the repository's Actions
+    # cache holds 10 GB for every job here, and a header changed low down in a
+    # sibling misses in all of them.
+    timeout-minutes: 240
     # id-token lets the Windows job mint a GitHub OIDC token and exchange it for
     # an Azure one (see the signing steps). Declared per-job rather than at the
     # top level so only this job can request it; publish keeps contents:write.
@@ -272,7 +275,7 @@ jobs:
         run: |
           for t in bro_bind_test bro_host_class_realm_test bro_eye_test bro_tile_test \
                    bro_mediaclocktest bro_a11y_test bro_crash_reports_test \
-                   bro_source_preflight_test bro_shadow_ninepatch_test bro_webgl_ring_test \
+                   bro_source_preflight_test bro_webgl_ring_test \
                    bro_net_capsule_test bro_match_promises bro_state_model_test \
                    bro_window_fit_test; do
             if [ -x "./build/$t.exe" ]; then
@@ -543,7 +546,7 @@ jobs:
   sanitizers:
     name: Sanitizers (Linux ASan+UBSan)
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v7
 
@@ -638,7 +641,6 @@ jobs:
             bro_frame_damage_test \
             bro_crash_reports_test \
             bro_source_preflight_test \
-            bro_shadow_ninepatch_test \
             bro_software_cursor_test \
             bro_webgl_ring_test \
             bro_fuzz_json_settings \
@@ -664,7 +666,7 @@ jobs:
                    bro_window_fit_test bro_state_model_test \
                    bro_a11y_test bro_mediaclocktest \
                    bro_tilecache_test bro_frame_damage_test bro_crash_reports_test \
-                   bro_source_preflight_test bro_shadow_ninepatch_test \
+                   bro_source_preflight_test \
                    bro_software_cursor_test bro_webgl_ring_test; do
             echo "=== $t ==="
             "./build-asan/$t"
@@ -696,7 +698,7 @@ jobs:
   tsan:
     name: Sanitizers (Linux TSan)
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v7
 

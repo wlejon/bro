@@ -3,7 +3,7 @@
 #include "render/font_fallback.h"
 #include "render/hb_font.h"
 
-#include <hb.h>
+#include <bro_hb.h>
 
 #include <algorithm>
 #include <cmath>
