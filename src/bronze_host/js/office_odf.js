@@ -22,7 +22,7 @@
     };
     // An OpenDocument name: what a name may not have is written _20_.
     const encode = (name) => String(name).replace(/[^A-Za-z0-9\u00c0-\ufffd]/g, (c) => '_' + c.charCodeAt(0).toString(16) + '_').replace(/^(?=\d)/, '_');
-    const decode = (name) => name.replace(/_([0-9a-f]{2,4})_/g, (m, h) => String.fromCharCode(parseInt(h, 16)));
+    const decode = (name) => (name || '').replace(/_([0-9a-f]{2,4})_/g, (m, h) => String.fromCharCode(parseInt(h, 16)));
 
     // ---- looks as properties -------------------------------------------------------------
 

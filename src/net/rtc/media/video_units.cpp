@@ -211,7 +211,7 @@ std::optional<std::pair<int, int>> h264Size(ByteView frame) {
             if (!b.flag()) continue;
             int last = 8, next = 8;
             for (int i = 0; i < (list < 6 ? 16 : 64) && next != 0; ++i) {
-                next = (last + b.signedGolomb() + 256) % 256;
+                next = static_cast<int>((int64_t{last} + b.signedGolomb() + 256) % 256);
                 if (next != 0) last = next;
             }
         }

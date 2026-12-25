@@ -98,9 +98,10 @@ assert(until(() => secondHeard.length === 1) && secondHeard[0].length === 5, 'on
 first.port.postMessage('close');
 let fresh = null;
 assert(until(() => {
-    if (!fresh || fresh.heard.length && fresh.heard[0].length !== 3) {
+    // (What reaches the old one as it closes is never answered.)
+    if (!fresh || (fresh.heard.length ? fresh.heard[0].length !== 3 : performance.now() - fresh.at > 1000)) {
         const port = new SharedWorker(events, 'events').port;
-        fresh = { heard: listen(port) };
+        fresh = { heard: listen(port), at: performance.now() };
         port.postMessage('');
     }
     return fresh.heard.length && fresh.heard[0].length === 3;

@@ -541,7 +541,7 @@
         ext: ['xls', 'xlt'], is: (p) => !!p.compound && (p.compound.has('Workbook') || p.compound.has('Book')),
         read(p) {
             const name = p.compound.has('Workbook') ? 'Workbook' : 'Book';
-            return new Reader(p.compound.read(name), name).read(p.compound.properties());
+            return office.readingOld('bro.sheet.open', () => new Reader(p.compound.read(name), name).read(p.compound.properties()));
         },
     });
     office.openFormats('sheet', ['xlsx', 'xlsm', 'csv', 'tsv']);  // this is the last of them

@@ -316,12 +316,15 @@
                 case 'bkmkstart': st.dest = 'bkmkstart'; return undefined;
                 case 'listtable': case 'listoverridetable': st.dest = w; return undefined;
                 case 'list': this.list = { id: 0, levels: [] }; st.began = { kind: 'list' }; return undefined;
-                case 'listlevel': if (st.dest === 'listtable') this.list.levels.push({ start: 1, kind: 23 }); return undefined;
-                case 'levelnfc': case 'levelnfcn': if (st.dest === 'listtable') this.list.levels[this.list.levels.length - 1].kind = n; return undefined;
-                case 'levelstartat': if (st.dest === 'listtable') this.list.levels[this.list.levels.length - 1].start = n; return undefined;
+                case 'listlevel': if (st.dest === 'listtable' && this.list) this.list.levels.push({ start: 1, kind: 23 }); return undefined;
+                case 'levelnfc': case 'levelnfcn': case 'levelstartat': {
+                    const level = st.dest === 'listtable' && this.list && this.list.levels[this.list.levels.length - 1];
+                    if (level) level[w === 'levelstartat' ? 'start' : 'kind'] = n;
+                    return undefined;
+                }
                 case 'levelnumbers': case 'leveltext': case 'listname': st.dest = 'skip'; return undefined;
                 case 'listid':
-                    if (st.dest === 'listtable') this.list.id = n;
+                    if (st.dest === 'listtable' && this.list) this.list.id = n;
                     else if (this.override) this.override.id = n;
                     return undefined;
                 case 'ls':
@@ -537,7 +540,7 @@
     const KINDS = { 1: [0, 4, 2], a: [4], A: [3], i: [2], I: [1] };
     const numeral = (n, kind) => {
         if (kind === 3 || kind === 4) {
-            const s = String.fromCharCode(97 + (n - 1) % 26).repeat(Math.floor((n - 1) / 26) + 1);
+            const s = String.fromCharCode(97 + (n - 1) % 26).repeat(Math.min(40, Math.floor((n - 1) / 26) + 1));
             return kind === 3 ? s.toUpperCase() : s;
         }
         if (kind !== 1 && kind !== 2) return String(n);

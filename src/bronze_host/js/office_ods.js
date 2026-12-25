@@ -171,6 +171,8 @@
         w.list.push(one(all[Math.max(0, last)], name, maps));
         return name;
     };
+    // As many places as a format shows.
+    const places = (said, without = 0) => Math.min(30, Math.max(0, Math.floor(Number(said || without)) || 0));
     const excelFormat = (reader, name, inside) => {
         const n = reader.formats.get(name);
         if (!n) return '';
@@ -183,20 +185,20 @@
                 const t = textOf(c);
                 out += /^[\s$+\-\/():!^&'~{}<>=%.,]*$/.test(t) ? t : '"' + t.replace(/"/g, '') + '"';
             } else if (what === 'number' || what === 'scientific-number') {
-                const digits = Number(a['number:min-integer-digits'] || 0), places = Number(a['number:decimal-places'] || 0), least = a['number:min-decimal-places'] === undefined ? places : Number(a['number:min-decimal-places']), factor = Number(a['number:display-factor'] || 1);
+                const digits = places(a['number:min-integer-digits']), after = places(a['number:decimal-places']), least = a['number:min-decimal-places'] === undefined ? after : places(a['number:min-decimal-places']), factor = Number(a['number:display-factor'] || 1);
                 if (a['number:decimal-places'] === undefined && digits <= 1 && a['number:grouping'] !== 'true' && what === 'number') {
                     out += 'General';
                     continue;
                 }
                 const left = a['number:grouping'] === 'true' ? '#,' + '#'.repeat(Math.max(0, 3 - digits)) + '0'.repeat(digits) : '0'.repeat(digits) || '#';
-                out += left + (places ? '.' + '0'.repeat(least) + '#'.repeat(Math.max(0, places - least)) : '') + ','.repeat(Math.round(Math.log10(factor) / 3)) + (what === 'number' ? '' : 'E+' + '0'.repeat(Number(a['number:min-exponent-digits'] || 2)));
-            } else if (what === 'fraction') out += '# ' + '?'.repeat(Number(a['number:min-numerator-digits'] || 1)) + '/' + (a['number:denominator-value'] || '?'.repeat(Number(a['number:min-denominator-digits'] || 1)));
+                out += left + (after ? '.' + '0'.repeat(least) + '#'.repeat(Math.max(0, after - least)) : '') + ','.repeat(factor > 1 ? Math.min(9, Math.round(Math.log10(factor) / 3)) : 0) + (what === 'number' ? '' : 'E+' + '0'.repeat(places(a['number:min-exponent-digits'], 2)));
+            } else if (what === 'fraction') out += '# ' + '?'.repeat(places(a['number:min-numerator-digits'], 1)) + '/' + (a['number:denominator-value'] || '?'.repeat(places(a['number:min-denominator-digits'], 1)));
             else if (what === 'currency-symbol') out += /^[$\u20ac\u00a3\u00a5]$/.test(textOf(c)) ? textOf(c) : '"' + textOf(c) + '"';
             else if (what === 'month') out += a['number:textual'] === 'true' ? (long ? 'mmmm' : 'mmm') : long ? 'mm' : 'm';
             else if (what === 'am-pm') out += 'AM/PM';
             else if (what === 'text-content') out += '@';
             else if (PARTS[what]) {
-                const p = PARTS[what][long ? 1 : 0] + (Number(a['number:decimal-places']) ? '.' + '0'.repeat(Number(a['number:decimal-places'])) : '');
+                const p = PARTS[what][long ? 1 : 0] + (places(a['number:decimal-places']) ? '.' + '0'.repeat(places(a['number:decimal-places'])) : '');
                 out += running && !took ? '[' + p + ']' : p;
                 took = true;
             } else if (c.name === 'style:map' && !inside) {

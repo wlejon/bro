@@ -365,7 +365,8 @@
         // A comment that is new in a thread of the file goes where the thread is.
         withReplies(xml) {
             for (const [first, ...rest] of this.commentPlan.ids.values()) for (const n of rest) {
-                if (xml.includes('<w:commentReference w:id="' + n + '"/>') || this.commentPlan.list.find((x) => x.n === n).origin) continue;
+                const comment = this.commentPlan.list.find((x) => x.n === n);
+                if (!comment || comment.origin || xml.includes('<w:commentReference w:id="' + n + '"/>')) continue;
                 const at = (half) => new RegExp('<w:commentRange' + half + '\\b[^<>]*?\\bw:id="' + first + '"[^<>]*?(?:/>|></w:commentRange' + half + '>)', 'g');
                 xml = xml.replace(at('Start'), (m) => m + el('w:commentRangeStart', { 'w:id': n })).replace(at('End'), (m) => m + el('w:commentRangeEnd', { 'w:id': n }) + el('w:r', {}, el('w:commentReference', { 'w:id': n })));
             }

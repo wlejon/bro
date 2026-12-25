@@ -40,7 +40,7 @@
                 if (!at) break;
             }
             this.doc = this.part(main);
-            if (!this.doc || this.doc.type !== R.document) throw new Error('bro.slides.read: the file is damaged');
+            if (!this.doc || this.doc.type !== R.document || !this.doc.kids) throw new Error('bro.slides.read: the file is damaged');
             this.pictures = art.pictures(b, this.doc.kids.filter((k) => k.type === R.pictures), file.read('Pictures'));
             this.fonts = [];
             for (const f of art.within(this.doc.kids.filter((k) => k.type === R.environment), R.font)) this.fonts.push(this.wide(f.from, Math.min(f.to, f.from + 64)).replace(/\0[^]*$/, ''));
@@ -345,6 +345,6 @@
         }
     }
 
-    office.addFormat('slides', { ext: ['ppt', 'pps', 'pot'], is: (p) => !!p.compound && p.compound.has('PowerPoint Document'), read: (p) => new PptReader(p.compound).read() });
+    office.addFormat('slides', { ext: ['ppt', 'pps', 'pot'], is: (p) => !!p.compound && p.compound.has('PowerPoint Document'), read: (p) => office.readingOld('bro.slides.read', () => new PptReader(p.compound).read()) });
     office.openFormats('slides', ['pptx', 'pptm']);  // this is the last of them
 })();

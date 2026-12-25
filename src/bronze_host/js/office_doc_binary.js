@@ -80,12 +80,13 @@
         // ---- where things are ----------------------------------------------------------------
 
         readPieces() {
-            const [from, size] = this.place(T.pieces), end = from + size;
+            const [from, size] = this.place(T.pieces), end = Math.min(from + size, this.t.length - 5);
             this.pieces = [];
             let at = from, text = '';
             while (at < end && this.t[at] === 1) at += 3 + this.tv.getUint16(at + 1, true);
             if (at < end && this.t[at] === 2) {
                 const n = Math.floor((this.tv.getUint32(at + 1, true) - 4) / 12), cps = at + 5, data = cps + (n + 1) * 4;
+                if (data + n * 8 > this.t.length) throw new Error('bro.doc.read: the file is damaged');
                 for (let i = 0; i < n; i++) {
                     const cp = this.tv.getUint32(cps + i * 4, true), to = this.tv.getUint32(cps + i * 4 + 4, true), raw = this.tv.getUint32(data + i * 8 + 2, true), wide = !(raw & 0x40000000), fc = wide ? raw : (raw & 0x3FFFFFFF) / 2, bytes = (to - cp) * (wide ? 2 : 1);
                     if (to < cp || fc + bytes > this.b.length) throw new Error('bro.doc.read: the file is damaged');
@@ -421,7 +422,9 @@
             for (let cp = from; cp < to;) {
                 end.lastIndex = cp;
                 const m = end.exec(this.text), stop = m && m.index < to ? m.index : to, mark = stop < to ? this.text.charCodeAt(stop) : 13, last = Math.min(stop, this.text.length - 1);
-                const piece = this.pieceOf(last), fc = piece.fc + (last - piece.cp) * piece.width, span = this.spanAt(this.paraSpans, fc), known = span && span.from <= fc, style = this.styleAt(known ? span.style : 0), p = { ...style.para }, boxes = [];
+                const piece = this.pieceOf(last);
+                if (!piece) throw new Error('bro.doc.read: the file is damaged');
+                const fc = piece.fc + (last - piece.cp) * piece.width, span = this.spanAt(this.paraSpans, fc), known = span && span.from <= fc, style = this.styleAt(known ? span.style : 0), p = { ...style.para }, boxes = [];
                 if (known) this.changePara(p, this.b, span.at, span.end);
                 if (mark === 7 && p.rowEnd) {
                     if (cells.length) rows.push(this.rowOf(p, cells.splice(0)));
@@ -517,5 +520,5 @@
         }
     }
 
-    office.addFormat('doc', { ext: ['doc', 'dot'], is: (p) => !!p.compound && p.compound.has('WordDocument'), read: (p) => new DocFile(p.compound).read() });
+    office.addFormat('doc', { ext: ['doc', 'dot'], is: (p) => !!p.compound && p.compound.has('WordDocument'), read: (p) => office.readingOld('bro.doc.read', () => new DocFile(p.compound).read()) });
 })();

@@ -191,7 +191,7 @@ std::vector<Section> parseFormat(std::string_view code) {
     for (size_t i = 0; i <= code.size(); ++i) {
         if (i < code.size() && code[i] == '"') {
             i = std::min(code.find('"', i + 1), code.size() - 1);
-        } else if (i < code.size() && code[i] == '\\') {
+        } else if (i < code.size() && code[i] == '\\' && i + 1 < code.size()) {
             ++i;
         } else if (i >= code.size() || code[i] == ';') {
             out.push_back(parseSection(code.substr(from, std::min(i, code.size()) - from)));
@@ -335,7 +335,7 @@ std::string dateText(const Section& s, double v, bool date1904) {
 }
 
 // The nearest fraction with a denominator of at most `most`.
-void nearestFraction(double v, long most, long& num, long& den) {
+void nearestFraction(double v, long most, double& num, long& den) {
     double best = 2;
     num = 0;
     den = 1;
@@ -344,7 +344,7 @@ void nearestFraction(double v, long most, long& num, long& den) {
         const double off = std::fabs(v - n / d);
         if (off < best - 1e-12) {
             best = off;
-            num = static_cast<long>(n);
+            num = n;
             den = d;
         }
     }
@@ -357,18 +357,19 @@ std::string fractionText(const Section& s, double v) {
     while (p[slash].kind != K::Slash) ++slash;
     const bool whole = std::count_if(p.begin(), p.begin() + static_cast<std::ptrdiff_t>(slash),
                                      [](const Piece& x) { return x.kind == K::Digit; }) > 1;
-    long num, den;
+    double num;   // of a value without its whole part, as large as that is
+    long den;
     const double base = whole ? std::floor(v) : 0;
     double left = base;
     // `/8` is eighths, `/??` up to two digits.
     if (slash + 1 < p.size() && p[slash + 1].kind == K::Literal && std::atol(p[slash + 1].text.c_str()) > 0) {
         den = std::atol(p[slash + 1].text.c_str());
-        num = std::lround((v - base) * static_cast<double>(den));
+        num = std::round((v - base) * static_cast<double>(den));
     } else {
         const size_t places = slash + 1 < p.size() ? p[slash + 1].text.size() : 1;
         nearestFraction(v - base, places >= 3 ? 999 : places == 2 ? 99 : 9, num, den);
     }
-    if (whole && num == den) {
+    if (whole && num == static_cast<double>(den)) {
         left += 1;
         num = 0;
     }
@@ -378,16 +379,16 @@ std::string fractionText(const Section& s, double v) {
         if (p[i].kind == K::Literal && i != slash + 1) {
             out += p[i].text;
         } else if (i == slash) {
-            out += num || !whole ? "/" : " ";
+            out += num != 0 || !whole ? "/" : " ";
         } else if (i == slash + 1) {
-            std::string d = num || !whole ? std::to_string(den) : "";
+            std::string d = num != 0 || !whole ? std::to_string(den) : "";
             if (d.size() < p[i].text.size() && p[i].kind == K::Digit) d.append(p[i].text.size() - d.size(), ' ');
             out += d;
         } else if (p[i].kind == K::Digit) {
             const bool isWhole = whole && first;
             first = false;
-            out += isWhole ? fillWhole(p[i].text, left != 0 || !num ? fixedDigits(left, 0) : "0", false)
-                           : num || !whole ? fillWhole(p[i].text, std::to_string(num), false)
+            out += isWhole ? fillWhole(p[i].text, left != 0 || num == 0 ? fixedDigits(left, 0) : "0", false)
+                           : num != 0 || !whole ? fillWhole(p[i].text, fixedDigits(num, 0), false)
                                            : std::string(p[i].text.size(), ' ');
         }
     }
