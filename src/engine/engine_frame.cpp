@@ -382,9 +382,10 @@ void Engine::Impl::windowedFrame(bool modal) {
             audioTimeline_->beginFrame(trace_.frameNumber, frameStart, predDisplayMs,
                                        clock_.now() * 1e-3, stepped, refresh);
         }
-        // Stepped headless pipeline frames have no realtime audio device thread;
-        // pump renderBlock inline by wallFrameDtMs (same as Engine::advanceTime).
-        if (stepped && audioEngine_ && std::strcmp(audioEngine_->audioBackendName(), "none") == 0) {
+        // With no device to pull the sound (headless, or a machine without one) each
+        // frame renders its own length of it, as Engine::advanceTime does: an
+        // AudioContext's clock, and what follows it, goes on.
+        if (audioEngine_ && std::strcmp(audioEngine_->audioBackendName(), "none") == 0) {
             audioFrameCarry_ += wallFrameDtMs * audioEngine_->sampleRate() / 1000.0;
             const int audioFrames = static_cast<int>(std::floor(audioFrameCarry_ + 1e-9));
             audioFrameCarry_ -= audioFrames;
