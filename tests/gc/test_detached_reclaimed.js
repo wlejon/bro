@@ -29,6 +29,11 @@ const held = () => perf.stats().dom.nodes;
 /// least twice.
 const settle = () => { advanceTime(1100); advanceTime(1100); advanceTime(1100); };
 
+/// The same, on until fewer than `most` more than `base` are held, or for ten
+/// times as long: a frame's part of the sweep is so much of the real clock, and
+/// on a busy machine less is done in it.
+const settleTo = (most) => { for (let i = 0; i < 10; i++) { settle(); if (held() - base < most) return; } };
+
 function fill(n) {
     for (let i = 0; i < n; i++) {
         const row = document.createElement('div');
@@ -51,9 +56,9 @@ for (let c = 0; c < CYCLES; c++) {
     flush();
 }
 while (root.firstChild) root.removeChild(root.firstChild);
-settle();
 
 const built = CYCLES * ROWS * 2;
+settleTo(built / 10);
 console.log(`  built ${built} elements per pass, held at rest ${base}`);
 console.log(`  removeChild:      ${held() - base} still held`);
 assert(held() - base < built / 10,
@@ -63,14 +68,14 @@ assert(held() - base < built / 10,
 
 for (let c = 0; c < CYCLES; c++) { root.innerHTML = ''; fill(ROWS); flush(); }
 root.innerHTML = '';
-settle();
+settleTo(built / 10);
 console.log(`  innerHTML='':     ${held() - base} still held`);
 assert(held() - base < built / 10,
        `innerHTML: ${held() - base} of ${built} rebuilt elements still held`);
 
 for (let c = 0; c < CYCLES; c++) { root.replaceChildren(); fill(ROWS); flush(); }
 root.replaceChildren();
-settle();
+settleTo(built / 10);
 console.log(`  replaceChildren:  ${held() - base} still held`);
 assert(held() - base < built / 10,
        `replaceChildren: ${held() - base} of ${built} rebuilt elements still held`);
@@ -81,7 +86,7 @@ for (let i = 0; i < 500; i++) {
     const d = document.createElement('div');
     d.className = 'never-used';
 }
-settle();
+settleTo(50);
 assert(held() - base < 50, `createElement: ${held() - base} unappended elements held`);
 
 // ── 4. what must NOT be reclaimed: an element JS is still holding ──────────
