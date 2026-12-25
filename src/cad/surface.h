@@ -8,6 +8,7 @@
 
 #include "cad/nurbs.h"
 
+#include <functional>
 #include <memory>
 
 namespace bro::cad {
@@ -94,7 +95,8 @@ struct Curve {
     double nearest(V3 p) const;
     bool turns() const { return kind == CurveKind::Circle || kind == CurveKind::Ellipse; }
     bool named() const { return kind != CurveKind::Meeting && kind != CurveKind::Broken; }
-    Curve moved(const Motion& m) const;
+    /// `carried` gives a surface it is on as it is after the motion.
+    Curve moved(const Motion& m, const std::function<SurfacePtr(const SurfacePtr&)>& carried) const;
     const char* name() const;
 };
 

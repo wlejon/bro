@@ -251,13 +251,7 @@ Surface Surface::moved(const Motion& m) const {
     Surface s = *this;
     const double k = m.scale();
     const V3 o = m.point(f.o), z = norm(m.dir(f.z));
-    if (kind == SurfaceKind::Nurbs) {
-        NurbsSurface t = *n;
-        for (V3& p : t.points) p = m.point(p);
-        if (m.mirrored()) t.reverseU();
-        t.prepare();
-        return nurbs(std::move(t));
-    }
+    if (kind == SurfaceKind::Nurbs) return nurbs(n->moved(m));
     if (kind == SurfaceKind::Helix) {
         s.f = Frame::make(o, m.dir(f.x), z);
         s.pitch = m.mirrored() ? -pitch * k : pitch * k;
@@ -455,7 +449,7 @@ double Curve::nearest(V3 p) const {
     return t;
 }
 
-Curve Curve::moved(const Motion& m) const {
+Curve Curve::moved(const Motion& m, const std::function<SurfacePtr(const SurfacePtr&)>& carried) const {
     Curve c = *this;
     const double k = m.scale();
     c.f.o = m.point(f.o);
@@ -471,8 +465,8 @@ Curve Curve::moved(const Motion& m) const {
     }
     for (V3& p : c.pts) p = m.point(p);
     for (double& t : c.at_) t *= k;
-    if (a) c.a = std::make_shared<const Surface>(a->moved(m));
-    if (b) c.b = std::make_shared<const Surface>(b->moved(m));
+    if (a) c.a = carried(a);
+    if (b) c.b = carried(b);
     return c;
 }
 

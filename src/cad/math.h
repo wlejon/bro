@@ -108,6 +108,8 @@ struct Motion {
     V3 dir(V3 d) const { return x * d.x + y * d.y + z * d.z; }
     double scale() const { return len(x); }
     bool mirrored() const { return dot(cross(x, y), z) < 0; }
+    /// Moved and turned, with every length as it was.
+    bool rigid() const { return valid() && std::abs(scale() - 1) < 1e-12 && !mirrored(); }
     bool valid() const {
         const double s = len(x);
         return s > 1e-9 && std::abs(len(y) - s) < 1e-9 * s && std::abs(len(z) - s) < 1e-9 * s && std::abs(dot(x, y)) < 1e-9 * s * s &&

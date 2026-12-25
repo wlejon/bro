@@ -207,7 +207,13 @@ Body moved(const Body& b, const Motion& m) {
     Body r = b;
     for (V3& p : r.p) p = m.point(p);
     for (V3& p : r.x) p = m.point(p);
-    for (Face& f : r.faces) f.s = std::make_shared<const Surface>(f.s->moved(m));
+    std::unordered_map<const Surface*, SurfacePtr> went;
+    const auto carried = [&](const SurfacePtr& s) {
+        SurfacePtr& to = went[s.get()];
+        if (!to) to = std::make_shared<const Surface>(s->moved(m));
+        return to;
+    };
+    for (Face& f : r.faces) f.s = carried(f.s);
     if (m.mirrored())
         for (auto& t : r.tri) std::swap(t[1], t[2]);
     r.tol = b.tol * std::max(1.0, m.scale());
@@ -218,7 +224,10 @@ Body moved(const Body& b, const Motion& m) {
         t.major *= k, t.minor *= k, t.pitch *= k, t.length *= k;
         if (m.mirrored()) t.left = !t.left;
     }
-    finish(r);
+    // Where no length changes, the edges found before are the edges.
+    if (m.rigid())
+        for (Edge& e : r.edges) e.c = e.c.moved(m, carried);
+    else finish(r);
     return r;
 }
 

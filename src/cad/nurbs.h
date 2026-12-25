@@ -50,6 +50,8 @@ struct NurbsSurface {
     bool closedV() const;
     /// Works out what `nearest` starts from. Call once when made.
     void prepare();
+    /// The same surface elsewhere, prepared.
+    NurbsSurface moved(const Motion& m) const;
     void reverseU();
     /// How far it may be from the surface that it was laid along.
     double off = 0;

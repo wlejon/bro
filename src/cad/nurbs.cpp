@@ -256,6 +256,20 @@ void NurbsSurface::prepare() {
     }
 }
 
+NurbsSurface NurbsSurface::moved(const Motion& m) const {
+    NurbsSurface t = *this;
+    for (V3& p : t.points) p = m.point(p);
+    if (m.mirrored()) t.reverseU();
+    if (seeds_.empty() || !m.rigid()) {
+        t.prepare();
+        return t;
+    }
+    // Lengths stay, so only the places have to go along.
+    for (V3& p : t.seeds_) p = m.point(p);
+    for (Ball& b : t.balls_) b.o = m.point(b.o);
+    return t;
+}
+
 V2 NurbsSurface::nearest(V3 p) const { return nearest(p, nullptr); }
 
 V2 NurbsSurface::nearest(V3 p, const V3* way) const {
