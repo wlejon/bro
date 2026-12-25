@@ -44,6 +44,27 @@ GLuint mappedBufferAt(webgl::WebGL2RenderingContext* c, webgl::WebGLClient* cl, 
     return cl->sync([target](WebGLBackend& gl) { return gl.boundBuffer(target); });
 }
 
+// The part of a view that its offset and length, arguments `at` and the next,
+// choose, in elements. Read before the view's bytes are: converting an
+// argument can run script and move them.
+struct ViewPart {
+    size_t offset = 0, count = 0;
+
+    ViewPart(std::span<const Value> a, size_t at)
+        : offset(a.size() > at ? u32At(a, at) : 0), count(a.size() > at + 1 ? u32At(a, at + 1) : 0) {}
+
+    // Of a view of `elements`, a count of 0 being the rest of it; false, with
+    // INVALID_VALUE, when they are not there.
+    bool of(webgl::WebGLClient* cl, size_t elements) {
+        if (offset > elements || count > elements - offset) {
+            cl->syntheticError(GL_INVALID_VALUE);
+            return false;
+        }
+        if (count == 0) count = elements - offset;
+        return true;
+    }
+};
+
 }  // namespace
 
 void detachWebGLMappings(webgl::WebGL2RenderingContext* c) {
@@ -57,23 +78,6 @@ void WebGLContextCell::bindBuffer(double target, Value buf) noexcept {
     const uint32_t t = webglU32(target);
     if (webgl1Refuses(context, WebGL1Enum::BufferTarget, t)) return;
     if (auto* cl = client(context)) cl->bindBuffer(t, webgl::WebGLBuffer{idOf(buf, WebGLCell::Buffer)});
-}
-
-void WebGLContextCell::bufferSubData(double target, double dstOffset, ev::BufferView data,
-                                     double srcOffset, double length) noexcept {
-    if (!data) return;
-    const size_t elemSize = data.bytesPerElement ? data.bytesPerElement : 1;
-    const size_t elemCount = data.byteLength / elemSize;
-    size_t off = !std::isnan(srcOffset) ? static_cast<size_t>(webglU32(srcOffset)) : 0;
-    if (off > elemCount) off = elemCount;
-    size_t count = elemCount - off;
-    if (!std::isnan(length)) {
-        size_t l = static_cast<size_t>(webglU32(length));
-        if (l < count) count = l;
-    }
-    if (auto* cl = client(context))
-        cl->bufferSubData(webglU32(target), static_cast<GLintptr>(webglI64(dstOffset)),
-                          static_cast<GLsizeiptr>(count * elemSize), data.data + off * elemSize);
 }
 
 void WebGLContextCell::copyBufferSubData(double readTarget, double writeTarget, double readOffset,
@@ -210,7 +214,7 @@ void installWebGLBuffers(WebGLProtoBinder<HcPtr>& b) {
         if (bufId) {
             detachMapping(c, bufId);
             if (auto* cl = client(c)) cl->deleteBuffer(webgl::WebGLBuffer{bufId});
-            forgetWebGLObject(c, WebGLCell::Buffer, bufId);
+            retireWebGLObject(c, WebGLCell::Buffer, bufId);
         }
         return ev::undefined();
     });
@@ -235,19 +239,14 @@ void installWebGLBuffers(WebGLProtoBinder<HcPtr>& b) {
         }
         // bufferData unmaps a mapped buffer, so its ArrayBuffer ends here.
         if (const GLuint mapped = mappedBufferAt(c, cl, target)) detachMapping(c, mapped);
+        ViewPart part(a, 3);
         const uint8_t* data = nullptr;
         size_t len = 0, elemSize = 1;
         if (bufferBytes(argAt(a, 1), &data, &len, &elemSize)) {
-            size_t elemCount = len / elemSize;
-            size_t srcOffset = static_cast<size_t>(u32At(a, 3));
-            if (srcOffset > elemCount) srcOffset = elemCount;
-            size_t count = elemCount - srcOffset;
-            if (a.size() >= 5 && !ev::isUndefined(a[4])) {
-                size_t l = static_cast<size_t>(u32At(a, 4));
-                if (l < count) count = l;
-            }
+            if (!part.of(cl, len / elemSize)) return ev::undefined();
             // The one call this pointer lives for: the bytes are copied now.
-            cl->bufferData(target, static_cast<GLsizeiptr>(count * elemSize), data + srcOffset * elemSize, usage);
+            cl->bufferData(target, static_cast<GLsizeiptr>(part.count * elemSize), data + part.offset * elemSize,
+                           usage);
         } else {
             // Anything else is a size, converted as a Number is; that may run
             // script, which may lose the context.
@@ -257,7 +256,22 @@ void installWebGLBuffers(WebGLProtoBinder<HcPtr>& b) {
         return ev::undefined();
     });
 
-    b.template method<&WebGLContextCell::bufferSubData>("bufferSubData", 3);
+    b.raw("bufferSubData", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
+        const GLenum target = u32At(a, 0);
+        const auto offset = static_cast<GLintptr>(i64At(a, 1));
+        ViewPart part(a, 3);
+        const Value source = argAt(a, 2);
+        const uint8_t* data = nullptr;
+        size_t len = 0, elemSize = 1;
+        // (A detached one is a source of no bytes.)
+        if (!bufferBytes(source, &data, &len, &elemSize) && !ev::isTypedArray(source) && !ev::isArrayBuffer(source))
+            return ev::throwTypeError("Failed to execute 'bufferSubData': parameter 3 is not an ArrayBuffer or a view of one.");
+        auto* cl = client(c);
+        if (cl && part.of(cl, len / elemSize))
+            cl->bufferSubData(target, offset, static_cast<GLsizeiptr>(part.count * elemSize),
+                              data + part.offset * elemSize);
+        return ev::undefined();
+    });
 
     b.template method<&WebGLContextCell::copyBufferSubData>("copyBufferSubData");
 
@@ -265,21 +279,14 @@ void installWebGLBuffers(WebGLProtoBinder<HcPtr>& b) {
     b.raw("getBufferSubData", 3, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         GLenum target = u32At(a, 0);
         GLintptr srcOffset = static_cast<GLintptr>(i64At(a, 1));
+        ViewPart part(a, 3);
         const uint8_t* data = nullptr;
         size_t len = 0, elemSize = 1;
-        if (bufferBytes(argAt(a, 2), &data, &len, &elemSize)) {
-            size_t elemCount = len / elemSize;
-            size_t dstOffset = static_cast<size_t>(u32At(a, 3));
-            if (dstOffset > elemCount) dstOffset = elemCount;
-            size_t count = elemCount - dstOffset;
-            if (hasArg(a, 4)) {
-                size_t l = static_cast<size_t>(u32At(a, 4));
-                if (l < count) count = l;
-            }
-            uint8_t* dst = const_cast<uint8_t*>(data + dstOffset * elemSize);
-            const GLsizeiptr length = static_cast<GLsizeiptr>(count * elemSize);
-            if (auto* cl = client(c))
-                cl->sync([&](WebGLBackend& gl) { gl.getBufferSubData(target, srcOffset, dst, length); });
+        auto* cl = client(c);
+        if (bufferBytes(argAt(a, 2), &data, &len, &elemSize) && cl && part.of(cl, len / elemSize)) {
+            uint8_t* dst = const_cast<uint8_t*>(data + part.offset * elemSize);
+            const GLsizeiptr length = static_cast<GLsizeiptr>(part.count * elemSize);
+            cl->sync([&](WebGLBackend& gl) { gl.getBufferSubData(target, srcOffset, dst, length); });
         }
         return ev::undefined();
     });

@@ -199,10 +199,11 @@ public:
     /// The pixels of a decoded image, held, not copied.
     static rec::PixelRef heldPixels(std::shared_ptr<const uint8_t> rgba, uint32_t width, uint32_t height,
                                     SourcePixelKind kind = SourcePixelKind::Image);
-    void texImage2DSource(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height,
-                          GLenum format, GLenum type, rec::PixelRef pixels);
-    void texSubImage2DSource(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width,
-                             GLsizei height, GLenum format, GLenum type, rec::PixelRef pixels);
+    void texImageSource(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height,
+                        GLsizei depth, bool is3D, GLenum format, GLenum type, rec::PixelRef pixels);
+    void texSubImageSource(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width,
+                           GLsizei height, GLsizei depth, bool is3D, GLenum format, GLenum type,
+                           rec::PixelRef pixels);
     void invalidateFramebuffer(GLenum target, const GLenum* attachments, size_t n);
     void invalidateSubFramebuffer(GLenum target, const GLenum* attachments, size_t n, GLint x, GLint y,
                                   GLsizei width, GLsizei height);

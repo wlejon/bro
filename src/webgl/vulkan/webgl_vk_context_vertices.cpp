@@ -436,7 +436,7 @@ void WebGLVkContext::vertexAttribPointer(GLuint index, GLint size, GLenum type, 
     attr.isInteger = false;
     attr.stride = stride;
     attr.offset = offset;
-    attr.bufferId = boundArrayBuffer_;
+    nameBuffer(attr.bufferId, boundArrayBuffer_);
     ++currentVao_->version;
 }
 
@@ -454,7 +454,7 @@ void WebGLVkContext::vertexAttribIPointer(GLuint index, GLint size, GLenum type,
     attr.isInteger = true;
     attr.stride = stride;
     attr.offset = offset;
-    attr.bufferId = boundArrayBuffer_;
+    nameBuffer(attr.bufferId, boundArrayBuffer_);
     ++currentVao_->version;
 }
 

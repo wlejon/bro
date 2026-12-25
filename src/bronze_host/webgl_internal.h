@@ -227,8 +227,6 @@ struct WebGLContextCell {
 
     // Buffers, VAOs, vertex attributes (webgl_buffers.cpp)
     void bindBuffer(double target, Value buf) noexcept;
-    void bufferSubData(double target, double dstOffset, ev::BufferView data, double srcOffset,
-                       double length) noexcept;
     void copyBufferSubData(double readTarget, double writeTarget, double readOffset, double writeOffset,
                            double size) noexcept;
     void bindBufferBase(double target, double index, Value buf) noexcept;

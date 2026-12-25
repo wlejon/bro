@@ -75,7 +75,7 @@ VkProgramResource* WebGLVkContext::drawProgram(const char* what) {
         setSyntheticError(GL_INVALID_OPERATION);
         return nullptr;
     }
-    if (samplerUnitConflict(prog)) {
+    if (samplerUnitConflict(prog) || feedbackConflicts(prog)) {
         setSyntheticError(GL_INVALID_OPERATION);
         return nullptr;
     }

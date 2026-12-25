@@ -25,8 +25,6 @@ const ConstantEntry kConstants[] = {
     {"COLOR_BUFFER_BIT", 0x00004000},
 
     // Boolean
-    {"FALSE", 0},
-    {"TRUE", 1},
 
     // Data types
     {"BYTE", 0x1400},
@@ -179,7 +177,6 @@ const ConstantEntry kConstants[] = {
     {"TEXTURE_BASE_LEVEL", 0x813C},
     {"TEXTURE_MIN_LOD", 0x813A},
     {"TEXTURE_MAX_LOD", 0x813B},
-    {"TEXTURE_MAX_ANISOTROPY_EXT", 0x84FE},
     {"COMPARE_REF_TO_TEXTURE", 0x884E},
     {"NEAREST", 0x2600},
     {"LINEAR", 0x2601},

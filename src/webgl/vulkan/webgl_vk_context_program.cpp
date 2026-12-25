@@ -42,7 +42,17 @@ void WebGLVkContext::deleteShader(WebGLShader s) {
 }
 
 void WebGLVkContext::shaderSource(WebGLShader s, const std::string& src) {
-    if (auto it = shaders_.find(s.id); it != shaders_.end()) it->second.source = src;
+    auto it = shaders_.find(s.id);
+    if (it == shaders_.end()) return;
+    VkShaderResource& sh = it->second;
+    if (sh.compileStatus && sh.compiledSource.empty()) sh.compiledSource = std::move(sh.source);
+    sh.source = src;
+}
+
+std::string WebGLVkContext::getCompiledSource(WebGLShader s) {
+    auto it = shaders_.find(s.id);
+    if (it == shaders_.end() || !it->second.compileStatus) return "";
+    return it->second.compiledSource.empty() ? it->second.source : it->second.compiledSource;
 }
 
 // What this context's shaders are held to, and told by the gl_Max constants.
@@ -66,6 +76,7 @@ void WebGLVkContext::compileShader(WebGLShader s) {
     VkShaderResource& sh = it->second;
     sh.code = glsl::compile(sh.source, sh.type, shaderLimits(), sh.infoLog, webgl1());
     sh.compileStatus = sh.code != nullptr;
+    sh.compiledSource.clear();
 }
 
 GLint WebGLVkContext::getShaderParameter(WebGLShader s, GLenum pname) {

@@ -72,7 +72,14 @@ void WebGLVkContext::renderbufferStorageMultisample(GLenum target, GLsizei sampl
     // WebGL keeps WebGL 1's unsized DEPTH_STENCIL here, as DEPTH24_STENCIL8
     // (three.js r75's shadow map target asks for it; rejected, the target had
     // no depth buffer and the whole scene read as shadowed).
-    if (internalformat == GL_DEPTH_STENCIL) internalformat = GL_DEPTH24_STENCIL8;
+    // With samples it is WebGL 2's INVALID_OPERATION.
+    if (internalformat == GL_DEPTH_STENCIL) {
+        if (samples > 0) {
+            setSyntheticError(GL_INVALID_OPERATION);
+            return;
+        }
+        internalformat = GL_DEPTH24_STENCIL8;
+    }
     VkFormat format = colorRenderableFormat(internalformat);
     if (format == VK_FORMAT_UNDEFINED) format = depthStencilFormat(context_.physicalDevice(), internalformat);
     if (format == VK_FORMAT_UNDEFINED) {

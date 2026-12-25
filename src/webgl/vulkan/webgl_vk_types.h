@@ -105,6 +105,8 @@ struct VkBufferResource {
     VkDeviceSize mappedLength = 0;
     GLbitfield mappedAccess = 0;
     bool everBound = false;  // isBuffer: true once bound
+    uint32_t names = 0;      // slots of vertex arrays and transform feedback objects that name it
+    bool deleted = false;    // by the page, and here for a slot that names it
     // What its first bind made it, for good (WebGL 2 5.1): indices, or
     // anything else. A bind to a copy target does not decide it.
     enum class Holds : uint8_t { Undecided, Indices, Other };
@@ -274,6 +276,7 @@ struct VkShaderResource {
     bool compileStatus = false;
     std::string infoLog;
     std::shared_ptr<const essl::Shader> code;  // what compiled, whatever `source` is since
+    std::string compiledSource;                // its source, once `source` is another
 
     uint32_t attachCount = 0;
     bool deleteStatus = false;

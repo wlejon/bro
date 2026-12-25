@@ -246,13 +246,6 @@ ViewBytes compressedView(webgl::WebGL2RenderingContext* c, std::span<const Value
     return out;
 }
 
-// Pixels of a DOM source go to 2D images only: a 3D image from one is
-// refused, by name, rather than read as something it is not.
-void refuseDomSource3D(webgl::WebGL2RenderingContext* c, const char* who) {
-    LOG_ERROR("bronze_host: %s from a DOM source is not supported; upload a typed array", who);
-    if (auto* cl = client(c)) cl->syntheticError(GL_INVALID_OPERATION);
-}
-
 }  // namespace
 
 
@@ -365,8 +358,8 @@ void installWebGLTextures(WebGLProtoBinder<HcPtr>& b) {
                 return ev::undefined();
             webgl1TexFormat(c, &ifmt, &fmt, &ty);
             uploadSource(c, argAt(a, 5), "texImage2D", [&](webgl::WebGLClient& cl, webgl::rec::PixelRef px) {
-                cl.texImage2DSource(u32At(a, 0), i32At(a, 1), static_cast<GLint>(ifmt), -1, -1, fmt, ty,
-                                    std::move(px));
+                cl.texImageSource(u32At(a, 0), i32At(a, 1), static_cast<GLint>(ifmt), -1, -1, 1, false, fmt, ty,
+                                  std::move(px));
             });
             return ev::undefined();
         }
@@ -392,7 +385,8 @@ void installWebGLTextures(WebGLProtoBinder<HcPtr>& b) {
                                static_cast<const void*>(view.data), view.size);
         } else if (!view.rangeError) {
             uploadSource(c, data, "texImage2D", [&](webgl::WebGLClient& cl, webgl::rec::PixelRef px) {
-                cl.texImage2DSource(target, level, internalformat, width, height, format, type, std::move(px));
+                cl.texImageSource(target, level, internalformat, width, height, 1, false, format, type,
+                                  std::move(px));
             });
         }
         return ev::undefined();
@@ -404,10 +398,10 @@ void installWebGLTextures(WebGLProtoBinder<HcPtr>& b) {
         if (ev::isObject(argAt(a, 6))) {
             uint32_t fmt = u32At(a, 4), ty = u32At(a, 5);
             if (webgl1Refuses(c, WebGL1Enum::TexType, ty)) return ev::undefined();
-        webgl1TexFormat(c, nullptr, &fmt, &ty);
+            webgl1TexFormat(c, nullptr, &fmt, &ty);
             uploadSource(c, argAt(a, 6), "texSubImage2D", [&](webgl::WebGLClient& cl, webgl::rec::PixelRef px) {
-                cl.texSubImage2DSource(u32At(a, 0), i32At(a, 1), i32At(a, 2), i32At(a, 3), -1, -1, fmt, ty,
-                                       std::move(px));
+                cl.texSubImageSource(u32At(a, 0), i32At(a, 1), i32At(a, 2), i32At(a, 3), 0, -1, -1, 1, false, fmt, ty,
+                                     std::move(px));
             });
             return ev::undefined();
         }
@@ -428,7 +422,8 @@ void installWebGLTextures(WebGLProtoBinder<HcPtr>& b) {
                                   static_cast<const void*>(view.data), view.size);
         } else if (ev::isObject(data) && !view.rangeError) {
             uploadSource(c, data, "texSubImage2D", [&](webgl::WebGLClient& cl, webgl::rec::PixelRef px) {
-                cl.texSubImage2DSource(target, level, xoffset, yoffset, width, height, format, type, std::move(px));
+                cl.texSubImageSource(target, level, xoffset, yoffset, 0, width, height, 1, false, format, type,
+                                     std::move(px));
             });
         } else if (!view.rangeError) {
             if (auto* cl = client(c))
@@ -461,7 +456,14 @@ void installWebGLTextures(WebGLProtoBinder<HcPtr>& b) {
                 cl->texImage3D(target, level, internalformat, width, height, depth, border, format, type,
                                static_cast<const void*>(view.data), view.size);
         } else if (!view.rangeError) {
-            refuseDomSource3D(c, "texImage3D");
+            if (border != 0) {
+                if (auto* cl = client(c)) cl->syntheticError(GL_INVALID_VALUE);
+                return ev::undefined();
+            }
+            uploadSource(c, data, "texImage3D", [&](webgl::WebGLClient& cl, webgl::rec::PixelRef px) {
+                cl.texImageSource(target, level, internalformat, width, height, depth, true, format, type,
+                                  std::move(px));
+            });
         }
         return ev::undefined();
     });
@@ -479,7 +481,10 @@ void installWebGLTextures(WebGLProtoBinder<HcPtr>& b) {
                 cl->texSubImage3D(target, level, x, y, z, width, height, depth, format, type,
                                   static_cast<const void*>(view.data), view.size);
         } else if (ev::isObject(data) && !view.rangeError) {
-            refuseDomSource3D(c, "texSubImage3D");
+            uploadSource(c, data, "texSubImage3D", [&](webgl::WebGLClient& cl, webgl::rec::PixelRef px) {
+                cl.texSubImageSource(target, level, x, y, z, width, height, depth, true, format, type,
+                                     std::move(px));
+            });
         } else if (!view.rangeError) {
             if (auto* cl = client(c))
                 cl->texSubImage3D(target, level, x, y, z, width, height, depth, format, type,

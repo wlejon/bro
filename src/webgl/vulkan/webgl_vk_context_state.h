@@ -173,6 +173,12 @@ struct PixelSource {
     bool pbo = false;  // from PIXEL_UNPACK_BUFFER (no flip / premultiply)
     bool raw = false;  // tightly packed, no unpack state (internal copies)
     SourcePixelKind kind = SourcePixelKind::Image;  // a DOM source's
+    bool volume = false;  // for a 3D image or an array: UNPACK_SKIP_IMAGES applies
+
+    // What `data` is: a DOM source's is RGBA8, and format / type are what it
+    // is converted to.
+    GLenum dataFormat() const { return dom ? GLenum(GL_RGBA) : format; }
+    GLenum dataType() const { return dom ? GLenum(GL_UNSIGNED_BYTE) : type; }
 };
 
 struct SamplerKey {

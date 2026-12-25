@@ -80,20 +80,22 @@ void replayCustom(vk::WebGLVkContext* gl, Op op, const uint8_t* rec, WebGLReplay
                                   gl->bufferSubData(target, offset, static_cast<GLsizeiptr>(p.bytes), p.data);
                           });
             return;
-        case Op::TexImage2DSource:
-            replaySource(gl, rec, state, rec::kTexImage2DSource,
+        case Op::TexImageSource:
+            replaySource(gl, rec, state, rec::kTexImageSource,
                          [gl](const rec::PixelRef& px, GLenum target, GLint level, GLint internalformat,
-                              GLsizei width, GLsizei height, GLenum format, GLenum type, void*) {
-                             gl->texImage2DSource(target, level, internalformat, width, height, format, type,
-                                                  px.rgba.get(), px.width, px.height, px.kind);
+                              GLsizei width, GLsizei height, GLsizei depth, bool is3D, GLenum format, GLenum type,
+                              void*) {
+                             gl->texImageSource(target, level, internalformat, width, height, depth, is3D, format,
+                                                type, px.rgba.get(), px.width, px.height, px.kind);
                          });
             return;
-        case Op::TexSubImage2DSource:
-            replaySource(gl, rec, state, rec::kTexSubImage2DSource,
-                         [gl](const rec::PixelRef& px, GLenum target, GLint level, GLint x, GLint y, GLsizei width,
-                              GLsizei height, GLenum format, GLenum type, void*) {
-                             gl->texSubImage2DSource(target, level, x, y, width, height, format, type,
-                                                     px.rgba.get(), px.width, px.height, px.kind);
+        case Op::TexSubImageSource:
+            replaySource(gl, rec, state, rec::kTexSubImageSource,
+                         [gl](const rec::PixelRef& px, GLenum target, GLint level, GLint x, GLint y, GLint z,
+                              GLsizei width, GLsizei height, GLsizei depth, bool is3D, GLenum format, GLenum type,
+                              void*) {
+                             gl->texSubImageSource(target, level, x, y, z, width, height, depth, is3D, format, type,
+                                                   px.rgba.get(), px.width, px.height, px.kind);
                          });
             return;
         case Op::InvalidateFramebuffer:

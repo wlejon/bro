@@ -103,7 +103,7 @@ constexpr std::string_view kWebGL2Only[] = {
 // bro's own WebGL 2 additions on the prototype: BRO_buffer_map's mapping
 // calls (buffer mapping is WebGL 2 functionality) and the anisotropy enum
 // EXT_texture_filter_anisotropic carries.
-constexpr std::string_view kBroWebGL2Only[] = {"TEXTURE_MAX_ANISOTROPY_EXT", "flushMappedBufferRange",
+constexpr std::string_view kBroWebGL2Only[] = {"flushMappedBufferRange",
                                                "mapBufferRange", "unmapBuffer"};
 
 }  // namespace
