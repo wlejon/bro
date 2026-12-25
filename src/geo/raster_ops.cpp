@@ -36,7 +36,9 @@ bool joinOf(std::string_view n, Join& out) {
 }
 
 float sample(const Raster& r, uint32_t b, double col, double row, Pick pick) {
-    if (!(col >= 0 && row >= 0 && col <= r.w && row <= r.h)) return kGap;
+    // A place on the rim is in it, though it came out of a projection a hair beyond.
+    constexpr double kHair = 1e-6;
+    if (!(col >= -kHair && row >= -kHair && col <= r.w + kHair && row <= r.h + kHair)) return kGap;
     const auto cx = std::min(static_cast<uint32_t>(col), r.w - 1), cy = std::min(static_cast<uint32_t>(row), r.h - 1);
     if (pick == Pick::Nearest || pick == Pick::Mode) return r.at(b, cx, cy);
     const double x = col - 0.5, y = row - 0.5;
