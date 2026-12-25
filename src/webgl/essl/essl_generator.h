@@ -143,6 +143,8 @@ private:
     std::map<std::tuple<Id, uint32_t, uint32_t>, Id> blockArrays_;  // by element, stride and count
     struct Global { Id id = 0; spv::StorageClass storage = spv::StorageClassPrivate; };
     std::unordered_map<const Var*, Global> globals_;
+    struct OutputArray { const Var* var = nullptr; uint32_t location = 0; };
+    std::vector<OutputArray> outputArrays_;  // a fragment stage's, each element an output of its own
     std::unordered_map<std::string, Id> samplerVars_;
     std::unordered_map<Id, Id> constantVars_;
     std::unordered_map<std::string, uint32_t> uniformIndex_;

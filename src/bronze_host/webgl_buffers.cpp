@@ -157,7 +157,9 @@ inline void dispatchAttribFv(webgl::WebGL2RenderingContext* context, double inde
         if (l > 0 && l < count) count = l;
     }
     auto* cl = client(context);
-    if (cl && count >= comps) (cl->*fn)(webglU32(index), data.data + off, comps);
+    if (!cl) return;
+    if (count < comps) return cl->syntheticError(GL_INVALID_VALUE);
+    (cl->*fn)(webglU32(index), data.data + off, comps);
 }
 
 }  // namespace

@@ -508,7 +508,7 @@ private:
     bool anisotropicFiltering() const;
     /// Enabling a compressed-texture extension this device backs.
     bool enableCompressedExtension(const std::string& name);
-    bool markBufferBound(GLuint id);
+    bool markBufferBound(GLenum target, GLuint id);
     GLuint getBoundBufferId(GLenum target) const;
     /// Bytes readPixels writes for a width x height rectangle of
     /// format/type under the PACK_* state, or 0 when the combination is not

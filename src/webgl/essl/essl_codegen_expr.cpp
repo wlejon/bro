@@ -86,6 +86,18 @@ Generator::Place Generator::variable(const Var& v) {
     Global& g = globals_[&v];
     if (g.id) return whole(g.id, g.storage, v.type);
     const Id t = type(v.type);
+    if (s_.stage == Stage::Fragment && v.type.isArray()) {
+        // An array of fragment outputs is written here, and by the entry
+        // from here to an output for each element: Metal has no array of them,
+        // and MoltenVK none where an element has no attachment.
+        const auto at = plan_.outputs.find(v.name);
+        const bool out = v.storage == Storage::Out && at != plan_.outputs.end();
+        if (out || (v.storage == Storage::BuiltIn && v.builtin == BuiltInVar::FragData)) {
+            g.id = global(t, g.storage);
+            outputArrays_.push_back({&v, out ? at->second : 0});
+            return whole(g.id, g.storage, v.type);
+        }
+    }
     if (v.storage == Storage::In || v.storage == Storage::Out) {
         const auto& at = v.storage == Storage::In ? plan_.inputs : plan_.outputs;
         if (const auto it = at.find(v.name); it != at.end()) {
@@ -104,7 +116,7 @@ Generator::Place Generator::variable(const Var& v) {
         if (v.builtin == BuiltInVar::Position) m_.decorate(g.id, spv::DecorationBuiltIn, {spv::BuiltInPosition});
         else if (v.builtin == BuiltInVar::PointSize) m_.decorate(g.id, spv::DecorationBuiltIn, {spv::BuiltInPointSize});
         else if (v.builtin == BuiltInVar::FragDepth) m_.decorate(g.id, spv::DecorationBuiltIn, {spv::BuiltInFragDepth});
-        else m_.decorate(g.id, spv::DecorationLocation, {0});  // gl_FragColor, gl_FragData
+        else m_.decorate(g.id, spv::DecorationLocation, {0});  // gl_FragColor
         if (v.invariant) m_.decorate(g.id, spv::DecorationInvariant);
         return whole(g.id, g.storage, v.type);
     }

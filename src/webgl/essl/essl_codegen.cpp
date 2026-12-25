@@ -321,6 +321,15 @@ void Generator::entry() {
         fn_.blocks.back().insts.push_back(Inst(spv::OpCompositeInsert, t, r).id(z).id(p).lit(2));
         effect(spv::OpStore, {at, r});
     }
+    for (const OutputArray& a : outputArrays_) {
+        const Type element = a.var->type.element();
+        const Id t = type(element), all = load(variable(*a.var));
+        for (uint32_t k = 0; k < static_cast<uint32_t>(a.var->type.array); ++k) {
+            const Id out = global(t, spv::StorageClassOutput);
+            m_.decorate(out, spv::DecorationLocation, {a.location + k});
+            effect(spv::OpStore, {out, extract(all, t, k)});
+        }
+    }
     end(spv::OpReturn);
     finishFunction();
 }
