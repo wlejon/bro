@@ -43,7 +43,8 @@
  *    proud fillet does when its radius is no more than the wall within it: shell
  *    first and fillet then. Also when a spline face is bent more tightly than the
  *    distance, for a thread's faces, and for some solids with a rolled fillet: a
- *    cylinder with a branch filleted on to it is not hollowed.
+ *    cylinder with a branch filleted on to it is not hollowed, nor is a box with
+ *    all its edges rounded: shell first and round after.
  *
  * What `bro.cad.read` does not bring back from a STEP file that `bro.cad` wrote:
  *  - A loft that was hollowed, closed or with an open end, comes back filled, as a
