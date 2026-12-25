@@ -213,6 +213,8 @@ bool GpuCore::copyAhead(Upload& u) {
 
 PreloadRef Gpu::preload(ImageRef image) {
     const std::shared_ptr<GpuCore> core = first();
+    // One larger than a texture is drawn in parts.
+    if (!image || image->width() > Image::kMostSide || image->height() > Image::kMostSide) return nullptr;
     return core ? core->preload(std::move(image)) : nullptr;
 }
 

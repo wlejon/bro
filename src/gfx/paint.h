@@ -82,6 +82,13 @@ public:
     const std::shared_ptr<const Texture>& texture() const { return texture_; }
     const std::shared_ptr<const void>& owner() const { return owner_; }
 
+    /// More than this a side is drawn in parts: no GPU has larger textures.
+    static constexpr int kMostSide = 16384;
+    static constexpr int kPartSide = 8192;
+    /// Its pixels in this rectangle, the same image each time it is asked for.
+    /// Null where it has no pixels().
+    std::shared_ptr<const Image> part(int x, int y, int width, int height) const;
+
 private:
     Image() = default;
     const uint8_t* converted() const;
@@ -96,6 +103,9 @@ private:
     mutable std::unique_ptr<uint8_t[]> rgba_;
     std::shared_ptr<const void> owner_;
     std::shared_ptr<const Texture> texture_;
+    struct Part { int x, y, width, height; std::shared_ptr<const Image> image; };
+    mutable std::mutex partsMutex_;
+    mutable std::vector<Part> parts_;
 };
 using ImageRef = std::shared_ptr<const Image>;
 

@@ -36,6 +36,18 @@ ImageRef Image::copy(const uint8_t* rgba, int width, int height, size_t stride, 
     return wrap(at, width, height, premultiplied, std::move(own));
 }
 
+ImageRef Image::part(int x, int y, int width, int height) const {
+    std::lock_guard lock(partsMutex_);
+    for (const Part& p : parts_)
+        if (p.x == x && p.y == y && p.width == width && p.height == height) return p.image;
+    const uint8_t* from = pixels();
+    if (!from || x < 0 || y < 0 || width > width_ - x || height > height_ - y) return nullptr;
+    const size_t row = size_t(width_) * 4;
+    auto made = copy(from + row * size_t(y) + size_t(x) * 4, width, height, row, premultiplied_);
+    parts_.push_back({x, y, width, height, made});
+    return made;
+}
+
 ImageRef Image::video(const uint8_t* i420, int width, int height, const util::YuvColour& colour, std::shared_ptr<const void> owner) {
     if (!i420 || width <= 0 || height <= 0) return nullptr;
     std::shared_ptr<Image> out(new Image);

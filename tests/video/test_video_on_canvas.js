@@ -48,4 +48,4 @@ for (const [turn, top] of [[90, red], [270, green]]) {
     assert(!top(at(50, 45)) && at(50, 45)[3] === 255 && at(50, 95)[3] === 255 && at(15, 45)[3] === 0 && at(85, 45)[3] === 0, `${turn}, its lower half: ${at(50, 45)}`);
 }
 assert(waitUntil(() => g.createPattern(v, 'repeat') instanceof CanvasPattern), 'a pattern of it');
-for (const p of made) fs.unlinkSync(p);
+for (const p of made) try { fs.unlinkSync(p); } catch (e) { /* Windows keeps a file that is open */ }

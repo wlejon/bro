@@ -43,13 +43,10 @@ void ElVideo::showLive(std::shared_ptr<const bro::video::Picture> picture) {
     if (resized && elem_) elem_->markLayoutDirty();
 }
 
-void ElVideo::drawLive(render::Renderer* renderer, float x, float y, float w, float h, const std::string& objectFit) {
+gfx::ImageRef ElVideo::liveImage() {
+    if (!live_ || !live_->picture) return nullptr;
     const auto& picture = live_->picture;
-    if (!picture) {
-        renderer->fillRect(x, y, w, h, cfromColor8({0, 0, 0, 255}));
-        return;
-    }
-    if (drawnFrame_ != picture) {
+    if (drawnFrame_ != picture || !drawnPicture_) {
         drawnFrame_ = picture;
         if (picture->format == bro::video::PictureFormat::I420) {
             drawnPicture_ = gfx::Image::video(picture->bytes.data(), picture->width, picture->height, picture->colour, picture);
@@ -58,6 +55,15 @@ void ElVideo::drawLive(render::Renderer* renderer, float x, float y, float w, fl
             drawnPicture_ = gfx::Image::copy(rgba.data(), picture->width, picture->height,
                                              static_cast<size_t>(picture->width) * 4, false);
         }
+    }
+    return drawnPicture_;
+}
+
+void ElVideo::drawLive(render::Renderer* renderer, float x, float y, float w, float h, const std::string& objectFit) {
+    const auto& picture = live_->picture;
+    if (!liveImage()) {
+        renderer->fillRect(x, y, w, h, cfromColor8({0, 0, 0, 255}));
+        return;
     }
     const float fw = static_cast<float>(picture->width), fh = static_cast<float>(picture->height);
     float dw = w, dh = h;

@@ -134,6 +134,8 @@ public:
     void endLive();
     /// Another picture; the element becomes its size.
     void showLive(std::shared_ptr<const bro::video::Picture> picture);
+    /// The live picture to draw, the same image while it is shown. Null for none.
+    gfx::ImageRef liveImage();
 
     // Resolved URL of the currently-loaded resource. Empty when no resource
     // has been selected. Matches HTMLMediaElement.currentSrc.

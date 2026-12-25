@@ -592,6 +592,12 @@ Status grabWindow(uint64_t id, Grab& out, std::string& why) {
         why = "that window has no size";
         return Status::Failed;
     }
+    // PrintWindow waits for the window to draw itself, for as long as it takes.
+    DWORD_PTR answer = 0;
+    if (IsHungAppWindow(hwnd) || !SendMessageTimeoutW(hwnd, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 1000, &answer)) {
+        why = "that window's program does not answer";
+        return Status::Failed;
+    }
     HDC screen = GetDC(nullptr);
     if (!screen) {
         why = "GetDC failed (no interactive desktop)";

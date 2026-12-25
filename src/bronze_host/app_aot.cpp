@@ -486,7 +486,7 @@ void spawnAotRebuild(const std::string& appDir, const std::string& aotDir, const
     }
     if (argv.empty()) return;
     std::string err;
-    if (!util::spawnDetached(argv, {}, err)) {
+    if (!util::spawnDetached(argv, {}, err, /*hidden=*/true)) {
         LOG_WARN("aot: cannot start the rebuild of %s: %s", aotDir.c_str(), err.c_str());
     }
 }

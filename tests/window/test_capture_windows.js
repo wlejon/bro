@@ -1,7 +1,7 @@
 // bro.window.captureWindows() and captureScreen({ window }): other apps' top-level windows,
 // and one window's own picture whatever covers it (Windows: PrintWindow). It captures a
-// window already open on the machine; with none (a CI runner) or no backend (macOS,
-// Wayland) the list is empty and the capture is checked as refused.
+// window only where BRO_TEST_CAPTURE_TITLE names one; else, or with no backend (macOS,
+// Wayland), the capture is checked as refused.
 
 assert(typeof bro.window.captureWindows === 'function', 'bro.window.captureWindows exists');
 
@@ -22,7 +22,10 @@ let failure = null;
     try { await bro.window.captureScreen({ window: 'notepad' }); } catch (e) { bad = e; }
     assert(bad && bad.code === 'EINVAL', 'a window that is not an id is EINVAL: ' + (bad && bad.message));
 
-    const target = list.find((w) => !w.minimized && w.width >= 64 && w.height >= 64);
+    // Only a window named for it: PrintWindow makes a program draw, and whatever
+    // else is open on the machine is someone's work.
+    const named = process.env.BRO_TEST_CAPTURE_TITLE;
+    const target = named && list.find((w) => w.title === named && !w.minimized);
     if (!target) {
         bad = null;
         try { await bro.window.captureScreen({ window: 1 }); } catch (e) { bad = e; }

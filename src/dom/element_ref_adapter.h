@@ -237,7 +237,11 @@ public:
     }
     bool isDisabled() const override {
         if (!elem_) return false;
-        return elem_->hasAttribute("disabled");
+        if (elem_->hasAttribute("disabled")) return true;
+        // A control in a <fieldset disabled>.
+        const std::string& tag = elem_->tagName();
+        return (tag == "INPUT" || tag == "BUTTON" || tag == "SELECT" || tag == "TEXTAREA" || tag == "FIELDSET" ||
+                isFormAssociatedCustom(elem_)) && isDisabledControl(elem_);
     }
     bool isEnabled() const override { return !isDisabled(); }
 

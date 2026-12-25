@@ -39,15 +39,17 @@ struct FrameCallback {
     dom::Element* el;
     const dom::Document* videoDoc;   // whose the video is
     dom::Document* doc;              // whose code asked
-    std::weak_ptr<const std::vector<uint8_t>> last;
+    std::weak_ptr<const void> last;
     ev::Persistent fn;
 };
 std::vector<FrameCallback> g_callbacks;
 int32_t g_nextId = 1;
 uint64_t g_presented = 0;
 
-Planes planesOf(dom::Element* el) {
+// What a <video> shows now, to tell one picture from the next.
+std::shared_ptr<const void> shownBy(dom::Element* el) {
     auto* v = el ? el->videoControl() : nullptr;
+    if (v && v->live()) return v->live()->picture;
     auto* p = v ? v->pipeline() : nullptr;
     if (!p) return nullptr;
     auto lock = p->lockCaller();
@@ -57,6 +59,7 @@ Planes planesOf(dom::Element* el) {
 }  // namespace
 
 gfx::ImageRef videoPicture(layout::ElVideo& video) {
+    if (video.live()) return video.liveImage();
     auto* p = video.pipeline();
     if (!p || !p->hasVideo()) return nullptr;
     auto lock = p->lockCaller();
@@ -83,7 +86,7 @@ void decorateVideoFrameCallbacks(ObjectBuilder& b) {
         if (a.empty() || !ev::isFunction(a[0]))
             return ev::throwTypeError("requestVideoFrameCallback: the argument is not a function");
         const int32_t id = g_nextId++;
-        g_callbacks.push_back({id, st->el, st->el->document(), currentHostDocument(), planesOf(st->el), ev::Persistent(a[0])});
+        g_callbacks.push_back({id, st->el, st->el->document(), currentHostDocument(), shownBy(st->el), ev::Persistent(a[0])});
         return ev::fromDouble(id);
     });
     b.def("cancelVideoFrameCallback", 1, [](Value, std::span<const Value> a) -> Value {
@@ -105,8 +108,8 @@ void fireVideoFrameCallbacks(double nowMs) {
             g_callbacks.erase(it);
             continue;
         }
-        const Planes planes = planesOf(it->el);
-        if (!planes || planes == it->last.lock()) continue;
+        const std::shared_ptr<const void> shown = shownBy(it->el);
+        if (!shown || shown == it->last.lock()) continue;
         const FrameCallback c = std::move(*it);
         g_callbacks.erase(it);
         auto* v = c.el->videoControl();
