@@ -124,7 +124,9 @@ std::string Fonts::textOf(const gfx::FaceRef& face, uint16_t glyph) {
         hb_set_t* unicodes = hb_set_create();
         hb_face_collect_nominal_glyph_mapping(face->harfbuzz(), mapping, unicodes);
         hb_codepoint_t c = HB_SET_VALUE_INVALID;
-        while (hb_set_next(unicodes, &c)) k.characters.try_emplace(uint16_t(hb_map_get(mapping, c)), char32_t(c));
+        // Some fonts give the blank of a space to control characters too.
+        while (hb_set_next(unicodes, &c))
+            if (c >= 0x20 && !(c >= 0x7F && c < 0xA0)) k.characters.try_emplace(uint16_t(hb_map_get(mapping, c)), char32_t(c));
         hb_set_destroy(unicodes);
         hb_map_destroy(mapping);
     }
