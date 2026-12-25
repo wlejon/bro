@@ -1,6 +1,8 @@
 # Code cache
 
-Every script bro compiles in-process (page scripts, headless driver scripts, workers) goes through bronze's on-disk code cache. A launch of an unchanged app loads the compiled IL (`<key>.bzc`), and for persistent page/worker units the companion native shared module (`<key>.mod.{so,dylib,dll}`) compiled in the background on a prior run, skipping parsing, type inference, lowering, and JIT compilation. The native module is built only once a unit comes back unchanged (a cache hit): a large app's takes minutes, and an edit to any of its files or a rebuilt bro throws it away. So an unchanged app runs from IL on its second launch, which builds the module behind it, and from native code once a launch has lasted long enough to finish that build.
+Every script bro compiles in-process (page scripts, headless driver scripts, workers) goes through bronze's on-disk code cache. A launch of an unchanged app loads the compiled IL (`<key>.bzc`), and for persistent page/worker units the companion native shared module (`<key>.mod.{so,dylib,dll}`) compiled in the background on a prior run, skipping parsing, type inference, lowering, and JIT compilation. The native module is built only once a unit comes back unchanged (a cache hit): a large app's takes minutes, and an edit to any of its files or a rebuilt bro throws it away. So an unchanged app runs from IL on its second launch, which builds the module behind it, and from native code once that build is finished.
+
+It need not be finished in one launch. It begins five seconds after the start, on up to a quarter of the machine's threads (at most eight), which the system gives only what nothing else wants. Closing the app calls it off, and the next launch goes on from there: the program as it was optimized is kept beside its entry (`<key>.bzo`, removed when the module is there), and each function that was compiled is kept in bronze's function cache. Of an app opened for half a minute at a time, a large program's module (18,000 functions) is there after about four such launches, a Worker's after its page's.
 
 ## When an entry misses
 
@@ -19,7 +21,7 @@ An installed app's unit on its first run (no ahead-of-time module yet; [apps.md]
 
 ## Location and knobs
 
-`<user cache dir>/code-cache/`: `%LOCALAPPDATA%\bro\code-cache`, `~/Library/Caches/bro/code-cache`, `$XDG_CACHE_HOME/bro/code-cache`. Held to 512 MB of disk space (whole 4 KiB units, warm lists `.bzw` and native modules `.mod.{so,dylib,dll}` included): a store that takes it past the limit has a background thread delete the least recently used entries, each with its warm list and native module, down to 7/8 of the limit. The page thread never walks the directory; engine shutdown waits for a trim in progress. Deleting it is always safe.
+`<user cache dir>/code-cache/`: `%LOCALAPPDATA%\bro\code-cache`, `~/Library/Caches/bro/code-cache`, `$XDG_CACHE_HOME/bro/code-cache`. Held to 512 MB of disk space (whole 4 KiB units, warm lists `.bzw`, optimized programs `.bzo` and native modules `.mod.{so,dylib,dll}` included): a store that takes it past the limit has a background thread delete the least recently used entries, each with what belongs to it, down to 7/8 of the limit. The page thread never walks the directory; engine shutdown waits for a trim in progress. Deleting it is always safe.
 
 | Variable | Effect |
 |---|---|
