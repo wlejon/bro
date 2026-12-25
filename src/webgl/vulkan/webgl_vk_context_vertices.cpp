@@ -219,8 +219,11 @@ VkBufferResource* findBuffer(std::unordered_map<GLuint, VkBufferResource>& buffe
 // entry can appear for an id without anything being erased (operator[]).
 VkBufferResource* WebGLVkContext::attributeBuffer(VkVAOResource& vao, uint32_t location) {
     if (vao.attributeBuffersSerial != bufferEraseSerial_ || vao.attributeBuffersVersion != vao.version) {
-        for (size_t i = 0; i < vao.attributes.size(); ++i)
+        vao.bufferless = -1;
+        for (size_t i = 0; i < vao.attributes.size(); ++i) {
             vao.attributeBuffers[i] = findBuffer(buffers_, vao.attributes[i].bufferId);
+            if (vao.attributes[i].enabled && vao.attributes[i].bufferId == 0) vao.bufferless = static_cast<int>(i);
+        }
         vao.attributeBuffersSerial = bufferEraseSerial_;
         vao.attributeBuffersVersion = vao.version;
     }
@@ -246,6 +249,15 @@ const VaoInputCache* WebGLVkContext::bindVertexInputs(const VkProgramResource& p
     VkVAOResource& vao = *currentVao_;
     const auto& inputs = prog.iface.vertexInputs;
     const size_t n = std::min(inputs.size(), vao.inputs.paths.size());
+
+    // An enabled array with no buffer fails every draw, whether or not the
+    // program reads it (WebGL 1 6.5).
+    attributeBuffer(vao, 0);
+    if (vao.bufferless >= 0) {
+        LOG_ERROR("WebGLVkContext: vertex attribute %d is enabled with no buffer", vao.bufferless);
+        setSyntheticError(GL_INVALID_OPERATION);
+        return nullptr;
+    }
 
     // What the draw reads must be there, of the shader's kinds, and long
     // enough for the elements it fetches.
@@ -409,7 +421,10 @@ GLenum pointerError(GLuint index, GLint size, GLenum type, GLsizei stride, uintp
 
 void WebGLVkContext::vertexAttribPointer(GLuint index, GLint size, GLenum type, GLboolean normalized,
                                          GLsizei stride, uintptr_t offset) {
-    const GLenum err = pointerError(index, size, type, stride, offset, false, boundArrayBuffer_ != 0);
+    // WebGL 1 has arrays of bytes, shorts and floats.
+    const bool typeKnown = caps_->version != "WebGL 1.0" || (type >= GL_BYTE && type <= GL_UNSIGNED_SHORT) || type == GL_FLOAT;
+    const GLenum err = typeKnown ? pointerError(index, size, type, stride, offset, false, boundArrayBuffer_ != 0)
+                                 : GL_INVALID_ENUM;
     if (err != GL_NO_ERROR) {
         setSyntheticError(err);
         return;

@@ -50,7 +50,7 @@ struct SourcePixels {
     GLsizei height = 0;
     // The decoded image `data` points into, when it is one: held, not copied.
     std::shared_ptr<const render::DecodedImage> decoded;
-    bool premultiplied = false;
+    webgl::SourcePixelKind kind = webgl::SourcePixelKind::Image;
     explicit operator bool() const { return data != nullptr; }
 };
 
@@ -59,12 +59,14 @@ SourcePixels resolveSource(Value sourceIn, const char* who, bool wantPremul) {
     // read a property by name), and the next probe must see the value's
     // current address.
     const Rooted source(sourceIn);
+    const auto canvasKind = wantPremul ? webgl::SourcePixelKind::Premultiplied : webgl::SourcePixelKind::Image;
     if (const HostImageBitmap* bmp = hostImageBitmapOf(source)) {
         if (!bmp->rgba()) {
             LOG_WARN("bronze_host: %s was given an ImageBitmap with no pixels", who);
             return {};
         }
-        return {bmp->rgba(), static_cast<GLsizei>(bmp->width), static_cast<GLsizei>(bmp->height), bmp->pixels};
+        return {bmp->rgba(), static_cast<GLsizei>(bmp->width), static_cast<GLsizei>(bmp->height), bmp->pixels,
+                bmp->straight ? webgl::SourcePixelKind::StraightBitmap : webgl::SourcePixelKind::Bitmap};
     }
 
     if (const HostVideoFrame* frame = hostVideoFrameOf(source)) {
@@ -92,7 +94,7 @@ SourcePixels resolveSource(Value sourceIn, const char* who, bool wantPremul) {
     if (canvas::CanvasScene* off = offscreenSceneOf(source)) {
         const int w = offscreenCanvasOf(source)->width, h = offscreenCanvasOf(source)->height;
         const uint8_t* px = wantPremul ? off->snapshotPremulPixels(w, h) : off->snapshotPixels(w, h);
-        if (px) return {px, static_cast<GLsizei>(w), static_cast<GLsizei>(h), {}, wantPremul};
+        if (px) return {px, static_cast<GLsizei>(w), static_cast<GLsizei>(h), {}, canvasKind};
     }
 
     if (dom::Element* el = hostElementOf(source)) {
@@ -106,7 +108,7 @@ SourcePixels resolveSource(Value sourceIn, const char* who, bool wantPremul) {
             const uint8_t* px = (w > 0 && h > 0)
                                     ? (wantPremul ? scene->snapshotPremulPixels(w, h) : scene->snapshotPixels(w, h))
                                     : nullptr;
-            if (px) return {px, static_cast<GLsizei>(w), static_cast<GLsizei>(h), {}, wantPremul};
+            if (px) return {px, static_cast<GLsizei>(w), static_cast<GLsizei>(h), {}, canvasKind};
         }
         if (el->webgpuContext()) {
             auto read = std::make_shared<render::DecodedImage>();
@@ -175,8 +177,8 @@ void uploadSource(webgl::WebGL2RenderingContext* c, Value source, const char* wh
     // Nothing between resolveSource and the copy allocates on the bronze
     // heap, which keeps an ImageData-backed pointer valid.
     upload(*cl, src.decoded ? webgl::WebGLClient::heldPixels(
-                                  std::shared_ptr<const uint8_t>(src.decoded, src.data), w, h)
-                            : cl->copiedPixels(src.data, w, h, src.premultiplied));
+                                  std::shared_ptr<const uint8_t>(src.decoded, src.data), w, h, src.kind)
+                            : cl->copiedPixels(src.data, w, h, src.kind));
 }
 
 // The bytes of a typed-array (or ArrayBuffer) upload source from element

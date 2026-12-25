@@ -19,6 +19,14 @@ void WebGLVkContext::deleteBuffer(WebGLBuffer buf) {
         buffers_.erase(it);
         ++bufferEraseSerial_;
     }
+    if (buf.id == 0) return;
+    // The current vertex array lets go of it, as every binding does.
+    for (VkVertexAttribute& a : currentVao_->attributes)
+        if (a.bufferId == buf.id) {
+            a.bufferId = 0;
+            ++currentVao_->version;
+        }
+    if (currentVao_->elementArrayBufferId == buf.id) currentVao_->elementArrayBufferId = 0;
     if (boundArrayBuffer_ == buf.id) boundArrayBuffer_ = 0;
     if (boundElementArrayBuffer_ == buf.id) boundElementArrayBuffer_ = 0;
     if (boundPixelPackBuffer_ == buf.id) boundPixelPackBuffer_ = 0;
@@ -98,13 +106,23 @@ GLboolean WebGLVkContext::isBuffer(WebGLBuffer buf) const {
 }
 
 // A bind of `id`: 0, or a live buffer, which isBuffer answers for from now
-// on. INVALID_OPERATION for a deleted one (or one from before a context loss).
-bool WebGLVkContext::markBufferBound(GLuint id) {
+// on. INVALID_OPERATION for a deleted one (or one from before a context loss),
+// and for one of indices bound as anything else or the other way round.
+bool WebGLVkContext::markBufferBound(GLenum target, GLuint id) {
     if (id == 0) return true;
     auto it = buffers_.find(id);
     if (it == buffers_.end()) {
         setSyntheticError(GL_INVALID_OPERATION);
         return false;
+    }
+    if (target != GL_COPY_READ_BUFFER && target != GL_COPY_WRITE_BUFFER) {
+        using Holds = VkBufferResource::Holds;
+        const Holds holds = target == GL_ELEMENT_ARRAY_BUFFER ? Holds::Indices : Holds::Other;
+        if (it->second.holds != Holds::Undecided && it->second.holds != holds) {
+            setSyntheticError(GL_INVALID_OPERATION);
+            return false;
+        }
+        it->second.holds = holds;
     }
     it->second.everBound = true;
     return true;
@@ -115,7 +133,7 @@ bool WebGLVkContext::bindBuffer(GLenum target, WebGLBuffer buf) {
         setSyntheticError(GL_INVALID_ENUM);
         return false;
     }
-    if (!markBufferBound(buf.id)) return false;
+    if (!markBufferBound(target, buf.id)) return false;
     switch (target) {
         case GL_ARRAY_BUFFER:
             boundArrayBuffer_ = buf.id;
@@ -152,7 +170,7 @@ void WebGLVkContext::bindBufferBase(GLenum target, GLuint index, WebGLBuffer buf
         setSyntheticError(GL_INVALID_ENUM);
         return;
     }
-    if (!markBufferBound(buf.id)) return;
+    if (!markBufferBound(target, buf.id)) return;
     if (target == GL_TRANSFORM_FEEDBACK_BUFFER) {
         bindFeedbackBuffer(index, buf.id, 0, 0);
         return;
@@ -174,7 +192,7 @@ void WebGLVkContext::bindBufferRange(GLenum target, GLuint index, WebGLBuffer bu
         setSyntheticError(GL_INVALID_ENUM);
         return;
     }
-    if (!markBufferBound(buf.id)) return;
+    if (!markBufferBound(target, buf.id)) return;
     if (target == GL_TRANSFORM_FEEDBACK_BUFFER) {
         if (buf.id != 0 && size <= 0) {
             setSyntheticError(GL_INVALID_VALUE);
@@ -511,6 +529,14 @@ void WebGLVkContext::copyBufferSubData(GLenum readTarget, GLenum writeTarget,
     }
     VkBufferResource& readRes = buffers_[readId];
     VkBufferResource& writeRes = buffers_[writeId];
+    // Indices are copied to indices only (WebGL 2 3.7.3); a buffer still of
+    // neither kind takes the other's.
+    using Holds = VkBufferResource::Holds;
+    if (readRes.holds != Holds::Undecided && writeRes.holds != Holds::Undecided && readRes.holds != writeRes.holds) {
+        setSyntheticError(GL_INVALID_OPERATION);
+        return;
+    }
+    if (writeRes.holds == Holds::Undecided) writeRes.holds = readRes.holds;
 
     if (static_cast<uint64_t>(readOffset) > readRes.shadowData.size() ||
         static_cast<uint64_t>(size) > readRes.shadowData.size() - static_cast<uint64_t>(readOffset) ||

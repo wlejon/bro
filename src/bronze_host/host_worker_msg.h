@@ -36,6 +36,7 @@ struct SerializedImage {
     // it is posted (gfx::Gpu::preload), so the copy overlaps the hop
     // to the page; the page's bitmap adopts it.
     gfx::PreloadRef upload;
+    bool straight = false;  // HostImageBitmap::straight
 };
 
 // A malloc'd block of ArrayBuffer bytes the message owns until a reader

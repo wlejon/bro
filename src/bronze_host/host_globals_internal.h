@@ -30,6 +30,7 @@ struct HostImageBitmap {
     int width = 0;
     int height = 0;
     bool closed = false;
+    bool straight = false;       // made with premultiplyAlpha: 'none', which a WebGL texture shows
     // What this bitmap told the collector it holds (ev::adjustExternalMemory):
     // its pixels, and its texture when it has one. Taken back on detach and
     // in the destructor.
@@ -50,7 +51,7 @@ Value wrapHostImageBitmap(const uint8_t* rgba, int w, int h);
 // pixels were made for it. No copy. `upload`: the texture upload its sender
 // started (startTransferUpload), adopted in the page realm.
 Value wrapHostImageBitmap(std::shared_ptr<const render::DecodedImage> pixels,
-                          gfx::PreloadRef upload = nullptr);
+                          gfx::PreloadRef upload = nullptr, bool straight = false);
 // A bitmap about to be transferred out of a worker: a big one starts its
 // texture upload now, so it overlaps the message's hop to the page. Its own
 // upload when it has one; null on the page thread or for a small bitmap.

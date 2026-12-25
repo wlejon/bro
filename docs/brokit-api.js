@@ -770,7 +770,9 @@ fetch(url, options?);    // → Promise<Response>
 // mount such as /app/...), or the page's own absolute URL `bro://app/<path>`
 // (what `new URL(x, location.href)` makes), which reads the app folder's file
 // in the page and in its workers. A local path is resolved lexically as a URL
-// path is ("cloud.js/../data/r.hrc" reads data/r.hrc), XMLHttpRequest too.
+// path is ("cloud.js/../data/r.hrc" reads data/r.hrc), XMLHttpRequest too,
+// which reads a file, data: or blob: URL synchronously as well
+// (open('GET', url, false)); of http(s) that is an InvalidAccessError.
 //
 // Response: {
 //   ok, status, statusText, url,

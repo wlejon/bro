@@ -172,7 +172,7 @@ struct PixelSource {
     uint32_t domWidth = 0, domHeight = 0;
     bool pbo = false;  // from PIXEL_UNPACK_BUFFER (no flip / premultiply)
     bool raw = false;  // tightly packed, no unpack state (internal copies)
-    bool premultiplied = false;  // source RGBA is already premultiplied
+    SourcePixelKind kind = SourcePixelKind::Image;  // a DOM source's
 };
 
 struct SamplerKey {
