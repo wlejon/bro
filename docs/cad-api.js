@@ -459,7 +459,7 @@ class CadPart {
  * @property {(number|Array<number>|string)} [tolerance] - 0.1, [0.1, 0] (upper and lower) or 'H7'
  * @property {string} [text] - instead of the number, which '<>' stands for
  * @property {number} [count] - '4x' before it
- * @property {number} [angle=45] - a radius's or diameter's, on the sheet
+ * @property {number} [angle] - a radius's or diameter's, on the sheet. Without one it goes where the paper is free, near 45
  */
 
 /** A view on a sheet. */

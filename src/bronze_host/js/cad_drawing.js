@@ -212,8 +212,8 @@
         _round(view, edge, options, name, sign, k) {
             const o = options || {}, e = someOf(view.solid, edge, pickEdges, 'edge').find((r) => r.type === 'circle');
             if (!e) throw new TypeError(`CadDrawing.${name}: no round edge is picked`);
-            const a = num(o.angle, 45) * (Math.PI / 180), c = view._flat(e.center);
-            this._marks.push({ kind: 'round', view, c, r: e.radius, a, out: num(o.offset, 8), text: this._text(e.radius * k, o, sign), whole: k === 2 });
+            const c = view._flat(e.center), free = o.angle === undefined;
+            this._marks.push({ kind: 'round', view, c, r: e.radius, a: free ? null : num(o.angle, 45) * (Math.PI / 180), out: free && o.offset === undefined ? null : num(o.offset, 8), text: this._text(e.radius * k, o, sign), whole: k === 2 });
             return e.radius * k;
         }
         diameter(view, edge, options) { return this._round(view, edge, options, 'diameter', '\u2300', 2); }
@@ -264,6 +264,68 @@
             return this;
         }
 
+        // ---- where things lie on the sheet ----
+
+        // The line of a linear dimension: its ends, which way it runs, and from where its two thin lines come.
+        _linear(m) {
+            const a = m.view._sheet(m.u), b = m.view._sheet(m.v);
+            const d = m.way === 'x' ? [1, 0] : m.way === 'y' ? [0, 1] : unit2([b[0] - a[0], b[1] - a[1]]);
+            // Beyond the further of the two: below or to the right with a positive offset.
+            let n = [-d[1], d[0]];
+            if (m.way === 'y') n = [1, 0];
+            if (m.way === 'aligned' && n[1] < 0) n = [-n[0], -n[1]];
+            const side = m.offset < 0 ? -1 : 1, at = (p) => p[0] * n[0] + p[1] * n[1], level = side * Math.max(side * at(a), side * at(b)) + m.offset;
+            const ends = [a, b].map((p) => mix(p, n, level - at(p)));
+            return { a, b, n, side, ends, run: unit2([ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]]) };
+        }
+        // The line of a round one at an angle: its circle's middle and edge, and the bend where its words begin.
+        _bent(m, a, out) {
+            const d = [Math.cos(a), -Math.sin(a)], c = m.view._sheet(m.c), r = m.r * m.view.scale, edge = mix(c, d, r);
+            return { d, c, r, edge, q: mix(edge, d, out), right: d[0] >= 0 };
+        }
+        // What is said of a circle without an angle goes where the paper is free, as near to it as that is.
+        _settle() {
+            if (!this._marks.some((m) => m.kind === 'round' && m.a === null)) return;
+            // The sheet in squares of a millimetre: 1 where there is a line, 2 where there are words, 4 where another size has its line.
+            const h = this.textHeight, wide = Math.ceil(this.size[0]), tall = Math.ceil(this.size[1]), squares = new Uint8Array(wide * tall);
+            const at = (x, y) => (x < 7 || y < 7 || x >= wide - 7 || y >= tall - 7 ? 8 : squares[Math.floor(y) * wide + Math.floor(x)]);
+            const put = (x, y, what) => { if (x >= 0 && y >= 0 && x < wide && y < tall) squares[Math.floor(y) * wide + Math.floor(x)] |= what; };
+            const along = (a, b, each) => { const n = Math.max(1, Math.ceil(dist(a, b) / 0.5)); for (let i = 0; i <= n; i++) each(a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n); };
+            const box = ([x0, y0, x1, y1], each) => { for (let y = y0; y < y1 + 1; y++) for (let x = x0; x < x1 + 1; x++) each(Math.min(x, x1), Math.min(y, y1)); };
+            const length = (t) => (t.main.length + (t.up === undefined ? 0 : 3)) * h * 0.6;
+            const said = (g, m) => { const x = g.q[0] + (g.right ? 3.4 : -3.4 - length(m.text)); return [x, g.q[1] - h * 0.75, x + length(m.text) + 0.6, g.q[1] + h * 0.75]; };
+            const from = (g, m) => (m.whole && g.r > 8 ? mix(g.c, g.d, -g.r) : g.edge);
+            const enter = (m) => { const g = this._bent(m, m.a, m.out); along(from(g, m), g.q, (x, y) => put(x, y, 4)); box(said(g, m), (x, y) => put(x, y, 2)); };
+            for (const v of this.views)
+                for (const s of v.strokes) for (let i = 2; i < s.points.length; i += 2) along(v._sheet([s.points[i - 2], s.points[i - 1]]), v._sheet([s.points[i], s.points[i + 1]]), (x, y) => put(x, y, 1));
+            for (const m of this._marks) {
+                if (m.kind === 'linear') {
+                    const { a, b, ends, run } = this._linear(m), mid = [(ends[0][0] + ends[1][0]) / 2, (ends[0][1] + ends[1][1]) / 2], up = Math.abs(run[1]) > 0.7, half = length(m.text) / 2, w = up ? h : half, t = up ? half : h;
+                    for (const [p, q] of [[a, ends[0]], [b, ends[1]], ends]) along(p, q, (x, y) => put(x, y, 1));
+                    box([mid[0] - w, mid[1] - t, mid[0] + (up ? 0 : w), mid[1] + (up ? t : 0)], (x, y) => put(x, y, 2));
+                } else if (m.kind === 'leader') along(m.p, m.q, (x, y) => put(x, y, 1));
+                else if (m.kind === 'round' && m.a !== null) enter(m);
+            }
+            for (const m of this._marks) {
+                if (m.kind !== 'round' || m.a !== null) continue;
+                let least = Infinity, best = null;
+                // Never along a centre line; up to the right first, and near.
+                for (let i = 0; i < 36; i++) {
+                    const turned = 45 + (i % 2 ? -10 : 10) * Math.ceil(i / 2), a = turned * (Math.PI / 180);
+                    for (const out of m.out === null ? [8, 14, 20, 28, 36, 46, 58, 72] : [m.out]) {
+                        let cost = out * 0.08 + i * 0.03;
+                        if (cost >= least) break;
+                        const g = this._bent(m, a, out);
+                        box(said(g, m), (x, y) => { const k = at(x, y); cost += k & 8 ? 100 : k & 2 ? 20 : k ? 1 : 0; });
+                        if (cost < least) along(from(g, m), g.q, (x, y) => { const k = at(x, y); cost += k & 8 ? 100 : k & 2 ? 10 : k & 4 ? 0.3 : 0; });
+                        if (cost < least) least = cost, best = [a, out];
+                    }
+                }
+                [m.a, m.out] = best;
+                enter(m);
+            }
+        }
+
         // ---- the sheet ----
 
         svg() {
@@ -287,6 +349,7 @@
                 out.push(`<path fill="#000" d="M${pt(p)} L${pt(mix(back, n, 0.45))} L${pt(mix(back, n, -0.45))} Z"/>`);
             };
 
+            this._settle();
             for (const v of this.views) this._view(v, { path, line, text, out });
             for (const m of this._marks) {
                 if (m.kind === 'note') m.text.split('\n').forEach((s, i, all) => text([m.p[0], m.p[1] - (all.length - 1 - i) * h * 1.5], s, { anchor: 'start' }));
@@ -298,16 +361,8 @@
                     m.text.split('\n').forEach((s, i) => text([m.q[0] + (right ? 4 : -4), m.q[1] + h * 0.35 + i * h * 1.4], s, { anchor: right ? 'start' : 'end' }));
                 }
                 if (m.kind === 'linear') {
-                    const a = m.view._sheet(m.u), b = m.view._sheet(m.v);
-                    const d = m.way === 'x' ? [1, 0] : m.way === 'y' ? [0, 1] : unit2([b[0] - a[0], b[1] - a[1]]);
-                    // Beyond the further of the two: below or to the right with a positive offset.
-                    let n = [-d[1], d[0]];
-                    if (m.way === 'y') n = [1, 0];
-                    if (m.way === 'aligned' && n[1] < 0) n = [-n[0], -n[1]];
-                    const side = m.offset < 0 ? -1 : 1, at = (p) => p[0] * n[0] + p[1] * n[1], level = side * Math.max(side * at(a), side * at(b)) + m.offset;
-                    const ends = [a, b].map((p) => mix(p, n, level - at(p)));
+                    const { a, b, n, side, ends, run } = this._linear(m), tight = dist(ends[0], ends[1]) < 7;
                     [a, b].forEach((p, i) => line(mix(p, n, side), mix(ends[i], n, side * 1.5), 'thin'));
-                    const run = unit2([ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]]), far = dist(ends[0], ends[1]), tight = far < 7;
                     if (tight) line(mix(ends[0], run, -6), mix(ends[1], run, 6), 'thin');
                     else line(ends[0], ends[1], 'thin');
                     arrow(ends[0], tight ? run : [-run[0], -run[1]]);
@@ -320,7 +375,7 @@
                     words([mid[0] + Math.sin(a0) * 1, mid[1] - Math.cos(a0) * 1], m.text, { turn: turnBy });
                 }
                 if (m.kind === 'round') {
-                    const d = [Math.cos(m.a), -Math.sin(m.a)], c = m.view._sheet(m.c), r = m.r * m.view.scale, edge = mix(c, d, r), q = mix(edge, d, m.out), right = d[0] >= 0;
+                    const { d, c, r, edge, q, right } = this._bent(m, m.a, m.out);
                     // Across a large one, and from outside to a small one.
                     if (m.whole && r > 8) {
                         line(mix(c, d, -r), q, 'thin');
