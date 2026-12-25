@@ -166,7 +166,7 @@ private:
     void send(uint32_t peer, Link& link);
     void sendAll();
     void sendState(uint32_t peer, Link& link);
-    void takeState(uint32_t peer, std::span<const uint8_t> body);
+    bool takeState(uint32_t peer, std::span<const uint8_t> body);
     bool takeFrames(uint32_t peer, Link& link, std::span<const uint8_t> body);
 
     MatchConfig cfg_;

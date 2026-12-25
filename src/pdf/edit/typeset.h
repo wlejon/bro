@@ -42,8 +42,9 @@ public:
     /// `text` in a box whose bottom left is the origin, y up. What fonts it
     /// needs is added to `fonts`, a resource dictionary's.
     std::string draw(const std::string& text, const Look& look, const Area& area, Dict& fonts);
-    /// How wide a line is and how high all of them are at the look's size.
-    gfx::Point extent(const std::string& text, const Look& look);
+    /// How wide a line is and how high all of them are at the look's size; with
+    /// `most`, broken into lines no wider than that.
+    gfx::Point extent(const std::string& text, const Look& look, float most = 0);
 
     /// Puts the fonts it used into the document. Once, after the last draw().
     void finish();

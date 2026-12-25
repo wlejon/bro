@@ -79,6 +79,9 @@ struct ControlState {
 /// The value sanitization algorithm, which layout has (layout/control_value.h).
 using ValueSanitizer = std::string (*)(const Element* el, InputKind kind, std::string value);
 void setValueSanitizer(ValueSanitizer fn);
+/// The same for what the user typed, which may be written in more ways than a
+/// value is (a date).
+void setTypedReader(ValueSanitizer fn);
 
 /// Whether the element is an HTML one of that (upper-case) tag.
 bool isHtmlTag(const Element* el, std::string_view upper);

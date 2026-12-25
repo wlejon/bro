@@ -99,6 +99,17 @@ const three = () => bro.pdf.open(pages(['one', 'two', 'three'].map((w) => text(5
     page.annotate({ type: 'rectangle', x: 100, y: 200, width: 50, height: 40, fill: '#00ff00', lineWidth: 0 });
     const box = page.annotate({ type: 'text', x: 200, y: 100, text: 'a remark' });
     page.annotate({ type: 'ink', strokes: [[[10, 10], [20, 30], [40, 10]]] });
+    {   // a text's box goes with what it says
+        const other = bro.pdf.open(pages([text(50, 350, 'x')])).page(1), a = (id) => other.annotations().find((o) => o.id === id);
+        const long = 'Ben and all of his many friends from the street', one = other.annotate({ type: 'text', x: 20, y: 20, text: 'Ben' }), small = a(one);
+        other.annotate({ id: one, text: long }); const wide = a(one);
+        assert(wide.width > 5 * small.width && Math.abs(wide.height - small.height) < 0.1, 'longer, wider');
+        other.annotate({ id: one, size: 24 }); assert(Math.abs(a(one).width - 2 * wide.width) < 8, 'larger letters, a larger box');
+        const two = other.annotate({ type: 'text', x: 20, y: 90, width: 100, text: long }), tall = a(two);
+        assert(tall.width === 100 && tall.height > 2 * small.height, 'as high as its lines');
+        other.annotate({ id: two, text: long + long }); assert(a(two).width === 100 && a(two).height > 1.5 * tall.height, 'and still when they are more');
+        other.annotate({ id: two, text: 'Ben' }); assert(a(two).width === 100, 'its own width stays');
+    }
     page.annotate({ type: 'link', x: 0, y: 380, width: 50, height: 20, url: 'https://example.com/' });
     const answer = page.annotate({ type: 'note', x: 300, y: 50, text: 'because', replyTo: id });
     throws(() => page.annotate({ type: 'line', points: [[1, 1]] }), 'a line of one point');

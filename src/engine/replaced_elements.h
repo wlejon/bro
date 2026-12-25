@@ -73,6 +73,8 @@ struct PressIntent {
     /// Shift held: extend the existing selection from its anchor instead of
     /// collapsing the caret at the click.
     bool extend = false;
+    /// The press brings the focus here.
+    bool arriving = false;
     /// The primary button. Only it toggles a checkbox or radio; set by
     /// dispatchDocMousePress from the event.
     bool primary = true;

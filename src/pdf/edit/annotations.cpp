@@ -124,6 +124,23 @@ Annotation readOne(Document& doc, const Page& page, const Object& raw, const Obj
     return out;
 }
 
+Typesetter::Look faceOf(const Annotation& a) {
+    Typesetter::Look look;
+    if (!a.font.empty()) look.family = a.font;
+    look.bold = a.bold;
+    look.size = a.size;
+    return look;
+}
+
+/// The box a text needs from its place: as wide as its longest line, or with
+/// `width` that wide and as high as the lines then are.
+gfx::Rect roomFor(Document& doc, const Annotation& a, float width) {
+    Typesetter type(doc);
+    const float in = 2 + a.width;
+    const gfx::Point e = type.extent(a.contents, faceOf(a), width > 0 ? std::max(width - 2 * in, 1.0f) : 0);
+    return gfx::Rect::xywh(a.box.left, a.box.top, width > 0 ? width : e.x + 1 + 2 * in, e.y + 2 * in);
+}
+
 /// Its look, drawn in points from the page's top left.
 class Look {
 public:
@@ -247,21 +264,14 @@ private:
         type.finish();
     }
     Typesetter::Look face(const gfx::Color& colour) const {
-        Typesetter::Look look;
-        if (!a_.font.empty()) look.family = a_.font;
-        look.bold = a_.bold;
+        Typesetter::Look look = faceOf(a_);
         look.color = colour;
-        look.size = a_.size;
         return look;
     }
     void text(const gfx::Color& colour) {
         box = a_.box;
         const Typesetter::Look look = face(colour);
-        if (box.empty()) {   // as large as its text
-            Typesetter type(doc_);
-            const gfx::Point e = type.extent(a_.contents, look);
-            box = gfx::Rect::xywh(box.left, box.top, e.x + 5 + 2 * a_.width, e.y + 4 + 2 * a_.width);
-        }
+        if (box.empty()) box = roomFor(doc_, a_, box.width());
         const float in = a_.width / 2;
         if (a_.fill || a_.width > 0) {
             gfx::Path p;
@@ -334,6 +344,13 @@ void check(const Annotation& a, bool moved) {
 }
 
 } // namespace
+
+gfx::Rect regrown(Document& doc, const Annotation& was, const Annotation& now) {
+    const gfx::Rect full = roomFor(doc, was, 0);
+    const bool fitted = std::abs(full.width() - was.box.width()) <= 1 + 0.1f * full.width() && std::abs(full.height() - was.box.height()) <= 0.35f * was.size;
+    const gfx::Rect box = roomFor(doc, now, fitted ? 0 : was.box.width());
+    return gfx::Rect::xywh(box.left, box.top, box.width(), fitted ? box.height() : std::max(box.height(), was.box.height()));
+}
 
 std::vector<Annotation> annotations(Document& doc, int page) {
     const Page p = pageAt(doc, page);

@@ -109,7 +109,7 @@
  * @property {string} [dash] - 'dash', 'dot', 'lgDash', 'dashDot'
  * @property {boolean} [start] - an arrow head at a line's start
  * @property {boolean} [end]
- * @property {Array<Array<*>>} [table] - rows of text or { text, runs, colspan, rowspan, fill, align, valign, bold, color, size }
+ * @property {Array<Array<*>>} [table] - rows of text or { text, runs, colspan, rowspan, fill, align, valign, bold, italic, color, size, font }, the looks of a read one being those all of its text has
  * @property {Array<number>} [widths] - of the table's columns
  * @property {boolean} [header=true] - the table's first row is one
  * @property {string} [headerFill]
@@ -145,6 +145,7 @@
  * @typedef {Object} Slide
  * @property {(string|Object)} [title] - text, or { text, color, size, x, y, w, h, ... }
  * @property {(string|Object)} [subtitle] - makes it a title slide
+ * @property {Object} [frames] - of a read slide only, and not written: `{ title, subtitle, content }`, those there are as `{ text: SlideParagraphs, x, y, w, h }`, without a place where the layout's is taken
  * @property {(string|Array<(string|SlideParagraph)>|Object)} [content] - bulleted text under the title; read as SlideParagraphs
  * @property {Array<SlideItem>} [items]
  * @property {string} [notes]

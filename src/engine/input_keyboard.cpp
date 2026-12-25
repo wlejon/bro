@@ -22,6 +22,7 @@
 #include "dom/selection.h"
 #include "dom/text_node.h"
 #include "layout/control_text.h"
+#include "layout/date_value.h"
 #include "layout/el_input.h"
 #include "layout/el_textarea.h"
 #include "layout/el_select.h"
@@ -122,7 +123,9 @@ void Engine::handleProgrammaticFocus(dom::Document* doc, dom::Element* oldEl,
     if (newInput) {
         newInput->setFocused(true);
         if (newInput->isTextType(newEl)) {
-            if (newInput->selectionStart() == 0 && newInput->selectionEnd() == 0) {
+            if (layout::isDateKind(layout::valueKindOf(newEl))) {
+                newInput->selectAll();
+            } else if (newInput->selectionStart() == 0 && newInput->selectionEnd() == 0) {
                 std::string v = dom::editText(newEl);
                 newInput->setCursorPos(static_cast<int>(v.size()));
             }

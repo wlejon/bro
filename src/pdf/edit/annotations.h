@@ -45,6 +45,11 @@ std::vector<Annotation> annotations(Document& doc, int page);
 int annotate(Document& doc, int page, const Annotation& a, bool moved = false);
 void removeAnnotation(Document& doc, int page, int id);
 
+/// The box of a "text" that was `was` and now says something else, or in other
+/// letters: again as large as its text if it was that, else of its width and
+/// as high as the lines need, but no lower than it was.
+gfx::Rect regrown(Document& doc, const Annotation& was, const Annotation& now);
+
 /// A picture as an image object, in as few colours as it has.
 int addPicture(Document& doc, const uint8_t* rgba, int width, int height, bool lossy = false);
 

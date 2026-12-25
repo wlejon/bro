@@ -25,6 +25,7 @@ ControlState& Element::ensureControlState() {
 namespace {
 
 ValueSanitizer s_sanitizer = nullptr;
+ValueSanitizer s_typedReader = nullptr;
 // Whether there has been a radio button at all: a tree insertion looks for
 // them only then.
 bool s_radios = false;
@@ -69,7 +70,10 @@ bool walkElements(const Node* root, Fn&& fn) {
 // What the value state holds for an input of that kind.
 std::string valueAs(const Element* el, InputKind kind) {
     const ControlState* s = stateOf(el);
-    if (s && s->valueDirty) return s->typed ? sanitized(el, kind, s->value) : s->value;
+    if (s && s->valueDirty) {
+        if (!s->typed) return s->value;
+        return s_typedReader ? s_typedReader(el, kind, s->value) : sanitized(el, kind, s->value);
+    }
     return sanitized(el, kind, el->getAttribute("value"));
 }
 
@@ -82,6 +86,7 @@ std::string fileName(const std::string& path) {
 }  // namespace
 
 void setValueSanitizer(ValueSanitizer fn) { s_sanitizer = fn; }
+void setTypedReader(ValueSanitizer fn) { s_typedReader = fn; }
 
 bool isHtmlTag(const Element* el, std::string_view upper) {
     if (!el || el->ns() != Element::Namespace::HTML) return false;

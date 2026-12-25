@@ -33,6 +33,9 @@ public:
         return true;
     }
 
+    /// What was reported last.
+    const std::string& reported() const { return base_; }
+
 private:
     std::string base_;
 };

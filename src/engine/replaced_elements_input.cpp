@@ -398,6 +398,8 @@ void focusNewControl(
             // glyph.
             if (!onSpinButton) {
                 if (intent.ordinal >= 3)      newInput->selectAll();
+                else if (intent.arriving && !intent.extend && layout::isDateKind(layout::valueKindOf(target)))
+                    newInput->selectAllAtPress(x, y);
                 else if (intent.ordinal == 2) newInput->selectWordAtPoint(x, y);
                 else                          newInput->caretToPoint(x, y, intent.extend);
             }
@@ -646,6 +648,7 @@ bool dispatchDocMousePress(
         dispatchFocusEvents(ctx, prevActive, focusEl);
         // What the departure will be measured against next time.
         armValueChange(focusEl);
+        intent.arriving = true;
     }
 
     intent.primary = evt.button() == 0;

@@ -74,7 +74,8 @@ void Congestion::update(Micros rtt, size_t inFlight, Micros now) {
     if (!samples_.empty()) bandwidth_ = samples_.front().second;
 
     if (rtt > 0) {
-        slower_ = rtt > minRtt_ + std::max<Micros>(minRtt_ / 8, 2 * kSlack) ? slower_ + 1 : 0;
+        // Of a path that is not being filled it says nothing but how uneven it is.
+        slower_ = delivered_ >= appLimitedUntil_ && rtt > minRtt_ + std::max<Micros>(minRtt_ / 8, 2 * kSlack) ? slower_ + 1 : 0;
         const bool stale = minRttMeasured_ && now - minRttAt_ > kMinRttFor;
         if (!minRttMeasured_ || rtt <= minRtt_ || stale) {
             minRtt_ = std::max<Micros>(rtt, 1);

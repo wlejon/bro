@@ -15,11 +15,15 @@ namespace {
 std::mutex g_mu;
 std::vector<std::unique_ptr<WorkerInstance>> g_running;
 std::atomic<size_t> g_count{0};  // so a frame with none takes no lock
+// Numbers apart from those of the page's own workers, which a seeded run counts
+// on (host_repeatable.h): a service worker left registered by an earlier run
+// starts when it likes.
+std::atomic<uint64_t> g_nextId{1ull << 32};
 
 }  // namespace
 
 uint64_t startRoleWorker(RoleWorkerScript script, std::unique_ptr<WorkerRole> role) {
-    const uint64_t id = nextWorkerId();
+    const uint64_t id = g_nextId.fetch_add(1, std::memory_order_relaxed);
     auto worker = std::make_unique<WorkerInstance>(std::move(script.path), std::move(script.baseFolder), script.mounts,
                                                    id, std::move(script.source), script.module, std::string(),
                                                    std::move(script.appDir));
