@@ -8,12 +8,14 @@
 #include "platform/permission_prompts.h"
 #include "util/exe_dir.h"
 #include "util/log.h"
+#include "util/main_loop_wake.h"
 
 #include "embed/embed_access.h"
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
 #include <mutex>
@@ -82,6 +84,76 @@ AppPermissions& appPermissions() {
     if (PermissionsResolver r = g_permissionsResolver.load(std::memory_order_acquire))
         if (AppPermissions* p = r()) return *p;
     return processPermissions();
+}
+
+namespace {
+
+// A Worker's use of an undecided capability, waiting for the main thread to
+// ask the user. Its fields are written under g_askMu.
+struct WaitingAsk {
+    AppPermissions* who = nullptr;
+    std::shared_ptr<AppPermissions> keep;   // `who`, when an appview's own
+    std::string cap, what;
+    std::optional<std::string> answer;
+};
+std::mutex g_askMu;
+std::condition_variable g_askCv;
+std::vector<std::shared_ptr<WaitingAsk>> g_asks;
+
+struct AskingThread {
+    std::function<bool()> stopped;
+    std::shared_ptr<AppPermissions> grants;
+};
+thread_local AskingThread t_asking;
+
+// The main thread's answer to this thread's use of `cap` (what use() gives
+// there); nothing when this thread may not wait for one, or was stopped.
+std::optional<std::string> askOnMainThread(AppPermissions& who, std::string_view cap, const std::string& what) {
+    if (!t_asking.stopped || t_asking.stopped()) return std::nullopt;
+    auto ask = std::make_shared<WaitingAsk>();
+    ask->who = &who;
+    ask->keep = t_asking.grants;
+    ask->cap = std::string(cap);
+    ask->what = what;
+    std::unique_lock<std::mutex> lock(g_askMu);
+    g_asks.push_back(ask);
+    lock.unlock();
+    util::wakeMainLoop();
+    lock.lock();
+    // The wait is bounded so that a stop, which has no hand in this queue, is seen.
+    while (!ask->answer && !t_asking.stopped()) g_askCv.wait_for(lock, std::chrono::milliseconds(20));
+    std::erase(g_asks, ask);
+    return ask->answer;
+}
+
+}  // namespace
+
+void setThreadMayAsk(std::function<bool()> stopped, std::shared_ptr<AppPermissions> grants) {
+    t_asking.stopped = std::move(stopped);
+    t_asking.grants = std::move(grants);
+}
+
+void answerWaitingAsks() {
+    // A prompt runs a loop of its own, which may come by here again.
+    static bool answering = false;
+    if (answering) return;
+    answering = true;
+    for (;;) {
+        std::shared_ptr<WaitingAsk> ask;
+        {
+            std::lock_guard<std::mutex> lock(g_askMu);
+            if (g_asks.empty()) break;
+            ask = g_asks.front();
+            g_asks.erase(g_asks.begin());
+        }
+        std::string answer = ask->who->use(ask->cap, ask->what);
+        {
+            std::lock_guard<std::mutex> lock(g_askMu);
+            ask->answer = std::move(answer);
+        }
+        g_askCv.notify_all();
+    }
+    answering = false;
 }
 
 AppPermissions::StoreStamp AppPermissions::stampStore() {
@@ -365,10 +437,14 @@ std::string AppPermissions::use(std::string_view cap, const std::string& what, b
     }
     if (j.state == GrantState::Denied) return refusal(cap, what, j.reason);
     if (!mayAsk) return refusal(cap, what, j.reason);
-    if (std::this_thread::get_id() != mainThread_)
+    if (std::this_thread::get_id() != mainThread_) {
+        lock.unlock();
+        if (std::optional<std::string> answered = askOnMainThread(*this, cap, what)) return *answered;
+        lock.lock();
         return refusal(cap, what,
-                       "it has not been granted yet, and a Worker cannot ask: ask on the main thread first "
+                       "it has not been granted yet, and this thread cannot ask: ask on the main thread first "
                        "(bro.app.requestPermission('" + std::string(cap) + "'))");
+    }
     // The dialog is modal; nothing else takes the lock meanwhile but other
     // threads' checks, which must not wait on the user. Copy fields needed
     // while unlocked so concurrent reconfig/workers cannot race on them.
@@ -470,7 +546,7 @@ void AppPermissions::decide(std::string_view cap, bool allow) {
 }
 
 bool AppPermissions::request(std::string_view cap) {
-    if (state(cap) == GrantState::Undecided && onMainThread()) use(cap, {});
+    if (state(cap) == GrantState::Undecided) use(cap, {});
     return granted(cap);
 }
 

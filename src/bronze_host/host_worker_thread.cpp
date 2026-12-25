@@ -25,6 +25,7 @@
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_web_globals.h"
 #include "bronze_host/host_worker_scope.h"
+#include "engine/app_permissions.h"
 #include "engine/engine.h"
 #include "eval/eval.h"
 #include "util/log.h"
@@ -185,6 +186,7 @@ void WorkerInstance::threadFunc() {
     const BootClock::time_point bootStart = BootClock::now();
     BootClock::time_point bootMarks[4] = {bootStart, bootStart, bootStart, bootStart};
     setThreadGrants(&grants_);
+    engine::setThreadMayAsk([this] { return terminated_.load(std::memory_order_acquire); }, grants_);
     seedWorker(workerId_);
     const ProfilerThreadScope profiled(scriptPath_);  // bro.profiler {threads: 'workers'}
     installImageBitmapGlobals();

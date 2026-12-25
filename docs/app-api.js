@@ -355,7 +355,7 @@ bro.app.revealPath = function(path) {};
  * `denied` and `undecided` cover the declared capabilities and any the host
  * granted outright (`--grant`, helm). An undeclared capability is denied and
  * never asked for; a declared one nobody has decided is asked for at its first
- * use on the main thread, or now with requestPermission. A gated namespace not
+ * use (a Worker's waits for the answer), or now with requestPermission. A gated namespace not
  * granted is a stub: `bro.<ns>.available === false`, `bro.<ns>.reason` says
  * why, and every call throws.
  * @readonly

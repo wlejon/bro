@@ -323,13 +323,13 @@ Declaring grants nothing; a capability the app did not declare is denied
 without anyone being asked; a name that is not a capability fails the launch.
 
 **Asking.** An *ask* capability the app declared and the user has not decided
-is asked for the first time it is used on the main thread: a prompt names the
+is asked for the first time it is used: a prompt names the
 app and what it tried, and the answer is kept. Who shows the prompt: an app
 running inline in a host page (an `<appview>`) asks its host page
 (`permissionrequest`); otherwise, when a desktop shell serves the session's
-prompts, the shell does (below); otherwise a native dialog. Used from a Worker
-first, it is refused with a message saying to ask on the main thread
-(`bro.app.requestPermission`). `bro-headless` asks a shell serving its
+prompts, the shell does (below); otherwise a native dialog. A Worker's first
+use waits while the main thread asks, at its next turn; a Worker that is
+terminated meanwhile stops waiting. `bro-headless` asks a shell serving its
 scratch profile (`BRO_APP_HOME`; never the desktop's own shell), and
 otherwise answers with `setDialogAnswer`
 (docs/headless.md); a run that never chose an answer is refused and nothing is

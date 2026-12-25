@@ -13,11 +13,11 @@
 //     (the grant store, grant_store.h) or dev mode is on.
 // A shell capability comes from the host alone. One the manifest does not
 // declare is denied without asking. One declared and undecided is asked for
-// on its first use on the main thread (the desktop shell's prompt where one
+// on its first use (the desktop shell's prompt where one
 // serves the session, platform/permission_prompts.h, else a native OK / Cancel
-// dialog; headless answers through setDialogAnswer), and the answer is kept;
-// a Worker cannot
-// ask, so there it is denied until granted.
+// dialog; headless answers through setDialogAnswer), and the answer is kept.
+// The main thread asks: a Worker's use waits for it (setThreadMayAsk), and on
+// any other thread the capability is denied until granted.
 //
 // Files (checkFs): beyond what `files` grants, an app writes only to its own
 // config, data, cache and log directories, the OS temp directory and what the
@@ -33,6 +33,7 @@
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -77,7 +78,7 @@ public:
 
     /// Use `cap` now, for `what` ("fetch https://example.com/"). "" when it is
     /// granted, asking first when it is declared, undecided, `mayAsk` and
-    /// this is the main thread; otherwise the sentence the refusal throws
+    /// this is the main thread or a Worker's; otherwise the sentence the refusal throws
     /// with, naming the app, the capability and `what`. A capability granted
     /// earlier in this run and since taken back is refused with
     /// bronze::embed::kPermissionRevokedPrefix before the sentence, which
@@ -85,7 +86,7 @@ public:
     /// recorded as the capability's last use (usage below).
     std::string use(std::string_view cap, const std::string& what, bool mayAsk = true);
 
-    /// bro.app.requestPermission: ask now when undecided (main thread only);
+    /// bro.app.requestPermission: ask now when undecided;
     /// whether it is granted afterwards.
     bool request(std::string_view cap);
 
@@ -224,6 +225,15 @@ AppPermissions& processPermissions();
 /// process's.
 using PermissionsResolver = AppPermissions* (*)();
 void setPermissionsResolver(PermissionsResolver resolver);
+
+/// This thread is a Worker's: its use of an undecided capability waits while
+/// the main thread asks the user, until `stopped` answers true (called on this
+/// thread, some fifty times a second while it waits). `grants` are an
+/// appview's own, kept alive meanwhile; null for the process's.
+void setThreadMayAsk(std::function<bool()> stopped, std::shared_ptr<AppPermissions> grants);
+/// Ask the user what waiting Workers want to use, one after another. Main
+/// thread, each turn of its loop; it must own no lock a Worker may need.
+void answerWaitingAsks();
 
 /// `path` absolute, symlinks and ".." resolved as far as it exists, in the
 /// form the checks compare (forward slashes; case-folded on Windows).

@@ -556,6 +556,7 @@ void installPermissionsPump(engine::Engine& engine) {
         // The other threads' turn to revalidate comes at their own loops;
         // this one's is here (a Worker's grant check is the same gate).
         bronze::embed::revalidateHeldAccess();
+        engine::answerWaitingAsks();
         pumpPermissionPrompts();
         const double now = util::currentTimeMs();
         if (now - *lastPollMs < 250.0) return;

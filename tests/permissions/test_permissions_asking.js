@@ -88,6 +88,26 @@ const trySpawn = '(() => { try { require("child_process").spawnSync(' +
     assert(JSON.stringify(store).indexOf('"spawn":"allow"') >= 0, 'grants.json holds the decision: ' + JSON.stringify(store));
 }
 
+// ---- a Worker's first use waits while the main thread asks -----------------------
+{
+    const app = makeApp('worker', { id: 'org.bro.test.PermWorker', name: 'Worker', permissions: ['spawn'] });
+    fs.writeFileSync(path.join(app, 'w.js'), 'postMessage("up");\nonmessage = () => postMessage({ spawn: ' + trySpawn + ' });\n');
+    // Two at once are one question. The last act stops a Worker that waits with nobody there to ask.
+    const both = 'const said = []; const make = () => { const w = new Worker("w.js", { type: "module" }); w.onmessage = (e) => { if (e.data === "up") w.postMessage(1); else said.push(e.data.spawn); }; return w; };\n' +
+        'const a = make(), b = make();\n' +
+        'assert(waitUntil(() => said.length === 2), "both Workers went on");\n' + report('{said, p: bro.app.permissions}');
+    const count = (out) => out.split('[permission]').length - 1;
+    const yes = run(app, path.join(scratch, 'home-worker-yes'), 'setDialogAnswer(true);\n' + both);
+    assert(yes.result && count(yes.out) === 1, 'two Workers ask once: ' + yes.out.slice(-1500));
+    assert(yes.result.said.join() === ',' && JSON.stringify(yes.result.p.granted) === '["spawn"]', 'and both may: ' + JSON.stringify(yes.result));
+    const no = run(app, path.join(scratch, 'home-worker-no'), 'setDialogAnswer(false);\n' + both);
+    assert(no.result && count(no.out) === 1 && no.result.said.every((s) => /it was denied/.test(s)), 'or neither: ' + no.out.slice(-1500));
+    const stop = run(app, path.join(scratch, 'home-worker-stop'),
+        'let up = false; const w = new Worker("w.js", { type: "module" }); w.onmessage = () => { up = true; };\n' +
+        'assert(waitUntil(() => up), "it runs"); w.postMessage(1); wallSleep(300); const t = perf.now(); w.terminate();\n' + report('perf.now() - t'));
+    assert(stop.result < 5000 && !asked(stop.out), 'one that is terminated while it waits ends, unasked: ' + stop.out.slice(-1500));
+}
+
 // ---- requestPermission ---------------------------------------------------------
 {
     const app = makeApp('request', { id: 'org.bro.test.PermRequest', name: 'Request', permissions: ['net', 'shell'] });
