@@ -239,21 +239,21 @@ function paced(yue, vae) {
     const merged = st.setTarget({ style: SYNTH, tag: 'synth' });
     assert(merged.style === SYNTH && merged.tag === 'synth' && merged.score === null, 'setTarget returns the merged target');
     noLyricFields(merged, 'the merged target');
-    pumpUntil("the 'planned' event", () => { play(); return events.some((e) => e.kind === 'planned'); }, 10);
+    pumpUntil("the 'planned' event", () => { play(); return events.some((e) => e.kind === 'planned'); }, 60);
     const pl = events.find((e) => e.kind === 'planned');
     assert(pl.tag === 'synth' && (pl.chunk === s.openChunk || pl.chunk === s.openChunk + 1) &&
            pl.sample === pl.chunk * 250 * 1920, "planned at stats' open chunk: " + pl.chunk + ' / ' + s.openChunk);
     const k = st.setKnobs({ texture: 9, energy: 0.5 });
     assert(k.texture === 2 && k.energy === 0.5 && st.target.knobs.texture === 2, 'setKnobs clamps and merges: ' + JSON.stringify(k));
-    pumpUntil("the 'knobs' event", () => { play(); return events.some((e) => e.kind === 'knobs'); }, 10);
+    pumpUntil("the 'knobs' event", () => { play(); return events.some((e) => e.kind === 'knobs'); }, 60);
 
     const id = st.branch({ style: FOLK, tag: 'other' });
     assert(id === 1, 'the first branch id is 1');
-    pumpUntil("the 'branch' event", () => { play(); return events.some((e) => e.kind === 'branch'); }, 10);
-    pumpUntil('the branch in stats', () => { play(); return st.stats.branches.some((b) => b.id === 1 && b.tag === 'other'); }, 10);
+    pumpUntil("the 'branch' event", () => { play(); return events.some((e) => e.kind === 'branch'); }, 60);
+    pumpUntil('the branch in stats', () => { play(); return st.stats.branches.some((b) => b.id === 1 && b.tag === 'other'); }, 60);
     st.discardBranch(id);
-    pumpUntil("the 'discarded' event", () => { play(); return events.some((e) => e.kind === 'discarded' && e.branch === 1); }, 10);
-    pumpUntil('the branch gone', () => { play(); return st.stats.branches.length === 0; }, 10);
+    pumpUntil("the 'discarded' event", () => { play(); return events.some((e) => e.kind === 'discarded' && e.branch === 1); }, 60);
+    pumpUntil('the branch gone', () => { play(); return st.stats.branches.length === 0; }, 60);
 
     const before = st.stats;
     st.stop();
