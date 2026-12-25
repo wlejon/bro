@@ -84,6 +84,30 @@ near(width('font: 40px Plain; font-variant-caps: small-caps', 'NNNN'), caps, 'ca
   const plain = dark(''), bold = dark('font-weight: 700');
   assert(bold > plain * 1.1, `made bolder: ${bold} of ${plain}`);
   near(dark('font-weight: 700; font-synthesis: none'), plain, 'unless it is not to be', plain * 0.01);
+  const small = dark('font-size: 16px'), smallBold = dark('font-size: 16px; font-weight: 700');
+  assert(smallBold > small * 1.1, `and at the size of text: ${smallBold} of ${small}`);
+  // Its outline is the edge of the letter, and nothing of how it was made: two
+  // lines across an l.
+  const ctx = document.createElement('canvas').getContext('2d');
+  const lines = (font) => {
+    ctx.clearRect(0, 0, 300, 150);
+    ctx.font = font;
+    ctx.lineWidth = 2;
+    ctx.strokeText('l', 40, 130);
+    const { data } = ctx.getImageData(0, 90, 300, 1);
+    let n = 0;
+    for (let x = 1; x < 300; x++) n += data[x * 4 + 3] > 127 && data[x * 4 - 1] <= 127;
+    return n;
+  };
+  for (const size of [100, 140]) {
+    assert(lines(`400 ${size}px Plain`) === 2, 'the edges of an l');
+    assert(lines(`700 ${size}px Plain`) === 2, `of one made bolder: ${lines(`700 ${size}px Plain`)}`);
+  }
+  if (process.platform === 'darwin') {
+    // It has a medium and a bold: past 500 the heavier is the nearer.
+    near(width("font: 600 40px 'Helvetica Neue'", 'nnnn'), width("font: 700 40px 'Helvetica Neue'", 'nnnn'), 'semibold is bold', 0.01);
+    assert(width("font: 500 40px 'Helvetica Neue'", 'nnnn') < width("font: 700 40px 'Helvetica Neue'", 'nnnn'), 'and medium is not');
+  }
   // An installed family with a bold of its own is not made bolder still beside it.
   const own = dark('font-family: sans-serif; font-weight: 700');
   near(dark('font-family: Digits, sans-serif; font-weight: 700'), own, 'the bold of the next family as it is', own * 0.02);

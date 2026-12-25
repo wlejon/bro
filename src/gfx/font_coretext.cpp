@@ -192,6 +192,7 @@ struct Bitmap {
             CGContextSetTextDrawingMode(c, kCGTextFill);
             CGContextSetShouldAntialias(c, true);
             CGContextSetGrayFillColor(c, 0, 1);
+            CGContextSetGrayStrokeColor(c, 0, 1);
         }
         uint32_t* at = pixels.data() + size_t(height - h) * size_t(width);
         for (int y = 0; y < h; ++y) std::fill_n(at + size_t(y) * size_t(width), w, color ? 0u : 0xFFFFFFFFu);
@@ -385,6 +386,10 @@ public:
     bool drawsColor(uint16_t g) const override { return pictures_ && !hasOutline(font_.get(), g); }
 
     bool mask(uint16_t g, float size, const Matrix& m, Point origin, Hint hint, GlyphMask& out) const override {
+        return widerMask(g, size, 0, m, origin, hint, out);
+    }
+
+    bool widerMask(uint16_t g, float size, float wider, const Matrix& m, Point origin, Hint hint, GlyphMask& out) const override {
         const Ref<CTFontRef> f = at(size);
         if (!f || m.determinant() == 0) return false;
         const bool color = drawsColor(g);
@@ -395,6 +400,8 @@ public:
         CTFontGetBoundingRectsForGlyphs(f.get(), kCTFontOrientationHorizontal, &g, &box, 1);
         box = CGRectApplyAffineTransform(box, to);
         if (isEmpty(box)) return false;
+        const double line = wider * std::sqrt(std::fabs(m.determinant()));
+        box = CGRectInset(box, -2 * line, -2 * line);   // the points of its corners included
         // A pixel more all round, for what smoothing adds.
         const double left = std::floor(box.origin.x) - 1, top = std::floor(-CGRectGetMaxY(box)) - 1;
         const double right = std::ceil(CGRectGetMaxX(box) + origin.x) + 1, bottom = std::ceil(-box.origin.y + origin.y) + 1;
@@ -409,6 +416,9 @@ public:
         CGContextRef c = bitmap.context.get();
         const bool smooth = !color && hint != Hint::None && smooths();
         CGContextSetShouldSmoothFonts(c, smooth);
+        CGContextSetTextDrawingMode(c, line > 0 ? kCGTextFillStroke : kCGTextFill);
+        CGContextSetLineWidth(c, line);
+        CGContextSetMiterLimit(c, 4);
         CGContextSetTextMatrix(c, to);
         const CGPoint at = CGPointApplyAffineTransform(CGPointMake(origin.x - bounds.left, bounds.bottom - origin.y),
                                                        CGAffineTransformInvert(to));
@@ -504,9 +514,25 @@ FaceRef matchFamily(const std::string& family, FontStyle style) {
     // One of that family, or none: CoreText would sooner give another.
     const void* must[] = {kCTFontFamilyNameAttribute};
     const Ref<CFSetRef> required(CFSetCreate(nullptr, must, 1, &kCFTypeSetCallBacks));
-    const Ref<CTFontDescriptorRef> found(
-        CTFontDescriptorCreateMatchingFontDescriptor(descriptor(name.get(), style).get(), required.get()));
-    return found ? faceOf(Ref(CTFontCreateWithFontDescriptor(found.get(), 0, nullptr))) : nullptr;
+    const auto match = [&](FontStyle s) -> FaceRef {
+        const Ref<CTFontDescriptorRef> found(
+            CTFontDescriptorCreateMatchingFontDescriptor(descriptor(name.get(), s).get(), required.get()));
+        return found ? faceOf(Ref(CTFontCreateWithFontDescriptor(found.get(), 0, nullptr))) : nullptr;
+    };
+    const FaceRef nearest = match(style);
+    // CoreText takes the nearest weight; CSS, past 500, a heavier one before a
+    // lighter: the bold of a family without a semibold.
+    if (!nearest || style.weight <= 500 || nearest->style().weight >= style.weight) return nearest;
+    for (int weight = (style.weight / 100 + 1) * 100; weight <= 900; weight += 100) {
+        FontStyle heavier = style;
+        heavier.weight = weight;
+        const FaceRef face = match(heavier);
+        if (face && face->style().weight >= style.weight && face->style().stretch == nearest->style().stretch &&
+            face->style().italic == nearest->style().italic) {
+            return face;
+        }
+    }
+    return nearest;
 }
 
 FaceRef matchDefault(FontStyle style) {
