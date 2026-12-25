@@ -86,13 +86,15 @@ Generator::Place Generator::variable(const Var& v) {
     Global& g = globals_[&v];
     if (g.id) return whole(g.id, g.storage, v.type);
     const Id t = type(v.type);
-    if (s_.stage == Stage::Fragment && v.type.isArray()) {
+    const bool colorToAll = v.builtin == BuiltInVar::FragColor && s_.fragColorOutputs > 1;
+    if (s_.stage == Stage::Fragment && (v.type.isArray() || colorToAll)) {
         // An array of fragment outputs is written here, and by the entry
         // from here to an output for each element: Metal has no array of them,
-        // and MoltenVK none where an element has no attachment.
+        // and MoltenVK none where an element has no attachment. So is a
+        // gl_FragColor that goes to every output.
         const auto at = plan_.outputs.find(v.name);
         const bool out = v.storage == Storage::Out && at != plan_.outputs.end();
-        if (out || (v.storage == Storage::BuiltIn && v.builtin == BuiltInVar::FragData)) {
+        if (out || colorToAll || (v.storage == Storage::BuiltIn && v.builtin == BuiltInVar::FragData)) {
             g.id = global(t, g.storage);
             outputArrays_.push_back({&v, out ? at->second : 0});
             return whole(g.id, g.storage, v.type);

@@ -80,6 +80,10 @@ size_t WebGLVkContext::readPixelsByteCount(GLsizei width, GLsizei height, GLenum
         setSyntheticError(GL_INVALID_VALUE);
         return 0;
     }
+    if (webgl1() && format != GL_RGBA && format != GL_RGB && format != GL_ALPHA) {
+        setSyntheticError(GL_INVALID_ENUM);
+        return 0;
+    }
     Surface src;
     if (!readColorSurface(src)) return 0;
     if (!src) {

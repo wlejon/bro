@@ -159,15 +159,17 @@ void testContextLossAndRestoreStateMachine(render::VulkanContext& device,
     WGL_CHECK(ctx.takeLostError() == 0x9242u);
     WGL_CHECK(ctx.takeLostError() == GL_NO_ERROR);
 
-    // Calling restoreContext() BEFORE Lost event is consumed must be ignored.
+    // Calling restoreContext() BEFORE Lost event is consumed must do nothing but raise INVALID_OPERATION.
     ctx.restoreContext();
+    WGL_CHECK(ctx.takeLostError() == GL_INVALID_OPERATION);
     WGL_CHECK(ctx.takeContextEvent() == CE::Lost);
     WGL_CHECK(ctx.isContextLost());
     WGL_CHECK(ctx.takeContextEvent() == CE::None);
 
-    // Idempotent second loseContext() while already lost must NOT re-emit Lost or 0x9242.
+    // A second loseContext() while already lost is INVALID_OPERATION, and must NOT re-emit Lost or 0x9242.
     ctx.loseContext();
     WGL_CHECK(ctx.takeContextEvent() == CE::None);
+    WGL_CHECK(ctx.takeLostError() == GL_INVALID_OPERATION);
     WGL_CHECK(ctx.takeLostError() == GL_NO_ERROR);
 
     // Valid restore sequence: restoreContext() -> takeContextEvent() == Restored.

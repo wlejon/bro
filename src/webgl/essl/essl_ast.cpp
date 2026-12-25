@@ -131,7 +131,7 @@ std::unique_ptr<Shader> parse(std::string_view source, Stage stage, const Limits
     try {
         auto shader = std::make_unique<Shader>();
         Preprocessed text;
-        preprocess(source, stage, text);
+        preprocess(source, stage, limits, text);
         Parser(text, stage, limits, *shader).run();
         return shader;
     } catch (const CompileError& e) {

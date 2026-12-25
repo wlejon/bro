@@ -54,9 +54,10 @@ bool bufferTargetValid(GLenum target) {
     }
 }
 
-// The nine STREAM / STATIC / DYNAMIC x DRAW / READ / COPY hints.
-bool bufferUsageValid(GLenum usage) {
-    return usage >= GL_STREAM_DRAW && usage <= GL_DYNAMIC_COPY && (usage & 3) != 3;
+// The nine STREAM / STATIC / DYNAMIC x DRAW / READ / COPY hints; the DRAW ones
+// only for WebGL 1.
+bool bufferUsageValid(GLenum usage, bool webgl1) {
+    return usage >= GL_STREAM_DRAW && usage <= GL_DYNAMIC_COPY && (webgl1 ? (usage & 3) == 0 : (usage & 3) != 3);
 }
 
 } // namespace
@@ -256,7 +257,7 @@ void WebGLVkContext::bufferDataTake(GLenum target, std::vector<uint8_t>& data, G
 
 void WebGLVkContext::bufferDataImpl(GLenum target, GLsizeiptr size, const void* data, std::vector<uint8_t>* take,
                                     GLenum usage) {
-    if (!bufferTargetValid(target) || !bufferUsageValid(usage)) {
+    if (!bufferTargetValid(target) || !bufferUsageValid(usage, webgl1())) {
         setSyntheticError(GL_INVALID_ENUM);
         return;
     }

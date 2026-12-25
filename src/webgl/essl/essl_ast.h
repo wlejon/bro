@@ -196,7 +196,13 @@ struct Func {
 };
 
 /// What the context allows; the gl_Max constants say these too.
+/// The extensions of GLSL ES 1.00 that WebGL 1 has, bits of a set.
+enum Extension : uint8_t { kDerivatives = 1, kTextureLod = 2, kFragDepth = 4, kDrawBuffers = 8 };
+
 struct Limits {
+    /// Those the context has enabled. A shader has one of them if it asks for
+    /// it too, with `#extension`.
+    uint8_t extensions = 0;
     int maxVertexAttribs = 16;
     int maxDrawBuffers = 8;
     int maxVaryingVectors = 15;
@@ -214,6 +220,7 @@ struct Shader {
     std::vector<BlockDef*> blocks;
     std::vector<Func*> funcs;
     const Func* main = nullptr;
+    int fragColorOutputs = 1;  // how many outputs gl_FragColor is written to: all, with EXT_draw_buffers
 
     // What the pointers above and in the tree point to.
     std::deque<Var> vars;

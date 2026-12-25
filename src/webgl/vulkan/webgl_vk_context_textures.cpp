@@ -17,9 +17,9 @@ bool isCubeFace(GLenum target) {
     return target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z;
 }
 
-bool isTextureTarget(GLenum target) {
-    return target == GL_TEXTURE_2D || target == GL_TEXTURE_CUBE_MAP || target == GL_TEXTURE_3D ||
-           target == GL_TEXTURE_2D_ARRAY;
+bool isTextureTarget(GLenum target, bool webgl1) {
+    return target == GL_TEXTURE_2D || target == GL_TEXTURE_CUBE_MAP ||
+           (!webgl1 && (target == GL_TEXTURE_3D || target == GL_TEXTURE_2D_ARRAY));
 }
 
 bool validFilter(GLenum pname, GLint v) {
@@ -41,38 +41,26 @@ void WebGLVkContext::deleteTexture(WebGLTexture tex) {
     auto it = tex.id != 0 ? textures_.find(tex.id) : textures_.end();
     if (it == textures_.end()) return;
     bindingsChanged();
-    // Detached from the bound framebuffers (GL leaves other framebuffers
-    // naming it, now incomplete); the open pass may render into it.
-    for (GLuint fboId : {drawFboId_, readFboId_}) {
-        auto fIt = fboId != 0 ? framebuffers_.find(fboId) : framebuffers_.end();
-        if (fIt == framebuffers_.end()) continue;
-        auto detach = [&](VkFboAttachment& att) {
-            if (att.kind != VkFboAttachment::Kind::Texture || att.id != tex.id) return;
-            framebufferChanged(fboId);
-            att = {};
-        };
-        for (VkFboAttachment& c : fIt->second.color) detach(c);
-        detach(fIt->second.depth);
-        detach(fIt->second.stencil);
-    }
-    // And unbound from every texture unit.
+    // Unbound from every texture unit.
     for (auto* units : {&boundTextures2D_, &boundTexturesCubeMap_, &boundTextures2DArray_, &boundTextures3D_})
         for (GLuint& id : *units)
             if (id == tex.id) id = 0;
+    it->second.deleted = true;
+    if (detachDeleted(VkFboAttachment::Kind::Texture, tex.id)) return;
     endRendering();
     releaseTexture(it->second);
     textures_.erase(it);
 }
 
 void WebGLVkContext::bindTexture(GLenum target, WebGLTexture tex) {
-    if (!isTextureTarget(target)) {
+    if (!isTextureTarget(target, webgl1())) {
         setSyntheticError(GL_INVALID_ENUM);
         return;
     }
     if (tex.id != 0) {
         auto it = textures_.find(tex.id);
-        if (it == textures_.end()) {
-            setSyntheticError(GL_INVALID_OPERATION);  // deleted
+        if (it == textures_.end() || it->second.deleted) {
+            setSyntheticError(GL_INVALID_OPERATION);
             return;
         }
         if (it->second.target != 0 && it->second.target != target) {
@@ -101,7 +89,7 @@ void WebGLVkContext::activeTexture(GLenum texture) {
 
 GLboolean WebGLVkContext::isTexture(WebGLTexture tex) const {
     auto it = tex.id != 0 ? textures_.find(tex.id) : textures_.end();
-    return it != textures_.end() && it->second.target != 0 ? GL_TRUE : GL_FALSE;
+    return it != textures_.end() && it->second.target != 0 && !it->second.deleted ? GL_TRUE : GL_FALSE;
 }
 
 GLuint WebGLVkContext::boundTexture(GLenum target) const {
@@ -120,7 +108,7 @@ VkTextureResource* WebGLVkContext::textureForTarget(GLenum target, uint8_t allow
     bindingsChanged();
     const bool ok = ((allowed & k2DTargets) && (target == GL_TEXTURE_2D || isCubeFace(target))) ||
                     ((allowed & k3DTargets) && (target == GL_TEXTURE_3D || target == GL_TEXTURE_2D_ARRAY)) ||
-                    ((allowed & kTextureTargets) && isTextureTarget(target));
+                    ((allowed & kTextureTargets) && isTextureTarget(target, webgl1()));
     if (!ok) {
         setSyntheticError(GL_INVALID_ENUM);
         return nullptr;
@@ -318,6 +306,17 @@ bool WebGLVkContext::textureComplete(const VkTextureResource& tex, const Sampler
     if (tf.isDepthOrStencil() && state.compareMode == GL_NONE && !nearestOnly) return false;
     if (!nearestOnly && !tf.isDepthOrStencil() &&
         !formatSupports(tf.format, VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT))
+        return false;
+    // Float texels are filtered once the context has the extension for it, in
+    // WebGL 1 half floats too.
+    if (!nearestOnly && tf.kind == TexKind::Float) {
+        const int red = formatBits(tf.format).red;
+        if (red == 32 && !floatLinearEnabled_) return false;
+        if (red == 16 && webgl1() && !halfFloatLinearEnabled_) return false;
+    }
+    // WebGL 1 has mipmaps and repeats only at sizes that are powers of two.
+    if (webgl1() && !(std::has_single_bit(b.width) && std::has_single_bit(b.height)) &&
+        (state.mipmapped() || state.wrapS != GL_CLAMP_TO_EDGE || state.wrapT != GL_CLAMP_TO_EDGE))
         return false;
     return true;
 }

@@ -23,7 +23,7 @@
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_video_frame.h"
-#include "bronze_host/webgpu_bindings.h"
+#include "bronze_host/host_canvas_source.h"
 
 #include "canvas/canvas_scene.h"
 #include "dom/element.h"
@@ -51,6 +51,7 @@ struct SourcePixels {
     // The decoded image `data` points into, when it is one: held, not copied.
     std::shared_ptr<const render::DecodedImage> decoded;
     webgl::SourcePixelKind kind = webgl::SourcePixelKind::Image;
+    GLenum error = GL_INVALID_VALUE;   // what having no pixels is
     explicit operator bool() const { return data != nullptr; }
 };
 
@@ -98,6 +99,27 @@ SourcePixels resolveSource(Value sourceIn, const char* who, bool wantPremul) {
     }
 
     if (dom::Element* el = hostElementOf(source)) {
+        // (Asked first: one may have a 2D scene over its picture.)
+        if (isGpuCanvas(el)) {
+            const gfx::ImageRef shown = gpuCanvasPicture(el);
+            if (!shown || !shown->pixels()) {
+                LOG_WARN("bronze_host: %s was given a canvas with no picture", who);
+                SourcePixels none;
+                none.error = GL_INVALID_OPERATION;
+                return none;
+            }
+            const size_t count = static_cast<size_t>(shown->width()) * shown->height();
+            auto read = std::make_shared<render::DecodedImage>();
+            read->width = shown->width();
+            read->height = shown->height();
+            read->rgba.resize(count * 4);
+            const bool keep = wantPremul || !shown->premultiplied();
+            if (keep) std::memcpy(read->rgba.data(), shown->pixels(), count * 4);
+            else gfx::unpremultiply(shown->pixels(), read->rgba.data(), count);
+            read->id = gfx::Image::newId();
+            return {read->rgba.data(), read->width, read->height, read,
+                    shown->premultiplied() && keep ? webgl::SourcePixelKind::Premultiplied : webgl::SourcePixelKind::Image};
+        }
         if (auto* scene = static_cast<bro::canvas::CanvasScene*>(el->canvasScene())) {
             // The bitmap's own size (the scene's surface), not the
             // attributes: a bitmaprenderer canvas shows its ImageBitmap at
@@ -109,13 +131,6 @@ SourcePixels resolveSource(Value sourceIn, const char* who, bool wantPremul) {
                                     ? (wantPremul ? scene->snapshotPremulPixels(w, h) : scene->snapshotPixels(w, h))
                                     : nullptr;
             if (px) return {px, static_cast<GLsizei>(w), static_cast<GLsizei>(h), {}, canvasKind};
-        }
-        if (el->webgpuContext()) {
-            auto read = std::make_shared<render::DecodedImage>();
-            if (readWebGPUCanvas(el, read->rgba, read->width, read->height)) {
-                read->id = gfx::Image::newId();
-                return {read->rgba.data(), static_cast<GLsizei>(read->width), static_cast<GLsizei>(read->height), read};
-            }
         }
         if (auto* vc = el->videoControl()) {
             int vw = 0, vh = 0;
@@ -162,15 +177,14 @@ SourcePixels resolveSource(Value sourceIn, const char* who, bool wantPremul) {
 
 
 // Resolve a DOM source and hand its pixels, held or copied, to `upload`
-// straight away (the pointer may be heap-borrowed); INVALID_VALUE when it has
-// none.
+// straight away (the pointer may be heap-borrowed); an error when it has none.
 template <typename Upload>
 void uploadSource(webgl::WebGL2RenderingContext* c, Value source, const char* who, Upload&& upload) {
     auto* cl = client(c);
     if (!cl) return;
     SourcePixels src = resolveSource(source, who, cl->unpackPremultiplyAlpha());
     if (!src) {
-        cl->syntheticError(GL_INVALID_VALUE);
+        cl->syntheticError(src.error);
         return;
     }
     const auto w = static_cast<uint32_t>(src.width), h = static_cast<uint32_t>(src.height);
@@ -320,16 +334,12 @@ void installWebGLTextures(WebGLProtoBinder<HcPtr>& b) {
     using webgl::WebGLSampler;
     using webgl::WebGLTexture;
     b.raw("createTexture", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
-        auto* cl = client(c);
-        if (!cl) return ev::null();
-        const GLuint id = c->newObjectId();
-        cl->createTexture(id);
-        return webglObject(c, WebGLCell::Texture, id);
+        return newWebGLObject(c, WebGLCell::Texture, [](webgl::WebGLClient& cl, GLuint id) { cl.createTexture(id); });
     });
     b.raw("deleteTexture", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         const GLuint id = idOf(argAt(a, 0), WebGLCell::Texture);
         if (auto* cl = client(c)) cl->deleteTexture(WebGLTexture{id});
-        forgetWebGLObject(c, WebGLCell::Texture, id);
+        retireWebGLObject(c, WebGLCell::Texture, id);
         return ev::undefined();
     });
     b.template method<&WebGLContextCell::bindTexture>("bindTexture");
@@ -542,11 +552,7 @@ void installWebGLTextures(WebGLProtoBinder<HcPtr>& b) {
 
     // --- WebGLSampler ---
     b.raw("createSampler", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
-        auto* cl = client(c);
-        if (!cl) return ev::null();
-        const GLuint id = c->newObjectId();
-        cl->createSampler(id);
-        return webglObject(c, WebGLCell::Sampler, id);
+        return newWebGLObject(c, WebGLCell::Sampler, [](webgl::WebGLClient& cl, GLuint id) { cl.createSampler(id); });
     });
     b.raw("deleteSampler", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         const WebGLSampler s = samplerOf(argAt(a, 0));

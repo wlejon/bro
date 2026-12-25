@@ -155,7 +155,7 @@ void WebGLVkContext::drawElementsInstanced(GLenum mode, GLsizei count, GLenum ty
         setSyntheticError(GL_INVALID_ENUM);
         return;
     }
-    if (count < 0 || instanceCount < 0) {
+    if (count < 0 || instanceCount < 0 || static_cast<intptr_t>(offset) < 0) {
         setSyntheticError(GL_INVALID_VALUE);
         return;
     }
@@ -173,6 +173,7 @@ void WebGLVkContext::drawElementsInstanced(GLenum mode, GLsizei count, GLenum ty
         setSyntheticError(GL_INVALID_OPERATION);
         return;
     }
+    if (count == 0 || instanceCount == 0) return;
     VkBufferResource& ibo = *found;
     const uint64_t bufSize = static_cast<uint64_t>(ibo.shadowData.size());
     if (static_cast<uint64_t>(offset) > bufSize || static_cast<uint64_t>(count) > (bufSize - offset) / bytes) {
@@ -180,7 +181,6 @@ void WebGLVkContext::drawElementsInstanced(GLenum mode, GLsizei count, GLenum ty
         setSyntheticError(GL_INVALID_OPERATION);
         return;
     }
-    if (count == 0 || instanceCount == 0) return;
     flushIfOverBudget();
 
     const uint32_t n = static_cast<uint32_t>(count);

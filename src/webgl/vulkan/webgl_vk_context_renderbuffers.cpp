@@ -27,28 +27,18 @@ WebGLRenderbuffer WebGLVkContext::createRenderbuffer(GLuint id) {
 
 GLboolean WebGLVkContext::isRenderbuffer(WebGLRenderbuffer rbo) const {
     auto it = rbo.id != 0 ? renderbuffers_.find(rbo.id) : renderbuffers_.end();
-    return it != renderbuffers_.end() && it->second.everBound ? GL_TRUE : GL_FALSE;
+    return it != renderbuffers_.end() && it->second.everBound && !it->second.storage.deleted ? GL_TRUE : GL_FALSE;
 }
 
 void WebGLVkContext::deleteRenderbuffer(WebGLRenderbuffer rbo) {
     auto it = rbo.id != 0 ? renderbuffers_.find(rbo.id) : renderbuffers_.end();
     if (it == renderbuffers_.end()) return;
-    // Detached from the bound framebuffers (GL leaves other framebuffers
-    // naming it, now incomplete).
-    const VkFboAttachment att{VkFboAttachment::Kind::Renderbuffer, rbo.id, 0, 0};
-    for (GLuint fboId : {drawFboId_, readFboId_}) {
-        auto fIt = fboId != 0 ? framebuffers_.find(fboId) : framebuffers_.end();
-        if (fIt == framebuffers_.end()) continue;
-        framebufferChanged(fboId);
-        for (VkFboAttachment& c : fIt->second.color)
-            if (c == att) c = {};
-        if (fIt->second.depth == att) fIt->second.depth = {};
-        if (fIt->second.stencil == att) fIt->second.stencil = {};
-    }
+    if (currentRenderbufferId_ == rbo.id) currentRenderbufferId_ = 0;
+    it->second.storage.deleted = true;
+    if (detachDeleted(VkFboAttachment::Kind::Renderbuffer, rbo.id)) return;
     endRendering();
     releaseTexture(it->second.storage);
     renderbuffers_.erase(it);
-    if (currentRenderbufferId_ == rbo.id) currentRenderbufferId_ = 0;
 }
 
 void WebGLVkContext::bindRenderbuffer(GLenum target, WebGLRenderbuffer rbo) {
@@ -57,7 +47,7 @@ void WebGLVkContext::bindRenderbuffer(GLenum target, WebGLRenderbuffer rbo) {
         return;
     }
     auto it = rbo.id != 0 ? renderbuffers_.find(rbo.id) : renderbuffers_.end();
-    if (rbo.id != 0 && it == renderbuffers_.end()) {
+    if (rbo.id != 0 && (it == renderbuffers_.end() || it->second.storage.deleted)) {
         setSyntheticError(GL_INVALID_OPERATION);
         return;
     }

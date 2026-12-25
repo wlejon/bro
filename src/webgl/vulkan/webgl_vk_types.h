@@ -143,11 +143,11 @@ struct TexLevel {
 /// A texture object, or the storage of a renderbuffer or scratch image.
 ///
 /// GL lets each level be specified separately at any size and format; the
-/// Vulkan image is one mip chain. The image is sized so that every defined
-/// level is the level of that chain it claims to be, and is reallocated
-/// (keeping the levels still consistent with it) when a level is redefined
-/// at a size or format the chain cannot hold. Levels holding no GL image are
-/// never read: an incomplete texture samples the context's placeholder.
+/// Vulkan image is one mip chain, and is reallocated when a level is defined
+/// at a size or format the chain cannot hold: the levels that are none of the
+/// new chain's go to `strays`, and one that is written, attached or read from
+/// there has the image made its chain. Levels holding no GL image are never
+/// read: an incomplete texture samples the context's placeholder.
 ///
 /// Every subresource keeps its own layout, so one level can be rendered to or
 /// copied while the others are sampled. A texture's subresources are left in
@@ -172,12 +172,16 @@ struct VkTextureResource {
 
     GLenum target = 0;  // the target it was first bound to; RENDERBUFFER for renderbuffer storage
     std::vector<TexLevel> levels;
+    // The levels that are no level of the image's chain, each in an image of
+    // its own (which holds that level as its level 0) until it is needed.
+    std::vector<std::pair<uint32_t, std::unique_ptr<VkTextureResource>>> strays;
     bool immutable = false;  // texStorage*: every level of `immutableLevels` defined, fixed
     uint32_t immutableLevels = 0;
     GLint baseLevel = 0;
     GLint maxLevel = 1000;
     SamplerState sampler;
     uint64_t lastSegmentSerial_ = 0;
+    bool deleted = false;  // by the page, and here for a framebuffer that names it
 
     bool isValid() const { return image != VK_NULL_HANDLE; }
     bool is3D() const { return target == GL_TEXTURE_3D; }
@@ -394,6 +398,7 @@ struct ProgramInterface {
     std::vector<VkAttribInfo> attribs;
     std::vector<VkVertexInput> vertexInputs;
     std::unordered_map<std::string, GLint> fragDataLocations;
+    uint32_t fragOutputs = 0;  // the draw buffers the fragment stage has an output for, a bit each
     std::vector<VkUniformInfo> uniforms;
     std::vector<VkUniformLocation> locations;  // indexed by GL location
     std::vector<VkUniformBlockInfo> uniformBlocks;

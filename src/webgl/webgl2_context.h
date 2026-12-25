@@ -56,9 +56,13 @@ public:
     const vk::WebGLCaps& caps() const { return *caps_; }
 
     /// The name of an object about to be created (the backend's create*
-    /// takes it). One sequence for every kind, continued across a context
-    /// loss, so no name of a lost object ever names a new one.
-    GLuint newObjectId() { return nextObjectId_++; }
+    /// takes it). One sequence for every kind and every context of the
+    /// process, continued across a context loss, so the name of a lost
+    /// object or of another context's never names one of this context's.
+    static GLuint newObjectId();
+    /// Whose the objects made now are: a number no other context has, and
+    /// a new one once the context is restored.
+    GLuint objectOwner() const { return objectOwner_; }
 
     /// Run when the context is destroyed (the binding drops its wrappers).
     using TeardownCallback = std::function<void(WebGL2RenderingContext*)>;
@@ -87,8 +91,12 @@ public:
     /// 0 while lost.
     uint64_t written() const { return lost_ ? 0 : client_.written(); }
     /// The canvas as tightly packed, top-down RGBA (canvasWidth() x
-    /// canvasHeight()). False while lost.
+    /// canvasHeight()), its colours multiplied by alpha as the drawing
+    /// buffer's are. False while lost.
     bool readCanvasPixels(std::vector<uint8_t>& out);
+    /// The same with the alpha divided out: what an image file, an
+    /// ImageBitmap or a VideoFrame of the canvas holds.
+    bool readCanvasStraight(std::vector<uint8_t>& out);
 
     // --- Context loss (WEBGL_lose_context) ---
     // Losing the context destroys the backend and every object with it; the
@@ -106,7 +114,8 @@ public:
     /// event. What script elsewhere still holds of it answers as a lost
     /// context's does.
     void retire();
-    /// getError while lost: CONTEXT_LOST_WEBGL once, then NO_ERROR.
+    /// getError while lost: CONTEXT_LOST_WEBGL once, then what
+    /// WEBGL_lose_context's own calls did wrong.
     GLenum takeLostError();
 
 private:
@@ -125,9 +134,9 @@ private:
 
     bool lost_ = false;
     bool restoreAllowed_ = false;
-    bool lostErrorPending_ = false;
+    GLenum lostError_ = GL_NO_ERROR;   // what getError answers next while lost
     ContextEvent pendingEvent_ = ContextEvent::None;
-    GLuint nextObjectId_ = 1;
+    GLuint objectOwner_ = newObjectId();
 };
 
 } // namespace bro::webgl

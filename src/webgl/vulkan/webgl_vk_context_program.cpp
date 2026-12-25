@@ -48,6 +48,7 @@ void WebGLVkContext::shaderSource(WebGLShader s, const std::string& src) {
 // What this context's shaders are held to, and told by the gl_Max constants.
 essl::Limits WebGLVkContext::shaderLimits() {
     essl::Limits l;
+    l.extensions = shaderExtensions_;
     l.maxVertexAttribs = getParameterInt(GL_MAX_VERTEX_ATTRIBS);
     l.maxDrawBuffers = getParameterInt(GL_MAX_DRAW_BUFFERS);
     l.maxVaryingVectors = getParameterInt(GL_MAX_VARYING_VECTORS);
@@ -63,7 +64,7 @@ void WebGLVkContext::compileShader(WebGLShader s) {
     auto it = shaders_.find(s.id);
     if (it == shaders_.end()) return;
     VkShaderResource& sh = it->second;
-    sh.code = glsl::compile(sh.source, sh.type, shaderLimits(), sh.infoLog, caps_->version == "WebGL 1.0");
+    sh.code = glsl::compile(sh.source, sh.type, shaderLimits(), sh.infoLog, webgl1());
     sh.compileStatus = sh.code != nullptr;
 }
 
@@ -87,16 +88,14 @@ std::string WebGLVkContext::getShaderSource(WebGLShader s) {
     return (it != shaders_.end()) ? it->second.source : "";
 }
 
-// A shader or program flagged for deletion (still attached, or in use) is
-// no longer one, for WebGL's is*.
+// A shader or program flagged for deletion is one for as long as it is
+// attached, or in use.
 GLboolean WebGLVkContext::isShader(WebGLShader s) const {
-    auto it = s.id != 0 ? shaders_.find(s.id) : shaders_.end();
-    return it != shaders_.end() && !it->second.deleteStatus ? GL_TRUE : GL_FALSE;
+    return s.id != 0 && shaders_.contains(s.id) ? GL_TRUE : GL_FALSE;
 }
 
 GLboolean WebGLVkContext::isProgram(WebGLProgram p) const {
-    auto it = p.id != 0 ? programs_.find(p.id) : programs_.end();
-    return it != programs_.end() && !it->second.deleteStatus ? GL_TRUE : GL_FALSE;
+    return p.id != 0 && programs_.contains(p.id) ? GL_TRUE : GL_FALSE;
 }
 
 std::vector<GLuint> WebGLVkContext::attachedShaders(WebGLProgram p) const {

@@ -164,14 +164,15 @@ void Linker::attributes(const std::unordered_map<std::string, GLuint>& bound) {
     std::sort(out_.vertexInputs.begin(), out_.vertexInputs.end(), [](const VkVertexInput& a, const VkVertexInput& b) { return a.location < b.location; });
 }
 
-// A varying goes between the stages if the fragment stage reads it. One the
-// vertex stage does not declare reads as zero.
+// A varying goes between the stages if the fragment stage reads it.
 void Linker::varyings() {
     uint32_t next = 0;
+    const bool es100 = fs_.dialect == essl::Dialect::Es100;
     for (const Var* in : fs_.globals) {
         if (in->storage != Storage::In || !fsUses_.any(in)) continue;
         const Var* from = find(vs_, Storage::Out, in->name);
-        if (!from) continue;
+        if (!from) fail("varying '" + in->name + "' is read in the fragment shader and not declared in the vertex shader");
+        if (es100 && from->invariant != in->invariant) fail("varying '" + in->name + "' is invariant in one shader and not in the other");
         if (!essl::sameType(from->type, in->type))
             fail("varying '" + in->name + "' is " + essl::typeName(from->type) + " in the vertex shader and " + essl::typeName(in->type) + " in the fragment shader");
         if (from->flat != in->flat) fail("varying '" + in->name + "' is flat in one shader and not in the other");
@@ -179,6 +180,14 @@ void Linker::varyings() {
         fsPlan_.inputs[in->name] = next;
         next += slots(in->type);
     }
+    // What the fragment stage has of the vertex stage's own outputs is as
+    // invariant as they are.
+    using enum essl::BuiltInVar;
+    const auto invariant = [](const Shader& s, essl::BuiltInVar which) {
+        return std::any_of(s.vars.begin(), s.vars.end(), [&](const Var& v) { return v.builtin == which && v.invariant; });
+    };
+    if (invariant(fs_, FragCoord) && !invariant(vs_, Position)) fail("gl_FragCoord is invariant and gl_Position is not");
+    if (invariant(fs_, PointCoord) && !invariant(vs_, PointSize)) fail("gl_PointCoord is invariant and gl_PointSize is not");
     if (next > static_cast<uint32_t>(limits_.maxVaryingVectors))
         fail("the varyings take " + std::to_string(next) + " vectors; MAX_VARYING_VECTORS is " + std::to_string(limits_.maxVaryingVectors));
 }
@@ -194,9 +203,17 @@ void Linker::outputs() {
             if (owner[s]) fail("outputs '" + owner[s]->name + "' and '" + v->name + "' share location " + std::to_string(s));
             owner[s] = v;
         }
+        out_.fragOutputs |= ((1u << n) - 1) << loc;
         fsPlan_.outputs[v->name] = loc;
         out_.fragDataLocations[v->name] = static_cast<GLint>(loc);
     };
+    for (const Var& v : fs_.vars) {
+        if (v.storage != Storage::BuiltIn) break;  // they are the first
+        if (v.builtin == essl::BuiltInVar::FragColor && fsUses_.any(&v)) out_.fragOutputs |= (1u << fs_.fragColorOutputs) - 1;
+        if (v.builtin == essl::BuiltInVar::FragData)
+            for (int k = 0; k < v.type.array; ++k)
+                if (fsUses_.part(&v, {k})) out_.fragOutputs |= 1u << k;
+    }
     for (const Var* v : fs_.globals) {
         if (v->storage != Storage::Out) continue;
         if (v->location >= 0) claim(v, static_cast<uint32_t>(v->location));

@@ -73,9 +73,9 @@ const Expr* Parser::expression() {
         const int line = now().line;
         need(",");
         const Expr* b = assignment();
-        // A sequence is no constant expression, whatever is in it.
-        Expr* c = node(Expr::Kind::Comma, b->type, line, {e, b});
-        e = c;
+        // In GLSL ES 3.00 a sequence is no constant expression, whatever is in it.
+        const bool constant = dialect_ == Dialect::Es100 && e->kind == Expr::Kind::Const && b->kind == Expr::Kind::Const;
+        e = constant ? b : node(Expr::Kind::Comma, b->type, line, {e, b});
     }
     return e;
 }
@@ -428,6 +428,11 @@ const Expr* Parser::makeCall(const std::string& name, std::vector<const Expr*> a
         }
     }
     if (const auto b = findBuiltin(name, args, dialect_, stage_)) {
+        if (dialect_ == Dialect::Es100) {
+            const bool derivative = b->fn == Fn::DFdx || b->fn == Fn::DFdy || b->fn == Fn::Fwidth;
+            if (derivative && !(in_.asked & kDerivatives)) fail(line, name, "needs '#extension GL_OES_standard_derivatives : enable'");
+            if (name.ends_with("EXT") && !(in_.asked & kTextureLod)) fail(line, name, "needs '#extension GL_EXT_shader_texture_lod : enable'");
+        }
         if (b->out >= 0) checkWritable(args[static_cast<size_t>(b->out)], line);
         if (b->texture.offset) {
             // After the coordinate, and the level or the two gradients.

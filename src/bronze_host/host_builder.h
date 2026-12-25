@@ -255,25 +255,18 @@ inline bool uint32Data(Value v, Storage& storage,
         outData, outCount);
 }
 
-// Raw bytes of a typed array OR an ArrayBuffer, with the element size the
-// WebGL2 srcOffset/length overloads count in (1 for a bare buffer) — the
-// bronze twin of getBufferDataEx(). The pointer is heap-borrowed: consume it
+// Raw bytes of a typed array, a DataView or an ArrayBuffer, with the element
+// size the WebGL2 srcOffset/length overloads count in (1 for the last two).
+// The pointer is heap-borrowed: consume it
 // in the very next call, allocate nothing in between.
 inline bool bufferBytes(Value v, const uint8_t** outData, size_t* outLen,
                         size_t* outElemSize) {
-    if (auto info = ev::typedArrayInfo(v)) {
-        *outData = info.data;
-        *outLen = info.byteLength;
-        *outElemSize = info.bytesPerElement ? info.bytesPerElement : 1;
-        return true;
-    }
-    if (auto buf = ev::arrayBufferInfo(v)) {
-        *outData = buf.data;
-        *outLen = buf.byteLength;
-        *outElemSize = 1;
-        return true;
-    }
-    return false;
+    const ev::BufferView view = ev::decodeBufferView(v);
+    if (!view) return false;
+    *outData = view.data;
+    *outLen = view.byteLength;
+    *outElemSize = view.bytesPerElement ? view.bytesPerElement : 1;
+    return true;
 }
 
 // ---------------------------------------------------------------------------

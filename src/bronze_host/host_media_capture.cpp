@@ -126,7 +126,7 @@ Value canvasFrame(dom::Element* el, double seen, double time) {
     if (auto* gl = static_cast<webgl::WebGL2RenderingContext*>(el->webglContext())) {
         std::vector<uint8_t> px;
         const int w = gl->canvasWidth(), h = gl->canvasHeight();
-        if (w <= 0 || h <= 0 || !gl->readCanvasPixels(px) || px.size() < static_cast<size_t>(w) * h * 4) return ev::null();
+        if (w <= 0 || h <= 0 || !gl->readCanvasStraight(px) || px.size() < static_cast<size_t>(w) * h * 4) return ev::null();
         auto p = std::make_shared<Picture>();
         p->width = w;
         p->height = h;

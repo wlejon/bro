@@ -50,6 +50,11 @@
  * `EXT_blend_minmax`, a texture type before its extension (FLOAT,
  * `HALF_FLOAT_OES`, the depth types) and a renderbuffer format outside ES 2.0's
  * and its extensions'; a sized `texImage2D` internal format is INVALID_VALUE.
+ * A texture whose size is not a power of two reads black unless it wraps with
+ * CLAMP_TO_EDGE and its filter reads no mipmaps, and so does a FLOAT or
+ * `HALF_FLOAT_OES` one filtered LINEAR before `OES_texture_float_linear` /
+ * `OES_texture_half_float_linear`. In WebGL 2, 32-bit float textures filtered
+ * LINEAR need `OES_texture_float_linear` too.
  *
  * Context attributes (`canvas.getContext('webgl2', attributes)`), as granted and
  * as `getContextAttributes()` reports them:

@@ -26,21 +26,6 @@ namespace {
 ev::BufferView bytesOf(Value v, const GpuPath& at) {
     if (const ev::BufferView view = ev::decodeBufferView(v)) return view;
     if (ev::isTypedArray(v) || ev::isArrayBuffer(v)) return {};   // empty, or detached
-    // A DataView.
-    if (ev::isObject(v)) {
-        const Value offset = ev::getProperty(v, "byteOffset"), length = ev::getProperty(v, "byteLength");
-        const Value buffer = ev::getProperty(v, "buffer");
-        if (offset.isNumber() && length.isNumber() && ev::isArrayBuffer(buffer)) {
-            const ev::ArrayBufferInfo info = ev::arrayBufferInfo(buffer);
-            const double from = offset.asNumber(), bytes = length.asNumber();
-            if (!info || from + bytes > static_cast<double>(info.byteLength)) return {};
-            ev::BufferView view{};
-            view.data = info.data + static_cast<size_t>(from);
-            view.byteLength = static_cast<size_t>(bytes);
-            view.bytesPerElement = 1;
-            return view;
-        }
-    }
     gpuTypeError(at, "is not an ArrayBuffer or a view of one");
 }
 
@@ -95,7 +80,8 @@ bool readElement(dom::Element* el, Pixels& out) {
     }
     if (auto* gl = static_cast<webgl::WebGL2RenderingContext*>(el->webglContext())) {
         std::vector<uint8_t> px;
-        if (gl->readCanvasPixels(px)) out.take(std::move(px), gl->canvasWidth(), gl->canvasHeight());
+        if (gl->readCanvasPixels(px))
+            out.take(std::move(px), gl->canvasWidth(), gl->canvasHeight(), gl->attributes().premultipliedAlpha);
         return true;
     }
     if (auto* scene = static_cast<canvas::CanvasScene*>(el->canvasScene())) {

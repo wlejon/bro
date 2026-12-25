@@ -55,6 +55,18 @@ void raise(webgl::WebGLClient* cl, GLenum err) {
     if (err != GL_NO_ERROR) cl->syntheticError(err);
 }
 
+// A variable's name no shader could give it, by its characters or its length
+// (WebGL 1.0 6.20 and 6.24, WebGL 2.0 4.3.2): INVALID_VALUE.
+bool refusesName(webgl::WebGL2RenderingContext* c, webgl::WebGLClient* cl, const std::string& name) {
+    const bool valid = name.size() <= (c->version() == 1 ? 256u : 1024u) &&
+                       std::all_of(name.begin(), name.end(), [](char ch) {
+                           if (ch >= 32 && ch <= 126) return std::string_view("\"$`@\\'").find(ch) == std::string_view::npos;
+                           return ch >= 9 && ch <= 13;
+                       });
+    if (!valid) cl->syntheticError(GL_INVALID_VALUE);
+    return !valid;
+}
+
 // getProgramParameter of what a link leaves (and DELETE_STATUS, false for a
 // program the client holds); false for a pname that is not one of those.
 bool linkParameter(const webgl::ProgramLink& link, GLenum pname, GLint& out) {
@@ -251,10 +263,9 @@ void installWebGLShaders(WebGLProtoBinder<HcPtr>& b) {
     // --- Shaders ---
     b.raw("createShader", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);
-        if (!cl) return ev::null();
         const GLuint id = c->newObjectId();
         const GLenum type = u32At(a, 0);
-        if (!cl->newShader(id, type)) return ev::null();
+        if (cl && !cl->newShader(id, type)) return ev::null();
         return webglObject(c, WebGLCell::Shader, id, type);
     });
     b.raw("deleteShader", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
@@ -262,7 +273,7 @@ void installWebGLShaders(WebGLProtoBinder<HcPtr>& b) {
         if (cell) {
             const GLuint id = cell->id;
             if (auto* cl = client(c)) cl->dropShader(WebGLShader{id, cell->shaderType});
-            forgetWebGLObject(c, WebGLCell::Shader, id);
+            retireWebGLObject(c, WebGLCell::Shader, id);
         }
         return ev::undefined();
     });
@@ -337,16 +348,12 @@ void installWebGLShaders(WebGLProtoBinder<HcPtr>& b) {
 
     // --- Programs ---
     b.raw("createProgram", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
-        auto* cl = client(c);
-        if (!cl) return ev::null();
-        const GLuint id = c->newObjectId();
-        cl->newProgram(id);
-        return webglObject(c, WebGLCell::Program, id);
+        return newWebGLObject(c, WebGLCell::Program, [](webgl::WebGLClient& cl, GLuint id) { cl.newProgram(id); });
     });
     b.raw("deleteProgram", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         const GLuint id = idOf(argAt(a, 0), WebGLCell::Program);
         if (auto* cl = client(c)) cl->dropProgram(WebGLProgram{id});
-        forgetWebGLObject(c, WebGLCell::Program, id);
+        retireWebGLObject(c, WebGLCell::Program, id);
         return ev::undefined();
     });
     b.raw("attachShader", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
@@ -439,7 +446,7 @@ void installWebGLShaders(WebGLProtoBinder<HcPtr>& b) {
         Value name = argAt(a, 2);
         if (ev::isObject(name)) return ev::undefined();
         const std::string n = ev::toUtf8(name);
-        if (auto* cl = client(c))
+        if (auto* cl = client(c); cl && !refusesName(c, cl, n))
             cl->bindAttribLocation(WebGLProgram{idOf(argAt(a, 0), WebGLCell::Program)}, u32At(a, 1), n);
         return ev::undefined();
     });
@@ -448,7 +455,7 @@ void installWebGLShaders(WebGLProtoBinder<HcPtr>& b) {
         if (!client(c) || ev::isObject(name)) return ev::fromDouble(-1);
         const std::string n = ev::toUtf8(name);
         auto* cl = client(c);  // converting the name may have run script that lost the context
-        if (!cl) return ev::fromDouble(-1);
+        if (!cl || refusesName(c, cl, n)) return ev::fromDouble(-1);
         const WebGLProgram p{idOf(argAt(a, 0), WebGLCell::Program)};
         if (const webgl::ProgramLink* link = linkOf(cl, p.id)) {
             if (!link->linked) {
@@ -480,16 +487,16 @@ void installWebGLShaders(WebGLProtoBinder<HcPtr>& b) {
         if (!client(c) || ev::isObject(name)) return ev::null();
         const std::string n = ev::toUtf8(name);
         auto* cl = client(c);
-        if (!cl) return ev::null();
+        if (!cl || refusesName(c, cl, n)) return ev::null();
         const WebGLProgram p{idOf(argAt(a, 0), WebGLCell::Program)};
         if (const webgl::ProgramLink* link = linkOf(cl, p.id)) {
             if (!link->linked) {
                 cl->syntheticError(GL_INVALID_OPERATION);
                 return ev::null();
             }
-            return wrapUniformLocation({webgl::vk::lookupUniformLocation(*link->iface, n), p.id});
+            return wrapUniformLocation(c, {webgl::vk::lookupUniformLocation(*link->iface, n), p.id});
         }
-        return wrapUniformLocation(cl->sync([&](WebGLBackend& gl) { return gl.getUniformLocation(p, n); }));
+        return wrapUniformLocation(c, cl->sync([&](WebGLBackend& gl) { return gl.getUniformLocation(p, n); }));
     });
     b.raw("getActiveAttrib", 2, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         auto* cl = client(c);

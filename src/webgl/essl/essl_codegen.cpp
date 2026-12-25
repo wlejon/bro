@@ -322,12 +322,12 @@ void Generator::entry() {
         effect(spv::OpStore, {at, r});
     }
     for (const OutputArray& a : outputArrays_) {
-        const Type element = a.var->type.element();
-        const Id t = type(element), all = load(variable(*a.var));
-        for (uint32_t k = 0; k < static_cast<uint32_t>(a.var->type.array); ++k) {
+        const bool array = a.var->type.isArray();
+        const Id t = type(array ? a.var->type.element() : a.var->type), all = load(variable(*a.var));
+        for (uint32_t k = 0; k < static_cast<uint32_t>(array ? a.var->type.array : s_.fragColorOutputs); ++k) {
             const Id out = global(t, spv::StorageClassOutput);
             m_.decorate(out, spv::DecorationLocation, {a.location + k});
-            effect(spv::OpStore, {out, extract(all, t, k)});
+            effect(spv::OpStore, {out, array ? extract(all, t, k) : all});
         }
     }
     end(spv::OpReturn);

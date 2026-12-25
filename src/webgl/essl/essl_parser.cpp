@@ -22,11 +22,13 @@ bool isReserved(std::string_view s, Dialect dialect) {
         "asm", "class", "union", "enum", "typedef", "template", "this", "goto", "inline", "noinline", "volatile", "public",
         "static", "extern", "external", "interface", "long", "short", "double", "half", "fixed", "unsigned", "superp",
         "input", "output", "hvec2", "hvec3", "hvec4", "dvec2", "dvec3", "dvec4", "fvec2", "fvec3", "fvec4", "sizeof",
-        "cast", "namespace", "using", "sampler3DRect"};
+        "cast", "namespace", "using", "sampler3DRect", "sampler1D", "sampler1DShadow", "sampler2DRect", "sampler2DRectShadow"};
     static const std::unordered_set<std::string_view> k300 = {
         "attribute", "varying", "coherent", "restrict", "readonly", "writeonly", "resource", "atomic_uint", "noperspective",
-        "patch", "sample", "subroutine", "common", "partition", "active", "filter"};
-    static const std::unordered_set<std::string_view> k100 = {"packed", "switch", "default", "flat"};
+        "patch", "sample", "subroutine", "common", "partition", "active", "filter", "sampler1DArray", "sampler1DArrayShadow",
+        "samplerBuffer", "sampler2DMS", "sampler2DMSArray", "image1D", "image2D", "image3D", "imageCube", "image1DArray",
+        "image2DArray", "imageBuffer"};
+    static const std::unordered_set<std::string_view> k100 = {"packed", "switch", "default", "flat", "sampler3D", "sampler2DShadow"};
     static const std::unordered_set<std::string_view> kKeywords = {
         "const", "uniform", "in", "out", "inout", "if", "else", "for", "while", "do", "break", "continue", "return", "discard",
         "struct", "void", "true", "false", "highp", "mediump", "lowp", "precision", "invariant"};
@@ -114,10 +116,12 @@ Var* Parser::builtin(const char* n, Type type, BuiltInVar which, bool readOnly) 
 
 void Parser::builtins() {
     const bool es3 = dialect_ == Dialect::Es300;
+    const int drawBuffers = es3 || (limits_.extensions & kDrawBuffers) ? limits_.maxDrawBuffers : 1;
     const Type f = vec(Basic::Float, 1), i = vec(Basic::Int, 1);
     if (stage_ == Stage::Vertex) {
         builtin("gl_Position", vec(Basic::Float, 4), BuiltInVar::Position, false);
         builtin("gl_PointSize", f, BuiltInVar::PointSize, false);
+        for (const char* n : {"gl_Position", "gl_PointSize"}) const_cast<Var*>(scopes_.back()[n].var)->invariant = in_.invariantAll;
         if (es3) {
             builtin("gl_VertexID", i, BuiltInVar::VertexID, true);
             builtin("gl_InstanceID", i, BuiltInVar::InstanceID, true);
@@ -126,10 +130,11 @@ void Parser::builtins() {
         builtin("gl_FragCoord", vec(Basic::Float, 4), BuiltInVar::FragCoord, true);
         builtin("gl_FrontFacing", vec(Basic::Bool, 1), BuiltInVar::FrontFacing, true);
         builtin("gl_PointCoord", vec(Basic::Float, 2), BuiltInVar::PointCoord, true);
-        builtin(es3 ? "gl_FragDepth" : "gl_FragDepthEXT", f, BuiltInVar::FragDepth, false);
+        if (es3 || (in_.asked & kFragDepth)) builtin(es3 ? "gl_FragDepth" : "gl_FragDepthEXT", f, BuiltInVar::FragDepth, false);
         if (!es3) {
+            if (in_.asked & kDrawBuffers) out_.fragColorOutputs = drawBuffers;
             builtin("gl_FragColor", vec(Basic::Float, 4), BuiltInVar::FragColor, false);
-            builtin("gl_FragData", vec(Basic::Float, 4).arrayOf(limits_.maxDrawBuffers), BuiltInVar::FragData, false);
+            builtin("gl_FragData", vec(Basic::Float, 4).arrayOf(drawBuffers), BuiltInVar::FragData, false);
         }
     }
     const auto constant = [&](const char* n, int value) {
@@ -146,7 +151,7 @@ void Parser::builtins() {
     constant("gl_MaxVertexTextureImageUnits", limits_.maxVertexTextureUnits);
     constant("gl_MaxTextureImageUnits", limits_.maxTextureUnits);
     constant("gl_MaxCombinedTextureImageUnits", limits_.maxCombinedTextureUnits);
-    constant("gl_MaxDrawBuffers", limits_.maxDrawBuffers);
+    constant("gl_MaxDrawBuffers", drawBuffers);
     if (es3) {
         constant("gl_MaxVertexOutputVectors", limits_.maxVaryingVectors);
         constant("gl_MaxFragmentInputVectors", limits_.maxVaryingVectors);
@@ -379,7 +384,7 @@ void Parser::invariantStatement() {
     do {
         const Named* n = now().kind == Token::Kind::Name ? find(now().text) : nullptr;
         const Var* v = n ? n->var : nullptr;
-        const bool ok = v && (v->storage == Storage::Out || v->storage == Storage::BuiltIn || (v->storage == Storage::In && dialect_ == Dialect::Es100));
+        const bool ok = v && (v->storage == Storage::Out || (v->storage == Storage::BuiltIn && v->builtin != BuiltInVar::FrontFacing) || (v->storage == Storage::In && dialect_ == Dialect::Es100));
         if (!ok) fail("only an output can be invariant");
         const_cast<Var*>(v)->invariant = true;  // one of out_.vars
         ++at_;
@@ -479,7 +484,7 @@ void Parser::globalVariables(const Qualifiers& q, Type base) {
         v->readOnly = q.uniform || in || q.isConst;
         v->flat = q.flat;
         v->centroid = q.centroid;
-        v->invariant = q.invariant;
+        v->invariant = q.invariant || (in_.invariantAll && vertex && out);
         v->location = q.location;
         if (eat("=")) {
             if (q.uniform || in || out) fail(line, n, "cannot be initialised");
@@ -576,16 +581,20 @@ void Parser::function(Type ret) {
 void Parser::finish() {
     if (!out_.main) fail(now().line, "main", "missing main()");
     // Every function called has a body, and none calls itself, through others or not.
-    std::unordered_map<const Func*, int> state;  // 1: being followed, 2: done
+    constexpr int kMaxCalls = 256;               // one within another
+    std::unordered_map<const Func*, int> state;  // -1: being followed; else the calls within it, itself with them
     const auto follow = [&](const auto& self, const Func* f, int depth) -> void {
         if (!f->defined) fail(f->line, f->name, "the function is called and has no body");
-        if (depth > 256) fail(f->line, f->name, "calls are nested too deeply");
-        state[f] = 1;
+        state[f] = -1;
+        int within = 0;
         for (const Func* c : f->calls) {
-            if (state[c] == 1) fail(c->line, c->name, "recursive function call");
+            if (state[c] == -1) fail(c->line, c->name, "recursive function call");
+            if (depth >= kMaxCalls) fail(f->line, f->name, "calls are nested too deeply");
             if (state[c] == 0) self(self, c, depth + 1);
+            within = std::max(within, state[c]);
         }
-        state[f] = 2;
+        if (within >= kMaxCalls) fail(f->line, f->name, "calls are nested too deeply");
+        state[f] = within + 1;
     };
     for (const Func* f : out_.funcs)
         if (f->defined && state[f] == 0) follow(follow, f, 0);
@@ -732,6 +741,8 @@ const Expr* Parser::condition(const Var*& declared) {
 
 void Parser::loop(std::vector<const Stmt*>& out) {
     const int line = now().line;
+    // WebGL holds GLSL ES 1.00 to that language's appendix A.
+    if (dialect_ == Dialect::Es100 && !is("for")) fail("only a 'for' loop can be used in GLSL ES 1.00");
     ++loops_;
     if (eat("do")) {
         std::vector<const Stmt*> body = scoped();

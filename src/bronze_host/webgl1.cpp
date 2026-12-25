@@ -156,6 +156,15 @@ bool webgl1Refuses(webgl::WebGL2RenderingContext* c, WebGL1Enum kind, uint32_t v
         case WebGL1Enum::BufferTarget: ok = v == 0x8892 || v == 0x8893; break;     // ARRAY / ELEMENT_ARRAY
         case WebGL1Enum::TextureTarget: ok = v == 0x0DE1 || v == 0x8513; break;    // 2D / CUBE_MAP
         case WebGL1Enum::FramebufferTarget: ok = v == 0x8D40; break;               // FRAMEBUFFER
+        case WebGL1Enum::Attachment:
+            // COLOR_ATTACHMENT1 to 15, of which there are 8.
+            ok = v < 0x8CE1 || v > 0x8CEF || (v < 0x8CE8 && ext("WEBGL_draw_buffers"));
+            break;
+        case WebGL1Enum::AttachmentPname:
+            // OBJECT_TYPE, OBJECT_NAME, TEXTURE_LEVEL, TEXTURE_CUBE_MAP_FACE.
+            ok = (v >= 0x8CD0 && v <= 0x8CD3) || (v == 0x8210 && ext("EXT_sRGB")) ||  // COLOR_ENCODING, COMPONENT_TYPE
+                 (v == 0x8211 && (ext("WEBGL_color_buffer_float") || ext("EXT_color_buffer_half_float")));
+            break;
         case WebGL1Enum::BlendEquation: ok = (v != 0x8007 && v != 0x8008) || ext("EXT_blend_minmax"); break;
         case WebGL1Enum::Hint: ok = v != 0x8B8B || ext("OES_standard_derivatives"); break;
         case WebGL1Enum::RenderbufferFormat:
@@ -175,8 +184,8 @@ bool webgl1Refuses(webgl::WebGL2RenderingContext* c, WebGL1Enum kind, uint32_t v
             // ES 2.0's unsized formats (internalformat names the format),
             // the depth ones and EXT_sRGB's; anything else is INVALID_VALUE.
             ok = v == 0x1906 || v == 0x1907 || v == 0x1908 || v == 0x1909 || v == 0x190A ||  // ALPHA..LUMINANCE_ALPHA
-                 v == 0x1902 || v == 0x84F9 ||                                             // DEPTH_COMPONENT, DEPTH_STENCIL
-                 v == 0x8C40 || v == 0x8C42;                                               // SRGB_EXT, SRGB_ALPHA_EXT
+                 ((v == 0x1902 || v == 0x84F9) && ext("WEBGL_depth_texture")) ||           // DEPTH_COMPONENT, DEPTH_STENCIL
+                 ((v == 0x8C40 || v == 0x8C42) && ext("EXT_sRGB"));                        // SRGB_EXT, SRGB_ALPHA_EXT
             error = GL_INVALID_VALUE;
             break;
     }
@@ -206,11 +215,8 @@ bool makeWebGL1Extension(webgl::WebGL2RenderingContext* c, const std::string& na
     } else if (name == "OES_vertex_array_object") {
         def("VERTEX_ARRAY_BINDING_OES", 0x85B5);
         o.def("createVertexArrayOES", 0, [c](Value, std::span<const Value>) {
-            auto* cl = client(c);
-            if (!cl) return ev::null();
-            const GLuint id = c->newObjectId();
-            cl->createVertexArray(id);
-            return webglObject(c, WebGLCell::VertexArray, id);
+            return newWebGLObject(c, WebGLCell::VertexArray,
+                                  [](webgl::WebGLClient& cl, GLuint id) { cl.createVertexArray(id); });
         });
         o.def("deleteVertexArrayOES", 1, [c](Value, std::span<const Value> a) {
             const GLuint id = idOf(argAt(a, 0), WebGLCell::VertexArray);
@@ -247,7 +253,7 @@ bool makeWebGL1Extension(webgl::WebGL2RenderingContext* c, const std::string& na
             SmallBuffer<uint32_t, 16> storage;
             const uint32_t* p = nullptr;
             size_t n = 0;
-            if (uint32Data(argAt(a, 0), storage, &p, &n) && n > 0) {
+            if (uint32Data(argAt(a, 0), storage, &p, &n)) {
                 if (auto* cl = client(c))
                     cl->drawBuffers(static_cast<GLsizei>(n), reinterpret_cast<const GLenum*>(p), n);
             }

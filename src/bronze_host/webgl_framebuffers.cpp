@@ -23,6 +23,9 @@ void WebGLContextCell::bindFramebuffer(double target, Value fb) noexcept {
 
 void WebGLContextCell::framebufferTexture2D(double target, double attachment, double textarget,
                                             Value tex, double level) noexcept {
+    if (webgl1Refuses(context, WebGL1Enum::FramebufferTarget, webglU32(target)) ||
+        webgl1Refuses(context, WebGL1Enum::Attachment, webglU32(attachment)))
+        return;
     if (auto* cl = client(context))
         cl->framebufferTexture2D(webglU32(target), webglU32(attachment), webglU32(textarget),
                                  webgl::WebGLTexture{idOf(tex, WebGLCell::Texture)}, webglI32(level));
@@ -38,6 +41,9 @@ void WebGLContextCell::framebufferTextureLayer(double target, double attachment,
 
 void WebGLContextCell::framebufferRenderbuffer(double target, double attachment, double rbTarget,
                                                Value rb) noexcept {
+    if (webgl1Refuses(context, WebGL1Enum::FramebufferTarget, webglU32(target)) ||
+        webgl1Refuses(context, WebGL1Enum::Attachment, webglU32(attachment)))
+        return;
     if (auto* cl = client(context))
         cl->framebufferRenderbuffer(webglU32(target), webglU32(attachment), webglU32(rbTarget),
                                     webgl::WebGLRenderbuffer{idOf(rb, WebGLCell::Renderbuffer)});
@@ -48,7 +54,7 @@ void WebGLContextCell::readBuffer(double src) noexcept {
 }
 
 void WebGLContextCell::drawBuffers(ev::Uint32List buffers) noexcept {
-    if (!buffers || buffers.count == 0) return;
+    if (!buffers) return;
     if (auto* cl = client(context))
         cl->drawBuffers(static_cast<GLsizei>(buffers.count),
                         reinterpret_cast<const GLenum*>(buffers.data), buffers.count);
@@ -145,11 +151,8 @@ void installWebGLFramebuffers(WebGLProtoBinder<HcPtr>& b) {
     using webgl::WebGLRenderbuffer;
     // --- Framebuffers ---
     b.raw("createFramebuffer", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
-        auto* cl = client(c);
-        if (!cl) return ev::null();
-        const GLuint id = c->newObjectId();
-        cl->createFramebuffer(id);
-        return webglObject(c, WebGLCell::Framebuffer, id);
+        return newWebGLObject(c, WebGLCell::Framebuffer,
+                              [](webgl::WebGLClient& cl, GLuint id) { cl.createFramebuffer(id); });
     });
     b.raw("deleteFramebuffer", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         const GLuint id = idOf(argAt(a, 0), WebGLCell::Framebuffer);
@@ -204,16 +207,13 @@ void installWebGLFramebuffers(WebGLProtoBinder<HcPtr>& b) {
 
     // --- Renderbuffers ---
     b.raw("createRenderbuffer", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
-        auto* cl = client(c);
-        if (!cl) return ev::null();
-        const GLuint id = c->newObjectId();
-        cl->createRenderbuffer(id);
-        return webglObject(c, WebGLCell::Renderbuffer, id);
+        return newWebGLObject(c, WebGLCell::Renderbuffer,
+                              [](webgl::WebGLClient& cl, GLuint id) { cl.createRenderbuffer(id); });
     });
     b.raw("deleteRenderbuffer", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         const GLuint id = idOf(argAt(a, 0), WebGLCell::Renderbuffer);
         if (auto* cl = client(c)) cl->deleteRenderbuffer(WebGLRenderbuffer{id});
-        forgetWebGLObject(c, WebGLCell::Renderbuffer, id);
+        retireWebGLObject(c, WebGLCell::Renderbuffer, id);
         return ev::undefined();
     });
     b.template method<&WebGLContextCell::bindRenderbuffer>("bindRenderbuffer");

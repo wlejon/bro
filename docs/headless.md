@@ -866,9 +866,15 @@ attributes (placed by `layout(location)`, then
 uniforms of every type including structs, arrays of structs, square,
 non-square and transposed matrices, sampler arrays, `std140` uniform blocks
 (including block arrays) and fragment outputs. ES 1.00 `attribute` /
-`varying` / `gl_FragColor` / `gl_FragData` / `texture2D` work, and the
-`OES_standard_derivatives`, `EXT_shader_texture_lod`, `EXT_frag_depth` and
-`EXT_draw_buffers` directives are accepted. `gl_FragCoord` and
+`varying` / `gl_FragColor` / `gl_FragData` / `texture2D` work. As in a
+browser, `dFdx`, `texture2DLodEXT`, `gl_FragDepthEXT` and more than one
+`gl_FragData` are there once a WebGL 1 context has the extension
+(`getExtension('OES_standard_derivatives')`, `EXT_shader_texture_lod`,
+`EXT_frag_depth`, `WEBGL_draw_buffers`) and the shader asks for it
+(`#extension GL_OES_standard_derivatives : enable`; a GLSL ES 3.00 shader has
+all four without), and a loop in ES 1.00 is a `for`. A link fails when a
+varying the fragment shader reads is not declared in the vertex shader, or is
+`invariant` in only one of two ES 1.00 shaders. `gl_FragCoord` and
 `gl_PointCoord` follow GL's window convention. A link fails when the program
 needs more uniform vectors, samplers or uniform blocks than `getParameter`
 reports; a sampler is visible only to the stages that read it, so the vertex

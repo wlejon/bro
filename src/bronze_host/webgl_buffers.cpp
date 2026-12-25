@@ -203,11 +203,7 @@ void WebGLContextCell::vertexAttrib4f(double index, double x, double y, double z
 template <HostClass* HcPtr>
 void installWebGLBuffers(WebGLProtoBinder<HcPtr>& b) {
     b.raw("createBuffer", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
-        auto* cl = client(c);
-        if (!cl) return ev::null();
-        const GLuint id = c->newObjectId();
-        cl->createBuffer(id);
-        return webglObject(c, WebGLCell::Buffer, id);
+        return newWebGLObject(c, WebGLCell::Buffer, [](webgl::WebGLClient& cl, GLuint id) { cl.createBuffer(id); });
     });
     b.raw("deleteBuffer", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         GLuint bufId = idOf(argAt(a, 0), WebGLCell::Buffer);
@@ -233,6 +229,10 @@ void installWebGLBuffers(WebGLProtoBinder<HcPtr>& b) {
         GLenum usage = u32At(a, 2);
         auto* cl = client(c);
         if (!cl) return ev::undefined();
+        if (ev::isNull(argAt(a, 1)) || ev::isUndefined(argAt(a, 1))) {
+            cl->syntheticError(GL_INVALID_VALUE);
+            return ev::undefined();
+        }
         // bufferData unmaps a mapped buffer, so its ArrayBuffer ends here.
         if (const GLuint mapped = mappedBufferAt(c, cl, target)) detachMapping(c, mapped);
         const uint8_t* data = nullptr;
@@ -249,7 +249,10 @@ void installWebGLBuffers(WebGLProtoBinder<HcPtr>& b) {
             // The one call this pointer lives for: the bytes are copied now.
             cl->bufferData(target, static_cast<GLsizeiptr>(count * elemSize), data + srcOffset * elemSize, usage);
         } else {
-            cl->bufferData(target, static_cast<GLsizeiptr>(i64At(a, 1)), nullptr, usage);
+            // Anything else is a size, converted as a Number is; that may run
+            // script, which may lose the context.
+            const double size = ev::toDouble(a[1]);
+            if ((cl = client(c))) cl->bufferData(target, static_cast<GLsizeiptr>(webglI64(size)), nullptr, usage);
         }
         return ev::undefined();
     });
@@ -332,11 +335,8 @@ void installWebGLBuffers(WebGLProtoBinder<HcPtr>& b) {
 
     // --- Vertex array objects ---
     b.raw("createVertexArray", 0, [](webgl::WebGL2RenderingContext* c, std::span<const Value>) {
-        auto* cl = client(c);
-        if (!cl) return ev::null();
-        const GLuint id = c->newObjectId();
-        cl->createVertexArray(id);
-        return webglObject(c, WebGLCell::VertexArray, id);
+        return newWebGLObject(c, WebGLCell::VertexArray,
+                              [](webgl::WebGLClient& cl, GLuint id) { cl.createVertexArray(id); });
     });
     b.raw("deleteVertexArray", 1, [](webgl::WebGL2RenderingContext* c, std::span<const Value> a) {
         const GLuint id = idOf(argAt(a, 0), WebGLCell::VertexArray);

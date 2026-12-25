@@ -301,6 +301,9 @@ public:
     void bindTexture(GLenum target, WebGLTexture tex);
     void activeTexture(GLenum texture);
     GLboolean isTexture(WebGLTexture tex) const;
+    /// Whether the object is here, one deleted that a framebuffer names too.
+    bool holdsTexture(GLuint id) const { return textures_.contains(id); }
+    bool holdsRenderbuffer(GLuint id) const { return renderbuffers_.contains(id); }
     GLuint boundTexture(GLenum target) const;  // TEXTURE_BINDING_* of the active unit
     GLuint activeTextureUnit() const { return activeTextureUnit_; }
     void texParameteri(GLenum target, GLenum pname, GLint param);
@@ -582,6 +585,13 @@ private:
     void transitionSurface(VkCommandBuffer cmd, const Surface& s, VkImageLayout layout);
     VkImageLayout surfaceLayout(const Surface& s) const;
     void setAttachment(GLenum target, GLenum attachment, const VkFboAttachment& att);
+    /// Off the bound framebuffers, as the object is deleted; whether another
+    /// framebuffer names it still, and so keeps it.
+    bool detachDeleted(VkFboAttachment::Kind kind, GLuint id);
+    /// `att` was replaced, or its framebuffer deleted: the object goes if it
+    /// was deleted and nothing names it now.
+    void releaseUnnamed(const VkFboAttachment& att);
+    bool webgl1() const { return caps_->version == "WebGL 1.0"; }
     /// End the open pass when framebuffer `id` is what it renders into.
     void framebufferChanged(GLuint id);
     /// A single-sample image a resolve lands in, destroyed once the GPU is done.
@@ -635,6 +645,10 @@ private:
     GLuint activeTimerQuery_ = 0;
     bool timerQueriesEnabled_ = false;   // EXT_disjoint_timer_query_webgl2 was enabled
     bool parallelCompileEnabled_ = false;  // KHR_parallel_shader_compile was enabled
+    uint8_t shaderExtensions_ = 0;         // those of GLSL ES 1.00 that were enabled, a set of essl::Extension
+    bool floatColorEnabled_ = false;       // WEBGL_color_buffer_float or EXT_color_buffer_half_float was enabled
+    bool floatLinearEnabled_ = false;      // OES_texture_float_linear was enabled
+    bool halfFloatLinearEnabled_ = false;  // OES_texture_half_float_linear was enabled
     bool rendererInfoEnabled_ = false;     // WEBGL_debug_renderer_info was enabled
     bool depthClampExtEnabled_ = false;    // EXT_depth_clamp was enabled
     bool polygonModeExtEnabled_ = false;   // WEBGL_polygon_mode was enabled
@@ -694,10 +708,15 @@ private:
     bool defineLevel(VkTextureResource& tex, uint32_t level, uint32_t face, const TexFormat& tf, uint32_t width,
                      uint32_t height, uint32_t depth);
     /// Fresh storage: a mip chain of `levels` (0: full) whose level 0 is
-    /// width x height x depth, keeping the levels of the old image that are
-    /// the same size and format in the new one.
+    /// width x height x depth, with the levels that were defined.
     bool allocateTexture(VkTextureResource& tex, const TexFormat& tf, uint32_t width, uint32_t height,
                          uint32_t depth, uint32_t levels);
+    bool allocateChain(VkTextureResource& tex, uint32_t level, const TexFormat& tf, uint32_t width, uint32_t height,
+                       uint32_t depth);
+    /// Have `level` in the texture's image if it is a stray (VkTextureResource).
+    bool homeLevel(VkTextureResource& tex, uint32_t level);
+    void homeSampledLevels(const VkProgramResource& prog);  // the base levels a draw reads
+    size_t strayLevels_ = 0;                                // of all textures
     void texImage(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height,
                   GLsizei depth, GLint border, const PixelSource& src, bool is3D);
     void texSubImage(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width,

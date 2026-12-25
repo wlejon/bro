@@ -76,11 +76,17 @@ if (!gl) {
     assert(gl.getProgramParameter(prog, gl.ATTACHED_SHADERS) === 2, 'ATTACHED_SHADERS');
     gl.useProgram(prog);
     gl.deleteShader(vs);
-    assert(gl.isShader(vs) === false, 'a shader flagged for deletion is no longer one');
+    assert(gl.isShader(vs) === true, 'a deleted shader is one while it is attached');
+    assert(gl.getShaderParameter(vs, gl.DELETE_STATUS) === true, 'and says it was deleted');
+    assert(gl.getAttachedShaders(prog).includes(vs), 'the very shader object still');
+    gl.detachShader(prog, vs);
+    assert(gl.isShader(vs) === false, 'and none once it is detached');
     gl.deleteProgram(prog);
-    assert(gl.isProgram(prog) === false, 'a program flagged for deletion is no longer one');
-    assert(gl.getParameter(gl.CURRENT_PROGRAM) === null, 'CURRENT_PROGRAM of a deleted program is null');
+    assert(gl.isProgram(prog) === true, 'a deleted program is one while it is in use');
+    assert(gl.getParameter(gl.CURRENT_PROGRAM) === prog, 'the very program object still');
     gl.useProgram(null);
+    assert(gl.isProgram(prog) === false, 'and none after');
+    assert(gl.isShader(fs) === true, 'its other shader is nobody\'s, and not deleted');
     noError('shader and program lifetime');
 
     // --- invalidateFramebuffer / invalidateSubFramebuffer ---

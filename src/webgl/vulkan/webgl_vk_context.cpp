@@ -290,7 +290,10 @@ void WebGLVkContext::blendEquationSeparate(GLenum modeRGB, GLenum modeAlpha) {
     pipelineStateChanged();
 }
 void WebGLVkContext::blendColor(GLfloat r, GLfloat g, GLfloat b, GLfloat a) {
-    blendColor_[0] = r; blendColor_[1] = g; blendColor_[2] = b; blendColor_[3] = a;
+    // WebGL 1 clamps it unless the context can have float color buffers.
+    const bool clamps = webgl1() && !floatColorEnabled_;
+    const GLfloat c[] = {r, g, b, a};
+    for (int i = 0; i < 4; ++i) blendColor_[i] = clamps ? std::clamp(c[i], 0.0f, 1.0f) : c[i];
 }
 void WebGLVkContext::colorMask(GLboolean r, GLboolean g, GLboolean b, GLboolean a) {
     colorMask_[0] = r; colorMask_[1] = g; colorMask_[2] = b; colorMask_[3] = a;
