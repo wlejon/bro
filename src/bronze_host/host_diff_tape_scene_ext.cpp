@@ -179,7 +179,7 @@ SceneExtraBindResult bindSceneExtraProp(DiffTapeState& st, scene::SceneNode* nod
         }
 
         auto pullImpl = [tok, nodeId, nPix](brotensor::Tensor* t) {
-            auto tk = tok.lock();
+            auto tk = scene::reach(tok);
             if (!tk || !tk->graph) return;
             if (auto* n = tk->graph->resolveNode(nodeId); n && n->type() == scene::SceneNode::Type::Mesh) {
                 const auto& tx = static_cast<scene::MeshNode*>(n)->baseColorTexture();
@@ -195,7 +195,7 @@ SceneExtraBindResult bindSceneExtraProp(DiffTapeState& st, scene::SceneNode* nod
             }
         };
         auto pushImpl = [tok, nodeId, tw, th, nPix](brotensor::Tensor* t) {
-            auto tk = tok.lock();
+            auto tk = scene::reach(tok);
             if (!tk || !tk->graph) return;
             if (auto* n = tk->graph->resolveNode(nodeId); n && n->type() == scene::SceneNode::Type::Mesh) {
                 std::vector<float> f;
@@ -248,7 +248,7 @@ SceneExtraBindResult bindSceneExtraProp(DiffTapeState& st, scene::SceneNode* nod
         }
 
         auto pullImpl = [tok, nodeId, B](brotensor::Tensor* t) {
-            auto tk = tok.lock();
+            auto tk = scene::reach(tok);
             if (!tk || !tk->graph) return;
             if (auto* n = tk->graph->resolveNode(nodeId); n && n->type() == scene::SceneNode::Type::Mesh) {
                 if (auto* s = static_cast<scene::MeshNode*>(n)->asSkinnedMesh(); s && s->boneCount() == B) {
@@ -257,7 +257,7 @@ SceneExtraBindResult bindSceneExtraProp(DiffTapeState& st, scene::SceneNode* nod
             }
         };
         auto pushImpl = [tok, nodeId, B](brotensor::Tensor* t) {
-            auto tk = tok.lock();
+            auto tk = scene::reach(tok);
             if (!tk || !tk->graph) return;
             if (auto* n = tk->graph->resolveNode(nodeId); n && n->type() == scene::SceneNode::Type::Mesh) {
                 if (auto* s = static_cast<scene::MeshNode*>(n)->asSkinnedMesh()) {
@@ -301,7 +301,7 @@ SceneExtraBindResult bindSceneExtraProp(DiffTapeState& st, scene::SceneNode* nod
         }
 
         auto pullImpl = [tok, nodeId, nSplats](brotensor::Tensor* t) {
-            auto tk = tok.lock();
+            auto tk = scene::reach(tok);
             if (!tk || !tk->graph) return;
             if (auto* n = tk->graph->resolveNode(nodeId); n && n->type() == scene::SceneNode::Type::GaussianSplat) {
                 std::vector<float> rows;
@@ -310,7 +310,7 @@ SceneExtraBindResult bindSceneExtraProp(DiffTapeState& st, scene::SceneNode* nod
             }
         };
         auto pushImpl = [tok, nodeId, nSplats](brotensor::Tensor* t) {
-            auto tk = tok.lock();
+            auto tk = scene::reach(tok);
             if (!tk || !tk->graph) return;
             if (auto* n = tk->graph->resolveNode(nodeId); n && n->type() == scene::SceneNode::Type::GaussianSplat) {
                 std::vector<float> rows;

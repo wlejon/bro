@@ -658,16 +658,6 @@ void SceneGraph::render() {
     applyActiveCamera();
     updateVisibilityGates();
 
-    // 2D render path (CanvasScene)
-    if (canvasScene_) {
-        canvasScene_->reset();
-        canvasScene_->save();
-        canvasScene_->translate(-cameraX_, -cameraY_);
-        if (cameraZoom_ != 1.0f) {
-            canvasScene_->scale(cameraZoom_, cameraZoom_);
-        }
-    }
-
     // The 3D passes live in SceneRenderer; it walks this graph's nodes.
     renderer_.render3D();
     // The screen HtmlNodes, from the camera this frame drew with.
@@ -694,29 +684,38 @@ void SceneGraph::render() {
     //
     // Only 2D node types draw here. A node type that renders in 3D belongs to
     // SceneRenderer::render3D() and must never be reached from this walk.
+    //
+    // The layer is drawn while there is something in it, and once more to
+    // clear it: a scene of 3D nodes alone leaves its layer as it is, so the
+    // compositor sees nothing new in it.
     {
+        auto& flat = flatScratch_;
+        flat.clear();
         auto walk2D = [&](auto& self, SceneNode* n) -> void {
             if (!n->renderVisible()) return;
             const SceneNode::Type t = n->type();
             const bool is2D = t == SceneNode::Type::Shape ||
                               t == SceneNode::Type::Sprite ||
                               t == SceneNode::Type::Particles;
-            if (is2D && !n->hasWorldAnchor()) {
-                n->onRender(*this);
-            }
+            if (is2D && !n->hasWorldAnchor()) flat.push_back(n);
             for (auto* c : n->children()) self(self, c);
         };
         walk2D(walk2D, root_.get());
-    }
-
-    // Restore 2D camera
-    if (canvasScene_) {
-        canvasScene_->restore();
+        if (canvasScene_ && (!flat.empty() || clearedLayer_ != canvasScene_)) {
+            canvasScene_->reset();
+            canvasScene_->save();
+            canvasScene_->translate(-cameraX_, -cameraY_);
+            if (cameraZoom_ != 1.0f) canvasScene_->scale(cameraZoom_, cameraZoom_);
+            for (SceneNode* n : flat) n->onRender(*this);
+            canvasScene_->restore();
+            clearedLayer_ = flat.empty() ? canvasScene_ : nullptr;
+        }
     }
 
     // Hand the DOM element this frame's 3D layer for compositing (empty
     // when nothing 3D was drawn).
     if (layerCb_) layerCb_(renderer_.outputImage());
+    noteStillness();
 }
 
 bool SceneGraph::unprojectLocal(float localX, float localY,

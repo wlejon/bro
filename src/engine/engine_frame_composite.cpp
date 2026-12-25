@@ -305,9 +305,12 @@ void Engine::Impl::compositeLayers(const std::vector<UILayer>& layers, int offse
                     if (gfx::Canvas* canvas = fc.segmentCanvas()) at.draw(canvas, img, quad);
             },
             [&](const render::SceneLayerSource& src) {
-                fc.markVolatile();  // rendered every frame
+                fc.addKey(src.elementId);
                 for (auto& sg : sceneGraphs_) {
                     if (!sg.graph || sg.elementId != src.elementId) continue;
+                    // Rendered every frame, its picture new only while
+                    // something in it changes.
+                    fc.addKey(sg.graph->pictureGeneration());
                     if (sg.graph->renderer().hasMeshContent())
                         placeLayerImage(sg.graph->renderer().outputImage(), quad);
                     // Its screen HtmlNodes over it, far first, each on a whole

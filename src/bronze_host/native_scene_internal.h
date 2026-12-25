@@ -57,7 +57,7 @@ struct HostSceneGraphCell {
     dom::Element* canvas = nullptr;
 
     scene::SceneGraph* graph() const {
-        auto t = token.lock();
+        auto t = scene::reach(token);
         return t ? t->graph : nullptr;
     }
 };
@@ -77,12 +77,12 @@ struct HostSceneNodeCell {
     ~HostSceneNodeCell();
 
     scene::SceneGraph* graph() const {
-        auto t = token.lock();
+        auto t = scene::reach(token);
         return t ? t->graph : nullptr;
     }
 
     scene::SceneNode* node() const {
-        auto t = token.lock();
+        auto t = scene::reach(token);
         if (!t || !t->graph) return nullptr;
         if (cachedDestroyGen == t->destroyGeneration) return cachedNode;
         cachedNode = t->graph->resolveNode(id);
@@ -191,7 +191,7 @@ struct HostTerrainCell {
     bool hasHeightSource = false;
 
     scene::SceneGraph* graph() const {
-        auto t = token.lock();
+        auto t = scene::reach(token);
         return t ? t->graph : nullptr;
     }
 
@@ -204,7 +204,7 @@ struct HostTileWorldCell {
     std::unique_ptr<scene::TileWorld> world;
 
     scene::SceneGraph* graph() const {
-        auto t = token.lock();
+        auto t = scene::reach(token);
         return t ? t->graph : nullptr;
     }
 
@@ -217,12 +217,12 @@ struct HostTweenCell {
     uint32_t id = 0;
 
     scene::SceneGraph* graph() const {
-        auto t = token.lock();
+        auto t = scene::reach(token);
         return t ? t->graph : nullptr;
     }
 
     scene::Tween* tween() const {
-        auto t = token.lock();
+        auto t = scene::reach(token);
         return (t && t->graph) ? t->graph->findTween(id) : nullptr;
     }
 };
@@ -233,12 +233,12 @@ struct HostClipPlayerCell {
     uint32_t id = 0;
 
     scene::SceneGraph* graph() const {
-        auto t = token.lock();
+        auto t = scene::reach(token);
         return t ? t->graph : nullptr;
     }
 
     scene::ClipPlayer* player() const {
-        auto t = token.lock();
+        auto t = scene::reach(token);
         return (t && t->graph) ? t->graph->findClipPlayer(id) : nullptr;
     }
 };
@@ -270,7 +270,9 @@ inline HostSceneNodeCell* nodeCellOf(void* self) {
 
 inline scene::TerrainManager* terrainOf(void* self) {
     auto* c = static_cast<HostTerrainCell*>(self);
-    return (c && c->tag == kHostTerrainTag) ? c->manager.get() : nullptr;
+    if (!c || c->tag != kHostTerrainTag) return nullptr;
+    scene::reach(c->token);
+    return c->manager.get();
 }
 
 inline HostTerrainCell* terrainCellOf(void* self) {
@@ -280,7 +282,9 @@ inline HostTerrainCell* terrainCellOf(void* self) {
 
 inline scene::TileWorld* tileWorldOf(void* self) {
     auto* c = static_cast<HostTileWorldCell*>(self);
-    return (c && c->tag == kHostTileWorldTag) ? c->world.get() : nullptr;
+    if (!c || c->tag != kHostTileWorldTag) return nullptr;
+    scene::reach(c->token);
+    return c->world.get();
 }
 
 inline HostTileWorldCell* tileWorldCellOf(void* self) {

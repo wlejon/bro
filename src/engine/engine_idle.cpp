@@ -4,8 +4,9 @@
 // picture, and the loop then waits for work instead of the next vblank:
 // input, a wake from another thread, the next timer, a terminal's blink, or
 // kIdlePollMs, whichever comes first. Anything animating (a CSS animation, a
-// requestAnimationFrame loop, a playing video, a 3D scene or WebGL canvas)
-// keeps every frame presented, paced by the swapchain as before.
+// requestAnimationFrame loop, a playing video, a 3D scene in which something
+// moves or still settles (scene/scene_stillness.h), a WebGL canvas) keeps
+// every frame presented, paced by the swapchain as before.
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
 #include "engine/app_runtime.h"

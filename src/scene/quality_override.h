@@ -7,6 +7,8 @@
 // getters and SceneGraph's projection read it, so what the app set is kept
 // and comes back when the viewer hands a choice back to it.
 
+#include <cstdint>
+
 namespace bro::scene {
 
 struct QualityOverride {
@@ -33,6 +35,8 @@ struct QualityOverride {
 };
 
 const QualityOverride& qualityOverride();
+/// Grows each time it is set.
+uint64_t qualityOverrideGeneration();
 void setQualityOverride(const QualityOverride& q);
 
 } // namespace bro::scene
