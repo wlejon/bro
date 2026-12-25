@@ -629,7 +629,7 @@ The Notifications panel (`system/lib/notifications-panel.js`) has two tabs:
 - **Notifications**: quiet for an hour, three hours or until turned off, with when it ends; notifications shown with sound, silently or not at all; flashing allowed or never.
 - **In the background**: the volume while another window has focus, and pausing the app until you come back.
 
-The Privacy panel (`system/lib/privacy-panel.js`) is this app's permissions (docs/apps.md, Permissions) rather than settings: each capability it declares with the viewer's answer (Allow, Ask, Deny) and when it was last used, the files and folders picked for it with Forget beside each, and Forget every answer. Changes go to the grant store through `__bro.privacy` and reach the running app at once; only the viewer's own clicks there make them.
+The Privacy panel (`system/lib/privacy-panel.js`) is this app's permissions (docs/apps.md, Permissions) rather than settings: each capability it declares with the viewer's answer (Allow, Ask, Deny) and when it was last used, the files and folders picked for it with Forget beside each, and, once there are answers, a button that takes them all back. Changes go to the grant store through `__bro.privacy` and reach the running app at once; only the viewer's own clicks there make them.
 
 The Window panel (`system/lib/window-panel.js`) turns remembering on and off, shows the place kept for this app with a button to forget it, and sets keep-on-top.
 
