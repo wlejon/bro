@@ -257,8 +257,12 @@ Value annotate(const PageRef& p, Value spec) {
         a = *it;
     }
     bool moved = false;
+    edit::Annotation was = a;
     a = readAnnotation(spec, std::move(a), moved);
     const int at = placeOf(p);   // reading it may have run a script
+    was.font.clear();            // a change is set in Arial where it names no font
+    if (id && a.type == "text" && a.box.width() == was.box.width() && a.box.height() == was.box.height() && (a.contents != was.contents || a.size != was.size || a.bold != was.bold || !a.font.empty()))
+        a.box = attempt("page.annotate", [&] { return edit::regrown(*p.o->doc, was, a); });
     const int made = attempt("page.annotate", [&] { return edit::annotate(*p.o->doc, at, a, moved); });
     p.o->changed();
     return ev::fromDouble(made);

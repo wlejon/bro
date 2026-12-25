@@ -242,9 +242,9 @@ std::string Typesetter::draw(const std::string& given, const Look& look, const A
     return out;
 }
 
-gfx::Point Typesetter::extent(const std::string& text, const Look& look) {
+gfx::Point Typesetter::extent(const std::string& text, const Look& look, float most) {
     const Setting s = setting(text, look);
-    const std::vector<Line> lines = broken(text, s, 0);
+    const std::vector<Line> lines = broken(text, s, look.size > 0 ? most / look.size : 0);
     float wide = 0;
     for (const Line& l : lines) wide = std::max(wide, l.width);
     return {wide * look.size, ((static_cast<float>(lines.size()) - 1) * kLeading + s.ascent - s.descent) * look.size};

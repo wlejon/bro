@@ -135,7 +135,9 @@ bro.pdf.view = function (element, source, options) {};
  * - 'highlight', 'underline', 'strikeout', 'squiggly': `boxes`, of the text
  *   (those of a search hit, or of words)
  * - 'note': `x` and `y` of an icon, and its `text`
- * - 'text': `text` in a box; without `width` and `height` as large as it needs.
+ * - 'text': `text` in a box; without `width` and `height` as large as it needs,
+ *   with only `width` as high as its lines are then. The box of one whose text
+ *   or `size` is changed grows with it.
  *   `size`, `font`, `bold`, `color` of the letters, `fill` behind them
  * - 'ink': `strokes`, each a list of [x, y]
  * - 'line' (two), 'polyline', 'polygon': `points`, a list of [x, y]
