@@ -199,11 +199,17 @@ void serverLoopUnix() {
     while (s_running.load(std::memory_order_relaxed)) {
         if (s_serverFd < 0) break;
         pollfd pfd{s_serverFd, POLLIN, 0};
-        if (poll(&pfd, 1, 100) <= 0 || !(pfd.revents & POLLIN)) continue;
+        if (poll(&pfd, 1, 1000) <= 0 || !(pfd.revents & POLLIN)) continue;
         int clientFd = accept(s_serverFd, nullptr, nullptr);
         if (clientFd < 0) {
             if (!s_running.load(std::memory_order_relaxed)) break;
             continue;
+        }
+        // Woken to end, or a launch that came as this instance closes: not
+        // answered, it opens on its own.
+        if (!s_running.load(std::memory_order_relaxed)) {
+            close(clientFd);
+            break;
         }
         if (!peerMatchesSelf(clientFd)) {
             close(clientFd);
@@ -221,7 +227,7 @@ void serverLoopUnix() {
             need = wireLength(buf);
             if (need < 0 || (need > 0 && buf.size() >= size_t(need))) break;
         }
-        if (need > 0 && buf.size() >= size_t(need)) {
+        if (s_running.load(std::memory_order_relaxed) && need > 0 && buf.size() >= size_t(need)) {
             queueArgs(deserializeArgs(buf));
             char ack = 1;
             (void)!write(clientFd, &ack, 1);
@@ -337,23 +343,22 @@ bool requestSingleInstance(
     const std::wstring pipeName = L"\\\\.\\pipe\\" + base;
     const std::wstring mutexName = L"Local\\" + base;
 
-    HANDLE owner = CreateMutexW(nullptr, FALSE, mutexName.c_str());
-    const bool exists = owner && GetLastError() == ERROR_ALREADY_EXISTS;
-    if (exists) {
+    HANDLE owner = nullptr;
+    for (int attempt = 0;; ++attempt) {
+        owner = CreateMutexW(nullptr, FALSE, mutexName.c_str());
+        if (!owner) return true;
+        if (GetLastError() != ERROR_ALREADY_EXISTS) break;
         CloseHandle(owner);
         if (!forward) return false;
         // Someone owns the name: hand the arguments over, waiting up to a few
-        // seconds for its server (it may still be starting).
-        for (int attempt = 0; attempt < 60; ++attempt) {
-            if (sendTo(pipeName, currentArgs)) return false;
-            if (GetLastError() == ERROR_PIPE_BUSY) WaitNamedPipeW(pipeName.c_str(), 100);
-            else Sleep(50);
-        }
-        // An owner that never answers: run as a separate instance rather than
-        // not at all.
-        return true;
+        // seconds. Its server may still be starting, or it is closing and the
+        // name is free in a moment. An owner that does neither: run as a
+        // separate instance rather than not at all.
+        if (attempt == 60) return true;
+        if (sendTo(pipeName, currentArgs)) return false;
+        if (GetLastError() == ERROR_PIPE_BUSY) WaitNamedPipeW(pipeName.c_str(), 100);
+        else Sleep(50);
     }
-    if (!owner) return true;
     s_ownerMutex = owner;
 
     HANDLE first = makePipe(pipeName);
@@ -369,14 +374,15 @@ bool requestSingleInstance(
 
     int lockFd = open(lockPath.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (lockFd < 0) return true;  // fail closed: do not serve unguarded
-    if (flock(lockFd, LOCK_EX | LOCK_NB) != 0) {
-        close(lockFd);
-        if (!forward) return false;
-        for (int attempt = 0; attempt < 60; ++attempt) {
-            if (sendTo(sockPath, currentArgs)) return false;
-            usleep(50 * 1000);
+    for (int attempt = 0; flock(lockFd, LOCK_EX | LOCK_NB) != 0; ++attempt) {
+        // Owned: handed over, or, when the owner is closing, ours in a moment.
+        // One that never answers: run as a separate instance.
+        const bool handed = forward && attempt < 60 && sendTo(sockPath, currentArgs);
+        if (handed || !forward || attempt == 60) {
+            close(lockFd);
+            return forward && !handed;
         }
-        return true;
+        usleep(50 * 1000);
     }
     s_lockFd = lockFd;
 
@@ -405,9 +411,8 @@ bool requestSingleInstance(
 #endif
 }
 
-void shutdownSingleInstance() {
+void stopAnsweringInstances() {
     const bool wasRunning = s_running.exchange(false, std::memory_order_relaxed);
-    (void)wasRunning;
 
 #ifdef _WIN32
     if (wasRunning && !s_boundPipeName.empty()) {
@@ -415,17 +420,22 @@ void shutdownSingleInstance() {
         HANDLE h = CreateFileW(s_boundPipeName.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
         if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
     }
-#endif
-    if (s_serverThread.joinable()) {
-        s_serverThread.join();
-    }
-#ifdef _WIN32
+    if (s_serverThread.joinable()) s_serverThread.join();
     s_boundPipeName.clear();
-    if (s_ownerMutex) {
-        CloseHandle(s_ownerMutex);
-        s_ownerMutex = nullptr;
-    }
 #else
+    if (wasRunning && !s_boundSocketPath.empty()) {
+        // Wake the server out of poll.
+        const int fd = cloexecUnixSocket();
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        std::memcpy(addr.sun_path, s_boundSocketPath.c_str(), s_boundSocketPath.size() + 1);
+        if (fd >= 0) {
+            fcntl(fd, F_SETFL, O_NONBLOCK);
+            (void)!connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+            close(fd);
+        }
+    }
+    if (s_serverThread.joinable()) s_serverThread.join();
     if (s_serverFd >= 0) {
         close(s_serverFd);
         s_serverFd = -1;
@@ -434,6 +444,17 @@ void shutdownSingleInstance() {
         unlink(s_boundSocketPath.c_str());
         s_boundSocketPath.clear();
     }
+#endif
+}
+
+void shutdownSingleInstance() {
+    stopAnsweringInstances();
+#ifdef _WIN32
+    if (s_ownerMutex) {
+        CloseHandle(s_ownerMutex);
+        s_ownerMutex = nullptr;
+    }
+#else
     if (s_lockFd >= 0) {
         close(s_lockFd);  // releases the flock
         s_lockFd = -1;

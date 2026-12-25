@@ -209,6 +209,8 @@ bool reclaimSingleInstance() {
     return primary;
 }
 
+void stopAnsweringInstances() { platform::desktop::stopAnsweringInstances(); }
+
 void releaseSingleInstance() {
     // Unconditional: bro.window.requestSingleInstance claims a channel too.
     platform::desktop::shutdownSingleInstance();

@@ -1,6 +1,7 @@
 #include "engine/engine.h"
 #include "engine/engine_impl.h"
 #include "scene/scene_graph.h"
+#include "engine/app_runtime.h"
 #include "engine/audio_timeline.h"  // ~Engine destroys audioTimeline_
 #include "engine/audio_emitter_manager.h"  // ~Engine destroys worldAudio_
 #include "engine/control.h"
@@ -81,6 +82,7 @@ void Engine::stopBackgroundServices() {
 
 void Engine::shutdown() {
     if (impl_->shutdownDone_) return;
+    stopAnsweringInstances();
     // The page goes as a closed tab does: `pagehide` first, while everything
     // its handlers reach still runs (a recording saved, a session kept).
     // A server has no page to hide; its units' harvests are written all the
@@ -94,6 +96,10 @@ void Engine::shutdown() {
         impl_->window_->hide();
         impl_->window_->sync();
     }
+    // All is written and the window is gone. The rest can take a while (a
+    // compile to stop, gigabytes to give back), and an app opened again
+    // meanwhile is not to be handed to this process.
+    releaseSingleInstance();
     // Terminal sessions parked for a next page that will not come (the
     // pagehide just fired may have parked some) end now, as their elements'
     // would, while everything a TermSession's teardown reaches is still up.
@@ -149,6 +155,7 @@ void Engine::Impl::teardown() {
     // Headless (and an engine embedded without run()) ends here: the page's
     // pagehide before anything it could reach is stopped.
     if (!shutdownDone_) {
+        stopAnsweringInstances();
         if (displayMode_ != DisplayMode::Server) firePageHide();
         else writeAotHarvests();
     }

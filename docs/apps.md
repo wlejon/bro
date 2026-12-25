@@ -251,6 +251,9 @@ way. A single-instance target that is running gets the `instance` event above
 rather than a second window. `bro.app.find(id)` says where it would be found.
 See [app-api.js](app-api.js).
 
+An instance that has begun to close is handed nothing: a launch meanwhile waits
+until its `pagehide` and storage are done, then opens as the running instance.
+
 `bro-headless` claims the channel only with `--single-instance`, so parallel
 test runs of one app never hand off to each other.
 

@@ -59,8 +59,12 @@ std::string currentWorkingDirectory();
 enum class InstanceClaim { Primary, HandedOff };
 InstanceClaim claimSingleInstance(const EngineConfig& config, const std::string& launchNotification = {});
 
-/// Give the channel up on the way out (both drivers call it after the Engine
-/// is gone): the socket is removed and the server thread joined, so the next
+/// This process begins to close: a launch from here on is not handed to it, and
+/// waits until releaseSingleInstance to be the primary.
+void stopAnsweringInstances();
+
+/// Give the channel up on the way out (Engine::shutdown, once what the page
+/// keeps is written; the drivers again, for a start that failed): the socket is removed and the server thread joined, so the next
 /// launch becomes the primary. A no-op when nothing holds a channel.
 void releaseSingleInstance();
 

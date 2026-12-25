@@ -20,6 +20,10 @@ bool requestSingleInstance(
     bool forward = true
 );
 
+/// The first half of shutdownSingleInstance, for an instance that begins to
+/// close: launches are answered no more, and wait for the name to be free.
+void stopAnsweringInstances();
+
 /// Shuts down single-instance IPC server and releases lock.
 void shutdownSingleInstance();
 
