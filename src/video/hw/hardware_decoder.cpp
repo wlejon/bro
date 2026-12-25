@@ -1,5 +1,7 @@
 #include "video/hw/hardware_decoder.h"
 
+#include "video/device_decoder.h"
+
 #include "util/log.h"
 #include "video/hw/stream.h"
 
@@ -186,7 +188,7 @@ std::unique_ptr<VideoDecoder> createHardwareDecoder(Codec codec, std::span<const
     if (!device.vulkan) return nullptr;
     std::unique_ptr<Stream> stream = codec == Codec::AV1 ? createAv1Stream(device, configuration, container) : createVp9Stream(device, container);
     if (!stream) return nullptr;
-    return std::make_unique<HardwareDecoder>(std::move(stream), std::move(software));
+    return whileDeviceLives(std::make_unique<HardwareDecoder>(std::move(stream), std::move(software)));
 }
 
 } // namespace bro::video::hw

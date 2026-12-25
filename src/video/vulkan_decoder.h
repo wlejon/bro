@@ -12,7 +12,8 @@ namespace bro::video {
 
 /// The device that decodes H.264 and H.265 here, and AV1 and VP9 in hw/
 /// (VK_KHR_video_decode_queue), for every decoder made from here on; null when
-/// it is about to go. Its decoders go first.
+/// it is about to go, which every decoder on it still held lets go of first
+/// (device_decoder.h).
 void setVideoDevice(render::VulkanContext* vulkan);
 
 /// Whether that device decodes `codec`.

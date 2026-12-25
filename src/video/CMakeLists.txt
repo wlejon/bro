@@ -19,6 +19,7 @@ add_library(bro_video STATIC
     camera_feed.cpp
     video_decoder.cpp
     av1_decoder.cpp
+    device_decoder.cpp
     vulkan_decoder.cpp
     h264_stream.cpp
     h265_stream.cpp

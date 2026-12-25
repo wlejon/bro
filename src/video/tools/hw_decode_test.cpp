@@ -36,6 +36,10 @@ namespace {
 
 constexpr int kWidth = 640, kHeight = 360, kFrames = 45;
 
+// One still held when the device goes, as a script's reader is.
+std::unique_ptr<VideoDecoder> outliving;
+MediaPacket outlivingPacket;
+
 enum class Outcome { Same, Different, NotHere };
 
 struct Shot {
@@ -199,6 +203,9 @@ Outcome compare(const char* name, WebmEncoder::Codec kind, bool hdr) {
             return Outcome::Different;
         }
     }
+    outliving = hw::createHardwareDecoder(track.codec, track.codecPrivate, track.colour, software);
+    outlivingPacket = packets.front();
+    if (outliving) outliving->decode(outlivingPacket);
     const auto decoder = software();
     if (!decoder || !decodeAll(*decoder, packets, cpu)) {
         std::printf("FAIL %s: refused by the CPU's decoder\n", name);
@@ -236,6 +243,10 @@ int main() {
         compare("av1_10bit", WebmEncoder::Codec::AV1, true),
     };
     setVideoDevice(nullptr);
+    if (VideoFrame none; outliving && (outliving->nextFrame(none) || outliving->decode(outlivingPacket))) {
+        std::puts("FAIL: a decoder goes on without its device");
+        return 1;
+    }
 
     const uint32_t errors = render::vulkanValidationErrorCount();
     if (errors) std::printf("FAIL: %u validation errors\n", errors);

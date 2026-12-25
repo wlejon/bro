@@ -4,6 +4,7 @@
 
 #include "video/vulkan_decoder.h"
 
+#include "video/device_decoder.h"
 #include "video/packet_units.h"
 #ifndef __APPLE__
 #include "video/hw/device.h"
@@ -626,7 +627,7 @@ private:
 } // namespace
 
 void setVideoDevice(render::VulkanContext* vulkan) {
-    g_device.store(vulkan);
+    if (g_device.exchange(vulkan) != vulkan) releaseDeviceDecoders();
 #ifndef __APPLE__
     hw::setDevice(vulkan);
 #endif
@@ -646,7 +647,7 @@ std::unique_ptr<VideoDecoder> createVulkanDecoder(Codec codec, std::span<const u
     render::VulkanContext* const vulkan = g_device.load();
     auto decoder = std::make_unique<VulkanDecoder>(*vulkan, codec, container);
     if (!decoder->init(codec, configuration)) return nullptr;
-    return decoder;
+    return whileDeviceLives(std::move(decoder));
 }
 
 } // namespace bro::video
