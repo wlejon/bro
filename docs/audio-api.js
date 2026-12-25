@@ -122,11 +122,12 @@
 /**
  * The fields `decodeAudioFile` returns, and that `decodeAudioData` also sets
  * on the AudioBuffer it resolves with (and on the returned promise itself).
- * Audio is always resampled to the engine rate.
+ * The audio is resampled: by `decodeAudioFile` to the engine rate, by
+ * `decodeAudioData` to the context's.
  * @typedef {Object} AudioDecodedBuffer
  * @property {Float32Array} samples -  Interleaved samples, `numFrames * channels` long.
  * @property {number} channels -  Channel count of the file.
- * @property {number} sampleRate -  The ENGINE sample rate (not the file's).
+ * @property {number} sampleRate -  The rate it was resampled to (not the file's).
  * @property {number} numFrames -  Frames after resampling.
  */
 
@@ -913,11 +914,14 @@ class AudioListener {
 class AudioContext {
 
   /**
-   * The options are checked, and change nothing: every context has the engine's
-   * rate and latency.
+   * A context made with a `sampleRate` runs its whole graph at it, worklets,
+   * decodeAudioData and what comes in (the microphone, streams, elements)
+   * included; the sound is converted to the engine's rate on its way out.
+   * `latencyHint` is checked, and changes nothing.
    * @param {Object} [options]
    * @param {'interactive'|'balanced'|'playback'|number} [options.latencyHint]
-   * @param {number} [options.sampleRate] 3000..768000, NotSupportedError otherwise.
+   * @param {number} [options.sampleRate] 3000..768000, NotSupportedError
+   *        otherwise; the engine's when left out. Kept to a whole number.
    */
   constructor(options) {}
 
@@ -931,7 +935,7 @@ class AudioContext {
    */
   currentTime;
 
-  /** The engine sample rate. @readonly @type {number} */
+  /** The rate its graph runs at. @readonly @type {number} */
   sampleRate;
 
   /**
