@@ -132,6 +132,15 @@ function assertTiles(text, opts) {
          'word-spacing must widen the SPACE cluster, not its neighbours');
   assert(Math.abs(spaced.clusters[0].advance - plain.clusters[0].advance) < 0.01,
          "word-spacing must not touch 'a'");
+  // A no-break space separates words as well, and the box is as wide as what is drawn.
+  const held = shape('M.\u00a0P.', ARIAL), wide = shape('M.\u00a0P.', { ...ARIAL, wordSpacing: 12 });
+  assert(Math.abs(wide.width - held.width - 12) < 0.01, `a no-break space takes word-spacing: ${held.width}, ${wide.width}`);
+  for (const ws of ['normal', 'pre', 'nowrap']) {
+    const e = document.createElement('span'); e.textContent = 'M.\u00a0P.'; e.style.cssText = `display:inline-block;font:20px Arial;white-space:${ws}`;
+    document.body.appendChild(e); const before = e.getBoundingClientRect().width;
+    e.style.wordSpacing = '12px'; const after = e.getBoundingClientRect().width; e.remove();
+    assert(Math.abs(after - before - 12) < 0.1, `in a box with white-space ${ws}: ${before}, ${after}`);
+  }
 }
 
 // --- byteOffsetToX / xToByteOffset round-trip on cluster boundaries --------

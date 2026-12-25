@@ -277,7 +277,8 @@ void ShapedRun::finalize() {
     for (auto& c : clusters_) {
         auto it = std::upper_bound(starts.begin(), starts.end(), c.byteStart);
         c.byteEnd = (it == starts.end()) ? textEnd : *it;
-        c.isWordSep = (c.byteEnd - c.byteStart == 1) && text_[c.byteStart] == ' ';
+        const std::string_view of = std::string_view(text_).substr(c.byteStart, c.byteEnd - c.byteStart);
+        c.isWordSep = of == " " || of == "\xC2\xA0";
     }
 
     for (std::size_t i = 0; i < glyphs_.size(); ++i) {

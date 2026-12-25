@@ -199,7 +199,7 @@ private:
         uint32_t glyphFirst = 0;
         uint32_t glyphCount = 0;
         float    advance    = 0.0f;  // natural, unspaced
-        bool     isWordSep  = false; // exactly one U+0020 — CSS word-spacing
+        bool     isWordSep  = false; // one U+0020 or U+00A0: CSS word-spacing
         bool     rtl        = false;
     };
 
