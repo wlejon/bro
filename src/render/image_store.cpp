@@ -7,6 +7,7 @@
 #include "util/main_loop_wake.h"
 
 #include "render/image_codecs.h"
+#include "render/image_source.h"
 
 #include "broimage/codec.h"
 #include "broimage/decode.h"
@@ -333,6 +334,11 @@ void ImageStore::run(const std::shared_ptr<ImageRequest>& req, ImageWork work) {
             req->error_ = err.empty() ? std::string("the image could not be decoded") : err;
             req->state_.store(ImageRequest::State::Failed, std::memory_order_release);
         }
+    }
+    if (!ok && !req->key_.empty()) {
+        // The key of a file is its path, size and time (resolveImageSource).
+        const std::string name = req->key_.compare(0, 5, "file:") == 0 ? req->key_.substr(5, req->key_.find('|') - 5) : req->key_.substr(0, 200);
+        tellOfBrokenImage(req->error_.find(name) == std::string::npos ? name + ": " + req->error_ : req->error_);
     }
     req->cv_.notify_all();
     {

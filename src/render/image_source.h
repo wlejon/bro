@@ -43,7 +43,11 @@ struct ImageSource {
 ImageSource resolveImageSource(const std::string& url, const std::string& basePath,
                                bool oriented = true);
 
-// The (cached, or newly started) request decoding `src`; null for Kind::None.
+// A warning in the log, once for each `why`.
+void tellOfBrokenImage(const std::string& why);
+
+// The (cached, or newly started) request decoding `src`; null for Kind::None,
+// of which the log is told why.
 std::shared_ptr<ImageRequest> requestImage(const ImageSource& src);
 
 // The natural size from the source's header, on the calling thread: a file's

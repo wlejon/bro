@@ -2,6 +2,7 @@
 
 #include "util/asset_path.h"
 #include "util/load_timing.h"
+#include "util/log.h"
 #include "util/object_url.h"
 #include "util/remote_asset.h"
 #include "util/resource_interceptor.h"
@@ -10,12 +11,16 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
+#include <set>
 #include <sstream>
 #include <system_error>
 
 namespace bro::render {
 
 namespace {
+
+const std::string kEmptyUrl = "empty URL";   // an element with nothing to show yet, and no fault
 
 // FNV-1a over a data: URL, so the key of a multi-megabyte inline image is not
 // the image.
@@ -58,7 +63,7 @@ ImageSource resolveImageSource(const std::string& url, const std::string& basePa
     ImageSource src;
     src.oriented = oriented;
     if (url.empty()) {
-        src.error = "empty URL";
+        src.error = kEmptyUrl;
         return src;
     }
 
@@ -169,8 +174,20 @@ ImageSource resolveImageSource(const std::string& url, const std::string& basePa
     return src;
 }
 
+// Once for each, as a page asks again for what it has not got.
+void tellOfBrokenImage(const std::string& why) {
+    static std::mutex mu;
+    static auto* told = new std::set<std::string>();
+    std::lock_guard lock(mu);
+    // (A page can make up any number of names.)
+    if (told->size() < 1000 && told->insert(why).second) LOG_WARN("an image cannot be shown: %s", why.c_str());
+}
+
 std::shared_ptr<ImageRequest> requestImage(const ImageSource& src) {
-    if (src.kind == ImageSource::Kind::None || src.key.empty()) return nullptr;
+    if (src.kind == ImageSource::Kind::None || src.key.empty()) {
+        if (!src.error.empty() && src.error != kEmptyUrl) tellOfBrokenImage(src.error);
+        return nullptr;
+    }
     ImageStore& store = ImageStore::instance();
     if (auto cached = store.find(src.key)) return cached;
 
