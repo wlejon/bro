@@ -144,10 +144,36 @@ only place a pointer into the JS heap (`typedArrayInfo`) may reach the
 backend. An error the binding decides goes down the ring
 (`syntheticError`), so `getError` keeps call order.
 
+## WebGPU bindings
+
+The core is `src/webgpu/gpu` (one class for each `GPU*` interface, on the
+frame thread) and `src/webgpu/spirv` (WGSL to SPIR-V). The binding is a lazy
+module that the first touch of `navigator.gpu`, a `GPU*` global or
+`getContext('webgpu')` installs:
+
+- `webgpu_convert` and `webgpu_descriptors` turn dictionaries into the core's
+  descriptors by WebIDL's rules. A `GpuPath` on the stack says where a value
+  is, and is written out only for an error.
+- `webgpu_device`, `webgpu_queue`, `webgpu_resources`, `webgpu_encoders`,
+  `webgpu_external` and `webgpu_canvas` are the `bindClass` classes over cells
+  that hold the core's `shared_ptr`.
+- `js/webgpu.js` has what is not called often: `GPU`, `GPUAdapter`,
+  `GPUDevice` (over a native handle), the errors and the constants.
+
+`engine::GpuCanvases` owns the canvas contexts, ends their frames when it
+composites them, and calls the binding's hooks: `turn` (every turn: the
+devices' `tick()`, uncaptured errors, loss, external textures that have
+expired), `waiting` (something is outstanding, so the loop does not idle) and
+`end` (the page is going). With no device each is one test of an empty list.
+
+An `ArrayBuffer` from `getMappedRange` is over the mapped memory itself, so
+`unmap`, `destroy` and the loss of the device detach it before the core lets
+the memory go.
+
 ## Workers
 
 A `Worker` is its own thread and realm with brokit, `ImageBitmap`,
-`VideoEncoder` / `GifEncoder`, geometry globals (`DOMRect`, `DOMPoint`,
+`VideoEncoder` / `GifEncoder`, WebCodecs, geometry globals (`DOMRect`, `DOMPoint`,
 `DOMMatrix`, `DOMQuad`), `SharedArrayBuffer` (plus `Atomics.wait` / `notify` /
 `waitAsync` shared across main and Worker threads), and a cut-down `bro`
 (`installWorkerBroRoot`): `bro.net` +
@@ -160,6 +186,25 @@ lm, soundml compute (`stt`, `tts`, `diar`, `rave`, `music`), diffusion +
 themes, search). No
 `bro.time`, `bro.window`, `bro.settings`, scene, `AudioContext` or
 `bro.mic`, and `document` is a `ReferenceError`.
+
+A `SharedWorker` and a running service worker are the same thread
+(`host_worker_thread.cpp`) under a `WorkerRole` (`host_worker_role.h`), which
+gives it its global and is told how its script went. No page has an object of
+one, so `reapRoleWorkers` joins those that ended, once a frame.
+
+What crosses threads is in `host_realm_link.h`: a `Mailbox` per JS thread, a
+`RealmLink` naming one realm, and `postToRealm`, which runs a closure there or
+drops it when the realm has gone. A `MessagePort` listed in a transfer list
+goes as a `PortEnd` (`host_message_ports.h`). `endRealmSharing` ends what a
+realm holds with others: ports, locks, shared workers, being a client.
+
+Service workers are one broker (`host_service_worker_broker.h`) under a mutex:
+registrations and lifecycle in `host_service_worker_broker.cpp`, threads,
+events and clients in `host_service_worker_events.cpp`. No JS value is touched
+under that mutex. A page's `fetch` and `XMLHttpRequest` reach the worker
+through brokit's `Request._fetch.__intercept`, and its own loads (page,
+scripts, sheets, images, fonts, media) through `util/resource_interceptor.h`;
+without a worker that listens for `fetch`, each load costs one atomic read.
 
 ## Differences from the web
 
@@ -185,8 +230,9 @@ themes, search). No
   (`host_node_sweep.cpp`) once neither their document wrapper nor any parsed
   node in the tree remains reachable from JS. Appending a parsed node into the
   main document adopts it out of the parsed document first.
-- `VideoEncoder` / `GifEncoder`: no `VideoFrame`; `addCanvasFrame` takes a 2D
-  canvas only (use `addViewportFrame` for WebGL/scene); call `finish()` or the
-  file has no trailer.
+- `VideoEncoder` with a `path` (bro's file writer; with an `output` callback it
+  is WebCodecs') and `GifEncoder`: `addCanvasFrame` takes a 2D canvas only
+  (use `addViewportFrame` for WebGL/scene); call `finish()` or the file has no
+  trailer.
 - `settings.get` types values by content, so a string that reads as a number
   comes back as a number.

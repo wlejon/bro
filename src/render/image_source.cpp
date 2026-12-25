@@ -1,8 +1,10 @@
 #include "render/image_source.h"
 
 #include "util/asset_path.h"
+#include "util/load_timing.h"
 #include "util/object_url.h"
 #include "util/remote_asset.h"
+#include "util/resource_interceptor.h"
 #include "util/subresource_access.h"
 
 #include <cstdio>
@@ -37,6 +39,17 @@ bool readWholeFile(const std::string& path, std::vector<uint8_t>& out) {
     out.resize(static_cast<size_t>(size));
     if (size > 0) f.read(reinterpret_cast<char*>(out.data()), size);
     return static_cast<bool>(f) || f.eof();
+}
+
+// A service worker's answer for `name` (util/resource_interceptor.h).
+bool decodeAnswer(const util::InterceptedResource& answer, const std::string& name, bool orient, DecodedImage& out,
+                  std::string& err) {
+    if (answer.failed || answer.bytes.empty()) {
+        err = "the service worker answered " + name + " with no image";
+        return false;
+    }
+    return decodeImageData(reinterpret_cast<const uint8_t*>(answer.bytes.data()), answer.bytes.size(), orient, out,
+                           err, /*animate=*/true);
 }
 
 }  // namespace
@@ -86,7 +99,7 @@ ImageSource resolveImageSource(const std::string& url, const std::string& basePa
         }
         src.kind = ImageSource::Kind::Remote;
         src.url = url;
-        src.key = url + orientSuffix(oriented);
+        src.key = url + util::interceptorTag() + orientSuffix(oriented);
         return src;
     }
 
@@ -138,7 +151,8 @@ ImageSource resolveImageSource(const std::string& url, const std::string& basePa
         return src;
     }
     const auto size = std::filesystem::file_size(fp, ec);
-    if (ec) {
+    // (A service worker may answer for a file that is not there.)
+    if (ec && !util::resourceInterceptorInstalled()) {
         src.error = "cannot open " + path;
         return src;
     }
@@ -147,7 +161,7 @@ ImageSource resolveImageSource(const std::string& url, const std::string& basePa
     src.kind = ImageSource::Kind::File;
     src.path = path;
     src.key = "file:" + path + "|" + std::to_string(size) + "|" + std::to_string(stamp) +
-              orientSuffix(oriented);
+              util::interceptorTag() + orientSuffix(oriented);
     return src;
 }
 
@@ -162,9 +176,17 @@ std::shared_ptr<ImageRequest> requestImage(const ImageSource& src) {
     case ImageSource::Kind::File:
         work = [path = src.path, orient](DecodedImage& out, std::string& err) {
             std::vector<uint8_t> bytes;
-            if (!readWholeFile(path, bytes)) {
-                err = "cannot read " + path;
-                return false;
+            {
+                util::LoadTimer timer(path, util::ResourceKind::Image);
+                if (const auto answer = util::interceptResource(path, util::ResourceKind::Image)) {
+                    timer.loaded(answer->bytes.size());
+                    return decodeAnswer(*answer, path, orient, out, err);
+                }
+                if (!readWholeFile(path, bytes)) {
+                    err = "cannot read " + path;
+                    return false;
+                }
+                timer.loaded(bytes.size());
             }
             return decodeImageData(bytes.data(), bytes.size(), orient, out, err, /*animate=*/true);
         };
@@ -186,7 +208,16 @@ std::shared_ptr<ImageRequest> requestImage(const ImageSource& src) {
         break;
     case ImageSource::Kind::Remote:
         work = [url = src.url, orient](DecodedImage& out, std::string& err) {
-            const std::string body = util::fetchRemoteCached(url);
+            std::string body;
+            {
+                util::LoadTimer timer(url, util::ResourceKind::Image);
+                if (const auto answer = util::interceptResource(url, util::ResourceKind::Image)) {
+                    timer.loaded(answer->bytes.size());
+                    return decodeAnswer(*answer, url, orient, out, err);
+                }
+                body = util::fetchRemoteCached(url);
+                timer.loaded(body.size());
+            }
             if (body.empty()) {
                 err = "could not fetch " + url;
                 return false;

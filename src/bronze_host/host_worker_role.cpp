@@ -1,0 +1,68 @@
+#include "bronze_host/host_worker_role.h"
+
+#include "bronze_host/host_worker_internal.h"
+
+#include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <utility>
+#include <vector>
+
+namespace bro::bronze_host {
+
+namespace {
+
+std::mutex g_mu;
+std::vector<std::unique_ptr<WorkerInstance>> g_running;
+std::atomic<size_t> g_count{0};  // so a frame with none takes no lock
+
+}  // namespace
+
+uint64_t startRoleWorker(RoleWorkerScript script, std::unique_ptr<WorkerRole> role) {
+    const uint64_t id = nextWorkerId();
+    auto worker = std::make_unique<WorkerInstance>(std::move(script.path), std::move(script.baseFolder), script.mounts,
+                                                   id, std::move(script.source), script.module, std::string(),
+                                                   std::move(script.appDir));
+    worker->setRole(std::move(role));
+    std::lock_guard<std::mutex> lock(g_mu);
+    worker->start();
+    g_running.push_back(std::move(worker));
+    g_count.store(g_running.size(), std::memory_order_release);
+    return id;
+}
+
+void stopRoleWorker(uint64_t id) {
+    std::lock_guard<std::mutex> lock(g_mu);
+    for (const auto& w : g_running)
+        if (w->id() == id) w->requestStop();
+}
+
+void reapRoleWorkers() {
+    if (g_count.load(std::memory_order_acquire) == 0) return;
+    std::vector<std::unique_ptr<WorkerInstance>> ended;
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        for (auto it = g_running.begin(); it != g_running.end();) {
+            if ((*it)->isAlive()) {
+                ++it;
+            } else {
+                ended.push_back(std::move(*it));
+                it = g_running.erase(it);
+            }
+        }
+        g_count.store(g_running.size(), std::memory_order_release);
+    }
+    // Joined here, outside the lock.
+}
+
+void stopAllRoleWorkers() {
+    std::vector<std::unique_ptr<WorkerInstance>> all;
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        all.swap(g_running);
+        g_count.store(0, std::memory_order_release);
+        for (const auto& w : all) w->requestStop();
+    }
+}
+
+}  // namespace bro::bronze_host

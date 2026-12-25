@@ -30,6 +30,7 @@ endforeach()
 find_package(Vulkan REQUIRED)
 
 add_library(bro_vulkan STATIC
+    device_planes.cpp
     vulkan_compute.cpp
     vulkan_compute_export.cpp
     vulkan_compute_timing.cpp

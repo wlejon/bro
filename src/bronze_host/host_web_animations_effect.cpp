@@ -110,26 +110,33 @@ void setTimingMembers(ObjectBuilder& o, const dom::WebAnimation& rec) {
 // effect is not in effect (outside its active interval with no fill there).
 bool computedProgress(const dom::WebAnimation& rec, double localTime,
                       double& progress, double& iteration) {
+    const dom::WebAnimTimes times = rec.times();
     const double active = rec.activeDuration();
-    const double beforeEnd = std::max(std::min(rec.delay, rec.endTimeMs()), 0.0);
-    const double activeEnd = std::max(std::min(rec.delay + active, rec.endTimeMs()), 0.0);
+    const double beforeEnd = std::max(std::min(times.delay, rec.endTimeMs()), 0.0);
+    const double activeEnd = std::max(std::min(times.delay + active, rec.endTimeMs()), 0.0);
+    // At a progress timeline's own ends the active interval includes its ends.
+    const bool atLimit = rec.atTimelineLimit();
+    if (atLimit && std::fabs(localTime - beforeEnd) < 1e-6) localTime = beforeEnd;
+    if (atLimit && std::fabs(localTime - activeEnd) < 1e-6) localTime = activeEnd;
     double activeTime;
     bool after = false;
     bool before = false;
     if (localTime < beforeEnd) {
         if (!rec.fillsBackwards()) return false;
         before = true;
-        activeTime = std::max(localTime - rec.delay, 0.0);
+        activeTime = std::max(localTime - times.delay, 0.0);
     } else if (localTime >= activeEnd && std::isfinite(active)) {
-        if (!rec.fillsForwards()) return false;
+        if (!rec.fillsForwards() && !(atLimit && localTime == activeEnd)) return false;
         after = true;
-        activeTime = std::max(std::min(localTime - rec.delay, active), 0.0);
+        activeTime = std::max(std::min(localTime - times.delay, active), 0.0);
     } else {
-        activeTime = localTime - rec.delay;
+        activeTime = localTime - times.delay;
     }
 
-    double overall = rec.duration == 0 ? (after ? rec.iterations : 0.0)
-                                       : activeTime / rec.duration;
+    double overall = times.duration == 0 ? (after ? rec.iterations : 0.0)
+                                         : activeTime / times.duration;
+    // (Fitting times to a range rounds: a whole count of iterations stays one.)
+    if (rec.timeline && std::fabs(overall - std::round(overall)) < 1e-9) overall = std::round(overall);
     double simple = std::isfinite(overall) ? std::fmod(overall, 1.0) : std::fmod(rec.iterations, 1.0);
     if (simple == 0 && (after || localTime >= beforeEnd) && activeTime == active &&
         rec.iterations != 0) {
@@ -207,18 +214,25 @@ void decorateKeyframeEffectProto(ObjectBuilder& b) {
         ObjectBuilder o;
         if (!rec || !eng) return o.get();
         setTimingMembers(o, *rec);
-        o.set("activeDuration", ev::fromDouble(rec->activeDuration()));
-        o.set("endTime", ev::fromDouble(rec->endTimeMs()));
+        if (rec->timeline) {
+            // As they run: fitted to the range, in percent of the timeline.
+            const dom::WebAnimTimes times = rec->times();
+            o.set("delay", animationTimeValue(*rec, times.delay));
+            o.set("endDelay", animationTimeValue(*rec, times.endDelay));
+            o.set("duration", animationTimeValue(*rec, times.duration));
+        }
+        o.set("activeDuration", animationTimeValue(*rec, rec->activeDuration()));
+        o.set("endTime", animationTimeValue(*rec, rec->endTimeMs()));
         std::optional<double> local = rec->state == dom::WebAnimState::Idle
                                           ? std::nullopt
                                           : rec->currentTimeMs(eng->clock().now());
         double progress = 0, iteration = 0;
         if (local && computedProgress(*rec, *local, progress, iteration)) {
-            o.set("localTime", ev::fromDouble(*local));
+            o.set("localTime", animationTimeValue(*rec, *local));
             o.set("progress", ev::fromDouble(progress));
             o.set("currentIteration", ev::fromDouble(iteration));
         } else {
-            o.set("localTime", local ? ev::fromDouble(*local) : ev::null());
+            o.set("localTime", local ? animationTimeValue(*rec, *local) : ev::null());
             o.set("progress", ev::null());
             o.set("currentIteration", ev::null());
         }
@@ -234,8 +248,8 @@ void decorateKeyframeEffectProto(ObjectBuilder& b) {
         return hostArrayOf(frames.size(), [&frames](size_t i) {
             const dom::WebAnimKeyframe& kf = frames[i];
             ObjectBuilder o;
-            o.set("offset", ev::fromDouble(kf.offset));
-            o.set("computedOffset", ev::fromDouble(kf.offset));
+            o.set("offset", kf.rangeName.empty() ? ev::fromDouble(kf.offset) : keyframeRangeValue(kf));
+            o.set("computedOffset", kf.placed ? ev::fromDouble(kf.offset) : ev::null());
             o.set("easing", ev::fromUtf8(kf.hasEasing ? kf.easing.toString() : "linear"));
             o.set("composite", ev::fromUtf8("auto"));
             for (const auto& [prop, value] : kf.props) {
@@ -370,15 +384,20 @@ bool parseEffectTiming(Value objIn, dom::WebAnimation& a, uint32_t& setMask,
 Value documentTimelineValue() {
     auto& st = hostContext().slot<WebAnimationsTimelineState>(HostSlot::WebAnimations);
     if (!st.documentTimeline) {
-        st.documentTimeline = std::make_unique<ev::Persistent>(g_documentTimelineClass.make(nullptr, [](void*) {}));
+        st.documentTimeline = std::make_unique<ev::Persistent>(
+            // (a payload, if an empty one, so the class knows it: isDocumentTimeline)
+            g_documentTimelineClass.make(&g_documentTimelineClass, [](void*) {}));
     }
     return st.documentTimeline->get();
 }
+
+bool isDocumentTimeline(Value v) { return g_documentTimelineClass.isInstance(v); }
 
 void installTimelineAndEffectClasses() {
     g_animationTimelineClass.install("AnimationTimeline", 0, nullptr, decorateTimelineProto);
     g_documentTimelineClass.install("DocumentTimeline", 0, nullptr, nullptr);
     g_documentTimelineClass.inherit(g_animationTimelineClass);
+    installScrollTimelineClasses(g_animationTimelineClass);
     g_animationEffectClass.install("AnimationEffect", 0, nullptr, nullptr);
     g_keyframeEffectClass.install("KeyframeEffect", 0, nullptr, decorateKeyframeEffectProto);
     g_keyframeEffectClass.inherit(g_animationEffectClass);

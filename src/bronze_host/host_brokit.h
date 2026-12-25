@@ -38,6 +38,8 @@ Value makeFileFromPath(const std::string& path);
 // The same, or for an unreadable path a plain `{name, path, size: 0, type}`
 // so a file list never has a hole in it. ALLOCATES.
 Value makeFileOrDescriptorFromPath(const std::string& path);
+// The MIME type those two give a file of this name ("" for one they do not know).
+std::string mimeTypeForFileName(const std::string& name);
 
 // One pass over brokit's polled completions (`__brokit_fetch_tick` and its
 // siblings). hostFrame runs it as a host-task step; headless advanceTime and

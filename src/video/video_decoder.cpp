@@ -3,6 +3,7 @@
 #ifdef __APPLE__
 #include "video/videotoolbox_decoder.h"
 #else
+#include "video/hw/hardware_decoder.h"
 #include "video/vulkan_decoder.h"
 #endif
 
@@ -182,6 +183,16 @@ std::unique_ptr<VideoDecoder> createVpxDecoder(Codec codec, bool lowLatency, con
 }
 
 std::unique_ptr<VideoDecoder> createVideoDecoder(const TrackInfo& track) {
+#ifndef __APPLE__
+    if (track.codec == Codec::VP9 || track.codec == Codec::AV1) {
+        auto onGpu = hw::createHardwareDecoder(track.codec, track.codecPrivate, track.colour,
+                                               [codec = track.codec, colour = track.colour]() -> std::unique_ptr<VideoDecoder> {
+                                                   if (codec == Codec::AV1) return createAv1Decoder(colour);
+                                                   return createVpxDecoder(codec, /*lowLatency=*/false, colour);
+                                               });
+        if (onGpu) return onGpu;
+    }
+#endif
     switch (track.codec) {
         case Codec::VP8:
         case Codec::VP9: return createVpxDecoder(track.codec, /*lowLatency=*/false, track.colour);

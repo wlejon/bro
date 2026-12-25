@@ -60,7 +60,7 @@ bro_move_aside_before_link(libbro)
 # only what the entry points reach.
 set(_bro_engine_archives
     bro_util bro_platform bro_bidi bro_render bro_dom bro_layout
-    bro_canvas bro_webgl bro_audio_inference bro_engine bro_bronze_host bro_bronze_js)
+    bro_canvas bro_webgl bro_webgpu bro_wgsl bro_wgsl_spirv bro_audio_inference bro_engine bro_bronze_host bro_bronze_js)
 set(_bro_optional_core_archives
     bro_tile bro_tilecache brotable bro_terminal bro_a11y bro_compositor bro_dynamics bro_scene
     bro_video bro_eye bro_avif broimage brodbus
@@ -112,12 +112,11 @@ else()
     # or OpenSSL libcrypto) never suffers ELF symbol interposition across ABI
     # versions, while bro and its ecosystem siblings stay exported.
     set(_bro_hidden_third_party_libs
-        libopus.a libvpx.a libdav1d.a libwebm.a
+        libopus.a libvpx.a libdav1d.a
         libssl.a libcrypto.a libcurl.a libsqlite3.a
         libbro_harfbuzz.a
         libminiz.a libllhttp.a liblibremidi.a
         libdraco.a libmeshoptimizer.a libosqpstatic.a
-        libRecast.a libDetour.a libDetourTileCache.a
         libstb_image.a libbasisu_transcoder.a
         libpar_shapes.a libtinygltf.a libvhacd.a libxatlas.a libmanifold_lib.a libopenfbx.a)
     if(BRO_SHARED_PACKS AND TARGET brokit_runtime)

@@ -9,13 +9,16 @@
 #include "bronze_host/eval_jit.h"
 #include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_confine.h"
+#include "bronze_host/host_file_system.h"
 #include "bronze_host/host_headless.h"
 #include "bronze_host/host_global_kinds.h"
 #include "bronze_host/host_js_modules.h"
+#include "bronze_host/host_media_hooks.h"
 #include "bronze_host/host_natives.h"
 #include "bronze_host/host_rejection_events.h"
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_script_log.h"
+#include "bronze_host/host_service_worker.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_web_globals.h"
 #include "engine/engine.h"
@@ -162,6 +165,11 @@ void WorkerInstance::threadFunc() {
     if (!confined_) installVideoGlobals();
     t_loopWake = std::make_shared<LoopWake>();
     t_loopWake->wake = [this] { wakeFromAtomics(this); };
+    if (role_) {
+        adoptThreadMailbox(role_->mailbox());
+        origin_ = role_->origin();
+    }
+    if (!origin_.folder.empty()) setThreadWebOrigin(origin_);
 
     // bro.server on this thread names THIS loop (native_server.cpp): stop()
     // ends it the way close() does, and the tick rate is the cadence the
@@ -210,12 +218,16 @@ void WorkerInstance::threadFunc() {
     };
 
     auto dispatchWorkerError = [&](const std::string& msg, const std::string& fn, int line) {
-        auto errMsg = std::make_unique<Message>();
-        errMsg->isError = true;
-        errMsg->errorMessage = msg;
-        errMsg->errorFilename = fn;
-        errMsg->errorLineno = line;
-        postToMain(std::move(errMsg));
+        if (role_) {
+            role_->reportError(msg, fn, line);
+        } else {
+            auto errMsg = std::make_unique<Message>();
+            errMsg->isError = true;
+            errMsg->errorMessage = msg;
+            errMsg->errorFilename = fn;
+            errMsg->errorLineno = line;
+            postToMain(std::move(errMsg));
+        }
 
         // The handler is rooted the moment it is read: building the event
         // below allocates, and a raw function Value held across that would be
@@ -264,9 +276,12 @@ void WorkerInstance::threadFunc() {
     // The handler attributes, null until the script sets them (a bare
     // `onmessage = f` is the global object's [[Set]]); the loop below reads
     // them off the global object.
-    ev::setGlobalValue("onmessage", ev::null());
+    // (A shared or service worker is spoken to by ports and events instead.)
     ev::setGlobalValue("onerror", ev::null());
-    ev::setGlobalFunction("postMessage", 2, jsPostMessage);
+    if (!role_) {
+        ev::setGlobalValue("onmessage", ev::null());
+        ev::setGlobalFunction("postMessage", 2, jsPostMessage);
+    }
     ev::setGlobalFunction("close", 0, [this](Value, std::span<const Value>) -> Value {
         terminated_.store(true, std::memory_order_release);
         return ev::undefined();
@@ -329,9 +344,15 @@ void WorkerInstance::threadFunc() {
     }
     // The worker global's prototype chain, as the window's (host_global_proto.cpp):
     // String(self) is "[object DedicatedWorkerGlobalScope]".
-    installGlobalPrototype("DedicatedWorkerGlobalScope");
+    installGlobalPrototype(role_ ? role_->globalClass() : "DedicatedWorkerGlobalScope");
     // DOMRect, DOMPoint, DOMMatrix, DOMQuad (js/geometry.js), as on the page.
     installGeometryModule();
+    // File system handles and navigator.storage, with createSyncAccessHandle.
+    if (!confined_) installFileSystemModule(/*worker=*/true);
+    // WebCodecs, over this thread's VideoEncoder.
+    if (!confined_) installWebCodecsModule();
+    // caches and navigator.locks, on the page's own.
+    if (!confined_) deferWebWorkerModules(/*worker=*/true);
 
     // unhandledrejection / rejectionhandled at `self`: bronze reports on this
     // thread's own drains, and the loop below flushes after each of them.
@@ -409,12 +430,17 @@ void WorkerInstance::threadFunc() {
                 if (resolved.loop)
                     return ev::throwValue(hostMakeDomError("NetworkError", "importScripts: too many levels of symbolic links"));
                 requirePathAccess(resolved.path, false);
-                const std::filesystem::path openPath(std::u8string(resolved.path.begin(), resolved.path.end()));
-                std::ifstream ifs(openPath, std::ios::binary);
-                if (!ifs.is_open())
-                    return ev::throwValue(hostMakeDomError("NetworkError", "importScripts: cannot load " + url));
                 name = resolved.path;
-                code.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                if (std::optional<std::string> kept = role_ ? role_->importedText(name) : std::nullopt) {
+                    code = std::move(*kept);
+                } else {
+                    const std::filesystem::path openPath(std::u8string(resolved.path.begin(), resolved.path.end()));
+                    std::ifstream ifs(openPath, std::ios::binary);
+                    if (!ifs.is_open())
+                        return ev::throwValue(hostMakeDomError("NetworkError", "importScripts: cannot load " + url));
+                    code.assign((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                    if (role_) role_->imported(name, code);
+                }
             }
             scripts.emplace_back(std::move(name), std::move(code));
         }
@@ -438,6 +464,15 @@ void WorkerInstance::threadFunc() {
     });
 
     installOffscreenCanvasGlobals();   // over brokit's timers
+
+    // Its own events and globals; or, for a page's worker, its fetches going
+    // the way the page's do.
+    if (role_) {
+        role_->install();
+    } else if (!confined_ && !aotBuild_ && inlineSource_.empty()) {
+        const std::u8string file = resolvedPath.u8string();
+        attachServiceWorkerToWorker(std::string(file.begin(), file.end()));
+    }
 
     std::string scriptCode = inlineSource_;
     if (scriptCode.empty()) {
@@ -539,6 +574,7 @@ void WorkerInstance::threadFunc() {
     } else if (scriptCode.empty()) {
         LOG_ERROR("worker: empty or missing script: %s", resolvedPath.string().c_str());
         dispatchWorkerError("worker: empty or missing script: " + resolvedPath.string(), resolvedPath.string(), 0);
+        if (role_) role_->scriptRan(false, "the script is empty or missing: " + resolvedPath.string());
     } else {
         ev::setAtomicsWaitWakeCallback(&WorkerInstance::wakeFromAtomics, this);
         ev::CompartmentOptions copts;
@@ -603,6 +639,9 @@ void WorkerInstance::threadFunc() {
                 }
                 LOG_ERROR("worker script execution failed for %s: %s", resolvedPath.string().c_str(), errStr.c_str());
                 dispatchWorkerError(errStr, resolvedPath.string(), lineno);
+                if (role_) role_->scriptRan(false, errStr);
+            } else if (role_) {
+                role_->scriptRan(true, std::string());
             }
         });
     }
@@ -643,15 +682,17 @@ void WorkerInstance::threadFunc() {
         double nextTimerMs = -1.0;
 
         if (!runInWorkerComp([&] {
+                if (drainThreadMailbox()) didWork = true;
                 for (auto& msg : batch) {
-                    ev::CallResult data = ev::catchThrow([&] { return deserializeMessage(*msg); });
+                    std::vector<ev::Persistent> ports;
+                    ev::CallResult data = ev::catchThrow([&] { return deserializeMessage(*msg, 0, &ports); });
                     if (data.thrown) {
                         LOG_ERROR("[bronze:worker] dropping a message that does not deserialize: %s",
                                   thrownValueText(data.value).c_str());
                         continue;
                     }
                     ev::Persistent dataRoot(data.value);
-                    ev::Persistent evObjRoot(makeWorkerMessageEvent(dataRoot));
+                    ev::Persistent evObjRoot(makeWorkerMessageEvent(dataRoot, ports));
 
                     // The handler as it is now: an earlier message's handler may
                     // have replaced it (Monaco's worker swaps onmessage on its first).
@@ -738,6 +779,7 @@ void WorkerInstance::threadFunc() {
         }
 
         if (terminated_.load(std::memory_order_acquire)) break;
+        if (role_ && role_->idle()) break;
         if (nextTimerMs == 0.0) {
             workSinceTrim = true;
             idleSince = BootClock::now();
@@ -787,6 +829,13 @@ void WorkerInstance::threadFunc() {
             toWorkerCv_.wait_for(lock, wait);
         }
     }
+
+    terminated_.store(true, std::memory_order_release);
+    // What it shares with other realms ends while its own still stands.
+    if (role_) role_->ended();
+    endRealmSharing();
+    dropRealmHooks(0);
+    threadMailbox()->close();
 
     ev::setAtomicsWaitWakeCallback(nullptr, nullptr);
     if (comp) {

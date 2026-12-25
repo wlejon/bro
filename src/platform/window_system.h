@@ -44,6 +44,14 @@ public:
     /// them hung) through a stretch with no EventLoop polling.
     virtual void pumpEvents() = 0;
 
+    /// Whether a key, a button or a touch waits to be read; with
+    /// `continuous`, pointer movement and the wheel too. A backend that
+    /// cannot look without reading (Wayland, DRM) answers false.
+    virtual bool inputPending(bool continuous) {
+        (void)continuous;
+        return false;
+    }
+
     /// The Vulkan instance extensions this backend's surfaces need. Valid
     /// once the backend has made a window.
     virtual std::vector<std::string> vulkanInstanceExtensions() = 0;

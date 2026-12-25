@@ -63,9 +63,9 @@ public:
     SceneGpuTimer(const SceneGpuTimer&) = delete;
     SceneGpuTimer& operator=(const SceneGpuTimer&) = delete;
 
-    /// Every timer's renders from now on write their passes' marks
-    /// (process-wide; there is no turning it off).
-    static void timePasses();
+    /// Every timer's renders from now on write their passes' marks, or with
+    /// `on` false write none (process-wide). Whether they did before.
+    static bool timePasses(bool on = true);
 
     /// False when the queue cannot write timestamps (the timer then stays off).
     bool init();

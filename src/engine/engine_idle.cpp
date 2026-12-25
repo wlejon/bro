@@ -58,6 +58,7 @@ bool Engine::Impl::windowIdle() const {
         pendingAppReload_)
         return false;
     if (document_ && document_->isDirty()) return false;
+    if (viewTransitions_ && viewTransitions_->active()) return false;
     // A pass in flight (or its result not yet taken), or animations it is
     // running.
     if (!layoutPipeline_ || !layoutPipeline_->isIdle() || layoutPipeline_->animationsActive() ||
@@ -69,6 +70,7 @@ bool Engine::Impl::windowIdle() const {
     if (document_ && document_->scrollMotion() && document_->scrollMotion()->active()) return false;
     if (clickThrough_.inputRegionStale) return false;  // a click-through region still to catch up
     if (control_ && control_->hasTickers()) return false;  // input timelines, recordings
+    if (gpuCanvases_ && gpuCanvases_->webgpuWaiting()) return false;  // its promises settle in a coming turn
     // Script with work for the very next frame: a requestAnimationFrame
     // callback, promise jobs, a host task, a timer already due.
     if (!clock_.paused() && hostBridge().hostFrameDueInMs() <= 0.0) return false;

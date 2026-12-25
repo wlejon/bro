@@ -45,6 +45,26 @@
  * and `adoptNode` move nodes between documents (a document itself is
  * NotSupportedError). XMLSerializer writes namespace declarations, escapes
  * text and closes empty elements (`<rect/>`, `<br />` in XHTML), as Chromium.
+ *
+ * `Document.parseHTMLUnsafe(html)` is a new HTML document whose
+ * `<template shadowrootmode>` elements became shadow roots; DOMParser leaves
+ * them templates. `element.setHTMLUnsafe(html)` and `element.getHTML(options)`
+ * are innerHTML with shadow roots (docs/custom_elements-api.js).
+ *
+ * XPath 1.0 (src/bronze_host/js/xpath.js), all axes and core functions:
+ * `document.evaluate(expression, contextNode, resolver, type, result)`,
+ * `document.createExpression(expression, resolver)` and
+ * `document.createNSResolver(node)`, also on `new XPathEvaluator()`. In an HTML
+ * document a name without a prefix matches HTML elements in any case; an
+ * element of another namespace (an <svg>) takes a prefix the resolver knows, or
+ * `*[local-name() = 'svg']`. A bad expression is a SyntaxError, an unknown
+ * prefix a NamespaceError, and a variable (`$x`) a SyntaxError: none is bound.
+ *
+ * @example
+ *   const rows = document.evaluate('//tr[td[2] > 10]', document, null,
+ *                                  XPathResult.ORDERED_NODE_SNAPSHOT_TYPE);
+ *   for (let i = 0; i < rows.snapshotLength; i++) rows.snapshotItem(i).classList.add('big');
+ *   const total = document.evaluate('sum(//td[@class="n"])', document, null, XPathResult.NUMBER_TYPE).numberValue;
  */
 
 // ── Classes & Interfaces ─────────────────────────────────────────────────────
@@ -87,6 +107,99 @@ class XMLSerializer {
    * @returns {string} Serialized markup string
    */
   serializeToString(node) {}
+
+}
+
+/**
+ * Evaluates XPath 1.0 expressions; every document has the same methods.
+ */
+class XPathEvaluator {
+
+  constructor() {}
+
+  /**
+   * Parses an expression to evaluate many times.
+   *
+   * @param {string} expression
+   * @param {Object|Function|null} [resolver] - Prefix to namespace URI: a function, or an object with lookupNamespaceURI(prefix)
+   * @returns {XPathExpression}
+   */
+  createExpression(expression, resolver) {}
+
+  /**
+   * Evaluates an expression at a node.
+   *
+   * @param {string} expression
+   * @param {Node} contextNode
+   * @param {Object|Function|null} [resolver]
+   * @param {number} [type=0] - One of XPathResult's constants
+   * @param {XPathResult|null} [result] - Accepted and left alone
+   * @returns {XPathResult}
+   */
+  evaluate(expression, contextNode, resolver, type, result) {}
+
+  /**
+   * A resolver of the prefixes in scope at a node.
+   *
+   * @param {Node} node
+   * @returns {Object}
+   */
+  createNSResolver(node) {}
+
+}
+
+/**
+ * A parsed XPath expression (createExpression).
+ */
+class XPathExpression {
+
+  /**
+   * @param {Node} contextNode
+   * @param {number} [type=0]
+   * @param {XPathResult|null} [result] - Accepted and left alone
+   * @returns {XPathResult}
+   */
+  evaluate(contextNode, type, result) {}
+
+}
+
+/**
+ * What an XPath expression answered. A member of another result type throws a
+ * TypeError.
+ */
+class XPathResult {
+
+  /** @type {number} */ static ANY_TYPE = 0;
+  /** @type {number} */ static NUMBER_TYPE = 1;
+  /** @type {number} */ static STRING_TYPE = 2;
+  /** @type {number} */ static BOOLEAN_TYPE = 3;
+  /** @type {number} */ static UNORDERED_NODE_ITERATOR_TYPE = 4;
+  /** @type {number} */ static ORDERED_NODE_ITERATOR_TYPE = 5;
+  /** @type {number} */ static UNORDERED_NODE_SNAPSHOT_TYPE = 6;
+  /** @type {number} */ static ORDERED_NODE_SNAPSHOT_TYPE = 7;
+  /** @type {number} */ static ANY_UNORDERED_NODE_TYPE = 8;
+  /** @type {number} */ static FIRST_ORDERED_NODE_TYPE = 9;
+
+  /** @readonly @type {number} */ resultType;
+  /** @readonly @type {number} */ numberValue;
+  /** @readonly @type {string} */ stringValue;
+  /** @readonly @type {boolean} */ booleanValue;
+  /** @readonly @type {Node|null} */ singleNodeValue;
+  /** @readonly @type {number} */ snapshotLength;
+  /** @readonly @type {boolean} */ invalidIteratorState;
+
+  /**
+   * The next node of an iterator, null at the end. InvalidStateError once the
+   * document has changed.
+   * @returns {Node|null}
+   */
+  iterateNext() {}
+
+  /**
+   * @param {number} index
+   * @returns {Node|null}
+   */
+  snapshotItem(index) {}
 
 }
 

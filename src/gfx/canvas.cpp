@@ -518,6 +518,48 @@ void Canvas::drawImage(const ImageRef& image, const Rect& src, const Rect& dst, 
                        bool within) {
     if (!image || src.empty() || dst.empty()) return;
     const float kx = dst.width() / src.width(), ky = dst.height() / src.height();
+    const int iw = image->width(), ih = image->height();
+    if ((iw > Image::kMostSide || ih > Image::kMostSide) && image->pixels()) {
+        // Cut where pixels meet, so that no seam is half covered by both
+        // sides. Each part has some of its neighbours, for what a sample at
+        // its edge or a smaller level reads.
+        constexpr int kBeside = 128;
+        const Matrix m = toPixels();
+        auto cuts = [&](int size, float from, float to, float at, float k, float scale, float shift) {
+            std::vector<float> out{from};
+            for (int c = Image::kPartSide; c < size; c += Image::kPartSide) {
+                float cut = float(c);
+                const float grow = k * scale;
+                if (m.isScaleTranslate() && grow != 0) {
+                    const float zero = (at - from * k) * scale + shift;
+                    cut = (std::round(cut * grow + zero) - zero) / grow;
+                }
+                if (cut > from && cut < to) out.push_back(cut);
+            }
+            out.push_back(to);
+            return out;
+        };
+        const auto xs = cuts(iw, src.left, src.right, dst.left, kx, m.a, m.e);
+        const auto ys = cuts(ih, src.top, src.bottom, dst.top, ky, m.d, m.f);
+        auto span = [](float a, float b, int size, int& from, int& length) {
+            const int part = std::clamp(int((a + b) * 0.5f), 0, size - 1) / Image::kPartSide;
+            from = std::max(part * Image::kPartSide - kBeside, 0);
+            length = std::min((part + 1) * Image::kPartSide + kBeside, size) - from;
+        };
+        for (size_t j = 0; j + 1 < ys.size(); ++j) {
+            for (size_t i = 0; i + 1 < xs.size(); ++i) {
+                int x, y, w, h;
+                span(xs[i], xs[i + 1], iw, x, w);
+                span(ys[j], ys[j + 1], ih, y, h);
+                drawImage(image->part(x, y, w, h),
+                          {xs[i] - float(x), ys[j] - float(y), xs[i + 1] - float(x), ys[j + 1] - float(y)},
+                          {dst.left + (xs[i] - src.left) * kx, dst.top + (ys[j] - src.top) * ky,
+                           dst.left + (xs[i + 1] - src.left) * kx, dst.top + (ys[j + 1] - src.top) * ky},
+                          sampling, paint, false);
+            }
+        }
+        return;
+    }
     auto s = std::make_shared<Shader>();
     s->kind = Shader::Kind::Image;
     s->image = image;

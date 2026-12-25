@@ -21,6 +21,7 @@
 #include "bronze_host/host_access.h"
 #include "bronze_host/host_compartment.h"
 #include "bronze_host/host_headless_internal.h"
+#include "bronze_host/profile_capture.h"
 
 #include "dom/document.h"
 #include "dom/element.h"
@@ -427,7 +428,11 @@ std::string filesArgument(Value list) {
     return "--files=" + platform::inbox::encode(out);
 }
 
-std::string controlOutputPath(const std::vector<std::string>& argv);
+struct ControlPath {
+    std::string path;
+    bool write = true;
+};
+std::vector<ControlPath> controlPaths(const std::vector<std::string>& argv);
 
 // __broControl.call(argv, endpoint, outArg, cb): argv's strings, an element
 // {files: [{name, data}]} becoming a --files= bundle; cb(ok, payload, files)
@@ -459,7 +464,7 @@ Value nativeControlCall(engine::Engine& engine, std::span<const Value> a) {
     const bool inboxRequest = endpoint.empty() && !argv.empty() && argv[0] == "inbox";
     if (!address.empty() && !inboxRequest) requireNetAccess("ipc://" + address);
     if (address.empty()) {
-        if (const std::string out = controlOutputPath(argv); !out.empty()) requirePathAccess(out, true);
+        for (const ControlPath& p : controlPaths(argv)) requirePathAccess(p.path, p.write);
         if (!argv.empty() && argv[0] == "launch") requireSpawnAccess(argv.size() > 1 ? argv[1] : std::string());
     }
     auto& st = controlState();
@@ -743,23 +748,38 @@ void installInboxNamespace(engine::Engine& engine) {
     ev::defineAccessor(bro.get(), "inbox", getter.get(), ev::undefined());
 }
 
-// The file or folder a control command writes where its caller named
-// (screenshot [path], shot [handle] [path], record [seconds] [dir]), or "":
-// read off the positional arguments the way the commands themselves read them.
-std::string controlOutputPath(const std::vector<std::string>& argv) {
+// The files or folders a control command writes, or reads, where its caller
+// named (screenshot [path], shot [handle] [path], record [seconds] [dir],
+// profile --json= --trace= --against=): read off the arguments the way the
+// commands themselves read them.
+std::vector<ControlPath> controlPaths(const std::vector<std::string>& argv) {
     if (argv.empty()) return {};
+    if (argv[0] == "profile") {
+        std::vector<ControlPath> out;
+        for (size_t i = 1; i < argv.size(); ++i) {
+            for (const char* option : {"--json=", "--trace=", "--against="}) {
+                if (argv[i].rfind(option, 0) != 0) continue;
+                const std::string path = argv[i].substr(std::string_view(option).size());
+                if (!path.empty()) out.push_back({path, std::string_view(option) != "--against="});
+            }
+        }
+        return out;
+    }
+    const auto written = [](std::string path) {
+        return path.empty() ? std::vector<ControlPath>{} : std::vector<ControlPath>{{std::move(path), true}};
+    };
     std::vector<std::string> pos;
     for (size_t i = 1; i < argv.size(); ++i)
         if (argv[i].rfind("--", 0) != 0) pos.push_back(argv[i]);
     auto at = [&](size_t i) { return i < pos.size() ? pos[i] : std::string(); };
     const std::string& cmd = argv[0];
-    if (cmd == "screenshot") return at(0);
-    if (cmd == "record") return at(1);
+    if (cmd == "screenshot") return written(at(0));
+    if (cmd == "record") return written(at(1));
     if (cmd == "shot") {
         const std::string target = at(0);
         if (!target.empty() && !engine::view::isWindowHandle(target) && !engine::view::isElementHandle(target))
-            return target;  // shot <path>: the screen
-        return at(1);
+            return written(target);  // shot <path>: the screen
+        return written(at(1));
     }
     return {};
 }
@@ -791,6 +811,7 @@ void installControlCommands(engine::Engine& engine) {
     installCtlNamespace(engine);
     registerVerifyControlCommand(engine);
     registerControlLoopCommands(engine);
+    registerProfileControlCommand(engine);
 
     // Headless tests: drive the same commands without a socket.
     ev::registerGlobal("controlCommand", ev::makeFunction(
@@ -800,8 +821,7 @@ void installControlCommands(engine::Engine& engine) {
             // The harness driving the app (host_access.h): under bro-headless
             // a command writing where the script said, or launching an app,
             // is the developer's act; in a windowed bro it asks the gate.
-            if (const std::string out = controlOutputPath(argv); !out.empty())
-                requireHarnessPathAccess(engine, out, true);
+            for (const ControlPath& p : controlPaths(argv)) requireHarnessPathAccess(engine, p.path, p.write);
             if (!argv.empty() && argv[0] == "launch")
                 requireHarnessSpawnAccess(engine, argv.size() > 1 ? argv[1] : std::string());
             auto& st = controlState();

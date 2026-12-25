@@ -260,14 +260,15 @@ void deliverWindowMessage(dom::Document* doc, std::shared_ptr<const Message> msg
         if (!documentLive(doc)) return;
         // Read back here, in the receiver's realm: its objects are the
         // receiver's.
-        ev::CallResult read = ev::catchThrow([&] { return deserializeMessage(*msg); });
+        std::vector<ev::Persistent> received;
+        ev::CallResult read = ev::catchThrow([&] { return deserializeMessage(*msg, 0, &received); });
         if (read.thrown) {
             LOG_WARN("%swindow: dropping a message that does not deserialize: %s", compartmentLogPrefix().c_str(),
                      thrownValueText(read.value).c_str());
             return;
         }
         ev::Persistent data(read.value);
-        ev::Persistent ports(ev::undefined());
+        ev::Persistent ports(hostArrayOf(received.size(), [&received](size_t i) { return received[i].get(); }));
         ev::Persistent source(makeSource ? makeSource() : ev::null());
         dispatchMessageEvent(doc, data, ports, source, origin);
     });

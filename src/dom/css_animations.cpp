@@ -5,6 +5,7 @@
 
 #include "dom/css_transitions.h"
 #include "dom/css_interpolation.h"
+#include "dom/view_transition.h"
 #include "dom/web_animations.h"
 #include "dom/element.h"
 #include "dom/document.h"
@@ -47,7 +48,8 @@ namespace {
 constexpr const char* kLonghands[] = {
     "animation-name",           "animation-duration",  "animation-timing-function",
     "animation-delay",          "animation-iteration-count", "animation-direction",
-    "animation-fill-mode",      "animation-play-state",
+    "animation-fill-mode",      "animation-play-state",      "animation-timeline",
+    "animation-range-start",    "animation-range-end",
 };
 
 constexpr const char* kTimingProp = "animation-timing-function";
@@ -62,6 +64,7 @@ size_t hashBlock(const htmlayout::css::KeyframeBlock& kb) {
     size_t h = kb.stops.size();
     for (const auto& stop : kb.stops) {
         h = hashCombine(h, hf(stop.offset));
+        if (!stop.range.empty()) h = hashCombine(h, hs(stop.range));
         for (const auto& d : stop.declarations) {
             h = hashCombine(h, hs(d.property));
             h = hashCombine(h, hs(d.value));
@@ -81,6 +84,12 @@ std::vector<WebAnimKeyframe> buildKeyframes(const htmlayout::css::KeyframeBlock&
     for (const auto& stop : kb.stops) {
         WebAnimKeyframe kf;
         kf.offset = stop.offset;
+        if (!stop.range.empty()) {
+            // Placed once its timeline is sampled (updateTimelines).
+            kf.rangeName = stop.range;
+            kf.rangeOffset = stop.offset;
+            kf.placed = false;
+        }
         kf.easing = timing;
         kf.hasEasing = true;
         for (const auto& d : stop.declarations) {
@@ -103,6 +112,7 @@ struct LayerSpec {
     WebAnimDirection direction = WebAnimDirection::Normal;
     WebAnimFill fill = WebAnimFill::None;
     bool paused = false;
+    std::string timeline, rangeStart, rangeEnd;
 };
 
 const std::string& pick(const std::vector<std::string>& list, size_t i) {
@@ -133,7 +143,27 @@ LayerSpec layerSpec(const std::vector<std::vector<std::string>>& lists, size_t i
     else if (fill == "backwards") s.fill = WebAnimFill::Backwards;
     else if (fill == "both") s.fill = WebAnimFill::Both;
     s.paused = pick(lists[7], i) == "paused";
+    s.timeline = pick(lists[8], i);
+    s.rangeStart = pick(lists[9], i);
+    s.rangeEnd = pick(lists[10], i);
     return s;
+}
+
+// animation-timeline and animation-range, on a layer whose record already has
+// its keyframes. An animation on the document timeline costs three string
+// compares.
+void applyTimeline(WebAnimationManager& web, WebAnimation& rec, CssAnimationLayer& layer, const LayerSpec& s, double now) {
+    if (layer.timeline != s.timeline) {
+        layer.timeline = s.timeline;
+        if (!(rec.cssTimingOverride & kTimingTimeline)) web.setTimeline(rec, timelineFromCss(s.timeline, rec.elem), now);
+    }
+    if (layer.rangeStart == s.rangeStart && layer.rangeEnd == s.rangeEnd) return;
+    layer.rangeStart = s.rangeStart;
+    layer.rangeEnd = s.rangeEnd;
+    TimelineRangeEdge start = rec.rangeStart, end = rec.rangeEnd;
+    if (!(rec.cssTimingOverride & kTimingRangeStart)) parseRangeEdge(s.rangeStart, start);
+    if (!(rec.cssTimingOverride & kTimingRangeEnd)) parseRangeEdge(s.rangeEnd, end);
+    web.setRange(rec, start, end);
 }
 
 // Apply a layer's timing to its record, member by member, leaving alone what
@@ -157,9 +187,17 @@ bool applyTiming(WebAnimation& rec, const LayerSpec& s) {
 // Active time elapsed at `localTime`, clamped to the active interval — an
 // animation event's elapsedTime is measured in it.
 double activeElapsed(const WebAnimation& rec, double localTime) {
-    double t = std::max(localTime - rec.delay, 0.0);
+    double t = std::max(localTime - rec.times().delay, 0.0);
     double active = rec.activeDuration();
     return std::isfinite(active) ? std::min(t, active) : t;
+}
+
+// A time of the record in the seconds an event reports it in: percent of a
+// progress timeline back in terms of the animation-duration, 0 for `auto`.
+double eventSeconds(const WebAnimation& rec, double t) {
+    if (!rec.timeline) return t / 1000.0;
+    const double each = rec.times().duration;
+    return each > 0 && rec.duration > 0 ? t / each * rec.duration / 1000.0 : 0.0;
 }
 
 }  // namespace
@@ -185,7 +223,7 @@ void AnimationManager::dropLayer(const AnimTarget& target, CssAnimationLayer& la
             WebAnimPhase ph = rec->phaseAt(now, iteration, local);
             if (ph == WebAnimPhase::Before || ph == WebAnimPhase::Active) {
                 pendingEvents_.push_back({target.elem, "animationcancel", layer.name,
-                                          activeElapsed(*rec, local) / 1000.0, target.pseudo});
+                                          eventSeconds(*rec, activeElapsed(*rec, local)), target.pseudo});
             }
         }
         web_->cancelFromMarkup(layer.id);
@@ -198,6 +236,10 @@ void AnimationManager::onStyleChange(dom::Element* elem,
                                      double currentTime, PseudoId pseudo) {
     if (!web_) return;
     const AnimTarget target{elem, pseudo};
+    if (elements_.empty() || !elements_.count(target)) {
+        const auto name = newStyle.find("animation-name");
+        if (name == newStyle.end() || name->second.empty() || name->second == "none") return;
+    }
 
     // The cascade expands the `animation` shorthand into its longhands
     // (htmlayout expandShorthand), so the longhands are the whole story. Each
@@ -283,6 +325,8 @@ void AnimationManager::onStyleChange(dom::Element* elem,
             layer.blockHash = hashBlock(*kb);
             layer.timing = spec.timing;
             layer.lastPhase = static_cast<int>(WebAnimPhase::Idle);
+            for (std::string* applied : {&layer.timeline, &layer.rangeStart, &layer.rangeEnd}) applied->clear();
+            applyTimeline(*web_, created, layer, spec, currentTime);
             // Born paused: the clock holds at the start. A negative delay
             // still pins a deterministic mid-animation frame.
             if (spec.paused) web_->pause(created, currentTime);
@@ -299,6 +343,8 @@ void AnimationManager::onStyleChange(dom::Element* elem,
             rec->implicitKeyframeEasing = spec.timing;
             if (layer.block) rec->keyframes = buildKeyframes(*layer.block, spec.timing);
         }
+        applyTimeline(*web_, *rec, layer, spec, currentTime);
+        if (rec->timeline) web_->setRange(*rec, rec->rangeStart, rec->rangeEnd);  // its new times and keyframes
         if (changed) web_->timingChanged(*rec, currentTime);
 
         // animation-play-state, unless script took playback over with
@@ -372,6 +418,7 @@ bool AnimationManager::tick(double currentTime) {
                     layer.block = kb;
                     layer.blockHash = h;
                     rec->keyframes = buildKeyframes(*kb, layer.timing);
+                    if (rec->timeline) web_->setRange(*rec, rec->rangeStart, rec->rangeEnd);
                     elem->markDirty();
                 }
             }
@@ -382,10 +429,11 @@ bool AnimationManager::tick(double currentTime) {
             const WebAnimPhase ph = rec->phaseAt(currentTime, iteration, local);
             const WebAnimPhase prev = static_cast<WebAnimPhase>(layer.lastPhase);
             const double active = rec->activeDuration();
+            const WebAnimTimes times = rec->times();
             const double intervalStart =
-                std::max(std::min(-rec->delay, active), 0.0) / 1000.0;
+                eventSeconds(*rec, std::max(std::min(-times.delay, active), 0.0));
             const double intervalEnd =
-                std::max(std::min(rec->endTimeMs() - rec->delay, active), 0.0) / 1000.0;
+                eventSeconds(*rec, std::max(std::min(rec->endTimeMs() - times.delay, active), 0.0));
             auto queue = [&](const char* type, double elapsed) {
                 pendingEvents_.push_back({elem, type, layer.name, elapsed, pseudo});
             };
@@ -395,7 +443,7 @@ bool AnimationManager::tick(double currentTime) {
                     if (wasBeforeOrIdle) queue("animationstart", intervalStart);
                     else if (prev == WebAnimPhase::After) queue("animationstart", intervalEnd);
                     else if (iteration != layer.lastIteration)
-                        queue("animationiteration", iteration * rec->duration / 1000.0);
+                        queue("animationiteration", eventSeconds(*rec, iteration * times.duration));
                     break;
                 case WebAnimPhase::After:
                     if (wasBeforeOrIdle) {
@@ -421,7 +469,7 @@ bool AnimationManager::tick(double currentTime) {
                     break;
             }
             layer.lastPhase = static_cast<int>(ph);
-            if (ph != WebAnimPhase::Idle) layer.lastElapsed = activeElapsed(*rec, local) / 1000.0;
+            if (ph != WebAnimPhase::Idle) layer.lastElapsed = eventSeconds(*rec, activeElapsed(*rec, local));
             if (ph == WebAnimPhase::Active) layer.lastIteration = iteration;
         }
     }
@@ -437,6 +485,9 @@ void AnimationManager::forgetElement(dom::Element* elem) {
             if (layer.id && web_) web_->cancelFromMarkup(layer.id);
         elements_.erase(it);
     }
+    // (Its records are resolved by node, and go with it.)
+    if (hasActiveViewTransition(elem->document()))
+        std::erase_if(elements_, [elem](const auto& e) { return e.first.elem == elem; });
     pendingEvents_.erase(
         std::remove_if(pendingEvents_.begin(), pendingEvents_.end(),
                        [elem](const PendingCSSEvent& ev) { return ev.element == elem; }),

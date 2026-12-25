@@ -68,12 +68,12 @@ inline float parentPerspective(bro::dom::Element* elem) {
 
 // Shared CSS Transforms Level 2 helpers live once in bro::dom (element_geometry.h).
 using dom::hasAnyTransform;
-using dom::combinedTransformString;
 
 // The element's full 4x4 transform including ancestor perspective (see the
 // definition in draw_traversal_css.cpp for the argument conventions).
+// `trStr` is its transform list (DrawTraversal::boxTransform).
 htmlayout::css::Matrix3D buildElementTransform4x4(
-        const htmlayout::css::ComputedStyle& style,
+        const htmlayout::css::ComputedStyle& style, const std::string& trStr,
         float bx, float by, float bw, float bh,
         float persp,
         float pbx, float pby, float pbw, float pbh,

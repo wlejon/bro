@@ -53,6 +53,8 @@ enum Tag : uint8_t {
     kSharedArrayBuffer = 0x1B, // u32 index in Message::sharedBuffers
     kTransferOffscreen = 0x1D, // u32 index in Message::offscreens
     kTransferTensor  = 0x1C,  // u32 index in Message::transferredTensors
+    kFileSystemHandle = 0x1E, // u32 length + describeFileSystemHandle's text
+    kMessagePort     = 0x1F,  // u32 index in Message::ports
 };
 
 inline constexpr uint32_t kLiteralKey = 0xFFFFFFFFu;

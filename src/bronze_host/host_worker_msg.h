@@ -1,6 +1,7 @@
 #pragma once
 
 #include "bronze_host/host_globals_internal.h"
+#include "bronze_host/host_message_ports.h"
 #include "bronze_host/host_offscreen_canvas.h"
 #include "gfx/gpu.h"
 #include <memory>
@@ -84,6 +85,9 @@ struct Message {
     // GPU copy: the sender's handle is marked disposed and the receiver mints
     // a GpuTensor over the same device allocation.
     mutable std::vector<std::unique_ptr<brotensor::api::TransferredTensor>> transferredTensors;
+    // The MessagePorts of the transfer list, in its order: the message event's
+    // `ports`, whether the value names them or not. Consumed likewise.
+    mutable std::vector<PortEnd> ports;
 };
 
 // The structured-clone writer. `val` and every entry of `transfers` need only
@@ -101,8 +105,8 @@ bool serializeMessage(Value val, std::span<const Value> transfers, Message& out,
                       CloneTarget target = CloneTarget::Local);
 // The reader. Malformed data throws a TypeError into the program; a caller
 // outside any call from JS (an event-loop drain) catches it with
-// ev::catchThrow.
-Value deserializeMessage(const Message& msg, size_t offset = 0);
+// ev::catchThrow. `ports`, when given, takes the ports that came with it.
+Value deserializeMessage(const Message& msg, size_t offset = 0, std::vector<ev::Persistent>* ports = nullptr);
 
 // The transfer list of a postMessage call — `args[index]`, an array-like —
 // read element by element into roots. Empty when the argument is absent or

@@ -74,6 +74,18 @@ public:
     }
     std::unique_ptr<EventLoop> createEventLoop() override { return win32::createEventLoop(); }
     void pumpEvents() override { pumpMessages(); }
+    bool inputPending(bool continuous) override {
+        using Kind = Event::Kind;
+        for (const Event& e : eventQueue()) {
+            if (e.kind == Kind::MouseDown || e.kind == Kind::MouseUp || e.kind == Kind::KeyDown ||
+                e.kind == Kind::KeyUp || e.kind == Kind::FingerDown || e.kind == Kind::FingerUp)
+                return true;
+            if (continuous && (e.kind == Kind::MouseMove || e.kind == Kind::Wheel || e.kind == Kind::FingerMove))
+                return true;
+        }
+        const UINT wanted = QS_KEY | QS_MOUSEBUTTON | (continuous ? QS_MOUSEMOVE : 0u);
+        return (HIWORD(GetQueueStatus(wanted)) & wanted) != 0;
+    }
     std::vector<std::string> vulkanInstanceExtensions() override {
         return {"VK_KHR_surface", "VK_KHR_win32_surface"};
     }

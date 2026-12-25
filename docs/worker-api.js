@@ -43,6 +43,13 @@
  *
  * `process.exit()` in a worker ends that worker, not the app.
  *
+ * A worker has `navigator.storage` and takes file system handles posted to it;
+ * `createSyncAccessHandle` is only here (docs/file-system-api.js).
+ *
+ * `caches` and `navigator.locks` are the page's own, in a worker too, and a
+ * service worker that controls the worker's script answers its fetches
+ * (docs/service-worker-api.js, which has SharedWorker as well).
+ *
  * Confined workers: `{ confined: true }` is for code the app did not write (a
  * player's, a model's). Such a worker has the language, `postMessage` and
  * `close`, timers, `console`, `URL`, text encoding, base64, random bytes,
@@ -116,9 +123,12 @@ class Worker {
    * backing memory directly across main and Worker threads without copying
    * (supporting `Atomics.wait`/`notify`/`waitAsync`); listing one in
    * `transfer` throws a `TypeError`. Transferring an ImageBitmap moves its
-   * pixels; a Mesh must be transferred (it moves by pointer).
+   * pixels; a Mesh must be transferred (it moves by pointer). A MessagePort
+   * must be transferred too: it keeps its other end wherever that is, and the
+   * event's `ports` lists those that came.
    * @param {*} message
-   * @param {Array<Object>} [transfer]  ArrayBuffers, ImageBitmaps, Meshes
+   * @param {Array<Object>} [transfer]  ArrayBuffers, ImageBitmaps, Meshes,
+   *   MessagePorts
    */
   postMessage(message, transfer) {}
 

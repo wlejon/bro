@@ -3,6 +3,7 @@
 
 #include "gfx/gpu_core.h"
 
+#include "render/device_planes.h"
 #include "render/vulkan_context.h"
 #include "render/vulkan_util.h"
 #include "util/log.h"
@@ -169,7 +170,7 @@ TextureRef GpuCore::textureOf(const Image& image, bool mipmaps) {
         t->chain_ = out;
         return out;
     }
-    if (!image.i420() && !image.pixels()) return nullptr;
+    if (!image.i420() && !image.device() && !image.pixels()) return nullptr;
     std::unique_lock lock(mutex);
     uint64_t key = image.id() | (mipmaps ? kWithLevels : 0);
     for (uint64_t k : {image.id() | kWithLevels, image.id()}) {
@@ -188,7 +189,7 @@ TextureRef GpuCore::textureOf(const Image& image, bool mipmaps) {
         it->second.used = std::max(it->second.used, Clock::now());
         return it->second.texture;
     }
-    const bool video = image.i420() != nullptr;
+    const bool video = image.i420() || image.device();
     pictures[key] = {nullptr, Picture::State::Making, Clock::now(), video, image.owner(), image.owner() != nullptr};
     lock.unlock();
     auto t = makePicture(image, key & kWithLevels ? levelsFor(image.width(), image.height()) : 1, false);
@@ -208,6 +209,17 @@ std::shared_ptr<Texture> GpuCore::makePicture(const Image& image, uint32_t level
     constexpr VkImageUsageFlags kCopied =
         VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     Upload u;
+    if (image.device()) {
+        // Every DevicePicture is one of a render::DevicePlanesPool's.
+        u.device = std::static_pointer_cast<const render::DevicePlanes>(image.device());
+        if (!u.device->drawable()) return nullptr;
+        u.colour = image.colour();
+        std::lock_guard lock(mutex);
+        auto t = u.texture = make(w, h, VK_FORMAT_R8G8B8A8_UNORM, levels, kCopied | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+        if (t) uploads.push_back(std::move(u));
+        else LOG_ERROR("gfx: no texture for a %dx%d picture", w, h);
+        return t;
+    }
     {
         std::lock_guard lock(mutex);
         u.texture = make(w, h, VK_FORMAT_R8G8B8A8_UNORM, levels,
@@ -277,12 +289,13 @@ void GpuCore::over(Slot& s, VkPipeline p, VkImageView to, int width, int height,
     vkCmdEndRendering(s.cmd);
 }
 
-// A video's planes, just copied, to the colours of the first level, which is
-// left as a copy to it would leave it.
+// A video's planes, just copied or the decoder's own, to the colours of the
+// first level, which is left as a copy to it would leave it.
 bool GpuCore::fromPlanes(Slot& s, const Upload& u) {
     const Texture& t = *u.texture;
-    render::cmdTransitionImage(s.cmd, u.planes->image(), render::colorRange(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    if (u.planes)
+        render::cmdTransitionImage(s.cmd, u.planes->image(), render::colorRange(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     const VkPipeline p = pipeline(GpuStage::Video, GpuMix::Replace, t.format());
     VkImageView view = VK_NULL_HANDLE;
     VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -295,8 +308,10 @@ bool GpuCore::fromPlanes(Slot& s, const Upload& u) {
     render::cmdTransitionImage(s.cmd, t.image(), render::colorRange(), VK_IMAGE_LAYOUT_UNDEFINED,
                                VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     const util::YuvColour& c = u.colour;
-    const int kind = int(c.matrix) + 4 * int(c.transfer) + (c.full ? 16 : 0) + (c.wide ? 32 : 0);
-    over(s, p, view, t.width(), t.height(), images(s, u.planes->view(), u.planes->view()),
+    const int kind = int(c.matrix) + 4 * int(c.transfer) + (c.full ? 16 : 0) + (c.wide ? 32 : 0) + (u.device ? 64 : 0);
+    const VkImageView first = u.device ? u.device->luma().view : u.planes->view();
+    const VkImageView second = u.device ? u.device->chroma().view : first;
+    over(s, p, view, t.width(), t.height(), images(s, first, second),
          {float(t.width()), float(t.height()), float(kind), float(c.depth)});
     render::cmdTransitionImage(s.cmd, t.image(), render::colorRange(), VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -346,7 +361,9 @@ uint64_t GpuCore::flushUploads() {
         const Texture& t = *u.texture;
         const Texture& to = u.planes ? *u.planes : t;
         constexpr VkImageLayout kTo = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        if (u.copied) {
+        if (u.device) {
+            batch.waits.push_back(u.device->ready());   // for its decoding
+        } else if (u.copied) {
             // From the upload queue's family to this one's, as copyAhead() let
             // it go. The semaphore is signalled by now; it puts the two in order.
             render::ImageBarrier b;
@@ -369,7 +386,7 @@ uint64_t GpuCore::flushUploads() {
             }
             copyRows(s->cmd, u.from.buffer, to, u.row, to.height() - u.row);
         }
-        if (u.planes && !fromPlanes(*s, u)) {
+        if ((u.planes || u.device) && !fromPlanes(*s, u)) {
             LOG_ERROR("gfx: a video's frame cannot be drawn");
             render::cmdTransitionImage(s->cmd, t.image(), render::colorRange(t.levels()), VK_IMAGE_LAYOUT_UNDEFINED, kTo);
         }

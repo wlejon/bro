@@ -31,6 +31,7 @@
 #include "layout/box.h"
 #include "scene/scene_graph.h"
 #include "webgl/webgl2_context.h"
+#include "util/frame_phase.h"
 #include "util/interrupt.h"
 #include "util/time.h"
 
@@ -91,6 +92,7 @@ void Engine::Impl::runDrm() {
 
 void Engine::Impl::drmFrame() {
 #ifdef __linux__
+    util::FramePhaseScope phase(util::FramePhase::Events);
     const double frameStart = util::currentTimeMs();
     // The clock advances to the vblank this frame will be shown at, not to
     // when the frame happened to start: frame starts move about within the
@@ -112,9 +114,11 @@ void Engine::Impl::drmFrame() {
     rec.eventsMs = t - frameStart;
 
     // Agent control commands, between layout passes (docs/agent-control.md).
+    phase.set(util::FramePhase::Control);
     control_->pump();
     double t1 = util::currentTimeMs();
     rec.controlMs = t1 - t;
+    phase.set(util::FramePhase::Misc);
 
     pollAppWatcher(util::currentTimeMs());
     if (pendingAppReload_) {
@@ -137,19 +141,23 @@ void Engine::Impl::drmFrame() {
 
     t = util::currentTimeMs();
     rec.miscMs = t - t1;
+    phase.set(util::FramePhase::Input);
     drmPollPlatform();
     beginGpuFrame();
     double t2 = util::currentTimeMs();
     rec.inputMs = t2 - t;
+    phase.set(util::FramePhase::Tick);
 
     const double now = drmTickWorld(scaledFrameDtMs);
     rec.tickMs = util::currentTimeMs() - t2;
+    if (document_) webAnimationManager_.updateTimelines();
     const bool baseWasDirty = document_ && document_->isDirty();
     const bool layoutSignaled = drmSignalLayout(baseWasDirty);
 
     renderAndPresentFrame(frameStart, now, wallFrameDtMs, layoutSignaled, baseWasDirty);
     engine_.pollScreenCaptureTriggers();
 
+    phase.set(util::FramePhase::Pacing);
     drmPaceNextFrame(frameStart);
     traceFrameEnd();
 #endif
@@ -272,7 +280,9 @@ void Engine::Impl::drmPaceNextFrame(double frameStart) {
 bool Engine::Impl::drmDispatchBetweenFrames() {
 #ifdef __linux__
     const bool wasDirty = document_ && document_->isDirty();
+    util::FramePhaseScope phase(util::FramePhase::Control);
     control_->pump();
+    phase.set(util::FramePhase::Input);
     drmPollPlatform();
     return !running_ || (!wasDirty && document_ && document_->isDirty());
 #else
@@ -363,7 +373,10 @@ double Engine::Impl::drmTickWorld(double scaledFrameDtMs) {
 
     gpuCanvases_->syncSizes();
     const double tJs = util::currentTimeMs();
-    if (!clock_.paused()) fireFrameCallbacks(scaledFrameDtMs);
+    {
+        util::FramePhaseScope phase(util::FramePhase::Script);
+        if (!clock_.paused()) fireFrameCallbacks(scaledFrameDtMs);
+    }
     {
         auto pumps = framePumps_;
         for (auto& pump : pumps) pump();
@@ -389,6 +402,7 @@ double Engine::Impl::drmTickWorld(double scaledFrameDtMs) {
                 sg.graph->setCanvasSize(ew, eh);
         }
         sg.graph->setDeviceScale(deviceScale_.render);
+        util::FramePhaseScope phase(util::FramePhase::Scene);
         sg.graph->render();
     }
 

@@ -8,6 +8,7 @@
 #include "dom/element.h"
 #include "dom/document.h"
 #include "dom/css_interpolation.h"
+#include "dom/view_transition.h"
 #include "dom/web_animations.h"
 
 #include <css/properties.h>
@@ -75,7 +76,8 @@ int matchIndex(const TransitionLists& l, const std::string& prop) {
 }
 
 bool skipProperty(const std::string& prop) {
-    return prop.rfind("transition", 0) == 0 || prop.rfind("animation", 0) == 0;
+    return prop.rfind("transition", 0) == 0 || prop.rfind("animation", 0) == 0 ||
+           prop.rfind("scroll-timeline", 0) == 0 || prop.rfind("view-timeline", 0) == 0 || prop == "timeline-scope";
 }
 
 bool isDisplayNone(const htmlayout::css::ComputedStyle& style) {
@@ -435,6 +437,8 @@ void TransitionManager::forgetElement(dom::Element* elem) {
             if (r.id && web_) web_->cancelFromMarkup(r.id);
         elements_.erase(it);
     }
+    if (hasActiveViewTransition(elem->document()))
+        std::erase_if(elements_, [elem](const auto& e) { return e.first.elem == elem; });
     eraseIf(pendingEvents_, [elem](const PendingCSSEvent& ev) { return ev.element == elem; });
 }
 

@@ -385,6 +385,7 @@ void SystemPanels::tick(double nowMs) {
     // delivered here, at the start of the frame.
     for (auto& doc : docs_) {
         if (!doc.document || !doc.animations) continue;
+        doc.animations->web.updateTimelines();
         if (anyVisible() && visible(doc) && doc.document->documentElement() && doc.document->isDirty()) {
             doc.document->resolveStyles();
             doc.animations->tick(doc.document.get(), doc.document->animationTime());
@@ -428,6 +429,8 @@ void SystemPanels::layout(layout::ShapedTextMetrics& metrics) {
         // them, at the time it resolved at (as a sub-document's record).
         if (doc.animations) doc.animations->tick(doc.document.get(), doc.document->animationTime());
         doc.document->performLayout(vpW, vpH, metrics);
+        if (doc.animations && doc.animations->web.hasTimelines())
+            dom::settleTimelines(*doc.document, doc.animations->web, vpW, vpH, metrics);
         doc.document->clearDirty();
         // What is animating lays out again next frame, and what just
         // finished settles.

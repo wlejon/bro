@@ -56,7 +56,7 @@ std::wstring windowsCommandLine(const std::vector<std::string>& argv) {
     return cmd;
 }
 
-bool spawnDetached(const std::vector<std::string>& argv, const std::string& cwd, std::string& err) {
+bool spawnDetached(const std::vector<std::string>& argv, const std::string& cwd, std::string& err, [[maybe_unused]] bool hidden) {
     if (argv.empty()) { err = "empty argv"; return false; }
     std::wstring cmd = windowsCommandLine(argv);
     STARTUPINFOW si{};
@@ -64,7 +64,7 @@ bool spawnDetached(const std::vector<std::string>& argv, const std::string& cwd,
     PROCESS_INFORMATION pi{};
     std::wstring wcwd = widen(cwd);
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE,
-                        CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT, nullptr,
+                        CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT | (hidden ? CREATE_NO_WINDOW : 0), nullptr,
                         wcwd.empty() ? nullptr : wcwd.c_str(), &si, &pi)) {
         err = "CreateProcess failed (" + std::to_string(GetLastError()) + ")";
         return false;
@@ -99,7 +99,10 @@ int runAndWait(const std::vector<std::string>& argv, std::string& err, const std
         si.hStdInput = in;
     }
     const BOOL started = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr,
-                                        !outputFile.empty() ? TRUE : FALSE, CREATE_UNICODE_ENVIRONMENT,
+                                        !outputFile.empty() ? TRUE : FALSE,
+                                        // A windowed bro has no console, and a new one for a
+                                        // child nobody reads would open a Terminal window.
+                                        CREATE_UNICODE_ENVIRONMENT | (outputFile.empty() ? 0 : CREATE_NO_WINDOW),
                                         nullptr, nullptr, &si, &pi);
     const DWORD startError = GetLastError();
     if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
@@ -116,7 +119,7 @@ int runAndWait(const std::vector<std::string>& argv, std::string& err, const std
     return static_cast<int>(code);
 }
 #else
-bool spawnDetached(const std::vector<std::string>& argv, const std::string& cwd, std::string& err) {
+bool spawnDetached(const std::vector<std::string>& argv, const std::string& cwd, std::string& err, [[maybe_unused]] bool hidden) {
     if (argv.empty()) { err = "nothing to run"; return false; }
     // Everything the child touches is built before fork: between fork and
     // exec only async-signal-safe calls are allowed in a threaded process.

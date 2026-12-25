@@ -297,9 +297,9 @@ void installHeadlessFrame(engine::Engine& engine) {
             if (!el) {
                 return ev::throwTypeError(std::string("screenshotCanvas: element not found: ") + selector);
             }
-            if (el->sceneGraph() || el->webglContext()) {
+            if (el->sceneGraph() || el->webglContext() || el->webgpuContext()) {
                 return ev::throwTypeError(
-                    std::string("screenshotCanvas: element has an active 3D scene or WebGL context, not a plain 2D canvas: ") +
+                    std::string("screenshotCanvas: element has an active 3D scene, WebGL or WebGPU context, not a plain 2D canvas: ") +
                     selector + " — use screenshot(path, selector) instead");
             }
             auto* cs = static_cast<canvas::CanvasScene*>(el->canvasScene());

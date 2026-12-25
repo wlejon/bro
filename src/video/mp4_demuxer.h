@@ -1,14 +1,16 @@
 #pragma once
 
+#include "video/media_bytes.h"
 #include "video/media_source.h"
 
 #include <cstdint>
-#include <cstdio>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace bro::video {
+
+class Mp4Boxes;
 
 /// Reads the ISO base media family: .mp4, .m4v, .m4a, .mov, .3gp, whole or in
 /// fragments (moof).
@@ -25,6 +27,8 @@ namespace bro::video {
 /// An edit list is read as a wait and then one run of the media, which is what
 /// cameras write; of a longer one the first run is played and lastError() says so.
 ///
+/// Encrypted tracks are listed with a codec of Other, and lastError() says so.
+///
 /// Single-threaded by contract: construct and drive from one thread.
 class Mp4Demuxer final : public MediaSource {
 public:
@@ -32,8 +36,18 @@ public:
     /// reason for one of this kind that cannot be read. True with lastError()
     /// set for one that plays with something left out.
     bool open(const std::string& path);
+    bool open(std::unique_ptr<MediaBytes> bytes);
+
+    /// Of a stream that comes a piece at a time: its movie header (the body of
+    /// moov), and then the packets of each fragment. `moof` is the body of the
+    /// one that lies at `moofAt` of `bytes`, which has its data too.
+    bool begin(const std::vector<uint8_t>& moov);
+    void fragment(const std::vector<uint8_t>& moof, uint64_t moofAt, std::unique_ptr<MediaBytes> bytes, std::vector<MediaPacket>& out);
+    /// How long the movie header says it all is; 0 when it does not.
+    TimeNs movieDuration() const { return movieNs_; }
 
     const std::vector<TrackInfo>& tracks() const override { return infos_; }
+    const MediaRemarks& remarks() const override { return remarks_; }
     bool readPacket(MediaPacket& out) override;
     /// To the last key frame shown at or before `pts` of the first active
     /// video track, and every other active track to where that is shown; sound
@@ -71,10 +85,10 @@ private:
         TimeNs at(const Sample& s) const;
         TimeNs decodedAt(const Sample& s) const;
     };
-    class Boxes;
+    using Boxes = Mp4Boxes;
     struct Box;
 
-    bool read(uint64_t at, void* into, size_t n);
+    bool read(uint64_t at, void* into, size_t n) { return bytes_ && bytes_->read(at, into, n); }
     bool readBox(const Box& box, std::vector<uint8_t>& into);
     bool topBox(uint64_t at, Box& box);
     bool movie(const std::vector<uint8_t>& moov);
@@ -89,11 +103,10 @@ private:
     void fragment(const std::vector<uint8_t>& moof, uint64_t moofAt);
     void finish();
 
-    struct Close {
-        void operator()(std::FILE* f) const { std::fclose(f); }
-    };
-    std::unique_ptr<std::FILE, Close> file_;
+    std::unique_ptr<MediaBytes> bytes_;
     uint64_t size_ = 0;
+    TimeNs movieNs_ = 0;
+    MediaRemarks remarks_;
     std::vector<Track> tracks_;
     std::vector<TrackInfo> infos_;
     std::string lastError_;

@@ -4,12 +4,12 @@
  * =============================================================================
  *
  * Media encoding and timeline analysis pipeline:
- *   - VideoEncoder: WebM video (VP9 in software, or AV1 in hardware) + Opus audio encoding
+ *   - VideoEncoder: WebM or MP4 video (VP9 in software, or AV1 in hardware) + Opus audio encoding
  *   - GifEncoder: Animated GIF89a export with median-cut quantization
  *   - bro.media: Audio waveform peak and thumbnail strip extraction
  *
  * Access (docs/apps.md, Permissions): the encoders write their `path`, and
- * bro.media.peaks / thumbnails / tags read theirs (an http(s) URL needs `net`),
+ * bro.media.peaks / thumbnails / tags / probe read theirs (an http(s) URL needs `net`),
  * as `fs` would: outside the app's own folders that takes `files`. A refusal
  * is thrown before anything is opened, an Error with `code: 'EACCES'` and the
  * absolute `path`.
@@ -247,6 +247,21 @@ bro.media.thumbnails = function(path, options) {};
  * @returns {{title: string, artist: string, album: string, albumArtist: string, track: number, trackTotal: number, disc: number, discTotal: number, year: number, genre: string, duration: number, sampleRate: number, channels: number, bitrate: number, codec: string, container: string, picture: {mime: string, bytes: Uint8Array}|null}|null}
  */
 bro.media.tags = function(path) {};
+
+/**
+ *  What a container says of itself, with nothing decoded. `container` is what read it: 'webm'
+ *  (Matroska too), 'mp4' (MOV too), 'sound' for files of sound alone, or a host's backend.
+ *
+ *  A track: `id`, `kind` ('video' or 'audio'), `codec` ('vp9', 'h264', 'opus' ..., '' for one that is
+ *  not known, or is encrypted), `codecName` (the container's own name for it), `language`, `duration`
+ *  in seconds, `encrypted`; and `sampleRate`, `channels`, or `width`, `height`, `frameRate`, `rotation`,
+ *  `alpha`, `colour` ({primaries, transfer, matrix, fullRange}, in the numbers of ITU-T H.273, 2 for not
+ *  said) and `hdr` ({maxLuminance, minLuminance, maxContentLight, maxAverageLight} in cd/m2, or null).
+ *
+ * @param {string} path
+ * @returns {{container: string, duration: number, tracks: Array<Object>, chapters: Array<{start: number, end: number, title: string}>, tags: Array<{name: string, value: string}>}|null} null when nothing reads it
+ */
+bro.media.probe = function(path) {};
 
 /**
  *  Check whether this build/platform can decode an audio MIME type or file extension.

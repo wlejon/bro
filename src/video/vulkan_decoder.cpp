@@ -5,6 +5,9 @@
 #include "video/vulkan_decoder.h"
 
 #include "video/packet_units.h"
+#ifndef __APPLE__
+#include "video/hw/device.h"
+#endif
 
 #include "render/vulkan_context.h"
 #include "render/vulkan_util.h"
@@ -622,7 +625,12 @@ private:
 
 } // namespace
 
-void setVideoDevice(render::VulkanContext* vulkan) { g_device.store(vulkan); }
+void setVideoDevice(render::VulkanContext* vulkan) {
+    g_device.store(vulkan);
+#ifndef __APPLE__
+    hw::setDevice(vulkan);
+#endif
+}
 
 bool vulkanDecodes(Codec codec) {
     render::VulkanContext* const vulkan = g_device.load();

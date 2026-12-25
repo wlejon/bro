@@ -166,6 +166,10 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         for (int i = 2; i < argc; ++i) query += std::string(argv[i]) + " ";
         return findInDocs(query);
     }
+    if (argc == 4 && strcmp(argv[1], "--profile-compare") == 0 && hooks.compareProfiles) {
+        return hooks.compareProfiles(argv[2], argv[3]);
+    }
+    HeadlessProfile profile;
 
     // The two that run no app here (build_compare.h). What is left of the
     // command line is what each build is run with.
@@ -221,6 +225,15 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
                 "                  takes a new one, logs it, and names it if it fails\n"
                 "  --date <when>   Date starts at <when> (2026-12-31T23:59:50, or with Z)\n"
                 "                  and moves with the frame clock\n"
+                "  --profile <out> Say on stderr where the run's time went (functions, lines,\n"
+                "                  call paths, parts of the frame, the GPU) and write it to\n"
+                "                  <out>: .json to compare with, .trace.json for a trace\n"
+                "                  viewer, .txt the text (repeatable)\n"
+                "  --profile-against <earlier.json>\n"
+                "                  And say what got slower than in that profile\n"
+                "  --profile-hz N, --profile-threads all|js|main|workers\n"
+                "  --profile-compare <before.json> <after.json>\n"
+                "                  Compare two kept profiles and exit\n"
                 "  --splash        Show splash screen during load\n"
                 "  --no-splash     Skip splash screen\n"
                 "  -e <expr>       Evaluate JavaScript and print its value (a string as\n"
@@ -267,6 +280,14 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
             seedText = argv[++i];
         } else if (strcmp(argv[i], "--date") == 0 && i + 1 < argc) {
             dateText = argv[++i];
+        } else if (strcmp(argv[i], "--profile") == 0 && i + 1 < argc) {
+            profile.outputs.push_back(argv[++i]);
+        } else if (strcmp(argv[i], "--profile-hz") == 0 && i + 1 < argc) {
+            profile.hz = static_cast<uint32_t>(atoi(argv[++i]));  // held to 50..4000
+        } else if (strcmp(argv[i], "--profile-threads") == 0 && i + 1 < argc) {
+            profile.threads = argv[++i];
+        } else if (strcmp(argv[i], "--profile-against") == 0 && i + 1 < argc) {
+            profile.against = argv[++i];
         } else if (strcmp(argv[i], "--splash") == 0) {
             cliSplash = 1;
         } else if (strcmp(argv[i], "--no-splash") == 0) {
@@ -305,6 +326,12 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         fprintf(stderr, "Error: no app directory specified\n");
         return 1;
     }
+    const bool profiling = !profile.outputs.empty() || !profile.against.empty();
+    if (profiling && !(hooks.startProfile && hooks.attachProfile && hooks.finishProfile)) {
+        fprintf(stderr, "Error: %s takes no --profile\n", hooks.programName.c_str());
+        return 1;
+    }
+    profile.label = appDir + (scriptPath.empty() ? "" : " " + scriptPath);
     uint64_t seed = 0;
     if (seedText.empty()) {
         seed = std::random_device{}();
@@ -461,16 +488,19 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
         if (!hooks.enabledPacks.empty()) config.enabledPacks = hooks.enabledPacks;
         if (!aotBuildDir.empty()) config.showSplash = false;
 
+        if (profiling && !hooks.startProfile(profile)) return 1;
         if (hooks.beforeEngine) hooks.beforeEngine();
 
         std::unique_ptr<bro::engine::Engine> engine = std::make_unique<bro::engine::Engine>(config);
+        if (profiling) hooks.attachProfile(*engine);
         engine->run();
 
         // --aot-build: the engine's page load compiled the units instead of
         // running them (bronze_host/app_aot.h). Nothing else is to happen in
         // this realm, so the run ends here, with the build's verdict.
         if (!aotBuildDir.empty()) {
-            const int status = (hostRuntimeBridge().hasTestFailure() || engine->hasTestFailure()) ? 1 : 0;
+            int status = (hostRuntimeBridge().hasTestFailure() || engine->hasTestFailure()) ? 1 : 0;
+            if (profiling && !hooks.finishProfile()) status = 1;
             engine.reset();
             if (hooks.beforeExit) hooks.beforeExit();
             fflush(stdout);
@@ -561,6 +591,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
             }
         }
 
+        if (profiling && !hooks.finishProfile()) exitCode = 1;
         engine.reset();
 
         // A skipped run that did not also fail is neither a pass nor a fail.
@@ -568,6 +599,7 @@ int runHeadless(int argc, char* argv[], const HeadlessHooks& hooks) {
     } catch (const std::exception& e) {
         LOG_ERROR("Fatal: %s", e.what());
         exitCode = 1;
+        if (profiling) hooks.finishProfile();  // what led up to it
     }
 
     // A Vulkan validation error (BRO_VK_VALIDATION=1) fails the run, the

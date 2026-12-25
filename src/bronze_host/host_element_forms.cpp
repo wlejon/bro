@@ -7,6 +7,7 @@
 #include "bronze_host/host_node.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_dom_lists.h"
+#include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_node_sweep.h"
 #include "bronze_host/host_brokit.h"
 #include "bronze_host/host_anchor_download.h"
@@ -192,8 +193,16 @@ void decorateElementForms(ObjectBuilder& b) {
                    [a](Value self_, std::span<const Value> args) {
                        HostNodeState* st = hostNodeStateOfValue(self_);
                        if (!st || !st->el) return ev::undefined();
-                       if (ev::toBool(argAt(args, 0))) st->el->setAttribute(a, "");
-                       else st->el->removeAttribute(a);
+                       const bool want = ev::toBool(argAt(args, 0));
+                       if (want == st->el->hasAttribute(a)) return ev::undefined();
+                       if (want) {
+                           st->el->setAttribute(a, "");
+                           onCustomElementAttributeChanged(st->el, a, nullptr, "");
+                       } else {
+                           const std::string old = st->el->getAttribute(a);
+                           st->el->removeAttribute(a);
+                           onCustomElementAttributeChanged(st->el, a, old.c_str(), nullptr);
+                       }
                        return ev::undefined();
                    });
     };

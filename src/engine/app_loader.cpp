@@ -4,6 +4,8 @@
 #include "util/json_in.h"
 #include "util/log.h"
 #include "util/remote_asset.h"
+#include "util/load_timing.h"
+#include "util/resource_interceptor.h"
 #include "util/string_utils.h"
 #include "util/subresource_access.h"
 #include <algorithm>
@@ -109,7 +111,16 @@ std::string AppLoader::loadFile(const std::string& path) {
     return readFile(path).value_or(std::string());
 }
 
+static std::optional<std::string> readTextFile(const std::string& path);
+
 std::optional<std::string> AppLoader::readFile(const std::string& path) {
+    util::LoadTimer timer(path, util::textResourceKind(path));
+    auto text = readTextFile(path);
+    if (text) timer.loaded(text->size());
+    return text;
+}
+
+static std::optional<std::string> readTextFile(const std::string& path) {
     // An absolute URL is a resource on the network, not a file. Everything the
     // manifest carries — stylesheets, external scripts — funnels through here,
     // so this one branch is what makes `<script src="https://cdn/…">` mean what
@@ -121,6 +132,10 @@ std::optional<std::string> AppLoader::readFile(const std::string& path) {
             LOG_ERROR("AppLoader::loadFile: %s", refused.c_str());
             return std::nullopt;
         }
+        if (auto answer = util::interceptResource(path, util::textResourceKind(path))) {
+            if (answer->failed) return std::nullopt;
+            return std::move(answer->bytes);
+        }
         std::string body = util::fetchRemoteCached(path);
         if (body.empty()) {
             LOG_ERROR("AppLoader::loadFile: cannot fetch '%s'", path.c_str());
@@ -129,6 +144,10 @@ std::optional<std::string> AppLoader::readFile(const std::string& path) {
         return body;
     }
 
+    if (auto answer = util::interceptResource(path, util::textResourceKind(path))) {
+        if (answer->failed) return std::nullopt;
+        return std::move(answer->bytes);
+    }
     std::ifstream ifs(path, std::ios::binary);
     if (!ifs.is_open()) {
         LOG_ERROR("AppLoader::loadFile: cannot open '%s'", path.c_str());

@@ -10,7 +10,7 @@
 //      - `world.syncVoxelWorld(vd)` rebuilds ONLY the 1 mutated wall region (`updatedRegions === 1, unchangedRegions === 1`)
 //        and the launched rigid-body sphere now rolls cleanly through the carved doorway (`x > 2.5`)!
 //      - `navMesh.rebuildBounds({ min, max, fromScene: scene })` incrementally rebuilds ONLY the
-//        touched Detour tiles (bumping `navMesh.generation`) and `navMesh.findPath` now finds a
+//        touched tiles (bumping `navMesh.generation`) and `navMesh.findPath` now finds a
 //        complete non-partial path straight through the newly carved doorway!
 //   6. `world.removeVoxelWorld(vd)` cleanly removes all synced voxel collider bodies.
 

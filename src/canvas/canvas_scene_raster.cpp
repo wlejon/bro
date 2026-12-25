@@ -222,16 +222,69 @@ void CanvasScene::replayCommands(std::vector<CanvasCmd>& cmds) {
                 // Shadow but no filter: the shape needs no layer, so globalAlpha
                 // and the composite op go back onto its own paint, exactly the
                 // paint an unshadowed draw would have carried.
+                const gfx::Paint was = cmd.paint;
                 cmd.paint.color.a *= cmd.layerAlpha;
                 cmd.paint.blend = cmd.layerBlend;
                 replayOne(cmd);
+                cmd.paint = was;
             }
         }
         // Pixels put before this was drawn go first.
         if (!list_.empty()) writePuts();
+        keep(std::move(cmd));
     }
     writePuts();
     drawList();
+}
+
+void CanvasScene::forgetKept(bool whole) {
+    kept_.clear();
+    keptImages_.clear();
+    keptPixels_ = 0;
+    keptWhole_ = whole;
+}
+
+void CanvasScene::keep(CanvasCmd&& cmd) {
+    constexpr size_t kMostCommands = 1 << 14;
+    constexpr uint64_t kMostPixels = 1 << 23;
+    const bool clears = cmd.type == CanvasCmd::kClearRect;
+    if (cmd.type == CanvasCmd::kReset) {
+        forgetKept(true);
+        return;
+    }
+    if (cmd.type == CanvasCmd::kPutImageData || cmd.type == CanvasCmd::kAdoptImage) {
+        forgetKept(false);
+        return;
+    }
+    const gfx::Paint& paint = cmd.paint;
+    if (clears || (cmd.type == CanvasCmd::kFillRect && !paint.shader && !paint.stroke && paint.color.a >= 1.0f &&
+                   (paint.blend == gfx::Blend::SrcOver || paint.blend == gfx::Blend::Src) && !cmd.filter && !cmd.shadow)) {
+        // Over all of it, with no save or clip open, what was there is gone.
+        const gfx::IRect all{0, 0, surfWidth_, surfHeight_};
+        const gfx::Matrix& m = canvas_->matrix();
+        if (canvas_->saveCount() == 2 && canvas_->clipBounds() == all && m.keepsRects() &&
+            m.map(gfx::Rect::xywh(cmd.p[0], cmd.p[1], cmd.p[2], cmd.p[3]).sorted()).contains(gfx::Rect::of(all))) {
+            forgetKept(true);
+            CanvasCmd at;
+            at.type = CanvasCmd::kSetTransform;
+            at.p[0] = m.a, at.p[1] = m.b, at.p[2] = m.c, at.p[3] = m.d, at.p[4] = m.e, at.p[5] = m.f;
+            kept_.push_back(std::move(at));
+        } else if (clears) {
+            forgetKept(false);
+        }
+        if (clears) return;
+    }
+    if (!keptWhole_) return;
+    for (const gfx::ImageRef& img : {cmd.img, paint.shader ? paint.shader->image : gfx::ImageRef()})
+        if (img && keptImages_.insert(img->id()).second) keptPixels_ += uint64_t(img->width()) * uint64_t(img->height());
+    if (kept_.size() >= kMostCommands || keptPixels_ > kMostPixels) forgetKept(false);
+    else kept_.push_back(std::move(cmd));
+}
+
+std::optional<CanvasScene::Drawing> CanvasScene::drawing() {
+    std::lock_guard<std::recursive_mutex> sl(sceneMu_);
+    if (adopted_ || !surface_ || !keptWhole_) return std::nullopt;
+    return Drawing{surfWidth_, surfHeight_, kept_};
 }
 
 // ---------------------------------------------------------------------------
@@ -268,6 +321,7 @@ void CanvasScene::releaseAdopted(const std::vector<CanvasCmd>& cmds, bool forceR
     if (prepareCanvas(forceRaster, checkOrphaned) && (cmds.empty() || cmds.front().type != CanvasCmd::kReset)) {
         canvas_->drawImage(drawable(was), 0, 0, replacing());
         drawList();
+        forgetKept(false);
     }
 }
 

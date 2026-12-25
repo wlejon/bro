@@ -3,6 +3,7 @@
 #include "engine/host_runtime_bridge.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/element_internals.h"
 #include "dom/event.h"
 #include "dom/event_dispatch.h"
 #include "dom/node_handle.h"
@@ -373,8 +374,10 @@ void resetForm(dom::Element* form) {
 
     std::vector<dom::Element*> items;
     layout::collectFormElements(form, items);
+    std::vector<dom::ElementHandle> customs;
     for (dom::Element* c : items) {
         c->setUserTouched(false);
+        if (dom::isFormAssociatedCustom(c)) customs.emplace_back(c->document(), c);
         if (tagIs(c, "select", "SELECT")) {
             // Back to the option carrying `selected`, or the first one.
             int idx = 0, found = -1;
@@ -390,6 +393,8 @@ void resetForm(dom::Element* form) {
         // defaultValue to go back to. Left alone rather than cleared, which
         // would be worse than doing nothing.
     }
+    for (const dom::ElementHandle& h : customs)
+        if (dom::Element* c = h.get()) hostRuntimeBridge().resetCustomControl(c);
 }
 
 }  // namespace bro::engine

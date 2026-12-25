@@ -81,6 +81,12 @@ Value constructCustomElement(dom::Element* el, const std::string& tagName);
 // `new` produced, which is what names the class when this is a direct
 // `new MyElement()` rather than an upgrade.
 Value constructCustomElementBase(Value newObject);
+// Why `el` cannot have ElementInternals, or null: its class is defined and
+// does not list "internals" in disabledFeatures.
+const char* customElementRefusesInternals(dom::Element* el);
+// Calls the lifecycle callback `name` of an upgraded custom element, when its
+// class has one; what it throws is logged.
+void callCustomElement(dom::Element* el, const char* name, std::span<const Value> args = {});
 // Each compartment has its own registry; a closed frame's goes with it.
 void clearCustomElementsForCompartment(uint64_t compartmentId);
 

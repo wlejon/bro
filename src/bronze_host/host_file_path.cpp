@@ -12,8 +12,8 @@
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_brokit.h"
 #include "api/api.h"  // brokit::api::makeFileOnDisk
+#include "api/fs_async.h"  // brokit::api::fileTimeToUnixMs
 
-#include <chrono>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -46,7 +46,18 @@ std::string mimeForName(const std::string& name) {
     return "";
 }
 
+std::string fileNameOf(const std::filesystem::path& p) {
+    const std::u8string u = p.filename().u8string();
+    return std::string(u.begin(), u.end());
+}
+
+std::filesystem::path u8path(const std::string& s) {
+    return std::filesystem::path(std::u8string(s.begin(), s.end()));
+}
+
 }  // namespace
+
+std::string mimeTypeForFileName(const std::string& name) { return mimeForName(name); }
 
 // **The bytes stay on the disk until the page reads them** (brokit's
 // `makeFileOnDisk`). This read the whole file first — a byte at a time through
@@ -57,7 +68,7 @@ std::string mimeForName(const std::string& name) {
 // and an object URL read it when they are asked.
 Value makeFileFromPath(const std::string& path) {
     std::error_code ec;
-    const std::filesystem::path fsPath(path);
+    const std::filesystem::path fsPath = u8path(path);
 
     // Unreadable (a directory, a permission error, a path that names nothing)
     // is undefined, as it was: the caller stands a descriptor in for it.
@@ -69,16 +80,12 @@ Value makeFileFromPath(const std::string& path) {
         if (!probe) return ev::undefined();
     }
 
-    const std::string name = fsPath.filename().string();
+    const std::string name = fileNameOf(fsPath);
     // Best effort, and zero when the clock is unreadable: `lastModified` is
     // metadata a drop handler may print, never something it branches on.
     double lastModified = 0.0;
     const auto mtime = std::filesystem::last_write_time(fsPath, ec);
-    if (!ec) {
-        lastModified = static_cast<double>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                mtime.time_since_epoch()).count());
-    }
+    if (!ec) lastModified = brokit::api::fileTimeToUnixMs(mtime);
 
     ev::Persistent file(brokit::api::makeFileOnDisk(path, name, mimeForName(name),
                                                     lastModified, size));
@@ -95,7 +102,7 @@ Value makeFileOrDescriptorFromPath(const std::string& path) {
     // hole in it — it passes the shape checks a page makes and fails every
     // read, which is the honest answer for bytes that are not there.
     ObjectBuilder d;
-    d.set("name", ev::fromUtf8(std::filesystem::path(path).filename().string()));
+    d.set("name", ev::fromUtf8(fileNameOf(u8path(path))));
     d.set("path", ev::fromUtf8(path));
     d.set("size", ev::fromDouble(0));
     d.set("type", ev::fromUtf8(mimeForName(path)));

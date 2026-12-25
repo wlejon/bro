@@ -2,6 +2,7 @@
 
 #include "util/log.h"
 #include "video/mp4_demuxer.h"
+#include "video/page_stream.h"
 #include "video/sound_file_source.h"
 #include "video/webm_demuxer.h"
 
@@ -22,6 +23,21 @@ std::vector<MediaBackend>& registry() {
     return r;
 }
 
+void sayNotDecoded(const TrackInfo& t) {
+    LOG_WARN("media: track %u is not played: %s", t.id,
+             t.encrypted ? "it is encrypted" : ("nothing here decodes '" + t.codecName + "'").c_str());
+}
+std::unique_ptr<VideoDecoder> videoDecoderOrWhy(const TrackInfo& t) {
+    auto d = createVideoDecoder(t);
+    if (!d) sayNotDecoded(t);
+    return d;
+}
+std::unique_ptr<AudioDecoder> audioDecoderOrWhy(const TrackInfo& t) {
+    auto d = createAudioDecoder(t);
+    if (!d) sayNotDecoded(t);
+    return d;
+}
+
 // The built-in backends, registered lazily on first access
 // rather than from a static initializer. Order across translation units is
 // unspecified for static init, so a host registering at startup could
@@ -31,16 +47,20 @@ void ensureBuiltinsLocked() {
     if (done) return;
     done = true;
 
+    registry().push_back(pageStreamBackend());
+
     MediaBackend webm;
     webm.name = "webm";
     webm.priority = 0;
     webm.open = [](const std::string& path) -> std::unique_ptr<MediaSource> {
         auto demux = std::make_unique<WebMDemuxer>();
-        if (!demux->open(path)) return nullptr;
+        const bool open = demux->open(path);
+        if (!demux->lastError().empty()) LOG_WARN("webm: '%s': %s", path.c_str(), demux->lastError().c_str());
+        if (!open) return nullptr;
         return demux;
     };
-    webm.makeVideoDecoder = createVideoDecoder;
-    webm.makeAudioDecoder = createAudioDecoder;
+    webm.makeVideoDecoder = videoDecoderOrWhy;
+    webm.makeAudioDecoder = audioDecoderOrWhy;
     registry().push_back(std::move(webm));
 
     MediaBackend mp4;
@@ -53,8 +73,8 @@ void ensureBuiltinsLocked() {
         if (!open) return nullptr;
         return demux;
     };
-    mp4.makeVideoDecoder = createVideoDecoder;
-    mp4.makeAudioDecoder = createAudioDecoder;
+    mp4.makeVideoDecoder = videoDecoderOrWhy;
+    mp4.makeAudioDecoder = audioDecoderOrWhy;
     registry().push_back(std::move(mp4));
 
     MediaBackend sound;

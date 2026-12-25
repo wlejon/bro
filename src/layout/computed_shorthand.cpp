@@ -9,6 +9,7 @@
 
 #include "layout/computed_style.h"
 
+#include <algorithm>
 #include <array>
 #include <string>
 #include <vector>
@@ -201,6 +202,42 @@ bool computedShorthand(dom::Element* el, const std::string& prop, ShapedTextMetr
             s += item;
         }
         out = s;
+        return true;
+    }
+    if (prop == "offset") {
+        const std::string pos = get("offset-position"), path = get("offset-path"), dist = get("offset-distance"),
+                          turn = get("offset-rotate"), anchor = get("offset-anchor");
+        if (!pos.empty() && pos != "normal") out = pos + " ";
+        else out.clear();
+        out += path.empty() ? std::string("none") : path;
+        if (!dist.empty() && dist != "0px" && dist != "0") out += " " + dist;
+        if (!turn.empty() && turn != "auto" && turn != "auto 0deg") out += " " + turn;
+        if (!anchor.empty() && anchor != "auto") out += " / " + anchor;
+        return true;
+    }
+    if (prop == "scroll-timeline" || prop == "view-timeline") {
+        const auto names = splitTop(get(prop + "-name"), ','), axes = splitTop(get(prop + "-axis"), ',');
+        const auto insets = prop == "view-timeline" ? splitTop(get("view-timeline-inset"), ',') : std::vector<std::string>{};
+        out.clear();
+        for (size_t i = 0; i < names.size(); ++i) {
+            if (i) out += ", ";
+            out += names[i].empty() ? std::string("none") : names[i];
+            if (const std::string& axis = axes[i % axes.size()]; !axis.empty() && axis != "block") out += " " + axis;
+            if (insets.empty()) continue;
+            if (const std::string& in = insets[i % insets.size()]; !in.empty() && in != "auto") out += " " + in;
+        }
+        return true;
+    }
+    if (prop == "animation-range") {
+        const auto starts = splitTop(get("animation-range-start"), ','), ends = splitTop(get("animation-range-end"), ',');
+        out.clear();
+        for (size_t i = 0; i < std::max(starts.size(), ends.size()); ++i) {
+            const std::string &s = starts[i % starts.size()], &e = ends[i % ends.size()];
+            if (i) out += ", ";
+            out += s.empty() ? std::string("normal") : s;
+            // "entry" alone ends where that range does.
+            if (!e.empty() && e != "normal" && e != s) out += " " + e;
+        }
         return true;
     }
     return false;

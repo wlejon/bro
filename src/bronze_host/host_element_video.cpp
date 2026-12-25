@@ -27,6 +27,8 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace bro::bronze_host {
 
@@ -60,41 +62,34 @@ static void fireMediaEvent(dom::Element* el, const char* type) {
     dom::dispatchDomEvent(el, evt);
 }
 
-static Value buildTimeRanges(double duration, bool present) {
+} // namespace
+
+Value makeTimeRanges(std::vector<std::pair<double, double>> ranges) {
     ObjectBuilder obj;
-    int32_t length = present ? 1 : 0;
-    obj.set("length", ev::fromDouble(length));
-    obj.def("start", 1, [length](Value, std::span<const Value> a) -> Value {
-        if (a.empty() || !ev::isNumber(a[0])) {
-            return ev::throwValue(hostMakeDomError("IndexSizeError", "Index is out of range."));
-        }
-        double idx = ev::toDouble(a[0]);
-        if (idx < 0 || idx >= length || std::isnan(idx)) {
-            return ev::throwValue(hostMakeDomError("IndexSizeError", "Index is out of range."));
-        }
-        return ev::fromDouble(0.0);
-    });
-    obj.def("end", 1, [duration, length](Value, std::span<const Value> a) -> Value {
-        if (a.empty() || !ev::isNumber(a[0])) {
-            return ev::throwValue(hostMakeDomError("IndexSizeError", "Index is out of range."));
-        }
-        double idx = ev::toDouble(a[0]);
-        if (idx < 0 || idx >= length || std::isnan(idx)) {
-            return ev::throwValue(hostMakeDomError("IndexSizeError", "Index is out of range."));
-        }
-        return ev::fromDouble(duration);
-    });
+    obj.set("length", ev::fromDouble(static_cast<double>(ranges.size())));
+    const auto all = std::make_shared<const std::vector<std::pair<double, double>>>(std::move(ranges));
+    const auto side = [&](const char* name, bool end) {
+        obj.def(name, 1, [all, end](Value, std::span<const Value> a) -> Value {
+            const double at = a.empty() || !ev::isNumber(a[0]) ? -1.0 : ev::toDouble(a[0]);
+            if (!(at >= 0.0 && at < static_cast<double>(all->size())))
+                return ev::throwValue(hostMakeDomError("IndexSizeError", "Index is out of range."));
+            const auto& range = (*all)[static_cast<size_t>(at)];
+            return ev::fromDouble(end ? range.second : range.first);
+        });
+    };
+    side("start", false);
+    side("end", true);
     return obj.get();
 }
-
-} // namespace
 
 std::shared_ptr<broaudio::MediaElementOutput> mediaElementOutputOf(Value element) {
     auto* v = getVideoControl(getElement(element), true);
     return v ? v->graphOutput() : nullptr;
 }
 
-bool setMediaSource(dom::Element* el, const std::string& src) {
+layout::ElVideo* mediaControlOf(Value element, bool create) { return getVideoControl(getElement(element), create); }
+
+bool setMediaSource(dom::Element* el,const std::string& src) {
     if (!el || (el->tagName() != "VIDEO" && el->tagName() != "video" && el->tagName() != "AUDIO" && el->tagName() != "audio")) return false;
     // Once the element has a control, Element::setAttribute starts the load of
     // a changed value; a control made here, or the same value again, needs telling.
@@ -108,7 +103,7 @@ bool setMediaSource(dom::Element* el, const std::string& src) {
 
 void seekMedia(dom::Element* el, double seconds) {
     auto* v = el ? el->videoControl() : nullptr;
-    if (!v) return;
+    if (!v || v->live()) return;
     fireMediaEvent(el, "seeking");
     v->seekTo(seconds);
     fireMediaEvent(el, "seeked");
@@ -127,8 +122,9 @@ void decorateMediaProto(ObjectBuilder& b) {
             return p.get();
         };
         if (!el) return reject("The element has no supported sources.");
+        const bool live = el->videoControl() && el->videoControl()->live();
         const std::string src = layout::ElVideo::sourceOf(el);
-        if (src.empty()) return reject("The element has no supported sources.");
+        if (src.empty() && !live) return reject("The element has no supported sources.");
         auto* v = getVideoControl(el, true);
         if (!v) return reject("Failed to create media pipeline.");
         // A source the last load could not open stays unplayable until the
@@ -170,7 +166,7 @@ void decorateMediaProto(ObjectBuilder& b) {
         auto* el = getElement(self);
         if (!el) return ev::undefined();
         auto* v = getVideoControl(el, true);
-        if (!v) return ev::undefined();
+        if (!v || v->live()) return ev::undefined();   // a stream has no beginning to go back to
         const std::string src = layout::ElVideo::sourceOf(el);
         // Always runs the load algorithm: with no src that is just the reset
         // (and `emptied` if something was loaded).
@@ -283,6 +279,7 @@ void decorateMediaProto(ObjectBuilder& b) {
             auto* v = el->videoControl();
             if (!v || !v->hasPipeline()) return ev::fromDouble(0);
             if (v->isReady()) return ev::fromDouble(4);
+            if (v->live()) return ev::fromDouble(0);
             return ev::fromDouble(1);
         }, nullptr);
 
@@ -290,6 +287,7 @@ void decorateMediaProto(ObjectBuilder& b) {
         [](Value self, std::span<const Value>) -> Value {
             auto* el = getElement(self);
             if (!el) return ev::fromDouble(0);
+            if (el->videoControl() && el->videoControl()->live()) return ev::fromDouble(2);
             const std::string src = layout::ElVideo::sourceOf(el);
             if (src.empty()) return ev::fromDouble(0);
             auto* v = el->videoControl();
@@ -442,28 +440,23 @@ void decorateMediaProto(ObjectBuilder& b) {
     b.accessor("buffered",
         [](Value self, std::span<const Value>) -> Value {
             auto* el = getElement(self);
-            if (!el) return buildTimeRanges(0.0, false);
-            auto* v = el->videoControl();
-            bool present = v && v->hasPipeline();
-            return buildTimeRanges(v ? v->duration() : 0.0, present);
+            auto* v = el ? el->videoControl() : nullptr;
+            return makeTimeRanges(v ? v->bufferedRanges() : std::vector<std::pair<double, double>>{});
         }, nullptr);
 
     b.accessor("seekable",
         [](Value self, std::span<const Value>) -> Value {
             auto* el = getElement(self);
-            if (!el) return buildTimeRanges(0.0, false);
-            auto* v = el->videoControl();
-            bool present = v && v->hasPipeline();
-            return buildTimeRanges(v ? v->duration() : 0.0, present);
+            auto* v = el ? el->videoControl() : nullptr;
+            return makeTimeRanges(v ? v->seekableRanges() : std::vector<std::pair<double, double>>{});
         }, nullptr);
 
     b.accessor("played",
         [](Value self, std::span<const Value>) -> Value {
             auto* el = getElement(self);
-            if (!el) return buildTimeRanges(0.0, false);
-            auto* v = el->videoControl();
-            if (!v || !v->hasPipeline()) return buildTimeRanges(0.0, false);
-            return buildTimeRanges(v->currentTime(), v->currentTime() > 0.0);
+            auto* v = el ? el->videoControl() : nullptr;
+            if (!v || !v->hasPipeline() || v->currentTime() <= 0.0) return makeTimeRanges({});
+            return makeTimeRanges({{0.0, v->currentTime()}});
         }, nullptr);
 }
 

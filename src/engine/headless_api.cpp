@@ -7,6 +7,7 @@
 #include "engine/app_runtime.h"
 #include "engine/control.h"
 #include "engine/frame_trace.h"
+#include "util/frame_phase.h"
 #include "util/time.h"
 #include "engine/capture_path.h"
 #include "engine/overflow.h"
@@ -47,6 +48,7 @@
 namespace bro::engine {
 
 void Engine::flush() {
+    util::FramePhaseScope phase(util::FramePhase::Misc);
     // A shell host's compositor (BRO_HEADLESS_COMPOSITOR): client events and
     // the window frames, before the layout below places them.
     if (impl_->drmCtx_ && impl_->pollShellCompositor()) impl_->uiDirty_ = true;
@@ -63,11 +65,13 @@ void Engine::flush() {
     // pictures it shows.
     layout::pumpImageLoads();
 
+    phase.set(util::FramePhase::Style);
     if (impl_->document_) {
         impl_->document_->setTransitionManager(&impl_->transitionManager_, impl_->clock_.now());
         impl_->animationManager_.setKeyframes(&impl_->document_->cascade().keyframes());
         impl_->document_->setAnimationManager(&impl_->animationManager_);
         impl_->document_->setWebAnimationManager(&impl_->webAnimationManager_);
+        impl_->webAnimationManager_.updateTimelines();
         bool animActive = impl_->transitionManager_.tick(impl_->clock_.now()) |
                           impl_->animationManager_.tick(impl_->clock_.now()) |
                           impl_->webAnimationManager_.tick(impl_->clock_.now());
@@ -91,12 +95,16 @@ void Engine::flush() {
         impl_->document_->resolveStyles();
         impl_->syncPageFonts();
         const double tLayout = util::currentTimeMs();
+        phase.set(util::FramePhase::Layout);
         impl_->trace_.frameTrace->current().styleMs += tLayout - tStyle;
 
         if (impl_->document_->isLayoutDirty() || impl_->document_->isStructureDirty() || !impl_->document_->layoutRoot()) {
             impl_->document_->performLayout(static_cast<float>(contentWidth()),
                                      static_cast<float>(contentHeight()),
                                      *impl_->textMetrics_);
+            if (impl_->webAnimationManager_.hasTimelines())
+                dom::settleTimelines(*impl_->document_, impl_->webAnimationManager_, static_cast<float>(contentWidth()),
+                                     static_cast<float>(contentHeight()), *impl_->textMetrics_);
             impl_->updateDocumentHeight();
             if (impl_->a11yBridge_) impl_->a11yBridge_->markStale();
             impl_->trace_.frameTrace->current().layoutRan = impl_->trace_.frameTrace->current().layoutPerformed = true;
@@ -137,6 +145,7 @@ void Engine::flush() {
         }
     }
 
+    phase.set(util::FramePhase::Events);
     impl_->iframes_->processPendingReloads();
     impl_->windowHosts_->processPending();
     hostBridge().drainHostWindowMessages();
@@ -147,6 +156,8 @@ void Engine::flush() {
     deliverMediaQueryChangesAllRealms();
 
     impl_->dispatchPendingCssEvents();
+    phase.set(util::FramePhase::Record);
+    if (impl_->viewTransitions_) impl_->viewTransitions_->frame();
 
     impl_->drainDocumentFrees();
 
@@ -206,6 +217,7 @@ void Engine::flush() {
 void Engine::renderPendingScenes(bool forRead) {
     if (!impl_->sceneRenderPending_ || (forRead && impl_->inTimeStep_)) return;
     impl_->sceneRenderPending_ = false;
+    util::FramePhaseScope phase(util::FramePhase::Scene);
     for (auto& sg : impl_->sceneGraphs_)
         if (sg.graph) sg.graph->render();
     impl_->sceneDrawnForRead_ = forRead;
@@ -250,6 +262,7 @@ void Engine::advanceTime(double ms) {
         // callbacks), layoutWait (style and layout, which headless runs on
         // this thread), record (the rest of the flush), misc (media, audio).
         const double tStep = util::currentTimeMs();
+        util::FramePhaseScope phase(util::FramePhase::Misc);
         impl_->traceFrameBegin(tStep);
         impl_->beginGpuFrame();
 
@@ -293,11 +306,14 @@ void Engine::advanceTime(double ms) {
         // a headless frame is this step.
         const double tControl = util::currentTimeMs();
         impl_->trace_.frameTrace->current().miscMs = tControl - tStep;
+        phase.set(util::FramePhase::Control);
         impl_->control_->pump();
         const double tTick = util::currentTimeMs();
         impl_->trace_.frameTrace->current().controlMs = tTick - tControl;
 
+        phase.set(util::FramePhase::Script);
         if (!impl_->clock_.paused()) impl_->fireFrameCallbacks(scaledStep);
+        phase.set(util::FramePhase::Tick);
         impl_->trace_.frameTrace->current().jsMs = util::currentTimeMs() - tTick;
         impl_->tickTitleTooltip();  // a title's wait runs on the step's clock
 
@@ -393,6 +409,7 @@ std::vector<uint8_t> Engine::Impl::capturePixelsImpl(uint64_t* held) {
     if (!document_) return {};
     auto* surfaces = dynamic_cast<render::SurfaceRenderer*>(renderer_.get());
     if (!surfaces) return {};
+    util::FramePhaseScope phase(util::FramePhase::Capture);
     // The frame read back holds the pictures it paints: where a frame paints
     // the gap for an image still decoding, this paint waits for it. (The
     // load itself settles at a frame, as it does in a window.)

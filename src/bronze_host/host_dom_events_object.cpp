@@ -12,6 +12,8 @@
 #include "bronze_host/host_document.h"
 #include "bronze_host/host_dom_events_types.h"
 #include "bronze_host/host_element.h"
+#include "bronze_host/host_event_classes.h"
+#include "bronze_host/host_file_system.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_html_interfaces.h"
 #include "bronze_host/host_node.h"
@@ -233,6 +235,9 @@ void populateDragDataTransfer(ObjectBuilder& b, const dom::DragEvent& drag) {
             Value f = makeFileFromPath(path);
             return ev::isUndefined(f) ? ev::null() : f;
         });
+        item.def("getAsFileSystemHandle", 0, [path](Value, std::span<const Value>) {
+            return fileSystemHandlePromise(path);
+        });
         item.def("webkitGetAsEntry", 0, [name, path](Value, std::span<const Value>) {
             ObjectBuilder entry;
             entry.set("isFile", ev::fromBool(true));
@@ -279,25 +284,7 @@ namespace dom_events_detail {
 // copy. Order of registration is fixed source order, so the object's shape is
 // the same every run — bronze's inline caches key off it. ALLOCATES heavily.
 Value buildEventValue(dom::Event& e, const LiveEventPtr& live) {
-    Value baseObj = ev::undefined();
-    if (dynamic_cast<dom::TouchEvent*>(&e)) {
-        baseObj = g_touchEventClass.make(nullptr, [](void*) {});
-    } else if (dynamic_cast<dom::GestureEvent*>(&e)) {
-        baseObj = g_gestureEventClass.make(nullptr, [](void*) {});
-    } else if (dynamic_cast<dom::WheelEvent*>(&e)) {
-        baseObj = wheelEventHostClass().make(nullptr, [](void*) {});
-    } else if (dynamic_cast<dom::MouseEvent*>(&e)) {
-        baseObj = mouseEventHostClass().make(nullptr, [](void*) {});
-    } else if (dynamic_cast<dom::KeyboardEvent*>(&e)) {
-        baseObj = keyboardEventHostClass().make(nullptr, [](void*) {});
-    } else if (e.type() == "focus" || e.type() == "blur" || e.type() == "focusin" || e.type() == "focusout") {
-        baseObj = focusEventHostClass().make(nullptr, [](void*) {});
-    } else if (e.type() == "gamepadconnected" || e.type() == "gamepaddisconnected") {
-        baseObj = gamepadEventHostClass().make(nullptr, [](void*) {});
-    } else if (dynamic_cast<dom::CustomEvent*>(&e)) {
-        baseObj = customEventHostClass().make(nullptr, [](void*) {});
-    }
-    ObjectBuilder b(ev::isUndefined(baseObj) ? ev::createObject() : baseObj);
+    ObjectBuilder b(makeEventInstance(e));
 
     {
         Value type = ev::fromUtf8(e.type());

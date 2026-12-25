@@ -237,6 +237,21 @@ public:
     }
     std::unique_ptr<EventLoop> createEventLoop() override { return cocoa::createEventLoop(); }
     void pumpEvents() override { pumpMessages(); }
+    bool inputPending(bool continuous) override {
+        if (!NSApp) return false;
+        NSEventMask mask = NSEventMaskKeyDown | NSEventMaskKeyUp | NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp |
+                           NSEventMaskRightMouseDown | NSEventMaskRightMouseUp | NSEventMaskOtherMouseDown |
+                           NSEventMaskOtherMouseUp;
+        if (continuous)
+            mask |= NSEventMaskMouseMoved | NSEventMaskLeftMouseDragged | NSEventMaskRightMouseDragged |
+                    NSEventMaskOtherMouseDragged | NSEventMaskScrollWheel;
+        @autoreleasepool {
+            return [NSApp nextEventMatchingMask:mask
+                                      untilDate:NSDate.distantPast
+                                         inMode:NSDefaultRunLoopMode
+                                        dequeue:NO] != nil;
+        }
+    }
     std::vector<std::string> vulkanInstanceExtensions() override {
         return {"VK_KHR_surface", "VK_EXT_metal_surface"};
     }

@@ -26,6 +26,14 @@ public:
     Mode mode() const { return mode_; }
     std::string modeString() const { return mode_ == Mode::Open ? "open" : "closed"; }
 
+    // What attachShadow's init or the declaring <template> asked for.
+    // `declarative`: made from markup, and not claimed by attachShadow since.
+    struct Options {
+        bool delegatesFocus = false, clonable = false, serializable = false, declarative = false;
+    };
+    Options& options() { return options_; }
+    const Options& options() const { return options_; }
+
     // Unique scope ID for CSS encapsulation
     std::string scopeId() const { return "s" + std::to_string(nodeId()); }
 
@@ -102,6 +110,7 @@ private:
 
     Element* host_;
     Mode mode_;
+    Options options_;
     std::vector<std::string> styleSheets_;
 
     // Slot distribution cache

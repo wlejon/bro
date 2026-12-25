@@ -2,6 +2,7 @@
 
 #include "util/object_url.h"
 #include "util/remote_asset.h"
+#include "util/resource_interceptor.h"
 
 #include <atomic>
 #include <chrono>
@@ -36,16 +37,26 @@ MediaFile::~MediaFile() {
 
 std::shared_ptr<MediaFile> mediaFileOf(const std::string& urlOrPath) {
     auto file = std::make_shared<MediaFile>();
+    const auto keep = [&file](const char* bytes, size_t size) {
+        file->path = freshPath();
+        if (file->path.empty()) return;
+        file->temporary = true;
+        std::ofstream out(pathOf(file->path), std::ios::binary);
+        out.write(bytes, static_cast<std::streamsize>(size));
+    };
+    const bool own = isObjectURL(urlOrPath) || urlOrPath.rfind("data:", 0) == 0;
+    if (resourceInterceptorInstalled() && !own) {
+        if (const auto answer = interceptResource(urlOrPath, ResourceKind::Media)) {
+            if (!answer->failed) keep(answer->bytes.data(), answer->bytes.size());
+            return file;
+        }
+    }
     if (isHttpUrl(urlOrPath)) {
         if (!fetchRemoteCached(urlOrPath).empty()) file->path = remoteCachePath(urlOrPath);
         return file;
     }
     if (std::vector<uint8_t> bytes; inlineURLBytes(urlOrPath, bytes)) {
-        file->path = freshPath();
-        if (file->path.empty()) return file;
-        file->temporary = true;
-        std::ofstream out(pathOf(file->path), std::ios::binary);
-        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        keep(reinterpret_cast<const char*>(bytes.data()), bytes.size());
         return file;
     }
     if (isObjectURL(urlOrPath)) return file;   // one that was revoked

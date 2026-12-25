@@ -62,7 +62,7 @@ void GpuCore::stopUploads() {
 
 PreloadRef GpuCore::preload(ImageRef image) {
     std::lock_guard lock(mutex);
-    if (stop || !image || image->texture() || image->i420()) return nullptr;
+    if (stop || !image || image->texture() || image->i420() || image->device()) return nullptr;
     for (const auto& p : preloads)
         if (p->image_ && p->image_->id() == image->id()) return p;
     auto p = std::make_shared<Preload>();
@@ -213,6 +213,8 @@ bool GpuCore::copyAhead(Upload& u) {
 
 PreloadRef Gpu::preload(ImageRef image) {
     const std::shared_ptr<GpuCore> core = first();
+    // One larger than a texture is drawn in parts.
+    if (!image || image->width() > Image::kMostSide || image->height() > Image::kMostSide) return nullptr;
     return core ? core->preload(std::move(image)) : nullptr;
 }
 

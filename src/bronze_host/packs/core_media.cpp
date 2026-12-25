@@ -2,9 +2,11 @@
 
 #include "bronze_host/host_extensions.h"
 
+#include "bronze_host/host_audio_worklet.h"
 #include "bronze_host/host_bro_namespaces.h"
 #include "bronze_host/host_element_video.h"
 #include "bronze_host/host_js_modules.h"
+#include "bronze_host/host_media_hooks.h"
 #include "bronze_host/host_natives.h"
 #include "engine/engine.h"
 #include "render/image_codecs.h"
@@ -12,6 +14,7 @@
 #include "api/api.h"  // brokit::api::resolveAssetPath
 #include <broa11y/api.h>
 #include <broaudio/api.h>
+#include <broaudio/audio_worklet_host.h>
 #include <broimage/api.h>
 #include <brosearch/api.h>
 #include <brothemes/api.h>
@@ -23,6 +26,7 @@ void installAudioJsApi() {
     broaudio::api::installEar();
     installWorldAudioApi();
     deferEarLoadClapMember();
+    extendMediaStream();
 }
 
 void installSearchJsApi() {
@@ -44,6 +48,8 @@ void installCoreMediaApis(engine::Engine& engine, bool installHooks) {
     });
     setPathResolverOnce<&broaudio::api::setPathResolver, &brokit::api::resolveAssetPath>();
     broaudio::api::setMediaElementOutput(&mediaElementOutputOf);
+    broaudio::api::setMediaStreamOutput(&mediaStreamOutputOf);
+    installAudioWorkletHost();
     broaudio::api::installMic();
 
     setPathResolverOnce<&broimage::api::setPathResolver, &brokit::api::resolveAssetPath>();
@@ -88,6 +94,8 @@ void shutdownWorkerCoreMediaApis() {
 }
 
 void shutdownCoreMediaForReload() {
+    broaudio::api::stopAudioWorklets();
+    shutdownMediaHooks();
     brosearch::api::shutdownSearchAsync();
     broa11y::api::shutdownA11yAsync();
 }

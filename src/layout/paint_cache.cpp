@@ -27,6 +27,7 @@ const char* spanMissName(SpanMiss m) {
         case SpanMiss::AnimatedImage: return "animatedImage";
         case SpanMiss::PendingImage:  return "pendingImage";
         case SpanMiss::SvgReference:  return "svgReference";
+        case SpanMiss::MotionPath:    return "motionPath";
         case SpanMiss::Count:         break;
     }
     return "?";

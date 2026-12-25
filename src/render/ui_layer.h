@@ -38,7 +38,7 @@ struct UILayer {
                                  IframeLayerSource, TerminalLayerSource,
                                  DmabufLayerSource, ClientWindowsLayerSource,
                                  RemoteViewLayerSource, ScrollLayerSource,
-                                 KernelCanvasLayerSource>;
+                                 KernelCanvasLayerSource, WebGPULayerSource>;
     Content content;
     LayerQuad quad;  // non-HTML layers
 

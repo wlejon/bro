@@ -27,7 +27,7 @@ void addPass(SceneGpuTimer::Passes& passes, const char* name, double ms) {
 }
 }  // namespace
 
-void SceneGpuTimer::timePasses() { g_timePasses.store(true, std::memory_order_relaxed); }
+bool SceneGpuTimer::timePasses(bool on) { return g_timePasses.exchange(on, std::memory_order_relaxed); }
 
 SceneGpuTimer::~SceneGpuTimer() {
     VkDevice device = context_.device();

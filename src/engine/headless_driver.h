@@ -9,8 +9,27 @@ namespace bro::engine {
 
 class Engine;
 
+/// What --profile and the options beside it asked for (docs/headless.md).
+struct HeadlessProfile {
+    std::vector<std::string> outputs;  // --profile, each file by its name's end
+    uint32_t hz = 1000;
+    std::string threads = "all";
+    std::string against;  // an earlier profile to compare with
+    std::string label;    // the app and the script
+};
+
 struct HeadlessHooks {
     std::function<void()> beforeEngine;
+
+    /// --profile: starts sampling, before the Engine is made (false ends the
+    /// run); is given the Engine once there is one; and ends the profile and
+    /// writes it, while the Engine still stands (false fails the run). Unset
+    /// in a host without the profiler: --profile is then an error.
+    std::function<bool(const HeadlessProfile&)> startProfile;
+    std::function<void(Engine&)> attachProfile;
+    std::function<bool()> finishProfile;
+    /// --profile-compare <before> <after>: prints what changed. The exit code.
+    std::function<int(const std::string& before, const std::string& after)> compareProfiles;
 
     /// Run once the Engine is up and its first run() has returned — virtual
     /// time rebased, the app's document laid out — and before the headless

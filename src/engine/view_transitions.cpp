@@ -1,0 +1,585 @@
+#include "engine/view_transitions.h"
+
+#include "engine/engine_impl.h"
+#include "engine/inspector_highlight.h"
+
+#include "dom/element.h"
+#include "dom/element_geometry.h"
+#include "dom/view_transition.h"
+#include "dom/web_animations.h"
+#include "layout/element_ref_adapter.h"
+#include "render/command_buffer.h"
+#include "render/recording_renderer.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+
+namespace bro::engine {
+
+namespace {
+
+using Style = htmlayout::css::ComputedStyle;
+
+constexpr const char* kGroupKeyframes = "-ua-view-transition-group";
+constexpr double kUpdateTimeoutMs = 4000.0;
+
+const std::string& valueOf(const Style& s, std::string_view prop) {
+    static const std::string none;
+    const auto it = s.find(prop);
+    return it == s.end() ? none : it->second;
+}
+
+std::string valueOr(const Style& s, std::string_view prop, const char* otherwise) {
+    const std::string& v = valueOf(s, prop);
+    return v.empty() ? std::string(otherwise) : v;
+}
+
+std::string number(float v) {
+    char text[48];
+    std::snprintf(text, sizeof(text), "%.4f", v == 0.0f ? 0.0 : static_cast<double>(v));
+    return text;
+}
+
+std::string px(float v) { return number(v) + "px"; }
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// Recording
+// ---------------------------------------------------------------------------
+
+// The app document's traversal, set up to record the page whole: nothing a
+// layer of its own, what the compositor would place (a canvas, a scene, an
+// iframe) drawn in as a picture. Put back as every pass leaves it.
+struct ViewTransitions::Walk {
+    Walk(ViewTransitions& vt, dom::Document& doc) : im(vt.engine_.impl()), before(im.recordingRenderer_->buffer()) {
+        using PaintMode = layout::DrawTraversal::PaintMode;
+        layout::DrawTraversal& t = *im.drawTraversal_;
+        t.setPaintMode(PaintMode::All);
+        t.setPromotedElements(nullptr);
+        t.setScrollLayerHost(nullptr);
+        t.setTerminalLayers(false);
+        t.setShellClientWindowsLayer(false);
+        t.setClientWindows(nullptr, nullptr, 0);
+        t.setSnapScale(im.deviceScale_.render);
+        t.setBasePath(doc.basePath());
+        t.setLayerBreakCallback([&vt, this](const layout::DrawTraversal::LayerBreak& lb) {
+            if (lb.localW <= 0 || lb.localH <= 0) return;
+            if (const gfx::ImageRef img = vt.stillOf(lb))
+                im.recordingRenderer_->drawPicture(img, 0, 0, static_cast<float>(img->width()),
+                                                   static_cast<float>(img->height()), lb.localX, lb.localY, lb.localW,
+                                                   lb.localH);
+        });
+    }
+    ~Walk() {
+        im.drawTraversal_->setLayerBreakCallback(nullptr);
+        im.drawTraversal_->setSnapScale(0.0f);
+        im.recordingRenderer_->setBuffer(before);
+    }
+    Walk(const Walk&) = delete;
+    Walk& operator=(const Walk&) = delete;
+
+    void into(render::CommandBuffer* buffer) { im.recordingRenderer_->setBuffer(buffer); }
+
+    Engine::Impl& im;
+    render::CommandBuffer* before;
+};
+
+std::vector<layout::DrawTraversal::CapturedPicture> ViewTransitions::recordPictures(
+    dom::Element* root, int w, int h, float scrollY, const std::unordered_set<dom::Element*>& captured) {
+    std::vector<layout::DrawTraversal::CapturedPicture> pictures;
+    Engine::Impl& im = engine_.impl();
+    Walk walk(*this, *doc_);
+    render::CommandBuffer stray;  // (were there no picture to draw them into)
+    walk.into(&stray);
+    render::RecordingRenderer* recorder = im.recordingRenderer_.get();
+    im.drawWithElementScrollbars(*im.drawTraversal_, recorder, root, 0.0f, -scrollY, im.deviceScale_.render, nullptr,
+                                 recorder, [&] {
+                                     pictures = im.drawTraversal_->drawCaptured(root, 0.0f, -scrollY, w, h, captured);
+                                     // The bars it did not come to go on the page's own.
+                                     if (!pictures.empty()) walk.into(pictures.front().commands.get());
+                                 });
+    im.drawSelectionHighlight(recorder, -scrollY);
+    if (im.inspector_->visible())
+        if (dom::Element* el = im.inspector_->highlighted()) drawInspectorHighlight(recorder, el, scrollY, 0, 0, w, h);
+    return pictures;
+}
+
+// The elements under `root` with a name that a picture can be made of. (One
+// that is not rendered gets none; the walk does not come to it.)
+std::unordered_set<dom::Element*> ViewTransitions::named(dom::Element* root) const {
+    std::unordered_set<dom::Element*> out;
+    std::vector<dom::Element*> todo{root};
+    while (!todo.empty()) {
+        dom::Element* el = todo.back();
+        todo.pop_back();
+        const std::string& display = valueOf(el->computedStyle(), "display");
+        if (display == "none") continue;
+        if (el != root && display != "contents" && !dom::viewTransitionNameOf(el).empty()) out.insert(el);
+        if (el->tagName() == "svg") continue;  // painted as one
+        for (dom::Element* child : el->children()) todo.push_back(child);
+    }
+    return out;
+}
+
+ViewTransitions::Placement ViewTransitions::placementOf(dom::Element* root, dom::Element* el, float w, float h,
+                                                        float scrollY) {
+    Placement p;
+    if (el == root) {
+        p.w = w;
+        p.h = h;
+        return p;
+    }
+    const auto& box = el->layoutBox();
+    p.w = box.fullWidth();
+    p.h = box.fullHeight();
+    const dom::AbsoluteFrame frame = dom::computeAbsoluteFrame(el);
+    const float x = frame.ox - box.padding.left - box.border.left;
+    const float y = frame.oy - box.padding.top - box.border.top;
+    // Its transform and its ancestors', as the affine map three corners give.
+    float a = 1, b = 0, c = 0, d = 1, tx = x, ty = y;
+    if (frame.hasTransform) {
+        frame.transform.project2D(x, y, 0.0f, tx, ty);
+        float px1 = 0, py1 = 0;
+        if (p.w > 0) {
+            frame.transform.project2D(x + p.w, y, 0.0f, px1, py1);
+            a = (px1 - tx) / p.w;
+            b = (py1 - ty) / p.w;
+        }
+        if (p.h > 0) {
+            frame.transform.project2D(x, y + p.h, 0.0f, px1, py1);
+            c = (px1 - tx) / p.h;
+            d = (py1 - ty) / p.h;
+        }
+    }
+    ty -= scrollY;
+    // The group turns about its centre (transform-origin's initial value).
+    const float ox = p.w / 2, oy = p.h / 2;
+    tx += a * ox + c * oy - ox;
+    ty += b * ox + d * oy - oy;
+    p.transform = "matrix(" + number(a) + ", " + number(b) + ", " + number(c) + ", " + number(d) + ", " + number(tx) +
+                  ", " + number(ty) + ")";
+    return p;
+}
+
+void ViewTransitions::readOwn(Group& group, const dom::Element* el) {
+    group.blend = valueOr(el->computedStyle(), "mix-blend-mode", "normal");
+    group.backdrop = valueOr(el->computedStyle(), "backdrop-filter", "none");
+    group.classes.clear();
+    for (const std::string& c : dom::viewTransitionClassesOf(el)) group.classes += ' ' + c;
+}
+
+bool ViewTransitions::namesOf(const std::vector<layout::DrawTraversal::CapturedPicture>& pictures,
+                              std::vector<std::string>& names) {
+    names.clear();
+    std::unordered_set<std::string> seen;
+    for (const auto& p : pictures) {
+        names.push_back(dom::viewTransitionNameOf(p.element));
+        if (names.back().empty() || seen.insert(names.back()).second) continue;
+        skip(id_, "InvalidStateError", "two elements have the view-transition-name '" + names.back() + "'");
+        return false;
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// The course of a transition
+// ---------------------------------------------------------------------------
+
+void ViewTransitions::start(uint64_t id, std::vector<std::string> types) {
+    skipCurrent("AbortError", "another view transition started");
+    Engine::Impl& im = engine_.impl();
+    id_ = id;
+    doc_ = engine_.document();
+    root_.assign(doc_, doc_ ? doc_->documentElement() : nullptr);
+    phase_ = Phase::Capture;
+    if (doc_) dom::setActiveViewTransition(doc_, std::move(types));
+
+    if (!root() || !im.recordingRenderer_ || !im.drawTraversal_)
+        return skip(id, "InvalidStateError", "there is no page to capture");
+    if (!im.pageVisible_) return skip(id, "InvalidStateError", "the page is hidden");
+    // Its client windows are the compositor's, between the page's own layers.
+    if (engine_.isShellApp() && im.drmCtx_ && im.drmCtx_->compositor)
+        return skip(id, "InvalidStateError", "a shell with client windows has no view transitions");
+    im.uiDirty_ = true;
+}
+
+void ViewTransitions::skip(uint64_t id, const char* error, const std::string& message) {
+    if (!active() || id != id_) return;
+    const bool called = phase_ != Phase::Capture;
+    end();
+    if (!called && client_.callUpdate) client_.callUpdate(id);
+    if (client_.skipped) client_.skipped(id, error, message);
+}
+
+void ViewTransitions::setTypes(uint64_t id, std::vector<std::string> types) {
+    if (active() && id == id_ && doc_) dom::setActiveViewTransition(doc_, std::move(types));
+}
+
+void ViewTransitions::capture() {
+    dom::Element* r = root();
+    Engine::Impl& im = engine_.impl();
+    engine_.flushLayoutForRead(doc_);
+    im.updateSelectionSnapshot();
+    const int w = engine_.contentWidth(), h = engine_.contentHeight();
+    const float scrollY = im.scrollY_;
+
+    const auto pictures = recordPictures(r, w, h, scrollY, named(r));
+    std::vector<std::string> names;
+    if (!namesOf(pictures, names)) return;
+
+    auto whole = std::make_shared<render::CommandBuffer>();
+    {
+        Walk walk(*this, *doc_);
+        walk.into(whole.get());
+        render::RecordingRenderer* recorder = im.recordingRenderer_.get();
+        im.drawWithElementScrollbars(*im.drawTraversal_, recorder, r, 0.0f, -scrollY, im.deviceScale_.render, nullptr,
+                                     recorder, [&] { im.drawTraversal_->draw(r, 0.0f, -scrollY, w, h, 0); });
+        im.drawSelectionHighlight(recorder, -scrollY);
+    }
+    held_ = std::move(whole);
+
+    for (size_t i = 0; i < pictures.size(); ++i) {
+        if (names[i].empty()) continue;
+        const auto& p = pictures[i];
+        Group g;
+        g.name = names[i];
+        g.hasOld = true;
+        g.before = {p.commands, p.x, p.y, p.w, p.h};
+        g.from = placementOf(r, p.element, static_cast<float>(w), static_cast<float>(h), scrollY);
+        readOwn(g, p.element);
+        groups_.push_back(std::move(g));
+    }
+
+    w_ = w;
+    h_ = h;
+    heldSince_ = im.clock_.now();
+    phase_ = Phase::Updating;
+    im.markAppBaseDirty();
+    if (client_.callUpdate) client_.callUpdate(id_);
+}
+
+void ViewTransitions::updateDone(uint64_t id, bool ok) {
+    if (phase_ != Phase::Updating || id != id_) return;
+    if (ok) activate();
+    else end();
+}
+
+void ViewTransitions::activate() {
+    dom::Element* r = root();
+    if (!r || r != doc_->documentElement())
+        return skip(id_, "InvalidStateError", "the document element was replaced");
+    Engine::Impl& im = engine_.impl();
+    engine_.flushLayoutForRead(doc_);
+    im.updateSelectionSnapshot();
+    const int w = engine_.contentWidth(), h = engine_.contentHeight();
+    if (w != w_ || h != h_) return skip(id_, "InvalidStateError", "the viewport changed size");
+    const float scrollY = im.scrollY_;
+
+    const auto pictures = recordPictures(r, w, h, scrollY, named(r));
+    std::vector<std::string> names;
+    if (!namesOf(pictures, names)) return;
+    for (size_t i = 0; i < pictures.size(); ++i) {
+        if (names[i].empty()) continue;
+        auto g = std::find_if(groups_.begin(), groups_.end(), [&](const Group& o) { return o.name == names[i]; });
+        if (g == groups_.end()) {
+            groups_.emplace_back();
+            g = std::prev(groups_.end());
+            g->name = names[i];
+        }
+        g->hasNew = true;
+        g->live.assign(doc_, pictures[i].element);
+        readOwn(*g, pictures[i].element);
+    }
+    for (Group& g : groups_) {
+        g.group = dom::viewTransitionPseudo("view-transition-group", g.name);
+        g.pair = dom::viewTransitionPseudo("view-transition-image-pair", g.name);
+        g.oldId = dom::viewTransitionPseudo("view-transition-old", g.name);
+        g.newId = dom::viewTransitionPseudo("view-transition-new", g.name);
+    }
+    pageInGroup_ = !names.empty() && !names.front().empty();
+    adopt(pictures, w, h, scrollY);
+
+    held_.reset();
+    phase_ = Phase::Animating;
+    im.animationManager_.setKeyframes(&doc_->cascade().keyframes());
+    resolveTree();
+    im.markAppBaseDirty();
+    if (client_.ready) client_.ready(id_);
+}
+
+void ViewTransitions::adopt(const std::vector<layout::DrawTraversal::CapturedPicture>& pictures, int w, int h,
+                            float scrollY) {
+    dom::Element* r = root();
+    for (Group& g : groups_) {
+        if (!g.hasNew) continue;
+        dom::Element* el = g.live.get();
+        const auto p = std::find_if(pictures.begin(), pictures.end(), [el](const auto& o) { return el && o.element == el; });
+        if (p == pictures.end()) {
+            lost_ = true;  // it goes on as it last was until the next frame ends this
+            continue;
+        }
+        g.now = {p->commands, p->x, p->y, p->w, p->h};
+        g.to = placementOf(r, el, static_cast<float>(w), static_cast<float>(h), scrollY);
+    }
+    page_ = {};
+    if (!pageInGroup_ && !pictures.empty()) {
+        const auto& p = pictures.front();
+        page_ = {p.commands, p.x, p.y, p.w, p.h};
+    }
+
+    Engine::Impl& im = engine_.impl();
+    const SelectionSnapshot& sel = im.input_.selectionSnapshot;
+    live_.w = w;
+    live_.h = h;
+    live_.scrollY = scrollY;
+    live_.epoch = dom::Element::paintEpoch();
+    // (The selection and the inspector's highlight are drawn over it unstamped.)
+    live_.reusable = !pictures.empty() && std::all_of(pictures.begin(), pictures.end(), [](const auto& p) { return p.still; }) &&
+                     sel.rects.empty() && !sel.hasCaret && sel.compUnderlines.empty() && !im.inspector_->visible();
+}
+
+void ViewTransitions::refresh(int w, int h, float scrollY) {
+    dom::Element* r = root();
+    const SelectionSnapshot& sel = engine_.impl().input_.selectionSnapshot;
+    if (live_.reusable && live_.w == w && live_.h == h && live_.scrollY == scrollY && r->paintStamp() < live_.epoch &&
+        sel.rects.empty() && !sel.hasCaret && sel.compUnderlines.empty() && !engine_.impl().inspector_->visible())
+        return;
+    std::unordered_set<dom::Element*> captured;
+    for (const Group& g : groups_)
+        if (dom::Element* el = g.live.get(); el && el != r) captured.insert(el);
+    adopt(recordPictures(r, w, h, scrollY, captured), w, h, scrollY);
+}
+
+void ViewTransitions::frame() {
+    if (!active()) return;
+    Engine::Impl& im = engine_.impl();
+    const uint64_t id = id_;
+    dom::Element* r = root();
+    if (!r || r != doc_->documentElement()) return skip(id, "InvalidStateError", "the document element was replaced");
+    if (phase_ == Phase::Capture) return capture();
+    if (engine_.contentWidth() != w_ || engine_.contentHeight() != h_)
+        return skip(id, "InvalidStateError", "the viewport changed size");
+
+    const double now = im.clock_.now();
+    if (phase_ == Phase::Updating) {
+        if (now - heldSince_ > kUpdateTimeoutMs)
+            skip(id, "TimeoutError", "the update callback took more than 4 seconds");
+        return;
+    }
+
+    // The layout pass ticks these when it runs; what moves here does not make
+    // the document dirty, so it need not.
+    im.animationManager_.setKeyframes(&doc_->cascade().keyframes());
+    im.transitionManager_.tick(now);
+    im.animationManager_.tick(now);
+    im.webAnimationManager_.tick(now);
+    for (dom::Element* el : im.webAnimationManager_.finishedThisTick()) el->markDirty();
+    im.dispatchPendingCssEvents();
+    if (phase_ != Phase::Animating || id_ != id) return;  // a listener ended it
+    if (lost_) return skip(id, "InvalidStateError", "an element of the transition is no longer rendered");
+
+    const auto running = im.webAnimationManager_.viewTransitionAnimations(root());
+    const bool going = std::any_of(running.begin(), running.end(), [&](uint64_t a) {
+        const dom::WebAnimation* rec = im.webAnimationManager_.find(a);
+        return rec && (rec->state == dom::WebAnimState::Running || rec->state == dom::WebAnimState::Paused);
+    });
+    im.markAppBaseDirty();
+    if (going) return;
+    end();
+    if (client_.finished) client_.finished(id);
+}
+
+void ViewTransitions::end() {
+    Engine::Impl& im = engine_.impl();
+    if (dom::Element* r = root()) {
+        const double now = im.clock_.now();
+        const auto dropOne = [&](dom::PseudoId p) {
+            im.transitionManager_.dropPseudo(r, p, now);
+            im.animationManager_.dropPseudo(r, p, now);
+        };
+        if (phase_ == Phase::Animating) {
+            dropOne(dom::viewTransitionPseudo("view-transition", {}));
+            for (const Group& g : groups_)
+                for (const dom::PseudoId p : {g.group, g.pair, g.oldId, g.newId}) dropOne(p);
+        }
+        im.webAnimationManager_.dropViewTransition(r);
+    }
+    if (doc_) {
+        dom::clearActiveViewTransition(doc_);
+        doc_->markPaintDirty();
+    }
+    drop();
+    im.markAppBaseDirty();
+}
+
+void ViewTransitions::drop() {
+    if (doc_) dom::forgetActiveViewTransition(doc_);
+    phase_ = Phase::None;
+    id_ = 0;
+    doc_ = nullptr;
+    root_.reset();
+    held_.reset();
+    groups_.clear();
+    lost_ = false;
+    page_ = {};
+    pageInGroup_ = false;
+    live_ = {};
+    tree_ = {};
+    transitioning_.clear();
+}
+
+// ---------------------------------------------------------------------------
+// The pseudo-elements
+// ---------------------------------------------------------------------------
+
+// `name` as Cascade::resolvePseudo takes it. `parent` is the style of the
+// pseudo-element it is in, `vars` what the UA sheet's rules ask for it
+// (default_styles.h), as custom properties it inherits. `from`: a group's old
+// placement, which its own animation starts at.
+Style ViewTransitions::resolve(const std::string& name, dom::PseudoId pseudo, const Style& parent, const Vars& vars,
+                               const Placement* from) {
+    dom::Element* r = root();
+    Engine::Impl& im = engine_.impl();
+    const double now = im.clock_.now();
+
+    // (Not a plain copy, which would bring the set its children inherit, made
+    // before these were in it.)
+    Style over(static_cast<const htmlayout::css::StyleMap&>(parent));
+    over.inheritedVars = parent.inheritedVars;
+    for (const auto& [var, value] : vars) over[var] = value;
+
+    Style style = doc_->cascade().resolvePseudo(*layout::ElementRefAdapter::getOrCreate(r), name, over);
+    doc_->resolveColorSchemeValues(style);
+
+    const auto last = transitioning_.find(pseudo);
+    if (last != transitioning_.end()) im.transitionManager_.onStyleChange(r, last->second, style, now, pseudo);
+    im.animationManager_.onStyleChange(r, style, now, pseudo);
+    if (from) setGroupStart(pseudo, *from);
+    im.webAnimationManager_.applyOverrides(r, style, now, pseudo);
+
+    if (valueOf(style, "transition-duration").find_first_of("123456789") != std::string::npos)
+        transitioning_.insert_or_assign(pseudo, style);
+    else if (last != transitioning_.end())
+        transitioning_.erase(last);
+    return style;
+}
+
+// The UA keyframes name no place, being every group's: this one's is put in
+// them. (A keyframe script has set is not theirs.)
+void ViewTransitions::setGroupStart(dom::PseudoId group, const Placement& from) {
+    dom::WebAnimationManager& web = engine_.impl().webAnimationManager_;
+    for (const uint64_t id : web.viewTransitionAnimations(root())) {
+        dom::WebAnimation* a = web.find(id);
+        if (!a || a->pseudo != group || a->cssName != kGroupKeyframes) continue;
+        for (dom::WebAnimKeyframe& kf : a->keyframes) {
+            if (kf.offset != 0.0f) continue;
+            for (auto& [prop, value] : kf.props) {
+                if (value != "0" && value != "0px" && value != "none") continue;
+                if (prop == "transform") value = from.transform;
+                else if (prop == "width") value = px(from.w);
+                else if (prop == "height") value = px(from.h);
+            }
+        }
+    }
+}
+
+void ViewTransitions::resolveTree() {
+    const auto timing = [](const Style& s) {
+        return Vars{{"--ua-vt-duration", valueOr(s, "animation-duration", "0s")},
+                    {"--ua-vt-delay", valueOr(s, "animation-delay", "0s")},
+                    {"--ua-vt-timing", valueOr(s, "animation-timing-function", "ease")},
+                    {"--ua-vt-fill", valueOr(s, "animation-fill-mode", "none")}};
+    };
+
+    layout::TransitionBox tree;
+    tree.style = resolve("view-transition", dom::viewTransitionPseudo("view-transition", {}), root()->computedStyle(), {});
+    tree.children.reserve(groups_.size());
+    for (const Group& g : groups_) {
+        const bool both = g.hasOld && g.hasNew;
+        const std::string named = "(" + g.name + g.classes + ")";
+        const Placement& at = g.hasNew ? g.to : g.from;
+
+        layout::TransitionBox group;
+        group.style = resolve("view-transition-group" + named + (groups_.size() == 1 ? ":only-child" : ""), g.group,
+                              tree.style,
+                              {{"--ua-vt-width", px(at.w)},
+                               {"--ua-vt-height", px(at.h)},
+                               {"--ua-vt-transform", at.transform},
+                               {"--ua-vt-animation", both ? kGroupKeyframes : "none"},
+                               {"--ua-vt-blend", g.blend},
+                               {"--ua-vt-backdrop", g.backdrop}},
+                              both ? &g.from : nullptr);
+
+        layout::TransitionBox pair;
+        Vars vars = timing(group.style);
+        vars.emplace_back("--ua-vt-isolation", both ? "isolate" : "auto");
+        pair.style = resolve("view-transition-image-pair" + named, g.pair, group.style, vars);
+
+        const auto image = [&](const char* part, dom::PseudoId pseudo, const char* animation, const Picture& p, bool page) {
+            Vars own = timing(pair.style);
+            own.emplace_back("--ua-vt-animation", animation);
+            // Added together, the two of a picture that does not change are it.
+            own.emplace_back("--ua-vt-blend", both ? "plus-lighter" : "normal");
+            layout::TransitionBox box;
+            box.style = resolve(part + named + (both ? "" : ":only-child"), pseudo, pair.style, own);
+            box.picture = p.commands;
+            box.picX = p.x;
+            box.picY = p.y;
+            box.picW = p.w;
+            box.picH = p.h;
+            box.picClipped = page;
+            pair.children.push_back(std::move(box));
+        };
+        // (The page's own picture is as big as the viewport and at its corner.)
+        const auto isPage = [&](const Picture& p) { return p.x == 0 && p.y == 0 && p.w == float(w_) && p.h == float(h_); };
+        if (g.hasOld) image("view-transition-old", g.oldId, "-ua-view-transition-fade-out", g.before, isPage(g.before));
+        if (g.hasNew) image("view-transition-new", g.newId, "-ua-view-transition-fade-in", g.now, isPage(g.now));
+
+        group.children.push_back(std::move(pair));
+        tree.children.push_back(std::move(group));
+    }
+    tree_ = std::move(tree);
+}
+
+const Style* ViewTransitions::styleOf(dom::PseudoId pseudo) {
+    if (phase_ != Phase::Animating || !root()) return nullptr;
+    resolveTree();
+    if (pseudo == dom::viewTransitionPseudo("view-transition", {})) return &tree_.style;
+    for (size_t i = 0; i < groups_.size() && i < tree_.children.size(); ++i) {
+        const Group& g = groups_[i];
+        const layout::TransitionBox& group = tree_.children[i];
+        const layout::TransitionBox& pair = group.children.front();
+        if (pseudo == g.group) return &group.style;
+        if (pseudo == g.pair) return &pair.style;
+        if (pseudo == g.oldId && g.hasOld) return &pair.children.front().style;
+        if (pseudo == g.newId && g.hasNew) return &pair.children.back().style;
+    }
+    return nullptr;
+}
+
+void ViewTransitions::record(int w, int h, float scrollY) {
+    Engine::Impl& im = engine_.impl();
+    render::RecordingRenderer* recorder = im.recordingRenderer_.get();
+    if (phase_ == Phase::Updating) {
+        recorder->recordSpan(held_);
+        return;
+    }
+    dom::Element* r = root();
+    if (phase_ != Phase::Animating || !r) return;
+    refresh(w, h, scrollY);
+    im.animationManager_.setKeyframes(&doc_->cascade().keyframes());
+    resolveTree();
+    if (page_.commands) recorder->recordSpan(page_.commands);
+    im.drawTraversal_->paintTransitionTree(r, tree_, w, h);
+}
+
+ViewTransitions& Engine::viewTransitions() {
+    if (!impl_->viewTransitions_) impl_->viewTransitions_ = std::make_unique<ViewTransitions>(*this);
+    return *impl_->viewTransitions_;
+}
+
+ViewTransitions* Engine::existingViewTransitions() const { return impl_->viewTransitions_.get(); }
+
+} // namespace bro::engine

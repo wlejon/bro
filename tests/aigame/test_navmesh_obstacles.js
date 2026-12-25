@@ -10,7 +10,7 @@
 
 const G = bro.ai.game;
 if (G.navMeshAvailable !== true) {
-    // Soft-disabled build — recastnavigation wasn't installed, so the
+    // Built without it (BROGAMEAGENT_WITH_NAVMESH=OFF): the
     // binding stubs the navmesh surface out. Nothing to test.
     skipTest('test_navmesh_obstacles: navmesh not compiled in');
 } else {

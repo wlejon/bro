@@ -1,17 +1,14 @@
 #include "video/webm_encoder_internal.h"
 
+#include "video/mp4_writer.h"
+#include "video/webm_writer.h"
+
 #include <algorithm>
-#include <cfloat>
+#include <cctype>
 #include <cstdint>
 #include <cstring>
-
-#if defined(_WIN32)
-// The Colour and MasteringMetadata constructors (inline) read these, and
-// vcpkg's webm.dll exports no data; defined here with libwebm's own values
-// (mkvmuxer.cc). Elsewhere libwebm is static and defines them.
-const float mkvmuxer::MasteringMetadata::kValueNotPresent = FLT_MAX;
-const uint64_t mkvmuxer::Colour::kValueNotPresent = UINT64_MAX;
-#endif
+#include <limits>
+#include <utility>
 
 namespace bro::video {
 
@@ -44,6 +41,14 @@ int qualityToDeadline(WebmEncoder::Quality q) {
         case WebmEncoder::Quality::Good:
         default:                             return VPX_DL_GOOD_QUALITY;
     }
+}
+
+bool namedMp4(const std::string& path) {
+    const size_t dot = path.rfind('.');
+    if (dot == std::string::npos) return false;
+    std::string end = path.substr(dot);
+    for (char& c : end) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return end == ".mp4" || end == ".m4v" || end == ".m4a" || end == ".mov";
 }
 
 } // namespace
@@ -103,36 +108,24 @@ bool WebmEncoderImpl::open(const std::string& path, const Config& cfg, std::stri
             opus_encoder_destroy(opusEnc_);
             opusEnc_ = nullptr;
         }
-        if (writerOpen_) {
-            writer_.Close();
-            writerOpen_ = false;
-        }
         finished_ = true;
         if (err) *err = lastErr_;
         return false;
     };
 
-    // ---- WebM muxer ----
-    if (!writer_.Open(path.c_str())) {
-        setErr("MkvWriter::Open failed: " + path);
+    if (hasVideo_) writerTracks_.push_back(videoTrack());
+    if (cfg_.audioSampleRate > 0 && !initAudioTrack()) return abortOpen();
+    if (namedMp4(path)) {
+        const Mp4Layout layout = cfg_.fragmented ? Mp4Layout::Fragmented : cfg_.fastStart ? Mp4Layout::FastStart : Mp4Layout::Plain;
+        writer_ = std::make_unique<Mp4Writer>(writerTracks_, layout);
+    } else {
+        writer_ = std::make_unique<WebmWriter>(writerTracks_);
+    }
+    if (!writer_->open(path)) {
+        setErr("the file cannot be written: " + path);
         return abortOpen();
     }
     writerOpen_ = true;
-
-    if (!segment_.Init(&writer_)) {
-        setErr("Segment::Init failed");
-        return abortOpen();
-    }
-    segment_.set_mode(mkvmuxer::Segment::kFile);
-    segment_.OutputCues(true);
-    auto* info = segment_.GetSegmentInfo();
-    info->set_writing_app("bro");
-
-    if (hasVideo_ && !addVideoTrack(err)) return abortOpen();
-
-    // ---- Optional Opus audio track ----
-    if (cfg_.audioSampleRate > 0 && !initAudioTrack()) return abortOpen();
-
     return true;
 }
 
@@ -271,31 +264,23 @@ bool WebmEncoderImpl::finish() {
         // keyframe's sequence header: set before the first block is muxed,
         // which writes the track header.
         if (hwInited_ && ok && framesQueuedHw_ > 0) {
-            auto* track = static_cast<mkvmuxer::VideoTrack*>(segment_.GetTrackByNumber(videoTrackId_));
-            if (av1Private_.empty() || !track ||
-                !track->SetCodecPrivate(av1Private_.data(), av1Private_.size())) {
+            if (av1Private_.empty()) {
                 setErr("AV1: no sequence header in the first keyframe for the track's CodecPrivate");
                 ok = false;
+            } else {
+                writer_->setCodecPrivate(videoTrackId_, av1Private_);
             }
         }
-        if (ok && !flushPending()) ok = false;
-        // Declare the real duration. Left to itself, libwebm computes the
-        // segment Duration from the last block's TIMESTAMP, which is where
-        // the final frame starts, not where it ends — a 5-frame 5 fps clip
-        // came out 0.8s instead of 1.0s and a looping player dropped the
-        // last frame. Segment::set_duration overrides that computation;
-        // the value is in timecode-scale units (ns per tick, 1 ms default).
-        if (streamEndNs_ > 0) {
-            const uint64_t scale = segment_.GetSegmentInfo()->timecode_scale();
-            if (scale > 0)
-                segment_.set_duration(static_cast<double>(streamEndNs_) /
-                                      static_cast<double>(scale));
+        if (ok) {
+            std::lock_guard<std::mutex> lock(packetMutex_);
+            writePending(std::numeric_limits<int64_t>::max());
         }
-        if (!segment_.Finalize()) {
-            setErr("Segment::Finalize failed");
+        // To where the last packet ends, not where it starts: a looping
+        // player would drop the last frame.
+        if (!writer_->finish(static_cast<TimeNs>(streamEndNs_))) {
+            setErr(writer_->lastError());
             ok = false;
         }
-        writer_.Close();
         writerOpen_ = false;
     }
     if (imgInited_) {
@@ -315,102 +300,43 @@ bool WebmEncoderImpl::finish() {
     return ok;
 }
 
-bool WebmEncoderImpl::addVideoTrack(std::string* err) {
-    videoTrackId_ = segment_.AddVideoTrack(cfg_.width, cfg_.height, 1);
-    if (videoTrackId_ == 0) {
-        setErr("AddVideoTrack failed");
-        if (err) *err = lastErr_;
-        return false;
-    }
-    auto* track = static_cast<mkvmuxer::VideoTrack*>(
-        segment_.GetTrackByNumber(videoTrackId_));
-    if (!track) {
-        setErr("GetTrackByNumber returned null");
-        if (err) *err = lastErr_;
-        return false;
-    }
-    // Hardcode the codec id literal — the static const char arrays in
-    // mkvmuxer::Tracks aren't exported by the vcpkg unofficial-libwebm
-    // build, so referencing kVp9CodecId fails to link.
-    track->set_codec_id(cfg_.codec == Codec::AV1 ? "V_AV1" : "V_VP9");
-    const double frameRate = double(cfg_.fpsNum) / double(cfg_.fpsDen);
-    track->set_frame_rate(frameRate);
-    // Rotation goes in the Video Projection element's pose roll — a
-    // rectangular projection rolled about the forward vector, which is
-    // what a sideways-recorded clip is. Written only when there is one, so
-    // an ordinary file has no Projection element and is unchanged.
+WriterTrack WebmEncoderImpl::videoTrack() const {
+    WriterTrack t;
+    t.info.id = videoTrackId_;
+    t.info.codec = cfg_.codec == Codec::AV1 ? video::Codec::AV1 : video::Codec::VP9;
+    t.info.width = static_cast<uint32_t>(cfg_.width);
+    t.info.height = static_cast<uint32_t>(cfg_.height);
+    t.info.frameRate = double(cfg_.fpsNum) / double(cfg_.fpsDen);
+    t.frameDuration = static_cast<TimeNs>(1.0e9 / t.info.frameRate);
     const int rot = ((cfg_.rotationDegrees % 360) + 360) % 360;
-    if (rot == 90 || rot == 180 || rot == 270) {
-        mkvmuxer::Projection projection;
-        projection.set_type(mkvmuxer::Projection::kRectangular);
-        projection.set_pose_yaw(0.0f);
-        projection.set_pose_pitch(0.0f);
-        projection.set_pose_roll(static_cast<float>(rot));
-        if (!track->SetProjection(projection)) {
-            setErr("SetProjection failed");
-            if (err) *err = lastErr_;
-            return false;
-        }
-    }
-    // HDR10: what a player needs to show the PQ signal as HDR (without
-    // it, BT.709 is assumed and the picture plays washed out).
+    if (rot == 90 || rot == 180 || rot == 270) t.info.rotationDegrees = rot;
     if (cfg_.hdr) {
-        mkvmuxer::Colour colour;
-        colour.set_matrix_coefficients(9);         // BT.2020 non-constant luminance
-        colour.set_bits_per_channel(10);
-        colour.set_chroma_subsampling_horz(1);     // 4:2:0
-        colour.set_chroma_subsampling_vert(1);
-        colour.set_range(mkvmuxer::Colour::kBroadcastRange);
-        colour.set_transfer_characteristics(16);   // SMPTE ST 2084 (PQ)
-        colour.set_primaries(9);                   // BT.2020
-        mkvmuxer::MasteringMetadata mastering;
-        const mkvmuxer::PrimaryChromaticity r(0.708f, 0.292f), g(0.170f, 0.797f), b(0.131f, 0.046f),
-            white(0.3127f, 0.3290f);
-        mastering.SetChromaticity(&r, &g, &b, &white);
-        mastering.set_luminance_max(1000.0f);
-        mastering.set_luminance_min(0.0001f);
-        if (!colour.SetMasteringMetadata(mastering) || !track->SetColour(colour)) {
-            setErr("SetColour failed");
-            if (err) *err = lastErr_;
-            return false;
-        }
+        // HDR10: what a player needs to show the PQ signal as HDR (without
+        // it, BT.709 is assumed and the picture plays washed out).
+        t.info.colour = {9, 16, 9, false};   // BT.2020, SMPTE ST 2084 (PQ)
+        t.bits = 10;
+        HdrGrade& g = t.info.hdr;
+        g.red[0] = 0.708f;     g.red[1] = 0.292f;
+        g.green[0] = 0.170f;   g.green[1] = 0.797f;
+        g.blue[0] = 0.131f;    g.blue[1] = 0.046f;
+        g.white[0] = 0.3127f;  g.white[1] = 0.3290f;
+        g.maxLuminance = 1000.0f;
+        g.minLuminance = 0.0001f;
     } else {
         // BT.709 at every size: unsaid, a player takes a small picture for
         // BT.601 and its colours come out shifted.
-        mkvmuxer::Colour colour;
-        colour.set_matrix_coefficients(1);
-        colour.set_range(mkvmuxer::Colour::kBroadcastRange);
-        colour.set_transfer_characteristics(1);
-        colour.set_primaries(1);
-        if (!track->SetColour(colour)) {
-            setErr("SetColour failed");
-            if (err) *err = lastErr_;
-            return false;
-        }
+        t.info.colour = {1, 1, 1, false};
     }
-    // default_duration is in nanoseconds.
-    track->set_default_duration(static_cast<uint64_t>(1.0e9 / frameRate));
-    return true;
+    return t;
 }
 
-void WebmEncoderImpl::enqueuePacket(uint64_t pts_ns, uint64_t trackId, bool isKey,
+void WebmEncoderImpl::enqueuePacket(uint64_t pts_ns, uint32_t trackId, bool isKey,
                                     const uint8_t* buf, size_t len,
                                     int64_t discardPaddingNs) {
     // (Video packets come from the encoder's thread, audio's from the
     // caller's.)
     std::lock_guard<std::mutex> lock(packetMutex_);
-    PendingPacket p;
-    p.pts_ns = pts_ns;
-    p.trackId = trackId;
-    p.isKey = isKey;
-    p.discardPaddingNs = discardPaddingNs;
-    p.data.assign(buf, buf + len);
-    pending_.push_back(std::move(p));
-    // Where this packet ENDS, not where it starts. libwebm derives the
-    // segment Duration from the last block's timestamp, which is the start
-    // of the final frame — so a clip came out one frame short and a looping
-    // player dropped its last frame. Tracked here, for both tracks, so
-    // finish() can write the real end of the stream.
+    // Where this packet ends, on either track: the file is that long.
     const uint64_t durNs = (trackId == audioTrackId_ && cfg_.audioSampleRate > 0)
         ? (static_cast<uint64_t>(audioFrameSize_) * 1'000'000'000ULL /
            static_cast<uint64_t>(cfg_.audioSampleRate))
@@ -418,6 +344,15 @@ void WebmEncoderImpl::enqueuePacket(uint64_t pts_ns, uint64_t trackId, bool isKe
            static_cast<uint64_t>(cfg_.fpsNum));
     const uint64_t end = pts_ns + durNs;
     if (end > streamEndNs_) streamEndNs_ = end;
+    MediaPacket p;
+    p.trackId = trackId;
+    p.kind = trackId == videoTrackId_ ? TrackKind::Video : TrackKind::Audio;
+    p.keyframe = isKey;
+    p.pts = p.dts = static_cast<TimeNs>(pts_ns);
+    p.duration = static_cast<TimeNs>(durNs);
+    p.discard = discardPaddingNs;
+    p.data = std::make_shared<std::vector<uint8_t>>(buf, buf + len);
+    pending_.push_back(std::move(p));
     if (trackId == videoTrackId_) {
         hasVideoWatermark_ = true;
         if (pts_ns > videoWatermarkNs_) videoWatermarkNs_ = pts_ns;
@@ -430,58 +365,22 @@ void WebmEncoderImpl::enqueuePacket(uint64_t pts_ns, uint64_t trackId, bool isKe
     // block) so long recordings stay bounded in RAM.
     if (!hwInited_ && writerOpen_ && pending_.size() >= 64) {
         const bool needBoth = hasVideo_ && (cfg_.audioSampleRate > 0);
-        if (!needBoth || (hasVideoWatermark_ && hasAudioWatermark_)) {
-            const uint64_t watermark =
-                needBoth ? std::min(videoWatermarkNs_, audioWatermarkNs_) : UINT64_MAX;
-            std::stable_sort(pending_.begin(), pending_.end(),
-                [](const PendingPacket& a, const PendingPacket& b) { return a.pts_ns < b.pts_ns; });
-            size_t cut = 0;
-            while (cut < pending_.size() && pending_[cut].pts_ns <= watermark) ++cut;
-            if (cut > 0) {
-                for (size_t i = 0; i < cut; ++i) {
-                    const auto& pkt = pending_[i];
-                    const bool wrote = pkt.discardPaddingNs > 0
-                        ? segment_.AddFrameWithDiscardPadding(
-                              pkt.data.data(), pkt.data.size(), pkt.discardPaddingNs,
-                              pkt.trackId, pkt.pts_ns, pkt.isKey)
-                        : segment_.AddFrame(pkt.data.data(), pkt.data.size(),
-                                            pkt.trackId, pkt.pts_ns, pkt.isKey);
-                    if (!wrote) {
-                        setErr("Segment::AddFrame failed during streaming mux");
-                        break;
-                    }
-                    if (pkt.trackId == videoTrackId_) ++framesWritten_;
-                }
-                pending_.erase(pending_.begin(), pending_.begin() + static_cast<std::ptrdiff_t>(cut));
-            }
-        }
+        if (!needBoth)
+            writePending(std::numeric_limits<int64_t>::max());
+        else if (hasVideoWatermark_ && hasAudioWatermark_)
+            writePending(static_cast<int64_t>(std::min(videoWatermarkNs_, audioWatermarkNs_)));
     }
 }
 
-bool WebmEncoderImpl::flushPending() {
-    std::vector<PendingPacket> batch;
-    {
-        std::lock_guard<std::mutex> lock(packetMutex_);
-        batch.swap(pending_);
+void WebmEncoderImpl::writePending(int64_t until) {
+    std::stable_sort(pending_.begin(), pending_.end(),
+        [](const MediaPacket& a, const MediaPacket& b) { return a.pts < b.pts; });
+    size_t cut = 0;
+    for (; cut < pending_.size() && pending_[cut].pts <= until; ++cut) {
+        writer_->add(pending_[cut]);
+        if (pending_[cut].trackId == videoTrackId_) ++framesWritten_;
     }
-    std::stable_sort(batch.begin(), batch.end(),
-        [](const PendingPacket& a, const PendingPacket& b) {
-            return a.pts_ns < b.pts_ns;
-        });
-    for (auto& p : batch) {
-        const bool wrote = p.discardPaddingNs > 0
-            ? segment_.AddFrameWithDiscardPadding(
-                  p.data.data(), p.data.size(), p.discardPaddingNs,
-                  p.trackId, p.pts_ns, p.isKey)
-            : segment_.AddFrame(p.data.data(), p.data.size(),
-                                p.trackId, p.pts_ns, p.isKey);
-        if (!wrote) {
-            setErr("Segment::AddFrame failed during flush");
-            return false;
-        }
-        if (p.trackId == videoTrackId_) ++framesWritten_;
-    }
-    return true;
+    pending_.erase(pending_.begin(), pending_.begin() + static_cast<std::ptrdiff_t>(cut));
 }
 
 } // namespace detail

@@ -64,6 +64,31 @@
  *   face before adding the one made again.
  * - A 2D canvas draws with these fonts too.
  *
+ * Custom highlights (src/bronze_host/js/dom_extras.js over
+ * dom/highlight_registry.cpp and layout/highlight_paint.cpp): text painted
+ * differently with no elements around it and no layout.
+ * - `new Highlight(...ranges)`: a set of Ranges (followed as they and the text
+ *   change) and `new StaticRange({ startContainer, startOffset, endContainer,
+ *   endOffset })`s, with `add`, `delete`, `has`, `clear`, `size`, `forEach` and
+ *   iteration. `priority` (a number, 0) puts one above another, the later
+ *   registered winning a tie; `type` is 'highlight', 'spelling-error' or
+ *   'grammar-error'.
+ * - `CSS.highlights`: a map of names to Highlights (`set`, `get`, `has`,
+ *   `delete`, `clear`, `size`, iteration).
+ * - `::highlight(name)` styles one, and `::spelling-error` / `::grammar-error`
+ *   every highlight of that type beneath it. They take color,
+ *   -webkit-text-fill-color, background-color, text-decoration and text-shadow,
+ *   and a parent's highlight styles reach its descendants' text.
+ * - Text that ::first-letter or ::first-line styles is drawn without them.
+ *
+ * @example
+ * // ::highlight(find) { background-color: gold; color: black; }
+ * const text = document.querySelector('p').firstChild;
+ * const found = new Range();
+ * found.setStart(text, 4);
+ * found.setEnd(text, 9);
+ * CSS.highlights.set('find', new Highlight(found));
+ *
  * @example
  * const sheet = document.querySelector('style').sheet;
  * sheet.insertRule('.warn { color: orange; }', sheet.cssRules.length);

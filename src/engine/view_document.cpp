@@ -3,6 +3,7 @@
 #include "dom/accessibility.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/element_internals.h"
 #include "dom/element_geometry.h"
 #include "dom/text_node.h"
 #include "layout/el_select.h"
@@ -41,10 +42,6 @@ const std::string& styleOf(const dom::Element* el, const char* prop) {
     return it == s.end() ? empty : it->second;
 }
 
-bool attrIs(const dom::Element* el, const char* name, const char* value) {
-    return el->hasAttribute(name) && el->getAttribute(name) == value;
-}
-
 bool skippedTag(const std::string& tag) {
     return tag == "head" || tag == "script" || tag == "style" || tag == "template" || tag == "meta" ||
            tag == "link" || tag == "noscript" || tag == "title" || tag == "slot";
@@ -52,7 +49,7 @@ bool skippedTag(const std::string& tag) {
 
 bool hiddenElement(const dom::Element* el, const std::string& tag) {
     if (skippedTag(tag)) return true;
-    if (el->hasAttribute("hidden") || el->hasAttribute("inert") || attrIs(el, "aria-hidden", "true")) return true;
+    if (el->hasAttribute("hidden") || el->hasAttribute("inert") || dom::ariaValue(el, "aria-hidden") == "true") return true;
     // A compositor window's frame (engine/window_frames.h): its title bar
     // and buttons are the window's line, and `focus wN` / `close wN`.
     if (el->hasAttribute("data-window-frame")) return true;
@@ -229,10 +226,7 @@ struct ViewWalk {
     void fillState(const dom::Element* el, view::Item& it) {
         const std::string tag = dom::lowerTagName(el);
         const std::string& role = it.role;
-        auto aria = [&](const char* n) -> const std::string& {
-            static const std::string none;
-            return el->hasAttribute(n) ? el->getAttribute(n) : none;
-        };
+        auto aria = [&](const char* n) -> const std::string& { return dom::ariaValue(el, n); };
         bool on = false;
         if (tag == "input" && (role == "checkbox" || role == "radio" || role == "switch"))
             on = el->hasAttribute("checked");
@@ -269,18 +263,17 @@ struct ViewWalk {
                     for (const dom::Element* o : el->children())
                         if (o->hasAttribute("selected")) v = dom::renderedText(o);
                 }
-            } else if (el->hasAttribute("aria-valuetext")) {
-                v = el->getAttribute("aria-valuetext");
-            } else if (el->hasAttribute("aria-valuenow")) {
-                v = el->getAttribute("aria-valuenow");
+            } else if (!aria("aria-valuetext").empty()) {
+                v = aria("aria-valuetext");
+            } else if (!aria("aria-valuenow").empty()) {
+                v = aria("aria-valuenow");
             } else if (role == "textbox") {
                 v = dom::renderedText(el);
             }
             it.value = dom::collapseWhitespace(v);
             it.hasValue = true;
         } else if (role == "progressbar" || role == "meter") {
-            std::string v = el->hasAttribute("aria-valuenow") ? el->getAttribute("aria-valuenow")
-                                                              : el->getAttribute("value");
+            std::string v = !aria("aria-valuenow").empty() ? aria("aria-valuenow") : el->getAttribute("value");
             if (!v.empty()) {
                 it.value = v;
                 it.hasValue = true;

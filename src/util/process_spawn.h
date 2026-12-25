@@ -11,8 +11,9 @@ namespace bro::util {
 
 /// Start argv[0] with the rest as its arguments in `cwd` ("" keeps ours),
 /// detached: on POSIX a grandchild in its own session (no zombie, survives
-/// us); on Windows its own process group. False with `err` set on failure.
-bool spawnDetached(const std::vector<std::string>& argv, const std::string& cwd, std::string& err);
+/// us); on Windows its own process group, and with `hidden` no console window for
+/// a console program. False with `err` set on failure.
+bool spawnDetached(const std::vector<std::string>& argv, const std::string& cwd, std::string& err, bool hidden = false);
 
 /// Run argv to completion and return its exit status, -1 when it could not
 /// be started (`err` set). Inherits our working directory, and our standard

@@ -57,7 +57,19 @@ TimeNs VideoPipeline::currentPts() const {
     if (!clock_ || !clock_->isPlaying() || !isEnded()) return cur_.pts;
     const TimeNs now = clock_->nowNs();
     if (now <= cur_.pts) return cur_.pts;
-    return duration_ > 0 && now > duration_ ? duration_ : now;
+    const TimeNs length = duration_;
+    return length > 0 && now > length ? length : now;
+}
+
+TimeNs VideoPipeline::shownPts() const {
+    std::lock_guard<std::recursive_mutex> lk(callerMu_);
+    return cur_.valid ? cur_.pts : currentPts();
+}
+
+bool VideoPipeline::clockStopped() const {
+    std::lock_guard<std::recursive_mutex> lk(callerMu_);
+    return clock_ && !clock_->runsPastEnd() && clock_->isPlaying() && clock_->nowNs() == advancedTo_ &&
+           std::chrono::steady_clock::now() - advancedToSince_ > kClockStopped;
 }
 
 bool VideoPipeline::decodedThrough(TimeNs pts) const {
@@ -487,6 +499,7 @@ void VideoPipeline::recycleCaller(Picture&& p) {
     if (p.valid) lastPts_ = p.pts;
     p.valid = false;
     p.pts = -1;
+    p.device.reset();
     if (p.w > 0 && p.h > 0) {
         recycleQueue_.tryPush(std::move(p));
     }
@@ -495,6 +508,14 @@ void VideoPipeline::recycleCaller(Picture&& p) {
 
 void VideoPipeline::show() {
     if (!cur_.valid || cur_.w <= 0 || cur_.h <= 0) return;
+    if (cur_.device) {
+        frameW_ = cur_.w;
+        frameH_ = cur_.h;
+        shownColour_ = cur_.colour;
+        shownDevice_ = std::move(cur_.device);
+        shown_.reset();
+        return;
+    }
     const size_t cSize = static_cast<size_t>((cur_.w + 1) / 2) * ((cur_.h + 1) / 2);
     if (cur_.yuv.size() < (static_cast<size_t>(cur_.w) * cur_.h + cSize * 2) * cur_.colour.bytes()) return;
     frameW_ = cur_.w;
@@ -502,12 +523,22 @@ void VideoPipeline::show() {
     shownColour_ = cur_.colour;
     // Moved, not copied: whoever draws the picture shares these very planes.
     shown_ = std::make_shared<const std::vector<uint8_t>>(std::move(cur_.yuv));
+    shownDevice_.reset();
     cur_.yuv = {};
+}
+
+const std::shared_ptr<const std::vector<uint8_t>>& VideoPipeline::currentI420() {
+    std::lock_guard<std::recursive_mutex> lk(callerMu_);
+    if (!shown_ && shownDevice_) {
+        std::vector<uint8_t> planes = shownDevice_->read();
+        if (!planes.empty()) shown_ = std::make_shared<const std::vector<uint8_t>>(std::move(planes));
+    }
+    return shown_;
 }
 
 const std::vector<uint8_t>& VideoPipeline::currentRgba() {
     std::lock_guard<std::recursive_mutex> lk(callerMu_);
-    if (rgbaOf_ == shown_) return rgba_;
+    if (rgbaOf_ == currentI420()) return rgba_;
     rgbaOf_ = shown_;
     if (!shown_) { rgba_.clear(); return rgba_; }
     const int b = shownColour_.bytes(), wide = frameW_ * b, cw = (frameW_ + 1) / 2 * b;
@@ -595,9 +626,7 @@ bool VideoPipeline::advanceTo(TimeNs nowNs) {
         advancedTo_ = nowNs;
         advancedToSince_ = host;
     }
-    const bool stopped = clock_ && !clock_->runsPastEnd() && clock_->isPlaying() &&
-                         host - advancedToSince_ > kClockStopped;
-    const bool tail = presentTail_ && stopped && allHandedOver();
+    const bool tail = presentTail_ && clockStopped() && allHandedOver();
 
     // Otherwise one rule, and it is the seek contract as well: the picture shown
     // at an instant is the last one at or before it. A seek is `seekTo(t)`

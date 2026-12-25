@@ -1,6 +1,8 @@
 #include "dom/element_geometry.h"
+#include "dom/anchor_follow.h"
 #include "dom/element.h"
 #include "dom/element_scroll.h"
+#include "dom/motion_path.h"
 #include "dom/document.h"
 #include "layout/formatting_context.h"
 #include <algorithm>
@@ -15,7 +17,7 @@ bool hasAnyTransform(const htmlayout::css::ComputedStyle& style) {
         auto it = style.find(prop);
         return it != style.end() && !it->second.empty() && it->second != "none";
     };
-    return has("transform") || has("translate") || has("rotate") || has("scale");
+    return has("transform") || has("translate") || has("rotate") || has("scale") || has("offset-path");
 }
 
 std::string combinedTransformString(const htmlayout::css::ComputedStyle& style) {
@@ -66,6 +68,8 @@ struct Raw {
     float scrollY;         // scrollTop this element applies to its children
     bool fixed;            // position: fixed
     bool fixedCB;          // takes the containing-block job from the viewport
+    AbsolutePoint anchor;  // how far its anchor has drawn it since layout
+    bool topLayer;         // painted over the document, at the plain sum
 };
 
 bool isFixedPosition(const Element* el) {
@@ -173,6 +177,8 @@ AbsoluteFrame computeAbsoluteFrame(const Element* el) {
     // so shadow-DOM slot wrappers are handled correctly), then convert to
     // absolute coords root-down.
     std::vector<Raw> raws;
+    const Document* doc = el->document();
+    const bool anyTop = doc && !doc->topLayer().empty();
     for (const Element* lp = el; lp; lp = lp->layoutParent()) {
         auto& lb = lp->layoutBox();
         const AbsolutePoint stick = stickyOffset(lp);
@@ -190,7 +196,8 @@ AbsoluteFrame computeAbsoluteFrame(const Element* el) {
                         lb.fullWidth(), lb.fullHeight(),
                         clampedScrollLeftOf(lp), clampedScrollTopOf(lp),
                         isFixedPosition(lp),
-                        establishesFixedContainingBlock(lp)});
+                        establishesFixedContainingBlock(lp),
+                        anchorOffset(lb), anyTop && doc->isInTopLayer(lp)});
     }
 
     // Accumulate root-down: parent's content-area origin in absolute coords is
@@ -203,7 +210,6 @@ AbsoluteFrame computeAbsoluteFrame(const Element* el) {
     // the viewport's scroll.
     std::vector<Frame> chain(raws.size());
     {
-        const Document* doc = el->document();
         const float vsx = doc ? doc->viewportScrollX() : 0.0f;
         const float vsy = doc ? doc->viewportScrollY() : 0.0f;
         float accX = 0.0f, accY = 0.0f;
@@ -211,10 +217,16 @@ AbsoluteFrame computeAbsoluteFrame(const Element* el) {
         bool underFixedCB = false;
         for (int i = static_cast<int>(raws.size()) - 1; i >= 0; --i) {
             const Raw& r = raws[i];
-            if (r.fixed && !underFixedCB) {
+            if (r.fixed && (!underFixedCB || r.topLayer)) {
                 accX = plainX + vsx;
                 accY = plainY + vsy;
+            } else if (r.topLayer) {
+                accX = plainX;
+                accY = plainY;
             }
+            if (r.topLayer) underFixedCB = false;
+            accX += r.anchor.x;
+            accY += r.anchor.y;
             float bx = accX + r.cx - r.padL - r.borL;
             float by = accY + r.cy - r.padT - r.borT;
             chain[i] = {r.el, bx, by, r.fullW, r.fullH};
@@ -266,7 +278,7 @@ AbsoluteFrame computeAbsoluteFrame(const Element* el) {
             }
         }
 
-        const std::string trStr = combinedTransformString(cs);
+        const std::string trStr = elementTransformString(f.el, cs, f.bw, f.bh);
         if (trStr.empty() && persp <= 0) continue;
 
         Matrix3D mat = trStr.empty() ? Matrix3D{} : htmlayout::css::parseTransform3D(trStr, f.bw, f.bh);

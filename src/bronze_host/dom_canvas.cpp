@@ -2,6 +2,7 @@
 #include "bronze_host/host_offscreen_canvas.h"
 #include "bronze_host/host_context.h"
 #include "bronze_host/webgl_internal.h"
+#include "bronze_host/webgpu_bindings.h"
 #include "bronze_host/host_canvas2d.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_class.h"
@@ -17,9 +18,11 @@
 #include "dom/element_geometry.h"
 #include "canvas/canvas_scene.h"
 #include "webgl/webgl2_context.h"
+#include "webgpu/gpu/canvas_context.h"
 #include "broimage/encode.h"
 #include "util/string_utils.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <memory>
 #include <string>
@@ -56,6 +59,10 @@ struct CanvasState {
     std::shared_ptr<render::ComputeBuffer> presentStageBuf;
 };
 
+webgpu::GPUCanvasContext* webgpuContextOf(const dom::Element* el) {
+    return static_cast<webgpu::GPUCanvasContext*>(el->webgpuContext());
+}
+
 // The drawing-buffer resize behind `canvas.width = w` / `canvas.height = h`
 // and the width/height attributes. The bitmap of a 2D canvas follows the
 // intrinsic size (a zero is a real, empty bitmap there); a WebGL drawing
@@ -79,6 +86,11 @@ void resizeBacking(CanvasState* cs, int w, int h, bool widthChanged) {
         } else {
             if (h > 0 && h != curH) cs->glCtx->resize(curW, h);
         }
+    }
+    // (Setting either to what it is blanks it too.)
+    if (auto* gpu = webgpuContextOf(cs->el)) {
+        const uint32_t size = static_cast<uint32_t>(std::max(widthChanged ? w : h, 0));
+        gpu->resize(widthChanged ? size : gpu->width(), widthChanged ? gpu->height() : size);
     }
 }
 
@@ -166,6 +178,7 @@ bool readCanvasBitmap(CanvasState* cs, std::vector<uint8_t>& out, int& w, int& h
         h = cs->glCtx->canvasHeight();
         return w > 0 && h > 0;
     }
+    if (webgpuContextOf(cs->el)) return readWebGPUCanvas(cs->el, out, w, h);
     auto* scene = static_cast<canvas::CanvasScene*>(cs->el->canvasScene());
     if (!scene) {
         // No context yet: its bitmap is transparent black at its size, which
@@ -546,6 +559,21 @@ void decorateCanvasProto(ObjectBuilder& b) {
             if (!eng->gpuCanvases().createKernel(cs->el)) return ev::null();
             ev::Persistent ctxRoot(makeKernelCanvasContextValue(canvasRoot, cs->el));
             ev::setProperty(canvasRoot.get(), "__bro_ctxkernel__", ctxRoot.get());
+            cs->contextType = type;
+            return ctxRoot.get();
+        }
+        if (type == "webgpu") {
+            if (inChildCompartment()) return ev::null();
+            auto* eng = hostEngine();
+            if (!eng) return ev::null();
+            dom::Document* curDoc = currentHostDocument();
+            if (curDoc && (eng->windowHosts().isDocument(curDoc) || eng->iframes().isDocument(curDoc))) return ev::null();
+            Value existing = ev::getProperty(canvasRoot.get(), "__bro_ctxwebgpu__");
+            if (ev::isObject(existing)) return existing;
+            const std::shared_ptr<webgpu::GPUCanvasContext> context = eng->gpuCanvases().createWebGPU(cs->el);
+            if (!context) return ev::null();
+            ev::Persistent ctxRoot(makeWebGPUCanvasContext(context, canvasRoot.get()));
+            ev::setProperty(canvasRoot.get(), "__bro_ctxwebgpu__", ctxRoot.get());
             cs->contextType = type;
             return ctxRoot.get();
         }

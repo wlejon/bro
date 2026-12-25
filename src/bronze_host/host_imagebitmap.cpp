@@ -6,6 +6,8 @@
 #include "bronze_host/host_image.h"
 #include "bronze_host/host_offscreen_canvas.h"
 #include "bronze_host/host_values.h"
+#include "bronze_host/host_video_frame.h"
+#include "bronze_host/webgpu_bindings.h"
 #include "canvas/canvas_scene.h"
 #include "dom/element.h"
 #include "engine/engine.h"
@@ -283,6 +285,7 @@ static bool canvasBitmapPixels(dom::Element* el, std::vector<uint8_t>& out, int&
         }
         return true;
     }
+    if (el->webgpuContext()) return readWebGPUCanvas(el, out, w, h) || empty();
     if (el->sceneGraph()) { err = "createImageBitmap does not read a scene canvas"; return false; }
     auto attr = [el](const char* name, int fallback) {
         const std::string& v = el->getAttribute(name);
@@ -327,6 +330,10 @@ static Value js_createImageBitmap(Value, std::span<const Value> a) {
         // Uncropped, the new bitmap shares the source's pixels.
         result = buildBitmap(bmp->rgba(), bmp->width, bmp->height,
                              crop, sx, sy, sw, sh, err, bmp->pixels);
+    } else if (const HostVideoFrame* frame = hostVideoFrameOf(a[0])) {
+        const gfx::ImageRef& shown = frame->image();
+        if (!shown) return reject("VideoFrame is closed");
+        result = buildBitmap(shown->pixels(), shown->width(), shown->height(), crop, sx, sy, sw, sh, err);
     } else if (const HostImage* img = hostImageOf(a[0])) {
         if (!img->complete || !img->ok || !img->rgba()) return reject("Image has no valid pixels");
         result = buildBitmap(img->rgba(), img->width, img->height,

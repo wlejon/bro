@@ -7,7 +7,8 @@
  * the window (or the app builds bytes itself), and something has to turn that
  * into a texture, a model, a document. On the web that is Blob/File + either
  * FileReader or an object URL, and both halves have to work or the import path
- * does not exist.
+ * does not exist. Handles that can also write the file back, and the pickers,
+ * are docs/file-system-api.js.
  *
  * Where the pieces live:
  *   - `Blob` / `File`         brokit/src/api/blob.cpp (C++, bytes held natively)

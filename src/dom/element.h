@@ -35,6 +35,7 @@ namespace bro::dom {
 
 class Document;
 class TextNode;
+struct ElementInternalsData;  // dom/element_internals.h
 
 // ---------------------------------------------------------------------------
 // Debug-only use-after-free tripwire for Element storage.
@@ -424,14 +425,29 @@ public:
         if (!rare_ || !rare_->pseudo) return false;
         if (which == "before") return rare_->pseudo->beforeActive;
         if (which == "after")  return rare_->pseudo->afterActive;
-        return false;
+        return partStyle(partOf(which)) != nullptr;
     }
     const htmlayout::css::ComputedStyle& pseudoStyle(const std::string& which) const {
         static const htmlayout::css::ComputedStyle empty;
         if (!rare_ || !rare_->pseudo) return empty;
         if (which == "before") return rare_->pseudo->beforeStyle;
         if (which == "after")  return rare_->pseudo->afterStyle;
-        return empty;
+        const auto* part = partStyle(partOf(which));
+        return part ? *part : empty;
+    }
+    // ::first-letter (1) and ::first-line (2) are styles over the element's own
+    // text, not boxes with content: null when no rule gives the element one.
+    static int partOf(const std::string& which) {
+        return which == "first-letter" ? 1 : which == "first-line" ? 2 : 0;
+    }
+    const htmlayout::css::ComputedStyle* partStyle(int part) const {
+        if (!rare_ || !rare_->pseudo || part < 1 || part > 2) return nullptr;
+        return rare_->pseudo->parts[part - 1].get();
+    }
+    void setPartStyle(int part, std::unique_ptr<htmlayout::css::ComputedStyle> style) {
+        if (!style && !partStyle(part)) return;
+        notePaintChanged();
+        ensurePseudo().parts[part - 1] = std::move(style);
     }
     const htmlayout::layout::LayoutBox& pseudoBox(const std::string& which) const {
         static const htmlayout::layout::LayoutBox empty;
@@ -481,7 +497,7 @@ public:
         }
         // Release the block once neither pseudo is live, so a transient pseudo
         // does not leave the heap footprint attached to the element forever.
-        if (!p.beforeActive && !p.afterActive)
+        if (!p.beforeActive && !p.afterActive && !p.parts[0] && !p.parts[1])
             rare_->pseudo.reset();
     }
 
@@ -680,6 +696,13 @@ public:
     }
     void* kernelCanvas() const { return rare_ ? rare_->kernelCanvas : nullptr; }
 
+    // A 'webgpu' canvas's context (webgpu::GPUCanvasContext; opaque pointer).
+    void setWebgpuContext(void* ctx) {
+        if (!ctx && !rare_) return;
+        ensureRare().webgpuContext = ctx;
+    }
+    void* webgpuContext() const { return rare_ ? rare_->webgpuContext : nullptr; }
+
     // Scene graph (opaque pointer — separate from canvasScene so both can coexist).
     void setSceneGraph(void* graph) {
         if (!graph && !rare_) return;
@@ -741,6 +764,10 @@ public:
     void setUserTouched(bool touched);
     // Something its validity depends on may have changed.
     void noteValidityInput();
+
+    // What attachInternals() keeps here (dom/element_internals.h), or null.
+    ElementInternalsData* internals() const { return rare_ ? rare_->internals.get() : nullptr; }
+    ElementInternalsData& ensureInternals();
 
     // Cached JS wrapper (opaque JSObject*, set by the binding layer). The DOM
     // holds a plain pointer with no ownership: the binding's element→wrapper map
@@ -822,6 +849,7 @@ private:
         htmlayout::layout::LayoutBox afterBox;
         bool beforeActive = false;
         bool afterActive = false;
+        std::unique_ptr<htmlayout::css::ComputedStyle> parts[2];   // partStyle()
     };
 
     struct ElementRareData {
@@ -846,10 +874,12 @@ private:
         bool imageComplete = false;
         bool imageOk = false;
         std::string customValidity;
+        std::shared_ptr<ElementInternalsData> internals;
         void* canvasScene = nullptr;
         void (*canvasSceneOnDestroy)(void*) = nullptr;
         void* webglContext = nullptr;
         void* kernelCanvas = nullptr;
+        void* webgpuContext = nullptr;
         void* sceneGraph = nullptr;
         void* iframeDoc = nullptr;
         uint64_t iframeDocId = 0;

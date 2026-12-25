@@ -17,6 +17,15 @@ using Value = bronze::Value;
 void installObserverHooks();
 void installCssomHooks();
 void installCssomModule();
+// `__bro_dom_extras` (host_dom_extras.cpp), js/dom_extras.js over it
+// (highlights, StaticRange, the caret from a point, EyeDropper), and
+// js/xpath.js. Runs after the Range, CSSOM and Attr modules.
+void installDomExtrasHooks();
+void installDomExtrasModule();
+// document.startViewTransition: `__bro_view_transition` and
+// js/view_transition.js over it (both host_view_transition.cpp). Runs after
+// the document exists.
+void installViewTransitionModule();
 void installInterfaceTags();
 void installAttrModule();
 void installIntlLocaleModule();
@@ -41,6 +50,15 @@ void dropObserverState(uint64_t compartmentId);
 // bare name answers with the same object. A no-op for a name globalThis
 // lacks. `kind` is what a page's write to it does (host_global_kinds.h).
 void adoptGlobalProperty(const char* name, ev::GlobalKind kind = ev::GlobalKind::Replaceable);
+
+// What js/rtc.js puts on a page's globalThis (the net pack, host_rtc.cpp).
+inline constexpr const char* kRtcGlobals[] = {
+    "RTCPeerConnection", "RTCSessionDescription", "RTCIceCandidate", "RTCDataChannel", "RTCRtpSender",
+    "RTCRtpReceiver", "RTCRtpTransceiver", "RTCDtlsTransport", "RTCSctpTransport", "RTCCertificate",
+    "RTCStatsReport", "RTCError", "RTCErrorEvent", "RTCTrackEvent", "RTCDataChannelEvent",
+    "RTCPeerConnectionIceEvent",
+};
+
 void mountOnNamespace(const char* ns, const char* member, const char* global);
 
 // `process.browser = true` on brokit's global `process`: a page or Worker is a
@@ -89,11 +107,18 @@ void installSceneModule();
 // mounted. Worker realms still enter their modules eagerly
 // (installWorkerBroRoot).
 void installDeferredModules();
+// The same for what documents and workers share (docs/service-worker-api.js):
+// caches and navigator.locks, and in a document SharedWorker and
+// navigator.serviceWorker. Runs after `navigator` is there.
+void deferWebWorkerModules(bool worker);
+// navigator.serviceWorker's module now: a service worker controls the realm.
+void ensureServiceWorkerModule();
 // Run the 3D group now: a SceneGraph made by getContext('scene') needs the
 // prototypes js/scene*.js install.
 void ensure3DModules();
 void ensureTensorApi();
 void ensureWebGLGlobals();
+void ensureWebGPUGlobals();
 void ensureMeshApi();
 void ensureAudioApi();
 void deferVisionWildlifeMember();

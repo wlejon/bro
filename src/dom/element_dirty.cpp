@@ -1,4 +1,5 @@
 #include "dom/element.h"
+#include "dom/anchor_follow.h"
 #include "dom/document.h"
 #include "dom/element_scroll.h"
 #include "dom/shadow_root.h"
@@ -63,22 +64,26 @@ void Element::noteScrollContainerStyle() {
 // the compositor) stamps nothing.
 void Element::setScrollTopValue(float v) {
     if (v != scrollTop_) {
-        scrollAbsorbed_ = document_ && document_->absorbScroll(this, scrollLeft_, v);
+        scrollAbsorbed_ = document_ && !hasAnchoredBoxes(*document_) && document_->absorbScroll(this, scrollLeft_, v);
         if (!scrollAbsorbed_) stampPaint(parentNode());
         if (document_) document_->noteScrolled(this, scrollLeft_, scrollTop_);
     }
+    const bool moved = v != scrollTop_;
     scrollTop_ = v;
     if (document_) document_->noteScrollOffset(this, scrollTop_ != 0.0f || scrollLeft_ != 0.0f);
+    if (moved && document_) noteAnchorScroll(*document_);
 }
 
 void Element::setScrollLeftValue(float v) {
     if (v != scrollLeft_) {
-        scrollAbsorbed_ = document_ && document_->absorbScroll(this, v, scrollTop_);
+        scrollAbsorbed_ = document_ && !hasAnchoredBoxes(*document_) && document_->absorbScroll(this, v, scrollTop_);
         if (!scrollAbsorbed_) stampPaint(parentNode());
         if (document_) document_->noteScrolled(this, scrollLeft_, scrollTop_);
     }
+    const bool moved = v != scrollLeft_;
     scrollLeft_ = v;
     if (document_) document_->noteScrollOffset(this, scrollTop_ != 0.0f || scrollLeft_ != 0.0f);
+    if (moved && document_) noteAnchorScroll(*document_);
 }
 
 void Element::notePathDirty(bool style, bool layout) {

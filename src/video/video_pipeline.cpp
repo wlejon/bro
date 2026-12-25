@@ -58,6 +58,7 @@ bool VideoPipeline::adoptSource(const MediaBackend& backend,
     workerStaged_.clear();
     cur_ = Picture{};
     shown_.reset();
+    shownDevice_.reset();
 
     // Both rings, and the pool. A second `src` on the same element shares
     // nothing with the first: pictures left over are the previous file's,
@@ -91,6 +92,7 @@ bool VideoPipeline::adoptSource(const MediaBackend& backend,
             auto dec = backend.makeVideoDecoder ? backend.makeVideoDecoder(t) : nullptr;
             if (!dec) continue;
             vdec_ = std::move(dec);
+            vdec_->keepOnDevice(true);
             videoTrackId_ = t.id;
             frameW_ = static_cast<int>(t.width);
             frameH_ = static_cast<int>(t.height);
@@ -160,6 +162,7 @@ VideoPipeline::Picture VideoPipeline::takePictureWorker() {
 void VideoPipeline::recycleWorker(Picture&& p) {
     p.valid = false;
     p.pts = -1;
+    p.device.reset();
     if (workerPool_.size() < 32) workerPool_.push_back(std::move(p));
     p = Picture{};
 }
@@ -168,6 +171,16 @@ void VideoPipeline::storeFrame(Picture& dst, const VideoFrame& frame) {
     const int w = static_cast<int>(frame.width);
     const int h = static_cast<int>(frame.height);
     if (w <= 0 || h <= 0 || w > 16384 || h > 16384) return;
+
+    dst.device = frame.device;
+    if (frame.device) {
+        dst.w = w;
+        dst.h = h;
+        dst.pts = frame.pts;
+        dst.colour = frame.colour;
+        dst.valid = true;
+        return;
+    }
 
     const int b = frame.colour.bytes(), row = w * b, cw = (w + 1) / 2 * b, ch = (h + 1) / 2;   // bytes across
     if (!frame.y || !frame.u || !frame.v ||
@@ -336,6 +349,10 @@ bool VideoPipeline::collectFramesWorker() {
 
 bool VideoPipeline::pumpOneWorker(bool* changed) {
     if (!source_) return false;
+    if (!source_->packetReady()) {   // it is still to come: a seek posted meanwhile is taken up
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        return true;
+    }
     MediaPacket pkt;
     if (!source_->readPacket(pkt)) {
         if (!drained_) {
@@ -401,7 +418,7 @@ void VideoPipeline::workerLoop() {
         // full ring is: see `decodeCeiling_` for what reads that as a signal.
         // A picture of the next round is as far on as the whole of this one.
         const uint64_t shown = epoch_.load(std::memory_order_acquire);
-        const TimeNs before = workerEpoch_ == shown + 1 ? duration_ : 0;
+        const TimeNs before = workerEpoch_ == shown + 1 ? duration_.load() : 0;
         const bool aheadEnough =
             workerNewestPts_ >= 0 &&
             before + workerNewestPts_ > decodeCeiling_.load(std::memory_order_relaxed);

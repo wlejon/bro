@@ -31,6 +31,7 @@ Scripts and `-e` expressions are compiled in-process by bronze and run against t
 | `--aot-build <dir>` | Set up the app's realm as a launch would, compile each of the page's script units that has a profile (`<dir>/<unit>.tfb`, its first run's harvest) ahead of time into a loadable module in `<dir>` instead of running it (keeping modules still current; a unit without one waits), write `<dir>/aot.txt`, and exit (1 when a unit failed to compile). An app executable's AOT directory; `bro --build-exe` runs this ([apps.md](apps.md), "Ahead-of-time scripts"). |
 | `--aot <dir>` | Run the page's script units from the modules an `--aot-build` wrote to `<dir>`, as an installed app's executable runs them (`bro.app.startup.page.codeCache` is `'aot'`, the log says `aot: ... runs its ahead-of-time module`). For testing the code installed apps run: a page unit with no module yet compiles in process to be harvested, writing its profile into `<dir>` at the run's end, as an app's first run does; a page unit whose module is out of date logs an error and fails the run (it still compiles, harvested again, so the test's output is there) instead of falling back to the JIT, and a directory with no `aot.txt` is refused before the engine starts. Scripts that are not the page's (the test script, `-e`) compile as usual. |
 | `--no-gpu` | Skip Vulkan and hidden window creation (`bro.kernel.gpu === false`) for fast, low-memory runs. Pages, canvases and `screenshot()` are drawn by the CPU, the same picture; there is no 3D or WebGL. |
+| `--profile <out>` | Say on stderr where the run's time went, JavaScript, engine and GPU, and write it to `<out>` ([below](#where-the-time-goes---profile)). |
 | `--script-log <path>` | Tee script `console.*` output and uncaught script errors to `<path>` cleanly, without engine loader or renderer chatter. |
 
 By default headless renders offscreen on a Vulkan device through the same pipeline as windowed mode; no display is needed (pass `--no-gpu` to draw with the CPU).
@@ -57,7 +58,22 @@ A run of ten seconds or more says on stderr which lines of the page and script i
 [slow]   0.7 s   4%  report.js:16  wallSleep(100);
 ```
 
-A line is the call in progress, so work that is put off shows where it is waited for (here a canvas's drawing, at the read). The page's thread is sampled fifty times a second from the third second on; `BRO_SLOW_RUN=0` turns it off, and a `bro.profiler` profile takes the sampler over while it runs ([profiler-api.js](profiler-api.js): by function, with the engine's own).
+A line is the call in progress, so work that is put off shows where it is waited for (here a canvas's drawing, at the read). The page's thread is sampled fifty times a second from the third second on; `BRO_SLOW_RUN=0` turns it off, and a profile (`--profile`, below, or `bro.profiler`) takes the sampler over while it runs.
+
+### Where the time goes: `--profile`
+
+`--profile <out>` samples the whole run, start-up included, and says on stderr where its time went, whatever ran: JavaScript by function, file and line, the engine's C++ by symbol, and the GPU's passes and kernels.
+
+```bash
+bro-headless --profile before.json <app-directory> script.js
+# change something, build
+bro-headless --profile after.json --profile-against before.json <app-directory> script.js
+bro-headless --profile-compare before.json after.json    # the comparison alone, on stdout
+```
+
+The report has the hottest functions by own and by total time, the hottest JavaScript lines with their text, the heaviest call paths, each part of the frame in milliseconds a frame with the functions that ran in it, what the main thread was blocked in, the GPU, and the other threads. A comparison lists only what changed by more than the chance in the samples, so a short run can hide a small change: give both runs a few seconds of the work in question.
+
+`<out>` ending in `.trace.json` is a Chrome trace (every thread's calls over time, for ui.perfetto.dev), `.txt` the text, anything else the report as JSON ([profiler-api.js](profiler-api.js), "THE REPORT"); `--profile` may be given more than once. `--profile-hz` sets the samples a second (1000), `--profile-threads all|js|main|workers` the threads. For a part of a run, call `bro.profiler.hotspots(fn)` in the script. A script cannot start a profile of its own while `--profile` runs.
 
 ### Why a thing is not seen
 
@@ -619,8 +635,10 @@ responsiveness here rather than in a windowed run:
   doTheWork();
   console.log(ask('trace', `--since=${t0}`, '--worst=3'));
   ```
-- **Which functions.** `bro.profiler` (`docs/profiler-api.js`) samples the
-  thread between `start()` and `stop({ report: true })`.
+- **Which functions, lines and call paths.** `--profile` for a whole run
+  ([Where the time goes](#where-the-time-goes---profile)), or
+  `bro.profiler.hotspots(() => advanceTime(2000)).text` for a part of it
+  (`docs/profiler-api.js`).
 
 #### The windowed pipeline: `runFrames`
 

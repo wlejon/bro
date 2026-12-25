@@ -6,9 +6,7 @@
   "dependencies": [
     "dav1d",
     { "name": "libvpx", "features": ["highbitdepth"] },
-    "libwebm",
     "openssl",
-    "opus",
-    "recastnavigation"
+    "opus"
   ]
 }

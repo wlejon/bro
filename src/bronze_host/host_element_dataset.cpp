@@ -289,7 +289,12 @@ void decorateElementDataset(ObjectBuilder& b) {
                    }
                    return st->classListObj.get();
                },
-               nullptr);
+               [](Value self_, std::span<const Value> a) {
+                   HostNodeState* st = hostNodeStateOfValue(self_);
+                   const std::string names = ev::toUtf8(argAt(a, 0));
+                   if (st && st->el) st->el->setAttribute("class", names);
+                   return ev::undefined();
+               });
     b.accessor("dataset",
                [](Value self_, std::span<const Value>) {
                    HostNodeState* st = hostNodeStateOfValue(self_);

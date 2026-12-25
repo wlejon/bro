@@ -1,13 +1,10 @@
 // An encoded file's declared duration includes its last frame.
 //
-// libwebm derives the segment Duration from the last block's TIMESTAMP, which
-// is where the final frame starts, not where it ends. So every clip bro wrote
-// came out exactly one frame short: 5 frames at 5 fps declared 0.8s instead of
-// 1.0s, and a player looping the file dropped the last frame — the one that
-// matters most in a parameter sweep, where the last frame is the endpoint being
-// demonstrated. webm_encoder.cpp tracks the end of the latest packet on any
-// track and hands that to Segment::set_duration, which overrides the
-// computation.
+// The last block's timestamp is where the final frame starts, not where it
+// ends. A Duration taken from it is one frame short: 5 frames at 5 fps would
+// declare 0.8s instead of 1.0s, and a player looping the file would drop the
+// last frame. The writer (video/webm_writer.h) goes by where the latest packet
+// of any track ends.
 
 const os = require('os');
 const path = require('path');

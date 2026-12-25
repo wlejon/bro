@@ -246,6 +246,7 @@ void Engine::Impl::performAppReload() {
     if (settings_) settings_->clearDeclared();
     captions_.clear();   // and captions its own sounds
     layout::ElementRefAdapter::clearCache();
+    if (viewTransitions_) viewTransitions_->drop();
     transitionManager_.clearAll();
     animationManager_.clearAll();
     webAnimationManager_.clearAll();

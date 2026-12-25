@@ -33,6 +33,7 @@
 #include <broaudio/engine.h>
 #include "scene/scene_graph.h"
 #include "webgl/webgl2_context.h"
+#include "util/frame_phase.h"
 #include "util/interrupt.h"
 #include "util/log.h"
 #include "util/main_loop_wake.h"
@@ -75,12 +76,14 @@ void Engine::run() {
         }
 
         while (impl_->running_ && !impl_->server_.stopRequested && !bro::util::interrupted()) {
+            util::FramePhaseScope phase(util::FramePhase::Script);
             double tickStart = util::currentTimeMs();
 
             const double scaledTickDtMs = impl_->clock_.step(impl_->clock_.wallSince(tickStart));
 
             if (!impl_->clock_.paused()) impl_->fireFrameCallbacks(scaledTickDtMs);
 
+            phase.set(util::FramePhase::Tick);
             if (impl_->audioEngine_) impl_->audioEngine_->update();
 
             auto pumps = impl_->framePumps_;
@@ -88,6 +91,7 @@ void Engine::run() {
 
             if (!impl_->running_ || impl_->server_.stopRequested || bro::util::interrupted()) break;
 
+            phase.set(util::FramePhase::Pacing);
             double elapsed = util::currentTimeMs() - tickStart;
             bool fixedTick = impl_->server_.tickRateExplicit;
             if (fixedTick) {
@@ -327,10 +331,12 @@ void Engine::Impl::windowedFrame(bool modal) {
         // its present goes out at once. Without the wait, a vsynced present
         // holds the finished frame until the compositor's next frame, and
         // everything it shows is a refresh older than it need be.
+        util::FramePhaseScope phase(util::FramePhase::Pacing);
         const double frameWaitStart = util::currentTimeMs();
         if (!modal) paceUnseen();
         if (window_ && !headless_.pipeline && !modal) window_->waitForFrame(kFrameWaitMaxMs);
         double frameStart = util::currentTimeMs();
+        phase.set(util::FramePhase::Events);
         splash_->noteFrame(frameStart);
         // The window was resized while a busy stretch drew the splash: the
         // page is laid out at the size (and told) now, between frames.
@@ -389,6 +395,7 @@ void Engine::Impl::windowedFrame(bool modal) {
         FrameRecord& rec = trace_.frameTrace->current();
         double tPhase = util::currentTimeMs();
         rec.eventsMs = tPhase - frameStart;
+        phase.set(util::FramePhase::Control);
         control_->pump();
         {
             const double t = util::currentTimeMs();
@@ -396,6 +403,7 @@ void Engine::Impl::windowedFrame(bool modal) {
             tPhase = t;
         }
 
+        phase.set(util::FramePhase::Misc);
         pollAppWatcher(util::currentTimeMs());
         // Inside a headless script file's runFrames the reload waits for the
         // script to return: it would unload the app modules the script
@@ -430,6 +438,7 @@ void Engine::Impl::windowedFrame(bool modal) {
             tPhase = t;
         }
 
+        phase.set(util::FramePhase::Input);
         if (!modal) {
             if (eventLoop_) {
                 modalFramesRan_ = false;
@@ -459,6 +468,7 @@ void Engine::Impl::windowedFrame(bool modal) {
             tPhase = t;
         }
 
+        phase.set(util::FramePhase::Tick);
         pruneDetachedSceneGraphs();
         gpuCanvases_->prune();
 
@@ -496,7 +506,9 @@ void Engine::Impl::windowedFrame(bool modal) {
 
         {
             const double tJs = util::currentTimeMs();
+            phase.set(util::FramePhase::Script);
             if (!clock_.paused()) fireFrameCallbacks(scaledFrameDtMs);
+            phase.set(util::FramePhase::Tick);
             rec.jsMs = util::currentTimeMs() - tJs;
         }
 
@@ -527,7 +539,9 @@ void Engine::Impl::windowedFrame(bool modal) {
                 }
             }
             sg.graph->setDeviceScale(deviceScale_.render);
+            phase.set(util::FramePhase::Scene);
             sg.graph->render();
+            phase.set(util::FramePhase::Tick);
         }
 
         awaitTerminalEcho(frameStart);
@@ -545,6 +559,9 @@ void Engine::Impl::windowedFrame(bool modal) {
             if (sg.graph && sg.graph->hasPendingHtmlWork()) { sceneHtmlDirty = true; break; }
         }
 
+        // Scroll-driven animations follow this frame's scrolling (one a scroll
+        // layer took leaves the document clean).
+        if (document_) webAnimationManager_.updateTimelines();
         bool baseWasDirty = document_ && document_->isDirty();
 
         if (layoutIdle && framePresenter_->isRasterIdle() && document_ &&
@@ -580,6 +597,7 @@ void Engine::Impl::windowedFrame(bool modal) {
         // idle stretch is not a frame.
         if (headless_.idleHeld) {
             headless_.idleHeld = false;
+            phase.set(util::FramePhase::Pacing);
             if (!stepped && !modal) idleWait();
         }
     }
@@ -682,6 +700,7 @@ void Engine::flushLayoutForRead(dom::Document* doc) {
     }
 
     const double tForced = util::currentTimeMs();
+    util::FramePhaseScope phase(util::FramePhase::Style);
     if (doc->isStructureDirty()) impl_->ensureReplacedElements(doc->documentElement());
 
     dom::Element* previousHover = impl_->input_.hoveredElement.get();
@@ -695,8 +714,12 @@ void Engine::flushLayoutForRead(dom::Document* doc) {
     if (doc == impl_->document_.get()) doc->setTransitionManager(&impl_->transitionManager_, impl_->clock_.now());
     doc->resolveStyles();
     if (doc == impl_->document_.get()) impl_->syncPageFonts();
-    if (doc->isLayoutDirty() || doc->isStructureDirty() || !doc->layoutRoot())
+    phase.set(util::FramePhase::Layout);
+    if (doc->isLayoutDirty() || doc->isStructureDirty() || !doc->layoutRoot()) {
         doc->performLayout(width, height, *impl_->textMetrics_);
+        if (dom::WebAnimationManager& web = webAnimationManagerFor(doc); web.hasTimelines())
+            dom::settleTimelines(*doc, web, width, height, *impl_->textMetrics_);
+    }
 
     doc->clearDirty();
     doc->markPaintDirty();

@@ -11,7 +11,7 @@ cmake --build build --config Release      # Windows (Visual Studio multi-config)
 ```
 
 That's it. **vcpkg** provides the external C/C++ ports (`openssl`, `libvpx`,
-`libwebm`, `opus`, `dav1d` and `recastnavigation`), and the build
+`opus` and `dav1d`), and the build
 includes the full runtime and on-device AI tower (pure-C++ CUDA + Vulkan JIT on
 Linux/Windows, Metal on macOS).
 

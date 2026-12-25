@@ -13,7 +13,10 @@
 #include "bronze_host/host_repeatable.h"
 #include "bronze_host/host_popover.h"
 #include "bronze_host/host_element.h"
+#include "bronze_host/host_element_internals.h"
+#include "bronze_host/host_realm_link.h"
 #include "bronze_host/host_runtime.h"
+#include "bronze_host/host_service_worker.h"
 #include "bronze_host/host_template.h"
 #include "bronze_host/host_storage.h"
 #include "bronze_host/host_window_open.h"
@@ -91,6 +94,10 @@ public:
     int takeClassicScriptMarker() override { return bro::bronze_host::takeClassicScriptMarker(); }
 
     void installAccessPolicy() override { bro::bronze_host::installAccessPolicy(); }
+    bool pageWaitsForRealm(engine::Engine& engine) override {
+        return bro::bronze_host::hasServiceWorkers(engine);
+    }
+    void preparePage(engine::Engine& engine) override { bro::bronze_host::prepareServiceWorkerPage(engine); }
     bool isWebHostGlobalsInstalled() override { return bro::bronze_host::isWebHostGlobalsInstalled(); }
     void installWebHostGlobals(engine::Engine& engine) override {
         bro::bronze_host::installWebHostGlobals(engine);
@@ -113,6 +120,7 @@ public:
     }
     void resetRealmForReload() override {
         bro::bronze_host::detachAllWorkersForReload();
+        bro::bronze_host::endPageSharing();
         bro::bronze_host::resetBrokitForReload();
         bro::bronze_host::clearHostTimers();
         bro::bronze_host::resetGlobalExpandos();
@@ -181,6 +189,7 @@ public:
         bro::bronze_host::hostRevealElement(el);
     }
     void closeDialog(dom::Element* dialog, dom::Element* button) override { closeDialogWith(dialog, button); }
+    void resetCustomControl(dom::Element* el) override { bro::bronze_host::resetCustomControl(el); }
     bool runButtonCommand(dom::Element* button) override { return bro::bronze_host::runButtonCommand(button); }
     void dismissPopovers(dom::Document* doc, dom::Element* pressed) override { bro::bronze_host::dismissPopovers(doc, pressed); }
     void hostFocusElement(dom::Element* el) override { bro::bronze_host::hostFocusElement(el); }

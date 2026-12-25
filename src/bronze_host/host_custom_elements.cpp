@@ -8,8 +8,11 @@
 #include "bronze_host/host_builder.h"
 #include "bronze_host/host_global_kinds.h"
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_element_internals.h"
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/element_internals.h"
+#include "dom/node_handle.h"
 #include "dom/shadow_root.h"
 #include "util/log.h"
 #include <algorithm>
@@ -25,6 +28,8 @@ struct CustomElementDef {
     std::string tagName;
     ev::Persistent ctor;
     std::vector<std::string> observedAttributes;
+    bool formAssociated = false;
+    bool internalsDisabled = false;  // disabledFeatures names "internals"
 };
 
 // One registry per compartment (host_compartment.h): a window's
@@ -126,13 +131,13 @@ static bool isConnected(dom::Node* n) {
     return false;
 }
 
-static void fireLifecycle(dom::Element* el, const char* name) {
+static void fireLifecycle(dom::Element* el, const char* name, std::span<const Value> args = {}) {
     if (!isUpgraded(el)) return;
     // Rooted across the callback read, which may run a getter.
     ev::Persistent elVal(hostElementValue(el));
     Value cb = ev::getProperty(elVal.get(), name);
     if (ev::isFunction(cb)) {
-        ev::CallResult r = ev::call(cb, elVal.get(), {});
+        ev::CallResult r = ev::call(cb, elVal.get(), args);
         if (r.thrown) {
             // thrownValueText: an Error is an object, and toUtf8 of an
             // object is a hard error in the embed API.
@@ -147,6 +152,7 @@ static void fireLifecycle(dom::Element* el, const char* name) {
 // wrapper (constructCustomElementBase), so any reference the app already
 // holds keeps its identity and gains the class prototype.
 static ev::CallResult runCustomElementConstructor(dom::Element* el, const CustomElementDef& def) {
+    if (def.formAssociated) el->ensureInternals().formAssociated = true;
     s_activeConstructingElement = el;
     s_activeCtor = &def.ctor;
     ev::CallResult res = ev::construct(def.ctor.get(), {});
@@ -212,7 +218,9 @@ static void upgradeAndConnect(dom::Node* root, bool includeRoot) {
         const CustomElementDef* def = definitionFor(el);
         if (!def) return;
         if (!upgradeElement(el, *def)) return;
+        const dom::ElementHandle held(el->document(), el);
         if (connected) fireLifecycle(el, "connectedCallback");
+        if (held) tellFormState(el);
     });
 }
 
@@ -227,7 +235,10 @@ void onCustomElementDisconnected(dom::Element* el) {
     auto* st = ceStateIfPresent();
     if (!el || !st || st->registries.empty()) return;
     forEachElementInSubtree(el, true, [](dom::Element* e) {
-        if (definitionFor(e)) fireLifecycle(e, "disconnectedCallback");
+        if (!definitionFor(e)) return;
+        const dom::ElementHandle held(e->document(), e);
+        fireLifecycle(e, "disconnectedCallback");
+        if (held) tellFormState(e);
     });
 }
 
@@ -238,6 +249,7 @@ void upgradeCustomElementsInSubtree(dom::Node* root) {
 void onCustomElementAttributeChanged(dom::Element* el, const std::string& name,
                                      const char* oldValue, const char* newValue) {
     if (!el) return;
+    noteFormAttribute(el, name);
     const CustomElementDef* found = findDefinition(el, toLowerStr(el->tagName()));
     if (!found) return;
     const auto& def = *found;
@@ -256,6 +268,16 @@ void onCustomElementAttributeChanged(dom::Element* el, const std::string& name,
         const Value args[3] = { nameVal.get(), oldVal.get(), newVal.get() };
         ev::call(cb.get(), elVal.get(), std::span<const Value>(args, 3));
     }
+}
+
+const char* customElementRefusesInternals(dom::Element* el) {
+    const CustomElementDef* def = definitionFor(el);
+    if (!def) return "the element is not a defined custom element";
+    return def->internalsDisabled ? "its class disables internals" : nullptr;
+}
+
+void callCustomElement(dom::Element* el, const char* name, std::span<const Value> args) {
+    fireLifecycle(el, name, args);
 }
 
 Value constructCustomElement(dom::Element* el, const std::string& tagName) {
@@ -311,6 +333,7 @@ Value constructCustomElementBase(Value newObject) {
     if (!doc) return ev::throwError("new <custom element>: the engine has no document");
     dom::Element* el = doc->createElement(tag);
     if (!el) return ev::throwError("new <custom element>: the document refused <" + tag + ">");
+    if (currentRegistry()[tag].formAssociated) el->ensureInternals().formAssociated = true;
 
     // Return a real branded HostClass element handle whose prototype is the
     // derived class's prototype (from `newObject`), so `super()` binds `this`
@@ -344,19 +367,23 @@ void installCustomElementsGlobals() {
         def.tagName = name;
         def.ctor.set(a[1]);
 
-        const Rooted obs(ev::getProperty(a[1], "observedAttributes"));
-        if (ev::isObject(obs)) {
-            Value lenV = ev::getProperty(obs, "length");
-            if (ev::isNumber(lenV)) {
-                uint32_t len = satCast<uint32_t>(ev::toDouble(lenV));
-                for (uint32_t i = 0; i < len; i++) {
-                    Value item = ev::getElement(obs, i);
-                    if (ev::isString(item)) {
-                        def.observedAttributes.push_back(ev::toUtf8(item));
-                    }
-                }
+        const auto strings = [&a](const char* member) {
+            std::vector<std::string> out;
+            const Rooted list(ev::getProperty(a[1], member));
+            if (!ev::isObject(list)) return out;
+            const Value lenV = ev::getProperty(list, "length");
+            if (!ev::isNumber(lenV)) return out;
+            const uint32_t len = satCast<uint32_t>(ev::toDouble(lenV));
+            for (uint32_t i = 0; i < len; i++) {
+                const Value item = ev::getElement(list, i);
+                if (ev::isString(item)) out.push_back(ev::toUtf8(item));
             }
-        }
+            return out;
+        };
+        def.observedAttributes = strings("observedAttributes");
+        const std::vector<std::string> disabled = strings("disabledFeatures");
+        def.internalsDisabled = std::find(disabled.begin(), disabled.end(), "internals") != disabled.end();
+        def.formAssociated = ev::toBool(ev::getProperty(a[1], "formAssociated"));
         const uint64_t scope = currentCompartmentId();
         auto& st = ceState();
         st.registries[scope][name] = std::move(def);
@@ -386,7 +413,10 @@ void installCustomElementsGlobals() {
         if (dom::Document* doc = currentHostDocument()) {
             const CustomElementDef& stored = st.registries[scope][name];
             for (dom::Element* el : doc->querySelectorAll(name)) {
-                if (upgradeElement(el, stored) && isConnected(el)) fireLifecycle(el, "connectedCallback");
+                if (!upgradeElement(el, stored)) continue;
+                const dom::ElementHandle held(el->document(), el);
+                if (isConnected(el)) fireLifecycle(el, "connectedCallback");
+                if (held) tellFormState(el);
             }
         }
         return ev::undefined();

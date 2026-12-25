@@ -31,11 +31,13 @@
 #include "bronze_host/host_image.h"
 #include "bronze_host/host_element.h"
 #include "bronze_host/host_eye_creative.h"
+#include "bronze_host/host_file_system.h"
 #include "bronze_host/host_repeatable.h"
 #include "bronze_host/host_offscreen_canvas.h"
 #include "bronze_host/host_document.h"
 #include "bronze_host/host_brokit.h"
 #include "bronze_host/host_js_modules.h"
+#include "bronze_host/host_media_hooks.h"
 #include "bronze_host/host_media_session.h"
 #include "bronze_host/host_video_picture.h"
 #include "bronze_host/host_notification.h"
@@ -67,7 +69,11 @@
 #include "bronze_host/host_intl.h"
 #include "bronze_host/host_dom_events_types.h"
 #include "bronze_host/host_storage.h"
+#include "bronze_host/host_realm_link.h"
+#include "bronze_host/host_scheduler.h"
+#include "bronze_host/host_service_worker.h"
 #include "bronze_host/host_web_animations.h"
+#include "bronze_host/host_worker_role.h"
 
 #include "engine/engine.h"
 #include "layout/form_validation.h"
@@ -260,11 +266,16 @@ void hostFrame(double dtMs) {
     drainHostTasks();                                    // 3
     pumpBrokitTicks();                                   // 3b
     drainWorkerMessages();                               // 3c
+    drainThreadMailbox();                                //     (host_realm_link.h)
+    serviceWorkerFrame();
+    reapRoleWorkers();
     pollNet();                                           // 3d
     drainSteamEvents();                                  // 3e
     drainHostWindowMessages();                           // 3f
+    runScheduledTasks(TaskPriority::UserBlocking);       // 3g, scheduler.postTask
     fireHostTimers(fs.clockMs);                          // 4
-    fireVideoFrameCallbacks(fs.clockMs);                 // 4b
+    runScheduledTasks(TaskPriority::UserVisible);        // 4b
+    fireVideoFrameCallbacks(fs.clockMs);                 // 4c
     fireAnimationFrames();                               // 5
     drainMicrotasksAndLocalFetches(/*always=*/true);     // 6
     fireHostObserverFrame();                             // 6b
@@ -272,6 +283,7 @@ void hostFrame(double dtMs) {
     drainMicrotasksAndLocalFetches(/*always=*/true);     // 6c
     showOffscreenCanvases();
     fireEyeWatchFrame();                                 // 6d, what bro.eye.watch looks at
+    runScheduledTasks(TaskPriority::Background);         // 6e
     hostDomSweepFrame(dtMs);                             // 7a
     hostNotifyIdleFrame(dtMs);                           // 7
     flushHostStorage();
@@ -336,7 +348,7 @@ double hostFrameDueInMs() {
     if (!fs->rafPending.empty() || ev::microtasksPending()) return 0.0;
     // A picture finished decoding off the page thread: the frame pump has its
     // load to settle and its paint to redo.
-    if (layout::imageSettlesPending()) return 0.0;
+    if (layout::imageSettlesPending() || scheduledTasksPending()) return 0.0;
     double due = nextHostTimerDueMs() - fs->clockMs;
     due = std::min(due, ev::nextAsyncAtomicsTimeoutMs());
     // A painted animated image's next frame (render/animated_image.h), on
@@ -352,7 +364,7 @@ double hostFrameDueInMs() {
 double hostTimerDueInMs() {
     HostFrameState* fs = frameStateIfPresent();
     if (!fs) return std::numeric_limits<double>::infinity();
-    if (ev::microtasksPending()) return 0.0;
+    if (ev::microtasksPending() || scheduledTasksPending()) return 0.0;
     double due = nextHostTimerDueMs() - fs->clockMs;
     due = std::min(due, ev::nextAsyncAtomicsTimeoutMs());
     return std::max(0.0, due);
@@ -636,6 +648,9 @@ void installRealmHostGlobals(engine::Engine& engine, Compartment& c) {
     // ClipboardItem + navigator.clipboard.write/read (js/clipboard.js): over
     // the navigator above and brokit's Blob.
     installClipboardModule();
+    // The File System web APIs and navigator.storage (js/file_system.js): over
+    // the navigator above and brokit's File, WritableStream and structuredClone.
+    installFileSystemModule(/*worker=*/false);
     // Notification (js/notification.js): over bro.window.notify, read when
     // a notification is made.
     installNotificationModule();
@@ -667,6 +682,9 @@ void installRealmHostGlobals(engine::Engine& engine, Compartment& c) {
     // such as `Mesh` is read off globalThis at the point of use, never at
     // load.
     installDeferredModules();
+    // caches, navigator.locks, SharedWorker, navigator.serviceWorker, deferred
+    // the same way.
+    deferWebWorkerModules(/*worker=*/false);
     // Every feature namespace is mounted now: stamp `available: true` on the
     // compiled-in ones (the stubs already say false).
     markAvailableNamespaces();
@@ -687,16 +705,26 @@ void installRealmHostGlobals(engine::Engine& engine, Compartment& c) {
     installPlatformExtensions(engine);
     installRangeGlobals();
     installSelectionGlobals();
+    // Highlights, XPath, the caret from a point: over Range, CSS and Attr above.
+    installDomExtrasModule();
     installIntlGlobals();
     installIntlLocaleModule();
     installWebAnimationGlobals();
+    installViewTransitionModule();
     installVideoGlobals();
+    // WebCodecs over the VideoEncoder just installed; captureStream and
+    // MediaRecorder over it and the element interfaces.
+    installWebCodecsModule();
+    installMediaCaptureModule();
     // An appview's `bro.app.host`, where its host page's grants appear, and
     // its prompts routed to that page (host_appview.cpp).
     if (c.kind == CompartmentKind::AppView) attachAppViewCompartment(c);
     // Last: Symbol.toStringTag on every interface installed above
     // (js/interface_tags.js).
     installInterfaceTags();
+    // A sub-document is a service worker's client from here; the app's page is
+    // as it is read (prepareServiceWorkerPage).
+    if (!app) attachServiceWorkerDocument();
 }
 
 // Object.getOwnPropertyNames(globalThis), as strings. Every heap value is

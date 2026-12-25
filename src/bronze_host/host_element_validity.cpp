@@ -88,6 +88,22 @@ bool checkValidityOf(dom::Element* el) {
 
 }  // namespace
 
+Value makeValidityObject(const layout::ValidityReport& r) {
+    ObjectBuilder v;
+    v.set("valueMissing", ev::fromBool(r.valueMissing));
+    v.set("typeMismatch", ev::fromBool(r.typeMismatch));
+    v.set("patternMismatch", ev::fromBool(r.patternMismatch));
+    v.set("tooShort", ev::fromBool(r.tooShort));
+    v.set("tooLong", ev::fromBool(r.tooLong));
+    v.set("rangeUnderflow", ev::fromBool(r.rangeUnderflow));
+    v.set("rangeOverflow", ev::fromBool(r.rangeOverflow));
+    v.set("stepMismatch", ev::fromBool(r.stepMismatch));
+    v.set("badInput", ev::fromBool(r.badInput));
+    v.set("customError", ev::fromBool(r.customError));
+    v.set("valid", ev::fromBool(r.valid()));
+    return v.get();
+}
+
 void installHostPatternTester() {
     layout::setDefaultPatternTester(&testPatternWithRegExp);
 }
@@ -116,21 +132,7 @@ void decorateElementValidity(ObjectBuilder& b) {
     b.accessor("validity",
                [](Value self_, std::span<const Value>) {
                    HostNodeState* st = hostNodeStateOfValue(self_);
-                   layout::ValidityReport r =
-                       layout::computeValidity(st ? st->el : nullptr);
-                   ObjectBuilder v;
-                   v.set("valueMissing", ev::fromBool(r.valueMissing));
-                   v.set("typeMismatch", ev::fromBool(r.typeMismatch));
-                   v.set("patternMismatch", ev::fromBool(r.patternMismatch));
-                   v.set("tooShort", ev::fromBool(r.tooShort));
-                   v.set("tooLong", ev::fromBool(r.tooLong));
-                   v.set("rangeUnderflow", ev::fromBool(r.rangeUnderflow));
-                   v.set("rangeOverflow", ev::fromBool(r.rangeOverflow));
-                   v.set("stepMismatch", ev::fromBool(r.stepMismatch));
-                   v.set("badInput", ev::fromBool(r.badInput));
-                   v.set("customError", ev::fromBool(r.customError));
-                   v.set("valid", ev::fromBool(r.valid()));
-                   return v.get();
+                   return makeValidityObject(layout::computeValidity(st ? st->el : nullptr));
                },
                nullptr);
 

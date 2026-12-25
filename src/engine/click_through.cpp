@@ -12,6 +12,7 @@
 
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/element_geometry.h"
 #include "layout/box.h"
 #include "layout/layout_node_adapter.h"
 #include "platform/window.h"
@@ -81,12 +82,7 @@ struct EdgeWalk {
         const float by = absY - box.padding.top - box.border.top;
         addRect(bx, by, box.fullWidth(), box.fullHeight());
         if (el && el != html && el != body) addBox(bx, by, box.fullWidth(), box.fullHeight());
-        bool transformed = false;
-        if (el) {
-            const auto& style = el->computedStyle();
-            auto t = style.find("transform");
-            transformed = t != style.end() && !t->second.empty() && t->second != "none";
-        }
+        const bool transformed = el && dom::hasAnyTransform(el->computedStyle());
         // A transform moves the box and everything in it: where they can be
         // hit is the subtree's projected reach.
         if (transformed && hb.width > 0.0f) addBox(hb.x + offsetX, hb.y + offsetY, hb.width, hb.height);

@@ -6,6 +6,7 @@
 // Colours are sRGB, encoded, as CSS writes them, and mixed as they are.
 
 #include "gfx/path.h"
+#include "util/device_picture.h"
 #include "util/yuv_to_rgb.h"
 
 #include <cstdint>
@@ -61,6 +62,9 @@ public:
     /// packed; `colour` says what they mean.
     static std::shared_ptr<const Image> video(const uint8_t* i420, int width, int height, const util::YuvColour& colour,
                                               std::shared_ptr<const void> owner);
+    /// A video's frame that is on the GPU: drawn from there, and brought back
+    /// only for its pixels().
+    static std::shared_ptr<const Image> video(std::shared_ptr<const util::DevicePicture> picture);
     static std::shared_ptr<const Image> of(std::shared_ptr<const Texture> texture, int width, int height);
 
     int width() const { return width_; }
@@ -70,12 +74,20 @@ public:
     static uint64_t newId();
     /// Null for one that is only on the GPU. A video's are worked out when
     /// first asked for, which takes a while.
-    const uint8_t* pixels() const { return i420_ ? converted() : pixels_; }
+    const uint8_t* pixels() const { return i420_ || device_ ? converted() : pixels_; }
     const uint8_t* i420() const { return i420_; }
-    const util::YuvColour& colour() const { return colour_; }   // of i420()
+    const std::shared_ptr<const util::DevicePicture>& device() const { return device_; }
+    const util::YuvColour& colour() const { return colour_; }   // of i420() or device()
     bool premultiplied() const { return premultiplied_; }
     const std::shared_ptr<const Texture>& texture() const { return texture_; }
     const std::shared_ptr<const void>& owner() const { return owner_; }
+
+    /// More than this a side is drawn in parts: no GPU has larger textures.
+    static constexpr int kMostSide = 16384;
+    static constexpr int kPartSide = 8192;
+    /// Its pixels in this rectangle, the same image each time it is asked for.
+    /// Null where it has no pixels().
+    std::shared_ptr<const Image> part(int x, int y, int width, int height) const;
 
 private:
     Image() = default;
@@ -85,11 +97,15 @@ private:
     bool premultiplied_ = true;
     const uint8_t* pixels_ = nullptr;
     const uint8_t* i420_ = nullptr;
+    std::shared_ptr<const util::DevicePicture> device_;
     util::YuvColour colour_;
     mutable std::once_flag once_;
     mutable std::unique_ptr<uint8_t[]> rgba_;
     std::shared_ptr<const void> owner_;
     std::shared_ptr<const Texture> texture_;
+    struct Part { int x, y, width, height; std::shared_ptr<const Image> image; };
+    mutable std::mutex partsMutex_;
+    mutable std::vector<Part> parts_;
 };
 using ImageRef = std::shared_ptr<const Image>;
 

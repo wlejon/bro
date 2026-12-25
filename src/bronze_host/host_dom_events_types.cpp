@@ -1,5 +1,6 @@
 #include "bronze_host/host_dom_events_types.h"
 #include "bronze_host/host_compartment.h"
+#include "bronze_host/host_event_classes.h"
 #include "bronze_host/host_globals_internal.h"
 #include "bronze_host/host_html_interfaces.h"
 #include "bronze_host/host_runtime.h"
@@ -60,6 +61,7 @@ void installDomEventTypes() {
     g_focusEventClass.bind("FocusEvent");
     // bronze's builtin CustomEvent, always installed.
     g_customEventClass.bind("CustomEvent");
+    bindEventClasses();
 }
 
 int legacyKeyCodeFor(const std::string& code, const std::string& key) {
@@ -143,7 +145,7 @@ void populateMouseEvent(ObjectBuilder& b, dom::Event& e) {
         b.set("metaKey", ev::fromBool(m->metaKey()));
         // Pointer events ride on MouseEvent in this DOM (dom/event.h), and a
         // compiled handler duck-types them exactly as a JS one does.
-        if (e.type().rfind("pointer", 0) == 0) {
+        if (isPointerEventType(e.type())) {
             b.set("pointerId", ev::fromDouble(m->pointerId()));
             Value ptype = ev::fromUtf8(m->pointerType());
             b.set("pointerType", ptype);
@@ -281,6 +283,12 @@ void populateClipboardEvent(ObjectBuilder& b, dom::Event& e) {
         const size_t textItems = textHolder->empty() ? 0 : 1;
         Value itemsArr = hostArrayOf(textItems + images->size(), [&](size_t i) -> Value {
             ObjectBuilder item;
+            // Nothing pasted is a file on the disk.
+            item.def("getAsFileSystemHandle", 0, [](Value, std::span<const Value>) {
+                ev::Persistent p(ev::createPromise());
+                ev::resolvePromise(p.get(), ev::null());
+                return p.get();
+            });
             if (i < textItems) {
                 item.set("kind", ev::fromUtf8("string"));
                 item.set("type", ev::fromUtf8("text/plain"));

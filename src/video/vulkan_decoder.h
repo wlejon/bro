@@ -10,9 +10,9 @@ namespace bro::render { class VulkanContext; }
 
 namespace bro::video {
 
-/// The device that decodes H.264 and H.265 (VK_KHR_video_decode_queue), for
-/// every decoder made from here on; null when it is about to go. Its decoders
-/// go first.
+/// The device that decodes H.264 and H.265 here, and AV1 and VP9 in hw/
+/// (VK_KHR_video_decode_queue), for every decoder made from here on; null when
+/// it is about to go. Its decoders go first.
 void setVideoDevice(render::VulkanContext* vulkan);
 
 /// Whether that device decodes `codec`.

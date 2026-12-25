@@ -9,8 +9,10 @@
 #include "bronze_host/host_node_sweep.h"
 #include "bronze_host/host_events.h"
 #include "bronze_host/host_runtime.h"
+#include "dom/declarative_shadow.h"
 #include "dom/event.h"
 #include "dom/node_handle.h"
+#include "dom/serialize.h"
 #include "dom/shadow_root.h"
 #include "engine/engine.h"
 #include "dom/element.h"
@@ -29,6 +31,24 @@ HostClass g_shadowRootClass;
 
 Value illegalConstructor(Value, std::span<const Value>) {
     return ev::throwTypeError("Illegal constructor");
+}
+
+// getHTML's { serializableShadowRoots, shadowRoots }.
+dom::HtmlShadowOptions htmlShadowOptions(Value options) {
+    dom::HtmlShadowOptions out;
+    if (!ev::isObject(options)) return out;
+    out.serializableShadowRoots = ev::toBool(ev::getProperty(options, "serializableShadowRoots"));
+    ev::Persistent roots(ev::getProperty(options, "shadowRoots"));
+    if (!ev::isObject(roots.get())) return out;
+    const Value length = ev::getProperty(roots.get(), "length");
+    if (!ev::isNumber(length)) return out;
+    const uint32_t n = satCast<uint32_t>(ev::toDouble(length));
+    for (uint32_t i = 0; i < n; ++i) {
+        HostNodeState* st = hostNodeStateOfValue(ev::getElement(roots.get(), i));
+        if (!st || !st->shadowRoot) break;
+        out.shadowRoots.push_back(st->shadowRoot);
+    }
+    return out;
 }
 
 void decorateShadowRootProto(ObjectBuilder& b) {
@@ -80,6 +100,35 @@ void decorateShadowRootProto(ObjectBuilder& b) {
             upgradeCustomElementsInSubtree(st->shadowRoot);
             return ev::undefined();
         });
+
+    const auto optionFlag = [&b](const char* name, bool dom::ShadowRoot::Options::* flag) {
+        b.accessor(name, [flag](Value self_, std::span<const Value>) -> Value {
+            HostNodeState* st = hostNodeStateOfValue(self_);
+            if (!st || !st->shadowRoot) return ev::undefined();
+            return ev::fromBool(st->shadowRoot->options().*flag);
+        }, nullptr);
+    };
+    optionFlag("delegatesFocus", &dom::ShadowRoot::Options::delegatesFocus);
+    optionFlag("clonable", &dom::ShadowRoot::Options::clonable);
+    optionFlag("serializable", &dom::ShadowRoot::Options::serializable);
+
+    b.def("setHTMLUnsafe", 1, [](Value self_, std::span<const Value> a) -> Value {
+        HostNodeState* st = hostNodeStateOfValue(self_);
+        if (!st || !st->shadowRoot) return ev::undefined();
+        const std::string html = hostDomString(argAt(a, 0));
+        dom::Document* doc = st->shadowRoot->document();
+        if (!doc && st->shadowRoot->host()) doc = st->shadowRoot->host()->document();
+        if (!doc) doc = currentHostDocument();
+        dom::setHtmlUnsafe(st->shadowRoot, html, doc);
+        upgradeCustomElementsInSubtree(st->shadowRoot);
+        return ev::undefined();
+    });
+
+    b.def("getHTML", 0, [](Value self_, std::span<const Value> a) -> Value {
+        HostNodeState* st = hostNodeStateOfValue(self_);
+        if (!st || !st->shadowRoot) return ev::undefined();
+        return ev::fromUtf8(dom::serializeHtmlWithShadow(st->shadowRoot, htmlShadowOptions(argAt(a, 0))));
+    });
 
     b.def("querySelector", 1, [](Value self_, std::span<const Value> a) -> Value {
         HostNodeState* st = hostNodeStateOfValue(self_);
@@ -327,17 +376,42 @@ void decorateElementShadow(ObjectBuilder& b) {
         if (mode != "open" && mode != "closed") {
             return ev::throwTypeError("attachShadow: mode must be 'open' or 'closed'");
         }
-        if (el->shadowRoot()) {
-            return ev::throwError("Shadow root already exists");
-        }
         dom::ShadowRoot::Mode srMode = (mode == "closed")
             ? dom::ShadowRoot::Mode::Closed
             : dom::ShadowRoot::Mode::Open;
+        dom::ShadowRoot::Options wanted;
+        wanted.delegatesFocus = ev::toBool(ev::getProperty(options, "delegatesFocus"));
+        wanted.clonable = ev::toBool(ev::getProperty(options, "clonable"));
+        wanted.serializable = ev::toBool(ev::getProperty(options, "serializable"));
+        if (dom::ShadowRoot* had = el->shadowRoot()) {
+            // A root its markup declared is handed over once, emptied.
+            if (!had->options().declarative || had->mode() != srMode) {
+                return ev::throwError("Shadow root already exists");
+            }
+            had->setInnerHTML("", el->document() ? el->document() : currentHostDocument());
+            had->options().declarative = false;
+            return hostShadowRootValue(had);
+        }
         dom::ShadowRoot* sr = el->attachShadow(srMode);
         if (!sr) {
             return ev::throwError("Failed to attach shadow root");
         }
+        sr->options() = wanted;
         return hostShadowRootValue(sr);
+    });
+
+    b.def("setHTMLUnsafe", 1, [](Value self_, std::span<const Value> a) -> Value {
+        dom::Element* el = hostElementOf(self_);
+        if (!el) return ev::throwTypeError("setHTMLUnsafe: receiver is not an Element");
+        dom::setHtmlUnsafe(el, hostDomString(argAt(a, 0)));
+        upgradeCustomElementsInSubtree(el);
+        return ev::undefined();
+    });
+
+    b.def("getHTML", 0, [](Value self_, std::span<const Value> a) -> Value {
+        dom::Element* el = hostElementOf(self_);
+        if (!el) return ev::throwTypeError("getHTML: receiver is not an Element");
+        return ev::fromUtf8(dom::serializeHtmlWithShadow(el, htmlShadowOptions(argAt(a, 0))));
     });
 
     b.accessor("shadowRoot",

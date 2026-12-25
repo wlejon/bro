@@ -6,6 +6,8 @@
 
 namespace bro::video {
 
+struct TrackInfo;
+
 // Codec identifier on the wire / in containers.
 //
 // The engine itself still decodes only VP8/VP9 + Opus — the rest are here
@@ -64,6 +66,18 @@ struct MediaPacket {
     TimeNs duration = 0;    // 0 if unknown
 
     std::shared_ptr<std::vector<uint8_t>> data;
+
+    // When it is decoded, where the container keeps that apart from when it is
+    // shown; `pts` where it does not.
+    TimeNs dts = 0;
+    // How much of the end of its sound is filling and not the track's.
+    TimeNs discard = 0;
+    // A second picture, coded as `data` is, whose luma is this one's opacity
+    // (WebM's BlockAdditional 1). Null for an opaque one.
+    std::shared_ptr<std::vector<uint8_t>> alpha;
+    // The track as it was described where this came from, for a source whose
+    // tracks change under way (a page's stream). Null everywhere else.
+    std::shared_ptr<const TrackInfo> described;
 };
 
 } // namespace bro::video

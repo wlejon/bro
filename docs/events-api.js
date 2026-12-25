@@ -7,6 +7,11 @@
  * Includes Event, CustomEvent, UIEvent, MouseEvent, PointerEvent, Touch, TouchList,
  * TouchEvent, and GestureEvent interfaces.
  *
+ * The object a listener gets is an instance of its event's class:
+ * `e.constructor.name` is 'KeyboardEvent' for a keydown, 'PointerEvent' for
+ * pointer events, click, auxclick and contextmenu, and 'Event' for load or
+ * scroll.
+ *
  * @example
  *   // Unified pointer handling
  *   canvas.addEventListener('pointerdown', (e) => {
@@ -546,4 +551,29 @@ window.postMessage({ kind: 'ping' }, '*');
 new HashChangeEvent('hashchange', { oldURL: '', newURL: '' });   // oldURL, newURL
 new PopStateEvent('popstate', { state: null });                  // state, hasUAVisualTransition
 new FormDataEvent('formdata', { formData: new FormData() });     // formData
+
+// ── The text position at a point ─────────────────────────────────────────────
+//
+// document.caretPositionFromPoint(x, y[, { shadowRoots }]) → CaretPosition
+//   { offsetNode, offset, getClientRect() }, or null outside the viewport.
+//   Over a text field, offsetNode is the field, offset counts in its value and
+//   getClientRect() is null. A point inside a shadow tree not listed in
+//   shadowRoots answers the place beside its host.
+// document.caretRangeFromPoint(x, y) → a collapsed Range there, or null; over
+//   a text field it stands before the field.
+
+document.addEventListener('click', (e) => {
+  const at = document.caretPositionFromPoint(e.clientX, e.clientY);
+  if (at) console.log(at.offsetNode, at.offset);
+});
+
+// ── EyeDropper ───────────────────────────────────────────────────────────────
+//
+// new EyeDropper().open([{ signal }]) → Promise<{ sRGBHex: '#rrggbb' }>
+// The pointer becomes a crosshair and the next click picks the pixel under it,
+// in this window only; the page sees none of that click. Escape rejects with an
+// AbortError, the signal with its reason, and a second open() while one is
+// picking with an InvalidStateError.
+
+new EyeDropper().open().then(({ sRGBHex }) => console.log(sRGBHex), () => {});
 

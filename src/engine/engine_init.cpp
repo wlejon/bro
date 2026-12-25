@@ -714,7 +714,10 @@ void Engine::Impl::construct(const EngineConfig& config) {
     // Read once for the launch: beginPageCompile read it already (when there is
     // a page to compile), and initAppRealm, just below, takes it too. Each read
     // walks the page for its scripts and sheets, ~12 ms for a large one.
-    if (!manifestFresh_) manifest_ = loadPageManifest();
+    if (!manifestFresh_) {
+        if (aotBuildDir_.empty() && appHtmlOverride_.empty()) hostBridge().preparePage(engine_);
+        manifest_ = loadPageManifest();
+    }
     manifestFresh_ = true;
     util::setAssetPathContext(manifest_.basePath, &assetMounts_);
     drawTraversal_->setViewport(viewportWidth_, viewportHeight_, 0);

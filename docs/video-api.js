@@ -2,7 +2,7 @@
 // bro Video API, <video> playback + WebM/GIF encoders
 // =============================================================================
 //
-// Two surfaces, always built into bro (vcpkg: libvpx/libwebm/Opus):
+// Two surfaces, always built into bro (vcpkg: libvpx/Opus):
 //
 //   1. <video> element playback, an HTMLMediaElement subset backed by the
 //      engine's own pipeline for local files: WebM, Matroska, MP4 and
@@ -10,7 +10,7 @@
 //      GPU's decoder on Windows and Linux, macOS's own there); audio is Opus,
 //      AAC (LC, HE, HE v2) or PCM. HDR (PQ, HLG) is shown as SDR. See the
 //      "<video> playback" section at the bottom of this file.
-//   2. VideoEncoder / GifEncoder, RGBA frames in, .webm / .gif file out.
+//   2. VideoEncoder / GifEncoder, RGBA frames in, .webm / .mp4 / .gif file out.
 //
 // Both reach files as `fs` would (docs/apps.md, Permissions): a <video> src
 // outside the app's own folders needs `files` (refused, the load fails with
@@ -23,11 +23,16 @@
 // surface callable, but nothing decodes, the element paints a black box,
 // load() fails, duration stays NaN.
 //
-// VideoEncoder writes a WebM file with a video track, VP9 encoded on the CPU
+// VideoEncoder writes a WebM or MP4 file with a video track, VP9 encoded on the CPU
 // (libvpx) or AV1 encoded by the GPU's hardware encoder (`codec: 'av1'`,
 // brovideo), and an optional Opus audio track. Frames are RGBA in; audio is
 // caller-provided interleaved float PCM (libopus). The audio track is only
 // created when audioSampleRate is set in the constructor config.
+//
+// With an `output` callback and no `path`, VideoEncoder is WebCodecs' instead:
+// VideoFrames in, chunks out (docs/webcodecs-api.js). MediaRecorder
+// (docs/media-recorder-api.js) records a canvas, a media element or the
+// microphone into WebM Blobs.
 //
 // GifEncoder writes an animated GIF89a with a per-frame 256-color palette
 // (median-cut quantization). Suitable for sprite/animation export and for
@@ -45,11 +50,14 @@
 
 // -----------------------------------------------------------------------------
 // new VideoEncoder({ path, width, height, codec?, hdr?, fps?, fpsDen?, bitrateKbps?,
-//                    keyframeIntervalSec?, quality?, threads?, rotation? })
+//                    keyframeIntervalSec?, quality?, threads?, rotation?,
+//                    faststart?, fragmented? })
 // -----------------------------------------------------------------------------
 //
 // Required:
-//   path, output .webm file path (string).
+//   path, output file path (string). One that ends in .mp4, .m4v, .m4a or
+//                   .mov is an MP4 file with the same tracks (VP9 or AV1, and
+//                   Opus); any other name is a WebM file.
 //   width,
 //   height, frame size in pixels. Both must be even (4:2:0 chroma)
 //                   and at most 16384.
@@ -70,7 +78,7 @@
 //                   NVIDIA's lets colours drift between keyframes, into
 //                   patches of green and red, at 150 Mb/s too: 'vp9' for a
 //                   film that is kept. Either is BT.709 and says so. The
-//                   file is still WebM (V_AV1).
+//                   container is by the path's name either way.
 //   hdr, true: HDR10 (codec 'av1', Windows / Media Foundation; default
 //                   false). A 10-bit stream in BT.2020 with the PQ transfer,
 //                   said in the track's Colour element with a 1000-nit
@@ -114,6 +122,12 @@
 //                      the Opus audio track; 0 (default) = no audio.
 //   audioChannels, 1 (mono) or 2 (stereo). Default 2.
 //   audioBitrateKbps, Opus VBR target. Default 96.
+//   faststart, of an MP4: its header comes first, so that it plays over a
+//                   network before all of it is there (default true). It is
+//                   put there by finish(). false leaves it at the end.
+//   fragmented, of an MP4: written in fragments (default false). It can be
+//                   appended to a SourceBuffer (docs/media-source-api.js),
+//                   and one that was cut short plays as far as it goes.
 //
 // Throws on invalid config or file open failure. Constructor returns an
 // open encoder ready for frames.
@@ -217,7 +231,7 @@ enc.addViewportFrame();
 // enc.finish() → boolean
 // -----------------------------------------------------------------------------
 //
-// Flush remaining frames out of the encoder and close the WebM trailer.
+// Flush remaining frames out of the encoder and write the file's index.
 // Idempotent, subsequent calls return true. The encoder also calls finish()
 // when garbage-collected, but the file isn't fully written until you do
 // (or the encoder is collected and finalized).
@@ -328,7 +342,8 @@ gif.addViewportFrame();
 // Sources: files, resolved like other element URLs (relative to the document
 // base; asset mounts like /lib and /system work), blob: and data: URLs, and
 // http(s) URLs, which are fetched whole before they open (a stream without an
-// end never does). Without `src`, the first <source> child whose `type` can be
+// end never does), and the URL of a MediaSource, whose pieces the page appends
+// itself (docs/media-source-api.js). Without `src`, the first <source> child whose `type` can be
 // played. The sound is
 // decoded as it plays, whatever the film's length; 5.1 and 7.1 are mixed to
 // stereo. canPlayType() answers for this machine: 'probably' when each codec
@@ -338,6 +353,12 @@ gif.addViewportFrame();
 //   v.canPlayType('video/webm; codecs="vp9,opus"')              // "probably"
 //   v.canPlayType('video/mp4; codecs="avc1.640028,mp4a.40.2"')  // "probably" where H.264 is decoded
 //   v.canPlayType('video/mp4')                                  // "maybe"
+//
+// `v.srcObject = stream` plays a MediaStream instead (docs/media-recorder-api.js):
+// a capture, a graph's or a peer connection's (docs/webrtc-api.js), its first
+// picture track and all of its sound tracks. duration is Infinity, there is no
+// seeking, and it has 'ended' when the last of its tracks has. A paused one shows
+// its first picture. null takes it off again, and src has its turn.
 //
 // A src attribute present at parse time loads immediately (metadata + first
 // frame are primed synchronously, so videoWidth/duration are readable right
@@ -424,7 +445,8 @@ v.pause();
 //                          end is its beginning.
 // v.buffered, v.seekable, TimeRanges-shaped objects ({length, start(i),
 //                          end(i)}) covering one run [0, duration]: local
-//                          files decode sequentially with no gaps.
+//                          files decode sequentially with no gaps. Of a
+//                          MediaSource, `buffered` is what was appended.
 // v.played, same shape, [0, currentTime] once playback has
 //                          advanced past 0.
 

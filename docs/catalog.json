@@ -114,12 +114,20 @@
           "desc": "Blob / File, FileReader, URL.createObjectURL"
         },
         {
+          "file": "file-system-api.js",
+          "desc": "File and folder handles, pickers, navigator.storage (private files)"
+        },
+        {
+          "file": "service-worker-api.js",
+          "desc": "SharedWorker, service workers, caches (CacheStorage), navigator.locks"
+        },
+        {
           "file": "clipboard-api.js",
           "desc": "navigator.clipboard, ClipboardItem, and copy/cut/paste events"
         },
         {
           "file": "video-api.js",
-          "desc": "<video> playback, VideoEncoder (WebM/VP9), GifEncoder"
+          "desc": "<video> playback, VideoEncoder (WebM or MP4), GifEncoder"
         },
         {
           "file": "media-session-api.js",
@@ -132,6 +140,22 @@
         {
           "file": "media-api.js",
           "desc": "VideoEncoder, GifEncoder, and bro.media (peaks, thumbnails, probe, tags)"
+        },
+        {
+          "file": "media-recorder-api.js",
+          "desc": "MediaRecorder, MediaStream and its tracks, captureStream() of canvases and media elements"
+        },
+        {
+          "file": "media-source-api.js",
+          "desc": "MediaSource and SourceBuffer: WebM and fragmented MP4 in pieces, for a <video> or <audio> to play"
+        },
+        {
+          "file": "webcodecs-api.js",
+          "desc": "WebCodecs: VideoFrame, AudioData, the video and audio encoders and decoders, ImageDecoder"
+        },
+        {
+          "file": "webrtc-api.js",
+          "desc": "WebRTC: RTCPeerConnection, data channels, and tracks sent and received"
         },
         {
           "file": "camera-api.js",
@@ -162,6 +186,10 @@
           "desc": "element.animate(): WAAPI subset"
         },
         {
+          "file": "view-transitions-api.js",
+          "desc": "document.startViewTransition: animated changes of the page, the ::view-transition pseudo-elements"
+        },
+        {
           "file": "pointer-api.js",
           "desc": "Pointer + Touch Events: capture, compat synthesis"
         },
@@ -188,6 +216,10 @@
         {
           "file": "webgl2-api.js",
           "desc": "WebGL2RenderingContext: 3D hardware-accelerated graphics"
+        },
+        {
+          "file": "webgpu-api.js",
+          "desc": "WebGPU: navigator.gpu, devices, pipelines, compute, canvas.getContext('webgpu')"
         },
         {
           "file": "custom_elements-api.js",
@@ -564,7 +596,7 @@
         },
         {
           "file": "profiler-api.js",
-          "desc": "bro.profiler: bronze sampling profiler (self/total, call graphs)"
+          "desc": "bro.profiler: where the time goes (functions, lines, call paths, frame parts, GPU), profiles compared, heap snapshots"
         },
         {
           "file": "inbox-api.js",
@@ -673,8 +705,52 @@
       "heading": "Other APIs",
       "items": [
         {
+          "file": "devices-api.js",
+          "desc": "Devices API Reference - Web Serial, WebHID, Web MIDI, Web Bluetooth, bro.devices"
+        },
+        {
+          "file": "doc-api.js",
+          "desc": "bro.doc - Word documents (docx)"
+        },
+        {
+          "file": "media-devices-api.js",
+          "desc": "Media Devices API Reference - navigator.mediaDevices, getUserMedia, setSinkId"
+        },
+        {
+          "file": "pdf-read-api.js",
+          "desc": "bro.pdf.open - Reading PDFs"
+        },
+        {
+          "file": "performance-api.js",
+          "desc": "performance - User Timing, PerformanceObserver and the engine's entries"
+        },
+        {
+          "file": "scheduler-api.js",
+          "desc": "scheduler - Prioritized Task Scheduling"
+        },
+        {
+          "file": "sheet-api.js",
+          "desc": "bro.sheet - spreadsheets: xlsx and CSV"
+        },
+        {
+          "file": "slides-api.js",
+          "desc": "bro.slides - PowerPoint presentations (pptx)"
+        },
+        {
+          "file": "speech-synthesis-api.js",
+          "desc": "speechSynthesis - Text Spoken by the System's Voices"
+        },
+        {
           "file": "timeline-api.js",
           "desc": "bro.timeline - Content-Addressed, Forkable Live World & App Engine"
+        },
+        {
+          "file": "trusted-types-api.js",
+          "desc": "trustedTypes - Strings That May Become Markup or Code"
+        },
+        {
+          "file": "zip-api.js",
+          "desc": "bro.zip - zip, tar and gzip archives"
         }
       ]
     }

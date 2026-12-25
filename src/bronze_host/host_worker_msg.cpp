@@ -11,6 +11,8 @@
 #include "bronze_host/host_worker_msg.h"
 #include "bronze_host/host_worker_msg_format.h"
 #include "bronze_host/host_builder.h"
+#include "bronze_host/host_file_system.h"
+#include "bronze_host/host_values.h"
 #include <brotable/api.h>
 #include "abi/bronze_abi.h"
 #include "embed/embed_clone.h"
@@ -201,6 +203,7 @@ private:
     bool array(uint32_t m, int depth);
     bool collection(uint32_t m, bool isMap, int depth);
     bool handle(uint32_t m);
+    bool port(Value val);
     bool buffer(Value buf);
     void string(Value s);
     void key(clone::Key k);
@@ -380,8 +383,26 @@ bool Writer::object(Value val, int depth) {
         return true;
     }
     case clone::Kind::Handle: return handle(m);
-    default: return generic(m, depth);  // a Proxy, or an exotic the primitives do not read
+    default:
+        if (isMessagePort(val)) return port(val);
+        return generic(m, depth);  // a Proxy, or an exotic the primitives do not read
     }
+}
+
+// A listed port, by its place among the listed ports (Message::ports).
+bool Writer::port(Value val) {
+    uint32_t idx = 0;
+    for (const ev::Persistent& t : transfers_) {
+        if (!isMessagePort(t.get())) continue;
+        if (t.get().rawBits() == val.rawBits()) {
+            out_.u8(kMessagePort);
+            out_.u32(idx);
+            return true;
+        }
+        ++idx;
+    }
+    ev::throwValue(hostMakeDomError("DataCloneError", "postMessage: a MessagePort must be listed in the transferList"));
+    return false;
 }
 
 bool Writer::handle(uint32_t m) {
@@ -468,6 +489,17 @@ bool Writer::handle(uint32_t m) {
         msg_.transferredTensors.push_back(std::move(moved));
         out_.u8(kTransferTensor);
         out_.u32(idx);
+        return true;
+    }
+    // A FileSystemHandle is a name on this machine: the receiver's own access
+    // gate answers for every use of it.
+    if (const std::optional<std::string> named = describeFileSystemHandle(val)) {
+        if (target_ == CloneTarget::Wire) {
+            ev::throwTypeError("postMessage: FileSystemHandle cannot cross the network");
+            return false;
+        }
+        out_.u8(kFileSystemHandle);
+        out_.str(*named);
         return true;
     }
     if (isInstanceOf(mem_, m, "Node")) {
@@ -630,6 +662,7 @@ bool serializeMessage(Value val, std::span<const Value> transfers, Message& out,
     out.sharedSnapshots.clear();
     out.transferredMeshes.clear();
     out.transferredTensors.clear();
+    out.ports.clear();
     if (target == CloneTarget::Wire && !transferRoots.empty()) {
         ev::throwTypeError("postMessage: a transfer list cannot cross the network");
         return false;
@@ -637,6 +670,14 @@ bool serializeMessage(Value val, std::span<const Value> transfers, Message& out,
     for (const ev::Persistent& t : transferRoots) {
         if (ev::isSharedArrayBuffer(t.get())) {
             ev::throwTypeError("postMessage: SharedArrayBuffer cannot be transferred");
+            return false;
+        }
+        if (!isMessagePort(t.get())) continue;
+        const auto same = std::count_if(transferRoots.begin(), transferRoots.end(), [&](const ev::Persistent& o) {
+            return o.get().rawBits() == t.get().rawBits();
+        });
+        if (same > 1 || isDetachedPort(t.get())) {
+            ev::throwValue(hostMakeDomError("DataCloneError", "postMessage: a MessagePort was already transferred"));
             return false;
         }
     }
@@ -649,6 +690,9 @@ bool serializeMessage(Value val, std::span<const Value> transfers, Message& out,
         if (ev::isArrayBuffer(t.get()) && !ev::isSharedArrayBuffer(t.get())) {
             ev::detachArrayBuffer(t.get());
         }
+    }
+    for (const ev::Persistent& t : transferRoots) {
+        if (isMessagePort(t.get())) out.ports.push_back(sendPort(t.get()));
     }
     return true;
 }

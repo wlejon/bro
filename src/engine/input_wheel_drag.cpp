@@ -5,6 +5,7 @@
 #include "engine/overflow.h"
 #include "engine/overlay.h"
 #include "engine/settings.h"
+#include "dom/anchor_follow.h"
 #include "dom/document.h"
 #include "dom/element.h"
 #include "dom/event.h"
@@ -29,7 +30,10 @@ void Engine::Impl::dispatchScrollEvent(dom::Element* el) {
 void Engine::Impl::setViewportScrollY(float y) {
     if (document_ && y != scrollY_) document_->noteScrolled(nullptr, 0.0f, scrollY_);
     scrollY_ = y;
-    if (document_) document_->setViewportScroll(0.0f, y);
+    if (!document_) return;
+    const bool moved = document_->viewportScrollY() != y;
+    document_->setViewportScroll(0.0f, y);
+    if (moved) dom::noteAnchorScroll(*document_);
 }
 
 void Engine::Impl::updateDocumentHeight() {

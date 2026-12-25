@@ -10,6 +10,7 @@
 #include "render/vulkan_context.h"
 #include "webgl/webgl2_context.h"
 #include "webgl/client/webgl_thread.h"
+#include "webgpu/gpu/canvas_context.h"
 #include "util/log.h"
 
 #include <algorithm>
@@ -99,6 +100,22 @@ render::KernelCanvas* GpuCanvases::createKernel(dom::Element* canvas) {
     return out;
 }
 
+std::shared_ptr<webgpu::GPUCanvasContext> GpuCanvases::createWebGPU(dom::Element* canvas) {
+    render::VulkanContext* vk = engine_.vulkanContext();
+    if (!vk || !canvas) return nullptr;
+    for (const WebGPU& e : webgpu_)
+        if (e.context.get() == canvas->webgpuContext()) return e.context;
+    const auto size = [canvas](const char* name, uint32_t otherwise) {
+        const std::string& v = canvas->getAttribute(name);
+        const int n = v.empty() ? -1 : std::atoi(v.c_str());
+        return n >= 0 ? static_cast<uint32_t>(n) : otherwise;
+    };
+    auto context = std::make_shared<webgpu::GPUCanvasContext>(*vk, size("width", 300), size("height", 150));
+    canvas->setWebgpuContext(context.get());
+    webgpu_.push_back({context, canvas, canvas->document(), canvas->nodeId()});
+    return context;
+}
+
 webgl::WebGL2RenderingContext* GpuCanvases::webglFor(uint32_t elementId) const {
     for (auto& e : webgl_)
         if (e.context && e.element && e.elementId == elementId) return e.context.get();
@@ -109,6 +126,12 @@ render::KernelCanvas* GpuCanvases::kernelFor(uint32_t elementId) const {
     for (auto& e : kernels_)
         if (e.canvas && e.elementId == elementId && liveElement(e.element, e.document, e.elementId))
             return e.canvas.get();
+    return nullptr;
+}
+
+webgpu::GPUCanvasContext* GpuCanvases::webgpuFor(uint32_t elementId) const {
+    for (auto& e : webgpu_)
+        if (e.elementId == elementId && liveElement(e.element, e.document, e.elementId)) return e.context.get();
     return nullptr;
 }
 
@@ -124,6 +147,7 @@ void GpuCanvases::prune() {
                                       return !liveElement(e.element, e.document, e.elementId);
                                   }),
                    kernels_.end());
+    std::erase_if(webgpu_, [](const WebGPU& e) { return !liveElement(e.element, e.document, e.elementId); });
 }
 
 void GpuCanvases::syncSizes() {
@@ -181,11 +205,15 @@ void GpuCanvases::pumpContextEvents() {
             default: break;
         }
     }
+    if (webgpuHooks_.turn) webgpuHooks_.turn();
 }
 
 void GpuCanvases::clear() {
     webgl_.clear();
     kernels_.clear();
+    // The canvases hold textures of the page's devices: they go first.
+    webgpu_.clear();
+    if (webgpuHooks_.end) webgpuHooks_.end();
 }
 
 void GpuCanvases::shutdown() {

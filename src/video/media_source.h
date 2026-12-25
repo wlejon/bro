@@ -3,6 +3,7 @@
 #include "video/media_packet.h"
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace bro::video {
@@ -12,6 +13,29 @@ struct PictureColour {
     uint8_t primaries = 2, transfer = 2, matrix = 2;   // 2: not said
     bool fullRange = false;
     bool operator==(const PictureColour&) const = default;
+};
+
+/// How an HDR picture was graded: the display it was made on (SMPTE ST 2086,
+/// CIE 1931 xy and cd/m2) and how bright it gets (CTA-861.3). 0: not said.
+struct HdrGrade {
+    float red[2] = {}, green[2] = {}, blue[2] = {}, white[2] = {};
+    float maxLuminance = 0, minLuminance = 0;
+    uint32_t maxContentLight = 0, maxAverageLight = 0;
+
+    bool mastering() const { return maxLuminance > 0; }
+    bool light() const { return maxContentLight > 0 || maxAverageLight > 0; }
+};
+
+/// A named part of a file.
+struct MediaChapter {
+    TimeNs start = 0, end = 0;   // end 0: not said
+    std::string title;
+};
+
+/// What a container says of the whole file, beside its tracks.
+struct MediaRemarks {
+    std::vector<MediaChapter> chapters;
+    std::vector<std::pair<std::string, std::string>> tags;   // "TITLE", "ARTIST" ...
 };
 
 struct TrackInfo {
@@ -74,6 +98,12 @@ struct TrackInfo {
 
     // Total stream duration for seekable sources; 0 for live.
     TimeNs durationNs = 0;
+
+    HdrGrade hdr;
+    bool alpha = false;       // its packets have an opacity beside them (MediaPacket::alpha)
+    bool encrypted = false;   // nothing here decodes it, whatever its codec: `codec` is Other
+    std::string language;     // as the file writes it: "eng", "en-GB"
+    std::string codecName;    // the container's own name for its codec
 };
 
 // Produces MediaPackets. File demuxers and network receivers both implement
@@ -121,6 +151,12 @@ public:
     // filter; readPacket callers must still check trackId.
     virtual void setActiveTracks(const std::vector<uint32_t>& trackIds) {
         (void)trackIds;
+    }
+
+    // Chapters and tags, where the container has them.
+    virtual const MediaRemarks& remarks() const {
+        static const MediaRemarks none;
+        return none;
     }
 };
 

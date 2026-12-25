@@ -48,7 +48,7 @@ const FUNCTIONS = ['addEventListener', 'atob', 'btoa', 'cancelAnimationFrame', '
     'isFinite', 'isNaN', 'parseFloat', 'parseInt', 'postMessage', 'queueMicrotask', 'removeEventListener', 'requestAnimationFrame', 'requestIdleCallback',
     'setInterval', 'setTimeout', 'structuredClone', 'unescape'];
 const OBJECTS = ['bro', 'console', 'crypto', 'globalThis', 'navigator', 'onerror', 'onmessage', 'performance', 'self', 'undefined'];
-const INNER = ['__bro_geometry', '__brokit_modules', '__brokit_next_timer', '__brokit_now', '__brokit_textdecoder_decode',
+const INNER = ['__bro_geometry', '__brokitPlatformObjects', '__brokit_modules', '__brokit_next_timer', '__brokit_now', '__brokit_textdecoder_decode',
     '__brokit_textencoder_encode', '__brokit_tick_timers'];
 
 try {

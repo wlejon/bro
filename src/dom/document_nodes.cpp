@@ -9,6 +9,7 @@
 // is the storage half of a Document and reads as one.
 
 #include "dom/document.h"
+#include "dom/declarative_shadow.h"
 #include "dom/range.h"
 #include "dom/css_transitions.h"
 #include <algorithm>
@@ -99,6 +100,8 @@ Node* Document::cloneNode(Node* src, bool deep) {
             }
         }
     }
+
+    cloneShadowRootInto(srcEl, clone);
 
     // Children first: the hook stamps <select> state onto cloned <option>s.
     if (elementClonedCb_) elementClonedCb_(this, srcEl, clone);

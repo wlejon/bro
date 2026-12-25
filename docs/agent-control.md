@@ -4,7 +4,8 @@ A running bro serves a local control socket that a tool (an AI agent, a
 script, a person at a shell) uses to see what is on screen, drive input, read
 the DOM and computed styles, run JavaScript in the page, and find out why an
 animation stuttered: screenshots, short full-rate recordings with the vblank
-each frame landed on, a frame-timing flight recorder, and a native profile.
+each frame landed on, a frame-timing flight recorder, and a profile of where
+the time goes.
 
 `bro-ctl` is the client. It is built beside `bro` (target `bro-ctl`; it links
 `brolink` everywhere plus `broremote` on Linux and Windows, and nothing of
@@ -32,7 +33,7 @@ printf 'key super+s\nsleep 1\nkey escape\n' | ssh box bro-ctl batch
 (helm under `helm --drm --remote`, or any bro hosting with `bro.remote.host`)
 through broremote's text lane (protocol 1.6), not a shell on that machine.
 The replies are the same text, and the remote engine's dispatcher runs every
-command, so nothing below is local-only except `profile` and `record -o`.
+command, so nothing below is local-only except `record -o`.
 
 ```bash
 bro-ctl --remote halo windows
@@ -189,9 +190,20 @@ instead of pixels (`view`, `windows`, `set`, `scroll`, `focus`, `close`,
 
 - `batch` reads commands from stdin, one per line (shell-style quoting, `#`
   comment lines, `sleep <secs>`), on one connection, echoing each.
-- `profile <secs> [--top=40]` samples the process with `perf` (installed
-  separately: `pacman -S perf`, `apt install linux-perf`) and prints the
-  hottest symbols and threads. On Windows, `bro.profiler` profiles script.
+- `profile [seconds=5]` samples the running app and prints where its time
+  went: the hottest functions (JavaScript by file and line, the engine's C++
+  by symbol) by own and total time, the hottest JavaScript lines, the heaviest
+  call paths, each part of the frame, what the main thread was blocked in, the
+  other threads, and the GPU. The same on Windows, Linux and macOS
+  (`docs/profiler-api.js`).
+  `--json` prints the report as JSON, `--json=FILE` keeps it,
+  `--trace=FILE` writes a Chrome trace (ui.perfetto.dev), and `--against=FILE`
+  adds what got slower than in a kept one. `--hz=1000`,
+  `--threads=all|js|main|workers` and `--top=15` set the sampling and the
+  tables' length. `profile --stop`, from another shell, ends one early. The
+  app misses some frames as the profile ends, while the functions are named
+  (up to a second or two the first time on Windows). Across `--remote`, the
+  files are on the host.
 - `-o FILE` (or `-o -` for stdout) on `screenshot`, `shot` and `record`
   writes the result where bro-ctl runs. With `-o -`, stdout carries only
   the file's bytes: every text reply goes to stderr, so a PNG stream stays

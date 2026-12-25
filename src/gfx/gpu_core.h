@@ -11,6 +11,8 @@
 #include <thread>
 #include <unordered_set>
 
+namespace bro::render { class DevicePlanes; }
+
 namespace bro::gfx {
 
 constexpr VkShaderStageFlags kStages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;   // of the push constants and the data
@@ -67,6 +69,7 @@ struct GpuCore : std::enable_shared_from_this<GpuCore> {
         uint64_t copied = 0;                // by the upload queue, which has let go of it: its ticket
         std::shared_ptr<Texture> planes;    // a video's, from which `texture` is drawn
         util::YuvColour colour;             // what those mean
+        std::shared_ptr<const render::DevicePlanes> device;   // or a video's that is here already
     };
 
     explicit GpuCore(render::VulkanContext& v) : vulkan(&v) {}

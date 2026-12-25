@@ -17,6 +17,7 @@
 
 #include "bronze_host/host_runtime.h"
 #include "bronze_host/host_events.h"
+#include "bronze_host/host_event_classes.h"
 #include "bronze_host/host_numeric.h"
 
 #include <string>
@@ -148,9 +149,7 @@ void dispatchHostEvent(ev::Persistent target, const std::string& type) {
         // One event object per handler: built AFTER the previous call returned,
         // so no Value read out of it is ever held across a call into compiled
         // code. Cheaper to allocate than to root across the loop.
-        ev::Persistent evt(ev::createObject());
-        Value typeV = ev::fromUtf8(type);
-        evt.set(ev::setProperty(evt.get(), "type", typeV));
+        ev::Persistent evt(makeHostEvent("Event", type, ev::undefined()));
         evt.set(ev::setProperty(evt.get(), "target", target.get()));
 
         Value arg = evt.get();

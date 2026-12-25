@@ -2,6 +2,7 @@
 
 #include "dom/document.h"
 #include "dom/element.h"
+#include "dom/element_internals.h"
 #include "dom/text_node.h"
 
 #include <cctype>
@@ -49,7 +50,7 @@ void appendRendered(const Node* n, std::string& out, size_t maxBytes) {
     }
     if (n->nodeType() != NodeType::Element) return;
     const auto* el = static_cast<const Element*>(n);
-    if (el->hasAttribute("hidden") || attrIs(el, "aria-hidden", "true")) return;
+    if (el->hasAttribute("hidden") || ariaValue(el, "aria-hidden") == "true") return;
     const auto& style = el->computedStyle();
     if (auto it = style.find("display"); it != style.end() && it->second == "none") return;
     if (auto it = style.find("visibility"); it != style.end() && it->second == "hidden") return;
@@ -150,8 +151,7 @@ std::string renderedText(const Element* el, size_t maxBytes) {
 
 std::string accessibleRole(const Element* el) {
     if (!el) return {};
-    if (el->hasAttribute("role")) {
-        const std::string& r = el->getAttribute("role");
+    if (const std::string& r = ariaValue(el, "role"); !r.empty()) {
         // The first token of a role list; "presentation"/"none" strip it.
         const size_t sp = r.find(' ');
         std::string first = sp == std::string::npos ? r : r.substr(0, sp);
@@ -223,14 +223,20 @@ std::string accessibleName(const Element* el, Document* doc, const std::string& 
     if (el->hasAttribute("aria-labelledby")) {
         std::string n = labelledBy(el, doc);
         if (!n.empty()) return n;
+    } else if (const ElementInternalsData* d = el->internals()) {
+        std::string n;
+        for (const ElementHandle& h : d->labelledBy)
+            if (const Element* l = h.get()) n += " " + renderedText(l);
+        n = collapseWhitespace(n);
+        if (!n.empty()) return n;
     }
-    if (el->hasAttribute("aria-label")) {
-        std::string n = collapseWhitespace(el->getAttribute("aria-label"));
+    if (const std::string& label = ariaValue(el, "aria-label"); !label.empty()) {
+        std::string n = collapseWhitespace(label);
         if (!n.empty()) return n;
     }
     const std::string tag = lowerTagName(el);
     const bool control = tag == "input" || tag == "textarea" || tag == "select" || tag == "meter" ||
-                         tag == "progress" || tag == "output";
+                         tag == "progress" || tag == "output" || isFormAssociatedCustom(el);
     if (control) {
         const std::string& type = el->getAttribute("type");
         if (tag == "input" && (type == "button" || type == "submit" || type == "reset")) {
@@ -242,7 +248,7 @@ std::string accessibleName(const Element* el, Document* doc, const std::string& 
         if (!n.empty()) return n;
     }
     if (tag == "img" && el->hasAttribute("alt")) return collapseWhitespace(el->getAttribute("alt"));
-    if (roleNamedFromContent(role) && !control) {
+    if (roleNamedFromContent(role) && (!control || isFormAssociatedCustom(el))) {
         std::string n = renderedText(el);
         if (!n.empty()) return n;
     }

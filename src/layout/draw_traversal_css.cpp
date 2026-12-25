@@ -5,6 +5,7 @@
 #include "layout/draw_traversal_internal.h"
 #include "layout/formatting_context.h"
 #include "dom/document.h"
+#include "dom/motion_path.h"
 
 #include <algorithm>
 #include <cctype>
@@ -29,13 +30,20 @@ void parsePerspectiveOrigin(const htmlayout::css::ComputedStyle& cs,
 
 } // namespace
 
+std::string DrawTraversal::boxTransform(const dom::Element* elem, const htmlayout::css::ComputedStyle& style,
+                                        float bw, float bh, dom::PseudoId pseudo) const {
+    // The containing block can change without stamping what is in it.
+    if (dom::offsetPathNeedsContainingBlock(style)) noteVolatile(SpanMiss::MotionPath);
+    return dom::elementTransformString(elem, style, bw, bh, pseudo);
+}
+
 // Build the full 4x4 transform to wrap the element with, including ancestor
 // perspective if any. bx/by/bw/bh = element border box in absolute coords.
 // pbx/pby/pbw/pbh = perspective container's border box in the same absolute
 // coords (only meaningful if persp > 0). Returns identity if no transform.
 // Sets `is3D` when the resulting matrix has any 3D component.
 htmlayout::css::Matrix3D buildElementTransform4x4(
-        const htmlayout::css::ComputedStyle& style,
+        const htmlayout::css::ComputedStyle& style, const std::string& trStr,
         float bx, float by, float bw, float bh,
         float persp,
         float pbx, float pby, float pbw, float pbh,
@@ -45,7 +53,6 @@ htmlayout::css::Matrix3D buildElementTransform4x4(
     has3D = false;
     Matrix3D result; // identity
 
-    const std::string trStr = combinedTransformString(style);
     const bool hasT = !trStr.empty();
     bool wants3D = (persp > 0) || (hasT && transformHas3D(trStr));
     if (!wants3D) return result;
@@ -249,6 +256,7 @@ render::BlendMode parseBlendMode(const std::string& v) {
     if (v == "saturation")  return render::BlendMode::Saturation;
     if (v == "color")       return render::BlendMode::Color;
     if (v == "luminosity")  return render::BlendMode::Luminosity;
+    if (v == "plus-lighter") return render::BlendMode::PlusLighter;
     return render::BlendMode::Normal;
 }
 

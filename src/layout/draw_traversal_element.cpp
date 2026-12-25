@@ -246,13 +246,14 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
     //
     // Kept conservative to never drop visible paint:
     //   * only inside an active clip (clipRectStack_ non-empty) — the clip
-    //     guarantees in-flow descendants can't paint beyond it;
+    //     guarantees in-flow descendants can't paint beyond it — and with no
+    //     transform between the two, which puts them in other coordinates;
     //   * only in-flow, untransformed boxes. absolute/fixed can escape the clip,
     //     sticky is repositioned at paint time, and a transform can map the box
     //     back on screen — layoutBox already bakes in relative/sticky offsets;
     //   * overscan the clip by a slack margin so a just-off-screen element's
     //     box-shadow/outline spilling toward the viewport still records.
-    if (!clipRectStack_.empty() && !skipWrap) {
+    if (!clipRectStack_.empty() && !skipWrap && clipRectStack_.back().depth == transformDepth_) {
         const ClipBox& clip = clipRectStack_.back();
         constexpr float kCullSlack = SpanKey::kCullSlack;  // covers typical shadow/outline spill
         bool outside = by + bh < clip.y - kCullSlack ||
@@ -271,7 +272,7 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
 
     bool hasTransform = false;
     if (!skipWrap) {
-        const std::string trStr = combinedTransformString(style);
+        const std::string trStr = boxTransform(elem, style, bw, bh);
         const bool hasT = !trStr.empty();
         float persp = parentPerspective(elem);
         bool wants3D = (persp > 0) || (hasT && transformHas3D(trStr));
@@ -290,7 +291,7 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
                 perspStyle = &parent->computedStyle();
             }
             bool is3D = false;
-            auto m4 = buildElementTransform4x4(style, bx, by, bw, bh,
+            auto m4 = buildElementTransform4x4(style, trStr, bx, by, bw, bh,
                                                persp, pbx, pby, pbw, pbh,
                                                perspStyle, is3D);
             if (!m4.isIdentity()) {
@@ -624,11 +625,12 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
     // the compositor shifts HTML and quads together by the engine inset), and
     // carries the active overflow/scroll clip for the compositor to re-apply.
     if ((elem->sceneGraph() || elem->canvasScene() || elem->webglContext() || elem->kernelCanvas() ||
-         elem->iframeDoc()) &&
+         elem->webgpuContext() || elem->iframeDoc()) &&
         visible) {
         noteVolatile(SpanMiss::LayerBreak);
         LayerBreak lb;
         lb.element = elem;
+        lb.localX = x, lb.localY = y, lb.localW = w, lb.localH = h;
         const auto box = dom::absoluteContentBox(elem);
         lb.quad.x = box.x + rootOffsetX_;
         lb.quad.y = box.y + rootOffsetY_;
@@ -653,6 +655,8 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
             emit(render::WebGLLayerSource{elem->nodeId()});
         } else if (elem->kernelCanvas()) {
             emit(render::KernelCanvasLayerSource{elem->nodeId()});
+        } else if (elem->webgpuContext()) {
+            emit(render::WebGPULayerSource{elem->nodeId()});
         } else {
             emit(render::IframeLayerSource{elem->iframeDocId()});
         }

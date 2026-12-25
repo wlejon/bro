@@ -6,7 +6,6 @@
 //
 // A windowed or headless bro's socket is <app>-<pid>; -s takes that whole
 // name, the app alone (when one process of it runs) or the pid.
-//   bro-ctl profile <secs>   native CPU profile of the process (perf)
 //
 // Every other command is the engine's (bro-ctl help lists them). The request
 // is the argv, the reply ok or not and a payload printed as it is
@@ -60,8 +59,8 @@ namespace control = bro::platform::control;
 
 long processId() { return static_cast<long>(brolink::current_pid()); }
 
-// The files a command writes for bro-ctl to pass on (-o -) and perf's data
-// go in the control channel's private directory, which the engine uses too.
+// The files a command writes for bro-ctl to pass on (-o -) go in the control
+// channel's private directory, which the engine uses too.
 std::string runtimeDir() {
     std::string dir = brolink::runtime_dir(control::kApp);
     if (dir.empty()) {
@@ -324,7 +323,8 @@ void usage() {
                  "usage: bro-ctl [-s NAME | -S PATH] [-o OUT|-] <command> [args...]\n"
                  "       bro-ctl eval-file <path> [--timeout=10000]\n"
                  "       bro-ctl batch < commands      (one command per line)\n"
-                 "       bro-ctl list | profile <seconds> [--top=40]\n"
+                 "       bro-ctl list\n"
+                 "       bro-ctl profile [seconds]     (where the running app's time goes)\n"
                  "       bro-ctl help                  (the running engine's commands)\n"
                  "       bro-ctl --remote HOST [--remote-socket NAME] [--direct] [-o OUT|-] <command> [args...]\n"
                  "           a remote session's engine over broremote's text lane ($BRO_CTL_REMOTE sets HOST;\n"
@@ -393,6 +393,19 @@ int runOne(Conn& c, std::vector<std::string> argv, const std::string& out) {
         }
         argv[outArg] = plan.path;
         if (!c.remote_) outArg = 0;
+    }
+    if (cmd == "profile" && !c.remote_) {
+        // Files named here are read and written by the engine, whose
+        // directory is another.
+        for (std::string& a : argv) {
+            for (const char* option : {"--json=", "--trace=", "--against="}) {
+                const std::string name = option;
+                if (a.rfind(name, 0) != 0 || a.size() == name.size()) continue;
+                std::error_code ec;
+                const auto full = std::filesystem::absolute(std::u8string(a.begin() + name.size(), a.end()), ec).u8string();
+                if (!ec) a = name + std::string(full.begin(), full.end());
+            }
+        }
     }
     if (cmd == "eval-file") {
         std::string filePath;
@@ -529,55 +542,12 @@ int runOne(Conn& c, std::vector<std::string> argv, const std::string& out) {
     return printReply(ok, payload);
 }
 
-int runProfile(Conn& c, const std::vector<std::string>& argv) {
-    double secs = argv.size() > 1 ? std::atof(argv[1].c_str()) : 3.0;
-    if (secs <= 0) secs = 3.0;
-    int top = 40;
-    for (const auto& a : argv)
-        if (a.rfind("--top=", 0) == 0) top = std::atoi(a.c_str() + 6);
-    if (c.remote_) {
-        std::fprintf(stderr, "bro-ctl: profile runs perf on the host: ssh there and run it\n");
-        return 1;
-    }
-    bool ok = false;
-    std::string info;
-    if (!c.call({"info"}, ok, info) || !ok) {
-        std::fprintf(stderr, "bro-ctl: info failed\n");
-        return 2;
-    }
-    const size_t p = info.find("\"pid\":");
-    if (p == std::string::npos) return std::fprintf(stderr, "bro-ctl: no pid in info\n"), 1;
-    const long pid = std::strtol(info.c_str() + p + 6, nullptr, 10);
-    if (!onPath("perf")) {
-        std::fprintf(stderr, "bro-ctl: profile needs perf (pacman -S perf / apt install linux-perf)\n");
-        return 1;
-    }
-    const std::string data = runtimeDir() + "/perf-" + std::to_string(processId()) + ".data";
-    if (data.find('\'') != std::string::npos || data.find('\n') != std::string::npos) {
-        std::fprintf(stderr, "bro-ctl: unsupported characters in runtimeDir path\n");
-        return 1;
-    }
-    const std::string cmd =
-        "perf record -q -F 1999 -p " + std::to_string(pid) + " -o '" + data + "' -- sleep " +
-        std::to_string(secs) + " >/dev/null 2>&1 && perf report -i '" + data +
-        "' --stdio --no-children --sort dso,symbol --percent-limit 0.3 "
-        "2>/dev/null | grep -v '^#' | grep -v '^$' | sed 's/ *$//' | head -n " +
-        std::to_string(top) +
-        "; echo; echo '--- by thread (tid:name) ---'; "
-        "perf report -i '" +
-        data + "' --stdio --no-children --sort pid 2>/dev/null | grep -v '^#' | "
-        "grep -v '^$' | sed 's/ *$//' | head -n 20; rm -f '" +
-        data + "'";
-    return std::system(cmd.c_str()) == 0 ? 0 : 1;
-}
-
 // A fresh connection to the same engine c talks to (the inbox's serve keeps
 // one to poll and one to answer). Set in main().
 broctl::CallerFactory g_open;
 
-// profile, batch, the inbox's own, or one command, on an open connection.
+// batch, the inbox's own, or one command, on an open connection.
 int runCommands(Conn& c, const std::vector<std::string>& args, const std::string& out) {
-    if (args[0] == "profile") return runProfile(c, args);
     if (broctl::isInboxCommand(args)) return broctl::runInbox(args, c, g_open, runtimeDir());
     if (args[0] == "batch") {
         int status = 0;

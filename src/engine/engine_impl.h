@@ -36,6 +36,7 @@
 #include "engine/dom_undo.h"
 #include "engine/layout_pipeline.h"
 #include "engine/terminal_layers.h"
+#include "engine/view_transitions.h"
 #include "audio_inference/audio_inference.h"
 #include "a11y/a11y_bridge.h"
 #include "dom/css_transitions.h"
@@ -106,6 +107,7 @@ struct Engine::Impl {
     std::unique_ptr<render::RecordingRenderer> recordingRenderer_;
     std::unique_ptr<layout::DrawTraversal> drawTraversal_;
     std::unique_ptr<layout::ShapedTextMetrics> textMetrics_;
+    std::unique_ptr<ViewTransitions> viewTransitions_;  // null until a page starts one
     std::unique_ptr<platform::EventLoop> eventLoop_;
     bool running_ = false;
     bool appReloading_ = false;

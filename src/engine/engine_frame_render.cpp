@@ -13,6 +13,7 @@
 #include "dom/event.h"
 #include "webgl/webgl2_context.h"
 #include "platform/window.h"
+#include "util/frame_phase.h"
 #include "util/time.h"
 #include "engine/host_runtime_bridge.h"
 #include "engine/engine_drm.h"
@@ -68,6 +69,7 @@ FramePresenter::Snapshot Engine::Impl::buildRasterSnapshot() const {
 
 void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double wallFrameDtMs,
                                    bool layoutSignaled, bool baseWasDirty) {
+    util::FramePhaseScope phase(util::FramePhase::Events);
     double tRaster = util::currentTimeMs();
 
     // The layout pass this frame ran (runLayoutPass, before this), for the
@@ -117,6 +119,8 @@ void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double w
         }
     }
 
+    phase.set(util::FramePhase::Record);
+    if (viewTransitions_) viewTransitions_->frame();
     tickTitleTooltip();  // a title due to show (or gone) redraws the base
     const double tRecord = util::currentTimeMs();
     if (framePresenter_->isRasterIdle()) {
@@ -231,6 +235,7 @@ void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double w
     trace_.frameStats.accumLayoutMs += layoutPassMs;
 
     double tGpu = util::currentTimeMs();
+    phase.set(util::FramePhase::Composite);
 
     for (auto& cs : canvasScenes_.all()) {
         cs->setViewportScroll(scrollY_);
@@ -307,6 +312,7 @@ void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double w
         trace_.frameStats.accumGpuMs += util::currentTimeMs() - tGpu;
 
         const double tPresent = util::currentTimeMs();
+        phase.set(util::FramePhase::Present);
         rec.compositeMs = tPresent - tGpu;
         rec.presentAtMs = tPresent;
         // An unchanged frame is held: nothing presented, no GPU work.
@@ -323,6 +329,7 @@ void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double w
         releaseClientWindowFrames();
     } else {
         // No present to pace the loop on: wait a little for the raster.
+        phase.set(util::FramePhase::Pacing);
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
@@ -330,10 +337,12 @@ void Engine::Impl::renderAndPresentFrame(double frameStart, double now, double w
     // in the time left before the next frame, rather than inside one.
     {
         const double tGc = util::currentTimeMs();
+        phase.set(util::FramePhase::Gc);
         rec.gcWork = static_cast<uint8_t>(hostBridge().hostCollectBetweenFrames());
         rec.gcMs = util::currentTimeMs() - tGc;
     }
 
+    phase.set(util::FramePhase::Pacing);
     engine_.updatePowerSaver(false);   // (reads the battery every few seconds)
     {
         double capMs = frameCapIntervalMs_;

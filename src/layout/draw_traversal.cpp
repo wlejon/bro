@@ -8,6 +8,7 @@
 #include "dom/document.h"
 #include "dom/element_geometry.h"
 #include "dom/element_scroll.h"
+#include "dom/highlight_registry.h"
 #include "dom/node.h"
 #include "render/recording_renderer.h"
 
@@ -36,8 +37,9 @@ void DrawTraversal::snapClip(float& x, float& y, float& w, float& h) const {
 
 void DrawTraversal::pushClipRect(float x, float y, float w, float h) {
     // Intersect with the current effective clip so the new top stays the
-    // running intersection (empty intersections collapse to zero area).
-    if (!clipRectStack_.empty()) {
+    // running intersection (empty intersections collapse to zero area). A clip
+    // from outside a transform is in other coordinates than one inside it.
+    if (!clipRectStack_.empty() && clipRectStack_.back().depth == transformDepth_) {
         const ClipBox& t = clipRectStack_.back();
         float nx = std::max(x, t.x);
         float ny = std::max(y, t.y);
@@ -122,6 +124,7 @@ void DrawTraversal::draw(dom::Element* root, float scrollX, float scrollY,
     // walker, with positioned/SC descendants skipped via skipSet_), then
     // positioned-non-SC descendants and z:auto SC children in tree order,
     // then positive-z child SCs.
+    dom::HighlightRegistry::refresh(root->document());
     // A pass's paint epoch: the stacking-context walk and the span cache
     // (paint_cache.h) keep what they saw in it, and anything stamped from now
     // on is newer than that.
@@ -202,6 +205,13 @@ void DrawTraversal::drawNode(dom::Node* node, float offsetX, float offsetY) {
 
 void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromoted, bool isRoot) {
     if (!sc || !sc->root) return;
+    // Recorded apart (drawCaptured), without what places it on the page: its
+    // transform, blend mode and backdrop filter.
+    const bool captured = sc->captured;
+    if (captured && sc != capturedRoot_) {
+        capturedFound_.push_back(sc);
+        return;
+    }
 
     // Paint-mode filter. In the default PaintMode::All (or with no promoted set
     // registered) none of this runs and the remainder is the original single-pass
@@ -291,7 +301,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     if ((!suppressSelf || wrapsPromoted) && !placed) {
     {
         auto mbIt = rootStyle.find("mix-blend-mode");
-        if (mbIt != rootStyle.end() && !mbIt->second.empty() && mbIt->second != "normal") {
+        if (!captured && mbIt != rootStyle.end() && !mbIt->second.empty() && mbIt->second != "normal") {
             render::BlendMode bm = parseBlendMode(mbIt->second);
             if (bm != render::BlendMode::Normal) {
                 wrappedBlend = true;
@@ -301,9 +311,9 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     }
 
     {
-        const std::string trStr = combinedTransformString(rootStyle);
+        const std::string trStr = captured ? std::string() : boxTransform(sc->root, rootStyle, rbw, rbh);
         const bool hasT = !trStr.empty();
-        float persp = parentPerspective(sc->root);
+        float persp = captured ? 0.0f : parentPerspective(sc->root);
         bool wants3D = (persp > 0) || (hasT && transformHas3D(trStr));
 
         if (wants3D) {
@@ -319,7 +329,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
                 perspStyle = &parent->computedStyle();
             }
             bool is3D = false;
-            auto m4 = buildElementTransform4x4(rootStyle, rbx, rby, rbw, rbh,
+            auto m4 = buildElementTransform4x4(rootStyle, trStr, rbx, rby, rbw, rbh,
                                                persp, pbx, pby, pbw, pbh,
                                                perspStyle, is3D);
             if (!m4.isIdentity()) {
@@ -357,7 +367,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
         auto visIt = rootStyle.find("visibility");
         const bool rootVisible = visIt == rootStyle.end() || visIt->second != "hidden";
         auto bfIt = rootStyle.find("backdrop-filter");
-        if (!suppressSelf && rootVisible && bfIt != rootStyle.end() && !bfIt->second.empty() &&
+        if (!suppressSelf && !captured && rootVisible && bfIt != rootStyle.end() && !bfIt->second.empty() &&
             bfIt->second != "none") {
             auto filters = parseCSSFilter(bfIt->second, styleCurrentColor(rootStyle),
                 shadowLengthContext(sc->root, rootStyle, viewportW_, viewportH_));
@@ -420,7 +430,7 @@ void DrawTraversal::paintStackingContext(StackingContext* sc, bool withinPromote
     } // if (!suppressSelf)
     // No clip under its transform is snapped to device pixels (snapClip).
     const TransformScope transformScope(transformDepth_, wrappedTransform);
-    bool didWrap = wrappedBlend || wrappedTransform || wrappedOpacity || wrappedFilter || wrappedMask || wrappedClip || placed;
+    bool didWrap = wrappedBlend || wrappedTransform || wrappedOpacity || wrappedFilter || wrappedMask || wrappedClip || placed || captured;
     if (didWrap) scRootSkipWrap_.insert(sc->root);
     if (wrappedClip) scRootClipped_.insert(sc->root);
 

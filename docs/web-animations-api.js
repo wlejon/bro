@@ -34,6 +34,9 @@
  *     An inset/outset pair flips.
  *   - `none` in transform / filter / backdrop-filter as the identity list
  *     shaped like the other end ('none' → 'rotate(90deg)' starts at 0deg)
+ *   - translate, rotate, scale, and motion paths: offset-distance,
+ *     offset-rotate, offset-anchor, offset-position, and offset-path between
+ *     two path()s of the same commands or two ray()s
  *   - visibility: visible throughout when one end is visible; display:
  *     the non-none value throughout when one end is none
  *   Anything else is discrete: it flips at 50%.
@@ -56,8 +59,8 @@
  *     `pending` is true and `ready` resolves on the next frame, which
  *     applies the rate. Setting `playbackRate` applies at once and drops a
  *     pending rate. `effect` cannot be swapped and has no
- *     setKeyframes; `timeline` is always document.timeline; `new
- *     KeyframeEffect(...)` is not constructible; iterationStart is always 0.
+ *     setKeyframes; `new KeyframeEffect(...)` is not constructible;
+ *     iterationStart is always 0.
  *   - Object-form keyframes distribute values evenly; an explicit `offset`
  *     list inside the object form is ignored (use the array form for
  *     explicit offsets). An `easing` array is applied cyclically across the
@@ -121,7 +124,10 @@ const anim = el.animate([
     direction: 'normal',     // normal | reverse | alternate | alternate-reverse
     easing: 'linear',        // whole-iteration easing (default linear)
     fill: 'none',            // none | forwards | backwards | both
-    id: 'slide-in'           // optional label, exposed as anim.id
+    id: 'slide-in',          // optional label, exposed as anim.id
+    pseudoElement: null      // '::before', '::after', or on the root element a
+                             // ::view-transition one ('::view-transition-new(root)',
+                             // docs/view-transitions-api.js)
 });
 
 // Number shorthand: options = duration in ms.
@@ -195,6 +201,33 @@ anim.timeline === document.timeline;   // true
 //   anim.currentTime === (document.timeline.currentTime - anim.startTime) * anim.playbackRate
 anim.startTime;
 anim.startTime = document.timeline.currentTime - 250;   // seek to 250 ms and run
+
+// ── Scroll-driven animations (Scroll-driven Animations 1) ────────────────────
+//
+// An animation on a progress timeline follows a scroll position, not the clock.
+// From CSS: animation-timeline: scroll([nearest|root|self] [axis]) |
+// view([axis] [inset]) | --name (scroll-timeline / view-timeline on the element
+// or an ancestor, or anywhere under an element whose timeline-scope names it);
+// animation-range: [normal | <length-percentage> | cover | contain | entry |
+// exit | entry-crossing | exit-crossing | scroll ...]; and
+// `entry 50% { ... }` selectors in @keyframes. The `animation` shorthand resets
+// animation-timeline and animation-range: write them after it.
+const st = new ScrollTimeline({ source: list, axis: 'block' });  // source: the page by default
+const vt = new ViewTimeline({ subject: card, axis: 'block', inset: '10px 0px' });
+st.source; st.axis;           // vt also has subject, startOffset, endOffset (CSSUnitValue px)
+st.currentTime;               // CSSUnitValue { value, unit: 'percent' }; null with nothing to scroll
+
+const reveal = card.animate([{ opacity: 0 }, { opacity: 1 }],
+    { timeline: vt, rangeStart: 'entry 0%', rangeEnd: 'cover 40%', fill: 'both' });
+reveal.timeline;              // get/set; null stops it from ever being active
+reveal.rangeStart = { rangeName: 'entry', offset: '25%' };  // or 'entry 25%', '100px', 'normal'
+card.animate([{ opacity: 0, offset: 'entry 0%' }, { opacity: 1, offset: 'entry 100%' }], { timeline: vt });
+// - currentTime and startTime are CSSUnitValue percentages there; a number
+//   throws a TypeError. Durations and delays only share out the range between
+//   them; with no duration the iterations fill it.
+// - playState is 'finished' at the end and 'running' again when scrolled back;
+//   finish fires at each arrival.
+// - The styles follow a scroll at the next frame (headless: flush()).
 
 // ── The effect ───────────────────────────────────────────────────────────────
 
