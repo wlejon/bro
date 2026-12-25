@@ -6,6 +6,7 @@
 #include "bronze_host/bronze_host.h"
 #include "bronze_host/host_values.h"
 #include "bronze_host/host_builder.h"
+#include "bronze_host/intl_names.h"
 #include "engine/engine.h"
 #include "engine/locale_prefs.h"
 #include "util/locale_data.h"
@@ -608,32 +609,6 @@ Value makeListFormatInstance(std::span<const Value> a) {
     return b.get();
 }
 
-static const std::unordered_map<std::string, std::string> kRegionNames = {
-    {"US", "United States"}, {"GB", "United Kingdom"}, {"FR", "France"}, {"DE", "Germany"},
-    {"ES", "Spain"}, {"IT", "Italy"}, {"PT", "Portugal"}, {"NL", "Netherlands"},
-    {"SE", "Sweden"}, {"NO", "Norway"}, {"DK", "Denmark"}, {"FI", "Finland"},
-    {"PL", "Poland"}, {"CZ", "Czechia"}, {"RU", "Russia"}, {"UA", "Ukraine"},
-    {"TR", "Turkey"}, {"IL", "Israel"}, {"SA", "Saudi Arabia"}, {"IR", "Iran"},
-    {"IN", "India"}, {"CN", "China"}, {"JP", "Japan"}, {"KR", "South Korea"},
-    {"BR", "Brazil"}, {"CA", "Canada"}, {"AU", "Australia"}, {"NZ", "New Zealand"},
-    {"MX", "Mexico"}, {"CH", "Switzerland"}, {"AT", "Austria"}, {"BE", "Belgium"},
-    {"IE", "Ireland"}, {"ZA", "South Africa"}
-};
-
-static const std::unordered_map<std::string, std::string> kEndonymLanguages = {
-    {"en", "English"}, {"fr", "français"}, {"es", "español"}, {"de", "Deutsch"},
-    {"it", "italiano"}, {"pt", "português"}, {"nl", "Nederlands"}, {"ru", "русский"},
-    {"ja", "日本語"}, {"ko", "한국어"}, {"zh", "中文"}, {"ar", "العربية"},
-    {"hi", "हिन्दी"}, {"fa", "فارسی"}
-};
-
-static const std::unordered_map<std::string, std::string> kEnglishLanguages = {
-    {"en", "English"}, {"fr", "French"}, {"es", "Spanish"}, {"de", "German"},
-    {"it", "Italian"}, {"pt", "Portuguese"}, {"nl", "Dutch"}, {"ru", "Russian"},
-    {"ja", "Japanese"}, {"ko", "Korean"}, {"zh", "Chinese"}, {"ar", "Arabic"},
-    {"hi", "Hindi"}, {"fa", "Persian"}
-};
-
 Value makeDisplayNamesInstance(Value thisValue, std::span<const Value> a) {
     if (a.size() < 2 || !ev::isObject(a[1])) {
         return ev::throwTypeError("type option must be provided");
@@ -643,36 +618,31 @@ Value makeDisplayNamesInstance(Value thisValue, std::span<const Value> a) {
         return ev::throwTypeError("type option must be provided");
     }
     std::string type = ev::toUtf8(typeVal);
+    auto option = [&a](const char* name, const char* standard) {
+        Value v = ev::getProperty(a[1], name);
+        return ev::isUndefined(v) ? std::string(standard) : ev::toUtf8(v);
+    };
+    const std::string fallback = option("fallback", "code"), display = option("languageDisplay", "dialect");
     std::string loc = pickLocale(a, 0);
 
     ObjectBuilder b;
-    b.def("of", 1, [loc, type](Value, std::span<const Value> args) {
-        if (args.empty()) return ev::fromUtf8("");
-        std::string code = ev::toUtf8(args[0]);
-        if (type == "region") {
-            std::string upCode = code;
-            for (char& c : upCode) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-            auto it = kRegionNames.find(upCode);
-            if (it != kRegionNames.end()) return ev::fromUtf8(it->second);
-            return ev::fromUtf8(code);
-        }
-        if (type == "language") {
-            std::string lang = languageOf(code);
-            std::string targetLang = languageOf(loc);
-            if (lang == targetLang) {
-                auto it = kEndonymLanguages.find(lang);
-                if (it != kEndonymLanguages.end()) return ev::fromUtf8(it->second);
-            }
-            auto it = kEnglishLanguages.find(lang);
-            if (it != kEnglishLanguages.end()) return ev::fromUtf8(it->second);
-            return ev::fromUtf8(code);
-        }
-        return ev::fromUtf8(code);
+    b.def("of", 1, [loc, type, fallback, display](Value, std::span<const Value> args) {
+        const std::string code = args.empty() ? std::string("undefined") : ev::toUtf8(args[0]);
+        const std::string name = type == "region"     ? regionName(code)
+                                 : type == "language" ? languageTagName(code, languageOf(loc), display != "standard")
+                                 : type == "script"   ? scriptName(code)
+                                 : type == "currency" ? currencyName(code)
+                                                      : std::string();
+        if (!name.empty()) return ev::fromUtf8(name);
+        return fallback == "none" ? ev::undefined() : ev::fromUtf8(code);
     });
-    b.def("resolvedOptions", 0, [loc, type](Value, std::span<const Value>) {
+    b.def("resolvedOptions", 0, [loc, type, fallback, display](Value, std::span<const Value>) {
         ObjectBuilder r;
         r.set("locale", ev::fromUtf8(loc));
+        r.set("style", ev::fromUtf8("long"));
         r.set("type", ev::fromUtf8(type));
+        r.set("fallback", ev::fromUtf8(fallback));
+        if (type == "language") r.set("languageDisplay", ev::fromUtf8(display));
         return r.get();
     });
     return b.get();

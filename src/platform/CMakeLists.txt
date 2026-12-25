@@ -10,7 +10,7 @@ add_library(bro_platform STATIC
     desktop_platform.cpp desktop_bell.cpp desktop_progress.cpp desktop_badge.cpp
     desktop_notifications.cpp desktop_tray.cpp desktop_hotkeys.cpp
     desktop_single_instance.cpp control_socket.cpp permission_prompts.cpp
-    reveal_path.cpp broadcast_stream.cpp desktop_now_playing.cpp speech.cpp)
+    reveal_path.cpp broadcast_stream.cpp desktop_now_playing.cpp speech.cpp spelling.cpp)
 target_include_directories(bro_platform PUBLIC ${bro_SOURCE_DIR}/src)
 if(WIN32)
     # The Win32 window system.
@@ -39,6 +39,8 @@ if(WIN32)
     target_link_libraries(bro_platform PRIVATE shell32 ole32 uuid runtimeobject)
     # The system's voices (speech.h): SAPI.
     target_sources(bro_platform PRIVATE speech_win.cpp)
+    # The system's spell checker (spelling.h).
+    target_sources(bro_platform PRIVATE spelling_win.cpp)
     # Serial, HID, MIDI and Bluetooth devices (devices/backend.h).
     target_sources(bro_platform PRIVATE
         devices/win_device.cpp devices/win_serial.cpp devices/win_hid.cpp
@@ -75,9 +77,10 @@ elseif(APPLE)
     target_sources(bro_platform PRIVATE screen_grab_mac.mm)
     set_source_files_properties(screen_grab_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_link_libraries(bro_platform PRIVATE "-framework ScreenCaptureKit" "-framework CoreGraphics")
-    # The system's voices (speech.h): AVSpeechSynthesizer.
-    target_sources(bro_platform PRIVATE speech_mac.mm)
-    set_source_files_properties(speech_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    # The system's voices (speech.h): AVSpeechSynthesizer; its spell checker
+    # (spelling.h): NSSpellChecker.
+    target_sources(bro_platform PRIVATE speech_mac.mm spelling_mac.mm)
+    set_source_files_properties(speech_mac.mm spelling_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_link_libraries(bro_platform PRIVATE "-framework AVFoundation" "-framework Foundation")
     # Scheduled launches (app_schedule.h): launchd user agents.
     target_sources(bro_platform PRIVATE app_schedule_launchd.cpp)

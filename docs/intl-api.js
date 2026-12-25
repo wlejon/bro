@@ -225,7 +225,12 @@ class RelativeTimeFormat {
 }
 
 /**
- * Returns localized display names for languages, regions, and currencies.
+ * The names of languages, regions, scripts and currencies. They are English,
+ * but for a language asked for its own name: `of('fr')` in French is
+ * "français". Options: `type` ('language', 'region', 'script', 'currency'),
+ * `languageDisplay` ('dialect' gives "American English", 'standard'
+ * "English (United States)") and `fallback` ('code', or 'none' for
+ * `undefined` when there is no name).
  */
 class DisplayNames {
 

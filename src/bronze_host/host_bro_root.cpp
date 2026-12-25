@@ -208,6 +208,7 @@ void installBroRoots(engine::Engine& engine) {
     installTimeApi(bro->get());
     installGizmoApi(bro->get());
     installPathsApi(bro->get());
+    installSpellingApi(bro->get());
     installServerApi(bro->get());
     installProfilerApi(bro->get());
     installModelsApi(bro->get());

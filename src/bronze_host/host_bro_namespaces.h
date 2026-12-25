@@ -72,6 +72,7 @@ Value makeUnavailableNamespace(const std::string& name, const std::string& flag)
 void installTimeApi(Value broRoot);
 void installGizmoApi(Value broRoot);
 void installPathsApi(Value broRoot);
+void installSpellingApi(Value broRoot);  // bro.spelling (native_spelling.cpp)
 void installServerApi(Value broRoot);
 void installProfilerApi(Value broRoot);
 void installMotionApi(Value broRoot);

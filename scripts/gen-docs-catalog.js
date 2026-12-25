@@ -98,6 +98,7 @@ const API_GROUPS = [
     ['gamepad-api.js', 'Gamepad API: snapshots, rumble, action bindings'],
     ['time-api.js', 'bro.time: global pause + timescale'],
     ['locale-api.js', "bro.locale: the viewer's language, region, clock, units; Intl's default"],
+    ['spelling-api.js', "bro.spelling: the system's spell checker: the words that are wrong, and what they may have been meant to be"],
     ['pdf-api.js', 'bro.pdf.print and window.print: a page or an element to a PDF, with real text and vector shapes; bro.pdf.pages: the pages an element on the screen would have in print, kept while it is edited; bro.pdf.validate: a PDF held to PDF/A-2 and PDF/UA-1, clause by clause'],
     ['pdf-read-api.js','bro.pdf.open: what a PDF says (text, tables, search, fields) and its pages drawn; forms filled, annotations, redaction, pages arranged and joined, saved; bro.pdf.view shows one'],
     ['ocr-api.js', 'bro.ocr.read: the printed text in a scan, a screenshot or the window itself: words with boxes and confidence, lines, tables, Markdown'],

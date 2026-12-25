@@ -117,6 +117,20 @@ assert(new Intl.DisplayNames(['fr'], { type: 'language' }).of('fr') === 'frança
        'asking a locale for its own name gets the endonym');
 assert(new Intl.DisplayNames(['en'], { type: 'region' }).of('ZZ') === 'ZZ',
        'an unknown code falls back to the code itself');
+const named = (type, code, options, locale = 'en') => new Intl.DisplayNames([locale], { type, ...options }).of(code);
+for (const [got, want] of [
+    [named('language', 'en-US'), 'American English'],
+    [named('language', 'en-US', { languageDisplay: 'standard' }), 'English (United States)'],
+    [named('language', 'en-LR'), 'English (Liberia)'],
+    [named('language', 'zh-Hant-TW'), 'Traditional Chinese (Taiwan)'],
+    [named('language', 'sr-Latn'), 'Serbian (Latin)'],
+    [named('language', 'fr-CH', {}, 'fr'), 'français (Switzerland)'],
+    [named('language', 'xx'), 'xx'],
+    [named('language', 'xx', { fallback: 'none' }), undefined],
+    [named('region', 'LR'), 'Liberia'],
+    [named('currency', 'USD'), 'US Dollar'],
+    [named('script', 'Cyrl'), 'Cyrillic'],
+]) assert(got === want, `DisplayNames: ${got}, not ${want}`);
 let threw = false;
 try { new Intl.DisplayNames(['en'], {}); } catch (e) { threw = true; }
 assert(threw, 'DisplayNames requires a type');

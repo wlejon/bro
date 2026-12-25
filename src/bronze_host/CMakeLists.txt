@@ -132,6 +132,7 @@ set(BRO_BRONZE_HOST_SOURCES
     host_css_units.cpp
     host_intl.cpp
     host_intl_date.cpp
+    intl_names.cpp
     host_keyframes.cpp
     host_web_animations.cpp
     host_web_animations_effect.cpp
@@ -377,6 +378,7 @@ set(BRO_BRONZE_HOST_SOURCES
     native_audio_world.cpp
     native_audio_captions.cpp
     native_locale.cpp
+    native_spelling.cpp
     native_dunder_privacy.cpp
     native_dunder_power.cpp
     native_audio_gpu.cpp
