@@ -62,7 +62,7 @@
  *   the timeline but pushes nothing. Automation never overwrites `.value`'s
  *   stored base, which is what a first ramp starts from.
  * - EVENTS ARRIVE ON THE FRAME TICK. The events are an
- *   AudioBufferSourceNode's `ended` (the `onended` property and any
+ *   AudioBufferSourceNode's or OscillatorNode's `ended` (the `onended` property and any
  *   `addEventListener('ended', ...)` listeners) and an AudioContext's
  *   `statechange` (`onstatechange`, listeners), queued when suspend(),
  *   resume() or close() changes `state`. They, and the automation
@@ -84,13 +84,12 @@
  *   tables), so a render matches Chromium's to float precision. It also
  *   makes ConstantSourceNode and IIRFilterNode, which a live AudioContext
  *   does not.
- * - GARBAGE COLLECTION STOPS SOUND, EXCEPT A PLAYING BUFFER SOURCE. A
- *   collected OscillatorNode stops and frees its voice, and a collected
- *   BiquadFilterNode releases its slot. Keep a reference to anything that
- *   should keep playing. A started AudioBufferSourceNode that is playing a
- *   buffer is held by the binding, as Web Audio holds it, until the tick
- *   that sees it end and fires `onended`. After that, collecting it stops
- *   its playback and deletes its clip.
+ * - A PLAYING SOURCE IS KEPT. A started OscillatorNode, or
+ *   AudioBufferSourceNode with a buffer, is held with the nodes after it, as
+ *   Web Audio holds it, until the tick that sees it end and fires `onended`:
+ *   a sound can be started and forgotten. After that, or if it was never
+ *   started, it is collected as any object is, and a collected
+ *   BiquadFilterNode releases its slot.
  * - UNDERSCORE PROPERTIES ARE INTERNAL. The binding keeps graph edges and
  *   callbacks as plain properties on the JS objects so the collector sees
  *   them: `_targets` (connect() destinations), `_listeners`
@@ -452,6 +451,13 @@ class OscillatorNode extends AudioNode {
 
   /** Not in Web Audio. The engine voice id (-1 without an engine). @readonly @type {number} */
   voiceId;
+
+  /**
+   * Called once the voice has sounded to its end, which is its `release` after
+   * `stop()`'s time; as AudioBufferSourceNode's `onended` otherwise.
+   * @type {function({type: string, target: OscillatorNode, currentTarget: OscillatorNode}): void|null}
+   */
+  onended;
 
   /**
    * Starts the voice at `when` (engine seconds; default now). First walks the
