@@ -113,6 +113,12 @@ for (const dark of [false, true]) {
     assert(r.tables.length === 1 && r.tables[0].rows.length === 3 && r.tables[0].rows.every((row) => row.length === 3) && right(r.tables[0].rows.flat().join(' '), rows.flat().join(' ')) > 0.94, JSON.stringify([r.tables, r.text]));
 }
 
+// Commas under letters without tails, large and small: they stand in the line they belong to.
+for (const font of FONTS) for (const px of [46, 31, 16]) {
+    const lines = ['Three members were absent, and two had sent letters;', 'Ann, Ben, Cem; Dora. Eli, Fay'], text = bro.ocr.read(draw(font, px, { lines })).text;
+    assert((text.match(/,/g) || []).length === 4 && text.split('\n').length === 2, `${font} ${px}: ${JSON.stringify(text)}`);
+}
+
 // Nothing there, and what is no picture.
 {
     const blank = new ImageData(200, 100);

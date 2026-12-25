@@ -256,6 +256,7 @@ float Language::cost(char32_t a, char32_t b, char32_t c) const {
         float v = three_[at(la, lb, l)];
         const bool up = isUpper(c);
         if (isDigit(b)) v += 1.5f;
+        if (b == '!' || b == '?' || b == ';') v += 4.0f;   // a space comes after these
         if (up) v += !lb ? 1.2f : isUpper(b) ? 0.3f : 4.5f;
         else if (lb && isUpper(b) && la && isUpper(a)) v += 2.5f;
         return v;

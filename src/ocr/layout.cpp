@@ -184,6 +184,16 @@ public:
         }
         std::sort(letters.begin(), letters.end(), [&](int a, int b) { return piece(a).box.left < piece(b).box.left; });
         for (const int i : letters) place(i);
+        // A comma hangs under letters without tails and shares too little with them to
+        // be put in their line: it is no line of its own where there is one beside it.
+        std::vector<Open> alone;
+        std::erase_if(open_, [&](Open& o) {
+            if (o.letters.size() > 2 || o.box.height() * 10 >= 9 * letter_) return false;
+            alone.push_back(std::move(o));
+            return true;
+        });
+        for (Open& o : alone) if (!nearest(piece(o.letters[0]).box)) open_.push_back(std::move(o));
+                              else rest.insert(rest.end(), o.letters.begin(), o.letters.end());
         for (const int i : rest) attach(i);
         for (Open& o : open_) finish(o);
         std::erase_if(out_.lines, [](const TextLine& l) { return l.pieces.empty(); });
@@ -233,8 +243,11 @@ private:
 
     /// Dots, dashes and accents go to the line they are nearest to.
     void attach(int i) {
-        const gfx::IRect& b = piece(i).box;
         if (piece(i).pixels < std::max(2, letter_ * letter_ / 100)) return;   // a speck
+        if (Open* o = nearest(piece(i).box)) o->all.push_back(i);
+    }
+
+    Open* nearest(const gfx::IRect& b) {
         Open* best = nullptr;
         int least = 1 << 30;
         for (Open& o : open_) {
@@ -243,7 +256,7 @@ private:
             const int off = std::max({o.box.top - y, y - o.box.bottom, 0}) * 4 + std::max({o.box.left - x, x - o.box.right, 0}) + std::abs(y - (o.box.top + o.box.bottom) / 2) / 4;
             if (off < least) least = off, best = &o;
         }
-        if (best) best->all.push_back(i);
+        return best;
     }
 
     void finish(Open& o) {
