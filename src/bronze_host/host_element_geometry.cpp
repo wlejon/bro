@@ -49,7 +49,11 @@ std::vector<dom::AbsoluteRect> clientRectsOf(dom::Element* el) {
     auto it = style.find("display");
     const std::string display = it != style.end() ? it->second : std::string();
     // No box, no rects (CSSOM).
-    if (display == "none" || display == "contents") return out;
+    if (display == "none" || display == "contents" || !hostIsConnected(el)) return out;
+    for (const dom::Element* p = el->layoutParent(); p; p = p->layoutParent()) {
+        const auto& around = p->computedStyle();
+        if (const auto d = around.find("display"); d != around.end() && d->second == "none") return out;
+    }
     if (el->ns() == dom::Element::Namespace::SVG && layout::svgcommon::notRendered(el)) return out;
     // (A style without a display is an inline box's: `inline` is initial.)
     if ((display.empty() || display == "inline" || display == "ruby") && el->document() && eng->textMetrics()) {
@@ -182,14 +186,6 @@ double offsetSize(dom::Element* el, bool width) {
 // own px, as its style sheets are, and layout's are zoomed (css/zoom.h).
 // getBoundingClientRect stays in the page's px.
 double zoomOf(const dom::Element* el) { return el ? htmlayout::css::totalZoom(&el->computedStyle()) : 1.0; }
-
-// The `width`/`height` CONTENT attributes, which <canvas> and <img> carry and
-// which geometry falls back to when layout has produced no box yet —
-// a canvas measured before its first frame still has to report its size.
-double attrDimension(dom::Element* el, const char* name) {
-    if (!el || !el->hasAttribute(name)) return 0.0;
-    try { return std::stod(el->getAttribute(name)); } catch (...) { return 0.0; }
-}
 
 // CSSOM's client*/offset*/scroll* properties are `long`, so the value a page
 // reads back is truncated, not rounded. A layout that lands on 33.8 answers 33
@@ -419,9 +415,7 @@ void decorateElementGeometry(ObjectBuilder& b) {
             if (!st) return ev::undefined().rawBits();
             if (!st->el || isInlineDisplay(st->el)) return ev::fromDouble(0.0).rawBits();
             const auto& box = laidOutBox(st->el);
-            double cw = box.contentRect.width + box.padding.left + box.padding.right;
-            if (cw > 0) return fromCssPixels(cw, zoomOf(st->el)).rawBits();
-            return fromCssPixels(attrDimension(st->el, "width")).rawBits();
+            return fromCssPixels(box.contentRect.width + box.padding.left + box.padding.right, zoomOf(st->el)).rawBits();
         });
     b.accessorDirect("clientHeight",
         [](uint64_t, uint64_t selfBits, uint32_t, const uint64_t*) -> uint64_t {
@@ -436,9 +430,7 @@ void decorateElementGeometry(ObjectBuilder& b) {
                 }
             }
             const auto& box = laidOutBox(st->el);
-            double ch = box.contentRect.height + box.padding.top + box.padding.bottom;
-            if (ch > 0) return fromCssPixels(ch, zoomOf(st->el)).rawBits();
-            return fromCssPixels(attrDimension(st->el, "height")).rawBits();
+            return fromCssPixels(box.contentRect.height + box.padding.top + box.padding.bottom, zoomOf(st->el)).rawBits();
         });
     // The border widths, which is all clientLeft/clientTop are — and 0 on an
     // inline, like everything else in this family.
