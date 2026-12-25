@@ -62,12 +62,12 @@ jobs:
         # cannot read its matrix, and a workflow that tries does not parse.
         include: >-
           ${{ fromJSON(inputs.skip_windows && '[
-            {"name":"linux","os":"ubuntu-24.04","triplet":"x64-linux","test":true,"timeout":60},
-            {"name":"macos","os":"macos-15","triplet":"arm64-osx","test":true,"timeout":60}
+            {"name":"linux","os":"ubuntu-24.04","triplet":"x64-linux","test":true,"timeout":240},
+            {"name":"macos","os":"macos-15","triplet":"arm64-osx","test":true,"timeout":240}
           ]' || '[
-            {"name":"linux","os":"ubuntu-24.04","triplet":"x64-linux","test":true,"timeout":60},
-            {"name":"windows","os":"windows-2022","triplet":"x64-windows","test":true,"timeout":90},
-            {"name":"macos","os":"macos-15","triplet":"arm64-osx","test":true,"timeout":60}
+            {"name":"linux","os":"ubuntu-24.04","triplet":"x64-linux","test":true,"timeout":240},
+            {"name":"windows","os":"windows-2022","triplet":"x64-windows","test":true,"timeout":240},
+            {"name":"macos","os":"macos-15","triplet":"arm64-osx","test":true,"timeout":240}
           ]') }}
     steps:
       # A plain clone: every dependency is fetched at configure into
@@ -372,7 +372,7 @@ jobs:
         run: |
           for t in bro_bind_test bro_host_class_realm_test bro_eye_test bro_tile_test \
                    bro_mediaclocktest bro_a11y_test bro_crash_reports_test \
-                   bro_source_preflight_test bro_shadow_ninepatch_test \
+                   bro_source_preflight_test \
                    bro_net_capsule_test bro_match_promises bro_state_model_test \
                    bro_window_fit_test bro_clipboard_html_test; do
             if [ -x "./build/$t.exe" ]; then

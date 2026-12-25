@@ -1,6 +1,7 @@
 // Expressions: read by precedence, typed as they are made, and worked out where
 // everything in them is constant.
 
+#include "util/from_chars.h"
 #include "webgl/essl/essl_builtins.h"
 #include "webgl/essl/essl_parser.h"
 
@@ -179,7 +180,7 @@ const Expr* Parser::number() {
         if (dialect_ == Dialect::Es100 && (text.back() == 'f' || text.back() == 'F')) fail(t.line, text, "a float's suffix is of GLSL ES 3.00");
         double d = 0;
         const char* end = text.data() + text.size() - (text.back() == 'f' || text.back() == 'F' ? 1 : 0);
-        if (std::from_chars(text.data(), end, d).ec == std::errc::result_out_of_range) d = std::strtod(text.c_str(), nullptr);
+        if (util::from_chars(text.data(), end, d).ec == std::errc::result_out_of_range) d = std::strtod(text.c_str(), nullptr);
         v.f = static_cast<float>(d);
         return constant(vec(Basic::Float, 1), {v}, t.line);
     }

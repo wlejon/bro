@@ -3,8 +3,7 @@
 
 #include "pdf/read/font.h"
 
-#include <hb.h>
-#include <hb-ot.h>
+#include <bro_hb.h>
 
 #include <algorithm>
 #include <cmath>

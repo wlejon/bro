@@ -124,8 +124,13 @@ if (!scene) {
         const r = d.body;
         assert(wentDown && r.falls >= 1, `recover: the blow knocks it down (falls ${r.falls})`);
         assert(r.getUps >= 1 && r.recovering === 0, `recover: it gets up (${r.getUps} get-ups, phase ${r.recovering})`);
-        for (let k = 0; k * DT < 2; k++) { d.move(DT); w.step(DT, 8); d.follow(); }
-        const up = d.boneWorld(chest)[13], tilt = Math.hypot(d.body.trunkError[0], d.body.trunkError[2]);
+        // How long it takes to be upright again is another matter on each processor: a fall is chaotic. It stands once it has for half a second.
+        let up = 0, tilt = 0;
+        for (let k = 0, stood = 0; k * DT < 10 && stood < 0.5; k++) {
+            d.move(DT); w.step(DT, 8); d.follow();
+            up = d.boneWorld(chest)[13]; tilt = Math.hypot(d.body.trunkError[0], d.body.trunkError[2]);
+            stood = !d.body.fallen && up > dy0 - 0.05 && tilt < 0.1 ? stood + DT : 0;
+        }
         assert(!d.body.fallen && up > dy0 - 0.05 && tilt < 0.1, `recover: and stands (chest ${up.toFixed(2)} of ${dy0.toFixed(2)}, ${(tilt * 57.3).toFixed(0)} degrees off)`);
     }
 

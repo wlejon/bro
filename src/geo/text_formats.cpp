@@ -2,6 +2,7 @@
 
 #include "geo/formats.h"
 #include "office/xml.h"
+#include "util/from_chars.h"
 #include "util/json_out.h"
 
 #include <algorithm>
@@ -52,7 +53,7 @@ int numbers(std::string_view& s, double (&v)[3], bool spaces) {
         if (n && !spaces && static_cast<unsigned char>(s.front()) <= ' ') break;
         while (!s.empty() && (static_cast<unsigned char>(s.front()) <= ' ' || s.front() == ',' || s.front() == '+')) s.remove_prefix(1);
         double d = 0;
-        const auto r = std::from_chars(s.data(), s.data() + s.size(), d);
+        const auto r = util::from_chars(s.data(), s.data() + s.size(), d);
         if (r.ptr == s.data()) break;
         if (n < 3) v[n] = d;
         ++n;
@@ -64,7 +65,7 @@ int numbers(std::string_view& s, double (&v)[3], bool spaces) {
 Cell guess(std::string_view s) {  // a number when all of it is one
     s = trim(s);
     double d = 0;
-    const auto r = std::from_chars(s.data(), s.data() + s.size(), d);
+    const auto r = util::from_chars(s.data(), s.data() + s.size(), d);
     const bool zeros = s.size() > 1 && s[0] == '0' && s[1] != '.';  // a code
     if (!s.empty() && r.ec == std::errc() && r.ptr == s.data() + s.size() && !zeros) return Cell::number(d);
     return Cell::string(std::string(s));
@@ -73,7 +74,7 @@ Cell guess(std::string_view s) {  // a number when all of it is one
 double decimal(std::string_view s) {
     s = trim(s);
     double d = kNaN;
-    std::from_chars(s.data(), s.data() + s.size(), d);
+    util::from_chars(s.data(), s.data() + s.size(), d);
     return d;
 }
 
@@ -370,7 +371,7 @@ private:
         int n = 0;
         for (; n < 4; ++n) {
             space();
-            const auto r = std::from_chars(s_.data(), s_.data() + s_.size(), v[n]);
+            const auto r = util::from_chars(s_.data(), s_.data() + s_.size(), v[n]);
             if (r.ptr == s_.data()) break;
             s_.remove_prefix(static_cast<size_t>(r.ptr - s_.data()));
         }

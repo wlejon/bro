@@ -3,7 +3,7 @@
 #include "render/font_family.h"
 #include "render/system_fonts.h"
 
-#include <hb.h>
+#include <bro_hb.h>
 
 #include <chrono>
 #include <utility>

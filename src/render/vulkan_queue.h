@@ -217,6 +217,7 @@ private:
     uint64_t presentsDone_ = 0;        // guarded
     std::vector<VkFence> queuedFences_;  // foreign fences not yet submitted (guarded)
     std::vector<VkFence> failedFences_;  // foreign fences whose submit failed (guarded)
+    std::vector<VkFence> lateFences_;    // waitCompletionHandlers' own, given up on while pending; shutdown() destroys them (guarded)
 
     std::mutex immediateMutex_;
     VkCommandPool immediatePool_ = VK_NULL_HANDLE;

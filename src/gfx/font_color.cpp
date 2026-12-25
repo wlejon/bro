@@ -4,8 +4,7 @@
 #include "gfx/font.h"
 #include "gfx/image_file.h"
 
-#include <hb-ot.h>
-#include <hb.h>
+#include <bro_hb.h>
 
 #include <algorithm>
 #include <vector>

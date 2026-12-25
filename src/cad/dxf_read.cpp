@@ -2,6 +2,7 @@
 // those joined end to end into closed rings, layer by layer.
 
 #include "cad/files.h"
+#include "util/from_chars.h"
 
 #include <algorithm>
 #include <array>
@@ -38,7 +39,7 @@ struct Entity {
 double number(std::string_view s, double or_) {
     if (!s.empty() && s[0] == '+') s.remove_prefix(1);
     double v = or_;
-    const std::from_chars_result r = std::from_chars(s.data(), s.data() + s.size(), v);
+    const std::from_chars_result r = util::from_chars(s.data(), s.data() + s.size(), v);
     return r.ec == std::errc() && std::isfinite(v) ? v : or_;
 }
 double Entity::num(int code, double or_) const { return number(text(code), or_); }

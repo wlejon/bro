@@ -1,5 +1,7 @@
 #include "gfx/path.h"
 
+#include "util/from_chars.h"
+
 #include <charconv>
 #include <numbers>
 
@@ -331,7 +333,7 @@ struct SvgReader {
         }
         if (*p == '+') ++p;
         double v = 0;
-        const auto r = std::from_chars(p, end, v);
+        const auto r = util::from_chars(p, end, v);
         if (r.ptr == p || r.ec == std::errc::invalid_argument || r.ptr[-1] == '.') {
             ok = false;
             return 0;

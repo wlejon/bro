@@ -113,7 +113,14 @@ struct Fixture {
         return all;
     }
     void expect(const char* what, const std::string& want) {
-        const std::string got = poll();
+        // The input method hands a key on in its own time: what has come so far
+        // may be only the beginning of it.
+        std::string got = poll();
+        for (const double end = nowMs() + 5000; got != want && want.starts_with(got) && nowMs() < end;) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            const std::string more = poll();
+            if (!more.empty()) got += (got.empty() ? "" : "; ") + more;
+        }
         if (got == want) return;
         std::printf("FAIL %s\n  want: %s\n  got:  %s\n", what, want.c_str(), got.c_str());
         ++g_failures;

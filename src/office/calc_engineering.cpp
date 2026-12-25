@@ -2,6 +2,7 @@
 
 #include "office/calc.h"
 #include "office/calc_special.h"
+#include "util/from_chars.h"
 
 #include <algorithm>
 #include <charconv>
@@ -210,7 +211,7 @@ bool readComplex(const Scalar& s, Complex& out, char& unit) {
         if (t[p] == '+' || t[p] == '-') sign = t[p++] == '-' ? -1 : 1;
         else if (p > 0) return false;
         double v = 1;
-        const auto r = std::from_chars(t.data() + p, t.data() + t.size(), v);
+        const auto r = util::from_chars(t.data() + p, t.data() + t.size(), v);
         const bool number = r.ec == std::errc{};
         if (number) p = static_cast<size_t>(r.ptr - t.data());
         const bool imaginary = p < t.size() && (t[p] == 'i' || t[p] == 'j');

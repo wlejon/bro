@@ -207,10 +207,12 @@ endif()
 
 # --- HarfBuzz (text shaping) ---
 # Its own unity build: one source that includes all of it, the platforms'
-# backends compiling to nothing without their HAVE_* definitions.
+# backends compiling to nothing without their HAVE_* definitions. It is in a
+# namespace, bro_hb, beside whatever HarfBuzz an embedder links: include
+# <bro_hb.h>, never <hb.h>.
 bro_dependency(harfbuzz SOURCE_ONLY)
 # subset.cc is its subsetter, which writes the fonts of a PDF.
-add_library(bro_harfbuzz STATIC "${harfbuzz_SOURCE_DIR}/src/harfbuzz.cc" "${CMAKE_CURRENT_LIST_DIR}/harfbuzz/subset.cc")
+add_library(bro_harfbuzz STATIC "${CMAKE_CURRENT_LIST_DIR}/harfbuzz/shaping.cc" "${CMAKE_CURRENT_LIST_DIR}/harfbuzz/subset.cc")
 target_include_directories(bro_harfbuzz SYSTEM PUBLIC "${harfbuzz_SOURCE_DIR}/src")
 target_include_directories(bro_harfbuzz PUBLIC "${CMAKE_CURRENT_LIST_DIR}/harfbuzz")
 target_compile_definitions(bro_harfbuzz PUBLIC HAVE_OT HAVE_CONFIG_OVERRIDE_H HB_NO_FALLBACK_SHAPE HB_NO_WIN1256)
