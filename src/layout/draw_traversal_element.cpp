@@ -26,9 +26,33 @@
 
 #include <algorithm>
 #include <cctype>
+#include <optional>
 #include <sstream>
 
 namespace bro::layout {
+namespace {
+
+// Where a block's first line has its baseline, from the top of its content:
+// its own line's, else that of the first block in it that has one.
+std::optional<float> firstLineBaseline(dom::Element* block) {
+    const auto& box = block->layoutBox();
+    if (box.firstBaselineOffset >= 0) return box.firstBaselineOffset;
+    for (dom::Element* child : block->children()) {
+        const auto& style = child->computedStyle();
+        const auto is = [&](const char* prop, const char* value) {
+            const auto it = style.find(prop);
+            return it != style.end() && it->second == value;
+        };
+        if (is("display", "none") || is("position", "absolute") || is("position", "fixed") || is("float", "left") ||
+            is("float", "right"))
+            continue;
+        if (const auto at = firstLineBaseline(child)) return child->layoutBox().contentRect.y + *at;
+        if (child->layoutBox().fullHeight() > 0) return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+}  // namespace
 
 DrawTraversal::PaintBox DrawTraversal::paintBoxOf(dom::Element* elem) {
     return PaintBox{elem->computedStyle(), elem->layoutBox(), elem, elem};
@@ -487,10 +511,12 @@ void DrawTraversal::paintElement(dom::Element* elem, float offsetX, float offset
                 if (mcIt != style.end()) tryParseColor(mcIt->second, mc);
 
                 render::FontRef font = getFontRef(elem);
-                // First-line baseline: content top + font ascent (half-leading
-                // at UA line heights is sub-pixel; close enough for markers).
+                // On the first line's baseline. An outside one hangs before the
+                // border box, so that padding stands between it and the text;
+                // an inside one begins the content.
                 auto am = renderer_->measureText("0", font);
-                float baselineY = by + am.ascent;
+                const float baselineY = y + firstLineBaseline(elem).value_or(am.ascent);
+                const float bx = outside ? x - box.padding.left - box.border.left : x;
                 float gap = 7.0f;   // Blink's marker padding
 
                 if ((pictured && drawMarkerImage(elem, bx, baselineY, outside)) || listType == "none") {

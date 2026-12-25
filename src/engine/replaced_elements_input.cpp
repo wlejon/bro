@@ -555,6 +555,7 @@ bool dispatchDocMousePress(
         const ElementPlace place = placeOf(target);
         dom::ElementHandle keep(ctx.document, target);
         dom::Element* before = ctx.document->activeElement();
+        evt.setDetail(intent.ordinal);
         dom::dispatchDomEvent(target, evt);
         dom::Element* still = keep.get();
         // A listener that moved the focus itself (focus() on a field it opened)
@@ -694,6 +695,7 @@ void dispatchDocMouseRelease(
     if (target) releaseTarget.assign(ctx.document, target);
 
     if (target) {
+        upEvt.setDetail(pressOrdinal(state, target, clientX, clientY, nowMs, dblThresholdMs, dblDistPx));
         dom::dispatchDomEvent(target, upEvt);
     }
 
